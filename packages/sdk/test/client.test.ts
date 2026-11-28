@@ -220,6 +220,49 @@ describe("FyrdenClient", () => {
     expect(seen).toEqual([2, 30, undefined]);
   });
 
+  it("carries when a refusal lasting until a known time ends, from the problem's retry_at", async () => {
+    const reset = Date.UTC(2026, 10, 10);
+    const { fetchFn } = fake([
+      {
+        status: 429,
+        body: { status: 429, code: "artifact_quota_spent", detail: "spent", retry_at: reset },
+      },
+      {
+        status: 429,
+        body: {
+          status: 429,
+          code: "log_reads_spent",
+          detail: "spent",
+          retry_after: 60,
+          retry_at: reset,
+        },
+        headers: { "Retry-After": "60" },
+      },
+      { status: 429, body: { status: 429, code: "x", detail: "d", retry_at: -1 } },
+      { status: 429, body: { status: 429, code: "x", detail: "d", retry_at: "soon" } },
+      { status: 429, body: { status: 429, code: "x", detail: "d", retry_at: 1.5 } },
+    ]);
+    const client = new FyrdenClient({ baseUrl: "https://f.test/api", fetch: fetchFn });
+    const run = { owner: "me", repo: "r", run_id: "0".repeat(26) };
+    const deleted = await client
+      .call("actions.runs.artifacts.delete", { ...run, artifact_id: 1 })
+      .catch((e: unknown) => e);
+    expect(deleted).toMatchObject({
+      status: 429,
+      code: "artifact_quota_spent",
+      retryAt: reset,
+      retryAfter: undefined,
+    });
+    const logs = await client
+      .call("actions.runs.jobs.logs.read", { ...run, job_id: 1 })
+      .catch((e: unknown) => e);
+    expect(logs).toMatchObject({ code: "log_reads_spent", retryAt: reset, retryAfter: 60 });
+    for (let k = 0; k < 3; k++) {
+      const error = await client.call("actions.runs.get", run).catch((e: unknown) => e);
+      expect((error as FyrdenError).retryAt).toBeUndefined();
+    }
+  });
+
   it("reads a Retry-After date against its clock, and ignores waits it can't trust", async () => {
     const now = Date.UTC(2026, 10, 9, 12, 0, 0);
     const date = (ms: number) => new Date(ms).toUTCString();

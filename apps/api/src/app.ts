@@ -19,6 +19,7 @@ import { wellKnownRouter } from "./oauth/metadata.js";
 import { oauthRouter } from "./oauth/token.js";
 import { READ_MODEL_PROTOCOL } from "./read-model/executor.js";
 import { mountArchives } from "./rest/archive.js";
+import { mountArtifactZip } from "./rest/artifact-zip.js";
 import { mountJobLogs } from "./rest/job-logs.js";
 import { mountRest } from "./rest/mount.js";
 import { mountRaw } from "./rest/raw.js";
@@ -71,6 +72,7 @@ export function createApp() {
   mountRest(app);
   mountRaw(app);
   mountJobLogs(app);
+  mountArtifactZip(app);
   mountReleaseAssets(app);
   mountArchives(app);
   mountMcp(app);

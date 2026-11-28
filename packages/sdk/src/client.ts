@@ -48,6 +48,8 @@ export class FyrdenError extends Error {
      * `line`, `column`, `message`).
      */
     readonly errors?: readonly Readonly<Record<string, string | number | null>>[],
+    /** With a refusal lasting until a known time (a spent daily allowance): when to ask again, Unix ms (`retry_at`). */
+    readonly retryAt?: number,
   ) {
     super(`${code}: ${detail}`);
   }
@@ -163,6 +165,11 @@ export class FyrdenClient {
               (e): e is Record<string, string | number | null> =>
                 typeof e === "object" && e !== null && !Array.isArray(e),
             )
+          : undefined,
+        typeof problem.retry_at === "number" &&
+          Number.isSafeInteger(problem.retry_at) &&
+          problem.retry_at >= 0
+          ? problem.retry_at
           : undefined,
       );
     }

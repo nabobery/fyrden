@@ -250,9 +250,10 @@ export type ArtifactReadQuery =
     };
 
 export type ArtifactReadAnswer =
-  | { readonly ok: true; readonly artifact: ArtifactDetail }
+  | { readonly ok: true; readonly headSha: string; readonly artifact: ArtifactDetail }
   | {
       readonly ok: true;
+      readonly headSha: string;
       readonly artifacts: readonly ArtifactDetail[];
       readonly totalCount: number;
       readonly next: number | null;
@@ -1342,12 +1343,14 @@ export class RunArtifacts {
 
   /** A principal's reads of repository `repoId`'s run: uncharged. */
   read(repoId: string, query: ArtifactReadQuery): ArtifactReadAnswer {
-    if (!this.#repoVisible(repoId)) return { ok: false, code: "run_not_found" };
+    const run = this.host.run();
+    if (!run || !this.#repoVisible(repoId)) return { ok: false, code: "run_not_found" };
+    const headSha = run.sha;
     if ("id" in query) {
       const row = this.#row(query.id);
       if (row?.state !== "sealed" && row?.state !== "deleted")
         return { ok: false, code: "not_found" };
-      return { ok: true, artifact: this.#detail(row) };
+      return { ok: true, headSha, artifact: this.#detail(row) };
     }
     if (!Number.isSafeInteger(query.limit) || query.limit < 1 || query.limit > 100)
       return { ok: false, code: "invalid_argument" };
@@ -1366,6 +1369,7 @@ export class RunArtifacts {
     const page = rows.slice(0, query.limit);
     return {
       ok: true,
+      headSha,
       artifacts: page.map((row) => this.#detail(row)),
       totalCount: total?.n ?? 0,
       next: rows.length > query.limit ? (page.at(-1)?.id ?? null) : null,

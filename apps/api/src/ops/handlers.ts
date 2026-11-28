@@ -302,6 +302,11 @@ import {
   listRulesetsOperation,
   updateRulesetOperation,
 } from "../repos/rulesets.js";
+import {
+  deleteWorkflowRunArtifactOperation,
+  getWorkflowRunArtifactOperation,
+  listWorkflowRunArtifactsOperation,
+} from "../repos/run-artifacts.js";
 import { issueJobLogTicketOperation, readJobLogOperation } from "../repos/run-logs.js";
 import {
   approveWorkflowRunOperation,
@@ -800,6 +805,9 @@ export const handlers: Handlers = {
   "actions.runs.jobs.get": getWorkflowRunJobOperation,
   "actions.runs.jobs.live_ticket": issueJobLogTicketOperation,
   "actions.runs.jobs.logs.read": readJobLogOperation,
+  "actions.runs.artifacts.list": listWorkflowRunArtifactsOperation,
+  "actions.runs.artifacts.get": getWorkflowRunArtifactOperation,
+  "actions.runs.artifacts.delete": deleteWorkflowRunArtifactOperation,
   "actions.runs.cancel": cancelWorkflowRunOperation,
   "actions.runs.force_cancel": forceCancelWorkflowRunOperation,
   "actions.runs.rerun": rerunWorkflowRunOperation,

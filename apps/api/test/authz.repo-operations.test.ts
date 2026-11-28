@@ -290,6 +290,9 @@ const CASES: Record<
   "actions.runs.force_cancel": { input: {}, expected: { status: 404, code: "run_not_found" } },
   "actions.runs.rerun": { input: {}, expected: { status: 404, code: "run_not_found" } },
   "actions.runs.approve": { input: {}, expected: { status: 404, code: "run_not_found" } },
+  "actions.runs.artifacts.list": { input: {}, expected: { status: 404, code: "run_not_found" } },
+  "actions.runs.artifacts.get": { input: {}, expected: { status: 404, code: "run_not_found" } },
+  "actions.runs.artifacts.delete": { input: {}, expected: { status: 404, code: "run_not_found" } },
   // CI is off in this file: refused first, before the ref or the workflow is read.
   "actions.workflows.dispatch": {
     input: { ref: "main" },
@@ -433,6 +436,7 @@ function call(op: OperationDef, token: string, name = repo.name) {
     .replace("{upload_id}", UPLOAD_ID)
     .replace("{run_id}", UPLOAD_ID)
     .replace("{job_id}", "1")
+    .replace("{artifact_id}", "1")
     .replace("{workflow_id}", "ci.yml")
     .replace("{pull_number}", "1")
     .replace("{review_id}", "1")

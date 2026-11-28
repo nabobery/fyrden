@@ -293,6 +293,39 @@ function downloadRefusal(answer: Exclude<ArtifactDownloadAnswer, { ok: true }>):
   }
 }
 
+export type AdmittedDownload = Extract<ArtifactDownloadAnswer, { ok: true }>;
+
+/** The headers every artifact download sends: always an attachment, never a page of this origin. */
+export function artifactDownloadHeaders(
+  download: AdmittedDownload,
+  served: { readonly contentType: string; readonly fileName: string },
+  cacheControl: string,
+): Headers {
+  return new Headers({
+    "Content-Type": served.contentType,
+    "Content-Disposition": contentDispositionFor(served.fileName),
+    "Content-Length": String(download.size),
+    "X-Content-Type-Options": "nosniff",
+    // An artifact is whatever a job uploaded: never a page of this origin.
+    "Content-Security-Policy": "default-src 'none'; sandbox",
+    "Cache-Control": cacheControl,
+  });
+}
+
+/**
+ * The bytes of an admitted download: an empty artifact has no object, so
+ * nothing is read; null when its object is gone. Throws when R2 fails.
+ */
+export async function readArtifact(
+  c: Context<AppEnv>,
+  download: AdmittedDownload,
+): Promise<{ readonly body: ReadableStream | null } | null> {
+  if (download.size === 0) return { body: null };
+  c.get("metrics").count("r2.class_b", { bucket: BUCKET, op: "artifact_get" });
+  const object = await c.env.CI.get(download.r2Key);
+  return object && { body: object.body };
+}
+
 async function download(c: Context<AppEnv>, grant: Grant): Promise<Response> {
   const answer = await rpc<ArtifactDownloadAnswer>(c, "artifactDownloadBegin", grant, () =>
     c.env.RUN.getByName(grant.run).artifactDownloadBegin({ id: grant.id }),
@@ -302,21 +335,14 @@ async function download(c: Context<AppEnv>, grant: Grant): Promise<Response> {
     logRefusal(c, "get", grant, answer.code);
     return downloadRefusal(answer);
   }
-  const served = artifactServing(answer.name, answer.mimeType);
-  const headers = new Headers({
-    "Content-Type": served.contentType,
-    "Content-Disposition": contentDispositionFor(served.fileName),
-    "Content-Length": String(answer.size),
-    "X-Content-Type-Options": "nosniff",
-    // An artifact is whatever a job uploaded: never a page of this origin.
-    "Content-Security-Policy": "default-src 'none'; sandbox",
-    "Cache-Control": "no-store",
-  });
-  if (answer.size === 0) return new Response(null, { status: 200, headers });
-  let object: R2ObjectBody | null;
+  const headers = artifactDownloadHeaders(
+    answer,
+    artifactServing(answer.name, answer.mimeType),
+    "no-store",
+  );
+  let read: Awaited<ReturnType<typeof readArtifact>>;
   try {
-    c.get("metrics").count("r2.class_b", { bucket: BUCKET, op: "artifact_get" });
-    object = await c.env.CI.get(answer.r2Key);
+    read = await readArtifact(c, answer);
   } catch (error) {
     c.get("log").warn("an artifact was not read", {
       run: grant.run,
@@ -326,7 +352,7 @@ async function download(c: Context<AppEnv>, grant: Grant): Promise<Response> {
     });
     return serverBusy();
   }
-  if (!object) {
+  if (!read) {
     c.get("log").error("artifact object missing", {
       run: grant.run,
       task: grant.task,
@@ -334,5 +360,5 @@ async function download(c: Context<AppEnv>, grant: Grant): Promise<Response> {
     });
     return azureError(404, "BlobNotFound", "No such artifact.");
   }
-  return new Response(object.body, { status: 200, headers });
+  return new Response(read.body, { status: 200, headers });
 }
