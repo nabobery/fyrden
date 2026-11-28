@@ -22,7 +22,7 @@ export const API_PATHS = ["/unsubscribe"];
  * that name keeps every page but those of a repository named
  * `github.actions.results.api.v1.ArtifactService`.
  */
-export const ARTIFACT_SERVICE_PREFIX = "/twirp/github.actions.results.api.v1.ArtifactService/";
+const ARTIFACT_SERVICE_PREFIX = "/twirp/github.actions.results.api.v1.ArtifactService/";
 const GIT_PATH = /^\/[^/]+\/[^/]+\/(info\/refs$|git-upload-pack$|git-receive-pack$|uploads\/)/;
 
 /**

@@ -1,13 +1,8 @@
 import { isReservedHandle } from "@fyrden/domain";
 import { describe, expect, it } from "vitest";
 import routes from "../app/routes.js";
-import worker, {
-  API_PATHS,
-  API_PREFIXES,
-  ARTIFACT_SERVICE_PREFIX,
-  dataSuffixRedirect,
-  isApiPath,
-} from "../workers/app.js";
+import * as entry from "../workers/app.js";
+import worker, { API_PATHS, API_PREFIXES, dataSuffixRedirect, isApiPath } from "../workers/app.js";
 
 describe("the web Worker's routing", () => {
   it("hands the API's paths to fyrden-api and keeps its own pages", () => {
@@ -67,7 +62,8 @@ describe("the web Worker's routing", () => {
         },
       },
     } as unknown as Env;
-    const url = `https://fyrden.test${ARTIFACT_SERVICE_PREFIX}ListArtifacts`;
+    const url =
+      "https://fyrden.test/twirp/github.actions.results.api.v1.ArtifactService/ListArtifacts";
     const request = new Request(url, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: "Bearer a.b.c" },
@@ -160,5 +156,10 @@ describe("the web Worker's routing", () => {
     names.push("assets");
     expect(names).toContain("settings");
     for (const name of names) expect(isReservedHandle(name), name).toBe(true);
+  });
+
+  it("exports only what workerd takes as an entrypoint: a function or an object", () => {
+    for (const [name, value] of Object.entries(entry))
+      expect(["function", "object"], name).toContain(typeof value);
   });
 });
