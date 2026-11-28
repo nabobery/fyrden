@@ -1,6 +1,7 @@
 import type {
   getWorkflowRun,
   getWorkflowRunGraph,
+  listWorkflowRunArtifacts,
   listWorkflowRunJobs,
   listWorkflowRuns,
   listWorkflows,
@@ -19,6 +20,9 @@ export type Job = Output<typeof listWorkflowRunJobs>["jobs"][number];
 export type Step = Job["steps"][number];
 export type LogPage = Output<typeof readJobLog>;
 export type LogRow = LogPage["rows"][number];
+export type ArtifactsPage = Output<typeof listWorkflowRunArtifacts>;
+export type RunArtifact = ArtifactsPage["artifacts"][number];
+export const ARTIFACTS_PER_PAGE = 100;
 
 const seg = encodeURIComponent;
 
@@ -38,6 +42,13 @@ export const jobLogPath = (owner: string, repo: string, runId: string, jobId: nu
 
 export const jobRawPath = (owner: string, repo: string, runId: string, jobId: number): string =>
   `${jobPath(owner, repo, runId, jobId)}/raw`;
+
+export const artifactPath = (
+  owner: string,
+  repo: string,
+  runId: string,
+  artifactId: number,
+): string => `${runsPath(owner, repo)}/runs/${seg(runId)}/artifacts/${artifactId}`;
 
 export const runsApi = (owner: string, repo: string): string =>
   `/repos/${seg(owner)}/${seg(repo)}/actions`;

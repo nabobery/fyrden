@@ -1,9 +1,9 @@
 import { apiFetch, type Problem, signInUrl } from "../lib/api.server.js";
+import { NO_STORE, plainText } from "../lib/plain-text.server.js";
 import { jobRawPath, logRefusalWords, runsApi } from "../lib/runs.js";
 import type { Route } from "./+types/repo.run-job-raw";
 
 const JOB_ID = /^[1-9][0-9]{0,9}$/;
-const NO_STORE = "private, no-store";
 /** The API's text page headers a browser gets: log text is whatever a workflow printed. */
 const KEPT = [
   "Content-Type",
@@ -11,16 +11,6 @@ const KEPT = [
   "Content-Security-Policy",
   "X-Fyrden-Log-State",
 ];
-
-function words(status: number, text: string, retryAfter: string | null): Response {
-  const headers = new Headers({
-    "Content-Type": "text/plain; charset=utf-8",
-    "Cache-Control": NO_STORE,
-    "X-Content-Type-Options": "nosniff",
-  });
-  if (retryAfter !== null) headers.set("Retry-After", retryAfter);
-  return new Response(`${text}\n`, { status, headers });
-}
 
 /** The API's `Link` to the next page, pointed at this route with its cursor alone. */
 export function nextLink(link: string | null, here: string): string | null {
@@ -36,7 +26,7 @@ export function nextLink(link: string | null, here: string): string | null {
 }
 
 export async function loader({ request, context, params }: Route.LoaderArgs) {
-  if (!JOB_ID.test(params.job_id)) return words(404, "No such job.", null);
+  if (!JOB_ID.test(params.job_id)) return plainText(404, "No such job.", null);
   const cursor = new URL(request.url).searchParams.get("cursor");
   const path = `${runsApi(params.owner, params.repo)}/runs/${encodeURIComponent(params.run_id)}/jobs/${params.job_id}/logs${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`;
   const res = await apiFetch(context, request, "GET", path);
@@ -50,7 +40,7 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
   if (res.status !== 200) {
     const problem = (await res.json().catch(() => null)) as Problem | null;
     const status = [403, 404, 410, 422, 429, 503].includes(res.status) ? res.status : 502;
-    return words(
+    return plainText(
       status,
       logRefusalWords(res.status, problem?.code),
       res.headers.get("Retry-After"),

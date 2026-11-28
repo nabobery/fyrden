@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { attemptOf, type Job, type Run, type RunGraph } from "../app/lib/runs.js";
+import {
+  ARTIFACTS_PER_PAGE,
+  type ArtifactsPage,
+  attemptOf,
+  type Job,
+  type Run,
+  type RunArtifact,
+  type RunGraph,
+} from "../app/lib/runs.js";
 import {
   REFRESH_FIRST_MS,
   REFRESH_FOR_MS,
@@ -7,6 +15,7 @@ import {
   RefreshSchedule,
 } from "../app/lib/use-run-refresh.js";
 import RunPage, { loader as runLoader } from "../app/routes/repo.run.js";
+import { loader as artifactLoader } from "../app/routes/repo.run-artifact.js";
 import JobPage, { loader as jobLoader } from "../app/routes/repo.run-job.js";
 import JobLog, { loader as logLoader, TEXT_PAGE_BYTES } from "../app/routes/repo.run-job-log.js";
 import { nextLink, loader as rawLoader } from "../app/routes/repo.run-job-raw.js";
@@ -221,6 +230,7 @@ describe("drawing a run", () => {
       attempt: 2,
       graph: graph(),
       canAct: true,
+      artifacts: { state: "read", body: { total_count: 0, artifacts: [], next_cursor: null } },
       ...more,
     });
 
@@ -490,5 +500,220 @@ describe("refreshing an unfinished run", () => {
     expect(schedule.expired(2 * REFRESH_FOR_MS + 2)).toBe(false);
     expect(schedule.expired(2 * REFRESH_FOR_MS + 3)).toBe(true);
     expect(schedule.next("b", "s", REFRESH_FOR_MS + 3)).toBe(2 * REFRESH_FIRST_MS);
+  });
+});
+
+const artifact = (id: number, more: Partial<RunArtifact> = {}): RunArtifact => {
+  const url = `https://api.test${API}/artifacts/${id}`;
+  return {
+    id,
+    name: `report-${id}`,
+    size_in_bytes: 1536,
+    url,
+    archive_download_url: `${url}/zip`,
+    expired: false,
+    digest: `sha256:${"0123456789abcdef".repeat(4)}`,
+    created_at: Date.UTC(2026, 10, 20, 9),
+    updated_at: Date.UTC(2026, 10, 20, 9),
+    expires_at: Date.UTC(2027, 1, 18, 9),
+    workflow_run: { id: RUN_ID, repository_id: "rep_1", head_sha: "a".repeat(40) },
+    run_attempt: 2,
+    job_id: 1,
+    ...more,
+  };
+};
+
+const artifactsPage = (
+  artifacts: RunArtifact[],
+  total = artifacts.length,
+  next: string | null = null,
+): ArtifactsPage => ({ total_count: total, artifacts, next_cursor: next });
+
+describe("a run's artifacts", () => {
+  const reads = (artifacts: Reply) =>
+    api({
+      "GET /api/repos/acme/web": json(REPO),
+      [`GET ${API}`]: json(run()),
+      [`GET ${API}/graph`]: json(graph()),
+      [`GET ${API}/artifacts`]: artifacts,
+    });
+  const draw = (artifacts: unknown, more: Record<string, unknown> = {}) =>
+    renderPage(RunPage, `/acme/web/actions/runs/${RUN_ID}`, {
+      repo: REPO,
+      origin: ORIGIN,
+      run: run(),
+      attempt: 2,
+      graph: graph(),
+      canAct: true,
+      artifacts,
+      ...more,
+    });
+  const shown = (...list: RunArtifact[]) => ({ state: "read", body: artifactsPage(list) });
+
+  it("reads the shown attempt's first page of artifacts, in one more API request", async () => {
+    const { context, calls } = reads(json(artifactsPage([artifact(1)])));
+    const data = await runLoader(args(`/acme/web/actions/runs/${RUN_ID}?attempt=1`, context));
+    expect(data.artifacts).toEqual({ state: "read", body: artifactsPage([artifact(1)]) });
+    const read = calls.find((c) => new URL(c.url).pathname === `${API}/artifacts`) as Request;
+    expect(Object.fromEntries(new URL(read.url).searchParams)).toEqual({
+      attempt: "1",
+      per_page: String(ARTIFACTS_PER_PAGE),
+    });
+    expect(ARTIFACTS_PER_PAGE).toBe(100);
+    expect(calls.map((c) => new URL(c.url).pathname).sort()).toEqual(
+      ["/api/repos/acme/web", API, `${API}/graph`, `${API}/artifacts`].sort(),
+    );
+  });
+
+  it("leaves the section out with a sentence when the read is refused or fails", async () => {
+    for (const reply of [
+      json({ status: 403, code: "missing_permission" }, 403),
+      json({ status: 503, code: "artifact_unavailable" }, 503),
+      () => {
+        throw new Error("the binding failed");
+      },
+    ] satisfies Reply[]) {
+      const { context } = reads(reply);
+      const data = await runLoader(args(`/acme/web/actions/runs/${RUN_ID}`, context));
+      expect(data.artifacts).toEqual({ state: "unavailable" });
+      const html = renderPage(RunPage, `/acme/web/actions/runs/${RUN_ID}`, data);
+      expect(html).toContain("The run&#x27;s artifacts could not be read.");
+      expect(html).not.toContain(">Artifacts</h3>");
+      expect(html).toContain('data-card="build"');
+    }
+  });
+
+  it("draws no section for an attempt with no artifacts", () => {
+    const html = draw(shown());
+    expect(html).not.toContain(">Artifacts</h3>");
+    expect(html).not.toContain("could not be read");
+  });
+
+  it("lists each artifact under the jobs with its size, expiry and digest, linked on this site", () => {
+    const html = draw(shown(artifact(7)));
+    expect(html.indexOf(">Artifacts</h3>")).toBeGreaterThan(html.indexOf('data-card="build"'));
+    expect(html).toContain(`<a href="/acme/web/actions/runs/${RUN_ID}/artifacts/7">report-7</a>`);
+    expect(html).not.toContain("https://api.test");
+    expect(html).toContain("1.5 KiB");
+    expect(html).toContain('dateTime="2027-02-18T09:00:00.000Z"');
+    expect(html).toContain("<summary><code>0123456789ab</code></summary>");
+    expect(html).toContain(`sha256:${"0123456789abcdef".repeat(4)}`);
+  });
+
+  it("says an expired artifact is expired, with no link", () => {
+    const html = draw(
+      shown(artifact(1), artifact(2, { expired: true, archive_download_url: null, digest: null })),
+    );
+    expect(html).toContain(`/artifacts/1"`);
+    expect(html).not.toContain(`/artifacts/2"`);
+    expect(html).toContain("Expired");
+    expect(html.match(/<details/g)).toHaveLength(1);
+  });
+
+  it("escapes every name, linked or not", () => {
+    const html = draw(
+      shown(
+        artifact(1, { name: HOSTILE }),
+        artifact(2, { name: HOSTILE, expired: true, archive_download_url: null }),
+      ),
+    );
+    expect(html.replace(/<svg class="graph-edges"[^>]*><\/svg>/, "")).not.toMatch(ACTIVE_TAG);
+    expect(html.split(escaped(HOSTILE))).toHaveLength(3);
+  });
+
+  it("says it shows the first 100 of more, and names the API's list", () => {
+    const list = Array.from({ length: 100 }, (_, i) => artifact(i + 1));
+    const html = draw({ state: "read", body: artifactsPage(list, 140, "c100") });
+    expect(html).toContain("Showing the first 100 of 140 artifacts.");
+    expect(html).toContain(
+      `GET /api/repos/acme/web/actions/runs/${RUN_ID}/artifacts?attempt=2&amp;per_page=100`,
+    );
+    expect(html.match(/<tr>/g)).toHaveLength(101);
+    expect(draw(shown(artifact(1)))).not.toContain("Showing the first");
+  });
+});
+
+describe("an artifact's download", () => {
+  const ZIP = `${API}/artifacts/7/zip`;
+  const download = (context: unknown, id = "7") =>
+    artifactLoader(
+      args(`/acme/web/actions/runs/${RUN_ID}/artifacts/${id}`, context, { artifact_id: id }),
+    ) as Promise<Response>;
+
+  it("passes the API's bytes and headers through, never cached", async () => {
+    const { context, calls } = api({
+      [`GET ${ZIP}`]: new Response("PK\u0003\u0004zip", {
+        headers: {
+          "Content-Type": "application/zip",
+          "Content-Length": "7",
+          "Content-Disposition": "attachment; filename=\"report.zip\"; filename*=UTF-8''report.zip",
+          "Content-Security-Policy": "default-src 'none'; sandbox",
+          "X-Content-Type-Options": "nosniff",
+          "Cache-Control": "private, no-store",
+          "Set-Cookie": "a=b",
+        },
+      }),
+    });
+    const res = await download(context);
+    expect(calls).toHaveLength(1);
+    expect(new URL((calls[0] as Request).url).pathname).toBe(ZIP);
+    expect(res.status).toBe(200);
+    expect(await res.text()).toBe("PK\u0003\u0004zip");
+    expect(Object.fromEntries(res.headers)).toEqual({
+      "cache-control": "private, no-store",
+      "content-disposition": "attachment; filename=\"report.zip\"; filename*=UTF-8''report.zip",
+      "content-length": "7",
+      "content-security-policy": "default-src 'none'; sandbox",
+      "content-type": "application/zip",
+      "x-content-type-options": "nosniff",
+    });
+  });
+
+  it("sends a signed-out reader to sign in and back, uncached", async () => {
+    const { context } = api({ [`GET ${ZIP}`]: json({ status: 401 }, 401) });
+    const res = await download(context).catch((thrown: Response) => thrown);
+    expect(res.status).toBe(302);
+    expect(res.headers.get("Location")).toBe(
+      `/auth/sign-in?return_to=${encodeURIComponent(`/acme/web/actions/runs/${RUN_ID}/artifacts/7`)}`,
+    );
+    expect(res.headers.get("Cache-Control")).toBe("private, no-store");
+  });
+
+  it.each([
+    [403, "missing_permission", 403, "no longer exists, or you cannot read it"],
+    [404, "artifact_not_found", 404, "no longer exists, or you cannot read it"],
+    [410, "artifact_expired", 410, "has expired"],
+    [429, "artifact_downloads_spent", 429, "try again later"],
+    [503, "artifact_unavailable", 503, "try again shortly"],
+    [500, "internal", 502, "could not be downloaded"],
+  ])(
+    "answers a %i %s in one plain sentence, never cached",
+    async (status, code, shownStatus, words) => {
+      const { context } = api({
+        [`GET ${ZIP}`]: json({ status, code, request_id: "req_secret" }, status, {
+          "Retry-After": "7",
+        }),
+      });
+      const res = await download(context);
+      expect(res.status).toBe(shownStatus);
+      expect(res.headers.get("Content-Type")).toBe("text/plain; charset=utf-8");
+      expect(res.headers.get("Cache-Control")).toBe("private, no-store");
+      expect(res.headers.get("X-Content-Type-Options")).toBe("nosniff");
+      expect(res.headers.get("Retry-After")).toBe("7");
+      const text = await res.text();
+      expect(text).toContain(words);
+      expect(text.trim().split("\n")).toHaveLength(1);
+      expect(text).not.toContain("req_secret");
+    },
+  );
+
+  it("answers a malformed artifact id without asking the API", async () => {
+    for (const id of ["0", "07", "x", "2147483648"]) {
+      const { context, calls } = api({});
+      const res = await download(context, id);
+      expect(res.status, id).toBe(404);
+      expect(res.headers.get("Cache-Control")).toBe("private, no-store");
+      expect(calls).toHaveLength(0);
+    }
   });
 });

@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { data, Form, Link, redirect, useActionData, useNavigation } from "react-router";
+import type { Read } from "../components/pull-checks.js";
 import { RepoHeader } from "../components/repo-header.js";
 import { JobGraph } from "../components/run-graph.js";
 import { At, duration, RunState, Who } from "../components/run-ui.js";
 import {
+  apiCall,
   apiCallBounded,
   apiFetch,
   apiGet,
@@ -13,8 +15,13 @@ import {
   readForm,
   signInUrl,
 } from "../lib/api.server.js";
+import { optionalRead } from "../lib/checks.server.js";
+import { formatBytes } from "../lib/releases.js";
 import { type RunIntent, runActionError, runActions } from "../lib/run-actions.js";
 import {
+  ARTIFACTS_PER_PAGE,
+  type ArtifactsPage,
+  artifactPath,
   attemptOf,
   type Run,
   type RunGraph,
@@ -47,25 +54,39 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
   ]);
   const attempt = attemptOf(url.searchParams.get("attempt"), run.run_attempt);
   if (attempt === null) throw data("The run has no such attempt.", { status: 404 });
-  let graph: RunGraph | null = null;
-  try {
-    graph = bodyOf(
-      await apiCallBounded<RunGraph>(
+  const readGraph = async (): Promise<RunGraph | null> => {
+    try {
+      return bodyOf(
+        await apiCallBounded<RunGraph>(
+          context,
+          request,
+          `${api}/runs/${runId}/graph?attempt=${attempt}`,
+        ),
+        request,
+      );
+    } catch (error) {
+      if (!isTooLarge(error)) throw error;
+      return null;
+    }
+  };
+  const [graph, artifacts] = await Promise.all([
+    readGraph(),
+    optionalRead(() =>
+      apiCall<ArtifactsPage>(
         context,
         request,
-        `${api}/runs/${runId}/graph?attempt=${attempt}`,
+        "GET",
+        `${api}/runs/${runId}/artifacts?attempt=${attempt}&per_page=${ARTIFACTS_PER_PAGE}`,
       ),
-      request,
-    );
-  } catch (error) {
-    if (!isTooLarge(error)) throw error;
-  }
+    ),
+  ]);
   return {
     repo,
     origin: url.origin,
     run,
     attempt,
     graph,
+    artifacts,
     canAct: repo.permissions?.push === true,
     key: crypto.randomUUID(),
     notice: noticeOf(url.searchParams),
@@ -352,8 +373,86 @@ function Notes({ run }: { run: Run }) {
   );
 }
 
+function Digest({ digest }: { digest: string | null }) {
+  if (digest === null) return <span className="muted">none</span>;
+  const hex = digest.startsWith("sha256:") ? digest.slice("sha256:".length) : digest;
+  return (
+    <details>
+      <summary>
+        <code>{hex.slice(0, 12)}</code>
+      </summary>
+      <code className="run-wrap">{digest}</code>
+    </details>
+  );
+}
+
+function Artifacts({
+  artifacts,
+  owner,
+  repo,
+  runId,
+  attempt,
+}: {
+  artifacts: Read<ArtifactsPage>;
+  owner: string;
+  repo: string;
+  runId: string;
+  attempt: number;
+}) {
+  if (artifacts.state === "unavailable")
+    return <p className="muted">The run's artifacts could not be read.</p>;
+  const { artifacts: list, total_count: total, next_cursor: next } = artifacts.body;
+  if (list.length === 0) return null;
+  return (
+    <section aria-labelledby="run-artifacts">
+      <h3 id="run-artifacts">Artifacts</h3>
+      {(next !== null || total > list.length) && (
+        <p className="muted run-wrap">
+          {`Showing the first ${list.length} of ${total} artifacts.`} The API lists them all:{" "}
+          <code>
+            {`GET /api${runsApi(owner, repo)}/runs/${runId}/artifacts?attempt=${attempt}&per_page=${ARTIFACTS_PER_PAGE}`}
+          </code>
+        </p>
+      )}
+      <table className="run-artifacts">
+        <thead>
+          <tr>
+            <th scope="col">Name</th>
+            <th scope="col">Size</th>
+            <th scope="col">Expires</th>
+            <th scope="col">SHA-256</th>
+          </tr>
+        </thead>
+        <tbody>
+          {list.map((a) => {
+            const readable = !a.expired && a.archive_download_url !== null;
+            return (
+              <tr key={a.id}>
+                <td data-label="Name" className="run-wrap">
+                  {readable ? (
+                    <a href={artifactPath(owner, repo, runId, a.id)}>{a.name}</a>
+                  ) : (
+                    a.name
+                  )}
+                </td>
+                <td data-label="Size" title={`${a.size_in_bytes} bytes`}>
+                  {formatBytes(a.size_in_bytes)}
+                </td>
+                <td data-label="Expires">{readable ? <At ms={a.expires_at} /> : "Expired"}</td>
+                <td data-label="SHA-256">
+                  <Digest digest={a.digest} />
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </section>
+  );
+}
+
 export default function RunPage({ loaderData }: Route.ComponentProps) {
-  const { repo, origin, run, attempt, graph, canAct, key, notice } = loaderData;
+  const { repo, origin, run, attempt, graph, artifacts, canAct, key, notice } = loaderData;
   const answer = useActionData<typeof action>();
   const refusal = answer && "error" in answer ? answer.error : null;
   const owner = repo.owner;
@@ -423,6 +522,7 @@ export default function RunPage({ loaderData }: Route.ComponentProps) {
           waitingWords={waitingWords}
         />
       )}
+      <Artifacts artifacts={artifacts} owner={owner} repo={name} runId={run.id} attempt={attempt} />
     </main>
   );
 }

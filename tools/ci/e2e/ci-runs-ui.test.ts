@@ -1,7 +1,8 @@
 import { execFile } from "node:child_process";
-import { mkdtemp } from "node:fs/promises";
+import { mkdtemp, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { uniqueId } from "@fyrden/testing";
 import { type Page, expect as see, type WebSocket } from "@playwright/test";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eventually } from "./forge.js";
@@ -284,7 +285,12 @@ async function runWithLog(
 beforeAll(async () => {
   stack = await startWebStack(handle, {
     runSeam: true,
-    vars: { FYRDEN_CI_MAX_JOB_MINUTES: "10", FYRDEN_CI_RUNNERS: "on", FYRDEN_CI_FLEET: "2" },
+    vars: {
+      FYRDEN_CI_MAX_JOB_MINUTES: "10",
+      FYRDEN_CI_RUNNERS: "on",
+      FYRDEN_CI_FLEET: "2",
+      FYRDEN_CI_ARTIFACTS_ON_FREE: "1",
+    },
   });
   page = stack.page;
   await rest("POST", "/admin/organizations", { login: org, admin: handle });
@@ -1159,5 +1165,160 @@ describe("a pull request's checks", () => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await build.click();
     await see(page.getByRole("heading", { name: /build/ })).toBeVisible();
+  });
+});
+
+const ARTIFACT_SERVICE = "/twirp/github.actions.results.api.v1.ArtifactService/";
+
+async function artifactCall<T>(method: string, token: string, body: unknown): Promise<T> {
+  const res = await fetch(`${stack.origin}${ARTIFACT_SERVICE}${method}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+    body: JSON.stringify(body),
+  });
+  const text = await res.text();
+  expect(res.status, `${method}: ${text}`).toBe(200);
+  return JSON.parse(text) as T;
+}
+
+function blobAt(signed: string, query: string): string {
+  const url = new URL(signed);
+  return `${stack.origin}${url.pathname}${url.search}&${query}`;
+}
+
+const hexOf = (bytes: ArrayBuffer) =>
+  Array.from(new Uint8Array(bytes), (b) => b.toString(16).padStart(2, "0")).join("");
+
+function scopeOf(token: string): { runId: string; jobId: number } {
+  const payload = JSON.parse(Buffer.from(token.split(".")[1] ?? "", "base64url").toString()) as {
+    scp?: string;
+  };
+  const [, runId, jobId] =
+    /^Actions\.Results:([0-9A-Z]{26}):([0-9]+)$/.exec(payload.scp ?? "") ?? [];
+  if (!runId || !jobId) throw new Error(`a runtime token scoped ${payload.scp}`);
+  return { runId, jobId: Number(jobId) };
+}
+
+async function uploadArtifact(
+  runId: string,
+  jobId: number,
+  token: string,
+  name: string,
+  bytes: Uint8Array<ArrayBuffer>,
+): Promise<string> {
+  const ids = { workflow_run_backend_id: runId, workflow_job_run_backend_id: String(jobId) };
+  const created = await artifactCall<{ ok: boolean; signed_upload_url: string }>(
+    "CreateArtifact",
+    token,
+    { ...ids, name, version: 7, mime_type: "application/zip" },
+  );
+  expect(created.ok).toBe(true);
+  const block = btoa(`${crypto.randomUUID()}${"0".repeat(12)}`);
+  const put = await fetch(
+    blobAt(created.signed_upload_url, `comp=block&blockid=${encodeURIComponent(block)}`),
+    { method: "PUT", headers: { "Content-Length": String(bytes.length) }, body: bytes },
+  );
+  expect(put.status, await put.text()).toBe(201);
+  const listed = await fetch(blobAt(created.signed_upload_url, "comp=blocklist"), {
+    method: "PUT",
+    headers: { "Content-Type": "application/xml" },
+    body: `<?xml version="1.0" encoding="utf-8"?><BlockList><Latest>${block}</Latest></BlockList>`,
+  });
+  expect(listed.status, await listed.text()).toBe(201);
+  const digest = `sha256:${hexOf(await crypto.subtle.digest("SHA-256", bytes))}`;
+  const finalized = await artifactCall<{ ok: boolean; artifact_id: string }>(
+    "FinalizeArtifact",
+    token,
+    { ...ids, name, size: String(bytes.length), hash: digest },
+  );
+  expect(finalized.ok).toBe(true);
+  return digest;
+}
+
+describe("a run's artifacts", () => {
+  const name = `report-${uniqueId()}`;
+  const bytes = crypto.getRandomValues(new Uint8Array(48 * 1024));
+  let runPage = "";
+  let digest = "";
+
+  beforeAll(async () => {
+    const label = `artifacts-${uniqueId()}`;
+    const own = await registerRunner(stack.origin, stack.token, org, [label]);
+    const startedRun = await startRun(
+      ".github/workflows/artifacts.yml",
+      PRINT.replace("name: print", "name: artifacts").replace("ubuntu-latest", label),
+    );
+    const task = await fetchTask(stack.origin, own);
+    const token = task.context?.gitea_runtime_token;
+    if (typeof token !== "string") throw new Error("the task carries no runtime token");
+    const { runId, jobId } = scopeOf(token);
+    expect(runId).toBe(startedRun);
+    digest = await uploadArtifact(runId, jobId, token, name, bytes);
+    await sendLog(stack.origin, own, task.id, logRows(1));
+    await finishTask(stack.origin, own, task.id, 1, [step(1, 1, 0, 1)]);
+    await finished(runId);
+    runPage = `${runs()}/runs/${runId}`;
+  }, 120_000);
+
+  const download = async (on: Page) => {
+    const started = on.waitForEvent("download");
+    await on.getByRole("link", { name }).click();
+    const file = await started;
+    const path = await file.path();
+    return { name: file.suggestedFilename(), bytes: new Uint8Array(await readFile(path)) };
+  };
+
+  it("lists an artifact a job uploaded, with its digest, and passes axe", async () => {
+    await visit(page, runPage);
+    const section = page.getByRole("region", { name: "Artifacts" });
+    const row = section.getByRole("row").filter({ hasText: name });
+    await see(row).toContainText("48.0 KiB");
+    await see(row.locator("summary")).toHaveText(digest.slice("sha256:".length, 19));
+    await accessible("run page with artifacts");
+  });
+
+  it("downloads the bytes that were uploaded", async () => {
+    await visit(page, runPage);
+    const got = await download(page);
+    expect(got.name).toBe(`${name}.zip`);
+    expect(Buffer.from(got.bytes).equals(Buffer.from(bytes))).toBe(true);
+  });
+
+  it("stacks the table at a phone's width", async () => {
+    await page.setViewportSize({ width: 375, height: 800 });
+    try {
+      await visit(page, runPage);
+      expect(await page.locator("html").evaluate((html) => html.scrollWidth)).toBe(375);
+      expect(
+        await page
+          .locator(".run-artifacts td")
+          .first()
+          .evaluate((td) => {
+            const { getComputedStyle } = globalThis as unknown as {
+              getComputedStyle(element: unknown): { display: string };
+            };
+            return getComputedStyle(td).display;
+          }),
+      ).toBe("block");
+      await accessible("run page with artifacts, 375 px");
+    } finally {
+      await page.setViewportSize({ width: 1280, height: 800 });
+    }
+  });
+
+  it("lists and downloads without JavaScript", async () => {
+    const context = await page
+      .context()
+      .browser()
+      ?.newContext({ javaScriptEnabled: false, storageState: await page.context().storageState() });
+    if (!context) throw new Error("no browser");
+    try {
+      const plain = await context.newPage();
+      await plain.goto(runPage);
+      const got = await download(plain);
+      expect(Buffer.from(got.bytes).equals(Buffer.from(bytes))).toBe(true);
+    } finally {
+      await context.close();
+    }
   });
 });

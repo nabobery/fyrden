@@ -783,6 +783,34 @@ ul.runs {
 .run-filter-input {
   width: 9rem;
 }
+@media (max-width: 720px) {
+  .run-artifacts,
+  .run-artifacts tbody,
+  .run-artifacts tr,
+  .run-artifacts td {
+    display: block;
+  }
+  .run-artifacts thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+  .run-artifacts tr {
+    border-bottom: 1px solid var(--border);
+    padding: 0.5rem 0;
+  }
+  .run-artifacts td {
+    border-bottom: none;
+    padding: 0.15rem 0;
+  }
+  .run-artifacts td::before {
+    content: attr(data-label) ": ";
+    color: var(--muted);
+  }
+}
 .badge.run-ok {
   color: var(--ok);
   border-color: var(--ok);
