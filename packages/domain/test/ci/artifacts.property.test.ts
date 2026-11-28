@@ -16,11 +16,14 @@ import {
 } from "../../src/ci/artifacts.js";
 import { encodeBlockId } from "./block-ids.js";
 
-const md5 = fc.uint8Array({ minLength: 16, maxLength: 16 });
 const entry: fc.Arbitrary<ManifestEntry> = fc.record({
   seq: fc.integer({ min: 0, max: MANIFEST_MAX_SEQ }),
   length: fc.integer({ min: 0, max: MAX_BLOCK_BYTES }),
-  md5,
+});
+const etagArb = fc.string({
+  unit: fc.integer({ min: 0x20, max: 0x7e }).map((c) => String.fromCharCode(c)),
+  minLength: 1,
+  maxLength: 256,
 });
 
 const xmlish = fc.string({
@@ -164,11 +167,23 @@ describe("block list properties", () => {
 });
 
 describe("manifest properties", () => {
+  it("a Commit stores any accepted ETag exactly as given, at its part's index", () => {
+    fc.assert(
+      fc.property(fc.integer({ min: 1, max: 1_280 }), etagArb, (part, tag) => {
+        const begun = beginPart(new Uint8Array(0), part, 0);
+        if (!begun.ok) throw new Error("begin refused");
+        const c = commitPart(begun.manifest, [], part, begun.seq, 1, tag);
+        expect(c.applied && c.etags[part - 1]).toBe(tag);
+        expect(c.applied && c.etags.length).toBe(part);
+      }),
+    );
+  });
+
   it("encode then decode round-trips for any parts up to 1,280", () => {
     fc.assert(
       fc.property(fc.array(entry, { maxLength: 1_280 }), (entries) => {
         const bytes = encodeManifest(entries);
-        expect(bytes).toHaveLength(entries.length * 24);
+        expect(bytes).toHaveLength(entries.length * 8);
         expect(decodeManifest(bytes)).toEqual(entries);
         entries.forEach((e, i) => {
           expect(readManifestEntry(bytes, i + 1)).toEqual(e);
@@ -180,7 +195,7 @@ describe("manifest properties", () => {
 
   type Op =
     | { kind: "begin"; part: number }
-    | { kind: "commit"; part: number; back: number; length: number; fill: number };
+    | { kind: "commit"; part: number; back: number; length: number; etag: string };
   const ops = fc.array(
     fc.oneof(
       fc.record({ kind: fc.constant("begin" as const), part: fc.integer({ min: 1, max: 6 }) }),
@@ -189,7 +204,7 @@ describe("manifest properties", () => {
         part: fc.integer({ min: 1, max: 6 }),
         back: fc.integer({ min: 0, max: 3 }),
         length: fc.integer({ min: 1, max: MAX_BLOCK_BYTES }),
-        fill: fc.integer({ min: 0, max: 255 }),
+        etag: etagArb,
       }),
     ) as fc.Arbitrary<Op>,
     { maxLength: 60 },
@@ -199,6 +214,7 @@ describe("manifest properties", () => {
     fc.assert(
       fc.property(ops, (sequence) => {
         let manifest: Uint8Array = new Uint8Array(0);
+        let etags: readonly string[] = [];
         let nextSeq = 0;
         const begun = new Map<number, number[]>();
         const committed = new Map<number, number>();
@@ -217,28 +233,29 @@ describe("manifest properties", () => {
           const seqs = begun.get(op.part) ?? [];
           const seq = seqs[seqs.length - 1 - op.back] ?? nextSeq + 1;
           const before = manifest.slice();
-          const r = commitPart(manifest, op.part, seq, op.length, new Uint8Array(16).fill(op.fill));
+          const etagsBefore = [...etags];
+          const r = commitPart(manifest, etags, op.part, seq, op.length, op.etag);
           const latest = seqs[seqs.length - 1];
           const shouldApply = seq === latest && !committed.has(op.part);
           expect(r.applied).toBe(shouldApply);
           if (r.applied) {
             manifest = r.manifest;
+            etags = r.etags;
             committed.set(op.part, seq);
-            expect(readManifestEntry(manifest, op.part)).toEqual({
-              seq,
-              length: op.length,
-              md5: new Uint8Array(16).fill(op.fill),
-            });
+            expect(readManifestEntry(manifest, op.part)).toEqual({ seq, length: op.length });
+            expect(etags[op.part - 1]).toBe(op.etag);
           } else {
             expect(manifest).toEqual(before);
+            expect(etags).toEqual(etagsBefore);
           }
         }
         const highest = Math.max(0, ...begun.keys());
-        const assembled = assemblyParts(manifest, highest);
+        const assembled = assemblyParts(manifest, etags, highest);
         const allCommitted = Array.from({ length: highest }, (_, i) => i + 1).every((p) =>
           committed.has(p),
         );
         expect(assembled.ok).toBe(allCommitted);
+        if (assembled.ok) for (const p of assembled.parts) expect(p.etag).toBe(etags[p.part - 1]);
       }),
     );
   });

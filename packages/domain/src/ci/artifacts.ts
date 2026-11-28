@@ -15,7 +15,8 @@ export const BLOCK_LIST_MAX_BYTES = 1024 * 1024;
 /** R2's multipart part cap (verified, https://developers.cloudflare.com/r2/objects/upload-objects/#multipart-upload-details). */
 export const R2_MAX_PARTS = 10_000;
 export const MANIFEST_MAX_SEQ = 2 ** 32 - 1;
-export const MANIFEST_ENTRY_BYTES = 24;
+export const MANIFEST_ENTRY_BYTES = 8;
+export const MAX_PART_ETAG_LENGTH = 256;
 
 export type ParsedBlockId =
   | { readonly ok: true; readonly uuid: string; readonly index: number }
@@ -175,13 +176,13 @@ const isBase64Char = (c: number) => isAlphanumeric(c) || c === 0x2b || c === 0x2
 export interface ManifestEntry {
   readonly seq: number;
   readonly length: number;
-  readonly md5: Uint8Array;
 }
 
+/** A committed part as `complete` takes it: its number, length and the ETag R2 gave it. */
 export interface AssemblyPart {
   readonly part: number;
   readonly length: number;
-  readonly md5: Uint8Array;
+  readonly etag: string;
 }
 
 export type BeganPart =
@@ -189,7 +190,12 @@ export type BeganPart =
   | { readonly ok: false; readonly code: "seq_exhausted" };
 
 export type CommittedPart =
-  | { readonly applied: true; readonly manifest: Uint8Array }
+  | {
+      readonly applied: true;
+      readonly manifest: Uint8Array;
+      /** Part n's ETag at index n − 1; parts with none recorded hold "". */
+      readonly etags: readonly string[];
+    }
   | { readonly applied: false };
 
 export type AssemblyResult =
@@ -206,11 +212,7 @@ export function readManifestEntry(manifest: Uint8Array, part: number): ManifestE
   const offset = (part - 1) * MANIFEST_ENTRY_BYTES;
   if (offset + MANIFEST_ENTRY_BYTES > manifest.length) return null;
   const view = new DataView(manifest.buffer, manifest.byteOffset + offset, MANIFEST_ENTRY_BYTES);
-  return {
-    seq: view.getUint32(0),
-    length: view.getUint32(4),
-    md5: manifest.slice(offset + 8, offset + MANIFEST_ENTRY_BYTES),
-  };
+  return { seq: view.getUint32(0), length: view.getUint32(4) };
 }
 
 export function encodeManifest(entries: readonly ManifestEntry[]): Uint8Array {
@@ -243,42 +245,64 @@ export function beginPart(manifest: Uint8Array, part: number, nextSeq: number): 
   const seq = nextSeq + 1;
   const next = new Uint8Array(Math.max(manifest.length, part * MANIFEST_ENTRY_BYTES));
   next.set(manifest);
-  writeEntry(next, part, { seq, length: 0, md5: new Uint8Array(16) });
+  writeEntry(next, part, { seq, length: 0 });
   return { ok: true, manifest: next, seq };
 }
 
+const PRINTABLE_ASCII = /^[\x20-\x7e]+$/;
+
 /**
- * Records a stored block, only while `seq` is the part's latest Begin and
- * the entry is still pending; otherwise nothing changes. The input manifest
- * is not modified.
+ * Records a stored block and the ETag R2 returned for it, as given (`complete`
+ * wants it back verbatim), only while `seq` is the part's latest Begin and
+ * the entry is still pending; otherwise nothing changes. The ETag must be 1
+ * to {@link MAX_PART_ETAG_LENGTH} printable ASCII characters. The inputs are
+ * not modified.
  */
 export function commitPart(
   manifest: Uint8Array,
+  etags: readonly string[],
   part: number,
   seq: number,
   length: number,
-  md5: Uint8Array,
+  etag: string,
 ): CommittedPart {
   assertPart(part);
   if (!Number.isInteger(length) || length < 1 || length > MAX_BLOCK_BYTES) {
     throw new RangeError(`block length ${length} out of range`);
   }
-  if (md5.length !== 16) throw new RangeError("an MD5 is 16 bytes");
+  if (
+    typeof etag !== "string" ||
+    etag.length > MAX_PART_ETAG_LENGTH ||
+    !PRINTABLE_ASCII.test(etag)
+  ) {
+    throw new RangeError("a part ETag is 1 to 256 printable ASCII characters");
+  }
   const entry = readManifestEntry(manifest, part);
   if (!entry || seq < 1 || entry.seq !== seq || entry.length !== 0) return { applied: false };
   const next = manifest.slice();
-  writeEntry(next, part, { seq, length, md5 });
-  return { applied: true, manifest: next };
+  writeEntry(next, part, { seq, length });
+  const nextEtags = Array.from({ length: Math.max(etags.length, part) }, (_, i) => etags[i] ?? "");
+  nextEtags[part - 1] = etag;
+  return { applied: true, manifest: next, etags: nextEtags };
 }
 
-/** Parts 1..n for completing the upload, refused at the first never-begun or pending one. */
-export function assemblyParts(manifest: Uint8Array, n: number): AssemblyResult {
+/**
+ * Parts 1..n for completing the upload, refused at the first never-begun or
+ * pending one, or a committed one whose ETag was not recorded.
+ */
+export function assemblyParts(
+  manifest: Uint8Array,
+  etags: readonly string[],
+  n: number,
+): AssemblyResult {
   const parts: AssemblyPart[] = [];
   for (let part = 1; part <= n; part++) {
     const entry = readManifestEntry(manifest, part);
     if (!entry || entry.seq === 0) return { ok: false, code: "missing", part };
     if (entry.length === 0) return { ok: false, code: "pending", part };
-    parts.push({ part, length: entry.length, md5: entry.md5 });
+    const etag = etags[part - 1];
+    if (!etag) return { ok: false, code: "missing", part };
+    parts.push({ part, length: entry.length, etag });
   }
   return { ok: true, parts };
 }
@@ -313,5 +337,4 @@ function writeEntry(manifest: Uint8Array, part: number, entry: ManifestEntry): v
   const view = new DataView(manifest.buffer, manifest.byteOffset + offset, MANIFEST_ENTRY_BYTES);
   view.setUint32(0, entry.seq);
   view.setUint32(4, entry.length);
-  manifest.set(entry.md5.subarray(0, 16), offset + 8);
 }

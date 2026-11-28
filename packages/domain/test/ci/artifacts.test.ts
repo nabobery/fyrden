@@ -25,7 +25,7 @@ const list = (ids: readonly string[], tag = "Latest") =>
     .map((id) => `<${tag}>${id}</${tag}>`)
     .join("")}</BlockList>`;
 const ids = (n: number, uuid = UUID) => Array.from({ length: n }, (_, i) => encodeBlockId(uuid, i));
-const md5 = (fill: number) => new Uint8Array(16).fill(fill);
+const etag = (n: number) => `opaque-etag-${n}_AbC-0123`;
 
 describe("parseBlockId", () => {
   it("reads the ids the stock client sent in the spike: base64 of a UUID and a 12-digit index", () => {
@@ -258,17 +258,16 @@ describe("parseBlockList", () => {
 });
 
 describe("the part manifest", () => {
-  it("lays out 24 bytes a part: seq and length big-endian, then the MD5", () => {
-    expect(MANIFEST_ENTRY_BYTES).toBe(24);
+  it("lays out 8 bytes a part: seq and length, big-endian", () => {
+    expect(MANIFEST_ENTRY_BYTES).toBe(8);
     const bytes = encodeManifest([
-      { seq: 0x01020304, length: 0x00800000, md5: md5(0xab) },
-      { seq: 7, length: 0, md5: md5(0) },
+      { seq: 0x01020304, length: 0x00800000 },
+      { seq: 7, length: 0 },
     ]);
-    expect(bytes).toHaveLength(48);
+    expect(bytes).toHaveLength(16);
     expect([...bytes.subarray(0, 8)]).toEqual([1, 2, 3, 4, 0, 0x80, 0, 0]);
-    expect([...bytes.subarray(8, 24)]).toEqual(Array(16).fill(0xab));
-    expect([...bytes.subarray(24, 32)]).toEqual([0, 0, 0, 7, 0, 0, 0, 0]);
-    expect(readManifestEntry(bytes, 2)).toEqual({ seq: 7, length: 0, md5: md5(0) });
+    expect([...bytes.subarray(8, 16)]).toEqual([0, 0, 0, 7, 0, 0, 0, 0]);
+    expect(readManifestEntry(bytes, 2)).toEqual({ seq: 7, length: 0 });
     expect(readManifestEntry(bytes, 3)).toBeNull();
     expect(readManifestEntry(bytes, 0)).toBeNull();
   });
@@ -278,20 +277,39 @@ describe("the part manifest", () => {
     expect(begun.ok).toBe(true);
     if (!begun.ok) return;
     expect(begun.seq).toBe(1);
-    expect(begun.manifest).toHaveLength(72);
-    expect(readManifestEntry(begun.manifest, 3)).toEqual({ seq: 1, length: 0, md5: md5(0) });
-    expect(readManifestEntry(begun.manifest, 1)).toEqual({ seq: 0, length: 0, md5: md5(0) });
-    expect(commitPart(begun.manifest, 1, 0, 10, md5(1))).toEqual({ applied: false });
+    expect(begun.manifest).toHaveLength(24);
+    expect(readManifestEntry(begun.manifest, 3)).toEqual({ seq: 1, length: 0 });
+    expect(readManifestEntry(begun.manifest, 1)).toEqual({ seq: 0, length: 0 });
+    expect(commitPart(begun.manifest, [], 1, 0, 10, etag(1))).toEqual({ applied: false });
+  });
+
+  it("a Commit records the ETag R2 returned at the part's index, as given", () => {
+    const begun = beginPart(new Uint8Array(0), 3, 0);
+    if (!begun.ok) throw new Error("begin refused");
+    const opaque = 'AbC-_+/=~ "quoted" 0123';
+    const c = commitPart(begun.manifest, [], 3, begun.seq, 10, opaque);
+    expect(c).toEqual({
+      applied: true,
+      manifest: expect.any(Uint8Array),
+      etags: ["", "", opaque],
+    });
+    if (!c.applied) return;
+    expect(readManifestEntry(c.manifest, 3)).toEqual({ seq: 1, length: 10 });
   });
 
   it("a Begin makes a committed entry pending again", () => {
     const first = beginPart(new Uint8Array(0), 1, 0);
     if (!first.ok) throw new Error("begin refused");
-    const committed = commitPart(first.manifest, 1, first.seq, 5 * MIB, md5(9));
+    const committed = commitPart(first.manifest, [], 1, first.seq, 5 * MIB, etag(9));
     if (!committed.applied) throw new Error("commit refused");
     const again = beginPart(committed.manifest, 1, first.seq);
     if (!again.ok) throw new Error("begin refused");
-    expect(readManifestEntry(again.manifest, 1)).toEqual({ seq: 2, length: 0, md5: md5(0) });
+    expect(readManifestEntry(again.manifest, 1)).toEqual({ seq: 2, length: 0 });
+    expect(assemblyParts(again.manifest, committed.etags, 1)).toEqual({
+      ok: false,
+      code: "pending",
+      part: 1,
+    });
   });
 
   it("a Commit of an older seq, or to an entry not pending, does not apply", () => {
@@ -299,13 +317,18 @@ describe("the part manifest", () => {
     if (!one.ok) throw new Error("begin refused");
     const two = beginPart(one.manifest, 1, one.seq);
     if (!two.ok) throw new Error("begin refused");
-    expect(commitPart(two.manifest, 1, one.seq, 10, md5(1))).toEqual({ applied: false });
-    const applied = commitPart(two.manifest, 1, two.seq, 10, md5(2));
+    expect(commitPart(two.manifest, [], 1, one.seq, 10, etag(1))).toEqual({ applied: false });
+    const applied = commitPart(two.manifest, [], 1, two.seq, 10, etag(2));
     expect(applied.applied).toBe(true);
     if (!applied.applied) return;
-    expect(readManifestEntry(applied.manifest, 1)).toEqual({ seq: 2, length: 10, md5: md5(2) });
-    expect(commitPart(applied.manifest, 1, two.seq, 11, md5(3))).toEqual({ applied: false });
-    expect(commitPart(applied.manifest, 2, two.seq, 11, md5(3))).toEqual({ applied: false });
+    expect(readManifestEntry(applied.manifest, 1)).toEqual({ seq: 2, length: 10 });
+    expect(applied.etags).toEqual([etag(2)]);
+    expect(commitPart(applied.manifest, applied.etags, 1, two.seq, 11, etag(3))).toEqual({
+      applied: false,
+    });
+    expect(commitPart(applied.manifest, applied.etags, 2, two.seq, 11, etag(3))).toEqual({
+      applied: false,
+    });
   });
 
   it("refuses a Begin once next_seq is at 2^32 − 1", () => {
@@ -318,8 +341,9 @@ describe("the part manifest", () => {
     });
   });
 
-  it("assembly lists committed parts and refuses a pending or missing one", () => {
+  it("assembly lists committed parts with their ETags and refuses a pending or missing one", () => {
     let manifest: Uint8Array = new Uint8Array(0);
+    let etags: readonly string[] = [];
     let seq = 0;
     for (const part of [1, 2, 3]) {
       const begun = beginPart(manifest, part, seq);
@@ -327,36 +351,43 @@ describe("the part manifest", () => {
       seq = begun.seq;
       manifest = begun.manifest;
       if (part !== 2) {
-        const c = commitPart(manifest, part, seq, part * 100, md5(part));
+        const c = commitPart(manifest, etags, part, seq, part * 100, etag(part));
         if (!c.applied) throw new Error("commit refused");
         manifest = c.manifest;
+        etags = c.etags;
       }
     }
-    expect(assemblyParts(manifest, 1)).toEqual({
+    expect(assemblyParts(manifest, etags, 1)).toEqual({
       ok: true,
-      parts: [{ part: 1, length: 100, md5: md5(1) }],
+      parts: [{ part: 1, length: 100, etag: etag(1) }],
     });
-    expect(assemblyParts(manifest, 3)).toEqual({ ok: false, code: "pending", part: 2 });
-    expect(assemblyParts(manifest, 4)).toEqual({ ok: false, code: "pending", part: 2 });
-    const c = commitPart(manifest, 2, 2, 200, md5(2));
+    expect(assemblyParts(manifest, etags, 3)).toEqual({ ok: false, code: "pending", part: 2 });
+    expect(assemblyParts(manifest, etags, 4)).toEqual({ ok: false, code: "pending", part: 2 });
+    const c = commitPart(manifest, etags, 2, 2, 200, etag(2));
     if (!c.applied) throw new Error("commit refused");
-    expect(assemblyParts(c.manifest, 3)).toEqual({
+    expect(assemblyParts(c.manifest, c.etags, 3)).toEqual({
       ok: true,
-      parts: [1, 2, 3].map((part) => ({ part, length: part * 100, md5: md5(part) })),
+      parts: [1, 2, 3].map((part) => ({ part, length: part * 100, etag: etag(part) })),
     });
-    expect(assemblyParts(c.manifest, 4)).toEqual({ ok: false, code: "missing", part: 4 });
-    expect(assemblyParts(c.manifest, 0)).toEqual({ ok: true, parts: [] });
+    expect(assemblyParts(c.manifest, c.etags, 4)).toEqual({ ok: false, code: "missing", part: 4 });
+    expect(assemblyParts(c.manifest, c.etags, 0)).toEqual({ ok: true, parts: [] });
+    expect(assemblyParts(c.manifest, [], 1)).toEqual({ ok: false, code: "missing", part: 1 });
   });
 
-  it("rejects a part number, length or MD5 outside the codec's range", () => {
+  it("rejects a part number, length or ETag outside the codec's range", () => {
     expect(() => beginPart(new Uint8Array(0), 0, 0)).toThrow(RangeError);
     expect(() => beginPart(new Uint8Array(0), 1.5, 0)).toThrow(RangeError);
     expect(() => beginPart(new Uint8Array(0), 10_001, 0)).toThrow(RangeError);
     const begun = beginPart(new Uint8Array(0), 1, 0);
     if (!begun.ok) throw new Error("begin refused");
-    expect(() => commitPart(begun.manifest, 1, 1, 0, md5(1))).toThrow(RangeError);
-    expect(() => commitPart(begun.manifest, 1, 1, MAX_BLOCK_BYTES + 1, md5(1))).toThrow(RangeError);
-    expect(() => commitPart(begun.manifest, 1, 1, 1, new Uint8Array(15))).toThrow(RangeError);
+    const commit = (length: number, tag: string) =>
+      commitPart(begun.manifest, [], 1, 1, length, tag);
+    expect(() => commit(0, etag(1))).toThrow(RangeError);
+    expect(() => commit(MAX_BLOCK_BYTES + 1, etag(1))).toThrow(RangeError);
+    for (const bad of ["", "x".repeat(257), "tab\there", "new\nline", "\u0007", "é", "\u007f"])
+      expect(() => commit(1, bad), JSON.stringify(bad)).toThrow(RangeError);
+    expect(commit(1, "x".repeat(256)).applied).toBe(true);
+    expect(commit(1, " ~").applied).toBe(true);
   });
 });
 
