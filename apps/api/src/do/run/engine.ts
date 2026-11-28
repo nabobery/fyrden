@@ -16,6 +16,7 @@ import {
   evaluateJobCondition,
   expandJob,
   exprObject,
+  failedHard,
   failFastVictims,
   type InstanceConclusion,
   type InstanceEvent,
@@ -542,6 +543,7 @@ export class RunEngine {
   }
 
   #failFast(row: InstanceRow): void {
+    if (!failedHard(this.#stateOf(row))) return;
     const node = this.node(row.attempt, row.job_key);
     if (!node || node.fail_fast === 0) return;
     const siblings = this.instances(row.attempt, row.job_key);
