@@ -1,0 +1,11 @@
+name: uses-runner-forms
+on: push
+jobs:
+  forms:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: self:octo/tools@v1
+      - uses: github.com/actions/checkout@v4
+      - uses: builtin:checkout
+      - uses: $/.github/actions/local
+      - uses: octo/..@v1

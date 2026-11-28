@@ -22,6 +22,7 @@ import triggerFiltersIgnore from "./expected/trigger-filters-ignore.js";
 import unsupportedFeature from "./expected/unsupported-feature.js";
 import usesAbsoluteGithub from "./expected/uses-absolute-github.js";
 import usesAbsoluteOther from "./expected/uses-absolute-other.js";
+import usesRunnerForms from "./expected/uses-runner-forms.js";
 import type { CorpusCase, ElsewhereProof, FeatureRef } from "./types.js";
 
 /** Every case, in the order the runner tier runs them. */
@@ -46,6 +47,7 @@ export const CASES: readonly CorpusCase[] = [
   nestedReference,
   usesAbsoluteGithub,
   usesAbsoluteOther,
+  usesRunnerForms,
   triggerFilters,
   triggerFiltersIgnore,
   jobFields,
