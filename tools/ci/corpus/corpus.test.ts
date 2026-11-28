@@ -459,6 +459,7 @@ async function logText(repo: string, runId: string, jobId: number): Promise<stri
       ...(cursor && { cursor }),
     });
     for (const row of page.rows) if ("c" in row) rows.push(row.c);
+    if (page.next_cursor === cursor) break;
     cursor = page.next_cursor;
   } while (cursor);
   return rows;
@@ -491,7 +492,17 @@ describe.skipIf(CAPACITY).each(runnerCases.map((c) => [c.id, c] as const))(
         expected.errors ?? [],
       );
 
-      const { jobs } = await target.api.call("actions.runs.jobs.list", scope);
+      // A completed task's last upload can still be stored after the runner exits, turning
+      // `log_complete` from false to true: the logs are read only once each is whole, so a partial
+      // log cannot pass the `never` and secret checks.
+      const jobs = await eventually(`${id}: every job's log closed`, async () => {
+        const listed = (await target.api.call("actions.runs.jobs.list", scope)).jobs;
+        const open = listed.some((j) => j.conclusion !== "skipped" && j.log_complete !== true);
+        return open ? undefined : listed;
+      });
+      for (const job of jobs)
+        if (job.conclusion !== "skipped")
+          expect(job.log_complete, `${job.name}: log complete`).toBe(true);
       expect(jobs.map((j) => j.name).sort()).toEqual(Object.keys(expected.jobs).sort());
       expect(Object.fromEntries(jobs.map((j) => [j.name, j.conclusion]))).toEqual(
         Object.fromEntries(Object.entries(expected.jobs).map(([name, j]) => [name, j.conclusion])),
