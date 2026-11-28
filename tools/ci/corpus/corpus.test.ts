@@ -105,9 +105,15 @@ async function localTarget(): Promise<Target> {
     vars: { FYRDEN_CI_RUNNERS: "on", FYRDEN_CI_MAX_JOB_MINUTES: "10" },
     ...(LINUX && { listen: "0.0.0.0" }),
   });
-  const owner = await forge.user(`corpus${nonce}`);
   const org = `corpusorg${nonce}`;
-  await forge.admin.api.call("admin.orgs.create", { login: org, admin: owner.handle });
+  let owner: Awaited<ReturnType<Forge["user"]>>;
+  try {
+    owner = await forge.user(`corpus${nonce}`);
+    await forge.admin.api.call("admin.orgs.create", { login: org, admin: owner.handle });
+  } catch (error) {
+    await forge.stop().catch(() => undefined);
+    throw error;
+  }
   return {
     origin: forge.origin,
     instance: `http://${HOST}:${forge.port}`,
