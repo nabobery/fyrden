@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ChecksSummary } from "../app/components/pull-checks.js";
+import { CheckRow, ChecksSummary } from "../app/components/pull-checks.js";
 import PullChecks, { loader } from "../app/routes/repo.pull.checks.js";
 import { json, ORIGIN } from "./helpers/context.js";
 import { api, pathOf, pullRequest } from "./helpers/pulls.js";
@@ -234,5 +234,37 @@ describe("the conversation's checks box", () => {
     };
     expect(draw(empty, empty)).toBe("");
     expect(draw({ state: "unavailable" }, empty)).toContain("could not be read");
+  });
+});
+
+describe("a check's row", () => {
+  const draw = (check: ReturnType<typeof checkRun>) =>
+    renderPage(
+      () => (
+        <ul>
+          <CheckRow check={check as never} owner="ada" repo="demo" required={null} />
+        </ul>
+      ),
+      "/",
+      {},
+    ).replaceAll("<!-- -->", "");
+
+  it("names no attempt when two workflows' jobs of one name each started it once", () => {
+    const html = draw(
+      checkRun("test", { attempt: 2, run: { id: RUN, run_attempt: 1, job_id: 3 } }),
+    );
+    expect(html).toContain(">test<");
+    expect(html).not.toContain("attempt");
+  });
+
+  it("names the attempt of a run that was re-run", () => {
+    const html = draw(
+      checkRun("test", { attempt: 2, run: { id: RUN, run_attempt: 2, job_id: 3 } }),
+    );
+    expect(html).toContain('<span class="muted">attempt 2</span>');
+  });
+
+  it("names no attempt for a run that is no longer kept", () => {
+    expect(draw(checkRun("test", { attempt: 3, run: null }))).not.toContain("attempt");
   });
 });

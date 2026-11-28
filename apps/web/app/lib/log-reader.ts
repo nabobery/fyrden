@@ -313,6 +313,25 @@ export class LogReader {
 }
 
 /**
+ * What the viewer says of `line`, a row a jump waits for: null once it is
+ * stored, past the end, or stopped by a refusal the page already names.
+ */
+export function lineWaitWords(
+  reader: LogReader,
+  store: LogStore,
+  line: number | null,
+): string | null {
+  if (line === null || store.row(line) !== undefined) return null;
+  if ((reader.answered && line >= store.length) || (store.closed && line >= store.durable))
+    return null;
+  const retry = reader.retryAfterMs();
+  if (reader.refusal && retry === null) return null;
+  return reader.waitMs() > 0 || (retry ?? 0) > 0
+    ? `Line ${line + 1} loads once the viewer may read again.`
+    : `Loading line ${line + 1}.`;
+}
+
+/**
  * Reads the rows `ranges` names, page after page, starting `settleMs` after
  * the call; when the reader cannot read now, it goes on once the minute's
  * share allows or once any request settles. Returns the stop.

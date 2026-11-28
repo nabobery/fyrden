@@ -46,7 +46,9 @@ export function CheckRow({
       <RunState status={check.status} conclusion={check.conclusion} />
       {target ? <Link to={target}>{check.name}</Link> : <span>{check.name}</span>}
       {required && isRequired(check.name, CI_SOURCE, required) && <RequiredBadge />}
-      {check.attempt > 1 && <span className="muted">attempt {check.attempt}</span>}
+      {check.run !== null && check.run.run_attempt > 1 && (
+        <span className="muted">attempt {check.run.run_attempt}</span>
+      )}
     </li>
   );
 }

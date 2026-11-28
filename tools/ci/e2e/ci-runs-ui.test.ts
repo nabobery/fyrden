@@ -907,6 +907,46 @@ describe("the log viewer", () => {
     await finishTask(stack.origin, played, live.taskId, 1, [step(4, 1, 0, 400)]);
   });
 
+  it("says a line a link asked for is loading until its rows arrive", async () => {
+    await visit(page, `${runs()}/runs/${big.runId}/job/${big.jobId}`);
+    await see(region()).toContainText("line 1 ===");
+    const loading = page.getByRole("status").filter({ hasText: "Loading line 98000." });
+    const reads = await holdReads();
+    try {
+      await page.evaluate("location.hash = '#L98000'");
+      await reads.reading;
+      await see(loading).toBeVisible();
+      await accessible("log viewer, a line loading");
+    } finally {
+      await reads.release();
+    }
+    await see(page.locator("#L98000")).toBeInViewport({ timeout: 30_000 });
+    await see(loading).toHaveCount(0);
+  });
+
+  it("says why live updates stopped: for today only when the day's share is spent", async () => {
+    const { live, played } = await liveTask(100);
+    let refused = "log_viewers_unavailable";
+    await page.route(`**/job/${live.jobId}/live`, (route) =>
+      route.fulfill({ json: { refused }, headers: { "Cache-Control": "no-store" } }),
+    );
+    try {
+      await visit(page, `${runs()}/runs/${live.runId}/job/${live.jobId}`);
+      const stopped = page.locator(".log-tools .muted");
+      await see(stopped).toHaveText(
+        "Live updates are not available on this deployment right now. Resume",
+        { timeout: 30_000 },
+      );
+      await accessible("log viewer, live updates unavailable");
+      refused = "log_viewers_spent";
+      await stopped.getByRole("button", { name: "Resume" }).click();
+      await see(stopped).toHaveText("Live updates stopped for today on this deployment. Resume");
+    } finally {
+      await page.unrouteAll({ behavior: "wait" });
+    }
+    await finishTask(stack.origin, played, live.taskId, 1, [step(4, 1, 0, 100)]);
+  });
+
   it("stays on a line near the end that a link opened, as new rows arrive", async () => {
     const live = await takenRun();
     const played = runner as PlayedRunner;
@@ -1129,18 +1169,29 @@ describe("a pull request's checks", () => {
     const runId = await startRun(".github/workflows/ci.yml", WORKFLOW, pull.head.sha);
     await runJob(runId, "build", "failure");
     await finished(runId);
-    await eventually("the head's checks", async () => {
-      const checks = await rest<{ check_runs: { name: string }[] }>(
+    const lint = await startRun(
+      ".github/workflows/lint.yml",
+      WORKFLOW.replace("name: ci", "name: lint"),
+      pull.head.sha,
+    );
+    await runJob(lint, "build", "failure");
+    await finished(lint);
+    await eventually("the head's checks, build started by both workflows", async () => {
+      const checks = await rest<{ check_runs: { name: string; attempt: number }[] }>(
         "GET",
         `/repos/${org}/${name}/commits/${pull.head.sha}/check-runs`,
       );
-      return checks.check_runs.length >= 2 ? checks : undefined;
+      return checks.check_runs.length >= 2 &&
+        checks.check_runs.find((c) => c.name === "build")?.attempt === 2
+        ? checks
+        : undefined;
     });
     await visit(page, `${stack.origin}/${org}/${name}/pull/${pull.number}`);
     const box = page
       .getByRole("region", { name: "Checks" })
       .or(page.locator("section").filter({ has: page.getByRole("heading", { name: "Checks" }) }));
     await see(box.first()).toContainText("failing");
+    await see(box.first()).not.toContainText("attempt");
     await accessible("pull request with checks");
     await page
       .getByRole("navigation", { name: "Pull request" })
@@ -1148,7 +1199,8 @@ describe("a pull request's checks", () => {
       .click();
     await see(page.getByRole("heading", { name: "Check runs" })).toBeVisible();
     const build = page.getByRole("link", { name: "build" });
-    await see(build).toHaveAttribute("href", new RegExp(`/actions/runs/${runId}/job/\\d+$`));
+    await see(build).toHaveAttribute("href", new RegExp(`/actions/runs/${lint}/job/\\d+$`));
+    await see(page.getByRole("main")).not.toContainText(/attempt \d/);
     await accessible("pull request checks tab");
     for (const width of [375, 320]) {
       await page.setViewportSize({ width, height: 800 });
