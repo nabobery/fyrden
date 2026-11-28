@@ -177,12 +177,13 @@ let failed = "";
 let logged = "";
 let loggedJob = 0;
 
+const PRINT_LABEL = "runs-ui-print";
 const PRINT = [
   "name: print",
   "on: push",
   "jobs:",
   "  print:",
-  "    runs-on: ubuntu-latest",
+  `    runs-on: ${PRINT_LABEL}`,
   "    steps:",
   "      - run: ./print.sh",
 ].join("\n");
@@ -253,7 +254,7 @@ const step = (stage: number, result: number, logIndex: number, logLength: number
 
 async function takenRun(): Promise<{ runId: string; jobId: number; taskId: number }> {
   const runId = await startRun(".github/workflows/print.yml", PRINT);
-  runner ??= await registerRunner(stack.origin, stack.token, org);
+  runner ??= await registerRunner(stack.origin, stack.token, org, [PRINT_LABEL]);
   const task = await fetchTask(stack.origin, runner);
   const jobId = (
     await rest<{ jobs: Job[] }>("GET", `/repos/${org}/${name}/actions/runs/${runId}/jobs`)
