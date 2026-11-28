@@ -82,6 +82,14 @@ import type { DoMigration } from "@fyrden/adapters-cloudflare/migrations";
  *   checks again. A run from before is set to 0, so the first it sees does
  *   (it may have missed a restore). Check rows parked as `unknown_attempt`
  *   (an attempt a restore lost) are sent again.
+ *
+ * v12 (the runtime token):
+ * - `ci_tasks.token_reserve`: 1 when the task was recorded with a runtime
+ *   token (its log masks keep a slot for it beside its 8 job tokens); NULL
+ *   for a task recorded before, which never gets one.
+ *   `runtime_iat`, `runtime_exp` (seconds, as signed) and `runtime_kid`: the
+ *   token's claims and the CI master key it is signed under, set once with
+ *   the row, so every offer of the task signs the same token.
  */
 export const runSchema: readonly DoMigration[] = [
   {
@@ -474,6 +482,16 @@ export const runSchema: readonly DoMigration[] = [
       UPDATE runs SET repo_epoch = 0;
       UPDATE run_checks SET parked = NULL, check_attempt = NULL, rev = rev + 1
         WHERE parked = 'unknown_attempt';
+    `,
+  },
+  {
+    version: 12,
+    name: "ci_runtime_token",
+    sql: `
+      ALTER TABLE ci_tasks ADD COLUMN runtime_iat INTEGER;
+      ALTER TABLE ci_tasks ADD COLUMN runtime_exp INTEGER;
+      ALTER TABLE ci_tasks ADD COLUMN runtime_kid TEXT;
+      ALTER TABLE ci_tasks ADD COLUMN token_reserve INTEGER;
     `,
   },
 ];

@@ -85,7 +85,7 @@ CREATE TABLE ci_tasks (
         task INTEGER NOT NULL,
         runner_id INTEGER NOT NULL,
         confirmed_at INTEGER
-      ) STRICT;
+      , runtime_iat INTEGER, runtime_exp INTEGER, runtime_kid TEXT, token_reserve INTEGER) STRICT;
 CREATE TABLE jobs (
         job_id TEXT PRIMARY KEY,
         kind TEXT NOT NULL,

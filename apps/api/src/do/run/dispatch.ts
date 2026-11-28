@@ -7,6 +7,7 @@ import type {
   SecretReferences,
 } from "@fyrden/domain/ci";
 import { SHOWN_HANDLE } from "../../accounts/handles.js";
+import { type RuntimeTokenClaims, runtimeToken } from "../../ci/artifacts/runtime-token.js";
 import { ciSecretKeys } from "../../ci/envelope.js";
 import { tookItsTask } from "../../runner/access.js";
 import type { ConnectCode } from "../../runner/connect.js";
@@ -29,7 +30,7 @@ import { EPHEMERAL_REPORT_MS } from "../../runner/registry.js";
 import { tokenStore } from "../../services.js";
 import type { AssignAnswer, TaskAnswer, TaskRef } from "../RunDO.js";
 import type { InstanceRow, RunEngine, RunRow } from "./engine.js";
-import type { SecretMasksAnswer } from "./logs.js";
+import type { AddMaskAnswer, SecretMasksAnswer, TokenReserve } from "./logs.js";
 import {
   deliveryMemory,
   oversizeError,
@@ -66,9 +67,10 @@ export type AssignTaskAnswer =
        * is assigned or minted, or, when the key went while the token was masked, with that
        * token revoked; either way the offer stands, to be made again once there is a key.
        * `masks_unreadable`: there is a key, but the task's stored masks do not open (their key
-       * gone from the keyring): refused before a token is minted, or, when the keys changed
-       * while the token was masked, with that token revoked; the offer and its earlier tokens
-       * stand, and the runner may be given other work.
+       * gone from the keyring), or the key its runtime token is signed under is gone: refused
+       * before a token is minted, or, when the keys changed while the token was masked, with
+       * that token revoked; the offer and its earlier tokens stand, and the runner may be given
+       * other work.
        * `secrets_unreachable`: the repository's account object did not answer for the job's
        * secrets, or the run object had no memory to read them now: refused before anything is
        * assigned or minted; the offer stands, to be made again.
@@ -130,6 +132,10 @@ export interface DispatchHooks {
   beforeTokenRotation?: () => Promise<void> | void;
   /** Before the minted token is registered to be masked in the task's log. */
   beforeTokenMask?: () => Promise<void> | void;
+  /** After the task's runtime claims are chosen, before the liveness check and the insert that records the task. */
+  beforeTaskInsert?: () => Promise<void> | void;
+  /** After the job token is minted, before the task's runtime token is registered to be masked. */
+  beforeRuntimeTokenMask?: () => Promise<void> | void;
   /** When a report arrives, before anything is decoded or written. */
   beforeReport?: () => Promise<void> | void;
   /** After ownership is checked, before the final liveness check and answer. */
@@ -272,6 +278,10 @@ const RECOVERY_PAGE = 100;
 const JOB_TOKEN_GRACE_MS = 10 * 60_000;
 /** And never lives longer than this (GitHub's ceiling for a self-hosted job's token). */
 const JOB_TOKEN_MAX_MS = 24 * 60 * 60_000;
+
+/** How long a job token lives, and a task's runtime token from its first assignment. */
+const jobTokenTtlMs = (timeoutMinutes: number): number =>
+  Math.min(timeoutMinutes * 60_000 + JOB_TOKEN_GRACE_MS, JOB_TOKEN_MAX_MS);
 /**
  * While the run has jobs in the dispatch index, it checks them again this
  * often, so a change nothing tells it of (its repository moving to another
@@ -314,6 +324,16 @@ interface OfferRow {
   superseded_at: number | null;
   minted: number;
 }
+
+interface RuntimeTokenRow {
+  token_reserve: number | null;
+  runtime_iat: number | null;
+  runtime_exp: number | null;
+  runtime_kid: string | null;
+}
+
+const RUNTIME_TOKEN_ROW_SQL =
+  "SELECT token_reserve, runtime_iat, runtime_exp, runtime_kid FROM ci_tasks WHERE wire_id = ?";
 
 interface MapRow {
   wire_id: number;
@@ -392,7 +412,8 @@ export class RunDispatch {
     // Without a CI master key no mask can be sealed: refused before the job is assigned or a
     // token minted, so the job stays queued and an earlier answer's token stays valid.
     const keys = await ciSecretKeys(host.env);
-    if (!keys.current) {
+    const signingKey = keys.current;
+    if (!signingKey) {
       host.log.warn("task withheld: there is no CI master key to seal its masks", {
         taskId: wireId,
         jobId,
@@ -447,14 +468,44 @@ export class RunDispatch {
     if (!assigned.ok) return { refused: assigned.code };
     const ref = assigned.task;
     held.unrecorded = ref;
+    // The task's runtime token is settled before anything is recorded, since the insert that
+    // records it never changes a row it finds: a re-offer keeps its recorded claims and key, a
+    // task recorded before runtime tokens never gets one, and a first offer takes fresh claims
+    // under the current key.
+    const earlierRow = host.engine.rows<RuntimeTokenRow>(RUNTIME_TOKEN_ROW_SQL, wireId)[0];
+    const reserve: TokenReserve = earlierRow
+      ? earlierRow.token_reserve === 1
+        ? 1
+        : null
+      : run
+        ? 1
+        : null;
+    const issuedAt = host.now();
+    const fresh = {
+      iat: Math.floor(issuedAt / 1000),
+      exp: Math.floor((issuedAt + jobTokenTtlMs(assigned.timeoutMinutes)) / 1000),
+      kid: signingKey.id,
+    };
     // A task out of token masks is never given another: refused before anything is written or
     // minted. Overlapping re-offers can both pass this; registering the token decides.
     if (host.jobTokensFull(ref.task)) return this.#tokensFull(wireId, ref);
     // A re-offer whose stored tokens do not open could not mask a new one: refused before anything
     // is written or minted, so its earlier token stays valid. Registering the token checks again,
     // for keys that change in between.
-    if (assigned.tokenScopes.length > 0 && !(await host.jobTokenMasksOpen(ref.task))) {
+    if (
+      (assigned.tokenScopes.length > 0 || reserve === 1) &&
+      !(await host.jobTokenMasksOpen(ref.task))
+    ) {
       host.log.warn("task withheld: its stored masks do not open", {
+        taskId: wireId,
+        task: ref.task,
+      });
+      return { refused: "masks_unreadable" };
+    }
+    // Every offer of a task carries the same runtime token, signed under its recorded key: with
+    // that key gone, none can be signed, and none other is.
+    if (earlierRow && reserve === 1 && !keys.byId.has(earlierRow.runtime_kid ?? "")) {
+      host.log.warn("task withheld: its runtime token's key is gone from the keyring", {
         taskId: wireId,
         task: ref.task,
       });
@@ -507,17 +558,28 @@ export class RunDispatch {
     // Checked last before the record: a task that ended (a failing attempt of the same offer ended
     // it) is not recorded. The directory decides between this record and a failing attempt's end
     // of the offer (`RECORD_TASK_SQL`, `#deliveryFailed`).
+    await host.hooks.beforeTaskInsert?.();
     if (!host.taskLive(ref)) return { refused: "task_finished" };
-    host.tx(() =>
+    // Read back in the insert's transaction: an overlapping offer of this task whose insert won
+    // recorded its own claims, and every offer signs only what is recorded.
+    const persisted = host.tx(() => {
       host.engine.exec(
-        `INSERT INTO ci_tasks (wire_id, job_id, task, runner_id) VALUES (?, ?, ?, ?)
+        `INSERT INTO ci_tasks (wire_id, job_id, task, runner_id, token_reserve, runtime_iat,
+           runtime_exp, runtime_kid)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (wire_id) DO NOTHING`,
         wireId,
         ref.jobId,
         ref.task,
         runnerId,
-      ),
-    );
+        reserve,
+        reserve === 1 ? fresh.iat : null,
+        reserve === 1 ? fresh.exp : null,
+        reserve === 1 ? fresh.kid : null,
+      );
+      return host.engine.rows<RuntimeTokenRow>(RUNTIME_TOKEN_ROW_SQL, wireId)[0];
+    });
+    const runtime = run && persisted && runtimeClaims(persisted, run.run_id, assigned, ref);
     await host.hooks.beforeTaskRecord?.();
     const db = host.env.DIRECTORY;
     const record = [
@@ -592,10 +654,7 @@ export class RunDispatch {
             type: "job",
             scopes: [...assigned.tokenScopes],
             repoIds: [assigned.repoId],
-            ttlMs: Math.min(
-              assigned.timeoutMinutes * 60_000 + JOB_TOKEN_GRACE_MS,
-              JOB_TOKEN_MAX_MS,
-            ),
+            ttlMs: jobTokenTtlMs(assigned.timeoutMinutes),
             audit: { actorId: null },
           });
     // Failed assignments retry revocation before propagating the error. Confirmed tasks are
@@ -621,6 +680,7 @@ export class RunDispatch {
     };
     const github = jsonObject(assigned.github);
     let triggeringActor: string;
+    let runtimeJwt: string | undefined;
     try {
       if (minted) {
         this.#count("ci_job_token_map");
@@ -629,33 +689,35 @@ export class RunDispatch {
           .bind(minted.id, wireId, host.now())
           .run();
         await host.hooks.afterMint?.(minted.token);
-        await host.hooks.beforeTokenMask?.();
-        const masked = await host.addJobTokenMask(ref.task, minted.token);
-        if (masked === "full") {
+      }
+      // The runtime token is masked before the job token, and like it, never handed out unmasked.
+      if (runtime) {
+        const key = keys.byId.get(runtime.kid);
+        if (!key) {
           await revokeOwn();
-          return this.#tokensFull(wireId, ref, minted.id);
-        }
-        // A token that cannot be masked is never handed out. The key went after the check above;
-        // the earlier tokens are not rotated, so an answer in flight stays valid.
-        if (masked === "key_unavailable") {
-          await revokeOwn();
-          host.log.warn("job token withheld: no CI master key seals the task's masks", {
+          host.log.warn("assignment withheld before its answer: the runtime token's key is gone", {
             taskId: wireId,
             task: ref.task,
-            tokenId: minted.id,
-          });
-          return { refused: "ci_key_unavailable" };
-        }
-        // The task's stored tokens do not open under any key there is: this token could not be
-        // masked with them, so it is revoked; the earlier tokens and the offer are kept.
-        if (masked === "masks_unreadable") {
-          await revokeOwn();
-          host.log.warn("job token withheld: the task's stored masks do not open", {
-            taskId: wireId,
-            task: ref.task,
-            tokenId: minted.id,
+            ...(minted && { tokenId: minted.id }),
           });
           return { refused: "masks_unreadable" };
+        }
+        runtimeJwt = await runtimeToken(runtime.claims, key);
+        await host.hooks.beforeRuntimeTokenMask?.();
+        const masked = await host.addJobTokenMask(ref.task, runtimeJwt);
+        if (masked !== "added") {
+          await revokeOwn();
+          return this.#tokenWithheld(masked, "runtime token", wireId, ref, minted?.id);
+        }
+      }
+      if (minted) {
+        await host.hooks.beforeTokenMask?.();
+        const masked = await host.addJobTokenMask(ref.task, minted.token);
+        // A token that cannot be masked is never handed out. The earlier tokens are not rotated,
+        // so an answer in flight stays valid.
+        if (masked !== "added") {
+          await revokeOwn();
+          return this.#tokenWithheld(masked, "job token", wireId, ref, minted.id);
         }
       }
       triggeringActor = await this.#triggeringActor(assigned, github);
@@ -740,6 +802,9 @@ export class RunDispatch {
           run_attempt: String(assigned.attempt),
           triggering_actor: triggeringActor,
           token,
+          // The runner gives the job this as ACTIONS_RUNTIME_TOKEN, else the job token (verified:
+          // https://gitea.com/gitea/runner/src/tag/v6.0.0/internal/app/run/runner.go).
+          ...(runtimeJwt !== undefined && { gitea_runtime_token: runtimeJwt }),
           // Where the runner resolves short-form `uses:` actions: GitHub, as Gitea's default (a
           // runner's own `github_mirror` replaces it). Left empty, the runner resolves them against
           // this forge, which hosts none (runner `run/runner.go` getDefaultActionsURL, v6.0.0 and
@@ -1010,6 +1075,40 @@ export class RunDispatch {
       this.#settled(row.wire_id, ref);
     });
     if (outcome !== undefined) this.#recovery(outcome, row.wire_id, ref);
+  }
+
+  /**
+   * Answers an assignment whose token (`what`) its task's log could not take as a mask, once that
+   * assignment's own job token is revoked: out of token masks (`full`), no key to seal it with
+   * (the key went after the check before the assignment), or the task's stored masks do not open
+   * under any key there is. The offer and its earlier tokens stand.
+   */
+  #tokenWithheld(
+    masked: Exclude<AddMaskAnswer, "added">,
+    what: "job token" | "runtime token",
+    wireId: number,
+    ref: TaskRef,
+    tokenId: string | undefined,
+  ): AssignTaskAnswer {
+    if (masked === "full") return this.#tokensFull(wireId, ref, tokenId);
+    const fields = {
+      taskId: wireId,
+      task: ref.task,
+      mask: what,
+      ...(tokenId !== undefined && { tokenId }),
+    };
+    if (masked === "key_unavailable") {
+      this.host.log.warn(
+        "assignment withheld before its answer: no CI master key seals the task's masks",
+        fields,
+      );
+      return { refused: "ci_key_unavailable" };
+    }
+    this.host.log.warn(
+      "assignment withheld before its answer: the task's stored masks do not open",
+      fields,
+    );
+    return { refused: "masks_unreadable" };
   }
 
   /** Keeps the last offered token valid while the Worker searches for other work. */
@@ -1374,6 +1473,32 @@ export class RunDispatch {
 }
 
 const DEFAULT_ACTIONS_URL = "https://github.com";
+
+/**
+ * The runtime token a task's recorded row signs: none for a task recorded before runtime
+ * tokens. Its claims and key come only from the row, so every offer signs the same token.
+ */
+function runtimeClaims(
+  row: RuntimeTokenRow,
+  runId: string,
+  assigned: Extract<AssignAnswer, { ok: true }>,
+  ref: TaskRef,
+): { readonly claims: RuntimeTokenClaims; readonly kid: string } | undefined {
+  if (row.token_reserve !== 1) return undefined;
+  if (row.runtime_iat === null || row.runtime_exp === null || row.runtime_kid === null)
+    throw new Error("the task's runtime token is recorded without its claims");
+  return {
+    claims: {
+      run: runId,
+      attempt: assigned.attempt,
+      task: ref.task,
+      jobId: ref.jobId,
+      iat: row.runtime_iat,
+      exp: row.runtime_exp,
+    },
+    kid: row.runtime_kid,
+  };
+}
 
 function jsonObject(value: unknown): JsonObject {
   return value !== null && typeof value === "object" && !Array.isArray(value)

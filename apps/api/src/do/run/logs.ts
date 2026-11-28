@@ -19,6 +19,7 @@ import {
   type StoredLogLine,
   settleFlush,
 } from "@fyrden/domain/ci";
+import { MAX_RUNTIME_TOKEN_BYTES } from "../../ci/artifacts/runtime-token.js";
 import {
   type CiKeyring,
   ciSecretKeys,
@@ -84,15 +85,31 @@ export const LOG_LATE_MS = 10 * 60_000;
  * finish in any order all stay masked. Proposed.
  */
 export const MAX_JOB_TOKEN_MASKS = 8;
+
 /**
- * The room the caps on `::add-mask::` values keep for a task's job tokens,
- * the same from its first row whether or not any token is stored yet, so a
- * token registered late never changes which values register.
+ * A task's `ci_tasks.token_reserve`: 1 when it was recorded with a runtime
+ * token, which is masked as one more `job_token` row; null when it was
+ * recorded before there were runtime tokens, and never gets one.
  */
-const TOKEN_RESERVE = {
-  values: MAX_JOB_TOKEN_MASKS,
-  bytes: MAX_JOB_TOKEN_MASKS * tokenLength("job"),
-} as const;
+export type TokenReserve = 1 | null;
+
+/** The `job_token` mask rows a task's log keeps: its job tokens, and its runtime token if it has one. */
+export function jobTokenCap(reserve: TokenReserve): number {
+  return MAX_JOB_TOKEN_MASKS + (reserve === 1 ? 1 : 0);
+}
+
+/**
+ * The room the caps on `::add-mask::` values keep for a task's `job_token`
+ * rows, the same from its first row whether or not any is stored yet, so a
+ * token registered late never changes which values register. A task's
+ * reserve is set when it is recorded, before any of its rows arrive.
+ */
+export function tokenReserve(reserve: TokenReserve): { values: number; bytes: number } {
+  return {
+    values: jobTokenCap(reserve),
+    bytes: MAX_JOB_TOKEN_MASKS * tokenLength("job") + (reserve === 1 ? MAX_RUNTIME_TOKEN_BYTES : 0),
+  };
+}
 /** Closed logs whose masks one pass of the close job deletes. */
 const CLOSE_PAGE = 256;
 /** Times a mask write prepared outside its transaction is prepared again when the task's masks changed meanwhile. */
@@ -352,11 +369,11 @@ export class RunLogs {
   }
 
   /**
-   * Registers job token `value` to be masked in every row of task `task`,
-   * unless the task has it already. Every token minted for a task is kept
-   * (masks only ever append, so a stored carry's position never moves), at
-   * most `MAX_JOB_TOKEN_MASKS` of them, room the caps on `::add-mask::`
-   * values keep free. A finalized log takes no more rows, so it gets none.
+   * Registers job token `value` (or the task's runtime token) to be masked
+   * in every row of task `task`, unless the task has it already. Every token
+   * minted for a task is kept (masks only ever append, so a stored carry's
+   * position never moves), at most `jobTokenCap` of them, room the caps on
+   * `::add-mask::` values keep free. A finalized log takes no more rows, so it gets none.
    * `full` when the task has its last token already, `key_unavailable`
    * when there is no CI master key to seal it with, and `masks_unreadable`
    * when there is one but the task's stored tokens do not open: either way
@@ -375,7 +392,7 @@ export class RunLogs {
       const values = await this.#open(keys, runId, task, tokens);
       if (!values) return keys.current ? "masks_unreadable" : "key_unavailable";
       if (values.includes(value)) return "added";
-      if (tokens.length >= MAX_JOB_TOKEN_MASKS) return "full";
+      if (tokens.length >= jobTokenCap(this.#tokenReserveOf(task))) return "full";
       sealed ??= await this.#seal(keys, runId, task, "job_token", value);
       if (!sealed) return "key_unavailable";
       const row = sealed;
@@ -555,14 +572,22 @@ export class RunLogs {
     return (await this.#open(undefined, this.#runFacts().run_id, task, tokens)) !== undefined;
   }
 
-  /** Whether task `task` holds `MAX_JOB_TOKEN_MASKS` job tokens already. */
+  /** Whether task `task` holds as many `job_token` rows as `jobTokenCap` allows it. */
   jobTokensFull(task: number): boolean {
     return (
       (this.host.engine.rows<{ n: number }>(
         "SELECT COUNT(*) AS n FROM ci_log_masks WHERE task = ? AND kind = 'job_token'",
         task,
-      )[0]?.n ?? 0) >= MAX_JOB_TOKEN_MASKS
+      )[0]?.n ?? 0) >= jobTokenCap(this.#tokenReserveOf(task))
     );
+  }
+
+  #tokenReserveOf(task: number): TokenReserve {
+    const reserve = this.host.engine.rows<{ reserve: number | null }>(
+      "SELECT MAX(token_reserve) AS reserve FROM ci_tasks WHERE task = ?",
+      task,
+    )[0]?.reserve;
+    return reserve === 1 ? 1 : null;
   }
 
   /** Has the close job visit an ended, incomplete log once its late window ends. */
@@ -624,7 +649,7 @@ export class RunLogs {
 
   /**
    * The task's masks, opened, in the order they were added; its job tokens
-   * count inside `TOKEN_RESERVE`, its secrets in their own budget. Undefined
+   * count inside `tokenReserve`, its secrets in their own budget. Undefined
    * when one does not open (its master key is gone): nothing can be masked.
    */
   async #masks(runId: string, task: number): Promise<LogMask[] | undefined> {
@@ -828,7 +853,7 @@ export class RunLogs {
         start: decision.start,
         final: decision.final,
         force,
-        reserve: TOKEN_RESERVE,
+        reserve: tokenReserve(this.#tokenReserveOf(ref.task)),
         gapRemaining: log?.gap_remaining ?? 0,
         cache,
       });
@@ -905,7 +930,7 @@ export class RunLogs {
         start,
         final: false,
         force: false,
-        reserve: TOKEN_RESERVE,
+        reserve: tokenReserve(this.#tokenReserveOf(ref.task)),
         gapRemaining: log?.gap_remaining ?? 0,
         cache,
       },

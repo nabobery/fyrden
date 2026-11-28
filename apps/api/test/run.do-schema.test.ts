@@ -24,6 +24,7 @@ import runV8 from "./fixtures/do-schemas/RunDO/v8.sql?raw";
 import runV9 from "./fixtures/do-schemas/RunDO/v9.sql?raw";
 import runV10 from "./fixtures/do-schemas/RunDO/v10.sql?raw";
 import runV11 from "./fixtures/do-schemas/RunDO/v11.sql?raw";
+import runV12 from "./fixtures/do-schemas/RunDO/v12.sql?raw";
 
 const versions: Record<number, string> = {
   0: runV0,
@@ -38,6 +39,7 @@ const versions: Record<number, string> = {
   9: runV9,
   10: runV10,
   11: runV11,
+  12: runV12,
 };
 
 describe("RunDO schema", () => {
@@ -306,7 +308,16 @@ describe("RunDO schema", () => {
           unmasked: 1,
         },
       ]);
-      expect(result.tasks).toEqual(result.before.tasks);
+      // Recorded before runtime tokens: no reserve, so never one.
+      expect(result.tasks).toEqual(
+        result.before.tasks.map((row) => ({
+          ...row,
+          runtime_iat: null,
+          runtime_exp: null,
+          runtime_kid: null,
+          token_reserve: null,
+        })),
+      );
       expect(result.instances).toEqual(
         result.before.instances.map((row) => ({ ...row, steps: null })),
       );

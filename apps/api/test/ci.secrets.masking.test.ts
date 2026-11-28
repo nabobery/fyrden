@@ -49,6 +49,7 @@ import {
   registerRunner,
   repoTokenCounts,
   runnerCall,
+  runtimeTokenOf,
   taskRow,
   tasksOfRun,
   tasksVersionOf,
@@ -92,7 +93,7 @@ async function withTask(source = one) {
   if (typeof number !== "number") throw new Error("the task was not recorded");
   const token = jobTokenOf(task);
   registerSecretValue(token);
-  return { f, runId, runner, wire: task.id, number, token };
+  return { f, runId, runner, wire: task.id, number, token, runtime: runtimeTokenOf(task) };
 }
 
 type Task = Awaited<ReturnType<typeof withTask>>;
@@ -337,9 +338,9 @@ describe("mask rows at rest", () => {
     expect(await model.send([row(`::add-mask::${added}`), ...filler(1, 49)])).toBe(50);
 
     const rows = await maskRowsOf(t.runId, t.number);
-    expect(rows.map((m) => m.kind)).toEqual(["job_token", "secret", "add_mask"]);
+    expect(rows.map((m) => m.kind)).toEqual(["job_token", "job_token", "secret", "add_mask"]);
     const text = JSON.stringify(rows);
-    for (const value of [t.token, secret, added]) {
+    for (const value of [t.runtime, t.token, secret, added]) {
       expectNoForm(text, value);
       expect(text).not.toContain(value.slice(0, 16));
     }
@@ -348,9 +349,12 @@ describe("mask rows at rest", () => {
       expect(m.mask_id).toMatch(/^[0-9a-f]{32}$/);
       expect(m.value).toMatch(/^[A-Za-z0-9+/=]+\.[A-Za-z0-9+/=]+$/);
     }
-    expect(new Set(rows.map((m) => m.mask_id)).size).toBe(3);
-    expect(rows.map((m) => m.cross_len)).toEqual([t.token, secret, added].map(maskCrossLength));
+    expect(new Set(rows.map((m) => m.mask_id)).size).toBe(4);
+    expect(rows.map((m) => m.cross_len)).toEqual(
+      [t.runtime, t.token, secret, added].map(maskCrossLength),
+    );
     expect(await opened(t.runId, t.number)).toEqual([
+      { kind: "job_token", from: 0, value: t.runtime },
       { kind: "job_token", from: 0, value: t.token },
       { kind: "secret", from: 0, value: secret },
       { kind: "add_mask", from: 0, value: added },
@@ -372,7 +376,7 @@ describe("mask rows at rest", () => {
     const t = await withTask();
     const secret = fresh("secret");
     await addSecrets(t.runId, t.number, [secret]);
-    const [token, sealed] = await maskRowsOf(t.runId, t.number);
+    const [, token, sealed] = await maskRowsOf(t.runId, t.number);
     if (!token || !sealed) throw new Error("no mask rows");
     const keys = await ciSecretKeys(env);
     const [nonce = "", ciphertext = ""] = sealed.value.split(".");
@@ -409,6 +413,7 @@ describe("mask rows at rest", () => {
       ),
     );
     expect((await opened(other.runId, other.number)).map((m) => m.value)).toEqual([
+      other.runtime,
       other.token,
       undefined,
     ]);
@@ -540,8 +545,8 @@ describe("two mask writers that read the same count", () => {
     // The loser read the count again, sealed only what was new, and committed.
     expect(gate.arrived).toBe(3);
     const values = (await opened(t.runId, t.number)).map((m) => m.value);
-    expect(values.slice(0, 1)).toEqual([t.token]);
-    expect([...values.slice(1)].sort()).toEqual([x, y, z].sort());
+    expect(values.slice(0, 2)).toEqual([t.runtime, t.token]);
+    expect([...values.slice(2)].sort()).toEqual([x, y, z].sort());
   });
 
   it("past the budget together: the one that retries is refused, and the cap holds", async () => {
@@ -569,8 +574,8 @@ describe("two mask writers that read the same count", () => {
       });
     }
     const values = (await opened(t.runId, t.number)).map((m) => m.value);
-    expect(values).toHaveLength(2);
-    expect([a, b]).toContain(values[1]);
+    expect(values).toHaveLength(3);
+    expect([a, b]).toContain(values[2]);
   });
 });
 
@@ -684,6 +689,7 @@ describe("masks added while a flush writes its chunk", () => {
     const { runId, runner, lost, number, version } = await lostAnswer();
     const first = jobTokenOf(lost);
     registerSecretValue(first);
+    const runtime = runtimeTokenOf(lost);
     const added = fresh("added");
     const minted = hold(runId);
     const put = hold(runId);
@@ -721,6 +727,7 @@ describe("masks added while a flush writes its chunk", () => {
         r.hooks = {};
       });
       expect(await opened(runId, number)).toEqual([
+        { kind: "job_token", from: 0, value: runtime },
         { kind: "job_token", from: 0, value: first },
         { kind: "job_token", from: 0, value: second },
         { kind: "add_mask", from: 0, value: added },
@@ -741,8 +748,9 @@ describe("masks added while a flush writes its chunk", () => {
 
   it("an omitted row counts a secret mask added during its R2 write, then a reset", async () => {
     const t = await withTask();
-    const secret = fresh("secret".repeat(8));
-    expect(maskCrossLength(secret)).toBeGreaterThan(maskCrossLength(t.token));
+    const secret = fresh("secret".repeat(80));
+    // Longer than every token's mask, the runtime token's included.
+    expect(maskCrossLength(secret)).toBeGreaterThan(maskCrossLength(t.runtime));
     await inRun(t.runId, (r) => {
       r.hooks = {
         afterLogPut: async () => {
@@ -765,7 +773,7 @@ describe("masks added while a flush writes its chunk", () => {
     await reset(t.runId);
     // The secret's tail, past what the token's gap alone would cover.
     const tail = secret.slice(1);
-    expect(tail.length).toBeGreaterThan(maskCrossLength(t.token));
+    expect(tail.length).toBeGreaterThan(maskCrossLength(t.runtime));
     expect(
       await ackOf(t.runner, {
         taskId: t.wire,
@@ -786,7 +794,12 @@ describe("the secret budget", () => {
     const b = fresh("b");
     expect(await addSecrets(t.runId, t.number, [a])).toEqual({ ok: true });
     expect(await addSecrets(t.runId, t.number, [a, b])).toEqual({ ok: true });
-    expect((await opened(t.runId, t.number)).map((m) => m.value)).toEqual([t.token, a, b]);
+    expect((await opened(t.runId, t.number)).map((m) => m.value)).toEqual([
+      t.runtime,
+      t.token,
+      a,
+      b,
+    ]);
     const big = "z".repeat(32 * KIB);
     const refused = await addSecrets(t.runId, t.number, [a, big]);
     expect(refused).toMatchObject({
@@ -797,7 +810,12 @@ describe("the secret budget", () => {
     });
     expect(JSON.stringify(refused)).not.toContain(a);
     expect(JSON.stringify(refused)).not.toContain("zzzz");
-    expect((await opened(t.runId, t.number)).map((m) => m.value)).toEqual([t.token, a, b]);
+    expect((await opened(t.runId, t.number)).map((m) => m.value)).toEqual([
+      t.runtime,
+      t.token,
+      a,
+      b,
+    ]);
   });
 
   it("counts values with no variant toward the plaintext budget, across re-offers", async () => {
@@ -819,6 +837,7 @@ describe("the secret budget", () => {
     });
     expect((await maskRowsOf(t.runId, t.number)).map((m) => m.kind)).toEqual([
       "job_token",
+      "job_token",
       ...values.slice(0, 4).map(() => "secret"),
     ]);
   });
@@ -827,7 +846,10 @@ describe("the secret budget", () => {
     const t = await withTask();
     // "%" has a variant ("%25"), but one char is never masked.
     expect(await addSecrets(t.runId, t.number, ["%", "x"])).toEqual({ ok: true });
-    expect((await maskRowsOf(t.runId, t.number)).map((m) => m.kind)).toEqual(["job_token"]);
+    expect((await maskRowsOf(t.runId, t.number)).map((m) => m.kind)).toEqual([
+      "job_token",
+      "job_token",
+    ]);
   });
 
   it("is refused for a task of an untrusted run, which gets no secrets", async () => {
@@ -837,7 +859,10 @@ describe("the secret budget", () => {
       ok: false,
       code: "untrusted_run",
     });
-    expect((await maskRowsOf(t.runId, t.number)).map((m) => m.kind)).toEqual(["job_token"]);
+    expect((await maskRowsOf(t.runId, t.number)).map((m) => m.kind)).toEqual([
+      "job_token",
+      "job_token",
+    ]);
   });
 
   it("is refused for a task of an untrusted run whose log is finalized", async () => {
@@ -1100,7 +1125,10 @@ describe("without a CI master key that seals", () => {
         code: "ci_key_unavailable",
       });
     });
-    expect((await maskRowsOf(t.runId, t.number)).map((m) => m.kind)).toEqual(["job_token"]);
+    expect((await maskRowsOf(t.runId, t.number)).map((m) => m.kind)).toEqual([
+      "job_token",
+      "job_token",
+    ]);
   });
 });
 
@@ -1289,6 +1317,7 @@ describe("with a current CI master key, but the task's stored masks sealed under
       });
     });
     expect((await maskRowsOf(t.runId, t.number)).map((m) => m.kind)).toEqual([
+      "job_token",
       "job_token",
       "secret",
     ]);
