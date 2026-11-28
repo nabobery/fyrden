@@ -6,7 +6,7 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { createServer, type Server } from "node:net";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
 const wranglerBin = join(
   dirname(createRequire(import.meta.url).resolve("wrangler/package.json")),
@@ -181,6 +181,61 @@ export function spawnOwned(
   };
 }
 
+/** The paths wrangler reads for `--env-file`, an array flag: every argument up to the next flag. */
+function envFilesOf(args: readonly string[]): string[] {
+  const files: string[] = [];
+  let taking = false;
+  for (const arg of args) {
+    if (arg === "--env-file") taking = true;
+    else if (arg.startsWith("--env-file=")) {
+      files.push(arg.slice("--env-file=".length));
+      taking = true;
+    } else if (arg.startsWith("-")) taking = false;
+    else if (taking) files.push(arg);
+  }
+  return files;
+}
+
+const ENV_LINE = /^(?:export\s+)?([A-Za-z_][\w.-]*)\s*=/;
+
+/**
+ * The keys an env file sets, from plain `KEY=value` lines (comments and
+ * blank lines skipped). Any other line is refused, naming only its file and
+ * number: wrangler's parser accepts more forms, and a key missed here would
+ * let the caller's variable win.
+ */
+function envFileKeys(path: string): string[] {
+  const lines = readFileSync(path, "utf8")
+    .replace(/^\uFEFF/, "")
+    .split(/\r?\n/);
+  return lines.flatMap((line, i) => {
+    const text = line.trim();
+    if (text === "" || text.startsWith("#")) return [];
+    const key = ENV_LINE.exec(text)?.[1];
+    if (key === undefined) throw new Error(`${path}:${i + 1} is not a KEY=value line`);
+    return [key];
+  });
+}
+
+/**
+ * The environment `wrangler dev <args>` runs with: this process's, except
+ * that the env files named by `--env-file` are always read and their values
+ * win. Wrangler skips them when `CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV` is
+ * false, and for a Worker declaring `secrets.required` it takes a variable
+ * of this process over the file's entry of the same name (measured on
+ * wrangler 4.156.1).
+ */
+function wranglerDevEnv(args: readonly string[], cwd: string): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env, NO_COLOR: "1", WRANGLER_SEND_METRICS: "false" };
+  const envFiles = envFilesOf(args);
+  if (envFiles.length === 0) return env;
+  env.CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV = "true";
+  for (const file of envFiles) {
+    for (const key of envFileKeys(resolve(cwd, file))) delete env[key];
+  }
+  return env;
+}
+
 /**
  * Starts `wrangler dev <args>` on 127.0.0.1 with an HTTP and an inspector
  * port of its own, resolving once it says it is ready. Everything it
@@ -211,10 +266,7 @@ export async function startWranglerDev(options: {
         "--inspector-port",
         String(inspectorPort),
       ],
-      {
-        cwd: options.cwd,
-        env: { ...process.env, NO_COLOR: "1", WRANGLER_SEND_METRICS: "false" },
-      },
+      { cwd: options.cwd, env: wranglerDevEnv(options.args, options.cwd) },
     );
     let output = "";
     const started = await new Promise<"ready" | "port_taken" | Error>((settle) => {
