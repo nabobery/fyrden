@@ -215,9 +215,10 @@ that is gone, possible only after an early purge and a restore, logs
 `asset_missing`.
 
 CI artifacts are in the `fyrden-ci` bucket too. Their `r2.class_a` `op`
-values are `artifact_create` (a multipart upload begun) and
-`artifact_complete`; their `r2.class_b` `op` values are `artifact_hash` (the
-read the run hashes) and `artifact_head` (a completion R2 no longer knew).
+values are `artifact_create` (a multipart upload begun), `artifact_part` (a
+Put Block's part) and `artifact_complete`; their `r2.class_b` `op` values are
+`artifact_hash` (the read the run hashes), `artifact_head` (a completion R2 no
+longer knew) and `artifact_get` (a download through a blob URL).
 Aborts and deletes are free. Their directory calls count `d1.query` `op`
 `ci_artifact_grant`, `ci_artifact_storage` and `ci_artifact_storage_total`.
 

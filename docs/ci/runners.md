@@ -132,6 +132,35 @@ With the cache off nothing is restored or saved: a workflow that requires a cach
   `container:` is a Docker job whatever the label.
 - The server sees only the label's name, not how the runner runs it, so it cannot check any of this.
 
+## Artifacts
+
+Jobs can use the stock `actions/upload-artifact` and `actions/download-artifact`. Each job gets a
+runtime token for the artifact service, which the runner hands its steps as `ACTIONS_RUNTIME_TOKEN`.
+The numbers (sizes, retention, Free's pools and storage) are in [limits](../operations/limits.md)
+under "CI artifacts".
+
+- **Pinned pairs.** Upload v4.6.2 with download v4.3.0, and upload v7.0.2 with download v8.0.2, each
+  pinned by commit, upload and download a small file and 45 MiB of random bytes unchanged on both
+  pinned runners over `http` (measured: `tools/ci/runner/runner.test.ts`). Other versions are
+  untested. Through the runner's proxy to an `https` instance, unverified.
+- **Keep `patch_actions` on.** It is the runner's default. With `runner.patch_actions: false` the
+  stock actions refuse to run against any host but GitHub's, and the step fails with
+  `GHESNotSupportedError` (measured, same test).
+- **Raw artifacts need download v8.** An upload with `archive: false` (v7) is kept and served with its
+  own type and name (measured, same test, with v7.0.2 and v8.0.2). download-artifact v4.3.0 unzips
+  everything it fetches (unverified here: not run by this repository's tests), so use a v8 download for
+  such a file. An artifact whose type is a ZIP type, a raw `.zip` file included,
+  is served as a ZIP and extracted.
+- **Free deployments** take no artifact uploads until the operator sets `FYRDEN_CI_ARTIFACTS_ON_FREE`
+  to `1`. Until then an upload step fails with "artifact uploads are not enabled on this deployment",
+  while existing artifacts can still be listed, downloaded and deleted.
+- **Expiry.** An artifact past its retention is refused at once by every download path, but its bytes
+  stay in storage, and on Free count toward the storage cap, until it is deleted or its run is retired.
+- **Web origin.** A deployment that serves the web and the API on one origin forwards only
+  `/twirp/github.actions.results.api.v1.ArtifactService/` to the API. An account named `twirp` keeps
+  its pages, except those of a repository it names `github.actions.results.api.v1.ArtifactService`:
+  that path is the service's. Its git and API paths are not affected.
+
 ## Capacity
 
 - Each runner takes as many jobs at once as its `capacity`. More runners take jobs in parallel; the

@@ -1,7 +1,13 @@
 import { isReservedHandle } from "@fyrden/domain";
 import { describe, expect, it } from "vitest";
 import routes from "../app/routes.js";
-import { API_PATHS, API_PREFIXES, dataSuffixRedirect, isApiPath } from "../workers/app.js";
+import worker, {
+  API_PATHS,
+  API_PREFIXES,
+  ARTIFACT_SERVICE_PREFIX,
+  dataSuffixRedirect,
+  isApiPath,
+} from "../workers/app.js";
 
 describe("the web Worker's routing", () => {
   it("hands the API's paths to fyrden-api and keeps its own pages", () => {
@@ -20,6 +26,8 @@ describe("the web Worker's routing", () => {
       "/alice/repo/uploads/01ARZ3NDEKTSV4RRFFQ69G5FAV/parts/1",
       "/unsubscribe",
       "/auth/email/events",
+      "/twirp/github.actions.results.api.v1.ArtifactService/CreateArtifact",
+      "/twirp/github.actions.results.api.v1.ArtifactService/GetSignedArtifactURL",
     ])
       expect(isApiPath(path), path).toBe(true);
     for (const path of [
@@ -37,8 +45,43 @@ describe("the web Worker's routing", () => {
       "/mcp-tools/demo/tree/main",
       "/mcpx",
       "/unsubscribe/demo",
+      // Only the artifact service's exact prefix: an account named twirp keeps its pages.
+      "/twirp",
+      "/twirp/",
+      "/twirp/demo",
+      "/twirp/demo/tree/main",
+      "/twirp/github.actions.results.api.v1.ArtifactService",
+      "/twirp/github.actions.results.api.v1.ArtifactServiceX/CreateArtifact",
+      "/twirp/github.actions.results.api.v1.CacheService/GetCacheEntryDownloadURL",
     ])
       expect(isApiPath(path), path).toBe(false);
+  });
+
+  it("forwards an artifact service call to fyrden-api unchanged", async () => {
+    const forwarded: Request[] = [];
+    const env = {
+      API: {
+        fetch: async (request: Request) => {
+          forwarded.push(request);
+          return new Response("{}", { headers: { "Content-Type": "application/json" } });
+        },
+      },
+    } as unknown as Env;
+    const url = `https://fyrden.test${ARTIFACT_SERVICE_PREFIX}ListArtifacts`;
+    const request = new Request(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer a.b.c" },
+      body: "{}",
+    });
+    const res = await worker.fetch(
+      request as Parameters<typeof worker.fetch>[0],
+      env,
+      {} as ExecutionContext,
+    );
+    expect(res.status).toBe(200);
+    expect(forwarded).toHaveLength(1);
+    expect(forwarded[0]?.url).toBe(url);
+    expect(forwarded[0]?.headers.get("Authorization")).toBe("Bearer a.b.c");
   });
 
   it("opens a page whose path ends in .data with a trailing slash, leaving data requests alone", () => {

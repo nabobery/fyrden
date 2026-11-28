@@ -15,6 +15,10 @@
 // still succeeds.
 // A fork's pull request job (approved) and a public repository's job, queued
 // before it in the same account with the runner's label, are never assigned.
+// The stock artifact actions, at the pinned pairs, upload a small file and
+// 45 MiB of random bytes and download them unchanged through the runtime
+// token, the Twirp service and the signed blob URLs (the runner's 307 to an
+// `http` instance); with the runner's `patch_actions: false` they refuse.
 //
 // Needs Docker (the daemon's socket is handed to the runner, which starts the
 // job container) and the job image; the binary is downloaded once, checked
@@ -65,6 +69,15 @@ let fixtureCleanupFailed = false;
 const IMAGE =
   "node:24-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54";
 const LABEL = `ubuntu-latest:docker://${IMAGE}`;
+/**
+ * Where the runner itself runs for jobs that use actions: it clones them with
+ * `git`, which the job image lacks. Pinned to the multi-platform index of
+ * `buildpack-deps:bookworm-scm` on Docker Hub, read with
+ * `docker buildx imagetools inspect buildpack-deps:bookworm-scm` on
+ * 2026-11-29 (image created 2026-11-24, docker-library revision d0ecd4b7).
+ */
+const RUNNER_GIT_IMAGE =
+  "buildpack-deps:bookworm-scm@sha256:c1074fbc2283024832adb97a9dab3f7717bbbb49e606cd00ccbfcdcb4ca92c8d";
 const seam = join(import.meta.dirname, "../e2e/fixtures/run-seam/wrangler.jsonc");
 
 const nonce = randomBytes(4).toString("hex");
@@ -130,6 +143,66 @@ const BIG_WORKFLOW = [
   "      - name: tail",
   `        run: echo "tail ${nonce}"`,
 ].join("\n");
+
+/**
+ * The pinned artifact action pairs: each tag read as a commit with
+ * `gh api repos/actions/<action>/git/ref/tags/<tag>` on 2026-11-29 (verified).
+ */
+const ARTIFACT_PAIRS = [
+  {
+    label: "v4",
+    upload: "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2",
+    download: "actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0",
+  },
+  {
+    label: "v7",
+    upload: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2",
+    download: "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2",
+  },
+] as const;
+const ARTIFACT_BYTES = 45 * 1024 * 1024;
+const ARTIFACTS_EQUAL = `artifacts equal ${nonce}`;
+const RAW_EQUAL = `raw artifact equal ${nonce}`;
+
+function artifactWorkflow(name: string, pair: (typeof ARTIFACT_PAIRS)[number]): string {
+  return [
+    `name: ${name}`,
+    "on: push",
+    "jobs:",
+    "  artifacts:",
+    "    runs-on: ubuntu-latest",
+    "    steps:",
+    "      - name: make files",
+    "        run: |",
+    "          mkdir -p out",
+    `          echo "small ${nonce}" > out/small.txt`,
+    `          head -c ${ARTIFACT_BYTES} /dev/urandom > out/big.bin`,
+    `      - uses: ${pair.upload}`,
+    "        with:",
+    "          name: files",
+    "          path: out/",
+    `      - uses: ${pair.download}`,
+    "        with:",
+    "          name: files",
+    "          path: back/",
+    "      - name: compare",
+    `        run: cmp out/small.txt back/small.txt && cmp out/big.bin back/big.bin && echo "${ARTIFACTS_EQUAL}"`,
+    ...(pair.label === "v7"
+      ? [
+          `      - uses: ${pair.upload}`,
+          "        with:",
+          "          path: out/small.txt",
+          "          archive: false",
+          `      - uses: ${pair.download}`,
+          "        with:",
+          "          name: small.txt",
+          "          path: raw/",
+          "      - name: compare raw",
+          `        run: cmp out/small.txt raw/small.txt && echo "${RAW_EQUAL}"`,
+        ]
+      : []),
+  ].join("\n");
+}
 
 interface Exit {
   code: number | null;
@@ -271,12 +344,22 @@ async function cleanUp(): Promise<void> {
   );
 }
 
+interface RunnerProcess {
+  readonly config?: string;
+  readonly image?: string;
+}
+
 /**
  * `docker run` of the runner binary with its config, on the host's network
  * on Linux (the server listens on 127.0.0.1) and through Docker Desktop's
  * host name elsewhere.
  */
-function runnerArgs(name: string, extra: readonly string[], command: readonly string[]) {
+function runnerArgs(
+  name: string,
+  extra: readonly string[],
+  command: readonly string[],
+  process_: RunnerProcess = {},
+) {
   return [
     "run",
     "--rm",
@@ -291,10 +374,10 @@ function runnerArgs(name: string, extra: readonly string[], command: readonly st
     "-w",
     "/tmp",
     ...extra,
-    IMAGE,
+    process_.image ?? IMAGE,
     "gitea-runner",
     "-c",
-    "/data/config.yaml",
+    process_.config ?? "/data/config.yaml",
     ...command,
   ];
 }
@@ -407,17 +490,22 @@ beforeAll(async () => {
   binary = await runnerBinary(VERSION, ARCH);
   note(`binary ${binary} (SHA-256 checked)`);
   note("checking job image");
-  if ((await docker(["image", "inspect", IMAGE])).code !== 0) {
-    note("pulling job image");
-    const pulled = await docker(["pull", IMAGE]);
-    expect(pulled.code, pulled.output).toBe(0);
-  }
+  for (const image of [IMAGE, RUNNER_GIT_IMAGE])
+    if ((await docker(["image", "inspect", image])).code !== 0) {
+      note(`pulling ${image}`);
+      const pulled = await docker(["pull", image]);
+      expect(pulled.code, pulled.output).toBe(0);
+    }
   note("starting local forge");
   // Each job is priced at 10 minutes (the runner's own timeout here), so this file's jobs fit
   // one day of Free's default CI allowance.
   forge = await startForge("runner", {
     primary: seam,
-    vars: { FYRDEN_CI_RUNNERS: "on", FYRDEN_CI_MAX_JOB_MINUTES: "10" },
+    vars: {
+      FYRDEN_CI_RUNNERS: "on",
+      FYRDEN_CI_MAX_JOB_MINUTES: "10",
+      FYRDEN_CI_ARTIFACTS_ON_FREE: "1",
+    },
   });
   note("creating fixture repository");
   owner = await forge.user(`own${nonce}`);
@@ -492,8 +580,7 @@ beforeAll(async () => {
   expect(await pending(forkRun)).toEqual([]);
 
   data = await mkdtemp(join(tmpdir(), "fyrden-runner-data-"));
-  await writeFile(
-    join(data, "config.yaml"),
+  const config = (patchActions: boolean) =>
     [
       "log:",
       "  level: debug",
@@ -501,6 +588,7 @@ beforeAll(async () => {
       "  file: /data/.runner",
       "  capacity: 1",
       "  timeout: 10m",
+      ...(patchActions ? [] : ["  patch_actions: false"]),
       "  labels:",
       `    - "${LABEL}"`,
       "cache:",
@@ -509,8 +597,9 @@ beforeAll(async () => {
       ...(process.platform === "linux" ? ["  network: host"] : []),
       "  force_pull: false",
       "",
-    ].join("\n"),
-  );
+    ].join("\n");
+  await writeFile(join(data, "config.yaml"), config(true));
+  await writeFile(join(data, "config-unpatched.yaml"), config(false));
   note("fixture ready");
 }, 300_000);
 
@@ -617,6 +706,7 @@ async function runWorkflow(
   name: string,
   source: string,
   afterStart?: (runId: string, signal: AbortSignal) => Promise<void>,
+  runner: RunnerProcess = {},
 ) {
   if (fixtureCleanupFailed)
     throw new Error("The runner fixture was not cleaned up; it cannot be reused.");
@@ -641,6 +731,7 @@ async function runWorkflow(
       CONTAINER,
       ["-v", "/var/run/docker.sock:/var/run/docker.sock"],
       ["daemon", "--once"],
+      runner,
     ),
     (line) => note(shown(line).slice(0, 2000)),
   );
@@ -1205,12 +1296,42 @@ describe(`gitea/runner ${VERSION} against wrangler dev`, () => {
     }
   });
 
+  for (const pair of ARTIFACT_PAIRS)
+    it(`uploads and downloads artifacts with the stock actions, ${pair.upload.split(" # ")[1]} and ${pair.download.split(" # ")[1]}`, async () => {
+      const name = `${WORKFLOW_NAME}-artifacts-${pair.label}`;
+      const { runId, run, jobs } = await runWorkflow(
+        name,
+        artifactWorkflow(name, pair),
+        undefined,
+        {
+          image: RUNNER_GIT_IMAGE,
+        },
+      );
+      const back = await readBack(runId, jobs[0]?.id as number);
+      expect(run.conclusion, shown(back.text)).toBe("success");
+      expect(back.text).toContain(ARTIFACTS_EQUAL);
+      if (pair.label === "v7") expect(back.text).toContain(RAW_EQUAL);
+    });
+
+  it("refuses the stock upload action when the runner's patch_actions is off", async () => {
+    const name = `${WORKFLOW_NAME}-unpatched`;
+    const pair = ARTIFACT_PAIRS[1];
+    const { runId, run, jobs } = await runWorkflow(name, artifactWorkflow(name, pair), undefined, {
+      image: RUNNER_GIT_IMAGE,
+      config: "/data/config-unpatched.yaml",
+    });
+    const back = await readBack(runId, jobs[0]?.id as number);
+    expect(run.conclusion).toBe("failure");
+    expect(back.text).toContain("GHESNotSupportedError");
+    expect(back.text).not.toContain(ARTIFACTS_EQUAL);
+  });
+
   it("never gave it a fork's job, approved, or a public repository's job", async () => {
     // Each run above polled with both denied jobs queued and took only its own job.
     const { results: tasks } = await queryDirectory(forge, "SELECT run_id FROM ci_tasks");
     expect(tasks.map((t) => t.run_id)).not.toContain(forkRun);
     expect(tasks.map((t) => t.run_id)).not.toContain(publicRun);
-    expect(completedRuns.size).toBe(4);
+    expect(completedRuns.size).toBe(7);
     expect(tasks.map((task) => task.run_id).sort()).toEqual([...completedRuns].sort());
     for (const [repo, runId] of [
       ["base", forkRun],

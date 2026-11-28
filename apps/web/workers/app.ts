@@ -16,6 +16,13 @@ const requestHandler = createRequestHandler(
  */
 export const API_PREFIXES = ["/api/", "/mcp/", "/oauth/", "/auth/", "/.well-known/", "/v0/"];
 export const API_PATHS = ["/unsubscribe"];
+/**
+ * The artifact service the stock upload and download actions call. Only this
+ * exact prefix, not `/twirp/`: `twirp` is no reserved handle, so an account of
+ * that name keeps every page but those of a repository named
+ * `github.actions.results.api.v1.ArtifactService`.
+ */
+export const ARTIFACT_SERVICE_PREFIX = "/twirp/github.actions.results.api.v1.ArtifactService/";
 const GIT_PATH = /^\/[^/]+\/[^/]+\/(info\/refs$|git-upload-pack$|git-receive-pack$|uploads\/)/;
 
 /**
@@ -26,6 +33,7 @@ const GIT_PATH = /^\/[^/]+\/[^/]+\/(info\/refs$|git-upload-pack$|git-receive-pac
 export function isApiPath(path: string): boolean {
   return (
     API_PATHS.includes(path) ||
+    path.startsWith(ARTIFACT_SERVICE_PREFIX) ||
     API_PREFIXES.some((p) => path === p.replace(/\/$/, "") || path.startsWith(p)) ||
     GIT_PATH.test(path)
   );
