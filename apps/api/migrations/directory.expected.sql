@@ -22,6 +22,28 @@ CREATE TABLE audit_segments (
   archived_at INTEGER
 ) STRICT;
 
+-- table ci_artifact_days
+CREATE TABLE ci_artifact_days (
+  day INTEGER PRIMARY KEY CHECK (day >= 0),
+  upload INTEGER NOT NULL DEFAULT 0 CHECK (upload BETWEEN 0 AND 9007199254740991),
+  reads INTEGER NOT NULL DEFAULT 0 CHECK (reads BETWEEN 0 AND 9007199254740991)
+) STRICT;
+
+-- table ci_artifact_storage
+CREATE TABLE ci_artifact_storage (
+  run_id TEXT PRIMARY KEY,
+  bytes INTEGER NOT NULL CHECK (bytes >= 0),
+  rev INTEGER NOT NULL CHECK (rev >= 0),
+  erased INTEGER NOT NULL DEFAULT 0 CHECK (erased IN (0, 1)),
+  updated_at INTEGER NOT NULL
+) STRICT;
+
+-- table ci_artifact_storage_total
+CREATE TABLE ci_artifact_storage_total (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  bytes INTEGER NOT NULL CHECK (bytes >= 0)
+) STRICT;
+
 -- table ci_budget_days
 CREATE TABLE ci_budget_days (
   day INTEGER PRIMARY KEY CHECK (day >= 0),
@@ -1180,6 +1202,18 @@ CREATE INDEX watch_preferences_repo ON watch_preferences (repo_id, principal_id)
 
 -- index webauthn_challenges_expiry
 CREATE INDEX webauthn_challenges_expiry ON webauthn_challenges (expires_at);
+
+-- trigger ci_artifact_storage_total_insert
+CREATE TRIGGER ci_artifact_storage_total_insert AFTER INSERT ON ci_artifact_storage
+BEGIN
+  UPDATE ci_artifact_storage_total SET bytes = bytes + NEW.bytes WHERE id = 1;
+END;
+
+-- trigger ci_artifact_storage_total_update
+CREATE TRIGGER ci_artifact_storage_total_update AFTER UPDATE OF bytes ON ci_artifact_storage
+BEGIN
+  UPDATE ci_artifact_storage_total SET bytes = bytes + NEW.bytes - OLD.bytes WHERE id = 1;
+END;
 
 -- trigger ci_tasks_recorded
 CREATE TRIGGER ci_tasks_recorded AFTER UPDATE OF task ON ci_tasks

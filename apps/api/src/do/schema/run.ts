@@ -90,6 +90,23 @@ import type { DoMigration } from "@fyrden/adapters-cloudflare/migrations";
  *   `runtime_iat`, `runtime_exp` (seconds, as signed) and `runtime_kid`: the
  *   token's claims and the CI master key it is signed under, set once with
  *   the row, so every offer of the task signs the same token.
+ *
+ * v13 (CI artifacts, src/do/run/artifacts.ts):
+ * - `runs.next_artifact`: the next artifact's id in the run.
+ * - `ci_artifacts`: one row per artifact, its upload's state and part manifest
+ *   (8 bytes a part: seq u32, length u32 with 0 pending), the ETag R2 gave
+ *   each committed part (`part_etags`, a JSON array, part n at index n − 1),
+ *   and `upload_nonce`, the multipart upload's `upload` custom metadata, by
+ *   which a completed object is recognized as this upload's.
+ *   `counted`: its size is in the storage count until R2 confirms its delete;
+ *   `cleanup`: R2 work a terminal row still owes.
+ * - `ci_artifact_attempts`: each attempt's artifacts not failed or deleted,
+ *   kept with every insert and terminal transition, so its cap is one read.
+ * - `ci_artifact_credit`: Free credit held per pool, bound to the directory's
+ *   UTC day it was charged to; `spent_until` caches a refused grant.
+ * - `ci_artifact_storage_sync`: the run's counted bytes, `rev` and what the
+ *   directory acknowledged; kept through erasure, as is
+ *   `ci_artifact_aborts`, the uploads an erasure leaves for its purge to abort.
  */
 export const runSchema: readonly DoMigration[] = [
   {
@@ -492,6 +509,71 @@ export const runSchema: readonly DoMigration[] = [
       ALTER TABLE ci_tasks ADD COLUMN runtime_exp INTEGER;
       ALTER TABLE ci_tasks ADD COLUMN runtime_kid TEXT;
       ALTER TABLE ci_tasks ADD COLUMN token_reserve INTEGER;
+    `,
+  },
+  {
+    version: 13,
+    name: "ci_artifacts",
+    sql: `
+      ALTER TABLE runs ADD COLUMN next_artifact INTEGER NOT NULL DEFAULT 1;
+      CREATE TABLE ci_artifacts (
+        id INTEGER PRIMARY KEY,
+        attempt INTEGER NOT NULL,
+        job_id INTEGER NOT NULL,
+        task INTEGER NOT NULL,
+        name TEXT NOT NULL,
+        state TEXT NOT NULL CHECK (state IN
+          ('creating', 'uploading', 'assembling', 'assembled', 'sealed', 'failed', 'deleted')),
+        r2_key TEXT NOT NULL,
+        upload_id TEXT,
+        upload_nonce TEXT,
+        block_uuid TEXT,
+        manifest BLOB NOT NULL DEFAULT x'',
+        part_etags TEXT NOT NULL DEFAULT '[]',
+        next_seq INTEGER NOT NULL DEFAULT 0,
+        parts INTEGER,
+        size INTEGER,
+        counted INTEGER NOT NULL DEFAULT 0 CHECK (counted IN (0, 1)),
+        cleanup TEXT CHECK (cleanup IN ('abort', 'delete')),
+        cleanup_tried INTEGER NOT NULL DEFAULT 0 CHECK (cleanup_tried IN (0, 1)),
+        declared_hash TEXT,
+        digest TEXT,
+        mime_type TEXT,
+        version INTEGER NOT NULL,
+        created_at INTEGER NOT NULL,
+        finalized_at INTEGER,
+        expires_at INTEGER NOT NULL,
+        ended_at INTEGER
+      ) STRICT;
+      CREATE UNIQUE INDEX ci_artifacts_name ON ci_artifacts (attempt, name)
+        WHERE state IN ('creating', 'uploading', 'assembling', 'assembled', 'sealed');
+      CREATE INDEX ci_artifacts_cleanup ON ci_artifacts (cleanup_tried, id)
+        WHERE cleanup IS NOT NULL;
+      CREATE INDEX ci_artifacts_unfinished ON ci_artifacts (task, job_id)
+        WHERE state IN ('creating', 'uploading', 'assembling', 'assembled');
+      CREATE INDEX ci_artifacts_sealed ON ci_artifacts (attempt, id) WHERE state = 'sealed';
+      CREATE TABLE ci_artifact_attempts (
+        attempt INTEGER PRIMARY KEY,
+        live INTEGER NOT NULL CHECK (live >= 0)
+      ) STRICT;
+      CREATE TABLE ci_artifact_credit (
+        pool TEXT PRIMARY KEY CHECK (pool IN ('upload', 'read')),
+        day INTEGER NOT NULL,
+        units INTEGER NOT NULL CHECK (units >= 0),
+        spent_until INTEGER
+      ) STRICT;
+      CREATE TABLE ci_artifact_storage_sync (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        rev INTEGER NOT NULL,
+        synced_rev INTEGER NOT NULL,
+        bytes INTEGER NOT NULL CHECK (bytes >= 0),
+        erased INTEGER NOT NULL DEFAULT 0 CHECK (erased IN (0, 1))
+      ) STRICT;
+      CREATE TABLE ci_artifact_aborts (
+        r2_key TEXT NOT NULL,
+        upload_id TEXT NOT NULL,
+        PRIMARY KEY (r2_key, upload_id)
+      ) STRICT, WITHOUT ROWID;
     `,
   },
 ];

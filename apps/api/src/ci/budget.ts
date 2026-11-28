@@ -63,6 +63,42 @@ const LOG_READS: CiVector = {
   d1_rows_written: CI_LOG_READS_DAILY,
 };
 
+/** Units of each artifact pool a UTC day may grant on Free (src/do/run/artifacts.ts). Proposed. */
+export const ARTIFACT_UPLOAD_DAILY = 800;
+export const ARTIFACT_READ_DAILY = 1_000;
+/** Upper bounds of one unit's work, per pool. Proposed, unmeasured. */
+const ARTIFACT_UPLOAD_UNIT: CiVector = {
+  ...zero(),
+  worker_requests: 1,
+  do_requests: 2,
+  do_rows_read: 10,
+  do_rows_written: 8,
+  do_duration_ms: 1_000,
+  d1_rows_read: 2,
+  d1_rows_written: 3,
+  r2_class_b: 1,
+};
+const ARTIFACT_READ_UNIT: CiVector = {
+  ...zero(),
+  worker_requests: 1,
+  do_requests: 1,
+  do_rows_read: 100,
+  do_rows_written: 2,
+  do_duration_ms: 200,
+  d1_rows_read: 1,
+  d1_rows_written: 1,
+  r2_class_b: 1,
+};
+/** What a Free day's artifact pools may take of each resource. */
+export const ARTIFACT_DAILY: CiVector = Object.fromEntries(
+  R.map((r) => [
+    r,
+    ARTIFACT_UPLOAD_DAILY * ARTIFACT_UPLOAD_UNIT[r] + ARTIFACT_READ_DAILY * ARTIFACT_READ_UNIT[r],
+  ]),
+) as CiVector;
+/** R2 Class A operations a Free day's upload pool may make: one a unit. Not a CI resource. */
+export const ARTIFACT_CLASS_A_DAILY = ARTIFACT_UPLOAD_DAILY;
+
 /** A Free deployment's runners unless `FYRDEN_CI_FLEET` is set. Proposed. */
 export const CI_FREE_FLEET = 2;
 /** A runner's daily poll budget: the default schedule's 17,280 polls a day and a quarter. Proposed. */
@@ -128,7 +164,10 @@ export type CiVariable =
   | "FYRDEN_CI_FLEET"
   | "FYRDEN_CI_MAX_JOB_MINUTES"
   | "QUOTA_CI_MINUTES"
-  | "QUOTA_CI_AGENT_MINUTES";
+  | "QUOTA_CI_AGENT_MINUTES"
+  | "FYRDEN_CI_ARTIFACTS_ON_FREE"
+  | "FYRDEN_CI_ARTIFACT_STORAGE_MIB"
+  | "FYRDEN_CI_ARTIFACT_RETENTION_DAYS";
 
 /**
  * Values that replace the Worker's own variables where the run and account
@@ -154,7 +193,8 @@ export function ciFleetCap(env: object): number | null {
  * CI's daily allowance, or null on Paid. Free: each resource from
  * `FYRDEN_CI_DAILY` (`resource=n,…`, read as `FYRDEN_DISCRETIONARY_DAILY`
  * is), else `CI_FREE_SHARE`, and never more than Free's limit leaves after
- * the fleet's reservation, log pages' allowance, live's and discretionary work's.
+ * the fleet's reservation, log pages' and artifacts' allowances, live's and
+ * discretionary work's.
  */
 export function ciAllowance(env: object): CiVector | null {
   if (workersPlan(env) === "paid") return null;
@@ -164,7 +204,10 @@ export function ciAllowance(env: object): CiVector | null {
   return Object.fromEntries(
     R.map((r) => {
       const others = isDiscretionary(r) ? LIVE_DAILY[r] + (discretionary?.[r] ?? 0) : 0;
-      const ceiling = Math.max(0, CI_FREE_DAILY[r] - fleet[r] - LOG_READS[r] - others);
+      const ceiling = Math.max(
+        0,
+        CI_FREE_DAILY[r] - fleet[r] - LOG_READS[r] - ARTIFACT_DAILY[r] - others,
+      );
       return [r, Math.floor(Math.min(set[r] ?? CI_FREE_SHARE[r], ceiling))];
     }),
   ) as CiVector;
@@ -631,7 +674,8 @@ function page(limit: number | undefined, max: number): number {
 
 /**
  * Removes a page of receipts a day past their expiry (never before their
- * validity) and a page of days older than `CI_DAYS_KEPT`, log reads' too, by D1's clock.
+ * validity) and a page of days older than `CI_DAYS_KEPT`, log reads' and artifacts' too,
+ * by D1's clock.
  */
 export async function pruneCiBudget(
   db: D1Database,
@@ -639,7 +683,7 @@ export async function pruneCiBudget(
 ): Promise<{ readonly receipts: number; readonly days: number }> {
   const receipts = page(limits.receipts, CI_RECEIPT_PAGE);
   const days = page(limits.days, CI_DAY_PAGE);
-  const [removedReceipts, removedDays, removedLogDays] = await db.batch([
+  const [removedReceipts, removedDays, removedLogDays, removedArtifactDays] = await db.batch([
     db
       .prepare(
         `DELETE FROM ci_budget_receipts WHERE key IN (
@@ -662,9 +706,19 @@ export async function pruneCiBudget(
          RETURNING day`,
       )
       .bind(days),
+    db
+      .prepare(
+        `DELETE FROM ci_artifact_days WHERE day IN (
+           SELECT day FROM ci_artifact_days WHERE day < ${TODAY} - ${CI_DAYS_KEPT} ORDER BY day LIMIT ?1)
+         RETURNING day`,
+      )
+      .bind(days),
   ]);
   return {
     receipts: removedReceipts?.results.length ?? 0,
-    days: (removedDays?.results.length ?? 0) + (removedLogDays?.results.length ?? 0),
+    days:
+      (removedDays?.results.length ?? 0) +
+      (removedLogDays?.results.length ?? 0) +
+      (removedArtifactDays?.results.length ?? 0),
   };
 }

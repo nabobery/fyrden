@@ -1,0 +1,341 @@
+import { describe, expect, it } from "vitest";
+import type { RunDO } from "../src/do/RunDO.js";
+import {
+  artifactRow,
+  artifactRun,
+  blockList,
+  bytes,
+  callerOf,
+  clocks,
+  countR2,
+  directoryDown,
+  holdOnce,
+  inRun,
+  onFree,
+  putBlock,
+  runStub,
+  sealed,
+  setHooks,
+  storageOf,
+  testDay,
+  uploaded,
+} from "./helpers/artifacts.js";
+import { job, workflow } from "./helpers/runs.js";
+
+const DAY = 86_400_000;
+
+async function populate(
+  runId: string,
+  caller: { jobId: number; task: number },
+  live: number,
+  ended: number,
+) {
+  await inRun(runId, (run) => {
+    const sql = storageOf(run).sql;
+    const now = run.context.now();
+    const insert = (id: number, name: string, state: string) =>
+      sql.exec(
+        `INSERT INTO ci_artifacts (id, attempt, job_id, task, name, state, r2_key, version,
+           size, digest, created_at, expires_at)
+         VALUES (?, 1, ?, ?, ?, ?, ?, 7, 1, 'sha256:x', ?, ?)`,
+        id,
+        caller.jobId,
+        caller.task,
+        name,
+        state,
+        `k/${id}`,
+        now,
+        now + 30 * DAY,
+      );
+    let id = 1_000;
+    for (let i = 0; i < ended; i++) insert(id++, `ended-${i}`, i % 2 === 0 ? "deleted" : "failed");
+    for (let i = 0; i < live; i++) insert(id++, `live-${i}`, "sealed");
+    sql.exec("UPDATE runs SET next_artifact = ?", id);
+    sql.exec(
+      `INSERT INTO ci_artifact_attempts (attempt, live) VALUES (1, ?)
+       ON CONFLICT (attempt) DO UPDATE SET live = excluded.live`,
+      live,
+    );
+  });
+}
+
+const measured = new WeakMap<
+  RunDO,
+  { cursors: SqlStorageCursor<Record<string, SqlStorageValue>>[]; restore: () => void }
+>();
+
+interface Rows {
+  readonly read: number;
+  readonly written: number;
+}
+
+async function rowsUsed(runId: string, call: () => Promise<unknown>): Promise<Rows> {
+  await inRun(runId, (run) => {
+    const sql = storageOf(run).sql;
+    const exec = sql.exec;
+    const cursors: SqlStorageCursor<Record<string, SqlStorageValue>>[] = [];
+    sql.exec = ((query: string, ...bindings: unknown[]) => {
+      const cursor = exec.call(sql, query, ...bindings);
+      cursors.push(cursor);
+      return cursor;
+    }) as typeof sql.exec;
+    measured.set(run, {
+      cursors,
+      restore: () => {
+        sql.exec = exec;
+      },
+    });
+  });
+  await call();
+  return inRun(runId, (run) => {
+    const m = measured.get(run);
+    if (!m) throw new Error("not measured");
+    m.restore();
+    expect(m.cursors.length).toBeGreaterThan(0);
+    return {
+      read: m.cursors.reduce((n, cursor) => n + cursor.rowsRead, 0),
+      written: m.cursors.reduce((n, cursor) => n + cursor.rowsWritten, 0),
+    };
+  });
+}
+
+const UPLOAD_UNIT = { read: 10, written: 8 };
+const READ_UNIT = { read: 100, written: 2 };
+const CREATE_UNITS = 5;
+
+function withinUnits(rows: Rows, units: number, unit: { read: number; written: number }) {
+  expect(rows.read).toBeLessThanOrEqual(units * unit.read);
+  expect(rows.written).toBeLessThanOrEqual(units * unit.written);
+}
+
+describe("an artifact call's rows read", () => {
+  it("stays within its price beside 499 sealed and 3,000 ended artifacts", async () => {
+    const { runId, caller } = await artifactRun();
+    await populate(runId, caller, 499, 3_000);
+    const run = () => runStub(runId);
+
+    const created = await run().artifactCreate(caller, { name: "fresh", version: 7 });
+    if (!created.ok) throw new Error(created.code);
+    withinUnits(
+      await rowsUsed(runId, () => run().artifactCreate(caller, { name: "refused", version: 7 })),
+      CREATE_UNITS,
+      UPLOAD_UNIT,
+    );
+
+    const uuid = crypto.randomUUID();
+    const artifact = { ...created, task: caller.task };
+    withinUnits(
+      await rowsUsed(runId, () => putBlock(runId, artifact, uuid, 0, bytes(10))),
+      2,
+      UPLOAD_UNIT,
+    );
+    withinUnits(
+      await rowsUsed(runId, () =>
+        run().artifactAssemble({ id: created.id, task: caller.task, xml: blockList(uuid, 1) }),
+      ),
+      2,
+      UPLOAD_UNIT,
+    );
+    withinUnits(
+      await rowsUsed(runId, () => run().artifactFinalize(caller, { name: "fresh", size: 10 })),
+      2,
+      UPLOAD_UNIT,
+    );
+
+    const sealedId = 1_000 + 3_000 + 7;
+    withinUnits(
+      await rowsUsed(runId, () => run().artifactList(caller, { name: "live-7" })),
+      1,
+      READ_UNIT,
+    );
+    withinUnits(
+      await rowsUsed(runId, () => run().artifactList(caller, { id: sealedId })),
+      1,
+      READ_UNIT,
+    );
+    withinUnits(await rowsUsed(runId, () => run().artifactList(caller)), 6, READ_UNIT);
+    withinUnits(
+      await rowsUsed(runId, () =>
+        run().artifactSign(caller, { name: "live-7", jobId: caller.jobId }),
+      ),
+      1,
+      READ_UNIT,
+    );
+    withinUnits(
+      await rowsUsed(runId, () => run().artifactDownloadBegin({ id: sealedId })),
+      1,
+      READ_UNIT,
+    );
+    withinUnits(
+      await rowsUsed(runId, () =>
+        run().artifactDelete({ caller, name: "live-8", jobId: caller.jobId }),
+      ),
+      2,
+      UPLOAD_UNIT,
+    );
+  });
+});
+
+const MODES = ["Paid", "Free with a grant taken in the call", "Free with credit held"] as const;
+type Mode = (typeof MODES)[number];
+let freeDays = 40;
+
+describe.each(MODES)("a successful Create on %s", (mode: Mode) => {
+  const two = workflow(`${job("a")}\n${job("b")}`);
+  const six = workflow(["a", "b", "c", "d", "e", "f"].map((name) => job(name)).join("\n"));
+
+  async function planned(source: string, names: readonly string[]) {
+    const made = await artifactRun(source);
+    const others = [];
+    for (const name of names) others.push(await callerOf(made.runId, name));
+    if (mode !== "Paid") {
+      onFree();
+      await clocks(made.runId, testDay(freeDays++) * DAY + 1_000);
+    }
+    return { ...made, others };
+  }
+
+  async function busyRun(open = 10) {
+    const { runId, caller, others } = await planned(two, ["b"]);
+    const other = others[0] as (typeof others)[number];
+    for (let i = 0; i < open; i++)
+      expect(
+        (await runStub(runId).artifactCreate(caller, { name: `open-${i}`, version: 7 })).ok,
+      ).toBe(true);
+    return { runId, caller, other };
+  }
+
+  async function spreadRun() {
+    const { runId, caller, others } = await planned(six, ["b", "c", "d", "e", "f"]);
+    for (const [i, who] of others.entries()) {
+      const name = ["b", "c", "d", "e", "f"][i];
+      const created = await runStub(runId).artifactCreate(who, {
+        name: `open-${name}`,
+        version: 7,
+      });
+      expect(created.ok).toBe(true);
+    }
+    return { runId, caller, others };
+  }
+
+  const endTask = async (runId: string, who: { jobId: number; task: number }) =>
+    expect(
+      (
+        await runStub(runId).completeTask(
+          { jobId: who.jobId, task: who.task },
+          { result: "success", logComplete: true },
+        )
+      ).ok,
+    ).toBe(true);
+
+  async function measuredCreate(
+    runId: string,
+    who: { jobId: number; task: number; attempt: number },
+    name: string,
+  ) {
+    if (mode === "Free with a grant taken in the call")
+      await inRun(runId, (r) => {
+        storageOf(r).sql.exec("DELETE FROM ci_artifact_credit WHERE pool = 'upload'");
+      });
+    if (mode === "Free with credit held")
+      await inRun(runId, (r) => {
+        storageOf(r).sql.exec("UPDATE ci_artifact_credit SET units = 64 WHERE pool = 'upload'");
+      });
+    let answer: unknown;
+    const rows = await rowsUsed(runId, async () => {
+      answer = await runStub(runId).artifactCreate(who, { name, version: 7 });
+    });
+    expect(answer).toMatchObject({ ok: true });
+    withinUnits(rows, CREATE_UNITS, UPLOAD_UNIT);
+  }
+
+  it("with ten unfinished uploads of live tasks and nothing owed", async () => {
+    const { runId, caller } = await busyRun();
+    await measuredCreate(runId, caller, "fresh");
+  });
+
+  it("taking a pending storage sync", async () => {
+    const { runId, caller } = await busyRun();
+    const down = await directoryDown(runId, /ci_artifact_storage /);
+    await uploaded(runId, caller, "owed-sync", [bytes(10)]);
+    down.on = false;
+    await measuredCreate(runId, caller, "fresh");
+  });
+
+  it("taking a failed cleanup", async () => {
+    const { runId, caller } = await busyRun();
+    await sealed(runId, caller, "doomed", [bytes(10)]);
+    const r2 = await countR2(runId);
+    let fail = true;
+    r2.faults.delete = () => {
+      if (fail) throw new Error("R2 is unavailable");
+    };
+    await runStub(runId).artifactDelete({ caller, name: "doomed", jobId: caller.jobId });
+    fail = false;
+    await measuredCreate(runId, caller, "fresh");
+  });
+
+  it("taking a dead task's unfinished row", async () => {
+    const { runId, caller, other } = await busyRun(4);
+    const dead = await runStub(runId).artifactCreate(other, { name: "dead", version: 7 });
+    if (!dead.ok) throw new Error(dead.code);
+    await endTask(runId, other);
+    await measuredCreate(runId, caller, "fresh");
+    expect((await artifactRow(runId, dead.id))?.state).toBe("failed");
+  });
+
+  it("with five unfinished uploads of five live jobs and nothing owed", async () => {
+    const { runId, caller } = await spreadRun();
+    await measuredCreate(runId, caller, "fresh");
+  });
+
+  it("taking a dead task's row behind four of other live jobs", async () => {
+    const { runId, caller, others } = await spreadRun();
+    await endTask(runId, others.at(-1) as (typeof others)[number]);
+    await measuredCreate(runId, caller, "fresh");
+    const [dead] = await inRun(runId, (r) =>
+      storageOf(r).sql.exec("SELECT state FROM ci_artifacts WHERE name = 'open-f'").toArray(),
+    );
+    expect(dead).toEqual({ state: "failed" });
+  });
+
+  it("reclaiming a dead task's assembled row of the same name, with its cleanup", async () => {
+    const { runId, caller, other } = await busyRun();
+    await uploaded(runId, other, "same", [bytes(10)]);
+    await endTask(runId, other);
+    await measuredCreate(runId, caller, "same");
+  });
+});
+
+describe("an attempt's 500 live artifacts", () => {
+  it("are a hard cap: of two Creates held across admission at 499, exactly one is admitted", async () => {
+    const { runId, caller } = await artifactRun();
+    onFree();
+    await clocks(runId, testDay(30) * DAY + 1_000);
+    await sealed(runId, caller, "first", [bytes(10)]);
+    await populate(runId, caller, 0, 0);
+    await inRun(runId, (run) => {
+      storageOf(run).sql.exec("UPDATE ci_artifact_attempts SET live = 499 WHERE attempt = 1");
+      storageOf(run).sql.exec("DELETE FROM ci_artifact_credit");
+    });
+    const first = holdOnce();
+    const second = holdOnce();
+    let grants = 0;
+    await setHooks(runId, {
+      beforeArtifactGrant: () => (grants++ === 0 ? first.hold() : second.hold()),
+    });
+    const a = runStub(runId).artifactCreate(caller, { name: "a", version: 7 });
+    await first.started;
+    const b = runStub(runId).artifactCreate(caller, { name: "b", version: 7 });
+    await second.started;
+    first.release();
+    second.release();
+    const answers = [await a, await b].map((answer) => (answer.ok ? "ok" : answer.code)).sort();
+    expect(answers).toEqual(["ok", "too_many"]);
+    expect(
+      await inRun(runId, (run) =>
+        storageOf(run).sql.exec("SELECT live FROM ci_artifact_attempts WHERE attempt = 1").one(),
+      ),
+    ).toEqual({ live: 500 });
+  });
+});

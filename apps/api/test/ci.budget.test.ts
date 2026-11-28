@@ -2,7 +2,13 @@ import { env } from "cloudflare:workers";
 import { uniqueId } from "@fyrden/testing";
 import { describe, expect, it } from "vitest";
 import {
+  ARTIFACT_CLASS_A_DAILY,
+  ARTIFACT_DAILY,
+  ARTIFACT_READ_DAILY,
+  ARTIFACT_UPLOAD_DAILY,
   CI_FREE_DAILY,
+  CI_FREE_FLEET,
+  CI_FREE_SHARE,
   CI_LOG_READS_DAILY,
   CI_NOW,
   CI_POLL_BUDGET,
@@ -577,6 +583,21 @@ describe("pruning the CI ledger", () => {
     expect([pages, await logDay(day - 1), await logDay(day - 2)]).toEqual([2, null, null]);
   });
 
+  it("removes artifact days older than three days before today", async () => {
+    const day = testDay(15);
+    const db = clocked(env.DIRECTORY, { now: (day + 4) * DAY });
+    const artifactDay = (d: number) =>
+      db.prepare("SELECT day FROM ci_artifact_days WHERE day = ?").bind(d).first();
+    await db
+      .prepare("INSERT INTO ci_artifact_days (day, upload, reads) VALUES (?, 64, 0), (?, 0, 64)")
+      .bind(day, day + 1)
+      .run();
+    let pages = 0;
+    while ((await pruneCiBudget(db, { receipts: 1, days: 1 })).days > 0) pages++;
+    expect(pages).toBeGreaterThan(0);
+    expect([await artifactDay(day), await artifactDay(day + 1)]).toEqual([null, { day: day + 1 }]);
+  });
+
   it("refuses a page outside its bounds", async () => {
     await expect(pruneCiBudget(env.DIRECTORY, { receipts: 0 })).rejects.toThrow(RangeError);
     await expect(pruneCiBudget(env.DIRECTORY, { days: 1_000 })).rejects.toThrow(RangeError);
@@ -704,6 +725,7 @@ describe("the CI allowance", () => {
       (r === "r2_class_b" || r === "d1_rows_read" || r === "d1_rows_written"
         ? CI_LOG_READS_DAILY
         : 0) -
+      ARTIFACT_DAILY[r] -
       (r === "worker_requests" || r === "r2_class_b"
         ? 0
         : LIVE_DAILY[r] + (discretionaryAllowance({})?.[r] as number));
@@ -719,7 +741,7 @@ describe("the CI allowance", () => {
       ceiling("r2_class_b"),
     );
     expect(ciAllowance({ FYRDEN_CI_DAILY: "worker_requests=99999" })?.worker_requests).toBe(
-      100_000 - 45_360,
+      100_000 - 45_360 - 1_800,
     );
   });
 
@@ -727,12 +749,49 @@ describe("the CI allowance", () => {
     expect(
       ciAllowance({ FYRDEN_CI_FLEET: "0", FYRDEN_CI_DAILY: "worker_requests=99999" })
         ?.worker_requests,
-    ).toBe(99_999);
+    ).toBe(100_000 - 1_800);
     expect(ciAllowance({ FYRDEN_CI_FLEET: "5" })?.worker_requests).toBe(0);
     expect(
       ciAllowance({ FYRDEN_DISCRETIONARY_DAILY: "queue_ops=10000", FYRDEN_CI_DAILY: "queue_ops=5" })
         ?.queue_ops,
     ).toBe(0);
+  });
+
+  it("leaves room for artifacts' pools beside CI's share, the fleet, log pages, live and discretionary work", () => {
+    expect(ARTIFACT_UPLOAD_DAILY).toBe(800);
+    expect(ARTIFACT_READ_DAILY).toBe(1_000);
+    expect(ARTIFACT_DAILY).toEqual({
+      worker_requests: 1_800,
+      do_requests: 2_600,
+      do_rows_read: 108_000,
+      do_rows_written: 8_400,
+      do_duration_ms: 1_000_000,
+      d1_rows_read: 2_600,
+      d1_rows_written: 3_400,
+      queue_ops: 0,
+      r2_class_b: 1_800,
+    });
+    const fleet = fleetReservation(CI_FREE_FLEET);
+    const discretionary = discretionaryAllowance({}) as Record<string, number>;
+    for (const r of CI_RESOURCES) {
+      const live = r in LIVE_DAILY ? LIVE_DAILY[r as keyof typeof LIVE_DAILY] : 0;
+      const logReads =
+        r === "r2_class_b" || r === "d1_rows_read" || r === "d1_rows_written"
+          ? CI_LOG_READS_DAILY
+          : 0;
+      const sum =
+        ARTIFACT_DAILY[r] + CI_FREE_SHARE[r] + fleet[r] + logReads + live + (discretionary[r] ?? 0);
+      expect(sum, r).toBeLessThanOrEqual(CI_FREE_DAILY[r]);
+    }
+    // The default allowance is CI's share, whole: artifacts take none of it.
+    expect(ciAllowance({})).toEqual(CI_FREE_SHARE);
+  });
+
+  it("keeps artifacts' Class A within a tenth of R2 Free's month, a 31-day month's day", () => {
+    expect(ARTIFACT_CLASS_A_DAILY).toBe(800);
+    expect(ARTIFACT_CLASS_A_DAILY).toBeLessThanOrEqual(Math.floor((1_000_000 / 31) * 0.1));
+    // Every upload unit makes at most one Class A operation.
+    expect(ARTIFACT_CLASS_A_DAILY).toBeGreaterThanOrEqual(ARTIFACT_UPLOAD_DAILY);
   });
 
   it("ignores a variable it cannot read whole, as unset", () => {
