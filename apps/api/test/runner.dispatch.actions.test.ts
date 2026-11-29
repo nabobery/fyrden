@@ -9,12 +9,7 @@ import { type TaskActions, unavailableActionError } from "@fyrden/domain/ci";
 import { uniqueId } from "@fyrden/testing";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MAX_ACTION_BINDINGS_PER_REPO } from "../src/ci/action-bindings.js";
-import {
-  CI_FORGE_FETCH,
-  CI_JOB_FIXED,
-  ciJobPrice,
-  ciVariableOverrides,
-} from "../src/ci/budget.js";
+import { CI_FORGE_FETCH, CI_JOB_FIXED, ciJobPrice, ciVariableOverrides } from "../src/ci/budget.js";
 import { RUN_JOB } from "../src/do/run/engine.js";
 import { dispatchHooks } from "../src/runner/dispatch.js";
 import {
