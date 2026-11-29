@@ -1,7 +1,13 @@
 import { evictDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
-import { isLogOmission, LOG_ROW_TOO_LARGE, type StoredLogLine } from "@fyrden/domain/ci";
+import {
+  isLogOmission,
+  LOG_ROW_TOO_LARGE,
+  maskCrossLength,
+  type StoredLogLine,
+} from "@fyrden/domain/ci";
 import { describe, expect, it } from "vitest";
+import { MAX_RUNTIME_TOKEN_BYTES } from "../src/ci/artifacts/runtime-token.js";
 import type { LogRow } from "../src/runner/proto/messages.js";
 import { decodeUpdateLogResponse, encodeUpdateLogRequest } from "./helpers/runner-proto.js";
 import {
@@ -13,6 +19,7 @@ import {
   proto,
   registerRunner,
   runnerCall,
+  runtimeTokenOf,
   taskRow,
 } from "./helpers/runners.js";
 import { at, inRun, job, now, runStub, started, workflow } from "./helpers/runs.js";
@@ -40,7 +47,7 @@ async function withTask() {
   if (!task) throw new Error("no task");
   const number = (await taskRow(task.id))?.task;
   if (typeof number !== "number") throw new Error("the task was not recorded");
-  return { runId, runner, task, number, token: jobTokenOf(task) };
+  return { runId, runner, task, number, token: jobTokenOf(task), runtime: runtimeTokenOf(task) };
 }
 
 interface LogState {
@@ -135,6 +142,29 @@ describe("masking across omitted log rows", () => {
       state: "incomplete",
       finalized: 1,
     });
+  });
+
+  it("covers the runtime token's longest crossing form after an omitted row, within its size cap", async () => {
+    const { runId, runner, task, number, token, runtime } = await withTask();
+    expect(await ackOf(runner, { taskId: task.id, index: 0, rows: [huge()] })).toBe(1);
+    const gap = (await stateOf(runId, number)).gap_remaining;
+    expect(gap).toBe(maskCrossLength(runtime));
+    expect(gap).toBeGreaterThan(maskCrossLength(token));
+    expect(gap).toBeLessThanOrEqual(maskCrossLength("a".repeat(MAX_RUNTIME_TOKEN_BYTES)));
+    const suffix = btoa(runtime).slice(-gap);
+    expect(
+      await ackOf(runner, {
+        taskId: task.id,
+        index: 1,
+        rows: [row(`${suffix}visible`), row("after")],
+        noMore: true,
+      }),
+    ).toBe(3);
+    const lines = await storedLines(runId, number);
+    expect(lines.slice(1)).toEqual([
+      { i: 1, t: null, c: "***visible" },
+      { i: 2, t: null, c: "after" },
+    ]);
   });
 
   it("does not reset or consume prefix protection again for a resend below the acknowledgement", async () => {

@@ -32,7 +32,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { mentionsToken } from "@fyrden/domain";
-import { isFinalSentinel } from "@fyrden/domain/ci";
+import { isFinalSentinel, maskCrossLength } from "@fyrden/domain/ci";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   type DecodedUpdateLog,
@@ -130,6 +130,13 @@ const PRINTED = [
 ];
 /** One line of 5 MiB: past the API's 4 MiB request prefix even alone, so never readable. */
 const HUGE = 5 * 1024 * 1024;
+/** The API's `MAX_RUNTIME_TOKEN_BYTES`, the cap on the job's longest mask, its runtime token. */
+const RUNTIME_TOKEN_MAX_BYTES = 512;
+/**
+ * Longer than the API masks after an omitted row, the longest crossing form of a runtime token
+ * at its cap, so the lines after this one are stored as printed.
+ */
+const GAP_FILLER = "p".repeat(maskCrossLength("a".repeat(RUNTIME_TOKEN_MAX_BYTES)) + 1);
 const BIG_NAME = `${WORKFLOW_NAME}-big`;
 const BIG_WORKFLOW = [
   `name: ${BIG_NAME}`,
@@ -139,7 +146,7 @@ const BIG_WORKFLOW = [
   "    runs-on: ubuntu-latest",
   "    steps:",
   "      - name: huge",
-  `        run: node -e "process.stdout.write('h'.repeat(${HUGE}) + '\\n')"; echo '${"p".repeat(256)}'; echo "after ${nonce}"`,
+  `        run: node -e "process.stdout.write('h'.repeat(${HUGE}) + '\\n')"; echo '${GAP_FILLER}'; echo "after ${nonce}"`,
   "      - name: tail",
   `        run: echo "tail ${nonce}"`,
 ].join("\n");
