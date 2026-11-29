@@ -2,11 +2,13 @@ import { describe, expect, it } from "vitest";
 import {
   CI_DAILY_RESOURCES,
   CI_FREE_FLEET,
+  ARTIFACT_DAILY as CLI_ARTIFACT_DAILY,
   ciDailyCeiling,
   fleetReservation as cliFleetReservation,
 } from "../../../packages/cli/src/ci-capacity.js";
 import {
   CI_FREE_FLEET as API_FREE_FLEET,
+  ARTIFACT_DAILY,
   CI_RESOURCES,
   ciAllowance,
   fleetReservation,
@@ -19,6 +21,10 @@ describe("the deploy's copy of CI's Free capacity", () => {
   it("names the API's resources and default fleet", () => {
     expect([...CI_DAILY_RESOURCES]).toEqual([...CI_RESOURCES]);
     expect(CI_FREE_FLEET).toBe(API_FREE_FLEET);
+  });
+
+  it("subtracts the API's artifact pools", () => {
+    expect(CLI_ARTIFACT_DAILY).toEqual(ARTIFACT_DAILY);
   });
 
   for (const fleet of [0, 1, 2, 4, 7])

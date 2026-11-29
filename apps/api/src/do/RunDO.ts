@@ -53,6 +53,21 @@ import {
   MAX_JOB_REPORTS,
   type RunReport,
 } from "./repo/run-history.js";
+import {
+  type ArtifactAssembleAnswer,
+  type ArtifactBlockAnswer,
+  type ArtifactCaller,
+  type ArtifactCreateAnswer,
+  type ArtifactDeleteAnswer,
+  type ArtifactDownloadAnswer,
+  type ArtifactFinalizeAnswer,
+  type ArtifactHooks,
+  type ArtifactListAnswer,
+  type ArtifactReadAnswer,
+  type ArtifactReadQuery,
+  type ArtifactSignAnswer,
+  RunArtifacts,
+} from "./run/artifacts.js";
 import { planCheckKey } from "./run/check-key.js";
 import { decodeInstance } from "./run/codec.js";
 import {
@@ -74,6 +89,7 @@ import {
   RunEngine,
   type RunPolicy,
   type RunRow,
+  runsTask,
 } from "./run/engine.js";
 import { type LogPageAnswer, type LogPageQuery, LogPages } from "./run/log-pages.js";
 import {
@@ -293,7 +309,7 @@ export type TaskAnswer<T> =
   | { readonly ok: false; readonly code: "task_finished" | "unknown_task" | "run_not_found" };
 
 /** Pause or fail points around each call to the repository and in the runner protocol's work, for tests. */
-export interface RunHooks extends DispatchHooks, LogHooks, ReservationHooks {
+export interface RunHooks extends DispatchHooks, LogHooks, ReservationHooks, ArtifactHooks {
   beforeRepoCall?: (op: string) => Promise<void> | void;
   afterRepoCall?: (op: string) => Promise<void> | void;
   /** Before each call of an erased run's log purge (a throw fails that slice). */
@@ -333,6 +349,10 @@ export class RunDO extends MigratingDO {
   maskCacheBytes = MASK_CACHE_BYTES;
   /** The job queue's random source for retry delays. Tests may replace it. */
   jitter: () => number = Math.random;
+  /** The `fyrden-ci` bucket as artifacts and the erased run's purge reach it. Tests may wrap it. */
+  ciBucket: R2Bucket;
+  /** The directory, as artifact credit and storage counts reach it. Tests may wrap it. */
+  artifactDb: D1Database;
 
   readonly context: GitStorageContext;
   readonly jobs: JobQueue;
@@ -340,6 +360,7 @@ export class RunDO extends MigratingDO {
   readonly #dispatch: RunDispatch;
   readonly #logs: RunLogs;
   readonly #reservations: RunReservations;
+  readonly #artifacts: RunArtifacts;
   readonly storedLogs: StoredLogs;
   readonly #logPages: LogPages;
   readonly #steps = new Map<number, string>();
@@ -360,6 +381,8 @@ export class RunDO extends MigratingDO {
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
+    this.ciBucket = env.CI;
+    this.artifactDb = env.DIRECTORY;
     this.context = {
       storage: ctx.storage,
       now: () => Date.now(),
@@ -495,6 +518,25 @@ export class RunDO extends MigratingDO {
           return { status: "unavailable" };
         }
       },
+    });
+    this.#artifacts = new RunArtifacts({
+      storage: ctx.storage,
+      get hooks() {
+        return host.hooks;
+      },
+      metrics: this.context.metrics,
+      log: this.#log,
+      bucket: () => host.ciBucket,
+      db: () => host.artifactDb,
+      env: () => ciEnv(env),
+      now: () => host.context.now(),
+      runId: () => ctx.id.name,
+      run: () => host.engine.run(),
+      instance: (jobId) => host.engine.instance(jobId),
+      erased: () => host.#erased(),
+      hidden: () => host.#hidden(),
+      retentionMs: () => host.policy.retentionMs,
+      tx: (fn) => host.#tx(fn),
     });
     // A viewer's keepalive, answered by the runtime without a message for the object to handle.
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
@@ -1455,9 +1497,7 @@ export class RunDO extends MigratingDO {
   taskLive(ref: TaskRef): boolean {
     this.hooks.onTaskLive?.();
     const found = this.#task(ref);
-    return (
-      "row" in found && (found.row.status === "in_progress" || found.row.status === "cancelling")
-    );
+    return "row" in found && runsTask(found.row, ref.task);
   }
 
   /**
@@ -1950,6 +1990,112 @@ export class RunDO extends MigratingDO {
     return this.#reservations.views();
   }
 
+  // ------------------------------------------------------------------ artifacts
+
+  /**
+   * CreateArtifact for the caller's live task, in its attempt. Its row is
+   * recorded before the multipart upload is created, and the answer waits
+   * until the upload id is recorded.
+   */
+  artifactCreate(
+    caller: ArtifactCaller,
+    input: {
+      readonly name: string;
+      readonly version: number;
+      readonly expiresAt?: number | null;
+      readonly mimeType?: string | null;
+    },
+  ): Promise<ArtifactCreateAnswer> {
+    return this.#artifacts.create(caller, input);
+  }
+
+  /** Put Block's admission, before its part is uploaded; `task` is the signed URL's. */
+  artifactBlockBegin(input: {
+    readonly id: number;
+    readonly uploadId: string;
+    readonly task: number;
+    readonly part: number;
+    readonly uuid: string;
+    readonly length: number;
+  }): Promise<ArtifactBlockAnswer> {
+    return this.#artifacts.blockBegin(input);
+  }
+
+  /** Put Block's record of its stored part; only an applied commit may answer 201. */
+  artifactBlockCommit(input: {
+    readonly id: number;
+    readonly task: number;
+    readonly part: number;
+    readonly seq: number;
+    readonly etag: string;
+    readonly length: number;
+  }): { readonly applied: boolean } {
+    return this.#artifacts.blockCommit(input);
+  }
+
+  /** Put Block List: completes the upload from its committed parts, or recovers an assembly in flight. */
+  artifactAssemble(input: {
+    readonly id: number;
+    readonly task: number;
+    readonly xml: string;
+  }): Promise<ArtifactAssembleAnswer> {
+    return this.#artifacts.assemble(input);
+  }
+
+  /** FinalizeArtifact: hashes the assembled object and seals it when size and hash match. */
+  artifactFinalize(
+    caller: ArtifactCaller,
+    input: { readonly name: string; readonly size: number; readonly hash?: string | null },
+  ): Promise<ArtifactFinalizeAnswer> {
+    return this.#artifacts.finalize(caller, input);
+  }
+
+  /** ListArtifacts: the caller's attempt's sealed artifacts not past their expiry. */
+  artifactList(
+    caller: ArtifactCaller,
+    filter?: { readonly name?: string | null; readonly id?: number | null },
+  ): Promise<ArtifactListAnswer> {
+    return this.#artifacts.list(caller, filter);
+  }
+
+  /** GetSignedArtifactURL's check, before a download URL is signed. */
+  artifactSign(
+    caller: ArtifactCaller,
+    input: { readonly name: string; readonly jobId: number },
+  ): Promise<ArtifactSignAnswer> {
+    return this.#artifacts.sign(caller, input);
+  }
+
+  /**
+   * Before a download reads an artifact's bytes: by a signed URL, or with
+   * `repoId`, by a principal authorized on that repository.
+   */
+  artifactDownloadBegin(input: {
+    readonly id: number;
+    readonly repoId?: string;
+  }): Promise<ArtifactDownloadAnswer> {
+    return this.#artifacts.downloadBegin(input);
+  }
+
+  /** A principal's list or get of repository `repoId`'s run's artifacts; expired ones say so. */
+  artifactRead(repoId: string, query: ArtifactReadQuery): ArtifactReadAnswer {
+    return this.#artifacts.read(repoId, query);
+  }
+
+  /**
+   * DeleteArtifact: by the job (`caller`, by name and the artifact's job), or
+   * by a principal (`repoId`, by id, accepting an expired artifact).
+   */
+  artifactDelete(
+    who:
+      | { readonly caller: ArtifactCaller; readonly name: string; readonly jobId: number }
+      | { readonly repoId: string; readonly id: number },
+  ): Promise<ArtifactDeleteAnswer> {
+    return "repoId" in who
+      ? this.#artifacts.deleteById(who.repoId, who.id)
+      : this.#artifacts.deleteByName(who.caller, { name: who.name, jobId: who.jobId });
+  }
+
   // ------------------------------------------------------------------ erasure
 
   /**
@@ -1971,6 +2117,7 @@ export class RunDO extends MigratingDO {
       }
       if (!identity)
         this.engine.exec("INSERT INTO run_identity (id, repo_id) VALUES (1, ?)", repoId);
+      this.#artifacts.erase();
       for (const table of [
         "runs",
         "run_attempts",
@@ -1987,6 +2134,9 @@ export class RunDO extends MigratingDO {
         "run_approval",
         "ci_reservations",
         "ci_delivery_failures",
+        "ci_artifacts",
+        "ci_artifact_attempts",
+        "ci_artifact_credit",
         "jobs",
       ])
         this.engine.exec(`DELETE FROM ${table}`);
@@ -2023,11 +2173,14 @@ export class RunDO extends MigratingDO {
   }
 
   /**
-   * One slice of the erased run's log purge: lists `runs/<run id>/` and deletes
-   * what it lists, at most `logPurgeCalls` R2 calls, until nothing is left. The
-   * prefix also finds chunks no index named (a write whose request failed). A
-   * failure is retried at the sweep's interval and never ends the job: an erased
-   * run has no sweep to restart it.
+   * One slice of the erased run's purge, at most `logPurgeCalls` calls: the
+   * artifact uploads the erasure left open are aborted first, then
+   * `runs/<run id>/` is listed and what it lists deleted, until nothing is
+   * left, then its artifact storage tombstone is sent to the directory. The
+   * job ends only once the prefix lists empty and the directory has
+   * acknowledged the tombstone. The prefix also finds chunks no index named
+   * (a write whose request failed). A failure is retried at the sweep's
+   * interval and never ends the job: an erased run has no sweep to restart it.
    */
   async #purgeSlice(): Promise<SliceResult> {
     const runId = this.ctx.id.name;
@@ -2036,20 +2189,33 @@ export class RunDO extends MigratingDO {
       return { done: true };
     }
     const prefix = `runs/${runId}/`;
+    const again = { done: false, cursor: null, runAfterMs: 0 } as const;
     try {
-      for (let calls = 0; calls + 2 <= this.logPurgeCalls; calls += 2) {
+      const aborts = await this.#artifacts.purgeAborts(
+        this.logPurgeCalls,
+        async () => await this.hooks.beforeLogPurgeCall?.(),
+      );
+      let calls = aborts.made;
+      if (!aborts.done) return again;
+      for (; calls + 2 <= this.logPurgeCalls; calls += 2) {
         await this.hooks.beforeLogPurgeCall?.();
         // A list is a Class A operation (https://developers.cloudflare.com/r2/pricing/#class-a-operations).
         this.context.metrics.count("r2.class_a", { bucket: "fyrden-ci", op: "log_purge_list" });
-        const page = await this.env.CI.list({ prefix, limit: 1000 });
-        if (page.objects.length === 0) return { done: true };
+        const page = await this.ciBucket.list({ prefix, limit: 1000 });
+        if (page.objects.length === 0) {
+          if (!this.#artifacts.tombstoneOwed()) return { done: true };
+          await this.hooks.beforeLogPurgeCall?.();
+          return (await this.#artifacts.sendTombstone())
+            ? { done: true }
+            : { done: false, cursor: null, runAfterMs: this.policy.sweepMs };
+        }
         await this.hooks.beforeLogPurgeCall?.();
         // R2 deletes are free (not Class A: https://developers.cloudflare.com/r2/pricing/#free-operations),
         // but each is still a call against the invocation's internal budget.
         countSubrequests("internal");
-        await this.env.CI.delete(page.objects.map((object) => object.key));
+        await this.ciBucket.delete(page.objects.map((object) => object.key));
       }
-      return { done: false, cursor: null, runAfterMs: 0 };
+      return again;
     } catch (error) {
       this.#log.warn("an erased run's log chunks not purged", {
         error: error instanceof Error ? error.message : String(error),
@@ -2685,6 +2851,7 @@ export class RunDO extends MigratingDO {
       this.engine.rows("SELECT 1 FROM ci_reservations WHERE state <> 'settled' LIMIT 1").length > 0
     )
       owed.push("reservations");
+    if (this.#artifacts.owed()) owed.push("artifacts");
     return owed;
   }
 

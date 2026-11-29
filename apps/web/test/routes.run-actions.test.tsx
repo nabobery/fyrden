@@ -201,6 +201,7 @@ describe("the run page's actions", () => {
         run: run(),
         attempt: 2,
         graph: { run_id: RUN_ID, run_attempt: 2, jobs: [] },
+        artifacts: { state: "read", body: { total_count: 0, artifacts: [], next_cursor: null } },
         canAct: true,
         key: KEY,
         notice: null,

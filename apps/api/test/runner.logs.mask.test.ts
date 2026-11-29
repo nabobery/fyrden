@@ -8,6 +8,7 @@ import { evictDurableObject, runDurableObjectAlarm } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { buildVariants } from "@fyrden/domain/ci";
 import { describe, expect, it } from "vitest";
+import { MAX_RUNTIME_TOKEN_BYTES } from "../src/ci/artifacts/runtime-token.js";
 import { type LogRow, Result } from "../src/runner/proto/messages.js";
 import { insertPlainMask, openedMasksOf } from "./helpers/log-masks.js";
 import {
@@ -28,6 +29,7 @@ import {
   proto,
   registerRunner,
   runnerCall,
+  runtimeTokenOf,
   taskRow,
   tasksVersionOf,
   updateTask,
@@ -59,7 +61,7 @@ async function withTask(source = one) {
   if (!task) throw new Error("no task");
   const number = (await taskRow(task.id))?.task;
   if (typeof number !== "number") throw new Error("the task was not recorded");
-  return { f, runId, runner, task, number, token: jobTokenOf(task) };
+  return { f, runId, runner, task, number, token: jobTokenOf(task), runtime: runtimeTokenOf(task) };
 }
 
 async function withTwoTasks() {
@@ -220,10 +222,11 @@ async function maskDropped(fn: () => Promise<void>): Promise<[string, string, st
 }
 
 describe("the job token", () => {
-  it("is registered for the task before the task is answered, once", async () => {
-    const { runId, number, token } = await withTask();
+  it("is registered for the task before the task is answered, once, after the task's runtime token", async () => {
+    const { runId, number, token, runtime } = await withTask();
     expect(await masksOf(runId, number)).toEqual([
-      { seq: 0, kind: "job_token", from_index: 0, value: token },
+      { seq: 0, kind: "job_token", from_index: 0, value: runtime },
+      { seq: 1, kind: "job_token", from_index: 0, value: token },
     ]);
   });
 
@@ -251,16 +254,19 @@ describe("the job token", () => {
   });
 
   it("re-minted for a lost answer is registered beside the first, and both are masked", async () => {
-    const { runId, runner, lost, number, version } = await lostAnswer();
+    const { runId, runner, lost, number, version, runtime } = await lostAnswer();
     const again = (await fetchTask(runner, version)).task;
     if (!again) throw new Error("no task");
     expect(again.id).toBe(lost.id);
     const first = jobTokenOf(lost);
     const second = jobTokenOf(again);
     expect(second).not.toBe(first);
+    // The runtime token is the same on every offer, so it is registered once.
+    expect(runtimeTokenOf(again)).toBe(runtime);
     expect(await masksOf(runId, number)).toEqual([
-      { seq: 0, kind: "job_token", from_index: 0, value: first },
-      { seq: 1, kind: "job_token", from_index: 0, value: second },
+      { seq: 0, kind: "job_token", from_index: 0, value: runtime },
+      { seq: 1, kind: "job_token", from_index: 0, value: first },
+      { seq: 2, kind: "job_token", from_index: 0, value: second },
     ]);
     const rows = [row(`new ${second}`), row(`old ${first}`), ...filler(2, 48)];
     expect(await ackOf(runner, { taskId: again.id, index: 0, rows })).toBe(50);
@@ -268,23 +274,26 @@ describe("the job token", () => {
   });
 
   it("past 8 tokens, a poll returns no task without minting another token", async () => {
-    const { runId, runner, lost, number, version } = await lostAnswer();
+    const { runId, runner, lost, number, version, runtime } = await lostAnswer();
+    // The eighth re-offer is not refused early: the runtime token's row does not take a job token's.
     for (let i = 0; i < 7; i++) expect((await fetchTask(runner, version)).task?.id).toBe(lost.id);
-    expect((await masksOf(runId, number)).filter((m) => m.kind === "job_token")).toHaveLength(8);
+    const masks = await masksOf(runId, number);
+    expect(masks.filter((m) => m.kind === "job_token")).toHaveLength(9);
+    expect(masks[0]?.value).toBe(runtime);
     const minted = (await jobTokensOf(lost.id)).length;
     expect(minted).toBe(8);
     for (let i = 0; i < 2; i++) {
       expect((await fetchTask(runner, version)).task).toBeUndefined();
     }
     expect((await jobTokensOf(lost.id)).length).toBe(minted);
-    expect((await masksOf(runId, number)).filter((m) => m.kind === "job_token")).toHaveLength(8);
+    expect((await masksOf(runId, number)).filter((m) => m.kind === "job_token")).toHaveLength(9);
   });
 
   for (const first of ["A", "B"] as const) {
     it(`two re-offers racing for the 8th token, ${first} released first: the answered token stays live, and only it`, async () => {
       const { runId, runner, lost, number, version } = await lostAnswer();
       for (let i = 0; i < 6; i++) expect((await fetchTask(runner, version)).task?.id).toBe(lost.id);
-      expect((await masksOf(runId, number)).filter((m) => m.kind === "job_token")).toHaveLength(7);
+      expect((await masksOf(runId, number)).filter((m) => m.kind === "job_token")).toHaveLength(8);
       const gates = { A: gate(), B: gate() };
       let calls = 0;
       await inRun(runId, (r) => {
@@ -328,7 +337,7 @@ describe("the job token", () => {
         expect(tokens).toHaveLength(9);
         expect(tokens.filter((t) => t.revoked_at === null)).toHaveLength(1);
         expect((await masksOf(runId, number)).filter((m) => m.kind === "job_token")).toHaveLength(
-          8,
+          9,
         );
       } finally {
         await releaseHeld(runId, [gates.A, gates.B], pending);
@@ -337,7 +346,7 @@ describe("the job token", () => {
   }
 
   it("a re-offer whose token cannot be registered revokes that token and keeps the earlier one", async () => {
-    const { runId, runner, lost, number, version } = await lostAnswer();
+    const { runId, runner, lost, number, version, runtime } = await lostAnswer();
     await inRun(runId, (r) => {
       r.hooks = {
         beforeTokenMask: () => {
@@ -358,12 +367,13 @@ describe("the job token", () => {
     const earlier = jobTokenOf(lost);
     expect(await revokedAt(earlier)).toBeNull();
     expect(await masksOf(runId, number)).toEqual([
-      { seq: 0, kind: "job_token", from_index: 0, value: earlier },
+      { seq: 0, kind: "job_token", from_index: 0, value: runtime },
+      { seq: 1, kind: "job_token", from_index: 0, value: earlier },
     ]);
   });
 
   it("re-offers finishing out of order: the token the runner read is masked, and the other too", async () => {
-    const { runId, runner, lost, number, version } = await lostAnswer();
+    const { runId, runner, lost, number, version, runtime } = await lostAnswer();
     const held = gate();
     let calls = 0;
     await inRun(runId, (r) => {
@@ -385,10 +395,12 @@ describe("the job token", () => {
       });
       const token = jobTokenOf(received);
       expect((await masksOf(runId, number)).map((m) => m.value)).toEqual([
+        runtime,
         jobTokenOf(lost),
         token,
         jobTokenOf(discarded),
       ]);
+      expect([runtimeTokenOf(received), runtimeTokenOf(discarded)]).toEqual([runtime, runtime]);
       const rows = [row(`credential=${token}`)];
       expect(await ackOf(runner, { taskId: received.id, index: 0, rows, noMore: true })).toBe(1);
       expect(await contents(runId, number)).toEqual(["credential=***"]);
@@ -474,11 +486,11 @@ describe("the job token", () => {
   });
 
   it("add-mask values filling the caps leave room for 8 job tokens", async () => {
-    const { runId, runner, lost, number, version } = await lostAnswer();
+    const { runId, runner, lost, number, version, runtime } = await lostAnswer();
     const first = jobTokenOf(lost);
     const cap = 16 * 1024;
-    // Three 4,000-byte values and one that would fill the cap beside the first token alone.
-    const sizes = [4_000, 4_000, 4_000, cap - first.length - 12_000];
+    // Three 4,000-byte values and one that would fill the cap beside the tokens stored so far alone.
+    const sizes = [4_000, 4_000, 4_000, cap - runtime.length - first.length - 12_000];
     const values = sizes.map((n, k) => {
       const c = "PQRS".charAt(k);
       return `${c}-${c.repeat(n - 2)}`;
@@ -500,6 +512,7 @@ describe("the job token", () => {
       expect(await ackOf(runner, { taskId: lost.id, index: 0, rows })).toBe(50);
       expect((await masksOf(runId, number)).map((m) => m.kind)).toEqual([
         "job_token",
+        "job_token",
         "add_mask",
         "add_mask",
         "add_mask",
@@ -512,7 +525,7 @@ describe("the job token", () => {
       expect(answered.every((answer) => answer.task === undefined)).toBe(true);
       expect(await revokedAt(first)).toBeNull();
       const masks = await masksOf(runId, number);
-      expect(masks.filter((m) => m.kind === "job_token")).toHaveLength(8);
+      expect(masks.filter((m) => m.kind === "job_token")).toHaveLength(9);
       expect(masks.length).toBeLessThanOrEqual(256);
       const bytes = masks.reduce((n, m) => n + new TextEncoder().encode(m.value).length, 0);
       expect(bytes).toBeLessThanOrEqual(cap);
@@ -616,8 +629,8 @@ describe("persisted mask activation", () => {
   it("keeps a later mask out of the earlier carried prefix after a reset", async () => {
     const { runId, runner, task, number } = await withTask();
     await inRun(runId, (r) => {
-      insertPlainMask(r, number, "add_mask", 48, "XabcdefghZ", 1);
-      insertPlainMask(r, number, "add_mask", 49, "abcdefgh", 2);
+      insertPlainMask(r, number, "add_mask", 48, "XabcdefghZ", 2);
+      insertPlainMask(r, number, "add_mask", 49, "abcdefgh", 3);
     });
     expect(
       await ackOf(runner, {
@@ -628,7 +641,7 @@ describe("persisted mask activation", () => {
     ).toBe(50);
     const stored = (await logOf(runId, number))?.mask_carry;
     expect(JSON.parse(stored ?? "null")).toMatchObject({
-      mask: 1,
+      mask: 2,
       length: 3,
       starts: [{ index: 49, offset: -1 }],
     });
@@ -665,8 +678,8 @@ describe("::add-mask::", () => {
     const lines = await contents(runId, number);
     expect(lines[0]).toBe(`early ${value}`);
     expect(lines.slice(50, 53)).toEqual([`before ${value}`, "::add-mask::***", "after ***"]);
-    expect((await masksOf(runId, number)).slice(1)).toEqual([
-      { seq: 1, kind: "add_mask", from_index: 51, value },
+    expect((await masksOf(runId, number)).slice(2)).toEqual([
+      { seq: 2, kind: "add_mask", from_index: 51, value },
     ]);
     // Later requests mask it from storage.
     expect(
@@ -710,7 +723,7 @@ describe("::add-mask::", () => {
     expect(await ackOf(runner, { taskId: task.id, index: 0, rows })).toBe(2);
     expect(await contents(runId, number)).toEqual(["::add-mask::***", "v ***"]);
     expect(JSON.parse((await logOf(runId, number))?.mask_carry ?? "null")).toMatchObject({
-      mask: 1,
+      mask: 2,
       length: 10,
     });
     await reset(runId);
@@ -721,23 +734,23 @@ describe("::add-mask::", () => {
 
   it("past the value cap is not registered, logged without its value, and its row still masked", async () => {
     const { runId, runner, task, number } = await withTask();
-    // Eight values are kept for job tokens: 248 more fit.
+    // Nine values are kept for the job tokens and the runtime token: 247 more fit.
     const values = Array.from(
-      { length: 249 },
+      { length: 248 },
       (_, i) => `capped-value-${String(i).padStart(4, "0")}`,
     );
     const rows = [...values.map((v) => row(`::add-mask::${v}`)), row(values.join(" "))];
     const dropped = await maskDropped(async () => {
-      expect(await ackOf(runner, { taskId: task.id, index: 0, rows, noMore: true })).toBe(250);
+      expect(await ackOf(runner, { taskId: task.id, index: 0, rows, noMore: true })).toBe(249);
     });
     expect(dropped).toEqual([[runId, String(number), "values", 1]]);
     const lines = await contents(runId, number);
-    expect(lines.slice(0, 249).every((l) => l === "::add-mask::***")).toBe(true);
+    expect(lines.slice(0, 248).every((l) => l === "::add-mask::***")).toBe(true);
     const last = values.at(-1) as string;
-    expect(lines[249]).toBe(`${Array.from({ length: 248 }, () => "***").join(" ")} ${last}`);
+    expect(lines[248]).toBe(`${Array.from({ length: 247 }, () => "***").join(" ")} ${last}`);
     const warned = logs.entries().filter((e) => e.msg === "mask value not registered");
     expect(warned).toEqual([
-      expect.objectContaining({ level: "warn", task: number, index: 248, reason: "values" }),
+      expect.objectContaining({ level: "warn", task: number, index: 247, reason: "values" }),
     ]);
     expect(logs.lines.filter((l) => values.some((v) => l.includes(v)))).toEqual([]);
   });
@@ -773,7 +786,7 @@ describe("::add-mask::", () => {
       const masks = await masksOf(runId, task.task);
       const bytes = masks.reduce((n, m) => n + new TextEncoder().encode(m.value).length, 0);
       expect(bytes).toBeLessThanOrEqual(16 * 1024);
-      expect(masks.map((m) => m.kind)).toEqual(["job_token"]);
+      expect(masks.map((m) => m.kind)).toEqual(["job_token", "job_token"]);
     } finally {
       await releaseHeld(runId, [held], pending);
     }
@@ -781,10 +794,11 @@ describe("::add-mask::", () => {
 
   it("past 16 KiB of value text is not registered, logged and counted without its value", async () => {
     const { runId, runner, task, number, token } = await withTask();
-    // 4,000-byte values (whole, under the 4 KiB line-only limit): beside room for 8 tokens, four
-    // fit and the fifth would pass 16,384 bytes.
-    const values = ["A", "B", "C", "D", "E"].map((c) => `${c}-${c.repeat(3_998)}`);
-    expect(8 * token.length + 4 * 4_000).toBeLessThanOrEqual(16 * 1024);
+    // 3,800-byte values (whole, under the 4 KiB line-only limit): beside room for 8 job tokens and
+    // the runtime token, four fit and the fifth would pass 16,384 bytes.
+    const values = ["A", "B", "C", "D", "E"].map((c) => `${c}-${c.repeat(3_798)}`);
+    expect(8 * token.length + MAX_RUNTIME_TOKEN_BYTES + 4 * 3_800).toBeLessThanOrEqual(16 * 1024);
+    expect(8 * token.length + MAX_RUNTIME_TOKEN_BYTES + 5 * 3_800).toBeGreaterThan(16 * 1024);
     const rows = [
       ...values.map((v) => row(`::add-mask::${v}`)),
       row(`d ${values[3]}`),
@@ -849,7 +863,7 @@ describe("a closed log", () => {
     const rows = [...filler(0, 10), row(`late ${token}`), ...filler(11, 39)];
     expect(await ackOf(runner, { taskId: task.id, index: 0, rows })).toBe(50);
     expect((await contents(runId, number))[10]).toBe("late ***");
-    expect((await masksOf(runId, number)).length).toBe(1);
+    expect((await masksOf(runId, number)).length).toBe(2);
     await at(runId, T0 + MIN + LATE_MS);
     await connectError(
       await sendLog(runner, { taskId: task.id, index: 50, rows: filler(50, 50) }),
@@ -982,10 +996,10 @@ describe("a closed log", () => {
         ),
       ).toEqual({ status: "completed" });
       expect(await logOf(runId, number)).toMatchObject({ state: "incomplete", ended_at: ended });
-      expect((await masksOf(runId, number)).length).toBe(1);
+      expect((await masksOf(runId, number)).length).toBe(2);
       await at(runId, ended + LATE_MS - 1);
       await drain(runId);
-      expect((await masksOf(runId, number)).length).toBe(1);
+      expect((await masksOf(runId, number)).length).toBe(2);
       await advance(runId, 1);
       expect(await masksOf(runId, number)).toEqual([]);
       await connectError(
@@ -1002,7 +1016,7 @@ describe("masks", () => {
     const { f, runId, runner, task, number } = await withTask();
     const rows = [row("::add-mask::erased-secret-9"), ...filler(1, 49)];
     expect(await ackOf(runner, { taskId: task.id, index: 0, rows })).toBe(50);
-    expect((await masksOf(runId, number)).length).toBe(2);
+    expect((await masksOf(runId, number)).length).toBe(3);
     await runStub(runId).erase(f.repo.id);
     expect(await inRun(runId, (r) => r.engine.rows("SELECT * FROM ci_log_masks"))).toEqual([]);
   });
@@ -1057,7 +1071,7 @@ async function lostAnswer() {
   const lost = (await fetchTask(runner, version)).task;
   if (!lost) throw new Error("no task");
   const number = (await taskRow(lost.id))?.task as number;
-  return { f, runId, runner, lost, number, version };
+  return { f, runId, runner, lost, number, version, runtime: runtimeTokenOf(lost) };
 }
 
 /** When the token was revoked, by its hash in the directory (null: live). */

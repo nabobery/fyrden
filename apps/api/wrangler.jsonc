@@ -185,6 +185,13 @@
       "name": "RATE_LIMIT_RUNNER",
       "namespace_id": "1010",
       "simple": { "limit": 3000, "period": 60 }
+    },
+    // CI jobs' artifact calls (Twirp and blob URLs), per run and task, before any run object call.
+    // Proposed.
+    {
+      "name": "RATE_LIMIT_ARTIFACT",
+      "namespace_id": "1011",
+      "simple": { "limit": 600, "period": 60 }
     }
   ],
 

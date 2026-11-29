@@ -183,6 +183,7 @@ export interface RunRow {
   /** The account that owned the repository when the run was created; null: given no secrets. */
   owner_id: string | null;
   repo_epoch: number | null;
+  next_artifact: number;
 }
 
 export interface AttemptRow {
@@ -274,6 +275,18 @@ export interface EngineHost {
 }
 
 type Bindable = string | number | null;
+
+/**
+ * Whether `row`, a job's instance, runs task `task` now: in progress or
+ * cancelling. An erased run has no instances, so it runs none.
+ */
+export function runsTask(row: InstanceRow | undefined, task: number): boolean {
+  return (
+    row !== undefined &&
+    row.task === task &&
+    (row.status === "in_progress" || row.status === "cancelling")
+  );
+}
 const utf8 = new TextEncoder();
 
 export class RunEngine {

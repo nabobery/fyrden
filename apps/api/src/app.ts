@@ -3,6 +3,8 @@ import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { requestId } from "hono/request-id";
 import { authRouter } from "./auth/login.js";
+import { mountArtifactBlobs } from "./ci/artifacts/blob.js";
+import { mountArtifactTwirp } from "./ci/artifacts/twirp.js";
 import { mountEmailEvents } from "./email/events.js";
 import { mountUnsubscribe } from "./email/unsubscribe.js";
 import { gitRouter } from "./git/router.js";
@@ -17,6 +19,7 @@ import { wellKnownRouter } from "./oauth/metadata.js";
 import { oauthRouter } from "./oauth/token.js";
 import { READ_MODEL_PROTOCOL } from "./read-model/executor.js";
 import { mountArchives } from "./rest/archive.js";
+import { mountArtifactZip } from "./rest/artifact-zip.js";
 import { mountJobLogs } from "./rest/job-logs.js";
 import { mountRest } from "./rest/mount.js";
 import { mountRaw } from "./rest/raw.js";
@@ -61,11 +64,15 @@ export function createApp() {
   app.route("/.well-known", wellKnownRouter);
   mountLive(app);
   mountRunLogs(app);
-  // Under /api/actions/, which no operation's path takes: before the REST routes.
+  // Under /api/actions/ and /api/ci/artifact-blobs/, which no operation's path takes: before the
+  // REST routes.
   mountRunnerService(app);
+  mountArtifactBlobs(app);
+  mountArtifactTwirp(app);
   mountRest(app);
   mountRaw(app);
   mountJobLogs(app);
+  mountArtifactZip(app);
   mountReleaseAssets(app);
   mountArchives(app);
   mountMcp(app);

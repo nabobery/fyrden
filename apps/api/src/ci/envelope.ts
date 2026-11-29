@@ -11,6 +11,10 @@
  * Every AES-256-GCM seal uses a fresh random 96-bit nonce, kept beside the
  * ciphertext, and additional data that binds the ciphertext to its place.
  * Nonces and ciphertexts are base64 text.
+ *
+ * The master key also derives HMAC-SHA256 signing keys, one per purpose:
+ * `runtime` signs each CI task's runtime token (src/ci/artifacts/runtime-token.ts), and
+ * `artifactUrl` the artifact service's blob URLs (src/ci/artifacts/signed-url.ts).
  */
 import { fromBase64, hex, toBase64 } from "../crypto/bytes.js";
 import { type Keyring, keyring } from "../crypto/keyring.js";
@@ -24,6 +28,8 @@ const EMPTY_SALT = new Uint8Array(0);
 export interface MasterKey {
   readonly wrap: CryptoKey;
   readonly mask: CryptoKey;
+  readonly runtime: CryptoKey;
+  readonly artifactUrl: CryptoKey;
 }
 
 export type CiKeyring = Keyring<MasterKey>;
@@ -42,11 +48,23 @@ function aesKey(base: CryptoKey, info: string): Promise<CryptoKey> {
   );
 }
 
+function hmacKey(base: CryptoKey, info: string): Promise<CryptoKey> {
+  return crypto.subtle.deriveKey(
+    { name: "HKDF", hash: "SHA-256", salt: EMPTY_SALT, info: encoder.encode(info) },
+    base,
+    { name: "HMAC", hash: "SHA-256", length: 256 },
+    false,
+    ["sign", "verify"],
+  );
+}
+
 export const ciSecretKeys = keyring("CI_SECRETS", async (raw): Promise<MasterKey> => {
   const base = await hkdfBase(raw);
   return {
     wrap: await aesKey(base, "fyrden-ci-wrap:v1"),
     mask: await aesKey(base, "fyrden-ci-mask:v1"),
+    runtime: await hmacKey(base, "fyrden-ci-runtime:v1"),
+    artifactUrl: await hmacKey(base, "fyrden-ci-artifact-url:v1"),
   };
 });
 

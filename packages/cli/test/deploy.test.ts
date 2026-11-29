@@ -654,20 +654,20 @@ describe("fyrden deploy", () => {
     const fake = fakeWrangler();
     await expect(
       deploy(deps(fake.runner, { plan: "free", ci: { runners: "on", fleet: 5 } }).d),
-    ).rejects.toThrow(/worker_requests: a fleet of 5 runners.*need 113400, past Free's 100000/);
+    ).rejects.toThrow(/worker_requests: a fleet of 5 runners.*need 115200, past Free's 100000/);
     await expect(
       deploy(deps(fake.runner, { plan: "free", ci: { daily: "worker_requests=60000" } }).d),
-    ).rejects.toThrow(/worker_requests: --ci-daily asks 60000, at most 54640 is left/);
-    // Discretionary work's allowance counts: 30,000 for live leaves 70,000 at most.
+    ).rejects.toThrow(/worker_requests: --ci-daily asks 60000, at most 52840 is left/);
+    // Discretionary work's allowance counts: 30,000 for live and 2,600 for artifacts leave 67,400 at most.
     await expect(
       deploy(
         deps(fake.runner, {
           plan: "free",
           discretionary: "do_requests=60000",
-          ci: { daily: "do_requests=10001" },
+          ci: { daily: "do_requests=7401" },
         }).d,
       ),
-    ).rejects.toThrow(/do_requests: --ci-daily asks 10001, at most 10000 is left/);
+    ).rejects.toThrow(/do_requests: --ci-daily asks 7401, at most 7400 is left/);
     expect(fake.calls).toEqual([]);
     await deploy(deps(fake.runner, { plan: "free", ci: { fleet: 4 } }).d);
   });

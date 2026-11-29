@@ -204,6 +204,7 @@ const RETRYABLE_STATUSES: ReadonlySet<number> = new Set([401, 403, 408, 429]);
 // `quota_unavailable`, `release_asset_transferring`: a release asset's completion with nothing decided
 // (the account unreachable, the repository moving); sent again, it states its total again. A code
 // of its own, so `repo_transferring` stays final for every other operation.
+// `artifact_unavailable`: an artifact delete refused before its run admitted it, nothing changed.
 const RETRYABLE_CODES: ReadonlySet<string> = new Set([
   "busy",
   "network_busy",
@@ -214,6 +215,7 @@ const RETRYABLE_CODES: ReadonlySet<string> = new Set([
   "quota_unavailable",
   "release_asset_transferring",
   "run_lookup_unavailable",
+  "artifact_unavailable",
 ]);
 
 /** Answers that are not final: the same request has more to do when it is sent again. */

@@ -40,7 +40,7 @@ async function call(
   return new Uint8Array(await res.arrayBuffer());
 }
 
-/** A runner of `org`, registered and declared as the pinned runner does. */
+/** A runner of `org` with `labels`, registered and declared as the pinned runner does. */
 export async function registerRunner(
   origin: string,
   adminToken: string,

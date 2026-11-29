@@ -12392,6 +12392,513 @@ exports[`generated artifacts > produces the OpenAPI document for the whole regis
         "x-idempotency": "Idempotency-Key header",
       },
     },
+    "/repos/{owner}/{repo}/actions/runs/{run_id}/artifacts": {
+      "get": {
+        "description": "The artifacts a run's jobs uploaded and finalized, of every attempt unless \`attempt\` names one, in the order they were created; an expired one is listed with \`expired: true\` until it is deleted or its run is retired. \`name\` matches exactly. \`total_count\` counts every match. \`archive_download_url\` is a REST route (\`GET …/artifacts/{artifact_id}/zip\`): it takes a token the REST API accepts, a personal access or agent token or an OAuth token issued for the \`api\` resource; an OAuth token issued for \`mcp\` gets 401, with a \`WWW-Authenticate\` naming the \`api\` resource's metadata. Artifact ids are per run, so GitHub's \`/actions/artifacts\` paths without a run are not offered. GitHub's paths and status codes; Fyrden's ids (a run id string, job ids per run), times in milliseconds and cursor paging. Takes the \`actions:read\` permission.",
+        "operationId": "actions.runs.artifacts.list",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "owner",
+            "required": true,
+            "schema": {
+              "description": "The owner's handle.",
+              "maxLength": 39,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$",
+              "type": "string",
+            },
+          },
+          {
+            "in": "path",
+            "name": "repo",
+            "required": true,
+            "schema": {
+              "description": "The repository's name.",
+              "pattern": "^(?!\\.{1,2}$)(?!.*\\.[Gg][Ii][Tt]$)[A-Za-z0-9._-]{1,100}$",
+              "type": "string",
+            },
+          },
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "description": "The run's id.",
+              "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$",
+              "type": "string",
+            },
+          },
+          {
+            "in": "query",
+            "name": "name",
+            "required": false,
+            "schema": {
+              "description": "Only artifacts of this exact name.",
+              "maxLength": 256,
+              "minLength": 1,
+              "type": "string",
+            },
+          },
+          {
+            "in": "query",
+            "name": "attempt",
+            "required": false,
+            "schema": {
+              "description": "Only this attempt's artifacts; every attempt's by default.",
+              "maximum": 51,
+              "minimum": 1,
+              "type": "integer",
+            },
+          },
+          {
+            "in": "query",
+            "name": "per_page",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "description": "Page size, 1-100.",
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer",
+            },
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "description": "From a previous page's \`next_cursor\`, with the same filters.",
+              "maxLength": 2000,
+              "type": "string",
+            },
+          },
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "artifacts": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "archive_download_url": {
+                            "description": "Where its bytes are; null once it expired or was deleted.",
+                            "type": [
+                              "string",
+                              "null",
+                            ],
+                          },
+                          "created_at": {
+                            "maximum": 9007199254740991,
+                            "minimum": -9007199254740991,
+                            "type": "integer",
+                          },
+                          "digest": {
+                            "description": "\`sha256:\` and the hex SHA-256 of its bytes.",
+                            "type": [
+                              "string",
+                              "null",
+                            ],
+                          },
+                          "expired": {
+                            "description": "Past its expiry, or deleted: its bytes can no longer be read.",
+                            "type": "boolean",
+                          },
+                          "expires_at": {
+                            "maximum": 9007199254740991,
+                            "minimum": -9007199254740991,
+                            "type": "integer",
+                          },
+                          "id": {
+                            "description": "The artifact's id within its run.",
+                            "maximum": 9007199254740991,
+                            "minimum": -9007199254740991,
+                            "type": "integer",
+                          },
+                          "job_id": {
+                            "description": "Fyrden: the job that uploaded it, by its id within the run.",
+                            "maximum": 9007199254740991,
+                            "minimum": -9007199254740991,
+                            "type": "integer",
+                          },
+                          "name": {
+                            "type": "string",
+                          },
+                          "run_attempt": {
+                            "description": "Fyrden: the attempt whose job uploaded it.",
+                            "maximum": 9007199254740991,
+                            "minimum": -9007199254740991,
+                            "type": "integer",
+                          },
+                          "size_in_bytes": {
+                            "maximum": 9007199254740991,
+                            "minimum": -9007199254740991,
+                            "type": "integer",
+                          },
+                          "updated_at": {
+                            "description": "When its upload was finalized.",
+                            "maximum": 9007199254740991,
+                            "minimum": -9007199254740991,
+                            "type": "integer",
+                          },
+                          "url": {
+                            "description": "The artifact in the REST API.",
+                            "type": "string",
+                          },
+                          "workflow_run": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "head_sha": {
+                                "type": "string",
+                              },
+                              "id": {
+                                "type": "string",
+                              },
+                              "repository_id": {
+                                "type": "string",
+                              },
+                            },
+                            "required": [
+                              "id",
+                              "repository_id",
+                              "head_sha",
+                            ],
+                            "type": "object",
+                          },
+                        },
+                        "required": [
+                          "id",
+                          "name",
+                          "size_in_bytes",
+                          "url",
+                          "archive_download_url",
+                          "expired",
+                          "digest",
+                          "created_at",
+                          "updated_at",
+                          "expires_at",
+                          "workflow_run",
+                          "run_attempt",
+                          "job_id",
+                        ],
+                        "type": "object",
+                      },
+                      "type": "array",
+                    },
+                    "next_cursor": {
+                      "description": "Pass as \`cursor\` for the next page; null on the last page.",
+                      "type": [
+                        "string",
+                        "null",
+                      ],
+                    },
+                    "total_count": {
+                      "maximum": 9007199254740991,
+                      "minimum": -9007199254740991,
+                      "type": "integer",
+                    },
+                  },
+                  "required": [
+                    "total_count",
+                    "artifacts",
+                    "next_cursor",
+                  ],
+                  "type": "object",
+                },
+              },
+            },
+            "description": "OK",
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem",
+                },
+              },
+            },
+            "description": "Error",
+          },
+        },
+        "security": [
+          {
+            "bearer": [],
+          },
+        ],
+        "summary": "List workflow run artifacts",
+        "x-fyrden-permission": "actions:read",
+        "x-fyrden-principals": [
+          "user",
+          "agent",
+        ],
+      },
+    },
+    "/repos/{owner}/{repo}/actions/runs/{run_id}/artifacts/{artifact_id}": {
+      "delete": {
+        "description": "Deletes an artifact of a run, expired or not, and its bytes. A request sent again with the same \`Idempotency-Key\` replays the first answer; a later delete of it with a new key answers 204 too, and finishes removing its bytes if that failed before. 404 \`artifact_not_found\` when the run has no such artifact. Where the deployment meters CI (Workers Free), a delete takes 2 units of the day's artifact upload allowance: once it is spent, 429 \`artifact_quota_spent\` with \`retry_at\` naming the next 00:00 UTC. Artifact ids are per run, so GitHub's \`/actions/artifacts\` paths without a run are not offered. GitHub's paths and status codes; Fyrden's ids (a run id string, job ids per run), times in milliseconds and cursor paging. Takes the \`actions:write\` permission.",
+        "operationId": "actions.runs.artifacts.delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "owner",
+            "required": true,
+            "schema": {
+              "description": "The owner's handle.",
+              "maxLength": 39,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$",
+              "type": "string",
+            },
+          },
+          {
+            "in": "path",
+            "name": "repo",
+            "required": true,
+            "schema": {
+              "description": "The repository's name.",
+              "pattern": "^(?!\\.{1,2}$)(?!.*\\.[Gg][Ii][Tt]$)[A-Za-z0-9._-]{1,100}$",
+              "type": "string",
+            },
+          },
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "description": "The run's id.",
+              "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$",
+              "type": "string",
+            },
+          },
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "description": "The artifact's id within its run.",
+              "maximum": 2147483647,
+              "minimum": 1,
+              "type": "integer",
+            },
+          },
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content",
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem",
+                },
+              },
+            },
+            "description": "Error",
+          },
+        },
+        "security": [
+          {
+            "bearer": [],
+          },
+        ],
+        "summary": "Delete a workflow run artifact",
+        "x-fyrden-permission": "actions:write",
+        "x-fyrden-principals": [
+          "user",
+          "agent",
+        ],
+        "x-idempotency": "Idempotency-Key header",
+      },
+      "get": {
+        "description": "One artifact of a run, as \`actions.runs.artifacts.list\` lists it. An expired or deleted one answers \`expired: true\` and no \`archive_download_url\`. 404 \`artifact_not_found\` when the run has no such artifact. \`archive_download_url\` is a REST route (\`GET …/artifacts/{artifact_id}/zip\`): it takes a token the REST API accepts, a personal access or agent token or an OAuth token issued for the \`api\` resource; an OAuth token issued for \`mcp\` gets 401, with a \`WWW-Authenticate\` naming the \`api\` resource's metadata. Artifact ids are per run, so GitHub's \`/actions/artifacts\` paths without a run are not offered. GitHub's paths and status codes; Fyrden's ids (a run id string, job ids per run), times in milliseconds and cursor paging. Takes the \`actions:read\` permission.",
+        "operationId": "actions.runs.artifacts.get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "owner",
+            "required": true,
+            "schema": {
+              "description": "The owner's handle.",
+              "maxLength": 39,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$",
+              "type": "string",
+            },
+          },
+          {
+            "in": "path",
+            "name": "repo",
+            "required": true,
+            "schema": {
+              "description": "The repository's name.",
+              "pattern": "^(?!\\.{1,2}$)(?!.*\\.[Gg][Ii][Tt]$)[A-Za-z0-9._-]{1,100}$",
+              "type": "string",
+            },
+          },
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "description": "The run's id.",
+              "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$",
+              "type": "string",
+            },
+          },
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "description": "The artifact's id within its run.",
+              "maximum": 2147483647,
+              "minimum": 1,
+              "type": "integer",
+            },
+          },
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "archive_download_url": {
+                      "description": "Where its bytes are; null once it expired or was deleted.",
+                      "type": [
+                        "string",
+                        "null",
+                      ],
+                    },
+                    "created_at": {
+                      "maximum": 9007199254740991,
+                      "minimum": -9007199254740991,
+                      "type": "integer",
+                    },
+                    "digest": {
+                      "description": "\`sha256:\` and the hex SHA-256 of its bytes.",
+                      "type": [
+                        "string",
+                        "null",
+                      ],
+                    },
+                    "expired": {
+                      "description": "Past its expiry, or deleted: its bytes can no longer be read.",
+                      "type": "boolean",
+                    },
+                    "expires_at": {
+                      "maximum": 9007199254740991,
+                      "minimum": -9007199254740991,
+                      "type": "integer",
+                    },
+                    "id": {
+                      "description": "The artifact's id within its run.",
+                      "maximum": 9007199254740991,
+                      "minimum": -9007199254740991,
+                      "type": "integer",
+                    },
+                    "job_id": {
+                      "description": "Fyrden: the job that uploaded it, by its id within the run.",
+                      "maximum": 9007199254740991,
+                      "minimum": -9007199254740991,
+                      "type": "integer",
+                    },
+                    "name": {
+                      "type": "string",
+                    },
+                    "run_attempt": {
+                      "description": "Fyrden: the attempt whose job uploaded it.",
+                      "maximum": 9007199254740991,
+                      "minimum": -9007199254740991,
+                      "type": "integer",
+                    },
+                    "size_in_bytes": {
+                      "maximum": 9007199254740991,
+                      "minimum": -9007199254740991,
+                      "type": "integer",
+                    },
+                    "updated_at": {
+                      "description": "When its upload was finalized.",
+                      "maximum": 9007199254740991,
+                      "minimum": -9007199254740991,
+                      "type": "integer",
+                    },
+                    "url": {
+                      "description": "The artifact in the REST API.",
+                      "type": "string",
+                    },
+                    "workflow_run": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "head_sha": {
+                          "type": "string",
+                        },
+                        "id": {
+                          "type": "string",
+                        },
+                        "repository_id": {
+                          "type": "string",
+                        },
+                      },
+                      "required": [
+                        "id",
+                        "repository_id",
+                        "head_sha",
+                      ],
+                      "type": "object",
+                    },
+                  },
+                  "required": [
+                    "id",
+                    "name",
+                    "size_in_bytes",
+                    "url",
+                    "archive_download_url",
+                    "expired",
+                    "digest",
+                    "created_at",
+                    "updated_at",
+                    "expires_at",
+                    "workflow_run",
+                    "run_attempt",
+                    "job_id",
+                  ],
+                  "type": "object",
+                },
+              },
+            },
+            "description": "OK",
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem",
+                },
+              },
+            },
+            "description": "Error",
+          },
+        },
+        "security": [
+          {
+            "bearer": [],
+          },
+        ],
+        "summary": "Get a workflow run artifact",
+        "x-fyrden-permission": "actions:read",
+        "x-fyrden-principals": [
+          "user",
+          "agent",
+        ],
+      },
+    },
     "/repos/{owner}/{repo}/actions/runs/{run_id}/cancel": {
       "post": {
         "description": "Cancels a run: queued jobs end, running jobs whose \`if:\` no longer holds once the run is cancelled are told to stop (as GitHub re-evaluates running jobs), and jobs whose \`if:\` still holds (such as \`if: always()\`) run; Fyrden also runs such jobs that have not started yet, which GitHub does not document. 409 \`run_not_cancellable\` once the run completed. With \`attempt\` (a Fyrden extension), 409 \`attempt_changed\` when that is not the run's current attempt, checked as the run acts, so a caller never acts on an attempt it has not seen; a retry with the same \`Idempotency-Key\` answers as its first request did, even once the attempt moved on. GitHub's paths and status codes; Fyrden's ids (a run id string, job ids per run), times in milliseconds and cursor paging. Takes the \`actions:write\` permission.",

@@ -251,8 +251,8 @@ jobs:
   # stored whole as R2 chunks: every row the runner sent (the test Worker
   # records its UpdateLog calls), the final ack covering the final call.
   # Selected by `detect` (tools/ci/src/select-runner.ts: the runner protocol,
-  # the run object, the domain's CI code, the harness, its setup, the
-  # workflows; every push). Both releases, one after the other: each took 20 to 30 s with
+  # the run object, the artifact service, the domain's CI code, the harness,
+  # its setup, the workflows; every push). Both releases, one after the other: each took 20 to 30 s with
   # wrangler's start on a laptop (measured), so the older one costs less than
   # a second job's setup. The binaries are cached by their pins. Then the
   # workflow corpus's runner cases on 6.0.0; the nightly workflow runs them on

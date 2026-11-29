@@ -417,7 +417,7 @@ export const PERMISSIONS = {
   "actions:write": {
     resource: "repo",
     minRole: "write",
-    summary: "Cancel and re-run the repository's CI runs.",
+    summary: "Cancel and re-run the repository's CI runs, and delete their artifacts.",
     principals: PRINCIPAL_TYPES,
     implies: ["actions:read"],
     writes: true,

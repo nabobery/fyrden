@@ -24,6 +24,9 @@ describe("D1 directory schema", () => {
     expect(results.map((r) => r.name)).toEqual([
       "audit_log",
       "audit_segments",
+      "ci_artifact_days",
+      "ci_artifact_storage",
+      "ci_artifact_storage_total",
       "ci_budget_days",
       "ci_budget_receipts",
       "ci_dispatch",

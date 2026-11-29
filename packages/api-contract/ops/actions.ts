@@ -1,6 +1,6 @@
 import { HANDLE_SHAPE, MAX_HANDLE_LENGTH } from "@fyrden/domain";
 import { z } from "zod";
-import { defineOperation } from "../src/op.js";
+import { defineOperation, NoContent } from "../src/op.js";
 import { REPO_NAME_PATTERN } from "./repos.js";
 
 const RepoInput = {
@@ -694,6 +694,121 @@ export const readJobLog = defineOperation({
     description:
       "Read a page of a CI job's log, finished or still running. Use tail (such as 200) for why a job failed, from or cursor to read on; next_cursor is null once everything was read.",
     readOnly: true,
+  },
+});
+
+const ArtifactId = z.coerce
+  .number()
+  .int()
+  .min(1)
+  .max(2 ** 31 - 1)
+  .describe("The artifact's id within its run.");
+
+const ARTIFACT_LINK =
+  "`archive_download_url` is a REST route (`GET …/artifacts/{artifact_id}/zip`): it takes a token the REST API accepts, a personal access or agent token or an OAuth token issued for the `api` resource; an OAuth token issued for `mcp` gets 401, with a `WWW-Authenticate` naming the `api` resource's metadata.";
+const ARTIFACT_TOOL_LINK =
+  "archive_download_url is a REST route: fetch it with a personal access or agent token, or an OAuth token for the api resource; an mcp-resource token gets 401.";
+const ARTIFACT_IDS =
+  "Artifact ids are per run, so GitHub's `/actions/artifacts` paths without a run are not offered.";
+
+export const WorkflowRunArtifact = z.object({
+  id: z.number().int().describe("The artifact's id within its run."),
+  name: z.string(),
+  size_in_bytes: z.number().int(),
+  url: z.string().describe("The artifact in the REST API."),
+  archive_download_url: z
+    .string()
+    .nullable()
+    .describe("Where its bytes are; null once it expired or was deleted."),
+  expired: z.boolean().describe("Past its expiry, or deleted: its bytes can no longer be read."),
+  digest: z.string().nullable().describe("`sha256:` and the hex SHA-256 of its bytes."),
+  created_at: z.number().int(),
+  updated_at: z.number().int().describe("When its upload was finalized."),
+  expires_at: z.number().int(),
+  workflow_run: z.object({
+    id: z.string(),
+    repository_id: z.string(),
+    head_sha: z.string(),
+  }),
+  run_attempt: z.number().int().describe("Fyrden: the attempt whose job uploaded it."),
+  job_id: z.number().int().describe("Fyrden: the job that uploaded it, by its id within the run."),
+});
+
+export const listWorkflowRunArtifacts = defineOperation({
+  id: "actions.runs.artifacts.list",
+  method: "GET",
+  path: "/repos/{owner}/{repo}/actions/runs/{run_id}/artifacts",
+  summary: "List workflow run artifacts",
+  description: `The artifacts a run's jobs uploaded and finalized, of every attempt unless \`attempt\` names one, in the order they were created; an expired one is listed with \`expired: true\` until it is deleted or its run is retired. \`name\` matches exactly. \`total_count\` counts every match. ${ARTIFACT_LINK} ${ARTIFACT_IDS} ${COMPATIBILITY} Takes the \`actions:read\` permission.`,
+  input: z.object({
+    ...RepoInput,
+    run_id: RunId,
+    name: z.string().min(1).max(256).optional().describe("Only artifacts of this exact name."),
+    attempt: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(51)
+      .optional()
+      .describe("Only this attempt's artifacts; every attempt's by default."),
+    per_page: PerPage,
+    cursor: Cursor,
+  }),
+  output: z.object({
+    total_count: z.number().int(),
+    artifacts: z.array(WorkflowRunArtifact),
+    next_cursor: NextCursor,
+  }),
+  permission: "actions:read",
+  principals: ["user", "agent"],
+  rateLimit: "read",
+  idempotency: "none",
+  mcp: {
+    tool: "list_workflow_run_artifacts",
+    title: "List a workflow run's artifacts",
+    description: `List the artifacts a CI run uploaded, by name or attempt; follow next_cursor until it is null. ${ARTIFACT_TOOL_LINK}`,
+    readOnly: true,
+  },
+});
+
+export const getWorkflowRunArtifact = defineOperation({
+  id: "actions.runs.artifacts.get",
+  method: "GET",
+  path: "/repos/{owner}/{repo}/actions/runs/{run_id}/artifacts/{artifact_id}",
+  summary: "Get a workflow run artifact",
+  description: `One artifact of a run, as \`actions.runs.artifacts.list\` lists it. An expired or deleted one answers \`expired: true\` and no \`archive_download_url\`. 404 \`artifact_not_found\` when the run has no such artifact. ${ARTIFACT_LINK} ${ARTIFACT_IDS} ${COMPATIBILITY} Takes the \`actions:read\` permission.`,
+  input: z.object({ ...RepoInput, run_id: RunId, artifact_id: ArtifactId }),
+  output: WorkflowRunArtifact,
+  permission: "actions:read",
+  principals: ["user", "agent"],
+  rateLimit: "read",
+  idempotency: "none",
+  mcp: {
+    tool: "get_workflow_run_artifact",
+    title: "Get a workflow run's artifact",
+    description: `Get one artifact of a CI run: its size, digest, expiry and download link. ${ARTIFACT_TOOL_LINK}`,
+    readOnly: true,
+  },
+});
+
+export const deleteWorkflowRunArtifact = defineOperation({
+  id: "actions.runs.artifacts.delete",
+  method: "DELETE",
+  path: "/repos/{owner}/{repo}/actions/runs/{run_id}/artifacts/{artifact_id}",
+  summary: "Delete a workflow run artifact",
+  description: `Deletes an artifact of a run, expired or not, and its bytes. A request sent again with the same \`Idempotency-Key\` replays the first answer; a later delete of it with a new key answers 204 too, and finishes removing its bytes if that failed before. 404 \`artifact_not_found\` when the run has no such artifact. Where the deployment meters CI (Workers Free), a delete takes 2 units of the day's artifact upload allowance: once it is spent, 429 \`artifact_quota_spent\` with \`retry_at\` naming the next 00:00 UTC. ${ARTIFACT_IDS} ${COMPATIBILITY} Takes the \`actions:write\` permission.`,
+  input: z.object({ ...RepoInput, run_id: RunId, artifact_id: ArtifactId }),
+  output: NoContent,
+  successStatus: 204,
+  permission: "actions:write",
+  principals: ["user", "agent"],
+  rateLimit: "write",
+  idempotency: "key",
+  mcp: {
+    tool: "delete_workflow_run_artifact",
+    title: "Delete a workflow run's artifact",
+    description: "Delete an artifact of a CI run, expired or not, and its bytes.",
+    readOnly: false,
   },
 });
 

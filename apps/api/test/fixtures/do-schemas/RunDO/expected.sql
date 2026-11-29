@@ -1,8 +1,66 @@
+CREATE INDEX ci_artifacts_cleanup ON ci_artifacts (cleanup_tried, id)
+        WHERE cleanup IS NOT NULL;
+CREATE UNIQUE INDEX ci_artifacts_name ON ci_artifacts (attempt, name)
+        WHERE state IN ('creating', 'uploading', 'assembling', 'assembled', 'sealed');
+CREATE INDEX ci_artifacts_sealed ON ci_artifacts (attempt, id) WHERE state = 'sealed';
+CREATE INDEX ci_artifacts_unfinished ON ci_artifacts (attempt, task, job_id)
+        WHERE state IN ('creating', 'uploading', 'assembling', 'assembled');
 CREATE INDEX ci_log_tickets_expiry ON ci_log_tickets (expires_at);
 CREATE INDEX ci_tasks_task ON ci_tasks (task);
 CREATE INDEX jobs_due ON jobs (state, next_run_at);
 CREATE INDEX run_checks_dirty ON run_checks (attempt) WHERE parked IS NULL AND sent_rev < rev;
 CREATE INDEX run_instances_live ON run_instances (attempt, status);
+CREATE TABLE ci_artifact_aborts (
+        r2_key TEXT NOT NULL,
+        upload_id TEXT NOT NULL,
+        PRIMARY KEY (r2_key, upload_id)
+      ) STRICT, WITHOUT ROWID;
+CREATE TABLE ci_artifact_attempts (
+        attempt INTEGER PRIMARY KEY,
+        live INTEGER NOT NULL CHECK (live >= 0)
+      ) STRICT;
+CREATE TABLE ci_artifact_credit (
+        pool TEXT PRIMARY KEY CHECK (pool IN ('upload', 'read')),
+        day INTEGER NOT NULL,
+        units INTEGER NOT NULL CHECK (units >= 0),
+        spent_until INTEGER
+      ) STRICT;
+CREATE TABLE ci_artifact_storage_sync (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        rev INTEGER NOT NULL,
+        synced_rev INTEGER NOT NULL,
+        bytes INTEGER NOT NULL CHECK (bytes >= 0),
+        erased INTEGER NOT NULL DEFAULT 0 CHECK (erased IN (0, 1))
+      ) STRICT;
+CREATE TABLE ci_artifacts (
+        id INTEGER PRIMARY KEY,
+        attempt INTEGER NOT NULL,
+        job_id INTEGER NOT NULL,
+        task INTEGER NOT NULL,
+        name TEXT NOT NULL,
+        state TEXT NOT NULL CHECK (state IN
+          ('creating', 'uploading', 'assembling', 'assembled', 'sealed', 'failed', 'deleted')),
+        r2_key TEXT NOT NULL,
+        upload_id TEXT,
+        upload_nonce TEXT,
+        block_uuid TEXT,
+        manifest BLOB NOT NULL DEFAULT x'',
+        part_etags TEXT NOT NULL DEFAULT '[]',
+        next_seq INTEGER NOT NULL DEFAULT 0,
+        parts INTEGER,
+        size INTEGER,
+        counted INTEGER NOT NULL DEFAULT 0 CHECK (counted IN (0, 1)),
+        cleanup TEXT CHECK (cleanup IN ('abort', 'delete')),
+        cleanup_tried INTEGER NOT NULL DEFAULT 0 CHECK (cleanup_tried IN (0, 1)),
+        declared_hash TEXT,
+        digest TEXT,
+        mime_type TEXT,
+        version INTEGER NOT NULL,
+        created_at INTEGER NOT NULL,
+        finalized_at INTEGER,
+        expires_at INTEGER NOT NULL,
+        ended_at INTEGER
+      ) STRICT;
 CREATE TABLE ci_delivery_failures (
         wire_id INTEGER PRIMARY KEY,
         job_id INTEGER NOT NULL,
@@ -85,7 +143,7 @@ CREATE TABLE ci_tasks (
         task INTEGER NOT NULL,
         runner_id INTEGER NOT NULL,
         confirmed_at INTEGER
-      ) STRICT;
+      , runtime_iat INTEGER, runtime_exp INTEGER, runtime_kid TEXT, token_reserve INTEGER) STRICT;
 CREATE TABLE jobs (
         job_id TEXT PRIMARY KEY,
         kind TEXT NOT NULL,
@@ -246,4 +304,4 @@ CREATE TABLE runs (
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL
       , trust TEXT NOT NULL DEFAULT 'untrusted'
-        CHECK (trust IN ('trusted', 'untrusted')), fork INTEGER NOT NULL DEFAULT 1 CHECK (fork IN (0, 1)), owner_id TEXT, repo_epoch INTEGER) STRICT;
+        CHECK (trust IN ('trusted', 'untrusted')), fork INTEGER NOT NULL DEFAULT 1 CHECK (fork IN (0, 1)), owner_id TEXT, repo_epoch INTEGER, next_artifact INTEGER NOT NULL DEFAULT 1) STRICT;

@@ -8759,6 +8759,114 @@ export type ActionsRunsJobsLogsReadOutput = {
   next_cursor: string | null;
 };
 
+/** Input of `actions.runs.artifacts.list`: List workflow run artifacts. */
+export type ActionsRunsArtifactsListInput = {
+  /** The owner's handle. */
+  owner: string;
+  /** The repository's name. */
+  repo: string;
+  /** The run's id. */
+  run_id: string;
+  /** Only artifacts of this exact name. */
+  name?: string;
+  /** Only this attempt's artifacts; every attempt's by default. */
+  attempt?: number;
+  /** Page size, 1-100. */
+  per_page?: number;
+  /** From a previous page's `next_cursor`, with the same filters. */
+  cursor?: string;
+};
+
+/** Output of `actions.runs.artifacts.list`. */
+export type ActionsRunsArtifactsListOutput = {
+  total_count: number;
+  artifacts: ({
+    /** The artifact's id within its run. */
+    id: number;
+    name: string;
+    size_in_bytes: number;
+    /** The artifact in the REST API. */
+    url: string;
+    /** Where its bytes are; null once it expired or was deleted. */
+    archive_download_url: string | null;
+    /** Past its expiry, or deleted: its bytes can no longer be read. */
+    expired: boolean;
+    /** `sha256:` and the hex SHA-256 of its bytes. */
+    digest: string | null;
+    created_at: number;
+    /** When its upload was finalized. */
+    updated_at: number;
+    expires_at: number;
+    workflow_run: {
+      id: string;
+      repository_id: string;
+      head_sha: string;
+    };
+    /** Fyrden: the attempt whose job uploaded it. */
+    run_attempt: number;
+    /** Fyrden: the job that uploaded it, by its id within the run. */
+    job_id: number;
+  })[];
+  /** Pass as `cursor` for the next page; null on the last page. */
+  next_cursor: string | null;
+};
+
+/** Input of `actions.runs.artifacts.get`: Get a workflow run artifact. */
+export type ActionsRunsArtifactsGetInput = {
+  /** The owner's handle. */
+  owner: string;
+  /** The repository's name. */
+  repo: string;
+  /** The run's id. */
+  run_id: string;
+  /** The artifact's id within its run. */
+  artifact_id: number;
+};
+
+/** Output of `actions.runs.artifacts.get`. */
+export type ActionsRunsArtifactsGetOutput = {
+  /** The artifact's id within its run. */
+  id: number;
+  name: string;
+  size_in_bytes: number;
+  /** The artifact in the REST API. */
+  url: string;
+  /** Where its bytes are; null once it expired or was deleted. */
+  archive_download_url: string | null;
+  /** Past its expiry, or deleted: its bytes can no longer be read. */
+  expired: boolean;
+  /** `sha256:` and the hex SHA-256 of its bytes. */
+  digest: string | null;
+  created_at: number;
+  /** When its upload was finalized. */
+  updated_at: number;
+  expires_at: number;
+  workflow_run: {
+    id: string;
+    repository_id: string;
+    head_sha: string;
+  };
+  /** Fyrden: the attempt whose job uploaded it. */
+  run_attempt: number;
+  /** Fyrden: the job that uploaded it, by its id within the run. */
+  job_id: number;
+};
+
+/** Input of `actions.runs.artifacts.delete`: Delete a workflow run artifact. */
+export type ActionsRunsArtifactsDeleteInput = {
+  /** The owner's handle. */
+  owner: string;
+  /** The repository's name. */
+  repo: string;
+  /** The run's id. */
+  run_id: string;
+  /** The artifact's id within its run. */
+  artifact_id: number;
+};
+
+/** Output of `actions.runs.artifacts.delete`. */
+export type ActionsRunsArtifactsDeleteOutput = null;
+
 /** Input of `actions.runs.approve`: Approve a workflow run from a fork. */
 export type ActionsRunsApproveInput = {
   /** The owner's handle. */
@@ -10559,6 +10667,9 @@ export const OPERATIONS = {
   "actions.runs.rerun": { method: "POST", path: "/repos/{owner}/{repo}/actions/runs/{run_id}/rerun", pathParams: ["owner","repo","run_id"], idempotent: true },
   "actions.runs.jobs.live_ticket": { method: "POST", path: "/repos/{owner}/{repo}/actions/runs/{run_id}/jobs/{job_id}/logs/live", pathParams: ["owner","repo","run_id","job_id"], idempotent: true },
   "actions.runs.jobs.logs.read": { method: "GET", path: "/repos/{owner}/{repo}/actions/runs/{run_id}/jobs/{job_id}/logs/rows", pathParams: ["owner","repo","run_id","job_id"], idempotent: false, items: "rows" },
+  "actions.runs.artifacts.list": { method: "GET", path: "/repos/{owner}/{repo}/actions/runs/{run_id}/artifacts", pathParams: ["owner","repo","run_id"], idempotent: false, items: "artifacts" },
+  "actions.runs.artifacts.get": { method: "GET", path: "/repos/{owner}/{repo}/actions/runs/{run_id}/artifacts/{artifact_id}", pathParams: ["owner","repo","run_id","artifact_id"], idempotent: false },
+  "actions.runs.artifacts.delete": { method: "DELETE", path: "/repos/{owner}/{repo}/actions/runs/{run_id}/artifacts/{artifact_id}", pathParams: ["owner","repo","run_id","artifact_id"], idempotent: true, noContent: [204] },
   "actions.runs.approve": { method: "POST", path: "/repos/{owner}/{repo}/actions/runs/{run_id}/approve", pathParams: ["owner","repo","run_id"], idempotent: true },
   "actions.workflows.list": { method: "GET", path: "/repos/{owner}/{repo}/actions/workflows", pathParams: ["owner","repo"], idempotent: false, items: "workflows" },
   "actions.workflows.runs.list": { method: "GET", path: "/repos/{owner}/{repo}/actions/workflows/{workflow_id}/runs", pathParams: ["owner","repo","workflow_id"], idempotent: false, items: "workflow_runs" },
@@ -11098,6 +11209,12 @@ export interface Operations {
   "actions.runs.jobs.live_ticket": { input: ActionsRunsJobsLiveTicketInput; output: ActionsRunsJobsLiveTicketOutput };
   /** Read a job's log. A page of a job's log rows as stored, finished or so far: masked when they were stored, oldest first. Start at a row (`from`), at the last rows (`tail`) or where a page ended (`cursor`), one of them at most; without one, at the first row. A page holds at most `max_bytes` of encoded rows and reads a bounded part of storage, so it can hold fewer. `next_cursor` is null only once the log is closed and was read to its end: while rows may still come it is always given, and reading from it again follows the log (no rows when there are none yet). A row too long for a page comes in pieces, to join by `o`; with `tail`, a last row too long comes as its end. Only stored rows are answered: the last ones a running job printed may be held back for masking. `state`: `none` before the job got a task, or when it never did; `streaming`; `complete`; `incomplete` (rows were lost or are still late). A cursor of another log, or past its end, is 422 `invalid_cursor`. A log from before server masking is 410 `log_unavailable`. 503 `log_busy` while the run stores uploads or reads other pages that need the room (a refused page is not charged), 503 `log_unreadable` when a stored part cannot be read. Where the deployment meters CI (Workers Free), pages that read storage share a daily allowance: 429 `log_reads_spent` with `retry_after` and `retry_at` naming the next 00:00 UTC, 503 `log_reads_unavailable` when it cannot be accounted for. `GET …/jobs/{job_id}/logs` answers the same as plain text, from `from`, `tail` or `cursor`, at most 512 KiB a page, with a `Link` to the next page while more is stored. Takes the `actions:read` permission. A Fyrden extension. */
   "actions.runs.jobs.logs.read": { input: ActionsRunsJobsLogsReadInput; output: ActionsRunsJobsLogsReadOutput };
+  /** List workflow run artifacts. The artifacts a run's jobs uploaded and finalized, of every attempt unless `attempt` names one, in the order they were created; an expired one is listed with `expired: true` until it is deleted or its run is retired. `name` matches exactly. `total_count` counts every match. `archive_download_url` is a REST route (`GET …/artifacts/{artifact_id}/zip`): it takes a token the REST API accepts, a personal access or agent token or an OAuth token issued for the `api` resource; an OAuth token issued for `mcp` gets 401, with a `WWW-Authenticate` naming the `api` resource's metadata. Artifact ids are per run, so GitHub's `/actions/artifacts` paths without a run are not offered. GitHub's paths and status codes; Fyrden's ids (a run id string, job ids per run), times in milliseconds and cursor paging. Takes the `actions:read` permission. */
+  "actions.runs.artifacts.list": { input: ActionsRunsArtifactsListInput; output: ActionsRunsArtifactsListOutput };
+  /** Get a workflow run artifact. One artifact of a run, as `actions.runs.artifacts.list` lists it. An expired or deleted one answers `expired: true` and no `archive_download_url`. 404 `artifact_not_found` when the run has no such artifact. `archive_download_url` is a REST route (`GET …/artifacts/{artifact_id}/zip`): it takes a token the REST API accepts, a personal access or agent token or an OAuth token issued for the `api` resource; an OAuth token issued for `mcp` gets 401, with a `WWW-Authenticate` naming the `api` resource's metadata. Artifact ids are per run, so GitHub's `/actions/artifacts` paths without a run are not offered. GitHub's paths and status codes; Fyrden's ids (a run id string, job ids per run), times in milliseconds and cursor paging. Takes the `actions:read` permission. */
+  "actions.runs.artifacts.get": { input: ActionsRunsArtifactsGetInput; output: ActionsRunsArtifactsGetOutput };
+  /** Delete a workflow run artifact. Deletes an artifact of a run, expired or not, and its bytes. A request sent again with the same `Idempotency-Key` replays the first answer; a later delete of it with a new key answers 204 too, and finishes removing its bytes if that failed before. 404 `artifact_not_found` when the run has no such artifact. Where the deployment meters CI (Workers Free), a delete takes 2 units of the day's artifact upload allowance: once it is spent, 429 `artifact_quota_spent` with `retry_at` naming the next 00:00 UTC. Artifact ids are per run, so GitHub's `/actions/artifacts` paths without a run are not offered. GitHub's paths and status codes; Fyrden's ids (a run id string, job ids per run), times in milliseconds and cursor paging. Takes the `actions:write` permission. */
+  "actions.runs.artifacts.delete": { input: ActionsRunsArtifactsDeleteInput; output: ActionsRunsArtifactsDeleteOutput };
   /** Approve a workflow run from a fork. Lets a run from a fork's first-time contributor start: it waits (`status: completed`, `conclusion: action_required`, `approval.state: waiting`) until a user with write access approves it. Approving again answers the same; a run that is not waiting (it needed no approval, or was superseded by a newer push, cancelled or expired) is 409 `approval_not_pending`. Only users may approve. GitHub's paths and status codes; Fyrden's ids (a run id string, job ids per run), times in milliseconds and cursor paging. Takes the `actions:write` permission. */
   "actions.runs.approve": { input: ActionsRunsApproveInput; output: ActionsRunsApproveOutput };
   /** List repository workflows with runs. The workflow files with runs kept, in path order, each with its latest run. A file that never ran, or whose runs all expired, is not listed (GitHub lists the default branch's files): read `.github/workflows` for those. No `total_count`. GitHub's paths and status codes; Fyrden's ids (a run id string, job ids per run), times in milliseconds and cursor paging. Takes the `actions:read` permission. */

@@ -1,6 +1,7 @@
 import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { uniqueId } from "@fyrden/testing";
+import { registerSecretValue } from "@fyrden/testing/log-capture";
 import { expect } from "vitest";
 import { createApp } from "../../src/app.js";
 import {
@@ -238,6 +239,13 @@ export function jobTokenOf(task: {
   expect(task.secrets.get("GITEA_TOKEN")).toBe(token);
   expect(task.context?.token).toBe(token);
   return token as string;
+}
+
+/** The runtime token a task's context carries for the artifact actions: a JWT, which no log line may hold. */
+export function runtimeTokenOf(task: { context?: Record<string, unknown> }): string {
+  const token = task.context?.gitea_runtime_token;
+  expect(token).toMatch(/^[\w-]+\.[\w-]+\.[\w-]+$/);
+  return registerSecretValue(token as string);
 }
 
 export const stateOf = (id: number, result: number = Result.UNSPECIFIED): TaskState => ({

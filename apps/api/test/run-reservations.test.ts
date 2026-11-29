@@ -339,6 +339,17 @@ describe("a job queued before its run reserved", () => {
     // deployment's upgrade migrates it, now on Free.
     await inRun(runId, (r) => {
       expect(r.engine.instance(jobId)?.timeout_ms).toBe(360 * MIN);
+      for (const table of [
+        "ci_artifacts",
+        "ci_artifact_attempts",
+        "ci_artifact_credit",
+        "ci_artifact_storage_sync",
+        "ci_artifact_aborts",
+      ])
+        r.engine.exec(`DROP TABLE ${table}`);
+      r.engine.exec("ALTER TABLE runs DROP COLUMN next_artifact");
+      for (const column of ["runtime_iat", "runtime_exp", "runtime_kid", "token_reserve"])
+        r.engine.exec(`ALTER TABLE ci_tasks DROP COLUMN ${column}`);
       r.engine.exec("ALTER TABLE runs DROP COLUMN repo_epoch");
       r.engine.exec("ALTER TABLE run_instances DROP COLUMN steps");
       r.engine.exec("DROP TABLE ci_delivery_failures");

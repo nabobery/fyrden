@@ -15,6 +15,8 @@ export const RUNNER_PATHS: readonly string[] = [
   "apps/api/src/do/run/",
   "apps/api/src/do/RunDO.ts",
   "apps/api/src/do/schema/run.ts",
+  "apps/api/src/ci/artifacts/",
+  "apps/api/src/ci/envelope.ts",
   // The workflow payload the runner parses comes from the domain's expansion and expressions.
   "packages/domain/src/ci/",
   "tools/ci/runner/",

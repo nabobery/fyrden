@@ -43,8 +43,20 @@ export const METRICS = {
   "ci.schedule_refresh_dropped": [],
   // A CI run retired at the end of its retention with work still owed outside
   // it, one point per kind dropped: owed = checks | dispatch | concurrency |
-  // task_end | reservations.
+  // task_end | reservations | artifacts.
   "ci.run_retired_owed": ["owed"],
+  // CI artifact calls on Free admitted, and refused, by pool = upload | read and reason =
+  // spent | storage_full | unavailable | contended | grant_discarded (a grant charged and lost).
+  "ci.artifact_admitted": ["pool"],
+  "ci.artifact_refused": ["pool", "reason"],
+  // A run's artifact storage count not acknowledged by the directory, left owed.
+  "ci.artifact_sync_owed": [],
+  // An artifact's R2 abort or delete that failed, left owed.
+  "ci.artifact_cleanup_failed": [],
+  // Owed artifact work a CreateArtifact took, by kind = sync | cleanup | dead_task.
+  "ci.artifact_owed_taken": ["kind"],
+  // An artifact created to expire before its run can retire: its bytes stay counted until then.
+  "ci.artifact_short_retention": [],
   // A repository object's operations started on its memory pool, one point
   // each: the wait in ms (0 when granted at once) and the bytes asked for, by
   // consumer = blame | fetch_plan | push_index, outcome = granted | timed_out
