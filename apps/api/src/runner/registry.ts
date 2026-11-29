@@ -7,6 +7,7 @@ import {
   accessFields,
   accessJson,
   clearAccess,
+  dedicatedTo,
   listedRepos,
   mayTake,
   ownsAll,
@@ -774,6 +775,7 @@ export const PENDING_COLUMNS = [
   "claim_nonce",
   "repo_id",
   "fork",
+  "dedicated_runner",
 ] as const;
 
 /**
@@ -875,6 +877,7 @@ export async function claimPending(
                NOT EXISTS (SELECT 1 FROM ci_tasks o WHERE o.runner_id = ?1 AND ${liveOffer("?5")})
                AND NOT ${tookItsTask("r")}))
              AND ${mayTake("r", "p.repo_id", "p.fork")}
+             AND (p.dedicated_runner = 0 OR ${dedicatedTo("r", "p.repo_id")})
              AND json_array_length(p.labels) > 0
              AND NOT EXISTS (SELECT 1 FROM json_each(p.labels) l
                              WHERE lower(l.value) NOT IN (SELECT lower(h.value) FROM json_each(?6) h))
@@ -979,6 +982,8 @@ export async function releaseClaim(
     now: number;
     accountId: string;
     notBefore?: number;
+    /** Its run refused it for a runner not limited to its repository alone: only one that is may claim it. */
+    dedicatedRunner?: boolean;
   },
   metrics?: Metrics,
 ): Promise<void> {
@@ -986,8 +991,15 @@ export async function releaseClaim(
   // ?1 the pending row, ?2 this claim's nonce, ?3 the task row, ?4 when it may be claimed again.
   const held = `id = ?1 AND claim_nonce = ?2
     AND EXISTS (SELECT 1 FROM ci_tasks WHERE id = ?3 AND task IS NULL AND superseded_at IS NOT NULL)`;
+  const dedicated = claim.dedicatedRunner ? STILL_UNSHARED : "0";
   const kept = PENDING_COLUMNS.map((c) =>
-    c === "claim_until" ? "?4" : c === "claimed_by" || c === "claim_nonce" ? "NULL" : c,
+    c === "claim_until"
+      ? "?4"
+      : c === "claimed_by" || c === "claim_nonce"
+        ? "NULL"
+        : c === "dedicated_runner"
+          ? `max(dedicated_runner, ${dedicated})`
+          : c,
   );
   await db.batch([
     db
@@ -998,7 +1010,8 @@ export async function releaseClaim(
     claim.notBefore === undefined
       ? db
           .prepare(
-            `UPDATE ci_pending_jobs SET claimed_by = NULL, claim_until = NULL, claim_nonce = NULL
+            `UPDATE ci_pending_jobs SET claimed_by = NULL, claim_until = NULL, claim_nonce = NULL,
+               dedicated_runner = max(dedicated_runner, ${dedicated})
              WHERE ${held}`,
           )
           .bind(claim.pendingId, claim.nonce, claim.taskId)
@@ -1018,6 +1031,35 @@ export async function releaseClaim(
       )
       .bind(claim.accountId),
   ]);
+}
+
+/**
+ * In a statement on `ci_pending_jobs`: its repository still shares its actions with nobody, as
+ * when its run refused the job, and is active under the job's account. A job marked after the
+ * repository was shared would outlive the update that unmarks its jobs on sharing.
+ */
+const STILL_UNSHARED = `EXISTS (SELECT 1 FROM repos sr WHERE sr.id = ci_pending_jobs.repo_id
+  AND sr.state = 'active' AND sr.owner_id = ci_pending_jobs.account_id
+  AND sr.actions_access = 'none')`;
+
+/**
+ * Marks job `jobId` of run `runId`, refused by its run for a runner not
+ * limited to its repository alone, so that only a runner that is may claim
+ * it: for a re-offer, whose claim lapses on its own.
+ */
+export async function markDedicatedRunner(
+  db: D1Database,
+  job: { runId: string; jobId: number },
+  metrics?: Metrics,
+): Promise<void> {
+  count(metrics, "runner_dedicated_mark");
+  await db
+    .prepare(
+      `UPDATE ci_pending_jobs SET dedicated_runner = 1
+       WHERE run_id = ? AND job_id = ? AND ${STILL_UNSHARED}`,
+    )
+    .bind(job.runId, job.jobId)
+    .run();
 }
 
 /**

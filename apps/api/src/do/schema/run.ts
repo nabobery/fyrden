@@ -576,4 +576,19 @@ export const runSchema: readonly DoMigration[] = [
       ) STRICT, WITHOUT ROWID;
     `,
   },
+  {
+    version: 14,
+    // `actions`: where the task's short-form actions resolve, fixed by the offer that assigned it
+    // (`TaskActions` in @fyrden/domain/ci); NULL for a task assigned before, whose actions all resolve on
+    // github.com. `dedicated_runner`: the job's forge action is readable by its own repository
+    // alone, so only a runner selected for it alone may take it. `priced_action_refs`: the
+    // (pair, ref) combinations the reservation priced as forge fetches; NULL for one fixed before.
+    name: "ci_forge_actions",
+    sql: `
+      ALTER TABLE run_instances ADD COLUMN actions TEXT;
+      ALTER TABLE run_instances ADD COLUMN dedicated_runner INTEGER NOT NULL DEFAULT 0
+        CHECK (dedicated_runner IN (0, 1));
+      ALTER TABLE ci_reservations ADD COLUMN priced_action_refs TEXT;
+    `,
+  },
 ];

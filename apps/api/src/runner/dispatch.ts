@@ -11,6 +11,7 @@ import {
   claimPending,
   clearLapsedClaims,
   type DispatchView,
+  markDedicatedRunner,
   refuseTask,
   releaseClaim,
   supersedeOffer,
@@ -21,6 +22,8 @@ export const dispatchHooks: {
   afterClaim?: () => Promise<void> | void;
   /** Before the directory records a run's refusal of a task. */
   beforeRefuse?: () => Promise<void> | void;
+  /** After a run refused a task for a runner not limited to its repository, before the job is marked. */
+  beforeDedicatedMark?: () => Promise<void> | void;
 } = {};
 
 /**
@@ -43,6 +46,12 @@ export interface FetchContext {
   readonly now: number;
   /** The request's `connect-timeout-ms` header. */
   readonly timeoutHeader: string | undefined;
+  /**
+   * The origin the runner reached this forge at: the address it registered with, to which it
+   * sends the job token (gitea/runner `withInstanceAuth`, v6.0.0 and v5.4.1). Forge actions are
+   * fetched from it.
+   */
+  readonly origin?: string;
   /** Keeps `work` running once the runner is answered, or has gone. */
   waitUntil(work: Promise<void>): void;
 }
@@ -164,7 +173,13 @@ export async function dispatchTask(
       retry = true;
     } else if (assigned.refused === "tokens_exhausted")
       exhausted.push({ runId: offered.runId, jobId: offered.jobId });
-    else
+    else {
+      // Never assigned, and only a runner limited to its repository may take it: marked so, so
+      // no other runner claims it once this offer's claim lapses.
+      if (assigned.refused === "action_runner_scope") {
+        await dispatchHooks.beforeDedicatedMark?.();
+        await markDedicatedRunner(db, offered, call.metrics);
+      }
       await refuse({
         taskId: offered.id,
         code: assigned.refused,
@@ -172,6 +187,7 @@ export async function dispatchTask(
         jobId: offered.jobId,
         now: clock(),
       });
+    }
   }
   // Lapsed claims go first, so a claim of a Worker that died never holds a job, whoever polls.
   if (view.expiredClaims) await clearLapsedClaims(db, runner.accountId, clock(), call.metrics);
@@ -267,6 +283,22 @@ export async function dispatchTask(
       exhausted.push({ runId: claimed.runId, jobId: claimed.jobId });
       continue;
     }
+    // Only a runner limited to the job's repository alone may take it: the claim is given up
+    // with the job marked so, so neither this runner nor any other not so limited claims it
+    // again, and the search goes on.
+    if (assigned.refused === "action_runner_scope") {
+      call.log.info("task left for a runner limited to its repository", {
+        taskId: claimed.taskId,
+        runId: claimed.runId,
+      });
+      await dispatchHooks.beforeDedicatedMark?.();
+      await releaseClaim(
+        db,
+        { ...claimed, now: clock(), accountId: runner.accountId, dedicatedRunner: true },
+        call.metrics,
+      );
+      continue;
+    }
     call.log.info("task refused by its run", {
       taskId: claimed.taskId,
       runId: claimed.runId,
@@ -314,6 +346,7 @@ async function assignTask(
       jobId,
       runner.id,
       runner.accountId,
+      call.origin,
     );
   } catch (error) {
     call.log.warn("task assignment failed", {

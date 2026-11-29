@@ -112,7 +112,7 @@ CREATE TABLE ci_dispatch (account_id TEXT PRIMARY KEY, tasks_version INTEGER NOT
 -- table ci_job_tokens
 CREATE TABLE ci_job_tokens (
   token_id TEXT PRIMARY KEY, task_id INTEGER NOT NULL, created_at INTEGER NOT NULL
-) STRICT;
+, action_grant TEXT) STRICT;
 
 -- table ci_log_read_days
 CREATE TABLE ci_log_read_days (
@@ -124,7 +124,8 @@ CREATE TABLE ci_log_read_days (
 CREATE TABLE ci_pending_jobs (
   id INTEGER PRIMARY KEY AUTOINCREMENT, account_id TEXT NOT NULL, run_id TEXT NOT NULL,
   job_id INTEGER NOT NULL, attempt INTEGER NOT NULL, labels TEXT NOT NULL, queued_at INTEGER NOT NULL,
-  claimed_by INTEGER, claim_until INTEGER, claim_nonce TEXT, repo_id TEXT NOT NULL DEFAULT '', fork INTEGER NOT NULL DEFAULT 1,
+  claimed_by INTEGER, claim_until INTEGER, claim_nonce TEXT, repo_id TEXT NOT NULL DEFAULT '', fork INTEGER NOT NULL DEFAULT 1, dedicated_runner INTEGER NOT NULL DEFAULT 0
+  CHECK (dedicated_runner IN (0, 1)),
   UNIQUE (run_id, job_id)                -- job ids are never reused in a run
 ) STRICT;
 

@@ -255,6 +255,8 @@ export function attemptOf(text: string | null, current: number): number | null {
 export function waitingWords(waiting: string | null | undefined): string | null {
   if (waiting === "ci_minutes") return "Waiting for the account's CI minutes";
   if (waiting === "daily_capacity") return "Waiting for today's CI capacity";
+  if (waiting === "dedicated_runner")
+    return "Waiting for a runner limited to this repository, or for its actions to be shared";
   return null;
 }
 

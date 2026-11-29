@@ -361,6 +361,7 @@ async function fetchTask(call: CallContext): Promise<Response> {
         log: call.log,
         now: call.now,
         timeoutHeader: call.c.req.header("connect-timeout-ms"),
+        origin: new URL(call.c.req.url).origin,
         waitUntil: (work) => call.c.executionCtx.waitUntil(work),
       },
       runner,

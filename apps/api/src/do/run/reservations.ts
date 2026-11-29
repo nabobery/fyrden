@@ -1,18 +1,22 @@
 import type { Job, SliceResult } from "@fyrden/adapters-cloudflare/git";
 import type { Logger, Metrics } from "@fyrden/adapters-cloudflare/obs";
+import { type ActionPair, asciiFold, isBindingCandidate } from "@fyrden/domain/ci";
+import { forgeActionsSettings } from "../../ci/action-bindings.js";
 import {
   CI_SETTLE_GRACE_MS,
   type CiLimits,
   type CiPrice,
   ciAllowance,
+  ciEnv,
   ciFleetCap,
   ciJobPrice,
   ciMaxJobMinutes,
   grantCi,
+  MAX_FORGE_ACTION_REFS_PER_JOB,
   releaseCi,
   settleCi,
 } from "../../ci/budget.js";
-import { anyRunnerMayTake } from "../../runner/access.js";
+import { anyDedicatedRunnerMayTake, anyRunnerMayTake } from "../../runner/access.js";
 import type { CiMinutesAnswer } from "../org/ci-minutes.js";
 import type { RunEngine, RunPolicy, RunRow } from "./engine.js";
 
@@ -99,7 +103,8 @@ export type ReservationState =
   | "ending"
   | "settled";
 
-export type WaitingFor = "ci_minutes" | "daily_capacity";
+/** Why a queued job waits; a reservation stores the first two, a job refused by a runner the last. */
+export type WaitingFor = "ci_minutes" | "daily_capacity" | "dedicated_runner";
 
 export interface ReservationRow {
   job_id: number;
@@ -158,10 +163,16 @@ export interface ReservationHost {
   ensureSlice(runAt?: number): void;
   /** Has the run's dispatch pass run again within its resync interval. */
   ensureResync(): void;
+  /** Job `jobKey`'s short-form action pairs, from the immutable workflow; every job's when absent. */
+  actionPairs(jobKey?: string): ActionPair[];
 }
 
 function tooLarge(minutes: number): string {
   return `ci_too_large: at its timeout of ${minutes} minutes the job costs more than this deployment's daily CI allowance; a shorter timeout-minutes may fit`;
+}
+
+function tooManyForgeActions(count: number): string {
+  return `ci_too_many_forge_actions: the job fetches ${count} action references from this forge, more than the ${MAX_FORGE_ACTION_REFS_PER_JOB} a job may`;
 }
 
 function overMonth(minutes: number, reason: "account" | "agent", limit: number): string {
@@ -424,14 +435,14 @@ export class RunReservations {
     const { engine, policy } = this.host;
     // A repository gone from the directory: the run is erased once its repository says so.
     if (directory.owner === undefined) return { stuck: true };
-    if (!directory.eligible) {
+    const instance = engine.instance(row.job_id);
+    if (!directory.eligible || (instance?.dedicated_runner === 1 && !directory.dedicatedEligible)) {
       this.#record(job, row, () => {
         this.#set(row.job_id, "ineligible_at = ?, waiting_for = NULL", this.host.now());
         this.host.ensureResync();
       });
       return {};
     }
-    const instance = engine.instance(row.job_id);
     const actor = instance && engine.attempt(instance.attempt)?.triggering_actor_id;
     if (!instance || actor === undefined) return { stuck: true };
     const ci = this.host.ci();
@@ -445,7 +456,19 @@ export class RunReservations {
     const span =
       CI_RESERVATION_START_MS + timeoutMs + policy.heartbeatTimeoutMs + policy.cancelGraceMs;
     const now = this.host.now();
-    const price: CiPrice | null = ci.ledger ? ciJobPrice(minutes) : null;
+    const priced = this.#forgeActionRefs(run, instance.job_key, directory);
+    if (priced.length > MAX_FORGE_ACTION_REFS_PER_JOB) {
+      this.#record(job, row, () => {
+        if (instance.status === "queued")
+          engine.applyInstance(
+            instance,
+            { kind: "fail" },
+            { error: tooManyForgeActions(priced.length) },
+          );
+      });
+      return {};
+    }
+    const price: CiPrice | null = ci.ledger ? ciJobPrice(minutes, priced.length) : null;
     const moved = this.#record(job, row, () => {
       if (timeoutMs < instance.timeout_ms)
         engine.exec(
@@ -462,7 +485,8 @@ export class RunReservations {
       );
       engine.exec(
         `UPDATE ci_reservations SET key = ?, account_id = ?, agent_id = ?, minutes = ?, price = ?,
-           span_ms = ?, fixed_at = ?, valid_until = ?, settle_by = ?, state = ?, asked_for = ?
+           span_ms = ?, fixed_at = ?, valid_until = ?, settle_by = ?, state = ?, asked_for = ?,
+           priced_action_refs = ?
          WHERE job_id = ?`,
         `${run.run_id}/j${row.job_id}/r${row.seq}`,
         directory.owner as string,
@@ -475,6 +499,7 @@ export class RunReservations {
         now + span + CI_SETTLE_GRACE_MS,
         price ? "wanted" : "minutes",
         directory.owner as string,
+        JSON.stringify(priced),
         row.job_id,
       );
     });
@@ -727,14 +752,41 @@ export class RunReservations {
     });
   }
 
+  #forgeActionRefs(run: RunRow, jobKey: string, directory: Directory): string[] {
+    const owner = directory.owner as string;
+    const bind = forgeActionsSettings(ciEnv(this.host.env)).bind;
+    const refs: string[] = [];
+    for (const pair of this.host.actionPairs(jobKey)) {
+      const key = `${pair.owner}/${pair.name}`;
+      const binding = directory.bindings.get(key);
+      const fetches =
+        binding === undefined
+          ? isBindingCandidate(pair, {
+              accountId: owner,
+              accountHandle: directory.handle ?? "",
+              runOwnerId: run.owner_id ?? "",
+              runRepoId: run.repo_id,
+              fork: run.fork !== 0,
+              forgeActions: bind,
+            })
+          : binding === "forge";
+      if (fetches) for (const ref of pair.refs) refs.push(`${key}@${ref}`);
+    }
+    return refs;
+  }
+
   async #readDirectory(run: RunRow): Promise<Directory> {
     const actors = this.host.engine
       .rows<{ id: string }>("SELECT DISTINCT triggering_actor_id AS id FROM run_attempts")
       .map((a) => a.id);
     const db = this.host.env.DIRECTORY.withSession("first-primary");
-    this.#count("ci_reserve_read", 3);
-    const [owner, agents, eligible] = await db.batch([
-      db.prepare("SELECT owner_id FROM repos WHERE id = ?").bind(run.repo_id),
+    const pairs = this.host.actionPairs();
+    const statements = [
+      db
+        .prepare(
+          "SELECT r.owner_id, p.handle FROM repos r JOIN principals p ON p.id = r.owner_id WHERE r.id = ?",
+        )
+        .bind(run.repo_id),
       db
         .prepare(
           "SELECT id FROM principals WHERE type = 'agent' AND id IN (SELECT value FROM json_each(?))",
@@ -743,10 +795,43 @@ export class RunReservations {
       db
         .prepare(`SELECT ${anyRunnerMayTake("?1", "?2", "?3")} AS eligible`)
         .bind(run.repo_id, run.fork === 0 ? 0 : 1, this.host.now()),
-    ]);
+      db
+        .prepare(
+          `SELECT ${anyDedicatedRunnerMayTake("?1", "?2", "?3")}
+             OR EXISTS (SELECT 1 FROM repos WHERE id = ?1 AND actions_access <> 'none') AS eligible`,
+        )
+        .bind(run.repo_id, run.fork === 0 ? 0 : 1, this.host.now()),
+    ];
+    if (pairs.length > 0)
+      statements.push(
+        db
+          .prepare(
+            `SELECT b.owner, b.name, b.repo_id IS NOT NULL AND EXISTS (SELECT 1 FROM repos r
+                 LEFT JOIN repo_transfers t ON t.repo_id = r.id
+               WHERE r.id = b.repo_id AND r.state = 'active'
+                 AND r.owner_id = (SELECT owner_id FROM repos WHERE id = ?1)
+                 AND (t.step IS NULL OR t.step IN ('done', 'failed'))) AS forge
+             FROM ci_action_bindings b
+             WHERE b.consumer_repo_id = ?1 AND EXISTS (SELECT 1 FROM json_each(?2) q
+               WHERE b.owner = json_extract(q.value, '$[0]') AND b.name = json_extract(q.value, '$[1]'))`,
+          )
+          .bind(run.repo_id, JSON.stringify(pairs.map((p) => [p.owner, p.name]))),
+      );
+    this.#count("ci_reserve_read", statements.length);
+    const [owner, agents, eligible, dedicated, bound] = await db.batch(statements);
+    const ownerRow = owner?.results[0] as { owner_id: string; handle: string } | undefined;
     return {
+      handle: ownerRow?.handle,
+      bindings: new Map(
+        ((bound?.results ?? []) as { owner: string; name: string; forge: number }[]).map((b) => [
+          `${asciiFold(b.owner)}/${asciiFold(b.name)}`,
+          b.forge === 1 ? "forge" : "elsewhere",
+        ]),
+      ),
       eligible: (eligible?.results[0] as { eligible: number } | undefined)?.eligible === 1,
-      owner: (owner?.results[0] as { owner_id: string } | undefined)?.owner_id,
+      dedicatedEligible:
+        (dedicated?.results[0] as { eligible: number } | undefined)?.eligible === 1,
+      owner: ownerRow?.owner_id,
       agents: new Set(((agents?.results ?? []) as { id: string }[]).map((a) => a.id)),
     };
   }
@@ -767,7 +852,14 @@ interface Step {
  * triggering actors are agents, and whether a runner may take the run's jobs.
  */
 interface Directory {
+  readonly handle: string | undefined;
+  /**
+   * The consumer's bindings of the workflow's pairs (`owner/name`, ASCII lower case): `forge`
+   * when bound to a repository the owner holds, active and not moving.
+   */
+  readonly bindings: ReadonlyMap<string, "forge" | "elsewhere">;
   readonly eligible: boolean;
+  readonly dedicatedEligible: boolean;
   readonly owner: string | undefined;
   readonly agents: ReadonlySet<string>;
 }

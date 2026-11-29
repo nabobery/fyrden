@@ -131,7 +131,7 @@ CREATE TABLE ci_reservations (
         ended_at INTEGER,
         ineligible_at INTEGER CHECK (ineligible_at IS NULL OR (state = 'wanted' AND key IS NULL)),
         rebind INTEGER NOT NULL DEFAULT 0 CHECK (rebind IN (0, 1)),
-        asked_for TEXT,
+        asked_for TEXT, priced_action_refs TEXT,
         CHECK ((key IS NULL) = (account_id IS NULL) AND (key IS NULL) = (minutes IS NULL)
           AND (key IS NULL) = (span_ms IS NULL) AND (key IS NULL) = (fixed_at IS NULL)
           AND (key IS NULL) = (valid_until IS NULL) AND (key IS NULL) = (settle_by IS NULL)),
@@ -249,7 +249,8 @@ CREATE TABLE run_instances (
         outputs TEXT,
         error TEXT,
         log_complete INTEGER,
-        check_code TEXT, steps TEXT,
+        check_code TEXT, steps TEXT, actions TEXT, dedicated_runner INTEGER NOT NULL DEFAULT 0
+        CHECK (dedicated_runner IN (0, 1)),
         UNIQUE (attempt, job_key, idx),
         CHECK ((status = 'completed') = (conclusion IS NOT NULL))
       ) STRICT;

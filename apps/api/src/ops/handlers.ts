@@ -143,7 +143,9 @@ import {
   stepReadModelRecoveryOperation,
 } from "../read-model/recovery-operations.js";
 import {
+  deleteRepoActionBindingOperation,
   getRepoActionsAccessOperation,
+  listRepoActionBindingsOperation,
   setRepoActionsAccessOperation,
 } from "../repos/actions-access.js";
 import {
@@ -622,6 +624,8 @@ export const handlers: Handlers = {
   "repos.actions.secrets.delete": deleteRepoSecretOperation,
   "repos.actions.access.get": getRepoActionsAccessOperation,
   "repos.actions.access.set": setRepoActionsAccessOperation,
+  "repos.actions.bindings.list": listRepoActionBindingsOperation,
+  "repos.actions.bindings.delete": deleteRepoActionBindingOperation,
   "repos.actions.organization_secrets.list": listRepoOrgSecretsOperation,
   "orgs.actions.secrets.public_key": getOrgSecretPublicKeyOperation,
   "orgs.actions.secrets.list": listOrgSecretsOperation,

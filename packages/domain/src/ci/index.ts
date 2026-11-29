@@ -25,6 +25,7 @@ export * from "./run-summary.js";
 export * from "./runner.js";
 export * from "./secret-references.js";
 export * from "./support-matrix.js";
+export * from "./task-actions.js";
 export * from "./triggers.js";
 export * from "./trust.js";
 export * from "./workflow-schema.js";

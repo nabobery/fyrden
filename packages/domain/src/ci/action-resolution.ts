@@ -55,6 +55,8 @@ export interface ResolutionContext extends ResolutionRun {
   readonly deliveryStopped: boolean;
   /** The runner is limited to the run's repository alone. */
   readonly runnerDedicated: boolean;
+  /** The runner's address on this forge is not known: no pair can be fetched from it. */
+  readonly originUnknown?: boolean;
 }
 
 export interface BoundRepository {
@@ -70,7 +72,11 @@ export interface BoundRepository {
 
 /** A consumer's binding of a pair; `repository` is absent when the bound id is no longer in the directory. */
 export type ActionBinding =
-  | { readonly kind: "none" }
+  | {
+      readonly kind: "none";
+      /** A repository of the account at the pair is being deleted or moved, so nothing binds it now. */
+      readonly repositoryChanging?: boolean;
+    }
   | { readonly kind: "github" }
   | { readonly kind: "repo"; readonly repoId: string; readonly repository?: BoundRepository };
 
@@ -79,10 +85,18 @@ export type UnavailableReason =
   | "binding_changed"
   /** A pair that should have been bound was not: the consumer's binding limit was reached, or it changed hands. */
   | "not_bound"
+  /** A pair that should have been bound was not: a repository at it is being moved or deleted. */
+  | "repository_changing"
   | "fork_run"
   /** The run's repository moved to another account after the run was made. */
   | "owner_changed"
-  | "paused";
+  | "paused"
+  /** The payload with the pair rewritten to this forge is over the runner's cap. */
+  | "payload"
+  /** The reservation did not price the pair's fetches from this forge. */
+  | "not_priced"
+  /** The runner's address on this forge is not known, so no forge URL can be written. */
+  | "no_origin";
 
 export type ActionOutcome =
   | { readonly kind: "github" }
@@ -133,9 +147,11 @@ export function decideAction(
   ctx: ResolutionContext,
 ): ActionOutcome {
   if (binding.kind === "none") {
-    return isBindingCandidate(pair, ctx)
-      ? { kind: "unavailable", reason: "not_bound" }
-      : { kind: "github" };
+    if (!isBindingCandidate(pair, ctx)) return { kind: "github" };
+    return {
+      kind: "unavailable",
+      reason: binding.repositoryChanging ? "repository_changing" : "not_bound",
+    };
   }
   if (binding.kind === "github") return { kind: "github" };
   if (ctx.fork) return { kind: "unavailable", reason: "fork_run" };
@@ -152,6 +168,7 @@ export function decideAction(
     (ownRepository || sharedWithAccount(repo));
   if (!readable) return { kind: "unavailable", reason: "binding_changed" };
   if (ctx.deliveryStopped) return { kind: "unavailable", reason: "paused" };
+  if (ctx.originUnknown) return { kind: "unavailable", reason: "no_origin" };
   if (!sharedWithAccount(repo) && !ctx.runnerDedicated) return { kind: "wait" };
   return {
     kind: "local",

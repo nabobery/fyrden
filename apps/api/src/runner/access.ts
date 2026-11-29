@@ -24,6 +24,30 @@ export function mayTake(r: string, repoId: string, fork: string): string {
       WHERE s.runner_id = ${r}.id AND s.repo_id = ${repoId}))`;
 }
 
+/**
+ * Whether runner `r` is limited to repository `repoId` alone (SQL): the only
+ * runners that may take a job whose forge action only that repository may
+ * read, since a runner's action cache serves every job it runs.
+ */
+export function dedicatedTo(r: string, repoId: string): string {
+  return `(${r}.repository_access = 'selected'
+    AND EXISTS (SELECT 1 FROM ci_runner_repos s WHERE s.runner_id = ${r}.id AND s.repo_id = ${repoId})
+    AND NOT EXISTS (SELECT 1 FROM ci_runner_repos s WHERE s.runner_id = ${r}.id AND s.repo_id <> ${repoId}))`;
+}
+
+/**
+ * Whether a runner of the repository's owner that serves at `now` and is
+ * limited to repository `repoId` alone may take its jobs with fork flag
+ * `fork` (SQL): what a job waiting for such a runner needs before it is
+ * reserved again.
+ */
+export function anyDedicatedRunnerMayTake(repoId: string, fork: string, now: string): string {
+  return `EXISTS (SELECT 1 FROM ci_runners r
+    WHERE r.account_id = (SELECT owner_id FROM repos WHERE id = ${repoId})
+      AND ${serves("r", now)} AND NOT ${tookItsTask("r")} AND ${mayTake("r", repoId, fork)}
+      AND ${dedicatedTo("r", repoId)})`;
+}
+
 /** Whether runner `r` still serves at `now` (SQL). */
 export function serves(r: string, now: string): string {
   return `${r}.revoked_at IS NULL AND (${r}.expires_at IS NULL OR ${r}.expires_at > ${now})`;

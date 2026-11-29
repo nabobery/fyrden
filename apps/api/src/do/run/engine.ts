@@ -249,6 +249,8 @@ export interface InstanceRow {
   log_complete: number | null;
   check_code: string | null;
   steps: string | null;
+  actions: string | null;
+  dedicated_runner: number;
 }
 
 /** What the engine needs from its object. */

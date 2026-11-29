@@ -1,0 +1,187 @@
+// A job token's action grant: it reads the forge action repositories its task
+// resolved, whatever the triggering actor's own role, and only while each is
+// still as it was resolved: active, at the path the runner fetches (no
+// redirect), in the same account, with no transfer since. A granted path that
+// fails any of that is 404, never authorized another way.
+import { env, exports } from "cloudflare:workers";
+import { uniqueId } from "@fyrden/testing";
+import { describe, expect, it } from "vitest";
+import { api } from "./helpers/api.js";
+import { basic, ORIGIN } from "./helpers/git-http.js";
+import {
+  fetchTask,
+  jobTokenOf,
+  type OrgFixture,
+  orgRepo,
+  registerRunner,
+  siblingRepo,
+} from "./helpers/runners.js";
+import { job, repoWithCommit, started, workflow } from "./helpers/runs.js";
+
+type Grant = Record<string, { repoId: string; ownerId: string; lastTransfer: string | null }>;
+
+async function grantedTask(f: OrgFixture, grant: Grant = {}) {
+  const runner = await registerRunner(f.org.login, f.owner);
+  await started(f, workflow(job("a")));
+  const task = (await fetchTask(runner, 0)).task;
+  if (!task) throw new Error("no task");
+  await setGrant(task.id, grant);
+  return { token: jobTokenOf(task), taskId: task.id };
+}
+
+const setGrant = (taskId: number, grant: Grant) =>
+  env.DIRECTORY.prepare("UPDATE ci_job_tokens SET action_grant = ? WHERE task_id = ?")
+    .bind(JSON.stringify(grant), taskId)
+    .run();
+
+const read = (path: string, token: string) =>
+  exports.default.fetch(`${ORIGIN}/${path}/info/refs?service=git-upload-pack`, {
+    headers: { Authorization: basic(token), "Git-Protocol": "version=2" },
+  });
+
+const statusOf = async (path: string, token: string) => (await read(path, token)).status;
+
+const fold = (path: string) => path.toLowerCase();
+
+const rename = async (owner: string, name: string, to: string, token: string) =>
+  expect((await api("PATCH", `/repos/${owner}/${name}`, token, { name: to })).status).toBe(200);
+
+const transfer = async (owner: string, name: string, to: string, token: string) =>
+  expect(
+    (await api("POST", `/repos/${owner}/${name}/transfer`, token, { new_owner: to })).status,
+  ).toBe(200);
+
+describe("a job token's action grant", () => {
+  it("reads a granted repository the triggering actor has no role on; other tokens do not", async () => {
+    const f = await orgRepo();
+    const stranger = await repoWithCommit();
+    const path = `${stranger.owner.handle}/${stranger.repo.name}`;
+    const grant = {
+      [fold(path)]: {
+        repoId: stranger.repo.id,
+        ownerId: stranger.owner.principalId,
+        lastTransfer: null,
+      },
+    };
+    const { token, taskId } = await grantedTask(f, grant);
+    expect(await statusOf(path, token)).toBe(200);
+    expect(await statusOf(path.toUpperCase(), token)).toBe(200);
+
+    await setGrant(taskId, {});
+    expect(await statusOf(path, token)).toBe(404);
+
+    const other = await grantedTask(await siblingRepo(f));
+    expect(await statusOf(path, other.token)).toBe(404);
+  });
+
+  it("is refused once the repository moved to another account, a stale cache notwithstanding", async () => {
+    const f = await orgRepo();
+    const tools = await siblingRepo(f);
+    const path = `${f.org.login}/${tools.repo.name}`;
+    const { token } = await grantedTask(f, {
+      [fold(path)]: { repoId: tools.repo.id, ownerId: f.org.id, lastTransfer: null },
+    });
+    // Warms this isolate's directory cache with the repository at its path.
+    expect(await statusOf(path, token)).toBe(200);
+    expect(await statusOf(path, f.owner.token)).toBe(200);
+    await transfer(f.org.login, tools.repo.name, f.owner.handle, f.owner.token);
+    expect(await statusOf(path, token)).toBe(404);
+    expect(await statusOf(`${f.owner.handle}/${tools.repo.name}`, token)).toBe(404);
+  });
+
+  it("is refused once the repository went away and came back", async () => {
+    const f = await orgRepo();
+    const tools = await siblingRepo(f);
+    const path = `${f.org.login}/${tools.repo.name}`;
+    const { token } = await grantedTask(f, {
+      [fold(path)]: { repoId: tools.repo.id, ownerId: f.org.id, lastTransfer: null },
+    });
+    expect(await statusOf(path, token)).toBe(200);
+    await transfer(f.org.login, tools.repo.name, f.owner.handle, f.owner.token);
+    await transfer(f.owner.handle, tools.repo.name, f.org.login, f.owner.token);
+    expect(await statusOf(path, f.owner.token)).toBe(200);
+    expect(await statusOf(path, token)).toBe(404);
+  });
+
+  it("is refused while a transfer moves the repository", async () => {
+    const f = await orgRepo();
+    const tools = await siblingRepo(f);
+    const path = `${f.org.login}/${tools.repo.name}`;
+    const { token } = await grantedTask(f, {
+      [fold(path)]: { repoId: tools.repo.id, ownerId: f.org.id, lastTransfer: null },
+    });
+    expect(await statusOf(path, token)).toBe(200);
+    await env.DIRECTORY.prepare(
+      `INSERT INTO repo_transfers (repo_id, transfer_id, from_owner, from_name, to_owner,
+         to_name, step, created_at, updated_at)
+       SELECT id, ?2, owner_id, name, ?3, name, 'freeze', 0, 0 FROM repos WHERE id = ?1`,
+    )
+      .bind(tools.repo.id, uniqueId("xfer"), f.owner.principalId)
+      .run();
+    expect(await statusOf(path, token)).toBe(404);
+  });
+
+  it("is refused once the repository is deleted", async () => {
+    const f = await orgRepo();
+    const tools = await siblingRepo(f);
+    const path = `${f.org.login}/${tools.repo.name}`;
+    const { token } = await grantedTask(f, {
+      [fold(path)]: { repoId: tools.repo.id, ownerId: f.org.id, lastTransfer: null },
+    });
+    expect(await statusOf(path, token)).toBe(200);
+    expect((await api("DELETE", `/repos/${path}`, f.owner.token)).status).toBeLessThan(300);
+    expect(await statusOf(path, token)).toBe(404);
+  });
+
+  it("is refused at the old path of a renamed repository, its own repository's too", async () => {
+    const f = await orgRepo();
+    const path = `${f.org.login}/${f.repo.name}`;
+    // The run's own repository, which the token's repository list and the actor's role also reach.
+    const { token } = await grantedTask(f, {
+      [fold(path)]: { repoId: f.repo.id, ownerId: f.org.id, lastTransfer: null },
+    });
+    expect(await statusOf(path, token)).toBe(200);
+    await rename(f.org.login, f.repo.name, uniqueId("moved"), f.owner.token);
+    expect(await statusOf(path, f.owner.token)).toBe(200);
+    expect(await statusOf(path, token)).toBe(404);
+  });
+
+  it("never serves one granted repository at another's path", async () => {
+    const f = await orgRepo();
+    const tools = await siblingRepo(f);
+    const helper = await siblingRepo(f);
+    const toolsPath = `${f.org.login}/${tools.repo.name}`;
+    const helperPath = `${f.org.login}/${helper.repo.name}`;
+    const { token } = await grantedTask(f, {
+      [fold(toolsPath)]: { repoId: tools.repo.id, ownerId: f.org.id, lastTransfer: null },
+      [fold(helperPath)]: { repoId: helper.repo.id, ownerId: f.org.id, lastTransfer: null },
+    });
+    await rename(f.org.login, tools.repo.name, uniqueId("away"), f.owner.token);
+    await rename(f.org.login, helper.repo.name, tools.repo.name, f.owner.token);
+    expect(await statusOf(toolsPath, token)).toBe(404);
+  });
+
+  it("answers an archive request with 404 before authenticating it", async () => {
+    const f = await orgRepo();
+    const { token } = await grantedTask(f);
+    for (const ref of ["v1", "refs/heads/main", "a".repeat(40)]) {
+      for (const auth of [basic(token), basic("not-a-token")]) {
+        const res = await exports.default.fetch(
+          `${ORIGIN}/${f.org.login}/${f.repo.name}/archive/${ref}.tar.gz`,
+          { headers: { Authorization: auth } },
+        );
+        expect(res.status, ref).toBe(404);
+      }
+    }
+  });
+});
+
+describe("a job token without a grant", () => {
+  it("is unchanged: its run's repository only", async () => {
+    const f = await orgRepo();
+    const sibling = await siblingRepo(f);
+    const { token } = await grantedTask(f);
+    expect(await statusOf(`${f.org.login}/${f.repo.name}`, token)).toBe(200);
+    expect(await statusOf(`${f.org.login}/${sibling.repo.name}`, token)).toBe(404);
+  });
+});

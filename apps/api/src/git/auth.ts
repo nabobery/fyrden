@@ -1,10 +1,12 @@
 import type { TokenRecord } from "@fyrden/adapters-cloudflare/auth";
+import { type ActionGrant, asciiFold } from "@fyrden/domain/ci";
 import { authenticate } from "../middleware/auth.js";
 import { audienceAllows } from "../oauth/resources.js";
 import { rateLimitKey } from "../ops/execute.js";
 import {
   authorize,
   GIT_PERMISSION,
+  grantedRepo,
   type RepoAccess,
   type RepoEntry,
   resolveRepo,
@@ -45,7 +47,9 @@ export type GitAccess =
  *   push from a stale cache, and read the directory from the primary.
  * - A CI job token reads its one repository, verified on the primary, and
  *   only while its task is live; 503 when that cannot be told. It may also
- *   fetch its run's checkout commit (`runCommit`).
+ *   fetch its run's checkout commit (`runCommit`). A path its action grant
+ *   names is read only as the grant allows (`grantedRepo`), whatever the
+ *   actor's role, and is 404 otherwise: never authorized another way.
  */
 export async function authorizeGit(
   c: GitContext,
@@ -91,6 +95,7 @@ export async function authorizeGit(
 
   let runCommit: string | undefined;
   let runRepoId: string | undefined;
+  let actionGrant: ActionGrant = {};
   if (job) {
     const task = await jobTokenTask(c.env, auth.id, c.get("metrics"));
     if (task === "unavailable")
@@ -98,6 +103,7 @@ export async function authorizeGit(
     if (task === "ended") return fail(gitText(c, 401, "Invalid username or token.", challenge));
     runCommit = task.sha;
     runRepoId = task.repoId;
+    actionGrant = task.actionGrant;
   }
 
   const limiter = access === "write" ? c.env.RATE_LIMIT_WRITE : c.env.RATE_LIMIT_READ;
@@ -105,12 +111,22 @@ export async function authorizeGit(
     return fail(gitText(c, 429, "Too many requests for this token.", { "Retry-After": "60" }));
   }
 
-  const repo = await resolveRepo(c.env, owner, name, {
-    consistency: access === "write" ? "primary" : "cached",
-    metrics: c.get("metrics"),
-  });
-  if (!repo || !(await authorize(c.env, auth, repo, GIT_PERMISSION[access], c.get("metrics"))))
-    return fail(gitText(c, 404, REPO_NOT_FOUND));
+  const path = `${asciiFold(owner)}/${asciiFold(name)}`;
+  const granted = Object.hasOwn(actionGrant, path) ? actionGrant[path] : undefined;
+  let repo: RepoEntry | undefined;
+  if (granted) {
+    // Security: a granted path never falls through to the actor's own access, so an action
+    // repository that changed is not read under another authority (an own repository's too).
+    repo = await grantedRepo(c.env, granted, owner, name, c.get("metrics"));
+    if (!repo) return fail(gitText(c, 404, REPO_NOT_FOUND));
+  } else {
+    repo = await resolveRepo(c.env, owner, name, {
+      consistency: access === "write" ? "primary" : "cached",
+      metrics: c.get("metrics"),
+    });
+    if (!repo || !(await authorize(c.env, auth, repo, GIT_PERMISSION[access], c.get("metrics"))))
+      return fail(gitText(c, 404, REPO_NOT_FOUND));
+  }
 
   c.set("auth", auth);
   c.set("authState", authn.state);

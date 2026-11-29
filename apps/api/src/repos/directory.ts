@@ -711,6 +711,41 @@ export async function ownershipState(
 }
 
 /**
+ * The repository an action grant names, read on the primary by its id, when it is still as the
+ * grant was minted: active, at `owner/name` now (never through a redirect), owned by the grant's
+ * owner with no transfer moving it, and no transfer started since (`lastTransfer`). Undefined
+ * otherwise: the request is refused, never authorized another way.
+ */
+export async function grantedRepo(
+  env: Env,
+  grant: {
+    readonly repoId: string;
+    readonly ownerId: string;
+    readonly lastTransfer: string | null;
+  },
+  owner: string,
+  name: string,
+  metrics?: Metrics,
+): Promise<RepoEntry | undefined> {
+  metrics?.count("d1.query", { db: "directory", op: "granted_repo" });
+  const row = await env.DIRECTORY.withSession("first-primary")
+    .prepare(
+      `SELECT ${REPO_COLUMNS}, t.transfer_id, t.step AS transfer_step
+       FROM repos r JOIN principals p ON p.id = r.owner_id
+         LEFT JOIN repo_transfers t ON t.repo_id = r.id
+       WHERE r.id = ?1 AND r.state = 'active' AND p.lifecycle IN ('active', 'suspended')
+         AND p.handle = ?2 COLLATE NOCASE AND r.name = ?3 COLLATE NOCASE AND r.owner_id = ?4`,
+    )
+    .bind(grant.repoId, owner, name, grant.ownerId)
+    .first<RepoRow & { transfer_id: string | null; transfer_step: string | null }>();
+  if (!row) return undefined;
+  const transferring =
+    row.transfer_step !== null && row.transfer_step !== "done" && row.transfer_step !== "failed";
+  if (transferring || row.transfer_id !== grant.lastTransfer) return undefined;
+  return entryOf(row);
+}
+
+/**
  * Why the repository may not be used now: a transfer is moving it
  * (`transferring` says so), it moved from the owner `entry` names, or
  * (`since` given) a transfer started after `since` was read, even one that

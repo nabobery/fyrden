@@ -129,10 +129,10 @@ const JobConclusion = z
   .enum(["success", "failure", "cancelled", "skipped", "timed_out"])
   .nullable();
 const WaitingFor = z
-  .enum(["ci_minutes", "daily_capacity"])
+  .enum(["ci_minutes", "daily_capacity", "dedicated_runner"])
   .nullable()
   .describe(
-    "Fyrden: why a queued job is not offered to runners yet: its account's CI minutes for the month, or the deployment's daily CI capacity; it asks again when they may allow it. Null otherwise.",
+    "Fyrden: why a queued job is not offered to runners yet: its account's CI minutes for the month, or the deployment's daily CI capacity, and it asks again when they may allow it; or `dedicated_runner`: it uses an action from its own repository, which shares its actions with no other repository, so only a runner limited to this repository alone may take it (share the repository's actions, or register such a runner). Null otherwise.",
   );
 
 export const WorkflowJob = z.object({
@@ -871,7 +871,7 @@ const AccessLevel = z
     "`none`: only the repository itself; `user`: the owning user's repositories; `organization`: the organization's repositories. `user` fits only a user's repository and `organization` only an organization's. GitHub's `enterprise` does not exist on Fyrden.",
   );
 const ACCESS_SCOPE =
-  "The level of access GitHub names for workflows outside the repository: which other repositories of the same owner may use its actions and reusable workflows. Fyrden stores it, but does not resolve actions from this forge yet: every `uses: owner/repo@ref` still goes to the runner's default action host (github.com unless the runner sets a mirror). A transfer resets it to `none`. Repository administrators only.";
+  "The level of access GitHub names for workflows outside the repository: which other repositories of the same owner may use its actions and reusable workflows. Where the deployment resolves actions on this forge (off by default), a short-form `uses: owner/repo@ref` under the account's own handle resolves to the repository itself, or to another of the account's repositories that shares its actions this way; otherwise it goes to the runner's default action host (github.com unless the runner sets a mirror). A transfer resets it to `none`. Repository administrators only.";
 
 export const getRepoActionsAccess = defineOperation({
   id: "repos.actions.access.get",
@@ -911,7 +911,77 @@ export const setRepoActionsAccess = defineOperation({
     tool: "set_repo_actions_access",
     title: "Set who may use a repository's actions",
     description:
-      "Store a repository's level of access for workflows outside it (none, user or organization); actions are not resolved from this forge yet.",
+      "Store a repository's level of access for workflows outside it (none, user or organization).",
+    readOnly: false,
+  },
+});
+
+const BINDINGS_SCOPE =
+  "Fyrden: each short-form action `owner/repo` a repository's workflows used is bound on its first use, where the deployment resolves actions on this forge, either to github.com or to one repository on this forge, and later runs follow the binding. A binding to a repository that was since renamed, moved, deleted or unshared fails the job rather than falling back to github.com. GitHub has no equivalent. Repository administrators only.";
+
+const ActionOwner = z
+  .string()
+  .min(1)
+  .max(MAX_HANDLE_LENGTH)
+  .regex(HANDLE_SHAPE)
+  .describe("The action's owner, as the workflow writes it (case-insensitive).");
+const ActionRepo = z
+  .string()
+  .regex(REPO_NAME_PATTERN)
+  .describe("The action's repository name, as the workflow writes it (case-insensitive).");
+
+const ActionBinding = z.object({
+  owner: z.string().describe("The action's owner as first bound."),
+  name: z.string().describe("The action's repository name as first bound."),
+  source: z
+    .enum(["github", "forge"])
+    .describe("`github`: github.com; `forge`: the repository `repository_id` on this forge."),
+  repository_id: z.string().nullable().describe("The bound repository's id; null for github.com."),
+  bound_at: z.number().int().describe("When it was bound (Unix ms)."),
+});
+
+export const listRepoActionBindings = defineOperation({
+  id: "repos.actions.bindings.list",
+  method: "GET",
+  path: "/repos/{owner}/{repo}/actions/action-bindings",
+  summary: "List a repository's action bindings",
+  description: `${BINDINGS_SCOPE} Lists every binding, ordered by owner and name (a repository holds at most 256). 409 \`repo_transferring\` while a transfer moves the repository. Takes the \`administration:read\` permission.`,
+  input: z.object(RepoInput),
+  output: z.object({
+    total_count: z.number().int(),
+    bindings: z.array(ActionBinding),
+  }),
+  permission: "administration:read",
+  principals: ["user", "agent"],
+  rateLimit: "read",
+  idempotency: "none",
+  mcp: {
+    tool: "list_repo_action_bindings",
+    title: "List where a repository's actions resolve",
+    description:
+      "List where each short-form action a repository's workflows used was bound: github.com or a repository on this forge.",
+    readOnly: true,
+  },
+});
+
+export const deleteRepoActionBinding = defineOperation({
+  id: "repos.actions.bindings.delete",
+  method: "DELETE",
+  path: "/repos/{owner}/{repo}/actions/action-bindings/{action_owner}/{action_repo}",
+  summary: "Clear a repository's action binding",
+  description: `${BINDINGS_SCOPE} Clears the binding of \`action_owner/action_repo\`, audited: the repository's next run binds it again, possibly to another source; tasks already assigned keep what they resolved. 204 whether or not it was bound. 409 \`repo_transferring\` while a transfer moves the repository. Takes the \`administration:write\` permission.`,
+  input: z.object({ ...RepoInput, action_owner: ActionOwner, action_repo: ActionRepo }),
+  output: NoContent,
+  successStatus: 204,
+  permission: "administration:write",
+  principals: ["user", "agent"],
+  rateLimit: "write",
+  idempotency: "key",
+  mcp: {
+    tool: "delete_repo_action_binding",
+    title: "Clear where a repository's action resolves",
+    description:
+      "Clear a repository's binding of a short-form action, so its next run resolves it again.",
     readOnly: false,
   },
 });

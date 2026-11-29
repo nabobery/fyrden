@@ -15,19 +15,26 @@ import {
 } from "@fyrden/adapters-cloudflare/obs";
 import { checkNameKey, MAX_CHECK_BATCH } from "@fyrden/domain";
 import {
+  type ActionPair,
   type AttemptConclusion,
+  actionPairs,
   effectiveScope,
+  forgeUsesRewrite,
   type InstanceConclusion,
+  isLocal,
   type JobAction,
   type JobsTold,
   jobMoves,
   jobOrder,
   jobPayload,
+  jobPayloadBytes,
   jobsDoneTo,
   labelsFreeOfOutputs,
+  MAX_PAYLOAD_BYTES,
   MAX_RUN_TITLE_LENGTH,
   type NeedResult,
   nodeOutcome,
+  parseTaskActions,
   type RunFacts,
   type RunnerResult,
   runFacts,
@@ -38,8 +45,10 @@ import {
   type Step,
   secretReferences,
   shown,
+  type TaskActions,
   type TokenScope,
   toPayloadInstance,
+  withoutLocal,
 } from "@fyrden/domain/ci";
 import { jobPolicy } from "../invocation-calls.js";
 import { MigratingDO } from "./base/MigratingDO.js";
@@ -119,6 +128,11 @@ import { LogViewers, type StoreTicketAnswer } from "./run/viewers.js";
 const LEASE_MARGIN_MS = 60_000;
 /** How often an owner renews its grant and a pending scope reads its receipt. Proposed. */
 const RENEW_EVERY_MS = 3 * 60_000;
+
+function parseJsonList(json: string | null): string[] {
+  const value: unknown = json === null ? [] : JSON.parse(json);
+  return Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : [];
+}
 
 /** A stored variables snapshot as a task's map of strings (a value of another type, never stored, as its JSON). */
 function stringValues(vars: unknown): Record<string, string> {
@@ -293,6 +307,11 @@ export type AssignAnswer =
       readonly tokenScopes: readonly TokenScope[];
       /** The task's variables: the run's snapshot, none for an untrusted run. */
       readonly vars: Readonly<Record<string, string>>;
+      /**
+       * Where the task's short-form actions resolve, as the offer that assigned it stored them:
+       * every later offer of the task gets the same, whatever it resolved itself.
+       */
+      readonly actions: TaskActions;
     }
   | {
       readonly ok: false;
@@ -444,6 +463,15 @@ export class RunDO extends MigratingDO {
         host.jobs.ensure("ci_dispatch", RUN_JOB.dispatch, {
           runAt: host.context.now() + DISPATCH_RESYNC_MS,
         }),
+      actionPairs: (jobKey) => {
+        const { workflow } = host.#loadModel();
+        if (jobKey !== undefined) return actionPairs(workflow, jobKey);
+        const all = new Map<string, ActionPair>();
+        for (const j of workflow.jobs)
+          for (const pair of actionPairs(workflow, j.id.value))
+            all.set(`${pair.owner}/${pair.name}`, pair);
+        return [...all.values()];
+      },
     });
     this.#dispatch = new RunDispatch({
       env,
@@ -461,7 +489,10 @@ export class RunDO extends MigratingDO {
       queued: (limit, accountId) => host.queued(limit, accountId),
       ownedBy: (accountId) => host.#reservations.ownedBy(accountId),
       reservationsWaiting: () => host.#reservations.waiting(),
-      assign: (jobId, key, accountId) => host.assign(jobId, key, accountId),
+      assign: (jobId, key, accountId, resolved) => host.assign(jobId, key, accountId, resolved),
+      storedActions: (jobId, key) => host.storedActions(jobId, key),
+      actionPairs: (jobId) => host.actionPairsOf(jobId),
+      waitForDedicatedRunner: (jobId) => host.waitForDedicatedRunner(jobId),
       taskLive: (ref) => host.taskLive(ref),
       updateTask: (ref, steps) => host.updateTask(ref, steps),
       completeTask: (ref, report) => host.completeTask(ref, report),
@@ -1122,7 +1153,8 @@ export class RunDO extends MigratingDO {
 
   #jobRows(where: string, ...params: (string | number)[]) {
     return this.engine.rows<JobRow>(
-      `SELECT i.*, c.desired AS check_desired, c.parked AS parked, r.waiting_for AS waiting_for
+      `SELECT i.*, c.desired AS check_desired, c.parked AS parked,
+         COALESCE(r.waiting_for, CASE WHEN i.dedicated_runner = 1 THEN 'dedicated_runner' END) AS waiting_for
        FROM run_instances i
        LEFT JOIN run_checks c ON c.attempt = i.attempt AND c.job_id = i.job_id
        LEFT JOIN ci_reservations r ON r.job_id = i.job_id
@@ -1211,7 +1243,7 @@ export class RunDO extends MigratingDO {
     >(
       `SELECT i.job_id, i.job_key, substr(CAST(i.name AS BLOB), 1, ?) AS name, i.status, i.conclusion,
          i.started_at, i.completed_at, substr(CAST(i.error AS BLOB), 1, ?) AS error,
-         r.waiting_for AS waiting_for
+         COALESCE(r.waiting_for, CASE WHEN i.dedicated_runner = 1 THEN 'dedicated_runner' END) AS waiting_for
        FROM run_instances i
        LEFT JOIN ci_reservations r ON r.job_id = i.job_id
        WHERE i.attempt = ? ORDER BY i.job_id`,
@@ -1290,7 +1322,14 @@ export class RunDO extends MigratingDO {
   queued(
     limit = 100,
     accountId?: string,
-  ): { jobId: number; attempt: number; name: string; runsOn: string[]; queuedAt: number }[] {
+  ): {
+    jobId: number;
+    attempt: number;
+    name: string;
+    runsOn: string[];
+    queuedAt: number;
+    dedicatedRunner: boolean;
+  }[] {
     if (this.#erased()) return [];
     return this.engine
       .rows<InstanceRow>(
@@ -1310,6 +1349,7 @@ export class RunDO extends MigratingDO {
         name: row.name,
         runsOn: [...(this.engine.decode(row)?.runsOn ?? [])],
         queuedAt: row.queued_at as number,
+        dedicatedRunner: row.dedicated_runner === 1,
       }));
   }
 
@@ -1320,7 +1360,12 @@ export class RunDO extends MigratingDO {
    * A new assignment needs the instance's CI minutes reserved, inside their
    * start window, for the runner's account.
    */
-  assign(jobId: number, assignKey: string, accountId?: string): AssignAnswer {
+  assign(
+    jobId: number,
+    assignKey: string,
+    accountId?: string,
+    resolved?: TaskActions,
+  ): AssignAnswer {
     return this.#tx((): AssignAnswer => {
       if (this.#erased()) return { ok: false, code: "run_not_found" };
       const current = this.engine.current();
@@ -1340,11 +1385,14 @@ export class RunDO extends MigratingDO {
       const task = (this.engine.run() as RunRow).task_seq;
       const now = this.context.now();
       this.engine.exec(
-        "UPDATE run_instances SET task = ?, assign_key = ?, started_at = ?, heartbeat_at = ? WHERE job_id = ?",
+        `UPDATE run_instances SET task = ?, assign_key = ?, started_at = ?, heartbeat_at = ?,
+           actions = ?, dedicated_runner = 0
+         WHERE job_id = ?`,
         task,
         assignKey,
         now,
         now,
+        resolved === undefined ? null : JSON.stringify(this.#deliverable(row, resolved)),
         jobId,
       );
       row = this.engine.instance(jobId) as InstanceRow;
@@ -1354,11 +1402,49 @@ export class RunDO extends MigratingDO {
     });
   }
 
-  #assignment(run: RunRow, row: InstanceRow): AssignAnswer {
+  /**
+   * What of `resolved` can be delivered: a forge pair the job's reservation did not price
+   * (`priced_action_refs`, every ref the job names), or whose rewrite makes the payload too large
+   * for the runner, is stored as unavailable, so every offer of the task reads a payload that
+   * builds.
+   */
+  #deliverable(row: InstanceRow, resolved: TaskActions): TaskActions {
+    if (!Object.values(resolved.steps).some(isLocal)) return resolved;
     const model = this.#loadModel();
+    const priced = new Set(
+      parseJsonList(
+        this.engine.rows<{ priced_action_refs: string | null }>(
+          "SELECT priced_action_refs FROM ci_reservations WHERE job_id = ?",
+          row.job_id,
+        )[0]?.priced_action_refs ?? null,
+      ),
+    );
+    const pairs = new Map(
+      actionPairs(model.workflow, row.job_key).map((p): [string, ActionPair] => [
+        `${p.owner}/${p.name}`,
+        p,
+      ]),
+    );
+    const steps = Object.fromEntries(
+      Object.entries(resolved.steps).map(([pair, action]) => [
+        pair,
+        isLocal(action) &&
+        !(pairs.get(pair)?.refs ?? [""]).every((ref) => priced.has(`${pair}@${ref}`))
+          ? { unavailable: "not_priced" as const }
+          : action,
+      ]),
+    );
+    const checked = { origin: resolved.origin, steps };
+    const payload = this.#payloadOf(row);
+    if (!payload) return checked;
+    const bytes = jobPayloadBytes(model.workflow, row.job_key, payload, forgeUsesRewrite(checked));
+    return bytes > MAX_PAYLOAD_BYTES ? withoutLocal(checked, "payload") : checked;
+  }
+
+  #payloadOf(row: InstanceRow) {
     const node = this.engine.node(row.attempt, row.job_key) as NodeRow;
     const decoded = this.engine.decode(row);
-    if (!decoded) return { ok: false, code: "not_queued" };
+    if (!decoded) return undefined;
     // A timeout clamped below the job's own (Free) reaches the runner, which enforces it.
     const timeoutMinutes = Math.round(row.timeout_ms / 60_000);
     const instance =
@@ -1368,20 +1454,59 @@ export class RunDO extends MigratingDO {
     const declares = node.declares
       ? (JSON.parse(node.declares) as { strategy: boolean; continueOnError: boolean })
       : { strategy: false, continueOnError: false };
-    const payload = jobPayload(
-      model.workflow,
-      row.job_key,
-      toPayloadInstance(
-        {
-          jobId: row.job_key,
-          failFast: node.fail_fast !== 0,
-          ...(node.max_parallel === null ? {} : { maxParallel: node.max_parallel }),
-          declares,
-          instances: [instance],
-        },
-        instance,
+    return toPayloadInstance(
+      {
+        jobId: row.job_key,
+        failFast: node.fail_fast !== 0,
+        ...(node.max_parallel === null ? {} : { maxParallel: node.max_parallel }),
+        declares,
+        instances: [instance],
+      },
+      instance,
+    );
+  }
+
+  /**
+   * The resolution stored for job `jobId`'s task under `assignKey`: found while that key holds
+   * the instance's task, so a repeated offer resolves nothing again.
+   */
+  storedActions(
+    jobId: number,
+    assignKey: string,
+  ): { readonly found: true; readonly actions: TaskActions } | { readonly found: false } {
+    if (this.#erased()) return { found: false };
+    const row = this.engine.instance(jobId);
+    if (!row || row.task === null || row.assign_key !== assignKey) return { found: false };
+    return { found: true, actions: parseTaskActions(row.actions) };
+  }
+
+  /** Job `jobId`'s short-form action pairs, from the immutable workflow; none for an unknown job. */
+  actionPairsOf(jobId: number): ActionPair[] {
+    if (this.#erased()) return [];
+    const row = this.engine.instance(jobId);
+    return row ? actionPairs(this.#loadModel().workflow, row.job_key) : [];
+  }
+
+  /**
+   * Job `jobId`, still queued, was refused by a runner not limited to its repository alone:
+   * its forge action is readable by that repository only. Kept until it is assigned, for the
+   * waiting note and its pending row.
+   */
+  waitForDedicatedRunner(jobId: number): void {
+    this.#tx(() =>
+      this.engine.exec(
+        "UPDATE run_instances SET dedicated_runner = 1 WHERE job_id = ? AND status = 'queued'",
+        jobId,
       ),
     );
+  }
+
+  #assignment(run: RunRow, row: InstanceRow): AssignAnswer {
+    const model = this.#loadModel();
+    const instance = this.#payloadOf(row);
+    if (!instance) return { ok: false, code: "not_queued" };
+    const actions = parseTaskActions(row.actions);
+    const payload = jobPayload(model.workflow, row.job_key, instance, forgeUsesRewrite(actions));
     const needs: Record<string, { result: NeedResult; outputs: Record<string, string> }> = {};
     for (const need of model.plan.graph.job(row.job_key)?.needs ?? []) {
       const needNode = this.engine.node(row.attempt, need);
@@ -1409,6 +1534,7 @@ export class RunDO extends MigratingDO {
         trust: run.trust,
       }),
       vars: run.trust === "trusted" ? stringValues(contexts.vars) : {},
+      actions,
     };
   }
 
@@ -1471,7 +1597,7 @@ export class RunDO extends MigratingDO {
       if (!this.engine.applyInstance(row, { kind: "unassign" })) return false;
       this.engine.exec(
         `UPDATE run_instances SET task = NULL, assign_key = NULL, started_at = NULL,
-           heartbeat_at = NULL, steps = NULL, queued_at = ?
+           heartbeat_at = NULL, steps = NULL, actions = NULL, queued_at = ?
          WHERE job_id = ?`,
         row.queued_at,
         row.job_id,
@@ -1616,8 +1742,9 @@ export class RunDO extends MigratingDO {
     jobId: number,
     runnerId: number,
     accountId: string,
+    origin?: string,
   ): Promise<AssignTaskAnswer> {
-    return this.#dispatch.assignTask(wireId, jobId, runnerId, accountId);
+    return this.#dispatch.assignTask(wireId, jobId, runnerId, accountId, origin);
   }
 
   /**

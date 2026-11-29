@@ -1953,6 +1953,46 @@ export type ReposActionsAccessSetInput = {
 /** Output of `repos.actions.access.set`. */
 export type ReposActionsAccessSetOutput = null;
 
+/** Input of `repos.actions.bindings.list`: List a repository's action bindings. */
+export type ReposActionsBindingsListInput = {
+  /** The owner's handle. */
+  owner: string;
+  /** The repository's name. */
+  repo: string;
+};
+
+/** Output of `repos.actions.bindings.list`. */
+export type ReposActionsBindingsListOutput = {
+  total_count: number;
+  bindings: ({
+    /** The action's owner as first bound. */
+    owner: string;
+    /** The action's repository name as first bound. */
+    name: string;
+    /** `github`: github.com; `forge`: the repository `repository_id` on this forge. */
+    source: "github" | "forge";
+    /** The bound repository's id; null for github.com. */
+    repository_id: string | null;
+    /** When it was bound (Unix ms). */
+    bound_at: number;
+  })[];
+};
+
+/** Input of `repos.actions.bindings.delete`: Clear a repository's action binding. */
+export type ReposActionsBindingsDeleteInput = {
+  /** The owner's handle. */
+  owner: string;
+  /** The repository's name. */
+  repo: string;
+  /** The action's owner, as the workflow writes it (case-insensitive). */
+  action_owner: string;
+  /** The action's repository name, as the workflow writes it (case-insensitive). */
+  action_repo: string;
+};
+
+/** Output of `repos.actions.bindings.delete`. */
+export type ReposActionsBindingsDeleteOutput = null;
+
 /** Input of `repos.actions.organization_secrets.list`: List repository organization secrets. */
 export type ReposActionsOrganizationSecretsListInput = {
   /** The owner's handle. */
@@ -8544,8 +8584,8 @@ export type ActionsRunsGraphGetOutput = {
       conclusion: "success" | "failure" | "cancelled" | "skipped" | "timed_out" | null;
       started_at: number | null;
       completed_at: number | null;
-      /** Fyrden: why a queued job is not offered to runners yet: its account's CI minutes for the month, or the deployment's daily CI capacity; it asks again when they may allow it. Null otherwise. */
-      waiting_for: "ci_minutes" | "daily_capacity" | null;
+      /** Fyrden: why a queued job is not offered to runners yet: its account's CI minutes for the month, or the deployment's daily CI capacity, and it asks again when they may allow it; or `dedicated_runner`: it uses an action from its own repository, which shares its actions with no other repository, so only a runner limited to this repository alone may take it (share the repository's actions, or register such a runner). Null otherwise. */
+      waiting_for: "ci_minutes" | "daily_capacity" | "dedicated_runner" | null;
       /** Cut to 500 UTF-16 units. */
       error: string | null;
     })[];
@@ -8605,8 +8645,8 @@ export type ActionsRunsJobsGetOutput = {
       rows: number;
     } | null;
   })[];
-  /** Fyrden: why a queued job is not offered to runners yet: its account's CI minutes for the month, or the deployment's daily CI capacity; it asks again when they may allow it. Null otherwise. */
-  waiting_for?: "ci_minutes" | "daily_capacity" | null;
+  /** Fyrden: why a queued job is not offered to runners yet: its account's CI minutes for the month, or the deployment's daily CI capacity, and it asks again when they may allow it; or `dedicated_runner`: it uses an action from its own repository, which shares its actions with no other repository, so only a runner limited to this repository alone may take it (share the repository's actions, or register such a runner). Null otherwise. */
+  waiting_for?: "ci_minutes" | "daily_capacity" | "dedicated_runner" | null;
 };
 
 /** Input of `actions.runs.jobs.list`: List jobs for a workflow run. */
@@ -8667,8 +8707,8 @@ export type ActionsRunsJobsListOutput = {
         rows: number;
       } | null;
     })[];
-    /** Fyrden: why a queued job is not offered to runners yet: its account's CI minutes for the month, or the deployment's daily CI capacity; it asks again when they may allow it. Null otherwise. */
-    waiting_for?: "ci_minutes" | "daily_capacity" | null;
+    /** Fyrden: why a queued job is not offered to runners yet: its account's CI minutes for the month, or the deployment's daily CI capacity, and it asks again when they may allow it; or `dedicated_runner`: it uses an action from its own repository, which shares its actions with no other repository, so only a runner limited to this repository alone may take it (share the repository's actions, or register such a runner). Null otherwise. */
+    waiting_for?: "ci_minutes" | "daily_capacity" | "dedicated_runner" | null;
   })[];
   /** Pass as `cursor` for the next page; null on the last page. */
   next_cursor: string | null;
@@ -10517,6 +10557,8 @@ export const OPERATIONS = {
   "repos.actions.secrets.delete": { method: "DELETE", path: "/repos/{owner}/{repo}/actions/secrets/{secret_name}", pathParams: ["owner","repo","secret_name"], idempotent: true, noContent: [204] },
   "repos.actions.access.get": { method: "GET", path: "/repos/{owner}/{repo}/actions/permissions/access", pathParams: ["owner","repo"], idempotent: false },
   "repos.actions.access.set": { method: "PUT", path: "/repos/{owner}/{repo}/actions/permissions/access", pathParams: ["owner","repo"], idempotent: true, noContent: [204] },
+  "repos.actions.bindings.list": { method: "GET", path: "/repos/{owner}/{repo}/actions/action-bindings", pathParams: ["owner","repo"], idempotent: false },
+  "repos.actions.bindings.delete": { method: "DELETE", path: "/repos/{owner}/{repo}/actions/action-bindings/{action_owner}/{action_repo}", pathParams: ["owner","repo","action_owner","action_repo"], idempotent: true, noContent: [204] },
   "repos.actions.organization_secrets.list": { method: "GET", path: "/repos/{owner}/{repo}/actions/organization-secrets", pathParams: ["owner","repo"], idempotent: false },
   "orgs.actions.secrets.public_key": { method: "GET", path: "/orgs/{org}/actions/secrets/public-key", pathParams: ["org"], idempotent: false },
   "orgs.actions.secrets.list": { method: "GET", path: "/orgs/{org}/actions/secrets", pathParams: ["org"], idempotent: false },
@@ -10874,10 +10916,14 @@ export interface Operations {
   "repos.actions.secrets.set": { input: ReposActionsSecretsSetInput; output: ReposActionsSecretsSetOutput };
   /** Delete a repository secret. Deletes a secret of the repository. Repository administrators only (GitHub also lets Write; Fyrden does not). 409 `repo_transferring` while a transfer moves the repository. */
   "repos.actions.secrets.delete": { input: ReposActionsSecretsDeleteInput; output: ReposActionsSecretsDeleteOutput };
-  /** Get the level of access for workflows outside of the repository. The level of access GitHub names for workflows outside the repository: which other repositories of the same owner may use its actions and reusable workflows. Fyrden stores it, but does not resolve actions from this forge yet: every `uses: owner/repo@ref` still goes to the runner's default action host (github.com unless the runner sets a mirror). A transfer resets it to `none`. Repository administrators only. 409 `repo_transferring` while a transfer moves the repository; a transfer that completes after the request was authorized can instead answer 404 `repo_not_found`: look the repository up again. Takes the `administration:read` permission. */
+  /** Get the level of access for workflows outside of the repository. The level of access GitHub names for workflows outside the repository: which other repositories of the same owner may use its actions and reusable workflows. Where the deployment resolves actions on this forge (off by default), a short-form `uses: owner/repo@ref` under the account's own handle resolves to the repository itself, or to another of the account's repositories that shares its actions this way; otherwise it goes to the runner's default action host (github.com unless the runner sets a mirror). A transfer resets it to `none`. Repository administrators only. 409 `repo_transferring` while a transfer moves the repository; a transfer that completes after the request was authorized can instead answer 404 `repo_not_found`: look the repository up again. Takes the `administration:read` permission. */
   "repos.actions.access.get": { input: ReposActionsAccessGetInput; output: ReposActionsAccessGetOutput };
-  /** Set the level of access for workflows outside of the repository. The level of access GitHub names for workflows outside the repository: which other repositories of the same owner may use its actions and reusable workflows. Fyrden stores it, but does not resolve actions from this forge yet: every `uses: owner/repo@ref` still goes to the runner's default action host (github.com unless the runner sets a mirror). A transfer resets it to `none`. Repository administrators only. 422 `invalid_access_level` when the level does not fit the owner; 409 `repo_transferring` while a transfer moves the repository; a transfer that completes after the request was authorized can instead answer 404 `repo_not_found`. Either way, look the repository up again and retry, with a new `Idempotency-Key` if the request had one: the same key answers the refusal again. Takes the `administration:write` permission. */
+  /** Set the level of access for workflows outside of the repository. The level of access GitHub names for workflows outside the repository: which other repositories of the same owner may use its actions and reusable workflows. Where the deployment resolves actions on this forge (off by default), a short-form `uses: owner/repo@ref` under the account's own handle resolves to the repository itself, or to another of the account's repositories that shares its actions this way; otherwise it goes to the runner's default action host (github.com unless the runner sets a mirror). A transfer resets it to `none`. Repository administrators only. 422 `invalid_access_level` when the level does not fit the owner; 409 `repo_transferring` while a transfer moves the repository; a transfer that completes after the request was authorized can instead answer 404 `repo_not_found`. Either way, look the repository up again and retry, with a new `Idempotency-Key` if the request had one: the same key answers the refusal again. Takes the `administration:write` permission. */
   "repos.actions.access.set": { input: ReposActionsAccessSetInput; output: ReposActionsAccessSetOutput };
+  /** List a repository's action bindings. Fyrden: each short-form action `owner/repo` a repository's workflows used is bound on its first use, where the deployment resolves actions on this forge, either to github.com or to one repository on this forge, and later runs follow the binding. A binding to a repository that was since renamed, moved, deleted or unshared fails the job rather than falling back to github.com. GitHub has no equivalent. Repository administrators only. Lists every binding, ordered by owner and name (a repository holds at most 256). 409 `repo_transferring` while a transfer moves the repository. Takes the `administration:read` permission. */
+  "repos.actions.bindings.list": { input: ReposActionsBindingsListInput; output: ReposActionsBindingsListOutput };
+  /** Clear a repository's action binding. Fyrden: each short-form action `owner/repo` a repository's workflows used is bound on its first use, where the deployment resolves actions on this forge, either to github.com or to one repository on this forge, and later runs follow the binding. A binding to a repository that was since renamed, moved, deleted or unshared fails the job rather than falling back to github.com. GitHub has no equivalent. Repository administrators only. Clears the binding of `action_owner/action_repo`, audited: the repository's next run binds it again, possibly to another source; tasks already assigned keep what they resolved. 204 whether or not it was bound. 409 `repo_transferring` while a transfer moves the repository. Takes the `administration:write` permission. */
+  "repos.actions.bindings.delete": { input: ReposActionsBindingsDeleteInput; output: ReposActionsBindingsDeleteOutput };
   /** List repository organization secrets. The organization's secrets that reach the repository, by name: names and times, never values. A run takes the first 100 of them by name, under the repository's own of the same name. A user's repository has none. Repository administrators only (GitHub also lets Write; Fyrden does not). 409 `repo_transferring` while a transfer moves the repository. */
   "repos.actions.organization_secrets.list": { input: ReposActionsOrganizationSecretsListInput; output: ReposActionsOrganizationSecretsListOutput };
   /** Get an organization public key. The public key to seal the organization's secret values for. Organization owners only. A user's namespace has none: its handle answers 404 `not_an_org`. 503 `ci_key_unavailable` while the server's CI key is missing or misconfigured. */
