@@ -125,6 +125,16 @@ describe("actions access level", () => {
       { from: "none", to: "user" },
       { from: "user", to: "none", reason: "transfer" },
     ]);
+    const times = await env.DIRECTORY.prepare(
+      `SELECT action, at FROM audit_log WHERE target_id = ?
+         AND action IN ('repo.transfer', 'repo.actions_access') ORDER BY seq DESC LIMIT 2`,
+    )
+      .bind(repo.id)
+      .all<{ action: string; at: number }>();
+    const [reset, transferred] = times.results;
+    expect(reset?.action).toBe("repo.actions_access");
+    expect(transferred?.action).toBe("repo.transfer");
+    expect(reset?.at).toBe(transferred?.at);
   });
 
   it("writes no audit row for a transfer of a repository that shares nothing", async () => {
