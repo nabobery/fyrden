@@ -23,6 +23,7 @@ describe("environmentName", () => {
       "pr\u0000od",
       "pr\nod",
       "pr\u007fod",
+      "pr\u0085od",
       "x".repeat(MAX_ENVIRONMENT_NAME_LENGTH + 1),
       ".",
       "..",
@@ -46,6 +47,15 @@ describe("environmentName", () => {
         expect([".", ".."]).not.toContain(parsed.name);
       }),
     );
+  });
+
+  it("keys names that differ only in case alike, whatever their script", () => {
+    for (const [a, b] of [
+      ["ΟΣ", "οσ"],
+      ["ΟΣ", "ος"],
+      ["Straße", "STRASSE"],
+    ])
+      expect(environmentName(a)?.key, `${a} ${b}`).toBe(environmentName(b)?.key);
   });
 
   it("keys canonically equivalent spellings alike", () => {

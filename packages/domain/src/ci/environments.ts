@@ -20,8 +20,7 @@ export const MAX_ENVIRONMENT_VARIABLES_BYTES = 256 * 1024;
 export const MAX_ENVIRONMENT_BRANCH_POLICIES = 100;
 export const MAX_DEPLOYMENT_PATTERN_LENGTH = 255;
 
-// biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what it refuses.
-const CONTROL = /[\u0000-\u001f\u007f]/;
+const CONTROL = /\p{Cc}/u;
 // In `u` mode a surrogate pair is one character, so this finds only an unpaired one.
 const LONE_SURROGATE = /[\ud800-\udfff]/u;
 
@@ -38,7 +37,8 @@ export function environmentName(input: string): { name: string; key: string } | 
   if (name.length === 0 || name.trim() !== name || CONTROL.test(name)) return undefined;
   if (LONE_SURROGATE.test(name) || name === "." || name === "..") return undefined;
   if ([...name].length > MAX_ENVIRONMENT_NAME_LENGTH) return undefined;
-  return { name, key: name.toLowerCase().normalize("NFC") };
+  // Upper then lower case: one key for each spelling of a letter with several lower forms (σ, ς).
+  return { name, key: name.toUpperCase().toLowerCase().normalize("NFC") };
 }
 
 /**
