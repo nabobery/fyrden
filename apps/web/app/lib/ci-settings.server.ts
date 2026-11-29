@@ -25,6 +25,7 @@ import {
   editPath,
   errorsFor,
   type FormErrors,
+  scopeOf,
   VISIBILITIES,
   type Visibility,
 } from "./ci-settings.js";
@@ -40,10 +41,40 @@ import type { Repo } from "./types.js";
  */
 export const CI_VALUE_FORM_MAX_BYTES = 2 * MAX_CI_VALUE_BYTES + 16 * 1024;
 
+/**
+ * The environment a page's URL names (`/:owner/:repo/settings/environments/:environment/…`):
+ * its segment decoded once. React Router's params decode it twice, so a name holding `%`
+ * (`a%2Fb`, linked as `a%252Fb`) would reach them as another (`a/b`).
+ */
+export function environmentOf(request: Request): string | undefined {
+  const segments = pageUrl(new URL(request.url)).pathname.split("/");
+  if (segments[3] !== "settings" || segments[4] !== "environments") return undefined;
+  const segment = segments[5];
+  return segment === undefined || segment === "" ? undefined : decodeURIComponent(segment);
+}
+
+/** The scope of a page: `scopeOf` its params, an environment's name read from its URL. */
+export function scopeFor(
+  request: Request,
+  params: Readonly<Record<string, string | undefined>>,
+): CiScope {
+  const scope = scopeOf(params);
+  if (scope.kind !== "environment") return scope;
+  return { ...scope, environment: environmentOf(request) ?? scope.environment };
+}
+
+/** The API path of the scope's repository or organization (an environment's repository's). */
 export function apiBase(scope: CiScope): string {
-  return scope.kind === "repository"
-    ? `/repos/${encodeURIComponent(scope.owner)}/${encodeURIComponent(scope.repo)}`
-    : `/orgs/${encodeURIComponent(scope.org)}`;
+  return scope.kind === "organization"
+    ? `/orgs/${encodeURIComponent(scope.org)}`
+    : `/repos/${encodeURIComponent(scope.owner)}/${encodeURIComponent(scope.repo)}`;
+}
+
+/** Where the API keeps the scope's secrets or variables. */
+export function ciPath(scope: CiScope, kind: "secret" | "variable"): string {
+  return scope.kind === "environment"
+    ? `${apiBase(scope)}/environments/${encodeURIComponent(scope.environment)}/${kind}s`
+    : `${apiBase(scope)}/actions/${kind}s`;
 }
 
 /** A value page's form, or `too-large` when its body is over the cap (a value over 48 KiB). */
@@ -111,7 +142,7 @@ export async function putSealedSecret(
         context,
         request,
         "GET",
-        `${apiBase(scope)}/actions/secrets/public-key`,
+        `${ciPath(scope, "secret")}/public-key`,
       );
       if (key.status !== 200) return resultOf(key as ApiResult<Problem>);
       const sealed = await sealBox(fromBase64(key.body.key), message);
@@ -120,7 +151,7 @@ export async function putSealedSecret(
           context,
           request,
           "PUT",
-          `${apiBase(scope)}/actions/secrets/${encodeURIComponent(name)}`,
+          `${ciPath(scope, "secret")}/${encodeURIComponent(name)}`,
           { ...fields, encrypted_value: base64(sealed), key_id: key.body.key_id },
         ),
       );

@@ -21,8 +21,8 @@ import {
   type Visibility,
 } from "../lib/ci-settings.js";
 import {
-  apiBase,
   changeAccess,
+  ciPath,
   fitsValue,
   loadAccess,
   loadShell,
@@ -30,6 +30,7 @@ import {
   problemOf,
   putSealedSecret,
   readValueForm,
+  scopeFor,
   visibilityOf,
   write,
 } from "../lib/ci-settings.server.js";
@@ -48,15 +49,15 @@ export function meta({ params }: Route.MetaArgs): Route.MetaDescriptors {
 }
 
 const secretPath = (scope: CiScope, name: string) =>
-  `${apiBase(scope)}/actions/secrets/${encodeURIComponent(name)}`;
+  `${ciPath(scope, "secret")}/${encodeURIComponent(name)}`;
 
 export async function loader({ request, context, params }: Route.LoaderArgs) {
-  const scope = scopeOf(params);
+  const scope = scopeFor(request, params);
   const shell = await loadShell(context, request, scope);
   // The page reads before it offers a form, so the API's refusal is the page's.
   let secret: Secret | null = null;
   if (params.name) secret = await apiGet<Secret>(context, request, secretPath(scope, params.name));
-  else await apiGet(context, request, `${apiBase(scope)}/actions/secrets?per_page=1`);
+  else await apiGet(context, request, `${ciPath(scope, "secret")}?per_page=1`);
   const access = await loadAccess(context, request, scope, "secret", secret);
   return { shell, scope, secret, access };
 }
@@ -71,7 +72,7 @@ const refused = (errors: FormErrors, visibility?: Visibility): Result => ({
 
 export async function action({ request, context, params }: Route.ActionArgs) {
   assertSameOrigin(request);
-  const scope = scopeOf(params);
+  const scope = scopeFor(request, params);
   const form = await readValueForm(request);
   if (form === "too-large") return refused({ value: VALUE_TOO_LARGE });
   const nameError = () => errorsFor("secret", scope, { status: 422, code: "invalid_secret_name" });
@@ -127,7 +128,7 @@ export default function SecretForm({ loaderData }: Route.ComponentProps) {
   const { shell, scope, secret, access } = loaderData;
   const location = useLocation();
   return (
-    <SettingsShell scope={shell} active="secrets">
+    <SettingsShell scope={shell} active={scope.kind === "environment" ? "environments" : "secrets"}>
       <section className="panel" aria-labelledby="secret-form">
         <h2 id="secret-form">{secret ? `Secret ${secret.name}` : "New secret"}</h2>
         <p>

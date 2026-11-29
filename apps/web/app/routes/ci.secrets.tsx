@@ -3,13 +3,15 @@ import { SavedNotice, When } from "../components/ci-settings-ui.js";
 import { Pager } from "../components/pager.js";
 import { SettingsShell } from "../components/settings-shell.js";
 import { apiCall } from "../lib/api.server.js";
-import { editPath, listPath, scopeOf } from "../lib/ci-settings.js";
+import { editPath, environmentPath, listPath, scopeLabel, scopeOf } from "../lib/ci-settings.js";
 import {
   apiBase,
+  ciPath,
   loadShell,
   numberedPages,
   pageNumber,
   readList,
+  scopeFor,
 } from "../lib/ci-settings.server.js";
 import type { Route } from "./+types/ci.secrets";
 
@@ -30,28 +32,26 @@ const PER_PAGE = 100;
 
 export function meta({ params }: Route.MetaArgs): Route.MetaDescriptors {
   const scope = scopeOf(params);
-  const where = scope.kind === "repository" ? `${scope.owner}/${scope.repo}` : scope.org;
+  const where = scopeLabel(scope);
   return [{ title: `Secrets · ${where} · Fyrden` }];
 }
 
 export async function loader({ request, context, params }: Route.LoaderArgs) {
-  const scope = scopeOf(params);
+  const scope = scopeFor(request, params);
   const shell = await loadShell(context, request, scope);
   const page = pageNumber(request, "page");
-  const own = await readList<SecretList>(
-    context,
-    request,
-    `${apiBase(scope)}/actions/secrets`,
-    PER_PAGE,
-    page,
-  );
+  const own = await readList<SecretList>(context, request, ciPath(scope, "secret"), PER_PAGE, page);
   let inherited: {
     secrets: readonly Secret[];
     total: number;
     pages: ReturnType<typeof numberedPages>;
   } | null = null;
   let manageOrg = false;
-  if (shell.kind === "repository" && shell.repo.owner_type === "Organization") {
+  if (
+    scope.kind === "repository" &&
+    shell.kind === "repository" &&
+    shell.repo.owner_type === "Organization"
+  ) {
     const orgPage = pageNumber(request, "org_page");
     const list = await readList<SecretList>(
       context,
@@ -90,9 +90,20 @@ export default function Secrets({ loaderData }: Route.ComponentProps) {
   const org = shell.kind === "repository" ? shell.repo.owner : null;
   const orgScope = org === null ? null : ({ kind: "organization", org } as const);
   return (
-    <SettingsShell scope={shell} active="secrets">
+    <SettingsShell scope={shell} active={scope.kind === "environment" ? "environments" : "secrets"}>
       <section className="panel" aria-labelledby="secrets">
-        <h2 id="secrets">Actions secrets</h2>
+        {scope.kind === "environment" ? (
+          <>
+            <h2 id="secrets">Environment secrets: {scope.environment}</h2>
+            <p>
+              <Link to={environmentPath(scope.owner, scope.repo, scope.environment)}>
+                Back to the environment
+              </Link>
+            </p>
+          </>
+        ) : (
+          <h2 id="secrets">Actions secrets</h2>
+        )}
         <p className="muted">
           Workflows read them as <code>secrets.NAME</code>. A value cannot be shown again once
           saved; logs mask it.

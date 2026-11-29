@@ -36,6 +36,12 @@ export const REPO_SETTINGS: readonly SettingsEntry<RepositoryScope>[] = [
     path: (s) => `${repoBase(s)}/variables/actions`,
     visible: isAdmin,
   },
+  {
+    key: "environments",
+    label: "Environments",
+    path: (s) => `${repoBase(s)}/environments`,
+    visible: isAdmin,
+  },
 ];
 
 /** An organization's settings pages; only its owners reach them (the API answers 403 otherwise). */

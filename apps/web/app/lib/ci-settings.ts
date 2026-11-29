@@ -2,25 +2,56 @@ import { MAX_CI_VALUE_BYTES } from "@fyrden/domain";
 
 export type CiScope =
   | { readonly kind: "repository"; readonly owner: string; readonly repo: string }
-  | { readonly kind: "organization"; readonly org: string };
+  | { readonly kind: "organization"; readonly org: string }
+  | {
+      readonly kind: "environment";
+      readonly owner: string;
+      readonly repo: string;
+      readonly environment: string;
+    };
 
 export type CiKind = "secret" | "variable";
 
-/** The scope a route's params name: `:org` for an organization's pages, else `:owner/:repo`. */
+/**
+ * The scope a route's params name: `:org` for an organization's pages,
+ * `:owner/:repo/…/:environment` for an environment's, else `:owner/:repo`.
+ */
 export function scopeOf(params: Readonly<Record<string, string | undefined>>): CiScope {
   if (params.org !== undefined) return { kind: "organization", org: params.org };
+  if (params.environment !== undefined)
+    return {
+      kind: "environment",
+      owner: params.owner ?? "",
+      repo: params.repo ?? "",
+      environment: params.environment,
+    };
   return { kind: "repository", owner: params.owner ?? "", repo: params.repo ?? "" };
 }
 
 /** The scope's settings pages (`…/settings` for a repository, `/settings/orgs/:org` for an organization). */
 export function settingsPath(scope: CiScope): string {
+  if (scope.kind === "organization") return `/settings/orgs/${scope.org}`;
+  const repo = `/${scope.owner}/${scope.repo}/settings`;
   return scope.kind === "repository"
-    ? `/${scope.owner}/${scope.repo}/settings`
-    : `/settings/orgs/${scope.org}`;
+    ? repo
+    : environmentPath(scope.owner, scope.repo, scope.environment);
 }
 
+export const environmentsPath = (owner: string, repo: string): string =>
+  `/${owner}/${repo}/settings/environments`;
+
+export const environmentPath = (owner: string, repo: string, environment: string): string =>
+  `${environmentsPath(owner, repo)}/${encodeURIComponent(environment)}`;
+
 export const listPath = (scope: CiScope, kind: CiKind): string =>
-  `${settingsPath(scope)}/${kind === "secret" ? "secrets" : "variables"}/actions`;
+  `${settingsPath(scope)}/${kind === "secret" ? "secrets" : "variables"}${scope.kind === "environment" ? "" : "/actions"}`;
+
+/** Who a page is about, for its title. */
+export function scopeLabel(scope: CiScope): string {
+  if (scope.kind === "organization") return scope.org;
+  const repo = `${scope.owner}/${scope.repo}`;
+  return scope.kind === "repository" ? repo : `${scope.environment} · ${repo}`;
+}
 
 export const editPath = (scope: CiScope, kind: CiKind, name: string): string =>
   `${listPath(scope, kind)}/${encodeURIComponent(name)}/edit`;
@@ -93,14 +124,18 @@ export function errorsFor(
         form:
           scope.kind === "repository"
             ? "A repository has at most 100 secrets."
-            : "An organization has at most 1,000 secrets.",
+            : scope.kind === "environment"
+              ? "An environment has at most 100 secrets."
+              : "An organization has at most 1,000 secrets.",
       };
     case "too_many_variables":
       return {
         form:
           scope.kind === "repository"
             ? "A repository has at most 500 variables."
-            : "An organization has at most 1,000 variables.",
+            : scope.kind === "environment"
+              ? "An environment has at most 100 variables."
+              : "An organization has at most 1,000 variables.",
       };
     case "ci_key_unavailable":
       return {
@@ -110,6 +145,10 @@ export function errorsFor(
       return { form: "The repository is being transferred. Try again when it ends." };
     case "repository_changed":
       return { form: "A repository moved meanwhile. Send it again." };
+    case "environment_changed":
+      return { form: "The environment was deleted and made again meanwhile. Send it again." };
+    case "environment_variables_too_large":
+      return { value: "An environment's variables hold 256 KiB of names and values together." };
     case "unknown_repository":
       return { repository: "Not a repository of this organization." };
     case "too_many_repositories":
