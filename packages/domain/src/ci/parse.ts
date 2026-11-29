@@ -1855,9 +1855,11 @@ function actionRefusal(reference: string): string | undefined {
       "`$/path` (an action in this repository at the running commit) is not supported; check the repository out and use `./path`.",
     );
   }
-  const namesHost = GITHUB_HOST.test(reference)
-    ? "it names a host. For an action on GitHub, drop `https://github.com/` and write the short form `owner/repo[/path]@ref`."
-    : "it names a host, and actions come only from the runner's default host.";
+  const githubShortForm = reference.replace(GITHUB_HOST, "");
+  const namesHost =
+    githubShortForm !== reference && actionRefusal(githubShortForm) === undefined
+      ? "it names a host. For an action on GitHub, drop the scheme and `github.com/` and write the short form `owner/repo[/path]@ref`."
+      : "it names a host, and actions come only from the runner's default host.";
   if (URL_SCHEME.test(reference) && !reference.startsWith("docker://")) return refuse(namesHost);
   const [, owner = "", repo = "", path] = REMOTE_ACTION.exec(reference) ?? [];
   if (owner && [owner, repo].some((name) => name === "." || name === "..")) {

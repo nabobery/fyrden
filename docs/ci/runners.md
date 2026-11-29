@@ -194,7 +194,8 @@ A step's `uses:` takes `owner/repo[/path]@ref`, fetched from the runner's defaul
   told from an owner, so Fyrden accepts it and the runner looks for owner `localhost` on its default
   host.
   For a reference starting `https://github.com/`, `http://github.com/` or `github.com/` (any case)
-  the refusal says to drop that prefix and write the short form `owner/repo[/path]@ref`. No refusal
+  the refusal says to drop that prefix and write the short form `owner/repo[/path]@ref`, when the
+  rest of the reference would be accepted as one. No refusal
   quotes the reference, which can carry a credential.
 - `.` or `..` as the owner or repository name.
 - A `.`, `..` or empty segment in the path after the repository (`owner/repo/../x@ref`,

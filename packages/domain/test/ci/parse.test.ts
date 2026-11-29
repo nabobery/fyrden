@@ -603,20 +603,23 @@ describe("parseWorkflow: action references", () => {
   ])("tells %j to drop github.com and write the short form, quoting none of it", (reference) => {
     const message = refusalOf(reference);
     expect(message).toMatch(
-      /drop `https:\/\/github\.com\/` and write the short form `owner\/repo\[\/path\]@ref`/,
+      /drop the scheme and `github\.com\/` and write the short form `owner\/repo\[\/path\]@ref`/,
     );
     expect(message).not.toMatch(/checkout|sub\/dir|\bo\/r\b|v4|ccc/i);
   });
 
   it.each([
     "https://user:token@github.com/o/r@v1",
+    "https://github.com/../r@v1",
+    "github.com/o/r/../x@v1",
+    "https://github.com/o/r",
     "https://github.company.example/o/r@v1",
     "https://notgithub.com/o/r@v1",
     "git.example.org/octo/action@v1",
   ])("gives %j the host refusal without the github.com hint", (reference) => {
     const message = refusalOf(reference);
     expect(message).toMatch(/names a host/);
-    expect(message).not.toMatch(/drop `https:/);
+    expect(message).not.toMatch(/drop the scheme/);
     expect(message).not.toMatch(/user|token|company|notgithub|example/);
   });
 
