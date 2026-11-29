@@ -145,6 +145,8 @@ export interface DispatchHooks {
   beforeDeliveryRecovery?: () => Promise<void> | void;
   /** After it answered, before their jobs are failed, queued again or kept. */
   afterDeliveryRecovery?: () => Promise<void> | void;
+  /** After a job token is minted, before it is mapped to its task. */
+  beforeTokenMap?: () => Promise<void> | void;
   /** After a job token is minted and mapped to its task, before liveness is checked again. */
   afterMint?: (token: string) => Promise<void> | void;
   beforeTokenRotation?: () => Promise<void> | void;
@@ -773,13 +775,26 @@ export class RunDispatch {
     let runtimeJwt: string | undefined;
     try {
       if (minted) {
+        await host.hooks.beforeTokenMap?.();
         this.#count("ci_job_token_map");
-        await db
+        // Mapped only while the offer exists: an erased run's prune deletes it, and a mapping
+        // written after that would outlive the prune.
+        const mapped = await db
           .prepare(
-            "INSERT INTO ci_job_tokens (token_id, task_id, created_at, action_grant) VALUES (?, ?, ?, ?)",
+            `INSERT INTO ci_job_tokens (token_id, task_id, created_at, action_grant)
+             SELECT ?1, ?2, ?3, ?4 WHERE EXISTS (SELECT 1 FROM ci_tasks WHERE id = ?2)`,
           )
           .bind(minted.id, wireId, host.now(), granted ? JSON.stringify(grant) : null)
           .run();
+        if (mapped.meta.changes === 0) {
+          await revokeOwn();
+          host.log.info("task withheld: its offer is gone from the directory", {
+            taskId: wireId,
+            task: ref.task,
+            tokenId: minted.id,
+          });
+          return { refused: host.erased() ? "run_not_found" : "released" };
+        }
         await host.hooks.afterMint?.(minted.token);
       }
       // The runtime token is masked before the job token, and like it, never handed out unmasked.
