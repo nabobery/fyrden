@@ -126,6 +126,9 @@ export default function SecretForm({ loaderData }: Route.ComponentProps) {
   const result: Result | undefined = useActionData<typeof action>();
   const errors: FormErrors = result?.errors ?? {};
   const { shell, scope, secret, access } = loaderData;
+  // Explicit: a form's default action is built from the route's params, which an environment's
+  // name holding `/` reaches decoded twice and is encoded twice again.
+  const here = secret ? editPath(scope, "secret", secret.name) : `${listPath(scope, "secret")}/new`;
   const location = useLocation();
   return (
     <SettingsShell scope={shell} active={scope.kind === "environment" ? "environments" : "secrets"}>
@@ -148,7 +151,7 @@ export default function SecretForm({ loaderData }: Route.ComponentProps) {
         <ErrorSummary errors={errors} />
         {/* Keyed by page: the value typed on the new page is not carried into the edit page
             a save opens. */}
-        <Form key={location.pathname} method="post" encType="multipart/form-data">
+        <Form key={location.pathname} method="post" encType="multipart/form-data" action={here}>
           {!secret && (
             <>
               <label htmlFor="name">Name</label>
@@ -207,7 +210,7 @@ export default function SecretForm({ loaderData }: Route.ComponentProps) {
         <section className="panel" aria-labelledby="delete-secret">
           <h2 id="delete-secret">Delete this secret</h2>
           <p className="muted">Its value is gone for good; workflows that read it get nothing.</p>
-          <Form method="post" encType="multipart/form-data">
+          <Form method="post" encType="multipart/form-data" action={here}>
             <label htmlFor="confirm">Type {secret.name} to confirm</label>
             <input
               id="confirm"

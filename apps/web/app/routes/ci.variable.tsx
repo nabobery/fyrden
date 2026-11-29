@@ -126,6 +126,11 @@ export default function VariableForm({ loaderData }: Route.ComponentProps) {
   const result: Result | undefined = useActionData<typeof action>();
   const errors: FormErrors = result?.errors ?? {};
   const { shell, scope, variable, access } = loaderData;
+  // Explicit: a form's default action is built from the route's params, which an environment's
+  // name holding `/` reaches decoded twice and is encoded twice again.
+  const here = variable
+    ? editPath(scope, "variable", variable.name)
+    : `${listPath(scope, "variable")}/new`;
   const value = result?.value ?? variable?.value ?? "";
   return (
     <SettingsShell
@@ -143,7 +148,7 @@ export default function VariableForm({ loaderData }: Route.ComponentProps) {
           </p>
         )}
         <ErrorSummary errors={errors} />
-        <Form method="post" encType="multipart/form-data">
+        <Form method="post" encType="multipart/form-data" action={here}>
           {!variable && (
             <>
               <label htmlFor="name">Name</label>
@@ -200,7 +205,7 @@ export default function VariableForm({ loaderData }: Route.ComponentProps) {
       {variable && (
         <section className="panel" aria-labelledby="delete-variable">
           <h2 id="delete-variable">Delete this variable</h2>
-          <Form method="post" encType="multipart/form-data">
+          <Form method="post" encType="multipart/form-data" action={here}>
             <label htmlFor="confirm">Type {variable.name} to confirm</label>
             <input
               id="confirm"

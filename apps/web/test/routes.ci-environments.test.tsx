@@ -1,4 +1,6 @@
-import { matchRoutes } from "react-router";
+import type { ComponentType } from "react";
+import { renderToString } from "react-dom/server";
+import { createRoutesStub, matchRoutes } from "react-router";
 import { describe, expect, it } from "vitest";
 import { environmentPath } from "../app/lib/ci-settings.js";
 import EnvironmentPage, {
@@ -9,9 +11,9 @@ import Environments, {
   action as environmentsAction,
   loader as environmentsLoader,
 } from "../app/routes/ci.environments.js";
-import { action as secretAction } from "../app/routes/ci.secret.js";
+import SecretForm, { action as secretAction } from "../app/routes/ci.secret.js";
 import { loader as secretsLoader } from "../app/routes/ci.secrets.js";
-import { action as variableAction } from "../app/routes/ci.variable.js";
+import VariableForm, { action as variableAction } from "../app/routes/ci.variable.js";
 import routes from "../app/routes.js";
 import { isApiPath } from "../workers/app.js";
 import { fakeApi, json, ORIGIN } from "./helpers/context.js";
@@ -483,5 +485,64 @@ describe("the policy form of an environment with patterns", () => {
     });
     expect(html.replaceAll("<!-- -->", "")).toContain("deletes its 1 pattern");
     expect(html).not.toMatch(/maxlength/i);
+  });
+});
+
+describe("forms on the pages of an environment whose name holds /", () => {
+  // biome-ignore lint/suspicious/noExplicitAny: each route's own props
+  const actionsOf = (
+    Component: ComponentType<any>,
+    pattern: string,
+    url: string,
+    loaderData: unknown,
+  ) => {
+    const Stub = createRoutesStub([{ id: "page", path: pattern, Component }]);
+    const html = renderToString(
+      <Stub initialEntries={[url]} hydrationData={{ loaderData: { page: loaderData } }} />,
+    );
+    return [...html.matchAll(/<form[^>]*action="([^"]*)"/g)].map((m) => m[1]);
+  };
+  const shell = { kind: "repository", repo, origin: ORIGIN } as const;
+  const at = "/acme/demo/settings/environments/eu%2Fprod";
+
+  it("post to the environment's page, its name encoded once", () => {
+    const actions = actionsOf(
+      EnvironmentPage,
+      "/:owner/:repo/settings/environments/:environment",
+      at,
+      {
+        shell,
+        owner: "acme",
+        repo: "demo",
+        environment: { ...environment(CUSTOM), name: "eu/prod" },
+        patterns: [{ id: 1, name: "release/*", type: "branch" }],
+      },
+    );
+    expect(actions.length).toBeGreaterThanOrEqual(4);
+    for (const action of actions) expect(action).toBe(at);
+  });
+
+  it("post a secret or variable to its own page, its name encoded once", () => {
+    const scope = { kind: "environment", owner: "acme", repo: "demo", environment: "eu/prod" };
+    const secret = actionsOf(
+      SecretForm,
+      "/:owner/:repo/settings/environments/:environment/secrets/new",
+      `${at}/secrets/new`,
+      { shell, scope, secret: null, access: null },
+    );
+    expect(secret).toEqual([`${at}/secrets/new`]);
+    const variable = actionsOf(
+      VariableForm,
+      "/:owner/:repo/settings/environments/:environment/variables/:name/edit",
+      `${at}/variables/REGION/edit`,
+      {
+        shell,
+        scope,
+        variable: { name: "REGION", value: "eu", created_at: T, updated_at: T },
+        access: null,
+      },
+    );
+    expect(variable.length).toBeGreaterThan(0);
+    for (const action of variable) expect(action).toBe(`${at}/variables/REGION/edit`);
   });
 });

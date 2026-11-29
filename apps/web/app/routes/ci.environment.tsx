@@ -151,6 +151,9 @@ export default function EnvironmentPage({ loaderData }: Route.ComponentProps) {
   const errors: Errors = result?.errors ?? {};
   const { shell, owner, repo, environment, patterns } = loaderData;
   const policy = policyOf(environment);
+  // Explicit: a form's default action is built from the route's params, which a name holding `/`
+  // reaches decoded twice and is encoded twice again (`eu%252Fprod`).
+  const here = environmentPath(owner, repo, environment.name);
   const scope = { kind: "environment", owner, repo, environment: environment.name } as const;
   return (
     <SettingsShell scope={shell} active="environments">
@@ -174,7 +177,7 @@ export default function EnvironmentPage({ loaderData }: Route.ComponentProps) {
       </section>
       <section className="panel" aria-labelledby="policy">
         <h2 id="policy">Who may deploy</h2>
-        <Form method="post">
+        <Form method="post" action={here}>
           <input type="hidden" name="intent" value="policy" />
           <fieldset aria-describedby={errors.policy ? "policy-error" : undefined}>
             <legend>Deployment branches and tags</legend>
@@ -235,7 +238,7 @@ export default function EnvironmentPage({ loaderData }: Route.ComponentProps) {
                     </td>
                     <td>{p.type}</td>
                     <td>
-                      <Form method="post">
+                      <Form method="post" action={here}>
                         <input type="hidden" name="intent" value="remove-pattern" />
                         <input type="hidden" name="id" value={p.id} />
                         <button type="submit" aria-label={`Remove ${p.type} pattern ${p.name}`}>
@@ -248,7 +251,7 @@ export default function EnvironmentPage({ loaderData }: Route.ComponentProps) {
               </tbody>
             </table>
           )}
-          <Form method="post">
+          <Form method="post" action={here}>
             <input type="hidden" name="intent" value="add-pattern" />
             <label htmlFor="pattern">Pattern</label>
             <input
@@ -275,7 +278,7 @@ export default function EnvironmentPage({ loaderData }: Route.ComponentProps) {
           before a runner is given it; a job of a trusted run admitted later, a waiting one
           included, makes it again, empty, letting every ref deploy.
         </p>
-        <Form method="post">
+        <Form method="post" action={here}>
           <input type="hidden" name="intent" value="delete" />
           <label htmlFor="confirm">Type {environment.name} to confirm</label>
           <input
