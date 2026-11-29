@@ -132,7 +132,8 @@ export function isLive(status: InstanceStatus): boolean {
   return status === "queued" || status === "in_progress" || status === "cancelling";
 }
 
-function failedHard(state: InstanceState): boolean {
+/** A failure or timeout that `continue-on-error` does not allow: the only result that fails a node fast. */
+export function failedHard(state: InstanceState): boolean {
   return (
     (state.conclusion === "failure" || state.conclusion === "timed_out") && !state.continueOnError
   );
