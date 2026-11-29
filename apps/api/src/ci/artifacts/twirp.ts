@@ -27,7 +27,29 @@ import { type ArtifactUrlGrant, DOWNLOAD_URL_TTL_S, signArtifactUrl } from "./si
 export const ARTIFACT_TWIRP_PREFIX = "/twirp/github.actions.results.api.v1.ArtifactService/";
 
 const MAX_BODY_BYTES = 64 * 1024;
-const BEARER = /^Bearer\s+([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)\s*$/;
+const BEARER = /^Bearer\s+([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)\s*$/i;
+const RFC3339_TIME =
+  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(\.\d{1,9})?(?:Z|[+-](\d{2}):(\d{2}))$/;
+/** RFC 3339 §5.6 with each field in range (§5.7): `Date.parse` alone rolls 2030-02-30 over to March. */
+function isRfc3339Time(text: string): boolean {
+  const m = RFC3339_TIME.exec(text);
+  if (!m) return false;
+  const field = (i: number) => Number(m[i] ?? 0);
+  const [year, month, day, hour, minute, second] = [1, 2, 3, 4, 5, 6].map(field) as [
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+  ];
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1];
+  if (days === undefined || day < 1 || day > days) return false;
+  if (hour > 23 || minute > 59 || second > 59) return false;
+  return field(8) <= 23 && field(9) <= 59;
+}
+
 const INT64_TEXT = /^-?(0|[1-9][0-9]{0,18})$/;
 const INT64_MIN = -(2n ** 63n);
 const INT64_MAX = 2n ** 63n - 1n;
@@ -305,7 +327,10 @@ async function createArtifact(call: Call): Promise<Response> {
   const mimeType = optionalText(body.mime_type);
   let expiresAt: number | null = null;
   if (body.expires_at !== undefined && body.expires_at !== null) {
-    const parsed = typeof body.expires_at === "string" ? Date.parse(body.expires_at) : Number.NaN;
+    const parsed =
+      typeof body.expires_at === "string" && isRfc3339Time(body.expires_at)
+        ? Date.parse(body.expires_at)
+        : Number.NaN;
     if (!Number.isFinite(parsed))
       return twirpError("invalid_argument", "expires_at: an RFC 3339 time.");
     expiresAt = parsed;

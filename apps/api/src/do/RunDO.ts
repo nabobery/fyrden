@@ -2174,12 +2174,13 @@ export class RunDO extends MigratingDO {
 
   /**
    * One slice of the erased run's purge, at most `logPurgeCalls` calls: the
-   * artifact uploads the erasure left open are aborted first, then its
-   * artifact storage tombstone is sent to the directory, then
+   * artifact uploads the erasure left open are aborted first, then
    * `runs/<run id>/` is listed and what it lists deleted, until nothing is
-   * left. The prefix also finds chunks no index named (a write whose request
-   * failed). A failure is retried at the sweep's interval and never ends the
-   * job: an erased run has no sweep to restart it.
+   * left, then its artifact storage tombstone is sent to the directory. The
+   * job ends only once the prefix lists empty and the directory has
+   * acknowledged the tombstone. The prefix also finds chunks no index named
+   * (a write whose request failed). A failure is retried at the sweep's
+   * interval and never ends the job: an erased run has no sweep to restart it.
    */
   async #purgeSlice(): Promise<SliceResult> {
     const runId = this.ctx.id.name;
@@ -2196,19 +2197,18 @@ export class RunDO extends MigratingDO {
       );
       let calls = aborts.made;
       if (!aborts.done) return again;
-      if (this.#artifacts.tombstoneOwed()) {
-        if (calls >= this.logPurgeCalls) return again;
-        await this.hooks.beforeLogPurgeCall?.();
-        calls++;
-        if (!(await this.#artifacts.sendTombstone()))
-          return { done: false, cursor: null, runAfterMs: this.policy.sweepMs };
-      }
       for (; calls + 2 <= this.logPurgeCalls; calls += 2) {
         await this.hooks.beforeLogPurgeCall?.();
         // A list is a Class A operation (https://developers.cloudflare.com/r2/pricing/#class-a-operations).
         this.context.metrics.count("r2.class_a", { bucket: "fyrden-ci", op: "log_purge_list" });
         const page = await this.ciBucket.list({ prefix, limit: 1000 });
-        if (page.objects.length === 0) return { done: true };
+        if (page.objects.length === 0) {
+          if (!this.#artifacts.tombstoneOwed()) return { done: true };
+          await this.hooks.beforeLogPurgeCall?.();
+          return (await this.#artifacts.sendTombstone())
+            ? { done: true }
+            : { done: false, cursor: null, runAfterMs: this.policy.sweepMs };
+        }
         await this.hooks.beforeLogPurgeCall?.();
         // R2 deletes are free (not Class A: https://developers.cloudflare.com/r2/pricing/#free-operations),
         // but each is still a call against the invocation's internal budget.

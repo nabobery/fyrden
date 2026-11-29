@@ -116,6 +116,67 @@ describe("the Twirp surface", () => {
     });
     expect(await twirpOk(list)).toEqual({ artifacts: [] });
   });
+
+  it("takes expires_at only as an RFC 3339 time, refusing any other before the run object", async () => {
+    const { runId, caller } = await artifactRun();
+    const token = await tokenFor(runId, caller);
+    const runCalls: string[] = [];
+    const recordingRun = {
+      getByName: (name: string) => {
+        runCalls.push(name);
+        throw new Error("a refused Create reached the run object");
+      },
+    } as unknown as Env["RUN"];
+    for (const expires_at of [
+      "2030-01-10",
+      "2030-01-10T00:00:00",
+      "2030-01-10 00:00:00Z",
+      "2030-01-10T00:00Z",
+      "2030-01-10T00:00:00+0530",
+      "2030-01-10T00:00:00.Z",
+      "2030-02-30T00:00:00Z",
+      "2030-01-10T24:00:00Z",
+      "2030-13-01T00:00:00Z",
+      "2030-01-10T00:60:00Z",
+      "2030-01-10T00:00:00+24:00",
+      1_900_000_000_000,
+    ])
+      await twirpError(
+        await twirp(
+          "CreateArtifact",
+          token,
+          { ...ids(runId, caller.jobId), name: "when", version: 7, expires_at },
+          { RUN: recordingRun },
+        ),
+        "invalid_argument",
+        400,
+      );
+    expect(runCalls).toEqual([]);
+
+    const expiry = (name: string) =>
+      inRun(runId, (r) =>
+        storageOf(r).sql.exec("SELECT expires_at FROM ci_artifacts WHERE name = ?", name).one(),
+      );
+    for (const [name, expires_at, ms] of [
+      ["zulu", "2030-01-10T00:00:00Z", T0 + 9 * DAY],
+      ["offset", "2030-01-10T05:30:00+05:30", T0 + 9 * DAY],
+      ["behind", "2030-01-09T19:00:00-05:00", T0 + 9 * DAY],
+      ["fraction", "2030-01-10T00:00:00.123456789Z", T0 + 9 * DAY + 123],
+    ] as const) {
+      expect(
+        await twirpOk(
+          await twirp("CreateArtifact", token, {
+            ...ids(runId, caller.jobId),
+            name,
+            version: 7,
+            expires_at,
+          }),
+        ),
+        name,
+      ).toMatchObject({ ok: true });
+      expect(await expiry(name), name).toEqual({ expires_at: ms });
+    }
+  });
 });
 
 describe("runtime tokens", () => {
@@ -137,6 +198,36 @@ describe("runtime tokens", () => {
     await twirpError(await twirp("ListArtifacts", expired, body), "unauthenticated", 401);
     const early = await tokenFor(runId, caller, { iat: iat + 3_600, exp: iat + 7_200 });
     await twirpError(await twirp("ListArtifacts", early, body), "unauthenticated", 401);
+  });
+
+  it("are read after a Bearer scheme in any case", async () => {
+    const { runId, caller } = await artifactRun();
+    const token = await tokenFor(runId, caller);
+    for (const scheme of ["bearer", "BEARER"]) {
+      const res = await call(
+        "/twirp/github.actions.results.api.v1.ArtifactService/ListArtifacts",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `${scheme} ${token}` },
+          body: JSON.stringify(ids(runId, caller.jobId)),
+        },
+        {},
+      );
+      expect(await twirpOk(res), scheme).toEqual({ artifacts: [] });
+    }
+    await twirpError(
+      await call(
+        "/twirp/github.actions.results.api.v1.ArtifactService/ListArtifacts",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `bearer ${token}x.y` },
+          body: JSON.stringify(ids(runId, caller.jobId)),
+        },
+        {},
+      ),
+      "unauthenticated",
+      401,
+    );
   });
 
   it("of another run reach nothing of this run: its body run id is 401", async () => {

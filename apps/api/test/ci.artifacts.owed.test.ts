@@ -366,6 +366,27 @@ describe("the run's storage count", () => {
 });
 
 describe("an erased run", () => {
+  it("with the directory down still empties its R2 prefix, keeps its purge pending, and ends it once the tombstone lands", async () => {
+    const { f, runId, caller } = await artifactRun();
+    await sealed(runId, caller, "kept", [bytes(200)]);
+    const runPrefix = `runs/${runId}/`;
+    expect((await env.CI.list({ prefix: runPrefix })).objects).not.toEqual([]);
+    const total = await storageTotal();
+    expect(await runStub(runId).erase(f.repo.id)).toBe(true);
+    const down = await directoryDown(runId, /ci_artifact_storage/);
+    await advance(runId, LOG_LATE_MS);
+    expect((await env.CI.list({ prefix: runPrefix })).objects).toEqual([]);
+    expect(await queuedJobs(runId)).toEqual([{ kind: "run_log_purge" }]);
+    expect(await storageRow(runId)).toMatchObject({ bytes: 200, erased: 0 });
+    const sync = await syncRow(runId);
+    expect(sync?.synced_rev).toBeLessThan(sync?.rev as number);
+    down.on = false;
+    await advance(runId, await inRun(runId, (r) => r.policy.sweepMs));
+    expect(await storageRow(runId)).toMatchObject({ bytes: 0, erased: 1 });
+    expect(await storageTotal()).toBe(total - 200);
+    expect(await queuedJobs(runId)).toEqual([]);
+  });
+
   it("aborts its open uploads before its purge lists, a failed abort keeping the job, then sends its tombstone", async () => {
     const { f, runId, caller } = await artifactRun();
     await sealed(runId, caller, "kept", [bytes(200)]);

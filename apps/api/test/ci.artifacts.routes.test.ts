@@ -27,13 +27,18 @@ import {
   blockList,
   bytes,
   callerOf,
+  clocks,
   concat,
+  creditRow,
   MIB,
   objectAt,
+  onFree,
   sha256,
+  testDay,
 } from "./helpers/artifacts.js";
 import { job, workflow } from "./helpers/runs.js";
 
+const DAY = 86_400_000;
 const two = workflow(`${job("a")}\n${job("b")}`);
 
 async function body(res: Response): Promise<Uint8Array> {
@@ -359,11 +364,19 @@ describe("downloads", () => {
   it("serve a URL again within its hour, charging each GET", async () => {
     const { runId, caller } = await artifactRun();
     const token = await tokenFor(runId, caller);
+    const day = testDay(1);
+    await clocks(runId, day * DAY + 1_000);
+    onFree();
     await stockUpload(runId, caller, token, "twice", [bytes(20, 1)]);
-    const { res, url } = await stockDownload(runId, caller, token, "twice");
-    await res.arrayBuffer();
-    const again = await getAt(url);
-    expect(again.status).toBe(200);
-    expect(await body(again)).toEqual(bytes(20, 1));
+    const { signed_url: url } = await twirpOk<{ signed_url: string }>(
+      await twirp("GetSignedArtifactURL", token, { ...ids(runId, caller.jobId), name: "twice" }),
+    );
+    const units = (await creditRow(runId, "read"))?.units as number;
+    for (const n of [1, 2]) {
+      const res = await getAt(url);
+      expect(res.status).toBe(200);
+      expect(await body(res)).toEqual(bytes(20, 1));
+      expect(await creditRow(runId, "read")).toEqual({ day, units: units - n, spent_until: null });
+    }
   });
 });

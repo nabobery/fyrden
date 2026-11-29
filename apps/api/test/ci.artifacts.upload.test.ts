@@ -8,6 +8,7 @@ import { EMPTY_DIGEST } from "../src/do/run/artifacts.js";
 import {
   artifactRow,
   artifactRun,
+  at,
   blockList,
   bytes,
   callerOf,
@@ -28,6 +29,7 @@ import {
   uploaded,
   uploadPart,
 } from "./helpers/artifacts.js";
+import { job, workflow } from "./helpers/runs.js";
 
 async function download(runId: string, id: number): Promise<Uint8Array> {
   const begun = await runStub(runId).artifactDownloadBegin({ id });
@@ -136,6 +138,8 @@ describe("a resent call", () => {
     ).toEqual({
       ok: true,
     });
+    const object = await env.CI.get((await artifactRow(runId, created.id))?.r2_key as string);
+    expect(new Uint8Array((await object?.arrayBuffer()) ?? new ArrayBuffer(0))).toEqual(second);
     expect(
       await run.artifactFinalize(caller, {
         name: "r",
@@ -249,6 +253,64 @@ describe("a resent call", () => {
     expect(again).toEqual(first);
     expect(ops(r2.calls)).toEqual(["create"]);
   });
+
+  it("of a Create by the same task after its upload expired starts a new upload and fails the old", async () => {
+    const { runId, caller } = await artifactRun();
+    const first = await runStub(runId).artifactCreate(caller, { name: "c", version: 7 });
+    if (!first.ok) throw new Error(first.code);
+    await at(runId, first.expiresAt);
+    const r2 = await countR2(runId);
+    const again = await runStub(runId).artifactCreate(caller, { name: "c", version: 7 });
+    if (!again.ok) throw new Error(again.code);
+    expect(again.id).toBe(first.id + 1);
+    expect(again.uploadId).not.toBe(first.uploadId);
+    expect(await artifactRow(runId, first.id)).toMatchObject({
+      state: "failed",
+      upload_id: null,
+      cleanup: null,
+    });
+    expect(ops(r2.calls)).toEqual(["abort", "delete", "create"]);
+  });
+
+  it("of a Create while the first Create's reclaim cleans up joins it: one multipart upload", async () => {
+    const { runId, caller } = await artifactRun(workflow(`${job("a")}\n${job("b")}`));
+    const other = await callerOf(runId, "b");
+    // Five open uploads of the live task fill what a Create's owed work looks at for a dead task's.
+    for (let i = 0; i < 5; i++)
+      expect(
+        (await runStub(runId).artifactCreate(caller, { name: `open-${i}`, version: 7 })).ok,
+      ).toBe(true);
+    await uploaded(runId, other, "same", [bytes(10)]);
+    expect(
+      (
+        await runStub(runId).completeTask(
+          { jobId: other.jobId, task: other.task },
+          { result: "success", logComplete: true },
+        )
+      ).ok,
+    ).toBe(true);
+    const r2 = await countR2(runId);
+    const held = holdOnce();
+    let decided!: () => void;
+    const replayDecided = new Promise<void>((resolve) => {
+      decided = resolve;
+    });
+    // Held, the first Create has made no R2 create: one now is the replay's own.
+    r2.faults.create = () => decided();
+    await setHooks(runId, {
+      beforeArtifactCleanup: () => held.hold(),
+      onArtifactCreateJoin: () => decided(),
+    });
+    const first = runStub(runId).artifactCreate(caller, { name: "same", version: 7 });
+    await held.started;
+    const replay = runStub(runId).artifactCreate(caller, { name: "same", version: 7 });
+    await replayDecided;
+    held.release();
+    const answer = await first;
+    expect(answer).toMatchObject({ ok: true });
+    expect(await replay).toEqual(answer);
+    expect(ops(r2.calls).filter((op) => op === "create")).toEqual(["create"]);
+  });
 });
 
 describe("a refused upload", () => {
@@ -326,7 +388,10 @@ describe("a refused upload", () => {
     const assemble = (n: number) =>
       run.artifactAssemble({ id: created.id, task: caller.task, xml: blockList(uuid, n) });
     expect(await assemble(2)).toEqual({ ok: false, code: "invalid_block_list" });
-    await putBlock(runId, artifact, uuid, 1, bytes(5 * MIB + 1));
+    expect(await putBlock(runId, artifact, uuid, 1, bytes(5 * MIB + 1))).toEqual({
+      began: true,
+      applied: true,
+    });
     expect(await assemble(2)).toEqual({ ok: false, code: "invalid_block_list" });
     expect(await assemble(1)).toEqual({ ok: false, code: "invalid_block_list" });
     expect((await artifactRow(runId, created.id))?.state).toBe("uploading");

@@ -268,6 +268,8 @@ export interface ArtifactHooks {
   afterArtifactGrant?: (pool: ArtifactPool, grant: ArtifactGrant) => Promise<void> | void;
   /** After an assembly's intent, before `complete` (or an empty upload's abort). */
   beforeArtifactComplete?: (id: number) => Promise<void> | void;
+  /** A Create reached another Create's multipart upload of the same artifact and waits for it. */
+  onArtifactCreateJoin?: (id: number) => void;
   /** A call reached another call's assembly of the same artifact and waits for it. */
   onArtifactAssembleJoin?: (id: number) => void;
   /** A call reached another call's hash of the same artifact and waits for it. */
@@ -631,15 +633,13 @@ export class RunArtifacts {
     )
       return { ok: false, code: "invalid_argument" };
     if (!this.#paid() && !this.#uploadsOnFree()) return { ok: false, code: "not_enabled" };
-    if (
-      this.#liveCount(caller.attempt) >= MAX_ARTIFACTS_PER_ATTEMPT &&
-      !this.#liveByName(caller.attempt, input.name)
-    )
+    if (this.#atCap(caller.attempt, input.name) && !this.owed())
       return { ok: false, code: "too_many" };
 
     const admitted = await this.#admit("upload", ARTIFACT_UNITS.create);
     if (!admitted.ok) return admitted;
     await this.#takeOwed();
+    if (this.#atCap(caller.attempt, input.name)) return { ok: false, code: "too_many" };
 
     const replay = this.host.tx(() => {
       if (!this.#callerLive(caller)) return { code: "unauthenticated" } as const;
@@ -648,7 +648,8 @@ export class RunArtifacts {
         !row ||
         row.task !== caller.task ||
         row.job_id !== caller.jobId ||
-        row.version !== input.version
+        row.version !== input.version ||
+        this.#expired(row)
       )
         return undefined;
       if (row.state === "uploading" && row.upload_id !== null)
@@ -660,11 +661,7 @@ export class RunArtifacts {
     });
     if (replay && "code" in replay) return { ok: false, code: replay.code };
     if (replay && "answer" in replay) return replay.answer;
-    if (replay && "creating" in replay) {
-      const inFlight = this.#creating.get(replay.creating);
-      if (inFlight) return { ok: false, code: "unavailable" };
-      return this.#multipart(replay.creating, caller);
-    }
+    if (replay && "creating" in replay) return this.#multipart(replay.creating, caller);
 
     if (!this.#paid()) {
       let total: number;
@@ -693,7 +690,7 @@ export class RunArtifacts {
       const existing = this.#liveByName(caller.attempt, input.name);
       if (existing) {
         const unfinished = existing.state !== "sealed";
-        const reclaimable = unfinished ? !this.#rowLive(existing) : this.#expired(existing);
+        const reclaimable = this.#expired(existing) || (unfinished && !this.#rowLive(existing));
         if (!reclaimable) return { code: "already_exists" } as const;
         this.#end(existing, unfinished ? "failed" : "deleted");
         reclaimed = existing.id;
@@ -741,16 +738,35 @@ export class RunArtifacts {
       return { id, reclaimed, inserted } as const;
     });
     if ("code" in made) return { ok: false, code: made.code };
-    if (made.reclaimed !== undefined) await this.#cleanup(made.reclaimed);
-    return this.#multipart(made.id, caller, made.inserted);
+    return this.#multipart(made.id, caller, made.inserted, made.reclaimed);
   }
 
+  #atCap(attempt: number, name: string): boolean {
+    return (
+      this.#liveCount(attempt) >= MAX_ARTIFACTS_PER_ATTEMPT && !this.#liveByName(attempt, name)
+    );
+  }
+
+  /**
+   * The one multipart upload of a `creating` row: a call arriving while
+   * another holds it (or the cleanup of the row it reclaimed) waits for that
+   * call's answer instead of starting a second.
+   */
   #multipart(
     id: number,
     caller: ArtifactCaller,
     inserted?: Pick<ArtifactRow, "state" | "r2_key" | "upload_nonce">,
+    reclaimed?: number,
   ): Promise<ArtifactCreateAnswer> {
-    const call = this.#createUpload(id, caller, inserted).finally(() => this.#creating.delete(id));
+    const inFlight = this.#creating.get(id);
+    if (inFlight) {
+      this.host.hooks.onArtifactCreateJoin?.(id);
+      return inFlight;
+    }
+    const call = (async () => {
+      if (reclaimed !== undefined) await this.#cleanup(reclaimed);
+      return this.#createUpload(id, caller, inserted);
+    })().finally(() => this.#creating.delete(id));
     this.#creating.set(id, call);
     return call;
   }

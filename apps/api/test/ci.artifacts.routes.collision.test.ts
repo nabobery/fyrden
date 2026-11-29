@@ -66,11 +66,16 @@ describe("a repository whose git paths start with the artifact service's prefix"
   it("leaves git's receive-pack and chunked upload paths to git", async () => {
     const receive = await gitFetch(`/twirp/${REPO}/git-receive-pack`, {
       method: "POST",
-      headers: { ...auth, "Content-Type": "application/x-git-receive-pack-request" },
+      headers: {
+        ...auth,
+        "Content-Type": "application/x-git-receive-pack-request",
+        "Content-Length": "4",
+      },
       body: "0000",
     });
-    expect(await receive.text()).not.toContain("bad_route");
-    expect(receive.headers.get("Content-Type")).not.toBe("application/json");
+    expect(receive.status).toBe(200);
+    expect(receive.headers.get("Content-Type")).toBe("application/x-git-receive-pack-result");
+    expect(new Uint8Array(await receive.arrayBuffer())).toEqual(new Uint8Array(0));
     const part = await gitFetch(`/twirp/${REPO}/uploads/01ARZ3NDEKTSV4RRFFQ69G5FAV/parts/1`, {
       method: "PUT",
       headers: { ...auth, "Content-Length": "1" },

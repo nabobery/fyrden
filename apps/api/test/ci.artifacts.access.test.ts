@@ -349,6 +349,11 @@ describe("a run finished by its jobs", () => {
     const id = await sealed(runId, caller, "kept", [bytes(10)]);
     await endTask(runId, caller);
     await drain(runId);
+    expect(
+      await inRun(runId, (r) =>
+        r.engine.rows("SELECT status, conclusion FROM run_attempts ORDER BY attempt DESC LIMIT 1"),
+      ),
+    ).toEqual([{ status: "completed", conclusion: "success" }]);
     expect(await runStub(runId).artifactRead(f.repo.id, { id })).toMatchObject({ ok: true });
   });
 });
