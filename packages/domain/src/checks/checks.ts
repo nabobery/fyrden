@@ -77,6 +77,35 @@ export const MAX_CHECK_NAME_LENGTH = 255;
 export const MAX_STATUS_DESCRIPTION_LENGTH = 140;
 /** A target or details URL, in characters. Proposed. */
 export const MAX_TARGET_URL_LENGTH = 2_048;
+/** A check output's title, in characters. Proposed, as a check name: GitHub documents none. */
+export const MAX_CHECK_TITLE_LENGTH = 255;
+/**
+ * A check output's summary, in characters: GitHub's limit for `output.summary`
+ * (verified: https://docs.github.com/en/rest/checks/runs#create-a-check-run, 2026-11-29).
+ */
+export const MAX_CHECK_SUMMARY_LENGTH = 65_535;
+
+/** Why a check ended as it did, in GitHub's check run `output` fields. */
+export interface CheckOutput {
+  readonly title: string;
+  /** Lines of Markdown; no control character but a line feed, and no U+2028 or U+2029. */
+  readonly summary: string;
+}
+
+/** Whether `output` is one a check may keep: a title as `checkText` takes it, and a summary within its limit. */
+export function isCheckOutput(output: unknown): output is CheckOutput {
+  if (typeof output !== "object" || output === null) return false;
+  const { title, summary } = output as Record<string, unknown>;
+  if (typeof title !== "string" || !checkText(title, MAX_CHECK_TITLE_LENGTH).ok) return false;
+  return (
+    typeof summary === "string" &&
+    !/[\u2028\u2029]/.test(title + summary) &&
+    summary
+      .split("\n")
+      .every((line) => line === "" || checkText(line, MAX_CHECK_SUMMARY_LENGTH).ok) &&
+    [...summary].length <= MAX_CHECK_SUMMARY_LENGTH
+  );
+}
 
 /** How names are compared: GitHub's contexts are case-insensitive; NFC so one name has one key. */
 export function checkNameKey(name: string): string {

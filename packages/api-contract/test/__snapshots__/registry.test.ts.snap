@@ -18295,6 +18295,31 @@ exports[`generated artifacts > produces the OpenAPI document for the whole regis
                           "name": {
                             "type": "string",
                           },
+                          "output": {
+                            "anyOf": [
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "summary": {
+                                    "description": "Markdown, at most 65535 characters.",
+                                    "type": "string",
+                                  },
+                                  "title": {
+                                    "type": "string",
+                                  },
+                                },
+                                "required": [
+                                  "title",
+                                  "summary",
+                                ],
+                                "type": "object",
+                              },
+                              {
+                                "type": "null",
+                              },
+                            ],
+                            "description": "Why the check ended as it did. A workflow file that could not run lists its first errors, each with the file's path, line and column and the error's code, and counts the rest; it quotes none of the workflow's text, and the run lists every error with its message. Null for any other check.",
+                          },
                           "run": {
                             "anyOf": [
                               {
@@ -18358,6 +18383,7 @@ exports[`generated artifacts > produces the OpenAPI document for the whole regis
                           "attempt",
                           "run",
                           "details_url",
+                          "output",
                           "updated_at",
                         ],
                         "type": "object",

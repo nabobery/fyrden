@@ -8098,6 +8098,12 @@ export type ChecksRunsListOutput = {
       job_id: number | null;
     } | null;
     details_url: string | null;
+    /** Why the check ended as it did. A workflow file that could not run lists its first errors, each with the file's path, line and column and the error's code, and counts the rest; it quotes none of the workflow's text, and the run lists every error with its message. Null for any other check. */
+    output: {
+      title: string;
+      /** Markdown, at most 65535 characters. */
+      summary: string;
+    } | null;
     /** Unix time in milliseconds. */
     updated_at: number;
   })[];

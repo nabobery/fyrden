@@ -30,6 +30,7 @@ export function checkRunOutput(
       job_id: check.origin.jobId,
     },
     details_url: check.detailsUrl,
+    output: check.output,
     updated_at: check.updatedAt,
   };
 }

@@ -232,7 +232,7 @@ CREATE TABLE check_summaries (
         status_id INTEGER,
         actor_id TEXT,
         details_url TEXT,
-        updated_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL, output TEXT CHECK (output IS NULL OR json_valid(output)),
         PRIMARY KEY (sha, name_key, source),
         CHECK ((status = 'completed') = (conclusion IS NOT NULL)),
         CHECK ((kind = 'check') = (attempt IS NOT NULL)),

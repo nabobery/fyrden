@@ -3,6 +3,7 @@ import {
   CHECK_STATUSES,
   HANDLE_SHAPE,
   MAX_CHECK_NAME_LENGTH,
+  MAX_CHECK_SUMMARY_LENGTH,
   MAX_HANDLE_LENGTH,
 } from "@fyrden/domain";
 import { z } from "zod";
@@ -36,6 +37,15 @@ export const CheckRun = z.object({
     .nullable()
     .describe("Fyrden: the CI run it came from; null once that run is no longer kept."),
   details_url: z.string().nullable(),
+  output: z
+    .object({
+      title: z.string(),
+      summary: z.string().describe(`Markdown, at most ${MAX_CHECK_SUMMARY_LENGTH} characters.`),
+    })
+    .nullable()
+    .describe(
+      "Why the check ended as it did. A workflow file that could not run lists its first errors, each with the file's path, line and column and the error's code, and counts the rest; it quotes none of the workflow's text, and the run lists every error with its message. Null for any other check.",
+    ),
   updated_at: z.number().int().describe("Unix time in milliseconds."),
 });
 

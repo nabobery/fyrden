@@ -17,6 +17,7 @@ const check = (more: Partial<CheckRunItem> = {}): CheckRunItem => ({
   attempt: 1,
   run: { id: RUN, run_attempt: 2, job_id: 7 },
   details_url: null,
+  output: null,
   updated_at: 1,
   ...more,
 });
