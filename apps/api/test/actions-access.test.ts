@@ -123,6 +123,28 @@ describe("actions access level", () => {
     });
   });
 
+  it("refuses a former owner while a transfer has moved the directory but not landed", async () => {
+    const owner = await user();
+    const orgAdmin = await user();
+    const org = await newOrg(orgAdmin);
+    expect(
+      (await api("PUT", `/orgs/${org}/memberships/${owner.handle}`, orgAdmin.token, {})).status,
+    ).toBe(200);
+    const repo = await newRepo(owner);
+    transferHooks.afterGeneration = () => Promise.reject(new Error("held before landing"));
+    const moving = await json<{ state: string }>(
+      api("POST", `/repos/${repo.owner}/${repo.name}/transfer`, owner.token, { new_owner: org }),
+    );
+    expect(moving.body).toMatchObject({ state: "transferring" });
+    delete transferHooks.afterGeneration;
+    const moved = { owner: org, name: repo.name };
+    expect((await read(owner, moved)).status).toBe(409);
+    expect((await set(owner, moved, "organization")).status).toBe(409);
+    expect(await advanceTransfer(env, repo.id)).toMatchObject({ state: "transferred" });
+    expect((await read(orgAdmin, moved)).body).toEqual({ access_level: "none" });
+    expect(await audited(repo.id)).toEqual([]);
+  });
+
   describe("changes nothing when the repository changes after the request was authorized", () => {
     it("answers 409 while a transfer moves it", async () => {
       const owner = await user();
@@ -162,6 +184,7 @@ describe("actions access level", () => {
           .run();
       };
       expect((await set(owner, repo, "user")).status).toBe(409);
+      delete actionsAccessHooks.afterAuthorize;
       await env.DIRECTORY.prepare("DELETE FROM repo_transfers WHERE repo_id = ?")
         .bind(repo.id)
         .run();
@@ -185,6 +208,45 @@ describe("actions access level", () => {
         access_level: "none",
       });
       expect(await audited(repo.id)).toEqual([]);
+    });
+
+    it("answers 404 after a transfer away and back, whose owner matches but whose grants may not", async () => {
+      const owner = await user();
+      const repo = await newRepo(owner);
+      const org = await newOrg(owner);
+      actionsAccessHooks.afterAuthorize = async () => {
+        const away = await api("POST", `/repos/${repo.owner}/${repo.name}/transfer`, owner.token, {
+          new_owner: org,
+        });
+        expect(away.status).toBe(200);
+        const back = await api("POST", `/repos/${org}/${repo.name}/transfer`, owner.token, {
+          new_owner: owner.handle,
+        });
+        expect(back.status).toBe(200);
+      };
+      expect((await set(owner, repo, "user")).status).toBe(404);
+      delete actionsAccessHooks.afterAuthorize;
+      expect((await read(owner, repo)).body).toEqual({ access_level: "none" });
+      expect(await audited(repo.id)).toEqual([]);
+    });
+
+    it("reads nothing after a transfer away and back", async () => {
+      const owner = await user();
+      const repo = await newRepo(owner);
+      const org = await newOrg(owner);
+      actionsAccessHooks.afterAuthorize = async () => {
+        delete actionsAccessHooks.afterAuthorize;
+        const away = await api("POST", `/repos/${repo.owner}/${repo.name}/transfer`, owner.token, {
+          new_owner: org,
+        });
+        expect(away.status).toBe(200);
+        const back = await api("POST", `/repos/${org}/${repo.name}/transfer`, owner.token, {
+          new_owner: owner.handle,
+        });
+        expect(back.status).toBe(200);
+      };
+      expect((await read(owner, repo)).status).toBe(404);
+      expect((await read(owner, repo)).body).toEqual({ access_level: "none" });
     });
 
     it("answers 404 once its deletion started", async () => {

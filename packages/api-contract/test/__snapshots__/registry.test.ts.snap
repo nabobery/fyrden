@@ -11541,7 +11541,7 @@ exports[`generated artifacts > produces the OpenAPI document for the whole regis
     },
     "/repos/{owner}/{repo}/actions/permissions/access": {
       "get": {
-        "description": "The level of access GitHub names for workflows outside the repository: which other repositories of the same owner may use its actions and reusable workflows. Fyrden stores it, but does not resolve actions from this forge yet: every \`uses: owner/repo@ref\` is still fetched from github.com. A transfer resets it to \`none\`. Repository administrators only. Takes the \`administration:read\` permission.",
+        "description": "The level of access GitHub names for workflows outside the repository: which other repositories of the same owner may use its actions and reusable workflows. Fyrden stores it, but does not resolve actions from this forge yet: every \`uses: owner/repo@ref\` still goes to the runner's default action host (github.com unless the runner sets a mirror). A transfer resets it to \`none\`. Repository administrators only. 409 \`repo_transferring\` while a transfer moves the repository; a transfer that completes after the request was authorized can instead answer 404 \`repo_not_found\`: look the repository up again. Takes the \`administration:read\` permission.",
         "operationId": "repos.actions.access.get",
         "parameters": [
           {
@@ -11617,7 +11617,7 @@ exports[`generated artifacts > produces the OpenAPI document for the whole regis
         ],
       },
       "put": {
-        "description": "The level of access GitHub names for workflows outside the repository: which other repositories of the same owner may use its actions and reusable workflows. Fyrden stores it, but does not resolve actions from this forge yet: every \`uses: owner/repo@ref\` is still fetched from github.com. A transfer resets it to \`none\`. Repository administrators only. 422 \`invalid_access_level\` when the level does not fit the owner; 409 \`repo_transferring\` while a transfer moves the repository. Takes the \`administration:write\` permission.",
+        "description": "The level of access GitHub names for workflows outside the repository: which other repositories of the same owner may use its actions and reusable workflows. Fyrden stores it, but does not resolve actions from this forge yet: every \`uses: owner/repo@ref\` still goes to the runner's default action host (github.com unless the runner sets a mirror). A transfer resets it to \`none\`. Repository administrators only. 422 \`invalid_access_level\` when the level does not fit the owner; 409 \`repo_transferring\` while a transfer moves the repository; a transfer that completes after the request was authorized can instead answer 404 \`repo_not_found\`. Either way, look the repository up again and retry, with a new \`Idempotency-Key\` if the request had one: the same key answers the refusal again. Takes the \`administration:write\` permission.",
         "operationId": "repos.actions.access.set",
         "parameters": [
           {

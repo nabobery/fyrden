@@ -486,8 +486,7 @@ async function moveInDirectory(
       .bind(...args, transfer.requested_by, transfer.request_id),
     db
       .prepare(
-        `UPDATE repos SET owner_id = ?2, name = ?3, name_gen = name_gen + 1, updated_at = ?5,
-           actions_access = 'none'
+        `UPDATE repos SET owner_id = ?2, name = ?3, name_gen = name_gen + 1, updated_at = ?5
          WHERE ${eligible}`,
       )
       .bind(...args),

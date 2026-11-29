@@ -1255,6 +1255,13 @@ BEGIN
   SELECT RAISE(ABORT, 'a principal''s lifecycle and disabled_at disagree');
 END;
 
+-- trigger repos_actions_access_owner
+CREATE TRIGGER repos_actions_access_owner AFTER UPDATE OF owner_id ON repos
+WHEN NEW.owner_id IS NOT OLD.owner_id AND NEW.actions_access <> 'none'
+BEGIN
+  UPDATE repos SET actions_access = 'none' WHERE id = NEW.id;
+END;
+
 -- trigger sessions_revoked
 CREATE TRIGGER sessions_revoked AFTER UPDATE OF revoked_at ON sessions
 WHEN OLD.revoked_at IS NULL AND NEW.revoked_at IS NOT NULL

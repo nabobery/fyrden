@@ -8,7 +8,6 @@ export const ACTIONS_ACCESS_LEVELS = ["none", "user", "organization"] as const;
 
 export type ActionsAccessLevel = (typeof ACTIONS_ACCESS_LEVELS)[number];
 
-/** `user` shares with the owning user's repositories, `organization` with the organization's. */
 export function actionsAccessFits(level: ActionsAccessLevel, ownerType: "user" | "org"): boolean {
   if (level === "user") return ownerType === "user";
   if (level === "organization") return ownerType === "org";

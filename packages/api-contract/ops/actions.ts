@@ -871,14 +871,14 @@ const AccessLevel = z
     "`none`: only the repository itself; `user`: the owning user's repositories; `organization`: the organization's repositories. `user` fits only a user's repository and `organization` only an organization's. GitHub's `enterprise` does not exist on Fyrden.",
   );
 const ACCESS_SCOPE =
-  "The level of access GitHub names for workflows outside the repository: which other repositories of the same owner may use its actions and reusable workflows. Fyrden stores it, but does not resolve actions from this forge yet: every `uses: owner/repo@ref` is still fetched from github.com. A transfer resets it to `none`. Repository administrators only.";
+  "The level of access GitHub names for workflows outside the repository: which other repositories of the same owner may use its actions and reusable workflows. Fyrden stores it, but does not resolve actions from this forge yet: every `uses: owner/repo@ref` still goes to the runner's default action host (github.com unless the runner sets a mirror). A transfer resets it to `none`. Repository administrators only.";
 
 export const getRepoActionsAccess = defineOperation({
   id: "repos.actions.access.get",
   method: "GET",
   path: "/repos/{owner}/{repo}/actions/permissions/access",
   summary: "Get the level of access for workflows outside of the repository",
-  description: `${ACCESS_SCOPE} Takes the \`administration:read\` permission.`,
+  description: `${ACCESS_SCOPE} 409 \`repo_transferring\` while a transfer moves the repository; a transfer that completes after the request was authorized can instead answer 404 \`repo_not_found\`: look the repository up again. Takes the \`administration:read\` permission.`,
   input: z.object(RepoInput),
   output: z.object({ access_level: AccessLevel }),
   permission: "administration:read",
@@ -899,7 +899,7 @@ export const setRepoActionsAccess = defineOperation({
   method: "PUT",
   path: "/repos/{owner}/{repo}/actions/permissions/access",
   summary: "Set the level of access for workflows outside of the repository",
-  description: `${ACCESS_SCOPE} 422 \`invalid_access_level\` when the level does not fit the owner; 409 \`repo_transferring\` while a transfer moves the repository. Takes the \`administration:write\` permission.`,
+  description: `${ACCESS_SCOPE} 422 \`invalid_access_level\` when the level does not fit the owner; 409 \`repo_transferring\` while a transfer moves the repository; a transfer that completes after the request was authorized can instead answer 404 \`repo_not_found\`. Either way, look the repository up again and retry, with a new \`Idempotency-Key\` if the request had one: the same key answers the refusal again. Takes the \`administration:write\` permission.`,
   input: z.object({ ...RepoInput, access_level: AccessLevel }),
   output: NoContent,
   successStatus: 204,
