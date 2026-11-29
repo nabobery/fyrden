@@ -64,6 +64,12 @@ export const ARTIFACT_UNITS = {
 
 const MAX_LISTED = 500;
 const UNFINISHED = "('creating', 'uploading', 'assembling', 'assembled')";
+const UNFINISHED_STATES: ReadonlySet<string> = new Set([
+  "creating",
+  "uploading",
+  "assembling",
+  "assembled",
+]);
 const LIVE_STATES = "('creating', 'uploading', 'assembling', 'assembled', 'sealed')";
 const NAME_FORBIDDEN = /[":<>|*?\r\n\\/]/;
 const HASH = /^sha256:[0-9a-f]{64}$/;
@@ -633,12 +639,16 @@ export class RunArtifacts {
     )
       return { ok: false, code: "invalid_argument" };
     if (!this.#paid() && !this.#uploadsOnFree()) return { ok: false, code: "not_enabled" };
-    if (this.#atCap(caller.attempt, input.name) && !this.owed())
-      return { ok: false, code: "too_many" };
+    // At the cap only a dead task's upload frees a slot, so the call is admitted (and charged)
+    // only when one is within reach.
+    const atCap = this.#atCap(caller.attempt, input.name);
+    const candidate = atCap ? this.#deadCandidate() : undefined;
+    if (atCap && candidate === undefined) return { ok: false, code: "too_many" };
 
     const admitted = await this.#admit("upload", ARTIFACT_UNITS.create);
     if (!admitted.ok) return admitted;
-    await this.#takeOwed();
+    if (atCap) await this.#reclaimDead(candidate);
+    else await this.#takeOwed();
     if (this.#atCap(caller.attempt, input.name)) return { ok: false, code: "too_many" };
 
     const replay = this.host.tx(() => {
@@ -1587,20 +1597,30 @@ export class RunArtifacts {
       await this.#cleanup(cleanup.id);
       return;
     }
+    await this.#reclaimDead();
+  }
+
+  #deadCandidate(): number | undefined {
+    // Not live, as runsTask has it: no instance, another task, or not in progress or cancelling.
+    const [first] = this.#rows<{ id: number }>(
+      `SELECT c.id FROM (
+         SELECT id, task, job_id FROM ci_artifacts INDEXED BY ci_artifacts_unfinished
+         WHERE state IN ${UNFINISHED} ORDER BY task LIMIT ${OWED_CANDIDATES}
+       ) AS c
+       LEFT JOIN run_instances AS i ON i.job_id = c.job_id
+       WHERE i.job_id IS NULL OR i.task IS NOT c.task
+         OR i.status NOT IN ('in_progress', 'cancelling')
+       ORDER BY c.task LIMIT 1`,
+    );
+    return first?.id;
+  }
+
+  /** Ends a dead task's unfinished upload: `known`, found before an await, is checked again. */
+  async #reclaimDead(known?: number): Promise<void> {
     const ended = this.host.tx(() => {
-      // Not live, as runsTask has it: no instance, another task, or not in progress or cancelling.
-      const [first] = this.#rows<{ id: number }>(
-        `SELECT c.id FROM (
-           SELECT id, task, job_id FROM ci_artifacts INDEXED BY ci_artifacts_unfinished
-           WHERE state IN ${UNFINISHED} ORDER BY task LIMIT ${OWED_CANDIDATES}
-         ) AS c
-         LEFT JOIN run_instances AS i ON i.job_id = c.job_id
-         WHERE i.job_id IS NULL OR i.task IS NOT c.task
-           OR i.status NOT IN ('in_progress', 'cancelling')
-         ORDER BY c.task LIMIT 1`,
-      );
-      const dead = first ? this.#row(first.id) : undefined;
-      if (!dead) return undefined;
+      const id = known ?? this.#deadCandidate();
+      const dead = id === undefined ? undefined : this.#row(id);
+      if (!dead || !UNFINISHED_STATES.has(dead.state) || this.#rowLive(dead)) return undefined;
       this.#end(dead, "failed");
       return dead.id;
     });

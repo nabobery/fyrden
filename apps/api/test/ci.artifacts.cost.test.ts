@@ -385,6 +385,124 @@ describe("an attempt's 500 live artifacts", () => {
     ]);
   });
 
+  async function finishTask(runId: string, who: { jobId: number; task: number }) {
+    const done = await runStub(runId).completeTask(
+      { jobId: who.jobId, task: who.task },
+      { result: "success", logComplete: true },
+    );
+    expect(done.ok).toBe(true);
+  }
+
+  async function unfinishedRows(
+    runId: string,
+    rows: readonly { readonly jobId: number; readonly task: number; readonly count: number }[],
+  ) {
+    await inRun(runId, (run) => {
+      const sql = storageOf(run).sql;
+      const now = run.context.now();
+      let id = 1_000;
+      for (const { jobId, task, count } of rows)
+        for (let i = 0; i < count; i++, id++)
+          sql.exec(
+            `INSERT INTO ci_artifacts (id, attempt, job_id, task, name, state, r2_key, version,
+               created_at, expires_at)
+             VALUES (?, 1, ?, ?, ?, 'creating', ?, 7, ?, ?)`,
+            id,
+            jobId,
+            task,
+            `held-${id}`,
+            `runs/${runId}/artifacts/${id}`,
+            now,
+            now + 30 * DAY,
+          );
+      sql.exec("UPDATE runs SET next_artifact = ?", id);
+      sql.exec("INSERT INTO ci_artifact_attempts (attempt, live) VALUES (1, 500)");
+    });
+  }
+
+  it("behind five live uploads, a Create at the cap is refused without charge until their task ends", async () => {
+    const { runId, caller } = await artifactRun(workflow(`${job("a")}\n${job("b")}\n${job("c")}`));
+    const live = await callerOf(runId, "c");
+    const dead = await callerOf(runId, "b");
+    expect(live.task).toBeLessThan(dead.task);
+    await unfinishedRows(runId, [
+      { jobId: live.jobId, task: live.task, count: 5 },
+      { jobId: dead.jobId, task: dead.task, count: 495 },
+    ]);
+    await finishTask(runId, dead);
+    onFree();
+    await clocks(runId, testDay(31) * DAY + 1_000);
+    await inRun(runId, (run) => storageOf(run).sql.exec("DELETE FROM ci_artifact_credit"));
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const refused = await rowsUsed(runId, () =>
+        runStub(runId).artifactCreate(caller, { name: "fresh", version: 7 }),
+      );
+      expect(refused.result).toEqual({ ok: false, code: "too_many" });
+      expect(refused.read).toBeLessThanOrEqual(15);
+      expect(refused.written).toBe(0);
+    }
+    expect(
+      await inRun(runId, (run) =>
+        storageOf(run).sql.exec("SELECT count(*) AS n FROM ci_artifact_credit").one(),
+      ),
+    ).toEqual({ n: 0 });
+    await finishTask(runId, live);
+    expect(
+      await runStub(runId).artifactCreate(caller, { name: "fresh", version: 7 }),
+    ).toMatchObject({ ok: true });
+  });
+
+  it("behind four live uploads, a Free Create at the cap reclaims the dead fifth within its price", async () => {
+    const { runId, caller } = await artifactRun(workflow(`${job("a")}\n${job("b")}\n${job("c")}`));
+    const live = await callerOf(runId, "c");
+    const dead = await callerOf(runId, "b");
+    await unfinishedRows(runId, [
+      { jobId: live.jobId, task: live.task, count: 4 },
+      { jobId: dead.jobId, task: dead.task, count: 496 },
+    ]);
+    const open = await runStub(runId).artifactCreate(dead, { name: "open-upload", version: 7 });
+    expect(open).toMatchObject({ ok: false, code: "too_many" });
+    await inRun(runId, (run) =>
+      storageOf(run).sql.exec(
+        "UPDATE ci_artifacts SET state = 'uploading', upload_id = 'gone-upload' WHERE task = ?",
+        dead.task,
+      ),
+    );
+    await finishTask(runId, dead);
+    onFree();
+    await clocks(runId, testDay(32) * DAY + 1_000);
+    await inRun(runId, (run) => storageOf(run).sql.exec("DELETE FROM ci_artifact_credit"));
+    const admitted = await rowsUsed(runId, () =>
+      runStub(runId).artifactCreate(caller, { name: "fresh", version: 7 }),
+    );
+    expect(admitted.result).toMatchObject({ ok: true });
+    expect(admitted.read).toBeLessThanOrEqual(50);
+    expect(admitted.written).toBeLessThanOrEqual(40);
+  });
+
+  it("with a storage sync owed, a Create at the cap still reclaims a dead task's upload", async () => {
+    const { runId, caller } = await artifactRun(workflow(`${job("a")}\n${job("b")}`));
+    const dead = await callerOf(runId, "b");
+    await unfinishedRows(runId, [{ jobId: dead.jobId, task: dead.task, count: 500 }]);
+    await finishTask(runId, dead);
+    await inRun(runId, (run) =>
+      storageOf(run).sql.exec(
+        `INSERT INTO ci_artifact_storage_sync (id, rev, synced_rev, bytes) VALUES (1, 2, 1, 0)
+         ON CONFLICT (id) DO UPDATE SET rev = synced_rev + 1`,
+      ),
+    );
+    expect(
+      await runStub(runId).artifactCreate(caller, { name: "fresh", version: 7 }),
+    ).toMatchObject({ ok: true });
+    expect(
+      await inRun(runId, (run) =>
+        storageOf(run)
+          .sql.exec("SELECT count(*) AS n FROM ci_artifacts WHERE state = 'failed'")
+          .one(),
+      ),
+    ).toEqual({ n: 1 });
+  });
+
   it("all sealed and valid refuse a new name", async () => {
     const { runId, caller } = await artifactRun();
     await populate(runId, caller, 500, 0);
