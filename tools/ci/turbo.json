@@ -14,7 +14,10 @@
         "$TURBO_ROOT$/packages/git-core/stryker/scopes.mjs",
         "$TURBO_ROOT$/apps/*/package.json",
         "$TURBO_ROOT$/packages/*/package.json",
-        "$TURBO_ROOT$/tools/*/package.json"
+        "$TURBO_ROOT$/tools/*/package.json",
+        "$TURBO_ROOT$/docs/ci/compatibility.md",
+        "$TURBO_ROOT$/.github/workflows/ci.yml",
+        "$TURBO_ROOT$/.github/workflows/nightly.yml"
       ]
     },
     "test:coverage": {
@@ -23,7 +26,10 @@
         "$TURBO_ROOT$/packages/git-core/stryker/scopes.mjs",
         "$TURBO_ROOT$/apps/*/package.json",
         "$TURBO_ROOT$/packages/*/package.json",
-        "$TURBO_ROOT$/tools/*/package.json"
+        "$TURBO_ROOT$/tools/*/package.json",
+        "$TURBO_ROOT$/docs/ci/compatibility.md",
+        "$TURBO_ROOT$/.github/workflows/ci.yml",
+        "$TURBO_ROOT$/.github/workflows/nightly.yml"
       ]
     }
   }
