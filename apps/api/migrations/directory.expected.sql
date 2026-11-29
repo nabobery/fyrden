@@ -1259,6 +1259,9 @@ END;
 CREATE TRIGGER repos_actions_access_owner AFTER UPDATE OF owner_id ON repos
 WHEN NEW.owner_id IS NOT OLD.owner_id AND NEW.actions_access <> 'none'
 BEGIN
+  INSERT INTO audit_log (at, action, target_id, details)
+  VALUES (unixepoch() * 1000, 'repo.actions_access', NEW.id,
+    json_object('from', NEW.actions_access, 'to', 'none', 'reason', 'transfer'));
   UPDATE repos SET actions_access = 'none' WHERE id = NEW.id;
 END;
 

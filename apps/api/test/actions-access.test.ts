@@ -109,7 +109,7 @@ describe("actions access level", () => {
     expect((await read(owner, repo)).body).toEqual({ access_level: "none" });
   });
 
-  it("is reset to none when the repository is transferred", async () => {
+  it("is reset to none, audited, when the repository is transferred", async () => {
     const owner = await user();
     const repo = await newRepo(owner);
     expect((await set(owner, repo, "user")).status).toBe(204);
@@ -121,6 +121,21 @@ describe("actions access level", () => {
     expect((await read(owner, { owner: org, name: repo.name })).body).toEqual({
       access_level: "none",
     });
+    expect(await audited(repo.id)).toEqual([
+      { from: "none", to: "user" },
+      { from: "user", to: "none", reason: "transfer" },
+    ]);
+  });
+
+  it("writes no audit row for a transfer of a repository that shares nothing", async () => {
+    const owner = await user();
+    const repo = await newRepo(owner);
+    const org = await newOrg(owner);
+    const moved = await api("POST", `/repos/${repo.owner}/${repo.name}/transfer`, owner.token, {
+      new_owner: org,
+    });
+    expect(moved.status).toBe(200);
+    expect(await audited(repo.id)).toEqual([]);
   });
 
   it("refuses a former owner while a transfer has moved the directory but not landed", async () => {
