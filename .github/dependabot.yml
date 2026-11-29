@@ -22,6 +22,8 @@ updates:
     groups:
       vitest:
         patterns: ["vitest", "@vitest/*", "vite"]
+      cloudflare:
+        patterns: ["wrangler", "@cloudflare/vite-plugin", "@cloudflare/vitest-plugin"]
       npm:
         patterns: ["*"]
         exclude-patterns: ["@playwright/test", "@pierre/highlights"]

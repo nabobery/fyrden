@@ -55,6 +55,14 @@ catalog:
   # the coverage run in CI loses its workerd workers again.
   vite: 8.3.4
   vitest: 5.0.3
+  # Not 4.168.0 yet, nor @cloudflare/vitest-plugin 1.9.2 and
+  # @cloudflare/vite-plugin 1.70.2 with it: local D1 under its miniflare
+  # (5.20261123.1-beta) reads one row more than 5.20261101.0-beta for the same
+  # live maintenance statements (measured 2026-11-29): a reaping-window move
+  # reads 81 rows against its bound of 80, the measured light run 1,401 against
+  # 1,400 and a full revocation page 604 against 603. Shuffled (seed 1, shard
+  # 1/4 of the API suite), one told revocation is also left unreaped. Taking
+  # it means finding out why before changing those prices or bounds.
   wrangler: 4.156.1
   zod: 4.6.7
 
