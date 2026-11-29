@@ -168,6 +168,31 @@ describe("the dispatch index", () => {
     expect(run?.queue_synced_rev).toBe(run?.queue_rev);
   });
 
+  it("a refusal that wakes dispatch while the sync waits on D1 gets a further pass now, not at the resync", async () => {
+    const f = await orgRepo();
+    const runId = await started(f, two);
+    const runner = await registerRunner(f.org.login, f.owner);
+    const held = gate();
+    await inRun(runId, (r) => {
+      r.hooks = { beforeDispatchCommit: () => held.hold() };
+    });
+    await assignNamed(runId, "a");
+    const draining = drain(runId);
+    await held.started;
+    const other = await newOrg(f.owner);
+    await env.DIRECTORY.prepare("UPDATE repos SET owner_id = ? WHERE id = ?")
+      .bind(other.id, f.repo.id)
+      .run();
+    expect((await fetchTask(runner, 0)).task).toBeUndefined();
+    await inRun(runId, (r) => {
+      r.hooks = {};
+    });
+    held.release();
+    await draining;
+    const b = (await jobNamed(runId, "b")).jobId;
+    expect((await pendingOf(runId)).map((r) => [r.job_id, r.account_id])).toEqual([[b, other.id]]);
+  });
+
   it("a reset after the D1 commit: the job assigned before the retry has its row deleted by it", async () => {
     const f = await orgRepo();
     const spec = specFor(f, one);

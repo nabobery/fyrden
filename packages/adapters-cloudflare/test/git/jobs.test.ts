@@ -662,3 +662,228 @@ describe("a claim that fails", () => {
     expect(reserved).toEqual({ afterDue: 0, afterJob: 0, ran: { slices: 1, state: "done" } });
   });
 });
+
+describe("a job requested again while its slice runs", () => {
+  const nextRun = (context: GitStorageContext, jobId: string) =>
+    context.storage.sql
+      .exec<{ state: string; next_run_at: number; attempts: number }>(
+        "SELECT state, next_run_at, attempts FROM jobs WHERE job_id = ?",
+        jobId,
+      )
+      .one();
+
+  it("is queued again when the slice ends done after its last look at the work", async () => {
+    const { stub } = await newProbe();
+    const result = await inProbe(stub, async ({ git }) => {
+      const jobs = new JobQueue(git.context, () => {}, policy);
+      const jobId = "wake";
+      const work: number[] = [];
+      const handled: number[] = [];
+      const lastLook = Promise.withResolvers<void>();
+      const held = Promise.withResolvers<void>();
+      let slices = 0;
+      const handler = {
+        async runSlice() {
+          slices++;
+          handled.push(...work.splice(0));
+          if (slices === 1) {
+            lastLook.resolve();
+            await held.promise;
+          }
+          return { done: true as const };
+        },
+      };
+      jobs.ensure("mergeability", jobId);
+      const running = jobs.runDue(
+        { mergeability: handler },
+        createDoMemoryBudget(100),
+        Date.now() + 60_000,
+      );
+      await lastLook.promise;
+      work.push(1);
+      const queued = jobs.ensure("mergeability", jobId);
+      held.resolve();
+      const ran = await running;
+      return { queued, ran, slices, handled, job: jobs.get(jobId) };
+    });
+    expect(result).toMatchObject({ queued: false, ran: 2, slices: 2, handled: [1] });
+    expect(result.job?.state).toBe("done");
+  });
+
+  it("is queued again at the time asked for, from no cursor and no attempts", async () => {
+    const { stub } = await newProbe();
+    const result = await inProbe(stub, async ({ git }) => {
+      const clock = { now: 1_000_000 };
+      const context = withClock(git.context, clock);
+      const jobs = new JobQueue(context, () => {}, policy);
+      const jobId = jobs.enqueue("compact", Uint8Array.of(3));
+      context.storage.sql.exec("UPDATE jobs SET attempts = 2 WHERE job_id = ?", jobId);
+      const before = nextRun(context, jobId).attempts;
+      const held = Promise.withResolvers<void>();
+      const started = Promise.withResolvers<void>();
+      const running = jobs.runDue(
+        {
+          compact: {
+            async runSlice() {
+              started.resolve();
+              await held.promise;
+              return { done: true as const };
+            },
+          },
+        },
+        createDoMemoryBudget(100),
+        clock.now + 60_000,
+      );
+      await started.promise;
+      jobs.ensure("compact", jobId, { runAt: clock.now + 5_000 });
+      jobs.ensure("compact", jobId, { runAt: clock.now + 2_000 });
+      jobs.ensure("compact", jobId, { runAt: clock.now + 9_000 });
+      held.resolve();
+      const ran = await running;
+      return { before, ran, row: nextRun(context, jobId), job: jobs.get(jobId), now: clock.now };
+    });
+    expect(result.before).toBe(2);
+    expect(result.ran).toBe(1);
+    expect(result.row).toEqual({ state: "queued", next_run_at: result.now + 2_000, attempts: 0 });
+    expect(result.job?.cursor).toBeNull();
+  });
+
+  it("runs at the earlier of its slice's own delay and the time asked for", async () => {
+    const { stub } = await newProbe();
+    const result = await inProbe(stub, async ({ git }) => {
+      const clock = { now: 1_000_000 };
+      const context = withClock(git.context, clock);
+      const jobs = new JobQueue(context, () => {}, policy);
+      const jobId = jobs.enqueue("compact");
+      const held = Promise.withResolvers<void>();
+      const started = Promise.withResolvers<void>();
+      const running = jobs.runDue(
+        {
+          compact: {
+            async runSlice() {
+              started.resolve();
+              await held.promise;
+              clock.now += 1; // past the deadline: no second slice in this run
+              return { done: false as const, cursor: Uint8Array.of(9), runAfterMs: 60_000 };
+            },
+          },
+        },
+        createDoMemoryBudget(100),
+        clock.now + 1,
+      );
+      await started.promise;
+      const askedAt = clock.now;
+      jobs.ensure("compact", jobId);
+      held.resolve();
+      await running;
+      return { askedAt, row: nextRun(context, jobId), job: jobs.get(jobId) };
+    });
+    expect(result.row).toEqual({ state: "queued", next_run_at: result.askedAt, attempts: 0 });
+    expect(result.job?.cursor).toEqual(Uint8Array.of(9));
+  });
+
+  it("is queued again, not failed, when its last attempt fails", async () => {
+    const { stub } = await newProbe();
+    const result = await inProbe(stub, async ({ git }) => {
+      const clock = { now: 1_000_000 };
+      const context = withClock(git.context, clock);
+      const jobs = new JobQueue(context, () => {}, { ...policy, maxAttempts: 1 });
+      const jobId = jobs.enqueue("compact");
+      const held = Promise.withResolvers<void>();
+      const started = Promise.withResolvers<void>();
+      const running = jobs.runDue(
+        {
+          compact: {
+            async runSlice() {
+              started.resolve();
+              await held.promise;
+              clock.now += 1;
+              throw new Error("boom");
+            },
+          },
+        },
+        createDoMemoryBudget(100),
+        clock.now + 1,
+      );
+      await started.promise;
+      const askedAt = clock.now;
+      jobs.ensure("compact", jobId);
+      held.resolve();
+      await running;
+      return { askedAt, row: nextRun(context, jobId) };
+    });
+    expect(result.row).toEqual({ state: "queued", next_run_at: result.askedAt, attempts: 0 });
+  });
+
+  it("is not run again for a request its own slice made", async () => {
+    const { stub } = await newProbe();
+    const result = await inProbe(stub, async ({ git }) => {
+      const jobs = new JobQueue(git.context, () => {}, policy);
+      const jobId = "self";
+      let slices = 0;
+      const handler = {
+        async runSlice() {
+          slices++;
+          await Promise.resolve();
+          if (slices <= 3) jobs.ensure("mergeability", jobId);
+          return slices < 3 ? { done: false as const, cursor: null } : { done: true as const };
+        },
+      };
+      jobs.ensure("mergeability", jobId);
+      const ran = await jobs.runDue(
+        { mergeability: handler },
+        createDoMemoryBudget(100),
+        Date.now() + 60_000,
+      );
+      return { ran, job: jobs.get(jobId) };
+    });
+    expect(result).toMatchObject({ ran: 3, job: { state: "done" } });
+  });
+
+  it("records a request once, and nothing of it once another run took the job over", async () => {
+    const { stub } = await newProbe();
+    const result = await inProbe(stub, async ({ git }) => {
+      const clock = { now: 1_000_000 };
+      const written: number[] = [];
+      const context: GitStorageContext = {
+        ...withClock(git.context, clock),
+        metrics: {
+          ...git.context.metrics,
+          count: (name: string, dims: Record<string, string>, value = 1) => {
+            if (name === "do.rows_written" && dims.op === "jobs.ensure") written.push(value);
+          },
+        } as GitStorageContext["metrics"],
+      };
+      const jobs = new JobQueue(context, () => {}, policy);
+      const jobId = jobs.enqueue("compact");
+      const held = Promise.withResolvers<void>();
+      const started = Promise.withResolvers<void>();
+      let slices = 0;
+      const handler = {
+        async runSlice() {
+          slices++;
+          if (slices === 1) {
+            started.resolve();
+            await held.promise;
+          }
+          return { done: true as const };
+        },
+      };
+      const memory = createDoMemoryBudget(100);
+      const stale = jobs.runDue({ compact: handler }, memory, clock.now + 1);
+      await started.promise;
+      jobs.ensure("compact", jobId);
+      jobs.ensure("compact", jobId);
+      const writes = [...written];
+      clock.now += policy.leaseMs;
+      const successor = await jobs.runDue({ compact: handler }, memory, clock.now + 1);
+      held.resolve();
+      await stale;
+      return { writes, successor, slices, row: nextRun(context, jobId) };
+    });
+    expect(result.writes).toEqual([2]);
+    expect(result.successor).toBe(1);
+    expect(result.slices).toBe(2);
+    expect(result.row.state).toBe("done");
+  });
+});

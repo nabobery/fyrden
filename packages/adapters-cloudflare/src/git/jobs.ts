@@ -1,8 +1,16 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import type { MemoryReservation } from "@fyrden/git-core";
 import { currentInvocation } from "../obs/invocation.js";
 import { newUlid } from "./keys.js";
 import type { DoMemoryBudget } from "./memory-budget.js";
-import { countRowsWritten, first, type GitStorageContext, rows, run } from "./sql.js";
+import {
+  countRowsWritten,
+  first,
+  type GitSqlStorage,
+  type GitStorageContext,
+  rows,
+  run,
+} from "./sql.js";
 
 export const JOB_KINDS = [
   "index",
@@ -131,8 +139,19 @@ export const DEFAULT_JOB_POLICY: JobPolicy = {
   maxInternalCalls: DEFAULT_MAX_INTERNAL_CALLS,
 };
 
+/**
+ * `next_run_at` of a running job that nothing has asked for since its claim:
+ * while a job runs, `next_run_at` holds the earliest time an `ensure` asked
+ * for, and the slice's end queues the job again for it.
+ */
+const NOT_REQUESTED = Number.MAX_SAFE_INTEGER;
+
+const sliceScope = new AsyncLocalStorage<{ storage: GitSqlStorage; jobId: string }>();
+
 /** Internal-service calls the current platform invocation has made (0 outside any measured invocation). */
 const invocationInternalCalls = (): number => currentInvocation()?.tally.internal ?? 0;
+
+type Ensured = { queued: boolean; written: number; rearm?: boolean };
 
 type RawJob = {
   job_id: string;
@@ -153,6 +172,10 @@ type RawJob = {
  * recorded only while its claim is still the job's: a runner that outlives
  * its lease (a slow R2 call) and was taken over cannot overwrite the cursor,
  * attempts or final state its successor recorded.
+ *
+ * An `ensure` while a job runs is recorded in its `next_run_at` (see
+ * `NOT_REQUESTED`): the slice may have looked at its work before the new
+ * work arrived, so the job is queued again when the slice ends.
  */
 export class JobQueue {
   constructor(
@@ -200,9 +223,11 @@ export class JobQueue {
    * Schedules the job with this id unless it is already scheduled: a new
    * job is queued at `runAt`; a queued one runs at the earlier of its time
    * and `runAt`; a finished or failed one is queued again from `cursor`; a
-   * running one is left to its slice, which reschedules it. Returns true
-   * when this call queued the job. For singleton jobs and jobs keyed by
-   * what they work on (`indexJobId`).
+   * running one is queued again when its slice ends, at the earlier of
+   * `runAt` and the slice's own next time, and from no cursor if the slice
+   * finished. A request from the job's own slice is left to that slice's
+   * result. Returns true when this call queued the job. For singleton jobs
+   * and jobs keyed by what they work on (`indexJobId`).
    */
   ensure(
     kind: JobKind,
@@ -214,7 +239,7 @@ export class JobQueue {
     const now = this.context.now();
     const at = options.runAt ?? now;
     const cursor = options.cursor ? new Uint8Array(options.cursor).buffer : null;
-    const outcome = storage.transactionSync(() => {
+    const outcome: Ensured = storage.transactionSync(() => {
       const row = first<{ kind: string; state: string }>(
         storage,
         "SELECT kind, state FROM jobs WHERE job_id = ?",
@@ -236,9 +261,11 @@ export class JobQueue {
             now,
           ),
         };
-      if (row.state === "queued")
+      if (row.state === "running" && this.#inOwnSlice(jobId)) return { queued: false, written: 0 };
+      if (row.state === "queued" || row.state === "running")
         return {
           queued: false,
+          rearm: row.state === "queued",
           written: run(
             storage,
             `UPDATE jobs SET next_run_at = ?, updated_at = ?
@@ -249,7 +276,6 @@ export class JobQueue {
             at,
           ),
         };
-      if (row.state === "running") return { queued: false, written: 0 };
       return {
         queued: true,
         written: run(
@@ -264,8 +290,13 @@ export class JobQueue {
       };
     });
     countRowsWritten(this.context, "jobs.ensure", outcome.written);
-    if (outcome.written > 0) this.rearm();
+    if (outcome.written > 0 && outcome.rearm !== false) this.rearm();
     return outcome.queued;
+  }
+
+  #inOwnSlice(jobId: string): boolean {
+    const slice = sliceScope.getStore();
+    return slice?.storage === this.context.storage && slice.jobId === jobId;
   }
 
   /**
@@ -466,7 +497,9 @@ export class JobQueue {
     let recorded: boolean;
     let ending = false;
     try {
-      const result = await handler.runSlice(job);
+      const result = await sliceScope.run({ storage: this.context.storage, jobId: job.jobId }, () =>
+        handler.runSlice(job),
+      );
       ending = result.endInvocation === true;
       recorded = result.done
         ? this.#finish(job, "done", null)
@@ -536,9 +569,11 @@ export class JobQueue {
     const claim = raw.claim + 1;
     const written = run(
       this.context.storage,
-      `UPDATE jobs SET state = 'running', claim = ?, lease_expires_at = ?, updated_at = ?
+      `UPDATE jobs SET state = 'running', claim = ?, next_run_at = ?, lease_expires_at = ?,
+         updated_at = ?
        WHERE job_id = ?`,
       claim,
+      NOT_REQUESTED,
       now + this.policy.leaseMs,
       now,
       raw.job_id,
@@ -565,7 +600,8 @@ export class JobQueue {
        WHERE kind IN (${kinds.map(() => "?").join(", ")})
          AND ((state = 'queued' AND next_run_at <= ?)
            OR (state = 'running' AND lease_expires_at <= ?))
-       ORDER BY next_run_at, job_id LIMIT 1`,
+       ORDER BY CASE WHEN state = 'running' THEN lease_expires_at ELSE next_run_at END, job_id
+       LIMIT 1`,
       ...kinds,
       now,
       now,
@@ -628,7 +664,8 @@ export class JobQueue {
 
   /**
    * Queues the job again under its claim (with `cursor`, or the stored one
-   * when undefined); false when the claim is no longer the job's.
+   * when undefined), at the earlier of its delay and a time asked for while
+   * it ran; false when the claim is no longer the job's.
    */
   #update(
     job: Job,
@@ -641,7 +678,8 @@ export class JobQueue {
     const written = run(
       this.context.storage,
       `UPDATE jobs SET state = 'queued', cursor = CASE WHEN ? THEN cursor ELSE ? END,
-         attempts = ?, next_run_at = ?, lease_expires_at = NULL, last_error = ?, updated_at = ?
+         attempts = ?, next_run_at = min(?, next_run_at), lease_expires_at = NULL, last_error = ?,
+         updated_at = ?
        WHERE job_id = ? AND state = 'running' AND claim = ?`,
       cursor === undefined ? 1 : 0,
       cursor ? new Uint8Array(cursor).buffer : null,
@@ -656,12 +694,19 @@ export class JobQueue {
     return written > 0;
   }
 
-  /** Ends the job under its claim; false when the claim is no longer the job's. */
+  /**
+   * Ends the job under its claim, or queues it again from no cursor when it
+   * was asked for while it ran; false when the claim is no longer the job's.
+   */
   #finish(job: Job, state: "done" | "failed", error: string | null): boolean {
     const written = run(
       this.context.storage,
-      `UPDATE jobs SET state = ?, lease_expires_at = NULL, last_error = ?, updated_at = ?
-       WHERE job_id = ? AND state = 'running' AND claim = ?`,
+      `UPDATE jobs SET state = CASE WHEN next_run_at < ?1 THEN 'queued' ELSE ?2 END,
+         cursor = CASE WHEN next_run_at < ?1 THEN NULL ELSE cursor END,
+         attempts = CASE WHEN next_run_at < ?1 THEN 0 ELSE attempts END,
+         lease_expires_at = NULL, last_error = ?3, updated_at = ?4
+       WHERE job_id = ?5 AND state = 'running' AND claim = ?6`,
+      NOT_REQUESTED,
       state,
       error,
       this.context.now(),

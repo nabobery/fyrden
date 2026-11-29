@@ -2370,9 +2370,8 @@ export class RunDO extends MigratingDO {
 
   /**
    * Sends the repository the run's checks, then its state when that moved
-   * since it was last sent. Done once neither has anything left: what moves
-   * during a call here is sent by the next slice, as a running job is not
-   * queued again.
+   * since it was last sent. Done once neither has anything left, looked at
+   * after the calls: what moves during them is sent by the next slice.
    */
   async #tellRepository(
     job: Job,
