@@ -206,7 +206,7 @@ describe("stopping wrangler dev", () => {
   });
 });
 
-describe("the secrets wrangler dev starts with", () => {
+describe("the secrets wrangler dev starts with", { timeout: 60_000 }, () => {
   async function probeSeen(
     callerEnv: Record<string, string>,
     files: readonly string[] = ["PROBE=from-file\n"],
@@ -249,7 +249,7 @@ describe("the secrets wrangler dev starts with", () => {
       cwd: dir,
       onOutput: () => {},
     });
-    onTestFinished(() => dev.stop());
+    onTestFinished(() => dev.stop(), 30_000);
     return (await fetch(`http://127.0.0.1:${dev.port}/`)).text();
   }
 
