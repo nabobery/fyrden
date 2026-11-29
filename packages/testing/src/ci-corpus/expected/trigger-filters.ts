@@ -17,7 +17,7 @@ export default {
     { feature: "on.schedule[*].cron", level: "parse", why: TRIGGER_RUNTIME },
     { feature: "on.pull_request.types", value: "assigned", level: "parse", why: TRIGGER_RUNTIME },
     { feature: "on.pull_request.types", value: "unassigned", level: "parse", why: TRIGGER_RUNTIME },
-    { feature: "on.pull_request.types", value: "labeled", level: "parse", why: TRIGGER_RUNTIME },
+    { feature: "on.pull_request.types", value: "opened", level: "parse", why: TRIGGER_RUNTIME },
     { feature: "on.pull_request.types", value: "unlabeled", level: "parse", why: TRIGGER_RUNTIME },
     { feature: "on.pull_request.types", value: "edited", level: "parse", why: TRIGGER_RUNTIME },
     { feature: "on.pull_request.types", value: "closed", level: "parse", why: TRIGGER_RUNTIME },

@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: workflow defaults
-        run: echo "inherited ${BASH_VERSION:-sh} in $(pwd)"
+        run: echo "inherited ${BASH_VERSION:-sh} in [$(pwd)]"
   steps:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -31,8 +31,8 @@ jobs:
           LEVEL_STEP: step-env
         run: echo "levels $LEVEL_WORKFLOW/$LEVEL_JOB/$LEVEL_STEP"
       - name: job defaults
-        run: echo "defaults ${BASH_VERSION:+bash} in $(pwd)"
+        run: echo "defaults ${BASH_VERSION:+bash} in [$(pwd)]"
       - name: step overrides
         shell: sh
         working-directory: /usr
-        run: echo "overrides ${BASH_VERSION:-sh} in $(pwd)"
+        run: echo "overrides ${BASH_VERSION:-sh} in [$(pwd)]"

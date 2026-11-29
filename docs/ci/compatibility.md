@@ -85,9 +85,9 @@ Which GitHub Actions workflow features Fyrden accepts, and what shows each one w
 | `on.pull_request.paths-ignore` | supported | tested | `packages/domain/test/ci/triggers.test.ts`, `apps/api/test/ci-triggers.test.ts`, `apps/api/test/ci-pull-triggers.test.ts`. Filters are matched when the push or pull request arrives, before any runner. |
 | `on.pull_request.types` = `assigned` | supported | parsed | `trigger-filters`. Which pushes and pull request activity start a run is decided before any runner, and is shown by the trigger tests named on the page. |
 | `on.pull_request.types` = `unassigned` | supported | parsed | `trigger-filters`. Which pushes and pull request activity start a run is decided before any runner, and is shown by the trigger tests named on the page. |
-| `on.pull_request.types` = `labeled` | supported | parsed | `trigger-filters`. Which pushes and pull request activity start a run is decided before any runner, and is shown by the trigger tests named on the page. |
+| `on.pull_request.types` = `labeled` | supported | runs | `pull-request` |
 | `on.pull_request.types` = `unlabeled` | supported | parsed | `trigger-filters`. Which pushes and pull request activity start a run is decided before any runner, and is shown by the trigger tests named on the page. |
-| `on.pull_request.types` = `opened` | supported | runs | `pull-request` |
+| `on.pull_request.types` = `opened` | supported | parsed | `trigger-filters`. Which pushes and pull request activity start a run is decided before any runner, and is shown by the trigger tests named on the page. |
 | `on.pull_request.types` = `edited` | supported | parsed | `trigger-filters`. Which pushes and pull request activity start a run is decided before any runner, and is shown by the trigger tests named on the page. |
 | `on.pull_request.types` = `closed` | supported | parsed | `trigger-filters`. Which pushes and pull request activity start a run is decided before any runner, and is shown by the trigger tests named on the page. |
 | `on.pull_request.types` = `reopened` | supported | parsed | `trigger-filters`. Which pushes and pull request activity start a run is decided before any runner, and is shown by the trigger tests named on the page. |

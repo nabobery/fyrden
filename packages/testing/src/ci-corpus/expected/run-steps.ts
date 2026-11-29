@@ -49,14 +49,14 @@ export default {
     run: {
       conclusion: "success",
       jobs: {
-        inherits: { conclusion: "success", log: { has: ["inherited sh in /"] } },
+        inherits: { conclusion: "success", log: { has: ["inherited sh in [/]"] } },
         steps: {
           conclusion: "success",
           log: {
             has: [
               "levels workflow-env/job-env/step-env",
-              "defaults bash in /tmp",
-              "overrides sh in /usr",
+              "defaults bash in [/tmp]",
+              "overrides sh in [/usr]",
             ],
           },
         },

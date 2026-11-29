@@ -47,6 +47,8 @@ export interface CorpusCase {
     /** Files committed with the workflow, by path. */
     readonly files?: Readonly<Record<string, string>>;
     readonly inputs?: Readonly<Record<string, string>>;
+    /** For a `pull_request` case: a label added to the opened pull request, the activity its workflow runs on. */
+    readonly label?: string;
   };
   /** How the runner tier runs it: its cache setting and its executable tasks, one runner run each. */
   readonly runner?: { readonly cache: "on" | "off"; readonly tasks: number };
@@ -59,6 +61,8 @@ export interface CorpusCase {
             readonly feature: string;
           }[];
         };
+    /** Matched against the parsed workflow (`toMatchObject`), for fields the runner tier cannot show. */
+    readonly model?: unknown;
     readonly plan?: {
       readonly jobs: readonly string[];
       readonly instances?: Readonly<

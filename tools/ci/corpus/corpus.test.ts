@@ -396,13 +396,28 @@ async function start(c: CorpusCase, repo: string, work: string): Promise<string>
     await git(["checkout", "-q", "-b", PULL_REQUEST_HEAD], work);
     const sha = await commit(work, workflow, c.id);
     await git(["push", "-q", "origin", PULL_REQUEST_HEAD], work);
-    await target.api.call("pulls.create", {
+    const pull = await target.api.call("pulls.create", {
       owner: target.org,
       repo,
       title: c.id,
       head: PULL_REQUEST_HEAD,
       base: "main",
     });
+    const label = c.setup?.label;
+    if (label) {
+      await target.api.call("labels.create", {
+        owner: target.org,
+        repo,
+        name: label,
+        color: "0e8a16",
+      });
+      await target.api.call("issues.labels.add", {
+        owner: target.org,
+        repo,
+        issue_number: pull.number,
+        labels: [label],
+      });
+    }
     return runOf(repo, "pull_request", sha);
   }
   const sha = await commit(work, workflow, c.id);

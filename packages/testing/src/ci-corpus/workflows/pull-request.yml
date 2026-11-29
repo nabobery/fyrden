@@ -1,7 +1,7 @@
 name: pull-request
 on:
   pull_request:
-    types: [opened]
+    types: [labeled]
 jobs:
   pr:
     runs-on: ubuntu-latest
@@ -9,4 +9,5 @@ jobs:
       - env:
           HEAD: ${{ github.head_ref }}
           BASE: ${{ github.base_ref }}
-        run: echo "refs $HEAD into $BASE"
+          ACTION: ${{ github.event.action }}
+        run: echo "refs $HEAD into $BASE on [$ACTION]"

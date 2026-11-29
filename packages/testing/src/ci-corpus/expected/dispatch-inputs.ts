@@ -40,7 +40,7 @@ export default {
     plan: { jobs: ["inputs"] },
     run: {
       conclusion: "success",
-      jobs: { inputs: { conclusion: "success", log: { has: ["inputs corpus true blue 1"] } } },
+      jobs: { inputs: { conclusion: "success", log: { has: ["inputs [corpus true blue 1]"] } } },
     },
   },
 } as const satisfies CorpusCase;

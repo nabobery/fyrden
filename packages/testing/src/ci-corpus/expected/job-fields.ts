@@ -1,5 +1,9 @@
 import type { CorpusCase } from "../types.js";
 
+// biome-ignore lint/suspicious/noTemplateCurlyInString: a workflow expression, as plain text
+const REGISTRY_USER = "${{ vars.REGISTRY_USER }}";
+// biome-ignore lint/suspicious/noTemplateCurlyInString: a workflow expression, as plain text
+const REGISTRY_PASSWORD = "${{ secrets.REGISTRY_PASSWORD }}";
 const TOKEN_SCOPES =
   "What a widened job token may do is not built yet; the parser models the scopes.";
 const LABELS =
@@ -40,5 +44,47 @@ export default {
   ],
   tiers: ["parse"],
   trigger: "push",
-  expect: { parse: "ok", plan: { jobs: ["fields"] } },
+  expect: {
+    parse: "ok",
+    model: {
+      permissions: {
+        kind: "scopes",
+        scopes: [
+          { scope: "actions", access: "read" },
+          { scope: "checks", access: "write" },
+          { scope: "contents", access: "read" },
+          { scope: "issues", access: "write" },
+          { scope: "pull-requests", access: "write" },
+          { scope: "statuses", access: "write" },
+        ],
+      },
+      jobs: [
+        {
+          runsOn: { kind: "literal", value: [{ value: "ubuntu-latest" }] },
+          permissions: { kind: "scopes", scopes: [{ scope: "contents", access: "read" }] },
+          container: {
+            credentials: {
+              username: { value: REGISTRY_USER },
+              password: { value: REGISTRY_PASSWORD },
+            },
+            ports: [{ value: "8080" }],
+            volumes: [{ value: "/tmp/corpus:/corpus" }],
+          },
+          services: [
+            {
+              id: { value: "store" },
+              credentials: {
+                username: { value: REGISTRY_USER },
+                password: { value: REGISTRY_PASSWORD },
+              },
+              ports: [{ value: "6379:6379" }],
+              volumes: [{ value: "/tmp/store:/data" }],
+              options: { value: '--health-cmd "redis-cli ping"' },
+            },
+          ],
+        },
+      ],
+    },
+    plan: { jobs: ["fields"] },
+  },
 } as const satisfies CorpusCase;

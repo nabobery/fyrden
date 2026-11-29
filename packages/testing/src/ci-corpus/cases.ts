@@ -117,6 +117,11 @@ export const ELSEWHERE: readonly ElsewhereProof[] = [
     tests: ["packages/domain/test/ci/cron.test.ts", "apps/api/test/ci-schedules.test.ts"],
     why: "When a cron fires is decided by the forge's schedule, before any runner.",
   },
+  {
+    ref: { feature: "on.pull_request.types" },
+    tests: ["packages/domain/test/ci/triggers.test.ts"],
+    why: "That an activity the workflow does not list starts no run is decided before any runner.",
+  },
   triggers(
     { feature: "on.pull_request_target" },
     "Which workflow and commit a pull_request_target run uses is decided before any runner.",

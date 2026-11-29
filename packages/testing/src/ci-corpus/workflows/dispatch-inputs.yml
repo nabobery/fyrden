@@ -25,4 +25,4 @@ jobs:
           FLAG: ${{ inputs.flag }}
           PICK: ${{ inputs.pick }}
           COUNT: ${{ inputs.count }}
-        run: echo "inputs $WORD $FLAG $PICK $COUNT"
+        run: echo "inputs [$WORD $FLAG $PICK $COUNT]"

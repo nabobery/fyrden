@@ -165,6 +165,10 @@ describe.each(parseCases.map((c) => [c.id, c] as const))("case %s", (_, c) => {
     );
   });
 
+  it.runIf(c.expect.model !== undefined)("models the fields it names", () => {
+    expect(workflowOf(c)).toMatchObject(c.expect.model as object);
+  });
+
   it.runIf(c.expect.plan !== undefined)("plans its jobs and matrix instances", () => {
     const workflow = workflowOf(c);
     const planned = planWorkflow(workflow);
