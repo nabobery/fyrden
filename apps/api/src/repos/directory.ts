@@ -571,7 +571,8 @@ export const actChain = (act: readonly string[] | undefined): string | null =>
 export const NOT_TRANSFERRING = `NOT EXISTS (SELECT 1 FROM repo_transfers
   WHERE repo_transfers.repo_id = repos.id AND repo_transfers.step NOT IN ('done', 'failed'))`;
 
-const TRANSFERRING = `SELECT EXISTS (SELECT 1 FROM repo_transfers
+/** Bound to the repository's id as ?1: whether a transfer is moving it. */
+export const TRANSFERRING = `SELECT EXISTS (SELECT 1 FROM repo_transfers
   WHERE repo_id = ?1 AND step NOT IN ('done', 'failed')) AS transferring`;
 
 /**
@@ -757,7 +758,7 @@ export async function settledRepo(
     /** A test seam: between the access decision and the second ownership read. */
     readonly afterAuthorize?: () => Promise<void>;
   },
-): Promise<RepoEntry> {
+): Promise<RepoEntry & { readonly lastTransfer: string | null }> {
   const { metrics, transferring } = options;
   const notFound = () =>
     new OperationError(404, "repo_not_found", `No repository ${owner}/${repo} was found.`);
@@ -780,7 +781,7 @@ export async function settledRepo(
   if (after || !now) throw after ?? notFound();
   if (options.sameName && now.nameGen !== entry.nameGen)
     throw new OperationError(409, "repo_transferring", transferring);
-  return { ...entry, visibility: now.visibility };
+  return { ...entry, visibility: now.visibility, lastTransfer: now.lastTransfer };
 }
 
 /**

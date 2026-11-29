@@ -143,6 +143,10 @@ import {
   stepReadModelRecoveryOperation,
 } from "../read-model/recovery-operations.js";
 import {
+  getRepoActionsAccessOperation,
+  setRepoActionsAccessOperation,
+} from "../repos/actions-access.js";
+import {
   compareCommitsOperation,
   getArchiveOperation,
   getBlameOperation,
@@ -616,6 +620,8 @@ export const handlers: Handlers = {
   "repos.actions.secrets.get": getRepoSecretOperation,
   "repos.actions.secrets.set": setRepoSecretOperation,
   "repos.actions.secrets.delete": deleteRepoSecretOperation,
+  "repos.actions.access.get": getRepoActionsAccessOperation,
+  "repos.actions.access.set": setRepoActionsAccessOperation,
   "repos.actions.organization_secrets.list": listRepoOrgSecretsOperation,
   "orgs.actions.secrets.public_key": getOrgSecretPublicKeyOperation,
   "orgs.actions.secrets.list": listOrgSecretsOperation,

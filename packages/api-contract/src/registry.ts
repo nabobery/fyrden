@@ -15,6 +15,7 @@ import {
   deleteWorkflowRunArtifact,
   dispatchWorkflow,
   forceCancelWorkflowRun,
+  getRepoActionsAccess,
   getWorkflowRun,
   getWorkflowRunArtifact,
   getWorkflowRunGraph,
@@ -27,6 +28,7 @@ import {
   listWorkflows,
   readJobLog,
   rerunWorkflowRun,
+  setRepoActionsAccess,
 } from "../ops/actions.js";
 import {
   createToken,
@@ -390,6 +392,8 @@ export const registry = defineRegistry([
   getRepoSecret,
   setRepoSecret,
   deleteRepoSecret,
+  getRepoActionsAccess,
+  setRepoActionsAccess,
   listRepoOrgSecrets,
   getOrgSecretPublicKey,
   listOrgSecrets,

@@ -152,7 +152,7 @@ export type UsersTokensListOutput = {
 export type UsersTokensCreateInput = {
   type?: "pat" | "git";
   /** Permissions it is limited to (and what they imply). Empty: your token's. */
-  scopes?: ("instance:admin" | "instance:read" | "repos:create" | "members:read" | "members:write" | "starring:read" | "starring:write" | "watching:read" | "watching:write" | "notifications:read" | "notifications:write" | "ssh_signing_keys:read" | "ssh_signing_keys:write" | "tokens:read" | "tokens:write" | "agents:read" | "agents:write" | "grants:read" | "grants:write" | "self_hosted_runners:read" | "self_hosted_runners:write" | "secrets:read" | "secrets:write" | "variables:read" | "variables:write" | "organization_secrets:read" | "organization_secrets:write" | "organization_variables:read" | "organization_variables:write" | "metadata:read" | "contents:read" | "contents:write" | "pull_requests:read" | "pull_requests:write" | "issues:read" | "issues:write" | "administration:write" | "repository_hooks:read" | "repository_hooks:write" | "statuses:read" | "statuses:write" | "actions:read" | "actions:write")[];
+  scopes?: ("instance:admin" | "instance:read" | "repos:create" | "members:read" | "members:write" | "starring:read" | "starring:write" | "watching:read" | "watching:write" | "notifications:read" | "notifications:write" | "ssh_signing_keys:read" | "ssh_signing_keys:write" | "tokens:read" | "tokens:write" | "agents:read" | "agents:write" | "grants:read" | "grants:write" | "self_hosted_runners:read" | "self_hosted_runners:write" | "secrets:read" | "secrets:write" | "variables:read" | "variables:write" | "organization_secrets:read" | "organization_secrets:write" | "organization_variables:read" | "organization_variables:write" | "metadata:read" | "contents:read" | "contents:write" | "pull_requests:read" | "pull_requests:write" | "issues:read" | "issues:write" | "administration:read" | "administration:write" | "repository_hooks:read" | "repository_hooks:write" | "statuses:read" | "statuses:write" | "actions:read" | "actions:write")[];
   expires_in_days?: number;
 };
 
@@ -217,7 +217,7 @@ export type AdminTokensCreateInput = {
   user_id: string;
   type?: "pat" | "git";
   /** Permissions the token is limited to (and what they imply). Empty: the user's full rights. */
-  scopes?: ("instance:admin" | "instance:read" | "repos:create" | "members:read" | "members:write" | "starring:read" | "starring:write" | "watching:read" | "watching:write" | "notifications:read" | "notifications:write" | "ssh_signing_keys:read" | "ssh_signing_keys:write" | "tokens:read" | "tokens:write" | "agents:read" | "agents:write" | "grants:read" | "grants:write" | "self_hosted_runners:read" | "self_hosted_runners:write" | "secrets:read" | "secrets:write" | "variables:read" | "variables:write" | "organization_secrets:read" | "organization_secrets:write" | "organization_variables:read" | "organization_variables:write" | "metadata:read" | "contents:read" | "contents:write" | "pull_requests:read" | "pull_requests:write" | "issues:read" | "issues:write" | "administration:write" | "repository_hooks:read" | "repository_hooks:write" | "statuses:read" | "statuses:write" | "actions:read" | "actions:write")[];
+  scopes?: ("instance:admin" | "instance:read" | "repos:create" | "members:read" | "members:write" | "starring:read" | "starring:write" | "watching:read" | "watching:write" | "notifications:read" | "notifications:write" | "ssh_signing_keys:read" | "ssh_signing_keys:write" | "tokens:read" | "tokens:write" | "agents:read" | "agents:write" | "grants:read" | "grants:write" | "self_hosted_runners:read" | "self_hosted_runners:write" | "secrets:read" | "secrets:write" | "variables:read" | "variables:write" | "organization_secrets:read" | "organization_secrets:write" | "organization_variables:read" | "organization_variables:write" | "metadata:read" | "contents:read" | "contents:write" | "pull_requests:read" | "pull_requests:write" | "issues:read" | "issues:write" | "administration:read" | "administration:write" | "repository_hooks:read" | "repository_hooks:write" | "statuses:read" | "statuses:write" | "actions:read" | "actions:write")[];
   expires_in_days?: number;
 };
 
@@ -373,7 +373,7 @@ export type AgentsTokensCreateInput = {
   agent: string;
   type?: "pat" | "git";
   /** Permissions the token is limited to (and what they imply), within your token's. Empty: your token's (for an unrestricted token, the agent's full rights, capped by its owner's). */
-  scopes?: ("instance:admin" | "instance:read" | "repos:create" | "members:read" | "members:write" | "starring:read" | "starring:write" | "watching:read" | "watching:write" | "notifications:read" | "notifications:write" | "ssh_signing_keys:read" | "ssh_signing_keys:write" | "tokens:read" | "tokens:write" | "agents:read" | "agents:write" | "grants:read" | "grants:write" | "self_hosted_runners:read" | "self_hosted_runners:write" | "secrets:read" | "secrets:write" | "variables:read" | "variables:write" | "organization_secrets:read" | "organization_secrets:write" | "organization_variables:read" | "organization_variables:write" | "metadata:read" | "contents:read" | "contents:write" | "pull_requests:read" | "pull_requests:write" | "issues:read" | "issues:write" | "administration:write" | "repository_hooks:read" | "repository_hooks:write" | "statuses:read" | "statuses:write" | "actions:read" | "actions:write")[];
+  scopes?: ("instance:admin" | "instance:read" | "repos:create" | "members:read" | "members:write" | "starring:read" | "starring:write" | "watching:read" | "watching:write" | "notifications:read" | "notifications:write" | "ssh_signing_keys:read" | "ssh_signing_keys:write" | "tokens:read" | "tokens:write" | "agents:read" | "agents:write" | "grants:read" | "grants:write" | "self_hosted_runners:read" | "self_hosted_runners:write" | "secrets:read" | "secrets:write" | "variables:read" | "variables:write" | "organization_secrets:read" | "organization_secrets:write" | "organization_variables:read" | "organization_variables:write" | "metadata:read" | "contents:read" | "contents:write" | "pull_requests:read" | "pull_requests:write" | "issues:read" | "issues:write" | "administration:read" | "administration:write" | "repository_hooks:read" | "repository_hooks:write" | "statuses:read" | "statuses:write" | "actions:read" | "actions:write")[];
   expires_in_days?: number;
 };
 
@@ -441,7 +441,7 @@ export type GrantsCreateInput = {
   /** The agent's handle. */
   agent: string;
   /** Permissions the agent may use for you (and what they imply). */
-  scopes: ("instance:admin" | "instance:read" | "repos:create" | "members:read" | "members:write" | "starring:read" | "starring:write" | "watching:read" | "watching:write" | "notifications:read" | "notifications:write" | "ssh_signing_keys:read" | "ssh_signing_keys:write" | "tokens:read" | "tokens:write" | "agents:read" | "agents:write" | "grants:read" | "grants:write" | "self_hosted_runners:read" | "self_hosted_runners:write" | "secrets:read" | "secrets:write" | "variables:read" | "variables:write" | "organization_secrets:read" | "organization_secrets:write" | "organization_variables:read" | "organization_variables:write" | "metadata:read" | "contents:read" | "contents:write" | "pull_requests:read" | "pull_requests:write" | "issues:read" | "issues:write" | "administration:write" | "repository_hooks:read" | "repository_hooks:write" | "statuses:read" | "statuses:write" | "actions:read" | "actions:write")[];
+  scopes: ("instance:admin" | "instance:read" | "repos:create" | "members:read" | "members:write" | "starring:read" | "starring:write" | "watching:read" | "watching:write" | "notifications:read" | "notifications:write" | "ssh_signing_keys:read" | "ssh_signing_keys:write" | "tokens:read" | "tokens:write" | "agents:read" | "agents:write" | "grants:read" | "grants:write" | "self_hosted_runners:read" | "self_hosted_runners:write" | "secrets:read" | "secrets:write" | "variables:read" | "variables:write" | "organization_secrets:read" | "organization_secrets:write" | "organization_variables:read" | "organization_variables:write" | "metadata:read" | "contents:read" | "contents:write" | "pull_requests:read" | "pull_requests:write" | "issues:read" | "issues:write" | "administration:read" | "administration:write" | "repository_hooks:read" | "repository_hooks:write" | "statuses:read" | "statuses:write" | "actions:read" | "actions:write")[];
   /** `owner/name` of each repository it is limited to; every one you can reach when absent. */
   repositories?: string[];
   expires_in_days?: number;
@@ -1925,6 +1925,33 @@ export type ReposActionsSecretsDeleteInput = {
 
 /** Output of `repos.actions.secrets.delete`. */
 export type ReposActionsSecretsDeleteOutput = null;
+
+/** Input of `repos.actions.access.get`: Get the level of access for workflows outside of the repository. */
+export type ReposActionsAccessGetInput = {
+  /** The owner's handle. */
+  owner: string;
+  /** The repository's name. */
+  repo: string;
+};
+
+/** Output of `repos.actions.access.get`. */
+export type ReposActionsAccessGetOutput = {
+  /** `none`: only the repository itself; `user`: the owning user's repositories; `organization`: the organization's repositories. `user` fits only a user's repository and `organization` only an organization's. GitHub's `enterprise` does not exist on Fyrden. */
+  access_level: "none" | "user" | "organization";
+};
+
+/** Input of `repos.actions.access.set`: Set the level of access for workflows outside of the repository. */
+export type ReposActionsAccessSetInput = {
+  /** The owner's handle. */
+  owner: string;
+  /** The repository's name. */
+  repo: string;
+  /** `none`: only the repository itself; `user`: the owning user's repositories; `organization`: the organization's repositories. `user` fits only a user's repository and `organization` only an organization's. GitHub's `enterprise` does not exist on Fyrden. */
+  access_level: "none" | "user" | "organization";
+};
+
+/** Output of `repos.actions.access.set`. */
+export type ReposActionsAccessSetOutput = null;
 
 /** Input of `repos.actions.organization_secrets.list`: List repository organization secrets. */
 export type ReposActionsOrganizationSecretsListInput = {
@@ -10488,6 +10515,8 @@ export const OPERATIONS = {
   "repos.actions.secrets.get": { method: "GET", path: "/repos/{owner}/{repo}/actions/secrets/{secret_name}", pathParams: ["owner","repo","secret_name"], idempotent: false },
   "repos.actions.secrets.set": { method: "PUT", path: "/repos/{owner}/{repo}/actions/secrets/{secret_name}", pathParams: ["owner","repo","secret_name"], idempotent: true, noContent: [201,204] },
   "repos.actions.secrets.delete": { method: "DELETE", path: "/repos/{owner}/{repo}/actions/secrets/{secret_name}", pathParams: ["owner","repo","secret_name"], idempotent: true, noContent: [204] },
+  "repos.actions.access.get": { method: "GET", path: "/repos/{owner}/{repo}/actions/permissions/access", pathParams: ["owner","repo"], idempotent: false },
+  "repos.actions.access.set": { method: "PUT", path: "/repos/{owner}/{repo}/actions/permissions/access", pathParams: ["owner","repo"], idempotent: true, noContent: [204] },
   "repos.actions.organization_secrets.list": { method: "GET", path: "/repos/{owner}/{repo}/actions/organization-secrets", pathParams: ["owner","repo"], idempotent: false },
   "orgs.actions.secrets.public_key": { method: "GET", path: "/orgs/{org}/actions/secrets/public-key", pathParams: ["org"], idempotent: false },
   "orgs.actions.secrets.list": { method: "GET", path: "/orgs/{org}/actions/secrets", pathParams: ["org"], idempotent: false },
@@ -10845,6 +10874,10 @@ export interface Operations {
   "repos.actions.secrets.set": { input: ReposActionsSecretsSetInput; output: ReposActionsSecretsSetOutput };
   /** Delete a repository secret. Deletes a secret of the repository. Repository administrators only (GitHub also lets Write; Fyrden does not). 409 `repo_transferring` while a transfer moves the repository. */
   "repos.actions.secrets.delete": { input: ReposActionsSecretsDeleteInput; output: ReposActionsSecretsDeleteOutput };
+  /** Get the level of access for workflows outside of the repository. The level of access GitHub names for workflows outside the repository: which other repositories of the same owner may use its actions and reusable workflows. Fyrden stores it, but does not resolve actions from this forge yet: every `uses: owner/repo@ref` still goes to the runner's default action host (github.com unless the runner sets a mirror). A transfer resets it to `none`. Repository administrators only. 409 `repo_transferring` while a transfer moves the repository; a transfer that completes after the request was authorized can instead answer 404 `repo_not_found`: look the repository up again. Takes the `administration:read` permission. */
+  "repos.actions.access.get": { input: ReposActionsAccessGetInput; output: ReposActionsAccessGetOutput };
+  /** Set the level of access for workflows outside of the repository. The level of access GitHub names for workflows outside the repository: which other repositories of the same owner may use its actions and reusable workflows. Fyrden stores it, but does not resolve actions from this forge yet: every `uses: owner/repo@ref` still goes to the runner's default action host (github.com unless the runner sets a mirror). A transfer resets it to `none`. Repository administrators only. 422 `invalid_access_level` when the level does not fit the owner; 409 `repo_transferring` while a transfer moves the repository; a transfer that completes after the request was authorized can instead answer 404 `repo_not_found`. Either way, look the repository up again and retry, with a new `Idempotency-Key` if the request had one: the same key answers the refusal again. Takes the `administration:write` permission. */
+  "repos.actions.access.set": { input: ReposActionsAccessSetInput; output: ReposActionsAccessSetOutput };
   /** List repository organization secrets. The organization's secrets that reach the repository, by name: names and times, never values. A run takes the first 100 of them by name, under the repository's own of the same name. A user's repository has none. Repository administrators only (GitHub also lets Write; Fyrden does not). 409 `repo_transferring` while a transfer moves the repository. */
   "repos.actions.organization_secrets.list": { input: ReposActionsOrganizationSecretsListInput; output: ReposActionsOrganizationSecretsListOutput };
   /** Get an organization public key. The public key to seal the organization's secret values for. Organization owners only. A user's namespace has none: its handle answers 404 `not_an_org`. 503 `ci_key_unavailable` while the server's CI key is missing or misconfigured. */

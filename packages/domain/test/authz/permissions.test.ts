@@ -86,6 +86,17 @@ describe("scopesAllow", () => {
     expect(scopesAllow(["metadata:read"], "contents:read")).toBe(false);
   });
 
+  it("lets administration:write read the settings it changes, as GitHub's Administration permission does", () => {
+    expect(scopesAllow(["administration:write"], "administration:read")).toBe(true);
+    expect(scopesAllow(["administration:read"], "administration:write")).toBe(false);
+    expect(scopesAllow(["administration:read"], "contents:read")).toBe(false);
+    expect(permissionDef("administration:read")).toMatchObject({
+      resource: "repo",
+      minRole: "admin",
+    });
+    expect(PERMISSIONS["administration:read"].writes).toBe(false);
+  });
+
   it("keeps commit statuses apart from contents, as GitHub's fine-grained tokens do", () => {
     expect(scopesAllow(["statuses:write"], "statuses:read")).toBe(true);
     expect(scopesAllow(["statuses:write"], "metadata:read")).toBe(true);

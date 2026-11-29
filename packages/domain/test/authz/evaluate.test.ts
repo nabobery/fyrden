@@ -55,6 +55,7 @@ describe("evaluate: roles", () => {
     expect(allowed("maintain").sort()).toEqual(writes);
     expect(allowed("admin").sort()).toEqual(
       [
+        "administration:read",
         "administration:write",
         "repository_hooks:read",
         "repository_hooks:write",

@@ -1,4 +1,4 @@
-import { HANDLE_SHAPE, MAX_HANDLE_LENGTH } from "@fyrden/domain";
+import { ACTIONS_ACCESS_LEVELS, HANDLE_SHAPE, MAX_HANDLE_LENGTH } from "@fyrden/domain";
 import { z } from "zod";
 import { defineOperation, NoContent } from "../src/op.js";
 import { REPO_NAME_PATTERN } from "./repos.js";
@@ -861,6 +861,57 @@ export const dispatchWorkflow = defineOperation({
     tool: "dispatch_workflow",
     title: "Run a workflow",
     description: "Run a workflow that has a workflow_dispatch trigger, with inputs.",
+    readOnly: false,
+  },
+});
+
+const AccessLevel = z
+  .enum(ACTIONS_ACCESS_LEVELS)
+  .describe(
+    "`none`: only the repository itself; `user`: the owning user's repositories; `organization`: the organization's repositories. `user` fits only a user's repository and `organization` only an organization's. GitHub's `enterprise` does not exist on Fyrden.",
+  );
+const ACCESS_SCOPE =
+  "The level of access GitHub names for workflows outside the repository: which other repositories of the same owner may use its actions and reusable workflows. Fyrden stores it, but does not resolve actions from this forge yet: every `uses: owner/repo@ref` still goes to the runner's default action host (github.com unless the runner sets a mirror). A transfer resets it to `none`. Repository administrators only.";
+
+export const getRepoActionsAccess = defineOperation({
+  id: "repos.actions.access.get",
+  method: "GET",
+  path: "/repos/{owner}/{repo}/actions/permissions/access",
+  summary: "Get the level of access for workflows outside of the repository",
+  description: `${ACCESS_SCOPE} 409 \`repo_transferring\` while a transfer moves the repository; a transfer that completes after the request was authorized can instead answer 404 \`repo_not_found\`: look the repository up again. Takes the \`administration:read\` permission.`,
+  input: z.object(RepoInput),
+  output: z.object({ access_level: AccessLevel }),
+  permission: "administration:read",
+  principals: ["user", "agent"],
+  rateLimit: "read",
+  idempotency: "none",
+  mcp: {
+    tool: "get_repo_actions_access",
+    title: "Get who may use a repository's actions",
+    description:
+      "Read a repository's stored level of access for workflows outside it (none, user or organization).",
+    readOnly: true,
+  },
+});
+
+export const setRepoActionsAccess = defineOperation({
+  id: "repos.actions.access.set",
+  method: "PUT",
+  path: "/repos/{owner}/{repo}/actions/permissions/access",
+  summary: "Set the level of access for workflows outside of the repository",
+  description: `${ACCESS_SCOPE} 422 \`invalid_access_level\` when the level does not fit the owner; 409 \`repo_transferring\` while a transfer moves the repository; a transfer that completes after the request was authorized can instead answer 404 \`repo_not_found\`. Either way, look the repository up again and retry, with a new \`Idempotency-Key\` if the request had one: the same key answers the refusal again. Takes the \`administration:write\` permission.`,
+  input: z.object({ ...RepoInput, access_level: AccessLevel }),
+  output: NoContent,
+  successStatus: 204,
+  permission: "administration:write",
+  principals: ["user", "agent"],
+  rateLimit: "write",
+  idempotency: "key",
+  mcp: {
+    tool: "set_repo_actions_access",
+    title: "Set who may use a repository's actions",
+    description:
+      "Store a repository's level of access for workflows outside it (none, user or organization); actions are not resolved from this forge yet.",
     readOnly: false,
   },
 });

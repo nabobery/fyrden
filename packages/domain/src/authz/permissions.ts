@@ -362,12 +362,20 @@ export const PERMISSIONS = {
     implies: ["issues:read"],
     writes: true,
   },
+  "administration:read": {
+    resource: "repo",
+    minRole: "admin",
+    summary: "Read the repository's settings, such as who may use its actions.",
+    principals: PRINCIPAL_TYPES,
+    implies: ["metadata:read"],
+    writes: false,
+  },
   "administration:write": {
     resource: "repo",
     minRole: "admin",
     summary: "Change settings, visibility and access; delete or transfer the repository.",
     principals: PRINCIPAL_TYPES,
-    implies: ["metadata:read"],
+    implies: ["administration:read"],
     writes: true,
   },
   "repository_hooks:read": {

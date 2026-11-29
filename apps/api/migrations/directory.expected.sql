@@ -760,7 +760,8 @@ CREATE TABLE repos (
   expires_at INTEGER,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
-, name_gen INTEGER NOT NULL DEFAULT 0, parent_id TEXT, is_template INTEGER NOT NULL DEFAULT 0 CHECK (is_template IN (0, 1)), generating_since INTEGER, created_by TEXT) STRICT;
+, name_gen INTEGER NOT NULL DEFAULT 0, parent_id TEXT, is_template INTEGER NOT NULL DEFAULT 0 CHECK (is_template IN (0, 1)), generating_since INTEGER, created_by TEXT, actions_access TEXT NOT NULL DEFAULT 'none'
+  CHECK (actions_access IN ('none', 'user', 'organization'))) STRICT;
 
 -- table revocation_targets
 CREATE TABLE revocation_targets (
@@ -1252,6 +1253,16 @@ WHEN (NEW.lifecycle <> 'active' AND NEW.disabled_at IS NULL)
   OR (NEW.type = 'user' AND NEW.lifecycle = 'active' AND NEW.disabled_at IS NOT NULL)
 BEGIN
   SELECT RAISE(ABORT, 'a principal''s lifecycle and disabled_at disagree');
+END;
+
+-- trigger repos_actions_access_owner
+CREATE TRIGGER repos_actions_access_owner AFTER UPDATE OF owner_id ON repos
+WHEN NEW.owner_id IS NOT OLD.owner_id AND NEW.actions_access <> 'none'
+BEGIN
+  INSERT INTO audit_log (at, action, target_id, details)
+  VALUES (NEW.updated_at, 'repo.actions_access', NEW.id,
+    json_object('from', NEW.actions_access, 'to', 'none', 'reason', 'transfer'));
+  UPDATE repos SET actions_access = 'none' WHERE id = NEW.id;
 END;
 
 -- trigger sessions_revoked
