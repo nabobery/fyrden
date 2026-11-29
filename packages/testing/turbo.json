@@ -8,6 +8,12 @@
     "test": {
       "inputs": [
         "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/.coderabbit.yaml",
+        "$TURBO_ROOT$/.coderabbit/**/*.md",
+        "$TURBO_ROOT$/SECURITY.md",
+        "$TURBO_ROOT$/CONTRIBUTING.md",
+        "$TURBO_ROOT$/docs/testing.md",
+        "$TURBO_ROOT$/docs/operations/*.md",
         "$TURBO_ROOT$/apps/*/package.json",
         "$TURBO_ROOT$/packages/*/package.json",
         "$TURBO_ROOT$/tools/*/package.json",
@@ -27,6 +33,12 @@
     "test:coverage": {
       "inputs": [
         "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/.coderabbit.yaml",
+        "$TURBO_ROOT$/.coderabbit/**/*.md",
+        "$TURBO_ROOT$/SECURITY.md",
+        "$TURBO_ROOT$/CONTRIBUTING.md",
+        "$TURBO_ROOT$/docs/testing.md",
+        "$TURBO_ROOT$/docs/operations/*.md",
         "$TURBO_ROOT$/apps/*/package.json",
         "$TURBO_ROOT$/packages/*/package.json",
         "$TURBO_ROOT$/tools/*/package.json",
