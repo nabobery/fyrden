@@ -1964,4 +1964,14 @@ export const repoSchema: readonly DoMigration[] = [
       ALTER TABLE check_summaries ADD COLUMN output TEXT CHECK (output IS NULL OR json_valid(output));
     `,
   },
+  {
+    version: 58,
+    // The days a run is kept after its latest attempt completed, as its run object reports
+    // them (fixed for the run); null for a run from before: the deployment's value.
+    name: "ci_run_retention",
+    sql: `
+      ALTER TABLE ci_runs ADD COLUMN retention_days INTEGER
+        CHECK (retention_days IS NULL OR retention_days BETWEEN 7 AND 400);
+    `,
+  },
 ];

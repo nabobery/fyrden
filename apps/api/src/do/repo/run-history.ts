@@ -1,5 +1,11 @@
 import { isUlid, type RepoGitStorage } from "@fyrden/adapters-cloudflare/git";
-import { isFullSha, ulid } from "@fyrden/domain";
+import {
+  isFullSha,
+  keptRetentionDays,
+  MAX_RETENTION_DAYS,
+  MIN_RETENTION_DAYS,
+  ulid,
+} from "@fyrden/domain";
 import {
   type AttemptConclusion,
   INSTANCE_CONCLUSIONS,
@@ -18,6 +24,8 @@ import {
 } from "@fyrden/domain/ci";
 import { captureWorkflowJob, captureWorkflowRun } from "../../webhooks/ci-captures.js";
 import type { RepoEvents } from "./events.js";
+
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 /*
  * The repository's record of its CI runs' states (`ci_runs`). A run's
@@ -49,6 +57,13 @@ export interface RunReport extends RunFacts {
   readonly updatedAt: number;
   readonly startedAt: number | null;
   readonly completedAt: number | null;
+  /**
+   * The days the run is kept after its latest attempt completed, as its
+   * trigger read them; fixed for the run. Null for a run from before runs
+   * kept one, absent from a run object of an earlier version: the
+   * deployment's value applies.
+   */
+  readonly retentionDays?: number | null;
 }
 
 export interface AttemptEnd {
@@ -112,6 +127,7 @@ type RunRow = {
   completed_at: number | null;
   summary: string | null;
   told: string | null;
+  retention_days: number | null;
 };
 
 /** What `ci_runs.summary` holds: shown, never read by a filter. */
@@ -180,8 +196,8 @@ export class RunHistory {
   constructor(
     private readonly git: RepoGitStorage,
     private readonly events: Pick<RepoEvents, "emitToHooks">,
-    /** How long a run is kept after it completed: past it, it is answered as no run. */
-    private readonly retentionMs: () => number,
+    /** The deployment's run retention in days now: it caps every run's own. */
+    private readonly deploymentDays: () => number,
     private readonly inBetweenCap: () => number | null,
   ) {}
 
@@ -295,6 +311,12 @@ export class RunHistory {
     const toldText = JSON.stringify(told);
     if (seq <= held.state_seq) {
       if (toldText !== JSON.stringify(toldOf(held))) this.#writeTold(report.runId, told);
+      if (typeof report.retentionDays === "number")
+        this.#count(
+          "UPDATE ci_runs SET retention_days = ? WHERE run_id = ? AND retention_days IS NULL",
+          report.retentionDays,
+          report.runId,
+        );
       return false;
     }
     const summary: Summary = {
@@ -310,7 +332,8 @@ export class RunHistory {
     };
     this.#count(
       `UPDATE ci_runs SET state_seq = ?1, status = ?2, conclusion = ?3, event = ?4, actor_id = ?5,
-         head_branch = ?6, completed_at = ?7, summary = ?8, created_at = ?9, told = ?11
+         head_branch = ?6, completed_at = ?7, summary = ?8, created_at = ?9, told = ?11,
+         retention_days = coalesce(retention_days, ?12)
        WHERE run_id = ?10`,
       seq,
       report.phase,
@@ -323,6 +346,7 @@ export class RunHistory {
       report.createdAt,
       report.runId,
       toldText,
+      report.retentionDays ?? null,
     );
     return true;
   }
@@ -416,10 +440,18 @@ export class RunHistory {
     return undefined;
   }
 
-  /** Whether a run's retention has ended, so that it is answered as no run while it is retired. */
+  /**
+   * Whether a run's retention has ended, so that it is answered as no run
+   * while it is retired: its own days, capped by the deployment's now, as
+   * its run object counts them (never a reported expiry, which a lowered
+   * deployment value would leave stale).
+   */
   #expiry(): (row: RunRow) => boolean {
-    const since = this.git.context.now() - this.retentionMs();
-    return (row) => row.completed_at !== null && row.completed_at <= since;
+    const now = this.git.context.now();
+    const deployment = this.deploymentDays();
+    return (row) =>
+      row.completed_at !== null &&
+      row.completed_at + keptRetentionDays(row.retention_days, deployment) * DAY_MS <= now;
   }
 }
 
@@ -517,6 +549,13 @@ export function validRunReport(report: RunReport): RunReport {
   if ((report.phase === "completed") !== (report.conclusion !== null)) fail("conclusion");
   if (report.conclusion !== null && !CONCLUSIONS.includes(report.conclusion)) fail("conclusion");
   if ((report.phase === "completed") !== (report.completedAt !== null)) fail("completedAt");
+  const days = report.retentionDays;
+  if (
+    days !== undefined &&
+    days !== null &&
+    !(Number.isSafeInteger(days) && days >= MIN_RETENTION_DAYS && days <= MAX_RETENTION_DAYS)
+  )
+    fail("retentionDays");
   return report;
 }
 
@@ -533,6 +572,7 @@ function reportOf(row: RunRow): RunReport {
     phase: row.status as RunPhase,
     conclusion: row.conclusion,
     completedAt: row.completed_at,
+    retentionDays: row.retention_days,
     ...summary,
   };
 }

@@ -345,6 +345,7 @@ describe("a trigger event recorded before its repository moved to another accoun
               asked.push(repoId);
               return env.ORG.getByName(name).ciVariablesFor(repoId);
             },
+            ciRetentionFor: (repoId: string) => env.ORG.getByName(name).ciRetentionFor(repoId),
           }),
         } as unknown as typeof env.ORG,
       };

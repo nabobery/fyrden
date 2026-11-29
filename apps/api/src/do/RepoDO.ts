@@ -341,7 +341,7 @@ import {
   type WebhookBlobsRead,
 } from "./repo/webhook-blobs.js";
 import type { WriteContext, WriteRefusal } from "./repo/write-context.js";
-import { runRetentionMs } from "./run/retention.js";
+import { runRetentionDays } from "./run/retention.js";
 import { repoSchema } from "./schema/repo.js";
 
 /**
@@ -751,6 +751,7 @@ export class RepoDO extends MigratingDO {
       resumeSchedules: () => this.ciSchedules.resume(),
       refreshAccess: () => this.acl.pullForWrite(),
       origin: () => publicOrigin(this.env),
+      deploymentRetentionDays: () => this.#deploymentRetentionDays(),
       log: () => this.#log(),
     });
     this.ciTriggers.bindings = { RUN: env.RUN, DIRECTORY: env.DIRECTORY, ORG: env.ORG };
@@ -760,7 +761,7 @@ export class RepoDO extends MigratingDO {
     this.runs = new RunHistory(
       this.git,
       this.events,
-      () => runRetentionMs(this.env, (m) => this.#log().warn(m)),
+      () => this.#deploymentRetentionDays(),
       () => (workersPlan(ciEnv(this.env)) === "paid" ? null : IN_BETWEEN_CAP),
     );
     this.checks = new RepoChecks({
@@ -4002,6 +4003,10 @@ export class RepoDO extends MigratingDO {
       .exec<{ sha: string }>("SELECT DISTINCT sha FROM ci_runs")
       .toArray()
       .map((row) => oidFromHex(row.sha) as Oid);
+  }
+
+  #deploymentRetentionDays(): number {
+    return runRetentionDays(this.env, (m) => this.#log().warn(m));
   }
 
   /**

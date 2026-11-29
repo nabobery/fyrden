@@ -111,6 +111,19 @@ export interface RunPolicy {
 
 const MIN = 60_000;
 
+/**
+ * How long run `run` is kept after its latest attempt completed: the days
+ * its trigger read, never more than the deployment's value now
+ * (`policy.retentionMs`); that value for a run from before runs kept one.
+ */
+export function keptRetentionMs(
+  run: Pick<RunRow, "retention_days"> | undefined,
+  policy: Pick<RunPolicy, "retentionMs">,
+): number {
+  const days = run?.retention_days ?? null;
+  return days === null ? policy.retentionMs : Math.min(days * 24 * 60 * MIN, policy.retentionMs);
+}
+
 export const RUN_DEFAULTS: RunPolicy = {
   queueTimeoutMs: 24 * 60 * MIN,
   cancelGraceMs: 2 * MIN,
@@ -185,6 +198,8 @@ export interface RunRow {
   owner_id: string | null;
   repo_epoch: number | null;
   next_artifact: number;
+  /** The days the run is kept, as its spec gave them; null for a run from before runs kept one. */
+  retention_days: number | null;
 }
 
 export interface AttemptRow {
@@ -1044,7 +1059,7 @@ export class RunEngine {
     this.#tellRepository();
     this.#ensure("run_sweep", RUN_JOB.sweep, this.host.policy.sweepMs);
     // The run's weekly check retires it at its expiry, not up to a week later.
-    this.#ensure("run_reconcile", RUN_JOB.reconcile, this.host.policy.retentionMs);
+    this.#ensure("run_reconcile", RUN_JOB.reconcile, keptRetentionMs(this.run(), this.host.policy));
   }
 
   // ---------------------------------------------------------------- cancellation
