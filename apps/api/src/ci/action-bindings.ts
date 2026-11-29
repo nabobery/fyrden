@@ -207,8 +207,8 @@ export function forgeActionsSettings(env: object): { bind: boolean; deliver: boo
 /**
  * Where a job's short-form pairs resolve for this offer: `wait` when one may be delivered only
  * by a runner limited to the run's repository alone and this runner is not. Without the
- * runner's `origin` no forge URL can be written: a pair that would resolve on this forge is
- * unavailable, never sent to github.com, and nothing new is bound.
+ * runner's `origin` no forge URL can be written: nothing is bound, a pair bound to a repository
+ * here is `no_origin`, and an unbound pair goes to github.com unbound, as with new bindings off.
  */
 export async function resolveActions(
   env: Env,

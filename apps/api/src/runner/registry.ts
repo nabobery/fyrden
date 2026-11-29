@@ -1028,8 +1028,11 @@ export async function releaseClaim(
     now: number;
     accountId: string;
     notBefore?: number;
-    /** Its run refused it for a runner not limited to its repository alone: only one that is may claim it. */
-    dedicatedRunner?: boolean;
+    /**
+     * Its run refused it for a runner not limited to its repository alone: until then (the run's
+     * deadline), only one that is may claim it.
+     */
+    dedicatedUntil?: number;
   },
   metrics?: Metrics,
 ): Promise<void> {
@@ -1037,9 +1040,10 @@ export async function releaseClaim(
   // ?1 the pending row, ?2 this claim's nonce, ?3 the task row, ?4 when it may be claimed again.
   const held = `id = ?1 AND claim_nonce = ?2
     AND EXISTS (SELECT 1 FROM ci_tasks WHERE id = ?3 AND task IS NULL AND superseded_at IS NOT NULL)`;
-  const hold = `CASE WHEN ${claim.dedicatedRunner ? STILL_UNSHARED : "0"}
-    THEN max(coalesce(dedicated_until, 0), ${claim.now + DEDICATED_RUNNER_HOLD_MS})
-    ELSE dedicated_until END`;
+  const hold =
+    claim.dedicatedUntil === undefined
+      ? "dedicated_until"
+      : `CASE WHEN ${STILL_UNSHARED} THEN ${Math.trunc(claim.dedicatedUntil)} ELSE dedicated_until END`;
   const kept = PENDING_COLUMNS.map((c) =>
     c === "claim_until"
       ? "?4"
@@ -1078,7 +1082,7 @@ export async function releaseClaim(
         "UPDATE ci_dispatch SET tasks_version = tasks_version + 1 WHERE account_id = ? AND changes() > 0",
       )
       .bind(claim.accountId),
-    ...(claim.dedicatedRunner
+    ...(claim.dedicatedUntil !== undefined
       ? [
           db
             .prepare(
@@ -1086,7 +1090,7 @@ export async function releaseClaim(
                WHERE account_id = ?1 AND EXISTS (SELECT 1 FROM ci_pending_jobs
                  WHERE id = ?3 AND dedicated_until = ?2)`,
             )
-            .bind(claim.accountId, claim.now + DEDICATED_RUNNER_HOLD_MS, claim.pendingId),
+            .bind(claim.accountId, claim.dedicatedUntil, claim.pendingId),
         ]
       : []),
   ]);
@@ -1103,14 +1107,22 @@ const STILL_UNSHARED = `EXISTS (SELECT 1 FROM repos sr WHERE sr.id = ci_pending_
 
 /**
  * A re-offer its run refused for a runner not limited to the job's repository
- * alone: the offer is superseded and the job held for such a runner, both only
- * while the offer is unrecorded (one recorded by another poll meanwhile is that
- * poll's answer). No claim is released: the offer's lapses on its own, so a
+ * alone: the offer is superseded while it is unrecorded (one recorded by another
+ * poll meanwhile is that poll's answer), and the job held for such a runner only
+ * by the refusal that superseded it, so a repeated refusal changes no hold. No claim is released: the offer's lapses on its own, so a
  * claim another runner made since is never touched. One batch.
  */
 export async function refuseForRunnerScope(
   db: D1Database,
-  offer: { taskId: number; runId: string; jobId: number; accountId: string; now: number },
+  offer: {
+    taskId: number;
+    runId: string;
+    jobId: number;
+    accountId: string;
+    now: number;
+    /** The run's deadline for the hold. */
+    heldUntil: number;
+  },
   metrics?: Metrics,
 ): Promise<void> {
   count(metrics, "runner_dedicated_mark");
@@ -1124,12 +1136,11 @@ export async function refuseForRunnerScope(
     db
       .prepare(
         `UPDATE ci_pending_jobs SET dedicated_until = ?4
-         WHERE run_id = ?1 AND job_id = ?2 AND ${STILL_UNSHARED}
-           AND EXISTS (SELECT 1 FROM ci_tasks WHERE id = ?3 AND task IS NULL
-             AND superseded_at IS NOT NULL)`,
+         WHERE changes() > 0 AND run_id = ?1 AND job_id = ?2 AND account_id = ?5
+           AND ${STILL_UNSHARED}`,
       )
-      .bind(offer.runId, offer.jobId, offer.taskId, offer.now + DEDICATED_RUNNER_HOLD_MS),
-    db.prepare(HOLD_UNTIL_SQL).bind(offer.accountId, offer.now + DEDICATED_RUNNER_HOLD_MS),
+      .bind(offer.runId, offer.jobId, offer.taskId, offer.heldUntil, offer.accountId),
+    db.prepare(HOLD_UNTIL_SQL).bind(offer.accountId, offer.heldUntil),
   ]);
 }
 

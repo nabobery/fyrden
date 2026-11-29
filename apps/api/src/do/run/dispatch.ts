@@ -82,9 +82,6 @@ export type AssignTaskAnswer =
        * `secrets_unreachable`: the repository's account object did not answer for the job's
        * secrets, or the run object had no memory to read them now: refused before anything is
        * assigned or minted; the offer stands, to be made again.
-       * `action_runner_scope`: a forge action of the job may be read by its own repository alone,
-       * so only a runner limited to that repository may take it: refused before anything is
-       * assigned or minted, and the job waits for such a runner.
        * `secrets_undeliverable`: a re-offer (its task recorded in the directory, or a token minted
        * for it) whose secrets no longer open or no longer fit the job's mask budget: an earlier
        * answer may be running, so the job is not failed; nothing is minted, the offer and its
@@ -103,8 +100,17 @@ export type AssignTaskAnswer =
         | "ci_key_unavailable"
         | "masks_unreadable"
         | "secrets_unreachable"
-        | "secrets_undeliverable"
-        | "action_runner_scope";
+        | "secrets_undeliverable";
+    }
+  | {
+      /**
+       * A forge action of the job may be read by its own repository alone, so only a runner
+       * limited to that repository may take it: refused before anything is assigned or minted.
+       * The job is held for such a runner until `heldUntil` (Unix ms), the deadline its run
+       * stored, which the directory takes as it is.
+       */
+      readonly refused: "action_runner_scope";
+      readonly heldUntil: number;
     };
 
 /** What `reportTask` answers: an encoded UpdateTaskResponse, or a Connect error. */
@@ -197,8 +203,8 @@ export interface DispatchHost {
   ): { readonly found: true; readonly actions: TaskActions } | { readonly found: false };
   /** The job's short-form action pairs; none for an unknown job. */
   actionPairs(jobId: number): ActionPair[];
-  /** The job waits for a runner limited to its repository alone. */
-  waitForDedicatedRunner(jobId: number): void;
+  /** The job waits for a runner limited to its repository alone, until the deadline returned. */
+  waitForDedicatedRunner(jobId: number): number;
   taskLive(ref: TaskRef): boolean;
   updateTask(ref: TaskRef, steps?: string | null): TaskAnswer<{ cancel: boolean }>;
   completeTask(
@@ -464,12 +470,12 @@ export class RunDispatch {
           host.actionPairs(jobId),
         );
         if (resolution === "wait") {
-          host.waitForDedicatedRunner(jobId);
+          const heldUntil = host.waitForDedicatedRunner(jobId);
           host.log.info("task refused: its forge action needs a runner limited to its repository", {
             taskId: wireId,
             runnerId,
           });
-          return { refused: "action_runner_scope" };
+          return { refused: "action_runner_scope", heldUntil };
         }
         resolved = resolution;
       }

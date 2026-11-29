@@ -186,6 +186,7 @@ export async function dispatchTask(
           jobId: offered.jobId,
           accountId: runner.accountId,
           now: clock(),
+          heldUntil: assigned.heldUntil,
         },
         call.metrics,
       );
@@ -306,7 +307,12 @@ export async function dispatchTask(
       await dispatchHooks.beforeDedicatedMark?.();
       await releaseClaim(
         db,
-        { ...claimed, now: clock(), accountId: runner.accountId, dedicatedRunner: true },
+        {
+          ...claimed,
+          now: clock(),
+          accountId: runner.accountId,
+          dedicatedUntil: assigned.heldUntil,
+        },
         call.metrics,
       );
       continue;

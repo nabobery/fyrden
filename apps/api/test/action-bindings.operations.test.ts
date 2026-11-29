@@ -6,7 +6,7 @@ import { uniqueId } from "@fyrden/testing";
 import { afterEach, describe, expect, it } from "vitest";
 import { actionsAccessHooks } from "../src/repos/actions-access.js";
 import { api, json, user } from "./helpers/api.js";
-import { type OrgFixture, orgRepo } from "./helpers/runners.js";
+import { type OrgFixture, orgRepo, siblingRepo } from "./helpers/runners.js";
 
 afterEach(() => {
   delete actionsAccessHooks.afterAuthorize;
@@ -71,6 +71,25 @@ describe("repos.actions.bindings", () => {
         ].sort((a, b) => (a.owner < b.owner ? -1 : 1)),
       },
     });
+  });
+
+  it("names no deleted repository a binding holds", async () => {
+    const f = await orgRepo();
+    const removed = await siblingRepo(f);
+    await env.DIRECTORY.prepare("UPDATE repos SET state = 'deleted' WHERE id = ?")
+      .bind(removed.repo.id)
+      .run();
+    await bind(f.repo.id, f.org.login, removed.repo.name, removed.repo.id, 6);
+    const listed = await json<{ bindings: unknown[] }>(api("GET", path(f), f.owner.token));
+    expect(listed.body.bindings).toEqual([
+      {
+        owner: f.org.login,
+        name: removed.repo.name,
+        source: "unavailable",
+        repository_id: null,
+        bound_at: 6,
+      },
+    ]);
   });
 
   it("names no repository a binding holds outside the repository's account", async () => {

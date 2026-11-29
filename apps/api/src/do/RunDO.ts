@@ -1504,14 +1504,16 @@ export class RunDO extends MigratingDO {
    * its forge action is readable by that repository only. Held for `DEDICATED_RUNNER_HOLD_MS`
    * (its pending row and reservation honour it until then), and noted until it is assigned.
    */
-  waitForDedicatedRunner(jobId: number): void {
+  waitForDedicatedRunner(jobId: number): number {
+    const until = this.context.now() + DEDICATED_RUNNER_HOLD_MS;
     this.#tx(() =>
       this.engine.exec(
         "UPDATE run_instances SET dedicated_until = ? WHERE job_id = ? AND status = 'queued'",
-        this.context.now() + DEDICATED_RUNNER_HOLD_MS,
+        until,
         jobId,
       ),
     );
+    return until;
   }
 
   #assignment(run: RunRow, row: InstanceRow): AssignAnswer {

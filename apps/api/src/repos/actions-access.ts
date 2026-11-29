@@ -141,7 +141,7 @@ export async function listRepoActionBindingsOperation(
     db
       .prepare(
         `SELECT b.owner, b.name, b.bound_at, b.repo_id IS NULL AS github,
-           CASE WHEN r.owner_id = ?2 THEN r.id END AS repo_id
+           CASE WHEN r.owner_id = ?2 AND r.state = 'active' THEN r.id END AS repo_id
          FROM ci_action_bindings b LEFT JOIN repos r ON r.id = b.repo_id
          WHERE b.consumer_repo_id = ?1 ORDER BY b.owner, b.name`,
       )

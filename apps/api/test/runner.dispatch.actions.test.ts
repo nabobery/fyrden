@@ -20,7 +20,7 @@ import { dispatchHooks } from "../src/runner/dispatch.js";
 import {
   CLAIM_LEASE_MS,
   claimPending,
-  DEDICATED_RUNNER_HOLD_MS,
+  refuseForRunnerScope,
   releaseClaim,
 } from "../src/runner/registry.js";
 import { api } from "./helpers/api.js";
@@ -95,6 +95,18 @@ const bindingsOf = async (consumer: string) =>
       .bind(consumer)
       .all<{ owner: string; name: string; repo_id: string | null }>()
   ).results;
+
+/** Moves the clock, and the run's, past the job's hold as its run set it. */
+async function pastHold(runId: string): Promise<void> {
+  const row = await env.DIRECTORY.prepare(
+    "SELECT max(dedicated_until) AS until FROM ci_pending_jobs WHERE run_id = ?",
+  )
+    .bind(runId)
+    .first<{ until: number | null }>();
+  if (row?.until == null) throw new Error("the job is not held");
+  vi.setSystemTime(Math.max(Date.now(), row.until) + 1);
+  await at(runId, Math.max(now(runId), Date.now()));
+}
 
 const dedicatedOf = async (runId: string) =>
   (
@@ -318,6 +330,85 @@ describe("a job whose forge action only its own repository may read", () => {
     return { f, other, wide, runId, behind };
   }
 
+  it("refused late on a re-offer after its job moved to another account holds it under neither", async () => {
+    const f = await orgRepo();
+    const runner = await registerRunner(f.org.login, f.owner);
+    await selectRepos(runner, [f.repo.id, (await siblingRepo(f)).repo.id]);
+    const runId = await started(f, usesWorkflow([`${f.org.login}/${f.repo.name}/act@v1`]));
+    const version = (await tasksVersionOf(f.org.id)) + 1;
+    dispatchHooks.afterClaim = () => {
+      throw new Error("the Worker died");
+    };
+    await runnerCall("FetchTask", encodeFetchTaskRequest({ tasksVersion: version }), {
+      credentials: runner,
+    });
+    delete dispatchHooks.afterClaim;
+    const to = await newOrg(f.owner);
+    dispatchHooks.beforeDedicatedMark = async () => {
+      await env.DIRECTORY.batch([
+        env.DIRECTORY.prepare("UPDATE ci_pending_jobs SET account_id = ? WHERE run_id = ?").bind(
+          to.id,
+          runId,
+        ),
+        env.DIRECTORY.prepare(
+          "INSERT INTO ci_dispatch (account_id, tasks_version) VALUES (?, 1)",
+        ).bind(to.id),
+        env.DIRECTORY.prepare("UPDATE repos SET owner_id = ? WHERE id = ?").bind(to.id, f.repo.id),
+      ]);
+    };
+    expect((await fetchTask(runner, version)).task).toBeUndefined();
+    expect(await dedicatedOf(runId)).toEqual([0]);
+    const holds = await env.DIRECTORY.prepare(
+      "SELECT hold_until FROM ci_dispatch WHERE account_id IN (?, ?)",
+    )
+      .bind(f.org.id, to.id)
+      .all<{ hold_until: number | null }>();
+    expect(holds.results.map((r) => r.hold_until)).toEqual([null, null]);
+  });
+
+  it("refused twice for the same offer is held once: the second refusal restores nothing", async () => {
+    const f = await orgRepo();
+    const runner = await registerRunner(f.org.login, f.owner);
+    await selectRepos(runner, [f.repo.id, (await siblingRepo(f)).repo.id]);
+    const runId = await started(f, usesWorkflow([`${f.org.login}/${f.repo.name}/act@v1`]));
+    const version = (await tasksVersionOf(f.org.id)) + 1;
+    dispatchHooks.afterClaim = () => {
+      throw new Error("the Worker died");
+    };
+    await runnerCall("FetchTask", encodeFetchTaskRequest({ tasksVersion: version }), {
+      credentials: runner,
+    });
+    delete dispatchHooks.afterClaim;
+    const [offer] = await tasksOfRun(runId);
+    if (!offer) throw new Error("no offer");
+    const refusal = {
+      taskId: offer.id,
+      runId,
+      jobId: offer.job_id,
+      accountId: f.org.id,
+      now: Date.now(),
+      heldUntil: Date.now() + 60_000,
+    };
+    await refuseForRunnerScope(env.DIRECTORY, refusal);
+    expect(await dedicatedOf(runId)).toEqual([1]);
+    await env.DIRECTORY.batch([
+      env.DIRECTORY.prepare(
+        "UPDATE ci_pending_jobs SET dedicated_until = NULL WHERE run_id = ?",
+      ).bind(runId),
+      env.DIRECTORY.prepare("UPDATE ci_dispatch SET hold_until = NULL WHERE account_id = ?").bind(
+        f.org.id,
+      ),
+    ]);
+    await refuseForRunnerScope(env.DIRECTORY, { ...refusal, heldUntil: refusal.heldUntil + 1 });
+    expect(await dedicatedOf(runId)).toEqual([0]);
+    const dispatch = await env.DIRECTORY.prepare(
+      "SELECT hold_until FROM ci_dispatch WHERE account_id = ?",
+    )
+      .bind(f.org.id)
+      .first<{ hold_until: number | null }>();
+    expect(dispatch?.hold_until).toBeNull();
+  });
+
   it("refused late on a re-offer leaves alone a claim another runner made since", async () => {
     const f = await orgRepo();
     const runner = await registerRunner(f.org.login, f.owner);
@@ -381,6 +472,20 @@ describe("a job whose forge action only its own repository may read", () => {
       { id: offer?.id, task: 1, superseded_at: null },
     ]);
     expect(await dedicatedOf(runId)).toEqual([0]);
+  });
+
+  it("is held until the same deadline in its run and in the directory", async () => {
+    const { wide, runId } = await ownAction();
+    await fetchTask(wide, 0);
+    const { jobId } = await jobNamed(runId, "a");
+    const inRunDeadline = await inRun(runId, (r) => r.engine.instance(jobId)?.dedicated_until);
+    const row = await env.DIRECTORY.prepare(
+      "SELECT dedicated_until FROM ci_pending_jobs WHERE run_id = ?",
+    )
+      .bind(runId)
+      .first<{ dedicated_until: number }>();
+    expect(inRunDeadline).toBeTypeOf("number");
+    expect(row?.dedicated_until).toBe(inRunDeadline);
   });
 
   it("is left to a runner limited to that repository, and others take the jobs behind it", async () => {
@@ -482,7 +587,7 @@ describe("a job whose forge action only its own repository may read", () => {
     const before = await tasksVersionOf(f.org.id);
     expect(await fetchTask(idle, before)).toEqual({ tasksVersion: before });
     expect(await dedicatedOf(runId)).toEqual([1]);
-    vi.setSystemTime(Date.now() + DEDICATED_RUNNER_HOLD_MS + 1);
+    await pastHold(runId);
     expect((await fetchTask(idle, before)).task).toBeUndefined();
     expect(await dedicatedOf(runId)).toEqual([0]);
     expect(await tasksVersionOf(f.org.id)).toBeGreaterThan(before);
@@ -492,8 +597,8 @@ describe("a job whose forge action only its own repository may read", () => {
     const { f, wide, runId } = await ownAction();
     await fetchTask(wide, 0);
     const offers = (await tasksOfRun(runId)).length;
-    vi.setSystemTime(Date.now() + DEDICATED_RUNNER_HOLD_MS + 1);
     const broad = await registerRunner(f.org.login, f.owner);
+    await pastHold(runId);
     expect((await fetchTask(broad, 0)).task).toBeUndefined();
     expect(await tasksOfRun(runId)).toHaveLength(offers + 1);
     expect(await dedicatedOf(runId)).toEqual([1]);
@@ -515,8 +620,8 @@ describe("a job whose forge action only its own repository may read", () => {
     expect((await fetchTask(wide, 0)).task).toBeUndefined();
     expect(await dedicatedOf(runId)).toEqual([1]);
     await share(f, tools.repo.name, "none");
-    vi.setSystemTime(Date.now() + DEDICATED_RUNNER_HOLD_MS + 1);
     const broad = await registerRunner(f.org.login, f.owner);
+    await pastHold(runId);
     expect((await fetchTask(broad, 0)).task).toBeUndefined();
     expect((await jobNamed(runId, "a")).error).toBe(
       unavailableActionError(`${f.org.login}/${tools.repo.name}`.toLowerCase(), "binding_changed"),
@@ -528,8 +633,8 @@ describe("a job whose forge action only its own repository may read", () => {
     await fetchTask(wide, 0);
     expect(await dedicatedOf(runId)).toEqual([1]);
     ciVariableOverrides.FYRDEN_CI_FORGE_ACTIONS_DELIVERY = "off";
-    vi.setSystemTime(Date.now() + DEDICATED_RUNNER_HOLD_MS + 1);
     const broad = await registerRunner(f.org.login, f.owner);
+    await pastHold(runId);
     expect((await fetchTask(broad, 0)).task).toBeUndefined();
     expect((await jobNamed(runId, "a")).error).toBe(
       unavailableActionError(`${f.org.login}/${f.repo.name}`.toLowerCase(), "paused"),

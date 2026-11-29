@@ -453,7 +453,6 @@ export class RunReservations {
         (held) => labels.length > 0 && labels.every((l) => held.has(asciiFold(l))),
       )
     ) {
-      // Considered again when the hold ends, when any runner may take it.
       this.#record(job, row, () => {
         this.#set(row.job_id, "retry_at = ?, waiting_for = NULL", heldUntil);
         this.host.ensureSlice(heldUntil);
@@ -839,7 +838,6 @@ export class RunReservations {
           )
           .bind(run.repo_id, JSON.stringify([...pairs.values()].map((p) => [p.owner, p.name]))),
       );
-    // Only for a due job held for a runner limited to the repository alone.
     const holdAt = held ? statements.length : -1;
     if (held)
       statements.push(

@@ -738,19 +738,19 @@ describe("what access costs", () => {
       const f = await orgRepo();
       await started(f, one);
       const runner = await opener(f);
+      const claimedAt = Date.now();
       const claimed = await claimPending(env.DIRECTORY, {
         accountId: f.org.id,
         runnerId: runner.id,
         labels: ["ubuntu-latest"],
         ephemeral: false,
         version: 0,
-        now: Date.now(),
+        now: claimedAt,
       });
       expect(claimed).toBeDefined();
-      return f.org.id;
+      return { account: f.org.id, cutoff: claimedAt + CLAIM_LEASE_MS + 1 };
     };
-    const later = Date.now() + CLAIM_LEASE_MS + 1;
-    const before = await lapsed();
+    const { account: before, cutoff: later } = await lapsed();
     const baseline = await rowsOf((db) =>
       db.batch([
         db.prepare(LAPSED_OFFERS_SQL).bind(before, later),
@@ -767,10 +767,12 @@ describe("what access costs", () => {
           .bind(before),
       ]),
     );
-    const now = await lapsed();
-    const cleared = await rowsOf((db) => clearLapsedClaims(db, now, later));
+    const after = await lapsed();
+    const cleared = { read: 0, written: 0, statements: [] as string[] };
+    await clearLapsedClaims(rowCountingD1(env.DIRECTORY, cleared), after.account, after.cutoff);
     expect(baseline.read).toBeGreaterThan(0);
-    expect(cleared).toEqual(baseline);
+    expect(cleared.statements).toHaveLength(3);
+    expect({ read: cleared.read, written: cleared.written }).toEqual(baseline);
   });
 
   it("the reservation check reads no runner that was assigned, ended or opted in to nothing", async () => {
