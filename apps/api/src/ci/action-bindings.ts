@@ -188,8 +188,9 @@ export async function bindAndRead(
 }
 
 /**
- * The deployment's forge action settings: `FYRDEN_CI_FORGE_ACTIONS` `on` makes new bindings
- * (off by default: unbound pairs go to github.com unbound); `FYRDEN_CI_FORGE_ACTIONS_DELIVERY`
+ * The deployment's forge action settings: `FYRDEN_CI_FORGE_ACTIONS` makes new bindings unset,
+ * empty or `on`, and any other value stops them (unbound pairs go to github.com unbound);
+ * `FYRDEN_CI_FORGE_ACTIONS_DELIVERY`
  * `off` stops every forge action from being delivered and its grant minted, bindings kept (on
  * by default).
  */
@@ -199,7 +200,10 @@ export function forgeActionsSettings(env: object): { bind: boolean; deliver: boo
     FYRDEN_CI_FORGE_ACTIONS_DELIVERY?: unknown;
   };
   return {
-    bind: vars.FYRDEN_CI_FORGE_ACTIONS === "on",
+    bind:
+      vars.FYRDEN_CI_FORGE_ACTIONS === undefined ||
+      vars.FYRDEN_CI_FORGE_ACTIONS === "" ||
+      vars.FYRDEN_CI_FORGE_ACTIONS === "on",
     deliver: vars.FYRDEN_CI_FORGE_ACTIONS_DELIVERY !== "off",
   };
 }

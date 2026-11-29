@@ -7,7 +7,12 @@ import {
 } from "@fyrden/domain/ci";
 import { uniqueId } from "@fyrden/testing";
 import { describe, expect, it } from "vitest";
-import { bindAndRead, MAX_ACTION_BINDINGS_PER_REPO, pairKey } from "../src/ci/action-bindings.js";
+import {
+  bindAndRead,
+  forgeActionsSettings,
+  MAX_ACTION_BINDINGS_PER_REPO,
+  pairKey,
+} from "../src/ci/action-bindings.js";
 import { api, json, user, type Who } from "./helpers/api.js";
 import { newOrg } from "./helpers/runners.js";
 
@@ -538,6 +543,20 @@ describe("bindAndRead", () => {
       });
       expect(off.outcomes).toEqual([local(action), { kind: "github" }]);
       expect(await rowsOf(consumer.id)).toHaveLength(1);
+    });
+  });
+});
+
+describe("the deployment's forge action settings", () => {
+  it("bind new pairs unless turned off, and deliver unless stopped", () => {
+    expect(forgeActionsSettings({})).toEqual({ bind: true, deliver: true });
+    expect(forgeActionsSettings({ FYRDEN_CI_FORGE_ACTIONS: "" }).bind).toBe(true);
+    expect(forgeActionsSettings({ FYRDEN_CI_FORGE_ACTIONS: "on" }).bind).toBe(true);
+    for (const value of ["off", "On", "yes", "1"])
+      expect(forgeActionsSettings({ FYRDEN_CI_FORGE_ACTIONS: value }).bind, value).toBe(false);
+    expect(forgeActionsSettings({ FYRDEN_CI_FORGE_ACTIONS_DELIVERY: "off" })).toEqual({
+      bind: true,
+      deliver: false,
     });
   });
 });

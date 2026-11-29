@@ -1,5 +1,5 @@
 // Actions stored on this forge, through the pinned gitea/runner (RUNNER_VERSION) against
-// fyrden-api under `wrangler dev` with forge actions on. Two runners of one organization: a
+// fyrden-api under `wrangler dev` with forge actions at their default, on. Two runners of one organization: a
 // shared one, selected for several repositories, and a dedicated one, selected for the action
 // repository `tools` alone. Each keeps its action cache (`host.workdir_parent`) in its own
 // mounted directory, so a tree it fetched outlives one `daemon --once`.
@@ -460,7 +460,6 @@ beforeAll(async () => {
     vars: {
       FYRDEN_CI_RUNNERS: "on",
       FYRDEN_CI_MAX_JOB_MINUTES: "10",
-      FYRDEN_CI_FORGE_ACTIONS: "on",
     },
   });
   owner = await forge.user(`fa${nonce}`);

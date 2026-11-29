@@ -127,7 +127,6 @@ async function localTarget(): Promise<Target> {
     vars: {
       FYRDEN_CI_RUNNERS: "on",
       FYRDEN_CI_MAX_JOB_MINUTES: "10",
-      FYRDEN_CI_FORGE_ACTIONS: "on",
     },
     ...(LINUX && { listen: "0.0.0.0" }),
   });

@@ -186,7 +186,7 @@ A step's `uses:` takes `owner/repo[/path]@ref`, `./path` in the job's workspace,
 
 ### Where a short form resolves
 
-Where the deployment resolves actions on this forge (`FYRDEN_CI_FORGE_ACTIONS`, off by default; see
+Where the deployment resolves actions on this forge (`FYRDEN_CI_FORGE_ACTIONS`, on by default; see
 [limits](../operations/limits.md)), `owner/repo@ref` whose owner is the run's own account resolves to a
 repository of that account on this forge when the run's repository may read its actions:
 

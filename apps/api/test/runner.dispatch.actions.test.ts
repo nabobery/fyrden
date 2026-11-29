@@ -7,7 +7,7 @@
 import { env, exports } from "cloudflare:workers";
 import { type TaskActions, unavailableActionError } from "@fyrden/domain/ci";
 import { uniqueId } from "@fyrden/testing";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { MAX_ACTION_BINDINGS_PER_REPO } from "../src/ci/action-bindings.js";
 import { CI_FORGE_FETCH, CI_JOB_FIXED, ciJobPrice, ciVariableOverrides } from "../src/ci/budget.js";
 import { RUN_JOB } from "../src/do/run/engine.js";
@@ -40,10 +40,6 @@ import {
 import { at, drain, inRun, jobNamed, now, started } from "./helpers/runs.js";
 
 const MIN = 60_000;
-
-beforeEach(() => {
-  ciVariableOverrides.FYRDEN_CI_FORGE_ACTIONS = "on";
-});
 
 afterEach(() => {
   delete dispatchHooks.afterClaim;
@@ -189,7 +185,7 @@ describe("a job with a forge action", () => {
   });
 
   it("bound to a repository that is gone fails on its first offer, with forge actions off too", async () => {
-    delete ciVariableOverrides.FYRDEN_CI_FORGE_ACTIONS;
+    ciVariableOverrides.FYRDEN_CI_FORGE_ACTIONS = "off";
     const f = await orgRepo();
     await env.DIRECTORY.prepare(
       "INSERT INTO ci_action_bindings (consumer_repo_id, owner, name, repo_id, bound_at) VALUES (?, ?, 'gone', 'repo_gone', 0)",
@@ -964,7 +960,7 @@ describe("pricing forge fetches at reservation", () => {
   });
 
   it("counts nothing while forge actions are off", async () => {
-    delete ciVariableOverrides.FYRDEN_CI_FORGE_ACTIONS;
+    ciVariableOverrides.FYRDEN_CI_FORGE_ACTIONS = "off";
     const f = await orgRepo();
     const runId = await started(f, usesWorkflow([`${f.org.login}/${f.repo.name}@v1`]));
     const { jobId } = await jobNamed(runId, "a");
