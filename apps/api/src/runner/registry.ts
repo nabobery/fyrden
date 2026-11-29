@@ -463,6 +463,7 @@ export function runnerAuthQuery(kind: "runner" | "task" | "fetch"): string {
       ? `, COALESCE(d.tasks_version, 0) AS tasks_version,
        EXISTS (SELECT 1 FROM ci_pending_jobs p WHERE p.account_id = r.account_id
                AND p.claim_until IS NOT NULL AND p.claim_until < ?2) AS expired_claims,
+       COALESCE(d.hold_until <= ?2, 0) AS holds_due,
        (SELECT count(*) FROM ci_tasks o WHERE o.runner_id = r.id AND ${liveOffer("?2")}) AS live_offers,
        CASE WHEN t.id IS NULL THEN 0 WHEN ${mayTake("r", "t.repo_id", "t.fork")} THEN 1 ELSE 0 END AS task_eligible`
       : "";
@@ -501,6 +502,8 @@ export interface DispatchView {
   readonly tasksVersion: number;
   /** Whether a pending job of the account holds a lapsed claim. */
   readonly expiredClaims: boolean;
+  /** Whether the account's earliest dedicated-runner hold has passed. */
+  readonly holdsDue: boolean;
   /** The runner's live offers: unconfirmed, and assigned or within their claim's lease. */
   readonly liveOffers: number;
   /**
@@ -558,6 +561,7 @@ export async function authenticateRunner(
         task_superseded_at: number | null;
         tasks_version?: number;
         expired_claims?: number;
+        holds_due?: number;
         live_offers?: number;
         task_eligible?: number;
       }
@@ -594,6 +598,7 @@ export async function authenticateRunner(
       dispatch: {
         tasksVersion: row.tasks_version ?? 0,
         expiredClaims: row.expired_claims === 1,
+        holdsDue: row.holds_due === 1,
         liveOffers: row.live_offers ?? 0,
         reoffer: task && { ...task, eligible: row.task_eligible === 1 },
       },
@@ -781,12 +786,15 @@ export const PENDING_COLUMNS = [
 /**
  * How long a job refused for a runner not limited to its repository is held for one that is:
  * after it, any runner may claim it again and its run resolves it again (marking it again if it
- * still needs one). Bounds what a mark gone stale costs. The hold also dates the row's claim,
- * with no holder (a runner limited to the repository may still claim it): once it passes, the
- * row reads as a lapsed claim, whose cleanup by any poll of the account clears the hold and
- * makes every runner search again. Proposed.
+ * still needs one). Bounds what a mark gone stale costs. The account's earliest hold is kept in
+ * `ci_dispatch.hold_until`, which every poll reads: once it passes, the poll clears the holds
+ * due (`clearLapsedClaims`) and makes every runner search again. Proposed.
  */
 export const DEDICATED_RUNNER_HOLD_MS = 10 * 60_000;
+
+/** Lowers the account's earliest hold (?1 the account) to ?2 when the statement before it marked a job. */
+const HOLD_UNTIL_SQL = `UPDATE ci_dispatch SET hold_until = min(coalesce(hold_until, ?2), ?2)
+  WHERE account_id = ?1 AND changes() > 0`;
 
 /**
  * Supersedes the offers of an account's lapsed claims that were never
@@ -812,8 +820,33 @@ export async function clearLapsedClaims(
   accountId: string,
   now: number,
   metrics?: Metrics,
+  /** The account's earliest dedicated-runner hold has passed (`DispatchView.holdsDue`). */
+  holdsDue = false,
 ): Promise<void> {
   count(metrics, "runner_claims_clear");
+  const holds = holdsDue
+    ? [
+        db
+          .prepare(
+            `UPDATE ci_pending_jobs INDEXED BY ci_pending_dedicated SET dedicated_until = NULL
+             WHERE account_id = ? AND dedicated_until IS NOT NULL AND dedicated_until <= ?`,
+          )
+          .bind(accountId, now),
+        db
+          .prepare(
+            "UPDATE ci_dispatch SET tasks_version = tasks_version + 1 WHERE account_id = ? AND changes() > 0",
+          )
+          .bind(accountId),
+        db
+          .prepare(
+            `UPDATE ci_dispatch SET hold_until = (SELECT min(dedicated_until)
+               FROM ci_pending_jobs INDEXED BY ci_pending_dedicated
+               WHERE account_id = ?1 AND dedicated_until IS NOT NULL)
+             WHERE account_id = ?1`,
+          )
+          .bind(accountId),
+      ]
+    : [];
   await db.batch([
     db.prepare(LAPSED_OFFERS_SQL).bind(accountId, now),
     db
@@ -828,17 +861,7 @@ export async function clearLapsedClaims(
         "UPDATE ci_dispatch SET tasks_version = tasks_version + 1 WHERE account_id = ? AND changes() > 0",
       )
       .bind(accountId),
-    db
-      .prepare(
-        `UPDATE ci_pending_jobs SET dedicated_until = NULL
-         WHERE account_id = ? AND dedicated_until IS NOT NULL AND dedicated_until <= ?`,
-      )
-      .bind(accountId, now),
-    db
-      .prepare(
-        "UPDATE ci_dispatch SET tasks_version = tasks_version + 1 WHERE account_id = ? AND changes() > 0",
-      )
-      .bind(accountId),
+    ...holds,
   ]);
 }
 
@@ -886,9 +909,9 @@ export async function claimPending(
         `UPDATE ci_pending_jobs SET claimed_by = ?1, claim_until = ?2, claim_nonce = ?3
          WHERE id = (
            SELECT p.id FROM ci_runners r JOIN ci_pending_jobs p ON p.account_id = ?4
-           WHERE r.id = ?1 AND ${serves("r", "?5")} AND (p.claim_until IS NULL OR p.claim_until < ?5
-             OR (p.claimed_by IS NULL AND p.claim_until <= p.dedicated_until
-               AND ${dedicatedTo("r", "p.repo_id")}))
+           WHERE r.id = ?1 AND ${serves("r", "?5")} AND (p.claim_until IS NULL OR p.claim_until < ?5)
+             AND (p.dedicated_until IS NULL OR p.dedicated_until <= ?5
+               OR ${dedicatedTo("r", "p.repo_id")})
              ${
                skip
                  ? `AND NOT EXISTS (SELECT 1 FROM json_each(?8) e
@@ -1019,7 +1042,7 @@ export async function releaseClaim(
     ELSE dedicated_until END`;
   const kept = PENDING_COLUMNS.map((c) =>
     c === "claim_until"
-      ? `max(?4, coalesce(${hold}, 0))`
+      ? "?4"
       : c === "claimed_by" || c === "claim_nonce"
         ? "NULL"
         : c === "dedicated_until"
@@ -1035,7 +1058,7 @@ export async function releaseClaim(
     claim.notBefore === undefined
       ? db
           .prepare(
-            `UPDATE ci_pending_jobs SET claimed_by = NULL, claim_until = ${hold}, claim_nonce = NULL,
+            `UPDATE ci_pending_jobs SET claimed_by = NULL, claim_until = NULL, claim_nonce = NULL,
                dedicated_until = ${hold}
              WHERE ${held}`,
           )
@@ -1055,6 +1078,17 @@ export async function releaseClaim(
         "UPDATE ci_dispatch SET tasks_version = tasks_version + 1 WHERE account_id = ? AND changes() > 0",
       )
       .bind(claim.accountId),
+    ...(claim.dedicatedRunner
+      ? [
+          db
+            .prepare(
+              `UPDATE ci_dispatch SET hold_until = min(coalesce(hold_until, ?2), ?2)
+               WHERE account_id = ?1 AND EXISTS (SELECT 1 FROM ci_pending_jobs
+                 WHERE id = ?3 AND dedicated_until = ?2)`,
+            )
+            .bind(claim.accountId, claim.now + DEDICATED_RUNNER_HOLD_MS, claim.pendingId),
+        ]
+      : []),
   ]);
 }
 
@@ -1069,14 +1103,14 @@ const STILL_UNSHARED = `EXISTS (SELECT 1 FROM repos sr WHERE sr.id = ci_pending_
 
 /**
  * A re-offer its run refused for a runner not limited to the job's repository
- * alone: the offer is superseded and the job marked so that only such a runner
- * claims it, both only while the offer is unrecorded. One recorded by another
- * poll meanwhile is that poll's answer, and stays as it is. One batch; the
- * offer's claim lapses on its own.
+ * alone: the offer is superseded and the job held for such a runner, both only
+ * while the offer is unrecorded (one recorded by another poll meanwhile is that
+ * poll's answer). No claim is released: the offer's lapses on its own, so a
+ * claim another runner made since is never touched. One batch.
  */
 export async function refuseForRunnerScope(
   db: D1Database,
-  offer: { taskId: number; runId: string; jobId: number; now: number },
+  offer: { taskId: number; runId: string; jobId: number; accountId: string; now: number },
   metrics?: Metrics,
 ): Promise<void> {
   count(metrics, "runner_dedicated_mark");
@@ -1089,13 +1123,13 @@ export async function refuseForRunnerScope(
       .bind(offer.now, offer.taskId),
     db
       .prepare(
-        `UPDATE ci_pending_jobs SET dedicated_until = ?4, claim_until = ?4, claimed_by = NULL,
-           claim_nonce = NULL
+        `UPDATE ci_pending_jobs SET dedicated_until = ?4
          WHERE run_id = ?1 AND job_id = ?2 AND ${STILL_UNSHARED}
            AND EXISTS (SELECT 1 FROM ci_tasks WHERE id = ?3 AND task IS NULL
              AND superseded_at IS NOT NULL)`,
       )
       .bind(offer.runId, offer.jobId, offer.taskId, offer.now + DEDICATED_RUNNER_HOLD_MS),
+    db.prepare(HOLD_UNTIL_SQL).bind(offer.accountId, offer.now + DEDICATED_RUNNER_HOLD_MS),
   ]);
 }
 

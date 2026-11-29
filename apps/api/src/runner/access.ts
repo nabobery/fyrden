@@ -36,6 +36,21 @@ export function dedicatedTo(r: string, repoId: string): string {
 }
 
 /**
+ * Whether repository `repoId` (SQL) still has an action of its own that only it may read, as the
+ * directory says now: it shares its actions with nobody, is active and not moving, and binds
+ * itself at its current owner handle and name. Sharing, renaming and transferring it clear its
+ * jobs' holds in the directory at once; a run's own copy of a hold counts only while this holds.
+ */
+export function holdStillNeeded(repoId: string): string {
+  return `EXISTS (SELECT 1 FROM repos sr JOIN principals so ON so.id = sr.owner_id
+      JOIN ci_action_bindings sb ON sb.consumer_repo_id = sr.id AND sb.repo_id = sr.id
+        AND sb.owner = so.handle AND sb.name = sr.name
+    WHERE sr.id = ${repoId} AND sr.state = 'active' AND sr.actions_access = 'none'
+      AND NOT EXISTS (SELECT 1 FROM repo_transfers st WHERE st.repo_id = sr.id
+        AND st.step NOT IN ('done', 'failed')))`;
+}
+
+/**
  * The condition on `ci_runners r` (SQL) for a runner of the repository's owner that serves at
  * `now`, may take its jobs with fork flag `fork` and is limited to repository `repoId` alone:
  * the runners a job waiting for such a runner may be reserved for, by their labels.

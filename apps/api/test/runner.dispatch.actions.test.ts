@@ -17,7 +17,12 @@ import {
 } from "../src/ci/budget.js";
 import { RUN_JOB } from "../src/do/run/engine.js";
 import { dispatchHooks } from "../src/runner/dispatch.js";
-import { claimPending, DEDICATED_RUNNER_HOLD_MS, releaseClaim } from "../src/runner/registry.js";
+import {
+  CLAIM_LEASE_MS,
+  claimPending,
+  DEDICATED_RUNNER_HOLD_MS,
+  releaseClaim,
+} from "../src/runner/registry.js";
 import { api } from "./helpers/api.js";
 import { basic, ORIGIN } from "./helpers/git-http.js";
 import { encodeFetchTaskRequest } from "./helpers/runner-proto.js";
@@ -313,6 +318,41 @@ describe("a job whose forge action only its own repository may read", () => {
     return { f, other, wide, runId, behind };
   }
 
+  it("refused late on a re-offer leaves alone a claim another runner made since", async () => {
+    const f = await orgRepo();
+    const runner = await registerRunner(f.org.login, f.owner);
+    await selectRepos(runner, [f.repo.id, (await siblingRepo(f)).repo.id]);
+    const other = await registerRunner(f.org.login, f.owner);
+    const runId = await started(f, usesWorkflow([`${f.org.login}/${f.repo.name}/act@v1`]));
+    const version = (await tasksVersionOf(f.org.id)) + 1;
+    dispatchHooks.afterClaim = () => {
+      throw new Error("the Worker died");
+    };
+    await runnerCall("FetchTask", encodeFetchTaskRequest({ tasksVersion: version }), {
+      credentials: runner,
+    });
+    delete dispatchHooks.afterClaim;
+    const newer = { nonce: uniqueId("nonce"), until: Date.now() + 10 * CLAIM_LEASE_MS };
+    dispatchHooks.beforeDedicatedMark = async () => {
+      await env.DIRECTORY.prepare(
+        "UPDATE ci_pending_jobs SET claimed_by = ?, claim_nonce = ?, claim_until = ? WHERE run_id = ?",
+      )
+        .bind(other.id, newer.nonce, newer.until, runId)
+        .run();
+    };
+    expect((await fetchTask(runner, version)).task).toBeUndefined();
+    const row = await env.DIRECTORY.prepare(
+      "SELECT claimed_by, claim_nonce, claim_until FROM ci_pending_jobs WHERE run_id = ?",
+    )
+      .bind(runId)
+      .first();
+    expect(row).toEqual({
+      claimed_by: other.id,
+      claim_nonce: newer.nonce,
+      claim_until: newer.until,
+    });
+  });
+
   it("refused on a re-offer leaves the offer alone once another poll recorded it", async () => {
     const f = await orgRepo();
     const runner = await registerRunner(f.org.login, f.owner);
@@ -523,20 +563,91 @@ describe("a job whose forge action only its own repository may read", () => {
     const { jobId } = await jobNamed(runId, "a");
     const reservation = () =>
       inRun(runId, (r) =>
-        r.engine.rows<{ state: string; seq: number; ineligible_at: number | null }>(
-          "SELECT state, seq, ineligible_at FROM ci_reservations WHERE job_id = ?",
+        r.engine.rows<{ state: string; seq: number; retry_at: number | null }>(
+          "SELECT state, seq, retry_at FROM ci_reservations WHERE job_id = ?",
           jobId,
         ),
       );
     await at(runId, now(runId) + 31 * MIN);
     await inRun(runId, (r) => r.waitForDedicatedRunner(jobId));
+    const heldUntil = await inRun(runId, (r) => r.engine.instance(jobId)?.dedicated_until);
     await drain(runId);
     const [lapsed] = await reservation();
-    expect(lapsed).toMatchObject({ state: "wanted" });
-    expect(lapsed?.ineligible_at).not.toBeNull();
+    expect(lapsed).toMatchObject({ state: "wanted", retry_at: heldUntil });
     await drain(runId);
     expect(await reservation()).toEqual([lapsed]);
     expect(await dedicatedOf(runId)).toEqual([]);
+  });
+
+  it("is reserved again, unheld, when the repository was shared during its hold", async () => {
+    const { f, wide, runId } = await ownAction();
+    await fetchTask(wide, 0);
+    const { jobId } = await jobNamed(runId, "a");
+    await at(runId, now(runId) + 31 * MIN);
+    await inRun(runId, (r) => r.waitForDedicatedRunner(jobId));
+    await share(f, f.repo.name, "organization");
+    await drain(runId);
+    expect(
+      await inRun(
+        runId,
+        (r) =>
+          r.engine.rows<{ state: string }>(
+            "SELECT state FROM ci_reservations WHERE job_id = ?",
+            jobId,
+          )[0]?.state,
+      ),
+    ).toBe("reserved");
+    expect(await dedicatedOf(runId)).toEqual([0]);
+    const broad = await registerRunner(f.org.login, f.owner);
+    expect((await fetchTask(broad, 0)).task).toBeDefined();
+  });
+
+  it("is not claimed by a broad runner when a dedicated runner's lease lapses during its hold", async () => {
+    const { f, wide, runId } = await ownAction();
+    await fetchTask(wide, 0);
+    const dedicated = await registerRunner(f.org.login, f.owner);
+    await selectRepos(dedicated, [f.repo.id]);
+    const claimed = await claimPending(env.DIRECTORY, {
+      accountId: f.org.id,
+      runnerId: dedicated.id,
+      labels: ["ubuntu-latest"],
+      ephemeral: false,
+      version: 0,
+      now: Date.now(),
+    });
+    expect(claimed?.runId).toBe(runId);
+    vi.setSystemTime(Date.now() + CLAIM_LEASE_MS + 1);
+    const offers = (await tasksOfRun(runId)).length;
+    const broad = await registerRunner(f.org.login, f.owner);
+    expect((await fetchTask(broad, 0)).task).toBeUndefined();
+    expect(await tasksOfRun(runId)).toHaveLength(offers);
+    expect(await dedicatedOf(runId)).toEqual([1]);
+  });
+
+  it("honours a secrets retry delay for a dedicated runner too", async () => {
+    const { f, wide, runId } = await ownAction();
+    await fetchTask(wide, 0);
+    const dedicated = await registerRunner(f.org.login, f.owner);
+    await selectRepos(dedicated, [f.repo.id]);
+    const claim = {
+      accountId: f.org.id,
+      runnerId: dedicated.id,
+      labels: ["ubuntu-latest"],
+      ephemeral: false,
+      version: 0,
+    };
+    const first = await claimPending(env.DIRECTORY, { ...claim, now: Date.now() });
+    if (!first) throw new Error("not claimed");
+    await releaseClaim(env.DIRECTORY, {
+      ...first,
+      now: Date.now(),
+      accountId: f.org.id,
+      notBefore: Date.now() + 10_000,
+    });
+    expect(await claimPending(env.DIRECTORY, { ...claim, now: Date.now() })).toBeUndefined();
+    expect((await claimPending(env.DIRECTORY, { ...claim, now: Date.now() + 10_001 }))?.runId).toBe(
+      runId,
+    );
   });
 
   it("is reserved again after its window lapses once its hold has lapsed too", async () => {

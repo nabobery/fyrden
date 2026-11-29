@@ -17,7 +17,7 @@ import { forgeActionsSettings, resolveActions } from "../../ci/action-bindings.j
 import { type RuntimeTokenClaims, runtimeToken } from "../../ci/artifacts/runtime-token.js";
 import { ciEnv } from "../../ci/budget.js";
 import { ciSecretKeys } from "../../ci/envelope.js";
-import { tookItsTask } from "../../runner/access.js";
+import { holdStillNeeded, tookItsTask } from "../../runner/access.js";
 import type { ConnectCode } from "../../runner/connect.js";
 import {
   INVALID_MESSAGE,
@@ -1433,13 +1433,15 @@ export class RunDispatch {
             .prepare(
               // The repository and fork flag decide which runners may claim it (the claim reads
               // both, with the runner's access).
-              // A job held for a runner limited to its repository alone keeps the rest of its hold.
+              // A job held for a runner limited to its repository alone keeps the rest of its hold
+              // while the directory still says it needs one.
               `INSERT OR IGNORE INTO ci_pending_jobs
                  (account_id, run_id, job_id, attempt, labels, queued_at, repo_id, fork,
-                  dedicated_until, claim_until)
+                  dedicated_until)
                SELECT ?1, ?2, json_extract(value, '$.jobId'), json_extract(value, '$.attempt'),
                       json_extract(value, '$.labels'), json_extract(value, '$.queuedAt'), ?3, ?4,
-                      json_extract(value, '$.dedicatedUntil'), json_extract(value, '$.dedicatedUntil')
+                      CASE WHEN json_extract(value, '$.dedicatedUntil') IS NULL THEN NULL
+                        WHEN ${holdStillNeeded("?3")} THEN json_extract(value, '$.dedicatedUntil') END
                FROM json_each(?5)`,
             )
             .bind(
@@ -1467,6 +1469,17 @@ export class RunDispatch {
                ON CONFLICT (account_id) DO UPDATE SET tasks_version = tasks_version + 1`,
             )
             .bind(accountId),
+        );
+      if (inserts.some((q) => q.dedicatedUntil !== null) && accountId !== undefined)
+        writes.push(
+          raw
+            .prepare(
+              `UPDATE ci_dispatch SET hold_until = min(coalesce(hold_until, h.until), h.until)
+               FROM (SELECT min(dedicated_until) AS until FROM ci_pending_jobs
+                 WHERE run_id = ?2 AND dedicated_until IS NOT NULL) h
+               WHERE account_id = ?1 AND h.until IS NOT NULL`,
+            )
+            .bind(accountId, run.run_id),
         );
       this.#count("ci_dispatch_write", writes.length);
       await raw.batch(writes);

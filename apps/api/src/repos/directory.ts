@@ -654,8 +654,7 @@ export async function renameRepo(
         .bind(repo.id, name, now, repo.ownerId),
       db
         .prepare(
-          `UPDATE ci_pending_jobs SET dedicated_until = NULL,
-           claim_until = CASE WHEN claimed_by IS NULL THEN NULL ELSE claim_until END
+          `UPDATE ci_pending_jobs SET dedicated_until = NULL
            WHERE account_id = ?3 AND repo_id = ?1 AND dedicated_until IS NOT NULL
              AND EXISTS (SELECT 1 FROM repos WHERE id = ?1 AND name = ?2 AND ${active(3)})`,
         )

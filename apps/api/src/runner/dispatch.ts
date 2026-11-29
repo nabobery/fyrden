@@ -126,7 +126,10 @@ export async function dispatchTask(
   const searches =
     !(runner.ephemeral && (runner.tookTask || liveOffers > 0)) &&
     view.tasksVersion !== requestVersion;
-  if ((reoffer || searches || view.expiredClaims) && !(await ciSecretKeys(call.env)).current) {
+  if (
+    (reoffer || searches || view.expiredClaims || view.holdsDue) &&
+    !(await ciSecretKeys(call.env)).current
+  ) {
     call.log.warn("no task searched for: there is no CI master key", {
       runnerId: runner.id,
       ...(reoffer && { taskId: reoffer.id, runId: reoffer.runId }),
@@ -177,7 +180,13 @@ export async function dispatchTask(
       await dispatchHooks.beforeDedicatedMark?.();
       await refuseForRunnerScope(
         db,
-        { taskId: offered.id, runId: offered.runId, jobId: offered.jobId, now: clock() },
+        {
+          taskId: offered.id,
+          runId: offered.runId,
+          jobId: offered.jobId,
+          accountId: runner.accountId,
+          now: clock(),
+        },
         call.metrics,
       );
     } else
@@ -190,11 +199,17 @@ export async function dispatchTask(
       });
   }
   // Lapsed claims go first, so a claim of a Worker that died never holds a job, whoever polls.
-  if (view.expiredClaims) await clearLapsedClaims(db, runner.accountId, clock(), call.metrics);
+  if (view.expiredClaims || view.holdsDue)
+    await clearLapsedClaims(db, runner.accountId, clock(), call.metrics, view.holdsDue);
   // An ephemeral runner gets one task (the claim enforces it too, for polls that overlap).
   if (runner.ephemeral && (runner.tookTask || liveOffers > 0))
     return answer(undefined, requestVersion);
-  if (exhausted.length === 0 && !view.expiredClaims && view.tasksVersion === requestVersion)
+  if (
+    exhausted.length === 0 &&
+    !view.expiredClaims &&
+    !view.holdsDue &&
+    view.tasksVersion === requestVersion
+  )
     return answer(undefined, view.tasksVersion);
 
   for (let claims = 0; claims < MAX_CLAIMS && clock() < deadline; claims++) {

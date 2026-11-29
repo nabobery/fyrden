@@ -108,8 +108,7 @@ export async function setRepoActionsAccessOperation(
       .bind(entry.id, entry.ownerId, entry.lastTransfer, input.access_level, now),
     db
       .prepare(
-        `UPDATE ci_pending_jobs SET dedicated_until = NULL,
-           claim_until = CASE WHEN claimed_by IS NULL THEN NULL ELSE claim_until END
+        `UPDATE ci_pending_jobs SET dedicated_until = NULL
          WHERE account_id = ?2 AND repo_id = ?1 AND dedicated_until IS NOT NULL
            AND EXISTS (SELECT 1 FROM repos WHERE ${AS_AUTHORIZED} AND actions_access <> 'none')`,
       )

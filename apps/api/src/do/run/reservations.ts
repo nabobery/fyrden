@@ -16,7 +16,7 @@ import {
   releaseCi,
   settleCi,
 } from "../../ci/budget.js";
-import { anyRunnerMayTake, dedicatedRunners } from "../../runner/access.js";
+import { anyRunnerMayTake, dedicatedRunners, holdStillNeeded } from "../../runner/access.js";
 import { runnerLabels } from "../../runner/registry.js";
 import type { CiMinutesAnswer } from "../org/ci-minutes.js";
 import type { RunEngine, RunPolicy, RunRow } from "./engine.js";
@@ -438,15 +438,25 @@ export class RunReservations {
     if (directory.owner === undefined) return { stuck: true };
     const instance = engine.instance(row.job_id);
     const labels = (instance && this.host.engine.decode(instance)?.runsOn) ?? [];
-    const waitsForDedicated =
-      (instance?.dedicated_until ?? 0) > this.host.now() &&
-      !directory.dedicatedLabels.some(
-        (held) => labels.length > 0 && labels.every((l) => held.has(asciiFold(l))),
-      );
-    if (!directory.eligible || waitsForDedicated) {
+    if (!directory.eligible) {
       this.#record(job, row, () => {
         this.#set(row.job_id, "ineligible_at = ?, waiting_for = NULL", this.host.now());
         this.host.ensureResync();
+      });
+      return {};
+    }
+    const heldUntil = instance?.dedicated_until ?? 0;
+    if (
+      heldUntil > this.host.now() &&
+      directory.holdNeeded &&
+      !directory.dedicatedLabels.some(
+        (held) => labels.length > 0 && labels.every((l) => held.has(asciiFold(l))),
+      )
+    ) {
+      // Considered again when the hold ends, when any runner may take it.
+      this.#record(job, row, () => {
+        this.#set(row.job_id, "retry_at = ?, waiting_for = NULL", heldUntil);
+        this.host.ensureSlice(heldUntil);
       });
       return {};
     }
@@ -790,10 +800,12 @@ export class RunReservations {
       .map((a) => a.id);
     const db = this.host.env.DIRECTORY.withSession("first-primary");
     const pairs = new Map<string, ActionPair>();
+    let held = false;
     for (const row of due) {
-      const key = this.host.engine.instance(row.job_id)?.job_key;
-      if (key !== undefined)
-        for (const pair of this.host.actionPairs(key))
+      const instance = this.host.engine.instance(row.job_id);
+      if ((instance?.dedicated_until ?? 0) > this.host.now()) held = true;
+      if (instance)
+        for (const pair of this.host.actionPairs(instance.job_key))
           pairs.set(`${pair.owner}/${pair.name}`, pair);
     }
     const statements = [
@@ -810,10 +822,8 @@ export class RunReservations {
       db
         .prepare(`SELECT ${anyRunnerMayTake("?1", "?2", "?3")} AS eligible`)
         .bind(run.repo_id, run.fork === 0 ? 0 : 1, this.host.now()),
-      db
-        .prepare(`SELECT r.labels FROM ci_runners r WHERE ${dedicatedRunners("?1", "?2", "?3")}`)
-        .bind(run.repo_id, run.fork === 0 ? 0 : 1, this.host.now()),
     ];
+    const bindingsAt = pairs.size > 0 ? statements.length : -1;
     if (pairs.size > 0)
       statements.push(
         db
@@ -829,8 +839,21 @@ export class RunReservations {
           )
           .bind(run.repo_id, JSON.stringify([...pairs.values()].map((p) => [p.owner, p.name]))),
       );
+    // Only for a due job held for a runner limited to the repository alone.
+    const holdAt = held ? statements.length : -1;
+    if (held)
+      statements.push(
+        db.prepare(`SELECT ${holdStillNeeded("?1")} AS needed`).bind(run.repo_id),
+        db
+          .prepare(`SELECT r.labels FROM ci_runners r WHERE ${dedicatedRunners("?1", "?2", "?3")}`)
+          .bind(run.repo_id, run.fork === 0 ? 0 : 1, this.host.now()),
+      );
     this.#count("ci_reserve_read", statements.length);
-    const [owner, agents, eligible, dedicated, bound] = await db.batch(statements);
+    const results = await db.batch(statements);
+    const [owner, agents, eligible] = results;
+    const bound = bindingsAt < 0 ? undefined : results[bindingsAt];
+    const needed = holdAt < 0 ? undefined : results[holdAt];
+    const dedicated = holdAt < 0 ? undefined : results[holdAt + 1];
     const ownerRow = owner?.results[0] as { owner_id: string; handle: string } | undefined;
     return {
       handle: ownerRow?.handle,
@@ -841,6 +864,7 @@ export class RunReservations {
         ]),
       ),
       eligible: (eligible?.results[0] as { eligible: number } | undefined)?.eligible === 1,
+      holdNeeded: (needed?.results[0] as { needed: number } | undefined)?.needed === 1,
       dedicatedLabels: ((dedicated?.results ?? []) as { labels: string }[]).map(
         (r) => new Set(runnerLabels(r.labels).map(asciiFold)),
       ),
@@ -874,6 +898,8 @@ interface Directory {
   readonly eligible: boolean;
   /** The labels of each serving runner limited to the repository alone, ASCII lower case. */
   readonly dedicatedLabels: readonly ReadonlySet<string>[];
+  /** For a due job held for a dedicated runner: whether the directory still says it needs one. */
+  readonly holdNeeded: boolean;
   readonly owner: string | undefined;
   readonly agents: ReadonlySet<string>;
 }

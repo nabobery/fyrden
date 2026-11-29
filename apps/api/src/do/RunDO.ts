@@ -1152,10 +1152,16 @@ export class RunDO extends MigratingDO {
     return row ? { ok: true, job: this.#jobView(row) } : { ok: false, code: "job_not_found" };
   }
 
+  #waitingFor(row: Pick<JobRow, "status" | "waiting_for" | "dedicated_until">): WaitingFor | null {
+    if (row.status !== "queued") return null;
+    if (row.waiting_for !== null) return row.waiting_for;
+    return (row.dedicated_until ?? 0) > this.context.now() ? "dedicated_runner" : null;
+  }
+
   #jobRows(where: string, ...params: (string | number)[]) {
     return this.engine.rows<JobRow>(
       `SELECT i.*, c.desired AS check_desired, c.parked AS parked,
-         COALESCE(r.waiting_for, CASE WHEN i.dedicated_until IS NOT NULL THEN 'dedicated_runner' END) AS waiting_for
+         r.waiting_for AS waiting_for
        FROM run_instances i
        LEFT JOIN run_checks c ON c.attempt = i.attempt AND c.job_id = i.job_id
        LEFT JOIN ci_reservations r ON r.job_id = i.job_id
@@ -1181,7 +1187,7 @@ export class RunDO extends MigratingDO {
         row.steps === null
           ? []
           : jobSteps(row.steps, this.#written(row.job_key), row.status === "completed"),
-      waitingFor: row.status === "queued" ? row.waiting_for : null,
+      waitingFor: this.#waitingFor(row),
     };
   }
 
@@ -1223,7 +1229,7 @@ export class RunDO extends MigratingDO {
           startedAt: row.started_at,
           completedAt: row.completed_at,
           error: row.error === null ? null : codePointPrefix(row.error, prefixes.error),
-          waitingFor: row.status === "queued" ? row.waiting_for : null,
+          waitingFor: this.#waitingFor(row),
         })),
       })),
     };
@@ -1240,11 +1246,12 @@ export class RunDO extends MigratingDO {
         | "started_at"
         | "completed_at"
         | "waiting_for"
+        | "dedicated_until"
       > & { readonly name: ArrayBuffer; readonly error: ArrayBuffer | null }
     >(
       `SELECT i.job_id, i.job_key, substr(CAST(i.name AS BLOB), 1, ?) AS name, i.status, i.conclusion,
          i.started_at, i.completed_at, substr(CAST(i.error AS BLOB), 1, ?) AS error,
-         COALESCE(r.waiting_for, CASE WHEN i.dedicated_until IS NOT NULL THEN 'dedicated_runner' END) AS waiting_for
+         r.waiting_for AS waiting_for, i.dedicated_until
        FROM run_instances i
        LEFT JOIN ci_reservations r ON r.job_id = i.job_id
        WHERE i.attempt = ? ORDER BY i.job_id`,
