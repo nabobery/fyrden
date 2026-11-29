@@ -310,6 +310,7 @@ export interface ArtifactHost {
   instance(jobId: number): InstanceRow | undefined;
   erased(): boolean;
   hidden(): boolean;
+  /** How long the run is kept after it completed: its own retention, capped by the deployment's. */
   retentionMs(): number;
   tx<T>(fn: () => T): T;
 }
@@ -706,7 +707,7 @@ export class RunArtifacts {
       const id = run.next_artifact;
       const expiresAt = Math.min(
         Math.max(input.expiresAt ?? Number.MAX_SAFE_INTEGER, now + CI_DAY_MS),
-        now + this.#retentionDays() * CI_DAY_MS,
+        now + Math.min(this.#retentionDays() * CI_DAY_MS, this.host.retentionMs()),
       );
       const inserted = {
         state: "creating" as const,

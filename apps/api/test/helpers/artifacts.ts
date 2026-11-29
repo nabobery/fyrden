@@ -20,9 +20,10 @@ export type Fixture = Awaited<ReturnType<typeof orgRepo>>;
 export async function artifactRun(
   source = workflow(job("a")),
   name = "a",
+  extra: Parameters<typeof started>[2] = {},
 ): Promise<{ f: Fixture; runId: string; caller: ArtifactCaller }> {
   const f = await orgRepo();
-  const runId = await started(f, source);
+  const runId = await started(f, source, extra);
   const caller = await callerOf(runId, name);
   return { f, runId, caller };
 }
