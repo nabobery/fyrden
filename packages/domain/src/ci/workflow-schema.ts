@@ -204,6 +204,18 @@ export interface UsesStep extends StepCommon {
 
 export type Step = RunStep | UsesStep;
 
+/**
+ * The deployment environment a job runs in: a literal name (never an
+ * expression), and GitHub's `url` and `deployment`, kept as written. Fyrden
+ * makes no deployment records, so neither changes what a job gets.
+ */
+export interface JobEnvironment {
+  readonly name: Text;
+  readonly url?: Text;
+  readonly deployment?: boolean;
+  readonly at: Position;
+}
+
 export interface Job {
   readonly id: Text;
   readonly name?: Text;
@@ -221,6 +233,7 @@ export interface Job {
   readonly services: readonly Service[];
   readonly container?: Container;
   readonly concurrency?: Concurrency;
+  readonly environment?: JobEnvironment;
   readonly steps: readonly Step[];
 }
 

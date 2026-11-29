@@ -236,7 +236,8 @@ export const WORKFLOW_FEATURES = [
     value: "environment",
     area: "trigger",
     status: "unsupported",
-    reason: "Fyrden has no deployment environments yet.",
+    reason:
+      "Fyrden offers no list of environments to choose from: take the environment's name as a string input.",
     example: trigger(
       "  workflow_dispatch:\n    inputs:\n      target:\n        type: environment\n",
     ),
@@ -320,13 +321,10 @@ export const WORKFLOW_FEATURES = [
     reason: "Fyrden does not make runner images from jobs.",
     example: job("    snapshot: my-image\n"),
   },
-  {
-    feature: "jobs.<job_id>.environment",
-    area: "job",
-    status: "unsupported",
-    reason: "Fyrden has no deployment environments yet.",
-    example: job("    environment: production\n"),
-  },
+  supported("jobs.<job_id>.environment", "job", "environments"),
+  supported("jobs.<job_id>.environment.name", "job", "environments"),
+  supported("jobs.<job_id>.environment.url", "job", "environments"),
+  supported("jobs.<job_id>.environment.deployment", "job", "environments"),
   supported("jobs.<job_id>.concurrency", "job", "run state"),
   supported("jobs.<job_id>.concurrency.group", "job", "run state"),
   supported("jobs.<job_id>.concurrency.cancel-in-progress", "job", "run state"),

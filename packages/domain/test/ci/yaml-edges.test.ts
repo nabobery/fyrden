@@ -235,7 +235,7 @@ describe("YAML version, directives and tags", () => {
 
 describe("encodings and positions", () => {
   it("accepts a byte order mark and CRLF, positions unchanged", () => {
-    const parsed = parse(`﻿${job("    environment: x\n")}`.replaceAll("\n", "\r\n"));
+    const parsed = parse(`﻿${job("    snapshot: x\n")}`.replaceAll("\n", "\r\n"));
     expect(parsed.ok || parsed.errors.map((e) => [e.code, e.line, e.column])).toEqual([
       ["unsupported_key", 5, 5],
     ]);

@@ -505,18 +505,18 @@ ${job()}`,
   });
 
   it("reports every error in a file, sorted by position", () => {
-    const errors = errorsOf(`foo: 1\n${job("    environment: x\n    bar: 2\n")}`);
+    const errors = errorsOf(`foo: 1\n${job("    snapshot: x\n    bar: 2\n")}`);
     expect(errors.map((e) => [e.code, e.path, e.line])).toEqual([
       ["unknown_key", "foo", 1],
-      ["unsupported_key", "jobs.build.environment", 6],
+      ["unsupported_key", "jobs.build.snapshot", 6],
       ["unknown_key", "jobs.build.bar", 7],
     ]);
   });
 
   it("names the feature in a message a person can act on", () => {
-    const parsed = parse(job("    environment: production\n"));
+    const parsed = parse(job("    snapshot: my-image\n"));
     expect(parsed.ok || parsed.errors[0]?.message).toBe(
-      "`jobs.build.environment` is not supported: Fyrden has no deployment environments yet.",
+      "`jobs.build.snapshot` is not supported: Fyrden does not make runner images from jobs.",
     );
   });
 

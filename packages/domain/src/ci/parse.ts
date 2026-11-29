@@ -13,6 +13,7 @@ import {
   type YAMLMap,
 } from "yaml";
 import { parseCron } from "./cron.js";
+import { environmentName, MAX_ENVIRONMENT_NAME_LENGTH } from "./environments.js";
 import { checkWorkflowExpressions, noExpressions } from "./expression-sites.js";
 import {
   featureOf,
@@ -29,6 +30,7 @@ import {
   type DispatchInputType,
   type Filter,
   type Job,
+  type JobEnvironment,
   MAX_DISPATCH_INPUTS,
   MAX_JOBS,
   MAX_STEPS,
@@ -2062,7 +2064,76 @@ const JOB_READERS = {
     opt("continueOnError", readBoolean(w, e.value, e.path, `${JOB}.continue-on-error`, e.offset)),
   container: (w, e) => opt("container", readContainerLike(w, e.value, e.path, CONTAINER, e.offset)),
   services: (w, e) => opt("services", readServices(w, e)),
+  environment: (w, e) => opt("environment", readEnvironment(w, e)),
 } satisfies Readers<typeof JOB, JobFields>;
+
+const ENVIRONMENT = `${JOB}.environment`;
+
+function readEnvironmentName(
+  w: Walk,
+  n: Node | null,
+  path: string,
+  feature: string,
+  fallback: number,
+) {
+  if (refuseExpression(w, n, path, feature, fallback)) return undefined;
+  const text = readText(w, n, path, feature, fallback);
+  if (!text) return undefined;
+  if (!environmentName(text.value))
+    return w.fail(
+      "invalid_value",
+      feature,
+      path,
+      text.at,
+      `\`${cut(path, 120)}\` is not an environment name: 1 to ${MAX_ENVIRONMENT_NAME_LENGTH} characters, no control characters, no spaces at either end, and not \`.\` or \`..\`.`,
+    );
+  return text;
+}
+
+function readEnvironment(w: Walk, entry: Entry): JobEnvironment | undefined {
+  return w.enter(entry.value, entry.path, entry.offset, (n) => {
+    const at = w.at(n, entry.offset);
+    if (isScalar(n)) {
+      const name = readEnvironmentName(w, n, entry.path, ENVIRONMENT, entry.offset);
+      return name ? { name, at } : undefined;
+    }
+    if (!isMap(n))
+      return w.fail(
+        "invalid_type",
+        ENVIRONMENT,
+        entry.path,
+        at,
+        `\`${entry.path}\` must be an environment name or a mapping with \`name\`.`,
+      );
+    const fields = readKeys<{ name: Text; url: Text; deployment: boolean }>(
+      w,
+      entriesOf(w, n, entry.path, entry.offset),
+      ENVIRONMENT,
+      {
+        name: (w2, e) =>
+          opt("name", readEnvironmentName(w2, e.value, e.path, `${ENVIRONMENT}.name`, e.offset)),
+        url: (w2, e) => opt("url", readText(w2, e.value, e.path, `${ENVIRONMENT}.url`, e.offset)),
+        deployment: (w2, e) => {
+          const feature = `${ENVIRONMENT}.deployment`;
+          if (refuseExpression(w2, e.value, e.path, feature, e.offset)) return {};
+          const value = readBoolean(w2, e.value, e.path, feature, e.offset);
+          return value?.kind === "literal" ? { deployment: value.value } : {};
+        },
+      } satisfies Readers<typeof ENVIRONMENT, { name: Text; url: Text; deployment: boolean }>,
+    );
+    if (!fields.name) {
+      if (!n.items.some((p) => isScalar(p.key) && p.key.value === "name"))
+        missing(w, `${ENVIRONMENT}.name`, entry.path, at, "name");
+      return undefined;
+    }
+    return {
+      name: fields.name,
+      ...opt("url", fields.url),
+      ...opt("deployment", fields.deployment),
+      at,
+    };
+  });
+}
 
 function readJob(w: Walk, entry: Entry): Job | undefined {
   let job: Job | undefined;
@@ -2090,6 +2161,7 @@ function readJob(w: Walk, entry: Entry): Job | undefined {
       services: f.services ?? [],
       ...opt("container", f.container),
       ...opt("concurrency", f.concurrency),
+      ...opt("environment", f.environment),
       steps: f.steps,
     };
   });
