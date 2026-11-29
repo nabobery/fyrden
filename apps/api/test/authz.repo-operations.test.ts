@@ -120,6 +120,8 @@ const CASES: Record<
   "repos.actions.organization_secrets.list": { input: {}, expected: { status: 200 } },
   "repos.actions.access.get": { input: {}, expected: { status: 200 } },
   "repos.actions.access.set": { input: { access_level: "none" }, expected: { status: 204 } },
+  "repos.actions.bindings.list": { input: {}, expected: { status: 200 } },
+  "repos.actions.bindings.delete": { input: {}, expected: { status: 204 } },
   "repos.actions.variables.list": { input: {}, expected: { status: 200 } },
   "repos.actions.variables.create": {
     input: { name: "CHECKED", value: "checked" },
@@ -463,6 +465,8 @@ function call(op: OperationDef, token: string, name = repo.name) {
     .replace("{format}", "zip")
     .replace("{ruleset_id}", "1")
     .replace("{hook_id}", "1")
+    .replace("{action_owner}", "someone")
+    .replace("{action_repo}", "tools")
     .replace("{delivery_id}", `msg_${"0".repeat(32)}`);
   const input = CASES[op.id]?.input ?? SECONDARY[op.id]?.input ?? {};
   const get = op.method === "GET";

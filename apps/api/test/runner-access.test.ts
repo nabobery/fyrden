@@ -19,7 +19,15 @@ import {
 } from "../src/runner/access.js";
 import { dispatchHooks } from "../src/runner/dispatch.js";
 import { Result } from "../src/runner/proto/messages.js";
-import { claimPending, leasePolls, revokeRunner, runnerAuthQuery } from "../src/runner/registry.js";
+import {
+  CLAIM_LEASE_MS,
+  claimPending,
+  clearLapsedClaims,
+  LAPSED_OFFERS_SQL,
+  leasePolls,
+  revokeRunner,
+  runnerAuthQuery,
+} from "../src/runner/registry.js";
 import { rowCountingD1 } from "./helpers/d1.js";
 import { encodeFetchTaskRequest } from "./helpers/runner-proto.js";
 import {
@@ -723,6 +731,48 @@ describe("what access costs", () => {
       db.prepare(runnerAuthQuery("fetch")).bind(runner.uuid, Date.now(), version).all(),
     );
     expect(read).toBeLessThanOrEqual(3);
+  });
+
+  it("clearing lapsed claims with no dedicated-runner hold reads what it read before holds existed", async () => {
+    const lapsed = async () => {
+      const f = await orgRepo();
+      await started(f, one);
+      const runner = await opener(f);
+      const claimedAt = Date.now();
+      const claimed = await claimPending(env.DIRECTORY, {
+        accountId: f.org.id,
+        runnerId: runner.id,
+        labels: ["ubuntu-latest"],
+        ephemeral: false,
+        version: 0,
+        now: claimedAt,
+      });
+      expect(claimed).toBeDefined();
+      return { account: f.org.id, cutoff: claimedAt + CLAIM_LEASE_MS + 1 };
+    };
+    const { account: before, cutoff: later } = await lapsed();
+    const baseline = await rowsOf((db) =>
+      db.batch([
+        db.prepare(LAPSED_OFFERS_SQL).bind(before, later),
+        db
+          .prepare(
+            `UPDATE ci_pending_jobs SET claimed_by = NULL, claim_until = NULL, claim_nonce = NULL
+             WHERE account_id = ? AND claim_until IS NOT NULL AND claim_until < ?`,
+          )
+          .bind(before, later),
+        db
+          .prepare(
+            "UPDATE ci_dispatch SET tasks_version = tasks_version + 1 WHERE account_id = ? AND changes() > 0",
+          )
+          .bind(before),
+      ]),
+    );
+    const after = await lapsed();
+    const cleared = { read: 0, written: 0, statements: [] as string[] };
+    await clearLapsedClaims(rowCountingD1(env.DIRECTORY, cleared), after.account, after.cutoff);
+    expect(baseline.read).toBeGreaterThan(0);
+    expect(cleared.statements).toHaveLength(3);
+    expect({ read: cleared.read, written: cleared.written }).toEqual(baseline);
   });
 
   it("the reservation check reads no runner that was assigned, ended or opted in to nothing", async () => {

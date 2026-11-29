@@ -26,6 +26,7 @@ import runV10 from "./fixtures/do-schemas/RunDO/v10.sql?raw";
 import runV11 from "./fixtures/do-schemas/RunDO/v11.sql?raw";
 import runV12 from "./fixtures/do-schemas/RunDO/v12.sql?raw";
 import runV13 from "./fixtures/do-schemas/RunDO/v13.sql?raw";
+import runV14 from "./fixtures/do-schemas/RunDO/v14.sql?raw";
 
 const versions: Record<number, string> = {
   0: runV0,
@@ -42,6 +43,7 @@ const versions: Record<number, string> = {
   11: runV11,
   12: runV12,
   13: runV13,
+  14: runV14,
 };
 
 describe("RunDO schema", () => {
@@ -321,7 +323,12 @@ describe("RunDO schema", () => {
         })),
       );
       expect(result.instances).toEqual(
-        result.before.instances.map((row) => ({ ...row, steps: null })),
+        result.before.instances.map((row) => ({
+          ...row,
+          steps: null,
+          actions: null,
+          dedicated_until: null,
+        })),
       );
       expect(result.chunks).toEqual(result.before.chunks);
       expect(result.masks).toEqual([]);

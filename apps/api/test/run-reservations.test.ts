@@ -351,6 +351,8 @@ describe("a job queued before its run reserved", () => {
       for (const column of ["runtime_iat", "runtime_exp", "runtime_kid", "token_reserve"])
         r.engine.exec(`ALTER TABLE ci_tasks DROP COLUMN ${column}`);
       r.engine.exec("ALTER TABLE runs DROP COLUMN repo_epoch");
+      r.engine.exec("ALTER TABLE run_instances DROP COLUMN actions");
+      r.engine.exec("ALTER TABLE run_instances DROP COLUMN dedicated_until");
       r.engine.exec("ALTER TABLE run_instances DROP COLUMN steps");
       r.engine.exec("DROP TABLE ci_delivery_failures");
       r.engine.exec("DROP TABLE ci_reservations");

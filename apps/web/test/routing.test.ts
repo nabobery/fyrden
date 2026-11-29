@@ -2,7 +2,13 @@ import { isReservedHandle } from "@fyrden/domain";
 import { describe, expect, it } from "vitest";
 import routes from "../app/routes.js";
 import * as entry from "../workers/app.js";
-import worker, { API_PATHS, API_PREFIXES, dataSuffixRedirect, isApiPath } from "../workers/app.js";
+import worker, {
+  API_PATHS,
+  API_PREFIXES,
+  actionArchiveMiss,
+  dataSuffixRedirect,
+  isApiPath,
+} from "../workers/app.js";
 
 describe("the web Worker's routing", () => {
   it("hands the API's paths to fyrden-api and keeps its own pages", () => {
@@ -78,6 +84,33 @@ describe("the web Worker's routing", () => {
     expect(forwarded).toHaveLength(1);
     expect(forwarded[0]?.url).toBe(url);
     expect(forwarded[0]?.headers.get("Authorization")).toBe("Bearer a.b.c");
+  });
+
+  it("answers a runner's action archive with 404 itself, never reaching the pages or the API", async () => {
+    const env = {
+      API: {
+        fetch: () => {
+          throw new Error("an action archive reached fyrden-api");
+        },
+      },
+    } as unknown as Env;
+    for (const path of [
+      "/acct/tools/archive/v1.tar.gz",
+      "/acct/tools/archive/refs/heads/main.tar.gz",
+      `/acct/tools/archive/${"a".repeat(40)}.tar.gz`,
+    ]) {
+      const res = await worker.fetch(
+        new Request(`https://fyrden.test${path}`, {
+          headers: { Authorization: "Basic dG9rZW46eA==" },
+        }) as Parameters<typeof worker.fetch>[0],
+        env,
+        {} as ExecutionContext,
+      );
+      expect(res.status, path).toBe(404);
+    }
+    expect(actionArchiveMiss(new Request("https://fyrden.test/acct/tools/archive/tar.gz"))).toBe(
+      undefined,
+    );
   });
 
   it("opens a page whose path ends in .data with a trailing slash, leaving data requests alone", () => {

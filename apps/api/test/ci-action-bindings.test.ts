@@ -298,7 +298,7 @@ describe("bindAndRead", () => {
       .bind(action.id)
       .run();
     expect((await resolve(consumer, [pairAt(action)])).outcomes).toEqual([
-      { kind: "unavailable", reason: "not_bound" },
+      { kind: "unavailable", reason: "repository_changing" },
     ]);
     expect(await rowsOf(consumer.id)).toEqual([]);
   });
@@ -308,7 +308,7 @@ describe("bindAndRead", () => {
     await share(owner, action);
     await holdTransfer(action, uniqueId("xfer"));
     expect((await resolve(consumer, [pairAt(action)])).outcomes).toEqual([
-      { kind: "unavailable", reason: "not_bound" },
+      { kind: "unavailable", reason: "repository_changing" },
     ]);
     expect(await rowsOf(consumer.id)).toEqual([]);
     await releaseTransfer(action);

@@ -24,6 +24,22 @@ export const API_PATHS = ["/unsubscribe"];
  */
 const ARTIFACT_SERVICE_PREFIX = "/twirp/github.actions.results.api.v1.ArtifactService/";
 const GIT_PATH = /^\/[^/]+\/[^/]+\/(info\/refs$|git-upload-pack$|git-receive-pack$|uploads\/)/;
+/**
+ * The archive a CI runner asks for before it clones an action
+ * (`<owner>/<repo>/archive/<ref>.tar.gz`, gitea/runner `fetch_action.go`, v6.0.0 and v5.4.1):
+ * none is served. The archive page's own path, `archive/tar.gz`, is not one.
+ */
+const ACTION_ARCHIVE = /^\/[^/]+\/[^/]+\/archive\/.+\.tar\.gz$/;
+
+/** A 404 for an action archive, before React Router: a 5xx there would be retried by the runner. */
+export function actionArchiveMiss(request: Request): Response | undefined {
+  const path = new URL(request.url).pathname;
+  if (request.method !== "GET" || !ACTION_ARCHIVE.test(path)) return undefined;
+  return new Response("Not found.\n", {
+    status: 404,
+    headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" },
+  });
+}
 
 /**
  * Whether fyrden-api answers `path`: the web Worker serves those on its own
@@ -77,6 +93,8 @@ export default {
   fetch(request, env, ctx) {
     if (isApiPath(new URL(request.url).pathname))
       return (env.API as unknown as Fetcher).fetch(request);
+    const archive = actionArchiveMiss(request);
+    if (archive) return archive;
     const moved = dataSuffixRedirect(request);
     if (moved) return moved;
     const context = new RouterContextProvider();

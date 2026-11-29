@@ -8,9 +8,10 @@ import {
   type V2CommandRequest,
 } from "@fyrden/git-core";
 import type { RepoEntry } from "../repos/directory.js";
-import { authorizeGit } from "./auth.js";
+import { authorizeGit, REPO_NOT_FOUND } from "./auth.js";
 import { readRequestBody } from "./body.js";
 import { fetchCommand } from "./fetch/command.js";
+import type { FetchPlanRequest } from "./fetch/wire.js";
 import {
   checkRequestType,
   type GitContext,
@@ -37,17 +38,19 @@ export type UploadPackCommand = (
   repo: RepoEntry,
   request: V2CommandRequest,
   runCommit: string | undefined,
+  grant: FetchPlanRequest["grant"],
 ) => Promise<Response>;
 
-const lsRefs: UploadPackCommand = async (c, repo, request) => {
+const lsRefs: UploadPackCommand = async (c, repo, request, _runCommit, grant) => {
   const args: LsRefsArgs = parseLsRefsArgs(request.args);
   c.get("metrics").count("do.request", { class: "RepoDO", method: "lsRefs" });
-  const body = await c.env.REPO.getByName(repo.id).lsRefs(args);
+  const body = await c.env.REPO.getByName(repo.id).lsRefs(args, grant);
+  if (body === null) return gitText(c, 404, REPO_NOT_FOUND);
   return gitPayload(body as Uint8Array<ArrayBuffer>, contentType.result(SERVICE));
 };
 
-const fetchPack: UploadPackCommand = (c, repo, request, runCommit) =>
-  fetchCommand(c, repo, request.args, runCommit);
+const fetchPack: UploadPackCommand = (c, repo, request, runCommit, grant) =>
+  fetchCommand(c, repo, request.args, runCommit, grant);
 
 /** Every advertised command has a handler here. */
 export const UPLOAD_PACK_COMMANDS: Readonly<Record<string, UploadPackCommand>> = {
@@ -87,7 +90,7 @@ export async function uploadPack(c: GitContext): Promise<Response> {
   const command = UPLOAD_PACK_COMMANDS[request.command];
   if (!command) return gitError(SERVICE, `invalid command '${request.command}'`);
   try {
-    return await command(c, access.repo, request, access.runCommit);
+    return await command(c, access.repo, request, access.runCommit, access.grant);
   } catch (error) {
     if (error instanceof ProtocolError) return gitError(SERVICE, error.message);
     throw error;

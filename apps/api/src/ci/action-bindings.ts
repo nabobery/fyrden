@@ -2,11 +2,16 @@ import type { Metrics } from "@fyrden/adapters-cloudflare/obs";
 import type { ActionsAccessLevel } from "@fyrden/domain";
 import {
   type ActionBinding,
+  type ActionOutcome,
   type ActionPair,
   bindingCandidates,
+  decideAction,
   type ResolutionRun,
+  storedAction,
+  type TaskActions,
 } from "@fyrden/domain/ci";
 import { NOT_TRANSFERRING } from "../repos/directory.js";
+import { dedicatedTo } from "../runner/access.js";
 import { clock } from "../services.js";
 
 export const MAX_ACTION_BINDINGS_PER_REPO = 256;
@@ -71,10 +76,11 @@ type BindingRow = {
   actions_access: ActionsAccessLevel | null;
   transfer_id: string | null;
   transfer_step: string | null;
+  repository_changing: number;
 };
 
 function bindingOf(row: BindingRow | undefined): ActionBinding {
-  if (!row?.bound) return { kind: "none" };
+  if (!row?.bound) return { kind: "none", repositoryChanging: row?.repository_changing === 1 };
   if (row.repo_id === null) return { kind: "github" };
   if (!row.found) return { kind: "repo", repoId: row.repo_id };
   return {
@@ -144,22 +150,21 @@ export async function bindAndRead(
         `SELECT ${pairOwner("p")} AS pair_owner, ${pairName("p")} AS pair_name,
            b.consumer_repo_id IS NOT NULL AS bound, b.repo_id, r.id IS NOT NULL AS found,
            r.state, r.owner_id, o.handle AS owner_handle, o.type AS owner_type,
-           r.name AS repo_name, r.actions_access, t.transfer_id, t.step AS transfer_step
-         FROM json_each(?2) p
+           r.name AS repo_name, r.actions_access, t.transfer_id, t.step AS transfer_step,
+           CASE WHEN b.consumer_repo_id IS NULL THEN NOT ${NO_REPOSITORY_CHANGING} ELSE 0 END
+             AS repository_changing
+         FROM json_each(?3) p
          LEFT JOIN ci_action_bindings b ON b.consumer_repo_id = ?1
            AND b.owner = ${pairOwner("p")} AND b.name = ${pairName("p")}
          LEFT JOIN repos r ON r.id = b.repo_id
          LEFT JOIN principals o ON o.id = r.owner_id
          LEFT JOIN repo_transfers t ON t.repo_id = r.id`,
       )
-      .bind(run.runRepoId, all),
+      .bind(run.runRepoId, run.accountId, all),
     db
       .prepare(
         `SELECT EXISTS (SELECT 1 FROM ci_runners r
-           WHERE r.id = ?1 AND r.account_id = ?2 AND r.repository_access = 'selected'
-             AND EXISTS (SELECT 1 FROM ci_runner_repos s WHERE s.runner_id = r.id AND s.repo_id = ?3)
-             AND NOT EXISTS (SELECT 1 FROM ci_runner_repos s
-               WHERE s.runner_id = r.id AND s.repo_id <> ?3)) AS dedicated`,
+           WHERE r.id = ?1 AND r.account_id = ?2 AND ${dedicatedTo("r", "?3")}) AS dedicated`,
       )
       .bind(input.runnerId, run.accountId, run.runRepoId),
   );
@@ -179,5 +184,80 @@ export async function bindAndRead(
   return {
     bindings: new Map(pairs.map((p) => [pairKey(p), bindingOf(rows.get(pairKey(p)))])),
     runnerDedicated: scope?.dedicated === 1,
+  };
+}
+
+/**
+ * The deployment's forge action settings: `FYRDEN_CI_FORGE_ACTIONS` `on` makes new bindings
+ * (off by default: unbound pairs go to github.com unbound); `FYRDEN_CI_FORGE_ACTIONS_DELIVERY`
+ * `off` stops every forge action from being delivered and its grant minted, bindings kept (on
+ * by default).
+ */
+export function forgeActionsSettings(env: object): { bind: boolean; deliver: boolean } {
+  const vars = env as {
+    FYRDEN_CI_FORGE_ACTIONS?: unknown;
+    FYRDEN_CI_FORGE_ACTIONS_DELIVERY?: unknown;
+  };
+  return {
+    bind: vars.FYRDEN_CI_FORGE_ACTIONS === "on",
+    deliver: vars.FYRDEN_CI_FORGE_ACTIONS_DELIVERY !== "off",
+  };
+}
+
+/**
+ * Where a job's short-form pairs resolve for this offer: `wait` when one may be delivered only
+ * by a runner limited to the run's repository alone and this runner is not. Without the
+ * runner's `origin` no forge URL can be written: nothing is bound, a pair bound to a repository
+ * here is `no_origin`, and an unbound pair goes to github.com unbound, as with new bindings off.
+ */
+export async function resolveActions(
+  env: Env,
+  input: {
+    settings: { readonly bind: boolean; readonly deliver: boolean };
+    run: Omit<ResolutionRun, "forgeActions">;
+    consumerLastTransfer: string | null;
+    runnerId: number;
+    origin: string | undefined;
+    metrics?: Metrics;
+  },
+  pairs: readonly ActionPair[],
+): Promise<TaskActions | "wait"> {
+  const origin = input.origin ?? "";
+  if (pairs.length === 0) return { origin, steps: {} };
+  const { settings } = input;
+  const run: ResolutionRun = {
+    ...input.run,
+    forgeActions: settings.bind && input.origin !== undefined,
+  };
+  const read = await bindAndRead(
+    env,
+    {
+      run,
+      consumerLastTransfer: input.consumerLastTransfer,
+      runnerId: input.runnerId,
+      ...(input.metrics && { metrics: input.metrics }),
+    },
+    pairs,
+  );
+  const outcomes = pairs.map((pair): [string, ActionOutcome] => {
+    const outcome = decideAction(pair, read.bindings.get(pairKey(pair)) ?? { kind: "none" }, {
+      ...run,
+      deliveryStopped: !settings.deliver,
+      runnerDedicated: read.runnerDedicated,
+      originUnknown: input.origin === undefined,
+    });
+    return [pairKey(pair), outcome];
+  });
+  const failing = outcomes.some(([, outcome]) => outcome.kind === "unavailable");
+  if (!failing && outcomes.some(([, outcome]) => outcome.kind === "wait")) return "wait";
+  // A job that fails on one pair fails on any runner: a pair that would need a runner limited to
+  // the repository is left out, so its failure is the other pair's.
+  return {
+    origin,
+    steps: Object.fromEntries(
+      outcomes.flatMap(([pair, outcome]) =>
+        outcome.kind === "wait" ? [] : [[pair, storedAction(outcome)]],
+      ),
+    ),
   };
 }

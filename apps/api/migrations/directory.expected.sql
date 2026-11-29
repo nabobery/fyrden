@@ -107,12 +107,12 @@ CREATE TABLE ci_budget_receipts (
 ) STRICT;
 
 -- table ci_dispatch
-CREATE TABLE ci_dispatch (account_id TEXT PRIMARY KEY, tasks_version INTEGER NOT NULL) STRICT;
+CREATE TABLE ci_dispatch (account_id TEXT PRIMARY KEY, tasks_version INTEGER NOT NULL, hold_until INTEGER) STRICT;
 
 -- table ci_job_tokens
 CREATE TABLE ci_job_tokens (
   token_id TEXT PRIMARY KEY, task_id INTEGER NOT NULL, created_at INTEGER NOT NULL
-) STRICT;
+, action_grant TEXT) STRICT;
 
 -- table ci_log_read_days
 CREATE TABLE ci_log_read_days (
@@ -124,7 +124,7 @@ CREATE TABLE ci_log_read_days (
 CREATE TABLE ci_pending_jobs (
   id INTEGER PRIMARY KEY AUTOINCREMENT, account_id TEXT NOT NULL, run_id TEXT NOT NULL,
   job_id INTEGER NOT NULL, attempt INTEGER NOT NULL, labels TEXT NOT NULL, queued_at INTEGER NOT NULL,
-  claimed_by INTEGER, claim_until INTEGER, claim_nonce TEXT, repo_id TEXT NOT NULL DEFAULT '', fork INTEGER NOT NULL DEFAULT 1,
+  claimed_by INTEGER, claim_until INTEGER, claim_nonce TEXT, repo_id TEXT NOT NULL DEFAULT '', fork INTEGER NOT NULL DEFAULT 1, dedicated_until INTEGER,
   UNIQUE (run_id, job_id)                -- job ids are never reused in a run
 ) STRICT;
 
@@ -951,6 +951,10 @@ CREATE INDEX ci_pending_account ON ci_pending_jobs (account_id, id);
 
 -- index ci_pending_claims
 CREATE INDEX ci_pending_claims ON ci_pending_jobs (account_id, claim_until) WHERE claim_until IS NOT NULL;
+
+-- index ci_pending_dedicated
+CREATE INDEX ci_pending_dedicated ON ci_pending_jobs (account_id, dedicated_until)
+  WHERE dedicated_until IS NOT NULL;
 
 -- index ci_pending_nonce
 CREATE INDEX ci_pending_nonce ON ci_pending_jobs (claim_nonce) WHERE claim_nonce IS NOT NULL;

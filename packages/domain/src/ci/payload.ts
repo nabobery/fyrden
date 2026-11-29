@@ -55,23 +55,42 @@ export interface PayloadInstance {
 /** Four times the largest workflow file: aliases can make a payload far larger than its file. Proposed. */
 export const MAX_PAYLOAD_BYTES = 2_000_000;
 
+/** How a step's `uses` reaches the runner: as written unless the caller rewrites it. */
+export type UsesRewrite = (uses: string) => string;
+
+const asWritten: UsesRewrite = (uses) => uses;
+
 /** The job instance's payload, as UTF-8. Callers check the size first; over the cap is a bug. */
 export function jobPayload(
   workflow: Workflow,
   jobId: string,
   instance: PayloadInstance,
+  rewrite: UsesRewrite = asWritten,
 ): Uint8Array {
   const job = jobOf(workflow, jobId);
   const sink = new WritingSink();
-  emitPayload(sink, workflow, job, instance);
+  emitPayload(sink, workflow, job, instance, rewrite);
   return sink.bytes();
+}
+
+/** The size `jobPayload` would build, without building it. */
+export function jobPayloadBytes(
+  workflow: Workflow,
+  jobId: string,
+  instance: PayloadInstance,
+  rewrite: UsesRewrite = asWritten,
+): number {
+  const job = jobOf(workflow, jobId);
+  const sink = new CountingSink();
+  emitPayload(sink, workflow, job, instance, rewrite);
+  return sink.size;
 }
 
 /** The payload's size without the instance's group: the same for every instance of the job. */
 export function invariantPayloadBytes(workflow: Workflow, jobId: string): number {
   const job = jobOf(workflow, jobId);
   const sink = new CountingSink();
-  emitPayload(sink, workflow, job, undefined);
+  emitPayload(sink, workflow, job, undefined, asWritten);
   return sink.size;
 }
 
@@ -352,7 +371,7 @@ function container(sink: Sink, value: Container): void {
   ]);
 }
 
-function step(sink: Sink, value: Step): void {
+function step(sink: Sink, value: Step, rewrite: UsesRewrite): void {
   fields(sink, [
     ["id", text(sink, value.id)],
     ["name", text(sink, value.name)],
@@ -364,7 +383,7 @@ function step(sink: Sink, value: Step): void {
           ["working-directory", text(sink, value.workingDirectory)],
         ] as const)
       : ([
-          ["uses", () => sink.string(value.uses.value)],
+          ["uses", () => sink.string(rewrite(value.uses.value))],
           ["with", nonEmpty(sink, value.with)],
         ] as const)),
     ["env", nonEmpty(sink, value.env)],
@@ -487,6 +506,7 @@ function emitPayload(
   workflow: Workflow,
   job: Job,
   instance: PayloadInstance | undefined,
+  rewrite: UsesRewrite,
 ): void {
   fields(sink, [
     ["name", text(sink, workflow.name)],
@@ -526,7 +546,7 @@ function emitPayload(
               "container",
               j.container ? () => container(sink, j.container as Container) : undefined,
             ],
-            ["steps", () => list(sink, j.steps, (s) => step(sink, s))],
+            ["steps", () => list(sink, j.steps, (s) => step(sink, s, rewrite))],
           ];
           for (const [key, write] of rest) {
             if (!write) continue;

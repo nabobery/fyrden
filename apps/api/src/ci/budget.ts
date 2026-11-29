@@ -166,6 +166,8 @@ export type CiVariable =
   | "QUOTA_CI_MINUTES"
   | "QUOTA_CI_AGENT_MINUTES"
   | "FYRDEN_CI_ARTIFACTS_ON_FREE"
+  | "FYRDEN_CI_FORGE_ACTIONS"
+  | "FYRDEN_CI_FORGE_ACTIONS_DELIVERY"
   | "FYRDEN_CI_ARTIFACT_STORAGE_MIB"
   | "FYRDEN_CI_ARTIFACT_RETENTION_DAYS";
 
@@ -256,10 +258,36 @@ export const CI_JOB_FIXED: CiVector = {
 /** The longest job timeout the ledger prices, in minutes (a week). */
 export const CI_MAX_MINUTES = 10_080;
 
-export function ciJobPrice(minutes: number): CiPrice {
+/**
+ * The work one runner fetch of a forge action adds, never refunded: an archive request
+ * answered 404 and git's `info/refs` and `upload-pack` (more with protocol v2 negotiation),
+ * each a Worker request whose job token is checked on the primary with its task's run object,
+ * a primary read of the granted repository, and the repository object's pack work. Proposed,
+ * unmeasured: to be measured against real runners before forge actions are on by default.
+ */
+export const CI_FORGE_FETCH_PROPOSED: CiVector = {
+  ...zero(),
+  worker_requests: 4,
+  do_requests: 6,
+  do_rows_read: 200,
+  d1_rows_read: 24,
+};
+/** The most (pair, ref) combinations a job may fetch from this forge, on either plan. Proposed. */
+export const MAX_FORGE_ACTION_REFS_PER_JOB = 20;
+
+/** A job's price at `minutes`, with `forgeFetches` forge action fetches in its fixed part. */
+export function ciJobPrice(minutes: number, forgeFetches = 0): CiPrice {
   if (!Number.isSafeInteger(minutes) || minutes < 0 || minutes > CI_MAX_MINUTES)
     throw new RangeError(`minutes ${minutes}`);
-  return { fixed: CI_JOB_FIXED, perMinute: CI_JOB_PER_MINUTE, minutes };
+  if (!Number.isSafeInteger(forgeFetches) || forgeFetches < 0)
+    throw new RangeError(`forge fetches ${forgeFetches}`);
+  const fixed =
+    forgeFetches === 0
+      ? CI_JOB_FIXED
+      : (Object.fromEntries(
+          R.map((r) => [r, CI_JOB_FIXED[r] + forgeFetches * CI_FORGE_FETCH_PROPOSED[r]]),
+        ) as CiVector);
+  return { fixed, perMinute: CI_JOB_PER_MINUTE, minutes };
 }
 
 /** Bytes a viewer socket may read from storage besides its log's rereads (rows stored later). Proposed. */

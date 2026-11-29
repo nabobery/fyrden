@@ -3,11 +3,14 @@
 // in the same transaction that completes its task.
 
 import type { Metrics } from "@fyrden/adapters-cloudflare/obs";
+import type { ActionGrant } from "@fyrden/domain/ci";
 
-/** A job token's live task: its run's repository and checkout commit. */
+/** A job token's live task: its run's repository and checkout commit, and its action grant. */
 export interface LiveJobTask {
   readonly repoId: string;
   readonly sha: string;
+  /** The forge action repositories the token may read over git, by the path they are fetched at. */
+  readonly actionGrant: ActionGrant;
 }
 
 /**
@@ -24,18 +27,29 @@ export async function jobTokenTask(
   try {
     const row = await env.DIRECTORY.withSession("first-primary")
       .prepare(
-        `SELECT t.run_id, t.job_id, t.task FROM ci_job_tokens j JOIN ci_tasks t ON t.id = j.task_id
+        `SELECT t.run_id, t.job_id, t.task, j.action_grant
+         FROM ci_job_tokens j JOIN ci_tasks t ON t.id = j.task_id
          WHERE j.token_id = ?`,
       )
       .bind(tokenId)
-      .first<{ run_id: string; job_id: number; task: number | null }>();
+      .first<{
+        run_id: string;
+        job_id: number;
+        task: number | null;
+        action_grant: string | null;
+      }>();
     if (!row || row.task === null) return "ended";
     metrics?.count("do.request", { class: "RunDO", method: "liveTaskCheckout" });
     const live = await env.RUN.getByName(row.run_id).liveTaskCheckout({
       jobId: row.job_id,
       task: row.task,
     });
-    return live ? { repoId: live.repoId, sha: live.sha } : "ended";
+    if (!live) return "ended";
+    return {
+      repoId: live.repoId,
+      sha: live.sha,
+      actionGrant: row.action_grant === null ? {} : (JSON.parse(row.action_grant) as ActionGrant),
+    };
   } catch {
     return "unavailable";
   }

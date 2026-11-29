@@ -601,7 +601,7 @@ export async function renameRepo(
 ): Promise<{ value: string; gen: number } | "name_taken" | "transferring" | undefined> {
   const db = env.DIRECTORY;
   const now = clock();
-  options.metrics?.count("d1.query", { db: "directory", op: "repo_rename" }, 5);
+  options.metrics?.count("d1.query", { db: "directory", op: "repo_rename" }, 7);
   // Only while it belongs to the owner the caller was authorized for (parameter `?n`).
   const active = (n: number) => `state = 'active' AND ${NOT_TRANSFERRING} AND owner_id = ?${n}`;
   let results: D1Result<{
@@ -652,6 +652,18 @@ export async function renameRepo(
            WHERE id = ?1 AND ${active(4)} RETURNING name, name_gen`,
         )
         .bind(repo.id, name, now, repo.ownerId),
+      db
+        .prepare(
+          `UPDATE ci_pending_jobs SET dedicated_until = NULL
+           WHERE account_id = ?3 AND repo_id = ?1 AND dedicated_until IS NOT NULL
+             AND EXISTS (SELECT 1 FROM repos WHERE id = ?1 AND name = ?2 AND ${active(3)})`,
+        )
+        .bind(repo.id, name, repo.ownerId),
+      db
+        .prepare(
+          "UPDATE ci_dispatch SET tasks_version = tasks_version + 1 WHERE account_id = ? AND changes() > 0",
+        )
+        .bind(repo.ownerId),
     ]);
   } catch (error) {
     if (error instanceof Error && /UNIQUE constraint failed/i.test(error.message))
@@ -708,6 +720,41 @@ export async function ownershipState(
     transferring: row.step !== null && row.step !== "done" && row.step !== "failed",
     lastTransfer: row.transfer_id,
   };
+}
+
+/**
+ * The repository an action grant names, read on the primary by its id, when it is still as the
+ * grant was minted: active, at `owner/name` now (never through a redirect), owned by the grant's
+ * owner with no transfer moving it, and no transfer started since (`lastTransfer`). Undefined
+ * otherwise: the request is refused, never authorized another way.
+ */
+export async function grantedRepo(
+  env: Env,
+  grant: {
+    readonly repoId: string;
+    readonly ownerId: string;
+    readonly lastTransfer: string | null;
+  },
+  owner: string,
+  name: string,
+  metrics?: Metrics,
+): Promise<RepoEntry | undefined> {
+  metrics?.count("d1.query", { db: "directory", op: "granted_repo" });
+  const row = await env.DIRECTORY.withSession("first-primary")
+    .prepare(
+      `SELECT ${REPO_COLUMNS}, t.transfer_id, t.step AS transfer_step
+       FROM repos r JOIN principals p ON p.id = r.owner_id
+         LEFT JOIN repo_transfers t ON t.repo_id = r.id
+       WHERE r.id = ?1 AND r.state = 'active' AND p.lifecycle IN ('active', 'suspended')
+         AND p.handle = ?2 COLLATE NOCASE AND r.name = ?3 COLLATE NOCASE AND r.owner_id = ?4`,
+    )
+    .bind(grant.repoId, owner, name, grant.ownerId)
+    .first<RepoRow & { transfer_id: string | null; transfer_step: string | null }>();
+  if (!row) return undefined;
+  const transferring =
+    row.transfer_step !== null && row.transfer_step !== "done" && row.transfer_step !== "failed";
+  if (transferring || row.transfer_id !== grant.lastTransfer) return undefined;
+  return entryOf(row);
 }
 
 /**

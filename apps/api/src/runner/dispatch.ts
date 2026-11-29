@@ -11,6 +11,7 @@ import {
   claimPending,
   clearLapsedClaims,
   type DispatchView,
+  refuseForRunnerScope,
   refuseTask,
   releaseClaim,
   supersedeOffer,
@@ -21,6 +22,8 @@ export const dispatchHooks: {
   afterClaim?: () => Promise<void> | void;
   /** Before the directory records a run's refusal of a task. */
   beforeRefuse?: () => Promise<void> | void;
+  /** After a run refused a task for a runner not limited to its repository, before the job is marked. */
+  beforeDedicatedMark?: () => Promise<void> | void;
 } = {};
 
 /**
@@ -43,6 +46,12 @@ export interface FetchContext {
   readonly now: number;
   /** The request's `connect-timeout-ms` header. */
   readonly timeoutHeader: string | undefined;
+  /**
+   * The origin the runner reached this forge at: the address it registered with, to which it
+   * sends the job token (gitea/runner `withInstanceAuth`, v6.0.0 and v5.4.1). Forge actions are
+   * fetched from it.
+   */
+  readonly origin?: string;
   /** Keeps `work` running once the runner is answered, or has gone. */
   waitUntil(work: Promise<void>): void;
 }
@@ -117,7 +126,10 @@ export async function dispatchTask(
   const searches =
     !(runner.ephemeral && (runner.tookTask || liveOffers > 0)) &&
     view.tasksVersion !== requestVersion;
-  if ((reoffer || searches || view.expiredClaims) && !(await ciSecretKeys(call.env)).current) {
+  if (
+    (reoffer || searches || view.expiredClaims || view.holdsDue) &&
+    !(await ciSecretKeys(call.env)).current
+  ) {
     call.log.warn("no task searched for: there is no CI master key", {
       runnerId: runner.id,
       ...(reoffer && { taskId: reoffer.id, runId: reoffer.runId }),
@@ -164,7 +176,21 @@ export async function dispatchTask(
       retry = true;
     } else if (assigned.refused === "tokens_exhausted")
       exhausted.push({ runId: offered.runId, jobId: offered.jobId });
-    else
+    else if (assigned.refused === "action_runner_scope") {
+      await dispatchHooks.beforeDedicatedMark?.();
+      await refuseForRunnerScope(
+        db,
+        {
+          taskId: offered.id,
+          runId: offered.runId,
+          jobId: offered.jobId,
+          accountId: runner.accountId,
+          now: clock(),
+          heldUntil: assigned.heldUntil,
+        },
+        call.metrics,
+      );
+    } else
       await refuse({
         taskId: offered.id,
         code: assigned.refused,
@@ -174,11 +200,17 @@ export async function dispatchTask(
       });
   }
   // Lapsed claims go first, so a claim of a Worker that died never holds a job, whoever polls.
-  if (view.expiredClaims) await clearLapsedClaims(db, runner.accountId, clock(), call.metrics);
+  if (view.expiredClaims || view.holdsDue)
+    await clearLapsedClaims(db, runner.accountId, clock(), call.metrics, view.holdsDue);
   // An ephemeral runner gets one task (the claim enforces it too, for polls that overlap).
   if (runner.ephemeral && (runner.tookTask || liveOffers > 0))
     return answer(undefined, requestVersion);
-  if (exhausted.length === 0 && !view.expiredClaims && view.tasksVersion === requestVersion)
+  if (
+    exhausted.length === 0 &&
+    !view.expiredClaims &&
+    !view.holdsDue &&
+    view.tasksVersion === requestVersion
+  )
     return answer(undefined, view.tasksVersion);
 
   for (let claims = 0; claims < MAX_CLAIMS && clock() < deadline; claims++) {
@@ -267,6 +299,24 @@ export async function dispatchTask(
       exhausted.push({ runId: claimed.runId, jobId: claimed.jobId });
       continue;
     }
+    if (assigned.refused === "action_runner_scope") {
+      call.log.info("task left for a runner limited to its repository", {
+        taskId: claimed.taskId,
+        runId: claimed.runId,
+      });
+      await dispatchHooks.beforeDedicatedMark?.();
+      await releaseClaim(
+        db,
+        {
+          ...claimed,
+          now: clock(),
+          accountId: runner.accountId,
+          dedicatedUntil: assigned.heldUntil,
+        },
+        call.metrics,
+      );
+      continue;
+    }
     call.log.info("task refused by its run", {
       taskId: claimed.taskId,
       runId: claimed.runId,
@@ -314,6 +364,7 @@ async function assignTask(
       jobId,
       runner.id,
       runner.accountId,
+      call.origin,
     );
   } catch (error) {
     call.log.warn("task assignment failed", {

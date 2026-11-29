@@ -24,6 +24,43 @@ export function mayTake(r: string, repoId: string, fork: string): string {
       WHERE s.runner_id = ${r}.id AND s.repo_id = ${repoId}))`;
 }
 
+/**
+ * Whether runner `r` is limited to repository `repoId` alone (SQL): the only
+ * runners that may take a job whose forge action only that repository may
+ * read, since a runner's action cache serves every job it runs.
+ */
+export function dedicatedTo(r: string, repoId: string): string {
+  return `(${r}.repository_access = 'selected'
+    AND EXISTS (SELECT 1 FROM ci_runner_repos s WHERE s.runner_id = ${r}.id AND s.repo_id = ${repoId})
+    AND NOT EXISTS (SELECT 1 FROM ci_runner_repos s WHERE s.runner_id = ${r}.id AND s.repo_id <> ${repoId}))`;
+}
+
+/**
+ * Whether repository `repoId` (SQL) still has an action of its own that only it may read, as the
+ * directory says now: it shares its actions with nobody, is active and not moving, and binds
+ * itself at its current owner handle and name. Sharing, renaming and transferring it clear its
+ * jobs' holds in the directory at once; a run's own copy of a hold counts only while this holds.
+ */
+export function holdStillNeeded(repoId: string): string {
+  return `EXISTS (SELECT 1 FROM repos sr JOIN principals so ON so.id = sr.owner_id
+      JOIN ci_action_bindings sb ON sb.consumer_repo_id = sr.id AND sb.repo_id = sr.id
+        AND sb.owner = so.handle AND sb.name = sr.name
+    WHERE sr.id = ${repoId} AND sr.state = 'active' AND sr.actions_access = 'none'
+      AND NOT EXISTS (SELECT 1 FROM repo_transfers st WHERE st.repo_id = sr.id
+        AND st.step NOT IN ('done', 'failed')))`;
+}
+
+/**
+ * The condition on `ci_runners r` (SQL) for a runner of the repository's owner that serves at
+ * `now`, may take its jobs with fork flag `fork` and is limited to repository `repoId` alone:
+ * the runners a job waiting for such a runner may be reserved for, by their labels.
+ */
+export function dedicatedRunners(repoId: string, fork: string, now: string): string {
+  return `r.account_id = (SELECT owner_id FROM repos WHERE id = ${repoId})
+    AND ${serves("r", now)} AND NOT ${tookItsTask("r")} AND ${mayTake("r", repoId, fork)}
+    AND ${dedicatedTo("r", repoId)}`;
+}
+
 /** Whether runner `r` still serves at `now` (SQL). */
 export function serves(r: string, now: string): string {
   return `${r}.revoked_at IS NULL AND (${r}.expires_at IS NULL OR ${r}.expires_at > ${now})`;

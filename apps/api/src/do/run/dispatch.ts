@@ -1,15 +1,23 @@
 import type { DoMemoryBudget, Job, SliceResult } from "@fyrden/adapters-cloudflare/git";
 import type { Logger, Metrics } from "@fyrden/adapters-cloudflare/obs";
-import type {
-  NeedResult,
-  RunnerResult,
-  SecretMaskOffer,
-  SecretReferences,
+import {
+  type ActionPair,
+  actionGrant,
+  type NeedResult,
+  type RunnerResult,
+  type SecretMaskOffer,
+  type SecretReferences,
+  type TaskActions,
+  unavailableAction,
+  unavailableActionError,
+  withoutLocal,
 } from "@fyrden/domain/ci";
 import { SHOWN_HANDLE } from "../../accounts/handles.js";
+import { forgeActionsSettings, resolveActions } from "../../ci/action-bindings.js";
 import { type RuntimeTokenClaims, runtimeToken } from "../../ci/artifacts/runtime-token.js";
+import { ciEnv } from "../../ci/budget.js";
 import { ciSecretKeys } from "../../ci/envelope.js";
-import { tookItsTask } from "../../runner/access.js";
+import { holdStillNeeded, tookItsTask } from "../../runner/access.js";
 import type { ConnectCode } from "../../runner/connect.js";
 import {
   INVALID_MESSAGE,
@@ -93,6 +101,16 @@ export type AssignTaskAnswer =
         | "masks_unreadable"
         | "secrets_unreachable"
         | "secrets_undeliverable";
+    }
+  | {
+      /**
+       * A forge action of the job may be read by its own repository alone, so only a runner
+       * limited to that repository may take it: refused before anything is assigned or minted.
+       * The job is held for such a runner until `heldUntil` (Unix ms), the deadline its run
+       * stored, which the directory takes as it is.
+       */
+      readonly refused: "action_runner_scope";
+      readonly heldUntil: number;
     };
 
 /** What `reportTask` answers: an encoded UpdateTaskResponse, or a Connect error. */
@@ -163,10 +181,30 @@ export interface DispatchHost {
   queued(
     limit: number,
     accountId?: string,
-  ): { jobId: number; attempt: number; runsOn: string[]; queuedAt: number }[];
+  ): {
+    jobId: number;
+    attempt: number;
+    runsOn: string[];
+    queuedAt: number;
+    dedicatedUntil: number | null;
+  }[];
   ownedBy(accountId: string): void;
   reservationsWaiting(): boolean;
-  assign(jobId: number, assignKey: string, accountId: string): AssignAnswer;
+  assign(
+    jobId: number,
+    assignKey: string,
+    accountId: string,
+    resolved: TaskActions | undefined,
+  ): AssignAnswer;
+  /** The resolution stored for the job's task under `assignKey`, while that key holds it. */
+  storedActions(
+    jobId: number,
+    assignKey: string,
+  ): { readonly found: true; readonly actions: TaskActions } | { readonly found: false };
+  /** The job's short-form action pairs; none for an unknown job. */
+  actionPairs(jobId: number): ActionPair[];
+  /** The job waits for a runner limited to its repository alone, until the deadline returned. */
+  waitForDedicatedRunner(jobId: number): number;
   taskLive(ref: TaskRef): boolean;
   updateTask(ref: TaskRef, steps?: string | null): TaskAnswer<{ cancel: boolean }>;
   completeTask(
@@ -367,11 +405,12 @@ export class RunDispatch {
     jobId: number,
     runnerId: number,
     accountId: string,
+    origin?: string,
   ): Promise<AssignTaskAnswer> {
     // The memory reserved for the job's secrets is held until the answer is made, whatever it is.
     const held: HeldAssignment = {};
     try {
-      return await this.#assignTask(wireId, jobId, runnerId, accountId, held);
+      return await this.#assignTask(wireId, jobId, runnerId, accountId, origin, held);
     } catch (error) {
       if (held.unrecorded) this.#notRecorded(wireId, held.unrecorded);
       throw error;
@@ -391,22 +430,54 @@ export class RunDispatch {
     jobId: number,
     runnerId: number,
     accountId: string,
+    origin: string | undefined,
     held: HeldAssignment,
   ): Promise<AssignTaskAnswer> {
     const { host } = this;
     // Runners serve their own account's repositories. The index can lag a transfer, so the
     // repository's owner decides, read before the assignment and again before the answer.
     const run = host.engine.run();
+    const settings = forgeActionsSettings(ciEnv(host.env));
+    let resolved: TaskActions | undefined;
     if (run) {
-      const refused = await this.#notOwnedBy(run.repo_id, accountId);
-      if (refused) {
-        if (refused === "wrong_account") host.ensureDispatch();
+      const owner = await this.#ownership(run.repo_id, accountId);
+      if ("refused" in owner) {
+        if (owner.refused === "wrong_account") host.ensureDispatch();
         host.log.info("task refused for its repository's account", {
           taskId: wireId,
           runnerId,
-          code: refused,
+          code: owner.refused,
         });
-        return { refused };
+        return { refused: owner.refused };
+      }
+      if (!host.storedActions(jobId, assignKey(wireId)).found) {
+        const resolution = await resolveActions(
+          host.env,
+          {
+            settings,
+            run: {
+              accountId,
+              accountHandle: owner.handle,
+              runOwnerId: run.owner_id ?? "",
+              runRepoId: run.repo_id,
+              fork: run.fork !== 0,
+            },
+            consumerLastTransfer: owner.lastTransfer,
+            runnerId,
+            origin,
+            metrics: host.metrics,
+          },
+          host.actionPairs(jobId),
+        );
+        if (resolution === "wait") {
+          const heldUntil = host.waitForDedicatedRunner(jobId);
+          host.log.info("task refused: its forge action needs a runner limited to its repository", {
+            taskId: wireId,
+            runnerId,
+          });
+          return { refused: "action_runner_scope", heldUntil };
+        }
+        resolved = resolution;
       }
     }
     // Without a CI master key no mask can be sealed: refused before the job is assigned or a
@@ -464,10 +535,18 @@ export class RunDispatch {
         return { refused: "secrets_unreachable" };
       }
     }
-    const assigned = host.assign(jobId, assignKey(wireId), accountId);
+    const assigned = host.assign(jobId, assignKey(wireId), accountId, resolved);
     if (!assigned.ok) return { refused: assigned.code };
     const ref = assigned.task;
     held.unrecorded = ref;
+    // Security: the stop applies to a resolution stored before it, which stays as it is, so no
+    // forge action of it is delivered or granted while delivery is stopped.
+    const delivered = settings.deliver
+      ? assigned.actions
+      : withoutLocal(assigned.actions, "paused");
+    const grant = actionGrant(delivered);
+    const granted = Object.keys(grant).length > 0;
+    const mintsToken = assigned.tokenScopes.length > 0 || granted;
     // The task's runtime token is settled before anything is recorded, since the insert that
     // records it never changes a row it finds: a re-offer keeps its recorded claims and key, a
     // task recorded before runtime tokens never gets one, and a first offer takes fresh claims
@@ -492,10 +571,7 @@ export class RunDispatch {
     // A re-offer whose stored tokens do not open could not mask a new one: refused before anything
     // is written or minted, so its earlier token stays valid. Registering the token checks again,
     // for keys that change in between.
-    if (
-      (assigned.tokenScopes.length > 0 || reserve === 1) &&
-      !(await host.jobTokenMasksOpen(ref.task))
-    ) {
+    if ((mintsToken || reserve === 1) && !(await host.jobTokenMasksOpen(ref.task))) {
       host.log.warn("task withheld: its stored masks do not open", {
         taskId: wireId,
         task: ref.task,
@@ -519,6 +595,15 @@ export class RunDispatch {
     const undeliverable = (code: string, error: string, names: readonly string[]) =>
       this.#deliveryFailed(wireId, ref, code, error, names);
     if (ownerChanged) return undeliverable("owner_changed", OWNER_CHANGED_ERROR, []);
+    // From the stored resolution, whichever offer stored it: a forge action that cannot be
+    // delivered fails the job on its first offer, never falling back to github.com.
+    const unavailable = unavailableAction(delivered);
+    if (unavailable)
+      return undeliverable(
+        "action_unavailable",
+        unavailableActionError(unavailable.pair, unavailable.reason),
+        [],
+      );
     if (delivery && !delivery.ok && delivery.code === "secrets_unavailable")
       return undeliverable("secrets_unavailable", unavailableError(delivery.names), delivery.names);
     if (delivery && !delivery.ok && delivery.code === "secrets_oversize")
@@ -646,17 +731,19 @@ export class RunDispatch {
     if (!host.taskLive(ref)) return { refused: "task_finished" };
 
     const store = this.#store();
-    const minted =
-      assigned.tokenScopes.length === 0
-        ? undefined
-        : await store.mint({
-            principalId: assigned.actorId,
-            type: "job",
-            scopes: [...assigned.tokenScopes],
-            repoIds: [assigned.repoId],
-            ttlMs: jobTokenTtlMs(assigned.timeoutMinutes),
-            audit: { actorId: null },
-          });
+    // Security: a job granted no scopes but forge actions gets a token that reads those actions
+    // only: no repository of its own (an empty list is none), and a scope that, with no
+    // repository, allows nothing (an empty scope list would be its principal's full rights).
+    const minted = !mintsToken
+      ? undefined
+      : await store.mint({
+          principalId: assigned.actorId,
+          type: "job",
+          scopes: assigned.tokenScopes.length > 0 ? [...assigned.tokenScopes] : ["metadata:read"],
+          repoIds: assigned.tokenScopes.length > 0 ? [assigned.repoId] : [],
+          ttlMs: jobTokenTtlMs(assigned.timeoutMinutes),
+          audit: { actorId: null },
+        });
     // Failed assignments retry revocation before propagating the error. Confirmed tasks are
     // excluded from token rotation.
     let ownRevoked = false;
@@ -685,8 +772,10 @@ export class RunDispatch {
       if (minted) {
         this.#count("ci_job_token_map");
         await db
-          .prepare("INSERT INTO ci_job_tokens (token_id, task_id, created_at) VALUES (?, ?, ?)")
-          .bind(minted.id, wireId, host.now())
+          .prepare(
+            "INSERT INTO ci_job_tokens (token_id, task_id, created_at, action_grant) VALUES (?, ?, ?, ?)",
+          )
+          .bind(minted.id, wireId, host.now(), granted ? JSON.stringify(grant) : null)
           .run();
         await host.hooks.afterMint?.(minted.token);
       }
@@ -1158,17 +1247,37 @@ export class RunDispatch {
     repoId: string,
     accountId: string,
   ): Promise<"wrong_account" | "repo_transferring" | undefined> {
+    const owner = await this.#ownership(repoId, accountId);
+    return "refused" in owner ? owner.refused : undefined;
+  }
+
+  /** The repository's owner handle and last transfer id, while account `accountId` owns it. */
+  async #ownership(
+    repoId: string,
+    accountId: string,
+  ): Promise<
+    | { readonly refused: "wrong_account" | "repo_transferring" }
+    | { readonly handle: string; readonly lastTransfer: string | null }
+  > {
     this.#count("ci_repo_owner");
     const row = await this.host.env.DIRECTORY.withSession("first-primary")
       .prepare(
-        `SELECT owner_id, EXISTS (SELECT 1 FROM repo_transfers
-           WHERE repo_id = ?1 AND step NOT IN ('done', 'failed')) AS transferring
-         FROM repos WHERE id = ?1`,
+        `SELECT r.owner_id, p.handle, t.transfer_id,
+           t.step IS NOT NULL AND t.step NOT IN ('done', 'failed') AS transferring
+         FROM repos r JOIN principals p ON p.id = r.owner_id
+           LEFT JOIN repo_transfers t ON t.repo_id = r.id
+         WHERE r.id = ?1`,
       )
       .bind(repoId)
-      .first<{ owner_id: string; transferring: number }>();
-    if (row?.owner_id !== accountId) return "wrong_account";
-    return row.transferring === 1 ? "repo_transferring" : undefined;
+      .first<{
+        owner_id: string;
+        handle: string;
+        transfer_id: string | null;
+        transferring: number;
+      }>();
+    if (row?.owner_id !== accountId) return { refused: "wrong_account" };
+    if (row.transferring === 1) return { refused: "repo_transferring" };
+    return { handle: row.handle, lastTransfer: row.transfer_id };
   }
 
   /**
@@ -1319,7 +1428,7 @@ export class RunDispatch {
           raw
             .prepare(
               `UPDATE ci_pending_jobs SET account_id = ?, claimed_by = NULL, claim_until = NULL,
-                 claim_nonce = NULL
+                 claim_nonce = NULL, dedicated_until = NULL
                WHERE run_id = ? AND job_id IN (SELECT value FROM json_each(?))`,
             )
             .bind(accountId, run.run_id, JSON.stringify(moves.map((q) => q.jobId))),
@@ -1330,11 +1439,16 @@ export class RunDispatch {
             .prepare(
               // The repository and fork flag decide which runners may claim it (the claim reads
               // both, with the runner's access).
+              // A job held for a runner limited to its repository alone keeps the rest of its hold
+              // while the directory still says it needs one.
               `INSERT OR IGNORE INTO ci_pending_jobs
-                 (account_id, run_id, job_id, attempt, labels, queued_at, repo_id, fork)
-               SELECT ?, ?, json_extract(value, '$.jobId'), json_extract(value, '$.attempt'),
-                      json_extract(value, '$.labels'), json_extract(value, '$.queuedAt'), ?, ?
-               FROM json_each(?)`,
+                 (account_id, run_id, job_id, attempt, labels, queued_at, repo_id, fork,
+                  dedicated_until)
+               SELECT ?1, ?2, json_extract(value, '$.jobId'), json_extract(value, '$.attempt'),
+                      json_extract(value, '$.labels'), json_extract(value, '$.queuedAt'), ?3, ?4,
+                      CASE WHEN json_extract(value, '$.dedicatedUntil') IS NULL THEN NULL
+                        WHEN ${holdStillNeeded("?3")} THEN json_extract(value, '$.dedicatedUntil') END
+               FROM json_each(?5)`,
             )
             .bind(
               accountId,
@@ -1347,6 +1461,7 @@ export class RunDispatch {
                   attempt: q.attempt,
                   labels: q.runsOn,
                   queuedAt: q.queuedAt,
+                  dedicatedUntil: q.dedicatedUntil,
                 })),
               ),
             ),
@@ -1360,6 +1475,17 @@ export class RunDispatch {
                ON CONFLICT (account_id) DO UPDATE SET tasks_version = tasks_version + 1`,
             )
             .bind(accountId),
+        );
+      if (inserts.some((q) => q.dedicatedUntil !== null) && accountId !== undefined)
+        writes.push(
+          raw
+            .prepare(
+              `UPDATE ci_dispatch SET hold_until = min(coalesce(hold_until, h.until), h.until)
+               FROM (SELECT min(dedicated_until) AS until FROM ci_pending_jobs
+                 WHERE run_id = ?2 AND dedicated_until IS NOT NULL) h
+               WHERE account_id = ?1 AND h.until IS NOT NULL`,
+            )
+            .bind(accountId, run.run_id),
         );
       this.#count("ci_dispatch_write", writes.length);
       await raw.batch(writes);

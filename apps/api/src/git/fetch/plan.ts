@@ -48,7 +48,14 @@ export interface FetchPlanDeps {
   readonly git: RepoGitStorage;
   /** The object's long-lived in-memory block tier. */
   readonly memoryBlocks: BlockCache;
+  /** Whether the repository is still owned as `grant` says (`FetchPlanRequest.grant`). */
+  readonly ownedAsGranted: (grant: NonNullable<FetchPlanRequest["grant"]>) => boolean;
 }
+
+export const fetchPlanHooks: {
+  /** After the plan's memory is granted, before it reads the refs and packs. */
+  beforeSnapshot?: () => Promise<void> | void;
+} = {};
 
 interface Counters {
   r2: number;
@@ -79,6 +86,7 @@ export async function planFetchInRepo(
   const share = Math.min(fetchPlanMemoryBytes() + indexes, git.memory.stats().totalBytes);
   const memory = await git.memory.begin(share, { consumer: "fetch_plan" });
   try {
+    await fetchPlanHooks.beforeSnapshot?.();
     return await plan(deps, request, memory);
   } finally {
     memory.release();
@@ -92,6 +100,10 @@ async function plan(
 ): Promise<FetchPlanReply> {
   const { git } = deps;
   const calls: Counters = { r2: 0, cacheApi: 0 };
+  // Security: checked with no await before the refs and packs are read, so a transfer that lands
+  // while the plan waits (and a push of the new owner after it) is never served under a grant.
+  if (request.grant && !deps.ownedAsGranted(request.grant))
+    return { ok: false, message: "Repository not found.", calls, notFound: true };
   // The live packs and the refs, read together before any await, so the
   // refs never name objects outside the view.
   const live = git.registry.liveForFetch();

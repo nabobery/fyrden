@@ -180,6 +180,20 @@ describe("decideAction", () => {
     });
   });
 
+  it("tells a candidate left unbound while its repository is moved or deleted from one over the limit", () => {
+    expect(decideAction(tools, { kind: "none", repositoryChanging: true }, context())).toEqual({
+      kind: "unavailable",
+      reason: "repository_changing",
+    });
+    expect(decideAction(tools, { kind: "none", repositoryChanging: false }, context())).toEqual({
+      kind: "unavailable",
+      reason: "not_bound",
+    });
+    expect(
+      decideAction(tools, { kind: "none", repositoryChanging: true }, context({ fork: true })),
+    ).toEqual({ kind: "github" });
+  });
+
   it("keeps a github.com binding whatever exists here", () => {
     for (const ctx of [context(), context({ fork: true }), context({ runOwnerId: "x" })]) {
       expect(decideAction(tools, { kind: "github" }, ctx)).toEqual({ kind: "github" });
@@ -239,6 +253,18 @@ describe("decideAction", () => {
       kind: "local",
       repoId: RUN_REPO,
     });
+  });
+
+  it("fails a pair bound to a repository when the runner's origin is not known, before its scope", () => {
+    const own = boundTo(RUN_REPO, repository({ actionsAccess: "none" }));
+    for (const binding of [own, boundTo(RUN_REPO)])
+      expect(decideAction(tools, binding, context({ originUnknown: true }))).toEqual({
+        kind: "unavailable",
+        reason: "no_origin",
+      });
+    expect(
+      decideAction(pair("other", "x"), { kind: "github" }, context({ originUnknown: true })),
+    ).toEqual({ kind: "github" });
   });
 
   it("serves the run's own repository shared to any account runner", () => {

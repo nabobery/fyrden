@@ -80,6 +80,8 @@ export interface EpochCheck {
     readonly nameGen: number;
     readonly ownerFence: number;
     readonly transfer: { readonly id: string; readonly from: string; readonly to: string } | null;
+    /** The directory's last transfer of it that ended, landed or called off. */
+    readonly settledTransfer?: { readonly id: string; readonly landed: boolean } | null;
   };
   /**
    * Read with `owner`: the directory has the repository deleted or being
@@ -406,6 +408,18 @@ export class RepoEvents {
             owner.nameGen,
             owner.nameGen,
           );
+          // The directory's last ended transfer marks the generation taken now, as if it had
+          // just ended here: action grants name it (`ownedAsGranted`).
+          if (owner.settledTransfer)
+            this.#exec(
+              "events.epoch_transfer_end",
+              `INSERT INTO ended_transfers (transfer_id, landed, owner_gen, ended_at)
+               SELECT ?1, ?2, owner_gen, ?3 FROM repo_meta WHERE id = 1
+               ON CONFLICT (transfer_id) DO UPDATE SET owner_gen = excluded.owner_gen`,
+              owner.settledTransfer.id,
+              owner.settledTransfer.landed ? 1 : 0,
+              this.git.context.now(),
+            );
         }
         // Deleted (or being deleted) since the backup: frozen again, taking no work as the
         // repository it was; its reopened deletion runs from the start.
@@ -637,6 +651,25 @@ export class RepoEvents {
       alongside();
       return { ownerGen: after.owner_gen, changed: true };
     });
+  }
+
+  /**
+   * Whether the repository is owned by `ownerId` with no transfer moving it, being deleted, or
+   * landed since `lastTransfer` (the directory's last transfer id; null: none ever started).
+   */
+  ownedAsGranted(grant: {
+    readonly ownerId: string;
+    readonly lastTransfer: string | null;
+  }): boolean {
+    const meta = this.#meta();
+    if (!meta || meta.transfer_id !== null || meta.deleting_at !== null) return false;
+    if (meta.owner_id !== grant.ownerId) return false;
+    if (grant.lastTransfer === null)
+      return (
+        this.#storage.sql.exec("SELECT 1 FROM ended_transfers WHERE landed = 1 LIMIT 1").toArray()
+          .length === 0
+      );
+    return this.#ended(grant.lastTransfer)?.owner_gen === meta.owner_gen;
   }
 
   #ended(transferId: string): { landed: number; owner_gen: number } | undefined {

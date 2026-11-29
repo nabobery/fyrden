@@ -22,6 +22,11 @@ export interface FetchPlanRequest {
    * reaches them: a CI job token's run commit, from its verified task.
    */
   readonly extraTips?: readonly string[];
+  /**
+   * For a path a CI job token reads by its action grant: the owner and last transfer id the
+   * grant was minted under. The plan reads nothing unless the repository object still has them.
+   */
+  readonly grant?: { readonly ownerId: string; readonly lastTransfer: string | null };
 }
 
 /** Stored bytes the Worker reads with one ranged GET. */
@@ -85,4 +90,6 @@ export type FetchPlanReply =
       readonly calls: FetchPlanCalls;
       /** Present when planning started reading packs. */
       readonly blocks?: PackBlockStats;
+      /** The repository is not the one the request's grant was minted for: answered as not found. */
+      readonly notFound?: true;
     };

@@ -11267,6 +11267,206 @@ exports[`generated artifacts > produces the OpenAPI document for the whole regis
         "x-idempotency": "Idempotency-Key header",
       },
     },
+    "/repos/{owner}/{repo}/actions/action-bindings": {
+      "get": {
+        "description": "Fyrden: where the deployment resolves actions on this forge, the first use of each short-form action \`owner/repo\` in a repository's workflows pins it, for that repository, to github.com or to one repository on this forge. Later runs use a forge binding only while that repository is still readable (sharing is checked on each run); an unreadable forge binding fails the job rather than falling back to github.com. GitHub has no equivalent. Repository administrators only. Lists every binding, ordered by owner and name (a repository holds at most 256). 409 \`repo_transferring\` while a transfer moves the repository. Takes the \`administration:read\` permission.",
+        "operationId": "repos.actions.bindings.list",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "owner",
+            "required": true,
+            "schema": {
+              "description": "The owner's handle.",
+              "maxLength": 39,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$",
+              "type": "string",
+            },
+          },
+          {
+            "in": "path",
+            "name": "repo",
+            "required": true,
+            "schema": {
+              "description": "The repository's name.",
+              "pattern": "^(?!\\.{1,2}$)(?!.*\\.[Gg][Ii][Tt]$)[A-Za-z0-9._-]{1,100}$",
+              "type": "string",
+            },
+          },
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "bindings": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "bound_at": {
+                            "description": "When it was bound (Unix ms).",
+                            "maximum": 9007199254740991,
+                            "minimum": -9007199254740991,
+                            "type": "integer",
+                          },
+                          "name": {
+                            "description": "The action's repository name as first bound.",
+                            "type": "string",
+                          },
+                          "owner": {
+                            "description": "The action's owner as first bound.",
+                            "type": "string",
+                          },
+                          "repository_id": {
+                            "description": "The bound repository's id, for \`forge\` only; null otherwise.",
+                            "type": [
+                              "string",
+                              "null",
+                            ],
+                          },
+                          "source": {
+                            "description": "\`github\`: github.com; \`forge\`: the repository \`repository_id\` of this account on this forge; \`unavailable\`: the bound repository is no longer usable by this repository's runs (renamed, moved to another account, being transferred, deleted, or no longer shared with it), so jobs using the pair fail while it stays so; clearing the binding lets the next run bind the pair again.",
+                            "enum": [
+                              "github",
+                              "forge",
+                              "unavailable",
+                            ],
+                            "type": "string",
+                          },
+                        },
+                        "required": [
+                          "owner",
+                          "name",
+                          "source",
+                          "repository_id",
+                          "bound_at",
+                        ],
+                        "type": "object",
+                      },
+                      "type": "array",
+                    },
+                    "total_count": {
+                      "maximum": 9007199254740991,
+                      "minimum": -9007199254740991,
+                      "type": "integer",
+                    },
+                  },
+                  "required": [
+                    "total_count",
+                    "bindings",
+                  ],
+                  "type": "object",
+                },
+              },
+            },
+            "description": "OK",
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem",
+                },
+              },
+            },
+            "description": "Error",
+          },
+        },
+        "security": [
+          {
+            "bearer": [],
+          },
+        ],
+        "summary": "List a repository's action bindings",
+        "x-fyrden-permission": "administration:read",
+        "x-fyrden-principals": [
+          "user",
+          "agent",
+        ],
+      },
+    },
+    "/repos/{owner}/{repo}/actions/action-bindings/{action_owner}/{action_repo}": {
+      "delete": {
+        "description": "Fyrden: where the deployment resolves actions on this forge, the first use of each short-form action \`owner/repo\` in a repository's workflows pins it, for that repository, to github.com or to one repository on this forge. Later runs use a forge binding only while that repository is still readable (sharing is checked on each run); an unreadable forge binding fails the job rather than falling back to github.com. GitHub has no equivalent. Repository administrators only. Clears the binding of \`action_owner/action_repo\`, audited: the repository's next run binds it again, possibly to another source; tasks already assigned keep what they resolved. 204 whether or not it was bound. 409 \`repo_transferring\` while a transfer moves the repository. Takes the \`administration:write\` permission.",
+        "operationId": "repos.actions.bindings.delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "owner",
+            "required": true,
+            "schema": {
+              "description": "The owner's handle.",
+              "maxLength": 39,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$",
+              "type": "string",
+            },
+          },
+          {
+            "in": "path",
+            "name": "repo",
+            "required": true,
+            "schema": {
+              "description": "The repository's name.",
+              "pattern": "^(?!\\.{1,2}$)(?!.*\\.[Gg][Ii][Tt]$)[A-Za-z0-9._-]{1,100}$",
+              "type": "string",
+            },
+          },
+          {
+            "in": "path",
+            "name": "action_owner",
+            "required": true,
+            "schema": {
+              "description": "The action's owner, as the workflow writes it (case-insensitive).",
+              "maxLength": 39,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$",
+              "type": "string",
+            },
+          },
+          {
+            "in": "path",
+            "name": "action_repo",
+            "required": true,
+            "schema": {
+              "description": "The action's repository name, as the workflow writes it (case-insensitive).",
+              "pattern": "^(?!\\.{1,2}$)(?!.*\\.[Gg][Ii][Tt]$)[A-Za-z0-9._-]{1,100}$",
+              "type": "string",
+            },
+          },
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content",
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem",
+                },
+              },
+            },
+            "description": "Error",
+          },
+        },
+        "security": [
+          {
+            "bearer": [],
+          },
+        ],
+        "summary": "Clear a repository's action binding",
+        "x-fyrden-permission": "administration:write",
+        "x-fyrden-principals": [
+          "user",
+          "agent",
+        ],
+        "x-idempotency": "Idempotency-Key header",
+      },
+    },
     "/repos/{owner}/{repo}/actions/organization-secrets": {
       "get": {
         "description": "The organization's secrets that reach the repository, by name: names and times, never values. A run takes the first 100 of them by name, under the repository's own of the same name. A user's repository has none. Repository administrators only (GitHub also lets Write; Fyrden does not). 409 \`repo_transferring\` while a transfer moves the repository.",
@@ -11541,7 +11741,7 @@ exports[`generated artifacts > produces the OpenAPI document for the whole regis
     },
     "/repos/{owner}/{repo}/actions/permissions/access": {
       "get": {
-        "description": "The level of access GitHub names for workflows outside the repository: which other repositories of the same owner may use its actions and reusable workflows. Fyrden stores it, but does not resolve actions from this forge yet: every \`uses: owner/repo@ref\` still goes to the runner's default action host (github.com unless the runner sets a mirror). A transfer resets it to \`none\`. Repository administrators only. 409 \`repo_transferring\` while a transfer moves the repository; a transfer that completes after the request was authorized can instead answer 404 \`repo_not_found\`: look the repository up again. Takes the \`administration:read\` permission.",
+        "description": "The level of access GitHub names for workflows outside the repository: which other repositories of the same owner may use its actions and reusable workflows. Where the deployment resolves actions on this forge (off by default), the first use of a short-form \`uses: owner/repo@ref\` under the account's own handle in a repository's workflows pins that pair for the repository: to one repository of the account on this forge (the repository itself, or one that shares its actions this way at that moment), else to the runner's default action host (github.com unless the runner sets a mirror). A pair pinned to github.com stays there until a repository admin clears the binding. A pair pinned to a repository here is used only while that repository is still readable, sharing included, which each run checks: otherwise, renamed, moved, deleted or unshared, the job fails rather than falling back. A transfer resets the level to \`none\`. Repository administrators only. 409 \`repo_transferring\` while a transfer moves the repository; a transfer that completes after the request was authorized can instead answer 404 \`repo_not_found\`: look the repository up again. Takes the \`administration:read\` permission.",
         "operationId": "repos.actions.access.get",
         "parameters": [
           {
@@ -11617,7 +11817,7 @@ exports[`generated artifacts > produces the OpenAPI document for the whole regis
         ],
       },
       "put": {
-        "description": "The level of access GitHub names for workflows outside the repository: which other repositories of the same owner may use its actions and reusable workflows. Fyrden stores it, but does not resolve actions from this forge yet: every \`uses: owner/repo@ref\` still goes to the runner's default action host (github.com unless the runner sets a mirror). A transfer resets it to \`none\`. Repository administrators only. 422 \`invalid_access_level\` when the level does not fit the owner; 409 \`repo_transferring\` while a transfer moves the repository; a transfer that completes after the request was authorized can instead answer 404 \`repo_not_found\`. Either way, look the repository up again and retry, with a new \`Idempotency-Key\` if the request had one: the same key answers the refusal again. Takes the \`administration:write\` permission.",
+        "description": "The level of access GitHub names for workflows outside the repository: which other repositories of the same owner may use its actions and reusable workflows. Where the deployment resolves actions on this forge (off by default), the first use of a short-form \`uses: owner/repo@ref\` under the account's own handle in a repository's workflows pins that pair for the repository: to one repository of the account on this forge (the repository itself, or one that shares its actions this way at that moment), else to the runner's default action host (github.com unless the runner sets a mirror). A pair pinned to github.com stays there until a repository admin clears the binding. A pair pinned to a repository here is used only while that repository is still readable, sharing included, which each run checks: otherwise, renamed, moved, deleted or unshared, the job fails rather than falling back. A transfer resets the level to \`none\`. Repository administrators only. 422 \`invalid_access_level\` when the level does not fit the owner; 409 \`repo_transferring\` while a transfer moves the repository; a transfer that completes after the request was authorized can instead answer 404 \`repo_not_found\`. Either way, look the repository up again and retry, with a new \`Idempotency-Key\` if the request had one: the same key answers the refusal again. Takes the \`administration:write\` permission.",
         "operationId": "repos.actions.access.set",
         "parameters": [
           {
@@ -13392,6 +13592,7 @@ exports[`generated artifacts > produces the OpenAPI document for the whole regis
                                       "enum": [
                                         "ci_minutes",
                                         "daily_capacity",
+                                        "dedicated_runner",
                                       ],
                                       "type": "string",
                                     },
@@ -13399,7 +13600,7 @@ exports[`generated artifacts > produces the OpenAPI document for the whole regis
                                       "type": "null",
                                     },
                                   ],
-                                  "description": "Fyrden: why a queued job is not offered to runners yet: its account's CI minutes for the month, or the deployment's daily CI capacity; it asks again when they may allow it. Null otherwise.",
+                                  "description": "Fyrden: why a queued job is not offered to runners yet: its account's CI minutes for the month, or the deployment's daily CI capacity, and it asks again when they may allow it; or \`dedicated_runner\`: it uses an action from its own repository, which shares its actions with no other repository, so only a runner limited to this repository alone may take it (share the repository's actions, or register such a runner). Null otherwise.",
                                 },
                               },
                               "required": [
@@ -13818,6 +14019,7 @@ exports[`generated artifacts > produces the OpenAPI document for the whole regis
                                 "enum": [
                                   "ci_minutes",
                                   "daily_capacity",
+                                  "dedicated_runner",
                                 ],
                                 "type": "string",
                               },
@@ -13825,7 +14027,7 @@ exports[`generated artifacts > produces the OpenAPI document for the whole regis
                                 "type": "null",
                               },
                             ],
-                            "description": "Fyrden: why a queued job is not offered to runners yet: its account's CI minutes for the month, or the deployment's daily CI capacity; it asks again when they may allow it. Null otherwise.",
+                            "description": "Fyrden: why a queued job is not offered to runners yet: its account's CI minutes for the month, or the deployment's daily CI capacity, and it asks again when they may allow it; or \`dedicated_runner\`: it uses an action from its own repository, which shares its actions with no other repository, so only a runner limited to this repository alone may take it (share the repository's actions, or register such a runner). Null otherwise.",
                           },
                         },
                         "required": [
@@ -14178,6 +14380,7 @@ exports[`generated artifacts > produces the OpenAPI document for the whole regis
                           "enum": [
                             "ci_minutes",
                             "daily_capacity",
+                            "dedicated_runner",
                           ],
                           "type": "string",
                         },
@@ -14185,7 +14388,7 @@ exports[`generated artifacts > produces the OpenAPI document for the whole regis
                           "type": "null",
                         },
                       ],
-                      "description": "Fyrden: why a queued job is not offered to runners yet: its account's CI minutes for the month, or the deployment's daily CI capacity; it asks again when they may allow it. Null otherwise.",
+                      "description": "Fyrden: why a queued job is not offered to runners yet: its account's CI minutes for the month, or the deployment's daily CI capacity, and it asks again when they may allow it; or \`dedicated_runner\`: it uses an action from its own repository, which shares its actions with no other repository, so only a runner limited to this repository alone may take it (share the repository's actions, or register such a runner). Null otherwise.",
                     },
                   },
                   "required": [
