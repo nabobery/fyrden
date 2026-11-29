@@ -37,7 +37,7 @@ import { ProtoError } from "../../runner/proto/wire.js";
 import { EPHEMERAL_REPORT_MS } from "../../runner/registry.js";
 import { tokenStore } from "../../services.js";
 import type { AssignAnswer, TaskAnswer, TaskRef } from "../RunDO.js";
-import type { InstanceRow, RunEngine, RunRow } from "./engine.js";
+import type { InstanceRow, RunEngine } from "./engine.js";
 import type { AddMaskAnswer, SecretMasksAnswer, TokenReserve } from "./logs.js";
 import {
   deliveryMemory,
@@ -1411,13 +1411,17 @@ export class RunDispatch {
     const accountId = (owner?.results[0] as { owner_id: string } | undefined)?.owner_id;
     // The queued set and its revision, read together after D1 answered. A repository no longer in
     // the directory runs nothing more: everything is withdrawn.
-    const { rev, queued } = host.tx(() => {
+    const read = host.tx(() => {
+      const current = host.engine.run();
+      if (!current || host.erased()) return undefined;
       if (accountId !== undefined) host.ownedBy(accountId);
       return {
-        rev: (host.engine.run() as RunRow).queue_rev,
+        rev: current.queue_rev,
         queued: accountId === undefined ? [] : host.queued(PAGE, accountId),
       };
     });
+    if (!read) return { done: true };
+    const { rev, queued } = read;
     const have = new Map(
       ((published?.results ?? []) as { job_id: number; account_id: string }[]).map((r) => [
         r.job_id,
@@ -1431,6 +1435,8 @@ export class RunDispatch {
     const toPublish = inserts.length + moves.length;
     if (toPublish > 0 || deletes.length > 0) {
       await host.hooks.beforeDispatchCommit?.();
+      // The erasure's prune withdraws what is published; nothing is published after it.
+      if (host.erased()) return { done: true };
       const writes: D1PreparedStatement[] = [];
       const raw = host.env.DIRECTORY;
       if (deletes.length > 0)

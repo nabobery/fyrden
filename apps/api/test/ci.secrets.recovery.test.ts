@@ -1052,14 +1052,20 @@ describe("a run erased or retiring", () => {
   const left = (runId: string) =>
     inRun(runId, (r) => ({
       rows: r.engine.rows("SELECT 1 FROM ci_delivery_failures").length,
-      jobs: r.engine.rows<{ kind: string }>("SELECT kind FROM jobs").map((j) => j.kind),
+      jobs: r.engine
+        .rows<{ kind: string }>("SELECT kind FROM jobs ORDER BY kind")
+        .map((j) => j.kind),
       instances: r.engine.rows("SELECT 1 FROM run_instances").length,
     }));
 
-  it("with a failed delivery to settle keeps no row and no job but its purge", async () => {
+  it("with a failed delivery to settle keeps no row and no job but its purge and prune", async () => {
     const p = await notEnded();
     await inRun(p.runId, (r) => r.erase(p.f.repo.id));
-    expect(await left(p.runId)).toEqual({ rows: 0, jobs: ["run_log_purge"], instances: 0 });
+    expect(await left(p.runId)).toEqual({
+      rows: 0,
+      jobs: ["run_directory_prune", "run_log_purge"],
+      instances: 0,
+    });
     await later(p.runId);
     expect((await left(p.runId)).rows).toBe(0);
     expect((await taskRow(p.wireId))?.superseded_at).toBeNull();
@@ -1082,14 +1088,22 @@ describe("a run erased or retiring", () => {
       beforeSecretMasks: () => inRunErase({ runId, f }),
     });
     await fetchTask(runner, 0).catch(() => undefined);
-    expect(await left(runId)).toEqual({ rows: 0, jobs: ["run_log_purge"], instances: 0 });
+    expect(await left(runId)).toEqual({
+      rows: 0,
+      jobs: ["run_directory_prune", "run_log_purge"],
+      instances: 0,
+    });
   });
 
   it("after a failure was recorded, before its job was failed, fails nothing", async () => {
     const { f, runner, runId } = await undeliverable();
     await hooked(runId, { afterDeliveryFailure: () => inRunErase({ runId, f }) });
     expect((await fetchTask(runner, 0)).task).toBeUndefined();
-    expect(await left(runId)).toEqual({ rows: 0, jobs: ["run_log_purge"], instances: 0 });
+    expect(await left(runId)).toEqual({
+      rows: 0,
+      jobs: ["run_directory_prune", "run_log_purge"],
+      instances: 0,
+    });
   });
 
   it("acts on no failed delivery once it retires", async () => {

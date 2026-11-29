@@ -71,6 +71,8 @@ async function erasedRun(n: number) {
   await chunks(runId, n);
   await at(runId, T0);
   expect(await runStub(runId).erase(f.repo.id)).toBe(true);
+  // Its directory prune withdraws pending jobs at once, then waits like the purge.
+  await alarmAt(runId, T0);
   return { f, runId };
 }
 
@@ -84,7 +86,7 @@ describe("an erased run's log purge", () => {
       return id;
     })();
     expect(await left(runId)).toEqual({
-      jobs: [`${RUN_JOB.logPurge}:queued`],
+      jobs: [`${RUN_JOB.directoryPrune}:queued`, `${RUN_JOB.logPurge}:queued`],
       alarm: T0 + LOG_LATE_MS,
     });
     await alarmAt(runId, T0 + LOG_LATE_MS - 1);
@@ -129,7 +131,7 @@ describe("an erased run's log purge", () => {
       };
     });
     expect(await count(`runs/${runId}/`)).toBe(1500);
-    expect((await left(runId)).jobs).toEqual([`${RUN_JOB.logPurge}:queued`]);
+    expect((await left(runId)).jobs).toContain(`${RUN_JOB.logPurge}:queued`);
     await alarmAt(runId, T0 + LOG_LATE_MS, (run) => {
       delete run.hooks.beforeLogPurgeCall;
     });
@@ -161,13 +163,19 @@ describe("an erased run's log purge", () => {
   it("purges again when an erased run is erased again, and keeps one purge pending", async () => {
     const { f, runId } = await erasedRun(3);
     expect(await runStub(runId).erase(f.repo.id)).toBe(true);
-    expect((await left(runId)).jobs).toEqual([`${RUN_JOB.logPurge}:queued`]);
+    expect((await left(runId)).jobs).toEqual([
+      `${RUN_JOB.directoryPrune}:queued`,
+      `${RUN_JOB.logPurge}:queued`,
+    ]);
     await alarmAt(runId, T0 + LOG_LATE_MS);
     expect(await left(runId)).toEqual({ jobs: [], alarm: null });
     // A tombstone whose purge ended (or one from before the purge existed): purged again.
     await chunks(runId, 1);
     expect(await runStub(runId).erase(f.repo.id)).toBe(true);
-    expect((await left(runId)).jobs).toEqual([`${RUN_JOB.logPurge}:queued`]);
+    expect((await left(runId)).jobs).toEqual([
+      `${RUN_JOB.directoryPrune}:queued`,
+      `${RUN_JOB.logPurge}:queued`,
+    ]);
     await alarmAt(runId, T0 + 2 * LOG_LATE_MS);
     expect(await count(`runs/${runId}/`)).toBe(0);
   });
@@ -179,7 +187,7 @@ describe("an erased run's log purge", () => {
     });
     await alarmAt(runId, T0 + 1);
     expect(await left(runId)).toEqual({
-      jobs: [`${RUN_JOB.logPurge}:queued`],
+      jobs: [`${RUN_JOB.directoryPrune}:queued`, `${RUN_JOB.logPurge}:queued`],
       alarm: T0 + LOG_LATE_MS,
     });
   });

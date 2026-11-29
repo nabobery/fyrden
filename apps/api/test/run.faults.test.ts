@@ -350,11 +350,13 @@ describe("the repository's record of a run", () => {
     });
     await advance(runId, WEEK);
     const left = await inRun(runId, (r) => ({
-      jobs: r.engine.rows<{ job_id: string }>("SELECT job_id FROM jobs").map((row) => row.job_id),
+      jobs: r.engine
+        .rows<{ job_id: string }>("SELECT job_id FROM jobs ORDER BY job_id")
+        .map((row) => row.job_id),
       erased: r.engine.rows("SELECT * FROM run_erasure").length,
     }));
-    // Nothing but the purge of its log chunks, which erasure leaves.
-    expect(left).toEqual({ jobs: [RUN_JOB.logPurge], erased: 1 });
+    // Nothing but the purge of its log chunks and the prune of its directory rows, which erasure leaves.
+    expect(left).toEqual({ jobs: [RUN_JOB.directoryPrune, RUN_JOB.logPurge], erased: 1 });
   });
 });
 
