@@ -10,7 +10,7 @@ import { uniqueId } from "@fyrden/testing";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MAX_ACTION_BINDINGS_PER_REPO } from "../src/ci/action-bindings.js";
 import {
-  CI_FORGE_FETCH_PROPOSED,
+  CI_FORGE_FETCH,
   CI_JOB_FIXED,
   ciJobPrice,
   ciVariableOverrides,
@@ -960,7 +960,7 @@ describe("pricing forge fetches at reservation", () => {
     expect(ciJobPrice(30, 0)).toEqual(ciJobPrice(30));
     expect(ciJobPrice(30).fixed).toBe(CI_JOB_FIXED);
     expect(ciJobPrice(30, 2).fixed.worker_requests).toBe(
-      CI_JOB_FIXED.worker_requests + 2 * CI_FORGE_FETCH_PROPOSED.worker_requests,
+      CI_JOB_FIXED.worker_requests + 2 * CI_FORGE_FETCH.worker_requests,
     );
     expect(ciJobPrice(30, 2).perMinute).toEqual(ciJobPrice(30).perMinute);
   });

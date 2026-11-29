@@ -259,13 +259,15 @@ export const CI_JOB_FIXED: CiVector = {
 export const CI_MAX_MINUTES = 10_080;
 
 /**
- * The work one runner fetch of a forge action adds, never refunded: an archive request
- * answered 404 and git's `info/refs` and `upload-pack` (more with protocol v2 negotiation),
- * each a Worker request whose job token is checked on the primary with its task's run object,
- * a primary read of the granted repository, and the repository object's pack work. Proposed,
- * unmeasured: to be measured against real runners before forge actions are on by default.
+ * The work one runner fetch of a forge action adds, never refunded. Worker requests measured
+ * with gitea/runner 6.0.0 and 5.4.1 on 2026-11-30 (tools/ci/runner/forge-actions.test.ts, the
+ * same on both): a fetch by tag made 4 (the archive request answered 404, `info/refs` and two
+ * `upload-pack`), by full commit 3 (one `upload-pack`); the larger is charged. The rest is
+ * unmeasured, counted from the path of each git request: its job token checked on the primary
+ * with its task's run object, a primary read of the granted repository, and the repository
+ * object's pack work.
  */
-export const CI_FORGE_FETCH_PROPOSED: CiVector = {
+export const CI_FORGE_FETCH: CiVector = {
   ...zero(),
   worker_requests: 4,
   do_requests: 6,
@@ -285,7 +287,7 @@ export function ciJobPrice(minutes: number, forgeFetches = 0): CiPrice {
     forgeFetches === 0
       ? CI_JOB_FIXED
       : (Object.fromEntries(
-          R.map((r) => [r, CI_JOB_FIXED[r] + forgeFetches * CI_FORGE_FETCH_PROPOSED[r]]),
+          R.map((r) => [r, CI_JOB_FIXED[r] + forgeFetches * CI_FORGE_FETCH[r]]),
         ) as CiVector);
   return { fixed, perMinute: CI_JOB_PER_MINUTE, minutes };
 }

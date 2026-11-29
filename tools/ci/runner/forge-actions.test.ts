@@ -395,7 +395,7 @@ function chargedFetchRequests(): number {
     join(import.meta.dirname, "../../../apps/api/src/ci/budget.ts"),
     "utf8",
   );
-  const charged = /export const CI_FORGE_FETCH\w*: CiVector = \{[^}]*?worker_requests: (\d+)/.exec(
+  const charged = /export const CI_FORGE_FETCH: CiVector = \{[^}]*?worker_requests: (\d+)/.exec(
     source,
   );
   expect(charged, "the per-fetch price in apps/api/src/ci/budget.ts").not.toBeNull();
