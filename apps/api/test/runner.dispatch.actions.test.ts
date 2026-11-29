@@ -19,6 +19,7 @@ import {
   releaseClaim,
 } from "../src/runner/registry.js";
 import { api } from "./helpers/api.js";
+import { rowCountingD1 } from "./helpers/d1.js";
 import { basic, ORIGIN } from "./helpers/git-http.js";
 import { encodeFetchTaskRequest } from "./helpers/runner-proto.js";
 import {
@@ -28,6 +29,7 @@ import {
   newOrg,
   type OrgFixture,
   orgRepo,
+  type RegisteredRunner,
   registerRunner,
   runnerCall,
   selectRepos,
@@ -111,6 +113,20 @@ const dedicatedOf = async (runId: string) =>
       .bind(runId)
       .all<{ dedicated_runner: number }>()
   ).results.map((r) => r.dedicated_runner);
+
+/** D1 rows every invocation read and wrote while `fn` ran, as D1 reported them. */
+async function d1Rows(fn: () => Promise<unknown>) {
+  const bindings = env as unknown as { DIRECTORY: D1Database };
+  const original = bindings.DIRECTORY;
+  const rows = { read: 0, written: 0 };
+  bindings.DIRECTORY = rowCountingD1(original, rows);
+  try {
+    await fn();
+  } finally {
+    bindings.DIRECTORY = original;
+  }
+  return rows;
+}
 
 async function primed(f: OrgFixture): Promise<number> {
   await started(f, usesWorkflow(["actions/checkout@v4"]));
@@ -586,6 +602,39 @@ describe("a job whose forge action only its own repository may read", () => {
     expect((await fetchTask(idle, before)).task).toBeUndefined();
     expect(await dedicatedOf(runId)).toEqual([0]);
     expect(await tasksVersionOf(f.org.id)).toBeGreaterThan(before);
+  });
+
+  it("while held with no runner that may take it, writes no more than idle polling, and one claim's when the hold lapses", async () => {
+    const f = await orgRepo();
+    const wide = await registerRunner(f.org.login, f.owner);
+    await selectRepos(wide, [f.repo.id, (await siblingRepo(f)).repo.id]);
+    const runId = await started(f, usesWorkflow([`${f.org.login}/${f.repo.name}/act@v1`]));
+    await fetchTask(wide, 0);
+    expect(await dedicatedOf(runId)).toEqual([1]);
+    const quiet = await orgRepo();
+    const idle = await registerRunner(quiet.org.login, quiet.owner);
+    await fetchTask(idle, 0);
+    const poll = async (runner: RegisteredRunner, account: string) => {
+      const version = await tasksVersionOf(account);
+      return d1Rows(async () => {
+        for (let i = 0; i < 5; i++) expect((await fetchTask(runner, version)).task).toBeUndefined();
+      });
+    };
+    // The runners' own poll leases are the only writes, whatever the account holds.
+    const held = await poll(wide, f.org.id);
+    const unheld = await poll(idle, quiet.org.id);
+    expect(held.written).toBe(unheld.written);
+    const slices = await d1Rows(async () => {
+      await at(runId, now(runId) + 5 * MIN);
+      await drain(runId);
+    });
+    expect(slices.written).toBe(0);
+    // One sweep, claim, resolution and refusal: 16 rows (measured here on 2026-11-30).
+    await pastHold(runId);
+    const lapsed = await d1Rows(async () => fetchTask(wide, await tasksVersionOf(f.org.id)));
+    expect(await dedicatedOf(runId)).toEqual([1]);
+    expect(lapsed.written).toBeGreaterThan(0);
+    expect(lapsed.written).toBeLessThanOrEqual(20);
   });
 
   it("once its hold lapses, is claimed again and marked again while it still needs one", async () => {
