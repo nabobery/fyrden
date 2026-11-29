@@ -1837,6 +1837,7 @@ function readRunsOn(w: Walk, e: Entry): Valued<readonly Text[]> | undefined {
 // A refused reference is never quoted back: a token can take the shape of a reference
 // (`self:token/x@host`), and messages are stored with the run.
 const THE_REFERENCE = "The step's `uses`";
+const GITHUB_HOST = /^(?:https?:\/\/)?github\.com\//i;
 
 // The pinned runners resolve `self:` on this instance with the job's token and later reuse its
 // cached tree for any job without asking again, `$/` at the running commit and a URL on its host
@@ -1854,7 +1855,11 @@ function actionRefusal(reference: string): string | undefined {
       "`$/path` (an action in this repository at the running commit) is not supported; check the repository out and use `./path`.",
     );
   }
-  const namesHost = "it names a host, and actions come only from the runner's default host.";
+  const githubShortForm = reference.replace(GITHUB_HOST, "");
+  const namesHost =
+    githubShortForm !== reference && actionRefusal(githubShortForm) === undefined
+      ? "it names a host. Drop the scheme and `github.com/` and write the short form `owner/repo[/path]@ref`; Fyrden's runner docs explain where a short form is fetched from."
+      : "it names a host, and actions come only from the runner's default host.";
   if (URL_SCHEME.test(reference) && !reference.startsWith("docker://")) return refuse(namesHost);
   const [, owner = "", repo = "", path] = REMOTE_ACTION.exec(reference) ?? [];
   if (owner && [owner, repo].some((name) => name === "." || name === "..")) {
