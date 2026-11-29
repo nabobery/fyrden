@@ -37,8 +37,22 @@ export function environmentName(input: string): { name: string; key: string } | 
   if (name.length === 0 || name.trim() !== name || CONTROL.test(name)) return undefined;
   if (LONE_SURROGATE.test(name) || name === "." || name === "..") return undefined;
   if ([...name].length > MAX_ENVIRONMENT_NAME_LENGTH) return undefined;
-  // Upper then lower case: one key for each spelling of a letter with several lower forms (σ, ς).
-  return { name, key: name.toUpperCase().toLowerCase().normalize("NFC") };
+  return { name, key: foldCase(name) };
+}
+
+/**
+ * Upper then lower case, until the text stops changing: one key for every
+ * spelling of a letter with several lower forms (σ and ς) or whose upper form
+ * is longer (ẞ, ß and SS).
+ */
+function foldCase(text: string): string {
+  let key = text.normalize("NFC");
+  for (let round = 0; round < 4; round++) {
+    const next = key.toUpperCase().toLowerCase().normalize("NFC");
+    if (next === key) break;
+    key = next;
+  }
+  return key;
 }
 
 /**

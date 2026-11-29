@@ -54,7 +54,9 @@ describe("environmentName", () => {
       ["ΟΣ", "οσ"],
       ["ΟΣ", "ος"],
       ["Straße", "STRASSE"],
-    ])
+      ["ẞ", "ß"],
+      ["ẞ", "ss"],
+    ] as const)
       expect(environmentName(a)?.key, `${a} ${b}`).toBe(environmentName(b)?.key);
   });
 
