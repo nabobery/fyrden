@@ -134,7 +134,6 @@ export class AccountEnvironments {
   }
 
   #refusal(repoId: string): CiFailure | undefined {
-    if (!this.host.account()) return REPO_GONE;
     return this.host.notHere(repoId) ? REPO_GONE : undefined;
   }
 

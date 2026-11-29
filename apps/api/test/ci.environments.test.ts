@@ -223,6 +223,31 @@ describe("environments", () => {
   });
 });
 
+describe("an account no write has recorded yet", () => {
+  it("answers every call under a missing environment with environment_not_found", async () => {
+    const { owner, path } = await userRepo();
+    const under = envPath(path, "prod");
+    for (const [method, sub, body] of [
+      ["GET", "", undefined],
+      ["GET", "/deployment-branch-policies", undefined],
+      ["GET", "/deployment-branch-policies/1", undefined],
+      ["DELETE", "/deployment-branch-policies/1", undefined],
+      ["PUT", "/deployment-branch-policies/1", { name: "main" }],
+      ["GET", "/secrets", undefined],
+      ["GET", "/secrets/S", undefined],
+      ["DELETE", "/secrets/S", undefined],
+      ["GET", "/variables", undefined],
+      ["GET", "/variables/V", undefined],
+      ["PATCH", "/variables/V", { value: "v" }],
+      ["DELETE", "/variables/V", undefined],
+    ] as const)
+      expect(
+        await json(api(method, `${under}${sub}`, owner.token, body)),
+        `${method} ${sub}`,
+      ).toMatchObject({ status: 404, body: { code: "environment_not_found" } });
+  });
+});
+
 describe("deployment branch policies", () => {
   const policies = (path: string, name: string) =>
     `${envPath(path, name)}/deployment-branch-policies`;

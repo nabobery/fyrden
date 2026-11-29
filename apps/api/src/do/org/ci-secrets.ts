@@ -352,6 +352,8 @@ export class AccountCi {
     actor: CiActor,
     scope: string,
   ): Promise<CiResult<{ keyId: string; key: string }>> {
+    const missing = this.#environmentRefusal(scope);
+    if (missing) return missing;
     const account = this.host.account();
     if (!account) return fail(404, "not_recorded", "The account has no records yet.");
     const refused = this.#scopeRefusal(account, scope);
@@ -657,6 +659,8 @@ export class AccountCi {
     readonly visibility?: OrgVisibility;
     readonly selectedRepoIds?: readonly string[];
   }): Promise<CiResult<{ created: boolean }>> {
+    const missing = this.#environmentRefusal(input.scope);
+    if (missing) return missing;
     const account = this.host.account();
     if (!account) return fail(404, "not_recorded", "The account has no records yet.");
     const refused = this.#scopeRefusal(account, input.scope);
@@ -749,6 +753,8 @@ export class AccountCi {
     page: number,
     perPage: number,
   ): Promise<CiResult<CiPage<CiSecretItem>>> {
+    const missing = this.#environmentRefusal(scope);
+    if (missing) return missing;
     const account = this.host.account();
     if (!account) return ok({ total: 0, items: [] });
     const refused = this.#scopeRefusal(account, scope);
@@ -767,6 +773,8 @@ export class AccountCi {
   }
 
   async secret(scope: string, name: string): Promise<CiResult<CiSecretItem>> {
+    const missing = this.#environmentRefusal(scope);
+    if (missing) return missing;
     const account = this.host.account();
     const stored = ciName("secret", name);
     if (!account || !stored) return notFound("secret", name);
@@ -868,6 +876,8 @@ export class AccountCi {
   }
 
   remove(actor: CiActor, kind: CiKind, scope: string, name: string): CiResult<null> {
+    const missing = this.#environmentRefusal(scope);
+    if (missing) return missing;
     const account = this.host.account();
     const stored = ciName(kind, name);
     if (!account || !stored) return notFound(kind, name);
@@ -898,6 +908,8 @@ export class AccountCi {
     readonly visibility?: OrgVisibility;
     readonly selectedRepoIds?: readonly string[];
   }): Promise<CiResult<null>> {
+    const missing = this.#environmentRefusal(input.scope);
+    if (missing) return missing;
     const account = this.host.account();
     if (!account) return fail(404, "not_recorded", "The account has no records yet.");
     const refused = this.#scopeRefusal(account, input.scope);
@@ -953,6 +965,8 @@ export class AccountCi {
     readonly visibility?: OrgVisibility;
     readonly selectedRepoIds?: readonly string[];
   }): Promise<CiResult<null>> {
+    const missing = this.#environmentRefusal(input.scope);
+    if (missing) return missing;
     const account = this.host.account();
     const name = ciName("variable", input.name);
     if (!account || !name) return notFound("variable", input.name);
@@ -1017,6 +1031,8 @@ export class AccountCi {
   }
 
   variables(scope: string, page: number, perPage: number): CiResult<CiPage<CiVariableItem>> {
+    const missing = this.#environmentRefusal(scope);
+    if (missing) return missing;
     const account = this.host.account();
     if (!account) return ok({ total: 0, items: [] });
     const refused = this.#scopeRefusal(account, scope);
@@ -1034,6 +1050,8 @@ export class AccountCi {
   }
 
   variable(scope: string, name: string): CiResult<CiVariableItem> {
+    const missing = this.#environmentRefusal(scope);
+    if (missing) return missing;
     const account = this.host.account();
     const stored = ciName("variable", name);
     if (!account || !stored) return notFound("variable", name);
@@ -1362,6 +1380,20 @@ export class AccountCi {
        ON CONFLICT (repo_id) DO UPDATE SET epoch = epoch + 1`,
       repoId,
     );
+  }
+
+  /**
+   * Why an environment scope is not served: its repository gone, or no such
+   * environment. Checked before the account's record, which a repository's
+   * environment does not need to exist.
+   */
+  #environmentRefusal(scope: string): CiFailure | undefined {
+    const env = parseEnvironmentScope(scope);
+    if (!env) return undefined;
+    if (this.host.notHere(env.repoId)) return REPO_GONE;
+    return environmentRow(this.#sql, env.repoId, env.key)
+      ? undefined
+      : environmentNotFound(env.key);
   }
 
   #scopeRefusal(account: { readonly kind: "org" | "user" }, scope: string): CiFailure | undefined {
