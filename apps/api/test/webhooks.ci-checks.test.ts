@@ -135,6 +135,13 @@ describe("check run events", () => {
       ["created", { id: runId, run_attempt: 1, job_id: null }],
       ["completed", { id: runId, run_attempt: 1, job_id: null }],
     ]);
+    expect(bodies.map((b) => (b.check_run as { output: unknown }).output)).toEqual([
+      null,
+      {
+        title: expect.stringMatching(/^The workflow file could not run: \d+ errors?$/),
+        summary: expect.stringMatching(/^- \.github\/workflows\/ci\.yml:\d+:\d+: /),
+      },
+    ]);
   });
 
   it("are not completed for a check another run took over", async () => {

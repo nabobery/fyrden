@@ -5,6 +5,7 @@ import {
   CHECK_CONCLUSIONS,
   CHECK_STATUSES,
   type CheckConclusion,
+  type CheckOutput,
   type CheckSource,
   type CheckStatus,
   type CheckSummary,
@@ -14,6 +15,7 @@ import {
   countedByRequired,
   digestOf,
   FYRDEN_CI_SOURCE,
+  isCheckOutput,
   isFailing,
   isFullSha,
   MAX_CHECK_ATTEMPTS,
@@ -92,6 +94,7 @@ export interface CheckRunRecord {
   readonly detailsUrl: string | null;
   readonly updatedAt: number;
   readonly origin: CheckOrigin | null;
+  readonly output: CheckOutput | null;
 }
 
 /** A page of a commit's checks in the order of their folded names; `next` the name to continue after. */
@@ -148,6 +151,8 @@ export interface CheckUpdate {
   readonly conclusion?: CheckConclusion | null;
   /** Absent or null keeps the one the check has. */
   readonly detailsUrl?: string | null;
+  /** Absent or null keeps the one the check has; a new attempt starts with none. */
+  readonly output?: CheckOutput | null;
   /** The start key of the attempt: given, the update applies only while that key holds `attempt`. */
   readonly startKey?: string;
 }
@@ -176,6 +181,7 @@ type SummaryRow = {
   actor_id: string | null;
   details_url: string | null;
   updated_at: number;
+  output: string | null;
 };
 
 /** What a pull request's checks are worked out from. */
@@ -391,6 +397,7 @@ export class RepoChecks {
           status: update.status,
           conclusion,
           details_url: update.detailsUrl ?? state.row.details_url,
+          output: update.output ? JSON.stringify(update.output) : state.row.output,
           ...(completed && {
             settled: conclusion,
             settled_attempt: update.attempt,
@@ -413,7 +420,7 @@ export class RepoChecks {
             this.#exec(
               "checks.summary",
               `UPDATE check_summaries SET status = ?, conclusion = ?, settled = ?, settled_attempt = ?,
-                 settled_actor_id = ?, details_url = ?, updated_at = ?
+                 settled_actor_id = ?, details_url = ?, output = ?, updated_at = ?
                WHERE sha = ? AND name_key = ? AND source = ? AND attempt = ?`,
               r.status,
               r.conclusion,
@@ -421,17 +428,20 @@ export class RepoChecks {
               r.settled_attempt,
               r.settled_actor_id,
               r.details_url,
+              r.output,
               now,
               ...where,
             );
           else
             this.#exec(
               "checks.summary",
-              `UPDATE check_summaries SET status = ?, conclusion = ?, details_url = ?, updated_at = ?
+              `UPDATE check_summaries SET status = ?, conclusion = ?, details_url = ?, output = ?,
+                 updated_at = ?
                WHERE sha = ? AND name_key = ? AND source = ? AND attempt = ?`,
               r.status,
               r.conclusion,
               r.details_url,
+              r.output,
               now,
               ...where,
             );
@@ -684,6 +694,7 @@ export class RepoChecks {
       detailsUrl: row.details_url,
       updatedAt: row.updated_at,
       origin: this.#originOf(row),
+      output: row.output === null ? null : (JSON.parse(row.output) as CheckOutput),
     };
   }
 
@@ -766,7 +777,8 @@ export class RepoChecks {
        VALUES (?, ?, ?, ?, 'check', ?, 'queued', ?, ?)
        ON CONFLICT (sha, name_key, source) DO UPDATE SET name = excluded.name,
          attempt = excluded.attempt, status = 'queued', conclusion = NULL,
-         actor_id = excluded.actor_id, details_url = NULL, updated_at = excluded.updated_at
+         actor_id = excluded.actor_id, details_url = NULL, output = NULL,
+         updated_at = excluded.updated_at
        RETURNING *`,
       sha,
       key,
@@ -868,7 +880,7 @@ function validStart(item: CheckStart): boolean {
 /** Whether an item has the shape of an update; any other is refused alone, never thrown on. */
 function validUpdate(update: CheckUpdate): boolean {
   if (typeof update !== "object" || update === null) return false;
-  const { conclusion = null, detailsUrl = null } = update;
+  const { conclusion = null, detailsUrl = null, output = null } = update;
   return (
     typeof update.sha === "string" &&
     isFullSha(update.sha) &&
@@ -881,7 +893,8 @@ function validUpdate(update: CheckUpdate): boolean {
         checkText(update.startKey, MAX_CHECK_NAME_LENGTH).ok)) &&
     CHECK_STATUSES.includes(update.status) &&
     (conclusion === null || CHECK_CONCLUSIONS.includes(conclusion)) &&
-    (detailsUrl === null || (typeof detailsUrl === "string" && targetUrl(detailsUrl).ok))
+    (detailsUrl === null || (typeof detailsUrl === "string" && targetUrl(detailsUrl).ok)) &&
+    (output === null || isCheckOutput(output))
   );
 }
 

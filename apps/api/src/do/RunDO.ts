@@ -134,7 +134,7 @@ function stringValues(vars: unknown): Record<string, string> {
 import { APPROVAL_EXPIRY_MS, approvalBinding } from "../ci/approval.js";
 import { ciEnv } from "../ci/budget.js";
 import { chargeLogReads } from "../ci/log-reads.js";
-import { workflowFileCheckName } from "./run/plan-check.js";
+import { planFailureOutput, workflowFileCheckName } from "./run/plan-check.js";
 import {
   isPrincipalId,
   MAX_RUN_CONTEXTS_BYTES,
@@ -2568,8 +2568,16 @@ export class RunDO extends MigratingDO {
       }))
       .filter((d): d is Dirty & { check_attempt: number } => d.check_attempt !== null);
     if (updatable.length > 0) {
+      const planKey = planCheckKey(run.run_id);
       const updates: CheckUpdate[] = updatable.map((d) => {
         const live = d.desired === "queued" || d.desired === "in_progress";
+        const output =
+          !live && d.start_key === planKey
+            ? planFailureOutput(
+                run.workflow_path,
+                storedErrors(this.engine.attempt(d.attempt)?.errors ?? null),
+              )
+            : null;
         return {
           sha: run.sha,
           name: d.name,
@@ -2577,6 +2585,7 @@ export class RunDO extends MigratingDO {
           startKey: d.start_key,
           status: live ? (d.desired as "queued" | "in_progress") : "completed",
           conclusion: live ? null : (d.desired as NonNullable<CheckUpdate["conclusion"]>),
+          ...(output && { output }),
         };
       });
       const results = await this.#repoCall("recordCheckUpdates", (repo) =>

@@ -8,9 +8,12 @@ import {
   countedByDefault,
   digestOf,
   FYRDEN_CI_SOURCE,
+  isCheckOutput,
   isFailing,
   isFullSha,
   MAX_CHECK_NAME_LENGTH,
+  MAX_CHECK_SUMMARY_LENGTH,
+  MAX_CHECK_TITLE_LENGTH,
   MAX_STATUS_DESCRIPTION_LENGTH,
   MAX_TARGET_URL_LENGTH,
   settleStatus,
@@ -100,6 +103,33 @@ describe("status fields", () => {
     expect(isFullSha("A".repeat(40))).toBe(false);
     expect(isFullSha("a".repeat(39))).toBe(false);
     expect(isFullSha("main")).toBe(false);
+  });
+});
+
+describe("a check's output", () => {
+  it("takes a title and a summary of lines within their limits", () => {
+    expect(isCheckOutput({ title: "t", summary: "- a\n- b" })).toBe(true);
+    expect(isCheckOutput({ title: "t", summary: "" })).toBe(true);
+    expect(isCheckOutput({ title: "t".repeat(MAX_CHECK_TITLE_LENGTH), summary: "x" })).toBe(true);
+    expect(isCheckOutput({ title: "t", summary: "😀".repeat(MAX_CHECK_SUMMARY_LENGTH) })).toBe(
+      true,
+    );
+  });
+
+  it.each([
+    ["no title", { title: "", summary: "x" }],
+    ["a title too long", { title: "t".repeat(MAX_CHECK_TITLE_LENGTH + 1), summary: "x" }],
+    ["a title with a line feed", { title: "a\nb", summary: "x" }],
+    ["a summary too long", { title: "t", summary: "x".repeat(MAX_CHECK_SUMMARY_LENGTH + 1) }],
+    ["a summary with a control character", { title: "t", summary: "a\u0007b" }],
+    ["a summary with a carriage return", { title: "t", summary: "a\r\nb" }],
+    ["a summary with a line separator", { title: "t", summary: "a\u2028b" }],
+    ["a title with a paragraph separator", { title: "a\u2029b", summary: "x" }],
+    ["no summary", { title: "t" }],
+    ["not an object", "t"],
+    ["null", null],
+  ])("refuses %s", (_, output) => {
+    expect(isCheckOutput(output)).toBe(false);
   });
 });
 

@@ -1955,4 +1955,13 @@ export const repoSchema: readonly DoMigration[] = [
       ALTER TABLE ci_runs ADD COLUMN told TEXT CHECK (told IS NULL OR json_valid(told));
     `,
   },
+  {
+    version: 57,
+    // Why a check of Fyrden's runs ended as it did (`{title, summary}`), null for none: every row
+    // from before this version, and each new attempt until its run says.
+    name: "check_output",
+    sql: `
+      ALTER TABLE check_summaries ADD COLUMN output TEXT CHECK (output IS NULL OR json_valid(output));
+    `,
+  },
 ];
