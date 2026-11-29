@@ -49,6 +49,10 @@ catalog:
   # with seed 1 fails 11 tests in 7 files (feed.operations, feed.purge,
   # fork-pulls, live, mergeability, merges, repos.delete) that all pass on
   # 5.0.3 with the same seed. Not measured on 5.1.0: the coverage run's memory.
+  # 5.1.2 is no better (measured 2026-11-29, with @cloudflare/vitest-plugin
+  # 1.9.2): the same seed fails 9 tests across feed.operations, feed.purge,
+  # fork-pulls, mergeability and merges (live and repos.delete not run), and
+  # the coverage run in CI loses its workerd workers again.
   vite: 8.3.4
   vitest: 5.0.3
   wrangler: 4.168.0

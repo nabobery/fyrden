@@ -1,5 +1,5 @@
-# Weekly dependency updates, grouped into one PR per ecosystem, so upgrades
-# land as dedicated PRs. The cooldown keeps brand-new releases out,
+# Weekly dependency updates, grouped so upgrades land as dedicated PRs. The
+# cooldown keeps brand-new releases out,
 # like minimumReleaseAge in pnpm-workspace.yaml. GitHub Actions stay pinned to
 # commit SHAs; Dependabot updates the SHA and its version comment together.
 version: 2
@@ -11,9 +11,20 @@ updates:
     cooldown:
       default-days: 3
     open-pull-requests-limit: 5
+    ignore:
+      # @types/node follows the Node major the repository runs (.nvmrc).
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
+    # Held versions (their notes are in pnpm-workspace.yaml's catalog) stay out
+    # of the main group; @pierre/highlights moves with @pierre/diffs, which pins
+    # it exactly. First matching group wins (verified:
+    # https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference#groups).
     groups:
+      vitest:
+        patterns: ["vitest", "@vitest/*", "vite"]
       npm:
         patterns: ["*"]
+        exclude-patterns: ["@playwright/test", "@pierre/highlights"]
   - package-ecosystem: github-actions
     directory: /
     schedule:
