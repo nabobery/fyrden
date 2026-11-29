@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   LogReader,
+  lineWaitWords,
   MAX_FROM,
   type PageAnswer,
   READS_PER_MINUTE,
@@ -614,5 +615,74 @@ describe("readRanges", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(h.asked.at(-1)).toBe("from=10&max_bytes=262144");
     stop();
+  });
+});
+
+describe("lineWaitWords", () => {
+  it("says a line is loading before the first page answers", () => {
+    const h = harness();
+    void h.reader.want(0, 1);
+    expect(lineWaitWords(h.reader, h.store, 97_999)).toBe("Loading line 98000.");
+    expect(lineWaitWords(h.reader, h.store, null)).toBeNull();
+  });
+
+  it("says a line waits for the minute's share, then that it loads, then nothing once it is in", async () => {
+    const h = harness();
+    for (let k = 0; k < READS_PER_MINUTE; k++) {
+      const read = h.reader.want(k, k + 1);
+      h.answer(page([{ i: k, t: 1, c: "x" }], 100_000, "n"));
+      await read;
+    }
+    expect(h.reader.want(97_999, 98_000)).toBeUndefined();
+    expect(lineWaitWords(h.reader, h.store, 97_999)).toBe(
+      "Line 98000 loads once the viewer may read again.",
+    );
+    h.advance(60_001);
+    expect(lineWaitWords(h.reader, h.store, 97_999)).toBe("Loading line 98000.");
+    const read = h.reader.want(97_999, 98_000);
+    expect(h.asked.at(-1)).toBe("from=97999&max_bytes=262144");
+    h.answer(page([{ i: 97_999, t: 1, c: "there" }], 100_000, "n"));
+    await read;
+    expect(lineWaitWords(h.reader, h.store, 97_999)).toBeNull();
+  });
+
+  it("says a line is loading, not waiting, when its own read is the last the minute allows", async () => {
+    const h = harness();
+    for (let k = 0; k < READS_PER_MINUTE - 1; k++) {
+      const read = h.reader.want(k, k + 1);
+      h.answer(page([{ i: k, t: 1, c: "x" }], 100_000, "n"));
+      await read;
+    }
+    expect(h.reader.want(97_999, 98_000)).toBeDefined();
+    expect(h.reader.waitMs()).toBeGreaterThan(0);
+    expect(h.reader.readingFrom).toBe(97_999);
+    expect(lineWaitWords(h.reader, h.store, 97_999)).toBe("Loading line 98000.");
+    expect(lineWaitWords(h.reader, h.store, 50_000)).toBe(
+      "Line 50001 loads once the viewer may read again.",
+    );
+  });
+
+  it("says a line waits while a busy log is waited out", async () => {
+    const h = harness();
+    const read = h.reader.want(0, 1);
+    h.answer({ status: 503, body: { code: "log_busy" }, retryAfter: "5" });
+    await read;
+    expect(lineWaitWords(h.reader, h.store, 9)).toBe(
+      "Line 10 loads once the viewer may read again.",
+    );
+  });
+
+  it("says nothing of a line a refusal stopped, or one past the end", async () => {
+    const h = harness();
+    const first = h.reader.want(0, 1);
+    h.answer({ status: 403, body: { code: "forbidden" }, retryAfter: null });
+    await first;
+    expect(lineWaitWords(h.reader, h.store, 9)).toBeNull();
+    const closed = harness();
+    const read = closed.reader.want(0, 1);
+    closed.answer(page([{ i: 0, t: 1, c: "x" }], 3, null, "complete"));
+    await read;
+    expect(lineWaitWords(closed.reader, closed.store, 2)).toBe("Loading line 3.");
+    expect(lineWaitWords(closed.reader, closed.store, 3)).toBeNull();
   });
 });

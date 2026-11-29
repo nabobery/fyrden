@@ -4,6 +4,7 @@ import {
   type GraphJob,
   jobPath,
   layers,
+  liveStoppedWords,
   type RunFilters,
   runFilters,
   runFiltersQuery,
@@ -181,5 +182,24 @@ describe("layers", () => {
             expect(column.get(j.key) as number).toBeGreaterThan(column.get(need) as number);
       }),
     );
+  });
+});
+
+describe("liveStoppedWords", () => {
+  it("says for today only when the day's share of live viewing is spent", () => {
+    expect(liveStoppedWords("log_viewers_spent")).toBe(
+      "Live updates stopped for today on this deployment.",
+    );
+  });
+
+  it("says live updates are unavailable for now when the share cannot be had, not for the day", () => {
+    const words = liveStoppedWords("log_viewers_unavailable");
+    expect(words).toBe("Live updates are not available on this deployment right now.");
+    expect(words).not.toContain("today");
+  });
+
+  it("says only that they stopped for any other reason", () => {
+    for (const reason of [null, "not_opened", "status_503", "log_viewers"])
+      expect(liveStoppedWords(reason)).toBe("Live updates stopped.");
   });
 });

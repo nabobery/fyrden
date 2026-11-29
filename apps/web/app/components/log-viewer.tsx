@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useLocation } from "react-router";
 import { LiveLog, type LiveSocket, type Ticket } from "../lib/live-log.js";
-import { LogReader, readRanges } from "../lib/log-reader.js";
+import { LogReader, lineWaitWords, readRanges } from "../lib/log-reader.js";
 import { type LogSpan, SpanCache } from "../lib/log-spans.js";
 import { LogStore, type StoredRow } from "../lib/log-store.js";
 import {
@@ -20,7 +20,14 @@ import {
   segmentsOf,
   visibleWindow,
 } from "../lib/log-window.js";
-import { type Job, jobPath, jobRawPath, logRefusalWords, runsApi } from "../lib/runs.js";
+import {
+  type Job,
+  jobPath,
+  jobRawPath,
+  liveStoppedWords,
+  logRefusalWords,
+  runsApi,
+} from "../lib/runs.js";
 import { RunState, useViewer } from "./run-ui.js";
 
 const OVERSCAN = 30;
@@ -216,10 +223,15 @@ export function LogViewer({ owner, repo, runId, job }: Props) {
     const onHash = () => {
       const asked = lineHash();
       if (asked !== null) jumpTo(asked);
+      else {
+        target.current = null;
+        setLineNote("");
+        bump();
+      }
     };
     addEventListener("hashchange", onHash);
     return () => removeEventListener("hashchange", onHash);
-  }, [jumpTo]);
+  }, [jumpTo, bump]);
   useEffect(() => {
     const row = target.current;
     const box = scroller.current;
@@ -246,6 +258,10 @@ export function LogViewer({ owner, repo, runId, job }: Props) {
     placing.current = box.scrollTop;
     placedLine.current = row;
     box.scrollIntoView({ block: "nearest" });
+  });
+  const viewerBox = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (viewerBox.current) viewerBox.current.dataset.readingFrom = String(reader.readingFrom ?? "");
   });
   const location = useLocation();
   const [routerCommits, setRouterCommits] = useState(0);
@@ -430,6 +446,7 @@ export function LogViewer({ owner, repo, runId, job }: Props) {
   const raw = jobRawPath(owner, repo, runId, job.id);
   const placed = (flat: number) => top + (flat * rowPx - logicalTop);
   const refusal = reader.refusal;
+  const lineWait = lineWaitWords(reader, store, jumped.current ? target.current : null);
   const lines = drawn.map((flat) => {
     const item = layout.at(flat);
     if (!item) return null;
@@ -476,6 +493,7 @@ export function LogViewer({ owner, repo, runId, job }: Props) {
 
   return (
     <div
+      ref={viewerBox}
       className="log-viewer"
       data-rows-parsed={spans.parsed}
       data-rows-drawn={drawn.length}
@@ -487,8 +505,7 @@ export function LogViewer({ owner, repo, runId, job }: Props) {
           live.state !== "ended" &&
           live.state !== "connecting" && (
             <span className="muted">
-              Live updates stopped
-              {live.reason?.startsWith("log_viewers") ? " for today on this deployment" : ""}.{" "}
+              {liveStoppedWords(live.reason)}{" "}
               <button type="button" onClick={() => void live.resume()}>
                 Resume
               </button>
@@ -543,11 +560,9 @@ export function LogViewer({ owner, repo, runId, job }: Props) {
           New rows load once the viewer may read again.
         </p>
       )}
-      {lineNote && (
-        <p className="muted" role="status">
-          {lineNote}
-        </p>
-      )}
+      <p className="muted log-line-status" role="status">
+        {lineWait ?? lineNote}
+      </p>
       <p className="visually-hidden" role="status">
         {announce}
       </p>
