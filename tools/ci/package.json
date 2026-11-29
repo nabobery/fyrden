@@ -17,7 +17,7 @@
     "test:corpus": "vitest run -c vitest.corpus.config.ts"
   },
   "devDependencies": {
-    "@axe-core/playwright": "4.14.0",
+    "@axe-core/playwright": "4.14.1",
     "@fyrden/api-contract": "workspace:*",
     "@fyrden/cli": "workspace:*",
     "@fyrden/domain": "workspace:*",
