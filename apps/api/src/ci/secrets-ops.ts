@@ -91,7 +91,7 @@ export async function repoScope(
   return { repo: entry, stub };
 }
 
-async function orgScope(ctx: OpContext, handle: string, permission: Permission) {
+export async function orgScope(ctx: OpContext, handle: string, permission: Permission) {
   const account = await findAccount(ctx.env, handle, { metrics: ctx.metrics });
   if (account?.type === "user")
     throw new OperationError(404, "not_an_org", `${account.handle} is not an organization.`);

@@ -1426,8 +1426,8 @@ export class AccountCi {
 
   /**
    * In a transaction: repository `repoId` left the account (moved away or
-   * deleted). Its secrets, variables and environments (with theirs) go, it leaves every list, and its
-   * CI epoch moves, so a write prepared before is refused.
+   * deleted). Its secrets, variables, retention and environments (with theirs) go, it leaves
+   * every list, and its CI epoch moves, so a write prepared before is refused.
    */
   forgetRepo(repoId: string): void {
     forgetEnvironments(this.#sql, repoId);
@@ -1435,6 +1435,7 @@ export class AccountCi {
       this.#sql.exec(`DELETE FROM ${t.rows} WHERE scope = ?`, repoId);
       this.#sql.exec(`DELETE FROM ${t.repos} WHERE repo_id = ?`, repoId);
     }
+    this.#sql.exec("DELETE FROM ci_retention WHERE scope = ?", repoId);
     this.bumpEpoch(repoId);
   }
 

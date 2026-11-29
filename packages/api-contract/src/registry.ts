@@ -62,6 +62,14 @@ import {
 } from "../ops/browse.js";
 import { listCheckRuns } from "../ops/checks.js";
 import {
+  deleteOrgRetention,
+  deleteRepoRetention,
+  getOrgRetention,
+  getRepoRetention,
+  setOrgRetention,
+  setRepoRetention,
+} from "../ops/ci-retention.js";
+import {
   addOrgSecretRepo,
   addOrgVariableRepo,
   createOrgVariable,
@@ -463,6 +471,12 @@ export const registry = defineRegistry([
   setOrgVariableRepos,
   addOrgVariableRepo,
   removeOrgVariableRepo,
+  getRepoRetention,
+  setRepoRetention,
+  deleteRepoRetention,
+  getOrgRetention,
+  setOrgRetention,
+  deleteOrgRetention,
   rewrapCiSecrets,
   getCiDataKey,
   replaceCiDataKey,

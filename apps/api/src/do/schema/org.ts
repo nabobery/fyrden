@@ -409,4 +409,17 @@ export const orgSchema: readonly DoMigration[] = [
       ) STRICT;
     `,
   },
+  {
+    version: 15,
+    // How long CI runs are kept (src/do/org/ci-retention.ts): the organization's
+    // value (scope 'org') and each repository's (scope: its id).
+    name: "ci_retention",
+    sql: `
+      CREATE TABLE ci_retention (
+        scope TEXT PRIMARY KEY,
+        days INTEGER NOT NULL CHECK (days BETWEEN 7 AND 400),
+        updated_at INTEGER NOT NULL
+      ) STRICT;
+    `,
+  },
 ];

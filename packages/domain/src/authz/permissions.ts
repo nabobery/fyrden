@@ -319,6 +319,24 @@ export const PERMISSIONS = {
     implies: ["organization_variables:read"],
     writes: true,
   },
+  // GitHub's organization "Administration" permission, of which Fyrden has
+  // the Actions settings: how long the organization's CI runs are kept.
+  "organization_administration:read": {
+    resource: "account",
+    minAccountRole: "owner",
+    summary: "Read an organization's Actions settings: how long its CI runs are kept.",
+    principals: ["user", "agent"],
+    implies: [],
+    writes: false,
+  },
+  "organization_administration:write": {
+    resource: "account",
+    minAccountRole: "owner",
+    summary: "Change an organization's Actions settings: how long its CI runs are kept.",
+    principals: ["user", "agent"],
+    implies: ["organization_administration:read"],
+    writes: true,
+  },
   "metadata:read": {
     resource: "repo",
     minRole: "read",
@@ -383,7 +401,8 @@ export const PERMISSIONS = {
   "administration:read": {
     resource: "repo",
     minRole: "admin",
-    summary: "Read the repository's settings, such as who may use its actions.",
+    summary:
+      "Read the repository's administrator settings, such as who may use its actions and how long its CI runs are kept.",
     principals: PRINCIPAL_TYPES,
     implies: ["metadata:read"],
     writes: false,

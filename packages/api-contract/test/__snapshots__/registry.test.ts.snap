@@ -2537,6 +2537,8 @@ exports[`generated artifacts > produces the OpenAPI document for the whole regis
                         "organization_secrets:write",
                         "organization_variables:read",
                         "organization_variables:write",
+                        "organization_administration:read",
+                        "organization_administration:write",
                         "metadata:read",
                         "contents:read",
                         "contents:write",
@@ -3512,6 +3514,8 @@ exports[`generated artifacts > produces the OpenAPI document for the whole regis
                         "organization_secrets:write",
                         "organization_variables:read",
                         "organization_variables:write",
+                        "organization_administration:read",
+                        "organization_administration:write",
                         "metadata:read",
                         "contents:read",
                         "contents:write",
@@ -4924,6 +4928,8 @@ exports[`generated artifacts > produces the OpenAPI document for the whole regis
                         "organization_secrets:write",
                         "organization_variables:read",
                         "organization_variables:write",
+                        "organization_administration:read",
+                        "organization_administration:write",
                         "metadata:read",
                         "contents:read",
                         "contents:write",
@@ -6259,6 +6265,192 @@ exports[`generated artifacts > produces the OpenAPI document for the whole regis
         "x-fyrden-permission": "members:write",
         "x-fyrden-principals": [
           "user",
+        ],
+        "x-idempotency": "Idempotency-Key header",
+      },
+    },
+    "/orgs/{org}/actions/permissions/artifact-and-log-retention": {
+      "delete": {
+        "description": "Fyrden (GitHub has no such endpoint): clears the organization's value, so its new runs take the deployment's again. Clearing none answers 204 too. Organization owners only. A user's namespace has no account-wide value: its handle answers 404 \`not_an_org\`.",
+        "operationId": "orgs.actions.retention.delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "org",
+            "required": true,
+            "schema": {
+              "description": "The organization's handle.",
+              "maxLength": 39,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$",
+              "type": "string",
+            },
+          },
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content",
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem",
+                },
+              },
+            },
+            "description": "Error",
+          },
+        },
+        "security": [
+          {
+            "bearer": [],
+          },
+        ],
+        "summary": "Clear artifact and log retention settings for an organization",
+        "x-fyrden-permission": "organization_administration:write",
+        "x-fyrden-principals": [
+          "user",
+          "agent",
+        ],
+        "x-idempotency": "Idempotency-Key header",
+      },
+      "get": {
+        "description": "How long the organization's runs are kept, where its repositories set none. Organization owners only. A user's namespace has no account-wide value: its handle answers 404 \`not_an_org\`.",
+        "operationId": "orgs.actions.retention.get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "org",
+            "required": true,
+            "schema": {
+              "description": "The organization's handle.",
+              "maxLength": 39,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$",
+              "type": "string",
+            },
+          },
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "days": {
+                      "description": "The days a run created now is kept after its latest attempt completed: this level's value, clamped to the levels above it, or theirs when it sets none.",
+                      "maximum": 9007199254740991,
+                      "minimum": -9007199254740991,
+                      "type": "integer",
+                    },
+                    "inherited": {
+                      "description": "Fyrden: true when this level sets no value and \`days\` is the levels' above (the organization's, then the deployment's).",
+                      "type": "boolean",
+                    },
+                    "maximum_allowed_days": {
+                      "description": "The most this level may set now.",
+                      "maximum": 9007199254740991,
+                      "minimum": -9007199254740991,
+                      "type": "integer",
+                    },
+                  },
+                  "required": [
+                    "days",
+                    "maximum_allowed_days",
+                    "inherited",
+                  ],
+                  "type": "object",
+                },
+              },
+            },
+            "description": "OK",
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem",
+                },
+              },
+            },
+            "description": "Error",
+          },
+        },
+        "security": [
+          {
+            "bearer": [],
+          },
+        ],
+        "summary": "Get artifact and log retention settings for an organization",
+        "x-fyrden-permission": "organization_administration:read",
+        "x-fyrden-principals": [
+          "user",
+          "agent",
+        ],
+      },
+      "put": {
+        "description": "Sets how long the organization's runs are kept, at most the deployment's value; it is also the most each of its repositories may set. A value applies to runs created after it is set: a run keeps the value it was created under, and the deployment's \`FYRDEN_CI_RUN_RETENTION_DAYS\` caps every run, whenever it changes. A value above a ceiling lowered since is kept and clamped where it is used. 422 \`invalid_retention\`, naming the maximum, below 7 or above \`maximum_allowed_days\` (GitHub allows 1 to 90 days for public repositories; Fyrden's range is the same for every repository). Organization owners only. A user's namespace has no account-wide value: its handle answers 404 \`not_an_org\`.",
+        "operationId": "orgs.actions.retention.set",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "org",
+            "required": true,
+            "schema": {
+              "description": "The organization's handle.",
+              "maxLength": 39,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$",
+              "type": "string",
+            },
+          },
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "days": {
+                    "description": "Whole days, from 7 to \`maximum_allowed_days\` (at most 400).",
+                    "type": "integer",
+                  },
+                },
+                "required": [
+                  "days",
+                ],
+                "type": "object",
+              },
+            },
+          },
+          "required": true,
+        },
+        "responses": {
+          "204": {
+            "description": "No Content",
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem",
+                },
+              },
+            },
+            "description": "Error",
+          },
+        },
+        "security": [
+          {
+            "bearer": [],
+          },
+        ],
+        "summary": "Set artifact and log retention settings for an organization",
+        "x-fyrden-permission": "organization_administration:write",
+        "x-fyrden-principals": [
+          "user",
+          "agent",
         ],
         "x-idempotency": "Idempotency-Key header",
       },
@@ -11894,6 +12086,222 @@ exports[`generated artifacts > produces the OpenAPI document for the whole regis
           },
         ],
         "summary": "Set the level of access for workflows outside of the repository",
+        "x-fyrden-permission": "administration:write",
+        "x-fyrden-principals": [
+          "user",
+          "agent",
+        ],
+        "x-idempotency": "Idempotency-Key header",
+      },
+    },
+    "/repos/{owner}/{repo}/actions/permissions/artifact-and-log-retention": {
+      "delete": {
+        "description": "Fyrden (GitHub has no such endpoint): clears the repository's value, so its new runs take the organization's (or the deployment's) again. Clearing none answers 204 too. Repository administrators only.",
+        "operationId": "repos.actions.retention.delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "owner",
+            "required": true,
+            "schema": {
+              "description": "The owner's handle.",
+              "maxLength": 39,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$",
+              "type": "string",
+            },
+          },
+          {
+            "in": "path",
+            "name": "repo",
+            "required": true,
+            "schema": {
+              "description": "The repository's name.",
+              "pattern": "^(?!\\.{1,2}$)(?!.*\\.[Gg][Ii][Tt]$)[A-Za-z0-9._-]{1,100}$",
+              "type": "string",
+            },
+          },
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content",
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem",
+                },
+              },
+            },
+            "description": "Error",
+          },
+        },
+        "security": [
+          {
+            "bearer": [],
+          },
+        ],
+        "summary": "Clear artifact and log retention settings for a repository",
+        "x-fyrden-permission": "administration:write",
+        "x-fyrden-principals": [
+          "user",
+          "agent",
+        ],
+        "x-idempotency": "Idempotency-Key header",
+      },
+      "get": {
+        "description": "How long the repository's runs are kept. Repository administrators only.",
+        "operationId": "repos.actions.retention.get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "owner",
+            "required": true,
+            "schema": {
+              "description": "The owner's handle.",
+              "maxLength": 39,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$",
+              "type": "string",
+            },
+          },
+          {
+            "in": "path",
+            "name": "repo",
+            "required": true,
+            "schema": {
+              "description": "The repository's name.",
+              "pattern": "^(?!\\.{1,2}$)(?!.*\\.[Gg][Ii][Tt]$)[A-Za-z0-9._-]{1,100}$",
+              "type": "string",
+            },
+          },
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "days": {
+                      "description": "The days a run created now is kept after its latest attempt completed: this level's value, clamped to the levels above it, or theirs when it sets none.",
+                      "maximum": 9007199254740991,
+                      "minimum": -9007199254740991,
+                      "type": "integer",
+                    },
+                    "inherited": {
+                      "description": "Fyrden: true when this level sets no value and \`days\` is the levels' above (the organization's, then the deployment's).",
+                      "type": "boolean",
+                    },
+                    "maximum_allowed_days": {
+                      "description": "The most this level may set now.",
+                      "maximum": 9007199254740991,
+                      "minimum": -9007199254740991,
+                      "type": "integer",
+                    },
+                  },
+                  "required": [
+                    "days",
+                    "maximum_allowed_days",
+                    "inherited",
+                  ],
+                  "type": "object",
+                },
+              },
+            },
+            "description": "OK",
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem",
+                },
+              },
+            },
+            "description": "Error",
+          },
+        },
+        "security": [
+          {
+            "bearer": [],
+          },
+        ],
+        "summary": "Get artifact and log retention settings for a repository",
+        "x-fyrden-permission": "administration:read",
+        "x-fyrden-principals": [
+          "user",
+          "agent",
+        ],
+      },
+      "put": {
+        "description": "Sets how long the repository's runs are kept, at most the organization's value (or the deployment's). A value applies to runs created after it is set: a run keeps the value it was created under, and the deployment's \`FYRDEN_CI_RUN_RETENTION_DAYS\` caps every run, whenever it changes. A value above a ceiling lowered since is kept and clamped where it is used. 422 \`invalid_retention\`, naming the maximum, below 7 or above \`maximum_allowed_days\` (GitHub allows 1 to 90 days for public repositories; Fyrden's range is the same for every repository). Repository administrators only.",
+        "operationId": "repos.actions.retention.set",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "owner",
+            "required": true,
+            "schema": {
+              "description": "The owner's handle.",
+              "maxLength": 39,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$",
+              "type": "string",
+            },
+          },
+          {
+            "in": "path",
+            "name": "repo",
+            "required": true,
+            "schema": {
+              "description": "The repository's name.",
+              "pattern": "^(?!\\.{1,2}$)(?!.*\\.[Gg][Ii][Tt]$)[A-Za-z0-9._-]{1,100}$",
+              "type": "string",
+            },
+          },
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "days": {
+                    "description": "Whole days, from 7 to \`maximum_allowed_days\` (at most 400).",
+                    "type": "integer",
+                  },
+                },
+                "required": [
+                  "days",
+                ],
+                "type": "object",
+              },
+            },
+          },
+          "required": true,
+        },
+        "responses": {
+          "204": {
+            "description": "No Content",
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem",
+                },
+              },
+            },
+            "description": "Error",
+          },
+        },
+        "security": [
+          {
+            "bearer": [],
+          },
+        ],
+        "summary": "Set artifact and log retention settings for a repository",
         "x-fyrden-permission": "administration:write",
         "x-fyrden-principals": [
           "user",
@@ -56470,6 +56878,8 @@ exports[`generated artifacts > produces the OpenAPI document for the whole regis
                         "organization_secrets:write",
                         "organization_variables:read",
                         "organization_variables:write",
+                        "organization_administration:read",
+                        "organization_administration:write",
                         "metadata:read",
                         "contents:read",
                         "contents:write",

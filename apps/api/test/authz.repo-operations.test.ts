@@ -140,6 +140,9 @@ const CASES: Record<
     input: {},
     expected: { status: 404, code: "variable_not_found" },
   },
+  "repos.actions.retention.get": { input: {}, expected: { status: 200 } },
+  "repos.actions.retention.set": { input: { days: 30 }, expected: { status: 204 } },
+  "repos.actions.retention.delete": { input: {}, expected: { status: 204 } },
   "repos.actions.organization_variables.list": { input: {}, expected: { status: 200 } },
   // No environment exists: named ones, and everything under them, are not found; a new one is
   // made in a repository of its own.
