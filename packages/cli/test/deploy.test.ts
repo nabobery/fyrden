@@ -553,6 +553,8 @@ describe("fyrden deploy", () => {
           daily: "worker_requests=9000",
           maxJobMinutes: 60,
           runRetentionDays: 30,
+          forgeActions: "off",
+          forgeActionsDelivery: "off",
         },
       }).d,
     );
@@ -563,6 +565,8 @@ describe("fyrden deploy", () => {
       FYRDEN_CI_DAILY: "worker_requests=9000",
       FYRDEN_CI_MAX_JOB_MINUTES: "60",
       FYRDEN_CI_RUN_RETENTION_DAYS: "30",
+      FYRDEN_CI_FORGE_ACTIONS: "off",
+      FYRDEN_CI_FORGE_ACTIONS_DELIVERY: "off",
     });
     await deploy(deps(fake.runner, { plan: "free" }).d);
     vars = (await generatedConfig()).vars as Record<string, string>;
@@ -571,6 +575,8 @@ describe("fyrden deploy", () => {
       "FYRDEN_CI_DAILY",
       "FYRDEN_CI_MAX_JOB_MINUTES",
       "FYRDEN_CI_RUN_RETENTION_DAYS",
+      "FYRDEN_CI_FORGE_ACTIONS",
+      "FYRDEN_CI_FORGE_ACTIONS_DELIVERY",
     ])
       expect(vars, name).not.toHaveProperty(name);
   });
