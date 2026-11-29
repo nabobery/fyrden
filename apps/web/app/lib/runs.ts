@@ -258,6 +258,16 @@ export function waitingWords(waiting: string | null | undefined): string | null 
   return null;
 }
 
+export function liveStoppedWords(reason: string | null): string {
+  switch (reason) {
+    case "log_viewers_spent":
+      return "Live updates stopped for today on this deployment.";
+    case "log_viewers_unavailable":
+      return "Live updates are not available on this deployment right now.";
+  }
+  return "Live updates stopped.";
+}
+
 /** What a page says when a log page is refused: by the API's code, never its detail alone. */
 export function logRefusalWords(
   status: number,

@@ -28,7 +28,7 @@ let repoId = "";
 let sha = "";
 let actor = "";
 const accessible = (what: string) => axe(page, what);
-const runs = () => `${stack.origin}/${org}/${name}/actions`;
+const runs = (repo = name) => `${stack.origin}/${org}/${repo}/actions`;
 
 const WORKFLOW = [
   "name: ci",
@@ -79,9 +79,10 @@ async function startRun(
   source = WORKFLOW,
   at = sha,
   context: Record<string, string> = {},
+  inRepo = repoId,
 ): Promise<string> {
   const started = await seam<{ runId: string; answer: { ok: boolean } }>("/start", {
-    repoId,
+    repoId: inRepo,
     sha: at,
     ref: "refs/heads/main",
     event: "push",
@@ -114,10 +115,11 @@ async function runJob(
   job: string,
   result: "success" | "failure",
   steps: readonly StepReport[] = [],
+  repo = name,
 ) {
   const queued = await eventually(`job ${job} queued`, async () =>
     (
-      await rest<{ jobs: Job[] }>("GET", `/repos/${org}/${name}/actions/runs/${runId}/jobs`)
+      await rest<{ jobs: Job[] }>("GET", `/repos/${org}/${repo}/actions/runs/${runId}/jobs`)
     ).jobs.find((j) => j.name === job && j.status === "queued"),
   );
   const assigned = await eventually(`job ${job} assigned`, async () => {
@@ -161,11 +163,11 @@ function navigatedSince(before: string): boolean {
   return navigation.state === "idle" && location.key !== before;
 }
 
-async function finished(runId: string) {
+async function finished(runId: string, repo = name) {
   return eventually(`run ${runId} listed as completed`, async () => {
     const page = await rest<{ workflow_runs: { id: string; status: string }[] }>(
       "GET",
-      `/repos/${org}/${name}/actions/runs`,
+      `/repos/${org}/${repo}/actions/runs`,
     );
     return page.workflow_runs.find((r) => r.id === runId && r.status === "completed");
   });
@@ -176,12 +178,13 @@ let failed = "";
 let logged = "";
 let loggedJob = 0;
 
+const PRINT_LABEL = "runs-ui-print";
 const PRINT = [
   "name: print",
   "on: push",
   "jobs:",
   "  print:",
-  "    runs-on: ubuntu-latest",
+  `    runs-on: ${PRINT_LABEL}`,
   "    steps:",
   "      - run: ./print.sh",
 ].join("\n");
@@ -252,7 +255,7 @@ const step = (stage: number, result: number, logIndex: number, logLength: number
 
 async function takenRun(): Promise<{ runId: string; jobId: number; taskId: number }> {
   const runId = await startRun(".github/workflows/print.yml", PRINT);
-  runner ??= await registerRunner(stack.origin, stack.token, org);
+  runner ??= await registerRunner(stack.origin, stack.token, org, [PRINT_LABEL]);
   const task = await fetchTask(stack.origin, runner);
   const jobId = (
     await rest<{ jobs: Job[] }>("GET", `/repos/${org}/${name}/actions/runs/${runId}/jobs`)
@@ -322,12 +325,42 @@ afterAll(async () => {
   await stack?.stop();
 });
 
+async function repoWithReadme(repo: string): Promise<{ id: string; sha: string }> {
+  await rest("POST", `/orgs/${org}/repos`, { name: repo });
+  const put = await rest<{ commit: { sha: string } }>(
+    "PUT",
+    `/repos/${org}/${repo}/contents/README.md`,
+    { message: "Start the runs", content: Buffer.from(`# ${repo}\n`).toString("base64") },
+  );
+  const { id } = await rest<{ id: string }>("GET", `/repos/${org}/${repo}`);
+  return { id, sha: put.commit.sha };
+}
+
 describe("the runs list", () => {
+  const listed = "runs-list";
+  const runs = () => `${stack.origin}/${org}/${listed}/actions`;
+
+  beforeAll(async () => {
+    const repo = await repoWithReadme(listed);
+    const succeeded = await startRun(".github/workflows/ci.yml", WORKFLOW, repo.sha, {}, repo.id);
+    await runJob(succeeded, "build", "success", [], listed);
+    await runJob(succeeded, "test", "success", [], listed);
+    const lint = await startRun(
+      ".github/workflows/lint.yml",
+      WORKFLOW.replace("name: ci", "name: lint"),
+      repo.sha,
+      {},
+      repo.id,
+    );
+    await runJob(lint, "build", "failure", [], listed);
+    await Promise.all([finished(succeeded, listed), finished(lint, listed)]);
+  }, 300_000);
+
   it("lists the repository's runs with their states, and passes axe", async () => {
     await visit(page, runs());
     await see(page.getByRole("link", { name: "Actions" })).toHaveAttribute("aria-current", "page");
     const list = page.getByRole("list").filter({ has: page.locator(".run-row") });
-    await see(list.locator(".run-row")).toHaveCount(3);
+    await see(list.locator(".run-row")).toHaveCount(2);
     await see(page.locator(".run-row").filter({ hasText: "lint" })).toContainText("Failed");
     await see(page.locator(".run-row").filter({ hasText: "ci.yml" })).toContainText("Succeeded");
     await accessible("runs list");
@@ -349,7 +382,7 @@ describe("the runs list", () => {
     await page.getByRole("link", { name: "Clear" }).click();
     await see(page).toHaveURL(runs());
     await see(page.getByLabel("Status")).toHaveValue("");
-    await see(page.locator(".run-row")).toHaveCount(3);
+    await see(page.locator(".run-row")).toHaveCount(2);
   });
 
   it("clears a value it refused", async () => {
@@ -430,7 +463,7 @@ describe("the runs list", () => {
     await plain.getByLabel("Status").selectOption("success");
     await plain.getByRole("button", { name: "Filter" }).click();
     await see(plain).toHaveURL(/status=success/);
-    await see(plain.locator(".run-row")).toHaveCount(2);
+    await see(plain.locator(".run-row")).toHaveCount(1);
     await context.close();
   });
 });
@@ -913,6 +946,77 @@ describe("the log viewer", () => {
     await finishTask(stack.origin, played, live.taskId, 1, [step(4, 1, 0, 400)]);
   });
 
+  it("says a line a link asked for is loading until its rows arrive, in a status region kept mounted", async () => {
+    await visit(page, `${runs()}/runs/${big.runId}/job/${big.jobId}`);
+    await see(region()).toContainText("line 1 ===");
+    const lineStatus = page.locator(".log-line-status");
+    await see(lineStatus).toHaveAttribute("role", "status");
+    await see(lineStatus).toHaveText("");
+    await lineStatus.evaluate((node) => {
+      node.dataset.mountedBeforeJump = "yes";
+    });
+    const reads = await holdReads();
+    try {
+      await page.evaluate("location.hash = '#L98000'");
+      await reads.reading;
+      await see(lineStatus).toHaveText("Loading line 98000.");
+      await see(lineStatus).toHaveAttribute("data-mounted-before-jump", "yes");
+      await accessible("log viewer, a line loading");
+    } finally {
+      await reads.release();
+    }
+    await see(page.locator("#L98000")).toBeInViewport({ timeout: 30_000 });
+    await see(lineStatus).toHaveText("");
+  });
+
+  it("drops a line jump that Back left before its rows arrived", async () => {
+    await visit(page, `${runs()}/runs/${big.runId}/job/${big.jobId}`);
+    await see(region()).toContainText("line 1 ===");
+    const lineStatus = page.locator(".log-line-status");
+    await see(viewer()).toHaveAttribute("data-reading-from", "");
+    const reads = await holdReads();
+    let before = -1;
+    try {
+      await page.evaluate("location.hash = '#L98000'");
+      await reads.reading;
+      await see(lineStatus).toHaveText("Loading line 98000.");
+      await see(viewer()).toHaveAttribute("data-reading-from", "97999");
+      before = await region().evaluate((box) => box.scrollTop);
+      await page.goBack();
+      await see(page).toHaveURL(`${runs()}/runs/${big.runId}/job/${big.jobId}`);
+      await see(lineStatus).toHaveText("");
+    } finally {
+      await reads.release();
+    }
+    await see(viewer()).not.toHaveAttribute("data-reading-from", "97999", { timeout: 30_000 });
+    expect(await region().evaluate((box) => box.scrollTop)).toBe(before);
+    await see(page.locator("#L98000")).toHaveCount(0);
+    await see(lineStatus).toHaveText("");
+  });
+
+  it("says why live updates stopped: for today only when the day's share is spent", async () => {
+    const { live, played } = await liveTask(100);
+    let refused = "log_viewers_unavailable";
+    await page.route(`**/job/${live.jobId}/live`, (route) =>
+      route.fulfill({ json: { refused }, headers: { "Cache-Control": "no-store" } }),
+    );
+    try {
+      await visit(page, `${runs()}/runs/${live.runId}/job/${live.jobId}`);
+      const stopped = page.locator(".log-tools .muted");
+      await see(stopped).toHaveText(
+        "Live updates are not available on this deployment right now. Resume",
+        { timeout: 30_000 },
+      );
+      await accessible("log viewer, live updates unavailable");
+      refused = "log_viewers_spent";
+      await stopped.getByRole("button", { name: "Resume" }).click();
+      await see(stopped).toHaveText("Live updates stopped for today on this deployment. Resume");
+    } finally {
+      await page.unrouteAll({ behavior: "wait" });
+    }
+    await finishTask(stack.origin, played, live.taskId, 1, [step(4, 1, 0, 100)]);
+  });
+
   it("stays on a line near the end that a link opened, as new rows arrive", async () => {
     const live = await takenRun();
     const played = runner as PlayedRunner;
@@ -1135,18 +1239,29 @@ describe("a pull request's checks", () => {
     const runId = await startRun(".github/workflows/ci.yml", WORKFLOW, pull.head.sha);
     await runJob(runId, "build", "failure");
     await finished(runId);
-    await eventually("the head's checks", async () => {
-      const checks = await rest<{ check_runs: { name: string }[] }>(
+    const lint = await startRun(
+      ".github/workflows/lint.yml",
+      WORKFLOW.replace("name: ci", "name: lint"),
+      pull.head.sha,
+    );
+    await runJob(lint, "build", "failure");
+    await finished(lint);
+    await eventually("the head's checks, build started by both workflows", async () => {
+      const checks = await rest<{ check_runs: { name: string; attempt: number }[] }>(
         "GET",
         `/repos/${org}/${name}/commits/${pull.head.sha}/check-runs`,
       );
-      return checks.check_runs.length >= 2 ? checks : undefined;
+      return checks.check_runs.length >= 2 &&
+        checks.check_runs.find((c) => c.name === "build")?.attempt === 2
+        ? checks
+        : undefined;
     });
     await visit(page, `${stack.origin}/${org}/${name}/pull/${pull.number}`);
     const box = page
       .getByRole("region", { name: "Checks" })
       .or(page.locator("section").filter({ has: page.getByRole("heading", { name: "Checks" }) }));
     await see(box.first()).toContainText("failing");
+    await see(box.first()).not.toContainText("attempt");
     await accessible("pull request with checks");
     await page
       .getByRole("navigation", { name: "Pull request" })
@@ -1154,7 +1269,8 @@ describe("a pull request's checks", () => {
       .click();
     await see(page.getByRole("heading", { name: "Check runs" })).toBeVisible();
     const build = page.getByRole("link", { name: "build" });
-    await see(build).toHaveAttribute("href", new RegExp(`/actions/runs/${runId}/job/\\d+$`));
+    await see(build).toHaveAttribute("href", new RegExp(`/actions/runs/${lint}/job/\\d+$`));
+    await see(page.getByRole("main")).not.toContainText(/attempt \d/);
     await accessible("pull request checks tab");
     for (const width of [375, 320]) {
       await page.setViewportSize({ width, height: 800 });
@@ -1246,7 +1362,7 @@ describe("a run's artifacts", () => {
     const own = await registerRunner(stack.origin, stack.token, org, [label]);
     const startedRun = await startRun(
       ".github/workflows/artifacts.yml",
-      PRINT.replace("name: print", "name: artifacts").replace("ubuntu-latest", label),
+      PRINT.replace("name: print", "name: artifacts").replace(PRINT_LABEL, label),
     );
     const task = await fetchTask(stack.origin, own);
     const token = task.context?.gitea_runtime_token;

@@ -103,6 +103,13 @@ export class LogReader {
     return this.#answered;
   }
 
+  /** The row the read in flight starts at; null when none is, or it reads on by a cursor. */
+  get readingFrom(): number | null {
+    if (!this.#inflight || this.#startedQuery === null) return null;
+    const from = new URLSearchParams(this.#startedQuery).get("from");
+    return from === null ? null : Number(from);
+  }
+
   clearRefusal(): void {
     this.refusal = null;
     this.#transient = false;
@@ -310,6 +317,26 @@ export class LogReader {
     if (this.#transient) this.#waited += 1;
     this.#until = this.#now() + (code === "rate_limited" ? Math.max(wait, MINUTE_MS) : wait);
   }
+}
+
+/**
+ * What the viewer says of `line`, a row a jump waits for: null once it is
+ * stored, past the end, or stopped by a refusal the page already names.
+ */
+export function lineWaitWords(
+  reader: LogReader,
+  store: LogStore,
+  line: number | null,
+): string | null {
+  if (line === null || store.row(line) !== undefined) return null;
+  if ((reader.answered && line >= store.length) || (store.closed && line >= store.durable))
+    return null;
+  const retry = reader.retryAfterMs();
+  if (reader.refusal && retry === null) return null;
+  if (reader.readingFrom === line) return `Loading line ${line + 1}.`;
+  return reader.waitMs() > 0 || (retry ?? 0) > 0
+    ? `Line ${line + 1} loads once the viewer may read again.`
+    : `Loading line ${line + 1}.`;
 }
 
 /**

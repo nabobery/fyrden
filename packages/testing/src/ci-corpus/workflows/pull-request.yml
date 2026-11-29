@@ -1,0 +1,13 @@
+name: pull-request
+on:
+  pull_request:
+    types: [labeled]
+jobs:
+  pr:
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          HEAD: ${{ github.head_ref }}
+          BASE: ${{ github.base_ref }}
+          ACTION: ${{ github.event.action }}
+        run: echo "refs $HEAD into $BASE on [$ACTION]"
