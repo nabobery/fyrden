@@ -250,7 +250,7 @@ export interface InstanceRow {
   check_code: string | null;
   steps: string | null;
   actions: string | null;
-  dedicated_runner: number;
+  dedicated_until: number | null;
 }
 
 /** What the engine needs from its object. */

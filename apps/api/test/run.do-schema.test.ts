@@ -327,7 +327,7 @@ describe("RunDO schema", () => {
           ...row,
           steps: null,
           actions: null,
-          dedicated_runner: 0,
+          dedicated_until: null,
         })),
       );
       expect(result.chunks).toEqual(result.before.chunks);

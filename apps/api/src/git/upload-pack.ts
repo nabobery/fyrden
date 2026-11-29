@@ -8,7 +8,7 @@ import {
   type V2CommandRequest,
 } from "@fyrden/git-core";
 import type { RepoEntry } from "../repos/directory.js";
-import { authorizeGit } from "./auth.js";
+import { authorizeGit, REPO_NOT_FOUND } from "./auth.js";
 import { readRequestBody } from "./body.js";
 import { fetchCommand } from "./fetch/command.js";
 import type { FetchPlanRequest } from "./fetch/wire.js";
@@ -41,10 +41,11 @@ export type UploadPackCommand = (
   grant: FetchPlanRequest["grant"],
 ) => Promise<Response>;
 
-const lsRefs: UploadPackCommand = async (c, repo, request) => {
+const lsRefs: UploadPackCommand = async (c, repo, request, _runCommit, grant) => {
   const args: LsRefsArgs = parseLsRefsArgs(request.args);
   c.get("metrics").count("do.request", { class: "RepoDO", method: "lsRefs" });
-  const body = await c.env.REPO.getByName(repo.id).lsRefs(args);
+  const body = await c.env.REPO.getByName(repo.id).lsRefs(args, grant);
+  if (body === null) return gitText(c, 404, REPO_NOT_FOUND);
   return gitPayload(body as Uint8Array<ArrayBuffer>, contentType.result(SERVICE));
 };
 

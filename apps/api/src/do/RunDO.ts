@@ -51,6 +51,7 @@ import {
   withoutLocal,
 } from "@fyrden/domain/ci";
 import { jobPolicy } from "../invocation-calls.js";
+import { DEDICATED_RUNNER_HOLD_MS } from "../runner/registry.js";
 import { MigratingDO } from "./base/MigratingDO.js";
 import type { RepoDO } from "./RepoDO.js";
 import type { CheckStart, CheckUpdate } from "./repo/checks.js";
@@ -1154,7 +1155,7 @@ export class RunDO extends MigratingDO {
   #jobRows(where: string, ...params: (string | number)[]) {
     return this.engine.rows<JobRow>(
       `SELECT i.*, c.desired AS check_desired, c.parked AS parked,
-         COALESCE(r.waiting_for, CASE WHEN i.dedicated_runner = 1 THEN 'dedicated_runner' END) AS waiting_for
+         COALESCE(r.waiting_for, CASE WHEN i.dedicated_until IS NOT NULL THEN 'dedicated_runner' END) AS waiting_for
        FROM run_instances i
        LEFT JOIN run_checks c ON c.attempt = i.attempt AND c.job_id = i.job_id
        LEFT JOIN ci_reservations r ON r.job_id = i.job_id
@@ -1243,7 +1244,7 @@ export class RunDO extends MigratingDO {
     >(
       `SELECT i.job_id, i.job_key, substr(CAST(i.name AS BLOB), 1, ?) AS name, i.status, i.conclusion,
          i.started_at, i.completed_at, substr(CAST(i.error AS BLOB), 1, ?) AS error,
-         COALESCE(r.waiting_for, CASE WHEN i.dedicated_runner = 1 THEN 'dedicated_runner' END) AS waiting_for
+         COALESCE(r.waiting_for, CASE WHEN i.dedicated_until IS NOT NULL THEN 'dedicated_runner' END) AS waiting_for
        FROM run_instances i
        LEFT JOIN ci_reservations r ON r.job_id = i.job_id
        WHERE i.attempt = ? ORDER BY i.job_id`,
@@ -1328,7 +1329,8 @@ export class RunDO extends MigratingDO {
     name: string;
     runsOn: string[];
     queuedAt: number;
-    dedicatedRunner: boolean;
+    /** Until when only a runner limited to the repository alone may take it; null for any. */
+    dedicatedUntil: number | null;
   }[] {
     if (this.#erased()) return [];
     return this.engine
@@ -1349,7 +1351,10 @@ export class RunDO extends MigratingDO {
         name: row.name,
         runsOn: [...(this.engine.decode(row)?.runsOn ?? [])],
         queuedAt: row.queued_at as number,
-        dedicatedRunner: row.dedicated_runner === 1,
+        dedicatedUntil:
+          row.dedicated_until !== null && row.dedicated_until > this.context.now()
+            ? row.dedicated_until
+            : null,
       }));
   }
 
@@ -1386,7 +1391,7 @@ export class RunDO extends MigratingDO {
       const now = this.context.now();
       this.engine.exec(
         `UPDATE run_instances SET task = ?, assign_key = ?, started_at = ?, heartbeat_at = ?,
-           actions = ?, dedicated_runner = 0
+           actions = ?, dedicated_until = NULL
          WHERE job_id = ?`,
         task,
         assignKey,
@@ -1489,13 +1494,14 @@ export class RunDO extends MigratingDO {
 
   /**
    * Job `jobId`, still queued, was refused by a runner not limited to its repository alone:
-   * its forge action is readable by that repository only. Kept until it is assigned, for the
-   * waiting note and its pending row.
+   * its forge action is readable by that repository only. Held for `DEDICATED_RUNNER_HOLD_MS`
+   * (its pending row and reservation honour it until then), and noted until it is assigned.
    */
   waitForDedicatedRunner(jobId: number): void {
     this.#tx(() =>
       this.engine.exec(
-        "UPDATE run_instances SET dedicated_runner = 1 WHERE job_id = ? AND status = 'queued'",
+        "UPDATE run_instances SET dedicated_until = ? WHERE job_id = ? AND status = 'queued'",
+        this.context.now() + DEDICATED_RUNNER_HOLD_MS,
         jobId,
       ),
     );

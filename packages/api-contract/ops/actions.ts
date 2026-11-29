@@ -871,7 +871,7 @@ const AccessLevel = z
     "`none`: only the repository itself; `user`: the owning user's repositories; `organization`: the organization's repositories. `user` fits only a user's repository and `organization` only an organization's. GitHub's `enterprise` does not exist on Fyrden.",
   );
 const ACCESS_SCOPE =
-  "The level of access GitHub names for workflows outside the repository: which other repositories of the same owner may use its actions and reusable workflows. Where the deployment resolves actions on this forge (off by default), each repository's workflows bind a short-form `uses: owner/repo@ref` under the account's own handle on its first use: to the repository itself, or to another of the account's repositories that shares its actions this way at that moment; otherwise to the runner's default action host (github.com unless the runner sets a mirror). Sharing affects first use only: a pair already bound to github.com stays there until a repository admin clears the binding, and a pair bound to a repository here that is no longer readable (renamed, moved, deleted or unshared) fails the job rather than falling back. A transfer resets the level to `none`. Repository administrators only.";
+  "The level of access GitHub names for workflows outside the repository: which other repositories of the same owner may use its actions and reusable workflows. Where the deployment resolves actions on this forge (off by default), the first use of a short-form `uses: owner/repo@ref` under the account's own handle in a repository's workflows pins that pair for the repository: to one repository of the account on this forge (the repository itself, or one that shares its actions this way at that moment), else to the runner's default action host (github.com unless the runner sets a mirror). A pair pinned to github.com stays there until a repository admin clears the binding. A pair pinned to a repository here is used only while that repository is still readable, sharing included, which each run checks: otherwise, renamed, moved, deleted or unshared, the job fails rather than falling back. A transfer resets the level to `none`. Repository administrators only.";
 
 export const getRepoActionsAccess = defineOperation({
   id: "repos.actions.access.get",
@@ -917,7 +917,7 @@ export const setRepoActionsAccess = defineOperation({
 });
 
 const BINDINGS_SCOPE =
-  "Fyrden: each short-form action `owner/repo` a repository's workflows used is bound on its first use, where the deployment resolves actions on this forge, either to github.com or to one repository on this forge, and later runs follow the binding. A binding to a repository that was since renamed, moved, deleted or unshared fails the job rather than falling back to github.com. GitHub has no equivalent. Repository administrators only.";
+  "Fyrden: where the deployment resolves actions on this forge, the first use of each short-form action `owner/repo` in a repository's workflows pins it, for that repository, to github.com or to one repository on this forge. Later runs use a forge binding only while that repository is still readable (sharing is checked on each run); an unreadable forge binding fails the job rather than falling back to github.com. GitHub has no equivalent. Repository administrators only.";
 
 const ActionOwner = z
   .string()

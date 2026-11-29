@@ -16,7 +16,7 @@ import {
   releaseCi,
   settleCi,
 } from "../../ci/budget.js";
-import { anyRunnerMayTake, dedicatedRunners, ownActionStillUnshared } from "../../runner/access.js";
+import { anyRunnerMayTake, dedicatedRunners } from "../../runner/access.js";
 import { runnerLabels } from "../../runner/registry.js";
 import type { CiMinutesAnswer } from "../org/ci-minutes.js";
 import type { RunEngine, RunPolicy, RunRow } from "./engine.js";
@@ -439,9 +439,7 @@ export class RunReservations {
     const instance = engine.instance(row.job_id);
     const labels = (instance && this.host.engine.decode(instance)?.runsOn) ?? [];
     const waitsForDedicated =
-      instance?.dedicated_runner === 1 &&
-      directory.ownActionWaits &&
-      forgeActionsSettings(ciEnv(this.host.env)).deliver &&
+      (instance?.dedicated_until ?? 0) > this.host.now() &&
       !directory.dedicatedLabels.some(
         (held) => labels.length > 0 && labels.every((l) => held.has(asciiFold(l))),
       );
@@ -812,7 +810,6 @@ export class RunReservations {
       db
         .prepare(`SELECT ${anyRunnerMayTake("?1", "?2", "?3")} AS eligible`)
         .bind(run.repo_id, run.fork === 0 ? 0 : 1, this.host.now()),
-      db.prepare(`SELECT ${ownActionStillUnshared("?1")} AS waits`).bind(run.repo_id),
       db
         .prepare(`SELECT r.labels FROM ci_runners r WHERE ${dedicatedRunners("?1", "?2", "?3")}`)
         .bind(run.repo_id, run.fork === 0 ? 0 : 1, this.host.now()),
@@ -833,7 +830,7 @@ export class RunReservations {
           .bind(run.repo_id, JSON.stringify([...pairs.values()].map((p) => [p.owner, p.name]))),
       );
     this.#count("ci_reserve_read", statements.length);
-    const [owner, agents, eligible, waits, dedicated, bound] = await db.batch(statements);
+    const [owner, agents, eligible, dedicated, bound] = await db.batch(statements);
     const ownerRow = owner?.results[0] as { owner_id: string; handle: string } | undefined;
     return {
       handle: ownerRow?.handle,
@@ -844,7 +841,6 @@ export class RunReservations {
         ]),
       ),
       eligible: (eligible?.results[0] as { eligible: number } | undefined)?.eligible === 1,
-      ownActionWaits: (waits?.results[0] as { waits: number } | undefined)?.waits === 1,
       dedicatedLabels: ((dedicated?.results ?? []) as { labels: string }[]).map(
         (r) => new Set(runnerLabels(r.labels).map(asciiFold)),
       ),
@@ -876,7 +872,6 @@ interface Directory {
    */
   readonly bindings: ReadonlyMap<string, "forge" | "elsewhere">;
   readonly eligible: boolean;
-  readonly ownActionWaits: boolean;
   /** The labels of each serving runner limited to the repository alone, ASCII lower case. */
   readonly dedicatedLabels: readonly ReadonlySet<string>[];
   readonly owner: string | undefined;

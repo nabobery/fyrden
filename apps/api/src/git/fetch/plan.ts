@@ -52,7 +52,6 @@ export interface FetchPlanDeps {
   readonly ownedAsGranted: (grant: NonNullable<FetchPlanRequest["grant"]>) => boolean;
 }
 
-/** Test seams. */
 export const fetchPlanHooks: {
   /** After the plan's memory is granted, before it reads the refs and packs. */
   beforeSnapshot?: () => Promise<void> | void;

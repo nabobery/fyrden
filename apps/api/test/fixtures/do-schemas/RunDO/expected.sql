@@ -249,8 +249,7 @@ CREATE TABLE run_instances (
         outputs TEXT,
         error TEXT,
         log_complete INTEGER,
-        check_code TEXT, steps TEXT, actions TEXT, dedicated_runner INTEGER NOT NULL DEFAULT 0
-        CHECK (dedicated_runner IN (0, 1)),
+        check_code TEXT, steps TEXT, actions TEXT, dedicated_until INTEGER,
         UNIQUE (attempt, job_key, idx),
         CHECK ((status = 'completed') = (conclusion IS NOT NULL))
       ) STRICT;

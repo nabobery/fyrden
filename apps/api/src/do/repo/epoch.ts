@@ -36,9 +36,11 @@ export async function readDirectoryEpoch(
   const row = await primary
     .prepare(
       `SELECT r.owner_id, r.name, r.name_gen, r.org_shard, r.state,
-         t.transfer_id, t.from_owner, t.to_owner
+         t.transfer_id, t.from_owner, t.to_owner, s.transfer_id AS settled_id,
+         s.step = 'done' AS settled_landed
        FROM repos r LEFT JOIN repo_transfers t
          ON t.repo_id = r.id AND t.step NOT IN ('done', 'failed')
+         LEFT JOIN repo_transfers s ON s.repo_id = r.id AND s.step IN ('done', 'failed')
        WHERE r.id = ?`,
     )
     .bind(repoId)
@@ -51,6 +53,8 @@ export async function readDirectoryEpoch(
       transfer_id: string | null;
       from_owner: string | null;
       to_owner: string | null;
+      settled_id: string | null;
+      settled_landed: number | null;
     }>();
   if (!row) return { epochGen };
   const deleted = row.state !== "active";
@@ -82,6 +86,8 @@ export async function readDirectoryEpoch(
         row.transfer_id && row.from_owner && row.to_owner
           ? { id: row.transfer_id, from: row.from_owner, to: row.to_owner }
           : null,
+      settledTransfer:
+        row.settled_id === null ? null : { id: row.settled_id, landed: row.settled_landed === 1 },
     },
   };
 }

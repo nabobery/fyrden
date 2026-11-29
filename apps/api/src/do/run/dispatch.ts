@@ -17,7 +17,7 @@ import { forgeActionsSettings, resolveActions } from "../../ci/action-bindings.j
 import { type RuntimeTokenClaims, runtimeToken } from "../../ci/artifacts/runtime-token.js";
 import { ciEnv } from "../../ci/budget.js";
 import { ciSecretKeys } from "../../ci/envelope.js";
-import { ownActionStillUnshared, tookItsTask } from "../../runner/access.js";
+import { tookItsTask } from "../../runner/access.js";
 import type { ConnectCode } from "../../runner/connect.js";
 import {
   INVALID_MESSAGE,
@@ -180,7 +180,7 @@ export interface DispatchHost {
     attempt: number;
     runsOn: string[];
     queuedAt: number;
-    dedicatedRunner: boolean;
+    dedicatedUntil: number | null;
   }[];
   ownedBy(accountId: string): void;
   reservationsWaiting(): boolean;
@@ -1422,7 +1422,7 @@ export class RunDispatch {
           raw
             .prepare(
               `UPDATE ci_pending_jobs SET account_id = ?, claimed_by = NULL, claim_until = NULL,
-                 claim_nonce = NULL, dedicated_runner = 0
+                 claim_nonce = NULL, dedicated_until = NULL
                WHERE run_id = ? AND job_id IN (SELECT value FROM json_each(?))`,
             )
             .bind(accountId, run.run_id, JSON.stringify(moves.map((q) => q.jobId))),
@@ -1433,14 +1433,13 @@ export class RunDispatch {
             .prepare(
               // The repository and fork flag decide which runners may claim it (the claim reads
               // both, with the runner's access).
-              // A job that waited for a runner limited to its repository alone still does, while
-              // the repository shares its actions with nobody.
+              // A job held for a runner limited to its repository alone keeps the rest of its hold.
               `INSERT OR IGNORE INTO ci_pending_jobs
                  (account_id, run_id, job_id, attempt, labels, queued_at, repo_id, fork,
-                  dedicated_runner)
+                  dedicated_until, claim_until)
                SELECT ?1, ?2, json_extract(value, '$.jobId'), json_extract(value, '$.attempt'),
                       json_extract(value, '$.labels'), json_extract(value, '$.queuedAt'), ?3, ?4,
-                      json_extract(value, '$.dedicated') = 1 AND ${ownActionStillUnshared("?3")}
+                      json_extract(value, '$.dedicatedUntil'), json_extract(value, '$.dedicatedUntil')
                FROM json_each(?5)`,
             )
             .bind(
@@ -1454,7 +1453,7 @@ export class RunDispatch {
                   attempt: q.attempt,
                   labels: q.runsOn,
                   queuedAt: q.queuedAt,
-                  dedicated: q.dedicatedRunner ? 1 : 0,
+                  dedicatedUntil: q.dedicatedUntil,
                 })),
               ),
             ),

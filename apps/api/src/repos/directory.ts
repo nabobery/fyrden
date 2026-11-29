@@ -652,12 +652,11 @@ export async function renameRepo(
            WHERE id = ?1 AND ${active(4)} RETURNING name, name_gen`,
         )
         .bind(repo.id, name, now, repo.ownerId),
-      // Renamed, the repository's own forge actions are bound to a name it no longer has: its
-      // jobs waiting for a runner limited to it fail on any runner instead, so they are unmarked.
       db
         .prepare(
-          `UPDATE ci_pending_jobs SET dedicated_runner = 0
-           WHERE repo_id = ?1 AND dedicated_runner = 1
+          `UPDATE ci_pending_jobs SET dedicated_until = NULL,
+           claim_until = CASE WHEN claimed_by IS NULL THEN NULL ELSE claim_until END
+           WHERE account_id = ?3 AND repo_id = ?1 AND dedicated_until IS NOT NULL
              AND EXISTS (SELECT 1 FROM repos WHERE id = ?1 AND name = ?2 AND ${active(3)})`,
         )
         .bind(repo.id, name, repo.ownerId),

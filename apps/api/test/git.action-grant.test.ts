@@ -3,9 +3,12 @@
 // still as it was resolved: active, at the path the runner fetches (no
 // redirect), in the same account, with no transfer since. A granted path that
 // fails any of that is 404, never authorized another way.
+import { evictDurableObject, runInDurableObject } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
 import { uniqueId } from "@fyrden/testing";
 import { afterEach, describe, expect, it } from "vitest";
+import type { RepoDO } from "../src/do/RepoDO.js";
+import { lsRefsHooks } from "../src/git/advertise.js";
 import { fetchPlanHooks } from "../src/git/fetch/plan.js";
 import { api } from "./helpers/api.js";
 import { fetchBody, parseFetchResponse } from "./helpers/fetch-repo.js";
@@ -55,7 +58,22 @@ const transfer = async (owner: string, name: string, to: string, token: string) 
 
 afterEach(() => {
   delete fetchPlanHooks.beforeSnapshot;
+  delete lsRefsHooks.beforeSnapshot;
 });
+
+const pkt = (line: string) =>
+  (new TextEncoder().encode(line).length + 4).toString(16).padStart(4, "0") + line;
+
+const lsRefs = (path: string, token: string) =>
+  exports.default.fetch(`${ORIGIN}/${path}.git/git-upload-pack`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/x-git-upload-pack-request",
+      "Git-Protocol": "version=2",
+      Authorization: basic(token),
+    },
+    body: [pkt("command=ls-refs\n"), pkt("object-format=sha1\n"), "0001", "0000"].join(""),
+  });
 
 const uploadPack = (path: string, token: string, want: string) =>
   exports.default.fetch(`${ORIGIN}/${path}.git/git-upload-pack`, {
@@ -138,6 +156,56 @@ describe("a job token's action grant", () => {
     await transfer(f.owner.handle, tools.repo.name, f.org.login, f.owner.token);
     expect(await statusOf(path, f.owner.token)).toBe(200);
     expect(await statusOf(path, token)).toBe(404);
+  });
+
+  it("reads with a grant minted after its repository object was restored from before a transfer", async () => {
+    const f = await orgRepo();
+    const tools = await siblingRepo(f);
+    await transfer(f.org.login, tools.repo.name, f.owner.handle, f.owner.token);
+    const settled = await env.DIRECTORY.prepare(
+      "SELECT transfer_id FROM repo_transfers WHERE repo_id = ?",
+    )
+      .bind(tools.repo.id)
+      .first<{ transfer_id: string }>();
+    const stub = env.REPO.getByName(tools.repo.id);
+    await runInDurableObject(stub, (_, state) => {
+      state.storage.sql.exec("DELETE FROM ended_transfers");
+    });
+    await env.DIRECTORY.prepare(
+      "UPDATE source_epochs SET epoch_gen = epoch_gen + 1 WHERE source_id = ?",
+    )
+      .bind(tools.repo.id)
+      .run();
+    await evictDurableObject(stub);
+    await runInDurableObject(stub, (instance: RepoDO) => instance.checkEpoch());
+    const path = `${f.owner.handle}/${tools.repo.name}`;
+    const { token } = await grantedTask(f, {
+      [fold(path)]: {
+        repoId: tools.repo.id,
+        ownerId: f.owner.principalId,
+        lastTransfer: settled?.transfer_id ?? null,
+      },
+    });
+    expect((await lsRefs(path, token)).status).toBe(200);
+  });
+
+  it("lists a granted repository's refs, and none once it moved before they were read", async () => {
+    const f = await orgRepo();
+    const tools = await siblingRepo(f);
+    const path = `${f.org.login}/${tools.repo.name}`;
+    const { token } = await grantedTask(f, {
+      [fold(path)]: { repoId: tools.repo.id, ownerId: f.org.id, lastTransfer: null },
+    });
+    const listed = await lsRefs(path, token);
+    expect(listed.status).toBe(200);
+    expect(await listed.text()).toContain(tools.sha);
+    lsRefsHooks.beforeSnapshot = async () => {
+      delete lsRefsHooks.beforeSnapshot;
+      await transfer(f.org.login, tools.repo.name, f.owner.handle, f.owner.token);
+    };
+    const moved = await lsRefs(path, token);
+    expect(moved.status).toBe(404);
+    expect(await moved.text()).not.toContain(tools.sha);
   });
 
   it("fetches nothing once the repository went away and came back while the fetch was planned", async () => {

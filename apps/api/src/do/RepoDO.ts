@@ -1332,9 +1332,15 @@ export class RepoDO extends MigratingDO {
    * The protocol v2 `ls-refs` response for the current refs, pkt-lines and
    * flush. Annotated tags are peeled from the packs when `peel` is asked.
    */
-  async lsRefs(args: LsRefsArgs): Promise<Uint8Array> {
+  async lsRefs(args: LsRefsArgs, grant?: FetchPlanRequest["grant"]): Promise<Uint8Array | null> {
     const memoryBlocks = this.#memoryBlocks();
-    return this.#measured("lsRefs", () => lsRefsResponse({ git: this.git, memoryBlocks }, args));
+    return this.#measured("lsRefs", () =>
+      lsRefsResponse(
+        { git: this.git, memoryBlocks },
+        args,
+        grant && (() => this.events.ownedAsGranted(grant)),
+      ),
+    );
   }
 
   /** The repository's details this object holds: the ref HEAD points at (`refs/heads/<default branch>`, or null when it is not set) and the description. */

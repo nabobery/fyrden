@@ -80,6 +80,8 @@ export interface EpochCheck {
     readonly nameGen: number;
     readonly ownerFence: number;
     readonly transfer: { readonly id: string; readonly from: string; readonly to: string } | null;
+    /** The directory's last transfer of it that ended, landed or called off. */
+    readonly settledTransfer?: { readonly id: string; readonly landed: boolean } | null;
   };
   /**
    * Read with `owner`: the directory has the repository deleted or being
@@ -406,6 +408,18 @@ export class RepoEvents {
             owner.nameGen,
             owner.nameGen,
           );
+          // The directory's last ended transfer marks the generation taken now, as if it had
+          // just ended here: action grants name it (`ownedAsGranted`).
+          if (owner.settledTransfer)
+            this.#exec(
+              "events.epoch_transfer_end",
+              `INSERT INTO ended_transfers (transfer_id, landed, owner_gen, ended_at)
+               SELECT ?1, ?2, owner_gen, ?3 FROM repo_meta WHERE id = 1
+               ON CONFLICT (transfer_id) DO UPDATE SET owner_gen = excluded.owner_gen`,
+              owner.settledTransfer.id,
+              owner.settledTransfer.landed ? 1 : 0,
+              this.git.context.now(),
+            );
         }
         // Deleted (or being deleted) since the backup: frozen again, taking no work as the
         // repository it was; its reopened deletion runs from the start.

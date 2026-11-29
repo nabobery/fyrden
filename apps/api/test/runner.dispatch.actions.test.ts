@@ -7,7 +7,7 @@
 import { env, exports } from "cloudflare:workers";
 import { type TaskActions, unavailableActionError } from "@fyrden/domain/ci";
 import { uniqueId } from "@fyrden/testing";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MAX_ACTION_BINDINGS_PER_REPO } from "../src/ci/action-bindings.js";
 import {
   CI_FORGE_FETCH_PROPOSED,
@@ -17,7 +17,7 @@ import {
 } from "../src/ci/budget.js";
 import { RUN_JOB } from "../src/do/run/engine.js";
 import { dispatchHooks } from "../src/runner/dispatch.js";
-import { claimPending, releaseClaim } from "../src/runner/registry.js";
+import { claimPending, DEDICATED_RUNNER_HOLD_MS, releaseClaim } from "../src/runner/registry.js";
 import { api } from "./helpers/api.js";
 import { basic, ORIGIN } from "./helpers/git-http.js";
 import { encodeFetchTaskRequest } from "./helpers/runner-proto.js";
@@ -93,7 +93,9 @@ const bindingsOf = async (consumer: string) =>
 
 const dedicatedOf = async (runId: string) =>
   (
-    await env.DIRECTORY.prepare("SELECT dedicated_runner FROM ci_pending_jobs WHERE run_id = ?")
+    await env.DIRECTORY.prepare(
+      "SELECT dedicated_until IS NOT NULL AS dedicated_runner FROM ci_pending_jobs WHERE run_id = ?",
+    )
       .bind(runId)
       .all<{ dedicated_runner: number }>()
   ).results.map((r) => r.dedicated_runner);
@@ -430,11 +432,63 @@ describe("a job whose forge action only its own repository may read", () => {
     );
   });
 
-  it("is free for any runner while delivery is stopped, and fails there", async () => {
+  it("once its hold lapses, is unmarked by any runner's poll, which all search again", async () => {
+    const f = await orgRepo();
+    const wide = await registerRunner(f.org.login, f.owner);
+    await selectRepos(wide, [f.repo.id, (await siblingRepo(f)).repo.id]);
+    const runId = await started(f, usesWorkflow([`${f.org.login}/${f.repo.name}/act@v1`]));
+    const idle = await registerRunner(f.org.login, f.owner, { labels: ["other"] });
+    await fetchTask(wide, 0);
+    const before = await tasksVersionOf(f.org.id);
+    expect(await fetchTask(idle, before)).toEqual({ tasksVersion: before });
+    expect(await dedicatedOf(runId)).toEqual([1]);
+    vi.setSystemTime(Date.now() + DEDICATED_RUNNER_HOLD_MS + 1);
+    expect((await fetchTask(idle, before)).task).toBeUndefined();
+    expect(await dedicatedOf(runId)).toEqual([0]);
+    expect(await tasksVersionOf(f.org.id)).toBeGreaterThan(before);
+  });
+
+  it("once its hold lapses, is claimed again and marked again while it still needs one", async () => {
+    const { f, wide, runId } = await ownAction();
+    await fetchTask(wide, 0);
+    const offers = (await tasksOfRun(runId)).length;
+    vi.setSystemTime(Date.now() + DEDICATED_RUNNER_HOLD_MS + 1);
+    const broad = await registerRunner(f.org.login, f.owner);
+    expect((await fetchTask(broad, 0)).task).toBeUndefined();
+    expect(await tasksOfRun(runId)).toHaveLength(offers + 1);
+    expect(await dedicatedOf(runId)).toEqual([1]);
+  });
+
+  it("once its hold lapses, fails on any runner when another of its actions became unavailable", async () => {
+    const f = await orgRepo();
+    const tools = await siblingRepo(f);
+    await share(f, tools.repo.name, "organization");
+    const wide = await registerRunner(f.org.login, f.owner);
+    await selectRepos(wide, [f.repo.id, tools.repo.id]);
+    const runId = await started(
+      f,
+      usesWorkflow([
+        `${f.org.login}/${f.repo.name}/act@v1`,
+        `${f.org.login}/${tools.repo.name}@v1`,
+      ]),
+    );
+    expect((await fetchTask(wide, 0)).task).toBeUndefined();
+    expect(await dedicatedOf(runId)).toEqual([1]);
+    await share(f, tools.repo.name, "none");
+    vi.setSystemTime(Date.now() + DEDICATED_RUNNER_HOLD_MS + 1);
+    const broad = await registerRunner(f.org.login, f.owner);
+    expect((await fetchTask(broad, 0)).task).toBeUndefined();
+    expect((await jobNamed(runId, "a")).error).toBe(
+      unavailableActionError(`${f.org.login}/${tools.repo.name}`.toLowerCase(), "binding_changed"),
+    );
+  });
+
+  it("is free for any runner within one hold of delivery stopping, and fails there", async () => {
     const { f, wide, runId } = await ownAction();
     await fetchTask(wide, 0);
     expect(await dedicatedOf(runId)).toEqual([1]);
     ciVariableOverrides.FYRDEN_CI_FORGE_ACTIONS_DELIVERY = "off";
+    vi.setSystemTime(Date.now() + DEDICATED_RUNNER_HOLD_MS + 1);
     const broad = await registerRunner(f.org.login, f.owner);
     expect((await fetchTask(broad, 0)).task).toBeUndefined();
     expect((await jobNamed(runId, "a")).error).toBe(
@@ -475,6 +529,7 @@ describe("a job whose forge action only its own repository may read", () => {
         ),
       );
     await at(runId, now(runId) + 31 * MIN);
+    await inRun(runId, (r) => r.waitForDedicatedRunner(jobId));
     await drain(runId);
     const [lapsed] = await reservation();
     expect(lapsed).toMatchObject({ state: "wanted" });
@@ -482,6 +537,23 @@ describe("a job whose forge action only its own repository may read", () => {
     await drain(runId);
     expect(await reservation()).toEqual([lapsed]);
     expect(await dedicatedOf(runId)).toEqual([]);
+  });
+
+  it("is reserved again after its window lapses once its hold has lapsed too", async () => {
+    const { wide, runId } = await ownAction();
+    await fetchTask(wide, 0);
+    const { jobId } = await jobNamed(runId, "a");
+    await at(runId, now(runId) + 31 * MIN);
+    await drain(runId);
+    const state = await inRun(
+      runId,
+      (r) =>
+        r.engine.rows<{ state: string }>(
+          "SELECT state FROM ci_reservations WHERE job_id = ?",
+          jobId,
+        )[0]?.state,
+    );
+    expect(state).toBe("reserved");
   });
 
   it("is free for any runner once the repository shares its actions", async () => {

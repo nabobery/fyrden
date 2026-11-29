@@ -2,8 +2,6 @@
 // left the queue.
 
 import type { Logger, Metrics } from "@fyrden/adapters-cloudflare/obs";
-import { forgeActionsSettings } from "../ci/action-bindings.js";
-import { ciEnv } from "../ci/budget.js";
 import { ciSecretKeys } from "../ci/envelope.js";
 import type { AssignTaskAnswer } from "../do/run/dispatch.js";
 import { clock } from "../services.js";
@@ -211,7 +209,6 @@ export async function dispatchTask(
         version: requestVersion,
         now: clock(),
         skipJobs: exhausted,
-        ignoreDedicated: !forgeActionsSettings(ciEnv(call.env)).deliver,
       },
       call.metrics,
     );

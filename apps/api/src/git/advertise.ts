@@ -40,11 +40,23 @@ async function peeledFor(deps: AdvertiseDeps, oids: readonly Oid[]): Promise<Map
   );
 }
 
-/** The ls-refs response for the repository's current refs. */
+export const lsRefsHooks: {
+  /** Before the refs are read and checked against a grant. */
+  beforeSnapshot?: () => Promise<void> | void;
+} = {};
+
+/**
+ * The ls-refs response for the repository's current refs; null when `granted` (a job token's
+ * action grant) no longer holds as the refs are read.
+ */
 export async function lsRefsResponse(
   deps: AdvertiseDeps,
   args: LsRefsArgs,
-): Promise<Uint8Array<ArrayBuffer>> {
+  granted?: () => boolean,
+): Promise<Uint8Array<ArrayBuffer> | null> {
+  await lsRefsHooks.beforeSnapshot?.();
+  // Security: checked with no await before the refs are read.
+  if (granted && !granted()) return null;
   const snapshot = deps.git.refStore.readRefsSync();
   const peeled = await peeledFor(deps, peelCandidates(snapshot, args));
   return encodeLsRefs(snapshot, args, peeled);
