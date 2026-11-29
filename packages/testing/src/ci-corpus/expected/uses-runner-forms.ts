@@ -7,5 +7,9 @@ export default {
   proves: [],
   tiers: ["parse"],
   trigger: "push",
-  expect: { parse: { errors: [REFUSED, REFUSED, REFUSED, REFUSED, REFUSED] } },
+  expect: {
+    parse: {
+      errors: [REFUSED, REFUSED, REFUSED, REFUSED, REFUSED, REFUSED, REFUSED, REFUSED, REFUSED],
+    },
+  },
 } as const satisfies CorpusCase;
