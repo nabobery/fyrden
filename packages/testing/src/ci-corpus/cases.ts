@@ -22,6 +22,7 @@ import triggerFiltersIgnore from "./expected/trigger-filters-ignore.js";
 import unsupportedFeature from "./expected/unsupported-feature.js";
 import usesAbsoluteGithub from "./expected/uses-absolute-github.js";
 import usesAbsoluteOther from "./expected/uses-absolute-other.js";
+import usesForgeAction from "./expected/uses-forge-action.js";
 import usesRunnerForms from "./expected/uses-runner-forms.js";
 import type { CorpusCase, ElsewhereProof, FeatureRef } from "./types.js";
 
@@ -35,6 +36,7 @@ export const CASES: readonly CorpusCase[] = [
   secretsAndVars,
   checkout,
   localAction,
+  usesForgeAction,
   dockerStep,
   containerAndServices,
   pullRequest,

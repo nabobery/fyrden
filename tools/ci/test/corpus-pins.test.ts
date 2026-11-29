@@ -5,6 +5,7 @@ import {
   CAPACITY_WORKLOADS,
   CASES,
   capacitySource,
+  FORGE_ACTION,
   IMAGE_PINS,
   workflowSource,
 } from "@fyrden/testing/ci-corpus";
@@ -19,7 +20,9 @@ const sources = [
 const remoteUses = sources.flatMap((text) =>
   [...text.matchAll(/^\s*-?\s*uses:\s*([^\s#]+)/gm)]
     .map((m) => m[1] ?? "")
-    .filter((ref) => !ref.startsWith("./") && !ref.startsWith("docker://") && ref.includes("@")),
+    .filter((ref) => !ref.startsWith("./") && !ref.startsWith("docker://") && ref.includes("@"))
+    // A forge action is made by the driver beside its case, never fetched from github.com.
+    .filter((ref) => !ref.startsWith(`${FORGE_ACTION}@`)),
 );
 const images = sources.flatMap((text) => [
   ...[...text.matchAll(/^\s*image:\s*(\S+)/gm)].map((m) => m[1] ?? ""),

@@ -1,5 +1,6 @@
 // The workflow corpus's runner cases on the pinned gitea/runner (RUNNER_VERSION, 6.0.0 by
-// default), in Docker, one runner container per task. Each case gets its own repository; its
+// default), in Docker, one runner container per task. Each case gets its own repository (and an
+// action repository beside it for a case that names a forge action); its
 // workflow is pushed (or dispatched, or opened as a pull request), one `daemon --once` runs per
 // task it expects, and the outcome is read only through the REST API: the run's conclusion,
 // title and errors, each job's conclusion and failed steps, and lines its log must and must
@@ -23,6 +24,7 @@ import {
   CASES,
   type CorpusCase,
   capacitySource,
+  FORGE_ACTION,
   IMAGE_PINS,
   PULL_REQUEST_HEAD,
   workflowSource,
@@ -122,7 +124,11 @@ async function localTarget(): Promise<Target> {
   // On Linux the containers reach the host through the bridge gateway, so the forge listens
   // there too; Docker Desktop forwards its host name to the host's loopback.
   const forge: Forge = await startForge("corpus", {
-    vars: { FYRDEN_CI_RUNNERS: "on", FYRDEN_CI_MAX_JOB_MINUTES: "10" },
+    vars: {
+      FYRDEN_CI_RUNNERS: "on",
+      FYRDEN_CI_MAX_JOB_MINUTES: "10",
+      FYRDEN_CI_FORGE_ACTIONS: "on",
+    },
     ...(LINUX && { listen: "0.0.0.0" }),
   });
   const org = `corpusorg${nonce}`;
@@ -453,11 +459,35 @@ async function newWork(repo: string): Promise<string> {
   return work;
 }
 
+/** The case's forge action repository, tagged `v1` and shared with the organization: its name. */
+async function forgeAction(
+  c: CorpusCase,
+  files: Readonly<Record<string, string>>,
+): Promise<string> {
+  const repo = `${c.id}-action-${nonce}`;
+  await target.api.call("orgs.repos.create", { org: target.org, name: repo });
+  const work = join(scratch, repo);
+  await git(["init", "-q", "-b", "main", work], scratch);
+  await git(["remote", "add", "origin", gitUrl(repo)], work);
+  await commit(work, files, "action");
+  await git(["tag", "v1"], work);
+  await git(["push", "-q", "origin", "main", "v1"], work);
+  await target.api.call("repos.actions.access.set", {
+    owner: target.org,
+    repo,
+    access_level: "organization",
+  });
+  return repo;
+}
+
 async function start(c: CorpusCase, repo: string, work: string): Promise<string> {
-  const workflow = {
-    [`.github/workflows/${c.id}.yml`]: named(c.id, workflowSource(c.id)),
-    ...c.setup?.files,
-  };
+  let source = named(c.id, workflowSource(c.id));
+  if (c.setup?.forgeAction)
+    source = source.replaceAll(
+      FORGE_ACTION,
+      `${target.org}/${await forgeAction(c, c.setup.forgeAction)}`,
+    );
+  const workflow = { [`.github/workflows/${c.id}.yml`]: source, ...c.setup?.files };
   if (c.trigger === "pull_request") {
     await commit(work, { "README.md": "corpus\n" }, "first");
     await git(["push", "-q", "origin", "main"], work);

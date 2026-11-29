@@ -49,6 +49,11 @@ export interface CorpusCase {
     readonly inputs?: Readonly<Record<string, string>>;
     /** For a `pull_request` case: a label added to the opened pull request, the activity its workflow runs on. */
     readonly label?: string;
+    /**
+     * Files of another repository of the same organization, tagged `v1` and sharing its actions
+     * with the organization, which the workflow names as `FORGE_ACTION`.
+     */
+    readonly forgeAction?: Readonly<Record<string, string>>;
   };
   /** How the runner tier runs it: its cache setting and its executable tasks, one runner run each. */
   readonly runner?: { readonly cache: "on" | "off"; readonly tasks: number };

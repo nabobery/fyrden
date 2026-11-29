@@ -239,7 +239,7 @@ Which GitHub Actions workflow features Fyrden accepts, and what shows each one w
 | `jobs.<job_id>.steps[*].id` | supported | runs | `run-steps` |
 | `jobs.<job_id>.steps[*].if` | supported | runs | `failure-and-conditions` |
 | `jobs.<job_id>.steps[*].name` | supported | runs | `run-steps` |
-| `jobs.<job_id>.steps[*].uses` | supported | runs | `checkout`, `local-action`, `docker-step` |
+| `jobs.<job_id>.steps[*].uses` | supported | runs | `checkout`, `local-action`, `uses-forge-action`, `docker-step` |
 | `jobs.<job_id>.steps[*].run` | supported | runs | `run-steps` |
 | `jobs.<job_id>.steps[*].working-directory` | supported | runs | `run-steps` |
 | `jobs.<job_id>.steps[*].shell` | supported | runs | `run-steps` |
