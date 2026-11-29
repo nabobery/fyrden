@@ -12,9 +12,10 @@
 // tree without a request; a forge action whose repository was renamed, moved to another account
 // or deleted fails its job when it is offered, before the runner gets it.
 //
-// Observed only (printed, never pass or fail): after `tools` is unshared without purging the
-// shared runner, the same `self:` reference is still served from its cache; after the purge it
-// is fetched again with the job's own token.
+// Observed only (printed, never pass or fail): what the same `self:` reference reads after
+// `tools` is unshared without purging the shared runner's cache, after the purge, and once
+// `tools` is shared again with nothing cached, and in a job whose own steps also name `tools`;
+// uncached, it is fetched with the job's own token.
 //
 // Measured: every request under the action repository's path that the seam passed on, per
 // uncached fetch, printed for each runner version and checked against what a reservation charges.
@@ -624,17 +625,19 @@ describe(`gitea/runner ${VERSION}: actions stored on the forge`, () => {
     expect(access_level).toBe("organization");
   });
 
-  it("records what a nested self: reference reads after the action is unshared, before and after the purge", async () => {
+  it("records what a nested self: reference reads after the action is unshared, before and after the purge, and shared again uncached", async () => {
     await share("tools", "none");
-    const observe = async (label: string) => {
+    const observe = async (label: string, repo = "consumer", steps: string[] = []) => {
       const at = await mark();
       const runId = await pushWorkflow(
-        "consumer",
-        workflow(`nested-${label}`, { nested: [`      - uses: ${org}/nested@${nestedSha}`] }),
+        repo,
+        workflow(`nested-${label}`, {
+          nested: [...steps, `      - uses: ${org}/nested@${nestedSha}`],
+        }),
       );
       await ran(shared, daemon(shared));
-      const { run, jobs } = await completed("consumer", runId);
-      const log = await logText("consumer", runId, jobs[0]?.id as number);
+      const { run, jobs } = await completed(repo, runId);
+      const log = await logText(repo, runId, jobs[0]?.id as number);
       const requests = await repoRequests("tools", at);
       note(
         `observed, ${label}: run ${run.conclusion}; ran the action: ${log.includes(`${MARK} for nested`)}; ` +
@@ -644,6 +647,11 @@ describe(`gitea/runner ${VERSION}: actions stored on the forge`, () => {
     await observe("unshared-cached");
     await emptyCache(shared);
     await observe("unshared-purged");
+    await share("tools", "organization");
+    await observe("shared-uncached");
+    // A repository whose own steps name `tools` (by tag), so its job token's grant covers it.
+    await emptyCache(shared);
+    await observe("granted-uncached", "peer", uses(`${org}/tools@v1`, "granted"));
   });
 
   it("fails a job whose forge action was renamed, moved to another account or deleted, fetching nothing", async () => {
