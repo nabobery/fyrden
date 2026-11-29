@@ -139,6 +139,75 @@ const CASES: Record<
     expected: { status: 404, code: "variable_not_found" },
   },
   "repos.actions.organization_variables.list": { input: {}, expected: { status: 200 } },
+  // No environment exists: named ones, and everything under them, are not found; a new one is
+  // made in a repository of its own.
+  "repos.environments.list": { input: {}, expected: { status: 200 } },
+  "repos.environments.get": { input: {}, expected: { status: 404, code: "environment_not_found" } },
+  "repos.environments.put": { input: {}, expected: { status: 200 }, ownRepo: true },
+  "repos.environments.delete": {
+    input: {},
+    expected: { status: 404, code: "environment_not_found" },
+  },
+  "repos.environments.branch_policies.list": {
+    input: {},
+    expected: { status: 404, code: "environment_not_found" },
+  },
+  "repos.environments.branch_policies.create": {
+    input: { name: "main" },
+    expected: { status: 404, code: "environment_not_found" },
+  },
+  "repos.environments.branch_policies.get": {
+    input: {},
+    expected: { status: 404, code: "environment_not_found" },
+  },
+  "repos.environments.branch_policies.update": {
+    input: { name: "main" },
+    expected: { status: 404, code: "environment_not_found" },
+  },
+  "repos.environments.branch_policies.delete": {
+    input: {},
+    expected: { status: 404, code: "environment_not_found" },
+  },
+  "repos.environments.secrets.public_key": {
+    input: {},
+    expected: { status: 404, code: "environment_not_found" },
+  },
+  "repos.environments.secrets.list": {
+    input: {},
+    expected: { status: 404, code: "environment_not_found" },
+  },
+  "repos.environments.secrets.get": {
+    input: {},
+    expected: { status: 404, code: "environment_not_found" },
+  },
+  "repos.environments.secrets.set": {
+    input: { encrypted_value: "", key_id: "checked" },
+    expected: { status: 404, code: "environment_not_found" },
+  },
+  "repos.environments.secrets.delete": {
+    input: {},
+    expected: { status: 404, code: "environment_not_found" },
+  },
+  "repos.environments.variables.list": {
+    input: {},
+    expected: { status: 404, code: "environment_not_found" },
+  },
+  "repos.environments.variables.create": {
+    input: { name: "CHECKED", value: "checked" },
+    expected: { status: 404, code: "environment_not_found" },
+  },
+  "repos.environments.variables.get": {
+    input: {},
+    expected: { status: 404, code: "environment_not_found" },
+  },
+  "repos.environments.variables.update": {
+    input: { value: "checked" },
+    expected: { status: 404, code: "environment_not_found" },
+  },
+  "repos.environments.variables.delete": {
+    input: {},
+    expected: { status: 404, code: "environment_not_found" },
+  },
   // No pull request exists, and the repository has no branches to open one between.
   "pulls.list": { input: {}, expected: { status: 200 } },
   "pulls.get": { input: {}, expected: { status: 404, code: "pull_not_found" } },
@@ -450,6 +519,8 @@ function call(op: OperationDef, token: string, name = repo.name) {
     .replace("{reaction_id}", "1")
     .replace("{name}", "checked")
     .replace("{secret_name}", "checked")
+    .replace("{environment_name}", "checked")
+    .replace("{branch_policy_id}", "1")
     .replace("{comment_id}", "1")
     .replace("{thread_id}", "1")
     .replace("{username}", handle)

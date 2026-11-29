@@ -266,6 +266,24 @@ export const PERMISSIONS = {
     implies: ["variables:read"],
     writes: true,
   },
+  // Deployment environments (their secrets and variables take the permissions above).
+  "environments:read": {
+    resource: "repo",
+    minRole: "admin",
+    summary: "List the repository's deployment environments and their deployment branch policies.",
+    principals: ["user", "agent"],
+    implies: ["metadata:read"],
+    writes: false,
+  },
+  "environments:write": {
+    resource: "repo",
+    minRole: "admin",
+    summary:
+      "Create, change and delete the repository's deployment environments and their deployment branch policies.",
+    principals: ["user", "agent"],
+    implies: ["environments:read"],
+    writes: true,
+  },
   "organization_secrets:read": {
     resource: "account",
     minAccountRole: "owner",

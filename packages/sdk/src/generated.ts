@@ -152,7 +152,7 @@ export type UsersTokensListOutput = {
 export type UsersTokensCreateInput = {
   type?: "pat" | "git";
   /** Permissions it is limited to (and what they imply). Empty: your token's. */
-  scopes?: ("instance:admin" | "instance:read" | "repos:create" | "members:read" | "members:write" | "starring:read" | "starring:write" | "watching:read" | "watching:write" | "notifications:read" | "notifications:write" | "ssh_signing_keys:read" | "ssh_signing_keys:write" | "tokens:read" | "tokens:write" | "agents:read" | "agents:write" | "grants:read" | "grants:write" | "self_hosted_runners:read" | "self_hosted_runners:write" | "secrets:read" | "secrets:write" | "variables:read" | "variables:write" | "organization_secrets:read" | "organization_secrets:write" | "organization_variables:read" | "organization_variables:write" | "metadata:read" | "contents:read" | "contents:write" | "pull_requests:read" | "pull_requests:write" | "issues:read" | "issues:write" | "administration:read" | "administration:write" | "repository_hooks:read" | "repository_hooks:write" | "statuses:read" | "statuses:write" | "actions:read" | "actions:write")[];
+  scopes?: ("instance:admin" | "instance:read" | "repos:create" | "members:read" | "members:write" | "starring:read" | "starring:write" | "watching:read" | "watching:write" | "notifications:read" | "notifications:write" | "ssh_signing_keys:read" | "ssh_signing_keys:write" | "tokens:read" | "tokens:write" | "agents:read" | "agents:write" | "grants:read" | "grants:write" | "self_hosted_runners:read" | "self_hosted_runners:write" | "secrets:read" | "secrets:write" | "variables:read" | "variables:write" | "environments:read" | "environments:write" | "organization_secrets:read" | "organization_secrets:write" | "organization_variables:read" | "organization_variables:write" | "metadata:read" | "contents:read" | "contents:write" | "pull_requests:read" | "pull_requests:write" | "issues:read" | "issues:write" | "administration:read" | "administration:write" | "repository_hooks:read" | "repository_hooks:write" | "statuses:read" | "statuses:write" | "actions:read" | "actions:write")[];
   expires_in_days?: number;
 };
 
@@ -217,7 +217,7 @@ export type AdminTokensCreateInput = {
   user_id: string;
   type?: "pat" | "git";
   /** Permissions the token is limited to (and what they imply). Empty: the user's full rights. */
-  scopes?: ("instance:admin" | "instance:read" | "repos:create" | "members:read" | "members:write" | "starring:read" | "starring:write" | "watching:read" | "watching:write" | "notifications:read" | "notifications:write" | "ssh_signing_keys:read" | "ssh_signing_keys:write" | "tokens:read" | "tokens:write" | "agents:read" | "agents:write" | "grants:read" | "grants:write" | "self_hosted_runners:read" | "self_hosted_runners:write" | "secrets:read" | "secrets:write" | "variables:read" | "variables:write" | "organization_secrets:read" | "organization_secrets:write" | "organization_variables:read" | "organization_variables:write" | "metadata:read" | "contents:read" | "contents:write" | "pull_requests:read" | "pull_requests:write" | "issues:read" | "issues:write" | "administration:read" | "administration:write" | "repository_hooks:read" | "repository_hooks:write" | "statuses:read" | "statuses:write" | "actions:read" | "actions:write")[];
+  scopes?: ("instance:admin" | "instance:read" | "repos:create" | "members:read" | "members:write" | "starring:read" | "starring:write" | "watching:read" | "watching:write" | "notifications:read" | "notifications:write" | "ssh_signing_keys:read" | "ssh_signing_keys:write" | "tokens:read" | "tokens:write" | "agents:read" | "agents:write" | "grants:read" | "grants:write" | "self_hosted_runners:read" | "self_hosted_runners:write" | "secrets:read" | "secrets:write" | "variables:read" | "variables:write" | "environments:read" | "environments:write" | "organization_secrets:read" | "organization_secrets:write" | "organization_variables:read" | "organization_variables:write" | "metadata:read" | "contents:read" | "contents:write" | "pull_requests:read" | "pull_requests:write" | "issues:read" | "issues:write" | "administration:read" | "administration:write" | "repository_hooks:read" | "repository_hooks:write" | "statuses:read" | "statuses:write" | "actions:read" | "actions:write")[];
   expires_in_days?: number;
 };
 
@@ -373,7 +373,7 @@ export type AgentsTokensCreateInput = {
   agent: string;
   type?: "pat" | "git";
   /** Permissions the token is limited to (and what they imply), within your token's. Empty: your token's (for an unrestricted token, the agent's full rights, capped by its owner's). */
-  scopes?: ("instance:admin" | "instance:read" | "repos:create" | "members:read" | "members:write" | "starring:read" | "starring:write" | "watching:read" | "watching:write" | "notifications:read" | "notifications:write" | "ssh_signing_keys:read" | "ssh_signing_keys:write" | "tokens:read" | "tokens:write" | "agents:read" | "agents:write" | "grants:read" | "grants:write" | "self_hosted_runners:read" | "self_hosted_runners:write" | "secrets:read" | "secrets:write" | "variables:read" | "variables:write" | "organization_secrets:read" | "organization_secrets:write" | "organization_variables:read" | "organization_variables:write" | "metadata:read" | "contents:read" | "contents:write" | "pull_requests:read" | "pull_requests:write" | "issues:read" | "issues:write" | "administration:read" | "administration:write" | "repository_hooks:read" | "repository_hooks:write" | "statuses:read" | "statuses:write" | "actions:read" | "actions:write")[];
+  scopes?: ("instance:admin" | "instance:read" | "repos:create" | "members:read" | "members:write" | "starring:read" | "starring:write" | "watching:read" | "watching:write" | "notifications:read" | "notifications:write" | "ssh_signing_keys:read" | "ssh_signing_keys:write" | "tokens:read" | "tokens:write" | "agents:read" | "agents:write" | "grants:read" | "grants:write" | "self_hosted_runners:read" | "self_hosted_runners:write" | "secrets:read" | "secrets:write" | "variables:read" | "variables:write" | "environments:read" | "environments:write" | "organization_secrets:read" | "organization_secrets:write" | "organization_variables:read" | "organization_variables:write" | "metadata:read" | "contents:read" | "contents:write" | "pull_requests:read" | "pull_requests:write" | "issues:read" | "issues:write" | "administration:read" | "administration:write" | "repository_hooks:read" | "repository_hooks:write" | "statuses:read" | "statuses:write" | "actions:read" | "actions:write")[];
   expires_in_days?: number;
 };
 
@@ -441,7 +441,7 @@ export type GrantsCreateInput = {
   /** The agent's handle. */
   agent: string;
   /** Permissions the agent may use for you (and what they imply). */
-  scopes: ("instance:admin" | "instance:read" | "repos:create" | "members:read" | "members:write" | "starring:read" | "starring:write" | "watching:read" | "watching:write" | "notifications:read" | "notifications:write" | "ssh_signing_keys:read" | "ssh_signing_keys:write" | "tokens:read" | "tokens:write" | "agents:read" | "agents:write" | "grants:read" | "grants:write" | "self_hosted_runners:read" | "self_hosted_runners:write" | "secrets:read" | "secrets:write" | "variables:read" | "variables:write" | "organization_secrets:read" | "organization_secrets:write" | "organization_variables:read" | "organization_variables:write" | "metadata:read" | "contents:read" | "contents:write" | "pull_requests:read" | "pull_requests:write" | "issues:read" | "issues:write" | "administration:read" | "administration:write" | "repository_hooks:read" | "repository_hooks:write" | "statuses:read" | "statuses:write" | "actions:read" | "actions:write")[];
+  scopes: ("instance:admin" | "instance:read" | "repos:create" | "members:read" | "members:write" | "starring:read" | "starring:write" | "watching:read" | "watching:write" | "notifications:read" | "notifications:write" | "ssh_signing_keys:read" | "ssh_signing_keys:write" | "tokens:read" | "tokens:write" | "agents:read" | "agents:write" | "grants:read" | "grants:write" | "self_hosted_runners:read" | "self_hosted_runners:write" | "secrets:read" | "secrets:write" | "variables:read" | "variables:write" | "environments:read" | "environments:write" | "organization_secrets:read" | "organization_secrets:write" | "organization_variables:read" | "organization_variables:write" | "metadata:read" | "contents:read" | "contents:write" | "pull_requests:read" | "pull_requests:write" | "issues:read" | "issues:write" | "administration:read" | "administration:write" | "repository_hooks:read" | "repository_hooks:write" | "statuses:read" | "statuses:write" | "actions:read" | "actions:write")[];
   /** `owner/name` of each repository it is limited to; every one you can reach when absent. */
   repositories?: string[];
   expires_in_days?: number;
@@ -2244,6 +2244,442 @@ export type ReposActionsOrganizationVariablesListOutput = {
     updated_at: string;
   }[];
 };
+
+/** Input of `repos.environments.list`: List environments. */
+export type ReposEnvironmentsListInput = {
+  /** The owner's handle. */
+  owner: string;
+  /** The repository's name. */
+  repo: string;
+  /** Page size, at most 100; a larger one is read as 100. */
+  per_page?: number;
+  /** The page, from 1. */
+  page?: number;
+};
+
+/** Output of `repos.environments.list`. */
+export type ReposEnvironmentsListOutput = {
+  total_count: number;
+  environments: ({
+    /** Unique in the account; an environment made again gets a new one. */
+    id: number;
+    name: string;
+    url: string;
+    html_url: string;
+    /** ISO 8601. */
+    created_at: string;
+    /** ISO 8601. */
+    updated_at: string;
+    /** The deployment branch policy's rule, when it has one: Fyrden keeps no other. */
+    protection_rules: {
+      id: number;
+      type: "branch_policy";
+    }[];
+    /** Which refs may deploy; null for every ref. */
+    deployment_branch_policy: {
+      /** Only branches that an active branch ruleset protects may deploy (every branch when none is protected). */
+      protected_branches: boolean;
+      /** Only refs that the environment's branch and tag name patterns match may deploy. */
+      custom_branch_policies: boolean;
+    } | null;
+  })[];
+};
+
+/** Input of `repos.environments.get`: Get an environment. */
+export type ReposEnvironmentsGetInput = {
+  /** The owner's handle. */
+  owner: string;
+  /** The repository's name. */
+  repo: string;
+  /** The environment's name, URL-encoded in the path (`/` as `%2F`). At most 255 characters, no control characters or unpaired surrogates, no spaces at either end, and not `.` or `..`; case is ignored. */
+  environment_name: string;
+};
+
+/** Output of `repos.environments.get`. */
+export type ReposEnvironmentsGetOutput = {
+  /** Unique in the account; an environment made again gets a new one. */
+  id: number;
+  name: string;
+  url: string;
+  html_url: string;
+  /** ISO 8601. */
+  created_at: string;
+  /** ISO 8601. */
+  updated_at: string;
+  /** The deployment branch policy's rule, when it has one: Fyrden keeps no other. */
+  protection_rules: {
+    id: number;
+    type: "branch_policy";
+  }[];
+  /** Which refs may deploy; null for every ref. */
+  deployment_branch_policy: {
+    /** Only branches that an active branch ruleset protects may deploy (every branch when none is protected). */
+    protected_branches: boolean;
+    /** Only refs that the environment's branch and tag name patterns match may deploy. */
+    custom_branch_policies: boolean;
+  } | null;
+};
+
+/** Input of `repos.environments.put`: Create or update an environment. */
+export type ReposEnvironmentsPutInput = {
+  /** The owner's handle. */
+  owner: string;
+  /** The repository's name. */
+  repo: string;
+  /** The environment's name, URL-encoded in the path (`/` as `%2F`). At most 255 characters, no control characters or unpaired surrogates, no spaces at either end, and not `.` or `..`; case is ignored. */
+  environment_name: string;
+  wait_timer?: number | null;
+  prevent_self_review?: boolean | null;
+  reviewers?: ({
+    type: "User" | "Team";
+    id: number | string;
+  })[] | null;
+  can_admins_bypass?: boolean | null;
+  deployment_branch_policy?: {
+    /** Only branches that an active branch ruleset protects may deploy (every branch when none is protected). */
+    protected_branches: boolean;
+    /** Only refs that the environment's branch and tag name patterns match may deploy. */
+    custom_branch_policies: boolean;
+  } | null;
+};
+
+/** Output of `repos.environments.put`. */
+export type ReposEnvironmentsPutOutput = {
+  /** Unique in the account; an environment made again gets a new one. */
+  id: number;
+  name: string;
+  url: string;
+  html_url: string;
+  /** ISO 8601. */
+  created_at: string;
+  /** ISO 8601. */
+  updated_at: string;
+  /** The deployment branch policy's rule, when it has one: Fyrden keeps no other. */
+  protection_rules: {
+    id: number;
+    type: "branch_policy";
+  }[];
+  /** Which refs may deploy; null for every ref. */
+  deployment_branch_policy: {
+    /** Only branches that an active branch ruleset protects may deploy (every branch when none is protected). */
+    protected_branches: boolean;
+    /** Only refs that the environment's branch and tag name patterns match may deploy. */
+    custom_branch_policies: boolean;
+  } | null;
+};
+
+/** Input of `repos.environments.delete`: Delete an environment. */
+export type ReposEnvironmentsDeleteInput = {
+  /** The owner's handle. */
+  owner: string;
+  /** The repository's name. */
+  repo: string;
+  /** The environment's name, URL-encoded in the path (`/` as `%2F`). At most 255 characters, no control characters or unpaired surrogates, no spaces at either end, and not `.` or `..`; case is ignored. */
+  environment_name: string;
+};
+
+/** Output of `repos.environments.delete`. */
+export type ReposEnvironmentsDeleteOutput = null;
+
+/** Input of `repos.environments.branch_policies.list`: List deployment branch policies. */
+export type ReposEnvironmentsBranchPoliciesListInput = {
+  /** The owner's handle. */
+  owner: string;
+  /** The repository's name. */
+  repo: string;
+  /** The environment's name, URL-encoded in the path (`/` as `%2F`). At most 255 characters, no control characters or unpaired surrogates, no spaces at either end, and not `.` or `..`; case is ignored. */
+  environment_name: string;
+  /** Page size, at most 100; a larger one is read as 100. */
+  per_page?: number;
+  /** The page, from 1. */
+  page?: number;
+};
+
+/** Output of `repos.environments.branch_policies.list`. */
+export type ReposEnvironmentsBranchPoliciesListOutput = {
+  total_count: number;
+  branch_policies: ({
+    id: number;
+    /** The name pattern. */
+    name: string;
+    type: "branch" | "tag";
+  })[];
+};
+
+/** Input of `repos.environments.branch_policies.create`: Create a deployment branch policy. */
+export type ReposEnvironmentsBranchPoliciesCreateInput = {
+  /** The owner's handle. */
+  owner: string;
+  /** The repository's name. */
+  repo: string;
+  /** The environment's name, URL-encoded in the path (`/` as `%2F`). At most 255 characters, no control characters or unpaired surrogates, no spaces at either end, and not `.` or `..`; case is ignored. */
+  environment_name: string;
+  /** GitHub's fnmatch patterns over the branch or tag name, without `refs/heads/` or `refs/tags/`: `*` and `?` do not match `/`, `**` does. At most 255 characters, no control characters (422 `invalid_branch_policy_name`). */
+  name: string;
+  /** Default `branch`. */
+  type?: "branch" | "tag";
+};
+
+/** Output of `repos.environments.branch_policies.create`. */
+export type ReposEnvironmentsBranchPoliciesCreateOutput = {
+  id: number;
+  /** The name pattern. */
+  name: string;
+  type: "branch" | "tag";
+};
+
+/** Input of `repos.environments.branch_policies.get`: Get a deployment branch policy. */
+export type ReposEnvironmentsBranchPoliciesGetInput = {
+  /** The owner's handle. */
+  owner: string;
+  /** The repository's name. */
+  repo: string;
+  /** The environment's name, URL-encoded in the path (`/` as `%2F`). At most 255 characters, no control characters or unpaired surrogates, no spaces at either end, and not `.` or `..`; case is ignored. */
+  environment_name: string;
+  branch_policy_id: number;
+};
+
+/** Output of `repos.environments.branch_policies.get`. */
+export type ReposEnvironmentsBranchPoliciesGetOutput = {
+  id: number;
+  /** The name pattern. */
+  name: string;
+  type: "branch" | "tag";
+};
+
+/** Input of `repos.environments.branch_policies.update`: Update a deployment branch policy. */
+export type ReposEnvironmentsBranchPoliciesUpdateInput = {
+  /** The owner's handle. */
+  owner: string;
+  /** The repository's name. */
+  repo: string;
+  /** The environment's name, URL-encoded in the path (`/` as `%2F`). At most 255 characters, no control characters or unpaired surrogates, no spaces at either end, and not `.` or `..`; case is ignored. */
+  environment_name: string;
+  branch_policy_id: number;
+  /** GitHub's fnmatch patterns over the branch or tag name, without `refs/heads/` or `refs/tags/`: `*` and `?` do not match `/`, `**` does. At most 255 characters, no control characters (422 `invalid_branch_policy_name`). */
+  name: string;
+};
+
+/** Output of `repos.environments.branch_policies.update`. */
+export type ReposEnvironmentsBranchPoliciesUpdateOutput = {
+  id: number;
+  /** The name pattern. */
+  name: string;
+  type: "branch" | "tag";
+};
+
+/** Input of `repos.environments.branch_policies.delete`: Delete a deployment branch policy. */
+export type ReposEnvironmentsBranchPoliciesDeleteInput = {
+  /** The owner's handle. */
+  owner: string;
+  /** The repository's name. */
+  repo: string;
+  /** The environment's name, URL-encoded in the path (`/` as `%2F`). At most 255 characters, no control characters or unpaired surrogates, no spaces at either end, and not `.` or `..`; case is ignored. */
+  environment_name: string;
+  branch_policy_id: number;
+};
+
+/** Output of `repos.environments.branch_policies.delete`. */
+export type ReposEnvironmentsBranchPoliciesDeleteOutput = null;
+
+/** Input of `repos.environments.secrets.public_key`: Get an environment public key. */
+export type ReposEnvironmentsSecretsPublicKeyInput = {
+  /** The owner's handle. */
+  owner: string;
+  /** The repository's name. */
+  repo: string;
+  /** The environment's name, URL-encoded in the path (`/` as `%2F`). At most 255 characters, no control characters or unpaired surrogates, no spaces at either end, and not `.` or `..`; case is ignored. */
+  environment_name: string;
+};
+
+/** Output of `repos.environments.secrets.public_key`. */
+export type ReposEnvironmentsSecretsPublicKeyOutput = {
+  /** Which key: pass it with `encrypted_value`. */
+  key_id: string;
+  /** The X25519 public key, base64. */
+  key: string;
+};
+
+/** Input of `repos.environments.secrets.list`: List environment secrets. */
+export type ReposEnvironmentsSecretsListInput = {
+  /** The owner's handle. */
+  owner: string;
+  /** The repository's name. */
+  repo: string;
+  /** The environment's name, URL-encoded in the path (`/` as `%2F`). At most 255 characters, no control characters or unpaired surrogates, no spaces at either end, and not `.` or `..`; case is ignored. */
+  environment_name: string;
+  /** Page size, at most 100; a larger one is read as 100. */
+  per_page?: number;
+  /** The page, from 1. */
+  page?: number;
+};
+
+/** Output of `repos.environments.secrets.list`. */
+export type ReposEnvironmentsSecretsListOutput = {
+  total_count: number;
+  secrets: {
+    name: string;
+    /** ISO 8601. */
+    created_at: string;
+    /** ISO 8601. */
+    updated_at: string;
+    /** Fyrden: present (true) when the server can no longer open the secret (its master key is gone); set it again. */
+    unreadable?: boolean;
+  }[];
+};
+
+/** Input of `repos.environments.secrets.get`: Get an environment secret. */
+export type ReposEnvironmentsSecretsGetInput = {
+  /** The owner's handle. */
+  owner: string;
+  /** The repository's name. */
+  repo: string;
+  /** The environment's name, URL-encoded in the path (`/` as `%2F`). At most 255 characters, no control characters or unpaired surrogates, no spaces at either end, and not `.` or `..`; case is ignored. */
+  environment_name: string;
+  /** The secret's name. Letters, digits and `_`, not starting with a digit or `GITHUB_`; case is ignored, and names are stored and returned uppercase. `GITEA_TOKEN` is refused (Fyrden). */
+  secret_name: string;
+};
+
+/** Output of `repos.environments.secrets.get`. */
+export type ReposEnvironmentsSecretsGetOutput = {
+  name: string;
+  /** ISO 8601. */
+  created_at: string;
+  /** ISO 8601. */
+  updated_at: string;
+  /** Fyrden: present (true) when the server can no longer open the secret (its master key is gone); set it again. */
+  unreadable?: boolean;
+};
+
+/** Input of `repos.environments.secrets.set`: Create or update an environment secret. */
+export type ReposEnvironmentsSecretsSetInput = {
+  /** The owner's handle. */
+  owner: string;
+  /** The repository's name. */
+  repo: string;
+  /** The environment's name, URL-encoded in the path (`/` as `%2F`). At most 255 characters, no control characters or unpaired surrogates, no spaces at either end, and not `.` or `..`; case is ignored. */
+  environment_name: string;
+  /** The secret's name. Letters, digits and `_`, not starting with a digit or `GITHUB_`; case is ignored, and names are stored and returned uppercase. `GITEA_TOKEN` is refused (Fyrden). */
+  secret_name: string;
+  encrypted_value: string;
+  key_id: string;
+};
+
+/** Output of `repos.environments.secrets.set`. */
+export type ReposEnvironmentsSecretsSetOutput = null;
+
+/** Input of `repos.environments.secrets.delete`: Delete an environment secret. */
+export type ReposEnvironmentsSecretsDeleteInput = {
+  /** The owner's handle. */
+  owner: string;
+  /** The repository's name. */
+  repo: string;
+  /** The environment's name, URL-encoded in the path (`/` as `%2F`). At most 255 characters, no control characters or unpaired surrogates, no spaces at either end, and not `.` or `..`; case is ignored. */
+  environment_name: string;
+  /** The secret's name. Letters, digits and `_`, not starting with a digit or `GITHUB_`; case is ignored, and names are stored and returned uppercase. `GITEA_TOKEN` is refused (Fyrden). */
+  secret_name: string;
+};
+
+/** Output of `repos.environments.secrets.delete`. */
+export type ReposEnvironmentsSecretsDeleteOutput = null;
+
+/** Input of `repos.environments.variables.list`: List environment variables. */
+export type ReposEnvironmentsVariablesListInput = {
+  /** The owner's handle. */
+  owner: string;
+  /** The repository's name. */
+  repo: string;
+  /** The environment's name, URL-encoded in the path (`/` as `%2F`). At most 255 characters, no control characters or unpaired surrogates, no spaces at either end, and not `.` or `..`; case is ignored. */
+  environment_name: string;
+  /** Page size, at most 30; a larger one is read as 30. */
+  per_page?: number;
+  /** The page, from 1. */
+  page?: number;
+};
+
+/** Output of `repos.environments.variables.list`. */
+export type ReposEnvironmentsVariablesListOutput = {
+  total_count: number;
+  variables: {
+    name: string;
+    value: string;
+    /** ISO 8601. */
+    created_at: string;
+    /** ISO 8601. */
+    updated_at: string;
+  }[];
+};
+
+/** Input of `repos.environments.variables.create`: Create an environment variable. */
+export type ReposEnvironmentsVariablesCreateInput = {
+  /** The owner's handle. */
+  owner: string;
+  /** The repository's name. */
+  repo: string;
+  /** The environment's name, URL-encoded in the path (`/` as `%2F`). At most 255 characters, no control characters or unpaired surrogates, no spaces at either end, and not `.` or `..`; case is ignored. */
+  environment_name: string;
+  /** The variable's name. Letters, digits and `_`, not starting with a digit or `GITHUB_`; case is ignored, and names are stored and returned uppercase. */
+  name: string;
+  /** The value. At most 49152 bytes of UTF-8 (422 `variable_too_large`). */
+  value: string;
+};
+
+/** Output of `repos.environments.variables.create`. */
+export type ReposEnvironmentsVariablesCreateOutput = null;
+
+/** Input of `repos.environments.variables.get`: Get an environment variable. */
+export type ReposEnvironmentsVariablesGetInput = {
+  /** The owner's handle. */
+  owner: string;
+  /** The repository's name. */
+  repo: string;
+  /** The environment's name, URL-encoded in the path (`/` as `%2F`). At most 255 characters, no control characters or unpaired surrogates, no spaces at either end, and not `.` or `..`; case is ignored. */
+  environment_name: string;
+  /** The variable's name. Letters, digits and `_`, not starting with a digit or `GITHUB_`; case is ignored, and names are stored and returned uppercase. */
+  name: string;
+};
+
+/** Output of `repos.environments.variables.get`. */
+export type ReposEnvironmentsVariablesGetOutput = {
+  name: string;
+  value: string;
+  /** ISO 8601. */
+  created_at: string;
+  /** ISO 8601. */
+  updated_at: string;
+};
+
+/** Input of `repos.environments.variables.update`: Update an environment variable. */
+export type ReposEnvironmentsVariablesUpdateInput = {
+  /** The owner's handle. */
+  owner: string;
+  /** The repository's name. */
+  repo: string;
+  /** The environment's name, URL-encoded in the path (`/` as `%2F`). At most 255 characters, no control characters or unpaired surrogates, no spaces at either end, and not `.` or `..`; case is ignored. */
+  environment_name: string;
+  /** The variable's name. Letters, digits and `_`, not starting with a digit or `GITHUB_`; case is ignored, and names are stored and returned uppercase. */
+  name: string;
+  /** The value. At most 49152 bytes of UTF-8 (422 `variable_too_large`). */
+  value?: string;
+};
+
+/** Output of `repos.environments.variables.update`. */
+export type ReposEnvironmentsVariablesUpdateOutput = null;
+
+/** Input of `repos.environments.variables.delete`: Delete an environment variable. */
+export type ReposEnvironmentsVariablesDeleteInput = {
+  /** The owner's handle. */
+  owner: string;
+  /** The repository's name. */
+  repo: string;
+  /** The environment's name, URL-encoded in the path (`/` as `%2F`). At most 255 characters, no control characters or unpaired surrogates, no spaces at either end, and not `.` or `..`; case is ignored. */
+  environment_name: string;
+  /** The variable's name. Letters, digits and `_`, not starting with a digit or `GITHUB_`; case is ignored, and names are stored and returned uppercase. */
+  name: string;
+};
+
+/** Output of `repos.environments.variables.delete`. */
+export type ReposEnvironmentsVariablesDeleteOutput = null;
 
 /** Input of `orgs.actions.variables.list`: List organization variables. */
 export type OrgsActionsVariablesListInput = {
@@ -10533,6 +10969,25 @@ export const OPERATIONS = {
   "repos.actions.variables.update": { method: "PATCH", path: "/repos/{owner}/{repo}/actions/variables/{name}", pathParams: ["owner","repo","name"], idempotent: true, noContent: [204] },
   "repos.actions.variables.delete": { method: "DELETE", path: "/repos/{owner}/{repo}/actions/variables/{name}", pathParams: ["owner","repo","name"], idempotent: true, noContent: [204] },
   "repos.actions.organization_variables.list": { method: "GET", path: "/repos/{owner}/{repo}/actions/organization-variables", pathParams: ["owner","repo"], idempotent: false },
+  "repos.environments.list": { method: "GET", path: "/repos/{owner}/{repo}/environments", pathParams: ["owner","repo"], idempotent: false },
+  "repos.environments.get": { method: "GET", path: "/repos/{owner}/{repo}/environments/{environment_name}", pathParams: ["owner","repo","environment_name"], idempotent: false },
+  "repos.environments.put": { method: "PUT", path: "/repos/{owner}/{repo}/environments/{environment_name}", pathParams: ["owner","repo","environment_name"], idempotent: true },
+  "repos.environments.delete": { method: "DELETE", path: "/repos/{owner}/{repo}/environments/{environment_name}", pathParams: ["owner","repo","environment_name"], idempotent: true, noContent: [204] },
+  "repos.environments.branch_policies.list": { method: "GET", path: "/repos/{owner}/{repo}/environments/{environment_name}/deployment-branch-policies", pathParams: ["owner","repo","environment_name"], idempotent: false },
+  "repos.environments.branch_policies.create": { method: "POST", path: "/repos/{owner}/{repo}/environments/{environment_name}/deployment-branch-policies", pathParams: ["owner","repo","environment_name"], idempotent: true },
+  "repos.environments.branch_policies.get": { method: "GET", path: "/repos/{owner}/{repo}/environments/{environment_name}/deployment-branch-policies/{branch_policy_id}", pathParams: ["owner","repo","environment_name","branch_policy_id"], idempotent: false },
+  "repos.environments.branch_policies.update": { method: "PUT", path: "/repos/{owner}/{repo}/environments/{environment_name}/deployment-branch-policies/{branch_policy_id}", pathParams: ["owner","repo","environment_name","branch_policy_id"], idempotent: true },
+  "repos.environments.branch_policies.delete": { method: "DELETE", path: "/repos/{owner}/{repo}/environments/{environment_name}/deployment-branch-policies/{branch_policy_id}", pathParams: ["owner","repo","environment_name","branch_policy_id"], idempotent: true, noContent: [204] },
+  "repos.environments.secrets.public_key": { method: "GET", path: "/repos/{owner}/{repo}/environments/{environment_name}/secrets/public-key", pathParams: ["owner","repo","environment_name"], idempotent: false },
+  "repos.environments.secrets.list": { method: "GET", path: "/repos/{owner}/{repo}/environments/{environment_name}/secrets", pathParams: ["owner","repo","environment_name"], idempotent: false },
+  "repos.environments.secrets.get": { method: "GET", path: "/repos/{owner}/{repo}/environments/{environment_name}/secrets/{secret_name}", pathParams: ["owner","repo","environment_name","secret_name"], idempotent: false },
+  "repos.environments.secrets.set": { method: "PUT", path: "/repos/{owner}/{repo}/environments/{environment_name}/secrets/{secret_name}", pathParams: ["owner","repo","environment_name","secret_name"], idempotent: true, noContent: [201,204] },
+  "repos.environments.secrets.delete": { method: "DELETE", path: "/repos/{owner}/{repo}/environments/{environment_name}/secrets/{secret_name}", pathParams: ["owner","repo","environment_name","secret_name"], idempotent: true, noContent: [204] },
+  "repos.environments.variables.list": { method: "GET", path: "/repos/{owner}/{repo}/environments/{environment_name}/variables", pathParams: ["owner","repo","environment_name"], idempotent: false },
+  "repos.environments.variables.create": { method: "POST", path: "/repos/{owner}/{repo}/environments/{environment_name}/variables", pathParams: ["owner","repo","environment_name"], idempotent: true, noContent: [201] },
+  "repos.environments.variables.get": { method: "GET", path: "/repos/{owner}/{repo}/environments/{environment_name}/variables/{name}", pathParams: ["owner","repo","environment_name","name"], idempotent: false },
+  "repos.environments.variables.update": { method: "PATCH", path: "/repos/{owner}/{repo}/environments/{environment_name}/variables/{name}", pathParams: ["owner","repo","environment_name","name"], idempotent: true, noContent: [204] },
+  "repos.environments.variables.delete": { method: "DELETE", path: "/repos/{owner}/{repo}/environments/{environment_name}/variables/{name}", pathParams: ["owner","repo","environment_name","name"], idempotent: true, noContent: [204] },
   "orgs.actions.variables.list": { method: "GET", path: "/orgs/{org}/actions/variables", pathParams: ["org"], idempotent: false },
   "orgs.actions.variables.create": { method: "POST", path: "/orgs/{org}/actions/variables", pathParams: ["org"], idempotent: true, noContent: [201] },
   "orgs.actions.variables.get": { method: "GET", path: "/orgs/{org}/actions/variables/{name}", pathParams: ["org","name"], idempotent: false },
@@ -10910,6 +11365,44 @@ export interface Operations {
   "repos.actions.variables.delete": { input: ReposActionsVariablesDeleteInput; output: ReposActionsVariablesDeleteOutput };
   /** List repository organization variables. The organization's variables that reach the repository, by name, with their values. A user's repository has none. Repository administrators only (GitHub also lets Write; Fyrden does not). 409 `repo_transferring` while a transfer moves the repository. */
   "repos.actions.organization_variables.list": { input: ReposActionsOrganizationVariablesListInput; output: ReposActionsOrganizationVariablesListOutput };
+  /** List environments. The repository's deployment environments, by name without case. Repository administrators only. 409 `repo_transferring` while a transfer moves the repository. */
+  "repos.environments.list": { input: ReposEnvironmentsListInput; output: ReposEnvironmentsListOutput };
+  /** Get an environment. One deployment environment. 404 `environment_not_found` when the repository has no environment of the name. Repository administrators only. 409 `repo_transferring` while a transfer moves the repository. */
+  "repos.environments.get": { input: ReposEnvironmentsGetInput; output: ReposEnvironmentsGetOutput };
+  /** Create or update an environment. Creates the environment (100 a repository at most; 422 `too_many_environments`) or sets its deployment branch policy, answering it with 200 either way, as GitHub does. `deployment_branch_policy` null lets every ref deploy; left out, a new environment lets every ref deploy and an existing one keeps its policy; one of its flags must be true and the other false (422 `invalid_branch_policy`). Leaving `custom_branch_policies` deletes the environment's name patterns. `wait_timer` (0), `prevent_self_review` (false), `reviewers` (empty or null) and `can_admins_bypass` (true) are taken only with those values, which configure nothing, and are not stored: any other answers 422 `unsupported_protection_rule`, since Fyrden enforces no required reviewers, wait timer or custom rule. 422 `invalid_environment_name`. Repository administrators only. 409 `repo_transferring` while a transfer moves the repository. */
+  "repos.environments.put": { input: ReposEnvironmentsPutInput; output: ReposEnvironmentsPutOutput };
+  /** Delete an environment. Deletes the environment with its deployment branch policies, secrets and variables, at once. 404 `environment_not_found` when the repository has no environment of the name. Repository administrators only. 409 `repo_transferring` while a transfer moves the repository. */
+  "repos.environments.delete": { input: ReposEnvironmentsDeleteInput; output: ReposEnvironmentsDeleteOutput };
+  /** List deployment branch policies. The environment's branch and tag name patterns. Only for an environment whose `deployment_branch_policy` has `custom_branch_policies` set: otherwise 404 `branch_policies_not_custom`, as GitHub answers 404. 404 `environment_not_found` when the repository has no environment of the name. Repository administrators only. 409 `repo_transferring` while a transfer moves the repository. */
+  "repos.environments.branch_policies.list": { input: ReposEnvironmentsBranchPoliciesListInput; output: ReposEnvironmentsBranchPoliciesListOutput };
+  /** Create a deployment branch policy. Adds a branch or tag name pattern (100 an environment at most; 422 `too_many_branch_policies`), answered with 200 as GitHub does. A pattern the environment has already for the same type answers 409 `branch_policy_exists` (GitHub answers 303). Only for an environment whose `deployment_branch_policy` has `custom_branch_policies` set: otherwise 404 `branch_policies_not_custom`, as GitHub answers 404. 404 `environment_not_found` when the repository has no environment of the name. Repository administrators only. 409 `repo_transferring` while a transfer moves the repository. */
+  "repos.environments.branch_policies.create": { input: ReposEnvironmentsBranchPoliciesCreateInput; output: ReposEnvironmentsBranchPoliciesCreateOutput };
+  /** Get a deployment branch policy. One branch or tag name pattern; 404 `branch_policy_not_found`. Only for an environment whose `deployment_branch_policy` has `custom_branch_policies` set: otherwise 404 `branch_policies_not_custom`, as GitHub answers 404. Repository administrators only. 409 `repo_transferring` while a transfer moves the repository. */
+  "repos.environments.branch_policies.get": { input: ReposEnvironmentsBranchPoliciesGetInput; output: ReposEnvironmentsBranchPoliciesGetOutput };
+  /** Update a deployment branch policy. Changes a pattern (its type stays); 404 `branch_policy_not_found`, 409 `branch_policy_exists`. Only for an environment whose `deployment_branch_policy` has `custom_branch_policies` set: otherwise 404 `branch_policies_not_custom`, as GitHub answers 404. Repository administrators only. 409 `repo_transferring` while a transfer moves the repository. */
+  "repos.environments.branch_policies.update": { input: ReposEnvironmentsBranchPoliciesUpdateInput; output: ReposEnvironmentsBranchPoliciesUpdateOutput };
+  /** Delete a deployment branch policy. Deletes a pattern; 404 `branch_policy_not_found`. Only for an environment whose `deployment_branch_policy` has `custom_branch_policies` set: otherwise 404 `branch_policies_not_custom`, as GitHub answers 404. Repository administrators only. 409 `repo_transferring` while a transfer moves the repository. */
+  "repos.environments.branch_policies.delete": { input: ReposEnvironmentsBranchPoliciesDeleteInput; output: ReposEnvironmentsBranchPoliciesDeleteOutput };
+  /** Get an environment public key. The public key to seal the environment's secret values for. Each environment has its own; one deleted and made again under the same name has the same. 404 `environment_not_found` when the repository has no environment of the name. Repository administrators only. 409 `repo_transferring` while a transfer moves the repository. 503 `ci_key_unavailable` while the server's CI key is missing or misconfigured. */
+  "repos.environments.secrets.public_key": { input: ReposEnvironmentsSecretsPublicKeyInput; output: ReposEnvironmentsSecretsPublicKeyOutput };
+  /** List environment secrets. The environment's secrets by name: names and times, never values. 404 `environment_not_found` when the repository has no environment of the name. Repository administrators only. 409 `repo_transferring` while a transfer moves the repository. */
+  "repos.environments.secrets.list": { input: ReposEnvironmentsSecretsListInput; output: ReposEnvironmentsSecretsListOutput };
+  /** Get an environment secret. One secret's name and times, never its value. 404 `environment_not_found` when the repository has no environment of the name. Repository administrators only. 409 `repo_transferring` while a transfer moves the repository. */
+  "repos.environments.secrets.get": { input: ReposEnvironmentsSecretsGetInput; output: ReposEnvironmentsSecretsGetOutput };
+  /** Create or update an environment secret. Sets a secret of the environment. `encrypted_value` is the value (UTF-8, at most 49152 bytes) in a libsodium sealed box for the environment's public key that `key_id` names, in base64. Refused with 422: `bad_key_id`, `undecryptable_value`, `secret_too_large`, `invalid_secret_name`, `too_many_secrets` (100 an environment); 503 `ci_key_unavailable`. Answers 201 when it creates the secret, 204 when it updates it. 404 `environment_not_found` or `repo_not_found` when the environment or the repository is gone when the write commits; 409 `environment_changed` when the environment was deleted and made again meanwhile, or `repository_changed` when the repository left and came back: send it again. 404 `environment_not_found` when the repository has no environment of the name. Repository administrators only. 409 `repo_transferring` while a transfer moves the repository. */
+  "repos.environments.secrets.set": { input: ReposEnvironmentsSecretsSetInput; output: ReposEnvironmentsSecretsSetOutput };
+  /** Delete an environment secret. Deletes a secret of the environment. 404 `environment_not_found` when the repository has no environment of the name. Repository administrators only. 409 `repo_transferring` while a transfer moves the repository. */
+  "repos.environments.secrets.delete": { input: ReposEnvironmentsSecretsDeleteInput; output: ReposEnvironmentsSecretsDeleteOutput };
+  /** List environment variables. The environment's variables by name, with their values. 404 `environment_not_found` when the repository has no environment of the name. Repository administrators only. 409 `repo_transferring` while a transfer moves the repository. */
+  "repos.environments.variables.list": { input: ReposEnvironmentsVariablesListInput; output: ReposEnvironmentsVariablesListOutput };
+  /** Create an environment variable. Creates a variable of the environment (100 an environment at most (422 `too_many_variables`), holding 256 KiB of names and values together (422 `environment_variables_too_large`, Fyrden's limit)); 409 `variable_exists` when it has one of the name, 422 `invalid_variable_name`. 404 `environment_not_found` or `repo_not_found` when the environment or the repository is gone when the write commits; 409 `environment_changed` when the environment was deleted and made again meanwhile, or `repository_changed` when the repository left and came back: send it again. 404 `environment_not_found` when the repository has no environment of the name. Repository administrators only. 409 `repo_transferring` while a transfer moves the repository. */
+  "repos.environments.variables.create": { input: ReposEnvironmentsVariablesCreateInput; output: ReposEnvironmentsVariablesCreateOutput };
+  /** Get an environment variable. One variable, with its value. 404 `environment_not_found` when the repository has no environment of the name. Repository administrators only. 409 `repo_transferring` while a transfer moves the repository. */
+  "repos.environments.variables.get": { input: ReposEnvironmentsVariablesGetInput; output: ReposEnvironmentsVariablesGetOutput };
+  /** Update an environment variable. Changes a variable's value, within the environment's 256 KiB. A variable is not renamed: a body `name` other than the path's (ignoring case) answers 422 `invalid_input`, where GitHub renames. 404 `environment_not_found` or `repo_not_found` when the environment or the repository is gone when the write commits; 409 `environment_changed` when the environment was deleted and made again meanwhile, or `repository_changed` when the repository left and came back: send it again. 404 `environment_not_found` when the repository has no environment of the name. Repository administrators only. 409 `repo_transferring` while a transfer moves the repository. */
+  "repos.environments.variables.update": { input: ReposEnvironmentsVariablesUpdateInput; output: ReposEnvironmentsVariablesUpdateOutput };
+  /** Delete an environment variable. Deletes a variable of the environment. 404 `environment_not_found` when the repository has no environment of the name. Repository administrators only. 409 `repo_transferring` while a transfer moves the repository. */
+  "repos.environments.variables.delete": { input: ReposEnvironmentsVariablesDeleteInput; output: ReposEnvironmentsVariablesDeleteOutput };
   /** List organization variables. The organization's Actions variables by name, with their values and visibility. Organization owners only. A user's namespace has none: its handle answers 404 `not_an_org`. */
   "orgs.actions.variables.list": { input: OrgsActionsVariablesListInput; output: OrgsActionsVariablesListOutput };
   /** Create an organization variable. Creates a variable of the organization (1,000 at most; 422 `too_many_variables`) and chooses the repositories it reaches (`selected_repository_ids` with visibility `selected`; 422 `unknown_repository` for an id that is not a repository of the organization); 409 `variable_exists` when it has one of the name, 422 `invalid_variable_name`. 409 `repository_changed` when a repository the write lists moved or was deleted between the lookup and the commit: send it again. A repository already moving to another owner when the write looks it up may instead answer 422 `unknown_repository`. Organization owners only. A user's namespace has none: its handle answers 404 `not_an_org`. */

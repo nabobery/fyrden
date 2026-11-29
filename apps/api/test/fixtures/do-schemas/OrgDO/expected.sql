@@ -20,6 +20,28 @@ CREATE TABLE ci_data_keys (
         created_at INTEGER NOT NULL,
         lost_at INTEGER
       , replaced_at INTEGER, replaced_by INTEGER) STRICT;
+CREATE TABLE ci_environment_generations (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        last INTEGER NOT NULL
+      ) STRICT;
+CREATE TABLE ci_environment_refs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        repo_id TEXT NOT NULL,
+        name_key TEXT NOT NULL,
+        pattern TEXT NOT NULL,
+        kind TEXT NOT NULL CHECK (kind IN ('branch', 'tag')),
+        UNIQUE (repo_id, name_key, kind, pattern)
+      ) STRICT;
+CREATE TABLE ci_environments (
+        repo_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        name_key TEXT NOT NULL,
+        generation INTEGER NOT NULL UNIQUE CHECK (generation >= 1),
+        branch_policy TEXT NOT NULL CHECK (branch_policy IN ('all', 'protected', 'custom')),
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (repo_id, name_key)
+      ) STRICT;
 CREATE TABLE ci_minutes (
         key TEXT PRIMARY KEY CHECK (length(key) BETWEEN 1 AND 200),
         agent_id TEXT,
