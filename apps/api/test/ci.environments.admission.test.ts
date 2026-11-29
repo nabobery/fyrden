@@ -430,3 +430,45 @@ describe("an environment that cannot be read again before the record", () => {
     }
   });
 });
+
+describe("one admission", () => {
+  it("reads the policy and the secrets of one state: a policy tightened during its lookup applies", async () => {
+    const f = (await orgRepo()) as OrgFixture;
+    await putEnv(f, "prod");
+    await envSecret(f, "prod", "S");
+    accountHooks.ciSecretsRead = async (account) => {
+      delete accountHooks.ciSecretsRead;
+      account.ciPutEnvironment({ principalId: f.owner.principalId }, f.repo.id, "prod", "custom");
+    };
+    const { runId, task } = await offer(f, inEnvironment("prod", "S"));
+    expect(task).toBeUndefined();
+    expect(await failedWith(runId)).toMatch(/^environment_ref_denied: /);
+  });
+});
+
+describe("an instance bound to an environment already", () => {
+  const bindTo = (runId: string, generation: number) =>
+    inRun(runId, (r) =>
+      r.engine.exec("UPDATE run_instances SET environment_generation = ?", generation),
+    );
+
+  it("makes no environment when the one it was bound to is gone, and fails", async () => {
+    const f = (await orgRepo()) as OrgFixture;
+    const runId = await started(f, inEnvironment("gone"));
+    await bindTo(runId, 987_654);
+    const runner = await registerRunner(f.org.login, f.owner);
+    expect((await fetchTask(runner, 0)).task).toBeUndefined();
+    expect(await failedWith(runId)).toMatch(/^environment_changed: /);
+    expect((await environments(f)).body.total_count).toBe(0);
+  });
+
+  it("admitted while none existed, fails once one does", async () => {
+    const f = (await orgRepo()) as OrgFixture;
+    const runId = await started(f, inEnvironment("later"));
+    await bindTo(runId, 0);
+    await putEnv(f, "later");
+    const runner = await registerRunner(f.org.login, f.owner);
+    expect((await fetchTask(runner, 0)).task).toBeUndefined();
+    expect(await failedWith(runId)).toMatch(/^environment_changed: /);
+  });
+});

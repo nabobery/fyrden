@@ -1181,17 +1181,41 @@ export class AccountCi {
     maxBytes: number,
     environmentKey?: string,
   ): Promise<CiResult<CiSecretsDelivery>> {
+    const visibility = await this.repoVisibility(repoId);
+    if (!visibility.ok) return visibility;
+    return this.secretsOf(repoId, visibility.value, refs, maxBytes, environmentKey);
+  }
+
+  /**
+   * The repository's visibility in the directory now, for `secretsOf`; null
+   * for an account never recorded, which holds no secrets. Refused for a
+   * repository the account does not hold.
+   */
+  async repoVisibility(repoId: string): Promise<CiResult<RepoVisibility | null>> {
     await this.host.pause("secretsRead");
     if (this.host.notHere(repoId)) return REPO_GONE;
     const account = this.host.account();
-    // An account never recorded holds no secrets.
-    if (!account) return ok({ dataKeys: [], entries: [] });
+    if (!account) return ok(null);
     const row = await this.host.env.DIRECTORY.withSession("first-primary")
       .prepare("SELECT visibility FROM repos WHERE id = ? AND owner_id = ? AND state = 'active'")
       .bind(repoId, account.id)
       .first<{ visibility: RepoVisibility }>();
     if (!row || this.host.notHere(repoId)) return REPO_GONE;
-    // No await from here: the names chosen and the rows read are of one state.
+    return ok(row.visibility);
+  }
+
+  /** `secretsFor` once the repository's visibility is known, with no await: one state is read. */
+  secretsOf(
+    repoId: string,
+    visibility: RepoVisibility | null,
+    refs: SecretReferences,
+    maxBytes: number,
+    environmentKey?: string,
+  ): CiResult<CiSecretsDelivery> {
+    if (this.host.notHere(repoId)) return REPO_GONE;
+    const account = this.host.account();
+    if (!account || visibility === null) return ok({ dataKeys: [], entries: [] });
+    const row = { visibility };
     const org =
       account.kind === "org"
         ? this.#sql
@@ -1218,7 +1242,6 @@ export class AccountCi {
       own,
       row.visibility,
     );
-    // An environment's own override the repository's and the organization's of the same name.
     if (environmentKey !== undefined) {
       const scope = environmentScope(repoId, environmentKey);
       for (const s of this.#sql

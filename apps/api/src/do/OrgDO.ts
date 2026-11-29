@@ -1497,21 +1497,35 @@ export class OrgDO extends MigratingDO {
     }>
   > {
     try {
-      const admitted = this.#environments.admit(
-        input.repoId,
-        input.name,
-        input.subject,
-        input.protection,
-        input.create,
-      );
+      const admit = () =>
+        this.#environments.admit(
+          input.repoId,
+          input.name,
+          input.subject,
+          input.protection,
+          input.create,
+        );
+      // A job its policy refuses reads nothing, the directory included. One it admits is admitted
+      // again after the directory's answer, with no await from there, so the policy, the secrets
+      // and the variables are of one state.
+      let visibility: CiResult<RepoVisibility | null> | undefined;
+      if (input.secrets) {
+        const first = admit();
+        if (!first.ok || first.value.kind !== "admitted")
+          return first.ok ? { ok: true, value: { admission: first.value } } : first;
+        visibility = await this.#ci.repoVisibility(input.repoId);
+        if (!visibility.ok) return visibility;
+      }
+      const admitted = admit();
       if (!admitted.ok) return admitted;
       const admission = admitted.value;
       if (admission.kind !== "admitted") return { ok: true, value: { admission } };
       const key = admission.generation === null ? undefined : admission.key;
       let secrets: CiSecretsDelivery | undefined;
-      if (input.secrets) {
-        const read = await this.#ci.secretsFor(
+      if (input.secrets && visibility?.ok) {
+        const read = this.#ci.secretsOf(
           input.repoId,
+          visibility.value,
           input.secrets.refs,
           input.secrets.maxBytes,
           key,

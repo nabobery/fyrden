@@ -233,8 +233,8 @@ export const ENVIRONMENT_VARIABLES_MEMORY = 6 * MAX_ENVIRONMENT_VARIABLES_BYTES;
 export type ReadEnvironment =
   | {
       readonly ok: true;
-      /** The environment's generation, or null when the job runs in none (it does not exist). */
-      readonly generation: number | null;
+      /** The environment's generation, or 0 when the job runs in none (it does not exist). */
+      readonly generation: number;
       readonly vars: Readonly<Record<string, string>>;
       /** The job's secrets, when it reads any: the environment's over the others. */
       readonly delivery?: ReadSecrets;
@@ -264,7 +264,7 @@ export async function readEnvironment(
   request: {
     readonly trusted: boolean;
     readonly refs: SecretReferences;
-    readonly environment: { readonly name: string; readonly ref: string };
+    readonly environment: { readonly name: string; readonly ref: string; readonly bound?: number };
   },
   readsSecrets: boolean,
   metrics: Metrics,
@@ -290,7 +290,8 @@ export async function readEnvironment(
       name: request.environment.name,
       subject,
       protection,
-      create: request.trusted,
+      // Only a first admission makes one: an instance bound already keeps what it found.
+      create: request.trusted && request.environment.bound === undefined,
       ...(readsSecrets && { secrets: { refs: request.refs, maxBytes: bound.bytes } }),
       vars: request.trusted,
     })
@@ -318,7 +319,7 @@ export async function readEnvironment(
     return { ok: false, code: "unreachable", reason: "answer_past_bound" };
   return {
     ok: true,
-    generation: admission.generation,
+    generation: admission.generation ?? 0,
     vars: vars ?? {},
     ...(secrets && { delivery: await openDelivery(keys, accountId, request.refs, secrets) }),
   };

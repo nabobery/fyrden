@@ -57,8 +57,12 @@ import {
 export interface SecretsRequest {
   readonly trusted: boolean;
   readonly refs: SecretReferences;
-  /** The job's deployment environment and its run's `github.ref`, when it names one. */
-  readonly environment?: { readonly name: string; readonly ref: string };
+  /**
+   * The job's deployment environment and its run's `github.ref`, when it
+   * names one, and the generation the instance is bound to already (`0`:
+   * admitted while none existed).
+   */
+  readonly environment?: { readonly name: string; readonly ref: string; readonly bound?: number };
 }
 
 import { storedSteps } from "./steps.js";
@@ -705,7 +709,7 @@ export class RunDispatch {
     }
     // The environment read again before the record: one deleted, or made again, since the job was
     // admitted ends this offer as it would have before it.
-    if (run && environment && admitted && admitted.generation !== null) {
+    if (run && environment && admitted && admitted.generation !== 0) {
       const now = await Promise.resolve()
         .then(() => host.hooks.beforeEnvironmentRecheck?.())
         .then(() =>
@@ -725,7 +729,7 @@ export class RunDispatch {
         held.unrecorded = undefined;
         return { refused: "secrets_unreachable" };
       }
-      if (now.generation !== admitted.generation)
+      if ((now.generation ?? 0) !== admitted.generation)
         return undeliverable("environment_changed", ENVIRONMENT_CHANGED_ERROR, []);
     }
     // Checked last before the record: a task that ended (a failing attempt of the same offer ended

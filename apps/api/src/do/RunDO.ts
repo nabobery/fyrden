@@ -1599,8 +1599,17 @@ export class RunDO extends MigratingDO {
     if (!run || !row) return undefined;
     const workflow = this.#loadModel().workflow;
     const name = workflow.jobs.find((j) => j.id.value === row.job_key)?.environment?.name.value;
+    const bound = row.environment_generation;
     const environment =
-      name === undefined ? {} : { environment: { name, ref: this.#githubRef(run) } };
+      name === undefined
+        ? {}
+        : {
+            environment: {
+              name,
+              ref: this.#githubRef(run),
+              ...(bound !== null && { bound }),
+            },
+          };
     if (run.trust !== "trusted")
       return { trusted: false, refs: { kind: "names", names: [] }, ...environment };
     const refs = secretReferences(workflow, row.job_key);
