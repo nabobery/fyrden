@@ -21,7 +21,7 @@ export const POLICIES: readonly { value: PolicyChoice; label: string; hint: stri
   {
     value: "protected",
     label: "Protected branches only",
-    hint: "Branches an active ruleset protects; every branch while no ruleset protects one.",
+    hint: "Branches an active ruleset protects: one that applies to everyone and can refuse an update or a deletion. While no ruleset does so, every branch may deploy.",
   },
   {
     value: "custom",

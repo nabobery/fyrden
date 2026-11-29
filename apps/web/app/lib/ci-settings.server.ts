@@ -42,25 +42,28 @@ import type { Repo } from "./types.js";
 export const CI_VALUE_FORM_MAX_BYTES = 2 * MAX_CI_VALUE_BYTES + 16 * 1024;
 
 /**
- * The environment a page's URL names (`/:owner/:repo/settings/environments/:environment/…`):
- * its segment decoded once. React Router's params decode it twice, so a name holding `%`
- * (`a%2Fb`, linked as `a%252Fb`) would reach them as another (`a/b`).
+ * The environment a page's URL names: on every environment route its sixth
+ * segment (`/:owner/:repo/settings/environments/:environment/…`), decoded
+ * once. React Router decodes params twice, so a name holding `%` (`a%2Fb`,
+ * linked as `a%252Fb`) would reach them as another (`a/b`); and it matches
+ * static segments decoded and in any case, so they are not compared here.
+ * A malformed escape answers 404.
  */
-export function environmentOf(request: Request): string | undefined {
-  const segments = pageUrl(new URL(request.url)).pathname.split("/");
-  if (segments[3] !== "settings" || segments[4] !== "environments") return undefined;
-  const segment = segments[5];
-  return segment === undefined || segment === "" ? undefined : decodeURIComponent(segment);
+export function environmentOf(request: Request): string {
+  const segment = pageUrl(new URL(request.url)).pathname.split("/")[5] ?? "";
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    throw new Response("Not found", { status: 404 });
+  }
 }
 
-/** The scope of a page: `scopeOf` its params, an environment's name read from its URL. */
 export function scopeFor(
   request: Request,
   params: Readonly<Record<string, string | undefined>>,
 ): CiScope {
   const scope = scopeOf(params);
-  if (scope.kind !== "environment") return scope;
-  return { ...scope, environment: environmentOf(request) ?? scope.environment };
+  return scope.kind === "environment" ? { ...scope, environment: environmentOf(request) } : scope;
 }
 
 /** The API path of the scope's repository or organization (an environment's repository's). */
@@ -70,7 +73,6 @@ export function apiBase(scope: CiScope): string {
     : `/repos/${encodeURIComponent(scope.owner)}/${encodeURIComponent(scope.repo)}`;
 }
 
-/** Where the API keeps the scope's secrets or variables. */
 export function ciPath(scope: CiScope, kind: "secret" | "variable"): string {
   return scope.kind === "environment"
     ? `${apiBase(scope)}/environments/${encodeURIComponent(scope.environment)}/${kind}s`

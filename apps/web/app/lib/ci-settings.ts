@@ -40,13 +40,21 @@ export function settingsPath(scope: CiScope): string {
 export const environmentsPath = (owner: string, repo: string): string =>
   `/${owner}/${repo}/settings/environments`;
 
-export const environmentPath = (owner: string, repo: string, environment: string): string =>
-  `${environmentsPath(owner, repo)}/${encodeURIComponent(environment)}`;
+/**
+ * An environment's page. React Router reads a path ending `/_.data` or
+ * `.data` as a data request, so a name `_`, or one ending `.data`, has those
+ * characters escaped: its page is never read as another's.
+ */
+export function environmentPath(owner: string, repo: string, environment: string): string {
+  let segment = encodeURIComponent(environment);
+  if (segment === "_") segment = "%5F";
+  else if (segment.endsWith(".data")) segment = `${segment.slice(0, -5)}%2Edata`;
+  return `${environmentsPath(owner, repo)}/${segment}`;
+}
 
 export const listPath = (scope: CiScope, kind: CiKind): string =>
   `${settingsPath(scope)}/${kind === "secret" ? "secrets" : "variables"}${scope.kind === "environment" ? "" : "/actions"}`;
 
-/** Who a page is about, for its title. */
 export function scopeLabel(scope: CiScope): string {
   if (scope.kind === "organization") return scope.org;
   const repo = `${scope.owner}/${scope.repo}`;

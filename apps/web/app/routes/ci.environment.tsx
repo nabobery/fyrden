@@ -1,4 +1,4 @@
-import { environmentName } from "@fyrden/domain";
+import { environmentName, MAX_ENVIRONMENT_BRANCH_POLICIES } from "@fyrden/domain";
 import { Form, Link, redirect, useActionData } from "react-router";
 import { ErrorSummary, FieldError, SavedNotice } from "../components/ci-settings-ui.js";
 import { SettingsShell } from "../components/settings-shell.js";
@@ -27,9 +27,6 @@ interface BranchPolicy {
   readonly type: "branch" | "tag";
 }
 
-/** An environment has at most 100 patterns: one page holds them all. */
-const PATTERNS = 100;
-
 export function meta({ params, loaderData }: Route.MetaArgs): Route.MetaDescriptors {
   const name = loaderData?.environment.name ?? params.environment;
   return [{ title: `${name} · ${params.owner}/${params.repo} · Fyrden` }];
@@ -44,7 +41,7 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
     owner: params.owner,
     repo: params.repo,
   });
-  const base = envApi(params.owner, params.repo, environmentOf(request) ?? params.environment);
+  const base = envApi(params.owner, params.repo, environmentOf(request));
   const environment = await apiGet<Environment>(context, request, base);
   const patterns =
     policyOf(environment) === "custom"
@@ -53,7 +50,7 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
             context,
             request,
             `${base}/deployment-branch-policies`,
-            PATTERNS,
+            MAX_ENVIRONMENT_BRANCH_POLICIES,
             1,
           )
         ).branch_policies
@@ -87,7 +84,7 @@ const isPolicy = (v: unknown): v is PolicyChoice =>
 export async function action({ request, context, params }: Route.ActionArgs) {
   assertSameOrigin(request);
   const form = await readForm(request);
-  const name = environmentOf(request) ?? params.environment;
+  const name = environmentOf(request);
   const base = envApi(params.owner, params.repo, name);
   const here = environmentPath(params.owner, params.repo, name);
   const failed = (problem: { code?: string; detail?: string }): Result => ({
@@ -199,6 +196,14 @@ export default function EnvironmentPage({ loaderData }: Route.ComponentProps) {
             ))}
           </fieldset>
           <FieldError id="policy-error" message={errors.policy} />
+          {policy === "custom" && patterns.length > 0 && (
+            <p className="muted" id="policy-loses-patterns">
+              Choosing another policy deletes its{" "}
+              {patterns.length === 1 ? "1 pattern" : `${patterns.length} patterns`}: choosing
+              selected branches and tags again starts with none, and no ref may deploy until some
+              are added.
+            </p>
+          )}
           <button type="submit">Save</button>
         </Form>
       </section>
@@ -266,8 +271,9 @@ export default function EnvironmentPage({ loaderData }: Route.ComponentProps) {
       <section className="panel" aria-labelledby="delete">
         <h2 id="delete">Delete the environment</h2>
         <p className="muted">
-          Deletes its secrets, variables and patterns at once. A job that names it and has not
-          started fails; a workflow that names it later makes it again, empty.
+          Deletes its secrets, variables and patterns at once. A job already admitted to it fails
+          before a runner is given it; a job of a trusted run admitted later, a waiting one
+          included, makes it again, empty, letting every ref deploy.
         </p>
         <Form method="post">
           <input type="hidden" name="intent" value="delete" />

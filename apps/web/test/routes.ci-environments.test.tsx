@@ -1,5 +1,6 @@
 import { matchRoutes } from "react-router";
 import { describe, expect, it } from "vitest";
+import { environmentPath } from "../app/lib/ci-settings.js";
 import EnvironmentPage, {
   action as environmentAction,
   loader as environmentLoader,
@@ -397,5 +398,90 @@ describe("name and pattern fields", () => {
     });
     expect(list).not.toContain("maxLength");
     expect(list).not.toContain("maxlength");
+  });
+});
+
+describe("an environment route reached by an encoded or differently cased static segment", () => {
+  it("reads the name from its own segment, never the twice-decoded params", async () => {
+    const replies = {
+      "GET /api/repos/acme/demo": json(repo),
+      "GET /api/repos/acme/demo/environments/a%252Fb/secrets": json({
+        total_count: 0,
+        secrets: [],
+      }),
+    };
+    for (const page of [
+      "/acme/demo/settings/%65nvironments/a%252Fb/secrets",
+      "/acme/demo/Settings/Environments/a%252Fb/secrets",
+    ]) {
+      const { context, calls } = api(replies);
+      await secretsLoader({
+        request: new Request(`${ORIGIN}${page}`),
+        context,
+        params: { owner: "acme", repo: "demo", environment: "a/b" },
+      } as never);
+      expect(calls.map(lineOf), page).toContain(
+        "GET /api/repos/acme/demo/environments/a%252Fb/secrets",
+      );
+    }
+  });
+
+  it("answers 404 for a malformed escape, calling nothing", async () => {
+    const { context, calls } = api({ "GET /api/repos/acme/demo": json(repo) });
+    await expect(
+      secretsLoader({
+        request: new Request(`${ORIGIN}/acme/demo/settings/environments/%E0%A4%A/secrets`),
+        context,
+        params: { owner: "acme", repo: "demo", environment: "x" },
+      } as never),
+    ).rejects.toMatchObject({ status: 404 });
+    expect(calls.filter((c) => lineOf(c).includes("/environments/"))).toHaveLength(0);
+  });
+});
+
+describe("links to environments React Router's data requests could mistake", () => {
+  it("escape a name that is _ or ends in .data", () => {
+    expect(environmentPath("acme", "demo", "_")).toBe("/acme/demo/settings/environments/%5F");
+    expect(environmentPath("acme", "demo", "release.data")).toBe(
+      "/acme/demo/settings/environments/release%2Edata",
+    );
+    expect(environmentPath("acme", "demo", "release")).toBe(
+      "/acme/demo/settings/environments/release",
+    );
+  });
+
+  it("read back the name from the escaped page and its data request", async () => {
+    for (const [path, name] of [
+      ["/acme/demo/settings/environments/%5F", "_"],
+      ["/acme/demo/settings/environments/%5F.data", "_"],
+      ["/acme/demo/settings/environments/release%2Edata", "release.data"],
+      ["/acme/demo/settings/environments/release%2Edata.data", "release.data"],
+    ] as const) {
+      const api_ = `/api/repos/acme/demo/environments/${encodeURIComponent(name)}`;
+      const { context, calls } = api({
+        "GET /api/repos/acme/demo": json(repo),
+        [`GET ${api_}`]: json({ ...environment(), name }),
+      });
+      await environmentLoader({
+        request: new Request(`${ORIGIN}${path}`),
+        context,
+        params: { owner: "acme", repo: "demo", environment: name },
+      } as never);
+      expect(calls.map(lineOf), path).toContain(`GET ${api_}`);
+    }
+  });
+});
+
+describe("the policy form of an environment with patterns", () => {
+  it("says choosing another policy deletes them, and leaves the pattern length to the server", () => {
+    const html = renderPage(EnvironmentPage, `/acme/demo/settings/environments/${ENC}`, {
+      shell: { kind: "repository", repo, origin: ORIGIN },
+      owner: "acme",
+      repo: "demo",
+      environment: environment(CUSTOM),
+      patterns: [{ id: 1, name: "release/*", type: "branch" }],
+    });
+    expect(html.replaceAll("<!-- -->", "")).toContain("deletes its 1 pattern");
+    expect(html).not.toMatch(/maxlength/i);
   });
 });

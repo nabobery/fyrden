@@ -30,8 +30,8 @@ interface SecretList {
 /** Secrets carry no values, so a page holds the API's most. */
 const PER_PAGE = 100;
 
-export function meta({ params }: Route.MetaArgs): Route.MetaDescriptors {
-  const scope = scopeOf(params);
+export function meta({ params, loaderData }: Route.MetaArgs): Route.MetaDescriptors {
+  const scope = loaderData?.scope ?? scopeOf(params);
   const where = scopeLabel(scope);
   return [{ title: `Secrets · ${where} · Fyrden` }];
 }

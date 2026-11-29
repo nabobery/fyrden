@@ -36,8 +36,8 @@ interface VariableList {
 const PER_PAGE_ONE_LIST = 6;
 const PER_PAGE_TWO_LISTS = 3;
 
-export function meta({ params }: Route.MetaArgs): Route.MetaDescriptors {
-  const scope = scopeOf(params);
+export function meta({ params, loaderData }: Route.MetaArgs): Route.MetaDescriptors {
+  const scope = loaderData?.scope ?? scopeOf(params);
   const where = scopeLabel(scope);
   return [{ title: `Variables · ${where} · Fyrden` }];
 }
