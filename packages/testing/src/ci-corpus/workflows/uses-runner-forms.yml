@@ -9,3 +9,7 @@ jobs:
       - uses: builtin:checkout
       - uses: $/.github/actions/local
       - uses: octo/..@v1
+      - uses: octo/tools/../x@v1
+      - uses: octo/tools/./x@v1
+      - uses: octo/tools//x@v1
+      - uses: octo/tools/x/@v1

@@ -194,6 +194,8 @@ A step's `uses:` takes `owner/repo[/path]@ref`, fetched from the runner's defaul
   told from an owner, so Fyrden accepts it and the runner looks for owner `localhost` on its default
   host.
 - `.` or `..` as the owner or repository name.
+- A `.`, `..` or empty segment in the path after the repository (`owner/repo/../x@ref`,
+  `owner/repo//x@ref`), or a path ending in `/`. GitHub's form never needs one.
 
 The `uses:` of steps inside a composite action's `action.yml` are read by the runner, not by Fyrden,
 and are not checked.

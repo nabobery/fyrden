@@ -542,6 +542,8 @@ ${job()}`,
 describe("parseWorkflow: action references", () => {
   const withUses = (reference: string) => job("", `      - uses: ${JSON.stringify(reference)}\n`);
   const SUPPORTED = "`owner/repo[/path]@ref`, `./path` and `docker://image`";
+  const DOT_SEGMENTS =
+    /an action's path cannot have `\.`, `\.\.` or empty segments, or end in `\/`/;
 
   function refusalOf(reference: string) {
     const parsed = parse(withUses(reference));
@@ -576,18 +578,34 @@ describe("parseWorkflow: action references", () => {
     ["`.` as the repository", "octo/.@v1", /`\.` and `\.\.` are not repository names/],
     ["`..` as the repository", "octo/..@v1", /`\.` and `\.\.` are not repository names/],
     ["`..` as the owner", "../action@v1", /`\.` and `\.\.` are not repository names/],
+    ["`..` leading the path", "octo/action/../x@v1", DOT_SEGMENTS],
+    ["`..` ending the path", "octo/action/x/..@v1", DOT_SEGMENTS],
+    ["`..` as the whole path", "octo/action/..@v1", DOT_SEGMENTS],
+    ["`..` deep in the path", "octo/action/a/b/../../../c@v1", DOT_SEGMENTS],
+    ["`.` in the path", "octo/action/./x@v1", DOT_SEGMENTS],
+    ["`.` ending the path", "octo/action/x/.@v1", DOT_SEGMENTS],
+    ["an empty path segment", "octo/action//x@v1", DOT_SEGMENTS],
+    ["an empty segment deeper in the path", "octo/action/x//y@v1", DOT_SEGMENTS],
+    ["a trailing `/`", "octo/action/x/@v1", DOT_SEGMENTS],
+    ["a `/` and no path", "octo/action/@v1", DOT_SEGMENTS],
+    ["`..` after a backslash", "octo/action/x\\..@v1", DOT_SEGMENTS],
   ])("refuses %s", (_, reference, reason) => {
     const message = refusalOf(reference);
     expect(message).toMatch(reason);
     expect(message).toContain(SUPPORTED);
   });
 
-  it.each(["other:octo/action@v1", "SELF:octo/action@v1", "", "self:", "$/", "docker://"])(
-    "refuses %j as a malformed reference",
-    (reference) => {
-      expect(refusalOf(reference)).toMatch(/is not an action reference/);
-    },
-  );
+  it.each([
+    "other:octo/action@v1",
+    "other:octo/action/../x@v1",
+    "SELF:octo/action@v1",
+    "",
+    "self:",
+    "$/",
+    "docker://",
+  ])("refuses %j as a malformed reference", (reference) => {
+    expect(refusalOf(reference)).toMatch(/is not an action reference/);
+  });
 
   it.each([
     "https://user:hunter2@fyrden.example/octo/action@v1",
@@ -620,6 +638,9 @@ describe("parseWorkflow: action references", () => {
     "octo/action.js@v1",
     "octo/.github@v1",
     "octo/..dots@v1",
+    "octo/action/..dots/x.y@v1",
+    "octo/action/sub/.github@v1",
+    "octo/action/a\\b@v1",
     "localhost/octo/action@v1",
     "./.github/actions/deploy",
     "docker://alpine:3",

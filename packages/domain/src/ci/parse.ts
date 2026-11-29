@@ -87,7 +87,7 @@ class Stop extends Error {}
 
 const strict = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const JOB_ID = /^[A-Za-z_][A-Za-z0-9_-]*$/;
-const REMOTE_ACTION = /^([^\s/@]+)\/([^\s/@]+)(?:\/[^\s@]+)?@[^\s@]+$/;
+const REMOTE_ACTION = /^([^\s/@]+)\/([^\s/@]+)(?:\/([^\s@]*))?@[^\s@]+$/;
 const URL_SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:\/\//;
 
 /** `path`'s workflow, or every error that stops it running. Never throws on any input. */
@@ -1856,13 +1856,20 @@ function actionRefusal(reference: string): string | undefined {
   }
   const namesHost = "it names a host, and actions come only from the runner's default host.";
   if (URL_SCHEME.test(reference) && !reference.startsWith("docker://")) return refuse(namesHost);
-  const [, owner = "", repo = ""] = REMOTE_ACTION.exec(reference) ?? [];
+  const [, owner = "", repo = "", path] = REMOTE_ACTION.exec(reference) ?? [];
   if (owner && [owner, repo].some((name) => name === "." || name === "..")) {
     return refuse("`.` and `..` are not repository names.");
   }
   if (owner.includes(".")) return refuse(namesHost);
-  if (owner && !owner.includes(":")) return undefined;
-  return `${THE_REFERENCE} is not an action reference: use \`owner/repo@ref\`, \`owner/repo/path@ref\`, \`./path\` or \`docker://image\`.`;
+  if (!owner || owner.includes(":")) {
+    return `${THE_REFERENCE} is not an action reference: use \`owner/repo@ref\`, \`owner/repo/path@ref\`, \`./path\` or \`docker://image\`.`;
+  }
+  if (
+    path?.split(/[/\\]/).some((segment) => segment === "" || segment === "." || segment === "..")
+  ) {
+    return refuse("an action's path cannot have `.`, `..` or empty segments, or end in `/`.");
+  }
+  return undefined;
 }
 
 type StepFields = {
