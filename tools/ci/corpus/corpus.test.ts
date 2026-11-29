@@ -17,7 +17,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { mentionsToken } from "@fyrden/domain";
-import { FyrdenClient } from "@fyrden/sdk";
+import { FyrdenClient, type OutputOf } from "@fyrden/sdk";
 import {
   CAPACITY_WORKLOADS,
   CASES,
@@ -31,13 +31,18 @@ import { afterAll, beforeAll, describe, expect, it, onTestFinished } from "vites
 import { eventually, type Forge, startForge } from "../e2e/forge.js";
 import { freePorts } from "../e2e/wrangler-dev.js";
 import { hostArch, runnerBinary, runnerVersion } from "../runner/binary.js";
+import { joinLogRows } from "./log-rows.js";
 import { sealedBox } from "./seal.js";
 
 const VERSION = runnerVersion(process.env.RUNNER_VERSION);
 const CAPACITY = process.env.FYRDEN_CORPUS_CAPACITY === "1";
 const LINUX = process.platform === "linux";
-const LABEL = `ubuntu-latest:docker://${IMAGE_PINS.job}`;
 const nonce = randomBytes(4).toString("hex");
+const DECOY_LABEL = `corpus-decoy-${nonce}`;
+const LABELS = [
+  `ubuntu-latest:docker://${IMAGE_PINS.job}`,
+  `${DECOY_LABEL}:docker://${IMAGE_PINS.job}`,
+];
 const CONTAINER = `fyrden-corpus-${nonce}`;
 const HOST = "host.docker.internal";
 
@@ -49,13 +54,19 @@ interface Exit {
 function exec(
   command: string,
   args: readonly string[],
-  options: { cwd?: string; env?: Record<string, string>; onLine?: (line: string) => void } = {},
+  options: {
+    cwd?: string;
+    env?: Record<string, string>;
+    onLine?: (line: string) => void;
+    signal?: AbortSignal;
+  } = {},
 ) {
   return new Promise<Exit>((done, fail) => {
     const child = spawn(command, args, {
       stdio: ["ignore", "pipe", "pipe"],
       ...(options.cwd && { cwd: options.cwd }),
       ...(options.env && { env: options.env }),
+      ...(options.signal && { signal: options.signal }),
     });
     let output = "";
     let partial = "";
@@ -68,7 +79,7 @@ function exec(
     };
     child.stdout.on("data", take);
     child.stderr.on("data", take);
-    child.on("error", fail);
+    child.on("error", (error) => (error.name === "AbortError" ? undefined : fail(error)));
     child.on("close", (code) => {
       if (partial) options.onLine?.(partial);
       done({ code, output });
@@ -77,6 +88,15 @@ function exec(
 }
 
 const docker = (args: readonly string[]) => exec("docker", args);
+const removed = (exit: Exit) =>
+  exit.code === 0 || /no such (container|network|volume)/i.test(exit.output);
+
+async function removeEach(command: readonly string[], ids: readonly string[]): Promise<void> {
+  for (const id of ids) {
+    const exit = await docker([...command, id]);
+    expect(removed(exit), `${command.join(" ")} ${id}: ${exit.output}`).toBe(true);
+  }
+}
 const secretValues = new Set<string>();
 const shown = (text: string) =>
   text
@@ -141,6 +161,8 @@ let binary = "";
 let data = "";
 let scratch = "";
 let cachePort = 0;
+let runnerId: number | undefined;
+let decoy: { repo: string; runId: string } | undefined;
 
 function gitUrl(repo: string): string {
   const url = new URL(`${target.origin}/${target.org}/${repo}.git`);
@@ -179,10 +201,15 @@ async function commit(work: string, files: Readonly<Record<string, string>>, mes
   return git(["rev-parse", "HEAD"], work);
 }
 
-function runnerArgs(name: string, extra: readonly string[], command: readonly string[]) {
+function runnerArgs(
+  verb: "run" | "create",
+  name: string,
+  extra: readonly string[],
+  command: readonly string[],
+) {
   return [
-    "run",
-    "--rm",
+    verb,
+    ...(verb === "run" ? ["--rm"] : []),
     "--name",
     name,
     ...(LINUX ? ["--network", "host", `--add-host=${HOST}:host-gateway`] : []),
@@ -208,7 +235,7 @@ function runnerConfig(cache: "on" | "off"): string {
     "  capacity: 1",
     "  timeout: 10m",
     "  labels:",
-    `    - "${LABEL}"`,
+    ...LABELS.map((label) => `    - "${label}"`),
     "cache:",
     `  enabled: ${cache === "on"}`,
     "  dir: /data/cache",
@@ -230,11 +257,16 @@ const named = (id: string, source: string) =>
 const configFile = (cache: "on" | "off") => `/data/config-${cache}.yaml`;
 
 async function register(): Promise<void> {
+  // The runner takes only the corpus repositories' jobs, added as each is made, never another
+  // repository's in the same organization.
   const { token } = await target.api.call("orgs.runners.registration_tokens.create", {
     org: target.org,
+    repository_access: "selected",
+    selected_repository_ids: [],
   });
   const registered = await docker(
     runnerArgs(
+      "run",
       `${CONTAINER}-register`,
       [],
       [
@@ -249,11 +281,23 @@ async function register(): Promise<void> {
         "--name",
         CONTAINER,
         "--labels",
-        LABEL,
+        LABELS.join(","),
       ],
     ),
   );
   expect(registered.code, shown(registered.output)).toBe(0);
+  const named = [];
+  for await (const runner of target.api.paginate("orgs.runners.list", {
+    org: target.org,
+    status: "serving",
+    per_page: 100,
+  }))
+    if (runner.name === CONTAINER) named.push(runner);
+  if (named.length !== 1)
+    throw new Error(
+      `${named.length} serving runners are named ${CONTAINER}; expected the one just registered`,
+    );
+  runnerId = named[0]?.id;
 }
 
 async function runTask(cache: "on" | "off", workflow: string, signal: AbortSignal): Promise<void> {
@@ -262,23 +306,36 @@ async function runTask(cache: "on" | "off", workflow: string, signal: AbortSigna
   // The runner's cache server listens on the runner's host; Docker Desktop reaches it through
   // the published port, Linux through the host network.
   const publish = LINUX || cache === "off" ? [] : ["-p", `${cachePort}:${cachePort}`];
-  const daemon = exec(
-    "docker",
+  const creation = docker(
     runnerArgs(
+      "create",
       CONTAINER,
       ["-v", "/var/run/docker.sock:/var/run/docker.sock", ...publish],
       ["-c", configFile(cache), "daemon", "--once"],
     ),
-    { onLine: (line) => note(shown(line).slice(0, 2000)) },
   );
+  const attached = new AbortController();
+  let daemon: Promise<Exit> | undefined;
   // A daemon still polling when the test ends (its timeout, a failure) is stopped with it.
   onTestFinished(async () => {
-    await docker(["rm", "-f", CONTAINER]);
+    await creation;
+    const gone = await docker(["rm", "-f", CONTAINER]);
+    attached.abort();
     await daemon;
+    expect(removed(gone), gone.output).toBe(true);
     await removeWorkflowResources(workflow);
+  });
+  const created = await creation;
+  expect(created.code, shown(created.output)).toBe(0);
+  signal.throwIfAborted();
+  daemon = exec("docker", ["start", "-a", CONTAINER], {
+    onLine: (line) => note(shown(line).slice(0, 2000)),
+    signal: attached.signal,
   });
   const exit = await daemon;
   expect(exit.code, shown(exit.output).slice(-20_000)).toBe(0);
+  const done = await docker(["rm", CONTAINER]);
+  expect(done.code, done.output).toBe(0);
 }
 
 async function removeWorkflowResources(workflow: string): Promise<void> {
@@ -289,9 +346,9 @@ async function removeWorkflowResources(workflow: string): Promise<void> {
     docker(["network", "ls", "-q", "--filter", filter]),
     docker(["volume", "ls", "-q", "--filter", filter]),
   ]);
-  if (ids(containers).length) await docker(["rm", "-f", ...ids(containers)]);
-  if (ids(networks).length) await docker(["network", "rm", ...ids(networks)]);
-  if (ids(volumes).length) await docker(["volume", "rm", "-f", ...ids(volumes)]);
+  await removeEach(["rm", "-f"], ids(containers));
+  await removeEach(["network", "rm"], ids(networks));
+  await removeEach(["volume", "rm", "-f"], ids(volumes));
 }
 
 /** The runner writes its cache as root, so the data directory is emptied from a container. */
@@ -326,6 +383,7 @@ beforeAll(async () => {
   [cachePort] = (await freePorts(1)) as [number];
   await writeFile(join(data, "config-on.yaml"), runnerConfig("on"));
   await writeFile(join(data, "config-off.yaml"), runnerConfig("off"));
+  decoy = await queueDecoy();
   await register();
   note(`registered with ${target.instance}`);
 }, 600_000);
@@ -333,6 +391,10 @@ beforeAll(async () => {
 afterAll(async () => {
   const steps: (() => Promise<unknown>)[] = [
     () => docker(["rm", "-f", CONTAINER, `${CONTAINER}-register`]),
+    async () => {
+      if (runnerId !== undefined)
+        await target.api.call("orgs.runners.delete", { org: target.org, runner_id: runnerId });
+    },
     async () => {
       if (data) await emptyData();
     },
@@ -378,7 +440,13 @@ async function setUp(c: CorpusCase, repo: string): Promise<void> {
 }
 
 async function newWork(repo: string): Promise<string> {
-  await target.api.call("orgs.repos.create", { org: target.org, name: repo });
+  const made = await target.api.call("orgs.repos.create", { org: target.org, name: repo });
+  if (runnerId === undefined) throw new Error("no runner is registered");
+  await target.api.call("orgs.runners.repositories.add", {
+    org: target.org,
+    runner_id: runnerId,
+    repository_id: made.id,
+  });
   const work = join(scratch, repo);
   await git(["init", "-q", "-b", "main", work], scratch);
   await git(["remote", "add", "origin", gitUrl(repo)], work);
@@ -463,21 +531,49 @@ async function completed(id: string, scope: { owner: string; repo: string; run_i
 }
 
 async function logText(repo: string, runId: string, jobId: number): Promise<string[]> {
-  const rows: string[] = [];
+  const rows: OutputOf<"actions.runs.jobs.logs.read">["rows"][number][] = [];
   let cursor: string | null | undefined;
+  let page: OutputOf<"actions.runs.jobs.logs.read">;
   do {
-    const page = await target.api.call("actions.runs.jobs.logs.read", {
+    page = await target.api.call("actions.runs.jobs.logs.read", {
       owner: target.org,
       repo,
       run_id: runId,
       job_id: jobId,
       ...(cursor && { cursor }),
     });
-    for (const row of page.rows) if ("c" in row) rows.push(row.c);
-    if (page.next_cursor === cursor) break;
+    rows.push(...page.rows);
+    if (page.next_cursor !== null && page.next_cursor === cursor)
+      throw new Error(`job ${jobId}: its log stopped before its end`);
     cursor = page.next_cursor;
   } while (cursor);
-  return rows;
+  const text = joinLogRows(rows);
+  expect(page.state, `job ${jobId}: log state`).toBe("complete");
+  expect(text.length, `job ${jobId}: rows read against the log's end`).toBe(page.end);
+  return text;
+}
+
+async function queueDecoy(): Promise<{ repo: string; runId: string }> {
+  const repo = `decoy-${nonce}`;
+  await target.api.call("orgs.repos.create", { org: target.org, name: repo });
+  const work = join(scratch, repo);
+  await git(["init", "-q", "-b", "main", work], scratch);
+  await git(["remote", "add", "origin", gitUrl(repo)], work);
+  const workflow = [
+    `name: ${invocationName("decoy")}`,
+    "on: push",
+    "jobs:",
+    "  decoy:",
+    `    runs-on: ${DECOY_LABEL}`,
+    "    steps:",
+    "      - run: echo decoy",
+    "",
+  ].join("\n");
+  const sha = await commit(work, { ".github/workflows/decoy.yml": workflow }, "decoy");
+  await git(["push", "-q", "origin", "main"], work);
+  const runId = await runOf(repo, "push", sha);
+  await nextTask("decoy", { owner: target.org, repo, run_id: runId });
+  return { repo, runId };
 }
 
 const runnerCases = CASES.filter((c) => c.tiers.includes("runner"));
@@ -569,4 +665,14 @@ describe.runIf(CAPACITY)(`capacity workloads on runner ${VERSION}`, () => {
     );
     expect(run.conclusion).toBe("success");
   });
+});
+
+it("never gives the corpus runner another repository's job", async () => {
+  if (!decoy) throw new Error("no decoy job was queued");
+  const { jobs } = await target.api.call("actions.runs.jobs.list", {
+    owner: target.org,
+    repo: decoy.repo,
+    run_id: decoy.runId,
+  });
+  expect(jobs.map((j) => j.status)).toEqual(["queued"]);
 });
