@@ -1858,7 +1858,7 @@ function actionRefusal(reference: string): string | undefined {
   const githubShortForm = reference.replace(GITHUB_HOST, "");
   const namesHost =
     githubShortForm !== reference && actionRefusal(githubShortForm) === undefined
-      ? "it names a host. For an action on GitHub, drop the scheme and `github.com/` and write the short form `owner/repo[/path]@ref`."
+      ? "it names a host. Drop the scheme and `github.com/` and write the short form `owner/repo[/path]@ref`; Fyrden's runner docs explain where a short form is fetched from."
       : "it names a host, and actions come only from the runner's default host.";
   if (URL_SCHEME.test(reference) && !reference.startsWith("docker://")) return refuse(namesHost);
   const [, owner = "", repo = "", path] = REMOTE_ACTION.exec(reference) ?? [];

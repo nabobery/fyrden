@@ -603,7 +603,7 @@ describe("parseWorkflow: action references", () => {
   ])("tells %j to drop github.com and write the short form, quoting none of it", (reference) => {
     const message = refusalOf(reference);
     expect(message).toMatch(
-      /drop the scheme and `github\.com\/` and write the short form `owner\/repo\[\/path\]@ref`/,
+      /Drop the scheme and `github\.com\/` and write the short form `owner\/repo\[\/path\]@ref`; Fyrden's runner docs explain where a short form is fetched from/,
     );
     expect(message).not.toMatch(/checkout|sub\/dir|\bo\/r\b|v4|ccc/i);
   });
@@ -619,7 +619,7 @@ describe("parseWorkflow: action references", () => {
   ])("gives %j the host refusal without the github.com hint", (reference) => {
     const message = refusalOf(reference);
     expect(message).toMatch(/names a host/);
-    expect(message).not.toMatch(/drop the scheme/);
+    expect(message).not.toMatch(/Drop the scheme/);
     expect(message).not.toMatch(/user|token|company|notgithub|example/);
   });
 
