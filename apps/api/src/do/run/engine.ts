@@ -238,6 +238,7 @@ export interface InstanceRow {
   group_cancel: number | null;
   task: number | null;
   assign_key: string | null;
+  environment_generation: number | null;
   task_end_seq: number | null;
   queued_at: number | null;
   started_at: number | null;

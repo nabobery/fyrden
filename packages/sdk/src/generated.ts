@@ -2454,7 +2454,7 @@ export type ReposEnvironmentsBranchPoliciesCreateInput = {
   repo: string;
   /** The environment's name, URL-encoded in the path (`/` as `%2F`). At most 255 characters, no control characters or unpaired surrogates, no spaces at either end, and not `.` or `..`; case is ignored. */
   environment_name: string;
-  /** GitHub's fnmatch patterns over the branch or tag name, without `refs/heads/` or `refs/tags/`: `*` and `?` do not match `/`, `**` does. At most 255 characters, no control characters (422 `invalid_branch_policy_name`). */
+  /** GitHub's fnmatch patterns over the branch or tag name, without `refs/heads/` or `refs/tags/`: `*` and `?` do not match `/`; `** /` matches zero or more whole segments. At most 255 characters, no control characters (422 `invalid_branch_policy_name`). */
   name: string;
   /** Default `branch`. */
   type?: "branch" | "tag";
@@ -2496,7 +2496,7 @@ export type ReposEnvironmentsBranchPoliciesUpdateInput = {
   /** The environment's name, URL-encoded in the path (`/` as `%2F`). At most 255 characters, no control characters or unpaired surrogates, no spaces at either end, and not `.` or `..`; case is ignored. */
   environment_name: string;
   branch_policy_id: number;
-  /** GitHub's fnmatch patterns over the branch or tag name, without `refs/heads/` or `refs/tags/`: `*` and `?` do not match `/`, `**` does. At most 255 characters, no control characters (422 `invalid_branch_policy_name`). */
+  /** GitHub's fnmatch patterns over the branch or tag name, without `refs/heads/` or `refs/tags/`: `*` and `?` do not match `/`; `** /` matches zero or more whole segments. At most 255 characters, no control characters (422 `invalid_branch_policy_name`). */
   name: string;
 };
 
@@ -11415,7 +11415,7 @@ export interface Operations {
   "repos.environments.list": { input: ReposEnvironmentsListInput; output: ReposEnvironmentsListOutput };
   /** Get an environment. One deployment environment. 404 `environment_not_found` when the repository has no environment of the name. Repository administrators only. 409 `repo_transferring` while a transfer moves the repository. */
   "repos.environments.get": { input: ReposEnvironmentsGetInput; output: ReposEnvironmentsGetOutput };
-  /** Create or update an environment. Creates the environment (100 a repository at most; 422 `too_many_environments`) or sets its deployment branch policy, answering it with 200 either way, as GitHub does. `deployment_branch_policy` null lets every ref deploy; left out, a new environment lets every ref deploy and an existing one keeps its policy; one of its flags must be true and the other false (422 `invalid_branch_policy`). Leaving `custom_branch_policies` deletes the environment's name patterns. A workflow cannot name an environment yet (`jobs.<id>.environment` is refused), so its policy is stored but applied to no job. `wait_timer` (0), `prevent_self_review` (false), `reviewers` (empty or null) and `can_admins_bypass` (true) are taken only with those values, which configure nothing, and are not stored: any other answers 422 `unsupported_protection_rule`, since Fyrden enforces no required reviewers, wait timer or custom rule. 422 `invalid_environment_name`. Repository administrators only. 409 `repo_transferring` while a transfer moves the repository. */
+  /** Create or update an environment. Creates the environment (100 a repository at most; 422 `too_many_environments`) or sets its deployment branch policy, answering it with 200 either way, as GitHub does. `deployment_branch_policy` null lets every ref deploy; left out, a new environment lets every ref deploy and an existing one keeps its policy; one of its flags must be true and the other false (422 `invalid_branch_policy`). Leaving `custom_branch_policies` deletes the environment's name patterns. `wait_timer` (0), `prevent_self_review` (false), `reviewers` (empty or null) and `can_admins_bypass` (true) are taken only with those values, which configure nothing, and are not stored: any other answers 422 `unsupported_protection_rule`, since Fyrden enforces no required reviewers, wait timer or custom rule. 422 `invalid_environment_name`. Repository administrators only. 409 `repo_transferring` while a transfer moves the repository. */
   "repos.environments.put": { input: ReposEnvironmentsPutInput; output: ReposEnvironmentsPutOutput };
   /** Delete an environment. Deletes the environment with its deployment branch policies, secrets and variables, at once. 404 `environment_not_found` when the repository has no environment of the name. Repository administrators only. 409 `repo_transferring` while a transfer moves the repository. */
   "repos.environments.delete": { input: ReposEnvironmentsDeleteInput; output: ReposEnvironmentsDeleteOutput };

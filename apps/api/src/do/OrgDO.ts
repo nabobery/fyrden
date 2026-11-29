@@ -4,7 +4,7 @@ import {
   createMetrics,
   measureInvocation,
 } from "@fyrden/adapters-cloudflare/obs";
-import type { BranchPolicy, RepoVisibility } from "@fyrden/domain";
+import type { BranchPolicy, DeploymentSubject, RepoVisibility } from "@fyrden/domain";
 import {
   atLeast,
   GITHUB_DEFAULT_LABELS,
@@ -25,6 +25,7 @@ import { Outbox } from "./base/outbox.js";
 import {
   AccountEnvironments,
   type BranchPolicyItem,
+  type EnvironmentAdmission,
   type EnvironmentItem,
 } from "./org/ci-environments.js";
 import {
@@ -1469,6 +1470,80 @@ export class OrgDO extends MigratingDO {
         error: "The secrets could not be read.",
       };
     }
+  }
+
+  /**
+   * A job's admission to environment `name` of repository `repoId`: its ref
+   * checked against the policy (with the protection facts the run read from
+   * the repository now), the environment made when it does not exist and
+   * `create` (within the quota), and, once admitted to one that exists, the
+   * secrets `secrets` asks for (the environment's over the repository's and
+   * the organization's, as `ciSecretsFor`) and, with `vars`, its variables.
+   * Never throws, as `ciSecretsFor`.
+   */
+  async ciEnvironmentAdmission(input: {
+    readonly repoId: string;
+    readonly name: string;
+    readonly subject: DeploymentSubject;
+    readonly protection: { readonly protectedBranch: boolean; readonly anyProtected: boolean };
+    readonly create: boolean;
+    readonly secrets?: { readonly refs: SecretReferences; readonly maxBytes: number };
+    readonly vars: boolean;
+  }): Promise<
+    CiResult<{
+      readonly admission: EnvironmentAdmission;
+      readonly secrets?: CiSecretsDelivery;
+      readonly vars?: Readonly<Record<string, string>>;
+    }>
+  > {
+    try {
+      const admitted = this.#environments.admit(
+        input.repoId,
+        input.name,
+        input.subject,
+        input.protection,
+        input.create,
+      );
+      if (!admitted.ok) return admitted;
+      const admission = admitted.value;
+      if (admission.kind !== "admitted") return { ok: true, value: { admission } };
+      const key = admission.generation === null ? undefined : admission.key;
+      let secrets: CiSecretsDelivery | undefined;
+      if (input.secrets) {
+        const read = await this.#ci.secretsFor(
+          input.repoId,
+          input.secrets.refs,
+          input.secrets.maxBytes,
+          key,
+        );
+        if (!read.ok) return read;
+        secrets = read.value;
+      }
+      const vars =
+        input.vars && key !== undefined
+          ? this.#ci.environmentVariables(input.repoId, key)
+          : undefined;
+      return {
+        ok: true,
+        value: { admission, ...(secrets && { secrets }), ...(vars && { vars }) },
+      };
+    } catch {
+      createLogger({ op: "org.ci_environment", doClass: "OrgDO" }).warn(
+        "a job's environment was not read",
+        { repoId: input.repoId },
+      );
+      return {
+        ok: false,
+        status: 503,
+        code: "secrets_read_failed",
+        error: "The environment could not be read.",
+      };
+    }
+  }
+
+  /** The generation of environment `name` now, or null when it does not exist. */
+  ciEnvironmentGeneration(repoId: string, name: string): number | null {
+    return this.#environments.generation(repoId, name);
   }
 
   /** Wraps the account's data keys again under the current CI master key. */

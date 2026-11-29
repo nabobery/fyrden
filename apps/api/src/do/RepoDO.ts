@@ -24,8 +24,10 @@ import {
   type RequestMeta,
 } from "@fyrden/adapters-cloudflare/obs";
 import {
+  anyDeploymentProtection,
   atLeast,
   decideMetadataAction,
+  deploymentProtectedBranch,
   type Envelope,
   FEED_HORIZON_MS,
   type FeedSubjectKind,
@@ -1415,6 +1417,21 @@ export class RepoDO extends MigratingDO {
   /** What `evaluate` rulesets found in pushes, newest first (see `RepoRulesets.ruleSuites`). */
   ruleSuites(limit: number, before?: number): RuleSuite[] {
     return this.rulesetStore.ruleSuites(limit, before);
+  }
+
+  /**
+   * Whether branch `name` counts as protected for a deployment policy, and
+   * whether any branch could (`deploymentProtectedBranch`,
+   * `anyDeploymentProtection`), from the rulesets now.
+   */
+  deploymentProtection(name: string): { protectedBranch: boolean; anyProtected: boolean } {
+    const rulesets = this.rulesetStore.current().rulesets.map((r) => r.ruleset);
+    const head = this.git.refStore.head();
+    const defaultBranch = head?.startsWith("refs/heads/") ? head.slice("refs/heads/".length) : null;
+    return {
+      protectedBranch: deploymentProtectedBranch(rulesets, name, defaultBranch),
+      anyProtected: anyDeploymentProtection(rulesets),
+    };
   }
 
   /** Which of the branches `names` (short names) active rulesets protect, whoever asks. */

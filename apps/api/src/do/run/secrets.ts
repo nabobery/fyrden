@@ -5,7 +5,11 @@
  * the memory of the request that assigns the task.
  */
 import type { Metrics } from "@fyrden/adapters-cloudflare/obs";
-import { MAX_CI_VALUE_BYTES, MAX_REPO_SECRETS, MAX_RUN_ORG_SECRETS } from "@fyrden/domain";
+import {
+  deploymentSubject,
+  MAX_CI_VALUE_BYTES,
+  MAX_ENVIRONMENT_VARIABLES_BYTES,
+} from "@fyrden/domain";
 import {
   MASK_SECRET_MAX_TEXT_BYTES,
   MASK_SECRET_MAX_VALUES,
@@ -14,6 +18,7 @@ import {
   type SecretReferences,
 } from "@fyrden/domain/ci";
 import { type CiKeyring, openSecretValue, unwrapDataKey } from "../../ci/envelope.js";
+import { type CiSecretsDelivery, MAX_DELIVERED_SECRETS } from "../org/ci-secrets.js";
 import type { SecretMasksAnswer } from "./logs.js";
 
 /** A secret opened for a job, with where it was read from, for the delivery audit. */
@@ -34,10 +39,12 @@ export type ReadSecrets =
       readonly code: "secrets_oversize";
       readonly secrets: readonly { readonly name: string; readonly bytes: number }[];
     }
+  /** More secrets than one job is given (`MAX_DELIVERED_SECRETS`): how many, unopened. */
+  | { readonly ok: false; readonly code: "secrets_too_many"; readonly count: number }
   /** The account object failed or refused: nothing is known, so nothing is decided. */
   | { readonly ok: false; readonly code: "unreachable"; readonly reason: string };
 
-const MAX_DELIVERED = MAX_RUN_ORG_SECRETS + MAX_REPO_SECRETS;
+const MAX_DELIVERED = MAX_DELIVERED_SECRETS;
 
 /**
  * Value text a job is given at most, counting each secret, equal values
@@ -125,13 +132,29 @@ export async function readSecrets(
   if ("error" in asked) return { ok: false, code: "unreachable", reason: "account_failed" };
   const answer = asked.value;
   if (!answer.ok) return { ok: false, code: "unreachable", reason: answer.code };
-  if (answer.value.oversize)
-    return { ok: false, code: "secrets_oversize", secrets: answer.value.oversize };
+  return openDelivery(keys, accountId, refs, answer.value);
+}
+
+/**
+ * Opens a delivery an account object answered for `refs`: refused unopened
+ * when past what `refs` may carry (`deliveryBound`).
+ */
+export async function openDelivery(
+  keys: CiKeyring,
+  accountId: string,
+  refs: SecretReferences,
+  delivery: CiSecretsDelivery,
+): Promise<ReadSecrets> {
+  const bound = deliveryBound(refs);
+  if (delivery.tooMany !== undefined)
+    return { ok: false, code: "secrets_too_many", count: delivery.tooMany };
+  if (delivery.oversize) return { ok: false, code: "secrets_oversize", secrets: delivery.oversize };
   // The account object keeps to the bound; an answer past it is refused unopened.
   let chars = 0;
-  for (const e of answer.value.entries) chars += e.ciphertext.length;
-  if (chars > bound.sealedChars || answer.value.entries.length > bound.count)
+  for (const e of delivery.entries) chars += e.ciphertext.length;
+  if (chars > bound.sealedChars || delivery.entries.length > bound.count)
     return { ok: false, code: "unreachable", reason: "answer_past_bound" };
+  const answer = { value: delivery };
   const dataKeys = new Map<number, Uint8Array | undefined>();
   try {
     for (const key of answer.value.dataKeys)
@@ -199,3 +222,126 @@ export function unmaskableError(
     ),
   )}`;
 }
+
+/**
+ * The memory a job's environment variables take beside its secrets: the
+ * answer as received and as strings (2 bytes a UTF-16 unit, twice), and the
+ * task's map holding them. Proposed.
+ */
+export const ENVIRONMENT_VARIABLES_MEMORY = 6 * MAX_ENVIRONMENT_VARIABLES_BYTES;
+
+export type ReadEnvironment =
+  | {
+      readonly ok: true;
+      /** The environment's generation, or null when the job runs in none (it does not exist). */
+      readonly generation: number | null;
+      readonly vars: Readonly<Record<string, string>>;
+      /** The job's secrets, when it reads any: the environment's over the others. */
+      readonly delivery?: ReadSecrets;
+    }
+  /** The job's ref may not deploy there, or the environment cannot be made: the job fails. */
+  | {
+      readonly ok: false;
+      readonly code: "environment_ref_denied" | "environment_quota_full";
+      readonly error: string;
+    }
+  /** The repository or the account object failed or refused: nothing is decided. */
+  | { readonly ok: false; readonly code: "unreachable"; readonly reason: string };
+
+/**
+ * Admits a job to its environment: the run's ref (`deploymentSubject`)
+ * checked against the environment's policy, with the repository's
+ * protection read now, and the environment made when it does not exist and
+ * the run is trusted. A trusted run's job gets the environment's variables
+ * and, when `readsSecrets`, its secrets with the repository's and the
+ * organization's, opened. Never logs a value.
+ */
+export async function readEnvironment(
+  env: Env,
+  keys: CiKeyring,
+  accountId: string,
+  repoId: string,
+  request: {
+    readonly trusted: boolean;
+    readonly refs: SecretReferences;
+    readonly environment: { readonly name: string; readonly ref: string };
+  },
+  readsSecrets: boolean,
+  metrics: Metrics,
+): Promise<ReadEnvironment> {
+  const subject = deploymentSubject(request.environment.ref);
+  let protection = { protectedBranch: false, anyProtected: false };
+  if (subject.kind === "branch") {
+    metrics.count("do.request", { class: "RepoDO", method: "deploymentProtection" });
+    const read = await env.REPO.getByName(repoId)
+      .deploymentProtection(subject.name)
+      .then(
+        (value) => ({ value }),
+        () => undefined,
+      );
+    if (!read) return { ok: false, code: "unreachable", reason: "repository_failed" };
+    protection = read.value;
+  }
+  const bound = deliveryBound(request.refs);
+  metrics.count("do.request", { class: "OrgDO", method: "ciEnvironmentAdmission" });
+  const asked = await env.ORG.getByName(accountId)
+    .ciEnvironmentAdmission({
+      repoId,
+      name: request.environment.name,
+      subject,
+      protection,
+      create: request.trusted,
+      ...(readsSecrets && { secrets: { refs: request.refs, maxBytes: bound.bytes } }),
+      vars: request.trusted,
+    })
+    .then(
+      (value) => ({ value }),
+      () => undefined,
+    );
+  if (!asked) return { ok: false, code: "unreachable", reason: "account_failed" };
+  if (!asked.value.ok) return { ok: false, code: "unreachable", reason: asked.value.code };
+  const { admission, secrets, vars } = asked.value.value;
+  if (admission.kind === "denied")
+    return {
+      ok: false,
+      code: "environment_ref_denied",
+      error: `environment_ref_denied: ${describeSubject(request.environment.ref)} may not deploy to environment ${admission.name} (${POLICIES[admission.policy]})`,
+    };
+  if (admission.kind === "full")
+    return {
+      ok: false,
+      code: "environment_quota_full",
+      error: `environment_quota_full: environment ${request.environment.name} does not exist and the repository has as many environments as it may`,
+    };
+  const varsBytes = Object.entries(vars ?? {}).reduce((n, [k, v]) => n + k.length + v.length, 0);
+  if (varsBytes > MAX_ENVIRONMENT_VARIABLES_BYTES)
+    return { ok: false, code: "unreachable", reason: "answer_past_bound" };
+  return {
+    ok: true,
+    generation: admission.generation,
+    vars: vars ?? {},
+    ...(secrets && { delivery: await openDelivery(keys, accountId, request.refs, secrets) }),
+  };
+}
+
+const POLICIES = {
+  all: "every ref may deploy",
+  protected: "only protected branches may deploy",
+  custom: "only refs its branch and tag name patterns match may deploy",
+} as const;
+
+function describeSubject(ref: string): string {
+  const subject = deploymentSubject(ref);
+  return subject.kind === "pull"
+    ? `${ref || "the run's ref"}, which is not a branch or tag,`
+    : `${subject.kind} ${subject.name}`;
+}
+
+/** The job's error when it would get more secrets than a job is given: nothing was opened. */
+export function tooManyError(count: number): string {
+  return `secrets_unmaskable: the job would get ${count} secrets, more than the ${MAX_DELIVERED_SECRETS} a job is given (its environment's, the repository's and the organization's together)`;
+}
+
+/** The job's error when its environment was deleted, or deleted and made again, since it was admitted. */
+export const ENVIRONMENT_CHANGED_ERROR =
+  "environment_changed: the job's environment was deleted, or deleted and made again, after the job was admitted to it";
