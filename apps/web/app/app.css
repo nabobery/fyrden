@@ -933,6 +933,10 @@ ul.runs {
 .log-line .log-no {
   text-decoration: none;
 }
+.log-line-status:empty {
+  margin: 0;
+}
+
 .log-tools {
   margin: 0.5rem 0;
 }

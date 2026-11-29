@@ -223,10 +223,15 @@ export function LogViewer({ owner, repo, runId, job }: Props) {
     const onHash = () => {
       const asked = lineHash();
       if (asked !== null) jumpTo(asked);
+      else {
+        target.current = null;
+        setLineNote("");
+        bump();
+      }
     };
     addEventListener("hashchange", onHash);
     return () => removeEventListener("hashchange", onHash);
-  }, [jumpTo]);
+  }, [jumpTo, bump]);
   useEffect(() => {
     const row = target.current;
     const box = scroller.current;
@@ -253,6 +258,10 @@ export function LogViewer({ owner, repo, runId, job }: Props) {
     placing.current = box.scrollTop;
     placedLine.current = row;
     box.scrollIntoView({ block: "nearest" });
+  });
+  const viewerBox = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (viewerBox.current) viewerBox.current.dataset.readingFrom = String(reader.readingFrom ?? "");
   });
   const location = useLocation();
   const [routerCommits, setRouterCommits] = useState(0);
@@ -484,6 +493,7 @@ export function LogViewer({ owner, repo, runId, job }: Props) {
 
   return (
     <div
+      ref={viewerBox}
       className="log-viewer"
       data-rows-parsed={spans.parsed}
       data-rows-drawn={drawn.length}
@@ -550,16 +560,9 @@ export function LogViewer({ owner, repo, runId, job }: Props) {
           New rows load once the viewer may read again.
         </p>
       )}
-      {lineWait && (
-        <p className="muted" role="status">
-          {lineWait}
-        </p>
-      )}
-      {lineNote && (
-        <p className="muted" role="status">
-          {lineNote}
-        </p>
-      )}
+      <p className="muted log-line-status" role="status">
+        {lineWait ?? lineNote}
+      </p>
       <p className="visually-hidden" role="status">
         {announce}
       </p>

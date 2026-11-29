@@ -907,21 +907,52 @@ describe("the log viewer", () => {
     await finishTask(stack.origin, played, live.taskId, 1, [step(4, 1, 0, 400)]);
   });
 
-  it("says a line a link asked for is loading until its rows arrive", async () => {
+  it("says a line a link asked for is loading until its rows arrive, in a status region kept mounted", async () => {
     await visit(page, `${runs()}/runs/${big.runId}/job/${big.jobId}`);
     await see(region()).toContainText("line 1 ===");
-    const loading = page.getByRole("status").filter({ hasText: "Loading line 98000." });
+    const lineStatus = page.locator(".log-line-status");
+    await see(lineStatus).toHaveAttribute("role", "status");
+    await see(lineStatus).toHaveText("");
+    await lineStatus.evaluate((node) => {
+      node.dataset.mountedBeforeJump = "yes";
+    });
     const reads = await holdReads();
     try {
       await page.evaluate("location.hash = '#L98000'");
       await reads.reading;
-      await see(loading).toBeVisible();
+      await see(lineStatus).toHaveText("Loading line 98000.");
+      await see(lineStatus).toHaveAttribute("data-mounted-before-jump", "yes");
       await accessible("log viewer, a line loading");
     } finally {
       await reads.release();
     }
     await see(page.locator("#L98000")).toBeInViewport({ timeout: 30_000 });
-    await see(loading).toHaveCount(0);
+    await see(lineStatus).toHaveText("");
+  });
+
+  it("drops a line jump that Back left before its rows arrived", async () => {
+    await visit(page, `${runs()}/runs/${big.runId}/job/${big.jobId}`);
+    await see(region()).toContainText("line 1 ===");
+    const lineStatus = page.locator(".log-line-status");
+    await see(viewer()).toHaveAttribute("data-reading-from", "");
+    const reads = await holdReads();
+    let before = -1;
+    try {
+      await page.evaluate("location.hash = '#L98000'");
+      await reads.reading;
+      await see(lineStatus).toHaveText("Loading line 98000.");
+      await see(viewer()).toHaveAttribute("data-reading-from", "97999");
+      before = await region().evaluate((box) => box.scrollTop);
+      await page.goBack();
+      await see(page).toHaveURL(`${runs()}/runs/${big.runId}/job/${big.jobId}`);
+      await see(lineStatus).toHaveText("");
+    } finally {
+      await reads.release();
+    }
+    await see(viewer()).not.toHaveAttribute("data-reading-from", "97999", { timeout: 30_000 });
+    expect(await region().evaluate((box) => box.scrollTop)).toBe(before);
+    await see(page.locator("#L98000")).toHaveCount(0);
+    await see(lineStatus).toHaveText("");
   });
 
   it("says why live updates stopped: for today only when the day's share is spent", async () => {

@@ -103,6 +103,13 @@ export class LogReader {
     return this.#answered;
   }
 
+  /** The row the read in flight starts at; null when none is, or it reads on by a cursor. */
+  get readingFrom(): number | null {
+    if (!this.#inflight || this.#startedQuery === null) return null;
+    const from = new URLSearchParams(this.#startedQuery).get("from");
+    return from === null ? null : Number(from);
+  }
+
   clearRefusal(): void {
     this.refusal = null;
     this.#transient = false;
@@ -326,6 +333,7 @@ export function lineWaitWords(
     return null;
   const retry = reader.retryAfterMs();
   if (reader.refusal && retry === null) return null;
+  if (reader.readingFrom === line) return `Loading line ${line + 1}.`;
   return reader.waitMs() > 0 || (retry ?? 0) > 0
     ? `Line ${line + 1} loads once the viewer may read again.`
     : `Loading line ${line + 1}.`;

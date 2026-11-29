@@ -259,9 +259,10 @@ describe("a check's row", () => {
 
   it("names the attempt of a run that was re-run", () => {
     const html = draw(
-      checkRun("test", { attempt: 2, run: { id: RUN, run_attempt: 2, job_id: 3 } }),
+      checkRun("test", { attempt: 3, run: { id: RUN, run_attempt: 2, job_id: 3 } }),
     );
     expect(html).toContain('<span class="muted">attempt 2</span>');
+    expect(html).not.toContain("attempt 3");
   });
 
   it("names no attempt for a run that is no longer kept", () => {
