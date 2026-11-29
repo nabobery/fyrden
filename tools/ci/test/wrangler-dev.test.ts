@@ -1,8 +1,11 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { once } from "node:events";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { type AddressInfo, createServer, type Socket } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
-import { groupRunning, spawnOwned } from "../e2e/wrangler-dev.ts";
+import { groupRunning, spawnOwned, startWranglerDev } from "../e2e/wrangler-dev.ts";
 
 /** A Node process running `script`, owned as wrangler dev is, once it has printed `ready`. */
 async function started(script: string, graceMs?: number) {
@@ -200,5 +203,102 @@ describe("stopping wrangler dev", () => {
     expect(listeners()).toEqual(before.map((n) => n + 1));
     await stopAll();
     expect(listeners()).toEqual(before);
+  });
+});
+
+describe("the secrets wrangler dev starts with", { timeout: 60_000 }, () => {
+  async function probeSeen(
+    callerEnv: Record<string, string>,
+    files: readonly string[] = ["PROBE=from-file\n"],
+  ): Promise<string> {
+    const dir = await mkdtemp(join(tmpdir(), "fyrden-wrangler-dev-"));
+    onTestFinished(() => rm(dir, { recursive: true, force: true }));
+    await writeFile(
+      join(dir, "worker.js"),
+      "export default { fetch: (_req, env) => new Response(env.PROBE ?? 'unset') };\n",
+    );
+    await writeFile(
+      join(dir, "wrangler.jsonc"),
+      JSON.stringify({
+        name: "probe",
+        main: "worker.js",
+        compatibility_date: "2026-10-01",
+        secrets: { required: ["PROBE"] },
+      }),
+    );
+    const paths = await Promise.all(
+      files.map(async (content, i) => {
+        const path = join(dir, `secrets-${i}.env`);
+        await writeFile(path, content, { mode: 0o600 });
+        return path;
+      }),
+    );
+    for (const [key, value] of Object.entries(callerEnv)) vi.stubEnv(key, value);
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
+    const dev = await startWranglerDev({
+      args: [
+        "-c",
+        join(dir, "wrangler.jsonc"),
+        "--persist-to",
+        join(dir, "state"),
+        "--env-file",
+        ...paths,
+      ],
+      cwd: dir,
+      onOutput: () => {},
+    });
+    onTestFinished(() => dev.stop(), 30_000);
+    return (await fetch(`http://127.0.0.1:${dev.port}/`)).text();
+  }
+
+  it("reads the env file when the caller turns loading from env files off", async () => {
+    expect(await probeSeen({ CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV: "false" })).toBe("from-file");
+  });
+
+  it("takes the env file's value over the caller's variable of the same name", async () => {
+    expect(await probeSeen({ PROBE: "from-caller" })).toBe("from-file");
+  });
+
+  it("takes the value from any of several files named after one flag", async () => {
+    expect(await probeSeen({ PROBE: "from-caller" }, ["OTHER=x\n", "PROBE=from-file\n"])).toBe(
+      "from-file",
+    );
+  });
+
+  it("reads a file that starts with a byte order mark", async () => {
+    expect(await probeSeen({ PROBE: "from-caller" }, ["\uFEFFPROBE=from-file\n"])).toBe(
+      "from-file",
+    );
+  });
+
+  it("reads lines that end in a lone carriage return", async () => {
+    expect(await probeSeen({ PROBE: "from-caller" }, ["OTHER=first\rPROBE=from-file\r"])).toBe(
+      "from-file",
+    );
+  });
+
+  it("keeps loading the env files when a file itself turns loading off", async () => {
+    expect(
+      await probeSeen({ PROBE: "from-caller" }, [
+        "CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV=false\nPROBE=from-file\n",
+      ]),
+    ).toBe("from-file");
+  });
+
+  it.each([
+    ["a line it cannot read", "PROBE: refused-marker\n"],
+    ["a quoted value running onto the next line", 'OTHER="refused-marker\nPROBE=x"\n'],
+    ["a Unicode line separator", "# refused-marker\u2028PROBE=from-file\n"],
+    ["a Unicode paragraph separator", "# refused-marker\u2029PROBE=from-file\n"],
+    ["a quoted value with an escaped quote", 'OTHER="refused-marker\\"\nPROBE=x"\n'],
+  ])("refuses %s, naming only the file and line", async (_case, content) => {
+    const failure = await probeSeen({ PROBE: "from-caller" }, [content]).then(
+      () => undefined,
+      (error: Error) => error.message,
+    );
+    expect(failure).toMatch(/^\/.+\/secrets-0\.env:1 is not a KEY=value line$/);
+    expect(failure).not.toContain("refused-marker");
   });
 });

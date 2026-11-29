@@ -6,7 +6,7 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { createServer, type Server } from "node:net";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
 const wranglerBin = join(
   dirname(createRequire(import.meta.url).resolve("wrangler/package.json")),
@@ -181,6 +181,65 @@ export function spawnOwned(
   };
 }
 
+/** The paths wrangler reads for `--env-file`, an array flag: every argument up to the next flag. */
+function envFilesOf(args: readonly string[]): string[] {
+  const files: string[] = [];
+  let taking = false;
+  for (const arg of args) {
+    if (arg === "--env-file") taking = true;
+    else if (arg.startsWith("--env-file=")) {
+      files.push(arg.slice("--env-file=".length));
+      taking = true;
+    } else if (arg.startsWith("-")) taking = false;
+    else if (taking) files.push(arg);
+  }
+  return files;
+}
+
+const ENV_LINE = /^(?:export\s+)?([A-Za-z_][\w.-]*)\s*=\s*(.*)$/;
+
+/**
+ * Refuses any line other than a single-line `KEY=value`, comment or blank,
+ * naming only its file and number: wrangler's dotenv accepts more forms, and
+ * a key missed here would let the caller's variable win.
+ */
+function envFileKeys(path: string): string[] {
+  const lines = readFileSync(path, "utf8")
+    .replace(/^\uFEFF/, "")
+    // As wrangler's dotenv: a lone carriage return ends a line too.
+    .split(/\r\n?|\n/);
+  return lines.flatMap((line, i) => {
+    // Wrangler's dotenv matches line by line in multiline mode, where these also start a line.
+    if (/[\u2028\u2029]/.test(line)) throw new Error(`${path}:${i + 1} is not a KEY=value line`);
+    const text = line.trim();
+    if (text === "" || text.startsWith("#")) return [];
+    const [, key, value = ""] = ENV_LINE.exec(text) ?? [];
+    const quote = /^['"`]/.exec(value)?.[0];
+    // An unclosed or escaped quote lets wrangler's dotenv read the value on past this line.
+    const spans =
+      quote !== undefined && (value.indexOf(quote, 1) === -1 || value.includes(`\\${quote}`));
+    if (key === undefined || spans) throw new Error(`${path}:${i + 1} is not a KEY=value line`);
+    return [key];
+  });
+}
+
+/**
+ * Wrangler 4.156.1 (measured) skips env files when
+ * `CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV` is false, and for a Worker with
+ * `secrets.required` takes this process's variable over the file's.
+ */
+function wranglerDevEnv(args: readonly string[], cwd: string): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env, NO_COLOR: "1", WRANGLER_SEND_METRICS: "false" };
+  const envFiles = envFilesOf(args);
+  if (envFiles.length === 0) return env;
+  for (const file of envFiles) {
+    for (const key of envFileKeys(resolve(cwd, file))) delete env[key];
+  }
+  // After the files' keys: a file setting it must not turn its own loading off.
+  env.CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV = "true";
+  return env;
+}
+
 /**
  * Starts `wrangler dev <args>` on 127.0.0.1 with an HTTP and an inspector
  * port of its own, resolving once it says it is ready. Everything it
@@ -213,10 +272,7 @@ export async function startWranglerDev(options: {
         "--inspector-port",
         String(inspectorPort),
       ],
-      {
-        cwd: options.cwd,
-        env: { ...process.env, NO_COLOR: "1", WRANGLER_SEND_METRICS: "false" },
-      },
+      { cwd: options.cwd, env: wranglerDevEnv(options.args, options.cwd) },
     );
     let output = "";
     const started = await new Promise<"ready" | "port_taken" | Error>((settle) => {
