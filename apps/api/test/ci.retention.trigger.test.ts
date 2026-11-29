@@ -11,6 +11,7 @@ import {
   ciRepo,
   commit,
   eventRunsOf,
+  githubOf,
   pushRefs,
   runTriggers,
   switchCi,
@@ -86,7 +87,9 @@ describe("a run's retention snapshot", () => {
   it("is the repository's, for a push", async () => {
     const f = await repoKept("push", 12);
     await runTriggers(f.stub);
-    expect(await retentionOf(await onlyRun(f, "push"))).toBe(12);
+    const runId = await onlyRun(f, "push");
+    expect(await retentionOf(runId)).toBe(12);
+    expect((await githubOf(runId)).retention_days).toBe("12");
   });
 
   it("is the repository's, for a pull request from a branch", async () => {
@@ -146,6 +149,7 @@ describe("a run's retention snapshot", () => {
     expect(res.status).toBe(200);
     const body = (await res.json()) as { workflow_run_id: string };
     expect(await retentionOf(body.workflow_run_id)).toBe(15);
+    expect((await githubOf(body.workflow_run_id)).retention_days).toBe("15");
   });
 
   it("is the organization's when the repository sets none, and clamped to it when it does", async () => {

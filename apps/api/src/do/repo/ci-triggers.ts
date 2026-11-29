@@ -1067,6 +1067,7 @@ export class CiTriggers {
           runId,
           runNumber,
           event: { kind: "workflow_dispatch", ref: ref.name, sha, inputs: checked.eventInputs },
+          retentionDays,
         });
       const build = (runId: string, runNumber: number): RunSpec => {
         // Measured with the run's own github context: its id and number are known here.
@@ -2534,6 +2535,7 @@ class Evaluation {
         runId,
         runNumber,
         event,
+        retentionDays,
       };
       return githubContext(input);
     };
