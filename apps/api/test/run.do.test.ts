@@ -179,6 +179,79 @@ describe("needs", () => {
   });
 });
 
+describe("fail-fast", () => {
+  const matrix = (size: number) =>
+    workflow(
+      job("m", [
+        `name: m ${expr("matrix.n")}`,
+        "strategy:",
+        "  matrix:",
+        `    n: [${Array.from({ length: size }, (_, k) => k + 1).join(", ")}]`,
+      ]),
+    );
+
+  const SIBLINGS = /FROM run_instances WHERE attempt = \? AND job_key = \?/;
+
+  async function queriesOf(
+    runId: string,
+    work: () => Promise<unknown>,
+  ): Promise<{ query: string; rowsRead: number }[]> {
+    const ran: { query: string; cursor: { rowsRead: number } }[] = [];
+    let restore: () => void = () => undefined;
+    await inRun(runId, (run) => {
+      const { sql } = run.context.storage;
+      const exec = sql.exec;
+      sql.exec = ((query: string, ...bindings: unknown[]) => {
+        const cursor = exec.call(sql, query, ...(bindings as []));
+        ran.push({ query, cursor });
+        return cursor;
+      }) as typeof sql.exec;
+      restore = () => {
+        sql.exec = exec;
+      };
+    });
+    try {
+      await work();
+    } finally {
+      await inRun(runId, () => restore());
+    }
+    return ran.map(({ query, cursor }) => ({ query, rowsRead: cursor.rowsRead }));
+  }
+
+  async function completion(size: number, result: "success" | "failure") {
+    const runId = await started(await repoWithCommit(), matrix(size));
+    const task = await assignNamed(runId, "m 1");
+    return queriesOf(runId, async () => {
+      expect((await runStub(runId).completeTask(task, { result, logComplete: true })).ok).toBe(
+        true,
+      );
+    });
+  }
+
+  it("reads no sibling of a matrix job that succeeded, however many there are", async () => {
+    const ran = await completion(128, "success");
+    expect(ran.filter((q) => SIBLINGS.test(q.query))).toEqual([]);
+  });
+
+  it("reads the siblings of a matrix job that failed, to cancel them", async () => {
+    const ran = await completion(4, "failure");
+    expect(ran.filter((q) => SIBLINGS.test(q.query)).map((q) => q.rowsRead)).toEqual([4]);
+  });
+
+  it("cancels the unfinished siblings of a matrix job that failed", async () => {
+    const runId = await started(await repoWithCommit(), matrix(4));
+    await finish(runId, "m 1", "success");
+    await finish(runId, "m 2", "failure");
+    const jobs = await jobsOf(runId);
+    expect(jobs.map((j) => [j.name, j.conclusion])).toEqual([
+      ["m 1", "success"],
+      ["m 2", "failure"],
+      ["m 3", "cancelled"],
+      ["m 4", "cancelled"],
+    ]);
+  });
+});
+
 describe("a step's work", () => {
   it("ends the step once its expression work is spent, and the next step goes on", async () => {
     const f = await repoWithCommit();

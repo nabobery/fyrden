@@ -4,6 +4,7 @@ import {
   advanceInstance,
   attemptConclusion,
   type CancelMode,
+  failedHard,
   failFastVictims,
   type InstanceEvent,
   type InstanceState,
@@ -235,6 +236,15 @@ describe("max-parallel and fail-fast", () => {
     expect(failFastVictims([done("failure", true), instance("queued")], 0, true)).toEqual([]);
     expect(failFastVictims([done("cancelled"), instance("queued")], 0, true)).toEqual([]);
     expect(failFastVictims([done("timed_out"), instance("queued")], 0, true)).toEqual([1]);
+  });
+
+  it("fails hard only on a failure or a timeout that continue-on-error does not allow", () => {
+    expect(failedHard(done("failure"))).toBe(true);
+    expect(failedHard(done("timed_out"))).toBe(true);
+    for (const conclusion of ["success", "skipped", "cancelled"] as const)
+      expect(failedHard(done(conclusion)), conclusion).toBe(false);
+    expect(failedHard(done("failure", true))).toBe(false);
+    expect(failedHard(done("timed_out", true))).toBe(false);
   });
 });
 
