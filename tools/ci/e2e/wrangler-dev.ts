@@ -196,43 +196,47 @@ function envFilesOf(args: readonly string[]): string[] {
   return files;
 }
 
-const ENV_LINE = /^(?:export\s+)?([A-Za-z_][\w.-]*)\s*=/;
+const ENV_LINE = /^(?:export\s+)?([A-Za-z_][\w.-]*)\s*=\s*(.*)$/;
 
 /**
- * The keys an env file sets, from plain `KEY=value` lines (comments and
- * blank lines skipped). Any other line is refused, naming only its file and
- * number: wrangler's parser accepts more forms, and a key missed here would
- * let the caller's variable win.
+ * Refuses any line other than a single-line `KEY=value`, comment or blank,
+ * naming only its file and number: wrangler's dotenv accepts more forms, and
+ * a key missed here would let the caller's variable win.
  */
 function envFileKeys(path: string): string[] {
   const lines = readFileSync(path, "utf8")
     .replace(/^\uFEFF/, "")
-    .split(/\r?\n/);
+    // As wrangler's dotenv: a lone carriage return ends a line too.
+    .split(/\r\n?|\n/);
   return lines.flatMap((line, i) => {
+    // Wrangler's dotenv matches line by line in multiline mode, where these also start a line.
+    if (/[\u2028\u2029]/.test(line)) throw new Error(`${path}:${i + 1} is not a KEY=value line`);
     const text = line.trim();
     if (text === "" || text.startsWith("#")) return [];
-    const key = ENV_LINE.exec(text)?.[1];
-    if (key === undefined) throw new Error(`${path}:${i + 1} is not a KEY=value line`);
+    const [, key, value = ""] = ENV_LINE.exec(text) ?? [];
+    const quote = /^['"`]/.exec(value)?.[0];
+    // An unclosed or escaped quote lets wrangler's dotenv read the value on past this line.
+    const spans =
+      quote !== undefined && (value.indexOf(quote, 1) === -1 || value.includes(`\\${quote}`));
+    if (key === undefined || spans) throw new Error(`${path}:${i + 1} is not a KEY=value line`);
     return [key];
   });
 }
 
 /**
- * The environment `wrangler dev <args>` runs with: this process's, except
- * that the env files named by `--env-file` are always read and their values
- * win. Wrangler skips them when `CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV` is
- * false, and for a Worker declaring `secrets.required` it takes a variable
- * of this process over the file's entry of the same name (measured on
- * wrangler 4.156.1).
+ * Wrangler 4.156.1 (measured) skips env files when
+ * `CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV` is false, and for a Worker with
+ * `secrets.required` takes this process's variable over the file's.
  */
 function wranglerDevEnv(args: readonly string[], cwd: string): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env, NO_COLOR: "1", WRANGLER_SEND_METRICS: "false" };
   const envFiles = envFilesOf(args);
   if (envFiles.length === 0) return env;
-  env.CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV = "true";
   for (const file of envFiles) {
     for (const key of envFileKeys(resolve(cwd, file))) delete env[key];
   }
+  // After the files' keys: a file setting it must not turn its own loading off.
+  env.CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV = "true";
   return env;
 }
 

@@ -243,7 +243,6 @@ describe("the secrets wrangler dev starts with", () => {
         join(dir, "wrangler.jsonc"),
         "--persist-to",
         join(dir, "state"),
-        // Wrangler takes every path after one flag.
         "--env-file",
         ...paths,
       ],
@@ -274,9 +273,32 @@ describe("the secrets wrangler dev starts with", () => {
     );
   });
 
-  it("refuses an env file line it cannot read rather than start with the caller's value", async () => {
-    await expect(probeSeen({ PROBE: "from-caller" }, ["PROBE: from-file\n"])).rejects.toThrow(
-      /secrets-0\.env:1/,
+  it("reads lines that end in a lone carriage return", async () => {
+    expect(await probeSeen({ PROBE: "from-caller" }, ["OTHER=first\rPROBE=from-file\r"])).toBe(
+      "from-file",
     );
+  });
+
+  it("keeps loading the env files when a file itself turns loading off", async () => {
+    expect(
+      await probeSeen({ PROBE: "from-caller" }, [
+        "CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV=false\nPROBE=from-file\n",
+      ]),
+    ).toBe("from-file");
+  });
+
+  it.each([
+    ["a line it cannot read", "PROBE: refused-marker\n"],
+    ["a quoted value running onto the next line", 'OTHER="refused-marker\nPROBE=x"\n'],
+    ["a Unicode line separator", "# refused-marker\u2028PROBE=from-file\n"],
+    ["a Unicode paragraph separator", "# refused-marker\u2029PROBE=from-file\n"],
+    ["a quoted value with an escaped quote", 'OTHER="refused-marker\\"\nPROBE=x"\n'],
+  ])("refuses %s, naming only the file and line", async (_case, content) => {
+    const failure = await probeSeen({ PROBE: "from-caller" }, [content]).then(
+      () => undefined,
+      (error: Error) => error.message,
+    );
+    expect(failure).toMatch(/^\/.+\/secrets-0\.env:1 is not a KEY=value line$/);
+    expect(failure).not.toContain("refused-marker");
   });
 });
