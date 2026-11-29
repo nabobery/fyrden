@@ -22,6 +22,8 @@ export function settingsPath(scope: CiScope): string {
 export const listPath = (scope: CiScope, kind: CiKind): string =>
   `${settingsPath(scope)}/${kind === "secret" ? "secrets" : "variables"}/actions`;
 
+export const retentionPath = (scope: CiScope): string => `${settingsPath(scope)}/actions`;
+
 export const editPath = (scope: CiScope, kind: CiKind, name: string): string =>
   `${listPath(scope, kind)}/${encodeURIComponent(name)}/edit`;
 

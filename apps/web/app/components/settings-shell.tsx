@@ -21,9 +21,15 @@ const repoBase = (s: RepositoryScope) => `/${s.repo.owner}/${s.repo.name}/settin
 const orgBase = (s: OrganizationScope) => `/settings/orgs/${s.org}`;
 const isAdmin = (s: RepositoryScope) => s.repo.permissions?.admin === true;
 
-/** A repository's settings pages; the API decides who may use each (secrets and variables: admins). */
+/** A repository's settings pages; the API decides who may use each (Actions, secrets and variables: admins). */
 export const REPO_SETTINGS: readonly SettingsEntry<RepositoryScope>[] = [
   { key: "general", label: "General", path: repoBase, visible: () => true },
+  {
+    key: "actions",
+    label: "Actions",
+    path: (s) => `${repoBase(s)}/actions`,
+    visible: isAdmin,
+  },
   {
     key: "secrets",
     label: "Secrets",
@@ -40,6 +46,12 @@ export const REPO_SETTINGS: readonly SettingsEntry<RepositoryScope>[] = [
 
 /** An organization's settings pages; only its owners reach them (the API answers 403 otherwise). */
 export const ORG_SETTINGS: readonly SettingsEntry<OrganizationScope>[] = [
+  {
+    key: "actions",
+    label: "Actions",
+    path: (s) => `${orgBase(s)}/actions`,
+    visible: () => true,
+  },
   {
     key: "secrets",
     label: "Secrets",
