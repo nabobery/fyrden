@@ -2,6 +2,8 @@
 // left the queue.
 
 import type { Logger, Metrics } from "@fyrden/adapters-cloudflare/obs";
+import { forgeActionsSettings } from "../ci/action-bindings.js";
+import { ciEnv } from "../ci/budget.js";
 import { ciSecretKeys } from "../ci/envelope.js";
 import type { AssignTaskAnswer } from "../do/run/dispatch.js";
 import { clock } from "../services.js";
@@ -11,7 +13,7 @@ import {
   claimPending,
   clearLapsedClaims,
   type DispatchView,
-  markDedicatedRunner,
+  refuseForRunnerScope,
   refuseTask,
   releaseClaim,
   supersedeOffer,
@@ -173,13 +175,14 @@ export async function dispatchTask(
       retry = true;
     } else if (assigned.refused === "tokens_exhausted")
       exhausted.push({ runId: offered.runId, jobId: offered.jobId });
-    else {
-      // Never assigned, and only a runner limited to its repository may take it: marked so, so
-      // no other runner claims it once this offer's claim lapses.
-      if (assigned.refused === "action_runner_scope") {
-        await dispatchHooks.beforeDedicatedMark?.();
-        await markDedicatedRunner(db, offered, call.metrics);
-      }
+    else if (assigned.refused === "action_runner_scope") {
+      await dispatchHooks.beforeDedicatedMark?.();
+      await refuseForRunnerScope(
+        db,
+        { taskId: offered.id, runId: offered.runId, jobId: offered.jobId, now: clock() },
+        call.metrics,
+      );
+    } else
       await refuse({
         taskId: offered.id,
         code: assigned.refused,
@@ -187,7 +190,6 @@ export async function dispatchTask(
         jobId: offered.jobId,
         now: clock(),
       });
-    }
   }
   // Lapsed claims go first, so a claim of a Worker that died never holds a job, whoever polls.
   if (view.expiredClaims) await clearLapsedClaims(db, runner.accountId, clock(), call.metrics);
@@ -209,6 +211,7 @@ export async function dispatchTask(
         version: requestVersion,
         now: clock(),
         skipJobs: exhausted,
+        ignoreDedicated: !forgeActionsSettings(ciEnv(call.env)).deliver,
       },
       call.metrics,
     );
@@ -283,9 +286,6 @@ export async function dispatchTask(
       exhausted.push({ runId: claimed.runId, jobId: claimed.jobId });
       continue;
     }
-    // Only a runner limited to the job's repository alone may take it: the claim is given up
-    // with the job marked so, so neither this runner nor any other not so limited claims it
-    // again, and the search goes on.
     if (assigned.refused === "action_runner_scope") {
       call.log.info("task left for a runner limited to its repository", {
         taskId: claimed.taskId,

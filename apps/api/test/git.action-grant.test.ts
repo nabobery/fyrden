@@ -5,8 +5,10 @@
 // fails any of that is 404, never authorized another way.
 import { env, exports } from "cloudflare:workers";
 import { uniqueId } from "@fyrden/testing";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
+import { fetchPlanHooks } from "../src/git/fetch/plan.js";
 import { api } from "./helpers/api.js";
+import { fetchBody, parseFetchResponse } from "./helpers/fetch-repo.js";
 import { basic, ORIGIN } from "./helpers/git-http.js";
 import {
   fetchTask,
@@ -51,7 +53,42 @@ const transfer = async (owner: string, name: string, to: string, token: string) 
     (await api("POST", `/repos/${owner}/${name}/transfer`, token, { new_owner: to })).status,
   ).toBe(200);
 
+afterEach(() => {
+  delete fetchPlanHooks.beforeSnapshot;
+});
+
+const uploadPack = (path: string, token: string, want: string) =>
+  exports.default.fetch(`${ORIGIN}/${path}.git/git-upload-pack`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/x-git-upload-pack-request",
+      "Git-Protocol": "version=2",
+      Authorization: basic(token),
+    },
+    body: fetchBody([`want ${want}`, "ofs-delta", "done"]),
+  });
+
 describe("a job token's action grant", () => {
+  it("fetches a granted repository, and nothing once it moved while the fetch was planned", async () => {
+    const f = await orgRepo();
+    const tools = await siblingRepo(f);
+    const path = `${f.org.login}/${tools.repo.name}`;
+    const { token } = await grantedTask(f, {
+      [fold(path)]: { repoId: tools.repo.id, ownerId: f.org.id, lastTransfer: null },
+    });
+    const served = await uploadPack(path, token, tools.sha);
+    expect(served.status).toBe(200);
+    expect(parseFetchResponse(new Uint8Array(await served.arrayBuffer())).pack).toBeDefined();
+
+    fetchPlanHooks.beforeSnapshot = async () => {
+      delete fetchPlanHooks.beforeSnapshot;
+      await transfer(f.org.login, tools.repo.name, f.owner.handle, f.owner.token);
+    };
+    const moved = await uploadPack(path, token, tools.sha);
+    expect(moved.status).toBe(404);
+    expect(fetchPlanHooks.beforeSnapshot).toBeUndefined();
+  });
+
   it("reads a granted repository the triggering actor has no role on; other tokens do not", async () => {
     const f = await orgRepo();
     const stranger = await repoWithCommit();
@@ -101,6 +138,21 @@ describe("a job token's action grant", () => {
     await transfer(f.owner.handle, tools.repo.name, f.org.login, f.owner.token);
     expect(await statusOf(path, f.owner.token)).toBe(200);
     expect(await statusOf(path, token)).toBe(404);
+  });
+
+  it("fetches nothing once the repository went away and came back while the fetch was planned", async () => {
+    const f = await orgRepo();
+    const tools = await siblingRepo(f);
+    const path = `${f.org.login}/${tools.repo.name}`;
+    const { token } = await grantedTask(f, {
+      [fold(path)]: { repoId: tools.repo.id, ownerId: f.org.id, lastTransfer: null },
+    });
+    fetchPlanHooks.beforeSnapshot = async () => {
+      delete fetchPlanHooks.beforeSnapshot;
+      await transfer(f.org.login, tools.repo.name, f.owner.handle, f.owner.token);
+      await transfer(f.owner.handle, tools.repo.name, f.org.login, f.owner.token);
+    };
+    expect((await uploadPack(path, token, tools.sha)).status).toBe(404);
   });
 
   it("is refused while a transfer moves the repository", async () => {

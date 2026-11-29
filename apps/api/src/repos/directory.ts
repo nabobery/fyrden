@@ -601,7 +601,7 @@ export async function renameRepo(
 ): Promise<{ value: string; gen: number } | "name_taken" | "transferring" | undefined> {
   const db = env.DIRECTORY;
   const now = clock();
-  options.metrics?.count("d1.query", { db: "directory", op: "repo_rename" }, 5);
+  options.metrics?.count("d1.query", { db: "directory", op: "repo_rename" }, 7);
   // Only while it belongs to the owner the caller was authorized for (parameter `?n`).
   const active = (n: number) => `state = 'active' AND ${NOT_TRANSFERRING} AND owner_id = ?${n}`;
   let results: D1Result<{
@@ -652,6 +652,20 @@ export async function renameRepo(
            WHERE id = ?1 AND ${active(4)} RETURNING name, name_gen`,
         )
         .bind(repo.id, name, now, repo.ownerId),
+      // Renamed, the repository's own forge actions are bound to a name it no longer has: its
+      // jobs waiting for a runner limited to it fail on any runner instead, so they are unmarked.
+      db
+        .prepare(
+          `UPDATE ci_pending_jobs SET dedicated_runner = 0
+           WHERE repo_id = ?1 AND dedicated_runner = 1
+             AND EXISTS (SELECT 1 FROM repos WHERE id = ?1 AND name = ?2 AND ${active(3)})`,
+        )
+        .bind(repo.id, name, repo.ownerId),
+      db
+        .prepare(
+          "UPDATE ci_dispatch SET tasks_version = tasks_version + 1 WHERE account_id = ? AND changes() > 0",
+        )
+        .bind(repo.ownerId),
     ]);
   } catch (error) {
     if (error instanceof Error && /UNIQUE constraint failed/i.test(error.message))

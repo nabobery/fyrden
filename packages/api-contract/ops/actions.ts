@@ -871,7 +871,7 @@ const AccessLevel = z
     "`none`: only the repository itself; `user`: the owning user's repositories; `organization`: the organization's repositories. `user` fits only a user's repository and `organization` only an organization's. GitHub's `enterprise` does not exist on Fyrden.",
   );
 const ACCESS_SCOPE =
-  "The level of access GitHub names for workflows outside the repository: which other repositories of the same owner may use its actions and reusable workflows. Where the deployment resolves actions on this forge (off by default), a short-form `uses: owner/repo@ref` under the account's own handle resolves to the repository itself, or to another of the account's repositories that shares its actions this way; otherwise it goes to the runner's default action host (github.com unless the runner sets a mirror). A transfer resets it to `none`. Repository administrators only.";
+  "The level of access GitHub names for workflows outside the repository: which other repositories of the same owner may use its actions and reusable workflows. Where the deployment resolves actions on this forge (off by default), each repository's workflows bind a short-form `uses: owner/repo@ref` under the account's own handle on its first use: to the repository itself, or to another of the account's repositories that shares its actions this way at that moment; otherwise to the runner's default action host (github.com unless the runner sets a mirror). Sharing affects first use only: a pair already bound to github.com stays there until a repository admin clears the binding, and a pair bound to a repository here that is no longer readable (renamed, moved, deleted or unshared) fails the job rather than falling back. A transfer resets the level to `none`. Repository administrators only.";
 
 export const getRepoActionsAccess = defineOperation({
   id: "repos.actions.access.get",
@@ -934,9 +934,14 @@ const ActionBinding = z.object({
   owner: z.string().describe("The action's owner as first bound."),
   name: z.string().describe("The action's repository name as first bound."),
   source: z
-    .enum(["github", "forge"])
-    .describe("`github`: github.com; `forge`: the repository `repository_id` on this forge."),
-  repository_id: z.string().nullable().describe("The bound repository's id; null for github.com."),
+    .enum(["github", "forge", "unavailable"])
+    .describe(
+      "`github`: github.com; `forge`: the repository `repository_id` of this account on this forge; `unavailable`: a repository that is no longer in this account or no longer exists, so jobs using the pair fail until the binding is cleared.",
+    ),
+  repository_id: z
+    .string()
+    .nullable()
+    .describe("The bound repository's id, for `forge` only; null otherwise."),
   bound_at: z.number().int().describe("When it was bound (Unix ms)."),
 });
 

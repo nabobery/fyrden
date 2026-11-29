@@ -17,7 +17,7 @@ import { forgeActionsSettings, resolveActions } from "../../ci/action-bindings.j
 import { type RuntimeTokenClaims, runtimeToken } from "../../ci/artifacts/runtime-token.js";
 import { ciEnv } from "../../ci/budget.js";
 import { ciSecretKeys } from "../../ci/envelope.js";
-import { tookItsTask } from "../../runner/access.js";
+import { ownActionStillUnshared, tookItsTask } from "../../runner/access.js";
 import type { ConnectCode } from "../../runner/connect.js";
 import {
   INVALID_MESSAGE,
@@ -1422,7 +1422,7 @@ export class RunDispatch {
           raw
             .prepare(
               `UPDATE ci_pending_jobs SET account_id = ?, claimed_by = NULL, claim_until = NULL,
-                 claim_nonce = NULL
+                 claim_nonce = NULL, dedicated_runner = 0
                WHERE run_id = ? AND job_id IN (SELECT value FROM json_each(?))`,
             )
             .bind(accountId, run.run_id, JSON.stringify(moves.map((q) => q.jobId))),
@@ -1440,8 +1440,7 @@ export class RunDispatch {
                   dedicated_runner)
                SELECT ?1, ?2, json_extract(value, '$.jobId'), json_extract(value, '$.attempt'),
                       json_extract(value, '$.labels'), json_extract(value, '$.queuedAt'), ?3, ?4,
-                      json_extract(value, '$.dedicated') = 1 AND EXISTS (SELECT 1 FROM repos
-                        WHERE id = ?3 AND actions_access = 'none')
+                      json_extract(value, '$.dedicated') = 1 AND ${ownActionStillUnshared("?3")}
                FROM json_each(?5)`,
             )
             .bind(

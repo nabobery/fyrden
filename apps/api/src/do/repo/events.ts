@@ -639,6 +639,25 @@ export class RepoEvents {
     });
   }
 
+  /**
+   * Whether the repository is owned by `ownerId` with no transfer moving it, being deleted, or
+   * landed since `lastTransfer` (the directory's last transfer id; null: none ever started).
+   */
+  ownedAsGranted(grant: {
+    readonly ownerId: string;
+    readonly lastTransfer: string | null;
+  }): boolean {
+    const meta = this.#meta();
+    if (!meta || meta.transfer_id !== null || meta.deleting_at !== null) return false;
+    if (meta.owner_id !== grant.ownerId) return false;
+    if (grant.lastTransfer === null)
+      return (
+        this.#storage.sql.exec("SELECT 1 FROM ended_transfers WHERE landed = 1 LIMIT 1").toArray()
+          .length === 0
+      );
+    return this.#ended(grant.lastTransfer)?.owner_gen === meta.owner_gen;
+  }
+
   #ended(transferId: string): { landed: number; owner_gen: number } | undefined {
     return this.#storage.sql
       .exec<{ landed: number; owner_gen: number }>(

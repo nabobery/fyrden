@@ -108,7 +108,6 @@ describe("the web Worker's routing", () => {
       );
       expect(res.status, path).toBe(404);
     }
-    // The archive page itself stays a page.
     expect(actionArchiveMiss(new Request("https://fyrden.test/acct/tools/archive/tar.gz"))).toBe(
       undefined,
     );

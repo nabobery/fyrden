@@ -47,7 +47,7 @@ describe("repos.actions.bindings", () => {
       body: { total_count: 0, bindings: [] },
     });
     await bind(f.repo.id, "actions", "checkout", null, 7);
-    await bind(f.repo.id, f.org.login, "tools", "rep_tools", 9);
+    await bind(f.repo.id, f.org.login, "tools", f.repo.id, 9);
     await bind(uniqueId("rep"), "actions", "setup-node", null);
     expect(await json(api("GET", path(f), f.owner.token))).toEqual({
       status: 200,
@@ -65,12 +65,46 @@ describe("repos.actions.bindings", () => {
             owner: f.org.login,
             name: "tools",
             source: "forge",
-            repository_id: "rep_tools",
+            repository_id: f.repo.id,
             bound_at: 9,
           },
         ].sort((a, b) => (a.owner < b.owner ? -1 : 1)),
       },
     });
+  });
+
+  it("names no repository a binding holds outside the repository's account", async () => {
+    const f = await orgRepo();
+    const elsewhere = await orgRepo();
+    await bind(f.repo.id, elsewhere.org.login, "tools", elsewhere.repo.id, 3);
+    await bind(f.repo.id, f.org.login, "gone", uniqueId("rep"), 4);
+    await bind(f.repo.id, f.org.login, f.repo.name, f.repo.id, 5);
+    const listed = await json<{ bindings: unknown[] }>(api("GET", path(f), f.owner.token));
+    expect(listed.body.bindings).toEqual(
+      expect.arrayContaining([
+        {
+          owner: elsewhere.org.login,
+          name: "tools",
+          source: "unavailable",
+          repository_id: null,
+          bound_at: 3,
+        },
+        {
+          owner: f.org.login,
+          name: "gone",
+          source: "unavailable",
+          repository_id: null,
+          bound_at: 4,
+        },
+        {
+          owner: f.org.login,
+          name: f.repo.name,
+          source: "forge",
+          repository_id: f.repo.id,
+          bound_at: 5,
+        },
+      ]),
+    );
   });
 
   it("clears one binding, whatever the case written, and audits it; clearing none answers alike", async () => {

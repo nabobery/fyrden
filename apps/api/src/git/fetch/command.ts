@@ -1,12 +1,13 @@
 import { currentInvocation, type Metrics } from "@fyrden/adapters-cloudflare/obs";
 import { parseFetchArgs } from "@fyrden/git-core";
 import type { RepoEntry } from "../../repos/directory.js";
-import { type GitContext, gitError } from "../http.js";
+import { REPO_NOT_FOUND } from "../auth.js";
+import { type GitContext, gitError, gitText } from "../http.js";
 import { contentType, NO_CACHE_HEADERS } from "../protocol.js";
 import { workersPlan } from "./mode.js";
 import { FETCH_LEASE_TTL_MS } from "./plan.js";
 import { type ServeResult, streamFetchResponse } from "./serve.js";
-import type { FetchPlanReply } from "./wire.js";
+import type { FetchPlanReply, FetchPlanRequest } from "./wire.js";
 
 const SERVICE = "git-upload-pack";
 
@@ -28,6 +29,7 @@ export async function fetchCommand(
   repo: RepoEntry,
   rawArgs: readonly Uint8Array[],
   runCommit?: string,
+  grant?: FetchPlanRequest["grant"],
 ): Promise<Response> {
   const args = parseFetchArgs(rawArgs);
   const plan = workersPlan(c.env);
@@ -41,6 +43,7 @@ export async function fetchCommand(
     plan,
     holder: c.get("requestId") ?? "unknown",
     ...(runCommit !== undefined && { extraTips: [runCommit] }),
+    ...(grant && { grant }),
   })) as FetchPlanReply;
 
   metrics.count("git.fetch.calls", { where: "do", kind: "r2" }, reply.calls.r2);
@@ -52,6 +55,7 @@ export async function fetchCommand(
   }
   if (!reply.ok) {
     metrics.count("git.fetch", { request: "refused", plan: "none", mode, cached: "false" });
+    if (reply.notFound) return gitText(c, 404, REPO_NOT_FOUND);
     return gitError(SERVICE, reply.message);
   }
   metrics.count("git.fetch", {

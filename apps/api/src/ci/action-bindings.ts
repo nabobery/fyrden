@@ -248,14 +248,16 @@ export async function resolveActions(
     });
     return [pairKey(pair), outcome];
   });
-  if (outcomes.some(([, outcome]) => outcome.kind === "wait")) return "wait";
+  const failing = outcomes.some(([, outcome]) => outcome.kind === "unavailable");
+  if (!failing && outcomes.some(([, outcome]) => outcome.kind === "wait")) return "wait";
+  // A job that fails on one pair fails on any runner: a pair that would need a runner limited to
+  // the repository is left out, so its failure is the other pair's.
   return {
     origin,
     steps: Object.fromEntries(
-      outcomes.map(([pair, outcome]) => [
-        pair,
-        storedAction(outcome as Exclude<ActionOutcome, { kind: "wait" }>),
-      ]),
+      outcomes.flatMap(([pair, outcome]) =>
+        outcome.kind === "wait" ? [] : [[pair, storedAction(outcome)]],
+      ),
     ),
   };
 }

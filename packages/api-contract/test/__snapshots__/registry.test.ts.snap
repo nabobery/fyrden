@@ -11321,17 +11321,18 @@ exports[`generated artifacts > produces the OpenAPI document for the whole regis
                             "type": "string",
                           },
                           "repository_id": {
-                            "description": "The bound repository's id; null for github.com.",
+                            "description": "The bound repository's id, for \`forge\` only; null otherwise.",
                             "type": [
                               "string",
                               "null",
                             ],
                           },
                           "source": {
-                            "description": "\`github\`: github.com; \`forge\`: the repository \`repository_id\` on this forge.",
+                            "description": "\`github\`: github.com; \`forge\`: the repository \`repository_id\` of this account on this forge; \`unavailable\`: a repository that is no longer in this account or no longer exists, so jobs using the pair fail until the binding is cleared.",
                             "enum": [
                               "github",
                               "forge",
+                              "unavailable",
                             ],
                             "type": "string",
                           },
@@ -11740,7 +11741,7 @@ exports[`generated artifacts > produces the OpenAPI document for the whole regis
     },
     "/repos/{owner}/{repo}/actions/permissions/access": {
       "get": {
-        "description": "The level of access GitHub names for workflows outside the repository: which other repositories of the same owner may use its actions and reusable workflows. Where the deployment resolves actions on this forge (off by default), a short-form \`uses: owner/repo@ref\` under the account's own handle resolves to the repository itself, or to another of the account's repositories that shares its actions this way; otherwise it goes to the runner's default action host (github.com unless the runner sets a mirror). A transfer resets it to \`none\`. Repository administrators only. 409 \`repo_transferring\` while a transfer moves the repository; a transfer that completes after the request was authorized can instead answer 404 \`repo_not_found\`: look the repository up again. Takes the \`administration:read\` permission.",
+        "description": "The level of access GitHub names for workflows outside the repository: which other repositories of the same owner may use its actions and reusable workflows. Where the deployment resolves actions on this forge (off by default), each repository's workflows bind a short-form \`uses: owner/repo@ref\` under the account's own handle on its first use: to the repository itself, or to another of the account's repositories that shares its actions this way at that moment; otherwise to the runner's default action host (github.com unless the runner sets a mirror). Sharing affects first use only: a pair already bound to github.com stays there until a repository admin clears the binding, and a pair bound to a repository here that is no longer readable (renamed, moved, deleted or unshared) fails the job rather than falling back. A transfer resets the level to \`none\`. Repository administrators only. 409 \`repo_transferring\` while a transfer moves the repository; a transfer that completes after the request was authorized can instead answer 404 \`repo_not_found\`: look the repository up again. Takes the \`administration:read\` permission.",
         "operationId": "repos.actions.access.get",
         "parameters": [
           {
@@ -11816,7 +11817,7 @@ exports[`generated artifacts > produces the OpenAPI document for the whole regis
         ],
       },
       "put": {
-        "description": "The level of access GitHub names for workflows outside the repository: which other repositories of the same owner may use its actions and reusable workflows. Where the deployment resolves actions on this forge (off by default), a short-form \`uses: owner/repo@ref\` under the account's own handle resolves to the repository itself, or to another of the account's repositories that shares its actions this way; otherwise it goes to the runner's default action host (github.com unless the runner sets a mirror). A transfer resets it to \`none\`. Repository administrators only. 422 \`invalid_access_level\` when the level does not fit the owner; 409 \`repo_transferring\` while a transfer moves the repository; a transfer that completes after the request was authorized can instead answer 404 \`repo_not_found\`. Either way, look the repository up again and retry, with a new \`Idempotency-Key\` if the request had one: the same key answers the refusal again. Takes the \`administration:write\` permission.",
+        "description": "The level of access GitHub names for workflows outside the repository: which other repositories of the same owner may use its actions and reusable workflows. Where the deployment resolves actions on this forge (off by default), each repository's workflows bind a short-form \`uses: owner/repo@ref\` under the account's own handle on its first use: to the repository itself, or to another of the account's repositories that shares its actions this way at that moment; otherwise to the runner's default action host (github.com unless the runner sets a mirror). Sharing affects first use only: a pair already bound to github.com stays there until a repository admin clears the binding, and a pair bound to a repository here that is no longer readable (renamed, moved, deleted or unshared) fails the job rather than falling back. A transfer resets the level to \`none\`. Repository administrators only. 422 \`invalid_access_level\` when the level does not fit the owner; 409 \`repo_transferring\` while a transfer moves the repository; a transfer that completes after the request was authorized can instead answer 404 \`repo_not_found\`. Either way, look the repository up again and retry, with a new \`Idempotency-Key\` if the request had one: the same key answers the refusal again. Takes the \`administration:write\` permission.",
         "operationId": "repos.actions.access.set",
         "parameters": [
           {

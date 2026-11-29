@@ -31,6 +31,8 @@ export type GitAccess =
        * client.
        */
       runCommit?: string;
+      /** For a path the job token reads by its action grant: what the repository object must still hold. */
+      grant?: { readonly ownerId: string; readonly lastTransfer: string | null };
     }
   | { ok: false; response: Response };
 
@@ -137,5 +139,6 @@ export async function authorizeGit(
     auth,
     repo,
     ...(runCommit !== undefined && runRepoId === repo.id && { runCommit }),
+    ...(granted && { grant: { ownerId: granted.ownerId, lastTransfer: granted.lastTransfer } }),
   };
 }

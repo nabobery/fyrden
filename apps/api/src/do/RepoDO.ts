@@ -3701,7 +3701,14 @@ export class RepoDO extends MigratingDO {
   async planFetch(request: FetchPlanRequest): Promise<FetchPlanReply> {
     const memoryBlocks = this.#memoryBlocks();
     return this.#measured("planFetch", () =>
-      answerFetchPlan({ git: this.git, memoryBlocks }, request),
+      answerFetchPlan(
+        {
+          git: this.git,
+          memoryBlocks,
+          ownedAsGranted: (grant) => this.events.ownedAsGranted(grant),
+        },
+        request,
+      ),
     );
   }
 

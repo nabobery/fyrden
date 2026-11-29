@@ -16,7 +16,8 @@ import {
   releaseCi,
   settleCi,
 } from "../../ci/budget.js";
-import { anyDedicatedRunnerMayTake, anyRunnerMayTake } from "../../runner/access.js";
+import { anyRunnerMayTake, dedicatedRunners, ownActionStillUnshared } from "../../runner/access.js";
+import { runnerLabels } from "../../runner/registry.js";
 import type { CiMinutesAnswer } from "../org/ci-minutes.js";
 import type { RunEngine, RunPolicy, RunRow } from "./engine.js";
 
@@ -369,7 +370,7 @@ export class RunReservations {
     );
     let directory: Promise<Directory> | undefined;
     const read = () => {
-      directory ??= this.#readDirectory(run);
+      directory ??= this.#readDirectory(run, rows);
       return directory;
     };
     let progressed = false;
@@ -436,7 +437,15 @@ export class RunReservations {
     // A repository gone from the directory: the run is erased once its repository says so.
     if (directory.owner === undefined) return { stuck: true };
     const instance = engine.instance(row.job_id);
-    if (!directory.eligible || (instance?.dedicated_runner === 1 && !directory.dedicatedEligible)) {
+    const labels = (instance && this.host.engine.decode(instance)?.runsOn) ?? [];
+    const waitsForDedicated =
+      instance?.dedicated_runner === 1 &&
+      directory.ownActionWaits &&
+      forgeActionsSettings(ciEnv(this.host.env)).deliver &&
+      !directory.dedicatedLabels.some(
+        (held) => labels.length > 0 && labels.every((l) => held.has(asciiFold(l))),
+      );
+    if (!directory.eligible || waitsForDedicated) {
       this.#record(job, row, () => {
         this.#set(row.job_id, "ineligible_at = ?, waiting_for = NULL", this.host.now());
         this.host.ensureResync();
@@ -753,6 +762,8 @@ export class RunReservations {
   }
 
   #forgeActionRefs(run: RunRow, jobKey: string, directory: Directory): string[] {
+    // A fork's run never fetches from this forge: its bound pairs fail, and it binds nothing.
+    if (run.fork !== 0) return [];
     const owner = directory.owner as string;
     const bind = forgeActionsSettings(ciEnv(this.host.env)).bind;
     const refs: string[] = [];
@@ -775,12 +786,18 @@ export class RunReservations {
     return refs;
   }
 
-  async #readDirectory(run: RunRow): Promise<Directory> {
+  async #readDirectory(run: RunRow, due: readonly ReservationRow[]): Promise<Directory> {
     const actors = this.host.engine
       .rows<{ id: string }>("SELECT DISTINCT triggering_actor_id AS id FROM run_attempts")
       .map((a) => a.id);
     const db = this.host.env.DIRECTORY.withSession("first-primary");
-    const pairs = this.host.actionPairs();
+    const pairs = new Map<string, ActionPair>();
+    for (const row of due) {
+      const key = this.host.engine.instance(row.job_id)?.job_key;
+      if (key !== undefined)
+        for (const pair of this.host.actionPairs(key))
+          pairs.set(`${pair.owner}/${pair.name}`, pair);
+    }
     const statements = [
       db
         .prepare(
@@ -795,14 +812,12 @@ export class RunReservations {
       db
         .prepare(`SELECT ${anyRunnerMayTake("?1", "?2", "?3")} AS eligible`)
         .bind(run.repo_id, run.fork === 0 ? 0 : 1, this.host.now()),
+      db.prepare(`SELECT ${ownActionStillUnshared("?1")} AS waits`).bind(run.repo_id),
       db
-        .prepare(
-          `SELECT ${anyDedicatedRunnerMayTake("?1", "?2", "?3")}
-             OR EXISTS (SELECT 1 FROM repos WHERE id = ?1 AND actions_access <> 'none') AS eligible`,
-        )
+        .prepare(`SELECT r.labels FROM ci_runners r WHERE ${dedicatedRunners("?1", "?2", "?3")}`)
         .bind(run.repo_id, run.fork === 0 ? 0 : 1, this.host.now()),
     ];
-    if (pairs.length > 0)
+    if (pairs.size > 0)
       statements.push(
         db
           .prepare(
@@ -811,14 +826,14 @@ export class RunReservations {
                WHERE r.id = b.repo_id AND r.state = 'active'
                  AND r.owner_id = (SELECT owner_id FROM repos WHERE id = ?1)
                  AND (t.step IS NULL OR t.step IN ('done', 'failed'))) AS forge
-             FROM ci_action_bindings b
-             WHERE b.consumer_repo_id = ?1 AND EXISTS (SELECT 1 FROM json_each(?2) q
-               WHERE b.owner = json_extract(q.value, '$[0]') AND b.name = json_extract(q.value, '$[1]'))`,
+             FROM json_each(?2) q CROSS JOIN ci_action_bindings b
+             WHERE b.consumer_repo_id = ?1 AND b.owner = json_extract(q.value, '$[0]')
+               AND b.name = json_extract(q.value, '$[1]')`,
           )
-          .bind(run.repo_id, JSON.stringify(pairs.map((p) => [p.owner, p.name]))),
+          .bind(run.repo_id, JSON.stringify([...pairs.values()].map((p) => [p.owner, p.name]))),
       );
     this.#count("ci_reserve_read", statements.length);
-    const [owner, agents, eligible, dedicated, bound] = await db.batch(statements);
+    const [owner, agents, eligible, waits, dedicated, bound] = await db.batch(statements);
     const ownerRow = owner?.results[0] as { owner_id: string; handle: string } | undefined;
     return {
       handle: ownerRow?.handle,
@@ -829,8 +844,10 @@ export class RunReservations {
         ]),
       ),
       eligible: (eligible?.results[0] as { eligible: number } | undefined)?.eligible === 1,
-      dedicatedEligible:
-        (dedicated?.results[0] as { eligible: number } | undefined)?.eligible === 1,
+      ownActionWaits: (waits?.results[0] as { waits: number } | undefined)?.waits === 1,
+      dedicatedLabels: ((dedicated?.results ?? []) as { labels: string }[]).map(
+        (r) => new Set(runnerLabels(r.labels).map(asciiFold)),
+      ),
       owner: ownerRow?.owner_id,
       agents: new Set(((agents?.results ?? []) as { id: string }[]).map((a) => a.id)),
     };
@@ -859,7 +876,9 @@ interface Directory {
    */
   readonly bindings: ReadonlyMap<string, "forge" | "elsewhere">;
   readonly eligible: boolean;
-  readonly dedicatedEligible: boolean;
+  readonly ownActionWaits: boolean;
+  /** The labels of each serving runner limited to the repository alone, ASCII lower case. */
+  readonly dedicatedLabels: readonly ReadonlySet<string>[];
   readonly owner: string | undefined;
   readonly agents: ReadonlySet<string>;
 }

@@ -106,8 +106,6 @@ export async function setRepoActionsAccessOperation(
          WHERE ${AS_AUTHORIZED} RETURNING id`,
       )
       .bind(entry.id, entry.ownerId, entry.lastTransfer, input.access_level, now),
-    // Shared now: any of the account's runners may take the repository's jobs that waited for a
-    // runner limited to it alone (`dedicated_runner`), so they are unmarked and runners search.
     db
       .prepare(
         `UPDATE ci_pending_jobs SET dedicated_runner = 0
@@ -142,23 +140,31 @@ export async function listRepoActionBindingsOperation(
       .bind(entry.id, entry.ownerId, entry.lastTransfer),
     db
       .prepare(
-        `SELECT owner, name, repo_id, bound_at FROM ci_action_bindings
-         WHERE consumer_repo_id = ? ORDER BY owner, name`,
+        `SELECT b.owner, b.name, b.bound_at, b.repo_id IS NULL AS github,
+           CASE WHEN r.owner_id = ?2 THEN r.id END AS repo_id
+         FROM ci_action_bindings b LEFT JOIN repos r ON r.id = b.repo_id
+         WHERE b.consumer_repo_id = ?1 ORDER BY b.owner, b.name`,
       )
-      .bind(entry.id),
+      .bind(entry.id, entry.ownerId),
   ]);
   if (!repo?.results[0]) throw notFound(input.owner, input.repo);
+  // Security: a repository no longer in this account is not named by its id.
   const bindings = (
     (rows?.results ?? []) as {
       owner: string;
       name: string;
+      github: number;
       repo_id: string | null;
       bound_at: number;
     }[]
   ).map((b) => ({
     owner: b.owner,
     name: b.name,
-    source: b.repo_id === null ? ("github" as const) : ("forge" as const),
+    source: b.github
+      ? ("github" as const)
+      : b.repo_id === null
+        ? ("unavailable" as const)
+        : ("forge" as const),
     repository_id: b.repo_id,
     bound_at: b.bound_at,
   }));

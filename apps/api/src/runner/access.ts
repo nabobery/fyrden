@@ -36,16 +36,29 @@ export function dedicatedTo(r: string, repoId: string): string {
 }
 
 /**
- * Whether a runner of the repository's owner that serves at `now` and is
- * limited to repository `repoId` alone may take its jobs with fork flag
- * `fork` (SQL): what a job waiting for such a runner needs before it is
- * reserved again.
+ * Whether repository `repoId` (SQL) still has an action of its own that only it may read: it
+ * shares its actions with nobody, is active and not moving, and binds itself at its current
+ * owner handle and name. Otherwise a job once marked for a runner limited to it no longer needs
+ * one: it resolves, or fails, on any runner.
  */
-export function anyDedicatedRunnerMayTake(repoId: string, fork: string, now: string): string {
-  return `EXISTS (SELECT 1 FROM ci_runners r
-    WHERE r.account_id = (SELECT owner_id FROM repos WHERE id = ${repoId})
-      AND ${serves("r", now)} AND NOT ${tookItsTask("r")} AND ${mayTake("r", repoId, fork)}
-      AND ${dedicatedTo("r", repoId)})`;
+export function ownActionStillUnshared(repoId: string): string {
+  return `EXISTS (SELECT 1 FROM repos sr JOIN principals so ON so.id = sr.owner_id
+      JOIN ci_action_bindings sb ON sb.consumer_repo_id = sr.id AND sb.repo_id = sr.id
+        AND sb.owner = so.handle AND sb.name = sr.name
+    WHERE sr.id = ${repoId} AND sr.state = 'active' AND sr.actions_access = 'none'
+      AND NOT EXISTS (SELECT 1 FROM repo_transfers st WHERE st.repo_id = sr.id
+        AND st.step NOT IN ('done', 'failed')))`;
+}
+
+/**
+ * The condition on `ci_runners r` (SQL) for a runner of the repository's owner that serves at
+ * `now`, may take its jobs with fork flag `fork` and is limited to repository `repoId` alone:
+ * the runners a job waiting for such a runner may be reserved for, by their labels.
+ */
+export function dedicatedRunners(repoId: string, fork: string, now: string): string {
+  return `r.account_id = (SELECT owner_id FROM repos WHERE id = ${repoId})
+    AND ${serves("r", now)} AND NOT ${tookItsTask("r")} AND ${mayTake("r", repoId, fork)}
+    AND ${dedicatedTo("r", repoId)}`;
 }
 
 /** Whether runner `r` still serves at `now` (SQL). */

@@ -584,7 +584,7 @@ export async function authenticateRunner(
       accountId: row.account_id,
       name: row.name,
       version: row.version,
-      labels: parseLabels(row.labels),
+      labels: runnerLabels(row.labels),
       ephemeral: row.ephemeral === 1,
       spent: row.expires_at !== null,
       tookTask: row.took_task === 1,
@@ -634,7 +634,7 @@ function listed(row: ListedRow): ListedRunner {
   return {
     id: row.id,
     name: row.name,
-    labels: parseLabels(row.labels),
+    labels: runnerLabels(row.labels),
     version: row.version,
     ephemeral: row.ephemeral === 1,
     createdAt: row.created_at,
@@ -751,7 +751,7 @@ export async function revokeRunner(
   return (updated?.meta.changes ?? 0) > 0;
 }
 
-function parseLabels(json: string): string[] {
+export function runnerLabels(json: string): string[] {
   const labels: unknown = JSON.parse(json);
   return Array.isArray(labels) ? labels.filter((l): l is string => typeof l === "string") : [];
 }
@@ -852,6 +852,8 @@ export async function claimPending(
     now: number;
     /** Assigned jobs this poll cannot re-offer; their existing tokens remain valid. */
     skipJobs?: readonly { runId: string; jobId: number }[];
+    /** Forge action delivery is stopped: a job marked for a dedicated runner fails on any runner. */
+    ignoreDedicated?: boolean;
   },
   metrics?: Metrics,
 ): Promise<Claimed | undefined> {
@@ -877,7 +879,8 @@ export async function claimPending(
                NOT EXISTS (SELECT 1 FROM ci_tasks o WHERE o.runner_id = ?1 AND ${liveOffer("?5")})
                AND NOT ${tookItsTask("r")}))
              AND ${mayTake("r", "p.repo_id", "p.fork")}
-             AND (p.dedicated_runner = 0 OR ${dedicatedTo("r", "p.repo_id")})
+             AND (${claim.ignoreDedicated ? 1 : 0} = 1 OR p.dedicated_runner = 0
+               OR ${dedicatedTo("r", "p.repo_id")})
              AND json_array_length(p.labels) > 0
              AND NOT EXISTS (SELECT 1 FROM json_each(p.labels) l
                              WHERE lower(l.value) NOT IN (SELECT lower(h.value) FROM json_each(?6) h))
@@ -1043,23 +1046,34 @@ const STILL_UNSHARED = `EXISTS (SELECT 1 FROM repos sr WHERE sr.id = ci_pending_
   AND sr.actions_access = 'none')`;
 
 /**
- * Marks job `jobId` of run `runId`, refused by its run for a runner not
- * limited to its repository alone, so that only a runner that is may claim
- * it: for a re-offer, whose claim lapses on its own.
+ * A re-offer its run refused for a runner not limited to the job's repository
+ * alone: the offer is superseded and the job marked so that only such a runner
+ * claims it, both only while the offer is unrecorded. One recorded by another
+ * poll meanwhile is that poll's answer, and stays as it is. One batch; the
+ * offer's claim lapses on its own.
  */
-export async function markDedicatedRunner(
+export async function refuseForRunnerScope(
   db: D1Database,
-  job: { runId: string; jobId: number },
+  offer: { taskId: number; runId: string; jobId: number; now: number },
   metrics?: Metrics,
 ): Promise<void> {
   count(metrics, "runner_dedicated_mark");
-  await db
-    .prepare(
-      `UPDATE ci_pending_jobs SET dedicated_runner = 1
-       WHERE run_id = ? AND job_id = ? AND ${STILL_UNSHARED}`,
-    )
-    .bind(job.runId, job.jobId)
-    .run();
+  await db.batch([
+    db
+      .prepare(
+        `UPDATE ci_tasks SET superseded_at = ?1
+         WHERE id = ?2 AND task IS NULL AND superseded_at IS NULL AND ended_at IS NULL`,
+      )
+      .bind(offer.now, offer.taskId),
+    db
+      .prepare(
+        `UPDATE ci_pending_jobs SET dedicated_runner = 1
+         WHERE run_id = ?1 AND job_id = ?2 AND ${STILL_UNSHARED}
+           AND EXISTS (SELECT 1 FROM ci_tasks WHERE id = ?3 AND task IS NULL
+             AND superseded_at IS NOT NULL)`,
+      )
+      .bind(offer.runId, offer.jobId, offer.taskId),
+  ]);
 }
 
 /**
