@@ -163,9 +163,9 @@ describe("a commit's check runs", () => {
     expect(check?.output).toEqual({
       title: "The workflow file could not run: 3 errors",
       summary: [
-        "- .github/workflows/ci.yml:2:1: `unknown_key`: a key workflows do not have.",
-        "- .github/workflows/ci.yml:7:15: `invalid_value`: a value that is not valid here.",
-        "- .github/workflows/ci.yml:8:15: `invalid_value`: a value that is not valid here.",
+        "- `.github/workflows/ci.yml`:2:1: `unknown_key`: a key workflows do not have.",
+        "- `.github/workflows/ci.yml`:7:15: `invalid_value`: a value that is not valid here.",
+        "- `.github/workflows/ci.yml`:8:15: `invalid_value`: a value that is not valid here.",
       ].join("\n"),
     });
   });
@@ -178,8 +178,8 @@ describe("a commit's check runs", () => {
     expect(check?.output?.title).toBe("The workflow file could not run: 12 errors");
     const lines = check?.output?.summary.split("\n") ?? [];
     expect(lines).toHaveLength(11);
-    expect(lines[0]).toMatch(/^- \.github\/workflows\/ci\.yml:6:15: /);
-    expect(lines[9]).toMatch(/^- \.github\/workflows\/ci\.yml:15:15: /);
+    expect(lines[0]).toMatch(/^- `\.github\/workflows\/ci\.yml`:6:15: /);
+    expect(lines[9]).toMatch(/^- `\.github\/workflows\/ci\.yml`:15:15: /);
     expect(lines[10]).toBe("- 2 more errors; the run lists every one.");
   });
 
@@ -412,6 +412,7 @@ describe("a check's key", () => {
 
 describe("a workflow file's check output", () => {
   const error = (code = "invalid_value", line = 3, column = 5) => ({ code, line, column });
+  const SENTENCE = "`invalid_value`: a value that is not valid here.";
 
   it("is none without errors", () => {
     expect(planFailureOutput("w.yml", [])).toBeNull();
@@ -423,15 +424,22 @@ describe("a workflow file's check output", () => {
     ).toEqual({
       title: "The workflow file could not run: 2 errors",
       summary:
-        "- w.yml: `variables_too_large`: the run's variables are too large.\n- w.yml:3:5: an error that stops the workflow running.",
+        "- `w.yml`: `variables_too_large`: the run's variables are too large.\n- `w.yml`:3:5: an error that stops the workflow running.",
     });
+  });
+
+  it("shows the path as code, so nothing in it reads as Markdown", () => {
+    const summary = (path: string) => planFailureOutput(path, [error()])?.summary;
+    expect(summary(".github/workflows/_ci_*[x](y).yml")).toBe(
+      `- \`.github/workflows/_ci_*[x](y).yml\`:3:5: ${SENTENCE}`,
+    );
+    expect(summary("a`b``c.yml")).toBe(`- \`\`\`a\`b\`\`c.yml\`\`\`:3:5: ${SENTENCE}`);
+    expect(summary("`a.yml")).toBe(`- \`\` \`a.yml \`\`:3:5: ${SENTENCE}`);
   });
 
   it("keeps each error on its line, whatever breaks a line in the path", () => {
     const output = planFailureOutput("a\nb\u2028c\u2029d\re.yml", [error()]);
-    expect(output?.summary).toBe(
-      "- a\uFFFDb\uFFFDc\uFFFDd\uFFFDe.yml:3:5: `invalid_value`: a value that is not valid here.",
-    );
+    expect(output?.summary).toBe(`- \`a\uFFFDb\uFFFDc\uFFFDd\uFFFDe.yml\`:3:5: ${SENTENCE}`);
     expect(output && isCheckOutput(output)).toBe(true);
   });
 
@@ -442,7 +450,31 @@ describe("a workflow file's check output", () => {
     );
   });
 
-  it("stays within the summary limit, cutting a long path and counting what it leaves out", () => {
+  it("does not count the parser's marker of errors past its cap, and says there are more", () => {
+    const errors = [...Array.from({ length: 100 }, () => error()), error("too_many_errors", 0, 0)];
+    const output = planFailureOutput("w.yml", errors);
+    expect(output?.title).toBe("The workflow file could not run: more than 100 errors");
+    const lines = output?.summary.split("\n") ?? [];
+    expect(lines).toHaveLength(MAX_ERRORS_SHOWN + 1);
+    expect(lines.at(-1)).toBe("- 90 more listed on the run, and more past what the run lists.");
+    expect(lines.some((l) => l.includes("too_many_errors"))).toBe(false);
+  });
+
+  it("stays within the limit for capped errors on a long path of backticks, counting each left out", () => {
+    const errors = [...Array.from({ length: 100 }, () => error()), error("too_many_errors", 0, 0)];
+    for (const path of ["`".repeat(30_000), `${"a`".repeat(20_000)}\``]) {
+      const output = planFailureOutput(path, errors);
+      expect(output && isCheckOutput(output)).toBe(true);
+      const lines = output?.summary.split("\n") ?? [];
+      const shown = lines.slice(0, -1);
+      for (const line of shown) expect(line.endsWith(`:3:5: ${SENTENCE}`)).toBe(true);
+      expect(lines.at(-1)).toBe(
+        `- ${100 - shown.length} more listed on the run, and more past what the run lists.`,
+      );
+    }
+  });
+
+  it("stays within the summary limit, cutting a long path but never an error's position or code", () => {
     for (const [path, count] of [
       ["é".repeat(MAX_CHECK_SUMMARY_LENGTH), 1],
       ["é".repeat(MAX_CHECK_SUMMARY_LENGTH), 3],
@@ -454,10 +486,13 @@ describe("a workflow file's check output", () => {
       );
       expect(output && isCheckOutput(output)).toBe(true);
       const lines = output?.summary.split("\n") ?? [];
-      const shown = lines.filter((l) => !l.includes(" more error")).length;
-      expect(shown).toBeGreaterThan(0);
-      if (shown < count)
-        expect(lines.at(-1)).toBe(`- ${count - shown} more errors; the run lists every one.`);
+      const shown = lines.filter((l) => !l.includes(" more error"));
+      expect(shown.length).toBeGreaterThan(0);
+      for (const line of shown) expect(line.endsWith(`:3:5: ${SENTENCE}`)).toBe(true);
+      if (shown.length < count)
+        expect(lines.at(-1)).toBe(
+          `- ${count - shown.length} more errors; the run lists every one.`,
+        );
     }
   });
 });

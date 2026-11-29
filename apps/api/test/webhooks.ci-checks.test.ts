@@ -139,7 +139,7 @@ describe("check run events", () => {
       null,
       {
         title: expect.stringMatching(/^The workflow file could not run: \d+ errors?$/),
-        summary: expect.stringMatching(/^- \.github\/workflows\/ci\.yml:\d+:\d+: /),
+        summary: expect.stringMatching(/^- `\.github\/workflows\/ci\.yml`:\d+:\d+: /),
       },
     ]);
   });

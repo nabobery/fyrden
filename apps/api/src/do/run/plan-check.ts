@@ -93,40 +93,59 @@ const LINE_BREAKING = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g;
 
 const plural = (n: number) => `${n} ${n === 1 ? "error" : "errors"}`;
 
+function codeSpan(text: string): string {
+  const longest = Math.max(0, ...(text.match(/`+/g) ?? []).map((run) => run.length));
+  const fence = "`".repeat(longest + 1);
+  const pad = text.startsWith("`") || text.endsWith("`") ? " " : "";
+  return `${fence}${pad}${text}${pad}${fence}`;
+}
+
 /**
  * The output of a workflow file's plan-failure check: a line for each of
- * the first errors, `path:line:column: code: sentence` (no position for an
- * error at line 0), and a count of the rest. Null for no errors.
+ * the first errors, `` `path`:line:column: code: sentence `` (no position
+ * for an error at line 0), and a count of the rest. The parser's marker of
+ * errors past its cap is not an error: it makes the count say there are
+ * more than the run lists. Null for no errors.
  */
 export function planFailureOutput(
   workflowPath: string,
   errors: readonly PlanError[],
 ): CheckOutput | null {
-  if (errors.length === 0) return null;
-  const file = workflowPath.replace(LINE_BREAKING, "\uFFFD");
+  const listed = errors.filter((error) => error.code !== "too_many_errors");
+  const capped = listed.length < errors.length;
+  if (listed.length === 0 && !capped) return null;
+  const file = [...workflowPath.replace(LINE_BREAKING, "\uFFFD")];
   const lines: string[] = [];
   let used = 0;
-  for (const error of errors.slice(0, MAX_ERRORS_SHOWN)) {
-    const at = error.line > 0 ? `${file}:${error.line}:${error.column}` : file;
-    let line = `- ${at}: ${sentenceOf(error.code)}`;
-    const rest = errors.length - lines.length - 1;
-    const room = MAX_CHECK_SUMMARY_LENGTH - used - (lines.length > 0 ? 1 : 0) - moreLength(rest);
-    const points = [...line];
-    if (points.length > room) {
-      if (room < 2) break;
-      line = `${points.slice(0, room - 1).join("")}…`;
+  for (const error of listed.slice(0, MAX_ERRORS_SHOWN)) {
+    const suffix = `${error.line > 0 ? `:${error.line}:${error.column}` : ""}: ${sentenceOf(error.code)}`;
+    const room =
+      MAX_CHECK_SUMMARY_LENGTH -
+      used -
+      (lines.length > 0 ? 1 : 0) -
+      moreLength(listed.length - lines.length - 1, capped);
+    let line = `- ${codeSpan(file.join(""))}${suffix}`;
+    if ([...line].length > room) {
+      const pathRoom = room - [...`- ${codeSpan("")}  ${suffix}`].length - 1;
+      if (pathRoom < 1) break;
+      line = `- ${codeSpan(`${file.slice(0, pathRoom).join("")}…`)}${suffix}`;
+      if ([...line].length > room) break;
     }
     lines.push(line);
     used += [...line].length + (lines.length > 1 ? 1 : 0);
   }
-  const rest = errors.length - lines.length;
-  if (rest > 0) lines.push(more(rest));
+  const rest = listed.length - lines.length;
+  if (rest > 0 || capped) lines.push(more(rest, capped));
   return {
-    title: `The workflow file could not run: ${plural(errors.length)}`,
+    title: `The workflow file could not run: ${capped ? "more than " : ""}${plural(listed.length)}`,
     summary: lines.join("\n"),
   };
 }
 
-const more = (n: number) => `- ${n} more ${n === 1 ? "error" : "errors"}; the run lists every one.`;
+const more = (n: number, capped: boolean) =>
+  capped
+    ? `- ${n > 0 ? `${n} more listed on the run, and ` : ""}more past what the run lists.`
+    : `- ${n} more ${n === 1 ? "error" : "errors"}; the run lists every one.`;
 
-const moreLength = (n: number) => (n > 0 ? more(n).length + 1 : 0);
+const moreLength = (n: number, capped: boolean) =>
+  n > 0 || capped ? more(n, capped).length + 1 : 0;
