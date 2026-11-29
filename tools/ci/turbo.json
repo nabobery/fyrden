@@ -3,10 +3,18 @@
   "extends": ["//"],
   // The selectors' tests read the mutation scope table and ask Turbo for the
   // workspace graph, which every package's dependencies make up. The end to
-  // end tests (compiled, not run, by typecheck) import the web app's Fjord theme.
+  // end tests (compiled, not run, by typecheck) import the web app's Fjord theme;
+  // the runner suites and the runners UI test import the API's runner protocol
+  // and its test helper that decodes it. Neither app is a dependency of this
+  // package, so Turbo reads none of these unless they are named here.
   "tasks": {
     "typecheck": {
-      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/apps/web/app/lib/fjord.ts"]
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/apps/web/app/lib/fjord.ts",
+        "$TURBO_ROOT$/apps/api/src/runner/proto/**",
+        "$TURBO_ROOT$/apps/api/test/helpers/runner-proto.ts"
+      ]
     },
     "test": {
       "inputs": [
@@ -15,6 +23,11 @@
         "$TURBO_ROOT$/apps/*/package.json",
         "$TURBO_ROOT$/packages/*/package.json",
         "$TURBO_ROOT$/tools/*/package.json",
+        "$TURBO_ROOT$/apps/*/turbo.json",
+        "$TURBO_ROOT$/packages/*/turbo.json",
+        "$TURBO_ROOT$/tools/*/turbo.json",
+        "$TURBO_ROOT$/apps/api/src/runner/proto/**",
+        "$TURBO_ROOT$/apps/api/test/helpers/runner-proto.ts",
         "$TURBO_ROOT$/docs/ci/compatibility.md",
         "$TURBO_ROOT$/.github/workflows/ci.yml",
         "$TURBO_ROOT$/.github/workflows/nightly.yml"
@@ -27,6 +40,11 @@
         "$TURBO_ROOT$/apps/*/package.json",
         "$TURBO_ROOT$/packages/*/package.json",
         "$TURBO_ROOT$/tools/*/package.json",
+        "$TURBO_ROOT$/apps/*/turbo.json",
+        "$TURBO_ROOT$/packages/*/turbo.json",
+        "$TURBO_ROOT$/tools/*/turbo.json",
+        "$TURBO_ROOT$/apps/api/src/runner/proto/**",
+        "$TURBO_ROOT$/apps/api/test/helpers/runner-proto.ts",
         "$TURBO_ROOT$/docs/ci/compatibility.md",
         "$TURBO_ROOT$/.github/workflows/ci.yml",
         "$TURBO_ROOT$/.github/workflows/nightly.yml"

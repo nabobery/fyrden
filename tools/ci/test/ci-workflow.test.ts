@@ -1,0 +1,311 @@
+import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { describe, expect, it } from "vitest";
+import { parse } from "yaml";
+import { outputLines, selectCi } from "../src/select-ci.ts";
+
+interface Step {
+  readonly name?: string;
+  readonly id?: string;
+  readonly if?: string;
+  readonly run?: string;
+  readonly env?: Record<string, string>;
+}
+interface Job {
+  readonly name?: string;
+  readonly needs?: string | string[];
+  readonly if?: string;
+  readonly outputs?: Record<string, string>;
+  readonly strategy?: { matrix?: Record<string, unknown> };
+  readonly steps?: Step[];
+}
+
+const root = resolve(import.meta.dirname, "../../..");
+const source = readFileSync(resolve(root, ".github/workflows/ci.yml"), "utf8");
+const workflow = parse(source) as { jobs: Record<string, Job> };
+const jobs = workflow.jobs;
+
+function job(id: string): Job {
+  const found = jobs[id];
+  if (!found) throw new Error(`no job ${id} in ci.yml`);
+  return found;
+}
+const needsOf = (id: string) => [job(id).needs ?? []].flat();
+
+const REQUIRED = {
+  check: "Lint, typecheck, test, dry-run",
+  dco: "DCO sign-off",
+  shuffle: "Shuffle guard (order-dependent workerd tests)",
+  contract: "API contracts (MCP conformance, Schemathesis)",
+};
+
+const GATES: Record<string, string> = {
+  packages: "has-packages",
+  api: "api",
+  "api-coverage": "api",
+  e2e: "e2e",
+  interop: "interop",
+  "contract-run": "contract",
+  runner: "runner",
+};
+
+describe("ci.yml", () => {
+  it("keeps the required checks' names", () => {
+    for (const [id, name] of Object.entries(REQUIRED)) expect(job(id).name, id).toBe(name);
+    const names = Object.values(jobs).map(({ name }) => name);
+    for (const name of Object.values(REQUIRED))
+      expect(
+        names.filter((n) => n === name),
+        name,
+      ).toHaveLength(1);
+  });
+
+  it("declares every detect output a job reads, from a real step", () => {
+    const outputs = job("detect").outputs ?? {};
+    const read = new Set(
+      [...source.matchAll(/needs\.detect\.outputs\.([\w-]+)/g)].map((m) => m[1]),
+    );
+    expect(read.size).toBeGreaterThan(0);
+    for (const name of read) expect(Object.keys(outputs), name).toContain(name);
+    const steps = new Set((job("detect").steps ?? []).flatMap(({ id }) => (id ? [id] : [])));
+    for (const [name, value] of Object.entries(outputs)) {
+      const step = /^\$\{\{ steps\.([\w-]+)\.outputs\.[\w-]+ \}\}$/.exec(value)?.[1];
+      expect(step && steps.has(step), `${name}: ${value}`).toBe(true);
+    }
+  });
+
+  it("forwards every line select-ci.ts writes, under its own name", () => {
+    const outputs = job("detect").outputs ?? {};
+    const lines = outputLines(selectCi({ event: "push", paths: [], workspace: [] }));
+    for (const line of lines) {
+      const name = line.split("=")[0] ?? "";
+      expect(outputs[name], name).toBe(`\${{ steps.ci.outputs.${name} }}`);
+    }
+    const step = (job("detect").steps ?? []).find(({ id }) => id === "ci");
+    expect(step?.run).toBe("node tools/ci/src/select-ci.ts HEAD^1 HEAD");
+    expect(step).not.toHaveProperty("continue-on-error");
+  });
+
+  it.each(Object.entries(GATES))("runs %s only when detect selects it", (id, output) => {
+    expect(needsOf(id)).toContain("detect");
+    expect(job(id).if).toBe(`needs.detect.outputs.${output} == 'true'`);
+  });
+
+  it("runs the shuffle seeds when either suite is selected, the API's step only for the API", () => {
+    const run = job("shuffle-run");
+    expect(needsOf("shuffle-run")).toContain("detect");
+    expect(run.if).toBe(
+      "needs.detect.outputs.shuffle-api == 'true' || needs.detect.outputs.shuffle-adapters == 'true'",
+    );
+    expect(run.strategy?.matrix?.shard).toBe(
+      `\${{ fromJSON(needs.detect.outputs.shuffle-shards) }}`,
+    );
+    const steps = run.steps ?? [];
+    expect(steps.find(({ name }) => name === "The API's suite, shuffled, this shard")?.if).toBe(
+      "needs.detect.outputs.shuffle-api == 'true'",
+    );
+    expect(steps.find(({ name }) => name === "The adapters' suite, shuffled")?.if).toBe(
+      "matrix.shard == 1 && needs.detect.outputs.shuffle-adapters == 'true'",
+    );
+  });
+
+  it("makes the required checks wait for detect and every job they stand for", () => {
+    expect(needsOf("check").sort()).toEqual(
+      ["static", "packages", "api", "api-coverage", "e2e", "detect", "runner"].sort(),
+    );
+    expect(needsOf("shuffle").sort()).toEqual(["detect", "shuffle-run"]);
+    expect(needsOf("contract").sort()).toEqual(["contract-run", "detect"]);
+    for (const id of ["check", "shuffle", "contract"]) expect(job(id).if, id).toBe("always()");
+    expect(needsOf("deploy")).toEqual(
+      expect.arrayContaining(["check", "shuffle", "interop", "contract"]),
+    );
+  });
+});
+
+const hasJq = spawnSync("jq", ["--version"]).status === 0;
+
+type Result = "success" | "failure" | "cancelled" | "skipped";
+
+function gateScript(id: string): string {
+  const script = job(id).steps?.find(({ env }) => env?.NEEDS === `\${{ toJSON(needs) }}`)?.run;
+  if (!script) throw new Error(`${id}: no step reads the needs context`);
+  return script;
+}
+
+function passes(id: string, needs: Record<string, unknown>): boolean {
+  const { status } = spawnSync("bash", ["-e", "-c", gateScript(id)], {
+    env: { ...process.env, NEEDS: JSON.stringify(needs) },
+    encoding: "utf8",
+  });
+  return status === 0;
+}
+
+const SELECTED_NONE = {
+  api: "false",
+  e2e: "false",
+  contract: "false",
+  interop: "false",
+  "shuffle-api": "false",
+  "shuffle-adapters": "false",
+  "has-packages": "false",
+  runner: "false",
+};
+const SELECTED_ALL = Object.fromEntries(Object.keys(SELECTED_NONE).map((k) => [k, "true"]));
+
+const detect = (result: Result, outputs: Record<string, string> = SELECTED_NONE) => ({
+  result,
+  outputs,
+});
+const done = (result: Result) => ({ result, outputs: {} });
+
+describe.skipIf(!hasJq && !process.env.CI)("the required checks' gates", () => {
+  const checkNeeds = (
+    results: Partial<Record<string, Result>>,
+    detected = detect("success", SELECTED_ALL),
+  ) => ({
+    static: done(results.static ?? "success"),
+    packages: done(results.packages ?? "success"),
+    api: done(results.api ?? "success"),
+    "api-coverage": done(results["api-coverage"] ?? "success"),
+    e2e: done(results.e2e ?? "success"),
+    runner: done(results.runner ?? "success"),
+    detect: detected,
+  });
+
+  it("passes check when every part passed", () => {
+    expect(passes("check", checkNeeds({}))).toBe(true);
+  });
+
+  it("passes check with every gated job skipped as detect left them out", () => {
+    const skipped: Partial<Record<string, Result>> = {
+      packages: "skipped",
+      api: "skipped",
+      "api-coverage": "skipped",
+      e2e: "skipped",
+      runner: "skipped",
+    };
+    expect(passes("check", checkNeeds(skipped, detect("success")))).toBe(true);
+  });
+
+  it.each(["packages", "api", "api-coverage", "e2e", "runner"])(
+    "fails check when %s was skipped though detect selected it",
+    (id) => {
+      const output = id === "packages" ? "has-packages" : id === "api-coverage" ? "api" : id;
+      const outputs = { ...SELECTED_NONE, [output]: "true" };
+      expect(passes("check", checkNeeds({ [id]: "skipped" }, detect("success", outputs)))).toBe(
+        false,
+      );
+    },
+  );
+
+  it.each(["failure", "cancelled"] as const)("fails check when detect's result is %s", (result) => {
+    const skipped: Partial<Record<string, Result>> = {
+      packages: "skipped",
+      api: "skipped",
+      "api-coverage": "skipped",
+      e2e: "skipped",
+      runner: "skipped",
+    };
+    expect(passes("check", checkNeeds(skipped, detect(result)))).toBe(false);
+  });
+
+  it.each(["static", "detect"])("fails check when %s was skipped", (id) => {
+    const needs = checkNeeds({});
+    expect(
+      passes("check", { ...needs, [id]: { ...needs[id as "static"], result: "skipped" } }),
+    ).toBe(false);
+  });
+
+  it.each(["static", "detect"])("fails check when %s is missing", (id) => {
+    const needs = Object.fromEntries(
+      Object.entries(checkNeeds({})).filter(([name]) => name !== id),
+    );
+    expect(passes("check", needs)).toBe(false);
+  });
+
+  it.each([{}, { api: "" }, { api: "False" }, { api: "true" }])(
+    "rejects an API skip without an explicit false output: %j",
+    (outputs) => {
+      expect(passes("check", checkNeeds({ api: "skipped" }, detect("success", outputs)))).toBe(
+        false,
+      );
+    },
+  );
+
+  it.each(["failure", "cancelled"] as const)(
+    "fails check when a selected job's result is %s",
+    (result) => {
+      expect(passes("check", checkNeeds({ api: result }))).toBe(false);
+      expect(passes("check", checkNeeds({ static: result }))).toBe(false);
+    },
+  );
+
+  it("gates the shuffle check on detect and both shuffle outputs", () => {
+    const none = detect("success");
+    expect(passes("shuffle", { detect: none, "shuffle-run": done("skipped") })).toBe(true);
+    expect(passes("shuffle", { detect: none, "shuffle-run": done("success") })).toBe(true);
+    for (const output of ["shuffle-api", "shuffle-adapters"]) {
+      const selected = detect("success", { ...SELECTED_NONE, [output]: "true" });
+      expect(passes("shuffle", { detect: selected, "shuffle-run": done("skipped") }), output).toBe(
+        false,
+      );
+      expect(passes("shuffle", { detect: selected, "shuffle-run": done("success") }), output).toBe(
+        true,
+      );
+    }
+    expect(passes("shuffle", { detect: detect("failure"), "shuffle-run": done("skipped") })).toBe(
+      false,
+    );
+    expect(passes("shuffle", { detect: none, "shuffle-run": done("failure") })).toBe(false);
+    expect(passes("shuffle", { detect: none, "shuffle-run": done("cancelled") })).toBe(false);
+  });
+
+  it("gates the contract check on detect and its contract output", () => {
+    const none = detect("success");
+    const selected = detect("success", SELECTED_ALL);
+    expect(passes("contract", { detect: none, "contract-run": done("skipped") })).toBe(true);
+    expect(passes("contract", { detect: selected, "contract-run": done("success") })).toBe(true);
+    expect(passes("contract", { detect: selected, "contract-run": done("skipped") })).toBe(false);
+    expect(passes("contract", { detect: selected, "contract-run": done("failure") })).toBe(false);
+    expect(passes("contract", { detect: detect("failure"), "contract-run": done("skipped") })).toBe(
+      false,
+    );
+    expect(
+      passes("contract", { detect: detect("cancelled"), "contract-run": done("success") }),
+    ).toBe(false);
+  });
+});
+
+describe.skipIf(!hasJq && !process.env.CI)("the package filters", () => {
+  function filters(packages: string): { status: number | null; stdout: string } {
+    const step = job("packages").steps?.find(({ env }) => env?.PACKAGES !== undefined);
+    const script = step?.run
+      ?.split("\n")
+      .filter((line) => !/^\s*pnpm /.test(line))
+      .join("\n");
+    if (!script) throw new Error("packages: no step reads the package list");
+    const { status, stdout } = spawnSync("bash", ["-e", "-c", script], {
+      env: { ...process.env, PACKAGES: packages },
+      encoding: "utf8",
+    });
+    return { status, stdout };
+  }
+
+  it("gives one --filter a selected package", () => {
+    const { status, stdout } = filters('["@fyrden/domain","@fyrden/web"]');
+    expect(status).toBe(0);
+    expect(stdout).toContain("packages: --filter=@fyrden/domain --filter=@fyrden/web");
+  });
+
+  it.each([
+    "[]",
+    '["@fyrden/api"]',
+    '["$(touch /tmp/x)"]',
+    '["@fyrden/web; rm -rf /"]',
+    '"@fyrden/web"',
+    "",
+  ])("refuses %j", (packages) => {
+    expect(filters(packages).status).not.toBe(0);
+  });
+});

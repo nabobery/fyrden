@@ -88,13 +88,54 @@ the old prefix `mutation-incremental-pack-` also matched `pack-write`'s
 entries. Until the first nightly run under these keys, a pull request that
 changes a scope runs it in full.
 
-### Job selection, report only
+### Pull request job selection
 
-`tools/ci/src/select-ci.ts` reports in the `detect` job summary which jobs a
-pull request needs, from its changed paths and Turbo's `--affected` graph.
-Every job still runs. Compare its reports with real pull requests
-(documentation, web, API, shared package, dependency and CI changes) before
-any job is skipped on its word.
+`tools/ci/src/select-ci.ts` now gates package coverage, API coverage,
+end-to-end, contract, interoperability and shuffle jobs in
+[ci.yml](../../.github/workflows/ci.yml). Static checks always run. The
+`detect` summary records each output, the selected packages and the reason.
+The runner tier keeps its separate selector. Pushes and manual runs select
+every job, so deployment on `main` still waits for the full checks.
+
+The selector matches changed paths against the resolved inputs of each
+coverage task and its dependencies in `pnpm turbo run test:coverage
+--dry=json`. The root `transit` task excludes `test/**`, `*.test.ts`,
+`*.test.tsx`, Vitest configs and `tsconfig.test.json`. Exported helpers under
+`testing/` remain source inputs. A package's own coverage task still reads
+its tests, and consumers explicitly name cross-package fixtures and helpers
+in their task inputs. For example, `tools/ci` names the API runner protocol
+and `test/helpers/runner-proto.ts` for typecheck, test and coverage.
+
+Measured locally with Turbo 2.11.10: plain `--affected --dry=json` still
+selects API coverage for a test-only change in `packages/testing/test/` or
+`packages/domain/test/`, even with those transit exclusions. Package-level
+`turbo.json` changes also select dependents. Turbo's default selection uses
+packages rather than task inputs, as documented in its
+[configuration reference](https://github.com/vercel/turborepo/blob/main/apps/docs/content/docs/reference/configuration.mdx#affectedusingtaskinputs).
+The CI selector therefore uses the resolved task inputs instead of plain
+`--affected`. Its real-workspace tests verify that testing's own tests select
+only testing coverage, domain's cron test also selects the testing package
+that names it, and domain source selects API coverage. Shared testing source
+and binaries, root configuration, dependency changes and unknown paths select
+everything. Deleted package files with no remaining reader also select
+everything. CodeRabbit policy files select testing coverage; root Markdown
+documents with no executable consumers use static checks alone.
+
+The required check names stay unchanged. `check`, `shuffle` and `contract`
+always run and reject detection failures, cancellations, and unexpected
+skips. A job may be skipped only after successful detection explicitly
+outputs `false` for it. The shuffle gate requires both suite outputs to be
+`false`; adapters-only changes allocate one shard per seed. The contract
+suites run in `contract-run`, with their result gathered by the required
+`API contracts (MCP conformance, Schemathesis)` check.
+
+Verified locally by `pnpm --filter @fyrden/ci-tools test`: selector cases,
+real Turbo input traversal, parsed workflow wiring, required check names,
+package-filter validation, and execution of the required gates' actual shell
+scripts with success, skip, failure and cancellation results. `actionlint
+.github/workflows/ci.yml` checks Actions syntax. Not yet verified on hosted
+Actions: job scheduling and skipped-job propagation. Not yet measured:
+runner minutes saved or changes to end-to-end CI duration.
 
 ### Measured on CI (draft PR #62)
 
@@ -184,8 +225,8 @@ saving is one stack's start, not measured.
 
 ## Candidate next steps
 
-- Enforce job selection behind the existing required checks once the reports
-  agree with real pull requests (plan task 5).
+- Measure the active job selection on hosted pull requests, including a
+  documentation-only change and an adapters-test-only change.
 - Measure Vitest's worker count on the 4-vCPU runners (its default there is
   3) for the shuffle shards.
 - `fsModuleCache` (vitest 5.0.3) was tried on three API files, one run each:
