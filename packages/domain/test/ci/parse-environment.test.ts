@@ -63,6 +63,22 @@ describe("jobs.<job_id>.environment", () => {
       ).toEqual(["expression_not_allowed"]);
   });
 
+  it("refuses an expression reached through an alias, in name and in deployment", () => {
+    const text = (field: string) =>
+      `on: push\nx-anchor: &e \${{ inputs.target }}\njobs:\n  deploy:\n    runs-on: ubuntu-latest\n    environment:\n      name: ${field === "name" ? "*e" : "p"}\n${field === "deployment" ? "      deployment: *e\n" : ""}    steps:\n      - run: echo hi\n`;
+    for (const field of ["name", "deployment"])
+      expect(
+        errorsOf(text(field)).filter((e) => e.path.startsWith("jobs.")),
+        field,
+      ).toEqual([
+        {
+          code: "expression_not_allowed",
+          feature: `jobs.<job_id>.environment.${field}`,
+          path: `jobs.deploy.environment.${field}`,
+        },
+      ]);
+  });
+
   it("refuses a name no environment can have", () => {
     expect(errorsOf(job("    environment: '..'\n")).map((e) => e.code)).toEqual(["invalid_value"]);
     expect(errorsOf(job(`    environment: ${"x".repeat(256)}\n`)).map((e) => e.code)).toEqual([

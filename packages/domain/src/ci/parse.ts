@@ -2076,7 +2076,19 @@ function readEnvironmentName(
   feature: string,
   fallback: number,
 ) {
-  if (refuseExpression(w, n, path, feature, fallback)) return undefined;
+  // Checked on the value an alias resolves to, which the walk hands over.
+  const literal = w.enter(n, path, fallback, (resolved) =>
+    isScalar(resolved) && hasExpression(resolved.value)
+      ? w.fail(
+          "expression_not_allowed",
+          feature,
+          path,
+          w.at(resolved, fallback),
+          noExpressions(feature),
+        )
+      : true,
+  );
+  if (!literal) return undefined;
   const text = readText(w, n, path, feature, fallback);
   if (!text) return undefined;
   if (!environmentName(text.value))
@@ -2115,9 +2127,12 @@ function readEnvironment(w: Walk, entry: Entry): JobEnvironment | undefined {
         url: (w2, e) => opt("url", readText(w2, e.value, e.path, `${ENVIRONMENT}.url`, e.offset)),
         deployment: (w2, e) => {
           const feature = `${ENVIRONMENT}.deployment`;
-          if (refuseExpression(w2, e.value, e.path, feature, e.offset)) return {};
           const value = readBoolean(w2, e.value, e.path, feature, e.offset);
-          return value?.kind === "literal" ? { deployment: value.value } : {};
+          if (value?.kind === "expression") {
+            w2.fail("expression_not_allowed", feature, e.path, value.at, noExpressions(feature));
+            return {};
+          }
+          return value ? { deployment: value.value } : {};
         },
       } satisfies Readers<typeof ENVIRONMENT, { name: Text; url: Text; deployment: boolean }>,
     );

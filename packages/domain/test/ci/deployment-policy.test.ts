@@ -39,6 +39,10 @@ describe("deploymentPatternMatches", () => {
     expect(deploymentPatternMatches("v[0-9]", "v7")).toBe(true);
     expect(deploymentPatternMatches("v[0-9]", "vx")).toBe(false);
     expect(deploymentPatternMatches("v[!0-9]", "vx")).toBe(true);
+    // A reversed range matches its two ends, as Ruby's `bracket` does.
+    expect(deploymentPatternMatches("release-[z-a]", "release-a")).toBe(true);
+    expect(deploymentPatternMatches("release-[z-a]", "release-z")).toBe(true);
+    expect(deploymentPatternMatches("release-[z-a]", "release-m")).toBe(false);
     expect(deploymentPatternMatches("v[^0-9]", "v7")).toBe(false);
     expect(deploymentPatternMatches("a[/]b", "a/b")).toBe(false);
     expect(deploymentPatternMatches("a\\*", "a*")).toBe(true);

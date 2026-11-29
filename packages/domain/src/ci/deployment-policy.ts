@@ -119,7 +119,9 @@ export function deploymentPatternMatches(pattern: string, ref: string): boolean 
               ? c !== "/"
               : token.kind === "class" &&
                 c !== "/" &&
-                token.ranges.some(([lo, hi]) => point >= lo && point <= hi) !== token.negated;
+                token.ranges.some(
+                  ([lo, hi]) => point === lo || point === hi || (point > lo && point < hi),
+                ) !== token.negated;
         if (fits) {
           next[at + 1] = 1;
           any = true;
