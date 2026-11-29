@@ -7,6 +7,7 @@ import checkout from "./expected/checkout.js";
 import containerAndServices from "./expected/container-and-services.js";
 import dispatchInputs from "./expected/dispatch-inputs.js";
 import dockerStep from "./expected/docker-step.js";
+import environment from "./expected/environment.js";
 import expressions from "./expected/expressions.js";
 import failureAndConditions from "./expected/failure-and-conditions.js";
 import jobFields from "./expected/job-fields.js";
@@ -34,6 +35,7 @@ export const CASES: readonly CorpusCase[] = [
   matrix,
   expressions,
   secretsAndVars,
+  environment,
   checkout,
   localAction,
   usesForgeAction,
