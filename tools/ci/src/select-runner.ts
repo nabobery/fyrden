@@ -19,6 +19,12 @@ export const RUNNER_PATHS: readonly string[] = [
   "packages/domain/src/ci/",
   "tools/ci/runner/",
   "packages/testing/src/ci-corpus/",
+  "apps/api/src/repos/run-logs.ts",
+  "apps/api/src/repos/runs.ts",
+  "apps/api/src/repos/pulls.ts",
+  "apps/api/src/repos/labels.ts",
+  "apps/api/src/ci/secrets-ops.ts",
+  "apps/api/src/accounts/org-repos.ts",
   "tools/ci/corpus/",
   "tools/ci/vitest.corpus.config.ts",
   // The suite decodes the runner's recorded log calls with this helper.
