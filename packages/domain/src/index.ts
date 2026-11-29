@@ -34,6 +34,7 @@ export * from "./pulls/suggestion.js";
 export * from "./releases/assets.js";
 export * from "./releases/releases.js";
 export * from "./repos/expiry.js";
+export * from "./repos/name.js";
 export * from "./rulesets/evaluate.js";
 export * from "./rulesets/ruleset.js";
 export * from "./rulesets/status-checks.js";

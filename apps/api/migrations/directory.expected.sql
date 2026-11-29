@@ -22,6 +22,16 @@ CREATE TABLE audit_segments (
   archived_at INTEGER
 ) STRICT;
 
+-- table ci_action_bindings
+CREATE TABLE ci_action_bindings (
+  consumer_repo_id TEXT NOT NULL,
+  owner TEXT NOT NULL COLLATE NOCASE,
+  name TEXT NOT NULL COLLATE NOCASE,
+  repo_id TEXT,
+  bound_at INTEGER NOT NULL,
+  PRIMARY KEY (consumer_repo_id, owner, name)
+) STRICT, WITHOUT ROWID;
+
 -- table ci_artifact_days
 CREATE TABLE ci_artifact_days (
   day INTEGER PRIMARY KEY CHECK (day >= 0),
