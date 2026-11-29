@@ -15,7 +15,7 @@ import { RUN_JOB } from "../src/do/run/engine.js";
 import { LOG_LATE_MS } from "../src/do/run/logs.js";
 import { jobTokenTask } from "../src/runner/job-tokens.js";
 import { Result } from "../src/runner/proto/messages.js";
-import { EPHEMERAL_REPORT_MS } from "../src/runner/registry.js";
+import { EPHEMERAL_REPORT_MS, refuseTask } from "../src/runner/registry.js";
 import { inRepo } from "./helpers/repo-git.js";
 import {
   connectError,
@@ -54,6 +54,7 @@ const tokenMappings = async (taskId: number) =>
   ).results;
 
 const MIN = 60_000;
+const DAY = 24 * 60 * MIN;
 const two = workflow(`${job("a")}\n${job("b")}`);
 
 type Run = Parameters<Parameters<typeof inRun>[1]>[0];
@@ -95,15 +96,25 @@ async function runningAndQueued(more: { ephemeral?: boolean } = {}) {
   return { f, runId, runner, task, token: jobTokenOf(task) };
 }
 
-/** Sets the run's clock to `t` and runs its due jobs, with `set` applied to the live object first. */
 async function drainAt(runId: string, t: number, set: (run: Run) => void = () => {}) {
   await at(runId, t);
   await inRun(runId, set);
   await drain(runId);
 }
 
-/** Pending rows and offers of run `runId` written straight to the directory: what many jobs leave. */
-async function seed(runId: string, accountId: string, runnerId: number, n: number) {
+const hex64 = () => crypto.randomUUID().replaceAll("-", "").repeat(2);
+
+/**
+ * Pending rows and offers of run `runId` written straight to the directory, as many jobs leave
+ * them; each offer has two job tokens of `principalId`, one revoked and one live.
+ */
+async function seed(
+  runId: string,
+  accountId: string,
+  runnerId: number,
+  principalId: string,
+  n: number,
+) {
   const statements: D1PreparedStatement[] = [];
   for (let i = 0; i < n; i++) {
     statements.push(
@@ -115,14 +126,31 @@ async function seed(runId: string, accountId: string, runnerId: number, n: numbe
         `INSERT INTO ci_tasks (run_id, job_id, task, runner_id, offered_version, created_at)
          VALUES (?, ?, ?, ?, 1, 0)`,
       ).bind(runId, 1000 + i, 1000 + i, runnerId),
-      env.DIRECTORY.prepare(
-        `INSERT INTO ci_job_tokens (token_id, task_id, created_at)
-         SELECT ?, id, 0 FROM ci_tasks WHERE run_id = ? AND job_id = ?`,
-      ).bind(`tok_${runId}_${i}`, runId, 1000 + i),
     );
+    for (const revoked of [1, null])
+      statements.push(
+        env.DIRECTORY.prepare(
+          `INSERT INTO tokens (id, token_hash, type, principal_id, expires_at, created_at, revoked_at)
+           VALUES (?, ?, 'job', ?, ?, 0, ?)`,
+        ).bind(`tok_${runId}_${i}_${revoked ?? 0}`, hex64(), principalId, T0 + DAY, revoked),
+        env.DIRECTORY.prepare(
+          `INSERT INTO ci_job_tokens (token_id, task_id, created_at)
+           SELECT ?, id, 0 FROM ci_tasks WHERE run_id = ? AND job_id = ?`,
+        ).bind(`tok_${runId}_${i}_${revoked ?? 0}`, runId, 1000 + i),
+      );
   }
-  await env.DIRECTORY.batch(statements);
+  for (let i = 0; i < statements.length; i += 500)
+    await env.DIRECTORY.batch(statements.slice(i, i + 500));
 }
+
+const liveTokens = async (runId: string) =>
+  (
+    await env.DIRECTORY.prepare(
+      "SELECT count(*) AS n FROM tokens WHERE id LIKE ? AND revoked_at IS NULL",
+    )
+      .bind(`tok_${runId}_%`)
+      .first<{ n: number }>()
+  )?.n;
 
 describe("an erased run's directory rows", () => {
   it("a retired run leaves no rows once the late window passes", async () => {
@@ -196,8 +224,9 @@ describe("an erased run's directory rows", () => {
   it("prunes more rows than a page over several bounded slices", async () => {
     const { f, runId, runner } = await runningAndQueued();
     const unrelated = uniqueId("run");
-    await seed(unrelated, f.org.id, runner.id, 3 * DIRECTORY_PRUNE_PAGE);
-    await seed(runId, f.org.id, runner.id, 2 * DIRECTORY_PRUNE_PAGE + 50);
+    await seed(unrelated, f.org.id, runner.id, f.owner.principalId, 3 * DIRECTORY_PRUNE_PAGE);
+    await seed(runId, f.org.id, runner.id, f.owner.principalId, 2 * DIRECTORY_PRUNE_PAGE + 50);
+    expect(await liveTokens(runId)).toBe(2 * DIRECTORY_PRUNE_PAGE + 50);
     expect(await runStub(runId).erase(f.repo.id)).toBe(true);
     const pages: DirectoryPrunePage[] = [];
     const record = (run: Run) => {
@@ -219,17 +248,65 @@ describe("an erased run's directory rows", () => {
       ["tasks", 51],
     ]);
     expect(await rowsOf(runId)).toEqual({ pending: 0, tasks: 0, tokens: 0 });
-    // Bounded by the page, whatever else the directory holds (measured: about 2,215 rows read and
-    // 208 written for a full page of offers, each with a token mapping).
+    // Bounded by the page, whatever else the directory holds (measured: about 3,300 rows read and
+    // 900 written for a full page of offers with two job tokens each; an offer has at most
+    // `MAX_JOB_TOKEN_MASKS` tokens, 8).
     for (const page of pages) {
-      expect(page.rowsWritten).toBeLessThanOrEqual(5 * DIRECTORY_PRUNE_PAGE);
-      expect(page.rowsRead).toBeLessThanOrEqual(25 * DIRECTORY_PRUNE_PAGE);
+      expect(page.rowsWritten).toBeLessThanOrEqual(10 * DIRECTORY_PRUNE_PAGE);
+      expect(page.rowsRead).toBeLessThanOrEqual(40 * DIRECTORY_PRUNE_PAGE);
     }
     expect(await left(runId)).toEqual({ jobs: [], alarm: null });
     expect(await rowsOf(unrelated)).toMatchObject({
       pending: 3 * DIRECTORY_PRUNE_PAGE,
       tasks: 3 * DIRECTORY_PRUNE_PAGE,
     });
+    expect(await liveTokens(runId)).toBe(0);
+    expect(await liveTokens(unrelated)).toBe(3 * DIRECTORY_PRUNE_PAGE);
+    const audited = await env.DIRECTORY.prepare(
+      "SELECT count(*) AS n FROM audit_log WHERE action = 'token.revoke' AND target_id LIKE ?",
+    )
+      .bind(`tok_${runId}_%`)
+      .first<{ n: number }>();
+    expect(audited?.n).toBe(2 * DIRECTORY_PRUNE_PAGE + 50);
+  });
+
+  it("withdraws, once the late window has passed, a pending row published after the first pass", async () => {
+    const { f, runId } = await runningAndQueued();
+    expect(await runStub(runId).erase(f.repo.id)).toBe(true);
+    await drainAt(runId, T0);
+    expect((await rowsOf(runId)).pending).toBe(0);
+    // A dispatch write that was in flight at the erasure lands after the first pass.
+    await env.DIRECTORY.prepare(
+      `INSERT INTO ci_pending_jobs (account_id, run_id, job_id, attempt, labels, queued_at)
+       VALUES (?, ?, 99, 1, '["x"]', 0)`,
+    )
+      .bind(f.org.id, runId)
+      .run();
+    const pages: DirectoryPrunePage[] = [];
+    await drainAt(runId, T0 + LOG_LATE_MS, (run) => {
+      run.hooks.afterDirectoryPrune = (page) => void pages.push(page);
+    });
+    expect(pages.map((p) => [p.phase, p.deleted])).toEqual([
+      ["late_pending", 1],
+      ["tasks", 1],
+    ]);
+    expect(await rowsOf(runId)).toEqual({ pending: 0, tasks: 0, tokens: 0 });
+  });
+
+  it("answers a runner cancelled within the late window after a re-offer of its task was refused", async () => {
+    const { f, runId, runner, task } = await runningAndQueued();
+    expect(await runStub(runId).erase(f.repo.id)).toBe(true);
+    const [offer] = await tasksOfRun(runId);
+    // What an overlapping FetchTask's re-offer of the assigned task records when the run refuses it.
+    await refuseTask(env.DIRECTORY, {
+      taskId: task.id,
+      code: "run_not_found",
+      runId,
+      jobId: offer?.job_id ?? 0,
+      now: T0,
+    });
+    expect((await tasksOfRun(runId))[0]?.superseded_at).toBeNull();
+    expect((await updateTask(runner, task.id)).state?.result).toBe(Result.CANCELLED);
   });
 
   it("prunes at once through the retirement seam, even while waiting for the late window", async () => {
@@ -244,7 +321,7 @@ describe("an erased run's directory rows", () => {
 
   it("keeps the prune owed through failures, without end, and finishes on a retry", async () => {
     const { f, runId, runner, task } = await runningAndQueued();
-    await seed(runId, f.org.id, runner.id, DIRECTORY_PRUNE_PAGE + 1);
+    await seed(runId, f.org.id, runner.id, f.owner.principalId, DIRECTORY_PRUNE_PAGE + 1);
     expect(await runStub(runId).erase(f.repo.id)).toBe(true);
     await drainAt(runId, T0);
     const sweep = await inRun(runId, (run) => run.policy.sweepMs);

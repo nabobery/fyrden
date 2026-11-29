@@ -965,7 +965,9 @@ export async function claimPending(
  * Records that the run refused task `taskId`: ended when its task had
  * finished, unless the offer was given up unrecorded (a later call of it
  * queues its job again, so it must not be failed), superseded otherwise; for
- * an erased run, its pending row goes too (the run will never withdraw it).
+ * an erased run, its pending row goes too (the run will never withdraw it),
+ * and an offer already assigned is left as it is, so its runner's reports
+ * still reach the run and are answered cancelled until the run's prune.
  * An ephemeral runner assigned a task that is over ends here: an erased run,
  * which also answers so, never ends it.
  */
@@ -981,7 +983,11 @@ export async function refuseTask(
     db
       .prepare(
         `UPDATE ci_tasks SET ${column} = COALESCE(${column}, ?) WHERE id = ?${
-          ends ? " AND (superseded_at IS NULL OR task IS NOT NULL)" : ""
+          ends
+            ? " AND (superseded_at IS NULL OR task IS NOT NULL)"
+            : refused.code === "run_not_found"
+              ? " AND task IS NULL"
+              : ""
         }`,
       )
       .bind(refused.now, refused.taskId),
