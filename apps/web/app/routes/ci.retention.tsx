@@ -93,6 +93,7 @@ export default function RetentionSettings({ loaderData }: Route.ComponentProps) 
           <label htmlFor="days">Days</label>
           <input
             id="days"
+            key={`${retention.inherited}:${retention.days}`}
             name="days"
             type="number"
             inputMode="numeric"

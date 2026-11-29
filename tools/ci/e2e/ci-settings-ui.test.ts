@@ -489,6 +489,11 @@ describe("run retention", () => {
     }
 
     await visit(page, `${settings()}/actions`);
+    await page.getByLabel("Days").fill("30");
+    await page.getByRole("button", { name: "Save retention" }).click();
+    await see(page.getByRole("status")).toHaveText("Saved: new runs are kept 30 days.");
+    // The same page, not reloaded, with the field edited again before clearing.
+    await page.getByLabel("Days").fill("33");
     await page.getByRole("button", { name: "Use the deployment's value" }).click();
     await see(page.getByRole("status")).toHaveText(
       "Cleared: new runs take the inherited retention.",

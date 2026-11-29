@@ -48,7 +48,7 @@ const Days = z
 
 const APPLIES =
   "A value applies to runs created after it is set: a run keeps the value it was created under, and the deployment's `FYRDEN_CI_RUN_RETENTION_DAYS` caps every run, whenever it changes. A value above a ceiling lowered since is kept and clamped where it is used.";
-const RANGE = `422 \`invalid_retention\`, naming the maximum, below ${MIN_RETENTION_DAYS} or above \`maximum_allowed_days\` (GitHub allows 1 to 90 days for public repositories; Fyrden's range is the same for every repository).`;
+const RANGE = `422 \`invalid_retention\`, naming the maximum, below ${MIN_RETENTION_DAYS} or above \`maximum_allowed_days\` (GitHub allows 1 to 90 days for public repositories; Fyrden's range is the same for every repository). A value that is not a whole number is 422 \`invalid_input\`.`;
 const ADMIN = "Repository administrators only.";
 const OWNER =
   "Organization owners only. A user's namespace has no account-wide value: its handle answers 404 `not_an_org`.";
