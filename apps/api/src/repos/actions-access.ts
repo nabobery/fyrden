@@ -141,14 +141,21 @@ export async function listRepoActionBindingsOperation(
     db
       .prepare(
         `SELECT b.owner, b.name, b.bound_at, b.repo_id IS NULL AS github,
-           CASE WHEN r.owner_id = ?2 AND r.state = 'active' THEN r.id END AS repo_id
+           CASE WHEN r.owner_id = ?2 AND r.state = 'active'
+             AND NOT EXISTS (SELECT 1 FROM repo_transfers t
+               WHERE t.repo_id = r.id AND t.step NOT IN ('done', 'failed'))
+             AND o.handle = b.owner COLLATE NOCASE AND r.name = b.name COLLATE NOCASE
+             AND (r.id = ?1 OR (r.actions_access = 'user' AND o.type = 'user')
+               OR (r.actions_access = 'organization' AND o.type = 'org'))
+           THEN r.id END AS repo_id
          FROM ci_action_bindings b LEFT JOIN repos r ON r.id = b.repo_id
+           LEFT JOIN principals o ON o.id = r.owner_id
          WHERE b.consumer_repo_id = ?1 ORDER BY b.owner, b.name`,
       )
       .bind(entry.id, entry.ownerId),
   ]);
   if (!repo?.results[0]) throw notFound(input.owner, input.repo);
-  // Security: a repository no longer in this account is not named by its id.
+  // Security: only a repository the consumer's runs would use is named by its id.
   const bindings = (
     (rows?.results ?? []) as {
       owner: string;

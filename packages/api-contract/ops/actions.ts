@@ -936,7 +936,7 @@ const ActionBinding = z.object({
   source: z
     .enum(["github", "forge", "unavailable"])
     .describe(
-      "`github`: github.com; `forge`: the repository `repository_id` of this account on this forge; `unavailable`: a repository that is no longer in this account or no longer exists, so jobs using the pair fail until the binding is cleared.",
+      "`github`: github.com; `forge`: the repository `repository_id` of this account on this forge; `unavailable`: the bound repository is no longer usable by this repository's runs (renamed, moved to another account, being transferred, deleted, or no longer shared with it), so jobs using the pair fail while it stays so; clearing the binding lets the next run bind the pair again.",
     ),
   repository_id: z
     .string()

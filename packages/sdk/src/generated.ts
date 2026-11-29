@@ -1969,7 +1969,7 @@ export type ReposActionsBindingsListOutput = {
     owner: string;
     /** The action's repository name as first bound. */
     name: string;
-    /** `github`: github.com; `forge`: the repository `repository_id` of this account on this forge; `unavailable`: a repository that is no longer in this account or no longer exists, so jobs using the pair fail until the binding is cleared. */
+    /** `github`: github.com; `forge`: the repository `repository_id` of this account on this forge; `unavailable`: the bound repository is no longer usable by this repository's runs (renamed, moved to another account, being transferred, deleted, or no longer shared with it), so jobs using the pair fail while it stays so; clearing the binding lets the next run bind the pair again. */
     source: "github" | "forge" | "unavailable";
     /** The bound repository's id, for `forge` only; null otherwise. */
     repository_id: string | null;

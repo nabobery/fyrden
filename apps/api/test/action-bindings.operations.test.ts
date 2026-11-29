@@ -47,7 +47,7 @@ describe("repos.actions.bindings", () => {
       body: { total_count: 0, bindings: [] },
     });
     await bind(f.repo.id, "actions", "checkout", null, 7);
-    await bind(f.repo.id, f.org.login, "tools", f.repo.id, 9);
+    await bind(f.repo.id, f.org.login, f.repo.name, f.repo.id, 9);
     await bind(uniqueId("rep"), "actions", "setup-node", null);
     expect(await json(api("GET", path(f), f.owner.token))).toEqual({
       status: 200,
@@ -63,7 +63,7 @@ describe("repos.actions.bindings", () => {
           },
           {
             owner: f.org.login,
-            name: "tools",
+            name: f.repo.name,
             source: "forge",
             repository_id: f.repo.id,
             bound_at: 9,
@@ -71,6 +71,42 @@ describe("repos.actions.bindings", () => {
         ].sort((a, b) => (a.owner < b.owner ? -1 : 1)),
       },
     });
+  });
+
+  it("lists a binding as unavailable exactly when its jobs would fail", async () => {
+    const f = await orgRepo();
+    const shared = await siblingRepo(f);
+    const unshared = await siblingRepo(f);
+    const renamed = await siblingRepo(f);
+    const share = await api(
+      "PUT",
+      `/repos/${f.org.login}/${shared.repo.name}/actions/permissions/access`,
+      f.owner.token,
+      { access_level: "organization" },
+    );
+    expect(share.status).toBe(204);
+    await bind(f.repo.id, f.org.login, shared.repo.name, shared.repo.id, 1);
+    await bind(f.repo.id, f.org.login, unshared.repo.name, unshared.repo.id, 2);
+    await bind(f.repo.id, f.org.login, renamed.repo.name, renamed.repo.id, 3);
+    const rename = await api("PATCH", `/repos/${f.org.login}/${renamed.repo.name}`, f.owner.token, {
+      name: uniqueId("moved"),
+    });
+    expect(rename.status).toBe(200);
+    const listed = await json<{
+      bindings: { name: string; source: string; repository_id: string | null }[];
+    }>(api("GET", path(f), f.owner.token));
+    const byName = new Map(listed.body.bindings.map((b) => [b.name, b]));
+    expect(
+      byName.get(shared.repo.name.toLowerCase()) ?? byName.get(shared.repo.name),
+    ).toMatchObject({
+      source: "forge",
+      repository_id: shared.repo.id,
+    });
+    for (const gone of [unshared, renamed])
+      expect(byName.get(gone.repo.name.toLowerCase()) ?? byName.get(gone.repo.name)).toMatchObject({
+        source: "unavailable",
+        repository_id: null,
+      });
   });
 
   it("names no deleted repository a binding holds", async () => {
