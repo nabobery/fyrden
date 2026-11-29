@@ -596,6 +596,31 @@ describe("parseWorkflow: action references", () => {
   });
 
   it.each([
+    "https://github.com/actions/checkout@v4",
+    "github.com/actions/checkout@v4",
+    `HTTPS://GitHub.COM/o/r/sub/dir@${"c".repeat(40)}`,
+    "http://github.com/o/r@v1",
+  ])("tells %j to drop github.com and write the short form, quoting none of it", (reference) => {
+    const message = refusalOf(reference);
+    expect(message).toMatch(
+      /drop `https:\/\/github\.com\/` and write the short form `owner\/repo\[\/path\]@ref`/,
+    );
+    expect(message).not.toMatch(/checkout|sub\/dir|\bo\/r\b|v4|ccc/i);
+  });
+
+  it.each([
+    "https://user:token@github.com/o/r@v1",
+    "https://github.company.example/o/r@v1",
+    "https://notgithub.com/o/r@v1",
+    "git.example.org/octo/action@v1",
+  ])("gives %j the host refusal without the github.com hint", (reference) => {
+    const message = refusalOf(reference);
+    expect(message).toMatch(/names a host/);
+    expect(message).not.toMatch(/drop `https:/);
+    expect(message).not.toMatch(/user|token|company|notgithub|example/);
+  });
+
+  it.each([
     "other:octo/action@v1",
     "other:octo/action/../x@v1",
     "SELF:octo/action@v1",
