@@ -118,6 +118,8 @@ const CASES: Record<
     expected: { status: 404, code: "secret_not_found" },
   },
   "repos.actions.organization_secrets.list": { input: {}, expected: { status: 200 } },
+  "repos.actions.access.get": { input: {}, expected: { status: 200 } },
+  "repos.actions.access.set": { input: { access_level: "none" }, expected: { status: 204 } },
   "repos.actions.variables.list": { input: {}, expected: { status: 200 } },
   "repos.actions.variables.create": {
     input: { name: "CHECKED", value: "checked" },

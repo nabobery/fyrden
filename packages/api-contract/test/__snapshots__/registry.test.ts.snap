@@ -2542,6 +2542,7 @@ exports[`generated artifacts > produces the OpenAPI document for the whole regis
                         "pull_requests:write",
                         "issues:read",
                         "issues:write",
+                        "administration:read",
                         "administration:write",
                         "repository_hooks:read",
                         "repository_hooks:write",
@@ -3514,6 +3515,7 @@ exports[`generated artifacts > produces the OpenAPI document for the whole regis
                         "pull_requests:write",
                         "issues:read",
                         "issues:write",
+                        "administration:read",
                         "administration:write",
                         "repository_hooks:read",
                         "repository_hooks:write",
@@ -4923,6 +4925,7 @@ exports[`generated artifacts > produces the OpenAPI document for the whole regis
                         "pull_requests:write",
                         "issues:read",
                         "issues:write",
+                        "administration:read",
                         "administration:write",
                         "repository_hooks:read",
                         "repository_hooks:write",
@@ -11534,6 +11537,163 @@ exports[`generated artifacts > produces the OpenAPI document for the whole regis
           "user",
           "agent",
         ],
+      },
+    },
+    "/repos/{owner}/{repo}/actions/permissions/access": {
+      "get": {
+        "description": "The level of access GitHub names for workflows outside the repository: which other repositories of the same owner may use its actions and reusable workflows. Fyrden stores it, but does not resolve actions from this forge yet: every \`uses: owner/repo@ref\` is still fetched from github.com. A transfer resets it to \`none\`. Repository administrators only. Takes the \`administration:read\` permission.",
+        "operationId": "repos.actions.access.get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "owner",
+            "required": true,
+            "schema": {
+              "description": "The owner's handle.",
+              "maxLength": 39,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$",
+              "type": "string",
+            },
+          },
+          {
+            "in": "path",
+            "name": "repo",
+            "required": true,
+            "schema": {
+              "description": "The repository's name.",
+              "pattern": "^(?!\\.{1,2}$)(?!.*\\.[Gg][Ii][Tt]$)[A-Za-z0-9._-]{1,100}$",
+              "type": "string",
+            },
+          },
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "access_level": {
+                      "description": "\`none\`: only the repository itself; \`user\`: the owning user's repositories; \`organization\`: the organization's repositories. \`user\` fits only a user's repository and \`organization\` only an organization's. GitHub's \`enterprise\` does not exist on Fyrden.",
+                      "enum": [
+                        "none",
+                        "user",
+                        "organization",
+                      ],
+                      "type": "string",
+                    },
+                  },
+                  "required": [
+                    "access_level",
+                  ],
+                  "type": "object",
+                },
+              },
+            },
+            "description": "OK",
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem",
+                },
+              },
+            },
+            "description": "Error",
+          },
+        },
+        "security": [
+          {
+            "bearer": [],
+          },
+        ],
+        "summary": "Get the level of access for workflows outside of the repository",
+        "x-fyrden-permission": "administration:read",
+        "x-fyrden-principals": [
+          "user",
+          "agent",
+        ],
+      },
+      "put": {
+        "description": "The level of access GitHub names for workflows outside the repository: which other repositories of the same owner may use its actions and reusable workflows. Fyrden stores it, but does not resolve actions from this forge yet: every \`uses: owner/repo@ref\` is still fetched from github.com. A transfer resets it to \`none\`. Repository administrators only. 422 \`invalid_access_level\` when the level does not fit the owner; 409 \`repo_transferring\` while a transfer moves the repository. Takes the \`administration:write\` permission.",
+        "operationId": "repos.actions.access.set",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "owner",
+            "required": true,
+            "schema": {
+              "description": "The owner's handle.",
+              "maxLength": 39,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$",
+              "type": "string",
+            },
+          },
+          {
+            "in": "path",
+            "name": "repo",
+            "required": true,
+            "schema": {
+              "description": "The repository's name.",
+              "pattern": "^(?!\\.{1,2}$)(?!.*\\.[Gg][Ii][Tt]$)[A-Za-z0-9._-]{1,100}$",
+              "type": "string",
+            },
+          },
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "access_level": {
+                    "description": "\`none\`: only the repository itself; \`user\`: the owning user's repositories; \`organization\`: the organization's repositories. \`user\` fits only a user's repository and \`organization\` only an organization's. GitHub's \`enterprise\` does not exist on Fyrden.",
+                    "enum": [
+                      "none",
+                      "user",
+                      "organization",
+                    ],
+                    "type": "string",
+                  },
+                },
+                "required": [
+                  "access_level",
+                ],
+                "type": "object",
+              },
+            },
+          },
+          "required": true,
+        },
+        "responses": {
+          "204": {
+            "description": "No Content",
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem",
+                },
+              },
+            },
+            "description": "Error",
+          },
+        },
+        "security": [
+          {
+            "bearer": [],
+          },
+        ],
+        "summary": "Set the level of access for workflows outside of the repository",
+        "x-fyrden-permission": "administration:write",
+        "x-fyrden-principals": [
+          "user",
+          "agent",
+        ],
+        "x-idempotency": "Idempotency-Key header",
       },
     },
     "/repos/{owner}/{repo}/actions/runs": {
@@ -53755,6 +53915,7 @@ exports[`generated artifacts > produces the OpenAPI document for the whole regis
                         "pull_requests:write",
                         "issues:read",
                         "issues:write",
+                        "administration:read",
                         "administration:write",
                         "repository_hooks:read",
                         "repository_hooks:write",

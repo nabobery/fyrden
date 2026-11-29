@@ -571,7 +571,8 @@ export const actChain = (act: readonly string[] | undefined): string | null =>
 export const NOT_TRANSFERRING = `NOT EXISTS (SELECT 1 FROM repo_transfers
   WHERE repo_transfers.repo_id = repos.id AND repo_transfers.step NOT IN ('done', 'failed'))`;
 
-const TRANSFERRING = `SELECT EXISTS (SELECT 1 FROM repo_transfers
+/** Bound to the repository's id as ?1: whether a transfer is moving it. */
+export const TRANSFERRING = `SELECT EXISTS (SELECT 1 FROM repo_transfers
   WHERE repo_id = ?1 AND step NOT IN ('done', 'failed')) AS transferring`;
 
 /**

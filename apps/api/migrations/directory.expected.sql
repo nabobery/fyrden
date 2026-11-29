@@ -760,7 +760,8 @@ CREATE TABLE repos (
   expires_at INTEGER,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
-, name_gen INTEGER NOT NULL DEFAULT 0, parent_id TEXT, is_template INTEGER NOT NULL DEFAULT 0 CHECK (is_template IN (0, 1)), generating_since INTEGER, created_by TEXT) STRICT;
+, name_gen INTEGER NOT NULL DEFAULT 0, parent_id TEXT, is_template INTEGER NOT NULL DEFAULT 0 CHECK (is_template IN (0, 1)), generating_since INTEGER, created_by TEXT, actions_access TEXT NOT NULL DEFAULT 'none'
+  CHECK (actions_access IN ('none', 'user', 'organization'))) STRICT;
 
 -- table revocation_targets
 CREATE TABLE revocation_targets (

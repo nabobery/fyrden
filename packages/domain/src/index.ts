@@ -2,6 +2,7 @@ export * from "./authz/evaluate.js";
 export * from "./authz/permissions.js";
 export * from "./authz/roles.js";
 export * from "./checks/checks.js";
+export * from "./ci/actions-access.js";
 export * from "./ci/runner-access.js";
 export * from "./ci/secret-names.js";
 export * from "./ci/secret-precedence.js";
