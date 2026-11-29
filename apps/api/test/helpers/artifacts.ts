@@ -63,7 +63,7 @@ export async function countR2(runId: string): Promise<{ calls: R2Call[]; faults:
         if (prop === "createMultipartUpload")
           return async (key: string, options?: R2MultipartOptions) => {
             calls.push({ op: "create", key });
-            faults.create?.();
+            await faults.create?.();
             return target.createMultipartUpload(key, options);
           };
         if (prop === "resumeMultipartUpload")

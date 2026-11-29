@@ -21,7 +21,7 @@ import {
   testDay,
   uploaded,
 } from "./helpers/artifacts.js";
-import { job, workflow } from "./helpers/runs.js";
+import { drain, job, workflow } from "./helpers/runs.js";
 
 const DAY = 86_400_000;
 
@@ -395,19 +395,25 @@ describe("an attempt's 500 live artifacts", () => {
 
   async function unfinishedRows(
     runId: string,
-    rows: readonly { readonly jobId: number; readonly task: number; readonly count: number }[],
+    rows: readonly {
+      readonly jobId: number;
+      readonly task: number;
+      readonly count: number;
+      readonly attempt?: number;
+    }[],
   ) {
     await inRun(runId, (run) => {
       const sql = storageOf(run).sql;
       const now = run.context.now();
       let id = 1_000;
-      for (const { jobId, task, count } of rows)
+      for (const { jobId, task, count, attempt = 1 } of rows) {
         for (let i = 0; i < count; i++, id++)
           sql.exec(
             `INSERT INTO ci_artifacts (id, attempt, job_id, task, name, state, r2_key, version,
                created_at, expires_at)
-             VALUES (?, 1, ?, ?, ?, 'creating', ?, 7, ?, ?)`,
+             VALUES (?, ?, ?, ?, ?, 'creating', ?, 7, ?, ?)`,
             id,
+            attempt,
             jobId,
             task,
             `held-${id}`,
@@ -415,10 +421,95 @@ describe("an attempt's 500 live artifacts", () => {
             now,
             now + 30 * DAY,
           );
+        sql.exec(
+          `INSERT INTO ci_artifact_attempts (attempt, live) VALUES (?, ?)
+           ON CONFLICT (attempt) DO UPDATE SET live = live + excluded.live`,
+          attempt,
+          count,
+        );
+      }
       sql.exec("UPDATE runs SET next_artifact = ?", id);
-      sql.exec("INSERT INTO ci_artifact_attempts (attempt, live) VALUES (1, 500)");
     });
   }
+
+  async function secondAttempt() {
+    const { f, runId, caller } = await artifactRun(workflow(`${job("a")}\n${job("b")}`));
+    const first = { a: caller, b: await callerOf(runId, "b") };
+    await finishTask(runId, first.a);
+    await finishTask(runId, first.b);
+    await drain(runId);
+    expect(await runStub(runId).rerun(f.owner.principalId)).toMatchObject({ ok: true, attempt: 2 });
+    await drain(runId);
+    const second = { a: await callerOf(runId, "a", 2), b: await callerOf(runId, "b", 2) };
+    expect(second.a.attempt).toBe(2);
+    return { runId, first, second };
+  }
+
+  const stateCounts = (runId: string, attempt: number) =>
+    inRun(runId, (run) =>
+      storageOf(run)
+        .sql.exec(
+          "SELECT state, count(*) AS n FROM ci_artifacts WHERE attempt = ? GROUP BY state ORDER BY state",
+          attempt,
+        )
+        .toArray(),
+    );
+
+  const liveOf = (runId: string, attempt: number) =>
+    inRun(runId, (run) =>
+      storageOf(run)
+        .sql.exec("SELECT live FROM ci_artifact_attempts WHERE attempt = ?", attempt)
+        .one(),
+    );
+
+  it("of a second attempt, held by its live uploads, refuse a Create without charge and leave the first attempt's dead uploads", async () => {
+    const { runId, first, second } = await secondAttempt();
+    await unfinishedRows(runId, [
+      { jobId: first.b.jobId, task: first.b.task, count: 3, attempt: 1 },
+      { jobId: second.b.jobId, task: second.b.task, count: 500, attempt: 2 },
+    ]);
+    onFree();
+    await clocks(runId, testDay(33) * DAY + 1_000);
+    await inRun(runId, (run) => storageOf(run).sql.exec("DELETE FROM ci_artifact_credit"));
+    const refused = await rowsUsed(runId, () =>
+      runStub(runId).artifactCreate(second.a, { name: "fresh", version: 7 }),
+    );
+    expect(refused.result).toEqual({ ok: false, code: "too_many" });
+    expect(refused.read).toBeLessThanOrEqual(15);
+    expect(refused.written).toBe(0);
+    expect(
+      await inRun(runId, (run) =>
+        storageOf(run).sql.exec("SELECT count(*) AS n FROM ci_artifact_credit").one(),
+      ),
+    ).toEqual({ n: 0 });
+    expect(await stateCounts(runId, 1)).toEqual([{ state: "creating", n: 3 }]);
+    expect(await liveOf(runId, 1)).toEqual({ live: 3 });
+  });
+
+  it("of a second attempt, held by its own dead task's uploads, admit a Create past the first attempt's dead uploads", async () => {
+    const { runId, first, second } = await secondAttempt();
+    expect(first.b.task).toBeLessThan(second.b.task);
+    await unfinishedRows(runId, [
+      { jobId: first.b.jobId, task: first.b.task, count: 3, attempt: 1 },
+      { jobId: second.b.jobId, task: second.b.task, count: 500, attempt: 2 },
+    ]);
+    await finishTask(runId, second.b);
+    onFree();
+    await clocks(runId, testDay(34) * DAY + 1_000);
+    await inRun(runId, (run) => storageOf(run).sql.exec("DELETE FROM ci_artifact_credit"));
+    const admitted = await rowsUsed(runId, () =>
+      runStub(runId).artifactCreate(second.a, { name: "fresh", version: 7 }),
+    );
+    expect(admitted.result).toMatchObject({ ok: true });
+    expect(admitted.read).toBeLessThanOrEqual(50);
+    expect(admitted.written).toBeLessThanOrEqual(40);
+    expect(await stateCounts(runId, 1)).toEqual([{ state: "creating", n: 3 }]);
+    expect(await stateCounts(runId, 2)).toEqual([
+      { state: "creating", n: 499 },
+      { state: "failed", n: 1 },
+      { state: "uploading", n: 1 },
+    ]);
+  });
 
   it("behind five live uploads, a Create at the cap is refused without charge until their task ends", async () => {
     const { runId, caller } = await artifactRun(workflow(`${job("a")}\n${job("b")}\n${job("c")}`));

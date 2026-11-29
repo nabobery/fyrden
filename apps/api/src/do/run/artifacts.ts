@@ -270,6 +270,8 @@ export type ArtifactReadAnswer =
 export interface ArtifactHooks {
   /** Before a call asks the directory for a grant. */
   beforeArtifactGrant?: (pool: ArtifactPool) => Promise<void> | void;
+  /** Before a Create on Free reads the storage total from the directory. */
+  beforeArtifactStorageTotal?: () => Promise<void> | void;
   /** After the directory answered a grant, before the run merges it. */
   afterArtifactGrant?: (pool: ArtifactPool, grant: ArtifactGrant) => Promise<void> | void;
   /** After an assembly's intent, before `complete` (or an empty upload's abort). */
@@ -346,6 +348,10 @@ export function validArtifactName(name: unknown): name is string {
     !NAME_FORBIDDEN.test(name)
   );
 }
+
+type CreateReplay =
+  | { readonly answer: Extract<ArtifactCreateAnswer, { ok: true }> }
+  | { readonly creating: number };
 
 export class RunArtifacts {
   readonly #creating = new Map<number, Promise<ArtifactCreateAnswer>>();
@@ -642,7 +648,7 @@ export class RunArtifacts {
     // At the cap only a dead task's upload frees a slot, so the call is admitted (and charged)
     // only when one is within reach.
     const atCap = this.#atCap(caller.attempt, input.name);
-    const candidate = atCap ? this.#deadCandidate() : undefined;
+    const candidate = atCap ? this.#deadCandidate(caller.attempt) : undefined;
     if (atCap && candidate === undefined) return { ok: false, code: "too_many" };
 
     const admitted = await this.#admit("upload", ARTIFACT_UNITS.create);
@@ -654,28 +660,15 @@ export class RunArtifacts {
     const replay = this.host.tx(() => {
       if (!this.#callerLive(caller)) return { code: "unauthenticated" } as const;
       const row = this.#liveByName(caller.attempt, input.name);
-      if (
-        !row ||
-        row.task !== caller.task ||
-        row.job_id !== caller.jobId ||
-        row.version !== input.version ||
-        this.#expired(row)
-      )
-        return undefined;
-      if (row.state === "uploading" && row.upload_id !== null)
-        return {
-          answer: { ok: true, id: row.id, uploadId: row.upload_id, expiresAt: row.expires_at },
-        } as const;
-      if (row.state === "creating") return { creating: row.id } as const;
-      return undefined;
+      return row && this.#replayOf(row, caller, input.version);
     });
     if (replay && "code" in replay) return { ok: false, code: replay.code };
-    if (replay && "answer" in replay) return replay.answer;
-    if (replay && "creating" in replay) return this.#multipart(replay.creating, caller);
+    if (replay) return this.#replayed(replay, caller);
 
     if (!this.#paid()) {
       let total: number;
       try {
+        await this.host.hooks.beforeArtifactStorageTotal?.();
         this.host.metrics.count("d1.query", { db: "directory", op: "ci_artifact_storage_total" });
         total = await artifactStorageTotal(this.host.db());
       } catch (error) {
@@ -699,6 +692,8 @@ export class RunArtifacts {
       let reclaimed: number | undefined;
       const existing = this.#liveByName(caller.attempt, input.name);
       if (existing) {
+        const replay = this.#replayOf(existing, caller, input.version);
+        if (replay) return replay;
         const unfinished = existing.state !== "sealed";
         const reclaimable = this.#expired(existing) || (unfinished && !this.#rowLive(existing));
         if (!reclaimable) return { code: "already_exists" } as const;
@@ -748,7 +743,29 @@ export class RunArtifacts {
       return { id, reclaimed, inserted } as const;
     });
     if ("code" in made) return { ok: false, code: made.code };
+    if ("answer" in made || "creating" in made) return this.#replayed(made, caller);
     return this.#multipart(made.id, caller, made.inserted, made.reclaimed);
+  }
+
+  #replayOf(row: ArtifactRow, caller: ArtifactCaller, version: number): CreateReplay | undefined {
+    if (
+      row.task !== caller.task ||
+      row.job_id !== caller.jobId ||
+      row.version !== version ||
+      this.#expired(row)
+    )
+      return undefined;
+    if (row.state === "uploading" && row.upload_id !== null)
+      return {
+        answer: { ok: true, id: row.id, uploadId: row.upload_id, expiresAt: row.expires_at },
+      };
+    if (row.state === "creating") return { creating: row.id };
+    return undefined;
+  }
+
+  #replayed(replay: CreateReplay, caller: ArtifactCaller): Promise<ArtifactCreateAnswer> {
+    if ("answer" in replay) return Promise.resolve(replay.answer);
+    return this.#multipart(replay.creating, caller);
   }
 
   #atCap(attempt: number, name: string): boolean {
@@ -1600,17 +1617,19 @@ export class RunArtifacts {
     await this.#reclaimDead();
   }
 
-  #deadCandidate(): number | undefined {
+  #deadCandidate(attempt?: number): number | undefined {
     // Not live, as runsTask has it: no instance, another task, or not in progress or cancelling.
     const [first] = this.#rows<{ id: number }>(
       `SELECT c.id FROM (
-         SELECT id, task, job_id FROM ci_artifacts INDEXED BY ci_artifacts_unfinished
-         WHERE state IN ${UNFINISHED} ORDER BY task LIMIT ${OWED_CANDIDATES}
+         SELECT id, attempt, task, job_id FROM ci_artifacts INDEXED BY ci_artifacts_unfinished
+         WHERE ${attempt === undefined ? "" : "attempt = ? AND "}state IN ${UNFINISHED}
+         ORDER BY attempt, task LIMIT ${OWED_CANDIDATES}
        ) AS c
        LEFT JOIN run_instances AS i ON i.job_id = c.job_id
        WHERE i.job_id IS NULL OR i.task IS NOT c.task
          OR i.status NOT IN ('in_progress', 'cancelling')
-       ORDER BY c.task LIMIT 1`,
+       ORDER BY c.attempt, c.task LIMIT 1`,
+      ...(attempt === undefined ? [] : [attempt]),
     );
     return first?.id;
   }

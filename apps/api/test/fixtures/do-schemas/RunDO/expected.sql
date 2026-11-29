@@ -3,7 +3,7 @@ CREATE INDEX ci_artifacts_cleanup ON ci_artifacts (cleanup_tried, id)
 CREATE UNIQUE INDEX ci_artifacts_name ON ci_artifacts (attempt, name)
         WHERE state IN ('creating', 'uploading', 'assembling', 'assembled', 'sealed');
 CREATE INDEX ci_artifacts_sealed ON ci_artifacts (attempt, id) WHERE state = 'sealed';
-CREATE INDEX ci_artifacts_unfinished ON ci_artifacts (task, job_id)
+CREATE INDEX ci_artifacts_unfinished ON ci_artifacts (attempt, task, job_id)
         WHERE state IN ('creating', 'uploading', 'assembling', 'assembled');
 CREATE INDEX ci_log_tickets_expiry ON ci_log_tickets (expires_at);
 CREATE INDEX ci_tasks_task ON ci_tasks (task);

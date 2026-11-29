@@ -549,7 +549,7 @@ export const runSchema: readonly DoMigration[] = [
         WHERE state IN ('creating', 'uploading', 'assembling', 'assembled', 'sealed');
       CREATE INDEX ci_artifacts_cleanup ON ci_artifacts (cleanup_tried, id)
         WHERE cleanup IS NOT NULL;
-      CREATE INDEX ci_artifacts_unfinished ON ci_artifacts (task, job_id)
+      CREATE INDEX ci_artifacts_unfinished ON ci_artifacts (attempt, task, job_id)
         WHERE state IN ('creating', 'uploading', 'assembling', 'assembled');
       CREATE INDEX ci_artifacts_sealed ON ci_artifacts (attempt, id) WHERE state = 'sealed';
       CREATE TABLE ci_artifact_attempts (

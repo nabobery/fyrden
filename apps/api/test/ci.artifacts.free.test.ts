@@ -390,3 +390,52 @@ describe("a Paid run turned Free", () => {
     expect((await artifactRow(runId, up.id))?.state).toBe("failed");
   });
 });
+
+describe("two identical Creates on Free", () => {
+  async function racing(slot: number) {
+    const { runId, caller } = await artifactRun();
+    onFree();
+    await clocks(runId, testDay(slot) * DAY + 1_000);
+    const r2 = await countR2(runId);
+    const held = holdOnce();
+    await setHooks(runId, { beforeArtifactStorageTotal: () => held.hold() });
+    const create = () => runStub(runId).artifactCreate(caller, { name: "same", version: 7 });
+    return { runId, r2, held, create };
+  }
+
+  it("the first held at its storage total until the second has its upload, answer the same upload", async () => {
+    const { r2, held, create } = await racing(15);
+    const first = create();
+    await held.started;
+    const second = await create();
+    expect(second).toMatchObject({ ok: true });
+    held.release();
+    expect(await first).toEqual(second);
+    expect(ops(r2.calls)).toEqual(["create"]);
+  });
+
+  it("the first held at its storage total while the second makes its upload, join it", async () => {
+    const { runId, r2, held, create } = await racing(16);
+    const making = holdOnce();
+    r2.faults.create = () => making.hold();
+    let joined!: () => void;
+    const join = new Promise<void>((resolve) => {
+      joined = resolve;
+    });
+    await setHooks(runId, {
+      beforeArtifactStorageTotal: () => held.hold(),
+      onArtifactCreateJoin: () => joined(),
+    });
+    const first = create();
+    await held.started;
+    const second = create();
+    await making.started;
+    held.release();
+    await Promise.race([join, first]);
+    making.release();
+    const answer = await second;
+    expect(answer).toMatchObject({ ok: true });
+    expect(await first).toEqual(answer);
+    expect(ops(r2.calls)).toEqual(["create"]);
+  });
+});
