@@ -45,6 +45,7 @@ export async function registerRunner(
   origin: string,
   adminToken: string,
   org: string,
+  labels: readonly string[] = ["ubuntu-latest"],
 ): Promise<PlayedRunner> {
   const minted = await fetch(`${origin}/api/orgs/${org}/actions/runners/registration-token`, {
     method: "POST",
@@ -67,7 +68,7 @@ export async function registerRunner(
         agentLabels: [],
         customLabels: [],
         version: "v6.0.0",
-        labels: ["ubuntu-latest"],
+        labels: [...labels],
         ephemeral: false,
         capabilities: [],
       }),
@@ -78,7 +79,7 @@ export async function registerRunner(
   await call(
     origin,
     "Declare",
-    encodeDeclareRequest({ version: "v6.0.0", labels: ["ubuntu-latest"], capabilities: [] }),
+    encodeDeclareRequest({ version: "v6.0.0", labels: [...labels], capabilities: [] }),
     played,
   );
   return played;

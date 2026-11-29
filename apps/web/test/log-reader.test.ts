@@ -206,6 +206,27 @@ describe("LogReader", () => {
     expect(h.asked.at(-1)).toBe("from=1&max_bytes=262144");
   });
 
+  it("drops a refused read of rows the closed log never stored when the next read is asked", async () => {
+    const h = harness();
+    const first = h.reader.want(0, 1);
+    h.answer(page([{ i: 0, t: 1, c: "x" }], 1, "after-0"));
+    await first;
+    h.store.applyLive([{ i: 6, t: 1, c: "live" }]);
+    const past = h.reader.want(5, 6);
+    expect(h.asked.at(-1)).toBe("from=5&max_bytes=262144");
+    h.answer({ status: 503, body: { code: "log_busy" }, retryAfter: "1" });
+    await past;
+    h.store.applyTerminal(3, "incomplete");
+    h.advance(1_000);
+    void h.reader.want(0, 7);
+    expect(h.asked).toEqual([
+      "from=0&max_bytes=262144",
+      "from=5&max_bytes=262144",
+      "from=1&max_bytes=262144",
+    ]);
+    expect(h.reader.refusal).toBeNull();
+  });
+
   it("asks a line past the API's largest index as that index", () => {
     const h = harness();
     void h.reader.want(9_999_999_998, 9_999_999_999);
