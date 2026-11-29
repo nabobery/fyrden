@@ -46,8 +46,8 @@ import type { DoMigration } from "@fyrden/adapters-cloudflare/migrations";
  *   policy is `custom`. An environment's secrets and variables are in
  *   `ci_secrets` and `ci_variables` under scope `env:<repo_id>:<name_key>`.
  *   Its `generation`, drawn from the account's counter and never reused,
- *   changes when it is deleted and made again, so a write or a job bound
- *   to the one it read is refused at its commit.
+ *   changes when it is deleted and made again, so a write prepared
+ *   against the one it read is refused at its commit.
  * - `pending_audit`: audit rows of access changes, written in the change's
  *   transaction and delivered to the directory's `audit_log` (then
  *   deleted); the alarm retries what could not be delivered.

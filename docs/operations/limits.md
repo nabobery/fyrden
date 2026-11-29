@@ -1461,7 +1461,7 @@ GitHub's Actions secrets and variables API, for repositories (`/repos/{owner}/{r
 
 ## Deployment environments
 
-GitHub's deployment environments API (`/repos/{owner}/{repo}/environments`, each environment with `…/{name}/deployment-branch-policies`, `…/secrets` and `…/variables`; verified: https://docs.github.com/en/rest/deployments/environments). An environment keeps its own secrets and variables, and a deployment branch policy. Fyrden keeps no other protection rule and makes no deployment records.
+GitHub's deployment environments API (`/repos/{owner}/{repo}/environments`, each environment with `…/{name}/deployment-branch-policies`, `…/secrets` and `…/variables`; verified: https://docs.github.com/en/rest/deployments/environments). An environment keeps its own secrets and variables, and a deployment branch policy. Fyrden keeps no other protection rule and makes no deployment records. A workflow cannot name an environment yet (`jobs.<id>.environment` is refused when the workflow is read), so the policy is stored but not applied to any job, and no environment's secrets or variables reach a job.
 
 | What | Value |
 |---|---|

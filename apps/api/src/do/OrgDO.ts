@@ -1316,7 +1316,6 @@ export class OrgDO extends MigratingDO {
     return this.#environments.get(repoId, name);
   }
 
-  /** Creates environment `name` of repository `repoId`, or sets its deployment branch policy. */
   ciPutEnvironment(
     actor: CiActor,
     repoId: string,

@@ -180,7 +180,7 @@ describe("environments", () => {
     expect(neutral.body.protection_rules).toEqual([]);
   });
 
-  it("refuse names GitHub cannot have", async () => {
+  it("refuse padded, control-character and over-long names", async () => {
     const { owner, path } = await userRepo();
     for (const name of [" prod", "prod ", "a\tb", "x".repeat(256)])
       expect(await putEnv(owner, path, name), JSON.stringify(name)).toMatchObject({
@@ -359,9 +359,12 @@ describe("environment secrets", () => {
         }),
       ),
     ).toMatchObject({ status: 422, body: { code: "bad_key_id" } });
+    // Each value is looked for right after its own write, while it is the stored one.
+    const first = secretValue();
+    expect((await putEnvSecret(owner, path, "PROD", "deploy", first)).status).toBe(201);
+    expect(await everyRow(stub)).not.toContain(first);
     const value = secretValue();
-    expect((await putEnvSecret(owner, path, "PROD", "deploy", value)).status).toBe(201);
-    expect((await putEnvSecret(owner, path, "prod", "DEPLOY", secretValue())).status).toBe(204);
+    expect((await putEnvSecret(owner, path, "prod", "DEPLOY", value)).status).toBe(204);
     expect(
       await count(
         stub,
@@ -372,6 +375,7 @@ describe("environment secrets", () => {
     const rows = await everyRow(stub);
     expect(rows).not.toContain(value);
     expect(logs.lines.join("\n")).not.toContain(value);
+    expect(logs.lines.join("\n")).not.toContain(first);
     const listed = await json<{ total_count: number; secrets: { name: string }[] }>(
       api("GET", `${envPath(path, "prod")}/secrets`, owner.token),
     );
@@ -515,6 +519,34 @@ describe("a write to an environment paused between preparation and commit", () =
     ).toMatchObject({ status: 409, body: { code: "environment_changed" } });
     expect(await count(stub, "SELECT count(*) AS n FROM ci_secrets")).toBe(0);
     expect(await count(stub, "SELECT count(*) AS n FROM ci_variables")).toBe(0);
+  });
+
+  it("changes no variable of the environment made again: a PATCH answers 409", async () => {
+    const { owner, repo, path, stub } = await userRepo();
+    await putEnv(owner, path, "prod");
+    const vars = `${envPath(path, "prod")}/variables`;
+    expect((await api("POST", vars, owner.token, { name: "V", value: "old" })).status).toBe(201);
+    const actor = { principalId: owner.principalId };
+    atCommit(async (account) => {
+      account.ciDeleteEnvironment(actor, repo.id, "prod");
+      account.ciPutEnvironment(actor, repo.id, "prod", undefined);
+      const seeded = await account.ciCreateVariable({
+        actor,
+        scope: `env:${repo.id}:prod`,
+        name: "V",
+        value: "replacement",
+      });
+      expect(seeded.ok).toBe(true);
+    });
+    expect(await json(api("PATCH", `${vars}/V`, owner.token, { value: "late" }))).toMatchObject({
+      status: 409,
+      body: { code: "environment_changed" },
+    });
+    expect(
+      await inAccount(stub, (sql) =>
+        sql.exec<{ value: string }>("SELECT value FROM ci_variables").toArray(),
+      ),
+    ).toEqual([{ value: "replacement" }]);
   });
 });
 

@@ -25,6 +25,9 @@ import { REPO_NAME_PATTERN } from "./repos.js";
  * records, and its deviations are named in each description.
  */
 
+const NOT_YET =
+  "A workflow cannot name an environment yet (`jobs.<id>.environment` is refused), so its policy is stored but applied to no job.";
+
 const Handle = z.string().min(1).max(MAX_HANDLE_LENGTH).regex(HANDLE_SHAPE);
 const RepoInput = {
   owner: Handle.describe("The owner's handle."),
@@ -194,7 +197,7 @@ export const putEnvironment = defineOperation({
   method: "PUT",
   path: "/repos/{owner}/{repo}/environments/{environment_name}",
   summary: "Create or update an environment",
-  description: `Creates the environment (${MAX_REPO_ENVIRONMENTS} a repository at most; 422 \`too_many_environments\`) or sets its deployment branch policy, answering it with 200 either way, as GitHub does. \`deployment_branch_policy\` null lets every ref deploy; left out, a new environment lets every ref deploy and an existing one keeps its policy; one of its flags must be true and the other false (422 \`invalid_branch_policy\`). Leaving \`custom_branch_policies\` deletes the environment's name patterns. ${UNENFORCED} 422 \`invalid_environment_name\`. ${ADMIN}`,
+  description: `Creates the environment (${MAX_REPO_ENVIRONMENTS} a repository at most; 422 \`too_many_environments\`) or sets its deployment branch policy, answering it with 200 either way, as GitHub does. \`deployment_branch_policy\` null lets every ref deploy; left out, a new environment lets every ref deploy and an existing one keeps its policy; one of its flags must be true and the other false (422 \`invalid_branch_policy\`). Leaving \`custom_branch_policies\` deletes the environment's name patterns. ${NOT_YET} ${UNENFORCED} 422 \`invalid_environment_name\`. ${ADMIN}`,
   input: z.object({
     ...EnvInput,
     wait_timer: z.number().int().min(0).max(43_200).nullable().optional(),

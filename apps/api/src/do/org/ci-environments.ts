@@ -220,7 +220,6 @@ export class AccountEnvironments {
     return answer;
   }
 
-  /** In a transaction: inserts a new environment with the account's next generation, within the quota. */
   #create(
     repoId: string,
     parsed: { name: string; key: string },
