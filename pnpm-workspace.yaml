@@ -36,7 +36,7 @@ catalog:
   # enough to take down a CI runner.
   "@vitest/coverage-istanbul": 5.0.3
   fast-check: 4.11.0
-  hono: 4.13.16
+  hono: 4.13.22
   msw: 3.0.8
   turbo: 2.11.13
   typescript: 7.0.2
