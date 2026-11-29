@@ -1,6 +1,7 @@
 // A subpath of its own (`@fyrden/domain/ci`) so the YAML parser stays out of
 // everything that imports the package root, the web app's client bundle
 // included.
+export * from "./action-resolution.js";
 export * from "./artifacts.js";
 export * from "./concurrency.js";
 export * from "./cron.js";

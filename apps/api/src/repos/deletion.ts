@@ -148,7 +148,7 @@ export async function markDeletions(
   const eligible = `state = 'active' AND (?5 IS NULL OR (expires_at IS NOT NULL AND expires_at <= ?5))
     AND ${NOT_TRANSFERRING} AND ${ownedAsAuthorized}`;
   const expiry = options.expiredBy ?? null;
-  options.metrics?.count("d1.query", { db: "directory", op: "repo_delete" }, 6);
+  options.metrics?.count("d1.query", { db: "directory", op: "repo_delete" }, 7);
   const results = await db.batch<{ id: string }>([
     db
       .prepare(
@@ -193,10 +193,17 @@ export async function markDeletions(
          AND EXISTS (SELECT 1 FROM repos WHERE id = stars.repo_id AND state = 'deleting')`,
       )
       .bind(ids),
+    db
+      .prepare(
+        `DELETE FROM ci_action_bindings WHERE consumer_repo_id IN (SELECT value FROM json_each(?1))
+         AND EXISTS (SELECT 1 FROM repos
+           WHERE id = ci_action_bindings.consumer_repo_id AND state = 'deleting')`,
+      )
+      .bind(ids),
     db.prepare(`SELECT id FROM repos WHERE ${inIds} AND state <> 'active'`).bind(ids),
   ]);
   const marked = new Set((results[1]?.results ?? []).map((row) => row.id));
-  const going = new Set((results[5]?.results ?? []).map((row) => row.id));
+  const going = new Set((results[6]?.results ?? []).map((row) => row.id));
   // An expiry leaves what it did not mark alone; a deletion forgets even one already under way
   // (not one a transfer kept).
   for (const repo of repos) {

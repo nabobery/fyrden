@@ -1,13 +1,13 @@
-import { HANDLE_SHAPE, MAX_DESCRIPTION_LENGTH, MAX_HANDLE_LENGTH } from "@fyrden/domain";
+import {
+  HANDLE_SHAPE,
+  MAX_DESCRIPTION_LENGTH,
+  MAX_HANDLE_LENGTH,
+  REPO_NAME_PATTERN,
+} from "@fyrden/domain";
 import { z } from "zod";
 import { defineOperation } from "../src/op.js";
 
-/**
- * Repository names as GitHub accepts them: 1-100 letters, digits, `.`, `_`
- * and `-`; not `.` or `..`; not ending in `.git`, ignoring case (git URLs
- * strip that suffix, so such a name could not be addressed).
- */
-export const REPO_NAME_PATTERN = /^(?!\.{1,2}$)(?!.*\.[Gg][Ii][Tt]$)[A-Za-z0-9._-]{1,100}$/;
+export { REPO_NAME_PATTERN };
 
 const ExpiresAt = z
   .number()
