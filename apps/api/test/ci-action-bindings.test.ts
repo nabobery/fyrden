@@ -22,6 +22,14 @@ async function newRepo(owner: Who, org: Org, name = uniqueId("r")): Promise<Repo
   return { ...made.body, org };
 }
 
+async function newUserRepo(owner: Who, mine: Org): Promise<Repo> {
+  const made = await json<{ id: string; name: string }>(
+    api("POST", "/user/repos", owner.token, { name: uniqueId("u") }),
+  );
+  expect(made.status).toBe(201);
+  return { ...made.body, org: mine };
+}
+
 const repoPath = (repo: Repo) => `/repos/${repo.org.login}/${repo.name}`;
 
 async function share(owner: Who, repo: Repo, level: "none" | "organization" = "organization") {
@@ -157,6 +165,38 @@ async function fixture() {
 }
 
 describe("bindAndRead", () => {
+  it("keeps a binding through a transfer of its consumer, which then fails closed under the new owner", async () => {
+    const { owner, org, action, consumer } = await fixture();
+    await share(owner, action);
+    expect((await resolve(consumer, [pairAt(action)])).outcomes).toEqual([local(action)]);
+    const elsewhere = await newOrg(owner);
+    const moved = await transfer(owner, consumer, elsewhere);
+    const outcomes = (await resolve(moved, [pairAt(action)])).outcomes;
+    expect(outcomes).toEqual([changed]);
+    expect(await rowsOf(consumer.id)).toEqual([
+      { owner: org.login.toLowerCase(), name: action.name.toLowerCase(), repo_id: action.id },
+    ]);
+  });
+
+  it("shares a user's repository with the user's other repositories, naming its last transfer", async () => {
+    const owner = await user();
+    const mine: Org = { id: owner.principalId, login: owner.handle };
+    const org = await newOrg(owner);
+    const action = await transfer(owner, await newRepo(owner, org), mine);
+    const consumer = await newUserRepo(owner, mine);
+    expect((await resolve(consumer, [pairAt(action)])).outcomes).toEqual([{ kind: "github" }]);
+    const other = await newUserRepo(owner, mine);
+    const res = await api("PUT", `${repoPath(action)}/actions/permissions/access`, owner.token, {
+      access_level: "user",
+    });
+    expect(res.status).toBe(204);
+    const transferId = await lastTransfer(action.id);
+    expect(transferId).not.toBeNull();
+    expect((await resolve(other, [pairAt(action)])).outcomes).toEqual([
+      expect.objectContaining({ kind: "local", repoId: action.id, lastTransfer: transferId }),
+    ]);
+  });
+
   it("binds a shared repository of the account on first use and keeps it", async () => {
     const { owner, action, consumer } = await fixture();
     await share(owner, action);

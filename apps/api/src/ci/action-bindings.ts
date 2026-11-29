@@ -23,9 +23,7 @@ export const pairKey = (pair: Pick<ActionPair, "owner" | "name">) => `${pair.own
 const pairOwner = (alias: string) => `json_extract(${alias}.value, '$[0]')`;
 const pairName = (alias: string) => `json_extract(${alias}.value, '$[1]')`;
 
-// A forge repository a candidate pair may bind to: at the pair now by owner handle and name (never
-// through a redirect), live, in the run's account, and the consumer itself or shared with the
-// account. ?1 is the consumer, ?2 the account.
+// A pair binds by the repository's current handle and name, never through a redirect.
 const READABLE_REPOSITORY = `(SELECT repos.id FROM repos JOIN principals o ON o.id = repos.owner_id
   WHERE repos.owner_id = ?2 AND o.handle = ${pairOwner("p")} COLLATE NOCASE
     AND repos.name = ${pairName("p")} COLLATE NOCASE
@@ -48,12 +46,16 @@ const CONSUMER_AS_READ = `EXISTS (SELECT 1 FROM repos WHERE repos.id = ?1 AND re
     AND repos.owner_id = ?2 AND ${NOT_TRANSFERRING}
     AND (SELECT t.transfer_id FROM repo_transfers t WHERE t.repo_id = repos.id) IS ?5)`;
 
-// All or nothing: the consumer's rows for other pairs plus every candidate of this job fit the
-// limit. Rows of other pairs do not change within the batch, so each insert sees the same count.
+// All or nothing: the consumer's rows for other pairs plus every candidate of this job fit the limit.
 const WITHIN_LIMIT = `(SELECT count(*) FROM ci_action_bindings b WHERE b.consumer_repo_id = ?1
     AND NOT EXISTS (SELECT 1 FROM json_each(?3) q
       WHERE b.owner = ${pairOwner("q")} AND b.name = ${pairName("q")}))
   + json_array_length(?3) <= ${MAX_ACTION_BINDINGS_PER_REPO}`;
+
+// A CASE, not an AND: SQLite may hoist an uncorrelated AND term (the limit) above the loop, and a
+// job whose pairs are all bound must read only their primary keys.
+const NOT_BOUND_YET = `NOT EXISTS (SELECT 1 FROM ci_action_bindings b WHERE b.consumer_repo_id = ?1
+    AND b.owner = ${pairOwner("p")} AND b.name = ${pairName("p")})`;
 
 type BindingRow = {
   pair_owner: string;
@@ -123,7 +125,8 @@ export async function bindAndRead(
           `INSERT INTO ci_action_bindings (consumer_repo_id, owner, name, repo_id, bound_at)
            SELECT ?1, ${pairOwner("p")}, ${pairName("p")}, ${READABLE_REPOSITORY}, ?4
            FROM json_each(?3) p
-           WHERE ${CONSUMER_AS_READ} AND ${WITHIN_LIMIT} AND ${NO_REPOSITORY_CHANGING}
+           WHERE CASE WHEN ${NOT_BOUND_YET} THEN ${CONSUMER_AS_READ} AND ${WITHIN_LIMIT}
+             AND ${NO_REPOSITORY_CHANGING} ELSE 0 END
            ON CONFLICT DO NOTHING`,
         )
         .bind(

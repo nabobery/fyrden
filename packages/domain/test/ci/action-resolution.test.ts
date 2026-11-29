@@ -271,8 +271,7 @@ describe("decideAction", () => {
     );
   });
 
-  it("decides a binding of another owner's pair through its bound repository", () => {
-    // A consumer moved to this account keeps its old account's bindings: they fail closed.
+  it("fails closed on a binding a consumer brought from its former account", () => {
     const old = boundTo("repo-r", repository({ ownerId: "old-acct", ownerHandle: "Old" }));
     expect(decideAction(pair("old", "tools"), old, context())).toEqual({
       kind: "unavailable",

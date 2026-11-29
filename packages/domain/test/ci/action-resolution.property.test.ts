@@ -1,6 +1,3 @@
-// Properties of action resolution: a binding to a repository is never
-// answered from another repository or from github.com, an untrusted run never
-// resolves locally, and every reference the parser accepts gives at most one pair.
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import {

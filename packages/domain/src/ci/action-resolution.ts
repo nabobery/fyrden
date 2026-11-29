@@ -57,7 +57,6 @@ export interface ResolutionContext extends ResolutionRun {
   readonly runnerDedicated: boolean;
 }
 
-/** A bound repository as the directory has it now. */
 export interface BoundRepository {
   readonly state: "active" | "deleting" | "deleted";
   readonly ownerId: string;
@@ -83,7 +82,6 @@ export type UnavailableReason =
   | "fork_run"
   /** The run's repository moved to another account after the run was made. */
   | "owner_changed"
-  /** Local delivery is stopped on this deployment. */
   | "paused";
 
 export type ActionOutcome =
