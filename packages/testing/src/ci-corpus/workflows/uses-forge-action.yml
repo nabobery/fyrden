@@ -1,0 +1,9 @@
+name: uses-forge-action
+on: push
+jobs:
+  forge:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: corpus-owner/corpus-action@v1
+        with:
+          who: corpus

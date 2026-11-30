@@ -526,6 +526,33 @@ describe("fyrden deploy", () => {
     expect(vars.KEEP).toBe("1");
   });
 
+  it("keeps the forge action switches the committed configuration sets, unless a flag overrides them", async () => {
+    const path = join(repoRoot, "apps/api/wrangler.jsonc");
+    const committed = parseJsonc<Record<string, unknown>>(await readFile(path, "utf8"));
+    await writeFile(
+      path,
+      JSON.stringify({
+        ...committed,
+        vars: {
+          ...(committed.vars as object),
+          FYRDEN_CI_FORGE_ACTIONS: "off",
+          FYRDEN_CI_FORGE_ACTIONS_DELIVERY: "off",
+        },
+      }),
+    );
+    const fake = fakeWrangler();
+    await deploy(deps(fake.runner).d);
+    expect((await generatedConfig()).vars).toMatchObject({
+      FYRDEN_CI_FORGE_ACTIONS: "off",
+      FYRDEN_CI_FORGE_ACTIONS_DELIVERY: "off",
+    });
+    await deploy(deps(fake.runner, { ci: { forgeActionsDelivery: "on" } }).d);
+    expect((await generatedConfig()).vars).toMatchObject({
+      FYRDEN_CI_FORGE_ACTIONS: "off",
+      FYRDEN_CI_FORGE_ACTIONS_DELIVERY: "on",
+    });
+  });
+
   it("turns CI runners on for Paid and off for Free unless told, stamping when they were turned on", async () => {
     const fake = fakeWrangler();
     const at = Date.parse("2026-11-22T09:00:00Z");
@@ -553,6 +580,8 @@ describe("fyrden deploy", () => {
           daily: "worker_requests=9000",
           maxJobMinutes: 60,
           runRetentionDays: 30,
+          forgeActions: "off",
+          forgeActionsDelivery: "off",
         },
       }).d,
     );
@@ -563,6 +592,8 @@ describe("fyrden deploy", () => {
       FYRDEN_CI_DAILY: "worker_requests=9000",
       FYRDEN_CI_MAX_JOB_MINUTES: "60",
       FYRDEN_CI_RUN_RETENTION_DAYS: "30",
+      FYRDEN_CI_FORGE_ACTIONS: "off",
+      FYRDEN_CI_FORGE_ACTIONS_DELIVERY: "off",
     });
     await deploy(deps(fake.runner, { plan: "free" }).d);
     vars = (await generatedConfig()).vars as Record<string, string>;
@@ -571,6 +602,8 @@ describe("fyrden deploy", () => {
       "FYRDEN_CI_DAILY",
       "FYRDEN_CI_MAX_JOB_MINUTES",
       "FYRDEN_CI_RUN_RETENTION_DAYS",
+      "FYRDEN_CI_FORGE_ACTIONS",
+      "FYRDEN_CI_FORGE_ACTIONS_DELIVERY",
     ])
       expect(vars, name).not.toHaveProperty(name);
   });

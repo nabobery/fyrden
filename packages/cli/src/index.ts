@@ -31,7 +31,8 @@ const USAGE = `usage:
                                  [--public-origin https://HOST]]
                 [--ci-runners on|off] [--ci-fleet N] [--ci-since TIME]
                 [--ci-daily resource=n,...] [--ci-max-job-minutes N]
-                [--ci-run-retention-days N]
+                [--ci-run-retention-days N] [--ci-forge-actions on|off]
+                [--ci-forge-actions-delivery on|off]
                                      create resources, migrate and deploy both Workers;
                                      Paid: N calls to D1, R2 and Durable Objects an invocation
                                      (1,000 to 10,000,000; default 1,000);
@@ -63,7 +64,11 @@ const USAGE = `usage:
                                      r2_class_b; refused past what Free leaves) and its longest
                                      job (1 to 7,200 minutes, default 180); finished runs kept
                                      N days (7 to 400; a deploy without it keeps 90, so give it
-                                     every deploy: a lower N erases runs already past it)
+                                     every deploy: a lower N erases runs already past it);
+                                     short-form actions newly resolved on this forge unless
+                                     --ci-forge-actions off, and forge actions delivered unless
+                                     --ci-forge-actions-delivery off (bindings kept); left out,
+                                     the value in apps/api/wrangler.jsonc, else on
   fyrden doctor                      check login, resources and D1 schemas without changing anything
   fyrden destroy [--yes]             list what deploy created; with --yes delete it all (data loss)
   ${REPAIR_USAGE}
@@ -204,6 +209,8 @@ export function parseDeployArgs(args: readonly string[]):
     "--ci-max-job-minutes",
     "--ci-run-retention-days",
     "--ci-since",
+    "--ci-forge-actions",
+    "--ci-forge-actions-delivery",
   ];
   for (let i = 0; i < args.length; i += 2) {
     const [flag, value] = [args[i] as string, args[i + 1]];
@@ -323,6 +330,9 @@ export function ciSinceMs(text: string): number | null {
   return Number.isFinite(ms) ? ms : null;
 }
 
+const onOff = (value: string | undefined): value is "on" | "off" | undefined =>
+  value === undefined || value === "on" || value === "off";
+
 function ciArgs(given: ReadonlyMap<string, string>, plan: Plan): CiSettings | undefined | null {
   const runners = given.get("--ci-runners");
   const fleet = given.get("--ci-fleet");
@@ -330,7 +340,9 @@ function ciArgs(given: ReadonlyMap<string, string>, plan: Plan): CiSettings | un
   const maxJob = given.get("--ci-max-job-minutes");
   const since = given.get("--ci-since");
   const retention = given.get("--ci-run-retention-days");
-  if (runners !== undefined && runners !== "on" && runners !== "off") return null;
+  const forgeActions = given.get("--ci-forge-actions");
+  const forgeActionsDelivery = given.get("--ci-forge-actions-delivery");
+  if (!onOff(runners) || !onOff(forgeActions) || !onOff(forgeActionsDelivery)) return null;
   // As the API reads it (apps/api/src/do/run/retention.ts): a whole number of days, 7 to 400.
   if (
     retention !== undefined &&
@@ -353,6 +365,8 @@ function ciArgs(given: ReadonlyMap<string, string>, plan: Plan): CiSettings | un
     ...(maxJob !== undefined && { maxJobMinutes: Number(maxJob) }),
     ...(retention !== undefined && { runRetentionDays: Number(retention) }),
     ...(since !== undefined && { since }),
+    ...(forgeActions !== undefined && { forgeActions }),
+    ...(forgeActionsDelivery !== undefined && { forgeActionsDelivery }),
   };
   return Object.keys(settings).length > 0 ? settings : undefined;
 }

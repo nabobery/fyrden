@@ -1,7 +1,7 @@
 import { defineConfig } from "vitest/config";
 
 // The pinned gitea/runner against fyrden-api under `wrangler dev`, in Docker
-// (runner/; RUNNER_VERSION picks the release). One file, one runner at a time.
+// (runner/; RUNNER_VERSION picks the release). One file at a time, each with its own forge.
 export default defineConfig({
   test: {
     include: ["runner/**/*.test.ts"],

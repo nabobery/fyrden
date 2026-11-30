@@ -104,6 +104,28 @@ describe("parseDeployArgs: CI", () => {
       expect(parseDeployArgs(["--ci-runners", bad])).toBeUndefined();
   });
 
+  it("takes the forge action switches on or off, on either plan", () => {
+    expect(
+      parseDeployArgs([
+        "--plan",
+        "free",
+        "--ci-forge-actions",
+        "off",
+        "--ci-forge-actions-delivery",
+        "on",
+      ]),
+    ).toEqual({ plan: "free", ci: { forgeActions: "off", forgeActionsDelivery: "on" } });
+    expect(parseDeployArgs(["--ci-forge-actions-delivery", "off"])).toEqual({
+      plan: "paid",
+      ci: { forgeActionsDelivery: "off" },
+    });
+    expect(parseDeployArgs(["--ci-forge-actions", "on"])?.ci).toEqual({ forgeActions: "on" });
+    for (const bad of ["On", "yes", "1", ""]) {
+      expect(parseDeployArgs(["--ci-forge-actions", bad])).toBeUndefined();
+      expect(parseDeployArgs(["--ci-forge-actions-delivery", bad])).toBeUndefined();
+    }
+  });
+
   it("takes a fleet cap from 0 to 999,999 on Free only (Paid caps no fleet)", () => {
     expect(parseDeployArgs(["--plan", "free", "--ci-fleet", "0"])).toEqual({
       plan: "free",

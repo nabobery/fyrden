@@ -39,6 +39,16 @@ export interface CiSettings {
    * runners stay on, else the deploy's time.
    */
   since?: string;
+  /**
+   * `FYRDEN_CI_FORGE_ACTIONS`: whether a short-form action may newly resolve to this forge. Left
+   * out, the committed configuration's value is kept, else the API's default.
+   */
+  forgeActions?: "on" | "off";
+  /**
+   * `FYRDEN_CI_FORGE_ACTIONS_DELIVERY`: `off` stops delivering forge actions, bindings kept. Left
+   * out, as for `forgeActions`.
+   */
+  forgeActionsDelivery?: "on" | "off";
 }
 
 export interface DeployDeps {
@@ -603,6 +613,10 @@ function ciVariables(deps: DeployDeps): {
     }),
     ...(settings.runRetentionDays !== undefined && {
       FYRDEN_CI_RUN_RETENTION_DAYS: String(settings.runRetentionDays),
+    }),
+    ...(settings.forgeActions !== undefined && { FYRDEN_CI_FORGE_ACTIONS: settings.forgeActions }),
+    ...(settings.forgeActionsDelivery !== undefined && {
+      FYRDEN_CI_FORGE_ACTIONS_DELIVERY: settings.forgeActionsDelivery,
     }),
   };
   if (on && deps.plan === "free")

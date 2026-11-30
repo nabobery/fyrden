@@ -3,7 +3,8 @@
   // it serves on the dev port, starts runs through the API's run seam and
   // plays a runner through the run object's calls, reads a run's stored log
   // chunks, records the UpdateLog calls a real runner makes through it, and
-  // forwards every other request to fyrden-api. Never deployed.
+  // forwards every other request to fyrden-api, recording each one's method,
+  // host, path and status. Never deployed.
   "name": "fyrden-e2e-run-seam",
   "main": "worker.js",
   "compatibility_date": "2026-10-01",

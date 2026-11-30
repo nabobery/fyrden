@@ -203,6 +203,8 @@ export interface DispatchHost {
   ): { readonly found: true; readonly actions: TaskActions } | { readonly found: false };
   /** The job's short-form action pairs; none for an unknown job. */
   actionPairs(jobId: number): ActionPair[];
+  /** The `owner/name@ref` entries the job's reservation priced. */
+  pricedRefs(jobId: number): ReadonlySet<string>;
   /** The job waits for a runner limited to its repository alone, until the deadline returned. */
   waitForDedicatedRunner(jobId: number): number;
   taskLive(ref: TaskRef): boolean;
@@ -465,6 +467,7 @@ export class RunDispatch {
             consumerLastTransfer: owner.lastTransfer,
             runnerId,
             origin,
+            priced: host.pricedRefs(jobId),
             metrics: host.metrics,
           },
           host.actionPairs(jobId),

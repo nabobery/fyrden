@@ -7,6 +7,7 @@ import {
   bindingCandidates,
   decideAction,
   isBindingCandidate,
+  pricedPairs,
   type ResolutionContext,
 } from "../../src/ci/action-resolution.js";
 import { parseWorkflow } from "../../src/ci/parse.js";
@@ -135,6 +136,23 @@ const boundTo = (repoId: string, repo?: BoundRepository): ActionBinding => ({
   kind: "repo",
   repoId,
   repository: repo ?? repository(),
+});
+
+describe("pricedPairs", () => {
+  const pair = (refs: string[], bindable = true): ActionPair => ({
+    owner: "acme",
+    name: "tools",
+    refs,
+    bindable,
+  });
+
+  it("keeps a pair bindable only when every ref it names was priced", () => {
+    const priced = new Set(["acme/tools@v1", "acme/tools@v2"]);
+    expect(pricedPairs([pair(["v1", "v2"])], priced)).toEqual([pair(["v1", "v2"])]);
+    expect(pricedPairs([pair(["v1", "v3"])], priced)).toEqual([pair(["v1", "v3"], false)]);
+    expect(pricedPairs([pair(["v1"])], new Set())).toEqual([pair(["v1"], false)]);
+    expect(pricedPairs([pair(["v1"], false)], priced)).toEqual([pair(["v1"], false)]);
+  });
 });
 
 describe("isBindingCandidate", () => {

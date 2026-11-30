@@ -6,6 +6,7 @@ import {
   type ActionPair,
   bindingCandidates,
   decideAction,
+  pairPriced,
   type ResolutionRun,
   storedAction,
   type TaskActions,
@@ -188,8 +189,9 @@ export async function bindAndRead(
 }
 
 /**
- * The deployment's forge action settings: `FYRDEN_CI_FORGE_ACTIONS` `on` makes new bindings
- * (off by default: unbound pairs go to github.com unbound); `FYRDEN_CI_FORGE_ACTIONS_DELIVERY`
+ * The deployment's forge action settings: `FYRDEN_CI_FORGE_ACTIONS` makes new bindings unset,
+ * empty or `on`, and any other value stops them (unbound pairs go to github.com unbound);
+ * `FYRDEN_CI_FORGE_ACTIONS_DELIVERY`
  * `off` stops every forge action from being delivered and its grant minted, bindings kept (on
  * by default).
  */
@@ -199,7 +201,10 @@ export function forgeActionsSettings(env: object): { bind: boolean; deliver: boo
     FYRDEN_CI_FORGE_ACTIONS_DELIVERY?: unknown;
   };
   return {
-    bind: vars.FYRDEN_CI_FORGE_ACTIONS === "on",
+    bind:
+      vars.FYRDEN_CI_FORGE_ACTIONS === undefined ||
+      vars.FYRDEN_CI_FORGE_ACTIONS === "" ||
+      vars.FYRDEN_CI_FORGE_ACTIONS === "on",
     deliver: vars.FYRDEN_CI_FORGE_ACTIONS_DELIVERY !== "off",
   };
 }
@@ -218,6 +223,8 @@ export async function resolveActions(
     consumerLastTransfer: string | null;
     runnerId: number;
     origin: string | undefined;
+    /** The `owner/name@ref` entries the job's reservation priced. */
+    priced: ReadonlySet<string>;
     metrics?: Metrics;
   },
   pairs: readonly ActionPair[],
@@ -246,7 +253,9 @@ export async function resolveActions(
       runnerDedicated: read.runnerDedicated,
       originUnknown: input.origin === undefined,
     });
-    return [pairKey(pair), outcome];
+    const unpriced =
+      (outcome.kind === "local" || outcome.kind === "wait") && !pairPriced(pair, input.priced);
+    return [pairKey(pair), unpriced ? { kind: "unavailable", reason: "not_priced" } : outcome];
   });
   const failing = outcomes.some(([, outcome]) => outcome.kind === "unavailable");
   if (!failing && outcomes.some(([, outcome]) => outcome.kind === "wait")) return "wait";

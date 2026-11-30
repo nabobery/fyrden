@@ -123,6 +123,21 @@ async function recordUpdateLog(request, env) {
   }
 }
 
+/**
+ * Every request this Worker passed on to the forge's Workers, in arrival order: its method, host,
+ * path and the status answered (null while unanswered). No query, header or body is kept.
+ */
+const forwarded = [];
+
+async function forward(request, env) {
+  const url = new URL(request.url);
+  const entry = { method: request.method, host: url.host, path: url.pathname, status: null };
+  forwarded.push(entry);
+  const response = await (env.FRONT ?? env.API).fetch(request);
+  entry.status = response.status;
+  return response;
+}
+
 /** The sealed-log probe models a fixed ack only; it does not run the schema migration. */
 async function sealedCall(request, env, method) {
   const control = sealedLog;
@@ -199,9 +214,10 @@ export default {
       return json(await env.RUN.getByName(runId).ciReserveNow());
     }
     const match = /^\/__runs(?:\/([0-9A-Z]{26}))?\/([a-z]+)$/.exec(url.pathname);
-    if (!match) return (env.FRONT ?? env.API).fetch(request);
+    if (!match) return forward(request, env);
     const [, runId, action] = match;
     if (action === "recorded" && !runId) return json(recorded);
+    if (action === "forwarded" && !runId) return json(forwarded);
     const body = request.method === "POST" ? await request.json() : {};
     if (action === "start") {
       // A same-repository run unless the body says otherwise.

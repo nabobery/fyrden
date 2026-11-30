@@ -259,18 +259,21 @@ export const CI_JOB_FIXED: CiVector = {
 export const CI_MAX_MINUTES = 10_080;
 
 /**
- * The work one runner fetch of a forge action adds, never refunded: an archive request
- * answered 404 and git's `info/refs` and `upload-pack` (more with protocol v2 negotiation),
- * each a Worker request whose job token is checked on the primary with its task's run object,
- * a primary read of the granted repository, and the repository object's pack work. Proposed,
- * unmeasured: to be measured against real runners before forge actions are on by default.
+ * The work one runner fetch of a forge action adds, never refunded. Worker requests measured
+ * with gitea/runner 6.0.0 and 5.4.1 on 2026-11-30 (tools/ci/runner/forge-actions.test.ts, the
+ * same on both), each fetch starting with an archive request answered 404: by full commit 3,
+ * by tag 4, and by a full ref such as `refs/heads/topic` 8, the runner cloning the default branch
+ * before fetching the ref; the largest is charged. The rest is unmeasured, counted for the
+ * largest's 7 git requests from each one's path: its job token checked on the primary with its
+ * task's run object, a primary read of the granted repository, and the repository object's pack
+ * work.
  */
-export const CI_FORGE_FETCH_PROPOSED: CiVector = {
+export const CI_FORGE_FETCH: CiVector = {
   ...zero(),
-  worker_requests: 4,
-  do_requests: 6,
-  do_rows_read: 200,
-  d1_rows_read: 24,
+  worker_requests: 8,
+  do_requests: 14,
+  do_rows_read: 470,
+  d1_rows_read: 56,
 };
 /** The most (pair, ref) combinations a job may fetch from this forge, on either plan. Proposed. */
 export const MAX_FORGE_ACTION_REFS_PER_JOB = 20;
@@ -285,7 +288,7 @@ export function ciJobPrice(minutes: number, forgeFetches = 0): CiPrice {
     forgeFetches === 0
       ? CI_JOB_FIXED
       : (Object.fromEntries(
-          R.map((r) => [r, CI_JOB_FIXED[r] + forgeFetches * CI_FORGE_FETCH_PROPOSED[r]]),
+          R.map((r) => [r, CI_JOB_FIXED[r] + forgeFetches * CI_FORGE_FETCH[r]]),
         ) as CiVector);
   return { fixed, perMinute: CI_JOB_PER_MINUTE, minutes };
 }

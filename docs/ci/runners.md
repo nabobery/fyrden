@@ -174,21 +174,145 @@ under "CI artifacts".
 
 ## Action references
 
-A step's `uses:` takes `owner/repo[/path]@ref`, fetched from the runner's default action host
-(github.com unless the runner's configuration says otherwise), `./path` in the job's workspace, or
-`docker://image`. Fyrden refuses, when it reads the workflow:
+A step's `uses:` takes `owner/repo[/path]@ref`, `./path` in the job's workspace, or `docker://image`.
 
-- `self:owner/repo@ref`. The runner fetches it from this Fyrden instance with the job's token, and
-  later reuses its cached copy of a full commit for any job without asking Fyrden again
-  ([`step_action_remote.go`](https://gitea.com/gitea/runner/src/tag/v6.0.0/act/runner/step_action_remote.go)
-  and [`fetch_action.go`](https://gitea.com/gitea/runner/src/tag/v6.0.0/act/common/git/fetch_action.go),
-  verified at v6.0.0).
+> **Share a runner only between repositories with the same read access.** A runner keeps the actions
+> it downloads in one directory for all its jobs, and reuses a cached full commit without asking
+> Fyrden (`fetchAction` in
+> [`fetch_action.go`](https://gitea.com/gitea/runner/src/tag/v6.0.0/act/common/git/fetch_action.go),
+> verified at v6.0.0 and v5.4.1). Fyrden decides which runner gets a job, but it cannot see the
+> runner's disk, or the references composite actions make inside themselves. Any job on a runner can
+> read what another job on it downloaded.
+
+### Where a short form resolves
+
+Where the deployment resolves actions on this forge (`FYRDEN_CI_FORGE_ACTIONS`, on by default; see
+[limits](../operations/limits.md)), `owner/repo@ref` whose owner is the run's own account resolves to a
+repository of that account on this forge when the run's repository may read its actions:
+
+- the run's own repository, whatever its setting; or
+- a repository that shares its actions with the account: `organization` for an organization's
+  repository, `user` for a user's, set with `PUT /repos/{owner}/{repo}/actions/permissions/access`.
+  The default is `none`, and a transfer sets it back to `none`.
+
+Any other short form, including every other account's, goes to the runner's default action host
+(github.com unless the runner's configuration names a mirror). Another account's repository on this
+forge is never used by short form. Nor is a repository through an old path that a rename or transfer
+left behind.
+
+The runner fetches a forge action from the address it registered with, using the job's token
+(`withInstanceAuth` in
+[`reusable_workflow.go`](https://gitea.com/gitea/runner/src/tag/v6.0.0/act/runner/reusable_workflow.go),
+verified at v6.0.0 and v5.4.1). The token may read the job's forge action repositories, over git only,
+for the job's lifetime, whatever the workflow's `permissions:` and whatever the triggering actor may
+read. The workflow's steps can read that token too. GitHub instead downloads private actions with a
+credential that steps never see.
+
+### Bindings
+
+While new bindings are on, the first offer of a trusted run's job that uses a pair under the run's own
+account handle binds the pair for that repository: to the repository on this forge it resolved to, or
+to github.com. A job binds an unbound pair only when its current reservation priced it, so a job
+reserved while new bindings were off sends such pairs to github.com and binds nothing (a later
+reservation of the same job may price them). A pair already bound is decided by its binding, and fails
+if it is bound to this forge but unpriced. Later runs of the repository follow the binding. A local repository created or shared later with the same name does not change a pair
+already bound to github.com, and other repositories' bindings never affect it. Share an action
+repository before workflows use it.
+
+`FYRDEN_CI_FORGE_ACTIONS=off` stops new bindings only. A pair already bound to this forge stays bound,
+and still resolves here or fails, until a repository administrator clears the binding. To keep every
+short form on github.com through the upgrade that turns resolution on, set it `off` in
+`apps/api/wrangler.jsonc` before deploying, and clear any binding already made to this forge.
+`fyrden deploy --ci-forge-actions off` applies to that deploy only. With `keep_vars: true` and no
+value in `apps/api/wrangler.jsonc`, Wrangler keeps the value from the previous upload, including one an
+earlier `--ci-forge-actions…` flag set, so leaving the flag out later does not restore the default for
+either switch: pass the flag explicitly (`on`) or set the value in the file
+([source of truth](https://developers.cloudflare.com/workers/wrangler/configuration/#source-of-truth),
+verified 2026-11-30).
+
+`GET /repos/{owner}/{repo}/actions/action-bindings` lists a repository's bindings. A repository
+administrator clears one with `DELETE /repos/{owner}/{repo}/actions/action-bindings/{action_owner}/{action_repo}`,
+which is audited; while new bindings are on (`FYRDEN_CI_FORGE_ACTIONS`), the next run binds the pair again, and while they are off the pair goes to the runner's default host unbound. A repository holds at most 256 bindings.
+
+### When a forge action cannot be used
+
+A job fails, and never falls back to github.com, when a pair bound to a repository on this forge can no
+longer be used: the repository was renamed, moved to another account, deleted or unshared. The job's
+error names the pair, `action_unavailable: \`owner/repo\` …`, and the runner never receives the job.
+Update the workflow, or clear the binding. GitHub also fails `uses:` after a rename
+([renaming a repository](https://docs.github.com/en/repositories/creating-and-managing-repositories/renaming-a-repository)).
+A job also fails when:
+
+- its run comes from a fork, and the pair is bound to this forge. A fork's run binds nothing;
+- its run's repository moved to another account after the run was created, and the pair is bound to
+  this forge;
+- the deployment's emergency stop is on (`FYRDEN_CI_FORGE_ACTIONS_DELIVERY=off`) and the pair is bound
+  to this forge: its first offer fails, a re-offer is refused, and neither gives the job's token a
+  read of an action repository. A task already running keeps the read its token was given, for that
+  task's git reads within the usual checks, until it ends. Bindings are kept, and turning the stop
+  off restores them;
+- it may fetch more than 20 combinations of forge pair and ref: it fails before it is reserved, with
+  `ci_too_many_forge_actions`.
+
+### An action only its own repository may read
+
+A repository whose setting is `none` may still use its own actions (`uses: owner/this-repo/path@ref`).
+Such a job runs only on a runner selected for that repository alone, because any other repository on a
+runner can read what the runner caches. Other runners skip the job for ten minutes at a time, and it
+shows as waiting for a dedicated runner. Share the repository, or register a runner selected for it
+alone. Once it is shared, any runner may take the job: at once while it is offered, and otherwise when
+the ten minutes end.
+
+### Composite actions
+
+The runner, not Fyrden, reads the `uses:` of steps inside a composite action's `action.yml`. Fyrden
+neither checks nor resolves them. A nested short form always goes to the runner's default action host
+(`newRemoteAction` in
+[`step_action_remote.go`](https://gitea.com/gitea/runner/src/tag/v6.0.0/act/runner/step_action_remote.go),
+verified at v6.0.0 and v5.4.1). A forge action can name another forge action with the runner's own form
+`self:owner/repo@ref`, which the runner fetches from this forge with the job's token. Fyrden refuses
+that form in workflow files, but cannot see it inside an action.
+
+The job's token reads such a sibling only when the job's own steps also name it, so that the job's
+forge actions include it. Sharing the sibling is not enough. With both pinned runners and nothing
+cached, a nested `self:` reference to a sibling shared with the organization was refused (404), and
+the same reference was fetched in a job whose steps named the sibling directly (measured 2026-11-30,
+`tools/ci/runner/forge-actions.test.ts`).
+
+A nested reference can also read a cached copy of an action that the job could not fetch. With both
+pinned runners, a job's nested `self:` reference read a full commit that the runner had cached for
+another repository's job. It still read it after that action repository stopped sharing its actions,
+and was refused only once the runner's action cache was removed (measured 2026-11-30, same test).
+
+### After unsharing, or before widening a runner
+
+Unsharing an action repository, or adding repositories to a runner, does not clear what the runner has
+already cached. Stop the runner, delete its action cache (`host.workdir_parent` in its configuration,
+`$HOME/.cache/act` by default), and start it again, or move it to a fresh directory or machine.
+Registering again does not clear the cache: it saves only the credential (`register.go`:
+[v6.0.0](https://gitea.com/gitea/runner/src/tag/v6.0.0/internal/app/cmd/register.go),
+[v5.4.1](https://gitea.com/gitea/runner/src/tag/v5.4.1/internal/app/cmd/register.go)).
+
+### Pin forge actions to a full commit
+
+Name a forge action by its full commit (`owner/repo@<40 hex digits>`). Anyone who can push to the
+action repository can move a tag or a branch. A full commit also costs least: an uncached fetch by full
+commit made 3 requests to the forge, by tag 4, and by a full ref such as `refs/heads/topic` 8, and a
+cached full commit made none (measured 2026-11-30 with both pinned runners). A job's reservation is
+charged for each forge pair and ref its own steps name at 8 requests, the largest single fetch
+measured; references nested in composite actions are fetched separately and not charged.
+
+### Forms Fyrden refuses
+
+Fyrden refuses these when it reads the workflow:
+
+- `self:owner/repo@ref`. A composite action may use it (see Composite actions above).
 - `builtin:` references.
 - `$/path`. GitHub.com runs it as the action at that path in the same repository at the running
   commit, with no checkout; GitHub Enterprise Server does not
   ([workflow syntax](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#example-using-an-action-in-the-same-repository-as-the-workflow-at-the-running-commit-recommended)).
   Fyrden does not support it yet, a gap in compatibility with GitHub.com. Check the repository out and
-  use `./path`.
+  use `./path`, or name the repository's own action by short form.
 - A reference that names a host: `https://host/owner/repo@ref`, or `host.tld/owner/repo@ref`. A first
   segment with a dot is read as a host. A host without a dot (`localhost/owner/repo@ref`) cannot be
   told from an owner, so Fyrden accepts it and the runner looks for owner `localhost` on its default
@@ -201,9 +325,6 @@ A step's `uses:` takes `owner/repo[/path]@ref`, fetched from the runner's defaul
 - `.` or `..` as the owner or repository name.
 - A `.`, `..` or empty segment in the path after the repository (`owner/repo/../x@ref`,
   `owner/repo//x@ref`), or a path ending in `/`. GitHub's form never needs one.
-
-The `uses:` of steps inside a composite action's `action.yml` are read by the runner, not by Fyrden,
-and are not checked.
 
 ## Capacity
 
