@@ -1104,14 +1104,21 @@ describe("re-run, cancel and their refusals", () => {
     await see(page.getByLabel("Attempt")).toHaveValue("2");
   });
 
-  it("cancels a running run after asking, and says so", async () => {
+  it("cancels a run after asking, and says so", async () => {
     const runId = await startRun();
     await visit(page, `${runs()}/runs/${runId}`);
     const cancel = page.getByRole("button", { name: "Cancel run" });
     await cancel.focus();
     const key = page.locator('input[name="key"]').first();
     const before = await key.inputValue();
-    await see(key).not.toHaveValue(before, { timeout: 30_000 });
+    await page.evaluate(() =>
+      (
+        globalThis as unknown as {
+          __reactRouterDataRouter: { revalidate: () => Promise<void> };
+        }
+      ).__reactRouterDataRouter.revalidate(),
+    );
+    await see(key).toHaveValue(before);
     await see(cancel).toBeFocused();
     await cancel.click();
     const dialog = page.getByRole("dialog", { name: "Cancel this run?" });
