@@ -1408,11 +1408,19 @@ export class OrgDO extends MigratingDO {
     return this.#retention.get(scope);
   }
 
-  ciSetRetention(actor: CiActor, scope: string, days: number): Promise<CiResult<RetentionSetting>> {
+  // Both move the ACL version: the restore generation is taken first, so a restored object's
+  // first call never tells repositories a version under the generation before it.
+  async ciSetRetention(
+    actor: CiActor,
+    scope: string,
+    days: number,
+  ): Promise<CiResult<RetentionSetting>> {
+    await this.#checkEpoch();
     return this.#retention.set(actor, scope, days);
   }
 
-  ciClearRetention(actor: CiActor, scope: string): Promise<CiResult<RetentionSetting>> {
+  async ciClearRetention(actor: CiActor, scope: string): Promise<CiResult<RetentionSetting>> {
+    await this.#checkEpoch();
     return this.#retention.clear(actor, scope);
   }
 
