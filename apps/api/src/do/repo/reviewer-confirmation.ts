@@ -14,7 +14,8 @@ import type { MergeStanding } from "./pull-discussion.js";
  * an organization's repository, the roots whose approvals the rules count
  * and the principals, teams and memberships its code owners' approvals
  * rest on (principals with the owners capping them) are confirmed by the
- * organization's object in one linearized read, the commit's last await.
+ * organization's object in one linearized read, before the final refresh
+ * of the pusher's access.
  * The repository's ACL snapshot may be a minute old, its invalidation still
  * on its way; the confirmation is not. In the commit's transaction, the
  * answer must still bind the repository (same ownership, not older than

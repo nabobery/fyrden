@@ -211,7 +211,7 @@ export interface PushLogMeta {
   /**
    * A merge's confirmation of what its rules relied on (the roots whose
    * approvals they count, its code owners' claims), by whoever decides
-   * access: the last await before the commit (after the rule check). In
+   * access, after the rule check and before refreshing the pusher's access. In
    * the commit's transaction the rules are judged again without what it
    * found lost; a throw refuses the commit.
    */
@@ -272,6 +272,8 @@ export class RepoPush {
           readonly merge?: MergeContext;
         }) => Promise<{
           stamp: string;
+          /** Refresh expired access before comparing the original stamp in the commit. */
+          refreshAccess: () => Promise<void>;
           restamp: () => string;
           writable: boolean;
           refusals: ReadonlyMap<number, string>;
@@ -619,7 +621,7 @@ export class RepoPush {
     let rulesStamp:
       | Pick<
           Awaited<ReturnType<NonNullable<RepoPush["rules"]>["check"]>>,
-          "stamp" | "restamp" | "writable" | "approvals" | "checks"
+          "stamp" | "refreshAccess" | "restamp" | "writable" | "approvals" | "checks"
         >
       | undefined;
     // The command each ref name was checked as, so the commit can tell its updates' stamps.
@@ -709,13 +711,18 @@ export class RepoPush {
             meta.maintainerFor,
             async () => {
               const needs = rulesStamp?.approvals?.needs;
-              if (!meta.confirm || !needs) return;
-              if (needs.roots.length + needs.principals.length + needs.teams.length === 0) return;
-              try {
-                confirmed = await meta.confirm(needs);
-              } catch {
-                confirmed = AUTHORIZATION_UNAVAILABLE;
+              if (
+                meta.confirm &&
+                needs &&
+                needs.roots.length + needs.principals.length + needs.teams.length > 0
+              ) {
+                try {
+                  confirmed = await meta.confirm(needs);
+                } catch {
+                  confirmed = AUTHORIZATION_UNAVAILABLE;
+                }
               }
+              await rulesStamp?.refreshAccess();
             },
           ),
         });
