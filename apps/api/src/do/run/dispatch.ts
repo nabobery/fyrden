@@ -212,13 +212,15 @@ export interface DispatchHost {
   }[];
   ownedBy(accountId: string): void;
   reservationsWaiting(): boolean;
-  assign(
+  prepareAssignment(
     jobId: number,
     assignKey: string,
     accountId: string,
     resolved: TaskActions | undefined,
     environmentGeneration?: number | null,
   ): AssignAnswer;
+  /** Records the start after encoding the answer, with no later await before returning it. */
+  taskDelivered(ref: TaskRef): void;
   /** The resolution stored for the job's task under `assignKey`, while that key holds it. */
   storedActions(
     jobId: number,
@@ -592,7 +594,7 @@ export class RunDispatch {
         return { refused: "secrets_unreachable" };
       }
     }
-    const assigned = host.assign(
+    const assigned = host.prepareAssignment(
       jobId,
       assignKey(wireId),
       accountId,
@@ -987,7 +989,7 @@ export class RunDispatch {
       host.log.info("job token minted", { taskId: wireId, task: ref.task, tokenId: minted.id });
     else host.log.info("task assigned without a job token", { taskId: wireId, task: ref.task });
     const token = minted?.token ?? "";
-    return {
+    const answer = {
       task: encodeTask({
         id: wireId,
         workflowPayload: assigned.payload,
@@ -1026,6 +1028,8 @@ export class RunDispatch {
         vars: new Map(Object.entries({ ...assigned.vars, ...admitted?.vars })),
       }),
     };
+    host.taskDelivered(ref);
+    return answer;
   }
 
   /**

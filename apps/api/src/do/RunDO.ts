@@ -501,8 +501,9 @@ export class RunDO extends MigratingDO {
       queued: (limit, accountId) => host.queued(limit, accountId),
       ownedBy: (accountId) => host.#reservations.ownedBy(accountId),
       reservationsWaiting: () => host.#reservations.waiting(),
-      assign: (jobId, key, accountId, resolved, generation) =>
-        host.assign(jobId, key, accountId, resolved, generation),
+      prepareAssignment: (jobId, key, accountId, resolved, generation) =>
+        host.#prepareAssignment(jobId, key, accountId, resolved, generation),
+      taskDelivered: (ref) => host.#taskDelivered(ref),
       storedActions: (jobId, key) => host.storedActions(jobId, key),
       actionPairs: (jobId) => host.actionPairsOf(jobId),
       pricedRefs: (jobId) => host.pricedRefsOf(jobId),
@@ -1399,6 +1400,24 @@ export class RunDO extends MigratingDO {
     resolved?: TaskActions,
     environmentGeneration?: number | null,
   ): AssignAnswer {
+    const answer = this.#prepareAssignment(
+      jobId,
+      assignKey,
+      accountId,
+      resolved,
+      environmentGeneration,
+    );
+    if (answer.ok) this.#taskDelivered(answer.task);
+    return answer;
+  }
+
+  #prepareAssignment(
+    jobId: number,
+    assignKey: string,
+    accountId?: string,
+    resolved?: TaskActions,
+    environmentGeneration?: number | null,
+  ): AssignAnswer {
     return this.#tx((): AssignAnswer => {
       if (this.#erased()) return { ok: false, code: "run_not_found" };
       const current = this.engine.current();
@@ -1440,14 +1459,24 @@ export class RunDO extends MigratingDO {
       );
       row = this.engine.instance(jobId) as InstanceRow;
       bind();
-      this.engine.exec(
-        "UPDATE run_attempts SET started_at = COALESCE(started_at, ?) WHERE attempt = ?",
-        now,
-        row.attempt,
-      );
       this.#reservations.started(jobId, now);
       this.engine.applyInstance(row, { kind: "assign" });
       return this.#assignment(current.run, this.engine.instance(jobId) as InstanceRow);
+    });
+  }
+
+  #taskDelivered(ref: TaskRef): void {
+    this.#tx(() => {
+      const found = this.#task(ref);
+      if (!("row" in found) || !runsTask(found.row, ref.task)) return;
+      const attempt = this.engine.attempt(found.row.attempt);
+      if (!attempt || attempt.started_at !== null) return;
+      this.engine.exec(
+        "UPDATE run_attempts SET started_at = ? WHERE attempt = ? AND started_at IS NULL",
+        this.context.now(),
+        attempt.attempt,
+      );
+      this.engine.stateMoved();
     });
   }
 
