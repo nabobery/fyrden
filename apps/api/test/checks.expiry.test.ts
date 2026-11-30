@@ -126,10 +126,13 @@ describe("a commit's checks and statuses", () => {
     // Expired in one step: nothing reads them, then their rows go two at a time.
     const slices = await inRepo(stub(), (r: RepoDO) => {
       const out = [r.checkExpiry.slice(T0 + 90 * DAY, { candidates: 10, rows: 2 })];
-      while ((out.at(-1)?.deleted ?? 0) > 0 || out.length === 1)
+      while ((out.at(-1)?.deleted ?? 0) > 0) {
+        if (out.length === 5) throw new Error("the purge did not end within five slices");
         out.push(r.checkExpiry.slice(T0 + 90 * DAY, { candidates: 10, rows: 2 }));
+      }
       return out;
     });
+    expect(slices).toHaveLength(5);
     expect(slices[0]).toMatchObject({ examined: 1, expired: 1, deleted: 2 });
     expect(slices.every((s) => s.deleted <= 2)).toBe(true);
     expect(slices.reduce((n, s) => n + s.deleted, 0)).toBe(3 + 3 + 1);
@@ -162,14 +165,17 @@ describe("a commit's checks and statuses", () => {
 
   it("read as none at once when expired, while a page of rows is still left", async () => {
     for (let i = 0; i < 5; i++) await post(`ctx-${i}`);
+    expect(await start([{ name: "build", startKey: "run1/a1/j1" }])).toMatchObject([{ ok: true }]);
+    const checkRuns = () =>
+      json<{ total_count: number; check_runs: { name: string }[] }>(
+        api("GET", `${path}/commits/${sha}/check-runs`, owner.token),
+      );
+    expect((await checkRuns()).body.check_runs.map((c) => c.name)).toEqual(["build"]);
     await inRepo(stub(), (r: RepoDO) =>
       r.checkExpiry.slice(T0 + 90 * DAY, { candidates: 10, rows: 1 }),
     );
-    expect((await rowsOf()).statuses).toBeGreaterThan(0);
-    const listed = await json<{ total_count: number; check_runs: unknown[] }>(
-      api("GET", `${path}/commits/${sha}/check-runs`, owner.token),
-    );
-    expect(listed.body).toMatchObject({ total_count: 0, check_runs: [] });
+    expect(await rowsOf()).toEqual({ statuses: 5, summaries: 6, attempts: 0 });
+    expect((await checkRuns()).body).toMatchObject({ total_count: 0, check_runs: [] });
     const combined = await json<{ state: string; total_count: number }>(
       api("GET", `${path}/commits/${sha}/status`, owner.token),
     );
@@ -243,6 +249,7 @@ describe("a commit's checks and statuses", () => {
   });
 
   it("are shortened by a lower deployment value, and not lengthened by a higher one", async () => {
+    const other = await commitOn("main", "two\n");
     await post("lint");
     await start([{ name: "build", startKey: "run1/a1/j1", retentionDays: 30 }]);
     // A deploy changes the value and starts new instances, which re-arm the job by it.
@@ -254,9 +261,14 @@ describe("a commit's checks and statuses", () => {
     await deployment("400");
     await prune(T0 + 30 * DAY - 1);
     expect(await summaries()).toHaveLength(2);
-    await deployment("10");
-    await prune(T0 + 30 * DAY - 1);
+    await prune(T0 + 30 * DAY);
     expect(await summaries()).toEqual([]);
+    await post("lint", other);
+    await deployment("10");
+    await prune(T0 + 40 * DAY - 1);
+    expect(await summaries(other)).toHaveLength(1);
+    await prune(T0 + 40 * DAY);
+    expect(await rowsOf(other)).toEqual({ statuses: 0, summaries: 0, attempts: 0 });
     await deployment("90");
   });
 });
@@ -574,6 +586,7 @@ describe("runs on the commit", () => {
     expect(await stub().forgetRun({ runId })).toEqual({ ok: true });
     expect((await expiryRow()).map((r) => r.held)).toEqual([0]);
     await prune(T0 + 90 * DAY);
+    expect(await rowsOf()).toEqual({ statuses: 0, summaries: 0, attempts: 0 });
     expect(await summaries()).toEqual([]);
   });
 });
@@ -672,7 +685,15 @@ describe("the purge's work with a newer generation on the commit", () => {
     const slice = await inRepo(stub(), (r: RepoDO) => r.checkExpiry.slice(T0 + 101 * DAY));
     expect(slice.deleted).toBe(10);
     expect(slice.read).toBeLessThanOrEqual(200);
-    expect((await rowsOf(heavy)).statuses).toBe(4990);
+    const byGen = await inRepo(stub(), (r: RepoDO) =>
+      r.git.context.storage.sql
+        .exec<{ gen: number; n: number }>(
+          "SELECT gen, count(*) AS n FROM commit_statuses WHERE sha = ? GROUP BY gen ORDER BY gen",
+          heavy,
+        )
+        .toArray(),
+    );
+    expect(byGen).toEqual([{ gen: 1, n: 4990 }]);
   });
 });
 
@@ -702,8 +723,11 @@ describe("the upgrade's backfill", () => {
       const out: (string | null)[] = [];
       let cursor: string | null = "";
       while (cursor !== null) {
-        cursor = r.checkExpiry.backfill(cursor, T0, 1);
-        out.push(cursor);
+        const next: string | null = r.checkExpiry.backfill(cursor, T0, 1);
+        if (next !== null && next <= cursor) throw new Error(`the cursor did not advance: ${next}`);
+        if (out.length === 10) throw new Error("the backfill did not end within ten slices");
+        out.push(next);
+        cursor = next;
       }
       return out;
     });
@@ -720,6 +744,29 @@ describe("the upgrade's backfill", () => {
     expect(anchor(other)).toBe(T0 + 5 * DAY);
     expect(anchor(racing)).toBe(T0 + 9 * DAY);
     expect(rows.every((r) => r.retention_days === 90)).toBe(true);
+  });
+
+  it("keeps a head opened before its deadline past it, and expires a closed pull request's head", async () => {
+    expect(
+      await pushRefs({ owner, repo, path, stub: stub() }, [
+        { old: ZERO, new: sha, ref: "refs/heads/open" },
+        { old: ZERO, new: sha, ref: "refs/heads/closed" },
+      ]),
+    ).toContain("ok refs/heads/closed");
+    const open = await commitOn("open", "open\n");
+    const closed = await commitOn("closed", "closed\n");
+    await pull("open");
+    const control = await pull("closed");
+    await setPull(control, "closed");
+    await post("lint", open);
+    await post("lint", closed);
+    await inRepo(stub(), (r: RepoDO) => {
+      r.git.context.storage.sql.exec("DELETE FROM check_expiry WHERE sha IN (?, ?)", open, closed);
+      r.checkExpiry.backfill("", T0 + DAY);
+    });
+    await prune(T0 + 100 * DAY);
+    expect((await summaries(open)).map((s) => s.name)).toEqual(["lint"]);
+    expect(await rowsOf(closed)).toEqual({ statuses: 0, summaries: 0, attempts: 0 });
   });
 
   it("moves a commit a run anchored since the upgrade to its older facts' later time", async () => {
