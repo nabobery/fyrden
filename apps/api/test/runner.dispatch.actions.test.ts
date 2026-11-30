@@ -114,7 +114,7 @@ const dedicatedOf = async (runId: string) =>
 async function d1Rows(fn: () => Promise<unknown>) {
   const bindings = env as unknown as { DIRECTORY: D1Database };
   const original = bindings.DIRECTORY;
-  const rows = { read: 0, written: 0 };
+  const rows = { read: 0, written: 0, statements: [] as string[] };
   bindings.DIRECTORY = rowCountingD1(original, rows);
   try {
     await fn();
@@ -600,37 +600,50 @@ describe("a job whose forge action only its own repository may read", () => {
     expect(await tasksVersionOf(f.org.id)).toBeGreaterThan(before);
   });
 
-  it("while held with no runner that may take it, writes no more than idle polling, and one claim's when the hold lapses", async () => {
+  it("while held with no runner that may take it, writes what idle polling writes, defers its renewal, and re-reserves and claims once after", async () => {
     const f = await orgRepo();
     const wide = await registerRunner(f.org.login, f.owner);
     await selectRepos(wide, [f.repo.id, (await siblingRepo(f)).repo.id]);
     const runId = await started(f, usesWorkflow([`${f.org.login}/${f.repo.name}/act@v1`]));
     await fetchTask(wide, 0);
     expect(await dedicatedOf(runId)).toEqual([1]);
+    const { jobId } = await jobNamed(runId, "a");
     const quiet = await orgRepo();
     const idle = await registerRunner(quiet.org.login, quiet.owner);
     await fetchTask(idle, 0);
-    const poll = async (runner: RegisteredRunner, account: string) => {
-      const version = await tasksVersionOf(account);
-      return d1Rows(async () => {
-        for (let i = 0; i < 5; i++) expect((await fetchTask(runner, version)).task).toBeUndefined();
+    const stalePolls = (runner: RegisteredRunner) =>
+      d1Rows(async () => {
+        for (let i = 0; i < 5; i++) expect((await fetchTask(runner, 0)).task).toBeUndefined();
       });
-    };
-    // The runners' own poll leases are the only writes, whatever the account holds.
-    const held = await poll(wide, f.org.id);
-    const unheld = await poll(idle, quiet.org.id);
+    const held = await stalePolls(wide);
+    const unheld = await stalePolls(idle);
+    expect(held.statements.filter((q) => q.includes("SET claimed_by = ?1"))).toHaveLength(5);
     expect(held.written).toBe(unheld.written);
-    const slices = await d1Rows(async () => {
-      await at(runId, now(runId) + 5 * MIN);
-      await drain(runId);
-    });
-    expect(slices.written).toBe(0);
-    // One sweep, claim, resolution and refusal: 16 rows (measured here on 2026-11-30).
-    await pastHold(runId);
-    const lapsed = await d1Rows(async () => fetchTask(wide, await tasksVersionOf(f.org.id)));
+
+    const reservation = () =>
+      inRun(runId, (r) =>
+        r.engine.rows<{ state: string; retry_at: number | null }>(
+          "SELECT state, retry_at FROM ci_reservations WHERE job_id = ?",
+          jobId,
+        ),
+      );
+    await at(runId, now(runId) + 31 * MIN);
+    await inRun(runId, (r) => r.waitForDedicatedRunner(jobId));
+    const heldUntil = await inRun(runId, (r) => r.engine.instance(jobId)?.dedicated_until);
+    const renewal = await d1Rows(() => drain(runId));
+    expect(await reservation()).toEqual([{ state: "wanted", retry_at: heldUntil }]);
+    expect(renewal.written).toBeLessThanOrEqual(2);
+    expect((await d1Rows(() => drain(runId))).written).toBe(0);
+
+    vi.setSystemTime((heldUntil as number) + 1);
+    await at(runId, (heldUntil as number) + 1);
+    const reserved = await d1Rows(() => drain(runId));
+    expect(await reservation()).toEqual([{ state: "reserved", retry_at: null }]);
+    const claimed = await d1Rows(() => fetchTask(wide, 0));
     expect(await dedicatedOf(runId)).toEqual([1]);
-    expect(lapsed.written).toBeGreaterThan(0);
-    expect(lapsed.written).toBeLessThanOrEqual(20);
+    expect(reserved.written).toBeGreaterThan(0);
+    expect(claimed.written).toBeGreaterThan(0);
+    expect(reserved.written + claimed.written).toBeLessThanOrEqual(24);
   });
 
   it("once its hold lapses, is claimed again and marked again while it still needs one", async () => {
