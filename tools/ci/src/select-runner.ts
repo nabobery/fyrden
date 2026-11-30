@@ -17,10 +17,11 @@ export const RUNNER_PATHS: readonly string[] = [
   "apps/api/src/do/schema/run.ts",
   "apps/api/src/ci/artifacts/",
   "apps/api/src/ci/envelope.ts",
-  // Where actions stored on the forge resolve, and the job token's read of them.
   "apps/api/src/ci/action-bindings.ts",
+  "apps/api/src/ci/budget.ts",
   "apps/api/src/repos/actions-access.ts",
   "apps/api/src/git/auth.ts",
+  "apps/api/src/git/upload-pack.ts",
   // The workflow payload the runner parses comes from the domain's expansion and expressions.
   "packages/domain/src/ci/",
   "tools/ci/runner/",

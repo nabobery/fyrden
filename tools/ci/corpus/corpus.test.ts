@@ -1,6 +1,5 @@
 // The workflow corpus's runner cases on the pinned gitea/runner (RUNNER_VERSION, 6.0.0 by
-// default), in Docker, one runner container per task. Each case gets its own repository (and an
-// action repository beside it for a case that names a forge action); its
+// default), in Docker, one runner container per task. Each case gets its own repository; its
 // workflow is pushed (or dispatched, or opened as a pull request), one `daemon --once` runs per
 // task it expects, and the outcome is read only through the REST API: the run's conclusion,
 // title and errors, each job's conclusion and failed steps, and lines its log must and must
@@ -458,7 +457,6 @@ async function newWork(repo: string): Promise<string> {
   return work;
 }
 
-/** The case's forge action repository, tagged `v1` and shared with the organization: its name. */
 async function forgeAction(
   c: CorpusCase,
   files: Readonly<Record<string, string>>,

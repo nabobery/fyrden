@@ -1,33 +1,18 @@
-// Actions stored on this forge, through the pinned gitea/runner (RUNNER_VERSION) against
-// fyrden-api under `wrangler dev` with forge actions at their default, on. Two runners of one organization: a
-// shared one, selected for several repositories, and a dedicated one, selected for the action
-// repository `tools` alone. Each keeps its action cache (`host.workdir_parent`) in its own
-// mounted directory, so a tree it fetched outlives one `daemon --once`.
-//
-// Asserted: `tools` (shared with nobody) runs its own action by tag and by full commit on the
-// dedicated runner only, the shared runner refusing it and taking the next job instead; another
-// repository naming `tools` by short form is bound to github.com and fetches nothing here; once
-// `tools` is shared, a sibling repository's job fetches it on the shared runner, and a third
-// repository's composite action naming it with the runner's own `self:` form reads the cached
-// tree without a request; a forge action whose repository was renamed, moved to another account
-// or deleted fails its job when it is offered, before the runner gets it.
-//
-// Observed only (printed, never pass or fail): what the same `self:` reference reads after
-// `tools` is unshared without purging the shared runner's cache, after the purge, and once
-// `tools` is shared again with nothing cached, and in a job whose own steps also name `tools`;
-// uncached, it is fetched with the job's own token.
-//
-// Measured: every request under the action repository's path that the seam passed on, per
-// uncached fetch, printed for each runner version and checked against what a reservation charges.
+// Actions stored on this forge through the pinned gitea/runner (RUNNER_VERSION) against
+// fyrden-api under `wrangler dev`, forge actions at their default. Two runners of one
+// organization: a shared one selected for several repositories, and one selected for `tools`
+// alone. Each keeps its action cache in its own mounted directory, so a fetched tree outlives one
+// `daemon --once`. Cases after an action repository is unshared are printed, never asserted.
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { readFileSync } from "node:fs";
 import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { pathToFileURL } from "node:url";
 import { mentionsToken } from "@fyrden/domain";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, onTestFinished } from "vitest";
 import {
   type Account,
   eventually,
@@ -42,6 +27,7 @@ import { hostArch, runnerBinary, runnerVersion } from "./binary.js";
 
 const VERSION = runnerVersion(process.env.RUNNER_VERSION);
 const LINUX = process.platform === "linux";
+const HOST = LINUX ? "127.0.0.1" : "host.docker.internal";
 /** The job image, as in runner.test.ts (pinned there with its source). */
 const IMAGE =
   "node:24-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54";
@@ -54,6 +40,7 @@ const seam = join(import.meta.dirname, "../e2e/fixtures/run-seam/wrangler.jsonc"
 const nonce = randomBytes(4).toString("hex");
 const PREFIX = `forge-${nonce}`;
 const MARK = `forge action ran ${nonce}`;
+const BRANCH = "topic";
 
 interface Exit {
   code: number | null;
@@ -101,11 +88,34 @@ const works = new Map<string, string>();
 let toolsSha = "";
 let nestedSha = "";
 
-const instanceUrl = () => `http://${LINUX ? "127.0.0.1" : "host.docker.internal"}:${forge.port}`;
+/**
+ * Stands in for github.com through the runner's `github_mirror`, which replaces
+ * `https://github.com` for short forms (the runner's example configuration, both pins): every
+ * path asked is recorded and answered 404, so no job reaches the network.
+ */
+const mirror = { requests: [] as string[], url: "", close: async () => {} };
+
+async function startMirror(): Promise<void> {
+  const server = createServer((request, response) => {
+    mirror.requests.push(request.url ?? "");
+    response.writeHead(404).end();
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "0.0.0.0", resolve);
+  });
+  const address = server.address();
+  if (address === null || typeof address === "string") throw new Error("the mirror has no port");
+  mirror.url = `http://${HOST}:${address.port}`;
+  mirror.close = () =>
+    new Promise<void>((resolve, reject) => {
+      server.close((error) => (error ? reject(error) : resolve()));
+      server.closeAllConnections();
+    });
+}
 
 interface Runner {
   readonly name: string;
-  /** Its data directory: configuration, credential and action cache. */
   readonly data: string;
 }
 let shared: Runner;
@@ -120,6 +130,7 @@ function runnerConfig(): string {
     "  file: /data/.runner",
     "  capacity: 1",
     "  timeout: 10m",
+    `  github_mirror: ${mirror.url}`,
     "  labels:",
     `    - "${LABEL}"`,
     "cache:",
@@ -127,6 +138,7 @@ function runnerConfig(): string {
     "container:",
     ...(LINUX ? ["  network: host"] : []),
     "  force_pull: false",
+    // The action cache directory is `host.workdir_parent` (`ActionCacheDir`, both pins).
     "host:",
     "  workdir_parent: /data/act",
     "",
@@ -155,7 +167,6 @@ function runnerArgs(runner: Runner, name: string, extra: readonly string[], comm
   ];
 }
 
-/** A runner of the organization selected for `repos`, registered. */
 async function register(role: string, repos: readonly string[]): Promise<Runner> {
   const made = {
     name: `fyrden-${PREFIX}-${role}`,
@@ -177,7 +188,7 @@ async function register(role: string, repos: readonly string[]): Promise<Runner>
         "register",
         "--no-interactive",
         "--instance",
-        instanceUrl(),
+        `http://${HOST}:${forge.port}`,
         "--token",
         token,
         "--name",
@@ -191,8 +202,12 @@ async function register(role: string, repos: readonly string[]): Promise<Runner>
   return made;
 }
 
-/** `daemon --once`: it polls until it is given a task, runs it, and exits. */
-function daemon(runner: Runner): Promise<Exit> {
+/** `daemon --once`, removed when the test ends however it ends. */
+function daemon(runner: Runner, signal: AbortSignal): Promise<Exit> {
+  signal.throwIfAborted();
+  onTestFinished(async () => {
+    await docker(["rm", "-f", runner.name]);
+  });
   return exec(
     "docker",
     runnerArgs(
@@ -210,7 +225,6 @@ async function ran(runner: Runner, exit: Promise<Exit>): Promise<void> {
   expect(done.code, `${runner.name}: ${shown(done.output).slice(-20_000)}`).toBe(0);
 }
 
-/** What a container as root left in a runner's data directory, removed from a container. */
 async function emptyCache(runner: Runner): Promise<void> {
   const emptied = await docker([
     "run",
@@ -256,7 +270,6 @@ async function share(repo: string, access: "none" | "organization"): Promise<voi
   await owner.api.call("repos.actions.access.set", { owner: org, repo, access_level: access });
 }
 
-/** The composite action every forge action repository here holds at its root. */
 const ACTION = [
   "name: forge action",
   "inputs:",
@@ -303,7 +316,7 @@ async function triggered(repo: string, sha: string): Promise<StoredRun> {
   return found[0] as StoredRun;
 }
 
-/** Pushes `source` as the repository's workflow; the run's id once each of its jobs is pending. */
+/** The run's id once each of its jobs is pending. */
 async function pushWorkflow(repo: string, source: string, jobs = 1): Promise<string> {
   const work = works.get(repo) as string;
   const sha = await git.commit(work, { ".github/workflows/ci.yml": source }, `workflow ${repo}`);
@@ -337,7 +350,16 @@ async function completed(repo: string, runId: string) {
   return { run, jobs };
 }
 
+/** The job's whole log, read once its last upload is stored, as the corpus reads it. */
 async function logText(repo: string, runId: string, jobId: number): Promise<string> {
+  await eventually(`job ${jobId}'s log complete`, async () => {
+    const { jobs } = await owner.api.call("actions.runs.jobs.list", {
+      owner: org,
+      repo,
+      run_id: runId,
+    });
+    return jobs.find((j) => j.id === jobId)?.log_complete === true ? true : undefined;
+  });
   let text = "";
   let next: string | undefined =
     `${forge.origin}/api/v3/repos/${org}/${repo}/actions/runs/${runId}/jobs/${jobId}/logs`;
@@ -365,7 +387,6 @@ async function forwarded(): Promise<Forwarded[]> {
   return (await res.json()) as Forwarded[];
 }
 
-/** The requests under `account/repo`'s path (its archive and git URLs) after position `from`. */
 async function repoRequests(repo: string, from: number, account = org): Promise<Forwarded[]> {
   const under = new RegExp(`^/${account}/${repo}(\\.git)?/`, "i");
   return (await forwarded()).slice(from).filter((r) => under.test(r.path));
@@ -373,39 +394,61 @@ async function repoRequests(repo: string, from: number, account = org): Promise<
 
 const mark = async () => (await forwarded()).length;
 
+/** `GET archive 404`-style lines, the org left out. */
+const sequence = (requests: readonly Forwarded[]) =>
+  requests.map((r) => `${r.method} ${r.path.replace(`/${org}/`, "/")} ${r.status}`);
+
+const INFO_REFS = "GET info/refs 200";
+const UPLOAD_PACK = "POST git-upload-pack 200";
+/** The git requests after the archive request, as measured with both pins. */
+const BY_COMMIT = [INFO_REFS, UPLOAD_PACK];
+const BY_TAG = [INFO_REFS, UPLOAD_PACK, UPLOAD_PACK];
+// A full ref: the runner clones the default branch, then fetches the ref.
+const BY_REF = [
+  INFO_REFS,
+  UPLOAD_PACK,
+  UPLOAD_PACK,
+  INFO_REFS,
+  UPLOAD_PACK,
+  UPLOAD_PACK,
+  UPLOAD_PACK,
+];
+
 /**
- * One uncached fetch: the archive request answered 404, which the runner does not retry, then its
- * git requests (verified: `fetch_action.go` at the pinned tags).
+ * One uncached fetch: the archive request answered 404, which the runner does not retry
+ * (`downloadArchiveOnce` in `fetch_action.go`, both pins), then `git`; never more Worker requests
+ * than a reservation charges for one.
  */
-function oneFetch(requests: readonly Forwarded[]): Forwarded[] {
-  expect(
-    requests.filter((r) => r.path.includes("/archive/")),
-    JSON.stringify(requests),
-  ).toHaveLength(1);
-  expect(requests[0]?.status).toBe(404);
-  expect(requests.slice(1).map((r) => r.status)).toEqual(requests.slice(1).map(() => 200));
-  return [...requests];
+async function oneFetch(
+  what: string,
+  repo: string,
+  ref: string,
+  requests: readonly Forwarded[],
+  git: readonly string[],
+): Promise<void> {
+  note(`measured, ${what}: ${requests.length} Worker requests: ${sequence(requests).join("; ")}`);
+  expect(sequence(requests), what).toEqual([
+    `GET /${repo}/archive/${ref}.tar.gz 404`,
+    ...git.map((line) => line.replace(" ", ` /${repo}/`)),
+  ]);
+  expect(requests.length, what).toBeLessThanOrEqual(await chargedPerFetch());
 }
 
 /**
- * The Worker requests a reservation charges per forge fetch, read from the API's source: importing
- * it would bring the Workers types into this package.
+ * The Worker requests `ciJobPrice` adds for one forge fetch, loaded at run time: a static import
+ * would bring the Workers types into this package's typecheck.
  */
-function chargedFetchRequests(): number {
-  const source = readFileSync(
-    join(import.meta.dirname, "../../../apps/api/src/ci/budget.ts"),
-    "utf8",
+async function chargedPerFetch(): Promise<number> {
+  const budget = (await import(
+    pathToFileURL(join(import.meta.dirname, "../../../apps/api/src/ci/budget.ts")).href
+  )) as {
+    ciJobPrice(minutes: number, forgeFetches: number): { fixed: { worker_requests: number } };
+  };
+  return (
+    budget.ciJobPrice(10, 1).fixed.worker_requests - budget.ciJobPrice(10, 0).fixed.worker_requests
   );
-  const charged = /export const CI_FORGE_FETCH: CiVector = \{[^}]*?worker_requests: (\d+)/.exec(
-    source,
-  );
-  expect(charged, "the per-fetch price in apps/api/src/ci/budget.ts").not.toBeNull();
-  return Number(charged?.[1]);
 }
 
-const measured: { what: string; requests: readonly Forwarded[] }[] = [];
-
-/** The resolutions the run's tasks stored (`run_instances.actions`), read from its run object. */
 async function runActions(runId: string): Promise<{ steps: Record<string, unknown> }[]> {
   const dir = join(forge.scratch, "state", "v3", "do", "fyrden-api-RunDO");
   for (const file of (await readdir(dir)).filter((f) => f.endsWith(".sqlite"))) {
@@ -427,6 +470,10 @@ async function runActions(runId: string): Promise<{ steps: Record<string, unknow
   throw new Error(`no run object database for ${runId}`);
 }
 
+async function jobsOf(repo: string, runId: string) {
+  return (await owner.api.call("actions.runs.jobs.list", { owner: org, repo, run_id: runId })).jobs;
+}
+
 async function cleanUp(): Promise<void> {
   for (const runner of runners)
     for (const name of [runner.name, `${runner.name}-register`])
@@ -445,7 +492,10 @@ async function cleanUp(): Promise<void> {
     await emptyCache(runner).catch(() => undefined);
     await rm(runner.data, { recursive: true, force: true });
   }
+  await mirror.close();
 }
+
+const CONSUMERS = ["scope", "peer", "sibling", "warm", "observer", "bound", "sentinel"];
 
 beforeAll(async () => {
   binary = await runnerBinary(VERSION, hostArch());
@@ -455,12 +505,10 @@ beforeAll(async () => {
       const pulled = await docker(["pull", image]);
       expect(pulled.code, pulled.output).toBe(0);
     }
+  await startMirror();
   forge = await startForge("forge-actions", {
     primary: seam,
-    vars: {
-      FYRDEN_CI_RUNNERS: "on",
-      FYRDEN_CI_MAX_JOB_MINUTES: "10",
-    },
+    vars: { FYRDEN_CI_RUNNERS: "on", FYRDEN_CI_MAX_JOB_MINUTES: "10" },
   });
   owner = await forge.user(`fa${nonce}`);
   org = `faorg${nonce}`;
@@ -472,7 +520,7 @@ beforeAll(async () => {
   toolsSha = await newRepo("tools", { "action.yml": ACTION });
   const tools = works.get("tools") as string;
   await git.ok(["tag", "v1"], tools);
-  await git.ok(["push", "-q", "origin", "v1"], tools);
+  await git.ok(["push", "-q", "origin", "v1", `main:${BRANCH}`], tools);
   nestedSha = await newRepo("nested", {
     "action.yml": [
       "name: nested",
@@ -492,14 +540,10 @@ beforeAll(async () => {
     await git.ok(["push", "-q", "origin", "v1"], works.get(name) as string);
     await share(name, "organization");
   }
-  for (const name of ["consumer", "peer", "bound", "sentinel"])
-    await newRepo(name, { "README.md": `${name}\n` });
+  for (const name of CONSUMERS) await newRepo(name, { "README.md": `${name}\n` });
 
-  shared = await register("shared", ["tools", "consumer", "peer", "bound", "sentinel"]);
+  shared = await register("shared", ["tools", ...CONSUMERS]);
   dedicated = await register("dedicated", ["tools"]);
-  const { runners: listed } = await owner.api.call("orgs.runners.list", { org });
-  expect(listed.map((r) => r.name).sort()).toEqual([dedicated.name, shared.name].sort());
-  note(`fixture ready: ${org}, tools at ${toolsSha}`);
 }, 300_000);
 
 afterAll(async () => {
@@ -508,73 +552,69 @@ afterAll(async () => {
 }, 120_000);
 
 describe(`gitea/runner ${VERSION}: actions stored on the forge`, () => {
-  it("runs an unshared repository's own action, by tag and by full commit, only on a runner selected for it alone", async () => {
+  it("runs an unshared repository's own action only on a runner selected for it alone, by tag, full commit and full ref", async ({
+    signal,
+  }) => {
+    await share("tools", "none");
+    await emptyCache(dedicated);
+    const refs = { tag: "v1", commit: toolsSha, ref: `refs/heads/${BRANCH}` } as const;
+    const expected = { tag: BY_TAG, commit: BY_COMMIT, ref: BY_REF } as const;
     const own = await pushWorkflow(
       "tools",
-      workflow("own", {
-        tag: uses(`${org}/tools@v1`, "tag"),
-        commit: uses(`${org}/tools@${toolsSha}`, "commit"),
-      }),
-      2,
+      workflow(
+        "own",
+        Object.fromEntries(
+          Object.entries(refs).map(([job, ref]) => [job, uses(`${org}/tools@${ref}`, job)]),
+        ),
+      ),
+      3,
     );
-    // The shared runner is offered both jobs and refuses each for its runner scope.
-    const wide = daemon(shared);
-    await eventually("the shared runner refused both jobs for their runner scope", async () => {
+    const wide = daemon(shared, signal);
+    await eventually("the shared runner left each job to a dedicated runner", async () => {
       const { results } = await queryDirectory(
         forge,
         "SELECT dedicated_until FROM ci_pending_jobs WHERE run_id = ?",
         [own],
       );
-      return results.length === 2 && results.every((r) => r.dedicated_until) ? results : undefined;
+      return results.length === 3 && results.every((r) => r.dedicated_until) ? results : undefined;
     });
-    const { jobs: waiting } = await owner.api.call("actions.runs.jobs.list", {
-      owner: org,
-      repo: "tools",
-      run_id: own,
-    });
-    expect(waiting.map((j) => [j.status, j.waiting_for])).toEqual([
-      ["queued", "dedicated_runner"],
-      ["queued", "dedicated_runner"],
-    ]);
+    expect((await jobsOf("tools", own)).map((j) => [j.status, j.waiting_for])).toEqual(
+      Object.keys(refs).map(() => ["queued", "dedicated_runner"]),
+    );
 
-    // Another repository naming it by short form is bound to github.com, and the shared runner
-    // takes that job instead.
+    // Another repository naming it by short form resolves to github.com (here, the mirror).
     const before = await mark();
+    const mirrored = mirror.requests.length;
     const other = await pushWorkflow(
-      "consumer",
-      workflow("other", { other: uses(`${org}/tools@${toolsSha}`, "consumer") }),
+      "scope",
+      workflow("other", { other: uses(`${org}/tools@${toolsSha}`, "scope") }),
     );
     await ran(shared, wide);
-    const otherRun = await completed("consumer", other);
-    expect(otherRun.run.conclusion).toBe("failure");
+    expect((await completed("scope", other)).run.conclusion).toBe("failure");
     expect(await repoRequests("tools", before)).toEqual([]);
+    expect(mirror.requests.slice(mirrored).some((p) => p.startsWith(`/${org}/tools`))).toBe(true);
     const { bindings } = await owner.api.call("repos.actions.bindings.list", {
       owner: org,
-      repo: "consumer",
+      repo: "scope",
     });
     expect(bindings).toMatchObject([{ owner: org, name: "tools", source: "github" }]);
     const resolved = await runActions(other);
-    expect(resolved).toHaveLength(1);
-    expect(Object.values(resolved[0]?.steps ?? {})).toEqual(["github"]);
-    const { jobs: still } = await owner.api.call("actions.runs.jobs.list", {
-      owner: org,
-      repo: "tools",
-      run_id: own,
-    });
-    expect(still.map((j) => j.status)).toEqual(["queued", "queued"]);
+    expect(resolved.map((t) => Object.values(t.steps))).toEqual([["github"]]);
+    expect((await jobsOf("tools", own)).map((j) => j.status)).toEqual([
+      "queued",
+      "queued",
+      "queued",
+    ]);
 
-    // The runner selected for `tools` alone takes both, one task each, fetching from the forge.
-    for (const job of ["tag", "commit"] as const) {
+    for (let task = 0; task < 3; task++) {
       const start = await mark();
-      await ran(dedicated, daemon(dedicated));
-      const requests = oneFetch(await repoRequests("tools", start));
-      expect(requests[0]?.path).toBe(
-        `/${org}/tools/archive/${job === "tag" ? "v1" : toolsSha}.tar.gz`,
+      await ran(dedicated, daemon(dedicated, signal));
+      const requests = await repoRequests("tools", start);
+      const job = (Object.keys(refs) as (keyof typeof refs)[]).find((key) =>
+        requests[0]?.path.endsWith(`/archive/${refs[key]}.tar.gz`),
       );
-      measured.push({
-        what: `by ${job === "tag" ? "tag" : "full commit"}, dedicated runner`,
-        requests,
-      });
+      if (!job) throw new Error(`no fetch of a known ref: ${sequence(requests).join("; ")}`);
+      await oneFetch(`by ${job}, cold`, "tools", refs[job], requests, expected[job]);
     }
     const { run, jobs } = await completed("tools", own);
     expect(run.conclusion).toBe("success");
@@ -586,47 +626,62 @@ describe(`gitea/runner ${VERSION}: actions stored on the forge`, () => {
     expect(await cachedTrees(dedicated)).toBeGreaterThan(0);
   });
 
-  it("fetches a shared action on a shared runner, and serves its cached tree to a sibling's nested self: reference", async () => {
+  it("fetches a shared action on a shared runner, and serves its cached tree to a sibling's nested self: reference", async ({
+    signal,
+  }) => {
     await share("tools", "organization");
+    await emptyCache(shared);
     const fetchedAt = await mark();
     const peer = await pushWorkflow(
       "peer",
       workflow("peer", { peer: uses(`${org}/tools@${toolsSha}`, "peer") }),
     );
-    await ran(shared, daemon(shared));
+    await ran(shared, daemon(shared, signal));
     const peerRun = await completed("peer", peer);
     const peerLog = await logText("peer", peer, peerRun.jobs[0]?.id as number);
     expect(peerRun.run.conclusion, shown(peerLog)).toBe("success");
     expect(peerLog).toContain(`${MARK} for peer`);
-    measured.push({
-      what: "by full commit, shared runner",
-      requests: oneFetch(await repoRequests("tools", fetchedAt)),
-    });
+    await oneFetch(
+      "by commit, cold, shared runner",
+      "tools",
+      toolsSha,
+      await repoRequests("tools", fetchedAt),
+      BY_COMMIT,
+    );
 
     const nestedAt = await mark();
-    const consumer = await pushWorkflow(
-      "consumer",
+    const sibling = await pushWorkflow(
+      "sibling",
       workflow("nested", { nested: [`      - uses: ${org}/nested@${nestedSha}`] }),
     );
-    await ran(shared, daemon(shared));
-    const nestedRun = await completed("consumer", consumer);
-    const nestedLog = await logText("consumer", consumer, nestedRun.jobs[0]?.id as number);
+    await ran(shared, daemon(shared, signal));
+    const nestedRun = await completed("sibling", sibling);
+    const nestedLog = await logText("sibling", sibling, nestedRun.jobs[0]?.id as number);
     expect(nestedRun.run.conclusion, shown(nestedLog)).toBe("success");
     expect(nestedLog).toContain(`${MARK} for nested`);
-    // Read from the shared runner's cache: no request for `tools`, which the repository is
-    // entitled to read now that `tools` is shared with the organization.
     expect(await repoRequests("tools", nestedAt)).toEqual([]);
-    oneFetch(await repoRequests("nested", nestedAt));
-    const { access_level } = await owner.api.call("repos.actions.access.get", {
-      owner: org,
-      repo: "tools",
-    });
-    expect(access_level).toBe("organization");
+    await oneFetch(
+      "nested's composite by commit, cold",
+      "nested",
+      nestedSha,
+      await repoRequests("nested", nestedAt),
+      BY_COMMIT,
+    );
   });
 
-  it("records what a nested self: reference reads after the action is unshared, before and after the purge, and shared again uncached", async () => {
-    await share("tools", "none");
-    const observe = async (label: string, repo = "consumer", steps: string[] = []) => {
+  it("records what a nested self: reference reads after the action is unshared, purged, shared again and granted", async ({
+    signal,
+  }) => {
+    await share("tools", "organization");
+    await emptyCache(shared);
+    const warm = await pushWorkflow(
+      "warm",
+      workflow("warm", { warm: uses(`${org}/tools@${toolsSha}`, "warm") }),
+    );
+    await ran(shared, daemon(shared, signal));
+    expect((await completed("warm", warm)).run.conclusion).toBe("success");
+
+    const observe = async (label: string, repo: string, steps: string[] = []) => {
       const at = await mark();
       const runId = await pushWorkflow(
         repo,
@@ -634,36 +689,34 @@ describe(`gitea/runner ${VERSION}: actions stored on the forge`, () => {
           nested: [...steps, `      - uses: ${org}/nested@${nestedSha}`],
         }),
       );
-      await ran(shared, daemon(shared));
+      await ran(shared, daemon(shared, signal));
       const { run, jobs } = await completed(repo, runId);
       const log = await logText(repo, runId, jobs[0]?.id as number);
-      const requests = await repoRequests("tools", at);
       note(
         `observed, ${label}: run ${run.conclusion}; ran the action: ${log.includes(`${MARK} for nested`)}; ` +
-          `requests for tools: ${JSON.stringify(requests)}`,
+          `tools: ${sequence(await repoRequests("tools", at)).join("; ")}`,
       );
     };
-    await observe("unshared-cached");
+    await share("tools", "none");
+    await observe("unshared, cached", "observer");
     await emptyCache(shared);
-    await observe("unshared-purged");
+    await observe("unshared, purged", "observer");
     await share("tools", "organization");
-    await observe("shared-uncached");
-    // A repository whose own steps name `tools` (by tag), so its job token's grant covers it.
+    await observe("shared, nothing cached", "observer");
     await emptyCache(shared);
-    await observe("granted-uncached", "peer", uses(`${org}/tools@v1`, "granted"));
+    await observe("granted, nothing cached", "warm", uses(`${org}/tools@v1`, "granted"));
   });
 
-  it("fails a job whose forge action was renamed, moved to another account or deleted, fetching nothing", async () => {
+  it("fails a job whose forge action was renamed, moved to another account or deleted, fetching nothing", async ({
+    signal,
+  }) => {
     const actions = ["renamed", "moved", "removed"] as const;
     const bind = await pushWorkflow(
       "bound",
-      workflow("bind", {
-        bind: actions.flatMap((name) => uses(`${org}/${name}@v1`, name)),
-      }),
+      workflow("bind", { bind: actions.flatMap((name) => uses(`${org}/${name}@v1`, name)) }),
     );
-    await ran(shared, daemon(shared));
-    const bound = await completed("bound", bind);
-    expect(bound.run.conclusion).toBe("success");
+    await ran(shared, daemon(shared, signal));
+    expect((await completed("bound", bind)).run.conclusion).toBe("success");
     const { bindings } = await owner.api.call("repos.actions.bindings.list", {
       owner: org,
       repo: "bound",
@@ -691,6 +744,7 @@ describe(`gitea/runner ${VERSION}: actions stored on the forge`, () => {
     });
 
     const at = await mark();
+    const mirrored = mirror.requests.length;
     const gone = await pushWorkflow(
       "bound",
       workflow(
@@ -699,16 +753,15 @@ describe(`gitea/runner ${VERSION}: actions stored on the forge`, () => {
       ),
       3,
     );
-    // The jobs fail when they are offered, so the runner exits with the job queued behind them.
+    // They fail when offered, so the runner exits with the job queued behind them.
     const sentinel = await pushWorkflow(
       "sentinel",
       workflow("sentinel", { sentinel: ['      - run: echo "sentinel"'] }),
     );
-    await ran(shared, daemon(shared));
+    await ran(shared, daemon(shared, signal));
     expect((await completed("sentinel", sentinel)).run.conclusion).toBe("success");
     const { run, jobs } = await completed("bound", gone);
     expect(run.conclusion).toBe("failure");
-    note(`unavailable: ${JSON.stringify(jobs.map((j) => [j.name, j.conclusion, j.error]))}`);
     for (const name of actions) {
       const job = jobs.find((j) => j.name === name);
       expect(job?.conclusion, name).toBe("failure");
@@ -718,20 +771,11 @@ describe(`gitea/runner ${VERSION}: actions stored on the forge`, () => {
     for (const name of ["renamed", "renamed-later", "moved", "removed"])
       expect(await repoRequests(name, at), name).toEqual([]);
     expect(await repoRequests("moved", at, away)).toEqual([]);
+    expect(mirror.requests.slice(mirrored)).toEqual([]);
     const resolved = await runActions(gone);
     expect(resolved).toHaveLength(3);
     for (const task of resolved)
       for (const step of Object.values(task.steps))
         expect(step).toEqual({ unavailable: "binding_changed" });
-  });
-
-  it("charges each reservation at least the requests one uncached forge fetch made", () => {
-    for (const { what, requests } of measured)
-      note(
-        `measured, ${what}: ${requests.length} Worker requests (${requests.map((r) => `${r.method} ${r.path.replace(org, "<org>")} ${r.status}`).join("; ")})`,
-      );
-    expect(measured).toHaveLength(3);
-    const most = Math.max(...measured.map((m) => m.requests.length));
-    expect(most).toBeLessThanOrEqual(chargedFetchRequests());
   });
 });
