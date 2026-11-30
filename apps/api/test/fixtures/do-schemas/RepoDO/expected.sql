@@ -9,6 +9,15 @@ CREATE INDEX audit_segments_pending ON audit_segments (from_seq) WHERE state = '
 CREATE INDEX audit_segments_to ON audit_segments (to_seq);
 CREATE INDEX blame_runs_expiry ON blame_runs (expires_at);
 CREATE INDEX blame_runs_touched ON blame_runs (touched_at);
+CREATE INDEX check_attempts_gen ON check_attempts (sha, gen);
+CREATE INDEX check_expiry_anchor ON check_expiry (anchor_at)
+        WHERE anchor_at IS NOT NULL AND (open_prs = 0 OR returned = 1) AND held = 0;
+CREATE INDEX check_expiry_deadline ON check_expiry (anchor_at + retention_days * 86400000)
+        WHERE anchor_at IS NOT NULL AND (open_prs = 0 OR returned = 1) AND held = 0;
+CREATE INDEX check_expiry_held ON check_expiry (held_check_at) WHERE held = 1;
+CREATE INDEX check_expiry_open ON check_expiry (open_since - anchor_at)
+        WHERE open_prs > 0 AND returned = 0 AND held = 0 AND anchor_at IS NOT NULL;
+CREATE INDEX check_expiry_purging ON check_expiry (sha) WHERE purge_gen IS NOT NULL;
 CREATE INDEX check_summaries_settled ON check_summaries (sha, settled);
 CREATE INDEX ci_approvals_undelivered ON ci_approvals (run_id) WHERE delivered = 0;
 CREATE INDEX ci_approvals_waiting
@@ -29,6 +38,7 @@ CREATE INDEX code_owner_request_jobs_due
         ON code_owner_request_jobs (requested_at, pr_number);
 CREATE INDEX comments_number ON comments (number, comment_id);
 CREATE INDEX commit_statuses_context ON commit_statuses (sha, context_key, id);
+CREATE INDEX commit_statuses_gen ON commit_statuses (sha, gen);
 CREATE INDEX concurrency_groups_deadline ON concurrency_groups (release_deadline);
 CREATE INDEX concurrency_groups_owner ON concurrency_groups (owner_run);
 CREATE INDEX concurrency_groups_pending ON concurrency_groups (pending_run);
@@ -116,7 +126,8 @@ CREATE TABLE acl_snapshot (
         roles TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(roles)),
         floor_epoch INTEGER NOT NULL DEFAULT 0,
         floor_version INTEGER NOT NULL DEFAULT 0
-      ) STRICT;
+      , ci_retention TEXT
+        CHECK (ci_retention IS NULL OR json_valid(ci_retention))) STRICT;
 CREATE TABLE archive_segments (
         run_id TEXT NOT NULL,
         seq INTEGER NOT NULL,
@@ -211,9 +222,21 @@ CREATE TABLE check_attempts (
         name_key TEXT NOT NULL,
         source TEXT NOT NULL,
         attempt INTEGER NOT NULL CHECK (attempt >= 1),
-        start_key TEXT NOT NULL,
+        start_key TEXT NOT NULL, gen INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (sha, name_key, source, attempt),
         UNIQUE (sha, name_key, source, start_key)
+      ) STRICT, WITHOUT ROWID;
+CREATE TABLE check_expiry (
+        sha TEXT PRIMARY KEY,
+        anchor_at INTEGER,
+        retention_days INTEGER NOT NULL CHECK (retention_days BETWEEN 7 AND 400),
+        open_prs INTEGER NOT NULL DEFAULT 0 CHECK (open_prs >= 0),
+        open_since INTEGER,
+        returned INTEGER NOT NULL DEFAULT 0 CHECK (returned IN (0, 1)),
+        held INTEGER NOT NULL DEFAULT 0 CHECK (held IN (0, 1)),
+        gen INTEGER NOT NULL DEFAULT 0 CHECK (gen >= 0),
+        purge_gen INTEGER CHECK (purge_gen IS NULL OR purge_gen < gen),
+        held_check_at INTEGER CHECK (held = 0 OR held_check_at IS NOT NULL)
       ) STRICT, WITHOUT ROWID;
 CREATE TABLE check_summaries (
         sha TEXT NOT NULL,
@@ -232,7 +255,7 @@ CREATE TABLE check_summaries (
         status_id INTEGER,
         actor_id TEXT,
         details_url TEXT,
-        updated_at INTEGER NOT NULL, output TEXT CHECK (output IS NULL OR json_valid(output)),
+        updated_at INTEGER NOT NULL, output TEXT CHECK (output IS NULL OR json_valid(output)), gen INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (sha, name_key, source),
         CHECK ((status = 'completed') = (conclusion IS NOT NULL)),
         CHECK ((kind = 'check') = (attempt IS NOT NULL)),
@@ -440,7 +463,7 @@ CREATE TABLE commit_statuses (
         creator_id TEXT NOT NULL,
         creator_root TEXT NOT NULL,
         created_at INTEGER NOT NULL
-      ) STRICT;
+      , gen INTEGER NOT NULL DEFAULT 0) STRICT;
 CREATE TABLE commits (
     oid BLOB PRIMARY KEY CHECK (length(oid) = 20),
     tree BLOB NOT NULL CHECK (length(tree) = 20),
@@ -1253,6 +1276,54 @@ CREATE TABLE webhooks (
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL
       ) STRICT;
+CREATE TRIGGER check_expiry_pull_delete AFTER DELETE ON pull_requests
+        WHEN OLD.state = 'open'
+      BEGIN
+        UPDATE check_expiry SET
+          open_since = CASE WHEN open_prs = 0 AND
+            (SELECT count(*) FROM pull_requests WHERE state = 'open' AND head_sha = OLD.head_sha) > 0
+            THEN NULL ELSE open_since END,
+          returned = CASE WHEN open_prs = 0 AND
+            (SELECT count(*) FROM pull_requests WHERE state = 'open' AND head_sha = OLD.head_sha) > 0
+            THEN 1 ELSE returned END,
+          open_prs = (SELECT count(*) FROM pull_requests WHERE state = 'open' AND head_sha = OLD.head_sha)
+        WHERE sha = OLD.head_sha;
+      END;
+CREATE TRIGGER check_expiry_pull_insert AFTER INSERT ON pull_requests
+        WHEN NEW.state = 'open'
+      BEGIN
+        UPDATE check_expiry SET
+          open_since = CASE WHEN open_prs = 0 AND
+            (SELECT count(*) FROM pull_requests WHERE state = 'open' AND head_sha = NEW.head_sha) > 0
+            THEN NEW.updated_at ELSE open_since END,
+          returned = CASE WHEN open_prs = 0 AND
+            (SELECT count(*) FROM pull_requests WHERE state = 'open' AND head_sha = NEW.head_sha) > 0
+            THEN 1 ELSE returned END,
+          open_prs = (SELECT count(*) FROM pull_requests WHERE state = 'open' AND head_sha = NEW.head_sha)
+        WHERE sha = NEW.head_sha;
+      END;
+CREATE TRIGGER check_expiry_pull_update AFTER UPDATE OF state, head_sha ON pull_requests
+        WHEN OLD.state = 'open' OR NEW.state = 'open'
+      BEGIN
+        UPDATE check_expiry SET
+          open_since = CASE WHEN open_prs = 0 AND
+            (SELECT count(*) FROM pull_requests WHERE state = 'open' AND head_sha = OLD.head_sha) > 0
+            THEN NEW.updated_at ELSE open_since END,
+          returned = CASE WHEN open_prs = 0 AND
+            (SELECT count(*) FROM pull_requests WHERE state = 'open' AND head_sha = OLD.head_sha) > 0
+            THEN 1 ELSE returned END,
+          open_prs = (SELECT count(*) FROM pull_requests WHERE state = 'open' AND head_sha = OLD.head_sha)
+        WHERE sha = OLD.head_sha;
+        UPDATE check_expiry SET
+          open_since = CASE WHEN open_prs = 0 AND
+            (SELECT count(*) FROM pull_requests WHERE state = 'open' AND head_sha = NEW.head_sha) > 0
+            THEN NEW.updated_at ELSE open_since END,
+          returned = CASE WHEN open_prs = 0 AND
+            (SELECT count(*) FROM pull_requests WHERE state = 'open' AND head_sha = NEW.head_sha) > 0
+            THEN 1 ELSE returned END,
+          open_prs = (SELECT count(*) FROM pull_requests WHERE state = 'open' AND head_sha = NEW.head_sha)
+        WHERE sha = NEW.head_sha;
+      END;
 CREATE TRIGGER issues_milestone_delete AFTER DELETE ON issues
         WHEN OLD.milestone IS NOT NULL
       BEGIN

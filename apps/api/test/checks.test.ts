@@ -81,6 +81,11 @@ beforeEach(async () => {
   ).body;
   path = `/repos/${owner.handle}/${repo.name}`;
   sha = await commitOn("main", "one\n");
+  // Held still, so the commit's expiry anchor moves only when a test moves the clock.
+  await inRepo(stub(), (r: RepoDO) => {
+    const at = r.git.context.now();
+    (r.git.context as { now: () => number }).now = () => at;
+  });
 });
 
 describe("a status", () => {
@@ -493,7 +498,9 @@ describe("a 200-check storm", () => {
     // Measured budgets, index entries included: a start writes its attempt (and its key's index
     // entry) and its summary (and its settled index entry); an intermediate state rewrites the
     // summary alone; a completion the summary and its settled index entry.
-    expect(started).toBe(200 * 4);
+    // And each attempt's generation index entry, and the commit's expiry row, made by the call,
+    // with its two index entries.
+    expect(started).toBe(200 * 5 + 3);
     expect(written).toEqual([50, 50, 50, 50, 100, 100, 100, 100]);
     const [{ n: eventsAfter } = { n: 0 }] = await outbox();
     expect(eventsAfter).toBe(eventsBefore);

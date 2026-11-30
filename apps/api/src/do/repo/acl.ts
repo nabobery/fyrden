@@ -152,6 +152,27 @@ export class RepoAcl {
   }
 
   /**
+   * The repository's and organization's retention values as the snapshot
+   * last pulled gave them (any age; the snapshot is pulled for every write),
+   * or undefined when none was pulled or its account's object sent none.
+   */
+  retentionLevels(): { readonly org: number | null; readonly repo: number | null } | undefined {
+    const account = this.deps.account();
+    if (!account) return undefined;
+    const [row] = this.deps.storage.sql
+      .exec<{ ci_retention: string | null }>(
+        "SELECT ci_retention FROM acl_snapshot WHERE id = 1 AND account_id = ?",
+        account.accountId,
+      )
+      .toArray();
+    if (!row?.ci_retention) return undefined;
+    const levels = JSON.parse(row.ci_retention) as { org?: unknown; repo?: unknown };
+    const day = (v: unknown) =>
+      Number.isSafeInteger(v) && (v as number) >= 7 && (v as number) <= 400 ? (v as number) : null;
+    return { org: day(levels.org), repo: day(levels.repo) };
+  }
+
+  /**
    * `lastRoleOf` for many principals from one read of the snapshot (a
    * feed's audience), and what that snapshot is (`key`, changing whenever
    * its account, restore generation or version does; null for none).
@@ -315,12 +336,13 @@ export class RepoAcl {
     };
     this.deps.storage.sql.exec(
       `INSERT INTO acl_snapshot (id, account_id, epoch_gen, version, pulled_at, roles,
-         floor_epoch, floor_version)
-       VALUES (1, ?, ?, ?, ?, ?, ?, ?)
+         floor_epoch, floor_version, ci_retention)
+       VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (id) DO UPDATE SET account_id = excluded.account_id,
          epoch_gen = excluded.epoch_gen, version = excluded.version,
          pulled_at = excluded.pulled_at, roles = excluded.roles,
-         floor_epoch = excluded.floor_epoch, floor_version = excluded.floor_version`,
+         floor_epoch = excluded.floor_epoch, floor_version = excluded.floor_version,
+         ci_retention = excluded.ci_retention`,
       stored.account_id,
       stored.epoch_gen,
       stored.version,
@@ -328,6 +350,7 @@ export class RepoAcl {
       stored.roles,
       stored.floor_epoch,
       stored.floor_version,
+      snapshot.ciRetention ? JSON.stringify(snapshot.ciRetention) : null,
     );
     this.deps.observed?.(accountId, snapshot.epochGen);
     return stored;

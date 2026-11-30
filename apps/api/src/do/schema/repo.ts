@@ -1974,4 +1974,101 @@ export const repoSchema: readonly DoMigration[] = [
         CHECK (retention_days IS NULL OR retention_days BETWEEN 7 AND 400);
     `,
   },
+  {
+    version: 59,
+    // When a commit's checks and statuses expire (src/do/repo/check-expiry.ts):
+    // its latest activity (`anchor_at`, null once expired with no new facts) and
+    // the days that activity is kept; how many open pull requests have it as
+    // their head, since when (`open_since`), and whether it came back to an
+    // open head (`returned`); whether a run with an incomplete latest attempt
+    // holds it (`held`, asked again from `held_check_at`); and its generation:
+    // facts of an older one are expired, deleted a page at a time. The account's
+    // retention values ride the ACL snapshot (`acl_snapshot.ci_retention`). An
+    // object with facts queues their backfill in the same step, so the upgrade
+    // time is the job's.
+    name: "check_expiry",
+    sql: `
+      CREATE TABLE check_expiry (
+        sha TEXT PRIMARY KEY,
+        anchor_at INTEGER,
+        retention_days INTEGER NOT NULL CHECK (retention_days BETWEEN 7 AND 400),
+        open_prs INTEGER NOT NULL DEFAULT 0 CHECK (open_prs >= 0),
+        open_since INTEGER,
+        returned INTEGER NOT NULL DEFAULT 0 CHECK (returned IN (0, 1)),
+        held INTEGER NOT NULL DEFAULT 0 CHECK (held IN (0, 1)),
+        gen INTEGER NOT NULL DEFAULT 0 CHECK (gen >= 0),
+        purge_gen INTEGER CHECK (purge_gen IS NULL OR purge_gen < gen),
+        held_check_at INTEGER CHECK (held = 0 OR held_check_at IS NOT NULL)
+      ) STRICT, WITHOUT ROWID;
+      CREATE INDEX check_expiry_anchor ON check_expiry (anchor_at)
+        WHERE anchor_at IS NOT NULL AND (open_prs = 0 OR returned = 1) AND held = 0;
+      CREATE INDEX check_expiry_deadline ON check_expiry (anchor_at + retention_days * 86400000)
+        WHERE anchor_at IS NOT NULL AND (open_prs = 0 OR returned = 1) AND held = 0;
+      CREATE INDEX check_expiry_purging ON check_expiry (sha) WHERE purge_gen IS NOT NULL;
+      CREATE INDEX check_expiry_open ON check_expiry (open_since - anchor_at)
+        WHERE open_prs > 0 AND returned = 0 AND held = 0 AND anchor_at IS NOT NULL;
+      CREATE INDEX check_expiry_held ON check_expiry (held_check_at) WHERE held = 1;
+      ALTER TABLE commit_statuses ADD COLUMN gen INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE check_summaries ADD COLUMN gen INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE check_attempts ADD COLUMN gen INTEGER NOT NULL DEFAULT 0;
+      CREATE INDEX commit_statuses_gen ON commit_statuses (sha, gen);
+      CREATE INDEX check_attempts_gen ON check_attempts (sha, gen);
+      ALTER TABLE acl_snapshot ADD COLUMN ci_retention TEXT
+        CHECK (ci_retention IS NULL OR json_valid(ci_retention));
+      INSERT OR IGNORE INTO jobs (job_id, kind, state, cursor, next_run_at, created_at, updated_at)
+        SELECT 'checks_backfill', 'checks_backfill', 'queued', NULL,
+          CAST(strftime('%s', 'now') AS INTEGER) * 1000,
+          CAST(strftime('%s', 'now') AS INTEGER) * 1000,
+          CAST(strftime('%s', 'now') AS INTEGER) * 1000
+        WHERE EXISTS (SELECT 1 FROM check_summaries);
+      CREATE TRIGGER check_expiry_pull_insert AFTER INSERT ON pull_requests
+        WHEN NEW.state = 'open'
+      BEGIN
+        UPDATE check_expiry SET
+          open_since = CASE WHEN open_prs = 0 AND
+            (SELECT count(*) FROM pull_requests WHERE state = 'open' AND head_sha = NEW.head_sha) > 0
+            THEN NEW.updated_at ELSE open_since END,
+          returned = CASE WHEN open_prs = 0 AND
+            (SELECT count(*) FROM pull_requests WHERE state = 'open' AND head_sha = NEW.head_sha) > 0
+            THEN 1 ELSE returned END,
+          open_prs = (SELECT count(*) FROM pull_requests WHERE state = 'open' AND head_sha = NEW.head_sha)
+        WHERE sha = NEW.head_sha;
+      END;
+      CREATE TRIGGER check_expiry_pull_update AFTER UPDATE OF state, head_sha ON pull_requests
+        WHEN OLD.state = 'open' OR NEW.state = 'open'
+      BEGIN
+        UPDATE check_expiry SET
+          open_since = CASE WHEN open_prs = 0 AND
+            (SELECT count(*) FROM pull_requests WHERE state = 'open' AND head_sha = OLD.head_sha) > 0
+            THEN NEW.updated_at ELSE open_since END,
+          returned = CASE WHEN open_prs = 0 AND
+            (SELECT count(*) FROM pull_requests WHERE state = 'open' AND head_sha = OLD.head_sha) > 0
+            THEN 1 ELSE returned END,
+          open_prs = (SELECT count(*) FROM pull_requests WHERE state = 'open' AND head_sha = OLD.head_sha)
+        WHERE sha = OLD.head_sha;
+        UPDATE check_expiry SET
+          open_since = CASE WHEN open_prs = 0 AND
+            (SELECT count(*) FROM pull_requests WHERE state = 'open' AND head_sha = NEW.head_sha) > 0
+            THEN NEW.updated_at ELSE open_since END,
+          returned = CASE WHEN open_prs = 0 AND
+            (SELECT count(*) FROM pull_requests WHERE state = 'open' AND head_sha = NEW.head_sha) > 0
+            THEN 1 ELSE returned END,
+          open_prs = (SELECT count(*) FROM pull_requests WHERE state = 'open' AND head_sha = NEW.head_sha)
+        WHERE sha = NEW.head_sha;
+      END;
+      CREATE TRIGGER check_expiry_pull_delete AFTER DELETE ON pull_requests
+        WHEN OLD.state = 'open'
+      BEGIN
+        UPDATE check_expiry SET
+          open_since = CASE WHEN open_prs = 0 AND
+            (SELECT count(*) FROM pull_requests WHERE state = 'open' AND head_sha = OLD.head_sha) > 0
+            THEN NULL ELSE open_since END,
+          returned = CASE WHEN open_prs = 0 AND
+            (SELECT count(*) FROM pull_requests WHERE state = 'open' AND head_sha = OLD.head_sha) > 0
+            THEN 1 ELSE returned END,
+          open_prs = (SELECT count(*) FROM pull_requests WHERE state = 'open' AND head_sha = OLD.head_sha)
+        WHERE sha = OLD.head_sha;
+      END;
+    `,
+  },
 ];

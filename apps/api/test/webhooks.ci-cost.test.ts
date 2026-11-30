@@ -86,7 +86,11 @@ async function oneJob() {
 describe("what CI webhooks cost", () => {
   it("is no event while no hook takes them, and a job's moves nothing but the run's row", async () => {
     const started = await writes(oneJob);
-    expect(started).toEqual({ rows: 16, events: 0 });
+    // And the commit's check expiry: the attempt's generation index entry; the commit's row with
+    // two index entries (the first check start) and the prune job's row with its index entries;
+    // held while the run runs (the row and its hold index entry, and the job moved to the hold's
+    // check), the row moved by each later check write (three); released at completion.
+    expect(started).toEqual({ rows: 16 + 1 + 3 + 3 + 2 + 2 + 3 + 3, events: 0 });
   });
 
   it("is three rows of the repository's object an event, and one a batch sent", async () => {

@@ -310,7 +310,8 @@ describe("a commit's check runs", () => {
       r.checks.checkRunsOn(f.sha, {}, null, 10);
       return cursors.reduce((sum, c) => sum + c.rowsRead, 0);
     });
-    expect(read).toBeLessThanOrEqual(100 + 2 + 2 * 10);
+    // And the commit's expiry row, for the generation its facts are read in.
+    expect(read).toBeLessThanOrEqual(100 + 2 + 2 * 10 + 1);
   });
 });
 
