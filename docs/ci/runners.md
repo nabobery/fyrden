@@ -222,8 +222,13 @@ repository before workflows use it.
 `FYRDEN_CI_FORGE_ACTIONS=off` stops new bindings only. A pair already bound to this forge stays bound,
 and still resolves here or fails, until a repository administrator clears the binding. To keep every
 short form on github.com through the upgrade that turns resolution on, set it `off` in
-`apps/api/wrangler.jsonc` before deploying, and clear any binding already made to this forge. `fyrden deploy --ci-forge-actions off` applies to that
-deploy only.
+`apps/api/wrangler.jsonc` before deploying, and clear any binding already made to this forge.
+`fyrden deploy --ci-forge-actions off` applies to that deploy only. With `keep_vars: true` and no
+value in `apps/api/wrangler.jsonc`, Wrangler keeps the value from the previous upload, including one an
+earlier `--ci-forge-actions…` flag set, so leaving the flag out later does not restore the default for
+either switch: pass the flag explicitly (`on`) or set the value in the file
+([source of truth](https://developers.cloudflare.com/workers/wrangler/configuration/#source-of-truth),
+verified 2026-11-30).
 
 `GET /repos/{owner}/{repo}/actions/action-bindings` lists a repository's bindings. A repository
 administrator clears one with `DELETE /repos/{owner}/{repo}/actions/action-bindings/{action_owner}/{action_repo}`,
