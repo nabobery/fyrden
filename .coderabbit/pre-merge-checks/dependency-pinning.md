@@ -5,6 +5,7 @@ paths:
   - "package.json"
   - "**/package.json"
   - "pnpm-workspace.yaml"
+  - "pnpm-lock.yaml"
 mode: warning
 report: platform
 ---

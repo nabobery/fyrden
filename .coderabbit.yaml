@@ -6,13 +6,15 @@ inheritance: false
 reviews:
   behavior:
     profile: "chill"
-    # Verified: a positive pattern makes this an allowlist.
-    # https://docs.coderabbit.ai/pr-reviews/which-files
+    # Verified: an arbitrary positive pattern makes this an allowlist; only an
+    # exact default exclusion without `!` re-includes that file without creating
+    # an allowlist: https://docs.coderabbit.ai/pr-reviews/which-files#review-files-that-are-skipped-by-default
     # Keep expected SQL snapshots in review: doctor/deploy consume the D1
     # snapshots, and DO upgrade tests compare schemas against their fixtures.
     path_filters:
       - "!**/worker-configuration.d.ts"
       - "!packages/sdk/src/generated.ts"
+      - "**/pnpm-lock.yaml"
     auto_approvals:
       enabled: false
       allow_author_approval: false
@@ -35,7 +37,9 @@ reviews:
     security_risk_instructions: >-
       apps/api is an internet-facing Worker. apps/web performs SSR and reaches
       the API through the API service binding and ApiRpcContract. Review
-      packages/domain/src/authz/ and handler-level canAccess checks for tenant,
+      packages/domain/src/authz/ and repository authorization via authorize in
+      apps/api/src/repos/directory.ts (called directly or through helpers such
+      as repoFor in apps/api/src/git/chunked/operations.ts) for tenant,
       repository and principal isolation, including revocation across awaits.
       User-supplied outbound URLs must use guardedFetch in
       packages/adapters-cloudflare/src/net/. Logs use the logger and secret()
