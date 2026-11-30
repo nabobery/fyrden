@@ -229,9 +229,10 @@ function daemon(runner: Runner, signal: AbortSignal): Promise<Exit> {
   let started: Promise<Exit> | undefined;
   onTestFinished(async () => {
     await creation;
-    await docker(["rm", "-f", runner.name]);
+    const gone = await docker(["rm", "-f", runner.name]);
     attached.abort();
     await started;
+    expect(gone.code === 0 || /no such container/i.test(gone.output), gone.output).toBe(true);
   });
   return (async () => {
     const created = await creation;
@@ -244,7 +245,8 @@ function daemon(runner: Runner, signal: AbortSignal): Promise<Exit> {
       attached.signal,
     );
     const exit = await started;
-    await docker(["rm", runner.name]);
+    const done = await docker(["rm", runner.name]);
+    expect(done.code, done.output).toBe(0);
     return exit;
   })();
 }
