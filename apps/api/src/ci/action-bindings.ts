@@ -253,7 +253,6 @@ export async function resolveActions(
       runnerDedicated: read.runnerDedicated,
       originUnknown: input.origin === undefined,
     });
-    // An unpriced forge pair fails before any hold, so it is never waited for.
     const unpriced =
       (outcome.kind === "local" || outcome.kind === "wait") && !pairPriced(pair, input.priced);
     return [pairKey(pair), unpriced ? { kind: "unavailable", reason: "not_priced" } : outcome];
