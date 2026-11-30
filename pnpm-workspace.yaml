@@ -64,6 +64,7 @@ catalog:
   # 1/4 of the API suite), one told revocation is also left unreaped. Taking
   # it means finding out why before changing those prices or bounds.
   wrangler: 4.156.1
+  yaml: 2.9.1
   zod: 4.6.7
 
 # Supply-chain policy. These match or tighten pnpm's defaults and are written

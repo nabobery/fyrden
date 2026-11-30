@@ -58,14 +58,36 @@ export function selectMutationScopes(
   );
 }
 
-/** Paths changed between two commits; a rename counts as both of its paths. */
-export function changedPaths(base: string, head: string, cwd = process.cwd()): string[] {
-  const out = execFileSync("git", ["diff", "--name-only", "--no-renames", "-z", base, head], {
+export interface ChangedEntry {
+  readonly path: string;
+  readonly deleted: boolean;
+}
+
+/** Changed paths between two commits, noting deletions (a rename is a delete plus an add). */
+export function changedEntries(base: string, head: string, cwd = process.cwd()): ChangedEntry[] {
+  const out = execFileSync("git", ["diff", "--name-status", "--no-renames", "-z", base, head], {
     cwd,
     encoding: "utf8",
     maxBuffer: 64 * 1024 * 1024,
   });
-  return out.split("\0").filter((path) => path !== "");
+  const tokens = out.split("\0");
+  if (tokens.at(-1) === "") tokens.pop();
+  if (tokens.length % 2 !== 0)
+    throw new Error(`git diff --name-status -z: unexpected token count ${tokens.length}`);
+  const entries: ChangedEntry[] = [];
+  for (let i = 0; i < tokens.length; i += 2) {
+    const status = tokens[i] ?? "";
+    const path = tokens[i + 1] ?? "";
+    if (!status || !path)
+      throw new Error(`git diff --name-status -z: empty status or path at ${i}`);
+    entries.push({ path, deleted: status === "D" });
+  }
+  return entries;
+}
+
+/** Paths changed between two commits; a rename counts as both of its paths. */
+export function changedPaths(base: string, head: string, cwd = process.cwd()): string[] {
+  return changedEntries(base, head, cwd).map(({ path }) => path);
 }
 
 if (import.meta.main) {

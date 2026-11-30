@@ -1,12 +1,13 @@
-// Which CI jobs a pull request needs, from the paths it changed and the
-// workspace packages Turbo's dependency graph says those changes affect:
+// Which CI jobs a pull request needs, from the paths it changed and the files
+// each package's coverage task reads, as Turbo resolves them:
 //   node tools/ci/src/select-ci.ts <base> <head>
-// Report only for now: CI prints the selection beside the jobs that still all
-// run, so its decisions can be checked against real pull requests before any
-// job is skipped on its word. Anything it cannot place selects everything.
+// Writes the selection to $GITHUB_OUTPUT. The gated jobs in ci.yml run only
+// when it selects them, and the required checks accept a skipped job only
+// when it was left out here. Anything it cannot place selects everything.
 import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
-import { changedPaths } from "./select-mutation.ts";
+import { posix } from "node:path";
+import { changedEntries } from "./select-mutation.ts";
 
 export interface CiSelection {
   readonly api: boolean;
@@ -19,12 +20,22 @@ export interface CiSelection {
   readonly reason: string;
 }
 
+/** Resolved file inputs of a package's coverage task and its task dependencies. */
+export interface PackageReads {
+  readonly name: string;
+  /**
+   * Repository paths: the coverage task's own inputs (its package's files and
+   * any it names elsewhere) and the inputs of every task it depends on (its
+   * own and its dependencies' transit nodes, which leave out test files).
+   */
+  readonly reads: readonly string[];
+}
+
 export interface SelectionInput {
   readonly event: string;
   readonly paths: readonly string[];
-  /** Packages Turbo reports affected (changed, or depending on a changed one), with a coverage task. */
-  readonly affected: readonly string[];
-  readonly workspace: readonly string[];
+  readonly deletedPaths?: readonly string[];
+  readonly workspace: readonly PackageReads[];
 }
 
 const API = "@fyrden/api";
@@ -32,34 +43,48 @@ const WEB = "@fyrden/web";
 const ADAPTERS = "@fyrden/adapters-cloudflare";
 const CI_TOOLS = "@fyrden/ci-tools";
 
-const DOCUMENTATION = /^docs\/.+\.md$/;
+/** Pages outside every package that one package's tests check. */
 const GENERATED_PAGES: ReadonlyMap<string, string> = new Map([
   ["docs/ci/compatibility.md", CI_TOOLS],
 ]);
+const REVIEW_POLICY = /^\.coderabbit\.yaml$|^\.coderabbit\/.+\.md$/;
+
+/**
+ * Root prose has no executable consumers in apps/, packages/ or tools/ci/.
+ * Generated pages and review policy are selected before this allowlist.
+ */
+const STATIC_ONLY: readonly RegExp[] = [
+  /^docs\/.+\.md$/,
+  /^(README|CONTRIBUTING|SECURITY|CODE_OF_CONDUCT|AGENTS|CLAUDE)\.md$/,
+];
+
+/** Inside a workspace package: placed by the files the coverage tasks read. */
 const PACKAGE_SOURCE = /^(?:apps|packages)\/[^/]+\/|^tools\/ci\//;
 
 /**
- * Paths whose consumers the package graph does not show, so everything runs:
- * dependency and tool configuration, shared test helpers, CI itself, and the
- * API's migrations and Worker config (the CLI's tests read them directly).
+ * Paths whose consumers the task inputs do not show, so everything runs:
+ * dependency and tool configuration, the root Turbo config, the shared test
+ * helpers and binaries (every suite's setup and shuffle script use them), CI
+ * itself, and the API's migrations and Worker config (the CLI's tests and
+ * the integration tiers read them directly).
  */
 const RUN_EVERYTHING: readonly RegExp[] = [
   /(^|\/)package\.json$/,
   /^pnpm-(lock|workspace)\.yaml$/,
-  /(^|\/)turbo\.json$/,
+  /^turbo\.json$/,
   /^tsconfig[^/]*\.json$/,
   /^biome\.json$/,
   /^\.nvmrc$/,
   /^\.github\//,
-  /^packages\/testing\//,
+  /^packages\/testing\/(src|bin)\//,
   /^apps\/api\/migrations\//,
   /^apps\/api\/wrangler\.jsonc$/,
 ];
 
-function everything(workspace: readonly string[], reason: string): CiSelection {
+function everything(workspace: readonly PackageReads[], reason: string): CiSelection {
   return {
     api: true,
-    coveragePackages: workspace.filter((name) => name !== API),
+    coveragePackages: workspace.map(({ name }) => name).filter((name) => name !== API),
     e2e: true,
     contract: true,
     interop: true,
@@ -69,105 +94,215 @@ function everything(workspace: readonly string[], reason: string): CiSelection {
   };
 }
 
-export function selectCi({
-  event,
-  paths,
-  affected: changed,
-  workspace,
-}: SelectionInput): CiSelection {
-  if (event !== "pull_request") return everything(workspace, `${event}: every job`);
-  if (paths.length === 0) return everything(workspace, "no changed paths: every job");
-  const global = paths.find((path) => RUN_EVERYTHING.some((pattern) => pattern.test(path)));
-  if (global) return everything(workspace, `${global} changed: every job`);
-  const unplaced = paths.find((path) => !DOCUMENTATION.test(path) && !PACKAGE_SOURCE.test(path));
-  if (unplaced) return everything(workspace, `${unplaced} is outside any package: every job`);
+function readersIndex(workspace: readonly PackageReads[]): Map<string, Set<string>> {
+  const index = new Map<string, Set<string>>();
+  for (const { name, reads } of workspace) {
+    for (const path of reads) {
+      let readers = index.get(path);
+      if (!readers) {
+        readers = new Set();
+        index.set(path, readers);
+      }
+      readers.add(name);
+    }
+  }
+  return index;
+}
 
-  const affected = [
-    ...new Set([...changed, ...paths.flatMap((path) => GENERATED_PAGES.get(path) ?? [])]),
-  ];
-  const unknown = affected.find((name) => !workspace.includes(name));
-  if (unknown) throw new Error(`Turbo reports an unknown package affected: ${unknown}`);
-  const api = affected.includes(API);
+export function selectCi({ event, paths, deletedPaths, workspace }: SelectionInput): CiSelection {
+  if (event !== "pull_request") return everything(workspace, `${event}: every job`);
+  const deleted = new Set(deletedPaths ?? []);
+  const allPaths = [...new Set([...paths, ...deleted])];
+  if (allPaths.length === 0) return everything(workspace, "no changed paths: every job");
+  const global = allPaths.find((path) => RUN_EVERYTHING.some((pattern) => pattern.test(path)));
+  if (global) return everything(workspace, `${global} changed: every job`);
+
+  const names = new Set(workspace.map(({ name }) => name));
+  const index = readersIndex(workspace);
+  const affected = new Set<string>();
+  for (const path of allPaths) {
+    const page = REVIEW_POLICY.test(path) ? "@fyrden/testing" : GENERATED_PAGES.get(path);
+    if (page) {
+      if (!names.has(page))
+        throw new Error(`${path} names a package not in the workspace: ${page}`);
+      affected.add(page);
+      continue;
+    }
+    if (STATIC_ONLY.some((pattern) => pattern.test(path))) {
+      // A deleted or renamed doc is absent from HEAD's task inputs; fail closed.
+      if (deleted.has(path)) return everything(workspace, `${path} was deleted: every job`);
+      // A package whose turbo.json explicitly names a doc file still runs for it.
+      const readers = index.get(path);
+      if (readers) {
+        for (const name of readers) affected.add(name);
+      }
+      continue;
+    }
+    if (!PACKAGE_SOURCE.test(path))
+      return everything(workspace, `${path} is outside any package: every job`);
+    // A missing reader can mean a deletion or an unmodeled consumer; fail closed.
+    const readers = index.get(path);
+    if (!readers) return everything(workspace, `${path} is read by no coverage task: every job`);
+    for (const name of readers) affected.add(name);
+  }
+
+  const api = affected.has(API);
   // The end-to-end, contract and interop suites live in ci-tools and run the
   // API (and the web Worker) under wrangler dev.
-  const integration = api || affected.includes(CI_TOOLS);
-  const selection = {
+  const integration = api || affected.has(CI_TOOLS);
+  const sorted = [...affected].sort();
+  return {
     api,
-    coveragePackages: [...new Set(affected)].filter((name) => name !== API).sort(),
-    e2e: integration || affected.includes(WEB),
+    coveragePackages: sorted.filter((name) => name !== API),
+    e2e: integration || affected.has(WEB),
     contract: integration,
     interop: integration,
     shuffleApi: api,
-    shuffleAdapters: affected.includes(ADAPTERS),
+    shuffleAdapters: affected.has(ADAPTERS),
+    reason:
+      sorted.length === 0
+        ? "documentation only: static checks alone"
+        : `affected: ${sorted.join(", ")}`,
   };
-  const reason =
-    affected.length === 0
-      ? "documentation only: static checks alone"
-      : `affected: ${[...affected].sort().join(", ")}`;
-  return { ...selection, reason };
 }
 
-/** The packages with a coverage task in a `turbo run test:coverage --dry=json`, checked. */
-export function coveragePackages(dryRun: unknown): string[] {
+interface DryRunTask {
+  readonly taskId: string;
+  readonly task: string;
+  readonly package: string;
+  readonly directory: string;
+  readonly inputs: Readonly<Record<string, unknown>>;
+  readonly dependencies: readonly string[];
+}
+
+function dryRunTask(task: unknown): DryRunTask {
+  const t = (task ?? {}) as Partial<Record<keyof DryRunTask, unknown>>;
+  const valid =
+    typeof t.taskId === "string" &&
+    typeof t.task === "string" &&
+    typeof t.package === "string" &&
+    typeof t.directory === "string" &&
+    typeof t.inputs === "object" &&
+    t.inputs !== null &&
+    Array.isArray(t.dependencies) &&
+    t.dependencies.every((id) => typeof id === "string");
+  if (!valid) throw new Error(`Turbo dry run: a task of another shape: ${JSON.stringify(task)}`);
+  return t as DryRunTask;
+}
+
+function repositoryPath(directory: string, input: string): string {
+  const path = posix.normalize(posix.join(directory, input));
+  if (path.startsWith("../") || path === ".." || posix.isAbsolute(path))
+    throw new Error(`Turbo dry run: an input outside the repository: ${directory}/${input}`);
+  return path;
+}
+
+/**
+ * Every package with a coverage task in a `turbo run test:coverage --dry=json`,
+ * with the files its task's hash covers: the task's inputs and those of every
+ * task it depends on, transitively. Checked: a dependency the run does not
+ * list is an error, not a smaller set.
+ */
+export function workspaceReads(dryRun: unknown): PackageReads[] {
   const tasks = (dryRun as { tasks?: unknown } | null)?.tasks;
   if (!Array.isArray(tasks)) throw new Error("Turbo dry run: no tasks list");
-  const names = new Set<string>();
-  for (const task of tasks) {
-    const { package: name, task: id } = (task ?? {}) as { package?: unknown; task?: unknown };
-    if (typeof name !== "string" || typeof id !== "string")
-      throw new Error(`Turbo dry run: a task without a package or name: ${JSON.stringify(task)}`);
-    if (id === "test:coverage") names.add(name);
+  const byId = new Map<string, DryRunTask>();
+  for (const task of tasks.map(dryRunTask)) byId.set(task.taskId, task);
+  const inputsOf = (task: DryRunTask) =>
+    Object.keys(task.inputs).map((input) => repositoryPath(task.directory, input));
+
+  const packages: PackageReads[] = [];
+  for (const root of byId.values()) {
+    if (root.task !== "test:coverage") continue;
+    const reads = new Set(inputsOf(root));
+    const seen = new Set<string>([root.taskId]);
+    const queue = [...root.dependencies];
+    for (let id = queue.shift(); id !== undefined; id = queue.shift()) {
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const dependency = byId.get(id);
+      if (!dependency) throw new Error(`Turbo dry run: ${root.taskId} depends on unlisted ${id}`);
+      for (const path of inputsOf(dependency)) reads.add(path);
+      queue.push(...dependency.dependencies);
+    }
+    packages.push({ name: root.package, reads: [...reads].sort() });
   }
-  return [...names].sort();
+  if (packages.length === 0) throw new Error("Turbo dry run: no coverage task");
+  return packages.sort((a, b) => a.name.localeCompare(b.name));
 }
 
-function turboDryRun(args: string[], env: NodeJS.ProcessEnv): unknown {
-  const out = execFileSync("pnpm", ["turbo", "run", "test:coverage", "--dry=json", ...args], {
+function turboDryRun(): unknown {
+  const out = execFileSync("pnpm", ["turbo", "run", "test:coverage", "--dry=json"], {
     encoding: "utf8",
-    env,
     maxBuffer: 64 * 1024 * 1024,
   });
   return JSON.parse(out) as unknown;
 }
 
-/** One `name=value` line a job, for $GITHUB_OUTPUT: literal booleans a job's `if` can compare. */
+const API_SHUFFLE_SHARDS = [1, 2, 3, 4];
+
+/**
+ * One `name=value` line an output, for $GITHUB_OUTPUT: literal booleans a
+ * job's `if` can compare, the packages as compact JSON, and the shuffle
+ * shards as a matrix vector.
+ */
 export function outputLines(selection: CiSelection): string[] {
-  const { reason: _reason, coveragePackages: packages, ...jobs } = selection;
+  const packages = selection.coveragePackages;
+  const shards = selection.shuffleApi ? API_SHUFFLE_SHARDS : [1];
   return [
-    ...Object.entries(jobs).map(([job, selected]) => `${job}=${selected}`),
+    `api=${selection.api}`,
+    `e2e=${selection.e2e}`,
+    `contract=${selection.contract}`,
+    `interop=${selection.interop}`,
+    `shuffle-api=${selection.shuffleApi}`,
+    `shuffle-adapters=${selection.shuffleAdapters}`,
+    `shuffle-shards=${JSON.stringify(shards)}`,
+    `has-packages=${packages.length > 0}`,
     `coverage-packages=${JSON.stringify(packages)}`,
   ];
 }
 
 if (import.meta.main) {
-  // Outside a pull request (or with no event named) every job runs: no diff
-  // and no affected-package query, only Turbo's list of the workspace's packages.
+  // Outside a pull request (or with no event named) every job runs: no diff,
+  // only Turbo's list of the workspace's packages.
   const event = process.env.GITHUB_EVENT_NAME ?? "unknown";
   const [base, head] = process.argv.slice(2);
-  let selection: CiSelection;
-  if (event !== "pull_request") {
-    selection = selectCi({
-      event,
-      paths: [],
-      affected: [],
-      workspace: coveragePackages(turboDryRun([], process.env)),
-    });
-  } else {
-    if (!base || !head) {
-      console.error("usage: select-ci.ts <base> <head>");
-      process.exit(2);
-    }
-    const workspace = coveragePackages(turboDryRun([], process.env));
-    const affected = coveragePackages(
-      turboDryRun(["--affected"], { ...process.env, TURBO_SCM_BASE: base, TURBO_SCM_HEAD: head }),
-    );
-    selection = selectCi({ event, paths: changedPaths(base, head), affected, workspace });
+  if (event === "pull_request" && (!base || !head)) {
+    console.error("usage: select-ci.ts <base> <head>");
+    process.exit(2);
   }
+  const workspace = workspaceReads(turboDryRun());
+  const entries = event === "pull_request" && base && head ? changedEntries(base, head) : [];
+  const paths = entries.map(({ path }) => path);
+  const deletedPaths = entries.filter(({ deleted }) => deleted).map(({ path }) => path);
+  const selection = selectCi({ event, paths, deletedPaths, workspace });
   const report = JSON.stringify(selection, null, 2);
   console.log(report);
+  const lines = outputLines(selection);
   const summary = process.env.GITHUB_STEP_SUMMARY;
-  if (summary)
-    appendFileSync(summary, `### CI selection (report only)\n\n\`\`\`json\n${report}\n\`\`\`\n`);
+  if (summary) {
+    const rows = lines.map((line) => {
+      const [name, ...value] = line.split("=");
+      return `| \`${name}\` | \`${value.join("=")}\` |`;
+    });
+    appendFileSync(
+      summary,
+      [
+        "### CI selection",
+        "",
+        `${selection.reason}`,
+        "",
+        "| Output | Value |",
+        "| --- | --- |",
+        ...rows,
+        "",
+        "```json",
+        report,
+        "```",
+        "",
+      ].join("\n"),
+    );
+  }
   const output = process.env.GITHUB_OUTPUT;
-  if (output) appendFileSync(output, `${outputLines(selection).join("\n")}\n`);
+  if (output) appendFileSync(output, `${lines.join("\n")}\n`);
 }

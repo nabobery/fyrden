@@ -6,7 +6,7 @@
   "tasks": {
     "test": {
       "inputs": [
-        "$TURBO_DEFAULT$",
+        "$TURBO_EXTENDS$",
         "$TURBO_ROOT$/apps/api/wrangler.jsonc",
         "$TURBO_ROOT$/apps/web/wrangler.jsonc",
         "$TURBO_ROOT$/apps/api/migrations/**"
@@ -14,7 +14,7 @@
     },
     "test:coverage": {
       "inputs": [
-        "$TURBO_DEFAULT$",
+        "$TURBO_EXTENDS$",
         "$TURBO_ROOT$/apps/api/wrangler.jsonc",
         "$TURBO_ROOT$/apps/web/wrangler.jsonc",
         "$TURBO_ROOT$/apps/api/migrations/**"
