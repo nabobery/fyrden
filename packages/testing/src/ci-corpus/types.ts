@@ -54,6 +54,12 @@ export interface CorpusCase {
      * with the organization, which the workflow names as `FORGE_ACTION`.
      */
     readonly forgeAction?: Readonly<Record<string, string>>;
+    /** A deployment environment made first, with its own secrets (values made per run) and variables. */
+    readonly environment?: {
+      readonly name: string;
+      readonly secrets?: readonly string[];
+      readonly vars?: Readonly<Record<string, string>>;
+    };
   };
   /** How the runner tier runs it: its cache setting and its executable tasks, one runner run each. */
   readonly runner?: { readonly cache: "on" | "off"; readonly tasks: number };

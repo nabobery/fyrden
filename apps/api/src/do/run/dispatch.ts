@@ -41,12 +41,30 @@ import type { InstanceRow, RunEngine } from "./engine.js";
 import type { AddMaskAnswer, SecretMasksAnswer, TokenReserve } from "./logs.js";
 import {
   deliveryMemory,
+  ENVIRONMENT_CHANGED_ERROR,
+  ENVIRONMENT_VARIABLES_MEMORY,
   oversizeError,
+  type ReadEnvironment,
   type ReadSecrets,
+  readEnvironment,
   readSecrets,
+  tooManyError,
   unavailableError,
   unmaskableError,
 } from "./secrets.js";
+
+/** Which secrets a job would be given, whether its run is trusted, and its environment. */
+export interface SecretsRequest {
+  readonly trusted: boolean;
+  readonly refs: SecretReferences;
+  /**
+   * The job's deployment environment and its run's `github.ref`, when it
+   * names one, and the generation the instance is bound to already (`0`:
+   * admitted while none existed).
+   */
+  readonly environment?: { readonly name: string; readonly ref: string; readonly bound?: number };
+}
+
 import { storedSteps } from "./steps.js";
 
 /*
@@ -123,6 +141,8 @@ export type ReportTaskAnswer =
     };
 
 export interface DispatchHooks {
+  /** Before a job's environment is read again just before its task is recorded (a throw fails the read). */
+  beforeEnvironmentRecheck?: () => Promise<void> | void;
   /** Before the dispatch index's D1 batch. */
   beforeDispatchCommit?: () => Promise<void> | void;
   /** After it, before the watermark is recorded. */
@@ -197,6 +217,7 @@ export interface DispatchHost {
     assignKey: string,
     accountId: string,
     resolved: TaskActions | undefined,
+    environmentGeneration?: number | null,
   ): AssignAnswer;
   /** The resolution stored for the job's task under `assignKey`, while that key holds it. */
   storedActions(
@@ -239,7 +260,7 @@ export interface DispatchHost {
    */
   jobTokenMasksOpen(task: number): Promise<boolean>;
   /** Which secrets job `jobId` would be given, and whether its run is trusted; undefined for an unknown job. */
-  secretsRequest(jobId: number): { trusted: boolean; refs: SecretReferences } | undefined;
+  secretsRequest(jobId: number): SecretsRequest | undefined;
   /** Registers the secrets delivered to the task to be masked in its log, sealed, within its budget. */
   addSecretMasks(task: number, secrets: readonly SecretMaskOffer[]): Promise<SecretMasksAnswer>;
   /**
@@ -498,7 +519,7 @@ export class RunDispatch {
     }
     // A trusted run's job that names secrets has them read and opened before anything is assigned
     // or minted: an account object that does not answer leaves the job as it was. An untrusted
-    // run's job gets none, and its account object is never asked.
+    // run's job gets none; its account object is asked only to admit it to its environment.
     const request = run ? host.secretsRequest(jobId) : undefined;
     let delivery: ReadSecrets | undefined;
     // A run gets secrets only from the account it is bound to: after a transfer the new owner's
@@ -506,11 +527,18 @@ export class RunDispatch {
     // before runs were bound, or from an allocation stored without its owner) gets none either.
     const readsSecrets =
       request?.trusted === true && (request.refs.kind === "all" || request.refs.names.length > 0);
-    const ownerChanged = readsSecrets && run?.owner_id !== accountId;
-    if (run && request && readsSecrets && !ownerChanged) {
+    const environment = request?.environment;
+    // A job in an environment is admitted to it by the account it is bound to, whatever it reads:
+    // after a transfer it fails like a job that reads secrets.
+    const ownerChanged = (readsSecrets || environment !== undefined) && run?.owner_id !== accountId;
+    let admitted: Extract<ReadEnvironment, { ok: true }> | undefined;
+    let denied: Extract<ReadEnvironment, { ok: false; error: string }> | undefined;
+    if (run && request && (readsSecrets || environment) && !ownerChanged) {
       // Bounded before the account is asked: the answer and the opened values fit what is
       // reserved, so jobs of one run assigned at once cannot together outgrow the object.
-      const bytes = deliveryMemory(request.refs);
+      const bytes =
+        (readsSecrets ? deliveryMemory(request.refs) : 0) +
+        (environment ? ENVIRONMENT_VARIABLES_MEMORY : 0);
       held.reservation = host.memory.tryReserve(bytes);
       if (!held.reservation) {
         host.dropMaskCaches();
@@ -523,15 +551,39 @@ export class RunDispatch {
         });
         return { refused: "secrets_unreachable" };
       }
-      delivery = await readSecrets(
-        host.env,
-        keys,
-        accountId,
-        run.repo_id,
-        request.refs,
-        host.metrics,
-      );
-      if (!delivery.ok && delivery.code === "unreachable") {
+      if (environment) {
+        // Checked before the job reaches a runner, whatever it reads; a denial reads no secret.
+        const read = await readEnvironment(
+          host.env,
+          keys,
+          accountId,
+          run.repo_id,
+          { trusted: request.trusted, refs: request.refs, environment },
+          readsSecrets,
+          host.metrics,
+        );
+        if (!read.ok && read.code === "unreachable") {
+          host.log.warn("task withheld: its environment could not be read", {
+            taskId: wireId,
+            jobId,
+            reason: read.reason,
+          });
+          return { refused: "secrets_unreachable" };
+        }
+        if (read.ok) {
+          admitted = read;
+          delivery = read.delivery;
+        } else denied = read;
+      } else
+        delivery = await readSecrets(
+          host.env,
+          keys,
+          accountId,
+          run.repo_id,
+          request.refs,
+          host.metrics,
+        );
+      if (delivery && !delivery.ok && delivery.code === "unreachable") {
         host.log.warn("task withheld: its repository's account did not answer for its secrets", {
           taskId: wireId,
           jobId,
@@ -540,7 +592,13 @@ export class RunDispatch {
         return { refused: "secrets_unreachable" };
       }
     }
-    const assigned = host.assign(jobId, assignKey(wireId), accountId, resolved);
+    const assigned = host.assign(
+      jobId,
+      assignKey(wireId),
+      accountId,
+      resolved,
+      admitted?.generation,
+    );
     if (!assigned.ok) return { refused: assigned.code };
     const ref = assigned.task;
     held.unrecorded = ref;
@@ -609,6 +667,12 @@ export class RunDispatch {
         unavailableActionError(unavailable.pair, unavailable.reason),
         [],
       );
+    if (denied) return undeliverable(denied.code, denied.error, []);
+    // An instance stays bound to the environment generation its first admission found.
+    if (admitted && assigned.environmentGeneration !== admitted.generation)
+      return undeliverable("environment_changed", ENVIRONMENT_CHANGED_ERROR, []);
+    if (delivery && !delivery.ok && delivery.code === "secrets_too_many")
+      return undeliverable("secrets_unmaskable", tooManyError(delivery.count), []);
     if (delivery && !delivery.ok && delivery.code === "secrets_unavailable")
       return undeliverable("secrets_unavailable", unavailableError(delivery.names), delivery.names);
     if (delivery && !delivery.ok && delivery.code === "secrets_oversize")
@@ -644,6 +708,31 @@ export class RunDispatch {
         // `untrusted_run`: a run's trust never changes, so this is not reached.
         throw new Error("secrets were read for an untrusted run");
       }
+    }
+    // The environment read again before the record: one deleted, or made again, since the job was
+    // admitted ends this offer as it would have before it.
+    if (run && environment && admitted && admitted.generation !== 0) {
+      const now = await Promise.resolve()
+        .then(() => host.hooks.beforeEnvironmentRecheck?.())
+        .then(() =>
+          host.env.ORG.getByName(accountId).ciEnvironmentGeneration(run.repo_id, environment.name),
+        )
+        .then(
+          (generation) => ({ generation }),
+          () => undefined,
+        );
+      if (!now) {
+        host.log.warn("task withheld: its environment could not be read again", {
+          taskId: wireId,
+          task: ref.task,
+        });
+        // Assigned but never recorded: recovery gives the offer up and queues the job again.
+        this.#notRecorded(wireId, ref);
+        held.unrecorded = undefined;
+        return { refused: "secrets_unreachable" };
+      }
+      if ((now.generation ?? 0) !== admitted.generation)
+        return undeliverable("environment_changed", ENVIRONMENT_CHANGED_ERROR, []);
     }
     // Checked last before the record: a task that ended (a failing attempt of the same offer ended
     // it) is not recorded. The directory decides between this record and a failing attempt's end
@@ -932,7 +1021,9 @@ export class RunDispatch {
             { result: NEED_RESULT[need.result], outputs: new Map(Object.entries(need.outputs)) },
           ]),
         ),
-        vars: new Map(Object.entries(assigned.vars)),
+        // A job's environment's variables over the run's, for its runner only: never in the run's
+        // spec, nor the `vars` its plan read.
+        vars: new Map(Object.entries({ ...assigned.vars, ...admitted?.vars })),
       }),
     };
   }

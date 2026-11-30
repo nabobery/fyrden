@@ -441,6 +441,27 @@ async function setUp(c: CorpusCase, repo: string): Promise<void> {
       });
     }
   }
+  const environment = c.setup?.environment;
+  if (environment) {
+    const at = { owner: target.org, repo, environment_name: environment.name };
+    await target.api.call("repos.environments.put", at);
+    for (const [name, value] of Object.entries(environment.vars ?? {}))
+      await target.api.call("repos.environments.variables.create", { ...at, name, value });
+    if (environment.secrets?.length) {
+      const key = await target.api.call("repos.environments.secrets.public_key", at);
+      for (const name of environment.secrets) {
+        const value = `corpus-${randomBytes(12).toString("hex")}`;
+        secretValues.add(value);
+        const sealed = sealedBox(Buffer.from(key.key, "base64"), value);
+        await target.api.call("repos.environments.secrets.set", {
+          ...at,
+          secret_name: name,
+          encrypted_value: Buffer.from(sealed).toString("base64"),
+          key_id: key.key_id,
+        });
+      }
+    }
+  }
 }
 
 async function newWork(repo: string): Promise<string> {

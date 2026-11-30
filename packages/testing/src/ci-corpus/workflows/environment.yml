@@ -1,0 +1,19 @@
+name: environment
+on: push
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    if: vars.CORPUS_SHARED == 'from-repository'
+    environment:
+      name: corpus-env
+      url: https://deploy.example.invalid
+      deployment: false
+    steps:
+      - name: secret
+        env:
+          VALUE: ${{ secrets.CORPUS_ENV_SECRET }}
+        run: echo "environment secret [$VALUE]"
+      - name: variable
+        env:
+          VARIABLE: ${{ vars.CORPUS_SHARED }}
+        run: echo "variable $VARIABLE"

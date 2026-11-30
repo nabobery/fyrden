@@ -8,6 +8,8 @@
  */
 import {
   type BranchPolicy,
+  type DeploymentSubject,
+  deploymentAllowed,
   environmentName,
   MAX_ENVIRONMENT_BRANCH_POLICIES,
   MAX_REPO_ENVIRONMENTS,
@@ -39,6 +41,23 @@ export interface EnvironmentItem {
   readonly createdAt: number;
   readonly updatedAt: number;
 }
+
+/** A job's admission to its environment (`AccountEnvironments.admit`). */
+export type EnvironmentAdmission =
+  /** Its ref may not deploy there: the job fails. */
+  | { readonly kind: "denied"; readonly name: string; readonly policy: BranchPolicy }
+  /** It would make the repository's environment past `MAX_REPO_ENVIRONMENTS`: the job fails. */
+  | { readonly kind: "full" }
+  /**
+   * It may run: in the environment of `generation`, or in none (null) when
+   * the environment does not exist and the run may not make it.
+   */
+  | {
+      readonly kind: "admitted";
+      readonly key: string;
+      readonly generation: number | null;
+      readonly created: boolean;
+    };
 
 export interface BranchPolicyItem {
   readonly id: number;
@@ -252,6 +271,69 @@ export class AccountEnvironments {
       now,
     );
     return ok({ name: parsed.name, generation, branchPolicy, createdAt: now, updatedAt: now });
+  }
+
+  /**
+   * Admits a job of `subject` to environment `name`, in one transaction: an
+   * environment that does not exist is made first (policy `all`) when
+   * `create`, within the quota; its policy is checked against the patterns
+   * and the protection facts the caller read now.
+   */
+  admit(
+    repoId: string,
+    name: string,
+    subject: DeploymentSubject,
+    protection: { readonly protectedBranch: boolean; readonly anyProtected: boolean },
+    create: boolean,
+  ): CiResult<EnvironmentAdmission> {
+    const parsed = environmentName(name);
+    if (!parsed) return INVALID_NAME;
+    const answer = this.host.storage.transactionSync((): CiResult<EnvironmentAdmission> => {
+      const refused = this.#refusal(repoId);
+      if (refused) return refused;
+      const existing = environmentRow(this.#sql, repoId, parsed.key);
+      if (!existing) {
+        if (!create)
+          return ok({ kind: "admitted", key: parsed.key, generation: null, created: false });
+        const made = this.#create(repoId, parsed, "all", this.host.now());
+        if (!made.ok) return made.code === "too_many_environments" ? ok({ kind: "full" }) : made;
+        this.host.audit(null, "ci.environment.create", {
+          repo_id: repoId,
+          environment: parsed.name,
+          branch_policy: "all",
+          by: "workflow",
+        });
+        return ok({
+          kind: "admitted",
+          key: parsed.key,
+          generation: made.value.generation,
+          created: true,
+        });
+      }
+      const patterns = this.#sql
+        .exec<{ pattern: string; kind: "branch" | "tag" }>(
+          "SELECT pattern, kind FROM ci_environment_refs WHERE repo_id = ? AND name_key = ?",
+          repoId,
+          parsed.key,
+        )
+        .toArray();
+      if (!deploymentAllowed(existing.branch_policy, subject, { patterns, ...protection }))
+        return ok({ kind: "denied", name: existing.name, policy: existing.branch_policy });
+      return ok({
+        kind: "admitted",
+        key: parsed.key,
+        generation: existing.generation,
+        created: false,
+      });
+    });
+    if (answer.ok && answer.value.kind === "admitted" && answer.value.created) this.host.audited();
+    return answer;
+  }
+
+  /** The generation of environment `name` now, or null when it does not exist. */
+  generation(repoId: string, name: string): number | null {
+    const parsed = environmentName(name);
+    return (parsed && environmentRow(this.#sql, repoId, parsed.key)?.generation) ?? null;
   }
 
   /** Deletes the environment with its patterns, secrets and variables, in one transaction. */

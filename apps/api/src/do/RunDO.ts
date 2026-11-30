@@ -43,7 +43,6 @@ import {
   runPhase,
   runStateSeq,
   type SecretMaskOffer,
-  type SecretReferences,
   type Step,
   secretReferences,
   shown,
@@ -89,6 +88,7 @@ import {
   type DispatchHooks,
   type ReportTaskAnswer,
   RunDispatch,
+  type SecretsRequest,
 } from "./run/dispatch.js";
 import {
   type AttemptRow,
@@ -316,6 +316,8 @@ export type AssignAnswer =
        * every later offer of the task gets the same, whatever it resolved itself.
        */
       readonly actions: TaskActions;
+      /** The environment generation the instance is bound to (`0`: none existed), or null. */
+      readonly environmentGeneration: number | null;
     }
   | {
       readonly ok: false;
@@ -498,7 +500,8 @@ export class RunDO extends MigratingDO {
       queued: (limit, accountId) => host.queued(limit, accountId),
       ownedBy: (accountId) => host.#reservations.ownedBy(accountId),
       reservationsWaiting: () => host.#reservations.waiting(),
-      assign: (jobId, key, accountId, resolved) => host.assign(jobId, key, accountId, resolved),
+      assign: (jobId, key, accountId, resolved, generation) =>
+        host.assign(jobId, key, accountId, resolved, generation),
       storedActions: (jobId, key) => host.storedActions(jobId, key),
       actionPairs: (jobId) => host.actionPairsOf(jobId),
       pricedRefs: (jobId) => host.pricedRefsOf(jobId),
@@ -1379,21 +1382,35 @@ export class RunDO extends MigratingDO {
    * The same key while its task lives gets the same answer and writes
    * nothing, whatever its reservation; after it completed, `task_finished`.
    * A new assignment needs the instance's CI minutes reserved, inside their
-   * start window, for the runner's account.
+   * start window, for the runner's account. `environmentGeneration`, the
+   * environment generation the job was admitted under (`0`: none existed),
+   * binds the instance when it is bound to none yet; the answer carries the
+   * one it is bound to, which a later admission does not change.
    */
   assign(
     jobId: number,
     assignKey: string,
     accountId?: string,
     resolved?: TaskActions,
+    environmentGeneration?: number | null,
   ): AssignAnswer {
     return this.#tx((): AssignAnswer => {
       if (this.#erased()) return { ok: false, code: "run_not_found" };
       const current = this.engine.current();
       let row = this.engine.instance(jobId);
       if (!current || !row) return { ok: false, code: "unknown_job" };
+      const bind = () => {
+        if (environmentGeneration == null || row?.environment_generation != null) return;
+        this.engine.exec(
+          "UPDATE run_instances SET environment_generation = ? WHERE job_id = ?",
+          environmentGeneration,
+          jobId,
+        );
+        row = this.engine.instance(jobId) as InstanceRow;
+      };
       if (row.assign_key !== null && row.assign_key === assignKey) {
         if (row.status === "completed") return { ok: false, code: "task_finished" };
+        bind();
         return this.#assignment(current.run, row);
       }
       if (current.attempt.cancel === "force" && row.attempt === current.attempt.attempt)
@@ -1417,6 +1434,7 @@ export class RunDO extends MigratingDO {
         jobId,
       );
       row = this.engine.instance(jobId) as InstanceRow;
+      bind();
       this.#reservations.started(jobId, now);
       this.engine.applyInstance(row, { kind: "assign" });
       return this.#assignment(current.run, this.engine.instance(jobId) as InstanceRow);
@@ -1571,6 +1589,7 @@ export class RunDO extends MigratingDO {
       }),
       vars: run.trust === "trusted" ? stringValues(contexts.vars) : {},
       actions,
+      environmentGeneration: row.environment_generation,
     };
   }
 
@@ -1579,20 +1598,40 @@ export class RunDO extends MigratingDO {
    * immutable workflow, and whether its run is trusted (an untrusted run's
    * jobs get none); undefined for a job the run does not have.
    */
-  secretsRequest(jobId: number): { trusted: boolean; refs: SecretReferences } | undefined {
+  secretsRequest(jobId: number): SecretsRequest | undefined {
     if (this.#erased()) return undefined;
     const run = this.engine.run();
     const row = this.engine.instance(jobId);
     if (!run || !row) return undefined;
-    if (run.trust !== "trusted") return { trusted: false, refs: { kind: "names", names: [] } };
-    const refs = secretReferences(this.#loadModel().workflow, row.job_key);
+    const workflow = this.#loadModel().workflow;
+    const name = workflow.jobs.find((j) => j.id.value === row.job_key)?.environment?.name.value;
+    const bound = row.environment_generation;
+    const environment =
+      name === undefined
+        ? {}
+        : {
+            environment: {
+              name,
+              ref: this.#githubRef(run),
+              ...(bound !== null && { bound }),
+            },
+          };
+    if (run.trust !== "trusted")
+      return { trusted: false, refs: { kind: "names", names: [] }, ...environment };
+    const refs = secretReferences(workflow, row.job_key);
     // The job token's names are always the minted token, never a stored secret (a write refuses
     // both names), so a job reading only them reads no secret of its account.
-    if (refs.kind === "all") return { trusted: true, refs };
+    if (refs.kind === "all") return { trusted: true, refs, ...environment };
     return {
       trusted: true,
       refs: { kind: "names", names: refs.names.filter((name) => !JOB_TOKEN_NAMES.has(name)) },
+      ...environment,
     };
+  }
+
+  #githubRef(run: RunRow): string {
+    const github = (JSON.parse(run.contexts) as { github?: { ref?: unknown } }).github;
+    return typeof github?.ref === "string" ? github.ref : "";
   }
 
   /**

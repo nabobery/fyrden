@@ -32,6 +32,7 @@ import {
   MAX_ORG_VARIABLES,
   MAX_REPO_SECRETS,
   MAX_REPO_VARIABLES,
+  MAX_RUN_ORG_SECRETS,
   MAX_RUN_VARIABLES_BYTES,
   MAX_SELECTED_REPOS,
   type OrgVisibility,
@@ -55,6 +56,7 @@ import { fromBase64 } from "../../crypto/bytes.js";
 import {
   environmentNotFound,
   environmentRow,
+  environmentScope,
   forgetEnvironments,
   parseEnvironmentScope,
 } from "./ci-environments.js";
@@ -124,7 +126,19 @@ export interface CiSecretsDelivery {
    * run asked with: each secret's name and value size in bytes.
    */
   readonly oversize?: readonly { readonly name: string; readonly bytes: number }[];
+  /**
+   * Set instead of the entries when the job would get more secrets than one
+   * job is given (`MAX_DELIVERED_SECRETS`): how many.
+   */
+  readonly tooMany?: number;
 }
+
+/**
+ * Secrets one job is given at most: the 100 organization secrets and 100
+ * repository secrets a run could always take, which the log's masks cap too
+ * (`MASK_SECRET_MAX_VALUES`). An environment's own count within them.
+ */
+export const MAX_DELIVERED_SECRETS = MAX_RUN_ORG_SECRETS + MAX_REPO_SECRETS;
 
 /** A replacement's outcome, read from the retired generation's row (so a retry answers the same). */
 export interface CiDataKeyReplaced {
@@ -1165,18 +1179,43 @@ export class AccountCi {
     repoId: string,
     refs: SecretReferences,
     maxBytes: number,
+    environmentKey?: string,
   ): Promise<CiResult<CiSecretsDelivery>> {
+    const visibility = await this.repoVisibility(repoId);
+    if (!visibility.ok) return visibility;
+    return this.secretsOf(repoId, visibility.value, refs, maxBytes, environmentKey);
+  }
+
+  /**
+   * The repository's visibility in the directory now, for `secretsOf`; null
+   * for an account never recorded, which holds no secrets. Refused for a
+   * repository the account does not hold.
+   */
+  async repoVisibility(repoId: string): Promise<CiResult<RepoVisibility | null>> {
     await this.host.pause("secretsRead");
     if (this.host.notHere(repoId)) return REPO_GONE;
     const account = this.host.account();
-    // An account never recorded holds no secrets.
-    if (!account) return ok({ dataKeys: [], entries: [] });
+    if (!account) return ok(null);
     const row = await this.host.env.DIRECTORY.withSession("first-primary")
       .prepare("SELECT visibility FROM repos WHERE id = ? AND owner_id = ? AND state = 'active'")
       .bind(repoId, account.id)
       .first<{ visibility: RepoVisibility }>();
     if (!row || this.host.notHere(repoId)) return REPO_GONE;
-    // No await from here: the names chosen and the rows read are of one state.
+    return ok(row.visibility);
+  }
+
+  /** `secretsFor` once the repository's visibility is known, with no await: one state is read. */
+  secretsOf(
+    repoId: string,
+    visibility: RepoVisibility | null,
+    refs: SecretReferences,
+    maxBytes: number,
+    environmentKey?: string,
+  ): CiResult<CiSecretsDelivery> {
+    if (this.host.notHere(repoId)) return REPO_GONE;
+    const account = this.host.account();
+    if (!account || visibility === null) return ok({ dataKeys: [], entries: [] });
+    const row = { visibility };
     const org =
       account.kind === "org"
         ? this.#sql
@@ -1198,11 +1237,24 @@ export class AccountCi {
       .exec<{ name: string }>("SELECT name FROM ci_secrets WHERE scope = ?", repoId)
       .toArray()
       .map((s) => ({ name: s.name, scope: repoId }));
-    const eligible = runSecrets(org, own, row.visibility);
+    const eligible: Map<string, { name: string; scope: string }> = runSecrets(
+      org,
+      own,
+      row.visibility,
+    );
+    if (environmentKey !== undefined) {
+      const scope = environmentScope(repoId, environmentKey);
+      for (const s of this.#sql
+        .exec<{ name: string }>("SELECT name FROM ci_secrets WHERE scope = ?", scope)
+        .toArray())
+        eligible.set(s.name.toUpperCase(), { name: s.name, scope });
+    }
     const chosen =
       refs.kind === "all"
         ? [...eligible.values()]
         : refs.names.flatMap((name) => eligible.get(name) ?? []);
+    if (chosen.length > MAX_DELIVERED_SECRETS)
+      return ok({ dataKeys: [], entries: [], tooMany: chosen.length });
     // Their sizes first, from the stored text's length: past the bound, no ciphertext is read.
     const sized = chosen.map((s) => {
       const size = this.#sql
@@ -1240,6 +1292,19 @@ export class AccountCi {
       return key ? [{ generation, ...wrappedOf(key) }] : [];
     });
     return ok({ dataKeys, entries });
+  }
+
+  /** An environment's variables, by name: bounded by its budget when written. */
+  environmentVariables(repoId: string, key: string): Record<string, string> {
+    const out: Record<string, string> = {};
+    for (const v of this.#sql
+      .exec<{ name: string; value: string }>(
+        "SELECT name, value FROM ci_variables WHERE scope = ? ORDER BY name",
+        environmentScope(repoId, key),
+      )
+      .toArray())
+      out[v.name] = v.value;
+    return out;
   }
 
   /**

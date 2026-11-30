@@ -1,7 +1,8 @@
 // Real workflows: Fyrden's own CI and nightly workflows, copied unchanged
 // from the repository at d51c1b7 (fixtures/fyrden-*.yml). The CI workflow
-// uses one key Fyrden does not support (a deployment environment) and must
-// be refused for exactly that; without it, both parse.
+// names its deployment environment with an expression, which Fyrden refuses
+// (an environment's name is literal), and must be refused for exactly that;
+// without it, both parse.
 import { describe, expect, it } from "vitest";
 import { parseWorkflow } from "../../src/ci/parse.js";
 import ci from "./fixtures/fyrden-ci.yml?raw";
@@ -11,12 +12,14 @@ const encoder = new TextEncoder();
 const parse = (path: string, text: string) => parseWorkflow(path, encoder.encode(text));
 
 describe("Fyrden's own workflows", () => {
-  it("refuses the CI workflow for its deployment environment alone", () => {
+  it("refuses the CI workflow for its environment expression alone", () => {
     const parsed = parse(".github/workflows/ci.yml", ci);
     expect(
       parsed.ok ||
         parsed.errors.map(({ code, path, line, column }) => ({ code, path, line, column })),
-    ).toEqual([{ code: "unsupported_key", path: "jobs.deploy.environment", line: 518, column: 5 }]);
+    ).toEqual([
+      { code: "expression_not_allowed", path: "jobs.deploy.environment", line: 518, column: 18 },
+    ]);
   });
 
   it("parses the CI workflow once that key is removed", () => {

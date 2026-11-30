@@ -398,7 +398,7 @@ describe("language errors at the field", () => {
   });
 
   it("reports structural errors first; expressions are checked once the structure is valid", () => {
-    const text = job("    environment: prod\n    if: nope.x\n");
+    const text = job("    snapshot: prod\n    if: nope.x\n");
     expect(errorsOf(text).map((e) => e.code)).toEqual(["unsupported_key"]);
   });
 

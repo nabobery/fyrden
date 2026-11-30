@@ -15,7 +15,9 @@ import type { DoMigration } from "@fyrden/adapters-cloudflare/migrations";
  * - `run_nodes`: one per workflow job per attempt.
  * - `run_instances`: one per matrix combination (and one for a job that
  *   never expanded); `job_id` is the API's job id. A task, once assigned,
- *   identifies it to the runner.
+ *   identifies it to the runner. `environment_generation` (v15): the
+ *   generation of the deployment environment its first admission bound it
+ *   to; an offer finding another is refused.
  * - `run_checks`: the check outbox, one row per published check, its desired
  *   state and revision against what the repository acknowledged.
  * - `run_owners`: the concurrency scopes the run holds or waits for.
@@ -588,6 +590,13 @@ export const runSchema: readonly DoMigration[] = [
       ALTER TABLE run_instances ADD COLUMN actions TEXT;
       ALTER TABLE run_instances ADD COLUMN dedicated_until INTEGER;
       ALTER TABLE ci_reservations ADD COLUMN priced_action_refs TEXT;
+    `,
+  },
+  {
+    version: 15,
+    name: "ci_environment_binding",
+    sql: `
+      ALTER TABLE run_instances ADD COLUMN environment_generation INTEGER;
     `,
   },
 ];

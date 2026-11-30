@@ -145,7 +145,7 @@ Which GitHub Actions workflow features Fyrden accepts, and what shows each one w
 | `on.workflow_dispatch.inputs.<input_id>.type` = `boolean` | supported | runs | `dispatch-inputs` |
 | `on.workflow_dispatch.inputs.<input_id>.type` = `choice` | supported | runs | `dispatch-inputs` |
 | `on.workflow_dispatch.inputs.<input_id>.type` = `number` | supported | runs | `dispatch-inputs` |
-| `on.workflow_dispatch.inputs.<input_id>.type` = `environment` | unsupported | — | Fyrden has no deployment environments yet. |
+| `on.workflow_dispatch.inputs.<input_id>.type` = `environment` | unsupported | — | Fyrden offers no list of environments to choose from: take the environment's name as a string input. |
 | `on.branch_protection_rule` | unsupported | — | Fyrden does not run workflows on this event. |
 | `on.check_run` | unsupported | — | Fyrden does not run workflows on this event. |
 | `on.check_suite` | unsupported | — | Fyrden does not run workflows on this event. |
@@ -187,7 +187,10 @@ Which GitHub Actions workflow features Fyrden accepts, and what shows each one w
 | `jobs.<job_id>.runs-on.labels` | supported | parsed | `job-fields`. Label matching is the scheduler's, before any runner; the parser models the list form. |
 | `jobs.<job_id>.runs-on.group` | unsupported | — | Fyrden has no runner groups; select runners by labels. |
 | `jobs.<job_id>.snapshot` | unsupported | — | Fyrden does not make runner images from jobs. |
-| `jobs.<job_id>.environment` | unsupported | — | Fyrden has no deployment environments yet. |
+| `jobs.<job_id>.environment` | supported | runs | `environment` |
+| `jobs.<job_id>.environment.name` | supported | runs | `environment` |
+| `jobs.<job_id>.environment.url` | supported | parsed | `environment`. Fyrden makes no deployment records, so the URL is kept and shown nowhere. |
+| `jobs.<job_id>.environment.deployment` | supported | parsed | `environment`. Fyrden makes no deployment records, with or without it. |
 | `jobs.<job_id>.concurrency` | supported | tested | `apps/api/test/run.concurrency.test.ts`. A concurrency group is decided by the run engine before any runner is offered a job. |
 | `jobs.<job_id>.concurrency.group` | supported | tested | `apps/api/test/run.concurrency.test.ts`. A concurrency group is decided by the run engine before any runner is offered a job. |
 | `jobs.<job_id>.concurrency.cancel-in-progress` | supported | tested | `apps/api/test/run.concurrency.test.ts`. A concurrency group is decided by the run engine before any runner is offered a job. |
@@ -294,5 +297,6 @@ Which GitHub Actions workflow features Fyrden accepts, and what shows each one w
 - **Action references** keep GitHub's grammar: `owner/repo[/path]@ref`, `./path` and `docker://image`. Refused when the workflow is read: absolute URLs; Gitea's `self:` and `builtin:` prefixes; a host before the owner (a first segment with a dot, such as `gitea.com/owner/repo@ref`); `..` as the owner, or `.` or `..` as the repository (`./path` stays a path in this repository); and a `.`, `..` or empty segment in the path after the repository, or a trailing `/`. A first segment without a dot, such as `localhost/owner/repo@ref`, cannot be told from an owner and is read as one. The corpus cases `uses-runner-forms`, `uses-absolute-github` and `uses-absolute-other` show representative refusals; `packages/domain/test/ci/parse.test.ts` tests each one, and `docs/ci/runners.md` explains them.
 - **`$/path`** is refused, although GitHub.com runs it as an action in the same repository at the running commit (GitHub Enterprise Server does not support it; verified in [GitHub's documentation](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/find-and-customize-actions#adding-an-action-from-the-same-repository), 2026-11-28). Use `./path` after `actions/checkout`.
 - The refusal covers references written in the workflow, not references inside the composite actions it uses: the runner reads those, and accepts its own forms there.
+- **Deployment environments** take a literal name only (an expression is refused when the workflow is read) and are bound per job, each matrix instance on its own. A job's environment is checked against its deployment branch and tag policy when a runner is to be given the job, whatever the job reads; a ref the policy does not allow fails the job before any runner sees it. A job never makes a deployment record, with or without `deployment: false`, and its `url` is shown nowhere. A pull request's job is checked as `refs/pull/<n>/head`, where GitHub checks the merge ref, which Fyrden does not have: it passes only a policy that lets every ref deploy. The environment's variables reach the job's steps over the repository's and the organization's, never the job's `if`, `runs-on`, matrix or concurrency, which are planned with the run's variables; the corpus case `environment` shows a name both have. Limits and the rest are in `docs/operations/limits.md`.
 - **The Actions cache** lives on each runner, in the runner's own cache server; there is no cache shared between runners yet. The corpus checks save and restore with `actions/cache` v6.1.0 and v4.3.0 on a runner with its cache on, and that a restore with the cache off restores nothing and does not fail (measured with both pinned runner versions, 2026-11-28). Operators turn the cache off on runners that take public or fork jobs (`docs/ci/runners.md`).
 - **Artifacts** are not served yet: nothing in the forge answers `actions/upload-artifact` or `actions/download-artifact`.
