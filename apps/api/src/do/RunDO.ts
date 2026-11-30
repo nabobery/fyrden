@@ -495,6 +495,7 @@ export class RunDO extends MigratingDO {
       assign: (jobId, key, accountId, resolved) => host.assign(jobId, key, accountId, resolved),
       storedActions: (jobId, key) => host.storedActions(jobId, key),
       actionPairs: (jobId) => host.actionPairsOf(jobId),
+      pricedRefs: (jobId) => host.pricedRefsOf(jobId),
       waitForDedicatedRunner: (jobId) => host.waitForDedicatedRunner(jobId),
       taskLive: (ref) => host.taskLive(ref),
       updateTask: (ref, steps) => host.updateTask(ref, steps),
@@ -1425,7 +1426,7 @@ export class RunDO extends MigratingDO {
   #deliverable(row: InstanceRow, resolved: TaskActions): TaskActions {
     if (!Object.values(resolved.steps).some(isLocal)) return resolved;
     const model = this.#loadModel();
-    const priced = this.#pricedRefs(row.job_id);
+    const priced = this.pricedRefsOf(row.job_id);
     const pairs = new Map(
       actionPairs(model.workflow, row.job_key).map((p): [string, ActionPair] => [
         `${p.owner}/${p.name}`,
@@ -1497,12 +1498,12 @@ export class RunDO extends MigratingDO {
     if (this.#erased()) return [];
     const row = this.engine.instance(jobId);
     return row
-      ? pricedPairs(actionPairs(this.#loadModel().workflow, row.job_key), this.#pricedRefs(jobId))
+      ? pricedPairs(actionPairs(this.#loadModel().workflow, row.job_key), this.pricedRefsOf(jobId))
       : [];
   }
 
   /** The `owner/name@ref` entries job `jobId`'s reservation priced; none before pricing existed. */
-  #pricedRefs(jobId: number): ReadonlySet<string> {
+  pricedRefsOf(jobId: number): ReadonlySet<string> {
     return new Set(
       parseJsonList(
         this.engine.rows<{ priced_action_refs: string | null }>(

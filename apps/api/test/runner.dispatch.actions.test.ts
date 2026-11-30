@@ -983,6 +983,27 @@ describe("pricing forge fetches at reservation", () => {
     expect((await jobNamed(priced, "a")).status).not.toBe("completed");
   });
 
+  it("fails an unpriced pair already bound to the forge on its first offer, before any hold", async () => {
+    ciVariableOverrides.FYRDEN_CI_FORGE_ACTIONS = "off";
+    const f = await orgRepo();
+    const wide = await registerRunner(f.org.login, f.owner);
+    await selectRepos(wide, [f.repo.id, (await siblingRepo(f)).repo.id]);
+    const runId = await started(f, usesWorkflow([`${f.org.login}/${f.repo.name}/act@v1`]));
+    delete ciVariableOverrides.FYRDEN_CI_FORGE_ACTIONS;
+    await env.DIRECTORY.prepare(
+      "INSERT INTO ci_action_bindings (consumer_repo_id, owner, name, repo_id, bound_at) VALUES (?, ?, ?, ?, 0)",
+    )
+      .bind(f.repo.id, f.org.login.toLowerCase(), f.repo.name.toLowerCase(), f.repo.id)
+      .run();
+    expect((await fetchTask(wide, 0)).task).toBeUndefined();
+    const job = await jobNamed(runId, "a");
+    expect(job.error).toBe(
+      unavailableActionError(`${f.org.login}/${f.repo.name}`.toLowerCase(), "not_priced"),
+    );
+    expect(job.waitingFor).not.toBe("dedicated_runner");
+    expect(await dedicatedOf(runId)).not.toContain(1);
+  });
+
   it("counts each ref of a pair that may fetch from this forge", async () => {
     const f = await orgRepo();
     const tools = await siblingRepo(f);

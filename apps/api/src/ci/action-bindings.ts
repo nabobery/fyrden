@@ -6,6 +6,7 @@ import {
   type ActionPair,
   bindingCandidates,
   decideAction,
+  pairPriced,
   type ResolutionRun,
   storedAction,
   type TaskActions,
@@ -222,6 +223,8 @@ export async function resolveActions(
     consumerLastTransfer: string | null;
     runnerId: number;
     origin: string | undefined;
+    /** The `owner/name@ref` entries the job's reservation priced. */
+    priced: ReadonlySet<string>;
     metrics?: Metrics;
   },
   pairs: readonly ActionPair[],
@@ -250,7 +253,10 @@ export async function resolveActions(
       runnerDedicated: read.runnerDedicated,
       originUnknown: input.origin === undefined,
     });
-    return [pairKey(pair), outcome];
+    // An unpriced forge pair fails before any hold, so it is never waited for.
+    const unpriced =
+      (outcome.kind === "local" || outcome.kind === "wait") && !pairPriced(pair, input.priced);
+    return [pairKey(pair), unpriced ? { kind: "unavailable", reason: "not_priced" } : outcome];
   });
   const failing = outcomes.some(([, outcome]) => outcome.kind === "unavailable");
   if (!failing && outcomes.some(([, outcome]) => outcome.kind === "wait")) return "wait";
