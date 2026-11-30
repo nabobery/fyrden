@@ -380,14 +380,11 @@ export class RunEngine {
     const { status, conclusion, cancel } = step.state;
     this.exec(
       `UPDATE run_attempts SET status = ?, conclusion = ?, cancel = ?,
-         started_at = CASE WHEN ? = 'in_progress' AND started_at IS NULL THEN ? ELSE started_at END,
          completed_at = CASE WHEN ? = 'completed' THEN ? ELSE completed_at END
        WHERE attempt = ?`,
       status,
       conclusion,
       cancel,
-      status,
-      now,
       status,
       now,
       attempt.attempt,
@@ -1054,14 +1051,14 @@ export class RunEngine {
     const current = this.current();
     if (!current || current.attempt.status === "completed") return false;
     const n = current.attempt.attempt;
-    const started = current.attempt.status === "in_progress";
+    const admitted = current.attempt.status === "in_progress";
     this.exec(
       "UPDATE run_attempts SET cancelled_by = COALESCE(cancelled_by, ?) WHERE attempt = ?",
       by,
       n,
     );
     this.advanceAttempt(current.attempt, { kind: "cancel", mode });
-    if (!started) return true;
+    if (!admitted) return true;
     const attempt = this.attempt(n) as AttemptRow;
     if (attempt.cancel === "force") {
       for (const row of this.instances(n))

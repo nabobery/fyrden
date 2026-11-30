@@ -228,7 +228,7 @@ describe("runs held for approval", () => {
     await runAt(runId, 60_000);
     const view = await viewOf(runId);
     expect(view).toMatchObject({
-      status: "in_progress",
+      status: "queued",
       approval: { state: "approved", decidedBy: h.writer.principalId },
     });
     expect(await jobsOf(runId)).toHaveLength(1);
@@ -286,7 +286,7 @@ describe("runs held for approval", () => {
   it("need no approval for an author with write, or with a merged pull request", async () => {
     const writerFork = await forkPull(workflowFile("pull_request"), "push");
     const runId = await newestRun(writerFork);
-    expect(await viewOf(runId)).toMatchObject({ approval: null, status: "in_progress" });
+    expect(await viewOf(runId)).toMatchObject({ approval: null, status: "queued" });
 
     const h = await forkPull();
     const held = await newestRun(h);
@@ -307,7 +307,7 @@ describe("runs held for approval", () => {
     expect(again.status).toBe(201);
     const next = await newestRun(h);
     expect(next).not.toBe(held);
-    expect(await viewOf(next)).toMatchObject({ approval: null, status: "in_progress" });
+    expect(await viewOf(next)).toMatchObject({ approval: null, status: "queued" });
   });
 
   it("settle a held run cancelled by a user, and one that expires after 30 days", async () => {
@@ -451,7 +451,7 @@ describe("runs held for approval", () => {
       expect(await approve(h, runId, h.writer)).toMatchObject({ status: 201 });
       await runAt(runId, 60_000);
       await runAt(runId, 120_000);
-      expect(await viewOf(runId)).toMatchObject({ status: "in_progress" });
+      expect(await viewOf(runId)).toMatchObject({ status: "queued" });
       expect(await jobsOf(runId)).toHaveLength(1);
     }
   });

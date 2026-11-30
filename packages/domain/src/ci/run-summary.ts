@@ -32,13 +32,12 @@ export function runPhase(status: AttemptStatus, waiting: boolean): RunPhase {
 }
 
 /**
- * The order of a run's states: an attempt only moves forward through the
- * phases, an approval only leaves `waiting`, and a re-run is a later
- * attempt. A state reported late or twice is therefore never after the one
- * it would replace.
+ * Admission orders a queued attempt after pending and before execution.
+ * Approval only leaves `waiting`, and a re-run follows every state of the
+ * prior attempt. A late or repeated report cannot replace a later state.
  */
-export function runStateSeq(attempt: number, phase: RunPhase): number {
-  return attempt * ATTEMPT_ORDER + PHASE_ORDER[phase];
+export function runStateSeq(attempt: number, phase: RunPhase, admitted = false): number {
+  return attempt * ATTEMPT_ORDER + (phase === "queued" && admitted ? 35 : PHASE_ORDER[phase]);
 }
 
 /** What a run's trigger fixed about it, as a list shows it. */

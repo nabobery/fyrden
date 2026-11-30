@@ -79,19 +79,19 @@ describe("runs in one concurrency group", () => {
     ).toMatchObject({ outcome: "pending" });
     await finish(first, "a");
     await settle(f, [first, second]);
-    expect(await runStub(second).get()).toMatchObject({ status: "in_progress" });
+    expect(await runStub(second).get()).toMatchObject({ status: "queued" });
   });
 
   it("keeps the second pending until the first releases, then starts it", async () => {
     const f = await repoWithCommit();
     const first = await started(f, grouped());
-    expect(await runStub(first).get()).toMatchObject({ status: "in_progress" });
+    expect(await runStub(first).get()).toMatchObject({ status: "queued" });
     const second = await started(f, grouped());
     expect(await runStub(second).get()).toMatchObject({ status: "pending" });
     expect(await jobsOf(second)).toEqual([]);
     await finish(first, "a");
     await settle(f, [first, second]);
-    expect(await runStub(second).get()).toMatchObject({ status: "in_progress" });
+    expect(await runStub(second).get()).toMatchObject({ status: "queued" });
     expect((await jobNamed(second, "a")).status).toBe("queued");
   });
 
@@ -118,7 +118,7 @@ describe("runs in one concurrency group", () => {
       conclusion: "cancelled",
     });
     await settle(f, [first, second]);
-    expect(await runStub(second).get()).toMatchObject({ status: "in_progress" });
+    expect(await runStub(second).get()).toMatchObject({ status: "queued" });
   });
 });
 
@@ -320,6 +320,6 @@ describe("grants", () => {
     expect(group).toEqual([]);
     // A new run is admitted at once.
     const next = await started(f, grouped());
-    expect(await runStub(next).get()).toMatchObject({ status: "in_progress" });
+    expect(await runStub(next).get()).toMatchObject({ status: "queued" });
   });
 });

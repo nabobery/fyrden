@@ -234,6 +234,18 @@ describe("drawing a run", () => {
       ...more,
     });
 
+  it("shows the API's queued status in the run header", () => {
+    const html = draw({
+      run: run({ status: "queued", conclusion: null, run_started_at: null, completed_at: null }),
+    });
+    const header = html.slice(
+      html.indexOf('class="run-header"'),
+      html.indexOf("</header>", html.indexOf('class="run-header"')),
+    );
+    expect(header).toContain("Queued");
+    expect(header).not.toContain("In progress");
+  });
+
   it("links each job the graph has, and none for a job not started", () => {
     const html = draw();
     expect(html).toContain(`href="/acme/web/actions/runs/${RUN_ID}/job/1"`);

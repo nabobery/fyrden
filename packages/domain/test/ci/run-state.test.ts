@@ -15,6 +15,7 @@ import {
   nodeOutcome,
   nodeResultOf,
   promotable,
+  publicAttemptStatus,
   readyNodes,
   unreadyNodeStatus,
 } from "../../src/ci/run-state.js";
@@ -382,5 +383,14 @@ describe("attempts", () => {
       ok: false,
       code: "invalid_transition",
     });
+  });
+});
+
+describe("public attempt status", () => {
+  it("waits for a runner while scheduling, and preserves terminal states", () => {
+    expect(publicAttemptStatus("in_progress", null)).toBe("queued");
+    expect(publicAttemptStatus("in_progress", 10)).toBe("in_progress");
+    expect(publicAttemptStatus("completed", null)).toBe("completed");
+    expect(publicAttemptStatus("pending", null)).toBe("pending");
   });
 });

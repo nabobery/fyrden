@@ -138,7 +138,7 @@ describe("a CI run through the public operations", () => {
       repo: REPO,
       run_id: runId,
     });
-    expect(run).toMatchObject({ id: runId, status: "in_progress", run_attempt: 1, head_sha: sha });
+    expect(run).toMatchObject({ id: runId, status: "queued", run_attempt: 1, head_sha: sha });
     await runJob(runId, "a", "success");
     await runJob(runId, "b", "failure");
     const failed = await eventually("run completed", async () => {
@@ -184,13 +184,13 @@ describe("a CI run through the public operations", () => {
         .replace("  b:", "  report:")
         .replace("needs: a", "needs: lint"),
     );
-    const listed = (status: "in_progress" | "failure") =>
+    const listed = (status: "queued" | "failure") =>
       eventually(`run listed as ${status}`, async () =>
         (await owner.api.call("actions.runs.list", { ...where, status })).workflow_runs.find(
           (r) => r.id === runId,
         ),
       );
-    expect(await listed("in_progress")).toMatchObject({
+    expect(await listed("queued")).toMatchObject({
       name: ".github/workflows/ci.yml",
       head_branch: "main",
       head_sha: sha,

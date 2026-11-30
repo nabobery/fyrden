@@ -65,7 +65,7 @@ describe("reading a run", () => {
         head_branch: "main",
         event: "push",
         path: ".github/workflows/ci.yml",
-        status: "in_progress",
+        status: "queued",
         conclusion: null,
         actor: { id: f.owner.principalId },
         triggering_actor: { id: f.owner.principalId },
@@ -151,7 +151,7 @@ describe("reading a run", () => {
       repo: f.repo.name,
       run_id: runId,
     });
-    expect(result?.structuredContent).toMatchObject({ id: runId, status: "in_progress" });
+    expect(result?.structuredContent).toMatchObject({ id: runId, status: "queued" });
   });
 });
 
