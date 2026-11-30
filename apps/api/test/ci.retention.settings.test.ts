@@ -54,6 +54,7 @@ describe("a repository's retention", () => {
       expect(refused.status, `${days}`).toBe(422);
       expect(refused.body).toMatchObject({ code: "invalid_retention" });
       expect(JSON.stringify(refused.body)).toContain(`from 7 to ${DEPLOYMENT}`);
+      expect(JSON.stringify(refused.body)).not.toContain("organization");
     }
     expect((await put(f.owner, f.path, 7)).status).toBe(204);
     expect((await get(f.owner, f.path)).body).toEqual({

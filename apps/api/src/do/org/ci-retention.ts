@@ -146,9 +146,9 @@ export class AccountRetention {
           422,
           "invalid_retention",
           `The retention must be a whole number of days from ${MIN_RETENTION_DAYS} to ${maximum}: ${
-            level === "org"
-              ? "the deployment keeps runs at most"
-              : "the organization and the deployment allow at most"
+            level === "repo" && this.host.account()?.kind === "org"
+              ? "the organization and the deployment allow at most"
+              : "the deployment keeps runs at most"
           } ${maximum} days.`,
         );
       this.host.storage.sql.exec(
