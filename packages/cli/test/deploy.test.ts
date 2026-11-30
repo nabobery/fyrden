@@ -526,6 +526,33 @@ describe("fyrden deploy", () => {
     expect(vars.KEEP).toBe("1");
   });
 
+  it("keeps the forge action switches the committed configuration sets, unless a flag overrides them", async () => {
+    const path = join(repoRoot, "apps/api/wrangler.jsonc");
+    const committed = parseJsonc<Record<string, unknown>>(await readFile(path, "utf8"));
+    await writeFile(
+      path,
+      JSON.stringify({
+        ...committed,
+        vars: {
+          ...(committed.vars as object),
+          FYRDEN_CI_FORGE_ACTIONS: "off",
+          FYRDEN_CI_FORGE_ACTIONS_DELIVERY: "off",
+        },
+      }),
+    );
+    const fake = fakeWrangler();
+    await deploy(deps(fake.runner).d);
+    expect((await generatedConfig()).vars).toMatchObject({
+      FYRDEN_CI_FORGE_ACTIONS: "off",
+      FYRDEN_CI_FORGE_ACTIONS_DELIVERY: "off",
+    });
+    await deploy(deps(fake.runner, { ci: { forgeActionsDelivery: "on" } }).d);
+    expect((await generatedConfig()).vars).toMatchObject({
+      FYRDEN_CI_FORGE_ACTIONS: "off",
+      FYRDEN_CI_FORGE_ACTIONS_DELIVERY: "on",
+    });
+  });
+
   it("turns CI runners on for Paid and off for Free unless told, stamping when they were turned on", async () => {
     const fake = fakeWrangler();
     const at = Date.parse("2026-11-22T09:00:00Z");

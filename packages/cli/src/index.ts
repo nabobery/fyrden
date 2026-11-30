@@ -68,7 +68,7 @@ const USAGE = `usage:
                                      short-form actions newly resolved on this forge unless
                                      --ci-forge-actions off, and forge actions delivered unless
                                      --ci-forge-actions-delivery off (bindings kept); left out,
-                                     the API's default
+                                     the value in apps/api/wrangler.jsonc, else on
   fyrden doctor                      check login, resources and D1 schemas without changing anything
   fyrden destroy [--yes]             list what deploy created; with --yes delete it all (data loss)
   ${REPAIR_USAGE}

@@ -39,9 +39,15 @@ export interface CiSettings {
    * runners stay on, else the deploy's time.
    */
   since?: string;
-  /** `FYRDEN_CI_FORGE_ACTIONS`: whether a short-form action may newly resolve to this forge. */
+  /**
+   * `FYRDEN_CI_FORGE_ACTIONS`: whether a short-form action may newly resolve to this forge. Left
+   * out, the committed configuration's value is kept, else the API's default.
+   */
   forgeActions?: "on" | "off";
-  /** `FYRDEN_CI_FORGE_ACTIONS_DELIVERY`: `off` stops delivering forge actions, bindings kept. */
+  /**
+   * `FYRDEN_CI_FORGE_ACTIONS_DELIVERY`: `off` stops delivering forge actions, bindings kept. Left
+   * out, as for `forgeActions`.
+   */
   forgeActionsDelivery?: "on" | "off";
 }
 
@@ -212,8 +218,6 @@ const DEPLOY_SWITCHES = new Set([
   "FYRDEN_CI_DAILY",
   "FYRDEN_CI_MAX_JOB_MINUTES",
   "FYRDEN_CI_RUN_RETENTION_DAYS",
-  "FYRDEN_CI_FORGE_ACTIONS",
-  "FYRDEN_CI_FORGE_ACTIONS_DELIVERY",
 ]);
 
 /** How far ahead of the clock the API still applies `FYRDEN_CI_SINCE` (apps/api `MAX_CUTOFF_LEAD_MS`). */
