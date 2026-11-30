@@ -72,7 +72,7 @@ function SavedRetention() {
 
 export default function RetentionSettings({ loaderData }: Route.ComponentProps) {
   const result: Result | undefined = useActionData<typeof action>();
-  const { shell, retention } = loaderData;
+  const { shell, scope, retention } = loaderData;
   const above =
     shell.kind === "repository" && shell.repo.owner_type === "Organization"
       ? "the organization's"
@@ -93,7 +93,7 @@ export default function RetentionSettings({ loaderData }: Route.ComponentProps) 
           <label htmlFor="days">Days</label>
           <input
             id="days"
-            key={`${retention.inherited}:${retention.days}`}
+            key={`${retentionPath(scope)}:${retention.inherited}:${retention.days}`}
             name="days"
             type="number"
             inputMode="numeric"
