@@ -69,6 +69,7 @@ export const RUN_JOB = {
   reconcile: "reconcile",
   retire: "retire",
   logPurge: "log-purge",
+  directoryPrune: "directory-prune",
   approval: "approval",
 } as const;
 

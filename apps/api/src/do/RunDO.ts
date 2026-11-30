@@ -82,6 +82,7 @@ import {
 } from "./run/artifacts.js";
 import { planCheckKey } from "./run/check-key.js";
 import { decodeInstance } from "./run/codec.js";
+import { type DirectoryPruneHooks, directoryPruneSlice } from "./run/directory-prune.js";
 import {
   type AssignTaskAnswer,
   DISPATCH_RESYNC_MS,
@@ -331,7 +332,12 @@ export type TaskAnswer<T> =
   | { readonly ok: false; readonly code: "task_finished" | "unknown_task" | "run_not_found" };
 
 /** Pause or fail points around each call to the repository and in the runner protocol's work, for tests. */
-export interface RunHooks extends DispatchHooks, LogHooks, ReservationHooks, ArtifactHooks {
+export interface RunHooks
+  extends DispatchHooks,
+    LogHooks,
+    ReservationHooks,
+    ArtifactHooks,
+    DirectoryPruneHooks {
   beforeRepoCall?: (op: string) => Promise<void> | void;
   afterRepoCall?: (op: string) => Promise<void> | void;
   /** Before each call of an erased run's log purge (a throw fails that slice). */
@@ -2257,9 +2263,10 @@ export class RunDO extends MigratingDO {
 
   /**
    * Erases the reserved repository's run, retaining its identity and a tombstone,
-   * and leaves one job: the purge of its log chunks from R2, once a write that
-   * was in flight has landed. Returns false for another repository; repeating
-   * an authorized erasure succeeds, and purges again if no purge is pending.
+   * and leaves two jobs: the purge of its log chunks from R2, once a write that
+   * was in flight has landed, and the prune of its rows from the directory.
+   * Returns false for another repository; repeating an authorized erasure
+   * succeeds, and purges and prunes again where none is pending.
    */
   async erase(repoId: string): Promise<boolean> {
     const erased = this.#tx(() => {
@@ -2269,7 +2276,8 @@ export class RunDO extends MigratingDO {
       if (identity && identity.repo_id !== repoId) return false;
       if (this.#erased()) {
         // A tombstone from before the purge existed, or whose purge ended: purged (again).
-        if (!this.#purging()) this.#ensurePurge();
+        if (!this.#pending(RUN_JOB.logPurge)) this.#ensurePurge();
+        if (!this.#pending(RUN_JOB.directoryPrune)) this.#ensurePrune();
         return true;
       }
       if (!identity)
@@ -2299,6 +2307,7 @@ export class RunDO extends MigratingDO {
         this.engine.exec(`DELETE FROM ${table}`);
       this.engine.exec("INSERT INTO run_erasure (id, erased_at) VALUES (1, ?)", this.context.now());
       this.#ensurePurge();
+      this.#ensurePrune();
       return true;
     });
     if (!erased) return false;
@@ -2309,12 +2318,11 @@ export class RunDO extends MigratingDO {
     return true;
   }
 
-  /** Whether the erased run's log purge is pending. */
-  #purging(): boolean {
+  #pending(jobId: string): boolean {
     return (
       this.engine.rows(
         "SELECT 1 FROM jobs WHERE job_id = ? AND state IN ('queued', 'running')",
-        RUN_JOB.logPurge,
+        jobId,
       ).length > 0
     );
   }
@@ -2327,6 +2335,55 @@ export class RunDO extends MigratingDO {
     this.jobs.ensure("run_log_purge", RUN_JOB.logPurge, {
       runAt: this.context.now() + LOG_LATE_MS,
     });
+  }
+
+  #prunePageDue(): boolean {
+    return (
+      this.engine.rows(
+        "SELECT 1 FROM jobs WHERE job_id = ? AND state = 'queued' AND next_run_at <= ?",
+        RUN_JOB.directoryPrune,
+        this.context.now(),
+      ).length > 0
+    );
+  }
+
+  #ensurePrune(): void {
+    this.jobs.ensure("run_directory_prune", RUN_JOB.directoryPrune, {
+      runAt: this.context.now(),
+    });
+  }
+
+  /**
+   * One page of the erased run's directory prune, its offers kept until the
+   * late window after the erasure has passed (none with `late: false`). A
+   * failure is retried at the sweep's interval from where it stood and never
+   * ends the job: an erased run has no sweep to restart it.
+   */
+  async #pruneSlice(job: Job, late = true): Promise<SliceResult> {
+    const runId = this.ctx.id.name;
+    if (!runId) {
+      this.#log.error("an erased run's directory prune has no run id");
+      return { done: true };
+    }
+    const erasedAt =
+      this.engine.rows<{ erased_at: number }>("SELECT erased_at FROM run_erasure WHERE id = 1")[0]
+        ?.erased_at ?? 0;
+    try {
+      return await directoryPruneSlice({
+        db: this.env.DIRECTORY,
+        runId,
+        now: this.context.now(),
+        lateAt: late ? erasedAt + LOG_LATE_MS : 0,
+        cursor: job.cursor,
+        metrics: this.context.metrics,
+        hooks: this.hooks,
+      });
+    } catch (error) {
+      this.#log.warn("an erased run's directory rows not pruned", {
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return { done: false, cursor: job.cursor, runAfterMs: this.policy.sweepMs };
+    }
   }
 
   /**
@@ -2382,26 +2439,33 @@ export class RunDO extends MigratingDO {
   }
 
   /**
-   * An erased run's alarm: its log purge, then, with nothing left pending, the
-   * finished job rows and the alarm go too, so the object holds only its
-   * identity and tombstone.
+   * An erased run's alarm: its log purge and directory prune, then, with
+   * neither pending, the finished job rows and the alarm go too, so the object
+   * holds only its identity and tombstone.
    */
   async #erasedAlarm(): Promise<void> {
     // Any other job queued since the erasure has nothing to act on, and one due with no handler
     // here would re-arm the alarm at once, again and again, until the purge ends.
-    this.engine.exec("DELETE FROM jobs WHERE job_id <> ?", RUN_JOB.logPurge);
+    this.engine.exec(
+      "DELETE FROM jobs WHERE job_id NOT IN (?, ?)",
+      RUN_JOB.logPurge,
+      RUN_JOB.directoryPrune,
+    );
     await this.jobs.runDue(
-      { run_log_purge: { runSlice: () => this.#purgeSlice() } },
+      {
+        run_log_purge: { runSlice: () => this.#purgeSlice() },
+        run_directory_prune: { runSlice: (job) => this.#pruneSlice(job) },
+      },
       this.memory,
       this.context.now() + ALARM_BUDGET_MS,
     );
     await this.#settleErased();
   }
 
-  /** On an erased object with no purge pending: deletes the finished job rows and the alarm. */
+  /** On an erased object with neither its purge nor its prune pending: deletes the finished job rows and the alarm. */
   async #settleErased(): Promise<void> {
     const settled = this.#tx(() => {
-      if (this.#purging()) return false;
+      if (this.#pending(RUN_JOB.logPurge) || this.#pending(RUN_JOB.directoryPrune)) return false;
       this.engine.exec("DELETE FROM jobs");
       return true;
     });
@@ -3074,7 +3138,7 @@ export class RunDO extends MigratingDO {
         if (handler && !this.#erased())
           await this.jobs.runJob(jobId, handler, this.memory, real() + ALARM_BUDGET_MS);
       }
-      // Erased: its log purge now rather than once a late write would have landed.
+      // Erased: its log purge and prune now rather than once a late write would have landed.
       if (this.#erased()) {
         await this.jobs.runJob(
           RUN_JOB.logPurge,
@@ -3082,6 +3146,15 @@ export class RunDO extends MigratingDO {
           this.memory,
           real() + ALARM_BUDGET_MS,
         );
+        // One page a call: the clock moved ahead puts the deadline behind it after one slice.
+        // A failed page waits for the alarm, at the sweep's interval.
+        for (let page = 0; page < 1000 && (page === 0 || this.#prunePageDue()); page++)
+          await this.jobs.runJob(
+            RUN_JOB.directoryPrune,
+            { runSlice: (job) => this.#pruneSlice(job, false) },
+            this.memory,
+            real() + ALARM_BUDGET_MS,
+          );
         await this.#settleErased();
       }
     } finally {

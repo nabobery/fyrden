@@ -661,7 +661,9 @@ describe("a run that ends meanwhile", () => {
   const left = (runId: string) =>
     inRun(runId, (r) => ({
       rows: r.engine.rows("SELECT 1 FROM ci_delivery_failures").length,
-      jobs: r.engine.rows<{ kind: string }>("SELECT kind FROM jobs").map((j) => j.kind),
+      jobs: r.engine
+        .rows<{ kind: string }>("SELECT kind FROM jobs ORDER BY kind")
+        .map((j) => j.kind),
     }));
 
   it("erased before the throw: nothing is stored", async () => {
@@ -673,7 +675,10 @@ describe("a run that ends meanwhile", () => {
       },
     });
     await pollFails(m.runner);
-    expect(await left(m.runId)).toEqual({ rows: 0, jobs: ["run_log_purge"] });
+    expect(await left(m.runId)).toEqual({
+      rows: 0,
+      jobs: ["run_directory_prune", "run_log_purge"],
+    });
   });
 
   it("erased after it: no row and no recovery is left", async () => {

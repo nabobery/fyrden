@@ -63,6 +63,7 @@ export const JOB_KINDS = [
   "run_reconcile",
   "run_retire",
   "run_log_purge",
+  "run_directory_prune",
   "concurrency",
   "ci_triggers",
   "ci_approvals",

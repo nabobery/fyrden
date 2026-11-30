@@ -37,7 +37,7 @@ import { ProtoError } from "../../runner/proto/wire.js";
 import { EPHEMERAL_REPORT_MS } from "../../runner/registry.js";
 import { tokenStore } from "../../services.js";
 import type { AssignAnswer, TaskAnswer, TaskRef } from "../RunDO.js";
-import type { InstanceRow, RunEngine, RunRow } from "./engine.js";
+import type { InstanceRow, RunEngine } from "./engine.js";
 import type { AddMaskAnswer, SecretMasksAnswer, TokenReserve } from "./logs.js";
 import {
   deliveryMemory,
@@ -145,6 +145,8 @@ export interface DispatchHooks {
   beforeDeliveryRecovery?: () => Promise<void> | void;
   /** After it answered, before their jobs are failed, queued again or kept. */
   afterDeliveryRecovery?: () => Promise<void> | void;
+  /** After a job token is minted, before it is mapped to its task. */
+  beforeTokenMap?: () => Promise<void> | void;
   /** After a job token is minted and mapped to its task, before liveness is checked again. */
   afterMint?: (token: string) => Promise<void> | void;
   beforeTokenRotation?: () => Promise<void> | void;
@@ -773,13 +775,26 @@ export class RunDispatch {
     let runtimeJwt: string | undefined;
     try {
       if (minted) {
+        await host.hooks.beforeTokenMap?.();
         this.#count("ci_job_token_map");
-        await db
+        // Mapped only while the offer exists: an erased run's prune deletes it, and a mapping
+        // written after that would outlive the prune.
+        const mapped = await db
           .prepare(
-            "INSERT INTO ci_job_tokens (token_id, task_id, created_at, action_grant) VALUES (?, ?, ?, ?)",
+            `INSERT INTO ci_job_tokens (token_id, task_id, created_at, action_grant)
+             SELECT ?1, ?2, ?3, ?4 WHERE EXISTS (SELECT 1 FROM ci_tasks WHERE id = ?2)`,
           )
           .bind(minted.id, wireId, host.now(), granted ? JSON.stringify(grant) : null)
           .run();
+        if (mapped.meta.changes === 0) {
+          await revokeOwn();
+          host.log.info("task withheld: its offer is gone from the directory", {
+            taskId: wireId,
+            task: ref.task,
+            tokenId: minted.id,
+          });
+          return { refused: host.erased() ? "run_not_found" : "released" };
+        }
         await host.hooks.afterMint?.(minted.token);
       }
       // The runtime token is masked before the job token, and like it, never handed out unmasked.
@@ -1396,13 +1411,17 @@ export class RunDispatch {
     const accountId = (owner?.results[0] as { owner_id: string } | undefined)?.owner_id;
     // The queued set and its revision, read together after D1 answered. A repository no longer in
     // the directory runs nothing more: everything is withdrawn.
-    const { rev, queued } = host.tx(() => {
+    const read = host.tx(() => {
+      const current = host.engine.run();
+      if (!current || host.erased()) return undefined;
       if (accountId !== undefined) host.ownedBy(accountId);
       return {
-        rev: (host.engine.run() as RunRow).queue_rev,
+        rev: current.queue_rev,
         queued: accountId === undefined ? [] : host.queued(PAGE, accountId),
       };
     });
+    if (!read) return { done: true };
+    const { rev, queued } = read;
     const have = new Map(
       ((published?.results ?? []) as { job_id: number; account_id: string }[]).map((r) => [
         r.job_id,
@@ -1416,6 +1435,8 @@ export class RunDispatch {
     const toPublish = inserts.length + moves.length;
     if (toPublish > 0 || deletes.length > 0) {
       await host.hooks.beforeDispatchCommit?.();
+      // The erasure's prune withdraws what is published; nothing is published after it.
+      if (host.erased()) return { done: true };
       const writes: D1PreparedStatement[] = [];
       const raw = host.env.DIRECTORY;
       if (deletes.length > 0)

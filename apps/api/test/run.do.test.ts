@@ -553,12 +553,14 @@ describe("erasure", () => {
       ok: false,
       code: "run_erased",
     });
-    // Nothing is left to run but the purge of its log chunks.
+    // Nothing is left to run but the purge of its log chunks and the prune of its directory rows.
     expect(
       await inRun(runId, (r) =>
-        r.engine.rows<{ job_id: string }>("SELECT job_id FROM jobs WHERE state = 'queued'"),
+        r.engine.rows<{ job_id: string }>(
+          "SELECT job_id FROM jobs WHERE state = 'queued' ORDER BY job_id",
+        ),
       ),
-    ).toEqual([{ job_id: RUN_JOB.logPurge }]);
+    ).toEqual([{ job_id: RUN_JOB.directoryPrune }, { job_id: RUN_JOB.logPurge }]);
   });
 
   it("refuses create on an erased object that never held a run", async () => {

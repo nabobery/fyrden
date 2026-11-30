@@ -983,6 +983,9 @@ CREATE INDEX ci_runners_polls ON ci_runners (poll_day) WHERE revoked_at IS NOT N
 CREATE INDEX ci_runners_stale_access ON ci_runners (id)
   WHERE revoked_at IS NOT NULL AND (allows_public = 1 OR allows_forks = 1);
 
+-- index ci_tasks_run
+CREATE INDEX ci_tasks_run ON ci_tasks (run_id, id);
+
 -- index ci_tasks_runner_open
 CREATE INDEX ci_tasks_runner_open ON ci_tasks (runner_id) WHERE confirmed_at IS NULL AND superseded_at IS NULL AND ended_at IS NULL;
 
