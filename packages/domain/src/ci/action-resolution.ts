@@ -9,7 +9,10 @@ export interface ActionPair {
   readonly owner: string;
   readonly name: string;
   readonly refs: readonly string[];
-  /** False when no forge repository could sit at the pair: it always resolves on github.com. */
+  /**
+   * False when the pair may not be newly bound: no forge repository could sit at it, or the job's
+   * reservation did not price fetching it (`pricedPairs`). Unbound, it resolves on github.com.
+   */
   readonly bindable: boolean;
 }
 
@@ -36,6 +39,21 @@ export function actionPairs(workflow: Workflow, jobId: string): ActionPair[] {
     ...p,
     bindable: isValidHandle(p.owner) && REPO_NAME_PATTERN.test(p.name),
   }));
+}
+
+/** `priced` holds `owner/name@ref` entries: a pair is priced when every ref it names is. */
+export const pairPriced = (pair: ActionPair, priced: ReadonlySet<string>): boolean =>
+  pair.refs.every((ref) => priced.has(`${pair.owner}/${pair.name}@${ref}`));
+
+/**
+ * `pairs` as a job may bind them: one its reservation did not price never becomes a new binding,
+ * since fetching it from this forge would go uncharged. A binding made earlier still decides it.
+ */
+export function pricedPairs(
+  pairs: readonly ActionPair[],
+  priced: ReadonlySet<string>,
+): ActionPair[] {
+  return pairs.map((p) => (p.bindable && !pairPriced(p, priced) ? { ...p, bindable: false } : p));
 }
 
 export interface ResolutionRun {

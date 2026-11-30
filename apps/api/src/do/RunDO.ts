@@ -34,7 +34,9 @@ import {
   MAX_RUN_TITLE_LENGTH,
   type NeedResult,
   nodeOutcome,
+  pairPriced,
   parseTaskActions,
+  pricedPairs,
   type RunFacts,
   type RunnerResult,
   runFacts,
@@ -1423,14 +1425,7 @@ export class RunDO extends MigratingDO {
   #deliverable(row: InstanceRow, resolved: TaskActions): TaskActions {
     if (!Object.values(resolved.steps).some(isLocal)) return resolved;
     const model = this.#loadModel();
-    const priced = new Set(
-      parseJsonList(
-        this.engine.rows<{ priced_action_refs: string | null }>(
-          "SELECT priced_action_refs FROM ci_reservations WHERE job_id = ?",
-          row.job_id,
-        )[0]?.priced_action_refs ?? null,
-      ),
-    );
+    const priced = this.#pricedRefs(row.job_id);
     const pairs = new Map(
       actionPairs(model.workflow, row.job_key).map((p): [string, ActionPair] => [
         `${p.owner}/${p.name}`,
@@ -1438,13 +1433,15 @@ export class RunDO extends MigratingDO {
       ]),
     );
     const steps = Object.fromEntries(
-      Object.entries(resolved.steps).map(([pair, action]) => [
-        pair,
-        isLocal(action) &&
-        !(pairs.get(pair)?.refs ?? [""]).every((ref) => priced.has(`${pair}@${ref}`))
-          ? { unavailable: "not_priced" as const }
-          : action,
-      ]),
+      Object.entries(resolved.steps).map(([pair, action]) => {
+        const named = pairs.get(pair);
+        return [
+          pair,
+          isLocal(action) && !(named && pairPriced(named, priced))
+            ? { unavailable: "not_priced" as const }
+            : action,
+        ];
+      }),
     );
     const checked = { origin: resolved.origin, steps };
     const payload = this.#payloadOf(row);
@@ -1492,11 +1489,28 @@ export class RunDO extends MigratingDO {
     return { found: true, actions: parseTaskActions(row.actions) };
   }
 
-  /** Job `jobId`'s short-form action pairs, from the immutable workflow; none for an unknown job. */
+  /**
+   * Job `jobId`'s short-form action pairs, from the immutable workflow, each bindable only where
+   * its reservation priced it; none for an unknown job.
+   */
   actionPairsOf(jobId: number): ActionPair[] {
     if (this.#erased()) return [];
     const row = this.engine.instance(jobId);
-    return row ? actionPairs(this.#loadModel().workflow, row.job_key) : [];
+    return row
+      ? pricedPairs(actionPairs(this.#loadModel().workflow, row.job_key), this.#pricedRefs(jobId))
+      : [];
+  }
+
+  /** The `owner/name@ref` entries job `jobId`'s reservation priced; none before pricing existed. */
+  #pricedRefs(jobId: number): ReadonlySet<string> {
+    return new Set(
+      parseJsonList(
+        this.engine.rows<{ priced_action_refs: string | null }>(
+          "SELECT priced_action_refs FROM ci_reservations WHERE job_id = ?",
+          jobId,
+        )[0]?.priced_action_refs ?? null,
+      ),
+    );
   }
 
   /**

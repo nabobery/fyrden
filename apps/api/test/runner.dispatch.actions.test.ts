@@ -940,6 +940,37 @@ describe("pricing forge fetches at reservation", () => {
       ),
     );
 
+  it("binds only what the job's reservation priced: one reserved with forge actions off runs on github.com, binding nothing", async () => {
+    ciVariableOverrides.FYRDEN_CI_FORGE_ACTIONS = "off";
+    const f = await orgRepo();
+    const tools = await siblingRepo(f);
+    await share(f, tools.repo.name, "organization");
+    const runner = await registerRunner(f.org.login, f.owner);
+    const uses = `${f.org.login}/${tools.repo.name}@v1`;
+    const reservedOff = await started(f, usesWorkflow([uses]));
+    expect(await pricedRefs(reservedOff, (await jobNamed(reservedOff, "a")).jobId)).toEqual([]);
+    delete ciVariableOverrides.FYRDEN_CI_FORGE_ACTIONS;
+
+    const first = (await fetchTask(runner, 0)).task;
+    if (!first) throw new Error(`no task: ${(await jobNamed(reservedOff, "a")).error}`);
+    expect(payloadText(first)).toContain(`"${uses}"`);
+    expect(await bindingsOf(f.repo.id)).toEqual([]);
+    expect((await jobNamed(reservedOff, "a")).error).toBeNull();
+
+    const priced = await started(f, usesWorkflow([uses]));
+    const next = (await fetchTask(runner, 0)).task;
+    expect(next?.id).not.toBe(first.id);
+    expect(payloadText(next as typeof first)).toContain(`"${ORIGIN}/${uses}"`);
+    expect(await bindingsOf(f.repo.id)).toEqual([
+      {
+        owner: f.org.login.toLowerCase(),
+        name: tools.repo.name.toLowerCase(),
+        repo_id: tools.repo.id,
+      },
+    ]);
+    expect((await jobNamed(priced, "a")).status).not.toBe("completed");
+  });
+
   it("counts each ref of a pair that may fetch from this forge", async () => {
     const f = await orgRepo();
     const tools = await siblingRepo(f);
