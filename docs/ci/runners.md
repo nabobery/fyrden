@@ -232,7 +232,7 @@ verified 2026-11-30).
 
 `GET /repos/{owner}/{repo}/actions/action-bindings` lists a repository's bindings. A repository
 administrator clears one with `DELETE /repos/{owner}/{repo}/actions/action-bindings/{action_owner}/{action_repo}`,
-which is audited, and the next run binds the pair again. A repository holds at most 256 bindings.
+which is audited; while new bindings are on (`FYRDEN_CI_FORGE_ACTIONS`), the next run binds the pair again, and while they are off the pair goes to the runner's default host unbound. A repository holds at most 256 bindings.
 
 ### When a forge action cannot be used
 
