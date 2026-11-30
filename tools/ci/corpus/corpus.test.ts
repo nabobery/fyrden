@@ -1,5 +1,5 @@
 // The workflow corpus's runner cases on the pinned gitea/runner (RUNNER_VERSION, 6.0.0 by
-// default), in Docker, one runner container per task. Each case gets its own repository; its
+// default), in Docker, one runner container per task. Each case's
 // workflow is pushed (or dispatched, or opened as a pull request), one `daemon --once` runs per
 // task it expects, and the outcome is read only through the REST API: the run's conclusion,
 // title and errors, each job's conclusion and failed steps, and lines its log must and must

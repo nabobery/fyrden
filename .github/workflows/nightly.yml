@@ -121,8 +121,7 @@ jobs:
           pnpm --filter @fyrden/ci-tools test:interop
 
   # The pinned gitea/runner releases against fyrden-api under wrangler dev,
-  # whatever changed (CI runs it only when runner paths change, and on main),
-  # each release in its own job and time budget.
+  # whatever changed (CI runs it only when runner paths change, and on main).
   runner:
     name: gitea/runner ${{ matrix.version }} against wrangler dev
     runs-on: ubuntu-latest
@@ -139,8 +138,8 @@ jobs:
       - name: Cached runner binaries
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/fyrden-runner
-          key: gitea-runner-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/ci/runner/binary.ts') }}
+          path: ~/.cache/fyrden-runner/${{ matrix.version }}
+          key: gitea-runner-${{ matrix.version }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/ci/runner/binary.ts') }}
       - name: gitea/runner ${{ matrix.version }}
         env:
           RUNNER_VERSION: ${{ matrix.version }}

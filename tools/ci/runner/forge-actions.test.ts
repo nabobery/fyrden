@@ -1,8 +1,6 @@
 // Actions stored on this forge through the pinned gitea/runner (RUNNER_VERSION) against
-// fyrden-api under `wrangler dev`, forge actions at their default. Two runners of one
-// organization: a shared one selected for several repositories, and one selected for `tools`
-// alone. Each keeps its action cache in its own mounted directory, so a fetched tree outlives one
-// `daemon --once`. Cases after an action repository is unshared are printed, never asserted.
+// fyrden-api under `wrangler dev`. Cases after an action repository is unshared are printed,
+// never asserted.
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
@@ -47,9 +45,17 @@ interface Exit {
   output: string;
 }
 
-function exec(command: string, args: readonly string[], onLine?: (line: string) => void) {
+function exec(
+  command: string,
+  args: readonly string[],
+  onLine?: (line: string) => void,
+  signal?: AbortSignal,
+) {
   return new Promise<Exit>((done, fail) => {
-    const child = spawn(command, args, { stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(command, args, {
+      stdio: ["ignore", "pipe", "pipe"],
+      ...(signal && { signal }),
+    });
     let output = "";
     let partial = "";
     const take = (chunk: Buffer) => {
@@ -61,7 +67,7 @@ function exec(command: string, args: readonly string[], onLine?: (line: string) 
     };
     child.stdout.on("data", take);
     child.stderr.on("data", take);
-    child.on("error", fail);
+    child.on("error", (error) => (error.name === "AbortError" ? undefined : fail(error)));
     child.on("close", (code) => {
       if (partial) onLine?.(partial);
       done({ code, output });
@@ -145,10 +151,16 @@ function runnerConfig(): string {
   ].join("\n");
 }
 
-function runnerArgs(runner: Runner, name: string, extra: readonly string[], command: string[]) {
+function runnerArgs(
+  runner: Runner,
+  name: string,
+  extra: readonly string[],
+  command: string[],
+  verb: "run" | "create" = "run",
+) {
   return [
-    "run",
-    "--rm",
+    verb,
+    ...(verb === "run" ? ["--rm"] : []),
     "--name",
     name,
     ...(LINUX ? ["--network", "host"] : []),
@@ -204,19 +216,37 @@ async function register(role: string, repos: readonly string[]): Promise<Runner>
 
 function daemon(runner: Runner, signal: AbortSignal): Promise<Exit> {
   signal.throwIfAborted();
-  onTestFinished(async () => {
-    await docker(["rm", "-f", runner.name]);
-  });
-  return exec(
-    "docker",
+  const creation = docker(
     runnerArgs(
       runner,
       runner.name,
       ["-v", "/var/run/docker.sock:/var/run/docker.sock"],
       ["daemon", "--once"],
+      "create",
     ),
-    (line) => note(shown(line).slice(0, 2000)),
   );
+  const attached = new AbortController();
+  let started: Promise<Exit> | undefined;
+  onTestFinished(async () => {
+    await creation;
+    await docker(["rm", "-f", runner.name]);
+    attached.abort();
+    await started;
+  });
+  return (async () => {
+    const created = await creation;
+    expect(created.code, created.output).toBe(0);
+    signal.throwIfAborted();
+    started = exec(
+      "docker",
+      ["start", "-a", runner.name],
+      (line) => note(shown(line).slice(0, 2000)),
+      attached.signal,
+    );
+    const exit = await started;
+    await docker(["rm", runner.name]);
+    return exit;
+  })();
 }
 
 async function ran(runner: Runner, exit: Promise<Exit>): Promise<void> {
