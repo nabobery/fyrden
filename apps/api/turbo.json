@@ -14,14 +14,14 @@
     },
     "test": {
       "inputs": [
-        "$TURBO_DEFAULT$",
+        "$TURBO_EXTENDS$",
         "$TURBO_ROOT$/tools/bench/path-finder/wide-30k.ts",
         "$TURBO_ROOT$/packages/cli/src/ci-capacity.ts"
       ]
     },
     "test:coverage": {
       "inputs": [
-        "$TURBO_DEFAULT$",
+        "$TURBO_EXTENDS$",
         "$TURBO_ROOT$/tools/bench/path-finder/wide-30k.ts",
         "$TURBO_ROOT$/packages/cli/src/ci-capacity.ts"
       ]

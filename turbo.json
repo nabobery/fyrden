@@ -9,8 +9,22 @@
     // checks must rerun when a workspace dependency's source changes. This
     // no-op task chains every package's hash to its dependencies' hashes
     // without serialising the work (turborepo.dev "transit nodes").
+    // Only what a dependent can import enters it: a package's own tests and
+    // their configs do not, so a test-only change reruns that package alone.
+    // A dependent that reads another package's test files (a helper, a
+    // fixture) names them in its own task inputs. `testing/` (git-core's and
+    // runner-providers' exported fakes) is source and stays in.
     "transit": {
-      "dependsOn": ["^transit"]
+      "dependsOn": ["^transit"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "!test/**",
+        "!**/*.test.ts",
+        "!**/*.test.tsx",
+        "!vitest.config.ts",
+        "!vitest.*.config.ts",
+        "!tsconfig.test.json"
+      ]
     },
     "build": {
       "dependsOn": ["^build"],
@@ -25,14 +39,26 @@
     // through without entering the cache key.
     // FYRDEN_GIT_BINARY names the git the tests ask (CI's pinned build): it
     // changes what they assert against, so it enters the cache key.
+    // The pinned git build scripts decide what binary CI supplies in
+    // FYRDEN_GIT_BINARY, so changing them invalidates and selects test tasks.
     "test": {
       "dependsOn": ["transit"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/tools/ci/interop/build-git.sh",
+        "$TURBO_ROOT$/tools/ci/interop/git-versions.txt"
+      ],
       "env": ["FYRDEN_GIT_BINARY"],
       "passThroughEnv": ["FYRDEN_TEST_WORKERS", "CI"]
     },
     // A sharded run's blob report is an output too (CI merges the shards').
     "test:coverage": {
       "dependsOn": ["transit"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/tools/ci/interop/build-git.sh",
+        "$TURBO_ROOT$/tools/ci/interop/git-versions.txt"
+      ],
       "outputs": ["coverage/**", ".vitest/blob/**"],
       "env": ["FYRDEN_GIT_BINARY"],
       "passThroughEnv": ["FYRDEN_TEST_WORKERS", "CI"]

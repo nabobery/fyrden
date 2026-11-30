@@ -84,10 +84,13 @@ jobs:
         run: pnpm turbo run deploy:dry-run
       - uses: ./.github/actions/turbo-cache/save
 
-  # Every package but the API, with Istanbul coverage; every package runs to
-  # the end, so one run reports every failure.
+  # Every package but the API that `detect` selected (on main and manual
+  # runs, all of them), with Istanbul coverage; every package runs to the
+  # end, so one run reports every failure.
   packages:
     name: Package tests with coverage
+    needs: [detect]
+    if: needs.detect.outputs.has-packages == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -101,8 +104,22 @@ jobs:
       - uses: ./.github/actions/turbo-cache
         with:
           partition: packages
+      # One --filter a selected package, from the JSON list (each name checked,
+      # never evaluated by the shell).
       - name: Unit and workerd integration tests with Istanbul coverage
-        run: pnpm turbo run test:coverage --filter='!@fyrden/api' --continue=dependencies-successful
+        env:
+          PACKAGES: ${{ needs.detect.outputs.coverage-packages }}
+        run: |
+          selected=$(jq -er '
+            if type == "array" and length > 0 and all(.[]; type == "string" and test("^@fyrden/[a-z0-9-]+$") and . != "@fyrden/api")
+            then .[] | "--filter=\(.)"
+            else error("unexpected coverage-packages: \(tojson)") end' <<<"$PACKAGES")
+          filters=()
+          while IFS= read -r filter; do
+            filters+=("$filter")
+          done <<<"$selected"
+          echo "packages: ${filters[*]}"
+          pnpm turbo run test:coverage "${filters[@]}" --continue=dependencies-successful
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -117,6 +134,8 @@ jobs:
   # coverage, its blob report kept for the merge below.
   api:
     name: API tests with coverage, shard ${{ matrix.shard }}/4
+    needs: [detect]
+    if: needs.detect.outputs.api == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     strategy:
@@ -153,7 +172,8 @@ jobs:
   # The shards' reports merged: the API's whole coverage, as one run of it gives.
   api-coverage:
     name: API coverage (merged)
-    needs: [api]
+    needs: [detect, api]
+    if: needs.detect.outputs.api == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -182,6 +202,8 @@ jobs:
   # Bump the image with @playwright/test: https://playwright.dev/docs/ci#via-containers
   e2e:
     name: Both Workers together locally (end to end), shard ${{ matrix.shard }}/2
+    needs: [detect]
+    if: needs.detect.outputs.e2e == 'true'
     runs-on: ubuntu-latest
     container:
       image: mcr.microsoft.com/playwright:v1.63.0-noble@sha256:bc6ab0d6d44ff4826e4cb8c1e6d801e185bfc42bb0753f8e2a30efc70db054c7
@@ -219,11 +241,24 @@ jobs:
         env:
           SHARD: ${{ matrix.shard }}
         run: pnpm turbo run test:e2e -- --shard="$SHARD/2"
+      - name: Record passed shard
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          mkdir -p .ci-shards/e2e
+          printf 'ok\n' > ".ci-shards/e2e/shard-$SHARD.ok"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-shard-${{ matrix.shard }}
+          path: .ci-shards/e2e/shard-${{ matrix.shard }}.ok
+          if-no-files-found: error
+          retention-days: 1
       - uses: ./.github/actions/turbo-cache/save
 
   # The check the main branch's ruleset requires, by this name: passed only
-  # when every job above passed (one cancelled or skipped fails it too).
-  # The runner job alone may be skipped, and only when `detect` left it out.
+  # when every job above passed (one cancelled or failed fails it too). A
+  # gated job may be skipped only when `detect` succeeded and its output for
+  # that job is "false"; `static` and `detect` always have to pass.
   check:
     name: Lint, typecheck, test, dry-run
     needs: [static, packages, api, api-coverage, e2e, detect, runner]
@@ -231,18 +266,32 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.detect.outputs.e2e == 'true' && needs.e2e.result == 'success'
+        with:
+          pattern: e2e-shard-*
+          path: .ci-shards/e2e
+          merge-multiple: true
       - name: Every part passed
         env:
           NEEDS: ${{ toJSON(needs) }}
-          RUNNER_SELECTED: ${{ needs.detect.outputs.runner }}
+          E2E_SHARDS_DIR: .ci-shards/e2e
         run: |
           echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
-          echo "runner selected: $RUNNER_SELECTED"
-          echo "$NEEDS" | jq -e --arg selected "$RUNNER_SELECTED" '
-            to_entries | length > 0 and all(
-              .value.result == "success"
-              or (.key == "runner" and .value.result == "skipped" and $selected == "false")
-            )' > /dev/null
+          echo "$NEEDS" | jq -r '"selected: \(.detect.outputs // {} | tojson)"'
+          echo "$NEEDS" | jq -e '
+            (.detect.outputs // {}) as $selected
+            | {"packages": "has-packages", "api": "api", "api-coverage": "api", "e2e": "e2e", "runner": "runner"} as $gate
+            | .detect.result == "success" and .static.result == "success" and (to_entries | all(
+                .key as $job | .value.result as $result
+                | $result == "success"
+                  or ($result == "skipped" and ($gate | has($job)) and $selected[$gate[$job]] == "false")
+              ))' > /dev/null
+          if [ "$(jq -r '.detect.outputs.e2e // ""' <<<"$NEEDS")" = "true" ]; then
+            for shard in 1 2; do
+              test -f "$E2E_SHARDS_DIR/shard-$shard.ok" || { echo "::error::missing e2e shard $shard marker"; exit 1; }
+            done
+          fi
 
   # The pinned gitea/runner releases against fyrden-api under wrangler dev, in
   # Docker: a runner registers with a minted token, takes a job of a run
@@ -293,6 +342,8 @@ jobs:
   # under wrangler dev. The nightly workflow runs every case on more versions.
   interop:
     name: git interop (git 2.53.0, PR subset)
+    needs: [detect]
+    if: needs.detect.outputs.interop == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -334,16 +385,20 @@ jobs:
   # own split, which assigns files by path before it shuffles them, so every
   # file runs once a pass whatever the seed); one pass in one job took about
   # 20 minutes. The nightly workflow runs whole, unsplit passes, so files of
-  # different shards still meet there.
+  # different shards still meet there. Selected by `detect`: the API's pass
+  # when the API is affected, the adapters' when they are; with the adapters
+  # alone, only the first shard of each seed runs (`shuffle-shards`).
   shuffle-run:
     name: Shuffle guard, seed ${{ matrix.pass }}, shard ${{ matrix.shard }}/4
+    needs: [detect]
+    if: needs.detect.outputs.shuffle-api == 'true' || needs.detect.outputs.shuffle-adapters == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
         pass: [1, 2, 3]
-        shard: [1, 2, 3, 4]
+        shard: ${{ fromJSON(needs.detect.outputs.shuffle-shards) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -362,39 +417,82 @@ jobs:
           echo "seed=$seed" >> "$GITHUB_OUTPUT"
           echo "Seed $seed. Reproduce: pnpm --filter @fyrden/api exec vitest run --shard=$SHARD/4 --sequence.shuffle.files --sequence.shuffle.tests --sequence.seed=$seed"
       - name: The API's suite, shuffled, this shard
+        if: needs.detect.outputs.shuffle-api == 'true'
         env:
           SEED: ${{ steps.seed.outputs.seed }}
           SHARD: ${{ matrix.shard }}
         run: pnpm --filter @fyrden/api exec vitest run --shard="$SHARD/4" --sequence.shuffle.files --sequence.shuffle.tests --sequence.seed="$SEED"
       # The adapters' suite is small (about a minute): whole, once a pass.
       - name: The adapters' suite, shuffled
-        if: matrix.shard == 1
+        if: matrix.shard == 1 && needs.detect.outputs.shuffle-adapters == 'true'
         env:
           SEED: ${{ steps.seed.outputs.seed }}
         run: pnpm --filter @fyrden/adapters-cloudflare exec vitest run --sequence.shuffle.files --sequence.shuffle.tests --sequence.seed="$SEED"
+      - name: Record passed shard
+        env:
+          PASS: ${{ matrix.pass }}
+          SHARD: ${{ matrix.shard }}
+        run: |
+          mkdir -p .ci-shards/shuffle
+          printf 'ok\n' > ".ci-shards/shuffle/pass-$PASS-shard-$SHARD.ok"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: shuffle-shard-${{ matrix.pass }}-${{ matrix.shard }}
+          path: .ci-shards/shuffle/pass-${{ matrix.pass }}-shard-${{ matrix.shard }}.ok
+          if-no-files-found: error
+          retention-days: 1
 
   # The check the main branch's ruleset requires, by this name: passed only
-  # when every seed's every shard passed (one cancelled or skipped fails it too).
+  # when every seed's every shard passed (one cancelled or failed fails it
+  # too), or `detect` succeeded and selected neither suite.
   shuffle:
     name: Shuffle guard (order-dependent workerd tests)
-    needs: [shuffle-run]
+    needs: [detect, shuffle-run]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: (needs.detect.outputs.shuffle-api == 'true' || needs.detect.outputs.shuffle-adapters == 'true') && needs.shuffle-run.result == 'success'
+        with:
+          pattern: shuffle-shard-*
+          path: .ci-shards/shuffle
+          merge-multiple: true
       - name: Every seed passed
         env:
-          RESULT: ${{ needs.shuffle-run.result }}
+          NEEDS: ${{ toJSON(needs) }}
+          SHUFFLE_SHARDS_DIR: .ci-shards/shuffle
         run: |
-          echo "shuffle seeds: $RESULT"
-          test "$RESULT" = success
+          echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          echo "$NEEDS" | jq -e '
+            .detect.result == "success" and (
+              .["shuffle-run"].result == "success"
+              or (.["shuffle-run"].result == "skipped"
+                  and .detect.outputs["shuffle-api"] == "false"
+                  and .detect.outputs["shuffle-adapters"] == "false")
+            )' > /dev/null
+          if [ "$(jq -r '.detect.outputs["shuffle-api"] // ""' <<<"$NEEDS")" = "true" ] || [ "$(jq -r '.detect.outputs["shuffle-adapters"] // ""' <<<"$NEEDS")" = "true" ]; then
+            shards=$(jq -er '
+              (.detect.outputs["shuffle-shards"] | fromjson) as $s
+              | if (.detect.outputs["shuffle-api"] == "true" and $s == [1,2,3,4])
+                   or (.detect.outputs["shuffle-api"] == "false" and $s == [1])
+                then $s[]
+                else error("unexpected shuffle-shards: \($s | tojson)") end' <<<"$NEEDS")
+            for pass in 1 2 3; do
+              while IFS= read -r shard; do
+                test -f "$SHUFFLE_SHARDS_DIR/pass-$pass-shard-$shard.ok" || { echo "::error::missing shuffle pass $pass shard $shard marker"; exit 1; }
+              done <<<"$shards"
+            done
+          fi
 
   # The API's contracts, against fyrden-api under wrangler dev: the MCP
   # conformance suite (pinned, with its baseline of known failures) and
   # Schemathesis requests for every REST operation in the OpenAPI document.
   # Both download their pinned tool (npx, uvx), so this job needs the network.
-  contract:
-    name: API contracts (MCP conformance, Schemathesis)
+  contract-run:
+    name: API contracts run (MCP conformance, Schemathesis)
+    needs: [detect]
+    if: needs.detect.outputs.contract == 'true'
     runs-on: ubuntu-latest
     # Above the suites' own limits (31 minutes in all: 3 to start each suite,
     # 10 + 5 for conformance, 10 for Schemathesis); a normal run takes a few.
@@ -420,12 +518,33 @@ jobs:
       - name: REST API fuzzing (Schemathesis)
         run: pnpm --filter @fyrden/ci-tools test:schemathesis
 
+  # The check the main branch's ruleset requires, by this name: passed only
+  # when the contract suites passed, or `detect` succeeded and left them out.
+  contract:
+    name: API contracts (MCP conformance, Schemathesis)
+    needs: [detect, contract-run]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: The contract suites passed
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          echo "$NEEDS" | jq -e '
+            .detect.result == "success" and (
+              .["contract-run"].result == "success"
+              or (.["contract-run"].result == "skipped" and .detect.outputs.contract == "false")
+            )' > /dev/null
+
   # Which mutation scopes this pull request changed (its source directory, or
   # the mutation setup), so the mutation matrix below allocates a runner only
-  # for those, and whether the runner job runs. Part of the required check: if
-  # it fails, no scope and no runner job is skipped silently. It also reports which other jobs the change needs (from the
-  # paths and Turbo's package graph), only reported while that selection is
-  # checked against real pull requests: every job still runs.
+  # for those; whether the runner job runs; and which of the other gated jobs
+  # the change needs (tools/ci/src/select-ci.ts: from the changed paths and
+  # the files each package's coverage task reads, as Turbo resolves them;
+  # every job on a push or a manual run). Part of each required test gate:
+  # if it fails, no job is skipped silently and the gates fail.
   detect:
     name: Select CI work
     runs-on: ubuntu-latest
@@ -434,6 +553,15 @@ jobs:
       mutation-matrix: ${{ steps.mutation.outputs.matrix }}
       has-mutation: ${{ steps.mutation.outputs.any }}
       runner: ${{ steps.runner.outputs.runner }}
+      api: ${{ steps.ci.outputs.api }}
+      e2e: ${{ steps.ci.outputs.e2e }}
+      contract: ${{ steps.ci.outputs.contract }}
+      interop: ${{ steps.ci.outputs.interop }}
+      shuffle-api: ${{ steps.ci.outputs.shuffle-api }}
+      shuffle-adapters: ${{ steps.ci.outputs.shuffle-adapters }}
+      shuffle-shards: ${{ steps.ci.outputs.shuffle-shards }}
+      has-packages: ${{ steps.ci.outputs.has-packages }}
+      coverage-packages: ${{ steps.ci.outputs.coverage-packages }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -448,12 +576,12 @@ jobs:
         id: mutation
         if: github.event_name == 'pull_request'
         run: node tools/ci/src/select-mutation.ts HEAD^1 HEAD
-      # Decides, unlike the report below: the runner job runs only when this says so.
       - name: Whether the pinned runner runs
         id: runner
         run: node tools/ci/src/select-runner.ts HEAD^1 HEAD
-      - name: Jobs this change needs (report only, in the job summary)
-        continue-on-error: true
+      # Decides the gated jobs; the selection and its reason are also in the job summary.
+      - name: Jobs this change needs
+        id: ci
         run: node tools/ci/src/select-ci.ts HEAD^1 HEAD
 
   # Mutation testing of the scopes a pull request changed, incrementally.

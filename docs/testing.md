@@ -17,12 +17,16 @@
 | Parser fuzzing | `packages/git-core/fuzz` | Node (Vitest), time-boxed | `pnpm --filter @fyrden/git-core fuzz` |
 | Mutation testing | `packages/git-core`, one `src/` directory per run | Stryker | `FYRDEN_MUTATION_SCOPE=<scope> pnpm --filter @fyrden/git-core mutation` |
 
-Pull requests and pushes to `main` run the unit, workerd, shuffle (three
+Pushes to `main` run the unit, workerd, shuffle (three
 seeds, each seed's pass of the API's suite split across four jobs by Vitest's
 `--shard`, gathered in one required check), dry-run
 and end-to-end tiers, MCP conformance and REST API fuzzing (one job,
-`contract`, which deploys also wait for), and the interoperability subset with
-the current pinned git. Pull requests also run mutation testing
+`contract-run`, gathered by the required `contract` check, which deploys also
+wait for), and the interoperability subset with the current pinned git.
+Pull requests select those jobs from changed paths and Turbo task inputs,
+while static checks always run. Unknown paths select every job. See
+[CI performance](operations/ci-performance.md#pull-request-job-selection).
+Pull requests also run mutation testing
 (incremental) for the `git-core` scopes they change, and the self-hosted runner
 tier (both releases) when they change the runner protocol, the run object, the
 domain's CI code, the harness, its setup or the workflows
@@ -49,9 +53,12 @@ depend on the Workers runtime.
   reads it (`test`, `test:coverage`, `typecheck`), or a change to it would
   replay a stale pass.
 - **Mutation results.** See [Coverage and mutation testing](#coverage-and-mutation-testing).
-- **Pull request job selection** is reported, not yet enforced: the `detect`
-  job's summary shows which jobs a change needs, from its paths and Turbo's
-  package graph (`tools/ci/src/select-ci.ts`), while every job still runs.
+- **Pull request job selection.** The `detect` job gates test jobs using
+  changed paths and Turbo's resolved task inputs (`tools/ci/src/select-ci.ts`).
+  Its summary records the selection. Required checks accept a skipped job
+  only when detection succeeded and explicitly left that job out. Transit
+  hashes exclude each package's tests, so test-only changes keep downstream
+  caches unless a consumer explicitly names the changed test input.
 
 ### Test workers on a local machine
 

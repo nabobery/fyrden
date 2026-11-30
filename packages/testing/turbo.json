@@ -3,11 +3,12 @@
   "extends": ["//"],
   // The import-boundary test walks every workspace package's dependencies
   // and lints probes against the root biome.json (a global dependency). The
-  // corpus test checks that the tests it names as proofs exist.
+  // corpus test checks that the tests it names as proofs exist. The turbo-inputs
+  // test scans every workspace package's test directory against Turbo's inputs.
   "tasks": {
     "test": {
       "inputs": [
-        "$TURBO_DEFAULT$",
+        "$TURBO_EXTENDS$",
         "$TURBO_ROOT$/.coderabbit.yaml",
         "$TURBO_ROOT$/.coderabbit/**/*.md",
         "$TURBO_ROOT$/SECURITY.md",
@@ -21,6 +22,12 @@
         "$TURBO_ROOT$/apps/*/package.json",
         "$TURBO_ROOT$/packages/*/package.json",
         "$TURBO_ROOT$/tools/*/package.json",
+        "$TURBO_ROOT$/apps/*/turbo.json",
+        "$TURBO_ROOT$/packages/*/turbo.json",
+        "$TURBO_ROOT$/tools/*/turbo.json",
+        "$TURBO_ROOT$/apps/*/test/**",
+        "$TURBO_ROOT$/packages/*/test/**",
+        "$TURBO_ROOT$/tools/ci/test/**",
         "$TURBO_ROOT$/apps/api/test/ci-pull-triggers.test.ts",
         "$TURBO_ROOT$/apps/api/test/ci-schedules.test.ts",
         "$TURBO_ROOT$/apps/api/test/ci-triggers.test.ts",
@@ -36,7 +43,7 @@
     },
     "test:coverage": {
       "inputs": [
-        "$TURBO_DEFAULT$",
+        "$TURBO_EXTENDS$",
         "$TURBO_ROOT$/.coderabbit.yaml",
         "$TURBO_ROOT$/.coderabbit/**/*.md",
         "$TURBO_ROOT$/SECURITY.md",
@@ -50,6 +57,12 @@
         "$TURBO_ROOT$/apps/*/package.json",
         "$TURBO_ROOT$/packages/*/package.json",
         "$TURBO_ROOT$/tools/*/package.json",
+        "$TURBO_ROOT$/apps/*/turbo.json",
+        "$TURBO_ROOT$/packages/*/turbo.json",
+        "$TURBO_ROOT$/tools/*/turbo.json",
+        "$TURBO_ROOT$/apps/*/test/**",
+        "$TURBO_ROOT$/packages/*/test/**",
+        "$TURBO_ROOT$/tools/ci/test/**",
         "$TURBO_ROOT$/apps/api/test/ci-pull-triggers.test.ts",
         "$TURBO_ROOT$/apps/api/test/ci-schedules.test.ts",
         "$TURBO_ROOT$/apps/api/test/ci-triggers.test.ts",

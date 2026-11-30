@@ -10,14 +10,14 @@
     },
     "test": {
       "inputs": [
-        "$TURBO_DEFAULT$",
+        "$TURBO_EXTENDS$",
         "$TURBO_ROOT$/apps/api/src/http/body.ts",
         "$TURBO_ROOT$/apps/api/test/fixtures/ci-sealed-box/sealed-box.json"
       ]
     },
     "test:coverage": {
       "inputs": [
-        "$TURBO_DEFAULT$",
+        "$TURBO_EXTENDS$",
         "$TURBO_ROOT$/apps/api/src/http/body.ts",
         "$TURBO_ROOT$/apps/api/test/fixtures/ci-sealed-box/sealed-box.json"
       ]
