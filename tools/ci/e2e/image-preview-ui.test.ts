@@ -248,22 +248,28 @@ describe("another origin's page", () => {
     other = createServer((_request, response) => {
       response.setHeader("Content-Type", "text/html");
       response.end(
-        `<!doctype html><title>Other</title><img alt="taken" src="${target}"><iframe title="framed" src="${target}"></iframe>`,
+        `<!doctype html><title>Other</title><img alt="taken" src="${target}"><iframe title="framed"></iframe>`,
       );
     });
     await new Promise<void>((done) => other.listen(0, "localhost", done));
     const { port } = other.address() as AddressInfo;
 
-    const served = page.waitForResponse(
-      (res) => res.url() === target && res.request().resourceType() === "document",
-    );
+    const previewPath = new URL(target).pathname.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const answered = new RegExp(`^\\[wrangler:info\\] GET ${previewPath} 200 `);
+    const imageFrom = stack.output().length;
     await page.goto(`http://localhost:${port}/`);
-    // The viewer's cookie was accepted: the refusal below is the headers', not a 404's.
-    expect((await served).status()).toBe(200);
     const taken = image("taken");
     await see(taken).toHaveJSProperty("complete", true, SETTLED);
     await see(taken).toHaveJSProperty("naturalWidth", 0);
-    const frame = page.frames().find((candidate) => candidate !== page.mainFrame());
-    expect(frame?.url()).toMatch(/^chrome-error:/);
+    await stack.waitForLine(answered, imageFrom, 30_000, { accessLog: true });
+
+    const frameFrom = stack.output().length;
+    const navigated = page.waitForEvent("framenavigated", (frame) => frame !== page.mainFrame());
+    await page
+      .getByTitle("framed")
+      .evaluate((frame, src) => frame.setAttribute("src", src), target);
+    // The viewer's cookie was accepted: the refusal below is the headers', not a 404's.
+    await stack.waitForLine(answered, frameFrom, 30_000, { accessLog: true });
+    expect((await navigated).url()).toMatch(/^chrome-error:/);
   });
 });
