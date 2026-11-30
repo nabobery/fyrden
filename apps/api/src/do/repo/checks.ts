@@ -252,8 +252,6 @@ export class RepoChecks {
     },
   ) {}
 
-  #startedNow = false;
-
   #gen(sha: string): number {
     return this.deps.expiry?.generation(sha) ?? 0;
   }
@@ -383,7 +381,7 @@ export class RepoChecks {
           return earlier.startKey === item.startKey
             ? earlier.answer
             : { ok: false, code: "duplicate_check" };
-        const answer = this.#start(sha, key, item, now, budget, () => {
+        const { answer, started } = this.#start(sha, key, item, now, budget, () => {
           summaries ??=
             this.#exec<{ n: number }>(
               "checks.read",
@@ -396,8 +394,7 @@ export class RepoChecks {
           return true;
         });
         named.set(key, { startKey: item.startKey, answer });
-        if (answer.ok && !begun && this.#startedNow) begun = item;
-        this.#startedNow = false;
+        if (started && !begun) begun = item;
         return answer;
       });
       budget?.save();
@@ -809,21 +806,22 @@ export class RepoChecks {
     now: number,
     budget: InBetweenBudget | undefined,
     room: () => boolean,
-  ): CheckStartAnswer {
+  ): { readonly answer: CheckStartAnswer; readonly started: boolean } {
+    const answered = (answer: CheckStartAnswer) => ({ answer, started: false });
     const source = FYRDEN_CI_SOURCE;
     const row = this.#summary(sha, key, source);
     const known = this.#attemptOf(sha, key, item.startKey);
-    if (known !== undefined) return { ok: true, attempt: known, current: row?.attempt === known };
+    if (known !== undefined)
+      return answered({ ok: true, attempt: known, current: row?.attempt === known });
     if (item.supersedes !== undefined) {
       const replaced = this.#attemptOf(sha, key, item.supersedes);
       if (replaced === undefined || replaced !== row?.attempt)
-        return { ok: false, code: "stale_attempt" };
+        return answered({ ok: false, code: "stale_attempt" });
     }
     const attempt = (row?.attempt ?? 0) + 1;
-    if (attempt > MAX_CHECK_ATTEMPTS) return { ok: false, code: "attempt_limit" };
-    if (!row && !room()) return { ok: false, code: "check_limit" };
+    if (attempt > MAX_CHECK_ATTEMPTS) return answered({ ok: false, code: "attempt_limit" });
+    if (!row && !room()) return answered({ ok: false, code: "check_limit" });
     const gen = this.deps.expiry?.claimKey(sha, key, source) ?? 0;
-    this.#startedNow = true;
     this.#exec(
       "checks.attempt",
       `INSERT INTO check_attempts (sha, name_key, source, attempt, start_key, gen)
@@ -856,7 +854,7 @@ export class RepoChecks {
     );
     const run = parseCheckKey(item.startKey);
     this.#tellCheck("created", started as SummaryRow, () => !run || !budget || budget.admit(run));
-    return { ok: true, attempt, current: true };
+    return { answer: { ok: true, attempt, current: true }, started: true };
   }
 
   #attemptOf(sha: string, key: string, startKey: string): number | undefined {

@@ -293,6 +293,39 @@ describe("a commit past its deadline", () => {
   });
 });
 
+describe("a check start that failed", () => {
+  it("leaves nothing behind that moves the anchor on an answered retry", async () => {
+    expect(await start([{ name: "build", startKey: "run1/a1/j1" }])).toMatchObject([{ ok: true }]);
+    await at(T0 + DAY);
+    const failed = await inRepo(stub(), (r: RepoDO) => {
+      const events = r.events as unknown as { emitToHooks: (...args: unknown[]) => unknown };
+      const emit = events.emitToHooks;
+      events.emitToHooks = () => {
+        throw new Error("the hooks could not be told");
+      };
+      try {
+        r.checks.startCheckAttempts(sha, [{ name: "lint", startKey: "run1/a1/j2" }]);
+        return false;
+      } catch {
+        return true;
+      } finally {
+        events.emitToHooks = emit;
+      }
+    });
+    expect(failed).toBe(true);
+    await at(T0 + 2 * DAY);
+    expect(await start([{ name: "build", startKey: "run1/a1/j1" }])).toEqual([
+      { ok: true, attempt: 1, current: true },
+    ]);
+    const anchor = await inRepo(stub(), (r: RepoDO) =>
+      r.git.context.storage.sql
+        .exec<{ anchor_at: number }>("SELECT anchor_at FROM check_expiry WHERE sha = ?", sha)
+        .one(),
+    );
+    expect(anchor).toEqual({ anchor_at: T0 });
+  });
+});
+
 describe("a status's retention", () => {
   it("is read from a snapshot no older than the write window, though no notice came", async () => {
     expect(
@@ -407,6 +440,32 @@ describe("an open pull request's head", () => {
     });
     expect(slice).toMatchObject({ expired: 1 });
     expect(await rowsOf(head)).toMatchObject({ summaries: 0 });
+  });
+
+  it("is scheduled by a re-arm once a lower deployment value makes it due", async () => {
+    const { head, number } = await headWithFacts();
+    await at(T0 + 10 * DAY);
+    await setPull(number, "closed");
+    await at(T0 + 20 * DAY);
+    await setPull(number, "open");
+    await prune(T0 + 90 * DAY);
+    expect((await summaries(head)).map((s) => s.name)).toEqual(["lint"]);
+    const next = await inRepo(stub(), (r: RepoDO) => {
+      (r as unknown as { env: Record<string, unknown> }).env.FYRDEN_CI_RUN_RETENTION_DAYS = "10";
+      r.checkExpiry.rearm(T0 + 90 * DAY);
+      return r.git.context.storage.sql
+        .exec<{ next_run_at: number }>(
+          "SELECT next_run_at FROM jobs WHERE kind = 'checks_prune' AND state = 'queued'",
+        )
+        .toArray();
+    });
+    expect(next.length).toBe(1);
+    expect(next[0]?.next_run_at).toBeLessThanOrEqual(T0 + 90 * DAY);
+    await prune(T0 + 90 * DAY);
+    await inRepo(stub(), (r: RepoDO) => {
+      (r as unknown as { env: Record<string, unknown> }).env.FYRDEN_CI_RUN_RETENTION_DAYS = "90";
+    });
+    expect(await rowsOf(head)).toEqual({ statuses: 0, summaries: 0, attempts: 0 });
   });
 
   it("keeps its facts when it comes back before they expired, and no exempt head re-arms the job", async () => {
@@ -681,6 +740,42 @@ describe("the upgrade's backfill", () => {
     expect(anchor).toEqual({ anchor_at: T0 + 45 * DAY });
     await prune(T0 + 100 * DAY);
     expect((await summaries()).map((s) => s.name)).toEqual(["lint"]);
+  });
+
+  it("anchors a commit by its older facts first when a run reports before the backfill reaches it", async () => {
+    await at(T0 + 89 * DAY);
+    await post("external");
+    const runId = newUlid();
+    await inRepo(stub(), (r: RepoDO) => {
+      const sql = r.git.context.storage.sql;
+      // As before the upgrade: the status has no expiry row.
+      sql.exec("DELETE FROM check_expiry WHERE sha = ?", sha);
+      sql.exec(
+        `INSERT INTO ci_runs (run_id, sha, workflow_path, created_at, state_seq, status)
+         VALUES (?, ?, '.github/workflows/ci.yml', ?, 1, 'completed')`,
+        runId,
+        sha,
+        T0,
+      );
+    });
+    await at(T0 + 91 * DAY);
+    await inRepo(stub(), (r: RepoDO) =>
+      r.git.context.storage.transactionSync(() =>
+        r.checkExpiry.runReported(sha, { completedAt: T0, days: 90, at: T0 }),
+      ),
+    );
+    await prune(T0 + 91 * DAY);
+    await inRepo(stub(), (r: RepoDO) => r.checkExpiry.backfill("", T0 + 90 * DAY));
+    expect((await summaries()).map((s) => s.name)).toEqual(["external"]);
+  });
+
+  it("keeps the days of a write that anchored a commit at its newest fact's time", async () => {
+    expect(
+      await start([{ name: "build", startKey: "run1/a1/j1", retentionDays: 7 }]),
+    ).toMatchObject([{ ok: true }]);
+    await inRepo(stub(), (r: RepoDO) => r.checkExpiry.backfill("", T0));
+    await prune(T0 + 7 * DAY);
+    expect(await rowsOf()).toEqual({ statuses: 0, summaries: 0, attempts: 0 });
   });
 
   it("counts an open head's continuity from the upgrade, or its pull request's last change if later", async () => {

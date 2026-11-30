@@ -65,6 +65,8 @@ export class CheckExpiry {
       readonly deploymentDays: () => number;
       /** Asks for the prune job to run at `at` (sooner than any it is due at). */
       readonly schedule: (at: number) => void;
+      /** When the schema upgrade that began expiring checks ran (its backfill's time). */
+      readonly upgradeAt: () => number;
     },
   ) {}
 
@@ -211,6 +213,9 @@ export class CheckExpiry {
     report: { readonly completedAt: number | null; readonly days: number; readonly at: number },
   ): void {
     const active = this.#active(sha);
+    // Facts from before the upgrade that the backfill has not reached anchor the commit first,
+    // so a run's older completion cannot make them due.
+    if (!this.#row(sha)) this.#backfillSha(sha, this.deps.upgradeAt(), active);
     if (report.completedAt !== null || !this.#row(sha))
       this.touch(sha, report.completedAt ?? report.at, report.days, undefined, active);
     this.#settleHold(sha, active);
@@ -392,6 +397,14 @@ export class CheckExpiry {
     const purging = this.#exec("SELECT 1 FROM check_expiry WHERE purge_gen IS NOT NULL LIMIT 1")
       .rows.length;
     if (purging > 0) return now;
+    // An open head that became open after a deadline a lower deployment value moved earlier.
+    const reopened = this.#exec(
+      `SELECT 1 FROM check_expiry
+       WHERE open_prs > 0 AND returned = 0 AND held = 0 AND anchor_at IS NOT NULL
+         AND open_since - anchor_at > ? LIMIT 1`,
+      deployment * DAY_MS,
+    ).rows.length;
+    if (reopened > 0) return now;
     const [byDays] = this.#exec<{ at: number }>(
       `SELECT anchor_at + retention_days * 86400000 AS at FROM check_expiry
          WHERE anchor_at IS NOT NULL AND (open_prs = 0 OR returned = 1) AND held = 0
@@ -436,7 +449,8 @@ export class CheckExpiry {
         sha,
         runIds: this.#sql
           .exec<{ run_id: string }>(
-            `SELECT run_id FROM ci_runs WHERE sha = ? AND status IN ${ACTIVE} LIMIT 20`,
+            `SELECT run_id FROM ci_runs WHERE sha = ? AND status IN ${ACTIVE}
+             ORDER BY run_id LIMIT 20`,
             sha,
           )
           .toArray()
@@ -456,6 +470,37 @@ export class CheckExpiry {
   }
 
   /**
+   * In a transaction: anchors `sha` at its newest current fact's own time,
+   * kept the deployment's days, unless a write since the upgrade anchored
+   * it at that time or later (a write's anchor and its summary share one
+   * time, so its own days stand). An open head counts as open since
+   * `upgradeAt`, or its pull request's last change if later, and is
+   * evaluated by the next slice.
+   */
+  #backfillSha(sha: string, upgradeAt: number, active: boolean): void {
+    const [facts] = this.#sql
+      .exec<{ newest: number | null }>(
+        `SELECT max(s.updated_at) AS newest FROM check_summaries s
+         WHERE s.sha = ?1 AND s.gen = coalesce((SELECT gen FROM check_expiry WHERE sha = ?1), 0)`,
+        sha,
+      )
+      .toArray();
+    const newest = facts?.newest ?? null;
+    if (newest === null) return;
+    const row = this.#row(sha);
+    if (row?.anchor_at != null && row.anchor_at >= newest) return;
+    const pulled =
+      this.#sql
+        .exec<{ at: number | null }>(
+          "SELECT max(updated_at) AS at FROM pull_requests WHERE state = 'open' AND head_sha = ?",
+          sha,
+        )
+        .one().at ?? upgradeAt;
+    this.touch(sha, newest, this.deps.deploymentDays(), Math.max(upgradeAt, pulled), active);
+    this.#sql.exec("UPDATE check_expiry SET returned = 1 WHERE sha = ? AND open_prs > 0", sha);
+  }
+
+  /**
    * One slice of the upgrade's backfill: anchors each commit with facts,
    * after `cursor` by sha, at its newest summary's own time, kept the
    * deployment's days; a write since the upgrade (a status, a check, a run's
@@ -470,27 +515,13 @@ export class CheckExpiry {
   ): string | null {
     return this.deps.git.context.storage.transactionSync(() => {
       const shas = this.#sql
-        .exec<{ sha: string; newest: number }>(
-          `SELECT s.sha, max(s.updated_at) AS newest FROM check_summaries s
-           LEFT JOIN check_expiry e ON e.sha = s.sha
-           WHERE s.sha > ? AND s.gen = coalesce(e.gen, 0)
-           GROUP BY s.sha ORDER BY s.sha LIMIT ?`,
+        .exec<{ sha: string }>(
+          "SELECT DISTINCT sha FROM check_summaries WHERE sha > ? ORDER BY sha LIMIT ?",
           cursor,
           limit,
         )
         .toArray();
-      const days = this.deps.deploymentDays();
-      for (const { sha, newest } of shas) {
-        const pulled =
-          this.#sql
-            .exec<{ at: number | null }>(
-              "SELECT max(updated_at) AS at FROM pull_requests WHERE state = 'open' AND head_sha = ?",
-              sha,
-            )
-            .one().at ?? upgradeAt;
-        this.touch(sha, newest, days, Math.max(upgradeAt, pulled), this.#active(sha));
-        this.#sql.exec("UPDATE check_expiry SET returned = 1 WHERE sha = ? AND open_prs > 0", sha);
-      }
+      for (const { sha } of shas) this.#backfillSha(sha, upgradeAt, this.#active(sha));
       return shas.length < limit ? null : (shas.at(-1)?.sha ?? null);
     });
   }

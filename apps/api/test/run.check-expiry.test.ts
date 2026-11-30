@@ -96,6 +96,39 @@ describe("a commit's checks with a run's retention", () => {
     expect(await summaries(f)).toEqual([]);
   });
 
+  it("keep a hold its run's answer can't release while a transfer freezes the repository", async () => {
+    const f = await repoWithCommit();
+    const runId = await completedRun(f, 30);
+    const state = () =>
+      inRepo(repoStub(f), (r: RepoDO) => ({
+        run: r.git.context.storage.sql
+          .exec<{ status: string; state_seq: number }>(
+            "SELECT status, state_seq FROM ci_runs WHERE run_id = ?",
+            runId,
+          )
+          .one(),
+        held: r.git.context.storage.sql
+          .exec<{ held: number }>("SELECT held FROM check_expiry WHERE sha = ?", f.sha)
+          .one().held,
+      }));
+    // Recorded as still running, its hold due to be checked; the repository frozen by a transfer.
+    await inRepo(repoStub(f), (r: RepoDO) => {
+      const sql = r.git.context.storage.sql;
+      sql.exec("UPDATE ci_runs SET status = 'in_progress', state_seq = 1 WHERE run_id = ?", runId);
+      sql.exec("UPDATE check_expiry SET held = 1, held_check_at = ? WHERE sha = ?", T0, f.sha);
+      sql.exec("UPDATE repo_meta SET transfer_id = 'frozen-for-the-test' WHERE id = 1");
+    });
+    const before = await state();
+    await inRepo(repoStub(f), (r: RepoDO) => {
+      r.git.jobs.ensure("checks_prune", "checks_prune", { runAt: T0 });
+    });
+    await prune(f, T0 + DAY);
+    expect(await state()).toEqual(before);
+    await inRepo(repoStub(f), (r: RepoDO) => {
+      r.git.context.storage.sql.exec("UPDATE repo_meta SET transfer_id = NULL WHERE id = 1");
+    });
+  });
+
   it("are shortened by a lower deployment value together with their run, statuses too", async () => {
     const f = await repoWithCommit();
     const runId = await completedRun(f, 30);

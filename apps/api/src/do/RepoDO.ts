@@ -773,6 +773,7 @@ export class RepoDO extends MigratingDO {
       git: this.git,
       deploymentDays: () => this.#deploymentRetentionDays(),
       schedule: (at) => this.git.jobs.ensure("checks_prune", CHECKS_PRUNE_JOB, { runAt: at }),
+      upgradeAt: () => this.#backfillUpgradeAt(),
     });
     this.checks = new RepoChecks({
       git: this.git,
@@ -4056,7 +4057,9 @@ export class RepoDO extends MigratingDO {
           this.git.context.metrics.count("do.request", { class: "RunDO", method: "runReport" });
           const report = await this.env.RUN.getByName(runId).runReport();
           if (report === undefined) await this.forgetRun({ runId });
-          else {
+          // Jobs run through a transfer's freeze; a run record is not written then, as
+          // `reportRun` refuses it: the hold is asked about again at its next check.
+          else if (!this.#runRecordRefusal()) {
             const state = validRunReport(report as RunReport);
             this.git.context.storage.transactionSync(() => {
               if (this.runs.apply(state)) this.#runReported(state);
