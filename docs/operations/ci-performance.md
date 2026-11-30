@@ -103,8 +103,14 @@ coverage task and its dependencies in `pnpm turbo run test:coverage
 `*.test.tsx`, Vitest configs and `tsconfig.test.json`. Exported helpers under
 `testing/` remain source inputs. A package's own coverage task still reads
 its tests, and consumers explicitly name cross-package fixtures and helpers
-in their task inputs. For example, `tools/ci` names the API runner protocol
-and `test/helpers/runner-proto.ts` for typecheck, test and coverage.
+in their task inputs. For example, `tools/ci` names the API runner protocol,
+`test/helpers/runner-proto.ts`, `apps/api/src/ci/artifacts/runtime-token.ts`,
+`apps/api/wrangler.jsonc` and `pnpm-lock.yaml` in its test and coverage inputs,
+and the root `test` and `test:coverage` tasks include
+`tools/ci/interop/build-git.sh` and `tools/ci/interop/git-versions.txt` (inherited
+by package overrides via `$TURBO_EXTENDS$`). `packages/testing/test/turbo-inputs.test.ts`
+scans every workspace package's `test/` directory against Turbo's resolved
+inputs so undeclared cross-package reads fail CI.
 
 Measured locally with Turbo 2.11.10: plain `--affected --dry=json` still
 selects API coverage for a test-only change in `packages/testing/test/` or
@@ -117,14 +123,18 @@ The CI selector therefore uses the resolved task inputs instead of plain
 only testing coverage, domain's cron test also selects the testing package
 that names it, and domain source selects API coverage. Shared testing source
 and binaries, root configuration, dependency changes and unknown paths select
-everything. Deleted package files with no remaining reader also select
-everything. CodeRabbit policy files select testing coverage; root Markdown
-documents with no executable consumers use static checks alone.
+everything. Deleted package files with no remaining reader and deleted or
+renamed documentation Markdown files also select everything. CodeRabbit policy
+files select testing coverage; root Markdown documents with no executable
+consumers use static checks alone.
 
 The required check names stay unchanged. `check`, `shuffle` and `contract`
 always run and reject detection failures, cancellations, and unexpected
 skips. A job may be skipped only after successful detection explicitly
-outputs `false` for it. The shuffle gate requires both suite outputs to be
+outputs `false` for it. Each passing `e2e` and `shuffle-run` matrix shard
+uploads a completion marker artifact, and `check` and `shuffle` verify every
+expected shard marker is present so a shard cancelled before runner assignment
+cannot pass the gate silently. The shuffle gate requires both suite outputs to be
 `false`; adapters-only changes allocate one shard per seed. The contract
 suites run in `contract-run`, with their result gathered by the required
 `API contracts (MCP conformance, Schemathesis)` check.

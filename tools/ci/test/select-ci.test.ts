@@ -1,5 +1,7 @@
 import { execFile } from "node:child_process";
-import { resolve } from "node:path";
+import { mkdir, mkdtemp, rename, rm, unlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { beforeAll, describe, expect, it } from "vitest";
 import {
@@ -10,6 +12,7 @@ import {
   selectCi,
   workspaceReads,
 } from "../src/select-ci.ts";
+import { changedEntries } from "../src/select-mutation.ts";
 
 const run = promisify(execFile);
 const root = resolve(import.meta.dirname, "../../..");
@@ -133,6 +136,85 @@ describe("selectCi", () => {
       ...NO_JOBS,
       coveragePackages: ["@fyrden/testing"],
     });
+  });
+
+  it("fails closed when a documentation Markdown file is deleted or renamed away", () => {
+    const deletedDoc = select({
+      paths: ["docs/operations/d1-schema.md"],
+      deletedPaths: ["docs/operations/d1-schema.md"],
+    });
+    expectEverything(deletedDoc);
+    expect(deletedDoc.reason).toMatch(/was deleted: every job/);
+
+    const renamedDoc = select({
+      paths: ["docs/operations/d1-schema.md", "docs/operations/d1.md"],
+      deletedPaths: ["docs/operations/d1-schema.md"],
+    });
+    expectEverything(renamedDoc);
+    expect(renamedDoc.reason).toMatch(/was deleted: every job/);
+
+    const deletedRootDoc = select({
+      paths: ["SECURITY.md"],
+      deletedPaths: ["SECURITY.md"],
+    });
+    expectEverything(deletedRootDoc);
+  });
+
+  it("preserves deletion status from git diff when a Markdown file is deleted or renamed", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "fyrden-select-ci-git-"));
+    const git = (args: string[]) =>
+      run("git", args, {
+        cwd: dir,
+        env: {
+          ...process.env,
+          GIT_AUTHOR_NAME: "Test",
+          GIT_AUTHOR_EMAIL: "test@example.com",
+          GIT_COMMITTER_NAME: "Test",
+          GIT_COMMITTER_EMAIL: "test@example.com",
+        },
+      });
+    try {
+      await git(["init", "-q"]);
+      await mkdir(join(dir, "docs/operations"), { recursive: true });
+      await writeFile(join(dir, "docs/operations/d1-schema.md"), "# schema\n");
+      await writeFile(join(dir, "docs/testing.md"), "# testing\n");
+      await git(["add", "."]);
+      await git(["commit", "-q", "-m", "base"]);
+      const base = (await git(["rev-parse", "HEAD"])).stdout.trim();
+
+      await unlink(join(dir, "docs/operations/d1-schema.md"));
+      await git(["add", "-A"]);
+      await git(["commit", "-q", "-m", "delete doc"]);
+      const deletedHead = (await git(["rev-parse", "HEAD"])).stdout.trim();
+
+      const deletedEntries = changedEntries(base, deletedHead, dir);
+      expect(deletedEntries).toEqual([{ path: "docs/operations/d1-schema.md", deleted: true }]);
+      expectEverything(
+        select({
+          paths: deletedEntries.map(({ path }) => path),
+          deletedPaths: deletedEntries.filter(({ deleted }) => deleted).map(({ path }) => path),
+        }),
+      );
+
+      await rename(join(dir, "docs/testing.md"), join(dir, "docs/testing-v2.md"));
+      await git(["add", "-A"]);
+      await git(["commit", "-q", "-m", "rename doc"]);
+      const renamedHead = (await git(["rev-parse", "HEAD"])).stdout.trim();
+
+      const renamedEntries = changedEntries(deletedHead, renamedHead, dir);
+      expect(renamedEntries).toEqual([
+        { path: "docs/testing-v2.md", deleted: false },
+        { path: "docs/testing.md", deleted: true },
+      ]);
+      expectEverything(
+        select({
+          paths: renamedEntries.map(({ path }) => path),
+          deletedPaths: renamedEntries.filter(({ deleted }) => deleted).map(({ path }) => path),
+        }),
+      );
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
   it.each([".coderabbit.yaml", ".coderabbit/review.md", ".coderabbit/rules/security.md"])(
@@ -437,12 +519,25 @@ describe("the real workspace graph", () => {
     });
   });
 
-  it("selects the CI tools for the API runner helper and protocol its suites import", () => {
+  it("selects the CI tools for the API files its tests and suites read", () => {
     for (const path of [
       "apps/api/test/helpers/runner-proto.ts",
       "apps/api/src/runner/proto/messages.ts",
+      "apps/api/src/ci/artifacts/runtime-token.ts",
     ]) {
-      expect(affected(path).coveragePackages, path).toContain("@fyrden/ci-tools");
+      const selection = affected(path);
+      expect(selection.api, path).toBe(true);
+      expect(selection.coveragePackages, path).toContain("@fyrden/ci-tools");
+    }
+  });
+
+  it("selects API and git-core coverage when pinned git build inputs change", () => {
+    for (const path of ["tools/ci/interop/build-git.sh", "tools/ci/interop/git-versions.txt"]) {
+      const selection = affected(path);
+      expect(selection.api, path).toBe(true);
+      expect(selection.interop, path).toBe(true);
+      expect(selection.coveragePackages, path).toContain("@fyrden/git-core");
+      expect(selection.coveragePackages, path).toContain("@fyrden/ci-tools");
     }
   });
 

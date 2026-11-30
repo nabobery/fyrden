@@ -241,6 +241,18 @@ jobs:
         env:
           SHARD: ${{ matrix.shard }}
         run: pnpm turbo run test:e2e -- --shard="$SHARD/2"
+      - name: Record passed shard
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          mkdir -p .ci-shards/e2e
+          printf 'ok\n' > ".ci-shards/e2e/shard-$SHARD.ok"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-shard-${{ matrix.shard }}
+          path: .ci-shards/e2e/shard-${{ matrix.shard }}.ok
+          if-no-files-found: error
+          retention-days: 1
       - uses: ./.github/actions/turbo-cache/save
 
   # The check the main branch's ruleset requires, by this name: passed only
@@ -254,9 +266,16 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.detect.outputs.e2e == 'true' && needs.e2e.result == 'success'
+        with:
+          pattern: e2e-shard-*
+          path: .ci-shards/e2e
+          merge-multiple: true
       - name: Every part passed
         env:
           NEEDS: ${{ toJSON(needs) }}
+          E2E_SHARDS_DIR: .ci-shards/e2e
         run: |
           echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
           echo "$NEEDS" | jq -r '"selected: \(.detect.outputs // {} | tojson)"'
@@ -268,6 +287,11 @@ jobs:
                 | $result == "success"
                   or ($result == "skipped" and ($gate | has($job)) and $selected[$gate[$job]] == "false")
               ))' > /dev/null
+          if [ "$(jq -r '.detect.outputs.e2e // ""' <<<"$NEEDS")" = "true" ]; then
+            for shard in 1 2; do
+              test -f "$E2E_SHARDS_DIR/shard-$shard.ok" || { echo "::error::missing e2e shard $shard marker"; exit 1; }
+            done
+          fi
 
   # The pinned gitea/runner releases against fyrden-api under wrangler dev, in
   # Docker: a runner registers with a minted token, takes a job of a run
@@ -404,6 +428,19 @@ jobs:
         env:
           SEED: ${{ steps.seed.outputs.seed }}
         run: pnpm --filter @fyrden/adapters-cloudflare exec vitest run --sequence.shuffle.files --sequence.shuffle.tests --sequence.seed="$SEED"
+      - name: Record passed shard
+        env:
+          PASS: ${{ matrix.pass }}
+          SHARD: ${{ matrix.shard }}
+        run: |
+          mkdir -p .ci-shards/shuffle
+          printf 'ok\n' > ".ci-shards/shuffle/pass-$PASS-shard-$SHARD.ok"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: shuffle-shard-${{ matrix.pass }}-${{ matrix.shard }}
+          path: .ci-shards/shuffle/pass-${{ matrix.pass }}-shard-${{ matrix.shard }}.ok
+          if-no-files-found: error
+          retention-days: 1
 
   # The check the main branch's ruleset requires, by this name: passed only
   # when every seed's every shard passed (one cancelled or failed fails it
@@ -415,9 +452,16 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: (needs.detect.outputs.shuffle-api == 'true' || needs.detect.outputs.shuffle-adapters == 'true') && needs.shuffle-run.result == 'success'
+        with:
+          pattern: shuffle-shard-*
+          path: .ci-shards/shuffle
+          merge-multiple: true
       - name: Every seed passed
         env:
           NEEDS: ${{ toJSON(needs) }}
+          SHUFFLE_SHARDS_DIR: .ci-shards/shuffle
         run: |
           echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
           echo "$NEEDS" | jq -e '
@@ -427,6 +471,19 @@ jobs:
                   and .detect.outputs["shuffle-api"] == "false"
                   and .detect.outputs["shuffle-adapters"] == "false")
             )' > /dev/null
+          if [ "$(jq -r '.detect.outputs["shuffle-api"] // ""' <<<"$NEEDS")" = "true" ] || [ "$(jq -r '.detect.outputs["shuffle-adapters"] // ""' <<<"$NEEDS")" = "true" ]; then
+            shards=$(jq -er '
+              (.detect.outputs["shuffle-shards"] | fromjson) as $s
+              | if (.detect.outputs["shuffle-api"] == "true" and $s == [1,2,3,4])
+                   or (.detect.outputs["shuffle-api"] == "false" and $s == [1])
+                then $s[]
+                else error("unexpected shuffle-shards: \($s | tojson)") end' <<<"$NEEDS")
+            for pass in 1 2 3; do
+              while IFS= read -r shard; do
+                test -f "$SHUFFLE_SHARDS_DIR/pass-$pass-shard-$shard.ok" || { echo "::error::missing shuffle pass $pass shard $shard marker"; exit 1; }
+              done <<<"$shards"
+            done
+          fi
 
   # The API's contracts, against fyrden-api under wrangler dev: the MCP
   # conformance suite (pinned, with its baseline of known failures) and

@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import { outputLines, selectCi } from "../src/select-ci.ts";
@@ -9,6 +10,8 @@ interface Step {
   readonly name?: string;
   readonly id?: string;
   readonly if?: string;
+  readonly uses?: string;
+  readonly with?: Record<string, unknown>;
   readonly run?: string;
   readonly env?: Record<string, string>;
 }
@@ -121,6 +124,52 @@ describe("ci.yml", () => {
       expect.arrayContaining(["check", "shuffle", "interop", "contract"]),
     );
   });
+
+  it("uploads shard completion markers in e2e and shuffle-run and downloads them in their gates", () => {
+    const e2eUpload = job("e2e").steps?.find(({ uses }) =>
+      uses?.startsWith("actions/upload-artifact@"),
+    );
+    expect(e2eUpload?.if).toBeUndefined();
+    expect(e2eUpload?.with).toMatchObject({
+      name: `e2e-shard-\${{ matrix.shard }}`,
+      path: `.ci-shards/e2e/shard-\${{ matrix.shard }}.ok`,
+      "if-no-files-found": "error",
+    });
+
+    const checkDownload = job("check").steps?.find(({ uses }) =>
+      uses?.startsWith("actions/download-artifact@"),
+    );
+    expect(checkDownload?.if).toBe(
+      "needs.detect.outputs.e2e == 'true' && needs.e2e.result == 'success'",
+    );
+    expect(checkDownload?.with).toMatchObject({
+      pattern: "e2e-shard-*",
+      path: ".ci-shards/e2e",
+      "merge-multiple": true,
+    });
+
+    const shuffleUpload = job("shuffle-run").steps?.find(({ uses }) =>
+      uses?.startsWith("actions/upload-artifact@"),
+    );
+    expect(shuffleUpload?.if).toBeUndefined();
+    expect(shuffleUpload?.with).toMatchObject({
+      name: `shuffle-shard-\${{ matrix.pass }}-\${{ matrix.shard }}`,
+      path: `.ci-shards/shuffle/pass-\${{ matrix.pass }}-shard-\${{ matrix.shard }}.ok`,
+      "if-no-files-found": "error",
+    });
+
+    const shuffleDownload = job("shuffle").steps?.find(({ uses }) =>
+      uses?.startsWith("actions/download-artifact@"),
+    );
+    expect(shuffleDownload?.if).toBe(
+      "(needs.detect.outputs.shuffle-api == 'true' || needs.detect.outputs.shuffle-adapters == 'true') && needs.shuffle-run.result == 'success'",
+    );
+    expect(shuffleDownload?.with).toMatchObject({
+      pattern: "shuffle-shard-*",
+      path: ".ci-shards/shuffle",
+      "merge-multiple": true,
+    });
+  });
 });
 
 const hasJq = spawnSync("jq", ["--version"]).status === 0;
@@ -133,12 +182,29 @@ function gateScript(id: string): string {
   return script;
 }
 
-function passes(id: string, needs: Record<string, unknown>): boolean {
-  const { status } = spawnSync("bash", ["-e", "-c", gateScript(id)], {
-    env: { ...process.env, NEEDS: JSON.stringify(needs) },
-    encoding: "utf8",
-  });
-  return status === 0;
+const E2E_MARKERS = ["shard-1.ok", "shard-2.ok"];
+const SHUFFLE_API_MARKERS = [1, 2, 3].flatMap((pass) =>
+  [1, 2, 3, 4].map((shard) => `pass-${pass}-shard-${shard}.ok`),
+);
+const SHUFFLE_ADAPTERS_MARKERS = [1, 2, 3].map((pass) => `pass-${pass}-shard-1.ok`);
+
+function passes(id: string, needs: Record<string, unknown>, markers?: readonly string[]): boolean {
+  const dir = mkdtempSync(join(tmpdir(), `ci-gate-${id}-`));
+  try {
+    for (const file of markers ?? []) writeFileSync(join(dir, file), "ok\n");
+    const { status } = spawnSync("bash", ["-e", "-c", gateScript(id)], {
+      env: {
+        ...process.env,
+        NEEDS: JSON.stringify(needs),
+        E2E_SHARDS_DIR: dir,
+        SHUFFLE_SHARDS_DIR: dir,
+      },
+      encoding: "utf8",
+    });
+    return status === 0;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 const SELECTED_NONE = {
@@ -148,10 +214,14 @@ const SELECTED_NONE = {
   interop: "false",
   "shuffle-api": "false",
   "shuffle-adapters": "false",
+  "shuffle-shards": "[1]",
   "has-packages": "false",
   runner: "false",
 };
-const SELECTED_ALL = Object.fromEntries(Object.keys(SELECTED_NONE).map((k) => [k, "true"]));
+const SELECTED_ALL = {
+  ...Object.fromEntries(Object.keys(SELECTED_NONE).map((k) => [k, "true"])),
+  "shuffle-shards": "[1,2,3,4]",
+};
 
 const detect = (result: Result, outputs: Record<string, string> = SELECTED_NONE) => ({
   result,
@@ -174,7 +244,13 @@ describe.skipIf(!hasJq && !process.env.CI)("the required checks' gates", () => {
   });
 
   it("passes check when every part passed", () => {
-    expect(passes("check", checkNeeds({}))).toBe(true);
+    expect(passes("check", checkNeeds({}), E2E_MARKERS)).toBe(true);
+  });
+
+  it("fails check when e2e reports success but a shard marker is missing", () => {
+    expect(passes("check", checkNeeds({}), ["shard-1.ok"])).toBe(false);
+    expect(passes("check", checkNeeds({}), ["shard-2.ok"])).toBe(false);
+    expect(passes("check", checkNeeds({}), [])).toBe(false);
   });
 
   it("passes check with every gated job skipped as detect left them out", () => {
@@ -193,9 +269,9 @@ describe.skipIf(!hasJq && !process.env.CI)("the required checks' gates", () => {
     (id) => {
       const output = id === "packages" ? "has-packages" : id === "api-coverage" ? "api" : id;
       const outputs = { ...SELECTED_NONE, [output]: "true" };
-      expect(passes("check", checkNeeds({ [id]: "skipped" }, detect("success", outputs)))).toBe(
-        false,
-      );
+      expect(
+        passes("check", checkNeeds({ [id]: "skipped" }, detect("success", outputs)), E2E_MARKERS),
+      ).toBe(false);
     },
   );
 
@@ -213,7 +289,11 @@ describe.skipIf(!hasJq && !process.env.CI)("the required checks' gates", () => {
   it.each(["static", "detect"])("fails check when %s was skipped", (id) => {
     const needs = checkNeeds({});
     expect(
-      passes("check", { ...needs, [id]: { ...needs[id as "static"], result: "skipped" } }),
+      passes(
+        "check",
+        { ...needs, [id]: { ...needs[id as "static"], result: "skipped" } },
+        E2E_MARKERS,
+      ),
     ).toBe(false);
   });
 
@@ -221,39 +301,94 @@ describe.skipIf(!hasJq && !process.env.CI)("the required checks' gates", () => {
     const needs = Object.fromEntries(
       Object.entries(checkNeeds({})).filter(([name]) => name !== id),
     );
-    expect(passes("check", needs)).toBe(false);
+    expect(passes("check", needs, E2E_MARKERS)).toBe(false);
   });
 
   it.each([{}, { api: "" }, { api: "False" }, { api: "true" }])(
     "rejects an API skip without an explicit false output: %j",
     (outputs) => {
-      expect(passes("check", checkNeeds({ api: "skipped" }, detect("success", outputs)))).toBe(
-        false,
-      );
+      expect(
+        passes("check", checkNeeds({ api: "skipped" }, detect("success", outputs)), E2E_MARKERS),
+      ).toBe(false);
     },
   );
 
   it.each(["failure", "cancelled"] as const)(
     "fails check when a selected job's result is %s",
     (result) => {
-      expect(passes("check", checkNeeds({ api: result }))).toBe(false);
-      expect(passes("check", checkNeeds({ static: result }))).toBe(false);
+      expect(passes("check", checkNeeds({ api: result }), E2E_MARKERS)).toBe(false);
+      expect(passes("check", checkNeeds({ static: result }), E2E_MARKERS)).toBe(false);
     },
   );
 
-  it("gates the shuffle check on detect and both shuffle outputs", () => {
+  it("gates the shuffle check on detect, both shuffle outputs, and every expected shard marker", () => {
     const none = detect("success");
     expect(passes("shuffle", { detect: none, "shuffle-run": done("skipped") })).toBe(true);
     expect(passes("shuffle", { detect: none, "shuffle-run": done("success") })).toBe(true);
-    for (const output of ["shuffle-api", "shuffle-adapters"]) {
-      const selected = detect("success", { ...SELECTED_NONE, [output]: "true" });
-      expect(passes("shuffle", { detect: selected, "shuffle-run": done("skipped") }), output).toBe(
-        false,
-      );
-      expect(passes("shuffle", { detect: selected, "shuffle-run": done("success") }), output).toBe(
-        true,
-      );
-    }
+
+    const apiSelected = detect("success", {
+      ...SELECTED_NONE,
+      "shuffle-api": "true",
+      "shuffle-shards": "[1,2,3,4]",
+    });
+    expect(
+      passes(
+        "shuffle",
+        { detect: apiSelected, "shuffle-run": done("skipped") },
+        SHUFFLE_API_MARKERS,
+      ),
+    ).toBe(false);
+    expect(
+      passes(
+        "shuffle",
+        { detect: apiSelected, "shuffle-run": done("success") },
+        SHUFFLE_API_MARKERS,
+      ),
+    ).toBe(true);
+    expect(
+      passes(
+        "shuffle",
+        { detect: apiSelected, "shuffle-run": done("success") },
+        SHUFFLE_API_MARKERS.filter((m) => m !== "pass-3-shard-4.ok"),
+      ),
+    ).toBe(false);
+
+    const adaptersSelected = detect("success", {
+      ...SELECTED_NONE,
+      "shuffle-adapters": "true",
+      "shuffle-shards": "[1]",
+    });
+    expect(
+      passes(
+        "shuffle",
+        { detect: adaptersSelected, "shuffle-run": done("skipped") },
+        SHUFFLE_ADAPTERS_MARKERS,
+      ),
+    ).toBe(false);
+    expect(
+      passes(
+        "shuffle",
+        { detect: adaptersSelected, "shuffle-run": done("success") },
+        SHUFFLE_ADAPTERS_MARKERS,
+      ),
+    ).toBe(true);
+    expect(
+      passes(
+        "shuffle",
+        { detect: adaptersSelected, "shuffle-run": done("success") },
+        SHUFFLE_ADAPTERS_MARKERS.filter((m) => m !== "pass-2-shard-1.ok"),
+      ),
+    ).toBe(false);
+
+    const badVector = detect("success", {
+      ...SELECTED_NONE,
+      "shuffle-api": "true",
+      "shuffle-shards": "[1]",
+    });
+    expect(
+      passes("shuffle", { detect: badVector, "shuffle-run": done("success") }, SHUFFLE_API_MARKERS),
+    ).toBe(false);
+
     expect(passes("shuffle", { detect: detect("failure"), "shuffle-run": done("skipped") })).toBe(
       false,
     );

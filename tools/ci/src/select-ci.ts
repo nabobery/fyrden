@@ -7,7 +7,7 @@
 import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import { posix } from "node:path";
-import { changedPaths } from "./select-mutation.ts";
+import { changedEntries } from "./select-mutation.ts";
 
 export interface CiSelection {
   readonly api: boolean;
@@ -34,6 +34,7 @@ export interface PackageReads {
 export interface SelectionInput {
   readonly event: string;
   readonly paths: readonly string[];
+  readonly deletedPaths?: readonly string[];
   readonly workspace: readonly PackageReads[];
 }
 
@@ -108,16 +109,18 @@ function readersIndex(workspace: readonly PackageReads[]): Map<string, Set<strin
   return index;
 }
 
-export function selectCi({ event, paths, workspace }: SelectionInput): CiSelection {
+export function selectCi({ event, paths, deletedPaths, workspace }: SelectionInput): CiSelection {
   if (event !== "pull_request") return everything(workspace, `${event}: every job`);
-  if (paths.length === 0) return everything(workspace, "no changed paths: every job");
-  const global = paths.find((path) => RUN_EVERYTHING.some((pattern) => pattern.test(path)));
+  const deleted = new Set(deletedPaths ?? []);
+  const allPaths = [...new Set([...paths, ...deleted])];
+  if (allPaths.length === 0) return everything(workspace, "no changed paths: every job");
+  const global = allPaths.find((path) => RUN_EVERYTHING.some((pattern) => pattern.test(path)));
   if (global) return everything(workspace, `${global} changed: every job`);
 
   const names = new Set(workspace.map(({ name }) => name));
   const index = readersIndex(workspace);
   const affected = new Set<string>();
-  for (const path of paths) {
+  for (const path of allPaths) {
     const page = REVIEW_POLICY.test(path) ? "@fyrden/testing" : GENERATED_PAGES.get(path);
     if (page) {
       if (!names.has(page))
@@ -126,6 +129,8 @@ export function selectCi({ event, paths, workspace }: SelectionInput): CiSelecti
       continue;
     }
     if (STATIC_ONLY.some((pattern) => pattern.test(path))) {
+      // A deleted or renamed doc is absent from HEAD's task inputs; fail closed.
+      if (deleted.has(path)) return everything(workspace, `${path} was deleted: every job`);
       // A package whose turbo.json explicitly names a doc file still runs for it.
       const readers = index.get(path);
       if (readers) {
@@ -267,8 +272,10 @@ if (import.meta.main) {
     process.exit(2);
   }
   const workspace = workspaceReads(turboDryRun());
-  const paths = event === "pull_request" && base && head ? changedPaths(base, head) : [];
-  const selection = selectCi({ event, paths, workspace });
+  const entries = event === "pull_request" && base && head ? changedEntries(base, head) : [];
+  const paths = entries.map(({ path }) => path);
+  const deletedPaths = entries.filter(({ deleted }) => deleted).map(({ path }) => path);
+  const selection = selectCi({ event, paths, deletedPaths, workspace });
   const report = JSON.stringify(selection, null, 2);
   console.log(report);
   const lines = outputLines(selection);

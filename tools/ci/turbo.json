@@ -18,7 +18,7 @@
     },
     "test": {
       "inputs": [
-        "$TURBO_DEFAULT$",
+        "$TURBO_EXTENDS$",
         "$TURBO_ROOT$/packages/git-core/stryker/scopes.mjs",
         "$TURBO_ROOT$/apps/*/package.json",
         "$TURBO_ROOT$/packages/*/package.json",
@@ -26,16 +26,19 @@
         "$TURBO_ROOT$/apps/*/turbo.json",
         "$TURBO_ROOT$/packages/*/turbo.json",
         "$TURBO_ROOT$/tools/*/turbo.json",
+        "$TURBO_ROOT$/apps/api/src/ci/artifacts/runtime-token.ts",
+        "$TURBO_ROOT$/apps/api/wrangler.jsonc",
         "$TURBO_ROOT$/apps/api/src/runner/proto/**",
         "$TURBO_ROOT$/apps/api/test/helpers/runner-proto.ts",
         "$TURBO_ROOT$/docs/ci/compatibility.md",
+        "$TURBO_ROOT$/pnpm-lock.yaml",
         "$TURBO_ROOT$/.github/workflows/ci.yml",
         "$TURBO_ROOT$/.github/workflows/nightly.yml"
       ]
     },
     "test:coverage": {
       "inputs": [
-        "$TURBO_DEFAULT$",
+        "$TURBO_EXTENDS$",
         "$TURBO_ROOT$/packages/git-core/stryker/scopes.mjs",
         "$TURBO_ROOT$/apps/*/package.json",
         "$TURBO_ROOT$/packages/*/package.json",
@@ -43,9 +46,12 @@
         "$TURBO_ROOT$/apps/*/turbo.json",
         "$TURBO_ROOT$/packages/*/turbo.json",
         "$TURBO_ROOT$/tools/*/turbo.json",
+        "$TURBO_ROOT$/apps/api/src/ci/artifacts/runtime-token.ts",
+        "$TURBO_ROOT$/apps/api/wrangler.jsonc",
         "$TURBO_ROOT$/apps/api/src/runner/proto/**",
         "$TURBO_ROOT$/apps/api/test/helpers/runner-proto.ts",
         "$TURBO_ROOT$/docs/ci/compatibility.md",
+        "$TURBO_ROOT$/pnpm-lock.yaml",
         "$TURBO_ROOT$/.github/workflows/ci.yml",
         "$TURBO_ROOT$/.github/workflows/nightly.yml"
       ]
