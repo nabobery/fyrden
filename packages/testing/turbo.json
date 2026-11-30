@@ -9,6 +9,16 @@
     "test": {
       "inputs": [
         "$TURBO_EXTENDS$",
+        "$TURBO_ROOT$/.coderabbit.yaml",
+        "$TURBO_ROOT$/.coderabbit/**/*.md",
+        "$TURBO_ROOT$/SECURITY.md",
+        "$TURBO_ROOT$/CONTRIBUTING.md",
+        "$TURBO_ROOT$/docs/testing.md",
+        "$TURBO_ROOT$/docs/operations/backup.md",
+        "$TURBO_ROOT$/docs/operations/ci-secrets.md",
+        "$TURBO_ROOT$/docs/operations/d1-schema.md",
+        "$TURBO_ROOT$/docs/operations/limits.md",
+        "$TURBO_ROOT$/docs/operations/webhooks.md",
         "$TURBO_ROOT$/apps/*/package.json",
         "$TURBO_ROOT$/packages/*/package.json",
         "$TURBO_ROOT$/tools/*/package.json",
@@ -34,6 +44,16 @@
     "test:coverage": {
       "inputs": [
         "$TURBO_EXTENDS$",
+        "$TURBO_ROOT$/.coderabbit.yaml",
+        "$TURBO_ROOT$/.coderabbit/**/*.md",
+        "$TURBO_ROOT$/SECURITY.md",
+        "$TURBO_ROOT$/CONTRIBUTING.md",
+        "$TURBO_ROOT$/docs/testing.md",
+        "$TURBO_ROOT$/docs/operations/backup.md",
+        "$TURBO_ROOT$/docs/operations/ci-secrets.md",
+        "$TURBO_ROOT$/docs/operations/d1-schema.md",
+        "$TURBO_ROOT$/docs/operations/limits.md",
+        "$TURBO_ROOT$/docs/operations/webhooks.md",
         "$TURBO_ROOT$/apps/*/package.json",
         "$TURBO_ROOT$/packages/*/package.json",
         "$TURBO_ROOT$/tools/*/package.json",

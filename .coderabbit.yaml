@@ -1,0 +1,134 @@
+# yaml-language-server: $schema=https://docs.coderabbit.ai/schema/schema.v3.json
+version: 3
+language: "en-US"
+inheritance: false
+
+reviews:
+  behavior:
+    profile: "chill"
+    # Verified: an arbitrary positive pattern makes this an allowlist; only an
+    # exact default exclusion without `!` re-includes that file without creating
+    # an allowlist: https://docs.coderabbit.ai/pr-reviews/which-files#review-files-that-are-skipped-by-default
+    # Keep expected SQL snapshots in review: doctor/deploy consume the D1
+    # snapshots, and DO upgrade tests compare schemas against their fixtures.
+    path_filters:
+      - "!**/worker-configuration.d.ts"
+      - "!packages/sdk/src/generated.ts"
+      - "**/pnpm-lock.yaml"
+    auto_approvals:
+      enabled: false
+      allow_author_approval: false
+      override_requested_reviewers_only: true
+    status:
+      progress_updates: true
+      fail_on_error: false
+    merge_risk_instructions: >-
+      High risk: D1 migrations; Durable Object schemas, alarms, outbox and
+      storage; authorization and permissions; packages/api-contract/ops/;
+      packages/git-core pack/ref storage; CI runner isolation and secret
+      handling. Assess data loss, compatibility, recovery, concurrent actors
+      and retries using concrete changed paths and callers. Critical risk
+      includes demonstrated irreversible data loss or cross-tenant compromise.
+      Moderate risk: other runtime behavior or deployment changes with bounded,
+      recoverable impact. Low risk: tests, docs and comments when they do not
+      change operational behavior or weaken coverage. Minimal risk: mechanical
+      edits without behavior changes. Operational instructions and security
+      policy changes inherit the risk of the behavior they control.
+    security_risk_instructions: >-
+      apps/api is an internet-facing Worker. apps/web performs SSR and reaches
+      the API through the API service binding and ApiRpcContract. Review
+      packages/domain/src/authz/ and repository authorization via authorize in
+      apps/api/src/repos/directory.ts (called directly or through helpers such
+      as repoFor in apps/api/src/git/chunked/operations.ts) for tenant,
+      repository and principal isolation, including revocation across awaits.
+      User-supplied outbound URLs must use guardedFetch in
+      packages/adapters-cloudflare/src/net/. Logs use the logger and secret()
+      redaction in packages/adapters-cloudflare/src/obs/. Treat bypasses of
+      these boundaries, CI secret exposure, fork trust mistakes and runner
+      isolation failures as high risk; demonstrated cross-tenant credential
+      disclosure or execution is critical. Check token scope, encrypted secret
+      ownership, log masking and job isolation before rating security impact.
+    code_guidelines:
+      enabled: true
+      filePatterns:
+        - files: "SECURITY.md"
+          applyTo: "**"
+        - files: "CONTRIBUTING.md"
+          applyTo: "**"
+        - files: "docs/testing.md"
+          applyTo: "**/test/**,tools/ci/**,**/vitest.config.*,**/turbo.json,biome.json"
+        - files: "docs/operations/d1-schema.md"
+          applyTo: "apps/api/migrations/**,apps/api/src/do/schema/**,packages/cli/**,docs/operations/**"
+        - files: "docs/operations/webhooks.md"
+          applyTo: "apps/api/**,packages/domain/**,packages/adapters-cloudflare/**,docs/operations/**"
+        - files: "docs/operations/ci-secrets.md"
+          applyTo: "apps/api/**,apps/web/**,packages/domain/**,packages/runner-providers/**,packages/cli/**,.github/**,tools/ci/**,docs/operations/**"
+        - files: "docs/operations/limits.md"
+          applyTo: "apps/**,packages/**,docs/operations/**"
+        - files: "docs/operations/backup.md"
+          applyTo: "apps/api/**,packages/cli/**,docs/operations/**"
+  auto_review:
+    enabled: true
+    incremental_review: true
+    pause_after_reviewed_commits: 5
+    drafts: false
+    base_branches: [".*"]
+  output:
+    review_info: true
+    review_details: false
+    summary:
+      placement: "off"
+    walkthrough:
+      collapse: true
+      review_status: true
+      changed_files_summary: false
+      related_issues: false
+      related_prs: false
+    chat:
+      allow_non_org_members: false
+    metadata:
+      labels:
+        mode: "off"
+      reviewers:
+        mode: "off"
+  tools:
+    biome:
+      enabled: false
+    eslint:
+      enabled: false
+    oxc:
+      enabled: false
+    squawk:
+      enabled: false
+    languagetool:
+      enabled: false
+    markdownlint:
+      enabled: false
+    gitleaks:
+      enabled: true
+    trufflehog:
+      enabled: true
+    opengrep:
+      enabled: true
+    osvScanner:
+      enabled: true
+    actionlint:
+      enabled: true
+    zizmor:
+      enabled: true
+    shellcheck:
+      enabled: true
+    reactDoctor:
+      enabled: true
+    ast-grep:
+      enabled: true
+    github-checks:
+      enabled: true
+
+fun:
+  tone_instructions: >-
+    Be direct; skip pleasantries and Biome/TS-owned formatting, imports and
+    docstrings. Report concrete defects with file, trigger and impact only.
+    The test sleep/timer ban does not forbid justified production timers.
+  in_progress_fortune: false
+  art: false
