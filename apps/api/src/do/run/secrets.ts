@@ -302,6 +302,20 @@ export async function readEnvironment(
   if (!asked) return { ok: false, code: "unreachable", reason: "account_failed" };
   if (!asked.value.ok) return { ok: false, code: "unreachable", reason: asked.value.code };
   const { admission, secrets, vars } = asked.value.value;
+  // The protection was read before the policy: an admission that rests on no branch being
+  // protected holds only if that is still so, read again now. Otherwise nothing is opened, and the
+  // job is offered again, checked against both as they are then.
+  if (admission.kind === "admitted" && admission.byFallback && subject.kind === "branch") {
+    metrics.count("do.request", { class: "RepoDO", method: "deploymentProtection" });
+    const again = await env.REPO.getByName(repoId)
+      .deploymentProtection(subject.name)
+      .then(
+        (value) => value,
+        () => undefined,
+      );
+    if (!again) return { ok: false, code: "unreachable", reason: "repository_failed" };
+    if (again.anyProtected) return { ok: false, code: "unreachable", reason: "protection_changed" };
+  }
   if (admission.kind === "denied")
     return {
       ok: false,

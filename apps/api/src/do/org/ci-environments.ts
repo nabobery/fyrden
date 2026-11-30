@@ -57,6 +57,11 @@ export type EnvironmentAdmission =
       readonly key: string;
       readonly generation: number | null;
       readonly created: boolean;
+      /**
+       * Admitted only by GitHub's fallback for a protected-branches policy
+       * while no branch is protected: the caller reads the protection again.
+       */
+      readonly byFallback?: true;
     };
 
 export interface BranchPolicyItem {
@@ -319,11 +324,16 @@ export class AccountEnvironments {
         .toArray();
       if (!deploymentAllowed(existing.branch_policy, subject, { patterns, ...protection }))
         return ok({ kind: "denied", name: existing.name, policy: existing.branch_policy });
+      const byFallback =
+        existing.branch_policy === "protected" &&
+        subject.kind === "branch" &&
+        !protection.anyProtected;
       return ok({
         kind: "admitted",
         key: parsed.key,
         generation: existing.generation,
         created: false,
+        ...(byFallback && { byFallback: true as const }),
       });
     });
     if (answer.ok && answer.value.kind === "admitted" && answer.value.created) this.host.audited();
