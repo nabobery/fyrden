@@ -4,12 +4,16 @@ name: Operation authorization completeness
 paths:
   - "packages/api-contract/ops/**"
   - "packages/api-contract/src/**"
+  - "packages/domain/src/authz/**"
   - "apps/api/src/app.ts"
   - "apps/api/src/ops/**"
   - "apps/api/src/rest/**"
   - "apps/api/src/mcp/**"
   - "apps/api/src/routes/**"
   - "apps/api/src/rpc.ts"
+  - "apps/api/src/repos/directory.ts"
+  - "apps/api/src/git/chunked/operations.ts"
+  - "apps/api/test/authz.repo-operations.test.ts"
 mode: warning
 report: platform
 ---

@@ -3,6 +3,7 @@ id: api-authz-and-rpc
 name: API authorization and RPC
 paths:
   - "packages/api-contract/**"
+  - "packages/domain/src/authz/**"
   - "apps/api/src/**"
   - "apps/api/test/authz.repo-operations.test.ts"
   - "apps/web/**"

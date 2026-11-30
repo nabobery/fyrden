@@ -316,6 +316,10 @@ describe("CodeRabbit V3 configuration", () => {
     expect(strings(byId.get("operation-authz-completeness")?.paths)).toEqual(
       expect.arrayContaining([
         "packages/api-contract/ops/**",
+        "packages/domain/src/authz/**",
+        "apps/api/src/repos/directory.ts",
+        "apps/api/src/git/chunked/operations.ts",
+        "apps/api/test/authz.repo-operations.test.ts",
         "apps/api/src/app.ts",
         "apps/api/src/ops/**",
         "apps/api/src/rest/**",
@@ -323,6 +327,39 @@ describe("CodeRabbit V3 configuration", () => {
       ]),
     );
     expect(strings(byId.get("dependency-pinning")?.paths)).toContain("pnpm-lock.yaml");
+  });
+
+  it.each([
+    ["instructions/api-authz-and-rpc", ["packages/domain/src/authz/**"]],
+    [
+      "pre-merge-checks/migration-forward-only",
+      [
+        "apps/api/migrations/**",
+        "apps/api/src/do/schema/**",
+        "apps/api/test/fixtures/do-schemas/**",
+      ],
+    ],
+  ] as const)("keeps required review paths on %s", (document, paths) => {
+    const file = `.coderabbit/${document}.md`;
+    const { metadata } = parseFrontMatter(file, read(file));
+    expect(strings(metadata.paths)).toEqual(expect.arrayContaining([...paths]));
+  });
+
+  it("requires shuffle verification for stateful changes and keeps determinism scoped to tests and config", () => {
+    const statefulFile = ".coderabbit/instructions/stateful-do-and-migrations.md";
+    const { body } = parseFrontMatter(statefulFile, read(statefulFile));
+    expect(body).toContain("pnpm turbo run test:shuffle");
+
+    const testsFile = ".coderabbit/instructions/tests-determinism.md";
+    const { metadata } = parseFrontMatter(testsFile, read(testsFile));
+    expect(strings(metadata.paths)).toEqual([
+      "apps/**/test/**",
+      "packages/**/test/**",
+      "tools/ci/**",
+      "**/vitest.config.*",
+      "**/turbo.json",
+      "biome.json",
+    ]);
   });
 
   it("matches packages/testing/turbo.json exact doc inputs to referenced guidelines with no docs globs", () => {

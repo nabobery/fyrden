@@ -26,6 +26,8 @@ Verify idempotent retries, revocation at the owning write, and fencing across
 transfer, restore and stale actors. Check that alarms and outbox/job retries
 retain enough durable state to resume without losing or duplicating effects.
 Give a concrete interleaving and violated invariant for a concurrency finding.
+Changes to alarms, outbox or jobs require shuffle verification with
+`pnpm turbo run test:shuffle` before review, as specified in `docs/testing.md`.
 
 Use `docs/operations/d1-schema.md` and `docs/operations/backup.md` to verify
 deployment, drift detection and restore steps against the code that executes

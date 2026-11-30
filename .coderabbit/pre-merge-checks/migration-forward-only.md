@@ -4,6 +4,7 @@ name: Forward-only migrations
 paths:
   - "apps/api/migrations/**"
   - "apps/api/src/do/schema/**"
+  - "apps/api/test/fixtures/do-schemas/**"
 mode: warning
 report: platform
 ---
