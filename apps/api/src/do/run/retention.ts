@@ -1,13 +1,6 @@
-/** How long a finished run is kept when the deployment sets nothing. GitHub's default (verified, docs/plans). */
-export const DEFAULT_RETENTION_DAYS = 90;
-/**
- * The shortest retention: past the longest window a run's CI-minute
- * reservation may still settle in (a job's timeout of up to 7,200 minutes,
- * plus margins: `reservations.ts`), so no run is retired with one open.
- */
-export const MIN_RETENTION_DAYS = 7;
-/** The longest retention: GitHub's maximum for private repositories. */
-export const MAX_RETENTION_DAYS = 400;
+import { DEFAULT_RETENTION_DAYS, MAX_RETENTION_DAYS, MIN_RETENTION_DAYS } from "@fyrden/domain";
+
+export { DEFAULT_RETENTION_DAYS, MAX_RETENTION_DAYS, MIN_RETENTION_DAYS };
 
 const DAY = 24 * 60 * 60 * 1000;
 

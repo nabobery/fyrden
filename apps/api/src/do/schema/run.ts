@@ -599,4 +599,14 @@ export const runSchema: readonly DoMigration[] = [
       ALTER TABLE run_instances ADD COLUMN environment_generation INTEGER;
     `,
   },
+  {
+    version: 16,
+    // The days the run is kept after its latest attempt completed, as its trigger read them
+    // (src/do/run/spec.ts `retentionDays`); null for a run from before: the deployment's value.
+    name: "run_retention",
+    sql: `
+      ALTER TABLE runs ADD COLUMN retention_days INTEGER
+        CHECK (retention_days IS NULL OR retention_days BETWEEN 7 AND 400);
+    `,
+  },
 ];

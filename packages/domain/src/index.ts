@@ -5,6 +5,7 @@ export * from "./checks/checks.js";
 export * from "./ci/actions-access.js";
 export * from "./ci/deployment-policy.js";
 export * from "./ci/environments.js";
+export * from "./ci/retention.js";
 export * from "./ci/runner-access.js";
 export * from "./ci/secret-names.js";
 export * from "./ci/secret-precedence.js";

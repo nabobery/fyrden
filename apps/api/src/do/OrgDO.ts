@@ -36,6 +36,11 @@ import {
   ciMinuteLimits,
 } from "./org/ci-minutes.js";
 import {
+  AccountRetention,
+  type RetentionLevelsFor,
+  type RetentionSetting,
+} from "./org/ci-retention.js";
+import {
   AccountCi,
   type CiActor,
   type CiDataKeyReplaced,
@@ -56,6 +61,7 @@ import {
   type QuotaLimits,
   type StorageStatus,
 } from "./org/quotas.js";
+import { runRetentionDays } from "./run/retention.js";
 import { orgSchema } from "./schema/org.js";
 
 export interface AccountInit {
@@ -1369,6 +1375,46 @@ export class OrgDO extends MigratingDO {
   }
 
   /** The public key secrets of `scope` (`org`, a repository id or an environment's scope) are sealed for. */
+  #retentionOf: AccountRetention | undefined;
+  get #retention(): AccountRetention {
+    this.#retentionOf ??= new AccountRetention({
+      storage: this.ctx.storage,
+      env: this.env,
+      now: () => this.#now(),
+      account: () => {
+        const meta = this.#meta();
+        return meta && { id: meta.account_id, kind: meta.kind };
+      },
+      notHere: (repoId) => this.#notHere(repoId),
+      deploymentDays: () =>
+        runRetentionDays(this.env, (message) =>
+          createLogger({ op: "org.ci_retention", doClass: "OrgDO" }).warn(message),
+        ),
+      audit: (actor, action, details) => this.#audit(actor, action, details),
+      audited: () => this.#scheduleAudit(),
+    });
+    return this.#retentionOf;
+  }
+
+  /** How long runs of `scope` (`org` or a repository id) are kept. */
+  ciRetention(scope: string): Promise<CiResult<RetentionSetting>> {
+    return this.#retention.get(scope);
+  }
+
+  ciSetRetention(actor: CiActor, scope: string, days: number): Promise<CiResult<RetentionSetting>> {
+    return this.#retention.set(actor, scope, days);
+  }
+
+  ciClearRetention(actor: CiActor, scope: string): Promise<CiResult<RetentionSetting>> {
+    return this.#retention.clear(actor, scope);
+  }
+
+  /** What the organization and repository `repoId` set, for a run created now. */
+  ciRetentionFor(repoId: string): Promise<CiResult<RetentionLevelsFor>> {
+    return this.#retention.forRun(repoId);
+  }
+
+  /** The public key secrets of `scope` (`org` or a repository id) are sealed for. */
   ciPublicKey(actor: CiActor, scope: string): Promise<CiResult<{ keyId: string; key: string }>> {
     return this.#ci.publicKey(actor, scope);
   }

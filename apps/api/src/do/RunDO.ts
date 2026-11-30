@@ -95,6 +95,7 @@ import {
   type AttemptRow,
   DEFAULT_TIMEOUT_MINUTES,
   type InstanceRow,
+  keptRetentionMs,
   MAX_RUN_ATTEMPTS,
   type NodeRow,
   type OwnerRow,
@@ -581,7 +582,7 @@ export class RunDO extends MigratingDO {
       instance: (jobId) => host.engine.instance(jobId),
       erased: () => host.#erased(),
       hidden: () => host.#hidden(),
-      retentionMs: () => host.policy.retentionMs,
+      retentionMs: () => host.#retentionMs(),
       tx: (fn) => host.#tx(fn),
     });
     // A viewer's keepalive, answered by the runtime without a message for the object to handle.
@@ -636,17 +637,21 @@ export class RunDO extends MigratingDO {
     return this.engine.rows("SELECT 1 FROM run_erasure WHERE id = 1").length > 0;
   }
 
+  #retentionMs(): number {
+    return keptRetentionMs(this.engine.run(), this.policy);
+  }
+
   /**
-   * When the run's retention ends: `retentionMs` after its latest attempt
+   * When the run's retention ends: its retention after its latest attempt
    * completed; undefined while that attempt has not. Derived, never stored,
-   * so a re-run restarts it.
+   * so a re-run restarts it and a lower deployment value shortens it.
    */
   #expiresAt(): number | undefined {
     const [latest] = this.engine.rows<{ status: string; completed_at: number | null }>(
       "SELECT status, completed_at FROM run_attempts ORDER BY attempt DESC LIMIT 1",
     );
     if (latest?.status !== "completed" || latest.completed_at === null) return undefined;
-    return latest.completed_at + this.policy.retentionMs;
+    return latest.completed_at + this.#retentionMs();
   }
 
   /**
@@ -743,8 +748,8 @@ export class RunDO extends MigratingDO {
       this.engine.exec(
         `INSERT INTO runs (id, run_id, repo_id, sha, ref, event, actor_id, workflow_path,
            workflow_source, contexts, spec_digest, attempt, created_at, updated_at, trust, fork,
-           owner_id, repo_epoch)
-         VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)`,
+           owner_id, repo_epoch, retention_days)
+         VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?)`,
         spec.runId,
         spec.repoId,
         spec.sha,
@@ -761,6 +766,7 @@ export class RunDO extends MigratingDO {
         spec.fork ? 1 : 0,
         ownerId ?? null,
         repoEpoch ?? 0,
+        spec.retentionDays ?? null,
       );
       const loaded = loadModel(spec.workflow.path, spec.workflow.source);
       // Variables too large for the contexts fail the run as a workflow that does not plan does.
@@ -1061,6 +1067,7 @@ export class RunDO extends MigratingDO {
       updatedAt: run.updated_at,
       startedAt: attempt.started_at,
       completedAt: attempt.completed_at,
+      retentionDays: run.retention_days,
     };
   }
 

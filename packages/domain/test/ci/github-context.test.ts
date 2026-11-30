@@ -106,6 +106,11 @@ describe("githubContext", () => {
     });
   });
 
+  it("gives the run's retention as retention_days, as a string", () => {
+    const github = githubContext({ ...input(push("refs/heads/main")), retentionDays: 12 });
+    expect(github.retention_days).toBe("12");
+  });
+
   it("names the workflow by its path when it has no name", () => {
     expect(githubContext(input(push("refs/heads/main"))).workflow).toBe(".github/workflows/ci.yml");
   });

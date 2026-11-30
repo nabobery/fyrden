@@ -203,15 +203,36 @@ describe("the run page's actions", () => {
         graph: { run_id: RUN_ID, run_attempt: 2, jobs: [] },
         artifacts: { state: "read", body: { total_count: 0, artifacts: [], next_cursor: null } },
         canAct: true,
-        key: KEY,
+        key: {
+          rerun: `run:${RUN_ID}:2:rerun`,
+          cancel: `run:${RUN_ID}:2:cancel`,
+          approve: `run:${RUN_ID}:2:approve`,
+        },
         notice: null,
         ...more,
       },
       actionData,
     );
 
+  it("keeps a cancel confirmation key tied to the attempt being confirmed", () => {
+    const html = draw(
+      {
+        run: run({ status: "queued", conclusion: null }),
+        key: {
+          rerun: `run:${RUN_ID}:2:rerun`,
+          cancel: `run:${RUN_ID}:2:cancel`,
+          approve: `run:${RUN_ID}:2:approve`,
+        },
+      },
+      { confirm: true, attempt: 1 },
+    );
+    expect(html).toContain(`name="key" value="run:${RUN_ID}:1:cancel"`);
+    expect(html).not.toContain(`name="key" value="run:${RUN_ID}:2:cancel"`);
+  });
+
   it("draws the actions a writer may take, and none for a reader or a past attempt", () => {
     expect(draw({})).toContain("Re-run all jobs");
+    expect(draw({})).toContain(`name="key" value="run:${RUN_ID}:2:rerun"`);
     expect(draw({ canAct: false })).not.toContain("Re-run all jobs");
     expect(draw({ attempt: 1 })).not.toContain("Re-run all jobs");
     const waiting = draw({
@@ -224,6 +245,9 @@ describe("the run page's actions", () => {
     expect(waiting).toContain("Approve and run");
     expect(waiting).toContain('href="/acme/web/pull/4/files"');
     expect(waiting).toContain("Cancel run");
+    expect(waiting).toContain(`name="key" value="run:${RUN_ID}:2:approve"`);
+    expect(waiting).toContain(`name="key" value="run:${RUN_ID}:2:cancel"`);
+    expect(waiting).not.toContain(`name="key" value="run:${RUN_ID}:2:rerun"`);
   });
 
   it("confirms a cancel for the attempt it was asked for, not a newer one", () => {
@@ -237,5 +261,136 @@ describe("the run page's actions", () => {
     const confirm = html.slice(html.indexOf('role="alert"'));
     expect(confirm).toContain('name="attempt" value="2"');
     expect(confirm).not.toContain('name="attempt" value="3"');
+  });
+});
+
+describe("run action intents across reloads", () => {
+  it("keeps keys for the same run and attempt, separates actions, and renews them for a new attempt", async () => {
+    let current = run();
+    const { context } = fakeApi((request) => {
+      const path = new URL(request.url).pathname;
+      if (path === API) return json(current);
+      if (path === `${API}/graph`)
+        return json({ run_id: RUN_ID, run_attempt: current.run_attempt, jobs: [] });
+      if (path === `${API}/artifacts`)
+        return json({ total_count: 0, artifacts: [], next_cursor: null });
+      return json({ id: "rep_1", owner: "acme", name: "web", permissions: { push: true } });
+    });
+    const load = () =>
+      loader({
+        request: new Request(`${ORIGIN}${PAGE}`),
+        context,
+        params: { owner: "acme", repo: "web", run_id: RUN_ID },
+      } as never);
+    const first = await load();
+    const reloaded = await load();
+    expect(reloaded.key).toEqual(first.key);
+    expect(new Set(Object.values(first.key)).size).toBe(3);
+    current = run({ run_attempt: 3 });
+    expect((await load()).key).not.toEqual(first.key);
+    current = run({ id: "01JD0000000000000000000001" });
+    expect((await load()).key).not.toEqual(first.key);
+  });
+
+  it("resends the same intent key after a reload while the first re-run is pending", async () => {
+    const started = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    let posts = 0;
+    let current = run();
+    const { context, calls } = fakeApi(async (request) => {
+      const path = new URL(request.url).pathname;
+      if (request.method === "POST") {
+        const sent = ++posts;
+        if (sent === 1) {
+          started.resolve();
+          await release.promise;
+        }
+        if (sent === 2) return json({ status: 409, code: "idempotency_key_in_use" }, 409);
+        return json({ run_attempt: current.run_attempt + 1 }, 201);
+      }
+      if (path === API) return json(current);
+      if (path === `${API}/graph`)
+        return json({ run_id: RUN_ID, run_attempt: current.run_attempt, jobs: [] });
+      if (path === `${API}/artifacts`)
+        return json({ total_count: 0, artifacts: [], next_cursor: null });
+      return json({ id: "rep_1", owner: "acme", name: "web", permissions: { push: true } });
+    });
+    const load = () =>
+      loader({
+        request: new Request(`${ORIGIN}${PAGE}`),
+        context,
+        params: { owner: "acme", repo: "web", run_id: RUN_ID },
+      } as never);
+    const firstPage = await load();
+    const first = post(context, { intent: "rerun", key: firstPage.key.rerun, attempt: "2" });
+    await started.promise;
+    const reloaded = await load();
+    try {
+      const pending = (await post(context, {
+        intent: "rerun",
+        key: reloaded.key.rerun,
+        attempt: "2",
+      })) as Response;
+      expect(pending.headers.get("Location")).toBe(`${PAGE}?pending=1`);
+      const writes = calls.filter((request) => request.method === "POST");
+      expect(writes.map((request) => request.headers.get("Idempotency-Key"))).toEqual([
+        firstPage.key.rerun,
+        firstPage.key.rerun,
+      ]);
+    } finally {
+      release.resolve();
+      await first;
+    }
+    expect(((await first) as Response).headers.get("Location")).toBe(`${PAGE}?rerun=1`);
+    current = run({ run_attempt: 3 });
+    const next = await load();
+    expect(next.key.rerun).not.toBe(firstPage.key.rerun);
+    const again = (await post(context, {
+      intent: "rerun",
+      key: next.key.rerun,
+      attempt: "3",
+    })) as Response;
+    expect(again.headers.get("Location")).toBe(`${PAGE}?rerun=1`);
+    const last = calls.filter((request) => request.method === "POST").at(-1);
+    expect(last?.headers.get("Idempotency-Key")).toBe(next.key.rerun);
+    expect(await last?.json()).toEqual({ attempt: 3 });
+  });
+  it("keeps an unknown server outcome under the same key instead of bypassing replay protection", async () => {
+    let posts = 0;
+    const { context, calls } = fakeApi((request) => {
+      const path = new URL(request.url).pathname;
+      if (request.method === "POST") {
+        posts++;
+        return posts === 1
+          ? json({ status: 500, code: "internal_error" }, 500)
+          : json({ status: 409, code: "idempotent_outcome_unknown" }, 409);
+      }
+      if (path === API) return json(run());
+      if (path === `${API}/graph`) return json({ run_id: RUN_ID, run_attempt: 2, jobs: [] });
+      if (path === `${API}/artifacts`)
+        return json({ total_count: 0, artifacts: [], next_cursor: null });
+      return json({ id: "rep_1", owner: "acme", name: "web", permissions: { push: true } });
+    });
+    const load = () =>
+      loader({
+        request: new Request(`${ORIGIN}${PAGE}`),
+        context,
+        params: { owner: "acme", repo: "web", run_id: RUN_ID },
+      } as never);
+    const first = await load();
+    expect(
+      await post(context, { intent: "rerun", key: first.key.rerun, attempt: "2" }),
+    ).toHaveProperty("error");
+    const reloaded = await load();
+    expect(await post(context, { intent: "rerun", key: reloaded.key.rerun, attempt: "2" })).toEqual(
+      {
+        error: runActionError(409, "idempotent_outcome_unknown"),
+      },
+    );
+    expect(
+      calls
+        .filter((request) => request.method === "POST")
+        .map((request) => request.headers.get("Idempotency-Key")),
+    ).toEqual([first.key.rerun, first.key.rerun]);
   });
 });

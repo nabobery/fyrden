@@ -6,7 +6,7 @@ import {
   type SliceResult,
 } from "@fyrden/adapters-cloudflare/git";
 import type { Logger } from "@fyrden/adapters-cloudflare/obs";
-import type { RepoRole } from "@fyrden/domain";
+import { effectiveRetentionDays, type RepoRole } from "@fyrden/domain";
 import {
   type ChangedPaths,
   type ContextEvent,
@@ -405,8 +405,8 @@ class InvalidSpec extends Error {
 }
 
 /** The account's object answered, and holds no such repository (it let it go, or never held it). */
-class VariablesRefused extends Error {
-  override name = "VariablesRefused";
+class AccountRefused extends Error {
+  override name = "AccountRefused";
 }
 
 /**
@@ -505,6 +505,8 @@ export interface CiTriggersDeps {
   readonly registrar: RunRegistrar;
   /** The deployment's public origin, if it has one. */
   readonly origin: () => string | null;
+  /** The deployment's run retention in days now (`FYRDEN_CI_RUN_RETENTION_DAYS`). */
+  readonly deploymentRetentionDays: () => number;
   readonly log: () => Logger;
 }
 
@@ -1039,8 +1041,10 @@ export class CiTriggers {
       if (moved) return moved;
       // A dispatch is trusted: its variables, or busy when the account's object cannot answer.
       let vars: Record<string, string>;
+      let retentionDays: number;
       try {
         vars = await transient(() => this.readVariables(names.ownerId));
+        retentionDays = await transient(() => this.readRetention(names.ownerId));
       } catch (error) {
         // A transfer that began during the read explains a refusal (the former owner let the
         // repository go) or a failure alike: the conflict, never busy. Nothing moving: busy.
@@ -1063,6 +1067,7 @@ export class CiTriggers {
           runId,
           runNumber,
           event: { kind: "workflow_dispatch", ref: ref.name, sha, inputs: checked.eventInputs },
+          retentionDays,
         });
       const build = (runId: string, runNumber: number): RunSpec => {
         // Measured with the run's own github context: its id and number are known here.
@@ -1081,6 +1086,7 @@ export class CiTriggers {
           inputs: checked.inputs,
           ...snapshotVariables(vars, github, checked.inputs),
           github,
+          retentionDays,
         };
       };
       const tooLarge: DispatchAnswer = {
@@ -1381,15 +1387,32 @@ export class CiTriggers {
   /**
    * The variables a trusted run of this repository gets now, from its
    * account's object, so no run starts without them. Throws
-   * {@link VariablesRefused} when the account answers that it does not hold
+   * {@link AccountRefused} when the account answers that it does not hold
    * the repository (a transfer moving it, or landed), and any other error
    * when the object cannot answer.
    * @internal
    */
   async readVariables(ownerId: string): Promise<Record<string, string>> {
     const answer = await this.boundTo().ORG.getByName(ownerId).ciVariablesFor(this.deps.repoId());
-    if (!answer.ok) throw new VariablesRefused(`the account answered no variables: ${answer.code}`);
+    if (!answer.ok) throw new AccountRefused(`the account answered no variables: ${answer.code}`);
     return answer.value;
+  }
+
+  /**
+   * The days a run of this repository created now is kept: the repository's
+   * and organization's values from its account's object, clamped to the
+   * deployment's. Read for every run, untrusted ones too (unlike variables).
+   * Throws {@link AccountRefused} as {@link readVariables} does, and any
+   * other error when the object cannot answer.
+   * @internal
+   */
+  async readRetention(ownerId: string): Promise<number> {
+    const answer = await this.boundTo().ORG.getByName(ownerId).ciRetentionFor(this.deps.repoId());
+    if (!answer.ok) throw new AccountRefused(`the account answered no retention: ${answer.code}`);
+    return effectiveRetentionDays({
+      deployment: this.deps.deploymentRetentionDays(),
+      ...answer.value,
+    });
   }
 
   /**
@@ -1568,6 +1591,7 @@ class Evaluation {
   readonly #standing = new Map<string, ContributorStanding>();
   /** The trusted runs' variables, read once per evaluation (see `#variables`). */
   #vars: Readonly<Record<string, string>> | undefined;
+  #retention: number | undefined;
 
   constructor(
     triggers: CiTriggers,
@@ -2248,9 +2272,12 @@ class Evaluation {
     if ("kind" in names) return names;
     const read = await this.#unlessUnreachable(async () => {
       try {
-        return { vars: await this.#variables(pass, names) };
+        return {
+          vars: await this.#variables(pass, names),
+          retentionDays: await this.#retentionDays(names),
+        };
       } catch (error) {
-        if (error instanceof VariablesRefused) return { refused: true as const };
+        if (error instanceof AccountRefused) return { refused: true as const };
         throw error;
       }
     });
@@ -2264,6 +2291,7 @@ class Evaluation {
       names,
       held ? { workflowBlob: file.oid, action: this.#facts<PullFacts>().action } : undefined,
       read.vars,
+      read.retentionDays,
     );
     let spec: RunSpec;
     try {
@@ -2486,6 +2514,7 @@ class Evaluation {
     names: Names,
     approval: RunSpec["approval"],
     vars: Readonly<Record<string, string>>,
+    retentionDays: number,
   ): Promise<(runId: string, runNumber: number) => RunSpec> {
     const resolved = this.#resolved as Resolved;
     const repoId = this.#t.repo.repoId();
@@ -2506,6 +2535,7 @@ class Evaluation {
         runId,
         runNumber,
         event,
+        retentionDays,
       };
       return githubContext(input);
     };
@@ -2525,6 +2555,7 @@ class Evaluation {
         ...(approval && { approval }),
         ...snapshotVariables(vars, github, undefined),
         github,
+        retentionDays,
       };
     };
   }
@@ -2544,6 +2575,11 @@ class Evaluation {
     if (runTrust(pass.kind, this.#fork(pass)) !== "trusted") return {};
     this.#vars ??= await this.#t.readVariables(names.ownerId);
     return this.#vars;
+  }
+
+  async #retentionDays(names: Names): Promise<number> {
+    this.#retention ??= await this.#t.readRetention(names.ownerId);
+    return this.#retention;
   }
 
   async #contextEvent(reader: ObjectReader, pass: Pass, names: Names): Promise<ContextEvent> {

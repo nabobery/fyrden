@@ -88,6 +88,14 @@ import {
   updateEnvironmentVariableOperation,
 } from "../ci/environment-ops.js";
 import {
+  deleteOrgRetentionOperation,
+  deleteRepoRetentionOperation,
+  getOrgRetentionOperation,
+  getRepoRetentionOperation,
+  setOrgRetentionOperation,
+  setRepoRetentionOperation,
+} from "../ci/retention-ops.js";
+import {
   addOrgSecretRepoOperation,
   addOrgVariableRepoOperation,
   createOrgVariableOperation,
@@ -687,6 +695,12 @@ export const handlers: Handlers = {
   "orgs.actions.variables.get": getOrgVariableOperation,
   "orgs.actions.variables.update": updateOrgVariableOperation,
   "orgs.actions.variables.delete": deleteOrgVariableOperation,
+  "repos.actions.retention.get": getRepoRetentionOperation,
+  "repos.actions.retention.set": setRepoRetentionOperation,
+  "repos.actions.retention.delete": deleteRepoRetentionOperation,
+  "orgs.actions.retention.get": getOrgRetentionOperation,
+  "orgs.actions.retention.set": setOrgRetentionOperation,
+  "orgs.actions.retention.delete": deleteOrgRetentionOperation,
   "orgs.actions.variables.repos.list": listOrgVariableReposOperation,
   "orgs.actions.variables.repos.set": setOrgVariableReposOperation,
   "orgs.actions.variables.repos.add": addOrgVariableRepoOperation,

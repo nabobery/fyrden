@@ -129,6 +129,7 @@ describe("a run's report", () => {
       updatedAt: T0,
       startedAt: null,
       completedAt: null,
+      retentionDays: null,
     });
   });
 

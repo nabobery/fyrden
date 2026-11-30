@@ -761,6 +761,7 @@ describe("the snapshot", () => {
               moved.state = (await transferTo(f, org.login)).body.state;
               return env.ORG.getByName(name).ciVariablesFor(repoId);
             },
+            ciRetentionFor: (repoId: string) => env.ORG.getByName(name).ciRetentionFor(repoId),
           }),
         } as unknown as DurableObjectNamespace<OrgDO>,
       };
@@ -1149,6 +1150,7 @@ function countingOrg(asked: string[], failures = 0, refusals = 0) {
         }
         return env.ORG.getByName(name).ciVariablesFor(repoId);
       },
+      ciRetentionFor: (repoId: string) => env.ORG.getByName(name).ciRetentionFor(repoId),
     }),
   } as unknown as DurableObjectNamespace<OrgDO>;
 }

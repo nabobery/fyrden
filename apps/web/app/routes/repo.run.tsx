@@ -88,7 +88,11 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
     graph,
     artifacts,
     canAct: repo.permissions?.push === true,
-    key: crypto.randomUUID(),
+    key: {
+      rerun: runKeyFor(run.id, attempt, "rerun"),
+      cancel: runKeyFor(run.id, attempt, "cancel"),
+      approve: runKeyFor(run.id, attempt, "approve"),
+    },
     notice: noticeOf(url.searchParams),
   };
 }
@@ -103,7 +107,11 @@ function noticeOf(query: URLSearchParams): string | null {
 }
 
 const INTENTS: readonly RunIntent[] = ["rerun", "cancel", "approve"];
-const KEY = /^[0-9a-f-]{36}$/;
+function runKeyFor(runId: string, attempt: number, intent: RunIntent): string {
+  return `run:${runId}:${attempt}:${intent}`;
+}
+
+const KEY = /^(?:[0-9a-f-]{36}|run:[0-9A-HJKMNP-TV-Z]{26}:[1-9][0-9]?:(?:rerun|cancel|approve))$/;
 
 export async function action({ request, context, params }: Route.ActionArgs) {
   assertSameOrigin(request);
@@ -140,7 +148,7 @@ function RunActions({
 }: {
   run: Run;
   attempt: number;
-  runKey: string;
+  runKey: Record<RunIntent, string>;
   owner: string;
   repo: string;
 }) {
@@ -167,7 +175,11 @@ function RunActions({
   ) => (
     <Form method="post" key={intent} onSubmit={onSubmit}>
       <input type="hidden" name="intent" value={intent} />
-      <input type="hidden" name="key" value={runKey} />
+      <input
+        type="hidden"
+        name="key"
+        value={asked === attempt ? runKey[intent] : runKeyFor(run.id, asked, intent)}
+      />
       <input type="hidden" name="attempt" value={asked} />
       {more &&
         Object.entries(more).map(([name, value]) => (

@@ -43,6 +43,19 @@ Rotating the master key encrypts each account's data key again under the
 new master key. The secrets themselves are not encrypted again, and no one
 needs to set their secrets again.
 
+For a local drill under `wrangler dev`, use freshly generated throwaway keys,
+a scratch API config and a dedicated state directory. Pass that directory as
+`--persist-to` to every `wrangler dev` start and to any other Wrangler command
+that writes local data, so the drill never touches your usual
+`.wrangler/state`. When supplying `CI_SECRETS_KEY_NEXT` or
+`CI_SECRETS_KEYS_RETIRED` through an env file, list each supplied name in
+that copy's `secrets.required`; unlisted names do not reach the local Worker
+(measured in [#90](https://github.com/nabobery/fyrden/issues/90)). Write a
+secret under the old key first. After setting `_NEXT`, check that a sweep
+reports `rewrapped` greater than 0 before trusting zero `remaining` counts;
+later confirming sweeps can report zero moved. Delete the scratch config,
+env files and that state directory afterwards.
+
 1. Make a new key and keep it: `openssl rand -base64 32`.
 2. Add the new key to `CI_SECRETS_KEYS_RETIRED` (base64 keys, one per
    line; keep any lines already there). A key is identified by its bytes,
