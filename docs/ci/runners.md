@@ -222,7 +222,7 @@ repository before workflows use it.
 `FYRDEN_CI_FORGE_ACTIONS=off` stops new bindings only. A pair already bound to this forge stays bound,
 and still resolves here or fails, until a repository administrator clears the binding. To keep every
 short form on github.com through the upgrade that turns resolution on, set it `off` in
-`apps/api/wrangler.jsonc` before deploying. `fyrden deploy --ci-forge-actions off` applies to that
+`apps/api/wrangler.jsonc` before deploying, and clear any binding already made to this forge. `fyrden deploy --ci-forge-actions off` applies to that
 deploy only.
 
 `GET /repos/{owner}/{repo}/actions/action-bindings` lists a repository's bindings. A repository
