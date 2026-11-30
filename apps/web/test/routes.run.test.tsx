@@ -230,6 +230,7 @@ describe("drawing a run", () => {
       attempt: 2,
       graph: graph(),
       canAct: true,
+      key: { rerun: "run-key", cancel: "cancel-key", approve: "approve-key" },
       artifacts: { state: "read", body: { total_count: 0, artifacts: [], next_cursor: null } },
       ...more,
     });
@@ -545,6 +546,7 @@ describe("a run's artifacts", () => {
       attempt: 2,
       graph: graph(),
       canAct: true,
+      key: { rerun: "run-key", cancel: "cancel-key", approve: "approve-key" },
       artifacts,
       ...more,
     });
