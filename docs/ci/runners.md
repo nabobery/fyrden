@@ -212,16 +212,18 @@ credential that steps never see.
 
 While new bindings are on, the first offer of a trusted run's job that uses a pair under the run's own
 account handle binds the pair for that repository: to the repository on this forge it resolved to, or
-to github.com. A job binds only the pairs its reservation was priced for, so a job queued while new
-bindings were off goes to github.com for them and binds nothing. Later runs of the repository follow
-the binding. A local repository created or shared later with the same name does not change a pair
+to github.com. A job binds an unbound pair only when its current reservation priced it, so a job
+reserved while new bindings were off sends such pairs to github.com and binds nothing (a later
+reservation of the same job may price them). A pair already bound is decided by its binding, and fails
+if it is bound to this forge but unpriced. Later runs of the repository follow the binding. A local repository created or shared later with the same name does not change a pair
 already bound to github.com, and other repositories' bindings never affect it. Share an action
 repository before workflows use it.
 
 `FYRDEN_CI_FORGE_ACTIONS=off` stops new bindings only. A pair already bound to this forge stays bound,
 and still resolves here or fails, until a repository administrator clears the binding. To keep every
 short form on github.com through the upgrade that turns resolution on, set it `off` in
-`apps/api/wrangler.jsonc` (or pass `fyrden deploy --ci-forge-actions off`) before deploying.
+`apps/api/wrangler.jsonc` before deploying. `fyrden deploy --ci-forge-actions off` applies to that
+deploy only.
 
 `GET /repos/{owner}/{repo}/actions/action-bindings` lists a repository's bindings. A repository
 administrator clears one with `DELETE /repos/{owner}/{repo}/actions/action-bindings/{action_owner}/{action_repo}`,
@@ -292,7 +294,8 @@ Name a forge action by its full commit (`owner/repo@<40 hex digits>`). Anyone wh
 action repository can move a tag or a branch. A full commit also costs least: an uncached fetch by full
 commit made 3 requests to the forge, by tag 4, and by a full ref such as `refs/heads/topic` 8, and a
 cached full commit made none (measured 2026-11-30 with both pinned runners). A job's reservation is
-charged for each forge pair and ref it may fetch, at the cost of the costliest form.
+charged for each forge pair and ref its own steps name at 8 requests, the largest single fetch
+measured; references nested in composite actions are fetched separately and not charged.
 
 ### Forms Fyrden refuses
 
