@@ -62,6 +62,7 @@ export default [
   route(":owner/:repo/settings", "routes/repo.settings.tsx"),
   // Edit pages end in /edit: matching ignores case, so `…/actions/:name` would
   // send a secret named NEW to the new page.
+  route(":owner/:repo/settings/actions", "routes/ci.retention.tsx", { id: "repo.actions" }),
   route(":owner/:repo/settings/secrets/actions", "routes/ci.secrets.tsx", { id: "repo.secrets" }),
   route(":owner/:repo/settings/secrets/actions/new", "routes/ci.secret.tsx", {
     id: "repo.secret.new",
@@ -82,6 +83,7 @@ export default [
   route("settings/orgs/:org/runners", "routes/org.runners.tsx"),
   route("settings/orgs/:org/runners/new", "routes/org.runner-new.tsx"),
   route("settings/orgs/:org/runners/:id", "routes/org.runner.tsx"),
+  route("settings/orgs/:org/actions", "routes/ci.retention.tsx", { id: "org.actions" }),
   route("settings/orgs/:org/secrets/actions", "routes/ci.secrets.tsx", { id: "org.secrets" }),
   route("settings/orgs/:org/secrets/actions/new", "routes/ci.secret.tsx", {
     id: "org.secret.new",

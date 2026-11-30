@@ -56,6 +56,11 @@ CREATE TABLE ci_repo_epochs (
         repo_id TEXT PRIMARY KEY,
         epoch INTEGER NOT NULL
       ) STRICT;
+CREATE TABLE ci_retention (
+        scope TEXT PRIMARY KEY,
+        days INTEGER NOT NULL CHECK (days BETWEEN 7 AND 400),
+        updated_at INTEGER NOT NULL
+      ) STRICT;
 CREATE TABLE ci_secret_repos (
         name TEXT NOT NULL,
         repo_id TEXT NOT NULL,

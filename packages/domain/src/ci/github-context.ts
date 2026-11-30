@@ -92,6 +92,8 @@ export interface GithubContextInput {
   readonly runId: string;
   readonly runNumber: number;
   readonly event: ContextEvent;
+  /** The days the run is kept (`retention_days`); absent: the default retention. */
+  readonly retentionDays?: number;
 }
 
 export interface GithubContext {
@@ -119,7 +121,7 @@ export interface GithubContext {
   readonly retention_days: string;
 }
 
-/** How long run logs are kept, in days. */
+/** How long run logs are kept, in days, when the run names none. */
 const RETENTION_DAYS = "90";
 
 /** The `github` context for a run of `input.workflow` on `input.event`. */
@@ -229,7 +231,8 @@ export function githubContext(input: GithubContextInput): GithubContext {
     run_number: String(input.runNumber),
     server_url: input.serverUrl,
     api_url: input.apiUrl,
-    retention_days: RETENTION_DAYS,
+    retention_days:
+      input.retentionDays === undefined ? RETENTION_DAYS : String(input.retentionDays),
   };
 }
 

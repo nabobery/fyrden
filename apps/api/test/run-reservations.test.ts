@@ -347,6 +347,7 @@ describe("a job queued before its run reserved", () => {
         "ci_artifact_aborts",
       ])
         r.engine.exec(`DROP TABLE ${table}`);
+      r.engine.exec("ALTER TABLE runs DROP COLUMN retention_days");
       r.engine.exec("ALTER TABLE runs DROP COLUMN next_artifact");
       for (const column of ["runtime_iat", "runtime_exp", "runtime_kid", "token_reserve"])
         r.engine.exec(`ALTER TABLE ci_tasks DROP COLUMN ${column}`);

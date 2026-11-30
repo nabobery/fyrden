@@ -152,7 +152,7 @@ export type UsersTokensListOutput = {
 export type UsersTokensCreateInput = {
   type?: "pat" | "git";
   /** Permissions it is limited to (and what they imply). Empty: your token's. */
-  scopes?: ("instance:admin" | "instance:read" | "repos:create" | "members:read" | "members:write" | "starring:read" | "starring:write" | "watching:read" | "watching:write" | "notifications:read" | "notifications:write" | "ssh_signing_keys:read" | "ssh_signing_keys:write" | "tokens:read" | "tokens:write" | "agents:read" | "agents:write" | "grants:read" | "grants:write" | "self_hosted_runners:read" | "self_hosted_runners:write" | "secrets:read" | "secrets:write" | "variables:read" | "variables:write" | "environments:read" | "environments:write" | "organization_secrets:read" | "organization_secrets:write" | "organization_variables:read" | "organization_variables:write" | "metadata:read" | "contents:read" | "contents:write" | "pull_requests:read" | "pull_requests:write" | "issues:read" | "issues:write" | "administration:read" | "administration:write" | "repository_hooks:read" | "repository_hooks:write" | "statuses:read" | "statuses:write" | "actions:read" | "actions:write")[];
+  scopes?: ("instance:admin" | "instance:read" | "repos:create" | "members:read" | "members:write" | "starring:read" | "starring:write" | "watching:read" | "watching:write" | "notifications:read" | "notifications:write" | "ssh_signing_keys:read" | "ssh_signing_keys:write" | "tokens:read" | "tokens:write" | "agents:read" | "agents:write" | "grants:read" | "grants:write" | "self_hosted_runners:read" | "self_hosted_runners:write" | "secrets:read" | "secrets:write" | "variables:read" | "variables:write" | "environments:read" | "environments:write" | "organization_secrets:read" | "organization_secrets:write" | "organization_variables:read" | "organization_variables:write" | "organization_administration:read" | "organization_administration:write" | "metadata:read" | "contents:read" | "contents:write" | "pull_requests:read" | "pull_requests:write" | "issues:read" | "issues:write" | "administration:read" | "administration:write" | "repository_hooks:read" | "repository_hooks:write" | "statuses:read" | "statuses:write" | "actions:read" | "actions:write")[];
   expires_in_days?: number;
 };
 
@@ -217,7 +217,7 @@ export type AdminTokensCreateInput = {
   user_id: string;
   type?: "pat" | "git";
   /** Permissions the token is limited to (and what they imply). Empty: the user's full rights. */
-  scopes?: ("instance:admin" | "instance:read" | "repos:create" | "members:read" | "members:write" | "starring:read" | "starring:write" | "watching:read" | "watching:write" | "notifications:read" | "notifications:write" | "ssh_signing_keys:read" | "ssh_signing_keys:write" | "tokens:read" | "tokens:write" | "agents:read" | "agents:write" | "grants:read" | "grants:write" | "self_hosted_runners:read" | "self_hosted_runners:write" | "secrets:read" | "secrets:write" | "variables:read" | "variables:write" | "environments:read" | "environments:write" | "organization_secrets:read" | "organization_secrets:write" | "organization_variables:read" | "organization_variables:write" | "metadata:read" | "contents:read" | "contents:write" | "pull_requests:read" | "pull_requests:write" | "issues:read" | "issues:write" | "administration:read" | "administration:write" | "repository_hooks:read" | "repository_hooks:write" | "statuses:read" | "statuses:write" | "actions:read" | "actions:write")[];
+  scopes?: ("instance:admin" | "instance:read" | "repos:create" | "members:read" | "members:write" | "starring:read" | "starring:write" | "watching:read" | "watching:write" | "notifications:read" | "notifications:write" | "ssh_signing_keys:read" | "ssh_signing_keys:write" | "tokens:read" | "tokens:write" | "agents:read" | "agents:write" | "grants:read" | "grants:write" | "self_hosted_runners:read" | "self_hosted_runners:write" | "secrets:read" | "secrets:write" | "variables:read" | "variables:write" | "environments:read" | "environments:write" | "organization_secrets:read" | "organization_secrets:write" | "organization_variables:read" | "organization_variables:write" | "organization_administration:read" | "organization_administration:write" | "metadata:read" | "contents:read" | "contents:write" | "pull_requests:read" | "pull_requests:write" | "issues:read" | "issues:write" | "administration:read" | "administration:write" | "repository_hooks:read" | "repository_hooks:write" | "statuses:read" | "statuses:write" | "actions:read" | "actions:write")[];
   expires_in_days?: number;
 };
 
@@ -373,7 +373,7 @@ export type AgentsTokensCreateInput = {
   agent: string;
   type?: "pat" | "git";
   /** Permissions the token is limited to (and what they imply), within your token's. Empty: your token's (for an unrestricted token, the agent's full rights, capped by its owner's). */
-  scopes?: ("instance:admin" | "instance:read" | "repos:create" | "members:read" | "members:write" | "starring:read" | "starring:write" | "watching:read" | "watching:write" | "notifications:read" | "notifications:write" | "ssh_signing_keys:read" | "ssh_signing_keys:write" | "tokens:read" | "tokens:write" | "agents:read" | "agents:write" | "grants:read" | "grants:write" | "self_hosted_runners:read" | "self_hosted_runners:write" | "secrets:read" | "secrets:write" | "variables:read" | "variables:write" | "environments:read" | "environments:write" | "organization_secrets:read" | "organization_secrets:write" | "organization_variables:read" | "organization_variables:write" | "metadata:read" | "contents:read" | "contents:write" | "pull_requests:read" | "pull_requests:write" | "issues:read" | "issues:write" | "administration:read" | "administration:write" | "repository_hooks:read" | "repository_hooks:write" | "statuses:read" | "statuses:write" | "actions:read" | "actions:write")[];
+  scopes?: ("instance:admin" | "instance:read" | "repos:create" | "members:read" | "members:write" | "starring:read" | "starring:write" | "watching:read" | "watching:write" | "notifications:read" | "notifications:write" | "ssh_signing_keys:read" | "ssh_signing_keys:write" | "tokens:read" | "tokens:write" | "agents:read" | "agents:write" | "grants:read" | "grants:write" | "self_hosted_runners:read" | "self_hosted_runners:write" | "secrets:read" | "secrets:write" | "variables:read" | "variables:write" | "environments:read" | "environments:write" | "organization_secrets:read" | "organization_secrets:write" | "organization_variables:read" | "organization_variables:write" | "organization_administration:read" | "organization_administration:write" | "metadata:read" | "contents:read" | "contents:write" | "pull_requests:read" | "pull_requests:write" | "issues:read" | "issues:write" | "administration:read" | "administration:write" | "repository_hooks:read" | "repository_hooks:write" | "statuses:read" | "statuses:write" | "actions:read" | "actions:write")[];
   expires_in_days?: number;
 };
 
@@ -441,7 +441,7 @@ export type GrantsCreateInput = {
   /** The agent's handle. */
   agent: string;
   /** Permissions the agent may use for you (and what they imply). */
-  scopes: ("instance:admin" | "instance:read" | "repos:create" | "members:read" | "members:write" | "starring:read" | "starring:write" | "watching:read" | "watching:write" | "notifications:read" | "notifications:write" | "ssh_signing_keys:read" | "ssh_signing_keys:write" | "tokens:read" | "tokens:write" | "agents:read" | "agents:write" | "grants:read" | "grants:write" | "self_hosted_runners:read" | "self_hosted_runners:write" | "secrets:read" | "secrets:write" | "variables:read" | "variables:write" | "environments:read" | "environments:write" | "organization_secrets:read" | "organization_secrets:write" | "organization_variables:read" | "organization_variables:write" | "metadata:read" | "contents:read" | "contents:write" | "pull_requests:read" | "pull_requests:write" | "issues:read" | "issues:write" | "administration:read" | "administration:write" | "repository_hooks:read" | "repository_hooks:write" | "statuses:read" | "statuses:write" | "actions:read" | "actions:write")[];
+  scopes: ("instance:admin" | "instance:read" | "repos:create" | "members:read" | "members:write" | "starring:read" | "starring:write" | "watching:read" | "watching:write" | "notifications:read" | "notifications:write" | "ssh_signing_keys:read" | "ssh_signing_keys:write" | "tokens:read" | "tokens:write" | "agents:read" | "agents:write" | "grants:read" | "grants:write" | "self_hosted_runners:read" | "self_hosted_runners:write" | "secrets:read" | "secrets:write" | "variables:read" | "variables:write" | "environments:read" | "environments:write" | "organization_secrets:read" | "organization_secrets:write" | "organization_variables:read" | "organization_variables:write" | "organization_administration:read" | "organization_administration:write" | "metadata:read" | "contents:read" | "contents:write" | "pull_requests:read" | "pull_requests:write" | "issues:read" | "issues:write" | "administration:read" | "administration:write" | "repository_hooks:read" | "repository_hooks:write" | "statuses:read" | "statuses:write" | "actions:read" | "actions:write")[];
   /** `owner/name` of each repository it is limited to; every one you can reach when absent. */
   repositories?: string[];
   expires_in_days?: number;
@@ -2873,6 +2873,84 @@ export type OrgsActionsVariablesReposRemoveInput = {
 
 /** Output of `orgs.actions.variables.repos.remove`. */
 export type OrgsActionsVariablesReposRemoveOutput = null;
+
+/** Input of `repos.actions.retention.get`: Get artifact and log retention settings for a repository. */
+export type ReposActionsRetentionGetInput = {
+  /** The owner's handle. */
+  owner: string;
+  /** The repository's name. */
+  repo: string;
+};
+
+/** Output of `repos.actions.retention.get`. */
+export type ReposActionsRetentionGetOutput = {
+  /** The days a run created now is kept after its latest attempt completed: this level's value, clamped to the levels above it, or theirs when it sets none. */
+  days: number;
+  /** The most this level may set now. */
+  maximum_allowed_days: number;
+  /** Fyrden: true when this level sets no value and `days` is the levels' above (the organization's, then the deployment's). */
+  inherited: boolean;
+};
+
+/** Input of `repos.actions.retention.set`: Set artifact and log retention settings for a repository. */
+export type ReposActionsRetentionSetInput = {
+  /** The owner's handle. */
+  owner: string;
+  /** The repository's name. */
+  repo: string;
+  /** Whole days, from 7 to `maximum_allowed_days` (at most 400). */
+  days: number;
+};
+
+/** Output of `repos.actions.retention.set`. */
+export type ReposActionsRetentionSetOutput = null;
+
+/** Input of `repos.actions.retention.delete`: Clear artifact and log retention settings for a repository. */
+export type ReposActionsRetentionDeleteInput = {
+  /** The owner's handle. */
+  owner: string;
+  /** The repository's name. */
+  repo: string;
+};
+
+/** Output of `repos.actions.retention.delete`. */
+export type ReposActionsRetentionDeleteOutput = null;
+
+/** Input of `orgs.actions.retention.get`: Get artifact and log retention settings for an organization. */
+export type OrgsActionsRetentionGetInput = {
+  /** The organization's handle. */
+  org: string;
+};
+
+/** Output of `orgs.actions.retention.get`. */
+export type OrgsActionsRetentionGetOutput = {
+  /** The days a run created now is kept after its latest attempt completed: this level's value, clamped to the levels above it, or theirs when it sets none. */
+  days: number;
+  /** The most this level may set now. */
+  maximum_allowed_days: number;
+  /** Fyrden: true when this level sets no value and `days` is the levels' above (the organization's, then the deployment's). */
+  inherited: boolean;
+};
+
+/** Input of `orgs.actions.retention.set`: Set artifact and log retention settings for an organization. */
+export type OrgsActionsRetentionSetInput = {
+  /** The organization's handle. */
+  org: string;
+  /** Whole days, from 7 to `maximum_allowed_days` (at most 400). */
+  days: number;
+};
+
+/** Output of `orgs.actions.retention.set`. */
+export type OrgsActionsRetentionSetOutput = null;
+
+/** Input of `orgs.actions.retention.delete`: Clear artifact and log retention settings for an organization. */
+export type OrgsActionsRetentionDeleteInput = {
+  /** The organization's handle. */
+  org: string;
+};
+
+/** Output of `orgs.actions.retention.delete`. */
+export type OrgsActionsRetentionDeleteOutput = null;
 
 /** Input of `admin.ci.secrets.rewrap`: Wrap CI data keys with the current key. */
 export type AdminCiSecretsRewrapInput = {
@@ -11039,6 +11117,12 @@ export const OPERATIONS = {
   "orgs.actions.variables.repos.set": { method: "PUT", path: "/orgs/{org}/actions/variables/{name}/repositories", pathParams: ["org","name"], idempotent: true, noContent: [204] },
   "orgs.actions.variables.repos.add": { method: "PUT", path: "/orgs/{org}/actions/variables/{name}/repositories/{repository_id}", pathParams: ["org","name","repository_id"], idempotent: true, noContent: [204] },
   "orgs.actions.variables.repos.remove": { method: "DELETE", path: "/orgs/{org}/actions/variables/{name}/repositories/{repository_id}", pathParams: ["org","name","repository_id"], idempotent: true, noContent: [204] },
+  "repos.actions.retention.get": { method: "GET", path: "/repos/{owner}/{repo}/actions/permissions/artifact-and-log-retention", pathParams: ["owner","repo"], idempotent: false },
+  "repos.actions.retention.set": { method: "PUT", path: "/repos/{owner}/{repo}/actions/permissions/artifact-and-log-retention", pathParams: ["owner","repo"], idempotent: true, noContent: [204] },
+  "repos.actions.retention.delete": { method: "DELETE", path: "/repos/{owner}/{repo}/actions/permissions/artifact-and-log-retention", pathParams: ["owner","repo"], idempotent: true, noContent: [204] },
+  "orgs.actions.retention.get": { method: "GET", path: "/orgs/{org}/actions/permissions/artifact-and-log-retention", pathParams: ["org"], idempotent: false },
+  "orgs.actions.retention.set": { method: "PUT", path: "/orgs/{org}/actions/permissions/artifact-and-log-retention", pathParams: ["org"], idempotent: true, noContent: [204] },
+  "orgs.actions.retention.delete": { method: "DELETE", path: "/orgs/{org}/actions/permissions/artifact-and-log-retention", pathParams: ["org"], idempotent: true, noContent: [204] },
   "admin.ci.secrets.rewrap": { method: "POST", path: "/admin/ci/secrets/rewrap", pathParams: [], idempotent: true },
   "admin.ci.data_key.get": { method: "GET", path: "/admin/accounts/{account}/ci/data-key", pathParams: ["account"], idempotent: false },
   "admin.ci.data_key.replace": { method: "POST", path: "/admin/accounts/{account}/ci/data-key/replace", pathParams: ["account"], idempotent: true },
@@ -11467,6 +11551,18 @@ export interface Operations {
   "orgs.actions.variables.repos.add": { input: OrgsActionsVariablesReposAddInput; output: OrgsActionsVariablesReposAddOutput };
   /** Remove selected repository from an organization variable. Removes a repository from an organization variable's list. Only for visibility `selected`: otherwise 409 `visibility_not_selected`. Organization owners only. A user's namespace has none: its handle answers 404 `not_an_org`. */
   "orgs.actions.variables.repos.remove": { input: OrgsActionsVariablesReposRemoveInput; output: OrgsActionsVariablesReposRemoveOutput };
+  /** Get artifact and log retention settings for a repository. How long the repository's runs are kept. Repository administrators only. */
+  "repos.actions.retention.get": { input: ReposActionsRetentionGetInput; output: ReposActionsRetentionGetOutput };
+  /** Set artifact and log retention settings for a repository. Sets how long the repository's runs are kept, at most the organization's value (or the deployment's). A value applies to runs created after it is set: a run keeps the value it was created under, and the deployment's `FYRDEN_CI_RUN_RETENTION_DAYS` caps every run, whenever it changes. A value above a ceiling lowered since is kept and clamped where it is used. 422 `invalid_retention`, naming the maximum, below 7 or above `maximum_allowed_days` (GitHub allows 1 to 90 days for public repositories; Fyrden's range is the same for every repository). A value that is not a whole number is 422 `invalid_input`. Repository administrators only. */
+  "repos.actions.retention.set": { input: ReposActionsRetentionSetInput; output: ReposActionsRetentionSetOutput };
+  /** Clear artifact and log retention settings for a repository. Fyrden (GitHub has no such endpoint): clears the repository's value, so its new runs take the organization's (or the deployment's) again. Clearing none answers 204 too. Repository administrators only. */
+  "repos.actions.retention.delete": { input: ReposActionsRetentionDeleteInput; output: ReposActionsRetentionDeleteOutput };
+  /** Get artifact and log retention settings for an organization. How long the organization's runs are kept, where its repositories set none. Organization owners only. A user's namespace has no account-wide value: its handle answers 404 `not_an_org`. */
+  "orgs.actions.retention.get": { input: OrgsActionsRetentionGetInput; output: OrgsActionsRetentionGetOutput };
+  /** Set artifact and log retention settings for an organization. Sets how long the organization's runs are kept, at most the deployment's value; it is also the most each of its repositories may set. A value applies to runs created after it is set: a run keeps the value it was created under, and the deployment's `FYRDEN_CI_RUN_RETENTION_DAYS` caps every run, whenever it changes. A value above a ceiling lowered since is kept and clamped where it is used. 422 `invalid_retention`, naming the maximum, below 7 or above `maximum_allowed_days` (GitHub allows 1 to 90 days for public repositories; Fyrden's range is the same for every repository). A value that is not a whole number is 422 `invalid_input`. Organization owners only. A user's namespace has no account-wide value: its handle answers 404 `not_an_org`. */
+  "orgs.actions.retention.set": { input: OrgsActionsRetentionSetInput; output: OrgsActionsRetentionSetOutput };
+  /** Clear artifact and log retention settings for an organization. Fyrden (GitHub has no such endpoint): clears the organization's value, so its new runs take the deployment's again. Clearing none answers 204 too. Organization owners only. A user's namespace has no account-wide value: its handle answers 404 `not_an_org`. */
+  "orgs.actions.retention.delete": { input: OrgsActionsRetentionDeleteInput; output: OrgsActionsRetentionDeleteOutput };
   /** Wrap CI data keys with the current key. Fyrden: wraps again, with the current CI master key (`CI_SECRETS_KEY_NEXT` while a rotation is under way, else `CI_SECRETS_KEY`), every account's data keys wrapped with another, a batch of accounts at a time (call again with `cursor` until `next_cursor` is null). Secrets are not encrypted again. `remaining` counts data keys still under another key that open, `unreadable` those whose master key is gone, both for this call's accounts only: add them up over a whole sweep, and sweep again until the sum of `remaining` is 0. 503 `ci_key_unavailable` while the key is missing or misconfigured. Instance administrators only. */
   "admin.ci.secrets.rewrap": { input: AdminCiSecretsRewrapInput; output: AdminCiSecretsRewrapOutput };
   /** Get an account's CI data key status. Fyrden: the account's id and newest CI data key generation (null before any secret was set), how many Actions secrets it holds, and how many of them do not open (their generation was replaced, or its master key is gone). `unreadable` lists the first 100 of those by scope (`org` or a repository id) and name; `unreadable_truncated` is true when there are more. Never a value or a key. A suspended account is found. Instance administrators only. */

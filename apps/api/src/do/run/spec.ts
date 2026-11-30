@@ -1,5 +1,5 @@
 import { isUlid } from "@fyrden/adapters-cloudflare/git";
-import { isFullSha, principalTypeOf } from "@fyrden/domain";
+import { isFullSha, MAX_RETENTION_DAYS, MIN_RETENTION_DAYS, principalTypeOf } from "@fyrden/domain";
 import { MAX_WORKFLOW_BYTES } from "@fyrden/domain/ci";
 
 /*
@@ -43,6 +43,13 @@ export interface RunSpec {
    * pass `MAX_RUN_CONTEXTS_BYTES` with them: the run fails at creation.
    */
   readonly varsError?: VarsError;
+  /**
+   * The days the run is kept after its latest attempt completed, as its
+   * repository, organization and deployment set them when the trigger built
+   * the spec (the deployment's value caps it again whenever it changes).
+   * Absent on a spec built before runs kept one: the deployment's value applies.
+   */
+  readonly retentionDays?: number;
 }
 
 export type VarsError = "variables_too_large";
@@ -115,6 +122,15 @@ export function validateRunSpec(spec: RunSpec): string {
   if (typeof source !== "string" || utf8.encode(source).length > MAX_WORKFLOW_BYTES)
     fail(`workflow source must be a string of at most ${MAX_WORKFLOW_BYTES} bytes`);
   if (spec.varsError !== undefined && spec.varsError !== "variables_too_large") fail("varsError");
+  if (
+    spec.retentionDays !== undefined &&
+    !(
+      Number.isSafeInteger(spec.retentionDays) &&
+      spec.retentionDays >= MIN_RETENTION_DAYS &&
+      spec.retentionDays <= MAX_RETENTION_DAYS
+    )
+  )
+    fail("retentionDays");
   const contexts = contextsJson(spec.github, spec.inputs, spec.vars);
   if (utf8.encode(contexts).length > MAX_RUN_CONTEXTS_BYTES)
     fail(`contexts exceed ${MAX_RUN_CONTEXTS_BYTES} bytes`);
@@ -138,6 +154,8 @@ export async function specDigest(spec: RunSpec, contexts: string): Promise<strin
     spec.approval ?? null,
     // Only when set, so a spec without one keeps the digest it had before the field existed.
     ...(spec.varsError ? [spec.varsError] : []),
+    // Tagged, so that it is told apart from a variables error in the same place.
+    ...(spec.retentionDays === undefined ? [] : [{ retentionDays: spec.retentionDays }]),
   ]);
   const hash = await crypto.subtle.digest("SHA-256", utf8.encode(canonical));
   return [...new Uint8Array(hash)].map((b) => b.toString(16).padStart(2, "0")).join("");

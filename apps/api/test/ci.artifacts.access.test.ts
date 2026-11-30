@@ -149,6 +149,31 @@ describe("an artifact past its expiry", () => {
     expect(capped).toMatchObject({ ok: true, expiresAt: T0 + DAY });
   });
 
+  it("is no later than its run's retention, under the deployment's artifact retention", async () => {
+    const { runId, caller } = await artifactRun(undefined, undefined, { retentionDays: 7 });
+    const created = await runStub(runId).artifactCreate(caller, {
+      name: "kept",
+      version: 7,
+      expiresAt: T0 + 30 * DAY,
+    });
+    expect(created).toMatchObject({ ok: true, expiresAt: T0 + 7 * DAY });
+    const unset = await runStub(runId).artifactCreate(caller, { name: "default", version: 7 });
+    expect(unset).toMatchObject({ ok: true, expiresAt: T0 + 7 * DAY });
+    const shorter = await runStub(runId).artifactCreate(caller, {
+      name: "shorter",
+      version: 7,
+      expiresAt: T0 + 3 * DAY,
+    });
+    expect(shorter).toMatchObject({ ok: true, expiresAt: T0 + 3 * DAY });
+    ciVariableOverrides.FYRDEN_CI_ARTIFACT_RETENTION_DAYS = "2";
+    const capped = await runStub(runId).artifactCreate(caller, {
+      name: "capped",
+      version: 7,
+      expiresAt: T0 + 5 * DAY,
+    });
+    expect(capped).toMatchObject({ ok: true, expiresAt: T0 + 2 * DAY });
+  });
+
   it("reached while a sign or a GET waits for its grant is refused", async () => {
     const { runId, caller } = await artifactRun();
     const day = testDay(21);

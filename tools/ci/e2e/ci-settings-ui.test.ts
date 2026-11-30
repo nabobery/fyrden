@@ -414,6 +414,30 @@ describe("organization secrets and variables", () => {
     await accessible("repository variables with the organization's");
   });
 
+  it("sets the organization's retention, which caps its repositories' and refuses one past it", async () => {
+    await visit(page, `${stack.origin}/${org}/web/settings/actions`);
+    await see(page.getByLabel("Days")).toHaveAttribute("max", "90");
+    // Lowered after the page was read: the field allows more than the API now does.
+    await ok("PUT", `/orgs/${org}/actions/permissions/artifact-and-log-retention`, { days: 20 });
+    await page.getByLabel("Days").fill("30");
+    await page.getByRole("button", { name: "Save retention" }).click();
+    await see(page.getByRole("alert")).toContainText("from 7 to 20");
+    await see(page.getByLabel("Days")).toHaveValue("30");
+    await see(page.getByLabel("Days")).toHaveAttribute("aria-invalid", "true");
+    await accessible("repository Actions settings, refused");
+
+    await visit(page, `${orgSettings()}/actions`);
+    await see(page.getByRole("heading", { name: "Artifact and log retention" })).toBeVisible();
+    await page.getByLabel("Days").fill("30");
+    await page.getByRole("button", { name: "Save retention" }).click();
+    await see(page.getByRole("status")).toHaveText("Saved: new runs are kept 30 days.");
+    await accessible("organization Actions settings");
+    await visit(page, `${stack.origin}/${org}/web/settings/actions`);
+    await see(page.getByLabel("Days")).toHaveValue("30");
+    await see(page.getByLabel("Days")).toHaveAttribute("max", "30");
+    await see(page.getByText("This is the organization's value.")).toBeVisible();
+  });
+
   it("gives a member no organization pages, and a repository's admin only its own", async () => {
     const token = await userToken("cy");
     await ok("PUT", `/orgs/${org}/memberships/cy`, { role: "member" });
@@ -434,6 +458,48 @@ describe("organization secrets and variables", () => {
     } finally {
       await close(theirs);
     }
+  });
+});
+
+describe("run retention", () => {
+  it("sets the repository's from its Actions settings, with and without JavaScript, and clears it", async () => {
+    await visit(page, `${settings()}`);
+    const nav = page.getByRole("navigation", { name: "Repository settings" });
+    await nav.getByRole("link", { name: "Actions" }).click();
+    await see(page.getByRole("heading", { name: "Artifact and log retention" })).toBeVisible();
+    await see(page.getByLabel("Days")).toHaveValue("90");
+    await accessible("repository Actions settings");
+    await page.getByLabel("Days").fill("14");
+    await page.getByRole("button", { name: "Save retention" }).click();
+    await see(page.getByRole("status")).toHaveText("Saved: new runs are kept 14 days.");
+    const saved = await ok<{ days: number; inherited: boolean }>(
+      "GET",
+      `/repos/${handle}/${name}/actions/permissions/artifact-and-log-retention`,
+    );
+    expect(saved).toMatchObject({ days: 14, inherited: false });
+
+    const plain = await withoutScript();
+    try {
+      await plain.goto(`${settings()}/actions`);
+      await plain.getByLabel("Days").fill("21");
+      await plain.getByRole("button", { name: "Save retention" }).click();
+      await see(plain.getByRole("status")).toHaveText("Saved: new runs are kept 21 days.");
+    } finally {
+      await close(plain);
+    }
+
+    await visit(page, `${settings()}/actions`);
+    await page.getByLabel("Days").fill("30");
+    await page.getByRole("button", { name: "Save retention" }).click();
+    await see(page.getByRole("status")).toHaveText("Saved: new runs are kept 30 days.");
+    // The same page, not reloaded, with the field edited again before clearing.
+    await page.getByLabel("Days").fill("33");
+    await page.getByRole("button", { name: "Use the deployment's value" }).click();
+    await see(page.getByRole("status")).toHaveText(
+      "Cleared: new runs take the inherited retention.",
+    );
+    await see(page.getByLabel("Days")).toHaveValue("90");
+    await accessible("repository Actions settings, inherited");
   });
 });
 

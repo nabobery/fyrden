@@ -22,6 +22,7 @@ import orgV11 from "./fixtures/do-schemas/OrgDO/v11.sql?raw";
 import orgV12 from "./fixtures/do-schemas/OrgDO/v12.sql?raw";
 import orgV13 from "./fixtures/do-schemas/OrgDO/v13.sql?raw";
 import orgV14 from "./fixtures/do-schemas/OrgDO/v14.sql?raw";
+import orgV15 from "./fixtures/do-schemas/OrgDO/v15.sql?raw";
 
 const versions: Record<number, string> = {
   0: orgV0,
@@ -35,6 +36,7 @@ const versions: Record<number, string> = {
   12: orgV12,
   13: orgV13,
   14: orgV14,
+  15: orgV15,
 };
 
 describe("OrgDO schema", () => {
