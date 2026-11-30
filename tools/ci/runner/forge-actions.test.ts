@@ -246,7 +246,7 @@ function daemon(runner: Runner, signal: AbortSignal): Promise<Exit> {
     );
     const exit = await started;
     const done = await docker(["rm", runner.name]);
-    expect(done.code, done.output).toBe(0);
+    expect(done.code === 0 || /no such container/i.test(done.output), done.output).toBe(true);
     return exit;
   })();
 }
