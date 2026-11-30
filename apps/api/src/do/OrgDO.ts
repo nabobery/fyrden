@@ -4,7 +4,7 @@ import {
   createMetrics,
   measureInvocation,
 } from "@fyrden/adapters-cloudflare/obs";
-import type { RepoVisibility } from "@fyrden/domain";
+import type { BranchPolicy, RepoVisibility } from "@fyrden/domain";
 import {
   atLeast,
   GITHUB_DEFAULT_LABELS,
@@ -23,6 +23,11 @@ import { ciEnv } from "../ci/budget.js";
 import { MigratingDO } from "./base/MigratingDO.js";
 import { Outbox } from "./base/outbox.js";
 import {
+  AccountEnvironments,
+  type BranchPolicyItem,
+  type EnvironmentItem,
+} from "./org/ci-environments.js";
+import {
   CiMinutes,
   type CiMinutesAnswer,
   type CiMinutesRequest,
@@ -34,6 +39,7 @@ import {
   type CiActor,
   type CiDataKeyReplaced,
   type CiDataKeyStatus,
+  type CiHost,
   type CiKind,
   type CiPage,
   type CiRepoViewItem,
@@ -1264,7 +1270,12 @@ export class OrgDO extends MigratingDO {
 
   #ciOf: AccountCi | undefined;
   get #ci(): AccountCi {
-    this.#ciOf ??= new AccountCi({
+    this.#ciOf ??= new AccountCi(this.#ciHost());
+    return this.#ciOf;
+  }
+
+  #ciHost(): CiHost {
+    return {
       storage: this.ctx.storage,
       env: this.env,
       now: () => this.#now(),
@@ -1287,11 +1298,76 @@ export class OrgDO extends MigratingDO {
         }[point];
         await hook?.(this);
       },
-    });
-    return this.#ciOf;
+    };
   }
 
-  /** The public key secrets of `scope` (`org` or a repository id) are sealed for. */
+  #environmentsOf: AccountEnvironments | undefined;
+  get #environments(): AccountEnvironments {
+    this.#environmentsOf ??= new AccountEnvironments(this.#ciHost());
+    return this.#environmentsOf;
+  }
+
+  /** A page of repository `repoId`'s deployment environments by name (`page` from 1). */
+  ciEnvironments(repoId: string, page: number, perPage: number): CiResult<CiPage<EnvironmentItem>> {
+    return this.#environments.list(repoId, page, perPage);
+  }
+
+  ciEnvironment(repoId: string, name: string): CiResult<EnvironmentItem> {
+    return this.#environments.get(repoId, name);
+  }
+
+  ciPutEnvironment(
+    actor: CiActor,
+    repoId: string,
+    name: string,
+    branchPolicy: BranchPolicy | undefined,
+  ): CiResult<{ created: boolean; environment: EnvironmentItem }> {
+    return this.#environments.put(actor, repoId, name, branchPolicy);
+  }
+
+  /** Deletes an environment with its branch and tag name patterns, secrets and variables. */
+  ciDeleteEnvironment(actor: CiActor, repoId: string, name: string): CiResult<null> {
+    return this.#environments.remove(actor, repoId, name);
+  }
+
+  ciBranchPolicies(
+    repoId: string,
+    name: string,
+    page: number,
+    perPage: number,
+  ): CiResult<CiPage<BranchPolicyItem>> {
+    return this.#environments.policies(repoId, name, page, perPage);
+  }
+
+  ciBranchPolicy(repoId: string, name: string, id: number): CiResult<BranchPolicyItem> {
+    return this.#environments.policy(repoId, name, id);
+  }
+
+  ciCreateBranchPolicy(
+    actor: CiActor,
+    repoId: string,
+    name: string,
+    pattern: string,
+    kind: "branch" | "tag",
+  ): CiResult<BranchPolicyItem> {
+    return this.#environments.createPolicy(actor, repoId, name, pattern, kind);
+  }
+
+  ciUpdateBranchPolicy(
+    actor: CiActor,
+    repoId: string,
+    name: string,
+    id: number,
+    pattern: string,
+  ): CiResult<BranchPolicyItem> {
+    return this.#environments.updatePolicy(actor, repoId, name, id, pattern);
+  }
+
+  ciDeleteBranchPolicy(actor: CiActor, repoId: string, name: string, id: number): CiResult<null> {
+    return this.#environments.removePolicy(actor, repoId, name, id);
+  }
+
+  /** The public key secrets of `scope` (`org`, a repository id or an environment's scope) are sealed for. */
   ciPublicKey(actor: CiActor, scope: string): Promise<CiResult<{ keyId: string; key: string }>> {
     return this.#ci.publicKey(actor, scope);
   }

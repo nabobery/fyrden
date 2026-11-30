@@ -40,6 +40,14 @@ import type { DoMigration } from "@fyrden/adapters-cloudflare/migrations";
  *   organization entry with visibility `selected` reaches. A repository's
  *   CI epoch changes when it leaves, arrives or is deleted, so a write
  *   prepared before then is refused at its commit.
+ * - `ci_environments`, `ci_environment_generations`, `ci_environment_refs`
+ *   (v14): a repository's deployment environments, keyed by their name
+ *   without case, and the branch and tag name patterns of those whose
+ *   policy is `custom`. An environment's secrets and variables are in
+ *   `ci_secrets` and `ci_variables` under scope `env:<repo_id>:<name_key>`.
+ *   Its `generation`, drawn from the account's counter and never reused,
+ *   changes when it is deleted and made again, so a write prepared
+ *   against the one it read is refused at its commit.
  * - `pending_audit`: audit rows of access changes, written in the change's
  *   transaction and delivered to the directory's `audit_log` (then
  *   deleted); the alarm retries what could not be delivered.
@@ -371,6 +379,34 @@ export const orgSchema: readonly DoMigration[] = [
     sql: `
       ALTER TABLE ci_data_keys ADD COLUMN replaced_at INTEGER;
       ALTER TABLE ci_data_keys ADD COLUMN replaced_by INTEGER;
+    `,
+  },
+  {
+    version: 14,
+    name: "ci_environments",
+    sql: `
+      CREATE TABLE ci_environments (
+        repo_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        name_key TEXT NOT NULL,
+        generation INTEGER NOT NULL UNIQUE CHECK (generation >= 1),
+        branch_policy TEXT NOT NULL CHECK (branch_policy IN ('all', 'protected', 'custom')),
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (repo_id, name_key)
+      ) STRICT;
+      CREATE TABLE ci_environment_generations (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        last INTEGER NOT NULL
+      ) STRICT;
+      CREATE TABLE ci_environment_refs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        repo_id TEXT NOT NULL,
+        name_key TEXT NOT NULL,
+        pattern TEXT NOT NULL,
+        kind TEXT NOT NULL CHECK (kind IN ('branch', 'tag')),
+        UNIQUE (repo_id, name_key, kind, pattern)
+      ) STRICT;
     `,
   },
 ];

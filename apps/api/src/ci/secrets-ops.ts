@@ -51,13 +51,13 @@ import { ciSecretKeys } from "./envelope.js";
 
 const ORG = "org";
 
-function settled<T>(result: CiResult<T>): T {
+export function settled<T>(result: CiResult<T>): T {
   if (!result.ok) throw new OperationError(result.status, result.code, result.error);
   return result.value;
 }
 
 const iso = (ms: number) => new Date(ms).toISOString();
-const actorOf = (ctx: OpContext) => ({
+export const actorOf = (ctx: OpContext) => ({
   principalId: ctx.auth.principalId,
   requestId: ctx.requestId,
 });
@@ -71,7 +71,7 @@ export const ciScopeHooks: { afterAuthorize?: () => Promise<void> } = {};
  * `settledRepo`): a transfer under way, or one started across it, answers
  * 409 `repo_transferring`; an owner changed since, 404.
  */
-async function repoScope(
+export async function repoScope(
   ctx: OpContext,
   owner: string,
   repo: string,
@@ -101,18 +101,18 @@ async function orgScope(ctx: OpContext, handle: string, permission: Permission) 
 }
 
 /** After a write: its audit row goes to the directory now (the alarm retries otherwise). */
-function deliverAudit(ctx: OpContext, stub: { deliverAudit(): Promise<void> }) {
+export function deliverAudit(ctx: OpContext, stub: { deliverAudit(): Promise<void> }) {
   ctx.waitUntil(stub.deliverAudit());
 }
 
-const secretOut = (s: CiSecretItem) => ({
+export const secretOut = (s: CiSecretItem) => ({
   name: s.name,
   created_at: iso(s.createdAt),
   updated_at: iso(s.updatedAt),
   ...(s.unreadable && { unreadable: true }),
 });
 
-const variableOut = (
+export const variableOut = (
   v: Pick<CiVariableItem, "name" | "createdAt" | "updatedAt"> & { value?: string },
 ) => ({
   name: v.name,

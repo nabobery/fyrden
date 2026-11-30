@@ -25,6 +25,9 @@ import {
   ciName,
   ciValueBytes,
   MAX_CI_VALUE_BYTES,
+  MAX_ENVIRONMENT_SECRETS,
+  MAX_ENVIRONMENT_VARIABLES,
+  MAX_ENVIRONMENT_VARIABLES_BYTES,
   MAX_ORG_SECRETS,
   MAX_ORG_VARIABLES,
   MAX_REPO_SECRETS,
@@ -49,8 +52,17 @@ import {
 } from "../../ci/envelope.js";
 import { openSealedBox } from "../../ci/sealed-box.js";
 import { fromBase64 } from "../../crypto/bytes.js";
+import {
+  environmentNotFound,
+  environmentRow,
+  forgetEnvironments,
+  parseEnvironmentScope,
+} from "./ci-environments.js";
 
-/** The scope of an organization's own secrets and variables; any other scope is a repository id. */
+/**
+ * The scope of an organization's own secrets and variables; any other scope
+ * is an environment's (`environmentScope`) or a repository id.
+ */
 export const ORG_SCOPE = "org";
 
 /** An organization entry as a repository's view lists it. */
@@ -176,6 +188,7 @@ const KINDS = {
     repos: "ci_secret_repos",
     maxOrg: MAX_ORG_SECRETS,
     maxRepo: MAX_REPO_SECRETS,
+    maxEnvironment: MAX_ENVIRONMENT_SECRETS,
     noun: "secret",
   },
   variable: {
@@ -183,6 +196,7 @@ const KINDS = {
     repos: "ci_variable_repos",
     maxOrg: MAX_ORG_VARIABLES,
     maxRepo: MAX_REPO_VARIABLES,
+    maxEnvironment: MAX_ENVIRONMENT_VARIABLES,
     noun: "variable",
   },
 } as const;
@@ -217,6 +231,11 @@ const NO_DATA_KEY = fail(
 );
 const NOT_AN_ORG = fail(404, "not_an_org", "The account is not an organization.");
 const REPO_GONE = fail(404, "repo_not_found", "The repository is not this account's any more.");
+const ENVIRONMENT_CHANGED = fail(
+  409,
+  "environment_changed",
+  "The environment was deleted and made again while the change was being made; send it again.",
+);
 const REPO_CHANGED = fail(
   409,
   "repository_changed",
@@ -333,6 +352,8 @@ export class AccountCi {
     actor: CiActor,
     scope: string,
   ): Promise<CiResult<{ keyId: string; key: string }>> {
+    const missing = this.#environmentRefusal(scope);
+    if (missing) return missing;
     const account = this.host.account();
     if (!account) return fail(404, "not_recorded", "The account has no records yet.");
     const refused = this.#scopeRefusal(account, scope);
@@ -638,6 +659,8 @@ export class AccountCi {
     readonly visibility?: OrgVisibility;
     readonly selectedRepoIds?: readonly string[];
   }): Promise<CiResult<{ created: boolean }>> {
+    const missing = this.#environmentRefusal(input.scope);
+    if (missing) return missing;
     const account = this.host.account();
     if (!account) return fail(404, "not_recorded", "The account has no records yet.");
     const refused = this.#scopeRefusal(account, input.scope);
@@ -730,6 +753,8 @@ export class AccountCi {
     page: number,
     perPage: number,
   ): Promise<CiResult<CiPage<CiSecretItem>>> {
+    const missing = this.#environmentRefusal(scope);
+    if (missing) return missing;
     const account = this.host.account();
     if (!account) return ok({ total: 0, items: [] });
     const refused = this.#scopeRefusal(account, scope);
@@ -748,6 +773,8 @@ export class AccountCi {
   }
 
   async secret(scope: string, name: string): Promise<CiResult<CiSecretItem>> {
+    const missing = this.#environmentRefusal(scope);
+    if (missing) return missing;
     const account = this.host.account();
     const stored = ciName("secret", name);
     if (!account || !stored) return notFound("secret", name);
@@ -849,6 +876,8 @@ export class AccountCi {
   }
 
   remove(actor: CiActor, kind: CiKind, scope: string, name: string): CiResult<null> {
+    const missing = this.#environmentRefusal(scope);
+    if (missing) return missing;
     const account = this.host.account();
     const stored = ciName(kind, name);
     if (!account || !stored) return notFound(kind, name);
@@ -879,6 +908,8 @@ export class AccountCi {
     readonly visibility?: OrgVisibility;
     readonly selectedRepoIds?: readonly string[];
   }): Promise<CiResult<null>> {
+    const missing = this.#environmentRefusal(input.scope);
+    if (missing) return missing;
     const account = this.host.account();
     if (!account) return fail(404, "not_recorded", "The account has no records yet.");
     const refused = this.#scopeRefusal(account, input.scope);
@@ -901,6 +932,8 @@ export class AccountCi {
         return fail(409, "variable_exists", `The variable ${name} exists already.`);
       const full = this.#full("variable", input.scope);
       if (full) return full;
+      const over = this.#environmentBudget(input.scope, name, input.value);
+      if (over) return over;
       const now = this.host.now();
       this.#sql.exec(
         `INSERT INTO ci_variables (scope, name, value, visibility, created_at, updated_at)
@@ -932,6 +965,8 @@ export class AccountCi {
     readonly visibility?: OrgVisibility;
     readonly selectedRepoIds?: readonly string[];
   }): Promise<CiResult<null>> {
+    const missing = this.#environmentRefusal(input.scope);
+    if (missing) return missing;
     const account = this.host.account();
     const name = ciName("variable", input.name);
     if (!account || !name) return notFound("variable", input.name);
@@ -962,6 +997,10 @@ export class AccountCi {
       const moved = this.#fenceFailure(epochs);
       if (moved) return moved;
       if (!this.#exists("variable", input.scope, name)) return notFound("variable", name);
+      if (input.value !== undefined) {
+        const over = this.#environmentBudget(input.scope, name, input.value);
+        if (over) return over;
+      }
       if (listOnly) {
         // Still selected: another request may have changed its visibility meanwhile.
         const entry = this.#orgEntry("variable", name);
@@ -992,6 +1031,8 @@ export class AccountCi {
   }
 
   variables(scope: string, page: number, perPage: number): CiResult<CiPage<CiVariableItem>> {
+    const missing = this.#environmentRefusal(scope);
+    if (missing) return missing;
     const account = this.host.account();
     if (!account) return ok({ total: 0, items: [] });
     const refused = this.#scopeRefusal(account, scope);
@@ -1009,6 +1050,8 @@ export class AccountCi {
   }
 
   variable(scope: string, name: string): CiResult<CiVariableItem> {
+    const missing = this.#environmentRefusal(scope);
+    if (missing) return missing;
     const account = this.host.account();
     const stored = ciName("variable", name);
     if (!account || !stored) return notFound("variable", name);
@@ -1318,10 +1361,11 @@ export class AccountCi {
 
   /**
    * In a transaction: repository `repoId` left the account (moved away or
-   * deleted). Its secrets and variables go, it leaves every list, and its
+   * deleted). Its secrets, variables and environments (with theirs) go, it leaves every list, and its
    * CI epoch moves, so a write prepared before is refused.
    */
   forgetRepo(repoId: string): void {
+    forgetEnvironments(this.#sql, repoId);
     for (const t of Object.values(KINDS)) {
       this.#sql.exec(`DELETE FROM ${t.rows} WHERE scope = ?`, repoId);
       this.#sql.exec(`DELETE FROM ${t.repos} WHERE repo_id = ?`, repoId);
@@ -1338,9 +1382,26 @@ export class AccountCi {
     );
   }
 
+  /**
+   * Why an environment scope is not served: its repository gone, or no such
+   * environment. Checked before the account's record, which a repository's
+   * environment does not need to exist.
+   */
+  #environmentRefusal(scope: string): CiFailure | undefined {
+    const env = parseEnvironmentScope(scope);
+    if (!env) return undefined;
+    if (this.host.notHere(env.repoId)) return REPO_GONE;
+    return environmentRow(this.#sql, env.repoId, env.key)
+      ? undefined
+      : environmentNotFound(env.key);
+  }
+
   #scopeRefusal(account: { readonly kind: "org" | "user" }, scope: string): CiFailure | undefined {
     if (scope === ORG_SCOPE) return account.kind === "org" ? undefined : NOT_AN_ORG;
-    return this.host.notHere(scope) ? REPO_GONE : undefined;
+    const env = parseEnvironmentScope(scope);
+    if (this.host.notHere(env?.repoId ?? scope)) return REPO_GONE;
+    if (env && !environmentRow(this.#sql, env.repoId, env.key)) return environmentNotFound(env.key);
+    return undefined;
   }
 
   /** The CI epochs a write depends on: its repository's (a repository scope) and those it lists. */
@@ -1349,8 +1410,14 @@ export class AccountCi {
       this.#sql
         .exec<{ epoch: number }>("SELECT epoch FROM ci_repo_epochs WHERE repo_id = ?", id)
         .toArray()[0]?.epoch ?? 0;
+    const env = parseEnvironmentScope(scope);
+    const repoId = env?.repoId ?? scope;
     return {
-      scope: scope === ORG_SCOPE ? undefined : { id: scope, epoch: read(scope) },
+      scope: scope === ORG_SCOPE ? undefined : { id: repoId, epoch: read(repoId) },
+      environment: env && {
+        ...env,
+        generation: environmentRow(this.#sql, env.repoId, env.key)?.generation,
+      },
       listed: [...new Set(listed ?? [])].map((id) => ({ id, epoch: read(id) })),
       read,
     };
@@ -1373,6 +1440,12 @@ export class AccountCi {
     if (fence.scope) {
       if (this.host.notHere(fence.scope.id)) return REPO_GONE;
       if (fence.read(fence.scope.id) !== fence.scope.epoch) return REPO_CHANGED;
+    }
+    if (fence.environment) {
+      const { repoId, key, generation } = fence.environment;
+      const now = environmentRow(this.#sql, repoId, key)?.generation;
+      if (now === undefined) return environmentNotFound(key);
+      if (now !== generation) return ENVIRONMENT_CHANGED;
     }
     for (const r of fence.listed)
       if (this.host.notHere(r.id) || fence.read(r.id) !== r.epoch) return REPO_CHANGED;
@@ -1412,12 +1485,35 @@ export class AccountCi {
 
   #full(kind: CiKind, scope: string): CiFailure | undefined {
     const t = KINDS[kind];
-    const max = scope === ORG_SCOPE ? t.maxOrg : t.maxRepo;
+    const environment = parseEnvironmentScope(scope) !== undefined;
+    const max = scope === ORG_SCOPE ? t.maxOrg : environment ? t.maxEnvironment : t.maxRepo;
     if (this.#count(kind, scope) < max) return undefined;
+    const holder =
+      scope === ORG_SCOPE ? "An organization" : environment ? "An environment" : "A repository";
+    return fail(422, `too_many_${kind}s`, `${holder} has ${max} ${kind}s at most.`);
+  }
+
+  /**
+   * In a transaction: 422 when an environment's variables, with `name` set to
+   * `value`, would hold more than `MAX_ENVIRONMENT_VARIABLES_BYTES` together.
+   * Other scopes have no such budget (a run takes what fits, `variablesFor`).
+   */
+  #environmentBudget(scope: string, name: string, value: string): CiFailure | undefined {
+    if (!parseEnvironmentScope(scope)) return undefined;
+    const others = this.#sql
+      .exec<{ bytes: number }>(
+        `SELECT coalesce(sum(octet_length(name) + octet_length(value)), 0) AS bytes
+         FROM ci_variables WHERE scope = ? AND name <> ?`,
+        scope,
+        name,
+      )
+      .one().bytes;
+    if (others + ciValueBytes(name) + ciValueBytes(value) <= MAX_ENVIRONMENT_VARIABLES_BYTES)
+      return undefined;
     return fail(
       422,
-      `too_many_${kind}s`,
-      `${scope === ORG_SCOPE ? "An organization" : "A repository"} has ${max} ${kind}s at most.`,
+      "environment_variables_too_large",
+      `An environment's variables hold ${MAX_ENVIRONMENT_VARIABLES_BYTES / 1024} KiB of names and values at most.`,
     );
   }
 
@@ -1451,7 +1547,12 @@ export class AccountCi {
 }
 
 type Fence = {
+  /** The repository of a repository or environment scope, and its CI epoch. */
   readonly scope: { readonly id: string; readonly epoch: number } | undefined;
+  /** An environment scope's environment, and its generation when read. */
+  readonly environment:
+    | { readonly repoId: string; readonly key: string; readonly generation: number | undefined }
+    | undefined;
   readonly listed: readonly { readonly id: string; readonly epoch: number }[];
   readonly read: (id: string) => number;
 };

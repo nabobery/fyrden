@@ -57,6 +57,8 @@ describe("evaluate: roles", () => {
       [
         "administration:read",
         "administration:write",
+        "environments:read",
+        "environments:write",
         "repository_hooks:read",
         "repository_hooks:write",
         // Fyrden's rule: GitHub lets Write manage Actions secrets and variables.
