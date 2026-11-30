@@ -110,7 +110,6 @@ const dedicatedOf = async (runId: string) =>
       .all<{ dedicated_runner: number }>()
   ).results.map((r) => r.dedicated_runner);
 
-/** D1 rows every invocation read and wrote while `fn` ran, as D1 reported them. */
 async function d1Rows(fn: () => Promise<unknown>) {
   const bindings = env as unknown as { DIRECTORY: D1Database };
   const original = bindings.DIRECTORY;

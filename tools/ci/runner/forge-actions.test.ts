@@ -202,7 +202,6 @@ async function register(role: string, repos: readonly string[]): Promise<Runner>
   return made;
 }
 
-/** `daemon --once`, removed when the test ends however it ends. */
 function daemon(runner: Runner, signal: AbortSignal): Promise<Exit> {
   signal.throwIfAborted();
   onTestFinished(async () => {
@@ -316,7 +315,6 @@ async function triggered(repo: string, sha: string): Promise<StoredRun> {
   return found[0] as StoredRun;
 }
 
-/** The run's id once each of its jobs is pending. */
 async function pushWorkflow(repo: string, source: string, jobs = 1): Promise<string> {
   const work = works.get(repo) as string;
   const sha = await git.commit(work, { ".github/workflows/ci.yml": source }, `workflow ${repo}`);
@@ -350,7 +348,6 @@ async function completed(repo: string, runId: string) {
   return { run, jobs };
 }
 
-/** The job's whole log, read once its last upload is stored, as the corpus reads it. */
 async function logText(repo: string, runId: string, jobId: number): Promise<string> {
   await eventually(`job ${jobId}'s log complete`, async () => {
     const { jobs } = await owner.api.call("actions.runs.jobs.list", {
@@ -394,7 +391,6 @@ async function repoRequests(repo: string, from: number, account = org): Promise<
 
 const mark = async () => (await forwarded()).length;
 
-/** `GET archive 404`-style lines, the org left out. */
 const sequence = (requests: readonly Forwarded[]) =>
   requests.map((r) => `${r.method} ${r.path.replace(`/${org}/`, "/")} ${r.status}`);
 
@@ -582,7 +578,6 @@ describe(`gitea/runner ${VERSION}: actions stored on the forge`, () => {
       Object.keys(refs).map(() => ["queued", "dedicated_runner"]),
     );
 
-    // Another repository naming it by short form resolves to github.com (here, the mirror).
     const before = await mark();
     const mirrored = mirror.requests.length;
     const other = await pushWorkflow(
@@ -753,7 +748,6 @@ describe(`gitea/runner ${VERSION}: actions stored on the forge`, () => {
       ),
       3,
     );
-    // They fail when offered, so the runner exits with the job queued behind them.
     const sentinel = await pushWorkflow(
       "sentinel",
       workflow("sentinel", { sentinel: ['      - run: echo "sentinel"'] }),
