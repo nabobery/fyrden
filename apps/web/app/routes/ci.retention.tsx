@@ -84,8 +84,8 @@ export default function RetentionSettings({ loaderData }: Route.ComponentProps) 
         <h2 id="retention">Artifact and log retention</h2>
         <p>
           New runs are kept <strong>{retention.days} days</strong> after their latest attempt
-          completes, with their logs and artifacts.{" "}
-          {retention.inherited ? `This is ${above} value.` : `Set here.`}
+          completes, with their logs; their artifacts are kept no longer, and may expire sooner
+          under their own retention. {retention.inherited ? `This is ${above} value.` : `Set here.`}
         </p>
         <SavedRetention />
         <ErrorSummary errors={error ? { value: error } : {}} />
