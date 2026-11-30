@@ -5,7 +5,7 @@ packages:
 
 # Exact pins for test and deploy tooling: upgrade in dedicated PRs.
 catalog:
-  "@biomejs/biome": 2.6.4
+  "@biomejs/biome": 2.6.9
   "@cloudflare/vite-plugin": 1.67.0
   "@cloudflare/vitest-plugin": 1.4.12
   "@modelcontextprotocol/server": 2.4.0
@@ -35,10 +35,10 @@ catalog:
   # at twice the memory (measured 2026-10-30: 4.6 GiB against 2.5 GiB on 5.0.3),
   # enough to take down a CI runner.
   "@vitest/coverage-istanbul": 5.0.3
-  fast-check: 4.10.2
-  hono: 4.13.16
-  msw: 3.0.3
-  turbo: 2.11.10
+  fast-check: 4.11.0
+  hono: 4.13.22
+  msw: 3.0.8
+  turbo: 2.11.13
   typescript: 7.0.2
   # Not 8.3.5 yet: with vitest 5.0.5 it crashes formatting any stack trace that
   # passes through a globalSetup module ("No test files found"; verified:
@@ -49,8 +49,20 @@ catalog:
   # with seed 1 fails 11 tests in 7 files (feed.operations, feed.purge,
   # fork-pulls, live, mergeability, merges, repos.delete) that all pass on
   # 5.0.3 with the same seed. Not measured on 5.1.0: the coverage run's memory.
+  # 5.1.2 is no better (measured 2026-11-29, with @cloudflare/vitest-plugin
+  # 1.9.2): the same seed fails 9 tests across feed.operations, feed.purge,
+  # fork-pulls, mergeability and merges (live and repos.delete not run), and
+  # the coverage run in CI loses its workerd workers again.
   vite: 8.3.4
   vitest: 5.0.3
+  # Not 4.168.0 yet, nor @cloudflare/vitest-plugin 1.9.2 and
+  # @cloudflare/vite-plugin 1.70.2 with it: local D1 under its miniflare
+  # (5.20261123.1-beta) reads one row more than 5.20261101.0-beta for the same
+  # live maintenance statements (measured 2026-11-29): a reaping-window move
+  # reads 81 rows against its bound of 80, the measured light run 1,401 against
+  # 1,400 and a full revocation page 604 against 603. Shuffled (seed 1, shard
+  # 1/4 of the API suite), one told revocation is also left unreaped. Taking
+  # it means finding out why before changing those prices or bounds.
   wrangler: 4.156.1
   zod: 4.6.7
 
