@@ -361,14 +361,24 @@ describe("a throw before the record", () => {
   it("before anything is assigned stores nothing", async () => {
     const m = await made();
     await inRun(m.runId, (r) => {
-      vi.spyOn(r, "assign").mockImplementation(() => {
-        throw new Error("not assigned");
+      const apply = r.engine.applyInstance.bind(r.engine);
+      vi.spyOn(r.engine, "applyInstance").mockImplementation((row, event, extra) => {
+        if (event.kind === "assign") throw new Error("not assigned");
+        return apply(row, event, extra);
       });
     });
     await pollFails(m.runner);
     expect(await failuresOf(m.runId)).toEqual([]);
     expect(await recoveryJob(m.runId)).toBeUndefined();
     expect(await jobA(m.runId)).toMatchObject({ status: "queued" });
+    await inRun(m.runId, (r) => {
+      expect(r.engine.current()?.attempt.started_at).toBeNull();
+      expect(r.engine.instances(1)[0]).toMatchObject({
+        task: null,
+        assign_key: null,
+        started_at: null,
+      });
+    });
   });
 });
 

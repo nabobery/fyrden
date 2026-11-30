@@ -86,7 +86,7 @@ async function oneJob() {
 describe("what CI webhooks cost", () => {
   it("is no event while no hook takes them, and a job's moves nothing but the run's row", async () => {
     const started = await writes(oneJob);
-    expect(started).toEqual({ rows: 15, events: 0 });
+    expect(started).toEqual({ rows: 16, events: 0 });
   });
 
   it("is three rows of the repository's object an event, and one a batch sent", async () => {
@@ -115,7 +115,7 @@ describe("what CI webhooks cost", () => {
     await t.createHook({ events: CI_EVENTS });
     await drainOutbox();
     const told = await writes(run);
-    expect(told.events).toBe(2 * 256 + 2 * IN_BETWEEN_CAP + 3);
+    expect(told.events).toBe(2 * 256 + 2 * IN_BETWEEN_CAP + 2);
     expect(told.rows - none.rows).toBeLessThanOrEqual(3 * told.events + 40);
   });
 

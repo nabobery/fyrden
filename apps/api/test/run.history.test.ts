@@ -8,6 +8,7 @@ import { type StartRunAnswer, startRun } from "../src/ci/runs.js";
 import type { RepoDO } from "../src/do/RepoDO.js";
 import type { RunDO } from "../src/do/RunDO.js";
 import { RUN_JOB } from "../src/do/run/engine.js";
+import { inConcurrency } from "./helpers/concurrency.js";
 import { inRepo } from "./helpers/repo-git.js";
 import {
   advance,
@@ -77,6 +78,25 @@ const setHooks = (runId: string, hooks: RunDO["hooks"]) =>
   });
 
 describe("a run's report", () => {
+  it("records queued after a pending run is admitted, and rejects an older pending report", async () => {
+    const f = await repoWithCommit();
+    const source = `concurrency: deploy\n${SOURCE}`;
+    const first = await started(f, source);
+    const second = await started(f, source);
+    await advance(second, 2_000);
+    const pending = await inRun(second, (r) => r.runReport());
+    expect((await listed(f, second))?.phase).toBe("pending");
+    await finish(first, "build");
+    await inConcurrency(f.repo.id, (coordinator) => coordinator.alarm());
+    await drain(second);
+    await advance(second, 2_000);
+    expect((await runStub(second).get())?.status).toBe("queued");
+    expect((await listed(f, second))?.phase).toBe("queued");
+    if (!pending) throw new Error("missing pending report");
+    await repoOf(f).reportRun(pending);
+    expect((await listed(f, second))?.phase).toBe("queued");
+  });
+
   it("is recorded with its facts once its first checks go out, and not before", async () => {
     const f = await repoWithCommit();
     const runId = await created(
@@ -98,7 +118,7 @@ describe("a run's report", () => {
       triggeringActor: f.owner.principalId,
       headBranch: "main",
       attempt: 1,
-      phase: "in_progress",
+      phase: "queued",
       conclusion: null,
       runNumber: 4,
       name: "CI",
@@ -107,7 +127,7 @@ describe("a run's report", () => {
       fork: false,
       createdAt: T0,
       updatedAt: T0,
-      startedAt: T0,
+      startedAt: null,
       completedAt: null,
       retentionDays: null,
     });
@@ -130,7 +150,7 @@ describe("a run's report", () => {
     await advance(runId, 2_000);
     expect(await recorded(f, runId)).toMatchObject({
       attempt: 2,
-      phase: "in_progress",
+      phase: "queued",
       conclusion: null,
       actor: f.owner.principalId,
       triggeringActor: rerunner,
@@ -145,7 +165,7 @@ describe("a run's report", () => {
     await advance(first, 2_000);
     const second = await started(f, source);
     await advance(second, 2_000);
-    expect((await listed(f, first))?.phase).toBe("in_progress");
+    expect((await listed(f, first))?.phase).toBe("queued");
     expect((await listed(f, second))?.phase).toBe("pending");
     expect((await runStub(second).cancel(f.owner.principalId, "graceful")).ok).toBe(true);
     await advance(second, 2_000);
@@ -322,7 +342,7 @@ describe("the order of reports", () => {
     expect(await recorded(f, runId)).toBeUndefined();
     await advance(runId, 60_000);
     await advance(runId, 60_000);
-    expect((await listed(f, runId))?.phase).toBe("in_progress");
+    expect((await listed(f, runId))?.phase).toBe("queued");
     expect(calls.filter((op) => op === "startCheckAttempts")).toHaveLength(1);
   });
 });

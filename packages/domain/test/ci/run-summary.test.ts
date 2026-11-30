@@ -12,6 +12,11 @@ import {
 const REPLACED = String.fromCharCode(0xfffd);
 
 describe("a run's order", () => {
+  it("orders admission after pending without announcing a runner start", () => {
+    expect(runStateSeq(1, "queued", true)).toBeGreaterThan(runStateSeq(1, "pending"));
+    expect(runStateSeq(1, "queued", true)).toBeLessThan(runStateSeq(1, "in_progress"));
+  });
+
   it("puts every phase of an attempt before every phase of the next", () => {
     const seqs = [1, 2, 51].flatMap((attempt) =>
       RUN_PHASES.map((phase) => runStateSeq(attempt, phase)),

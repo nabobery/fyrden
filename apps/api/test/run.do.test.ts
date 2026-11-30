@@ -73,7 +73,7 @@ describe("creating a run", () => {
     expect(first).toMatchObject({
       ok: true,
       created: true,
-      run: { attempt: 1, status: "in_progress" },
+      run: { attempt: 1, status: "queued" },
     });
     const again = await startRun(env, spec);
     expect(again).toMatchObject({ ok: true, created: false });

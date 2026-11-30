@@ -8,6 +8,7 @@ import { ciFixture } from "./helpers/ci-webhooks.js";
 import { inRepo } from "./helpers/repo-git.js";
 import {
   advance,
+  assignNamed,
   at,
   drain,
   type Fixture,
@@ -74,6 +75,53 @@ const heldSpec = {
 };
 
 describe("workflow run events", () => {
+  it("stays queued until assignment, including when another job is skipped", async () => {
+    await t.createHook({ events: ["workflow_run"] });
+    const runId = await started(f, workflow([job("skip", ["if: false"]), job("build")].join("\n")));
+    await advance(runId, 2_000);
+    expect((await runStub(runId).get())?.status).toBe("queued");
+    expect(await sent()).toEqual([["requested", 1, "queued", null]]);
+    await assignNamed(runId, "build");
+    await advance(runId, 2_000);
+    expect((await runStub(runId).get())?.status).toBe("in_progress");
+    expect(await sent()).toEqual([
+      ["requested", 1, "queued", null],
+      ["in_progress", 1, "in_progress", null],
+    ]);
+  });
+
+  it.each(["skipped", "cancelled", "refused"] as const)(
+    "completes a %s run without announcing a start",
+    async (ending) => {
+      await t.createHook({ events: ["workflow_run"] });
+      const runId = await started(
+        f,
+        workflow(
+          job(
+            "build",
+            ending === "skipped"
+              ? ["if: false"]
+              : ending === "refused"
+                ? ["if: fromJSON('invalid')"]
+                : [],
+          ),
+        ),
+      );
+      if (ending === "cancelled") {
+        await advance(runId, 2_000);
+        await runStub(runId).cancel(t.owner.principalId, "force");
+        await drain(runId);
+      }
+      await advance(runId, 2_000);
+      expect(await runStub(runId).get()).toMatchObject({
+        status: "completed",
+        conclusion:
+          ending === "skipped" ? "success" : ending === "refused" ? "failure" : "cancelled",
+      });
+      expect((await sent()).map(([action]) => action)).toEqual(["requested", "completed"]);
+    },
+  );
+
   it("are GitHub's requested, in_progress and completed", () => {
     for (const action of ["requested", "in_progress", "completed"])
       expect(webhookEventOf(`workflow_run.${action}`)).toEqual({ event: "workflow_run", action });
@@ -86,6 +134,7 @@ describe("workflow run events", () => {
   it("carry the run as the API lists it", async () => {
     await t.createHook({ events: ["workflow_run"] });
     const runId = await started(f, SOURCE, { github: { workflow: "CI", run_number: "4" } });
+    await assignNamed(runId, "build");
     await advance(runId, 2_000);
     await finish(runId, "build", "failure");
     await advance(runId, 2_000);
@@ -127,6 +176,7 @@ describe("workflow run events", () => {
   it("are not sent again for a report repeated after an eviction, or landing late", async () => {
     await t.createHook({ events: ["workflow_run"] });
     const runId = await started(f, SOURCE);
+    await assignNamed(runId, "build");
     const early = await reportOf(runId);
     await advance(runId, 2_000);
     await inRun(runId, (r) => r.forgetReported());
@@ -144,6 +194,7 @@ describe("workflow run events", () => {
   it("are not requested again for a re-run, which its own actor sends", async () => {
     await t.createHook({ events: ["workflow_run"] });
     const runId = await started(f, SOURCE);
+    await assignNamed(runId, "build");
     await finish(runId, "build", "failure");
     await advance(runId, 2_000);
     expect((await runStub(runId).rerun("usr_rerunner")).ok).toBe(true);
@@ -162,10 +213,12 @@ describe("workflow run events", () => {
   it("tell an attempt's end when its re-run begins before it was reported", async () => {
     await t.createHook({ events: ["workflow_run"] });
     const runId = await started(f, SOURCE);
+    await assignNamed(runId, "build");
     await advance(runId, 2_000);
     await finish(runId, "build", "failure");
     expect((await runStub(runId).rerun(t.owner.principalId)).ok).toBe(true);
     await drain(runId);
+    await assignNamed(runId, "build");
     await advance(runId, 2_000);
     expect(await sent()).toEqual([
       ["requested", 1, "in_progress", null],
@@ -178,6 +231,7 @@ describe("workflow run events", () => {
   it("tell every attempt that ended while the repository could not be told", async () => {
     await t.createHook({ events: ["workflow_run"] });
     const runId = await started(f, SOURCE);
+    await assignNamed(runId, "build");
     await setHooks(runId, failing("reportRun"));
     for (const result of ["failure", "cancelled"] as const) {
       await finish(runId, "build", result);
@@ -192,7 +246,6 @@ describe("workflow run events", () => {
       ["requested", 1, "completed", "failure"],
       ["completed", 1, "completed", "failure"],
       ["completed", 2, "completed", "cancelled"],
-      ["in_progress", 3, "in_progress", null],
     ]);
   });
 
@@ -200,6 +253,7 @@ describe("workflow run events", () => {
     await t.createHook({ events: ["workflow_run"] });
     const source = `concurrency: deploy\n${SOURCE}`;
     const holder = await started(f, source);
+    await assignNamed(holder, "build");
     await advance(holder, 2_000);
     const waiting = await started(f, source);
     await advance(waiting, 2_000);
@@ -227,12 +281,10 @@ describe("workflow run events", () => {
     );
     expect(await runStub(runId).approve(binding, t.owner.principalId)).toEqual({ ok: true });
     await advance(runId, 2_000);
+    expect((await runStub(runId).get())?.status).toBe("queued");
     expect((await runStub(runId).cancel(t.owner.principalId, "force")).ok).toBe(true);
     await advance(runId, 2_000);
-    expect((await sent()).slice(1)).toEqual([
-      ["in_progress", 1, "in_progress", null],
-      ["completed", 1, "completed", "cancelled"],
-    ]);
+    expect((await sent()).slice(1)).toEqual([["completed", 1, "completed", "cancelled"]]);
     const [body] = await t.bodies((await t.routed()).slice(0, 1));
     expect(body?.workflow_run).toMatchObject({
       fork: true,
@@ -254,6 +306,7 @@ describe("workflow run events", () => {
   it("wait for a transfer to end", async () => {
     await t.createHook({ events: ["workflow_run"] });
     const runId = await started(f, SOURCE);
+    await assignNamed(runId, "build");
     const transfer = { transferId: "tr_1", from: t.owner.principalId, to: "usr_other" };
     expect(await inRepo(t.stub(), (r: RepoDO) => r.events.freezeForTransfer(transfer))).toBe(
       "frozen",
@@ -268,6 +321,7 @@ describe("workflow run events", () => {
   it("are not sent for a report that lands after the run was forgotten", async () => {
     await t.createHook({ events: ["workflow_run"] });
     const runId = await started(f, SOURCE);
+    await assignNamed(runId, "build");
     const late = await reportOf(runId);
     expect(await t.stub().forgetRun({ runId })).toEqual({ ok: true });
     expect(await t.stub().reportRun(late)).toMatchObject({ ok: true, recorded: false });
@@ -277,6 +331,7 @@ describe("workflow run events", () => {
   it("tell what the weekly check recorded, when the run next reports", async () => {
     await t.createHook({ events: ["workflow_run"] });
     const runId = await started(f, SOURCE);
+    await assignNamed(runId, "build");
     const state = await reportOf(runId);
     const registration = { runId, sha: f.sha, path: ".github/workflows/ci.yml", state };
     expect(await t.stub().registerRun(registration)).toMatchObject({ ok: true, jobsDone: 0 });
@@ -288,6 +343,7 @@ describe("workflow run events", () => {
   it("tell again what a restore lost of a run it removed, once the weekly check registers it", async () => {
     await t.createHook({ events: ["workflow_run"] });
     const runId = await started(f, SOURCE);
+    await assignNamed(runId, "build");
     await advance(runId, 2_000);
     await sql((s) => s.exec("DELETE FROM ci_runs WHERE run_id = ?", runId));
     await finish(runId, "build");
@@ -306,6 +362,7 @@ describe("workflow run events", () => {
   it("tell again what a restore lost of a run it kept, ended attempts too", async () => {
     await t.createHook({ events: ["workflow_run"] });
     const runId = await started(f, SOURCE);
+    await assignNamed(runId, "build");
     await advance(runId, 2_000);
     const columns = "state_seq, status, conclusion, completed_at, summary, told";
     const backup = await sql(
@@ -322,6 +379,7 @@ describe("workflow run events", () => {
     await advance(runId, 2_000);
     expect((await runStub(runId).rerun(t.owner.principalId)).ok).toBe(true);
     await drain(runId);
+    await assignNamed(runId, "build");
     await advance(runId, 2_000);
     await sql((s) => {
       s.exec(
@@ -352,6 +410,7 @@ describe("workflow run events", () => {
   it("tell again what a restore lost of a run it kept, when the run reports before its weekly check", async () => {
     await t.createHook({ events: ["workflow_run"] });
     const runId = await started(f, SOURCE);
+    await assignNamed(runId, "build");
     await advance(runId, 2_000);
     const columns = "state_seq, status, conclusion, completed_at, summary, told";
     const backup = await sql(
@@ -368,6 +427,7 @@ describe("workflow run events", () => {
     await advance(runId, 2_000);
     expect((await runStub(runId).rerun(t.owner.principalId)).ok).toBe(true);
     await drain(runId);
+    await assignNamed(runId, "build");
     await advance(runId, 2_000);
     await sql((s) => {
       s.exec(
@@ -398,6 +458,7 @@ describe("workflow run events", () => {
   it("tell only what follows of a run recorded before hooks were told of runs", async () => {
     await t.createHook({ events: ["workflow_run"] });
     const runId = await started(f, SOURCE);
+    await assignNamed(runId, "build");
     await setHooks(runId, failing("reportRun"));
     const report = await reportOf(runId);
     await sql((s) =>
@@ -419,19 +480,21 @@ describe("workflow run events", () => {
   it("read what an earlier shape of the record kept", async () => {
     await t.createHook({ events: ["workflow_run", "workflow_job"] });
     const runId = await started(f, SOURCE);
+    await assignNamed(runId, "build");
     await sql((s) =>
       s.exec("UPDATE ci_runs SET told = ? WHERE run_id = ?", '{"stateSeq":120}', runId),
     );
     await advance(runId, 2_000);
     expect((await t.routed()).map((e) => e.type)).toEqual([
       "workflow_run.in_progress",
-      "workflow_job.queued",
+      "workflow_job.in_progress",
     ]);
   });
 
   it("go to no hook that does not take them, and write no event for it", async () => {
     await t.createHook({ events: ["check_run"] });
     const runId = await started(f, SOURCE);
+    await assignNamed(runId, "build");
     await advance(runId, 2_000);
     const types = (await t.outbox()).map((e) => e.type);
     expect(types).toContain("check_run.created");
@@ -441,6 +504,7 @@ describe("workflow run events", () => {
   it("arm the object's alarm, so a report alone is delivered", async () => {
     await t.createHook({ events: ["workflow_run"] });
     const runId = await started(f, SOURCE);
+    await assignNamed(runId, "build");
     const report = await reportOf(runId);
     const alarm = await inRepo(t.stub(), async (r: RepoDO) => {
       const { storage } = (r as unknown as { ctx: DurableObjectState }).ctx;
@@ -455,6 +519,7 @@ describe("workflow run events", () => {
   it("are told once more as a run retires whose reports failed until then", async () => {
     await t.createHook({ events: ["workflow_run"] });
     const runId = await started(f, SOURCE);
+    await assignNamed(runId, "build");
     const retention = 8 * DAY;
     await inRun(runId, (r) => {
       r.policy = { ...r.policy, retentionMs: retention };
@@ -504,6 +569,7 @@ describe("workflow run events", () => {
 
   it("refuse a report whose earlier attempts are not ones", async () => {
     const runId = await started(f, SOURCE);
+    await assignNamed(runId, "build");
     const report = { ...(await reportOf(runId)), attempt: 2 };
     const end = {
       attempt: 1,

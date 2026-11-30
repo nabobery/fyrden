@@ -405,7 +405,6 @@ describe("job reports", () => {
     expect(lost).toBe(3);
     expect((await t.routed()).map((e) => e.type)).toEqual([
       "workflow_run.requested",
-      "workflow_run.in_progress",
       "workflow_job.queued",
     ]);
   });
@@ -629,7 +628,9 @@ describe("a matrix larger than the Free plan tells job by job", () => {
     await advance(runId, 2_000);
     expect(await counts("check_run")).toEqual({ created: 32, completed: 40 });
     expect(await counts("workflow_job")).toEqual({ queued: 32, completed: 40 });
-    expect((await t.routed()).filter((e) => e.type.startsWith("workflow_run."))).toHaveLength(3);
+    expect(
+      (await t.routed()).filter((e) => e.type.startsWith("workflow_run.")).map((e) => e.type),
+    ).toEqual(["workflow_run.requested", "workflow_run.completed"]);
   });
 
   it("counts over an attempt's batches, and only what a hook took", async () => {

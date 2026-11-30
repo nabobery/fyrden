@@ -356,3 +356,10 @@ export function advanceAttempt(state: AttemptState, event: AttemptEvent): Attemp
         : { ok: false, code: "invalid_transition" };
   }
 }
+
+export function publicAttemptStatus(
+  status: AttemptStatus,
+  startedAt: number | null,
+): AttemptStatus {
+  return status === "in_progress" && startedAt === null ? "queued" : status;
+}

@@ -365,7 +365,7 @@ describe("CI runs started by triggers (wrangler dev)", () => {
       approval: { state: "approved", decided_by: writer.id },
     });
     expect(await view(held.runId)).toMatchObject({
-      status: "in_progress",
+      status: "queued",
       conclusion: null,
       approval: { state: "approved", decided_by: { id: writer.id } },
     });

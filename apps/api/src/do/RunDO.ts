@@ -37,6 +37,7 @@ import {
   pairPriced,
   parseTaskActions,
   pricedPairs,
+  publicAttemptStatus,
   type RunFacts,
   type RunnerResult,
   runFacts,
@@ -501,8 +502,9 @@ export class RunDO extends MigratingDO {
       queued: (limit, accountId) => host.queued(limit, accountId),
       ownedBy: (accountId) => host.#reservations.ownedBy(accountId),
       reservationsWaiting: () => host.#reservations.waiting(),
-      assign: (jobId, key, accountId, resolved, generation) =>
-        host.assign(jobId, key, accountId, resolved, generation),
+      prepareAssignment: (jobId, key, accountId, resolved, generation) =>
+        host.#prepareAssignment(jobId, key, accountId, resolved, generation),
+      taskDelivered: (ref) => host.#taskDelivered(ref),
       storedActions: (jobId, key) => host.storedActions(jobId, key),
       actionPairs: (jobId) => host.actionPairsOf(jobId),
       pricedRefs: (jobId) => host.pricedRefsOf(jobId),
@@ -995,7 +997,7 @@ export class RunDO extends MigratingDO {
       workflowPath: run.workflow_path,
       actor: run.actor_id,
       attempt: attempt.attempt,
-      status: attempt.status,
+      status: publicAttemptStatus(attempt.status, attempt.started_at),
       conclusion: attempt.conclusion,
       cancel: attempt.cancel,
       triggeringActor: attempt.triggering_actor_id,
@@ -1055,7 +1057,11 @@ export class RunDO extends MigratingDO {
       fork: run.fork !== 0,
       createdAt: run.created_at,
       attempt: attempt.attempt,
-      phase: runPhase(attempt.status, this.#approvalRow()?.state === "waiting"),
+      admitted: attempt.status === "in_progress",
+      phase: runPhase(
+        publicAttemptStatus(attempt.status, attempt.started_at),
+        this.#approvalRow()?.state === "waiting",
+      ),
       conclusion: attempt.conclusion,
       triggeringActor: attempt.triggering_actor_id,
       updatedAt: run.updated_at,
@@ -1401,6 +1407,24 @@ export class RunDO extends MigratingDO {
     resolved?: TaskActions,
     environmentGeneration?: number | null,
   ): AssignAnswer {
+    const answer = this.#prepareAssignment(
+      jobId,
+      assignKey,
+      accountId,
+      resolved,
+      environmentGeneration,
+    );
+    if (answer.ok) this.#taskDelivered(answer.task);
+    return answer;
+  }
+
+  #prepareAssignment(
+    jobId: number,
+    assignKey: string,
+    accountId?: string,
+    resolved?: TaskActions,
+    environmentGeneration?: number | null,
+  ): AssignAnswer {
     return this.#tx((): AssignAnswer => {
       if (this.#erased()) return { ok: false, code: "run_not_found" };
       const current = this.engine.current();
@@ -1445,6 +1469,21 @@ export class RunDO extends MigratingDO {
       this.#reservations.started(jobId, now);
       this.engine.applyInstance(row, { kind: "assign" });
       return this.#assignment(current.run, this.engine.instance(jobId) as InstanceRow);
+    });
+  }
+
+  #taskDelivered(ref: TaskRef): void {
+    this.#tx(() => {
+      const found = this.#task(ref);
+      if (!("row" in found) || !runsTask(found.row, ref.task)) return;
+      const attempt = this.engine.attempt(found.row.attempt);
+      if (!attempt || attempt.started_at !== null) return;
+      this.engine.exec(
+        "UPDATE run_attempts SET started_at = ? WHERE attempt = ? AND started_at IS NULL",
+        this.context.now(),
+        attempt.attempt,
+      );
+      this.engine.stateMoved();
     });
   }
 
@@ -2654,7 +2693,7 @@ export class RunDO extends MigratingDO {
   /** The run's report, when the repository has not taken its state from this instance. */
   #stateOwed(): RunReport | undefined {
     const report = this.runReport();
-    return report && runStateSeq(report.attempt, report.phase) > this.#reported
+    return report && runStateSeq(report.attempt, report.phase, report.admitted) > this.#reported
       ? report
       : undefined;
   }
@@ -2746,7 +2785,10 @@ export class RunDO extends MigratingDO {
     // Retried: a transfer ends, and a deleted repository erases the run (`#marked`).
     if (!answer.ok) throw new Error(answer.code);
     // By the greatest: a slice taken over may be answered after the one that took over.
-    this.#reported = Math.max(this.#reported, runStateSeq(report.attempt, report.phase));
+    this.#reported = Math.max(
+      this.#reported,
+      runStateSeq(report.attempt, report.phase, report.admitted),
+    );
     this.#jobsReported = jobMoves(this.#jobsReported, jobs).told;
     this.#takeRepository(answer);
   }

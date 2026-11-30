@@ -50,6 +50,7 @@ export interface RunReport extends RunFacts {
   readonly createdAt: number;
   readonly attempt: number;
   readonly phase: RunPhase;
+  readonly admitted?: boolean;
   /** Set exactly when completed. */
   readonly conclusion: AttemptConclusion | null;
   /** Who started the current attempt. */
@@ -307,7 +308,7 @@ export class RunHistory {
   }
 
   #record(held: Pick<RunRow, "state_seq" | "told">, report: RunReport, told: Told): boolean {
-    const seq = runStateSeq(report.attempt, report.phase);
+    const seq = runStateSeq(report.attempt, report.phase, report.admitted);
     const toldText = JSON.stringify(told);
     if (seq <= held.state_seq) {
       if (toldText !== JSON.stringify(toldOf(held))) this.#writeTold(report.runId, told);
@@ -546,6 +547,7 @@ export function validRunReport(report: RunReport): RunReport {
   if (texts.some((t) => typeof t !== "string" || t === "" || t.length > MAX_TEXT)) fail("text");
   if (!Number.isSafeInteger(report.attempt) || report.attempt < 1) fail("attempt");
   if (!RUN_PHASES.includes(report.phase)) fail("phase");
+  if (report.admitted !== undefined && typeof report.admitted !== "boolean") fail("admitted");
   if ((report.phase === "completed") !== (report.conclusion !== null)) fail("conclusion");
   if (report.conclusion !== null && !CONCLUSIONS.includes(report.conclusion)) fail("conclusion");
   if ((report.phase === "completed") !== (report.completedAt !== null)) fail("completedAt");
