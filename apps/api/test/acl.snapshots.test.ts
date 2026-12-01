@@ -283,6 +283,24 @@ describe("ACL snapshots", () => {
     expect(await stub.roleOf(member.principalId, "read")).toBe("read");
   });
 
+  it("take the account's newer restore generation when a retention write is its first call", async () => {
+    const { orgId, owner } = await orgWithRepo();
+    const restarted = async () => {
+      const epoch = await allocateEpoch(env.DIRECTORY, orgId);
+      await runInDurableObject(env.ORG.getByName(orgId), (_: unknown, state) =>
+        state.abort(),
+      ).catch(() => {});
+      return epoch;
+    };
+    const actor = { principalId: owner.principalId };
+    const set = await restarted();
+    const setAnswer = await env.ORG.getByName(orgId).ciSetRetention(actor, "org", 30);
+    expect(setAnswer.ok && setAnswer.value.acl?.epochGen).toBe(set);
+    const cleared = await restarted();
+    const clearAnswer = await env.ORG.getByName(orgId).ciClearRetention(actor, "org");
+    expect(clearAnswer.ok && clearAnswer.value.acl?.epochGen).toBe(cleared);
+  });
+
   it("record the age of the snapshot each decision used", async () => {
     const { member, stub } = await orgWithRepo();
     const points: AnalyticsEngineDataPoint[] = [];

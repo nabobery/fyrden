@@ -2834,6 +2834,7 @@ export class RunDO extends MigratingDO {
         startKey: d.start_key,
         actor: d.triggering_actor_id,
         ...(d.supersedes ? { supersedes: d.supersedes } : {}),
+        ...(run.retention_days !== null && { retentionDays: run.retention_days }),
       }));
       const answers = await this.#repoCall("startCheckAttempts", (repo) =>
         repo.startCheckAttempts(run.sha, items),
@@ -2894,6 +2895,7 @@ export class RunDO extends MigratingDO {
           status: live ? (d.desired as "queued" | "in_progress") : "completed",
           conclusion: live ? null : (d.desired as NonNullable<CheckUpdate["conclusion"]>),
           ...(output && { output }),
+          ...(run.retention_days !== null && { retentionDays: run.retention_days }),
         };
       });
       const results = await this.#repoCall("recordCheckUpdates", (repo) =>

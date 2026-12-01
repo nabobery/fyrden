@@ -29,6 +29,7 @@ import {
   decideMetadataAction,
   deploymentProtectedBranch,
   type Envelope,
+  effectiveRetentionDays,
   FEED_HORIZON_MS,
   type FeedSubjectKind,
   isFullSha,
@@ -158,6 +159,7 @@ import {
   type TagPage,
 } from "./repo/browse.js";
 import { ChangeLists } from "./repo/change-lists.js";
+import { CheckExpiry } from "./repo/check-expiry.js";
 import { type CheckStart, type CheckUpdate, RepoChecks, type StatusInput } from "./repo/checks.js";
 import {
   ADMIT_ALL,
@@ -359,6 +361,8 @@ const MAX_APPROVERS = 1_000;
 const ARCHIVE_REQUEST_BUDGET_MS = 5_000;
 
 const FEED_PAGES_JOB = "feed_pages_prune";
+const CHECKS_PRUNE_JOB = "checks_prune";
+const CHECKS_BACKFILL_JOB = "checks_backfill";
 /** The job that takes a restored repository's preferences back from the directory's copies. */
 const PREFERENCE_RECOVERY_JOB = "preference_recovery";
 /** When a recovery step that could not read the directory tries again. Proposed. */
@@ -523,6 +527,7 @@ export class RepoDO extends MigratingDO {
   /** Releases: drafts, and published tags and commits kept as roots. */
   readonly releases: RepoReleases;
   readonly checks: RepoChecks;
+  readonly checkExpiry: CheckExpiry;
   /** CI runs started from this repository's pushes and pull request events. */
   readonly ciTriggers: CiTriggers;
   /** Approvals of held fork runs. */
@@ -764,12 +769,27 @@ export class RepoDO extends MigratingDO {
       () => this.#deploymentRetentionDays(),
       () => (workersPlan(ciEnv(this.env)) === "paid" ? null : IN_BETWEEN_CAP),
     );
+    this.checkExpiry = new CheckExpiry({
+      git: this.git,
+      deploymentDays: () => this.#deploymentRetentionDays(),
+      schedule: (at) => this.git.jobs.ensure("checks_prune", CHECKS_PRUNE_JOB, { runAt: at }),
+      upgradeAt: () => this.#backfillUpgradeAt(),
+    });
     this.checks = new RepoChecks({
       git: this.git,
       events: this.events,
       required: (baseRef) => this.#authority.requiredOn(baseRef).checks.map((c) => c.check),
       runKept: (runId) => this.runs.kept(runId),
       createdBudget: () => this.runs.createdBudget(),
+      expiry: this.checkExpiry,
+      statusDays: () =>
+        effectiveRetentionDays({
+          deployment: this.#deploymentRetentionDays(),
+          ...(this.acl.retentionLevels() ?? { org: null, repo: null }),
+        }),
+      runDays: (runId) =>
+        (runId === null ? undefined : this.runs.retentionDays(runId)) ??
+        this.#deploymentRetentionDays(),
     });
     this.releases = new RepoReleases({
       git: this.git,
@@ -807,7 +827,10 @@ export class RepoDO extends MigratingDO {
       follow: (pull) => this.#forkPulls.follow(pull),
       view: (pull) => this.#viewed(pull),
       milestone: (number) => this.subjectMeta.milestone(number),
-      checks: (pull, actor) => this.checks.reconcile(pull, actor),
+      checks: (pull, actor) => {
+        this.checks.reconcile(pull, actor);
+        this.checkExpiry.rearm(this.git.context.now());
+      },
       ci: (action, pull, actor, sourceSeq, capture) =>
         this.ciTriggers.recordPull(action, pull, actor, sourceSeq, capture),
     });
@@ -1209,6 +1232,10 @@ export class RepoDO extends MigratingDO {
     // alarm that nothing set it for (stored payloads now due for deletion).
     // After the migration, which the base class runs in the same way.
     ctx.blockConcurrencyWhile(async () => {
+      this.checkExpiry.rearm(this.git.context.now());
+      // The upgrade queued it; its alarm may not have been set before a restart.
+      if (this.git.jobs.get(CHECKS_BACKFILL_JOB)?.state === "queued")
+        this.git.jobs.ensure("checks_backfill", CHECKS_BACKFILL_JOB);
       if (!this.migration || this.migration.from >= this.migration.to) return;
       if ((await ctx.storage.getAlarm()) === null) this.#armOutbox();
     });
@@ -2522,8 +2549,16 @@ export class RepoDO extends MigratingDO {
 
   /** Posts a commit status as `actor`, who must write here (checked again in the change). */
   createStatus(sha: string, input: StatusInput, actor: RefActor) {
-    return this.#pullChange("createStatus", actor, (caller) =>
-      this.#withIdentity(() => this.checks.createStatus(sha, input, caller)),
+    return this.#pullChange(
+      "createStatus",
+      actor,
+      (caller) => this.#withIdentity(() => this.checks.createStatus(sha, input, caller)),
+      undefined,
+      [],
+      // The repository's retention rides the snapshot: pulled after every other wait, so an
+      // invalidation during them is seen, whoever posts (an owner's own role needs none).
+      // Unanswered, the last one pulled holds.
+      () => this.acl.pullForWrite().catch(() => {}),
     );
   }
 
@@ -2651,7 +2686,10 @@ export class RepoDO extends MigratingDO {
           input.path,
           this.git.context.now(),
         );
-        if (state) this.runs.register(state);
+        if (state) {
+          this.runs.register(state);
+          this.#runReported(state);
+        }
       });
       const epoch = this.events.epochGen();
       if (!state) return { ok: true, epoch };
@@ -2693,9 +2731,11 @@ export class RepoDO extends MigratingDO {
       const checked = validRunNews(news, state);
       const refused = this.#runRecordRefusal();
       if (refused) return refused;
-      const recorded = this.git.context.storage.transactionSync(() =>
-        this.runs.apply(state, checked),
-      );
+      const recorded = this.git.context.storage.transactionSync(() => {
+        const applied = this.runs.apply(state, checked);
+        if (applied) this.#runReported(state);
+        return applied;
+      });
       this.#armOutbox();
       const jobsDone = this.runs.jobsDone(state.runId);
       return {
@@ -2753,9 +2793,11 @@ export class RepoDO extends MigratingDO {
       if (after) return after;
       const storage = this.git.context.storage;
       const forgotten = storage.transactionSync(() => {
-        const rows = storage.sql
-          .exec("DELETE FROM ci_runs WHERE run_id = ? RETURNING run_id", input.runId)
-          .toArray().length;
+        const gone = storage.sql
+          .exec<{ sha: string }>("DELETE FROM ci_runs WHERE run_id = ? RETURNING sha", input.runId)
+          .toArray();
+        const rows = gone.length;
+        for (const { sha } of gone) this.checkExpiry.runForgotten(sha);
         this.ciApprovals.forget(input.runId);
         storage.sql.exec("DELETE FROM ci_run_specs WHERE run_id = ?", input.runId);
         return rows > 0;
@@ -4005,6 +4047,56 @@ export class RepoDO extends MigratingDO {
       .map((row) => oidFromHex(row.sha) as Oid);
   }
 
+  /**
+   * Asks the runs holding commits whose holds stood a day whether they still
+   * run: a report applies as any does, and a run that can no longer report
+   * (erased while a restore brought its hold back) is forgotten as its
+   * retirement would have. One that cannot be asked is asked at the next check.
+   */
+  async #checkHolds(now: number): Promise<void> {
+    for (const { sha, runIds } of this.checkExpiry.holdsToCheck(now)) {
+      for (const runId of runIds) {
+        try {
+          this.git.context.metrics.count("do.request", { class: "RunDO", method: "runReport" });
+          const report = await this.env.RUN.getByName(runId).runReport();
+          if (report === undefined) await this.forgetRun({ runId });
+          // Jobs run through a transfer's freeze; a run record is not written then, as
+          // `reportRun` refuses it: the hold is asked about again at its next check.
+          else if (!this.#runRecordRefusal()) {
+            const state = validRunReport(report as RunReport);
+            this.git.context.storage.transactionSync(() => {
+              if (this.runs.apply(state)) this.#runReported(state);
+            });
+          }
+        } catch (error) {
+          this.#log().warn("a run holding a commit's checks could not be asked", { error, runId });
+        }
+      }
+      this.git.context.storage.transactionSync(() => this.checkExpiry.holdChecked(sha, now));
+    }
+  }
+
+  /** When the schema upgrade that queued the checks backfill ran: its job's creation. */
+  #backfillUpgradeAt(): number {
+    return (
+      this.git.context.storage.sql
+        .exec<{ created_at: number }>(
+          "SELECT created_at FROM jobs WHERE job_id = ?",
+          CHECKS_BACKFILL_JOB,
+        )
+        .toArray()[0]?.created_at ?? this.git.context.now()
+    );
+  }
+
+  /** In a run report's transaction: the run holds or moves its commit's check expiry. */
+  #runReported(report: RunReport): void {
+    this.checkExpiry.runReported(report.sha, {
+      completedAt: report.phase === "completed" ? report.completedAt : null,
+      days: report.retentionDays ?? this.#deploymentRetentionDays(),
+      at: report.updatedAt,
+    });
+  }
+
   #deploymentRetentionDays(): number {
     return runRetentionDays(this.env, (m) => this.#log().warn(m));
   }
@@ -4478,6 +4570,25 @@ export class RepoDO extends MigratingDO {
         active: () => this.blameRuns.activeRuns(),
         repoId: () => this.#repoId(),
       }),
+      checks_prune: {
+        runSlice: async () => {
+          await this.#checkHolds(this.git.context.now());
+          const now = this.git.context.now();
+          const { nextAt } = this.checkExpiry.slice(now);
+          return nextAt === null
+            ? { done: true }
+            : { done: false, cursor: null, runAfterMs: Math.max(0, nextAt - now) };
+        },
+      },
+      checks_backfill: {
+        runSlice: async (job) => {
+          const from = job.cursor ? new TextDecoder().decode(job.cursor) : "";
+          const next = this.checkExpiry.backfill(from, this.#backfillUpgradeAt());
+          return next === null
+            ? { done: true }
+            : { done: false, cursor: new TextEncoder().encode(next) };
+        },
+      },
       feed_pages_prune: {
         runSlice: async () => {
           const now = this.git.context.now();

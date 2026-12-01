@@ -8,11 +8,34 @@ import type {
   setOrgRetention,
   setRepoRetention,
 } from "@fyrden/api-contract";
+import { invalidateChange } from "../accounts/account.js";
 import type { RetentionSetting } from "../do/org/ci-retention.js";
 import type { OpContext } from "../ops/execute.js";
 import { actorOf, deliverAudit, orgScope, repoScope, settled } from "./secrets-ops.js";
 
 const ORG = "org";
+
+/**
+ * After a change: the repositories it reaches (`repos`, or all of the
+ * account's) pull the snapshot carrying the new values now, as after an ACL
+ * change; best effort, the snapshot's window bounds a lost notice.
+ */
+function tellRepos(
+  ctx: OpContext,
+  accountId: string,
+  setting: RetentionSetting,
+  repos?: readonly string[],
+): void {
+  if (!setting.acl) return;
+  ctx.waitUntil(
+    invalidateChange(
+      ctx.env,
+      accountId,
+      { ok: true, changed: true, ...setting.acl, ...(repos && { repos }) },
+      ctx.metrics,
+    ),
+  );
+}
 
 const retentionOut = (r: RetentionSetting) => ({
   days: r.days,
@@ -39,7 +62,8 @@ export async function setRepoRetentionOperation(
     "administration:write",
     true,
   );
-  settled(await stub.ciSetRetention(actorOf(ctx), repo.id, input.days));
+  const set = settled(await stub.ciSetRetention(actorOf(ctx), repo.id, input.days));
+  tellRepos(ctx, repo.ownerId, set, [repo.id]);
   deliverAudit(ctx, stub);
   return null;
 }
@@ -55,7 +79,8 @@ export async function deleteRepoRetentionOperation(
     "administration:write",
     true,
   );
-  settled(await stub.ciClearRetention(actorOf(ctx), repo.id));
+  const cleared = settled(await stub.ciClearRetention(actorOf(ctx), repo.id));
+  tellRepos(ctx, repo.ownerId, cleared, [repo.id]);
   deliverAudit(ctx, stub);
   return null;
 }
@@ -72,8 +97,9 @@ export async function setOrgRetentionOperation(
   ctx: OpContext,
   input: Input<typeof setOrgRetention>,
 ): Promise<Output<typeof setOrgRetention>> {
-  const { stub } = await orgScope(ctx, input.org, "organization_administration:write");
-  settled(await stub.ciSetRetention(actorOf(ctx), ORG, input.days));
+  const { org, stub } = await orgScope(ctx, input.org, "organization_administration:write");
+  const set = settled(await stub.ciSetRetention(actorOf(ctx), ORG, input.days));
+  tellRepos(ctx, org.id, set);
   deliverAudit(ctx, stub);
   return null;
 }
@@ -82,8 +108,9 @@ export async function deleteOrgRetentionOperation(
   ctx: OpContext,
   input: Input<typeof deleteOrgRetention>,
 ): Promise<Output<typeof deleteOrgRetention>> {
-  const { stub } = await orgScope(ctx, input.org, "organization_administration:write");
-  settled(await stub.ciClearRetention(actorOf(ctx), ORG));
+  const { org, stub } = await orgScope(ctx, input.org, "organization_administration:write");
+  const cleared = settled(await stub.ciClearRetention(actorOf(ctx), ORG));
+  tellRepos(ctx, org.id, cleared);
   deliverAudit(ctx, stub);
   return null;
 }

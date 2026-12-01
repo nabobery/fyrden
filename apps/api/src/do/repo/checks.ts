@@ -22,11 +22,13 @@ import {
   MAX_CHECK_BATCH,
   MAX_CHECK_NAME_LENGTH,
   MAX_FAILING_SHOWN,
+  MAX_RETENTION_DAYS,
   MAX_STATUS_DESCRIPTION_LENGTH,
   MAX_STATUSES_PER_CONTEXT,
   MAX_STATUSES_PER_SHA,
   MAX_SUMMARIES_PER_SHA,
   MAX_TRIGGER_HOLDERS,
+  MIN_RETENTION_DAYS,
   type RequiredStatusCheck,
   STATUS_STATES,
   type StatusState,
@@ -37,6 +39,7 @@ import {
 import { type Oid, oidFromHex } from "@fyrden/git-core";
 import { captureCheckRun, captureStatus } from "../../webhooks/ci-captures.js";
 import { type CheckOrigin, parseCheckKey } from "../run/check-key.js";
+import type { CheckExpiry } from "./check-expiry.js";
 import type { RepoEvents } from "./events.js";
 import type { PullCaller } from "./pulls.js";
 import type { InBetweenBudget } from "./run-history.js";
@@ -127,6 +130,8 @@ export interface CheckStart {
    * newer start of the name is left alone, answered `stale_attempt`.
    */
   readonly supersedes?: string;
+  /** The days its run is kept (its retention snapshot); absent from a run object of an earlier version. */
+  readonly retentionDays?: number;
 }
 
 export type CheckStartAnswer =
@@ -155,6 +160,8 @@ export interface CheckUpdate {
   readonly output?: CheckOutput | null;
   /** The start key of the attempt: given, the update applies only while that key holds `attempt`. */
   readonly startKey?: string;
+  /** The days its run is kept (its retention snapshot); absent from a run object of an earlier version. */
+  readonly retentionDays?: number;
 }
 
 export type CheckUpdateResult =
@@ -182,6 +189,7 @@ type SummaryRow = {
   details_url: string | null;
   updated_at: number;
   output: string | null;
+  gen: number;
 };
 
 /** What a pull request's checks are worked out from. */
@@ -235,8 +243,32 @@ export class RepoChecks {
       readonly runKept?: (runId: string) => boolean;
       /** The cap on `created` events, for one call's starts. */
       readonly createdBudget?: () => InBetweenBudget;
+      /** When the commits' facts expire; absent: they never do. */
+      readonly expiry?: CheckExpiry;
+      /** The days a status posted now is kept: the repository's retention, from its account. */
+      readonly statusDays?: () => number;
+      /** The days a check of run `runId` is kept when its run object did not say (null: no run). */
+      readonly runDays?: (runId: string | null) => number;
     },
   ) {}
+
+  #gen(sha: string): number {
+    return this.deps.expiry?.generation(sha) ?? 0;
+  }
+
+  #touch(sha: string, now: number, days: number | undefined): void {
+    if (!this.deps.expiry) return;
+    this.deps.expiry.touch(sha, now, days ?? this.deps.runDays?.(null) ?? 90);
+  }
+
+  #checkDays(item: {
+    readonly retentionDays?: number;
+    readonly startKey?: string;
+  }): number | undefined {
+    if (item.retentionDays !== undefined) return item.retentionDays;
+    const run = item.startKey === undefined ? null : parseCheckKey(item.startKey);
+    return this.deps.runDays?.(run?.runId ?? null);
+  }
 
   /** Posts a status as `caller`, who must still write here; its summary of the context follows it. */
   createStatus(sha: string, input: StatusInput, caller: PullCaller): StatusAnswer {
@@ -250,29 +282,36 @@ export class RepoChecks {
     const source = caller.actor.actChain?.[0] ?? caller.actor.principal;
     const count = (query: string, ...bindings: unknown[]) =>
       this.#exec<{ n: number }>("checks.read", query, ...bindings)[0]?.n ?? 0;
+    const gen = this.#gen(sha);
     if (
       count(
-        "SELECT count(*) AS n FROM commit_statuses WHERE sha = ? AND context_key = ?",
+        "SELECT count(*) AS n FROM commit_statuses WHERE sha = ? AND context_key = ? AND gen = ?",
         sha,
         key,
+        gen,
       ) >= MAX_STATUSES_PER_CONTEXT ||
-      count("SELECT count(*) AS n FROM commit_statuses WHERE sha = ?", sha) >= MAX_STATUSES_PER_SHA
+      count("SELECT count(*) AS n FROM commit_statuses WHERE sha = ? AND gen = ?", sha, gen) >=
+        MAX_STATUSES_PER_SHA
     )
       return { ok: false, code: "status_limit" };
     const before = this.#summary(sha, key, source);
     if (
       !before &&
-      count("SELECT count(*) AS n FROM check_summaries WHERE sha = ? AND kind = 'status'", sha) >=
-        MAX_SUMMARIES_PER_SHA
+      count(
+        "SELECT count(*) AS n FROM check_summaries WHERE sha = ? AND kind = 'status' AND gen = ?",
+        sha,
+        gen,
+      ) >= MAX_SUMMARIES_PER_SHA
     )
       return { ok: false, code: "check_limit" };
     const status = this.#storage().transactionSync(() => {
       const now = this.#now();
+      const gen = this.deps.expiry?.claimKey(sha, key, source) ?? 0;
       const [row] = this.#exec<StatusRow>(
         "checks.status",
         `INSERT INTO commit_statuses (sha, context, context_key, state, description, target_url,
-           creator_id, creator_root, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
+           creator_id, creator_root, created_at, gen)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
         sha,
         input.context,
         key,
@@ -282,14 +321,15 @@ export class RepoChecks {
         source,
         caller.root,
         now,
+        gen,
       );
       const made = row as StatusRow;
       const { status: state, conclusion } = summaryOfStatus(input.state);
       this.#exec(
         "checks.summary",
         `INSERT INTO check_summaries (sha, name_key, source, name, kind, status, conclusion, settled,
-           status_id, details_url, updated_at)
-         VALUES (?, ?, ?, ?, 'status', ?, ?, ?, ?, ?, ?)
+           status_id, details_url, updated_at, gen)
+         VALUES (?, ?, ?, ?, 'status', ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (sha, name_key, source) DO UPDATE SET name = excluded.name,
            status = excluded.status, conclusion = excluded.conclusion, settled = excluded.settled,
            status_id = excluded.status_id, details_url = excluded.details_url,
@@ -304,7 +344,9 @@ export class RepoChecks {
         made.id,
         input.targetUrl,
         now,
+        gen,
       );
+      this.#touch(sha, now, this.deps.statusDays?.());
       this.reconcileHeads(sha, caller.actor);
       const record = statusRecord(made);
       this.deps.events.emitToHooks("status.created", caller.actor, () => captureStatus(record));
@@ -327,6 +369,8 @@ export class RepoChecks {
     return this.#storage().transactionSync(() => {
       const now = this.#now();
       const named = new Map<string, { startKey: string; answer: CheckStartAnswer }>();
+      // The first item that started a new attempt: an answered retry moves nothing.
+      let begun: CheckStart | undefined;
       let summaries: number | undefined;
       const budget = this.deps.createdBudget?.();
       const answers = items.map((item): CheckStartAnswer => {
@@ -337,21 +381,24 @@ export class RepoChecks {
           return earlier.startKey === item.startKey
             ? earlier.answer
             : { ok: false, code: "duplicate_check" };
-        const answer = this.#start(sha, key, item, now, budget, () => {
+        const { answer, started } = this.#start(sha, key, item, now, budget, () => {
           summaries ??=
             this.#exec<{ n: number }>(
               "checks.read",
-              "SELECT count(*) AS n FROM check_summaries WHERE sha = ? AND kind = 'check'",
+              "SELECT count(*) AS n FROM check_summaries WHERE sha = ? AND kind = 'check' AND gen = ?",
               sha,
+              this.#gen(sha),
             )[0]?.n ?? 0;
           if (summaries >= MAX_SUMMARIES_PER_SHA) return false;
           summaries++;
           return true;
         });
         named.set(key, { startKey: item.startKey, answer });
+        if (started && !begun) begun = item;
         return answer;
       });
       budget?.save();
+      if (begun) this.#touch(sha, now, this.#checkDays(begun));
       return answers;
     });
   }
@@ -446,6 +493,11 @@ export class RepoChecks {
               ...where,
             );
         }
+      const touched = new Map<string, number | undefined>();
+      updates.forEach((update, i) => {
+        if (results[i] === "applied") touched.set(update.sha, this.#checkDays(update));
+      });
+      for (const [sha, days] of touched) this.#touch(sha, now, days);
       for (const state of states.values())
         if (state?.settledMoved) this.#tellCheck("completed", { ...state.row, updated_at: now });
       for (const sha of settledOn) this.reconcileHeads(sha, null);
@@ -513,8 +565,9 @@ export class RepoChecks {
     if (pull.state === "open") {
       const rows = this.#exec<SummaryRow>(
         "checks.read",
-        "SELECT * FROM check_summaries WHERE sha = ?",
+        "SELECT * FROM check_summaries WHERE sha = ? AND gen = ?",
         pull.headSha,
+        this.#gen(pull.headSha),
       );
       const byKey = new Map(rows.map((row) => [`${row.name_key} ${row.source}`, row]));
       const failed = this.counts(pull)(rows.map(summaryOf))
@@ -600,8 +653,9 @@ export class RepoChecks {
   listStatuses(sha: string, before: number | null, limit: number): StatusPage {
     const rows = this.#exec<StatusRow>(
       "checks.read",
-      "SELECT * FROM commit_statuses WHERE sha = ? AND id < ? ORDER BY id DESC LIMIT ?",
+      "SELECT * FROM commit_statuses WHERE sha = ? AND gen = ? AND id < ? ORDER BY id DESC LIMIT ?",
       sha,
+      this.#gen(sha),
       before ?? Number.MAX_SAFE_INTEGER,
       limit + 1,
     );
@@ -626,8 +680,9 @@ export class RepoChecks {
       `SELECT s.* FROM commit_statuses s
        WHERE s.id IN (
          SELECT max(status_id) FROM check_summaries
-         WHERE sha = ? AND kind = 'status' GROUP BY name_key)`,
+         WHERE sha = ? AND kind = 'status' AND gen = ? GROUP BY name_key)`,
       sha,
+      this.#gen(sha),
     );
     // Ordered and continued with one comparison (SQLite's would order UTF-8 bytes, which UTF-16
     // comparison does not follow past the Basic Multilingual Plane).
@@ -666,8 +721,9 @@ export class RepoChecks {
     const key = filter.name === undefined ? undefined : checkNameKey(filter.name);
     const matching = this.#exec<SummaryRow>(
       "checks.read",
-      "SELECT * FROM check_summaries WHERE sha = ? AND kind = 'check'",
+      "SELECT * FROM check_summaries WHERE sha = ? AND kind = 'check' AND gen = ?",
       sha,
+      this.#gen(sha),
     )
       .filter((row) => key === undefined || row.name_key === key)
       .filter((row) => filter.status === undefined || row.status === filter.status)
@@ -715,11 +771,12 @@ export class RepoChecks {
     const [attempt] = this.#exec<{ start_key: string }>(
       "checks.read",
       `SELECT start_key FROM check_attempts
-       WHERE sha = ? AND name_key = ? AND source = ? AND attempt = ?`,
+       WHERE sha = ? AND name_key = ? AND source = ? AND attempt = ? AND gen = ?`,
       row.sha,
       row.name_key,
       row.source,
       row.attempt,
+      row.gen,
     );
     const origin = attempt && parseCheckKey(attempt.start_key);
     return origin && this.deps.runKept?.(origin.runId) ? origin : null;
@@ -729,8 +786,9 @@ export class RepoChecks {
   summariesOn(sha: string): CheckSummary[] {
     return this.#exec<SummaryRow>(
       "checks.read",
-      "SELECT * FROM check_summaries WHERE sha = ? ORDER BY name_key, source",
+      "SELECT * FROM check_summaries WHERE sha = ? AND gen = ? ORDER BY name_key, source",
       sha,
+      this.#gen(sha),
     ).map(summaryOf);
   }
 
@@ -748,33 +806,38 @@ export class RepoChecks {
     now: number,
     budget: InBetweenBudget | undefined,
     room: () => boolean,
-  ): CheckStartAnswer {
+  ): { readonly answer: CheckStartAnswer; readonly started: boolean } {
+    const answered = (answer: CheckStartAnswer) => ({ answer, started: false });
     const source = FYRDEN_CI_SOURCE;
     const row = this.#summary(sha, key, source);
     const known = this.#attemptOf(sha, key, item.startKey);
-    if (known !== undefined) return { ok: true, attempt: known, current: row?.attempt === known };
+    if (known !== undefined)
+      return answered({ ok: true, attempt: known, current: row?.attempt === known });
     if (item.supersedes !== undefined) {
       const replaced = this.#attemptOf(sha, key, item.supersedes);
       if (replaced === undefined || replaced !== row?.attempt)
-        return { ok: false, code: "stale_attempt" };
+        return answered({ ok: false, code: "stale_attempt" });
     }
     const attempt = (row?.attempt ?? 0) + 1;
-    if (attempt > MAX_CHECK_ATTEMPTS) return { ok: false, code: "attempt_limit" };
-    if (!row && !room()) return { ok: false, code: "check_limit" };
+    if (attempt > MAX_CHECK_ATTEMPTS) return answered({ ok: false, code: "attempt_limit" });
+    if (!row && !room()) return answered({ ok: false, code: "check_limit" });
+    const gen = this.deps.expiry?.claimKey(sha, key, source) ?? 0;
     this.#exec(
       "checks.attempt",
-      `INSERT INTO check_attempts (sha, name_key, source, attempt, start_key) VALUES (?, ?, ?, ?, ?)`,
+      `INSERT INTO check_attempts (sha, name_key, source, attempt, start_key, gen)
+       VALUES (?, ?, ?, ?, ?, ?)`,
       sha,
       key,
       source,
       attempt,
       item.startKey,
+      gen,
     );
     const [started] = this.#exec<SummaryRow>(
       "checks.summary",
       `INSERT INTO check_summaries (sha, name_key, source, name, kind, attempt, status, actor_id,
-         updated_at)
-       VALUES (?, ?, ?, ?, 'check', ?, 'queued', ?, ?)
+         updated_at, gen)
+       VALUES (?, ?, ?, ?, 'check', ?, 'queued', ?, ?, ?)
        ON CONFLICT (sha, name_key, source) DO UPDATE SET name = excluded.name,
          attempt = excluded.attempt, status = 'queued', conclusion = NULL,
          actor_id = excluded.actor_id, details_url = NULL, output = NULL,
@@ -787,31 +850,34 @@ export class RepoChecks {
       attempt,
       item.actor ?? null,
       now,
+      gen,
     );
     const run = parseCheckKey(item.startKey);
     this.#tellCheck("created", started as SummaryRow, () => !run || !budget || budget.admit(run));
-    return { ok: true, attempt, current: true };
+    return { answer: { ok: true, attempt, current: true }, started: true };
   }
 
   #attemptOf(sha: string, key: string, startKey: string): number | undefined {
     return this.#exec<{ attempt: number }>(
       "checks.read",
       `SELECT attempt FROM check_attempts
-       WHERE sha = ? AND name_key = ? AND source = ? AND start_key = ?`,
+       WHERE sha = ? AND name_key = ? AND source = ? AND start_key = ? AND gen = ?`,
       sha,
       key,
       FYRDEN_CI_SOURCE,
       startKey,
+      this.#gen(sha),
     )[0]?.attempt;
   }
 
   #summary(sha: string, key: string, source: CheckSource): SummaryRow | undefined {
     return this.#exec<SummaryRow>(
       "checks.read",
-      "SELECT * FROM check_summaries WHERE sha = ? AND name_key = ? AND source = ?",
+      "SELECT * FROM check_summaries WHERE sha = ? AND name_key = ? AND source = ? AND gen = ?",
       sha,
       key,
       source,
+      this.#gen(sha),
     )[0];
   }
 
@@ -873,9 +939,16 @@ function validStart(item: CheckStart): boolean {
     (item.supersedes === undefined ||
       (typeof item.supersedes === "string" &&
         checkText(item.supersedes, MAX_CHECK_NAME_LENGTH).ok)) &&
-    (item.actor === undefined || item.actor === null || typeof item.actor === "string")
+    (item.actor === undefined || item.actor === null || typeof item.actor === "string") &&
+    validDays(item.retentionDays)
   );
 }
+
+const validDays = (days: unknown) =>
+  days === undefined ||
+  (Number.isSafeInteger(days) &&
+    (days as number) >= MIN_RETENTION_DAYS &&
+    (days as number) <= MAX_RETENTION_DAYS);
 
 /** Whether an item has the shape of an update; any other is refused alone, never thrown on. */
 function validUpdate(update: CheckUpdate): boolean {
@@ -891,6 +964,7 @@ function validUpdate(update: CheckUpdate): boolean {
     (update.startKey === undefined ||
       (typeof update.startKey === "string" &&
         checkText(update.startKey, MAX_CHECK_NAME_LENGTH).ok)) &&
+    validDays(update.retentionDays) &&
     CHECK_STATUSES.includes(update.status) &&
     (conclusion === null || CHECK_CONCLUSIONS.includes(conclusion)) &&
     (detailsUrl === null || (typeof detailsUrl === "string" && targetUrl(detailsUrl).ok)) &&

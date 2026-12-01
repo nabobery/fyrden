@@ -68,7 +68,7 @@ hooks:
 | Event | Key |
 |---|---|
 | `status` | `position.epoch`, `id` |
-| `check_run` | `position.epoch`, `head_sha`, `name`, `attempt`, `action` (a restore takes the check record back, so an attempt number can be used again) |
+| `check_run` | `position.epoch`, `position.sequence` (`head_sha`, `name` and `attempt` can repeat: a restore takes the check record back, and a commit whose checks expired starts its checks again at attempt 1) |
 | `workflow_run` | `id`, `run_attempt`, `action` |
 | `workflow_job` | `run_id`, `id`, `action` |
 

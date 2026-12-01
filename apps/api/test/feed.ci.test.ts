@@ -259,28 +259,31 @@ describe("at the limits", () => {
       `${"\u{1f600}".repeat(251)}${kind}${String(i).padStart(3, "0")}`;
     await inRepo(stub(), (r: RepoDO) => {
       const sql = r.git.context.storage.sql;
+      const now = r.git.context.now();
       for (let i = 0; i < 1_000; i++) {
         const status = name("s", i);
         sql.exec(
           `INSERT INTO check_summaries (sha, name_key, source, name, kind, status, conclusion, settled,
              status_id, updated_at)
-           VALUES (?, ?, ?, ?, 'status', 'completed', 'failure', 'failure', ?, 0)`,
+           VALUES (?, ?, ?, ?, 'status', 'completed', 'failure', 'failure', ?, ?)`,
           head,
           status,
           writer.principalId,
           status,
           i + 1,
+          now,
         );
         const check = name("c", i);
         sql.exec(
           `INSERT INTO check_summaries (sha, name_key, source, name, kind, attempt, status, conclusion,
              settled, settled_attempt, settled_actor_id, actor_id, updated_at)
-           VALUES (?, ?, 'ci', ?, 'check', 1, 'completed', 'failure', 'failure', 1, ?, ?, 0)`,
+           VALUES (?, ?, 'ci', ?, 'check', 1, 'completed', 'failure', 'failure', 1, ?, ?, ?)`,
           head,
           check,
           check,
           `usr_${String(i).padStart(26, "0")}`,
           `usr_${String(i).padStart(26, "0")}`,
+          now,
         );
       }
     });

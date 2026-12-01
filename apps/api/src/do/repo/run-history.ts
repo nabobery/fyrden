@@ -373,6 +373,17 @@ export class RunHistory {
     return row && reportOf(row);
   }
 
+  /** The days run `runId` is kept, as its object reported them; undefined when unknown. */
+  retentionDays(runId: string): number | undefined {
+    const [row] = this.git.context.storage.sql
+      .exec<{ retention_days: number | null }>(
+        "SELECT retention_days FROM ci_runs WHERE run_id = ?",
+        runId,
+      )
+      .toArray();
+    return row?.retention_days ?? undefined;
+  }
+
   /** Whether the repository holds the run and its retention has not ended: an operation answers it. */
   kept(runId: string): boolean {
     const [row] = this.git.context.storage.sql

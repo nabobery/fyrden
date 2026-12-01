@@ -205,6 +205,8 @@ export interface AclSnapshot {
   readonly version: number;
   /** Principal id → role. */
   readonly roles: Readonly<Record<string, RepoRole>>;
+  /** The organization's and the repository's CI run retention, in days; null where unset. */
+  readonly ciRetention?: { readonly org: number | null; readonly repo: number | null };
 }
 
 /**
@@ -536,6 +538,7 @@ export class OrgDO extends MigratingDO {
       epochGen: meta.epoch_gen,
       version: meta.acl_version,
       roles: Object.fromEntries(this.#rolesFor(repoId, meta)),
+      ciRetention: this.#retention.levelsFor(repoId),
     };
   }
 
@@ -1386,6 +1389,10 @@ export class OrgDO extends MigratingDO {
         return meta && { id: meta.account_id, kind: meta.kind };
       },
       notHere: (repoId) => this.#notHere(repoId),
+      bumpAcl: () => {
+        const meta = this.#meta();
+        return meta && { epochGen: meta.epoch_gen, version: this.#bump() };
+      },
       deploymentDays: () =>
         runRetentionDays(this.env, (message) =>
           createLogger({ op: "org.ci_retention", doClass: "OrgDO" }).warn(message),
@@ -1401,11 +1408,19 @@ export class OrgDO extends MigratingDO {
     return this.#retention.get(scope);
   }
 
-  ciSetRetention(actor: CiActor, scope: string, days: number): Promise<CiResult<RetentionSetting>> {
+  // Both move the ACL version: the restore generation is taken first, so a restored object's
+  // first call never tells repositories a version under the generation before it.
+  async ciSetRetention(
+    actor: CiActor,
+    scope: string,
+    days: number,
+  ): Promise<CiResult<RetentionSetting>> {
+    await this.#checkEpoch();
     return this.#retention.set(actor, scope, days);
   }
 
-  ciClearRetention(actor: CiActor, scope: string): Promise<CiResult<RetentionSetting>> {
+  async ciClearRetention(actor: CiActor, scope: string): Promise<CiResult<RetentionSetting>> {
+    await this.#checkEpoch();
     return this.#retention.clear(actor, scope);
   }
 

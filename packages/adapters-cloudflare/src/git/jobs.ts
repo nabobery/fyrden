@@ -40,6 +40,8 @@ export const JOB_KINDS = [
   "network_reclaim",
   "feed_pages_prune",
   "webhook_blobs_prune",
+  "checks_prune",
+  "checks_backfill",
   "review_teams",
   "code_owners",
   "code_owner_requests",

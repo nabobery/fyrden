@@ -343,6 +343,24 @@ describe("a direct push", () => {
   });
 });
 
+describe("a commit whose checks expired", () => {
+  it("is refused as expected until its checks run again", async () => {
+    await requireChecks();
+    await status(fx.c3, "success");
+    const later = await inRepo(stub(), (r: RepoDO) =>
+      r.checkExpiry.slice(r.git.context.now() + 90 * 24 * 60 * 60 * 1000),
+    );
+    expect(later).toMatchObject({ expired: 1 });
+    expect((await push([{ old: fx.c2, new: fx.c3, ref: "refs/heads/main" }])).report).toContain(
+      'required status check "ci/build" is expected',
+    );
+    await status(fx.c3, "success");
+    expect((await push([{ old: fx.c2, new: fx.c3, ref: "refs/heads/main" }])).report).toContain(
+      "ok refs/heads/main\n",
+    );
+  });
+});
+
 describe("a check changing between the check and the commit", () => {
   it("does not refuse a creation its rule exempts", async () => {
     await requireChecks({ do_not_enforce_on_create: true });

@@ -22,6 +22,12 @@ export interface RetentionHost {
   notHere(repoId: string): boolean;
   /** The deployment's value now (`FYRDEN_CI_RUN_RETENTION_DAYS`). */
   deploymentDays(): number;
+  /**
+   * In a change's transaction: moves the ACL version, so repositories pull
+   * the snapshot that carries the values again; undefined before the
+   * account is recorded.
+   */
+  bumpAcl(): { readonly epochGen: number; readonly version: number } | undefined;
   audit(actor: CiActor | null, action: string, details: Record<string, unknown>): void;
   audited(): void;
 }
@@ -33,6 +39,8 @@ export interface RetentionSetting {
   readonly maximum: number;
   /** Whether the level sets nothing and takes the levels' above. */
   readonly inherited: boolean;
+  /** The ACL version a change moved to, for its repositories to be told; absent when nothing changed. */
+  readonly acl?: { readonly epochGen: number; readonly version: number };
 }
 
 export type RetentionLevelsFor = { readonly org: number | null; readonly repo: number | null };
@@ -159,7 +167,8 @@ export class AccountRetention {
         this.host.now(),
       );
       this.host.audit(actor, "ci.retention.set", { scope, days });
-      return ok(this.#setting(scope));
+      const acl = this.host.bumpAcl();
+      return ok({ ...this.#setting(scope), ...(acl && { acl }) });
     });
     if (answer.ok) this.host.audited();
     return answer;
@@ -176,11 +185,19 @@ export class AccountRetention {
       changed =
         this.host.storage.sql.exec("DELETE FROM ci_retention WHERE scope = ?", scope).rowsWritten >
         0;
-      if (changed) this.host.audit(actor, "ci.retention.clear", { scope });
-      return ok(this.#setting(scope));
+      if (!changed) return ok(this.#setting(scope));
+      this.host.audit(actor, "ci.retention.clear", { scope });
+      const acl = this.host.bumpAcl();
+      return ok({ ...this.#setting(scope), ...(acl && { acl }) });
     });
     if (changed) this.host.audited();
     return answer;
+  }
+
+  /** What the organization and repository `repoId` set, read with no check (the ACL snapshot's). */
+  levelsFor(repoId: string): RetentionLevelsFor {
+    const { org, repo } = this.#levels(repoId);
+    return { org, repo };
   }
 
   /**
