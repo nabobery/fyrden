@@ -7,11 +7,12 @@
 // log capture, so a log line holding one fails its test.
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ciSecretKeys, sealSecretValue, unwrapDataKey } from "../src/ci/envelope.js";
 import { startRun } from "../src/ci/runs.js";
 import { accountHooks } from "../src/do/OrgDO.js";
 import { DELIVERY_RECOVERY_MS } from "../src/do/run/dispatch.js";
+import { SECRETS_RETRY_MS } from "../src/runner/dispatch.js";
 import { api, json } from "./helpers/api.js";
 import { putSecret, sealFor, secretValue } from "./helpers/ci-secrets.js";
 import { fetchTask, orgRepo, registerRunner } from "./helpers/runners.js";
@@ -23,6 +24,7 @@ import {
   inRun,
   job,
   jobsOf,
+  repoWithCommit,
   specFor,
   started,
   workflow,
@@ -222,9 +224,13 @@ describe("the deployment branch policy", () => {
   it("fails a job whose ref may not deploy before any runner sees it, reading no secret", async () => {
     const f = (await orgRepo()) as OrgFixture;
     await putEnv(f, "prod", CUSTOM);
-    await api("POST", `${envPath(f, "prod")}/deployment-branch-policies`, f.owner.token, {
-      name: "release/*",
-    });
+    const pattern = await api(
+      "POST",
+      `${envPath(f, "prod")}/deployment-branch-policies`,
+      f.owner.token,
+      { name: "release/*" },
+    );
+    expect(pattern.status).toBe(200);
     await envSecret(f, "prod", "S");
     countReads();
     const { runId, task } = await offer(f, inEnvironment("prod", "S"), onRef("refs/heads/main"));
@@ -242,10 +248,14 @@ describe("the deployment branch policy", () => {
       ["release/*", "branch"],
       ["v*", "tag"],
     ])
-      await api("POST", `${envPath(f, "prod")}/deployment-branch-policies`, f.owner.token, {
-        name,
-        type,
-      });
+      expect(
+        (
+          await api("POST", `${envPath(f, "prod")}/deployment-branch-policies`, f.owner.token, {
+            name,
+            type,
+          })
+        ).status,
+      ).toBe(200);
     const denied = await offer(f, inEnvironment("prod"), onRef("refs/heads/main"));
     expect(denied.task).toBeUndefined();
     expect(await failedWith(denied.runId)).toMatch(/^environment_ref_denied: /);
@@ -255,6 +265,10 @@ describe("the deployment branch policy", () => {
     expect((await offer(f, inEnvironment("prod"), onRef("refs/tags/v2"))).task).toBeDefined();
     const tagAsBranch = await offer(f, inEnvironment("prod"), onRef("refs/heads/v2"));
     expect(tagAsBranch.task).toBeUndefined();
+    // Terminal, not a retryable refusal: a tag pattern never matches a branch of the same name.
+    expect(await failedWith(tagAsBranch.runId)).toMatch(
+      /^environment_ref_denied: branch v2 may not deploy/,
+    );
   });
 
   it("counts a branch a required-checks-only ruleset covers as protected, live", async () => {
@@ -338,6 +352,11 @@ describe("an environment a job names that does not exist", () => {
     const { runId, task } = await offer(f, inEnvironment("one-more"));
     expect(task).toBeUndefined();
     expect(await failedWith(runId)).toMatch(/^environment_quota_full: /);
+    const listed = await json<{ total_count: number; environments: { name: string }[] }>(
+      api("GET", `${f.path}/environments?per_page=100`, f.owner.token),
+    );
+    expect(listed.body.total_count).toBe(100);
+    expect(listed.body.environments.map((e) => e.name)).not.toContain("one-more");
   });
 });
 
@@ -393,13 +412,15 @@ describe("a run whose repository is another account's since it was created", () 
     const f = (await orgRepo()) as OrgFixture;
     await putEnv(f, "prod");
     await envVariable(f, "prod", "V", "v");
-    // Bound to no account, as a run whose owner changed is to the new one.
-    const spec = specFor(f, inEnvironment("prod"));
+    // Bound to no account, as a run whose owner changed is to the new one. It names an
+    // environment that does not exist: an admission asked of the current account would make it.
+    const spec = specFor(f, inEnvironment("unseen"));
     expect(await startRun(env, spec)).toMatchObject({ ok: true });
     await drain(spec.runId);
     const runner = await registerRunner(f.org.login, f.owner);
     expect((await fetchTask(runner, 0)).task).toBeUndefined();
     expect(await failedWith(spec.runId)).toMatch(/^owner_changed: /);
+    expect((await environments(f)).body.environments.map((e) => e.name)).toEqual(["prod"]);
   });
 });
 
@@ -469,6 +490,101 @@ describe("an instance bound to an environment already", () => {
     await putEnv(f, "later");
     const runner = await registerRunner(f.org.login, f.owner);
     expect((await fetchTask(runner, 0)).task).toBeUndefined();
+    expect(await failedWith(runId)).toMatch(/^environment_changed: /);
+  });
+});
+
+describe("a personal account no write has recorded yet", () => {
+  it("makes the environment a trusted job names, keeping its audit row", async () => {
+    const f = await repoWithCommit();
+    const account = env.ORG.getByName(f.owner.principalId);
+    expect(await account.isRecorded()).toBe(false);
+    const answer = await account.ciEnvironmentAdmission({
+      repoId: f.repo.id,
+      name: "first-env",
+      subject: { kind: "branch", name: "main" },
+      protection: { protectedBranch: false, anyProtected: false },
+      create: true,
+      vars: true,
+    });
+    expect(answer).toMatchObject({
+      ok: true,
+      value: { admission: { kind: "admitted", created: true } },
+    });
+    expect(await account.ciEnvironment(f.repo.id, "first-env")).toMatchObject({ ok: true });
+    const audited = await runInDurableObject(account, (_, state) =>
+      state.storage.sql
+        .exec<{ target_id: string }>(
+          "SELECT target_id FROM pending_audit WHERE action = 'ci.environment.create'",
+        )
+        .toArray(),
+    );
+    expect(audited).toEqual([{ target_id: f.owner.principalId }]);
+  });
+});
+
+describe("an admission that passed only because no branch was protected", () => {
+  it("hands out nothing when a ruleset protects branches by its end, and the next offer is checked anew", async () => {
+    const f = (await orgRepo()) as OrgFixture;
+    await putEnv(f, "prod", PROTECTED);
+    await envSecret(f, "prod", "S");
+    accountHooks.ciSecretsRead = async () => {
+      delete accountHooks.ciSecretsRead;
+      const made = await api("POST", `${f.path}/rulesets`, f.owner.token, {
+        name: "checks",
+        target: "branch",
+        enforcement: "active",
+        conditions: { ref_name: { include: ["~DEFAULT_BRANCH"], exclude: [] } },
+        rules: [{ type: "deletion" }],
+      });
+      expect(made.status).toBe(201);
+    };
+    const { runId, runner, task } = await offer(
+      f,
+      inEnvironment("prod", "S"),
+      onRef("refs/heads/feature"),
+    );
+    expect(task).toBeUndefined();
+    expect(await jobsOf(runId)).toMatchObject([{ status: "queued" }]);
+    // Released with a retry delay: once it has passed, the next poll checks the job anew.
+    vi.setSystemTime(Date.now() + SECRETS_RETRY_MS + 1);
+    expect((await fetchTask(runner, 0)).task).toBeUndefined();
+    expect(await failedWith(runId)).toMatch(/^environment_ref_denied: /);
+  });
+});
+
+describe("a job queued again by recovery", () => {
+  it("stays bound to its first admission: replaced meanwhile, its next offer fails environment_changed", async () => {
+    const f = (await orgRepo()) as OrgFixture;
+    await putEnv(f, "prod");
+    const runId = await started(f, inEnvironment("prod"));
+    let reads = 0;
+    await inRun(runId, (r) => {
+      r.hooks = {
+        beforeEnvironmentRecheck: () => {
+          if (++reads === 1) throw new Error("the account object did not answer");
+        },
+      };
+    });
+    try {
+      const runner = await registerRunner(f.org.login, f.owner);
+      expect((await fetchTask(runner, 0)).task).toBeUndefined();
+      await advance(runId, DELIVERY_RECOVERY_MS);
+      expect(await jobsOf(runId)).toMatchObject([{ status: "queued" }]);
+      const actor = { principalId: f.owner.principalId };
+      const account = env.ORG.getByName(f.org.id);
+      expect(await account.ciDeleteEnvironment(actor, f.repo.id, "prod")).toMatchObject({
+        ok: true,
+      });
+      expect(await account.ciPutEnvironment(actor, f.repo.id, "prod", undefined)).toMatchObject({
+        ok: true,
+      });
+      expect((await fetchTask(runner, 0)).task).toBeUndefined();
+    } finally {
+      await inRun(runId, (r) => {
+        r.hooks = {};
+      });
+    }
     expect(await failedWith(runId)).toMatch(/^environment_changed: /);
   });
 });

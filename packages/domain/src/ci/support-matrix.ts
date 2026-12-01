@@ -237,7 +237,7 @@ export const WORKFLOW_FEATURES = [
     area: "trigger",
     status: "unsupported",
     reason:
-      "Fyrden offers no list of environments to choose from: take the environment's name as a string input.",
+      "Fyrden offers no list of environments to choose from, and a job's environment is a literal name, so no input can choose it: write one job for each environment.",
     example: trigger(
       "  workflow_dispatch:\n    inputs:\n      target:\n        type: environment\n",
     ),

@@ -145,7 +145,7 @@ Which GitHub Actions workflow features Fyrden accepts, and what shows each one w
 | `on.workflow_dispatch.inputs.<input_id>.type` = `boolean` | supported | runs | `dispatch-inputs` |
 | `on.workflow_dispatch.inputs.<input_id>.type` = `choice` | supported | runs | `dispatch-inputs` |
 | `on.workflow_dispatch.inputs.<input_id>.type` = `number` | supported | runs | `dispatch-inputs` |
-| `on.workflow_dispatch.inputs.<input_id>.type` = `environment` | unsupported | — | Fyrden offers no list of environments to choose from: take the environment's name as a string input. |
+| `on.workflow_dispatch.inputs.<input_id>.type` = `environment` | unsupported | — | Fyrden offers no list of environments to choose from, and a job's environment is a literal name, so no input can choose it: write one job for each environment. |
 | `on.branch_protection_rule` | unsupported | — | Fyrden does not run workflows on this event. |
 | `on.check_run` | unsupported | — | Fyrden does not run workflows on this event. |
 | `on.check_suite` | unsupported | — | Fyrden does not run workflows on this event. |

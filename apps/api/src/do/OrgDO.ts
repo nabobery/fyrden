@@ -2837,7 +2837,9 @@ export class OrgDO extends MigratingDO {
       this.#now(),
       actor?.principalId ?? null,
       action,
-      (this.#meta() as Meta).account_id,
+      // An account object is addressed by its account's id, so its name stands in for one whose
+      // account is not recorded yet (a personal account's first environment, made by a workflow).
+      this.#meta()?.account_id ?? (this.ctx.id.name as string),
       JSON.stringify(details),
       actor?.requestId ?? null,
     );
