@@ -113,8 +113,13 @@ overrides:
   # before 11.0.1; the new matcher is not backported to 10). Stryker calls only minimatch(),
   # new Minimatch() with dot, flipNegate and nocase, match(path, partial), negate and
   # hasMagic(), all unchanged in 11; a dry run of a mutation scope finds the same files and
-  # mutants as on 10.2.6. Drop this once Stryker asks for minimatch 11.
-  "@stryker-mutator/core>minimatch": "11.0.4"
+  # mutants as on 10.2.6. Drop this once Stryker asks for minimatch 11. Reviewed 2026-12-01:
+  # 11.0.4 is inside GHSA-cf2h-pxjq-68xw (quadratic compile time for long wildcard patterns,
+  # 11.0.0 to 11.0.6), GHSA-hqmv-qgp3-jx75 (the global pattern cache retains large expansions,
+  # enabling memory exhaustion, 11.0.3 to 11.0.7) and GHSA-c859-jr93-m5j4 (escape() output
+  # matching more or less than the literal input, up to 11.0.7); 11.0.9 is patched for all three
+  # and at least two weeks old.
+  "@stryker-mutator/core>minimatch": "11.0.9"
   # Reviewed 2026-10-16: the diff renderer asks for shiki "^3.0.0 || ^4.0.0";
   # pinned to a release at least two weeks old instead of the newest in range.
   "@pierre/diffs>shiki": "4.4.3"
@@ -124,6 +129,12 @@ overrides:
   # 7.18.0 to 7.30.0). 7.30.1 is the patched release of the same minor line. Drop this once
   # miniflare moves past it.
   "miniflare>undici": "7.30.1"
+  # Reviewed 2026-12-01: miniflare and @cloudflare/vite-plugin (dev and deploy tooling only) pin
+  # ws 8.21.0 and 8.22.0 exactly, inside GHSA-37g9-w4hg-h9qr (memory exhausted by unbounded
+  # automatic pong responses, 8.0.0 to 8.22.x). 8.23.0 is the first patched release of the same
+  # major and at least two weeks old. Drop these once both move past it.
+  "miniflare>ws": "8.23.0"
+  "@cloudflare/vite-plugin>ws": "8.23.0"
   # Reviewed 2026-10-24: GHSA-mrhx-c7xc-m3w5 (memory exhausted validating oversized constrained
   # collections, before 4.6.6). @cloudflare/vitest-plugin 1.4.0 pins zod 4.6.5 exactly, and
   # Stryker's mutation-server-protocol resolves to it; every copy follows the catalog's patched
