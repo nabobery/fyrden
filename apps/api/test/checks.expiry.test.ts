@@ -4,6 +4,7 @@ import { newUlid } from "@fyrden/adapters-cloudflare/git";
 import { uniqueId } from "@fyrden/testing";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { RepoDO } from "../src/do/RepoDO.js";
+import { CHECKS_PRUNE_POLICY } from "../src/do/repo/check-expiry.js";
 import type { CheckStart } from "../src/do/repo/checks.js";
 import { api, json, user, type Who } from "./helpers/api.js";
 import { pushRefs } from "./helpers/ci-triggers.js";
@@ -374,6 +375,48 @@ describe("a status's retention", () => {
   });
 });
 
+describe("a status's retention read for an owner", () => {
+  it("comes from a snapshot pulled after the change's last wait", async () => {
+    const put = async (days: number) =>
+      expect(
+        (
+          await api("PUT", `${path}/actions/permissions/artifact-and-log-retention`, owner.token, {
+            days,
+          })
+        ).status,
+      ).toBe(204);
+    await put(20);
+    await post("lint");
+    await inRepo(stub(), (r: RepoDO) => {
+      // The snapshot is old enough to be pulled for the next write.
+      r.git.context.storage.sql.exec("UPDATE acl_snapshot SET pulled_at = pulled_at - 61000");
+      r.changeHooks.beforeChange = async (method) => {
+        if (method !== "createStatus") return;
+        delete r.changeHooks.beforeChange;
+        // Changed while the write waits, with the repository told (as the API does).
+        await env.ORG.getByName(owner.principalId).ciSetRetention(
+          { principalId: owner.principalId },
+          repo.id,
+          12,
+        );
+        const version = await env.ORG.getByName(owner.principalId).aclVersion();
+        await r.invalidateAcl(owner.principalId, 1, version);
+      };
+    });
+    const other = await commitOn("main", "two\n");
+    await post("lint", other);
+    const days = await inRepo(stub(), (r: RepoDO) =>
+      r.git.context.storage.sql
+        .exec<{ retention_days: number }>(
+          "SELECT retention_days FROM check_expiry WHERE sha = ?",
+          other,
+        )
+        .one(),
+    );
+    expect(days).toEqual({ retention_days: 12 });
+  });
+});
+
 describe("an open pull request's head", () => {
   async function headWithFacts() {
     expect(
@@ -393,7 +436,9 @@ describe("an open pull request's head", () => {
     expect((await summaries(head)).map((s) => s.name)).toEqual(["lint"]);
     await at(T0 + 200 * DAY);
     await setPull(number, "closed");
+    // Closing its last open pull request schedules the purge: the rows go, not only the reads.
     await prune(T0 + 200 * DAY);
+    expect(await rowsOf(head)).toEqual({ statuses: 0, summaries: 0, attempts: 0 });
     expect(await summaries(head)).toEqual([]);
   });
 
@@ -452,6 +497,25 @@ describe("an open pull request's head", () => {
     });
     expect(slice).toMatchObject({ expired: 1 });
     expect(await rowsOf(head)).toMatchObject({ summaries: 0 });
+  });
+
+  it("is evaluated again when a write moves its own deadline before it became open", async () => {
+    const { head, number } = await headWithFacts();
+    await at(T0 + 10 * DAY);
+    await setPull(number, "closed");
+    await at(T0 + 20 * DAY);
+    await setPull(number, "open");
+    // Open since day 20, before its day-90 deadline: kept, and evaluated no more.
+    expect(await inRepo(stub(), (r: RepoDO) => r.checkExpiry.slice(T0 + 90 * DAY))).toMatchObject({
+      examined: 1,
+      expired: 0,
+    });
+    // A run that completed on day 10, kept 7 days: the deadline is now day 17, before it reopened.
+    await inRepo(stub(), (r: RepoDO) =>
+      r.git.context.storage.transactionSync(() => r.checkExpiry.touch(head, T0 + 10 * DAY, 7)),
+    );
+    const slice = await inRepo(stub(), (r: RepoDO) => r.checkExpiry.slice(T0 + 90 * DAY));
+    expect(slice).toMatchObject({ expired: 1 });
   });
 
   it("is scheduled by a re-arm once a lower deployment value makes it due", async () => {
@@ -522,6 +586,34 @@ describe("runs on the commit", () => {
         )
         .toArray(),
     );
+
+  it("don't bring back a commit's facts by completing after their deadline", async () => {
+    expect(
+      await start([{ name: "build", startKey: "run1/a1/j1", retentionDays: 7 }]),
+    ).toMatchObject([{ ok: true }]);
+    await runRow(newUlid(), "completed");
+    await at(T0 + 8 * DAY);
+    await inRepo(stub(), (r: RepoDO) =>
+      r.git.context.storage.transactionSync(() =>
+        r.checkExpiry.runReported(sha, { completedAt: T0 + 8 * DAY, days: 30, at: T0 + 8 * DAY }),
+      ),
+    );
+    expect(await summaries()).toEqual([]);
+  });
+
+  it("don't hold a commit's facts past their deadline by a re-run that starts after it", async () => {
+    expect(
+      await start([{ name: "build", startKey: "run1/a1/j1", retentionDays: 7 }]),
+    ).toMatchObject([{ ok: true }]);
+    await runRow(newUlid(), "in_progress");
+    await at(T0 + 8 * DAY);
+    await inRepo(stub(), (r: RepoDO) =>
+      r.git.context.storage.transactionSync(() =>
+        r.checkExpiry.runReported(sha, { completedAt: null, days: 7, at: T0 + 8 * DAY }),
+      ),
+    );
+    expect(await summaries()).toEqual([]);
+  });
 
   it("keep the later completion's anchor and days when an earlier one is reported last", async () => {
     const a = newUlid();
@@ -694,6 +786,38 @@ describe("the purge's work with a newer generation on the commit", () => {
         .toArray(),
     );
     expect(byGen).toEqual([{ gen: 1, n: 4990 }]);
+  });
+});
+
+describe("the purge's markers", () => {
+  it("are finished a bounded number a slice, the rest by the next", async () => {
+    await inRepo(stub(), (r: RepoDO) => {
+      const sql = r.git.context.storage.sql;
+      for (let i = 0; i < 300; i++)
+        sql.exec(
+          `INSERT INTO check_expiry (sha, anchor_at, retention_days, gen, purge_gen)
+           VALUES (?, NULL, 90, 1, 0)`,
+          `${"c".repeat(30)}${String(i).padStart(10, "0")}`,
+        );
+    });
+    const left = () =>
+      inRepo(
+        stub(),
+        (r: RepoDO) =>
+          r.git.context.storage.sql
+            .exec<{ n: number }>(
+              "SELECT count(*) AS n FROM check_expiry WHERE purge_gen IS NOT NULL",
+            )
+            .one().n,
+      );
+    await post("lint");
+    const now = T0 + 90 * DAY;
+    const first = await inRepo(stub(), (r: RepoDO) => r.checkExpiry.slice(now));
+    expect(first).toMatchObject({ expired: 1, nextAt: now });
+    const afterFirst = await left();
+    expect(301 - afterFirst).toBe(CHECKS_PRUNE_POLICY.markers);
+    await inRepo(stub(), (r: RepoDO) => r.checkExpiry.slice(now));
+    expect(afterFirst - (await left())).toBe(CHECKS_PRUNE_POLICY.markers);
   });
 });
 

@@ -24,6 +24,8 @@ export const CHECKS_PRUNE_POLICY = {
   rows: 2_000,
   /** Commits one backfill slice anchors at most. */
   backfill: 200,
+  /** Expired commits whose rows are all gone one slice finishes at most. */
+  markers: 50,
   /** Held commits one slice checks against their runs at most. */
   holds: 20,
   /** How long a hold stands before its runs are asked again. */
@@ -192,6 +194,16 @@ export class CheckExpiry {
     );
     if (rowsWritten === 0) return;
     this.#count("checks.expiry", rowsWritten);
+    // An open head kept for becoming open before its deadline, which this write moved earlier
+    // than that: evaluated again by the next slice.
+    const { rowsWritten: reflagged } = this.#sql.exec(
+      `UPDATE check_expiry SET returned = 1
+       WHERE sha = ? AND open_prs > 0 AND returned = 0 AND anchor_at IS NOT NULL
+         AND open_since > anchor_at + min(retention_days, ?) * 86400000`,
+      sha,
+      this.deps.deploymentDays(),
+    );
+    this.#count("checks.expiry", reflagged);
     const row = this.#row(sha);
     if (row?.held === 1 && row.held_check_at !== null) this.#scheduleBy(row.held_check_at);
     else this.#scheduleUnheld(sha);
@@ -216,6 +228,8 @@ export class CheckExpiry {
     // Facts from before the upgrade that the backfill has not reached anchor the commit first,
     // so a run's older completion cannot make them due.
     if (!this.#row(sha)) this.#backfillSha(sha, this.deps.upgradeAt(), active);
+    // Facts already past their deadline expire before the report moves or holds them.
+    this.generation(sha);
     if (report.completedAt !== null || !this.#row(sha))
       this.touch(sha, report.completedAt ?? report.at, report.days, undefined, active);
     this.#settleHold(sha, active);
@@ -276,6 +290,7 @@ export class CheckExpiry {
     policy: { candidates: number; rows: number } = CHECKS_PRUNE_POLICY,
   ): PruneSlice {
     this.#read = 0;
+    this.#markersLeft = CHECKS_PRUNE_POLICY.markers;
     let deleted = this.#purge(policy.rows);
     const deployment = this.deps.deploymentDays();
     // Heads kept as open before their deadline, which a lower deployment value moved earlier
@@ -340,9 +355,11 @@ export class CheckExpiry {
     });
   }
 
+  #markersLeft: number = CHECKS_PRUNE_POLICY.markers;
+
   #purge(budget: number): number {
     let deleted = 0;
-    while (deleted < budget) {
+    while (deleted < budget && this.#markersLeft > 0) {
       const [row] = this.#exec<{ sha: string; purge_gen: number; anchor_at: number | null }>(
         "SELECT sha, purge_gen, anchor_at FROM check_expiry WHERE purge_gen IS NOT NULL LIMIT 1",
       ).rows;
@@ -375,6 +392,7 @@ export class CheckExpiry {
         if (gone === 0)
           this.#sql.exec("UPDATE check_expiry SET purge_gen = NULL WHERE sha = ?", row.sha);
         this.#count("checks.expiry", 1);
+        this.#markersLeft--;
         return true;
       });
       if (!done) break;

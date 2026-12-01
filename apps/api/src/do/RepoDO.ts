@@ -2553,8 +2553,11 @@ export class RepoDO extends MigratingDO {
       "createStatus",
       actor,
       (caller) => this.#withIdentity(() => this.checks.createStatus(sha, input, caller)),
-      // The repository's retention rides the snapshot: one at most the write window old,
-      // whoever posts (an owner's own role needs none). Unanswered, the last one pulled holds.
+      undefined,
+      [],
+      // The repository's retention rides the snapshot: pulled after every other wait, so an
+      // invalidation during them is seen, whoever posts (an owner's own role needs none).
+      // Unanswered, the last one pulled holds.
       () => this.acl.pullForWrite().catch(() => {}),
     );
   }
