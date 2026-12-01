@@ -967,6 +967,8 @@ ul.runs {
 
 .log-tools {
   margin: 0.5rem 0;
+  /* A button's height, held while its buttons come and go, so the log below stays put. */
+  min-height: calc(1lh + 0.7rem + 2px);
 }
 .a-f0 {
   color: var(--ansi-0);
