@@ -101,14 +101,23 @@ export class CheckExpiry {
   /**
    * The generation of `sha`'s facts that reads see: every other is expired.
    * A commit past its deadline is expired here, before it is read or written,
-   * whether or not the prune job has run yet.
+   * whether or not the prune job has run yet. A commit with facts the
+   * upgrade's backfill has not reached is anchored by its rule first, so it
+   * is due as it would have been; the hold its runs keep applies after that,
+   * so facts already due expire before it.
    */
   generation(sha: string): number {
     const row = this.#row(sha);
-    if (!row) return 0;
+    if (row) return this.#current(row);
+    return this.deps.git.context.storage.transactionSync(() =>
+      this.#backfillSha(sha, () => this.deps.upgradeAt()),
+    );
+  }
+
+  #current(row: ExpiryRow): number {
     const now = this.deps.git.context.now();
     if (!this.#due(row, now)) return row.gen;
-    this.deps.git.context.storage.transactionSync(() => this.#expireRow(sha));
+    this.deps.git.context.storage.transactionSync(() => this.#expireRow(row.sha));
     this.#scheduleBy(now);
     return row.gen + 1;
   }
@@ -224,12 +233,11 @@ export class CheckExpiry {
     sha: string,
     report: { readonly completedAt: number | null; readonly days: number; readonly at: number },
   ): void {
-    const active = this.#active(sha);
-    // Facts from before the upgrade that the backfill has not reached anchor the commit first,
-    // so a run's older completion cannot make them due.
-    if (!this.#row(sha)) this.#backfillSha(sha, this.deps.upgradeAt(), active);
-    // Facts already past their deadline expire before the report moves or holds them.
+    // Facts already past their deadline expire before the report moves or holds them; facts the
+    // backfill has not reached are anchored by its rule first, so a run's older completion cannot
+    // make them due.
     this.generation(sha);
+    const active = this.#active(sha);
     if (report.completedAt !== null || !this.#row(sha))
       this.touch(sha, report.completedAt ?? report.at, report.days, undefined, active);
     this.#settleHold(sha, active);
@@ -511,9 +519,19 @@ export class CheckExpiry {
    * it at that time or later (a write's anchor and its summary share one
    * time, so its own days stand). An open head counts as open since
    * `upgradeAt`, or its pull request's last change if later, and is
-   * evaluated by the next slice.
+   * evaluated by the next slice. Facts that anchor makes due expire before
+   * the commit's runs hold it. Returns the generation reads see.
    */
-  #backfillSha(sha: string, upgradeAt: number, active: boolean): void {
+  #backfillSha(sha: string, upgradeAt: () => number): number {
+    this.#anchorBackfilled(sha, upgradeAt);
+    const row = this.#row(sha);
+    if (!row) return 0;
+    const gen = this.#current(row);
+    this.#settleHold(sha, this.#active(sha));
+    return gen;
+  }
+
+  #anchorBackfilled(sha: string, upgradeAt: () => number): void {
     const [facts] = this.#sql
       .exec<{ newest: number | null }>(
         `SELECT max(s.updated_at) AS newest FROM check_summaries s
@@ -531,8 +549,8 @@ export class CheckExpiry {
           "SELECT max(updated_at) AS at FROM pull_requests WHERE state = 'open' AND head_sha = ?",
           sha,
         )
-        .one().at ?? upgradeAt;
-    this.touch(sha, newest, this.deps.deploymentDays(), Math.max(upgradeAt, pulled), active);
+        .one().at ?? upgradeAt();
+    this.touch(sha, newest, this.deps.deploymentDays(), Math.max(upgradeAt(), pulled));
     this.#sql.exec("UPDATE check_expiry SET returned = 1 WHERE sha = ? AND open_prs > 0", sha);
   }
 
@@ -557,7 +575,7 @@ export class CheckExpiry {
           limit,
         )
         .toArray();
-      for (const { sha } of shas) this.#backfillSha(sha, upgradeAt, this.#active(sha));
+      for (const { sha } of shas) this.#backfillSha(sha, () => upgradeAt);
       return shas.length < limit ? null : (shas.at(-1)?.sha ?? null);
     });
   }

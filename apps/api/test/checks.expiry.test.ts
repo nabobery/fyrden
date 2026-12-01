@@ -957,6 +957,79 @@ describe("the upgrade's backfill", () => {
     expect((await summaries()).map((s) => s.name)).toEqual(["external"]);
   });
 
+  it("expires a commit it hasn't reached once past its deadline, before a read or a write", async () => {
+    await post("lint");
+    const other = await commitOn("main", "two\n");
+    await post("lint", other);
+    // As before the upgrade: no expiry rows.
+    await inRepo(stub(), (r: RepoDO) => r.git.context.storage.sql.exec("DELETE FROM check_expiry"));
+    await at(T0 + 91 * DAY);
+    expect(await summaries()).toEqual([]);
+    await post("docs", other);
+    expect((await summaries(other)).map((s) => s.name)).toEqual(["docs"]);
+    await inRepo(stub(), (r: RepoDO) => r.checkExpiry.backfill("", T0));
+    await prune(T0 + 100 * DAY);
+    expect(await rowsOf()).toEqual({ statuses: 0, summaries: 0, attempts: 0 });
+    expect(await rowsOf(other)).toEqual({ statuses: 1, summaries: 1, attempts: 0 });
+  });
+
+  it("expires a commit it hasn't reached before a run's report holds it", async () => {
+    await post("external");
+    await inRepo(stub(), (r: RepoDO) => {
+      const sql = r.git.context.storage.sql;
+      // As before the upgrade: the status has no expiry row; a re-run is under way.
+      sql.exec("DELETE FROM check_expiry WHERE sha = ?", sha);
+      sql.exec(
+        `INSERT INTO ci_runs (run_id, sha, workflow_path, created_at, state_seq, status)
+         VALUES (?, ?, '.github/workflows/ci.yml', ?, 1, 'in_progress')`,
+        newUlid(),
+        sha,
+        T0,
+      );
+    });
+    await at(T0 + 91 * DAY);
+    await inRepo(stub(), (r: RepoDO) =>
+      r.git.context.storage.transactionSync(() =>
+        r.checkExpiry.runReported(sha, { completedAt: null, days: 90, at: T0 + 91 * DAY }),
+      ),
+    );
+    expect(await summaries()).toEqual([]);
+    const held = await inRepo(stub(), (r: RepoDO) =>
+      r.git.context.storage.sql
+        .exec<{ held: number }>("SELECT held FROM check_expiry WHERE sha = ?", sha)
+        .toArray(),
+    );
+    expect(held).toEqual([{ held: 1 }]);
+  });
+
+  it("expires an overdue commit before an incomplete run on it holds it", async () => {
+    await post("external");
+    await inRepo(stub(), (r: RepoDO) => {
+      const sql = r.git.context.storage.sql;
+      sql.exec("DELETE FROM check_expiry WHERE sha = ?", sha);
+      sql.exec(
+        `INSERT INTO ci_runs (run_id, sha, workflow_path, created_at, state_seq, status)
+         VALUES (?, ?, '.github/workflows/ci.yml', ?, 1, 'in_progress')`,
+        newUlid(),
+        sha,
+        T0,
+      );
+    });
+    await at(T0 + 91 * DAY);
+    await inRepo(stub(), (r: RepoDO) => r.checkExpiry.backfill("", T0));
+    const row = () =>
+      inRepo(stub(), (r: RepoDO) =>
+        r.git.context.storage.sql
+          .exec<{ anchor_at: number | null; held: number; gen: number }>(
+            "SELECT anchor_at, held, gen FROM check_expiry WHERE sha = ?",
+            sha,
+          )
+          .toArray(),
+      );
+    expect(await row()).toEqual([{ anchor_at: null, held: 1, gen: 1 }]);
+    expect(await summaries()).toEqual([]);
+  });
+
   it("keeps the days of a write that anchored a commit at its newest fact's time", async () => {
     expect(
       await start([{ name: "build", startKey: "run1/a1/j1", retentionDays: 7 }]),

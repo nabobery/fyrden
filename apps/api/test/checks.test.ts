@@ -264,11 +264,12 @@ describe("status limits", () => {
         s.exec(
           `INSERT INTO check_summaries (sha, name_key, source, name, kind, status, conclusion, settled,
              status_id, updated_at)
-           VALUES (?, ?, 'usr_seed', ?, 'status', 'completed', 'success', 'success', ?, 0)`,
+           VALUES (?, ?, 'usr_seed', ?, 'status', 'completed', 'success', 'success', ?, ?)`,
           sha,
           `s${i}`,
           `s${i}`,
           i + 1,
+          r.git.context.now(),
         );
     });
     expect((await post("success", "one-more")).ok).toBe(true);
