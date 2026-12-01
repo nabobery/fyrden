@@ -21,8 +21,8 @@ import {
   type Visibility,
 } from "../lib/ci-settings.js";
 import {
-  apiBase,
   changeAccess,
+  ciPath,
   fitsValue,
   loadAccess,
   loadShell,
@@ -30,6 +30,7 @@ import {
   problemOf,
   putSealedSecret,
   readValueForm,
+  scopeFor,
   visibilityOf,
   write,
 } from "../lib/ci-settings.server.js";
@@ -48,15 +49,15 @@ export function meta({ params }: Route.MetaArgs): Route.MetaDescriptors {
 }
 
 const secretPath = (scope: CiScope, name: string) =>
-  `${apiBase(scope)}/actions/secrets/${encodeURIComponent(name)}`;
+  `${ciPath(scope, "secret")}/${encodeURIComponent(name)}`;
 
 export async function loader({ request, context, params }: Route.LoaderArgs) {
-  const scope = scopeOf(params);
+  const scope = scopeFor(request, params);
   const shell = await loadShell(context, request, scope);
   // The page reads before it offers a form, so the API's refusal is the page's.
   let secret: Secret | null = null;
   if (params.name) secret = await apiGet<Secret>(context, request, secretPath(scope, params.name));
-  else await apiGet(context, request, `${apiBase(scope)}/actions/secrets?per_page=1`);
+  else await apiGet(context, request, `${ciPath(scope, "secret")}?per_page=1`);
   const access = await loadAccess(context, request, scope, "secret", secret);
   return { shell, scope, secret, access };
 }
@@ -71,7 +72,7 @@ const refused = (errors: FormErrors, visibility?: Visibility): Result => ({
 
 export async function action({ request, context, params }: Route.ActionArgs) {
   assertSameOrigin(request);
-  const scope = scopeOf(params);
+  const scope = scopeFor(request, params);
   const form = await readValueForm(request);
   if (form === "too-large") return refused({ value: VALUE_TOO_LARGE });
   const nameError = () => errorsFor("secret", scope, { status: 422, code: "invalid_secret_name" });
@@ -125,9 +126,12 @@ export default function SecretForm({ loaderData }: Route.ComponentProps) {
   const result: Result | undefined = useActionData<typeof action>();
   const errors: FormErrors = result?.errors ?? {};
   const { shell, scope, secret, access } = loaderData;
+  // Explicit: a form's default action is built from the route's params, which an environment's
+  // name holding `/` reaches decoded twice and is encoded twice again.
+  const here = secret ? editPath(scope, "secret", secret.name) : `${listPath(scope, "secret")}/new`;
   const location = useLocation();
   return (
-    <SettingsShell scope={shell} active="secrets">
+    <SettingsShell scope={shell} active={scope.kind === "environment" ? "environments" : "secrets"}>
       <section className="panel" aria-labelledby="secret-form">
         <h2 id="secret-form">{secret ? `Secret ${secret.name}` : "New secret"}</h2>
         <p>
@@ -147,7 +151,7 @@ export default function SecretForm({ loaderData }: Route.ComponentProps) {
         <ErrorSummary errors={errors} />
         {/* Keyed by page: the value typed on the new page is not carried into the edit page
             a save opens. */}
-        <Form key={location.pathname} method="post" encType="multipart/form-data">
+        <Form key={location.pathname} method="post" encType="multipart/form-data" action={here}>
           {!secret && (
             <>
               <label htmlFor="name">Name</label>
@@ -206,7 +210,7 @@ export default function SecretForm({ loaderData }: Route.ComponentProps) {
         <section className="panel" aria-labelledby="delete-secret">
           <h2 id="delete-secret">Delete this secret</h2>
           <p className="muted">Its value is gone for good; workflows that read it get nothing.</p>
-          <Form method="post" encType="multipart/form-data">
+          <Form method="post" encType="multipart/form-data" action={here}>
             <label htmlFor="confirm">Type {secret.name} to confirm</label>
             <input
               id="confirm"
