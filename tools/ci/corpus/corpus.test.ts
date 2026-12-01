@@ -34,6 +34,7 @@ import { freePorts } from "../e2e/wrangler-dev.js";
 import { hostArch, runnerBinary, runnerVersion } from "../runner/binary.js";
 import { joinLogRows } from "./log-rows.js";
 import { sealedBox } from "./seal.js";
+import { mintSession, type Session } from "./session.js";
 
 const VERSION = runnerVersion(process.env.RUNNER_VERSION);
 const CAPACITY = process.env.FYRDEN_CORPUS_CAPACITY === "1";
@@ -107,15 +108,16 @@ const shown = (text: string) =>
     .join("\n");
 const note = (text: string) => process.stderr.write(`[corpus ${VERSION}] ${text}\n`);
 
-interface Target {
+/** Its own session registers the runner and queues the decoy; each case has another. */
+interface Target extends Session {
   /** Where the driver calls the API and pushes. */
   readonly origin: string;
   /** Where the runner and job containers reach the forge. */
   readonly instance: string;
   readonly handle: string;
-  readonly token: string;
-  readonly api: FyrdenClient;
   readonly org: string;
+  /** A session for one case: against a deployed forge, the one token it was given. */
+  session(): Promise<Session>;
   stop(): Promise<void>;
 }
 
@@ -145,6 +147,7 @@ async function localTarget(): Promise<Target> {
     token: owner.token,
     api: owner.api,
     org,
+    session: () => mintSession(forge.admin.api, owner.id, forge.client),
     stop: () => forge.stop(),
   };
 }
@@ -157,7 +160,16 @@ async function remoteTarget(origin: string): Promise<Target> {
   const api = new FyrdenClient({ baseUrl: `${origin}/api`, token });
   const me = await api.call("meta.whoami", {});
   const handle = me.handle ?? "corpus";
-  return { origin, instance: origin, handle, token, api, org, stop: async () => {} };
+  return {
+    origin,
+    instance: origin,
+    handle,
+    token,
+    api,
+    org,
+    session: async () => ({ token, api }),
+    stop: async () => {},
+  };
 }
 
 let target: Target;
@@ -168,10 +180,10 @@ let cachePort = 0;
 let runnerId: number | undefined;
 let decoy: { repo: string; runId: string } | undefined;
 
-function gitUrl(repo: string): string {
+function gitUrl(session: Session, repo: string): string {
   const url = new URL(`${target.origin}/${target.org}/${repo}.git`);
   url.username = "x-access-token";
-  url.password = target.token;
+  url.password = session.token;
   return url.toString();
 }
 
@@ -415,16 +427,16 @@ afterAll(async () => {
   if (failures.length) throw new AggregateError(failures, "the corpus fixture was not cleaned up");
 }, 120_000);
 
-async function setUp(c: CorpusCase, repo: string): Promise<void> {
+async function setUp(session: Session, c: CorpusCase, repo: string): Promise<void> {
   for (const [name, value] of Object.entries(c.setup?.vars ?? {}))
-    await target.api.call("repos.actions.variables.create", {
+    await session.api.call("repos.actions.variables.create", {
       owner: target.org,
       repo,
       name,
       value,
     });
   if (c.setup?.secrets?.length) {
-    const key = await target.api.call("repos.actions.secrets.public_key", {
+    const key = await session.api.call("repos.actions.secrets.public_key", {
       owner: target.org,
       repo,
     });
@@ -432,7 +444,7 @@ async function setUp(c: CorpusCase, repo: string): Promise<void> {
       const value = `corpus-${randomBytes(12).toString("hex")}`;
       secretValues.add(value);
       const sealed = sealedBox(Buffer.from(key.key, "base64"), value);
-      await target.api.call("repos.actions.secrets.set", {
+      await session.api.call("repos.actions.secrets.set", {
         owner: target.org,
         repo,
         secret_name: name,
@@ -444,16 +456,16 @@ async function setUp(c: CorpusCase, repo: string): Promise<void> {
   const environment = c.setup?.environment;
   if (environment) {
     const at = { owner: target.org, repo, environment_name: environment.name };
-    await target.api.call("repos.environments.put", at);
+    await session.api.call("repos.environments.put", at);
     for (const [name, value] of Object.entries(environment.vars ?? {}))
-      await target.api.call("repos.environments.variables.create", { ...at, name, value });
+      await session.api.call("repos.environments.variables.create", { ...at, name, value });
     if (environment.secrets?.length) {
-      const key = await target.api.call("repos.environments.secrets.public_key", at);
+      const key = await session.api.call("repos.environments.secrets.public_key", at);
       for (const name of environment.secrets) {
         const value = `corpus-${randomBytes(12).toString("hex")}`;
         secretValues.add(value);
         const sealed = sealedBox(Buffer.from(key.key, "base64"), value);
-        await target.api.call("repos.environments.secrets.set", {
+        await session.api.call("repos.environments.secrets.set", {
           ...at,
           secret_name: name,
           encrypted_value: Buffer.from(sealed).toString("base64"),
@@ -464,33 +476,34 @@ async function setUp(c: CorpusCase, repo: string): Promise<void> {
   }
 }
 
-async function newWork(repo: string): Promise<string> {
-  const made = await target.api.call("orgs.repos.create", { org: target.org, name: repo });
+async function newWork(session: Session, repo: string): Promise<string> {
+  const made = await session.api.call("orgs.repos.create", { org: target.org, name: repo });
   if (runnerId === undefined) throw new Error("no runner is registered");
-  await target.api.call("orgs.runners.repositories.add", {
+  await session.api.call("orgs.runners.repositories.add", {
     org: target.org,
     runner_id: runnerId,
     repository_id: made.id,
   });
   const work = join(scratch, repo);
   await git(["init", "-q", "-b", "main", work], scratch);
-  await git(["remote", "add", "origin", gitUrl(repo)], work);
+  await git(["remote", "add", "origin", gitUrl(session, repo)], work);
   return work;
 }
 
 async function forgeAction(
+  session: Session,
   c: CorpusCase,
   files: Readonly<Record<string, string>>,
 ): Promise<string> {
   const repo = `${c.id}-action-${nonce}`;
-  await target.api.call("orgs.repos.create", { org: target.org, name: repo });
+  await session.api.call("orgs.repos.create", { org: target.org, name: repo });
   const work = join(scratch, repo);
   await git(["init", "-q", "-b", "main", work], scratch);
-  await git(["remote", "add", "origin", gitUrl(repo)], work);
+  await git(["remote", "add", "origin", gitUrl(session, repo)], work);
   await commit(work, files, "action");
   await git(["tag", "v1"], work);
   await git(["push", "-q", "origin", "main", "v1"], work);
-  await target.api.call("repos.actions.access.set", {
+  await session.api.call("repos.actions.access.set", {
     owner: target.org,
     repo,
     access_level: "organization",
@@ -498,12 +511,12 @@ async function forgeAction(
   return repo;
 }
 
-async function start(c: CorpusCase, repo: string, work: string): Promise<string> {
+async function start(session: Session, c: CorpusCase, repo: string, work: string): Promise<string> {
   let source = named(c.id, workflowSource(c.id));
   if (c.setup?.forgeAction)
     source = source.replaceAll(
       FORGE_ACTION,
-      `${target.org}/${await forgeAction(c, c.setup.forgeAction)}`,
+      `${target.org}/${await forgeAction(session, c, c.setup.forgeAction)}`,
     );
   const workflow = { [`.github/workflows/${c.id}.yml`]: source, ...c.setup?.files };
   if (c.trigger === "pull_request") {
@@ -512,7 +525,7 @@ async function start(c: CorpusCase, repo: string, work: string): Promise<string>
     await git(["checkout", "-q", "-b", PULL_REQUEST_HEAD], work);
     const sha = await commit(work, workflow, c.id);
     await git(["push", "-q", "origin", PULL_REQUEST_HEAD], work);
-    const pull = await target.api.call("pulls.create", {
+    const pull = await session.api.call("pulls.create", {
       owner: target.org,
       repo,
       title: c.id,
@@ -521,25 +534,25 @@ async function start(c: CorpusCase, repo: string, work: string): Promise<string>
     });
     const label = c.setup?.label;
     if (label) {
-      await target.api.call("labels.create", {
+      await session.api.call("labels.create", {
         owner: target.org,
         repo,
         name: label,
         color: "0e8a16",
       });
-      await target.api.call("issues.labels.add", {
+      await session.api.call("issues.labels.add", {
         owner: target.org,
         repo,
         issue_number: pull.number,
         labels: [label],
       });
     }
-    return runOf(repo, "pull_request", sha);
+    return runOf(session, repo, "pull_request", sha);
   }
   const sha = await commit(work, workflow, c.id);
   await git(["push", "-q", "origin", "main"], work);
   if (c.trigger === "workflow_dispatch") {
-    const dispatched = await target.api.call("actions.workflows.dispatch", {
+    const dispatched = await session.api.call("actions.workflows.dispatch", {
       owner: target.org,
       repo,
       workflow_id: `${c.id}.yml`,
@@ -548,12 +561,12 @@ async function start(c: CorpusCase, repo: string, work: string): Promise<string>
     });
     return dispatched.workflow_run_id;
   }
-  return runOf(repo, "push", sha);
+  return runOf(session, repo, "push", sha);
 }
 
-async function runOf(repo: string, event: string, sha: string): Promise<string> {
+async function runOf(session: Session, repo: string, event: string, sha: string): Promise<string> {
   const runs = await eventually(`a ${event} run of ${repo} at ${sha}`, async () => {
-    const { workflow_runs } = await target.api.call("actions.runs.list", {
+    const { workflow_runs } = await session.api.call("actions.runs.list", {
       owner: target.org,
       repo,
     });
@@ -564,26 +577,39 @@ async function runOf(repo: string, event: string, sha: string): Promise<string> 
   return (runs[0] as { id: string }).id;
 }
 
-async function nextTask(id: string, scope: { owner: string; repo: string; run_id: string }) {
+async function nextTask(
+  session: Session,
+  id: string,
+  scope: { owner: string; repo: string; run_id: string },
+) {
   await eventually(`a queued job of ${id}`, async () => {
-    const { jobs } = await target.api.call("actions.runs.jobs.list", scope);
+    const { jobs } = await session.api.call("actions.runs.jobs.list", scope);
     return jobs.some((j) => j.status === "queued") ? jobs : undefined;
   });
 }
 
-async function completed(id: string, scope: { owner: string; repo: string; run_id: string }) {
+async function completed(
+  session: Session,
+  id: string,
+  scope: { owner: string; repo: string; run_id: string },
+) {
   return eventually(`${id} completed`, async () => {
-    const r = await target.api.call("actions.runs.get", scope);
+    const r = await session.api.call("actions.runs.get", scope);
     return r.status === "completed" ? r : undefined;
   });
 }
 
-async function logText(repo: string, runId: string, jobId: number): Promise<string[]> {
+async function logText(
+  session: Session,
+  repo: string,
+  runId: string,
+  jobId: number,
+): Promise<string[]> {
   const rows: OutputOf<"actions.runs.jobs.logs.read">["rows"][number][] = [];
   let cursor: string | null | undefined;
   let page: OutputOf<"actions.runs.jobs.logs.read">;
   do {
-    page = await target.api.call("actions.runs.jobs.logs.read", {
+    page = await session.api.call("actions.runs.jobs.logs.read", {
       owner: target.org,
       repo,
       run_id: runId,
@@ -606,7 +632,7 @@ async function queueDecoy(): Promise<{ repo: string; runId: string }> {
   await target.api.call("orgs.repos.create", { org: target.org, name: repo });
   const work = join(scratch, repo);
   await git(["init", "-q", "-b", "main", work], scratch);
-  await git(["remote", "add", "origin", gitUrl(repo)], work);
+  await git(["remote", "add", "origin", gitUrl(target, repo)], work);
   const workflow = [
     `name: ${invocationName("decoy")}`,
     "on: push",
@@ -619,8 +645,8 @@ async function queueDecoy(): Promise<{ repo: string; runId: string }> {
   ].join("\n");
   const sha = await commit(work, { ".github/workflows/decoy.yml": workflow }, "decoy");
   await git(["push", "-q", "origin", "main"], work);
-  const runId = await runOf(repo, "push", sha);
-  await nextTask("decoy", { owner: target.org, repo, run_id: runId });
+  const runId = await runOf(target, repo, "push", sha);
+  await nextTask(target, "decoy", { owner: target.org, repo, run_id: runId });
   return { repo, runId };
 }
 
@@ -633,17 +659,18 @@ describe.skipIf(CAPACITY).each(runnerCases.map((c) => [c.id, c] as const))(
       const expected = c.expect.run;
       const runner = c.runner;
       if (!expected || !runner) throw new Error(`${id} has no runner expectations`);
+      const session = await target.session();
       const repo = `${id}-${nonce}`;
-      const work = await newWork(repo);
-      await setUp(c, repo);
-      const runId = await start(c, repo, work);
+      const work = await newWork(session, repo);
+      await setUp(session, c, repo);
+      const runId = await start(session, c, repo, work);
       const scope = { owner: target.org, repo, run_id: runId };
 
       for (let task = 0; task < runner.tasks; task++) {
-        await nextTask(id, scope);
+        await nextTask(session, id, scope);
         await runTask(runner.cache, invocationName(id), signal);
       }
-      const run = await completed(id, scope);
+      const run = await completed(session, id, scope);
       expect(run.conclusion).toBe(expected.conclusion);
       if (expected.displayTitle !== undefined)
         expect(run.display_title).toBe(expected.displayTitle);
@@ -655,7 +682,7 @@ describe.skipIf(CAPACITY).each(runnerCases.map((c) => [c.id, c] as const))(
       // `log_complete` from false to true: the logs are read only once each is whole, so a partial
       // log cannot pass the `never` and secret checks.
       const jobs = await eventually(`${id}: every job's log closed`, async () => {
-        const listed = (await target.api.call("actions.runs.jobs.list", scope)).jobs;
+        const listed = (await session.api.call("actions.runs.jobs.list", scope)).jobs;
         const open = listed.some((j) => j.conclusion !== "skipped" && j.log_complete !== true);
         return open ? undefined : listed;
       });
@@ -674,7 +701,7 @@ describe.skipIf(CAPACITY).each(runnerCases.map((c) => [c.id, c] as const))(
           .map((s) => s.name);
         expect(failed, `${job.name}: failed steps`).toEqual(want.failedSteps ?? []);
         if (job.conclusion === "skipped") continue;
-        const lines = await logText(repo, runId, job.id);
+        const lines = await logText(session, repo, runId, job.id);
         const tail = shown(lines.slice(-80).join("\n"));
         for (const text of want.log?.has ?? [])
           expect(
@@ -693,21 +720,22 @@ describe.skipIf(CAPACITY).each(runnerCases.map((c) => [c.id, c] as const))(
 
 describe.runIf(CAPACITY)(`capacity workloads on runner ${VERSION}`, () => {
   it.for(CAPACITY_WORKLOADS)("%s", async (id, { signal }) => {
+    const session = await target.session();
     const repo = `${id}-${nonce}`;
-    const work = await newWork(repo);
+    const work = await newWork(session, repo);
     const sha = await commit(
       work,
       { [`.github/workflows/${id}.yml`]: named(id, capacitySource(id)) },
       id,
     );
     await git(["push", "-q", "origin", "main"], work);
-    const scope = { owner: target.org, repo, run_id: await runOf(repo, "push", sha) };
-    await nextTask(id, scope);
+    const scope = { owner: target.org, repo, run_id: await runOf(session, repo, "push", sha) };
+    await nextTask(session, id, scope);
     const started = new Date().toISOString();
     await runTask("off", invocationName(id), signal);
-    const run = await completed(id, scope);
+    const run = await completed(session, id, scope);
     const ended = new Date().toISOString();
-    const { jobs } = await target.api.call("actions.runs.jobs.list", scope);
+    const { jobs } = await session.api.call("actions.runs.jobs.list", scope);
     note(
       `workload ${JSON.stringify({ id, run: scope.run_id, jobs: jobs.map((j) => j.id), started, ended })}`,
     );
