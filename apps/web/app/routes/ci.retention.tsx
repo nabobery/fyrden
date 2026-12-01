@@ -2,7 +2,7 @@ import { Form, redirect, useActionData, useSearchParams } from "react-router";
 import { describedBy, ErrorSummary, FieldError } from "../components/ci-settings-ui.js";
 import { SettingsShell } from "../components/settings-shell.js";
 import { apiGet, assertSameOrigin, readForm } from "../lib/api.server.js";
-import { type CiScope, retentionPath, scopeOf } from "../lib/ci-settings.js";
+import { type CiScope, retentionPath, scopeLabel, scopeOf } from "../lib/ci-settings.js";
 import { apiBase, loadShell, problemOf, write } from "../lib/ci-settings.server.js";
 import type { Route } from "./+types/ci.retention";
 
@@ -15,9 +15,7 @@ interface Retention {
 const MIN_DAYS = 7;
 
 export function meta({ params }: Route.MetaArgs): Route.MetaDescriptors {
-  const scope = scopeOf(params);
-  const where = scope.kind === "repository" ? `${scope.owner}/${scope.repo}` : scope.org;
-  return [{ title: `Actions · ${where} · Fyrden` }];
+  return [{ title: `Actions · ${scopeLabel(scopeOf(params))} · Fyrden` }];
 }
 
 const apiPath = (scope: CiScope) =>
