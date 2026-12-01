@@ -23,7 +23,7 @@ catalog:
   # refused by the policy on any page" fails with five "Executing inline event
   # handler" lines while window.pwned stays unset. Taking it means deciding what
   # that assertion should exempt.
-  "@playwright/test": 1.63.0
+  "@playwright/test": 1.65.1
   "@stryker-mutator/core": 10.1.1
   "@stryker-mutator/vitest-runner": 10.1.1
   # Follows the Node major the repository runs (24: .nvmrc, engines), not the
