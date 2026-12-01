@@ -673,6 +673,22 @@ describe("the log viewer", () => {
     await see(line).toContainText("line 1999 ===");
   });
 
+  it("keeps its steps' headers where they are when the log's first rows arrive", async () => {
+    const reads = await holdReads();
+    try {
+      await visit(page, `${runs()}/runs/${logged}/job/${loggedJob}`);
+      await reads.reading;
+      const header = page.locator(".log-step button", { hasText: "print.sh" });
+      const before = await header.boundingBox();
+      await reads.release();
+      await see(region()).toHaveAccessibleName(new RegExp(`: ${LOG_ROWS + 1} lines$`));
+      expect(before).not.toBeNull();
+      expect((await header.boundingBox())?.y).toBe(before?.y);
+    } finally {
+      await reads.release();
+    }
+  });
+
   it("keeps a line a link opened in view when the router moves the page after it", async () => {
     await page.setViewportSize({ width: 1280, height: 400 });
     try {
