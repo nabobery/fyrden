@@ -16,8 +16,9 @@ updates:
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
     # Held versions (their notes are in pnpm-workspace.yaml's catalog) stay out
-    # of the main group; @pierre/highlights moves with @pierre/diffs, which pins
-    # it exactly. First matching group wins (verified:
+    # of the main group; @playwright/test moves with the e2e job's container
+    # image in ci.yml, and @pierre/highlights with @pierre/diffs, which pins it
+    # exactly. First matching group wins (verified:
     # https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference#groups).
     groups:
       vitest:
