@@ -4,7 +4,7 @@
 // task, cancelled gracefully or by force, timed out, re-run as a new
 // attempt, and its checks published to the repository in batches.
 import { env } from "cloudflare:workers";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { startRun } from "../src/ci/runs.js";
 import type { AssignAnswer } from "../src/do/RunDO.js";
 import { RUN_JOB } from "../src/do/run/engine.js";
@@ -179,54 +179,75 @@ describe("needs", () => {
   });
 });
 
-describe("fail-fast", () => {
-  const matrix = (size: number) =>
-    workflow(
-      job("m", [
-        `name: m ${expr("matrix.n")}`,
-        "strategy:",
-        "  matrix:",
-        `    n: [${Array.from({ length: size }, (_, k) => k + 1).join(", ")}]`,
-      ]),
+const matrix = (size: number) =>
+  workflow(
+    job("m", [
+      `name: m ${expr("matrix.n")}`,
+      "strategy:",
+      "  matrix:",
+      `    n: [${Array.from({ length: size }, (_, k) => k + 1).join(", ")}]`,
+    ]),
+  );
+
+async function queriesOf(
+  runId: string,
+  work: () => Promise<unknown>,
+): Promise<{ query: string; rowsRead: number }[]> {
+  const ran: { query: string; cursor: { rowsRead: number } }[] = [];
+  let restore: () => void = () => undefined;
+  await inRun(runId, (run) => {
+    const { sql } = run.context.storage;
+    const exec = sql.exec;
+    sql.exec = ((query: string, ...bindings: unknown[]) => {
+      const cursor = exec.call(sql, query, ...(bindings as []));
+      ran.push({ query, cursor });
+      return cursor;
+    }) as typeof sql.exec;
+    restore = () => {
+      sql.exec = exec;
+    };
+  });
+  try {
+    await work();
+  } finally {
+    await inRun(runId, () => restore());
+  }
+  return ran.map(({ query, cursor }) => ({ query, rowsRead: cursor.rowsRead }));
+}
+
+const rowsRead = (ran: { rowsRead: number }[]) => ran.reduce((sum, q) => sum + q.rowsRead, 0);
+
+async function completion(size: number, result: "success" | "failure") {
+  const runId = await started(await repoWithCommit(), matrix(size));
+  const task = await assignNamed(runId, "m 1");
+  return queriesOf(runId, async () => {
+    expect((await runStub(runId).completeTask(task, { result, logComplete: true })).ok).toBe(true);
+  });
+}
+
+async function writtenHeartbeat(size: number) {
+  const runId = await started(await repoWithCommit(), matrix(size));
+  const task = await assignNamed(runId, "m 1");
+  await at(runId, T0 + MIN);
+  return queriesOf(runId, async () => {
+    expect(await runStub(runId).updateTask(task)).toEqual({ ok: true, cancel: false });
+  });
+}
+
+describe("rescheduling deadlines after a transition", () => {
+  it("reads as many rows for a success in a 128-instance matrix as in a 4-instance one", async () => {
+    expect(rowsRead(await completion(128, "success"))).toBe(
+      rowsRead(await completion(4, "success")),
     );
+  });
 
+  it("reads as many rows for a written heartbeat in a 128-instance matrix as in a 4-instance one", async () => {
+    expect(rowsRead(await writtenHeartbeat(128))).toBe(rowsRead(await writtenHeartbeat(4)));
+  });
+});
+
+describe("fail-fast", () => {
   const SIBLINGS = /FROM run_instances WHERE attempt = \? AND job_key = \?/;
-
-  async function queriesOf(
-    runId: string,
-    work: () => Promise<unknown>,
-  ): Promise<{ query: string; rowsRead: number }[]> {
-    const ran: { query: string; cursor: { rowsRead: number } }[] = [];
-    let restore: () => void = () => undefined;
-    await inRun(runId, (run) => {
-      const { sql } = run.context.storage;
-      const exec = sql.exec;
-      sql.exec = ((query: string, ...bindings: unknown[]) => {
-        const cursor = exec.call(sql, query, ...(bindings as []));
-        ran.push({ query, cursor });
-        return cursor;
-      }) as typeof sql.exec;
-      restore = () => {
-        sql.exec = exec;
-      };
-    });
-    try {
-      await work();
-    } finally {
-      await inRun(runId, () => restore());
-    }
-    return ran.map(({ query, cursor }) => ({ query, rowsRead: cursor.rowsRead }));
-  }
-
-  async function completion(size: number, result: "success" | "failure") {
-    const runId = await started(await repoWithCommit(), matrix(size));
-    const task = await assignNamed(runId, "m 1");
-    return queriesOf(runId, async () => {
-      expect((await runStub(runId).completeTask(task, { result, logComplete: true })).ok).toBe(
-        true,
-      );
-    });
-  }
 
   it("reads no sibling of a matrix job that succeeded, however many there are", async () => {
     const ran = await completion(128, "success");
@@ -476,6 +497,80 @@ describe("deadlines", () => {
     expect((await jobNamed(runId, "a")).status).toBe("in_progress");
     await advance(runId, MIN);
     expect(await jobNamed(runId, "a")).toMatchObject({ conclusion: "failure", logComplete: false });
+  });
+
+  it("cancels a job queued again at the 24 hours it was first queued", async () => {
+    const DAY = 24 * 60 * MIN;
+    const f = await repoWithCommit();
+    const runId = await started(f, chain);
+    await advance(runId, DAY - 15 * MIN);
+    const task = await assignNamed(runId, "a");
+    await advance(runId, 9 * MIN);
+    await runStub(runId).updateTask(task);
+    await advance(runId, 4 * MIN);
+    expect(await inRun(runId, (r) => r.requeueTask(task))).toBe(true);
+    await advance(runId, 2 * MIN - 1);
+    expect((await jobNamed(runId, "a")).status).toBe("queued");
+    await advance(runId, 1);
+    expect((await jobNamed(runId, "a")).conclusion).toBe("cancelled");
+  });
+
+  it("times out a job on time while another changes state and heartbeats", async () => {
+    const f = await repoWithCommit();
+    const runId = await started(
+      f,
+      workflow([job("a", ["timeout-minutes: 5"]), job("b")].join("\n")),
+    );
+    const a = await assignNamed(runId, "a");
+    await advance(runId, MIN);
+    const b = await assignNamed(runId, "b");
+    await advance(runId, MIN);
+    await runStub(runId).updateTask(b);
+    await advance(runId, 3 * MIN - 1);
+    expect(await runStub(runId).updateTask(a)).toEqual({ ok: true, cancel: false });
+    await advance(runId, 1);
+    expect(await runStub(runId).updateTask(a)).toEqual({ ok: true, cancel: true });
+    expect(await runStub(runId).updateTask(b)).toEqual({ ok: true, cancel: false });
+  });
+
+  it("queues a deadlines job that exhausted its attempts at the earliest deadline when another job ends", async () => {
+    const f = await repoWithCommit();
+    const runId = await started(
+      f,
+      workflow([job("a", ["timeout-minutes: 5"]), job("b")].join("\n")),
+    );
+    const a = await assignNamed(runId, "a");
+    const b = await assignNamed(runId, "b");
+    await inRun(runId, (r) =>
+      r.context.storage.sql.exec(
+        "UPDATE jobs SET state = 'failed' WHERE job_id = ?",
+        RUN_JOB.deadlines,
+      ),
+    );
+    await advance(runId, MIN);
+    await runStub(runId).completeTask(b, { result: "success", logComplete: true });
+    await advance(runId, 4 * MIN);
+    expect(await runStub(runId).updateTask(a)).toEqual({ ok: true, cancel: true });
+  });
+
+  it("applies an overdue deadline when another job ends while the deadlines job waits to retry", async () => {
+    const f = await repoWithCommit();
+    const runId = await started(
+      f,
+      workflow([job("a", ["timeout-minutes: 5"]), job("b")].join("\n")),
+    );
+    await assignNamed(runId, "a");
+    const b = await assignNamed(runId, "b");
+    await inRun(runId, (r) => {
+      vi.spyOn(r.engine, "applyDeadlines").mockImplementationOnce(() => {
+        throw new Error("deadlines slice failed");
+      });
+    });
+    await advance(runId, 5 * MIN);
+    expect((await jobNamed(runId, "a")).status).toBe("in_progress");
+    await runStub(runId).completeTask(b, { result: "success", logComplete: true });
+    await drain(runId);
+    expect((await jobNamed(runId, "a")).status).toBe("cancelling");
   });
 });
 
