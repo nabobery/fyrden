@@ -648,6 +648,23 @@ describe("runs on the commit", () => {
     expect((await expiryRow()).map((r) => r.held)).toEqual([1]);
   });
 
+  it("leave no expiry row behind when a hold on facts that expired and were deleted ends", async () => {
+    await post("lint");
+    const runId = newUlid();
+    await runRow(runId, "in_progress");
+    await at(T0 + 90 * DAY);
+    await inRepo(stub(), (r: RepoDO) =>
+      r.git.context.storage.transactionSync(() =>
+        r.checkExpiry.runReported(sha, { completedAt: null, days: 30, at: T0 + 90 * DAY }),
+      ),
+    );
+    await prune(T0 + 90 * DAY);
+    expect(await rowsOf()).toEqual({ statuses: 0, summaries: 0, attempts: 0 });
+    expect((await expiryRow()).map((r) => r.held)).toEqual([1]);
+    expect(await stub().forgetRun({ runId })).toEqual({ ok: true });
+    expect(await expiryRow()).toEqual([]);
+  });
+
   it("are asked again after a hold stood a day, and one that cannot answer is forgotten", async () => {
     await post("lint");
     const runId = newUlid();

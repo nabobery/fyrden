@@ -262,7 +262,25 @@ export class CheckExpiry {
     this.#count("checks.expiry", rowsWritten);
     if (rowsWritten === 0) return;
     if (active) this.#scheduleBy(this.deps.git.context.now() + CHECKS_PRUNE_POLICY.holdCheckMs);
-    else this.#scheduleUnheld(sha);
+    else {
+      this.#dropBare(sha);
+      this.#scheduleUnheld(sha);
+    }
+  }
+
+  /**
+   * A released commit with no anchor and no purge left is the marker its hold kept past the
+   * purge: nothing else selects it, so it goes. Not while a summary stands (every fact has one),
+   * since its generation must not start again under live facts.
+   */
+  #dropBare(sha: string): void {
+    const { rowsWritten } = this.#sql.exec(
+      `DELETE FROM check_expiry
+       WHERE sha = ?1 AND held = 0 AND anchor_at IS NULL AND purge_gen IS NULL
+         AND NOT EXISTS (SELECT 1 FROM check_summaries WHERE sha = ?1)`,
+      sha,
+    );
+    this.#count("checks.expiry", rowsWritten);
   }
 
   #deadline(row: Pick<ExpiryRow, "anchor_at" | "retention_days">): number {
