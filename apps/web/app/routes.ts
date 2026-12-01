@@ -79,6 +79,30 @@ export default [
   route(":owner/:repo/settings/variables/actions/:name/edit", "routes/ci.variable.tsx", {
     id: "repo.variable.edit",
   }),
+  route(":owner/:repo/settings/environments", "routes/ci.environments.tsx"),
+  route(":owner/:repo/settings/environments/:environment", "routes/ci.environment.tsx"),
+  route(":owner/:repo/settings/environments/:environment/secrets", "routes/ci.secrets.tsx", {
+    id: "env.secrets",
+  }),
+  route(":owner/:repo/settings/environments/:environment/secrets/new", "routes/ci.secret.tsx", {
+    id: "env.secret.new",
+  }),
+  route(
+    ":owner/:repo/settings/environments/:environment/secrets/:name/edit",
+    "routes/ci.secret.tsx",
+    { id: "env.secret.edit" },
+  ),
+  route(":owner/:repo/settings/environments/:environment/variables", "routes/ci.variables.tsx", {
+    id: "env.variables",
+  }),
+  route(":owner/:repo/settings/environments/:environment/variables/new", "routes/ci.variable.tsx", {
+    id: "env.variable.new",
+  }),
+  route(
+    ":owner/:repo/settings/environments/:environment/variables/:name/edit",
+    "routes/ci.variable.tsx",
+    { id: "env.variable.edit" },
+  ),
   route(":owner/:repo/watching", "routes/repo.watching.tsx"),
   route("settings/orgs/:org/runners", "routes/org.runners.tsx"),
   route("settings/orgs/:org/runners/new", "routes/org.runner-new.tsx"),

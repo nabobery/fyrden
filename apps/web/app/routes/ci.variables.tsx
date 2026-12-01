@@ -2,13 +2,15 @@ import { Link } from "react-router";
 import { SavedNotice, When } from "../components/ci-settings-ui.js";
 import { Pager } from "../components/pager.js";
 import { SettingsShell } from "../components/settings-shell.js";
-import { editPath, listPath, scopeOf } from "../lib/ci-settings.js";
+import { editPath, environmentPath, listPath, scopeLabel, scopeOf } from "../lib/ci-settings.js";
 import {
   apiBase,
+  ciPath,
   loadShell,
   numberedPages,
   pageNumber,
   readList,
+  scopeFor,
   shortValue,
 } from "../lib/ci-settings.server.js";
 import type { Route } from "./+types/ci.variables";
@@ -34,9 +36,9 @@ interface VariableList {
 const PER_PAGE_ONE_LIST = 6;
 const PER_PAGE_TWO_LISTS = 3;
 
-export function meta({ params }: Route.MetaArgs): Route.MetaDescriptors {
-  const scope = scopeOf(params);
-  const where = scope.kind === "repository" ? `${scope.owner}/${scope.repo}` : scope.org;
+export function meta({ params, loaderData }: Route.MetaArgs): Route.MetaDescriptors {
+  const scope = loaderData?.scope ?? scopeOf(params);
+  const where = scopeLabel(scope);
   return [{ title: `Variables · ${where} · Fyrden` }];
 }
 
@@ -44,15 +46,18 @@ const shown = (variables: readonly Variable[]) =>
   variables.map((v) => ({ ...v, value: shortValue(v.value) }));
 
 export async function loader({ request, context, params }: Route.LoaderArgs) {
-  const scope = scopeOf(params);
+  const scope = scopeFor(request, params);
   const shell = await loadShell(context, request, scope);
-  const inheritsFromOrg = shell.kind === "repository" && shell.repo.owner_type === "Organization";
+  const inheritsFromOrg =
+    scope.kind === "repository" &&
+    shell.kind === "repository" &&
+    shell.repo.owner_type === "Organization";
   const perPage = inheritsFromOrg ? PER_PAGE_TWO_LISTS : PER_PAGE_ONE_LIST;
   const page = pageNumber(request, "page");
   const own = await readList<VariableList>(
     context,
     request,
-    `${apiBase(scope)}/actions/variables`,
+    ciPath(scope, "variable"),
     perPage,
     page,
   );
@@ -134,9 +139,23 @@ function VariableTable({
 export default function Variables({ loaderData }: Route.ComponentProps) {
   const { shell, scope, variables, total, pages, inherited } = loaderData;
   return (
-    <SettingsShell scope={shell} active="variables">
+    <SettingsShell
+      scope={shell}
+      active={scope.kind === "environment" ? "environments" : "variables"}
+    >
       <section className="panel" aria-labelledby="variables">
-        <h2 id="variables">Actions variables</h2>
+        {scope.kind === "environment" ? (
+          <>
+            <h2 id="variables">Environment variables: {scope.environment}</h2>
+            <p>
+              <Link to={environmentPath(scope.owner, scope.repo, scope.environment)}>
+                Back to the environment
+              </Link>
+            </p>
+          </>
+        ) : (
+          <h2 id="variables">Actions variables</h2>
+        )}
         <p className="muted">
           Workflows read them as <code>vars.NAME</code>. Values are readable and not masked in logs:
           keep credentials in secrets.

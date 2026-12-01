@@ -2069,6 +2069,11 @@ const JOB_READERS = {
 
 const ENVIRONMENT = `${JOB}.environment`;
 
+// GitHub evaluates some contexts in an environment's name (`matrix` among them, verified:
+// https://docs.github.com/en/actions/reference/workflows-and-actions/contexts); Fyrden does not.
+const LITERAL_ENVIRONMENT =
+  "Fyrden requires a literal environment name: an environment's policy, secrets and variables are decided before the job runs, so write its name without `${{ }}` (GitHub would evaluate some contexts here, such as `matrix`).";
+
 function readEnvironmentName(
   w: Walk,
   n: Node | null,
@@ -2084,7 +2089,7 @@ function readEnvironmentName(
           feature,
           path,
           w.at(resolved, fallback),
-          noExpressions(feature),
+          LITERAL_ENVIRONMENT,
         )
       : true,
   );

@@ -21,14 +21,15 @@ import {
   type Visibility,
 } from "../lib/ci-settings.js";
 import {
-  apiBase,
   changeAccess,
+  ciPath,
   fitsValue,
   loadAccess,
   loadShell,
   normalizeLineBreaks,
   problemOf,
   readValueForm,
+  scopeFor,
   visibilityOf,
   write,
 } from "../lib/ci-settings.server.js";
@@ -46,12 +47,12 @@ export function meta({ params }: Route.MetaArgs): Route.MetaDescriptors {
   return [{ title: `${params.name ? `Variable ${params.name}` : "New variable"} · Fyrden` }];
 }
 
-const variablesPath = (scope: CiScope) => `${apiBase(scope)}/actions/variables`;
+const variablesPath = (scope: CiScope) => ciPath(scope, "variable");
 const variablePath = (scope: CiScope, name: string) =>
   `${variablesPath(scope)}/${encodeURIComponent(name)}`;
 
 export async function loader({ request, context, params }: Route.LoaderArgs) {
-  const scope = scopeOf(params);
+  const scope = scopeFor(request, params);
   const shell = await loadShell(context, request, scope);
   // The page reads before it offers a form, so the API's refusal is the page's.
   let variable: Variable | null = null;
@@ -71,7 +72,7 @@ type Result = {
 
 export async function action({ request, context, params }: Route.ActionArgs) {
   assertSameOrigin(request);
-  const scope = scopeOf(params);
+  const scope = scopeFor(request, params);
   const form = await readValueForm(request);
   if (form === "too-large") return { errors: { value: VALUE_TOO_LARGE } } satisfies Result;
   const nameError = () =>
@@ -125,9 +126,17 @@ export default function VariableForm({ loaderData }: Route.ComponentProps) {
   const result: Result | undefined = useActionData<typeof action>();
   const errors: FormErrors = result?.errors ?? {};
   const { shell, scope, variable, access } = loaderData;
+  // Explicit: a form's default action is built from the route's params, which an environment's
+  // name holding `/` reaches decoded twice and is encoded twice again.
+  const here = variable
+    ? editPath(scope, "variable", variable.name)
+    : `${listPath(scope, "variable")}/new`;
   const value = result?.value ?? variable?.value ?? "";
   return (
-    <SettingsShell scope={shell} active="variables">
+    <SettingsShell
+      scope={shell}
+      active={scope.kind === "environment" ? "environments" : "variables"}
+    >
       <section className="panel" aria-labelledby="variable-form">
         <h2 id="variable-form">{variable ? `Variable ${variable.name}` : "New variable"}</h2>
         <p>
@@ -139,7 +148,7 @@ export default function VariableForm({ loaderData }: Route.ComponentProps) {
           </p>
         )}
         <ErrorSummary errors={errors} />
-        <Form method="post" encType="multipart/form-data">
+        <Form method="post" encType="multipart/form-data" action={here}>
           {!variable && (
             <>
               <label htmlFor="name">Name</label>
@@ -196,7 +205,7 @@ export default function VariableForm({ loaderData }: Route.ComponentProps) {
       {variable && (
         <section className="panel" aria-labelledby="delete-variable">
           <h2 id="delete-variable">Delete this variable</h2>
-          <Form method="post" encType="multipart/form-data">
+          <Form method="post" encType="multipart/form-data" action={here}>
             <label htmlFor="confirm">Type {variable.name} to confirm</label>
             <input
               id="confirm"

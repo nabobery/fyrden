@@ -450,6 +450,10 @@ export class RepoAuthority {
         const merged = input.merge && input.commands[0]?.name;
         return {
           stamp,
+          refreshAccess: async () => {
+            for (const principal of [input.principal, ...ceilings])
+              await this.deps.acl.roleOf(principal, "write");
+          },
           restamp: () => this.#ruleSnapshot(input.principal, ceilings).stamp,
           writable:
             snapshot.role !== null &&

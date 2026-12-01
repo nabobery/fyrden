@@ -63,6 +63,18 @@ describe("jobs.<job_id>.environment", () => {
       ).toEqual(["expression_not_allowed"]);
   });
 
+  it("says a literal name is Fyrden's rule, since GitHub evaluates some contexts there", () => {
+    for (const lines of [
+      "    environment: ${{ matrix.target }}\n",
+      "    environment:\n      name: ${{ matrix.target }}\n",
+    ]) {
+      const parsed = parse(job(lines));
+      const message = parsed.ok ? "" : (parsed.errors[0]?.message ?? "");
+      expect(message, lines).toContain("Fyrden requires a literal environment name");
+      expect(message, lines).not.toContain("GitHub evaluates `${{ }}` only in the keys");
+    }
+  });
+
   it("refuses an expression reached through an alias, in name and in deployment", () => {
     const text = (field: string) =>
       `on: push\nx-anchor: &e \${{ inputs.target }}\njobs:\n  deploy:\n    runs-on: ubuntu-latest\n    environment:\n      name: ${field === "name" ? "*e" : "p"}\n${field === "deployment" ? "      deployment: *e\n" : ""}    steps:\n      - run: echo hi\n`;
