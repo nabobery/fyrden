@@ -560,7 +560,7 @@ export class RunEngine {
       this.#failFast(updated);
       this.wake();
     }
-    this.ensureDeadlines();
+    this.ensureDeadline(updated);
     this.#touch();
     return true;
   }
@@ -1270,15 +1270,27 @@ export class RunEngine {
     }
   }
 
-  /** Schedules the deadlines job at the earliest deadline, if any. */
-  ensureDeadlines(): void {
+  /**
+   * Schedules the deadlines job no later than `row`'s deadline, `row` as it
+   * now stands; called after every write that may set or move it. While the
+   * job has not failed, its time already falls no later than every other live
+   * instance's deadline (it only moves earlier), so only `row`'s is added.
+   * After a failed slice its time is the retry's, so every live instance is read.
+   */
+  ensureDeadline(row: InstanceRow): void {
+    const job = this.host.jobs.get(RUN_JOB.deadlines);
+    const retrying = job?.state === "failed" || (job?.state === "queued" && job.attempts > 0);
+    const at = retrying ? this.#earliestDeadline() : this.deadlineOf(row)?.at;
+    if (at !== undefined) this.host.jobs.ensure("run_deadlines", RUN_JOB.deadlines, { runAt: at });
+  }
+
+  #earliestDeadline(): number | undefined {
     let earliest: number | undefined;
     for (const row of this.liveInstances()) {
       const due = this.deadlineOf(row);
       if (due && (earliest === undefined || due.at < earliest)) earliest = due.at;
     }
-    if (earliest !== undefined)
-      this.host.jobs.ensure("run_deadlines", RUN_JOB.deadlines, { runAt: earliest });
+    return earliest;
   }
 
   /** Applies every deadline due now; returns when the next one falls, if any. */
@@ -1288,12 +1300,7 @@ export class RunEngine {
       const due = this.deadlineOf(row);
       if (due && due.at <= now) this.applyInstance(row, due.event);
     }
-    let next: number | undefined;
-    for (const row of this.liveInstances()) {
-      const due = this.deadlineOf(row);
-      if (due && (next === undefined || due.at < next)) next = due.at;
-    }
-    return next;
+    return this.#earliestDeadline();
   }
 
   // ---------------------------------------------------------------- outputs

@@ -1726,7 +1726,7 @@ export class RunDO extends MigratingDO {
       this.#reservations.unassigned(row.job_id);
       this.#steps.delete(ref.task);
       this.#logs.taskEnded(ref.task, this.context.now());
-      this.engine.ensureDeadlines();
+      this.engine.ensureDeadline(this.engine.instance(row.job_id) as InstanceRow);
       return true;
     });
   }
@@ -1775,7 +1775,7 @@ export class RunDO extends MigratingDO {
           this.#steps.get(ref.task) ?? null,
           row.job_id,
         );
-        this.engine.ensureDeadlines();
+        this.engine.ensureDeadline({ ...row, heartbeat_at: now });
       }
       return { ok: true, cancel: row.status === "cancelling" };
     });
