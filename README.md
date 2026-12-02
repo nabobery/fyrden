@@ -35,6 +35,10 @@ so no Worker of the version before reads an event the new one makes; a manual
 and prints a one-time bootstrap secret for creating the first admin. A
 Deploy to Cloudflare button follows once a deployment is usable end to end.
 
+To move an existing deployment to a newer release, use `upgrade` instead: it
+refuses to skip a release or go back to an older one
+([Upgrading a deployment](docs/operations/upgrades.md)).
+
 ### First run
 
 ```sh

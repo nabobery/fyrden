@@ -11,7 +11,7 @@ import {
   SCHEMA_RUNBOOK,
 } from "../d1-schema.ts";
 import { parseJsonc } from "../jsonc.ts";
-import { liveVersions, versionVars } from "../live-version.ts";
+import { liveVersions, NO_DEPLOYMENTS, versionVars } from "../live-version.ts";
 import { readApiConfig, resourcePlan } from "../resources.ts";
 import { commitLabel, type SourceState } from "../source.ts";
 import { WranglerError, type WranglerRunner, wrangler } from "../wrangler.ts";
@@ -626,9 +626,6 @@ function ciVariables(deps: DeployDeps): {
   const fleetCap = on && deps.plan === "free" ? (settings.fleet ?? CI_FREE_FLEET) : null;
   return { vars, fleetCap, carrySince: on && settings.since === undefined };
 }
-
-// Wrangler's answer for a Worker that exists but was never deployed.
-const NO_DEPLOYMENTS = /no deployments/i;
 
 /**
  * Keeps the live version's `FYRDEN_CI_SINCE` while its runners are on, so a

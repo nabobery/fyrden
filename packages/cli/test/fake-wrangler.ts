@@ -28,8 +28,11 @@ export function fakeWrangler() {
     d1Query: undefined as ((db: string, sql: string) => unknown[] | undefined) | undefined,
     /** fyrden-api's versions, latest last, with the vars each was deployed with. */
     apiVersions: [] as { id: string; vars: Record<string, string> }[],
-    /** `deployments status` fails, or answers two versions sharing the traffic. */
-    deploymentsStatus: "ok" as "ok" | "fail" | "split",
+    /**
+     * `deployments status` fails, answers two versions sharing the traffic, or answers
+     * `null` or an object without its list of versions.
+     */
+    deploymentsStatus: "ok" as "ok" | "fail" | "split" | "null" | "unlisted",
     /** The read model protocol a deploy recorded as served (fyrden-directory). */
     executorVersion: 0,
     orgInUse: false,
@@ -249,6 +252,8 @@ export function fakeWrangler() {
       if (cmd === "deployments status --name") {
         if (state.deploymentsStatus === "fail")
           return fail("A request to the Cloudflare API failed. [code: 10013]");
+        if (state.deploymentsStatus === "null") return ok("null");
+        if (state.deploymentsStatus === "unlisted") return ok("{}");
         const latest = state.apiVersions.at(-1);
         const before = state.apiVersions.at(-2);
         if (state.deploymentsStatus === "split" && latest && before)

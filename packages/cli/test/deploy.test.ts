@@ -647,7 +647,7 @@ describe("fyrden deploy", () => {
   });
 
   it("stops before the API's upload when the live CI state cannot be read", async () => {
-    for (const failure of ["fail", "split"] as const) {
+    for (const failure of ["fail", "split", "null", "unlisted"] as const) {
       const fake = fakeWrangler();
       await deploy(deps(fake.runner).d);
       await deploy(deps(fake.runner).d);

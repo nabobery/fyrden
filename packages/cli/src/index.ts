@@ -5,6 +5,7 @@ import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
+import { secureUrl } from "./api.ts";
 import { type CiSettings, type DeployDeps, deploy, type Plan } from "./commands/deploy.ts";
 import { destroy } from "./commands/destroy.ts";
 import { doctor } from "./commands/doctor.ts";
@@ -18,8 +19,11 @@ import {
   READ_MODEL_USAGE,
   recoverReadModel,
 } from "./commands/read-model.ts";
-import { readSource } from "./source.ts";
-import { nodeWranglerRunner } from "./wrangler.ts";
+import { upgrade } from "./commands/upgrade.ts";
+import { readSource, type SourceState } from "./source.ts";
+import { nodeWranglerRunner, type WranglerRunner } from "./wrangler.ts";
+
+const UPGRADE_USAGE = "fyrden upgrade --url <API origin> [--check] [deploy flags]";
 
 const USAGE = `usage:
   fyrden deploy [--plan free|paid] [--internal-calls N] [--discretionary resource=n,...]
@@ -69,6 +73,12 @@ const USAGE = `usage:
                                      --ci-forge-actions off, and forge actions delivered unless
                                      --ci-forge-actions-delivery off (bindings kept); left out,
                                      the value in apps/api/wrangler.jsonc, else on
+  ${UPGRADE_USAGE}
+                                     the deploy above, refused before any deploy change unless this
+                                     checkout's release is the one the API at --url serves plus one
+                                     (or the same: resume); --check only reports (exit 1: refused).
+                                     Give the same deploy flags every time: they are not remembered
+                                     (docs/operations/upgrades.md)
   fyrden doctor                      check login, resources and D1 schemas without changing anything
   fyrden destroy [--yes]             list what deploy created; with --yes delete it all (data loss)
   ${REPAIR_USAGE}
@@ -172,19 +182,19 @@ export function emailLimitsFit(limits: EmailLimitArgs): boolean {
  * allowance the API would not read whole, an email provider given in part)
  * must never start a deploy.
  */
-export function parseDeployArgs(args: readonly string[]):
-  | {
-      plan: Plan;
-      internalCalls?: number;
-      discretionary?: string;
-      email?: EmailArgs;
-      live?: LiveArgs;
-      ci?: CiSettings;
-      watchAudiences?: true;
-      readModelMaintenance?: true;
-      quiesced?: true;
-    }
-  | undefined {
+export interface DeployArgs {
+  plan: Plan;
+  internalCalls?: number;
+  discretionary?: string;
+  email?: EmailArgs;
+  live?: LiveArgs;
+  ci?: CiSettings;
+  watchAudiences?: true;
+  readModelMaintenance?: true;
+  quiesced?: true;
+}
+
+export function parseDeployArgs(args: readonly string[]): DeployArgs | undefined {
   const given = new Map<string, string>();
   const flags = [
     "--plan",
@@ -460,6 +470,15 @@ export async function main(argv: string[]): Promise<number> {
     });
     return 0;
   }
+  if (command === "upgrade") {
+    return runUpgrade(rest, {
+      error: (line) => console.error(line),
+      open: () => {
+        const repoRoot = findRepoRoot(process.cwd());
+        return nodeDeployIo(repoRoot, nodeWranglerRunner(repoRoot), log);
+      },
+    });
+  }
   if (command === "effects") {
     const [sub, ...args] = rest;
     const parsed =
@@ -499,53 +518,140 @@ export async function main(argv: string[]): Promise<number> {
     });
     return result.complete ? 0 : 1;
   }
-  const {
-    plan,
-    internalCalls,
-    discretionary,
-    email,
-    live,
-    ci,
-    watchAudiences,
-    readModelMaintenance,
-    quiesced,
-  } = parseDeployArgs(rest) as {
-    plan: Plan;
-    internalCalls?: number;
-    discretionary?: string;
-    email?: EmailArgs;
-    live?: LiveArgs;
-    ci?: CiSettings;
-    watchAudiences?: true;
-    readModelMaintenance?: true;
-    quiesced?: true;
-  };
-  const result = await deploy({
+  const result = await deploy(
+    await deployDeps(parseDeployArgs(rest) as DeployArgs, nodeDeployIo(repoRoot, runner, log)),
+  );
+  log(
+    `\nAPI: ${result.apiUrl ?? "(see wrangler output)"}\nWeb: ${result.webUrl ?? "(see wrangler output)"}`,
+  );
+  return 0;
+}
+
+export interface DeployIo {
+  repoRoot: string;
+  runner: WranglerRunner;
+  fetch: typeof fetch;
+  env: Record<string, string | undefined>;
+  log: (line: string) => void;
+  buildWeb: () => Promise<void>;
+  readSource: (repoRoot: string) => Promise<SourceState>;
+}
+
+function nodeDeployIo(
+  repoRoot: string,
+  runner: WranglerRunner,
+  log: (line: string) => void,
+): DeployIo {
+  return {
     repoRoot,
-    plan,
-    internalCalls,
-    discretionary,
-    watchAudiences,
-    readModelMaintenance,
-    quiesced,
-    live,
-    ci,
-    email: email && (await emailDeploy(email)),
     runner,
+    fetch,
+    env: process.env,
+    log,
     buildWeb: async () => {
       await promisify(execFile)("pnpm", ["--filter", "@fyrden/web", "build"], { cwd: repoRoot });
     },
-    source: await readSource(repoRoot),
-    ...envDeployOptions(process.env),
+    readSource,
+  };
+}
+
+/** The deploy's settings from its flags; reads the email secrets file and checks its key. */
+async function deployDeps(args: DeployArgs, io: DeployIo): Promise<DeployDeps> {
+  const { log } = io;
+  return {
+    repoRoot: io.repoRoot,
+    plan: args.plan,
+    internalCalls: args.internalCalls,
+    discretionary: args.discretionary,
+    watchAudiences: args.watchAudiences,
+    readModelMaintenance: args.readModelMaintenance,
+    quiesced: args.quiesced,
+    live: args.live,
+    ci: args.ci,
+    email: args.email && (await emailDeploy(args.email, io.fetch)),
+    runner: io.runner,
+    fetch: io.fetch,
+    buildWeb: io.buildWeb,
+    source: await io.readSource(io.repoRoot),
+    ...envDeployOptions(io.env),
     onSecretGenerated: (secret) =>
       log(
         `\nBOOTSTRAP_SECRET=${secret}\nKeep it: first-run setup needs it, and it is not shown again.\n`,
       ),
     log,
+  };
+}
+
+const BARE_ORIGIN = /^https?:\/\/[^/?#@\\\s]+\/?$/i;
+
+/**
+ * `upgrade`'s origin, `--check` and deploy flags if `args` are exactly what it accepts, or
+ * why not. Read flag by flag, so a deploy flag's value (even `--check`) stays its value.
+ */
+export function parseUpgradeArgs(
+  args: readonly string[],
+): { origin: string; check: boolean; deploy: DeployArgs } | { error: string } {
+  const usage = `usage: ${UPGRADE_USAGE}`;
+  let url: string | undefined;
+  let check = false;
+  const deployPairs: string[] = [];
+  for (let i = 0; i < args.length; ) {
+    const flag = args[i] as string;
+    if (flag === "--check") {
+      if (check) return { error: `--check given twice\n${usage}` };
+      check = true;
+      i += 1;
+    } else if (flag === "--url") {
+      const value = args[i + 1];
+      if (url !== undefined || value === undefined)
+        return { error: `--url needs one value\n${usage}` };
+      url = value;
+      i += 2;
+    } else {
+      deployPairs.push(...args.slice(i, i + 2));
+      i += 2;
+    }
+  }
+  // Checked as typed, before URL normalizes away a path such as `/a/..` or an empty `@`.
+  const parsed = url !== undefined && BARE_ORIGIN.test(url) ? secureUrl(url) : undefined;
+  if (!parsed || parsed.href !== `${parsed.origin}/`)
+    return {
+      error: `--url must be fyrden-api's origin: https (http only on localhost), no path, query or credentials\n${usage}`,
+    };
+  const deploy = parseDeployArgs(deployPairs);
+  if (!deploy) return { error: `the deploy flags are not ones fyrden deploy accepts\n${usage}` };
+  return { origin: parsed.origin, check, deploy };
+}
+
+/**
+ * `fyrden upgrade [args]`: 0 once it checked (`--check`) or deployed, 2 for a usage error;
+ * throws when the upgrade is refused (exit 1).
+ */
+export async function runUpgrade(
+  args: readonly string[],
+  cli: { error: (line: string) => void; open: () => DeployIo },
+): Promise<number> {
+  const parsed = parseUpgradeArgs(args);
+  if ("error" in parsed) {
+    cli.error(parsed.error);
+    return 2;
+  }
+  const io = cli.open();
+  const outcome = await upgrade({
+    origin: parsed.origin,
+    check: parsed.check,
+    repoRoot: io.repoRoot,
+    runner: io.runner,
+    fetch: io.fetch,
+    envAccountId: envDeployOptions(io.env).envAccountId,
+    env: io.env,
+    log: io.log,
+    prepareDeploy: () => deployDeps(parsed.deploy, io),
   });
-  log(
-    `\nAPI: ${result.apiUrl ?? "(see wrangler output)"}\nWeb: ${result.webUrl ?? "(see wrangler output)"}`,
-  );
+  if (outcome.result)
+    io.log(
+      `\nAPI: ${outcome.result.apiUrl ?? "(see wrangler output)"}\nWeb: ${outcome.result.webUrl ?? "(see wrangler output)"}`,
+    );
   return 0;
 }
 

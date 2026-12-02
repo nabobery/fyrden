@@ -17,20 +17,26 @@ const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 /** What a bearer token may hold. */
 const TOKEN_SHAPE = /^[\x21-\x7e]{1,4096}$/;
 
+/** `url` parsed if it is https, or http on localhost; undefined otherwise. */
+export function secureUrl(url: string | undefined): URL | undefined {
+  let parsed: URL | undefined;
+  try {
+    parsed = url === undefined ? undefined : new URL(url);
+  } catch {}
+  const secure =
+    parsed?.protocol === "https:" ||
+    (parsed?.protocol === "http:" && LOCAL_HOSTS.has(parsed.hostname));
+  return secure ? parsed : undefined;
+}
+
 /** The API's origin from `url` and the token from the environment, or why not. */
 export function apiTarget(
   url: string | undefined,
   env: Record<string, string | undefined>,
   usage: string,
 ): ApiTarget | { error: string } {
-  let origin: URL | undefined;
-  try {
-    origin = url === undefined ? undefined : new URL(url);
-  } catch {}
-  const secure =
-    origin?.protocol === "https:" ||
-    (origin?.protocol === "http:" && LOCAL_HOSTS.has(origin.hostname));
-  if (!origin || !secure)
+  const origin = secureUrl(url);
+  if (!origin)
     return { error: `--url must be the API's https URL (http only on localhost)\nusage: ${usage}` };
   const token = env.FYRDEN_TOKEN;
   if (!token) return { error: "set FYRDEN_TOKEN to an instance administrator's token" };

@@ -10,15 +10,25 @@ export interface LiveVersion {
   readonly percentage: number;
 }
 
-/** Empty when the Worker has no deployment. */
+/**
+ * The pinned wrangler's answer (`WranglerError.output`) for a Worker with no deployment:
+ * "The Worker <name> has no deployments." (wrangler-dist/cli.js, deployments status).
+ */
+export const NO_DEPLOYMENTS = /no deployments/i;
+
+/** Throws when the answer has no list of versions; a Worker with none throws (`NO_DEPLOYMENTS`). */
 export async function liveVersions(
   runner: WranglerRunner,
   worker: string,
+  extra: readonly string[] = [],
 ): Promise<readonly LiveVersion[]> {
   const status = JSON.parse(
-    await wrangler(runner, ["deployments", "status", "--name", worker, "--json"]),
-  ) as { versions?: LiveVersion[] };
-  return status.versions ?? [];
+    await wrangler(runner, ["deployments", "status", "--name", worker, "--json", ...extra]),
+  ) as { versions?: unknown } | null;
+  const versions = status?.versions;
+  if (!Array.isArray(versions))
+    throw new Error(`wrangler deployments status --name ${worker}: no list of versions`);
+  return versions as LiveVersion[];
 }
 
 /** Plain-text variables only. */

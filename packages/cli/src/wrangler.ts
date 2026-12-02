@@ -74,6 +74,8 @@ const SETUP_HINTS: readonly (readonly [RegExp, string])[] = [
 export class WranglerError extends Error {
   override name = "WranglerError";
   readonly hint: string | undefined;
+  /** What wrangler printed (stderr, or stdout when stderr is empty), without the command. */
+  readonly output: string;
   constructor(args: string[], result: RunResult) {
     // stderr can echo config but never a secret: secrets go in a file whose
     // path, not content, is on the command line.
@@ -83,6 +85,7 @@ export class WranglerError extends Error {
       `${hint ? `${hint}\n` : ""}wrangler ${args.join(" ")} failed (${result.code}): ${output.slice(-2000)}`,
     );
     this.hint = hint;
+    this.output = output;
   }
 }
 

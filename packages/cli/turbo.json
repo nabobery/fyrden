@@ -2,14 +2,16 @@
   "$schema": "../../node_modules/turbo/schema.json",
   "extends": ["//"],
   // The deploy tests run against the real Workers' configs and the API's
-  // migrations, which live in apps/ (not dependencies of this package).
+  // migrations, which live in apps/ (not dependencies of this package), and the
+  // upgrade tests read the checkout's release file as text.
   "tasks": {
     "test": {
       "inputs": [
         "$TURBO_EXTENDS$",
         "$TURBO_ROOT$/apps/api/wrangler.jsonc",
         "$TURBO_ROOT$/apps/web/wrangler.jsonc",
-        "$TURBO_ROOT$/apps/api/migrations/**"
+        "$TURBO_ROOT$/apps/api/migrations/**",
+        "$TURBO_ROOT$/packages/api-contract/src/release.ts"
       ]
     },
     "test:coverage": {
@@ -17,7 +19,8 @@
         "$TURBO_EXTENDS$",
         "$TURBO_ROOT$/apps/api/wrangler.jsonc",
         "$TURBO_ROOT$/apps/web/wrangler.jsonc",
-        "$TURBO_ROOT$/apps/api/migrations/**"
+        "$TURBO_ROOT$/apps/api/migrations/**",
+        "$TURBO_ROOT$/packages/api-contract/src/release.ts"
       ]
     }
   }

@@ -25,6 +25,7 @@ describe("command line", () => {
     [["--help"]],
     [["help"]],
     [["deploy", "help"]],
+    [["upgrade", "--url", "https://api.example", "--help"]],
   ])("answers %j with the usage and changes nothing", async (argv) => {
     const out = vi.spyOn(console, "log").mockImplementation(() => {});
     try {
@@ -47,6 +48,16 @@ describe("command line", () => {
     const err = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
       expect(await main(argv)).toBe(2);
+    } finally {
+      err.mockRestore();
+    }
+  });
+
+  it("hands upgrade its own arguments, answering a usage error with its usage", async () => {
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect(await main(["upgrade", "--check"])).toBe(2);
+      expect(String(err.mock.calls[0]?.[0])).toMatch(/--url must be.*usage: fyrden upgrade/s);
     } finally {
       err.mockRestore();
     }
