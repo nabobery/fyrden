@@ -200,6 +200,8 @@ export interface RunRow {
   next_artifact: number;
   /** The days the run is kept, as its spec gave them; null for a run from before runs kept one. */
   retention_days: number | null;
+  /** 1 while the directory may list the run in `ci_waiting_runs`. */
+  waiting_listed: number;
 }
 
 export interface AttemptRow {

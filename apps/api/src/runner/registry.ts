@@ -214,7 +214,7 @@ function registerRunnerSql(capped: boolean): string {
          ${capped ? `, ${fleetState("?7", "?10")} f` : ""}
          WHERE token_hash = ?8 AND consume_nonce = ?9
          ${capped ? `AND ${fleetHasRoom("?10", "?11")}` : ""}
-         RETURNING id, account_id`;
+         RETURNING id, account_id, allows_public = 1 OR allows_forks = 1 AS opted_in`;
 }
 
 export type FleetRoom = "room" | "fleet_full" | "polls_spent";
@@ -246,13 +246,32 @@ export async function fleetRoom(
 }
 
 export type Registration =
-  | { readonly status: "registered"; readonly id: number; readonly accountId: string }
+  | {
+      readonly status: "registered";
+      readonly id: number;
+      readonly accountId: string;
+      /** Whether the runner opted in to public or fork jobs. */
+      readonly optedIn: boolean;
+    }
   /** The token was unknown, spent or expired. */
   | { readonly status: "refused" }
   /** The token allows fork jobs and the runner is not ephemeral: it may be used again. */
   | { readonly status: "needs_ephemeral" }
   /** The token was good but the fleet had no room: it may be used again. */
   | { readonly status: "fleet_full" | "polls_spent" };
+
+interface Inserted {
+  id: number;
+  account_id: string;
+  opted_in: number;
+}
+
+const registered = (row: Inserted): Registration => ({
+  status: "registered",
+  id: row.id,
+  accountId: row.account_id,
+  optedIn: row.opted_in === 1,
+});
 
 /**
  * Consumes the registration token whose hash is `registrationHash`, if it is
@@ -338,8 +357,8 @@ export async function registerRunner(
   ];
   if (!fleet) {
     const [, inserted, , , needs] = await db.batch([consume, insert, ...followed]);
-    const row = inserted?.results[0] as { id: number; account_id: string } | undefined;
-    if (row) return { status: "registered", id: row.id, accountId: row.account_id };
+    const row = inserted?.results[0] as Inserted | undefined;
+    if (row) return registered(row);
     return { status: (needs?.results.length ?? 0) > 0 ? "needs_ephemeral" : "refused" };
   }
   const [, inserted, , , needs, givenBack, room] = await db.batch([
@@ -356,8 +375,8 @@ export async function registerRunner(
       .bind(runner.registrationHash, runner.nonce, runner.uuid),
     db.prepare(FLEET_ROOM_SQL).bind(runner.now, fleet.cap),
   ]);
-  const row = inserted?.results[0] as { id: number; account_id: string } | undefined;
-  if (row) return { status: "registered", id: row.id, accountId: row.account_id };
+  const row = inserted?.results[0] as Inserted | undefined;
+  if (row) return registered(row);
   if ((givenBack?.results.length ?? 0) === 0)
     return { status: (needs?.results.length ?? 0) > 0 ? "needs_ephemeral" : "refused" };
   const state = room?.results[0] as { serving: number; spent: number } | undefined;

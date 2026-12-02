@@ -68,8 +68,11 @@ Change access on the runner's page, or with
   deadline, normally about ten minutes after the assignment. Running jobs continue: to end one,
   force-cancel its run (an ordinary cancellation lets jobs with `if: always()` run), or stop the machine.
 - **Widening** lets the runner take jobs already offered at once. A job that waited because no runner
-  could take it is checked again within five minutes, and offered once its account's CI minutes and, on
-  Free, the daily allowance let it be reserved.
+  could take it is checked again at once, within limits: registering a runner, or widening its access,
+  wakes up to 8 of the runs it may now take, the longest waiting first, from a bounded number of the
+  account's waiting runs ([limits](../operations/limits.md), CI runners). A run it does not wake (more
+  were waiting, or the wake failed) is checked again within five minutes. Either way the job is offered once its
+  account's CI minutes and, on Free, the daily allowance let it be reserved.
 - **A repository transferred** to another account leaves every runner's list and every unused token's.
   Moved back, it is not listed again.
 - **A repository made public:** later claims and re-offers of its jobs need `allows_public`.

@@ -57,6 +57,9 @@ export const METRICS = {
   "ci.artifact_owed_taken": ["kind"],
   // An artifact created to expire before its run can retire: its bytes stay counted until then.
   "ci.artifact_short_retention": [],
+  // Runs a runner's registration or wider access asked to check their waiting jobs again, by
+  // outcome = woken | idle (nothing waited) | gone (no run; taken off the list) | failed.
+  "ci.runs_woken": ["outcome"],
   // A repository object's operations started on its memory pool, one point
   // each: the wait in ms (0 when granted at once) and the bytes asked for, by
   // consumer = blame | fetch_plan | push_index, outcome = granted | timed_out

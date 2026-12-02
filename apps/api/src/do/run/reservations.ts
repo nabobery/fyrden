@@ -78,6 +78,8 @@ export interface ReservationHooks {
   beforeCiCall?: (op: CiCall, key: string) => Promise<void> | void;
   /** After the store answered, before its answer is recorded. */
   afterCiCall?: (op: CiCall, key: string) => Promise<void> | void;
+  /** After the directory answered a reservation's read, before its answer is used. */
+  afterDirectoryRead?: () => Promise<void> | void;
 }
 
 export interface RunCiPolicy {
@@ -103,6 +105,12 @@ export type ReservationState =
   | "refused"
   | "ending"
   | "settled";
+
+/**
+ * What a wake found: jobs waiting to be checked again (`woken`), none (`idle`), or no run at all
+ * (`gone`: never created, erased or expired).
+ */
+export type WakeOutcome = "woken" | "idle" | "gone";
 
 /** Why a queued job waits; a reservation stores the first two, a job refused by a runner the last. */
 export type WaitingFor = "ci_minutes" | "daily_capacity" | "dedicated_runner";
@@ -196,6 +204,8 @@ const DUE = `(rebind = 1 OR state IN ('minutes', 'ending')
 
 export class RunReservations {
   #clockWarned = false;
+  /** Wakes this instance took; a slice whose directory read began before one marks nothing ineligible. */
+  #wakes = 0;
 
   constructor(private readonly host: ReservationHost) {}
 
@@ -315,6 +325,29 @@ export class RunReservations {
   }
 
   /**
+   * A runner that may take the run's jobs found ineligible registered or was
+   * given access: they are checked again now, in the caller's transaction. A
+   * slice whose directory read is in flight reads again rather than mark them.
+   */
+  wake(): WakeOutcome {
+    this.#wakes++;
+    this.host.engine.exec(
+      "UPDATE ci_reservations SET ineligible_at = NULL WHERE ineligible_at IS NOT NULL",
+    );
+    const waiting = this.#unchecked();
+    this.owed();
+    return waiting ? "woken" : "idle";
+  }
+
+  #unchecked(): boolean {
+    return (
+      this.host.engine.rows(
+        "SELECT 1 FROM ci_reservations WHERE state = 'wanted' AND key IS NULL LIMIT 1",
+      ).length > 0
+    );
+  }
+
+  /**
    * Whether a queued job waits unpublished (to be eligible, refused, or
    * asking): the run's dispatch passes go on, so a transfer or a change of
    * visibility is noticed.
@@ -382,7 +415,25 @@ export class RunReservations {
         row = next.then;
       }
     }
+    await this.#unlist(job);
     return this.#next(progressed);
+  }
+
+  async #unlist(job: Job): Promise<void> {
+    const run = this.host.engine.run();
+    if (!run || run.waiting_listed === 0 || this.#unchecked()) return;
+    this.#count("ci_waiting_unlist", 1);
+    await this.host.env.DIRECTORY.prepare("DELETE FROM ci_waiting_runs WHERE run_id = ?")
+      .bind(run.run_id)
+      .run();
+    this.host.guarded(job, () => this.#listed(false));
+  }
+
+  #listed(may: boolean): void {
+    this.host.engine.exec(
+      "UPDATE runs SET waiting_listed = ?1 WHERE id = 1 AND waiting_listed <> ?1",
+      may ? 1 : 0,
+    );
   }
 
   #next(progressed: boolean): SliceResult {
@@ -439,6 +490,8 @@ export class RunReservations {
     const instance = engine.instance(row.job_id);
     const labels = (instance && this.host.engine.decode(instance)?.runsOn) ?? [];
     if (!directory.eligible) {
+      // Woken while the directory was read: the runner may be in it now, so read it again.
+      if (this.#wakes !== directory.wakes) return {};
       this.#record(job, row, () => {
         this.#set(row.job_id, "ineligible_at = ?, waiting_for = NULL", this.host.now());
         this.host.ensureResync();
@@ -794,10 +847,14 @@ export class RunReservations {
   }
 
   async #readDirectory(run: RunRow, due: readonly ReservationRow[]): Promise<Directory> {
+    const wakes = this.#wakes;
+    // Before the batch that may list it: a reply lost after D1 committed still leaves it to unlist.
+    this.host.tx(() => this.#listed(true));
     const actors = this.host.engine
       .rows<{ id: string }>("SELECT DISTINCT triggering_actor_id AS id FROM run_attempts")
       .map((a) => a.id);
     const db = this.host.env.DIRECTORY.withSession("first-primary");
+    const now = this.host.now();
     const pairs = new Map<string, ActionPair>();
     let held = false;
     for (const row of due) {
@@ -810,7 +867,7 @@ export class RunReservations {
     const statements = [
       db
         .prepare(
-          "SELECT r.owner_id, p.handle FROM repos r JOIN principals p ON p.id = r.owner_id WHERE r.id = ?",
+          "SELECT r.owner_id, p.handle, r.state = 'active' AS active FROM repos r JOIN principals p ON p.id = r.owner_id WHERE r.id = ?",
         )
         .bind(run.repo_id),
       db
@@ -820,7 +877,26 @@ export class RunReservations {
         .bind(JSON.stringify(actors)),
       db
         .prepare(`SELECT ${anyRunnerMayTake("?1", "?2", "?3")} AS eligible`)
-        .bind(run.repo_id, run.fork === 0 ? 0 : 1, this.host.now()),
+        .bind(run.repo_id, run.fork === 0 ? 0 : 1, now),
+      // Listed among its account's waiting runs while no runner may take its jobs (a transferred
+      // run moves to its new owner's), and taken out otherwise, in the batch that decides it: a
+      // runner registered after this batch finds it listed, and one registered before it is read.
+      db
+        .prepare(
+          `INSERT INTO ci_waiting_runs (run_id, account_id, repo_id, fork, listed_at)
+           SELECT ?4, e.owner_id, e.id, ?2, ?3 FROM repos e
+           WHERE e.id = ?1 AND e.state = 'active' AND NOT ${anyRunnerMayTake("?1", "?2", "?3")}
+           ON CONFLICT (run_id) DO UPDATE SET account_id = excluded.account_id,
+             listed_at = excluded.listed_at
+           WHERE account_id <> excluded.account_id`,
+        )
+        .bind(run.repo_id, run.fork === 0 ? 0 : 1, now, run.run_id),
+      db
+        .prepare(
+          `DELETE FROM ci_waiting_runs WHERE run_id = ?4 AND NOT EXISTS (SELECT 1 FROM repos e
+             WHERE e.id = ?1 AND e.state = 'active' AND NOT ${anyRunnerMayTake("?1", "?2", "?3")})`,
+        )
+        .bind(run.repo_id, run.fork === 0 ? 0 : 1, now, run.run_id),
     ];
     const bindingsAt = pairs.size > 0 ? statements.length : -1;
     if (pairs.size > 0)
@@ -848,12 +924,18 @@ export class RunReservations {
       );
     this.#count("ci_reserve_read", statements.length);
     const results = await db.batch(statements);
+    await this.host.hooks.afterDirectoryRead?.();
     const [owner, agents, eligible] = results;
     const bound = bindingsAt < 0 ? undefined : results[bindingsAt];
     const needed = holdAt < 0 ? undefined : results[holdAt];
     const dedicated = holdAt < 0 ? undefined : results[holdAt + 1];
-    const ownerRow = owner?.results[0] as { owner_id: string; handle: string } | undefined;
+    const ownerRow = owner?.results[0] as
+      | { owner_id: string; handle: string; active: number }
+      | undefined;
+    const eligibleNow = (eligible?.results[0] as { eligible: number } | undefined)?.eligible === 1;
+    if (ownerRow?.active !== 1 || eligibleNow) this.host.tx(() => this.#listed(false));
     return {
+      wakes,
       handle: ownerRow?.handle,
       bindings: new Map(
         ((bound?.results ?? []) as { owner: string; name: string; forge: number }[]).map((b) => [
@@ -861,7 +943,7 @@ export class RunReservations {
           b.forge === 1 ? "forge" : "elsewhere",
         ]),
       ),
-      eligible: (eligible?.results[0] as { eligible: number } | undefined)?.eligible === 1,
+      eligible: eligibleNow,
       holdNeeded: (needed?.results[0] as { needed: number } | undefined)?.needed === 1,
       dedicatedLabels: ((dedicated?.results ?? []) as { labels: string }[]).map(
         (r) => new Set(runnerLabels(r.labels).map(asciiFold)),
@@ -887,6 +969,8 @@ interface Step {
  * triggering actors are agents, and whether a runner may take the run's jobs.
  */
 interface Directory {
+  /** The run's wakes when the read began. */
+  readonly wakes: number;
   readonly handle: string | undefined;
   /**
    * The consumer's bindings of the workflow's pairs (`owner/name`, ASCII lower case): `forge`

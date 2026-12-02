@@ -5,6 +5,7 @@
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import { LAPSED_OFFERS_SQL, runnerAuthQuery } from "../src/runner/registry.js";
+import { DROP_GONE_SQL, wakeQuery } from "../src/runner/wake.js";
 
 async function plan(sql: string, ...binds: (string | number)[]): Promise<string[]> {
   const { results } = await env.DIRECTORY.prepare(`EXPLAIN QUERY PLAN ${sql}`)
@@ -67,5 +68,38 @@ describe("claim nonce lookup", () => {
       details.join("\n"),
     ).toBe(true);
     expect(details.filter((d) => /^SCAN ci_pending_jobs\b/.test(d))).toEqual([]);
+  });
+});
+
+describe("a wake's read of the account's waiting runs", () => {
+  it.each([false, true])(
+    "reads its candidates through an index (for given repositories: %s)",
+    async (forRepos) => {
+      const binds: (string | number)[] = [1, crypto.randomUUID(), Date.now()];
+      if (forRepos) binds.push(JSON.stringify([crypto.randomUUID()]));
+      const details = await plan(wakeQuery(forRepos), ...binds);
+      expect(
+        details.some((d) =>
+          new RegExp(
+            `USING (COVERING )?INDEX ci_waiting_runs_${forRepos ? "repo" : "account"}`,
+          ).test(d),
+        ),
+        details.join("\n"),
+      ).toBe(true);
+      expect(
+        details.filter((d) => /^SCAN (c|ci_waiting_runs)\b/.test(d)),
+        details.join("\n"),
+      ).toEqual([]);
+    },
+  );
+});
+
+describe("a wake's cleanup", () => {
+  it("drops a gone run's row by its key", async () => {
+    const details = await plan(DROP_GONE_SQL, crypto.randomUUID(), 1);
+    expect(
+      details.filter((d) => /^SCAN /.test(d)),
+      details.join("\n"),
+    ).toEqual([]);
   });
 });

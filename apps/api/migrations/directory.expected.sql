@@ -167,6 +167,12 @@ CREATE TABLE ci_tasks (
   created_at INTEGER NOT NULL, confirmed_at INTEGER, ended_at INTEGER, superseded_at INTEGER
 , repo_id TEXT NOT NULL DEFAULT '', fork INTEGER NOT NULL DEFAULT 1) STRICT;
 
+-- table ci_waiting_runs
+CREATE TABLE ci_waiting_runs (
+  run_id TEXT PRIMARY KEY, account_id TEXT NOT NULL, repo_id TEXT NOT NULL,
+  fork INTEGER NOT NULL CHECK (fork IN (0, 1)), listed_at INTEGER NOT NULL
+) STRICT, WITHOUT ROWID;
+
 -- table deployment_settings
 CREATE TABLE deployment_settings (
   name TEXT PRIMARY KEY,
@@ -988,6 +994,12 @@ CREATE INDEX ci_tasks_run ON ci_tasks (run_id, id);
 
 -- index ci_tasks_runner_open
 CREATE INDEX ci_tasks_runner_open ON ci_tasks (runner_id) WHERE confirmed_at IS NULL AND superseded_at IS NULL AND ended_at IS NULL;
+
+-- index ci_waiting_runs_account
+CREATE INDEX ci_waiting_runs_account ON ci_waiting_runs (account_id, listed_at);
+
+-- index ci_waiting_runs_repo
+CREATE INDEX ci_waiting_runs_repo ON ci_waiting_runs (account_id, repo_id, fork, listed_at);
 
 -- index dpop_proofs_expiry
 CREATE INDEX dpop_proofs_expiry ON dpop_proofs (expires_at);
