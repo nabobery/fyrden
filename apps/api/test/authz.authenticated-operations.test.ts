@@ -214,6 +214,8 @@ const CASES: Record<string, () => Promise<void>> = {
     const { owner, reader, repo } = await readRepo();
     const key = await tell(reader.principalId, repo.id);
     expect(await feedKeys("/feed/sync", reader.token)).toEqual([key]);
+    const within = await agentFor(reader, ["issues:read"], [repo.fullName]);
+    expect(await feedKeys("/feed/sync", within.delegated)).toEqual([key]);
     const stranger = await user();
     await tell(stranger.principalId, repo.id);
     expect(await feedKeys("/feed/sync", stranger.token)).toEqual([]);
@@ -248,7 +250,8 @@ const CASES: Record<string, () => Promise<void>> = {
       code: "feed_item_not_found",
     });
     expect(await acked()).toEqual([`${key} 0`]);
-    expect(await outcomeOf(await ack(reader.token))).toEqual({ status: 200 });
+    const within = await agentFor(reader, ["issues:read"], [repo.fullName]);
+    expect(await outcomeOf(await ack(within.delegated))).toEqual({ status: 200 });
     expect(await acked()).toEqual([`${key} 1`]);
   },
 
@@ -260,6 +263,8 @@ const CASES: Record<string, () => Promise<void>> = {
     const read = async (who: Who) =>
       outcomeOf(await api("GET", path, await scopedToken(who.principalId, [])));
     expect(await read(reader)).toEqual({ status: 200 });
+    const within = await agentFor(reader, ["issues:read"], [repo.fullName]);
+    expect(await outcomeOf(await api("GET", path, within.delegated))).toEqual({ status: 200 });
     expect(await read(await user())).toEqual({ status: 404, code: "feed_digest_not_found" });
   },
 
@@ -272,6 +277,8 @@ const CASES: Record<string, () => Promise<void>> = {
     };
     expect(await count(reader.token, `repo:${repo.fullName} ${term}`)).toBe(1);
     expect(await count(reader.token, `user:${owner.handle} ${term}`)).toBe(1);
+    const within = await agentFor(reader, ["issues:read"], [repo.fullName]);
+    expect(await count(within.delegated, `user:${owner.handle} ${term}`)).toBe(1);
     // A stranger is told the repository is not there, and finds nothing of it by its owner.
     const stranger = await user();
     expect(

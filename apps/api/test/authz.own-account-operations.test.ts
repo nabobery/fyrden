@@ -118,7 +118,7 @@ async function threadFor(owner: Who, reader: Who) {
       occurredAt: Date.now(),
     }),
   ]);
-  return threadId(made.body.id, conversation);
+  return { id: threadId(made.body.id, conversation), fullName };
 }
 
 type Thread = { id: string; unread: boolean };
@@ -132,7 +132,8 @@ const unread = async (who: Who, id: string) =>
 /** A reader with a thread, and a stranger. */
 async function inboxes() {
   const [owner, reader, stranger] = [await user(), await user(), await user()];
-  return { reader, stranger, id: await threadFor(owner, reader) };
+  const { id, fullName } = await threadFor(owner, reader);
+  return { reader, stranger, id, fullName };
 }
 
 /** An SSH signing key line nobody has added. */
@@ -231,6 +232,14 @@ const CASES: Record<string, () => Promise<void>> = {
     expect(await outcomeOf(await api("POST", "/agents", stranger.token, forOrg()))).toEqual({
       status: 404,
       code: "org_not_found",
+    });
+    const member = await user();
+    expect(
+      await status(api("PUT", `/orgs/${login}/memberships/${member.handle}`, owner.token, {})),
+    ).toBe(200);
+    expect(await outcomeOf(await api("POST", "/agents", member.token, forOrg()))).toEqual({
+      status: 403,
+      code: "forbidden",
     });
     expect(
       await json<{ owner: string }>(api("POST", "/agents", owner.token, forOrg())),
@@ -802,12 +811,10 @@ const AGENT_CASES: Record<
   "watching.list": { granted: { status: 403, code: "delegated_listing" } },
 };
 
-/** A thread of the user's (a reader of another's repository). */
 async function thread(owner: Who) {
-  return { params: { thread_id: await threadFor(await user(), owner) } };
+  return { params: { thread_id: (await threadFor(await user(), owner)).id } };
 }
 
-/** One of the user's own signing keys. */
 async function ownKey(owner: Who) {
   const added = await json<{ id: string }>(
     api("POST", "/user/ssh_signing_keys", owner.token, { title: "k", key: await keyLine() }),
@@ -818,22 +825,19 @@ async function ownKey(owner: Who) {
 
 const agentOps = classOps.filter((o) => o.principals.includes("agent"));
 
-/**
- * The thread operations, for an agent whose grant holds every permission
- * they need but names another repository than the thread's: refused, and
- * how the thread reads to its user afterwards.
- */
-const THREAD_OPS: Record<string, { method: string; suffix: string; body?: unknown }> = {
-  "notifications.thread_get": { method: "GET", suffix: "" },
-  "notifications.thread_read": { method: "PATCH", suffix: "" },
-  "notifications.thread_done": { method: "DELETE", suffix: "" },
-  "notifications.subscription_get": { method: "GET", suffix: "/subscription" },
+/** The thread operations, and what each answers an agent whose grant names the thread's repository. */
+const THREAD_OPS: Record<string, { method: string; suffix: string; body?: unknown; ok: number }> = {
+  "notifications.thread_get": { method: "GET", suffix: "", ok: 200 },
+  "notifications.thread_read": { method: "PATCH", suffix: "", ok: 205 },
+  "notifications.thread_done": { method: "DELETE", suffix: "", ok: 204 },
+  "notifications.subscription_get": { method: "GET", suffix: "/subscription", ok: 200 },
   "notifications.subscription_put": {
     method: "PUT",
     suffix: "/subscription",
     body: { ignored: false },
+    ok: 200,
   },
-  "notifications.subscription_delete": { method: "DELETE", suffix: "/subscription" },
+  "notifications.subscription_delete": { method: "DELETE", suffix: "/subscription", ok: 204 },
 };
 
 describe("operations on the caller's own account", () => {
@@ -848,9 +852,9 @@ describe("operations on the caller's own account", () => {
   });
 
   it.each(Object.entries(THREAD_OPS))(
-    "%s refuses an agent whose grant names another repository",
-    async (_, { method, suffix, body }) => {
-      const { reader, id } = await inboxes();
+    "%s refuses an agent whose grant names another repository, not one naming the thread's",
+    async (_, { method, suffix, body, ok }) => {
+      const { reader, id, fullName } = await inboxes();
       const path = `/notifications/threads/${id}`;
       expect(
         await status(api("PUT", `${path}/subscription`, reader.token, { ignored: true })),
@@ -871,6 +875,10 @@ describe("operations on the caller's own account", () => {
       expect((await json(api("GET", `${path}/subscription`, reader.token))).body).toMatchObject({
         ignored: true,
       });
+      const within = await agentFor(reader, ["notifications:write", "issues:read"], [fullName]);
+      expect(
+        await outcomeOf(await api(method, `${path}${suffix}`, within.delegated, body)),
+      ).toEqual({ status: ok });
     },
   );
 

@@ -127,8 +127,6 @@ const CASES: Record<string, () => Promise<void>> = {
     });
     await stillThere(owner, a);
     await stillThere(owner, b);
-    // An agent whose grant names one repository, and a token limited to one, delete that one
-    // of a batch naming both, and nothing else.
     const mixed = async (token: string, allowed: Repo, other: Repo) => {
       const res = await json<{ results: { name: string; id: string | null; state: string }[] }>(
         api("POST", "/user/repos/delete", token, { names: [allowed.name, other.name] }),
