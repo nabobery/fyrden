@@ -8,6 +8,8 @@
  * an import never installs them.
  */
 
+import { MAX_REPORTED_ERRORS } from "./format.js";
+
 export interface BundleRef {
   readonly name: string;
   /** Lower-case hex. */
@@ -40,15 +42,20 @@ function inNamespace(prefix: string, name: string): boolean {
  * search ends within `names + 1` tries; it depends only on the names.
  */
 export function chooseSyntheticPrefix(names: Iterable<string>): string {
-  const near: string[] = [];
+  const blocked = new Set<number>();
   for (const name of names) {
     const folded = fold(name);
-    if (folded.startsWith(SYNTHETIC_STEM)) near.push(folded);
+    if (!folded.startsWith(SYNTHETIC_STEM)) continue;
+    const rest = folded.slice(SYNTHETIC_STEM.length);
+    if (rest === "" || rest.startsWith("/")) blocked.add(0);
+    else {
+      const numbered = /^-([1-9][0-9]{0,15})(?:\/|$)/.exec(rest);
+      if (numbered) blocked.add(Number(numbered[1]));
+    }
   }
-  for (let n = 0; ; n++) {
-    const prefix = n === 0 ? SYNTHETIC_PREFIX_BASE : `${SYNTHETIC_STEM}-${n}/`;
-    if (!near.some((name) => inNamespace(prefix, name))) return prefix;
-  }
+  let n = 0;
+  while (blocked.has(n)) n++;
+  return n === 0 ? SYNTHETIC_PREFIX_BASE : `${SYNTHETIC_STEM}-${n}/`;
 }
 
 const byName = (a: BundleRef, b: BundleRef) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
@@ -75,9 +82,9 @@ function checkOid(oid: string): string {
 /**
  * The bundle an exported repository gets, from its stored refs and the
  * objects its entities name: those it must still hold (a pull request's
- * current head, base and merge commit, a published release's tag and
- * commit), whose absence refuses the export, and historical ones (earlier
- * heads, reviewed and commented commits), which may already be gone.
+ * current head and base, a published release's tag and commit), whose
+ * absence refuses the export, and historical ones (earlier heads, merge
+ * results, reviewed and commented commits), which may already be gone.
  */
 export function planBundleRefs(input: {
   readonly storedRefs: readonly BundleRef[];
@@ -126,7 +133,8 @@ export type BundleRefErrorCode =
   | "ref_count"
   | "synthetic_mismatch"
   | "missing_not_allowed"
-  | "head";
+  | "head"
+  | "ref_name";
 
 export interface BundleRefError {
   readonly code: BundleRefErrorCode;
@@ -161,15 +169,26 @@ export function checkBundleRefs(input: {
   readonly mustHave: ReadonlySet<string>;
   readonly historical: ReadonlySet<string>;
   readonly missing: ReadonlySet<string>;
+  /** Git's ref-name rule, as the destination's ref store applies it. */
+  readonly isValidRefName: (name: string) => boolean;
 }): BundleRefError[] {
-  const { git, defaultBranch, header, mustHave, historical, missing } = input;
+  const { git, defaultBranch, header, mustHave, historical, missing, isValidRefName } = input;
   const required = new Set([...mustHave, ...historical]);
-  const errors: BundleRefError[] = [];
+  const found: BundleRefError[] = [];
+  const errors = {
+    push(error: BundleRefError) {
+      if (found.length < MAX_REPORTED_ERRORS) found.push(error);
+    },
+  };
+  if (defaultBranch !== null && !isValidRefName(defaultBranch))
+    errors.push({ code: "ref_name", ref: defaultBranch });
   if (!PREFIX_PATTERN.test(git.syntheticPrefix)) errors.push({ code: "prefix" });
   const names = new Set<string>();
   for (const ref of header) {
     if (names.has(ref.name)) errors.push({ code: "duplicate_ref", ref: ref.name });
     names.add(ref.name);
+    if (ref.name !== "HEAD" && !isValidRefName(ref.name))
+      errors.push({ code: "ref_name", ref: ref.name });
   }
   for (const oid of missing)
     if (!historical.has(oid) || mustHave.has(oid))
@@ -206,5 +225,5 @@ export function checkBundleRefs(input: {
   const head: HeadState = defaultBranch === null ? "none" : branchOid ? "branch" : "unborn";
   if (git.head !== head || (head === "branch" ? headRef?.oid !== branchOid : headRef !== undefined))
     errors.push({ code: "head" });
-  return errors;
+  return found;
 }

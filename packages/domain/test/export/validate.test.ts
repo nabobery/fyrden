@@ -407,6 +407,11 @@ describe("RepoArchiveValidator", () => {
     ];
     for (const [files, expected] of cases) expect(errors(files), expected).toContain(expected);
     expect(errors(edit({ labels: [label(1, "É"), label(2, "é")] }))).toEqual([]);
+    // SQLite's NOCASE stops comparing at a NUL, so the table's unique index takes these as one name.
+    expect(errors(edit({ labels: [label(1, "A\u0000x"), label(2, "a\u0000y")] }))).toContain(
+      "inconsistent:labels.1.name",
+    );
+    expect(errors(edit({ labels: [label(1, "a\u0000x"), label(2, "a\u0000xy")] }))).toEqual([]);
     expect(
       errors(
         edit({
@@ -460,6 +465,24 @@ describe("RepoArchiveValidator", () => {
       [edit({ comments: [comment(SEQ, 1)] }), "inconsistent:comments.0.id"],
     ];
     for (const [files, expected] of cases) expect(errors(files), expected).toContain(expected);
+  });
+
+  it("refuses a fork head naming the pull request's own repository", () => {
+    const self = { kind: "fork", sourceRepoId: BASE.sourceRepoId };
+    const pulls = [
+      pull(4, { approvalsAfterReview: 2, mergeCommitSha: oid(9), head: self }),
+      pull(5, { headSha: oid(3) }),
+    ];
+    expect(errors(edit({ pulls }))).toContain("inconsistent:pulls.0.head.sourceRepoId");
+  });
+
+  it("holds no more keys than its bound with a release at its asset ceiling", () => {
+    const assets = Array.from({ length: 100 }, (_, i) => asset(i + 1, `f${i}`));
+    const { result, v, entry } = run({
+      releases: [release(1, "v1", true, assets), release(2, "v2", true)],
+    });
+    expect(result).toMatchObject({ ok: true });
+    expect(v.retainedKeys).toBeLessThanOrEqual(validationKeysOf(entry));
   });
 
   it("refuses a pull request whose head is not among its heads", () => {

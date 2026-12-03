@@ -6,6 +6,8 @@
  * import that loses data silently is not a round trip.
  */
 
+import { isId } from "../ids.js";
+
 export const EXPORT_FORMAT_NAME = "fyrden-export";
 export const EXPORT_FORMAT_MAJOR = 1;
 /** The newest minor this reader knows; older minors parse (minors only add optional data). */
@@ -76,6 +78,18 @@ export function utf8Length(text: string): number {
   return bytes;
 }
 
+/**
+ * A key equal for two texts exactly when SQLite's `NOCASE` collation
+ * compares them equal: ASCII letters' case ignored, others kept, and
+ * nothing after a NUL compared (only the lengths still differ). Storage's
+ * unique indexes on names use it.
+ */
+export function sqliteNocaseKey(text: string): string {
+  const nul = text.indexOf("\u0000");
+  const compared = (nul < 0 ? text : text.slice(0, nul)).replace(/[A-Z]/g, (c) => c.toLowerCase());
+  return nul < 0 ? compared : `${compared}\u0000${utf8Length(text)}`;
+}
+
 /** `JSON.parse` of text within `maxBytes`, or the refusal: the bound is checked before parsing. */
 export function parseBoundedJson(text: string, maxBytes: number): ExportParse<unknown> {
   // A UTF-16 unit is at most three UTF-8 bytes; only text that could be over is measured.
@@ -133,13 +147,24 @@ export const ENTITY_FILES = {
 } as const;
 export type EntityFile = keyof typeof ENTITY_FILES;
 
+function repoDir(repo: string): string {
+  if (!isId(repo, "rep")) throw new RangeError("not a repository id");
+  return `repos/${repo}`;
+}
+
 /** The archive's paths: each derived from a source repository id or an asset id, never a user-chosen name. */
 export const exportPaths = {
   manifest: "manifest.json",
   principals: "principals.jsonl",
   repos: "repos.jsonl",
-  bundle: (repo: string) => `repos/${repo}/repo.bundle`,
-  missingObjects: (repo: string) => `repos/${repo}/missing-objects.jsonl`,
-  entities: (repo: string, file: EntityFile) => `repos/${repo}/${ENTITY_FILES[file]}`,
-  asset: (repo: string, assetId: number) => `repos/${repo}/assets/${assetId}`,
+  bundle: (repo: string) => `${repoDir(repo)}/repo.bundle`,
+  missingObjects: (repo: string) => `${repoDir(repo)}/missing-objects.jsonl`,
+  entities: (repo: string, file: EntityFile) => {
+    if (!Object.hasOwn(ENTITY_FILES, file)) throw new RangeError("not an entity file");
+    return `${repoDir(repo)}/${ENTITY_FILES[file]}`;
+  },
+  asset: (repo: string, assetId: number) => {
+    if (!Number.isSafeInteger(assetId) || assetId < 1) throw new RangeError("not an asset id");
+    return `${repoDir(repo)}/assets/${assetId}`;
+  },
 } as const;

@@ -1,7 +1,12 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { type ImportLimits, recordEligibility } from "../../src/export/eligibility.js";
-import { MAX_MANIFEST_BYTES } from "../../src/export/format.js";
+import {
+  ENTITY_FILES,
+  type EntityFile,
+  exportPaths,
+  MAX_MANIFEST_BYTES,
+} from "../../src/export/format.js";
 import {
   ArchiveEntriesCheck,
   type ExportManifest,
@@ -9,6 +14,7 @@ import {
   parseManifest,
 } from "../../src/export/manifest.js";
 import type { ExportRepoEntry } from "../../src/export/schema-v1.js";
+import { validationKeysOf } from "../../src/export/validate.js";
 import * as arb from "./arbitraries.js";
 
 const LIMITS: ImportLimits = {
@@ -17,7 +23,7 @@ const LIMITS: ImportLimits = {
   maxDeclaredObjectsPerRepo: 100,
   maxHeaderEntriesPerRepo: 10,
   maxHeaderBytesPerRepo: 500,
-  maxValidationKeysPerRepo: 70,
+  maxValidationKeysPerRepo: 700,
   maxRowsWritten: 50,
 };
 
@@ -208,26 +214,75 @@ describe("manifest", () => {
   });
 });
 
-let names = 0;
+const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+let made = 0;
+const NO_FILE = (path: string) => ({ path, count: 0, bytes: 0, sha256: "0".repeat(64) });
+
+/** A repository entry whose derivable measures agree with it; ids increase with each call. */
 const entry = (
   m: Partial<ExportRepoEntry["measures"]>,
   assets = { count: 0, bytes: 0 },
 ): ExportRepoEntry => {
-  const base = fc.sample(arb.repoEntry, 1)[0] as ExportRepoEntry;
-  return {
-    ...base,
-    repo: { ...base.repo, name: `repo-${names++}` },
+  const n = made++;
+  const id = `rep_${"0".repeat(24)}${CROCKFORD[Math.floor(n / 32)]}${CROCKFORD[n % 32]}`;
+  const packBytes = m.packBytes ?? 0;
+  const headerBytes = m.headerBytes ?? 100;
+  const base: ExportRepoEntry = {
+    sourceRepoId: id,
+    repo: {
+      name: `repo-${n}`,
+      visibility: "private",
+      description: null,
+      defaultBranch: "refs/heads/main",
+      pushedAt: null,
+      createdAt: 0,
+    },
+    sequences: {
+      number: 1,
+      label: 1,
+      milestone: 1,
+      comment: 1,
+      review: 1,
+      thread: 1,
+      reviewComment: 1,
+      release: 1,
+      asset: 1,
+    },
+    consistency: { epochGen: 0, ownerGen: 0, sourceSeq: 0, refsVersion: 0 },
+    git: {
+      state: "bundle",
+      bundle: {
+        path: exportPaths.bundle(id),
+        bytes: packBytes + headerBytes,
+        sha256: "0".repeat(64),
+      },
+      head: "branch",
+      refs: 1,
+      syntheticPrefix: "refs/fyrden-export/",
+      syntheticRefs: 0,
+      missingObjects: NO_FILE(exportPaths.missingObjects(id)),
+    },
+    files: Object.fromEntries(
+      (Object.keys(ENTITY_FILES) as EntityFile[]).map((k) => [
+        k,
+        NO_FILE(exportPaths.entities(id, k)),
+      ]),
+    ) as ExportRepoEntry["files"],
     assets,
     measures: {
-      packBytes: 0,
+      packBytes,
       declaredObjects: 0,
-      headerEntries: 0,
-      headerBytes: 0,
+      headerEntries: 2,
+      headerBytes,
       validationKeys: 0,
       estimatedRowsWritten: 0,
       ...m,
     },
     eligibility: [],
+  };
+  return {
+    ...base,
+    measures: { ...base.measures, validationKeys: m.validationKeys ?? validationKeysOf(base) },
   };
 };
 
@@ -315,11 +370,23 @@ describe("ArchiveEntriesCheck", () => {
     expect(errors).toContain("inconsistent:eligibility.0");
   });
 
-  it("refuses two entries for one repository and names that fold to one", () => {
+  it("refuses two entries for one repository, entries out of order, and names that fold to one", () => {
     const [a, b] = withReasons as [ExportRepoEntry, ExportRepoEntry];
     expect(check(m, [a, { ...a, repo: { ...a.repo, name: "other" } }])).toContain(
-      `inconsistent:repos.${a.sourceRepoId}`,
+      `inconsistent:repos.${a.sourceRepoId}.sourceRepoId`,
     );
+    expect(check(m, [b, a])).toContain(`inconsistent:repos.${a.sourceRepoId}.sourceRepoId`);
+    // SQLite's NOCASE stops comparing at a NUL: these two are one name to the directory.
+    const nul = [
+      { ...a, repo: { ...a.repo, name: "A\u0000x" } },
+      { ...b, repo: { ...b.repo, name: "a\u0000y" } },
+    ];
+    expect(check(m, nul)).toContain(`inconsistent:repos.${b.sourceRepoId}.repo.name`);
+    const longer = [
+      { ...a, repo: { ...a.repo, name: "a\u0000x" } },
+      { ...b, repo: { ...b.repo, name: "a\u0000xy" } },
+    ];
+    expect(check(m, longer)).not.toContain(`inconsistent:repos.${b.sourceRepoId}.repo.name`);
     const folded = [
       { ...a, repo: { ...a.repo, name: "Widgets" } },
       { ...b, repo: { ...b.repo, name: "wIDGETS" } },
@@ -330,5 +397,49 @@ describe("ArchiveEntriesCheck", () => {
       { ...b, repo: { ...b.repo, name: "\u00e9" } },
     ];
     expect(check(m, kept)).not.toContain(`inconsistent:repos.${b.sourceRepoId}.repo.name`);
+  });
+
+  it("refuses an entry past the declared count at once, keeping it out of every sum", () => {
+    const c = new ArchiveEntriesCheck(m);
+    for (const e of withReasons) expect(c.add(e)).toBeUndefined();
+    expect(c.add(entry({ packBytes: 7 }))).toMatchObject({
+      code: "inconsistent",
+      path: ["repos", 2],
+    });
+    const errors = c.finish().map((e) => `${e.code}:${e.path?.join(".")}`);
+    expect(errors).toContain("inconsistent:repos.count");
+    expect(errors).not.toContain("inconsistent:totals.packBytes");
+  });
+
+  it("refuses measures at odds with the entry they describe", () => {
+    const [a] = withReasons as [ExportRepoEntry];
+    const id = a.sourceRepoId;
+    const one = { ...m, repos: { ...m.repos, count: 1 } };
+    const tweak = (measures: Partial<ExportRepoEntry["measures"]>) => [
+      { ...a, measures: { ...a.measures, ...measures } },
+    ];
+    expect(check(one, tweak({ headerBytes: 99 }))).toContain(
+      `inconsistent:repos.${id}.measures.headerBytes`,
+    );
+    expect(check(one, tweak({ headerEntries: 1 }))).toContain(
+      `inconsistent:repos.${id}.measures.headerEntries`,
+    );
+    expect(check(one, tweak({ validationKeys: 0 }))).toContain(
+      `inconsistent:repos.${id}.measures.validationKeys`,
+    );
+    const empty = {
+      ...a,
+      git: { ...a.git, state: "empty" as const, bundle: null, head: "unborn" as const, refs: 0 },
+      measures: { ...a.measures, headerEntries: 0, headerBytes: 0, declaredObjects: 3 },
+    };
+    expect(check(one, [empty])).toContain(`inconsistent:repos.${id}.measures.declaredObjects`);
+  });
+});
+
+describe("encodeManifest", () => {
+  it("writes no version its own reader refuses", () => {
+    expect(() => encodeManifest({ ...valid, format: { ...valid.format, minor: 1 } })).toThrow(
+      RangeError,
+    );
   });
 });

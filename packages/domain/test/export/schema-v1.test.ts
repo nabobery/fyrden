@@ -1,13 +1,22 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import { MAX_LINE_BYTES, utf8Length } from "../../src/export/format.js";
+import { exportPaths, MAX_LINE_BYTES, utf8Length } from "../../src/export/format.js";
 import {
   ENTITY_LINE_SCHEMAS,
   type EntityLineKind,
+  EXPORT_BOUNDS,
   encodeEntityLine,
   parseEntityLine,
+  V1_ENUMS,
 } from "../../src/export/schema-v1.js";
+import { ISSUE_STATE_REASONS, ISSUE_STATES, LOCK_REASONS } from "../../src/issues/issue.js";
+import { MILESTONE_STATES } from "../../src/issues/metadata.js";
+import { PRINCIPAL_TYPES } from "../../src/principals/principal.js";
+import { REVIEW_STATES } from "../../src/pulls/approvals.js";
+import { PULL_STATES } from "../../src/pulls/pull.js";
+import { COMMENT_SIDES } from "../../src/pulls/review-comment.js";
+import { MAX_RELEASE_ASSETS } from "../../src/releases/assets.js";
 import * as arb from "./arbitraries.js";
 
 const ARBITRARIES: { readonly [K in EntityLineKind]: fc.Arbitrary<unknown> } = {
@@ -111,6 +120,13 @@ describe("entity lines", () => {
     expect(parsed).toBe(false);
   });
 
+  it("keeps an error's message short whatever the line holds", () => {
+    const label = fc.sample(arb.label, 1)[0] as Record<string, unknown>;
+    const result = parseEntityLine("label", JSON.stringify({ ...label, ["k".repeat(10_000)]: 1 }));
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error.message.length).toBeLessThanOrEqual(256);
+  });
+
   it("refuses text that is not JSON", () => {
     expect(parseEntityLine("label", "{")).toMatchObject({ ok: false, error: { code: "invalid" } });
   });
@@ -136,6 +152,40 @@ describe("entity lines", () => {
     const label = fc.sample(arb.label, 1)[0] as Record<string, unknown>;
     expect(parseEntityLine("label", JSON.stringify({ ...label, color: "ABCDEF" }))).toMatchObject({
       ok: true,
+    });
+    // SQLite's length() stops at a NUL, so the table takes this colour; a short one it refuses.
+    expect(
+      parseEntityLine("label", JSON.stringify({ ...label, color: "ABCDEF\u0000X" })),
+    ).toMatchObject({ ok: true });
+    expect(
+      parseEntityLine("label", JSON.stringify({ ...label, color: "ABC\u0000DEF" })),
+    ).toMatchObject({ ok: false });
+    expect(parseEntityLine("label", JSON.stringify({ ...label, color: "ABCDEFG" }))).toMatchObject({
+      ok: false,
+    });
+    // A CHECK that evaluates to NULL passes: a closed issue with no reason may keep duplicateOf.
+    const closed = { ...issue, state: "closed", closedAt: 5, closedBy: null };
+    expect(
+      parseEntityLine("issue", JSON.stringify({ ...closed, stateReason: null, duplicateOf: 3 })),
+    ).toMatchObject({ ok: true });
+    expect(
+      parseEntityLine(
+        "issue",
+        JSON.stringify({ ...closed, stateReason: "completed", duplicateOf: 3 }),
+      ),
+    ).toMatchObject({ ok: false });
+    expect(
+      parseEntityLine("issue", JSON.stringify({ ...issue, stateReason: null, duplicateOf: 3 })),
+    ).toMatchObject({
+      ok: false,
+    });
+    // An installation has no handle.
+    const ins = { kind: "principal", id: `ins_${"0".repeat(26)}`, type: "installation" };
+    expect(parseEntityLine("principal", JSON.stringify({ ...ins, handle: null }))).toMatchObject({
+      ok: true,
+    });
+    expect(parseEntityLine("principal", JSON.stringify({ ...ins, handle: "bot" }))).toMatchObject({
+      ok: false,
     });
     // A subject holds each label and assignee once (the tables' primary keys).
     const withLabels = { ...issue, labels: [3, 3] };
@@ -302,4 +352,40 @@ describe("the schemas themselves", () => {
         if (node.type === "array") expect(node.maxItems, at).toBeDefined();
       });
     });
+});
+
+describe("version 1's own rules", () => {
+  it("pins its enums and asset ceiling, which take every value the product stores", () => {
+    expect(V1_ENUMS.issueState).toEqual([...ISSUE_STATES]);
+    expect(V1_ENUMS.issueStateReason).toEqual([...ISSUE_STATE_REASONS]);
+    expect(V1_ENUMS.lockReason).toEqual([...LOCK_REASONS]);
+    expect(V1_ENUMS.milestoneState).toEqual([...MILESTONE_STATES]);
+    expect(V1_ENUMS.reviewState).toEqual([...REVIEW_STATES]);
+    expect(V1_ENUMS.pullState).toEqual([...PULL_STATES]);
+    expect(V1_ENUMS.commentSide).toEqual([...COMMENT_SIDES]);
+    expect(V1_ENUMS.principalType).toEqual([...PRINCIPAL_TYPES]);
+    expect(EXPORT_BOUNDS.releaseAssets).toBeGreaterThanOrEqual(MAX_RELEASE_ASSETS);
+  });
+});
+
+describe("exportPaths", () => {
+  it("leaves a repository entry with a bad id to be refused, not thrown", () => {
+    const entry = fc.sample(arb.repoEntry, 1)[0] as Record<string, unknown>;
+    expect(
+      parseEntityLine("repoEntry", JSON.stringify({ ...entry, sourceRepoId: "../x" })),
+    ).toMatchObject({
+      ok: false,
+      error: { code: "invalid" },
+    });
+  });
+
+  it("builds paths only from a repository id and a positive asset id", () => {
+    const repo = `rep_${"0".repeat(26)}`;
+    expect(exportPaths.asset(repo, 3)).toBe(`repos/${repo}/assets/3`);
+    expect(() => exportPaths.asset("../outside", 1)).toThrow(RangeError);
+    expect(() => exportPaths.bundle("rep_x/../y")).toThrow(RangeError);
+    expect(() => exportPaths.asset(repo, 0)).toThrow(RangeError);
+    expect(() => exportPaths.asset(repo, 1.5)).toThrow(RangeError);
+    expect(() => exportPaths.entities(repo, "constructor" as never)).toThrow(RangeError);
+  });
 });

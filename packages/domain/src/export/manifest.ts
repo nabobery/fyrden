@@ -8,6 +8,7 @@ import {
 } from "./eligibility.js";
 import {
   EXPORT_FORMAT_MAJOR,
+  EXPORT_FORMAT_MINOR,
   EXPORT_FORMAT_NAME,
   type ExportFormatError,
   type ExportParse,
@@ -19,6 +20,7 @@ import {
   MAX_REPORTED_ERRORS,
   parseBoundedJson,
   readFormatVersion,
+  sqliteNocaseKey,
   utf8Length,
 } from "./format.js";
 import {
@@ -27,6 +29,7 @@ import {
   FileDescriptorSchema,
   zodInvalid,
 } from "./schema-v1.js";
+import { validationKeysOf } from "./validate.js";
 
 const safe = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 
@@ -75,7 +78,7 @@ export const ExportManifestSchema = z.strictObject({
   format: z.strictObject({
     name: z.literal(EXPORT_FORMAT_NAME),
     major: z.literal(EXPORT_FORMAT_MAJOR),
-    minor: safe,
+    minor: safe.max(EXPORT_FORMAT_MINOR),
   }),
   producer: z.strictObject({ release: z.string().max(EXPORT_BOUNDS.release) }),
   source: z.strictObject({
@@ -160,26 +163,49 @@ const sameReasons = (a: readonly RecordedRepoReason[], b: readonly RecordedRepoR
     (r, i) => r.code === b[i]?.code && r.measured === b[i]?.measured && r.limit === b[i]?.limit,
   );
 
-/** ASCII letters' case ignored, as the directory's `NOCASE` index compares names. */
-const foldName = (name: string) => name.replace(/[A-Z]/g, (c) => c.toLowerCase());
+/** The measures an entry's own git state fixes, as \[field, value it must have\]. */
+function derivedMeasures(entry: ExportRepoEntry): [keyof ExportRepoEntry["measures"], bigint][] {
+  const { git, measures } = entry;
+  const keys: [keyof ExportRepoEntry["measures"], bigint][] = [
+    ["validationKeys", BigInt(validationKeysOf(entry))],
+  ];
+  if (git.bundle === null)
+    return [
+      ...keys,
+      ["packBytes", 0n],
+      ["declaredObjects", 0n],
+      ["headerEntries", 0n],
+      ["headerBytes", 0n],
+    ];
+  return [
+    ...keys,
+    [
+      "headerEntries",
+      BigInt(git.refs) + BigInt(git.syntheticRefs) + (git.head === "branch" ? 1n : 0n),
+    ],
+    ["headerBytes", BigInt(git.bundle.bytes) - BigInt(measures.packBytes)],
+  ];
+}
 
 /**
  * Whether the repository entries agree with the manifest and with each
- * other, fed one entry at a time: their count, the totals they sum to,
- * every recorded verdict (each plan's record in the manifest and each
- * repository's reasons in its entry, re-judged from the entry's own
- * measures), one entry per repository, and names unique under ASCII case
- * folding. Checks the archive against itself; whether an importer takes
- * it is the importer's own judgement. Holds two keys per repository.
+ * other, fed one entry at a time in increasing repository id order: their
+ * count, the totals they sum to, the measures each entry's git state
+ * fixes, every recorded verdict (each plan's record in the manifest and
+ * each repository's reasons in its entry, re-judged from the entry's own
+ * measures), and names unique as the directory's `NOCASE` index compares
+ * them. Checks the archive against itself; whether an importer takes it
+ * is the importer's own judgement. Holds one key per repository.
  */
 export class ArchiveEntriesCheck {
   readonly #manifest: ExportManifest;
   readonly #limits: ImportLimits[];
-  readonly #ids = new Set<string>();
   readonly #names = new Set<string>();
   readonly #sums = new Map<(typeof TOTALS)[number], bigint>(TOTALS.map((k) => [k, 0n]));
   readonly #reposWithReasons: number[];
   readonly #errors: ExportFormatError[] = [];
+  #first: ExportFormatError | undefined;
+  #lastId: string | undefined;
   #count = 0;
 
   constructor(manifest: ExportManifest) {
@@ -189,19 +215,36 @@ export class ArchiveEntriesCheck {
   }
 
   #report(error: ExportFormatError): void {
+    this.#first ??= error;
     if (this.#errors.length < MAX_REPORTED_ERRORS) this.#errors.push(error);
   }
 
-  add(entry: ExportRepoEntry): void {
-    this.#count++;
+  /**
+   * Feeds the next entry; returns the first error it raised, if any. An
+   * entry past the manifest's count is not read at all.
+   */
+  add(entry: ExportRepoEntry): ExportFormatError | undefined {
+    this.#first = undefined;
+    const at = this.#count++;
+    if (at >= this.#manifest.repos.count) {
+      this.#report(
+        inconsistent(`past the declared ${this.#manifest.repos.count} entries`, ["repos", at]),
+      );
+      return this.#first;
+    }
     const id = entry.sourceRepoId;
-    if (this.#ids.has(id))
-      this.#report(inconsistent("a second entry for this repository", ["repos", id]));
-    this.#ids.add(id);
-    const name = foldName(entry.repo.name);
+    if (this.#lastId !== undefined && id <= this.#lastId)
+      this.#report(
+        inconsistent("entries must be in increasing id order", ["repos", id, "sourceRepoId"]),
+      );
+    this.#lastId = id;
+    const name = sqliteNocaseKey(entry.repo.name);
     if (this.#names.has(name))
       this.#report(inconsistent("another repository has this name", ["repos", id, "repo", "name"]));
     this.#names.add(name);
+    for (const [field, wanted] of derivedMeasures(entry))
+      if (BigInt(entry.measures[field]) !== wanted)
+        this.#report(inconsistent(`must be ${wanted}`, ["repos", id, "measures", field]));
     for (const key of TOTALS)
       this.#sums.set(key, (this.#sums.get(key) ?? 0n) + BigInt(totalOf(entry, key)));
 
@@ -222,6 +265,7 @@ export class ArchiveEntriesCheck {
           "eligibility",
         ]),
       );
+    return this.#first;
   }
 
   /** Every disagreement found, at most `MAX_REPORTED_ERRORS`; empty when the entries agree. */

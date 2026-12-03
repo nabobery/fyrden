@@ -252,6 +252,12 @@ describe("IdMap", () => {
     const bad = [...map.entries(), [sourceKey(label(3)), 9] as const];
     expect(IdMap.fromEntries(bad)).toMatchObject({ ok: false, code: "not_injective" });
     expect(IdMap.fromEntries([["nonsense", 1]])).toMatchObject({ ok: false, code: "invalid_key" });
+    const rebound = [[sourceKey(label(1)), 7] as const, [sourceKey(label(1)), 8] as const];
+    expect(IdMap.fromEntries(rebound)).toMatchObject({ ok: false, code: "rebound" });
+    expect(IdMap.fromEntries([[sourceKey(label(1)), "rep_x"]])).toMatchObject({
+      ok: false,
+      code: "invalid_destination",
+    });
   });
 
   it("reports references with no binding", () => {
@@ -281,6 +287,16 @@ describe("IdMap", () => {
     map.bind(label(1), 1);
     expect(orderViolations(map, "review", REPO)).toEqual([
       [sourceKey(review(1)), sourceKey(review(2))],
+    ]);
+    // GitHub ids past 2^53, which a Number would make equal or misorder.
+    const GH = { system: "github", repo: "1" } as const;
+    const gh = (local: string): SourceRef => ({ kind: "review", scope: GH, local });
+    const big = new IdMap();
+    big.bind(gh("9007199254740993"), 1);
+    big.bind(gh("9007199254740992"), 2);
+    big.bind(gh("10000000000000000000"), 3);
+    expect(orderViolations(big, "review", GH)).toEqual([
+      [sourceKey(gh("9007199254740992")), sourceKey(gh("9007199254740993"))],
     ]);
   });
 });
