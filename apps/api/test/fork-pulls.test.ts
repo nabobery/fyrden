@@ -817,6 +817,49 @@ describe("the base's collection after imports", () => {
     );
     expect(await requested()).toEqual([]);
   });
+
+  it("is kept while the base's maintenance is stopped, and becomes a run once it is cleared", async () => {
+    const stub = env.REPO.getByName(base.id);
+    await open(contributor, `${contributor.handle}:main`);
+    const state = () =>
+      inRepo(stub, (r: RepoDO) => ({
+        requested: r.git.context.storage.sql.exec("SELECT 1 FROM collect_requests").toArray()
+          .length,
+        gc: r.git.jobs.get("gc")?.state,
+        imports: r.git.jobs.get(REVISION_IMPORT_JOB)?.state,
+      }));
+    // Due now, and repack failed on damaged storage: maintenance is stopped.
+    await inRepo(stub, (r: RepoDO) => {
+      const now = r.git.context.now();
+      r.git.context.storage.sql.exec("UPDATE collect_requests SET due_at = ?", now);
+      r.git.context.storage.sql.exec("DELETE FROM jobs WHERE job_id = 'gc'");
+      r.git.context.storage.sql.exec(
+        `INSERT INTO jobs (job_id, kind, state, next_run_at, last_error, created_at, updated_at)
+         VALUES ('repack', 'repack', 'failed', ?, 'storage damaged: repack write', ?, ?)
+         ON CONFLICT (job_id) DO UPDATE SET state = 'failed', last_error = excluded.last_error`,
+        now,
+        now,
+        now,
+      );
+    });
+    const runImports = () =>
+      inRepo(stub, (r: RepoDO) =>
+        r.git.jobs.runJob(REVISION_IMPORT_JOB, r.pullImports.handler(), r.git.memory, 0),
+      );
+    await runImports();
+    expect(await state()).toEqual({ requested: 1, gc: undefined, imports: "queued" });
+    // Cleared: the next look turns the request into a run.
+    await inRepo(stub, (r: RepoDO) => {
+      r.git.jobs.restart("repack", "repack");
+      r.git.context.storage.sql.exec(
+        "UPDATE jobs SET next_run_at = ? WHERE job_id = ?",
+        r.git.context.now(),
+        REVISION_IMPORT_JOB,
+      );
+    });
+    await runImports();
+    expect(await state()).toMatchObject({ requested: 0, gc: "queued" });
+  });
 });
 
 describe("the base's own packs", () => {

@@ -1,7 +1,12 @@
 import type { JobHandler, RepoGitStorage, SliceResult } from "@fyrden/adapters-cloudflare/git";
 import type { Logger } from "@fyrden/adapters-cloudflare/obs";
 import { oidFromBytes, oidFromHex, oidToHex } from "@fyrden/git-core";
-import { GC_JOB_ID, inProgress, scheduleGc } from "../git/maintenance/schedule.js";
+import {
+  GC_JOB_ID,
+  inProgress,
+  maintenanceStopped,
+  scheduleGc,
+} from "../git/maintenance/schedule.js";
 import { learnClaimSeq, releasesSoFar } from "./claim-releases.js";
 import { liveViewPacks } from "./member.js";
 import type { CommitRowData, ViewPack } from "./types.js";
@@ -622,7 +627,8 @@ const COLLECT_RECHECK_MS = 10 * 60_000;
 
 /**
  * A due collection request becomes a run of the collection, unless one is
- * under way (then later); answers when to look again (null: no request).
+ * under way or maintenance is stopped (then later); answers when to look
+ * again (null: no request).
  */
 function collectDue(git: RepoGitStorage): number | null {
   const sql = git.context.storage.sql;
@@ -632,7 +638,7 @@ function collectDue(git: RepoGitStorage): number | null {
   if (due === undefined) return null;
   const now = git.context.now();
   if (due > now) return due;
-  if (inProgress(git, GC_JOB_ID)) return now + COLLECT_RECHECK_MS;
+  if (inProgress(git, GC_JOB_ID) || maintenanceStopped(git)) return now + COLLECT_RECHECK_MS;
   scheduleGc(git, now);
   sql.exec("DELETE FROM collect_requests");
   return null;
