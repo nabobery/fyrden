@@ -41,6 +41,38 @@ it ends:
 One invocation writes at most 200 points. Points past that are dropped and
 counted in `metrics.dropped`; a metrics write never fails the operation.
 
+### Refused writes
+
+Analytics Engine can refuse a write (it throws): past its per-invocation
+limit, or for any other reason. Once it refuses one, the invocation tries no
+more writes, and a `metrics.dropped` point would go to the dataset that
+refused, so the invocation reports what it lost in Workers Logs instead, once,
+when it ends. What is signalled where:
+
+| What happened | Signal |
+|---|---|
+| Points over the 200 budget, every write accepted | One `metrics.dropped` point |
+| A write refused, in the invocation or outside any invocation since the last report, or the `metrics.dropped` point itself refused | One log line, and no `metrics.dropped` point |
+
+The log line is a `warn` JSON object with `msg` `metrics refused` and these
+fields, never a point's dimensions:
+
+| Field | Holds |
+|---|---|
+| `where`, `op` | The invocation, as for `subrequests` |
+| `refused` | Writes Analytics Engine refused in the invocation |
+| `dropped` | The invocation's points not written, refused or over its budget (the refused `metrics.dropped` point included) |
+| `outside` | Points written outside any invocation that Analytics Engine refused since the last report (the Worker writes `http.request` after its request's invocation, so a refused one is reported by that invocation) |
+
+To find refused writes, query the Workers Logs of `fyrden-api` and
+`fyrden-web` (both enable Workers Logs in their `wrangler.jsonc`) for
+`msg = "metrics refused"`, or follow `wrangler tail --format=json` for it. Any
+such line means the metrics of that period are incomplete, whatever the
+dashboards show. While Analytics Engine refuses writes, every invocation that
+counts anything writes one such line. Not reported: a refused write outside
+any invocation when no invocation ends after it in the same isolate, and a
+point written after its invocation ended (to the same budget) that is refused.
+
 ## Engine metrics
 
 ### Per invocation
@@ -51,7 +83,7 @@ counted in `metrics.dropped`; a metrics write never fails the operation.
 | `do.active_ms` | `class`, `method` | Wall time of one Durable Object invocation (an RPC method or the alarm), in milliseconds: a proxy for the object's billed active time. The runtime's clock advances only on I/O, so time spent computing after the last I/O is not included, and overlapping invocations of one object are each counted |
 | `worker.cpu_ms` | `script`, `entrypoint`, `event`, `method`, `outcome` | CPU time of one invocation, in milliseconds, from the platform's Tail events. `entrypoint` is the Durable Object class (empty for the Worker itself); `event` is `fetch`, `rpc`, `alarm`, `queue`, `scheduled` or `other`; `method` is the RPC method name for `rpc`; `outcome` is the platform's (`ok`, `exceededCpu`, `exception`, …) |
 | `worker.wall_ms` | as `worker.cpu_ms` | Wall time of the same invocation |
-| `metrics.dropped` | `where`, `op` (as for `subrequests`; `op` is `tail` for a Tail batch) | Data points the invocation could not write: over its budget of 200, or refused by Analytics Engine. Any point other than zero means the metrics of that invocation are incomplete |
+| `metrics.dropped` | `where`, `op` (as for `subrequests`; `op` is `tail` for a Tail batch) | Data points the invocation dropped over its budget of 200 while Analytics Engine accepted its writes. Any point other than zero means the metrics of that invocation are incomplete. A refused write is reported in Workers Logs instead (see Refused writes) |
 
 Workers report CPU time in Tail events, not to the running code.
 `fyrden-web` is `fyrden-api`'s Tail consumer and writes `worker.cpu_ms` and

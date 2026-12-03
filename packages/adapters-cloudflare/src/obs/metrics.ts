@@ -197,9 +197,10 @@ export const METRICS = {
   // method (RPC method or empty), outcome.
   "worker.cpu_ms": ["script", "entrypoint", "event", "method", "outcome"],
   "worker.wall_ms": ["script", "entrypoint", "event", "method", "outcome"],
-  // Data points one invocation could not write: over its budget, or
-  // refused by Analytics Engine. Written once, by the invocation (where,
-  // op as for `subrequests`), when it ends.
+  // Data points one invocation dropped over its budget. Written once, by the
+  // invocation (where, op as for `subrequests`), when it ends, unless
+  // Analytics Engine refused a write: then a `metrics refused` log line
+  // reports the counts instead.
   "metrics.dropped": ["where", "op"],
 } as const satisfies Record<string, readonly string[]>;
 

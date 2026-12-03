@@ -1,3 +1,4 @@
+import { registerSecretValue } from "@fyrden/testing/log-capture";
 import { beforeEach, describe, expect, it } from "vitest";
 import {
   createFakeDataset,
@@ -17,6 +18,7 @@ import {
   recordTailMetrics,
   SUBREQUEST_BUDGETS,
 } from "../../src/obs/index.js";
+import { logs } from "../setup/log-capture.js";
 
 type Point = RecordedPoint;
 
@@ -341,6 +343,124 @@ describe("the per-invocation data point limit", () => {
       invocation.run(() => metrics.count("git.reaped", { what: `late_${i}` }));
     }
     expect(points.length).toBeLessThan(ANALYTICS_ENGINE_POINTS_PER_INVOCATION);
+  });
+});
+
+describe("a write Analytics Engine refuses", () => {
+  /** A dataset that refuses every write once `refusing` holds, as past an account's allowance. */
+  function refusable() {
+    const { dataset: fake, points } = createFakeDataset();
+    const state = { refusing: true, attempts: [] as string[] };
+    const dataset: AnalyticsEngineDataset = {
+      writeDataPoint(point) {
+        state.attempts.push(String(point?.indexes?.[0] ?? ""));
+        if (state.refusing) throw new Error("Analytics Engine refused the write.");
+        fake.writeDataPoint(point);
+      },
+    };
+    return { dataset, points, state, metrics: createMetrics(dataset) };
+  }
+  const refusals = () => logs.entries().filter((e) => e.msg === "metrics refused");
+
+  it("is logged once per invocation with its counts, and no metrics.dropped write is tried", async () => {
+    const { metrics, state } = refusable();
+    await measureInvocation(metrics, { where: "do", op: "alarm" }, () => {
+      for (let i = 0; i < 10; i++) metrics.count("git.reaped", { what: `k${i}` });
+    });
+    expect(state.attempts).toEqual(["git.reaped"]);
+    expect(refusals()).toEqual([
+      expect.objectContaining({
+        level: "warn",
+        where: "do",
+        op: "alarm",
+        refused: 1,
+        dropped: 10,
+        outside: 0,
+      }),
+    ]);
+  });
+
+  it("is logged once for nested invocations sharing a budget", async () => {
+    const { metrics } = refusable();
+    await measureInvocation(metrics, { where: "do", op: "outer" }, async () => {
+      metrics.count("git.reaped", { what: "outer" });
+      await measureInvocation(metrics, { where: "do", op: "inner" }, () => {
+        metrics.count("git.reaped", { what: "inner" });
+      });
+    });
+    expect(refusals()).toHaveLength(1);
+    expect(refusals()[0]).toMatchObject({ op: "outer", refused: 1, dropped: 2 });
+  });
+
+  it("is logged when only the metrics.dropped point itself is refused", async () => {
+    const { dataset: fake, points } = createFakeDataset();
+    const dataset: AnalyticsEngineDataset = {
+      writeDataPoint(point) {
+        if (point?.indexes?.[0] === "metrics.dropped") throw new Error("refused");
+        fake.writeDataPoint(point);
+      },
+    };
+    const metrics = createMetrics(dataset);
+    await measureInvocation(metrics, { where: "worker", op: "x" }, () => {
+      for (let i = 0; i < 300; i++) metrics.count("git.reaped", { what: `k${i}` });
+    });
+    const written = named(points, "git.reaped").length;
+    expect(refusals()).toEqual([
+      expect.objectContaining({ where: "worker", op: "x", refused: 1, dropped: 300 - written + 1 }),
+    ]);
+  });
+
+  it("is reported once: an accepting invocation after it carries no count over", async () => {
+    const { metrics, points, state } = refusable();
+    metrics.count("http.request", { route: "/x", method: "GET", status: "200" });
+    await measureInvocation(metrics, { where: "worker", op: "GET /x" }, () => {
+      metrics.count("git.reaped", { what: "a" });
+    });
+    state.refusing = false;
+    await measureInvocation(metrics, { where: "worker", op: "GET /y" }, () => {
+      metrics.count("git.reaped", { what: "b" });
+    });
+    expect(refusals()).toEqual([
+      expect.objectContaining({ op: "GET /x", refused: 1, dropped: 1, outside: 1 }),
+    ]);
+    expect(named(points, "metrics.dropped")).toEqual([]);
+  });
+
+  it("outside any invocation is logged by the next invocation, even one that wrote nothing", async () => {
+    const { metrics, state } = refusable();
+    metrics.count("http.request", { route: "/x", method: "GET", status: "200" });
+    state.refusing = false;
+    await measureInvocation(metrics, { where: "worker", op: "GET /x" }, () => {});
+    expect(state.attempts).toEqual(["http.request"]);
+    expect(refusals()).toEqual([
+      expect.objectContaining({
+        where: "worker",
+        op: "GET /x",
+        refused: 0,
+        dropped: 0,
+        outside: 1,
+      }),
+    ]);
+  });
+
+  it("over the budget without a refusal is written as metrics.dropped, and not logged", async () => {
+    const { metrics, points } = recording();
+    await measureInvocation(metrics, { where: "do", op: "alarm" }, () => {
+      for (let i = 0; i < 300; i++) metrics.count("git.reaped", { what: `k${i}` });
+    });
+    expect(named(points, "metrics.dropped")).toHaveLength(1);
+    expect(refusals()).toEqual([]);
+  });
+
+  it("logs neither the points' dimensions nor a token in the operation name", async () => {
+    const { metrics } = refusable();
+    const token = `fyrden_pat_${"A1b2C3d4E5".repeat(3)}x9Y8z7`;
+    const repo = registerSecretValue(`rep_${crypto.randomUUID()}`);
+    await measureInvocation(metrics, { where: "worker", op: `GET /x?t=${token}` }, () => {
+      metrics.count("git.repo.packs", { repo, group: "live_own" }, 1);
+    });
+    expect(refusals()).toHaveLength(1);
+    expect(logs.lines.join("\n")).not.toContain(token);
   });
 });
 
