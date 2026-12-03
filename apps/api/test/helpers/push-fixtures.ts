@@ -36,6 +36,8 @@ export interface PushFixtures {
   readonly packEmpty: string;
   /** A root commit (no parent) whose only file is c1's a.txt with a line more. */
   readonly orphan: string;
+  /** Its tree. */
+  readonly orphanTree: string;
   /** That file's blob. */
   readonly orphanBlob: string;
   /** A child of `orphan` adding a file. */
