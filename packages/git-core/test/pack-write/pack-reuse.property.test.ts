@@ -2,18 +2,21 @@ import fc from "fast-check";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { BitSet } from "../../src/graph/bitset.js";
 import { PackIdx } from "../../src/pack/idx-read.js";
-import type { CompactionSource } from "../../src/pack-write/compact.js";
+import { Compaction, type CompactionSource } from "../../src/pack-write/compact.js";
 import { createGitSandbox, type GitSandbox } from "../../testing/git-cli.js";
 import { gitPackRows } from "../pack/git-oracle.js";
 import { buildPack, gitOid, makeDelta, type PackEntrySpec, text } from "../pack/pack-builder.js";
 import {
+  budget,
   compact,
   gitIndexStrict,
   hex,
   type Lookup,
+  memorySink,
   readerWalk,
   regenerate,
   storePacks,
+  zlib,
 } from "./support.js";
 
 /*
@@ -180,6 +183,49 @@ describe("pack reuse over random layouts", () => {
         const written = [...PackIdx.parse(done.idx.bytes).entries()].map((e) => hex(e.oid));
         expect(new Set(written)).toEqual(expected);
         expect(await maxDepth(bytes, expected.size)).toBeLessThanOrEqual(50);
+      }),
+      { numRuns: RUNS },
+    );
+  });
+
+  it("a resumable compaction, across checkpoints, is self-contained, acyclic and at most 50 deltas deep", async () => {
+    await fc.assert(
+      fc.asyncProperty(layout, fc.integer({ min: 1, max: 80 }), async (l, slice) => {
+        const v = versionsOf(l.versions);
+        const objects: Lookup = new Map(
+          v.map((data) => [gitOid("blob", data), { type: "blob" as const, data }]),
+        );
+        const { packs } = packsOf(l, v);
+        const stored = await storePacks(packs, objects);
+        const expected = new Set<string>();
+        for (const s of stored.sources) {
+          for (let p = 0; p < s.idx.count; p++) expected.add(hex(s.idx.oidAt(p)));
+        }
+        const parts: Uint8Array[] = [];
+        let sink = memorySink();
+        const options = () => ({
+          read: stored.read,
+          sink,
+          zlib,
+          memory: budget(),
+          resolveObject: stored.resolveObject,
+          resumable: true,
+        });
+        let job = await Compaction.start(stored.sources, options());
+        while (!(await job.run(slice))) {
+          const saved = await job.checkpoint();
+          job.release();
+          parts.push(sink.bytes());
+          sink = memorySink();
+          job = await Compaction.resume(stored.sources, saved, options());
+        }
+        const done = await job.finish();
+        parts.push(sink.bytes());
+        const bytes = Buffer.concat(parts);
+        expect(hex(done.idx.bytes)).toBe(hex(await gitIndexStrict(empty, bytes)));
+        expect(await readerWalk(bytes, done.idx.bytes, objects)).toBe(expected.size);
+        expect(await maxDepth(bytes, expected.size)).toBeLessThanOrEqual(50);
+        done.release();
       }),
       { numRuns: RUNS },
     );
