@@ -14,9 +14,11 @@ import { afterEach, describe, expect, inject, it, vi } from "vitest";
 import { createApp } from "../src/app.js";
 import { PART_RESERVATION_MS } from "../src/git/chunked/session.js";
 import { CHUNKED_TUNING_DEFAULTS } from "../src/git/chunked/tuning.js";
+import { agentFor, delegate, exchange } from "./helpers/agents.js";
+import { handleOf, type Who } from "./helpers/api.js";
 import { basic, ORIGIN } from "./helpers/git-http.js";
 import { fromHex } from "./helpers/git-oracle.js";
-import { principalWithToken } from "./helpers/principals.js";
+import { principalWithToken, scopedToken } from "./helpers/principals.js";
 import { type PushTarget, pushTarget } from "./helpers/push.js";
 import { inRepo } from "./helpers/repo-git.js";
 
@@ -229,7 +231,12 @@ describe("chunked upload", () => {
     const id: string = session.json.id;
     const stub = target.repo.stub;
 
-    const a = await stub.chunkedPartTarget(id, principalId, 1, pack.length);
+    const a = await stub.chunkedPartTarget(
+      id,
+      { principal: principalId, grantId: null },
+      1,
+      pack.length,
+    );
     if (!a.ok) throw new Error(a.error);
     const stored = await env.GIT.resumeMultipartUpload(a.key, a.multipartId).uploadPart(
       a.partNumber,
@@ -244,7 +251,17 @@ describe("chunked upload", () => {
     expect(early.status).toBe(409);
     expect(early.json.code).toBe("parts_in_progress");
 
-    expect((await stub.recordChunkedPart(id, principalId, 1, stored.etag, a.token)).ok).toBe(true);
+    expect(
+      (
+        await stub.recordChunkedPart(
+          id,
+          { principal: principalId, grantId: null },
+          1,
+          stored.etag,
+          a.token,
+        )
+      ).ok,
+    ).toBe(true);
     // B again: it replaces A's part, and its etag is the one recorded.
     expect((await putPart(target, session.json.parts_url, 1, pack)).status).toBe(200);
     const done = await api(target, "POST", `/${id}/complete`);
@@ -260,7 +277,12 @@ describe("chunked upload", () => {
     const id: string = session.json.id;
     const stub = target.repo.stub;
 
-    const a = await stub.chunkedPartTarget(id, principalId, 1, pack.length);
+    const a = await stub.chunkedPartTarget(
+      id,
+      { principal: principalId, grantId: null },
+      1,
+      pack.length,
+    );
     if (!a.ok) throw new Error(a.error);
     // A stalls past its reservation; B takes the part over and records it.
     const clock = (offset: number) =>
@@ -274,7 +296,13 @@ describe("chunked upload", () => {
       a.partNumber,
       new Uint8Array(pack.length).fill(7),
     );
-    const late = await stub.recordChunkedPart(id, principalId, 1, stored.etag, a.token);
+    const late = await stub.recordChunkedPart(
+      id,
+      { principal: principalId, grantId: null },
+      1,
+      stored.etag,
+      a.token,
+    );
     expect(late).toMatchObject({ ok: false, status: 409, code: "part_superseded" });
     // (Back to the Worker's clock: the commit checks how recent its re-authorization is.)
     await clock(0);
@@ -290,7 +318,12 @@ describe("chunked upload", () => {
     const id: string = session.json.id;
     const stub = target.repo.stub;
 
-    const a = await stub.chunkedPartTarget(id, principalId, 1, pack.length);
+    const a = await stub.chunkedPartTarget(
+      id,
+      { principal: principalId, grantId: null },
+      1,
+      pack.length,
+    );
     if (!a.ok) throw new Error(a.error);
     const clock = (offset: number) =>
       inRepo(stub, ({ git }) => {
@@ -308,7 +341,13 @@ describe("chunked upload", () => {
     const done = await api(target, "POST", `/${id}/complete`);
     expect(done.json).toMatchObject({ state: "committed", refs: [{ ref: MAIN, status: "ok" }] });
     // A's record, last: refused, and the committed push is untouched.
-    const late = await stub.recordChunkedPart(id, principalId, 1, "etag-of-a", a.token);
+    const late = await stub.recordChunkedPart(
+      id,
+      { principal: principalId, grantId: null },
+      1,
+      "etag-of-a",
+      a.token,
+    );
     expect(late.ok).toBe(false);
     expect(await repoState(target)).toEqual({ refs: { [MAIN]: fx.c2 }, scratch: [] });
   });
@@ -330,7 +369,12 @@ describe("chunked upload", () => {
         (git.context as { now: () => number }).now = () => Date.now() + offset;
       });
     const reserve = async () => {
-      const t = await stub.chunkedPartTarget(id, principalId, 1, pack.length);
+      const t = await stub.chunkedPartTarget(
+        id,
+        { principal: principalId, grantId: null },
+        1,
+        pack.length,
+      );
       if (!t.ok) return t.code;
       return t;
     };
@@ -341,7 +385,7 @@ describe("chunked upload", () => {
     expect(b).toMatchObject({ partNumber: 2 });
     if (typeof b === "string") throw new Error(b);
     // B's upload fails: its number is handed back.
-    await stub.releaseChunkedPart(id, principalId, 1, b.token);
+    await stub.releaseChunkedPart(id, { principal: principalId, grantId: null }, 1, b.token);
     const c = await reserve();
     expect(c).toMatchObject({ partNumber: 2 });
     await clock(2 * (PART_RESERVATION_MS + 1));
@@ -413,7 +457,12 @@ describe("chunked upload", () => {
     vi.setSystemTime(now);
     // (The test token has expired too, so ask the object directly.)
     const late = await inRepo(target.repo.stub, (repo) =>
-      repo.chunkedPartTarget(session.json.id, target.owner.principalId, 1, pack.length),
+      repo.chunkedPartTarget(
+        session.json.id,
+        { principal: target.owner.principalId, grantId: null },
+        1,
+        pack.length,
+      ),
     );
     expect(late).toMatchObject({ ok: false, code: "upload_expired" });
     for (let i = 0; i < 50; i++) {
@@ -471,6 +520,114 @@ describe("chunked upload", () => {
     });
     expect(other.status).toBe(409);
     expect(other.json.code).toBe("wrong_token");
+  });
+
+  describe("a session's grant", () => {
+    async function ownerOf(target: PushTarget): Promise<Who> {
+      const { principalId } = target.owner;
+      return {
+        principalId,
+        token: await scopedToken(principalId, []),
+        handle: handleOf(principalId),
+      };
+    }
+
+    async function reach(target: PushTarget, session: Reply, pack: Uint8Array, token: string) {
+      const part = await putPart(target, session.json.parts_url, 1, pack, { token });
+      const view = await api(target, "GET", `/${session.json.id}`, undefined, { token });
+      const ended = await api(target, "DELETE", `/${session.json.id}`, undefined, { token });
+      return {
+        part: [part.status, part.json.code ?? null],
+        view: [view.status, view.json.code ?? null],
+        abort: [ended.status, ended.json.code ?? null],
+      };
+    }
+    const refused = {
+      part: [404, "upload_not_found"],
+      view: [404, "upload_not_found"],
+      abort: [404, "upload_not_found"],
+    };
+    const allowed = { part: [200, null], view: [200, null], abort: [200, null] };
+    const begin = (target: PushTarget, pack: Uint8Array, token: string) =>
+      api(
+        target,
+        "POST",
+        "",
+        { size: pack.length, ref_updates: [{ ref: MAIN, old: null, new: fx.c2 }] },
+        { token },
+      );
+
+    it("keeps an agent acting for the user out of the user's own session", async () => {
+      const target = await pushTarget();
+      const agent = await agentFor(await ownerOf(target), ["contents:write"]);
+      const pack = fromHex(fx.packC2);
+      const session = await create(target, pack, [{ ref: MAIN, old: null, new: fx.c2 }]);
+      expect(await reach(target, session, pack, agent.delegated)).toEqual(refused);
+      expect(await reach(target, session, pack, target.owner.token)).toEqual(allowed);
+    });
+
+    it("keeps the user out of a session their agent began for them", async () => {
+      const target = await pushTarget();
+      const agent = await agentFor(await ownerOf(target), ["contents:write"]);
+      const pack = fromHex(fx.packC2);
+      const session = await begin(target, pack, agent.delegated);
+      expect(session.status).toBe(201);
+      expect(await reach(target, session, pack, target.owner.token)).toEqual(refused);
+      expect(await reach(target, session, pack, agent.delegated)).toEqual(allowed);
+    });
+
+    it("keeps two grants of the same agent apart", async () => {
+      const target = await pushTarget();
+      const owner = await ownerOf(target);
+      const agent = await agentFor(owner, ["contents:write"]);
+      const second = await delegate(owner, agent.handle, agent.own, { scopes: ["contents:write"] });
+      const pack = fromHex(fx.packC2);
+      const session = await begin(target, pack, agent.delegated);
+      expect(await reach(target, session, pack, second.delegated)).toEqual(refused);
+      expect(await reach(target, session, pack, agent.delegated)).toEqual(allowed);
+    });
+
+    it("serves another plain token of the user as before", async () => {
+      const target = await pushTarget();
+      const pack = fromHex(fx.packC2);
+      const session = await create(target, pack, [{ ref: MAIN, old: null, new: fx.c2 }]);
+      const other = await scopedToken(target.owner.principalId, [], "git");
+      expect(await reach(target, session, pack, other)).toEqual(allowed);
+    });
+
+    it("serves another token under the same grant, and completes only with the token that began it", async () => {
+      const target = await pushTarget();
+      const agent = await agentFor(await ownerOf(target), ["contents:write"]);
+      const sibling = await exchange(agent.own, agent.grantId);
+      const pack = fromHex(fx.packC2);
+      const session = await begin(target, pack, agent.delegated);
+      expect(
+        (await putPart(target, session.json.parts_url, 1, pack, { token: sibling })).status,
+      ).toBe(200);
+      const view = await api(target, "GET", `/${session.json.id}`, undefined, { token: sibling });
+      expect(view.json.parts_received).toEqual([1]);
+      for (const token of [sibling, target.owner.token]) {
+        const other = await api(target, "POST", `/${session.json.id}/complete`, undefined, {
+          token,
+        });
+        expect([other.status, other.json.code]).toEqual([409, "wrong_token"]);
+      }
+      const done = await api(target, "POST", `/${session.json.id}/complete`, undefined, {
+        token: agent.delegated,
+      });
+      expect([done.status, done.json.state]).toEqual([200, "committed"]);
+    });
+
+    it("lets another token under the same grant abort the session", async () => {
+      const target = await pushTarget();
+      const agent = await agentFor(await ownerOf(target), ["contents:write"]);
+      const sibling = await exchange(agent.own, agent.grantId);
+      const session = await begin(target, fromHex(fx.packC2), agent.delegated);
+      const ended = await api(target, "DELETE", `/${session.json.id}`, undefined, {
+        token: sibling,
+      });
+      expect([ended.status, ended.json.state]).toEqual([200, "rejected"]);
+    });
   });
 
   it("never commits for a token revoked before the commit", async () => {

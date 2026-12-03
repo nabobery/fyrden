@@ -21,8 +21,9 @@ function declaredLength(request: Request): number | undefined {
 /**
  * `PUT <repo>/uploads/<upload_id>/parts/<n>`: one part of a chunked upload,
  * authenticated like a push (a git token or personal access token with
- * write access, or the API access token that began the session). The request body goes to R2 as multipart part `n` as it
- * arrives: the Worker runs no code per chunk (streaming a request body into
+ * write access, or an API access token), from the session's principal under
+ * the same grant (see `SessionHolder`). The
+ * request body goes to R2 as multipart part `n` as it arrives: the Worker runs no code per chunk (streaming a request body into
  * `uploadPart` cost no measurable Worker CPU, measured on Workers Free,
  * 2026-10-10). The repository object checks the part's number and exact
  * length first and reserves the part for this request, and records its
@@ -56,9 +57,9 @@ export async function uploadPart(c: GitContext): Promise<Response> {
   if (length === undefined)
     return problem(c, 411, "length_required", "A part needs a Content-Length.");
 
-  const principal = access.auth.principalId;
+  const holder = { principal: access.auth.principalId, grantId: access.auth.grantId };
   const stub = c.env.REPO.getByName(access.repo.id);
-  const target = await stub.chunkedPartTarget(uploadId, principal, part, length);
+  const target = await stub.chunkedPartTarget(uploadId, holder, part, length);
   if (!target.ok) {
     if (target.code === "part_in_progress") c.header("Retry-After", String(BUSY_RETRY_S));
     return problem(c, target.status, target.code, target.error);
@@ -74,10 +75,10 @@ export async function uploadPart(c: GitContext): Promise<Response> {
     etag = stored.etag;
   } catch (error) {
     c.get("log").warn("chunked part not stored", { uploadId, part, error });
-    await stub.releaseChunkedPart(uploadId, principal, part, target.token).catch(() => {});
+    await stub.releaseChunkedPart(uploadId, holder, part, target.token).catch(() => {});
     return problem(c, 400, "part_not_stored", `Part ${part} was not stored; upload it again.`);
   }
-  const recorded = await stub.recordChunkedPart(uploadId, principal, part, etag, target.token);
+  const recorded = await stub.recordChunkedPart(uploadId, holder, part, etag, target.token);
   if (!recorded.ok) return problem(c, recorded.status, recorded.code, recorded.error);
   return c.json({
     part,

@@ -357,7 +357,8 @@ describe("completing", () => {
     await inRepo(r.stub, (repo) => {
       repo.assetHooks = {
         step: async (step) => {
-          if (step === "stated") await repo.releaseAssets.abort(begun.body.id, principal);
+          if (step === "stated")
+            await repo.releaseAssets.abort(begun.body.id, { principal, grantId: null });
         },
       };
     });
@@ -818,7 +819,7 @@ describe("aborting", () => {
         count(name, dimensions, value);
       };
       try {
-        await repo.releaseAssets.abort(begun.body.id, principal);
+        await repo.releaseAssets.abort(begun.body.id, { principal, grantId: null });
       } finally {
         metrics.count = count;
       }

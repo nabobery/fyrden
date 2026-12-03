@@ -11,7 +11,7 @@ import {
   readPushReport,
   refUpdateProblem,
 } from "./head.js";
-import type { ChunkedFailure, ChunkedView } from "./session.js";
+import type { ChunkedFailure, ChunkedView, SessionHolder } from "./session.js";
 import { chunkedTuning } from "./tuning.js";
 
 /*
@@ -36,6 +36,10 @@ export async function repoFor(
   if (!entry || !(await authorize(ctx.env, ctx.auth, entry, permission, ctx.metrics)))
     throw new OperationError(404, "repo_not_found", `No repository ${owner}/${repo} was found.`);
   return entry;
+}
+
+export function holderOf(ctx: OpContext): SessionHolder {
+  return { principal: ctx.auth.principalId, grantId: ctx.auth.grantId };
 }
 
 function unwrap<T extends { readonly ok: boolean }>(result: T): Extract<T, { ok: true }> {
@@ -97,7 +101,7 @@ export async function createUploadSession(
   const bodyBytes = buildCommandHead(input.ref_updates).length + input.size;
   // Not reserved (or not known to be): the session goes, and what it holds with it.
   const abort = () =>
-    ctx.env.REPO.getByName(repo.id).abortChunked(begun.view.uploadId, ctx.auth.principalId);
+    ctx.env.REPO.getByName(repo.id).abortChunked(begun.view.uploadId, holderOf(ctx));
   const reservation = await reserveUpload(ctx.env, repo, begun.view.uploadId, {
     declared: bodyBytes,
     maxBytes: bodyBytes,
@@ -119,13 +123,13 @@ const RESERVATION_MARGIN_MS = 60 * 60 * 1000;
 export async function getUploadSession(ctx: OpContext, input: SessionInput): Promise<Session> {
   const repo = await repoFor(ctx, input.owner, input.repo, "contents:read");
   const stub = ctx.env.REPO.getByName(repo.id);
-  return output(repo, unwrap(await stub.chunkedView(input.upload_id, ctx.auth.principalId)).view);
+  return output(repo, unwrap(await stub.chunkedView(input.upload_id, holderOf(ctx))).view);
 }
 
 export async function abortUploadSession(ctx: OpContext, input: SessionInput): Promise<Session> {
   const repo = await repoFor(ctx, input.owner, input.repo, "contents:write");
   const stub = ctx.env.REPO.getByName(repo.id);
-  return output(repo, unwrap(await stub.abortChunked(input.upload_id, ctx.auth.principalId)).view);
+  return output(repo, unwrap(await stub.abortChunked(input.upload_id, holderOf(ctx))).view);
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -173,6 +177,6 @@ export async function completeUploadSession(
   } else if (progress.state === "done") {
     report = readPushReport(progress.response);
   }
-  const view = unwrap(await stub.chunkedView(input.upload_id, ctx.auth.principalId)).view;
+  const view = unwrap(await stub.chunkedView(input.upload_id, holderOf(ctx))).view;
   return output(repo, view, report);
 }

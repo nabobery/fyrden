@@ -66,6 +66,7 @@ import {
   type ChunkedFailure,
   ChunkedUploads,
   type ChunkedView,
+  type SessionHolder,
 } from "../git/chunked/session.js";
 import { workersPlan } from "../git/fetch/mode.js";
 import { answerFetchPlan, FETCH_LEASE_TTL_MS } from "../git/fetch/plan.js";
@@ -3212,18 +3213,22 @@ export class RepoDO extends MigratingDO {
   }
 
   /** Where a part of a session goes, if it takes the part now: a read. */
-  async releaseAssetPartTarget(uploadId: string, principal: string, part: number, length: number) {
+  async releaseAssetPartTarget(
+    uploadId: string,
+    holder: SessionHolder,
+    part: number,
+    length: number,
+  ) {
     return this.#measured("releaseAssetPartTarget", async () => {
       await this.checkEpoch();
-      return this.releaseAssets.partTarget(uploadId, principal, part, length);
+      return this.releaseAssets.partTarget(uploadId, holder, part, length);
     });
   }
 
-  /** An upload session, for its principal. */
-  async releaseAssetUpload(uploadId: string, principal: string): Promise<UploadAnswer> {
+  async releaseAssetUpload(uploadId: string, holder: SessionHolder): Promise<UploadAnswer> {
     return this.#measured("releaseAssetUpload", async () => {
       await this.checkEpoch();
-      return this.releaseAssets.view(uploadId, principal);
+      return this.releaseAssets.view(uploadId, holder);
     });
   }
 
@@ -3262,10 +3267,10 @@ export class RepoDO extends MigratingDO {
     });
   }
 
-  abortReleaseAsset(uploadId: string, principal: string): Promise<UploadAnswer> {
+  abortReleaseAsset(uploadId: string, holder: SessionHolder): Promise<UploadAnswer> {
     return this.#measured("abortReleaseAsset", async () => {
       await this.checkEpoch();
-      return this.releaseAssets.abort(uploadId, principal);
+      return this.releaseAssets.abort(uploadId, holder);
     });
   }
 
@@ -4246,29 +4251,29 @@ export class RepoDO extends MigratingDO {
   /** Where part `part` of `bytes` bytes goes (key, multipart id, R2 part number), if the session takes it now, and the token reserving it. */
   chunkedPartTarget(
     uploadId: string,
-    principal: string,
+    holder: SessionHolder,
     part: number,
     bytes: number,
   ):
     | { ok: true; key: string; multipartId: string; partNumber: number; token: string }
     | ChunkedFailure {
-    return this.#chunked().partTarget(uploadId, principal, part, bytes);
+    return this.#chunked().partTarget(uploadId, holder, part, bytes);
   }
 
   /** Records a stored part's etag under its reservation `token`. */
   recordChunkedPart(
     uploadId: string,
-    principal: string,
+    holder: SessionHolder,
     part: number,
     etag: string,
     token: string,
   ): { ok: true; view: ChunkedView } | ChunkedFailure {
-    return this.#chunked().recordPart(uploadId, principal, part, etag, token);
+    return this.#chunked().recordPart(uploadId, holder, part, etag, token);
   }
 
   /** Releases a part's reservation after its upload failed. */
-  releaseChunkedPart(uploadId: string, principal: string, part: number, token: string): void {
-    this.#chunked().releasePart(uploadId, principal, part, token);
+  releaseChunkedPart(uploadId: string, holder: SessionHolder, part: number, token: string): void {
+    this.#chunked().releasePart(uploadId, holder, part, token);
   }
 
   /** Assembles the parts and indexes for up to `budgetMs`; then as a push (`pushStatus`, `finalizePush`). */
@@ -4285,16 +4290,16 @@ export class RepoDO extends MigratingDO {
 
   chunkedView(
     uploadId: string,
-    principal: string,
+    holder: SessionHolder,
   ): Promise<{ ok: true; view: ChunkedView } | ChunkedFailure> {
-    return this.#chunked().view(uploadId, principal);
+    return this.#chunked().view(uploadId, holder);
   }
 
   abortChunked(
     uploadId: string,
-    principal: string,
+    holder: SessionHolder,
   ): Promise<{ ok: true; view: ChunkedView } | ChunkedFailure> {
-    return this.#chunked().abort(uploadId, principal);
+    return this.#chunked().abort(uploadId, holder);
   }
 
   /** How imports reach the network: the guarded fetch. Tests may replace it. */

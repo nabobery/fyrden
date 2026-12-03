@@ -4,10 +4,19 @@
 // readers.
 import { exports } from "cloudflare:workers";
 import { beforeEach, describe, expect, inject, it } from "vitest";
+import { agentFor, delegate, exchange } from "./helpers/agents.js";
 import { api, user } from "./helpers/api.js";
 import { ORIGIN } from "./helpers/git-http.js";
 import { scopedToken } from "./helpers/principals.js";
-import { begin, bytesOf, draft, putPart, upload } from "./helpers/release-assets.js";
+import {
+  abort,
+  begin,
+  bytesOf,
+  complete,
+  draft,
+  putPart,
+  upload,
+} from "./helpers/release-assets.js";
 import { type ReleaseRepo, releaseRepo } from "./helpers/releases.js";
 
 const fx = inject("gcFixtures");
@@ -48,6 +57,93 @@ describe("a part's PUT", () => {
     });
     const put = await putPart(begun.body.parts_url, 1, bytesOf(4), other.token);
     expect([put.status, put.body.code]).toEqual([404, "upload_not_found"]);
+  });
+});
+
+describe("a session's grant", () => {
+  async function reach(uploadId: string, partsUrl: string, token: string, grantId: string | null) {
+    const put = await putPart(partsUrl, 1, bytesOf(4), token);
+    const view = await r.stub.releaseAssetUpload(uploadId, {
+      principal: r.owner.principalId,
+      grantId,
+    });
+    const ended = await abort(r, uploadId, token);
+    return {
+      part: [put.status, put.body.code ?? null],
+      view: view.ok ? "ok" : view.code,
+      abort: [ended.status, ended.body.code ?? null],
+    };
+  }
+  const refused = {
+    part: [404, "upload_not_found"],
+    view: "upload_not_found",
+    abort: [404, "upload_not_found"],
+  };
+  const allowed = { part: [200, null], view: "ok", abort: [200, null] };
+
+  it("keeps an agent acting for the user out of the user's own session", async () => {
+    const agent = await agentFor(r.owner, ["contents:write"]);
+    const begun = await begin(r, release, { name: "u", size: 4 });
+    expect(
+      await reach(begun.body.id, begun.body.parts_url, agent.delegated, agent.grantId),
+    ).toEqual(refused);
+    expect(await reach(begun.body.id, begun.body.parts_url, r.owner.token, null)).toEqual(allowed);
+  });
+
+  it("keeps the user out of a session their agent began for them", async () => {
+    const agent = await agentFor(r.owner, ["contents:write"]);
+    const begun = await begin(r, release, { name: "g", size: 4 }, agent.delegated);
+    expect(begun.status).toBe(201);
+    expect(await reach(begun.body.id, begun.body.parts_url, r.owner.token, null)).toEqual(refused);
+    expect(
+      await reach(begun.body.id, begun.body.parts_url, agent.delegated, agent.grantId),
+    ).toEqual(allowed);
+  });
+
+  it("keeps two grants of the same agent apart", async () => {
+    const agent = await agentFor(r.owner, ["contents:write"]);
+    const second = await delegate(r.owner, agent.handle, agent.own, { scopes: ["contents:write"] });
+    const begun = await begin(r, release, { name: "g", size: 4 }, agent.delegated);
+    expect(
+      await reach(begun.body.id, begun.body.parts_url, second.delegated, second.grantId),
+    ).toEqual(refused);
+    expect(
+      await reach(begun.body.id, begun.body.parts_url, agent.delegated, agent.grantId),
+    ).toEqual(allowed);
+  });
+
+  it("serves another plain token of the user as before", async () => {
+    const begun = await begin(r, release, { name: "a", size: 4 });
+    const writer = await scopedToken(r.owner.principalId, ["contents:write"]);
+    expect(await reach(begun.body.id, begun.body.parts_url, writer, null)).toEqual(allowed);
+  });
+
+  it("serves another token under the same grant, and completes only with the token that began it", async () => {
+    const agent = await agentFor(r.owner, ["contents:write"]);
+    const sibling = await exchange(agent.own, agent.grantId);
+    const begun = await begin(r, release, { name: "g", size: 4 }, agent.delegated);
+    const put = await putPart(begun.body.parts_url, 1, bytesOf(4), sibling);
+    expect(put.status).toBe(200);
+    const view = await r.stub.releaseAssetUpload(begun.body.id, {
+      principal: r.owner.principalId,
+      grantId: agent.grantId,
+    });
+    expect(view.ok).toBe(true);
+    const parts = [{ part_number: 1, etag: put.body.etag as string }];
+    for (const token of [sibling, r.owner.token]) {
+      const other = await complete(r, begun.body.id, parts, token);
+      expect([other.status, other.body.code]).toEqual([409, "wrong_token"]);
+    }
+    const done = await complete(r, begun.body.id, parts, agent.delegated);
+    expect([done.status, done.body.state]).toEqual([200, "completed"]);
+  });
+
+  it("lets another token under the same grant abort the session", async () => {
+    const agent = await agentFor(r.owner, ["contents:write"]);
+    const sibling = await exchange(agent.own, agent.grantId);
+    const begun = await begin(r, release, { name: "g", size: 4 }, agent.delegated);
+    const ended = await abort(r, begun.body.id, sibling);
+    expect([ended.status, ended.body.state]).toEqual([200, "aborted"]);
   });
 });
 

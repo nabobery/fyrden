@@ -17,7 +17,7 @@ import {
   type UploadAnswer,
   type UploadView,
 } from "../do/repo/release-assets.js";
-import { repoFor } from "../git/chunked/operations.js";
+import { holderOf, repoFor } from "../git/chunked/operations.js";
 import { chunkedTuning } from "../git/chunked/tuning.js";
 import { releaseUpload, reserveUpload } from "../git/push/quota.js";
 import { reauthorizeWriter } from "../git/push/reauthorize.js";
@@ -140,7 +140,7 @@ export async function createAssetUploadOperation(
   // The account's storage for the whole asset, held until the session ends or commits.
   ctx.metrics.count("do.request", { class: "OrgDO", method: "reserveStorage" });
   const abort = () =>
-    repo(ctx, entry, "abortReleaseAsset").abortReleaseAsset(view.uploadId, ctx.auth.principalId);
+    repo(ctx, entry, "abortReleaseAsset").abortReleaseAsset(view.uploadId, holderOf(ctx));
   const reservation = await reserveUpload(ctx.env, entry, assetHoldId(view.uploadId), {
     declared: input.size,
     maxBytes: input.size,
@@ -188,7 +188,7 @@ export async function abortAssetUploadOperation(
   const entry = await repoFor(ctx, input.owner, input.repo, "contents:write");
   const answer = await repo(ctx, entry, "abortReleaseAsset").abortReleaseAsset(
     input.upload_id,
-    ctx.auth.principalId,
+    holderOf(ctx),
   );
   unwrap(entry, answer);
   // Its hold lapses by itself; freed now, best effort.
