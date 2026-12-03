@@ -893,7 +893,8 @@ describe("a recovery that is cut or overlapped", () => {
       await first;
       expect(await jobA(p.runId)).toMatchObject({ status: "in_progress" });
       expect(await failuresOf(p.runId)).toHaveLength(1);
-      await advance(p.runId, 2 * S);
+      // The takeover and the successor's failure are two failed attempts in a row: 2 to 3 s.
+      await advance(p.runId, 3 * S);
       expect(calls).toBe(3);
       await expectQueued(p);
     } finally {

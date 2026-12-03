@@ -232,6 +232,76 @@ async function finishedRun(f: Awaited<ReturnType<typeof repoWithCommit>>) {
 const erased = (runId: string) =>
   inRun(runId, (r) => r.engine.rows("SELECT * FROM run_erasure").length === 1);
 
+describe("work whose slices are lost again and again", () => {
+  /** Leaves job `jobId` as a run that died past its last allowed attempt, its lease over. */
+  const loseSlices = (runId: string, jobId: string) =>
+    inRun(runId, (r) => {
+      r.engine.exec(
+        "UPDATE jobs SET state = 'running', attempts = 1000, lease_expires_at = 0 WHERE job_id = ?",
+        jobId,
+      );
+    });
+
+  it("marks the run with a fault, as a thrown last attempt does", async () => {
+    const f = await repoWithCommit();
+    const runId = await started(f, one);
+    await loseSlices(runId, RUN_JOB.checks);
+    await advance(runId, 2_000);
+    expect((await runStub(runId).get())?.faults).toEqual([
+      expect.objectContaining({
+        kind: "run_checks",
+        error: expect.stringContaining("did not finish"),
+        count: 1,
+      }),
+    ]);
+    expect(await inRun(runId, (r) => r.jobs.get(RUN_JOB.checks)?.state)).toBe("failed");
+  });
+
+  it("keeps the sweep going when its own slices are the ones lost", async () => {
+    const f = await repoWithCommit();
+    const runId = await started(f, one);
+    await inRun(runId, (r) => r.jobs.ensure("run_sweep", RUN_JOB.sweep));
+    await loseSlices(runId, RUN_JOB.sweep);
+    await advance(runId, 2_000);
+    expect(await inRun(runId, (r) => r.jobs.get(RUN_JOB.sweep)?.state)).toBe("queued");
+  });
+});
+
+describe("the deadlines job's schedule", () => {
+  it("is recomputed after a thrown slice, not after a slice lost with its lease", async () => {
+    const f = await repoWithCommit();
+    const runId = await started(f, one);
+    const result = await inRun(runId, (r) => {
+      const row = r.engine.liveInstances()[0];
+      if (!row) throw new Error("no instance");
+      const later = { ...row, queued_at: (row.queued_at ?? 0) + WEEK };
+      r.jobs.ensure("run_deadlines", RUN_JOB.deadlines, { runAt: Number.MAX_SAFE_INTEGER });
+      const scheduled = (lastError: string | null) => {
+        r.engine.exec(
+          "UPDATE jobs SET state = 'queued', attempts = 1, last_error = ?, next_run_at = ? WHERE job_id = ?",
+          lastError,
+          Number.MAX_SAFE_INTEGER,
+          RUN_JOB.deadlines,
+        );
+        r.engine.ensureDeadline(later);
+        return r.engine.rows<{ next_run_at: number }>(
+          "SELECT next_run_at FROM jobs WHERE job_id = ?",
+          RUN_JOB.deadlines,
+        )[0]?.next_run_at;
+      };
+      return {
+        own: r.engine.deadlineOf(later)?.at,
+        earliest: r.engine.deadlineOf(row)?.at,
+        afterTakeover: scheduled(null),
+        afterThrow: scheduled("outage"),
+      };
+    });
+    expect(result.own).toBeGreaterThan(result.earliest as number);
+    expect(result.afterTakeover).toBe(result.own);
+    expect(result.afterThrow).toBe(result.earliest);
+  });
+});
+
 describe("the repository's record of a run", () => {
   it("is written again weekly, so a restore of the repository that dropped it cannot hide the run", async () => {
     const f = await repoWithCommit();

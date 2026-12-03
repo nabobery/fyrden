@@ -9,6 +9,7 @@ export {
   type JobPolicy,
   JobQueue,
   type RunJobState,
+  SliceLostError,
   type SliceResult,
 } from "./jobs.js";
 export {

@@ -77,6 +77,7 @@ async function withNetwork<T>(
         kind: "pull_refollow",
         cursor,
         attempts: 0,
+        lastAttempt: false,
         claim: 1,
       };
       const result = await handler.runSlice(job);

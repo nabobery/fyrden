@@ -1479,6 +1479,7 @@ describe("the base's view", () => {
     kind: "retire_packs",
     cursor: null,
     attempts: 0,
+    lastAttempt: false,
     claim: 0,
   } as const;
   /**

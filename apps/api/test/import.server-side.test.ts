@@ -10,7 +10,7 @@ import {
   waitOnExecutionContext,
 } from "cloudflare:test";
 import { env } from "cloudflare:workers";
-import type { RepoGitStorage } from "@fyrden/adapters-cloudflare/git";
+import { DEFAULT_JOB_POLICY, type RepoGitStorage } from "@fyrden/adapters-cloudflare/git";
 import { checkOutboundUrl, type Resolver } from "@fyrden/adapters-cloudflare/net";
 import {
   type ClientResponse,
@@ -821,6 +821,90 @@ describe("a slow or stalled source", () => {
 });
 
 /** `bytes`, `times` times over. */
+describe("an import that keeps failing", () => {
+  /** Leaves the import's job as a run that died on its last allowed attempt, its lease over. */
+  function loseLastSlice(target: PushTarget) {
+    return inRepo(target.repo.stub, ({ git }) => {
+      git.context.storage.sql.exec(
+        "UPDATE jobs SET state = 'running', attempts = ?, lease_expires_at = 0 WHERE kind = 'import'",
+        DEFAULT_JOB_POLICY.maxAttempts - 1,
+      );
+    });
+  }
+
+  const uploadState = (target: PushTarget, uploadId: string) =>
+    inRepo(target.repo.stub, ({ git }) => git.uploads.get(uploadId)?.state);
+
+  it("fails with its cleanup once its slices are lost too often in a row, fetching nothing more", async () => {
+    const target = await pushTarget();
+    const seen: string[] = [];
+    await useNetwork(target, replay(cx.source.exchanges, seen));
+    expect((await call(target, "POST", { url: SOURCE })).status).toBe(201);
+    await loseLastSlice(target);
+    await runDurableObjectAlarm(target.repo.stub);
+    const record = await target.repo.stub.importRecord();
+    expect(record).toMatchObject({
+      state: "failed",
+      error: "the import stopped before finishing too many times in a row; start it again",
+    });
+    expect(seen).toEqual([]);
+    expect(await uploadState(target, record?.uploadId as string)).toBe("rejected");
+    expect((await repoState(target)).scratch).toBe(0);
+  });
+
+  it("is reported committed, not failed, when its refs committed before its slices were lost", async () => {
+    const target = await pushTarget();
+    await useNetwork(target, replay(cx.source.exchanges, []));
+    expect((await call(target, "POST", { url: SOURCE })).status).toBe(201);
+    const done = await untilImported(target);
+    expect(done.state).toBe("committed");
+    // As if the last slice had committed the refs and died before saying so.
+    await inRepo(target.repo.stub, async (repo) => {
+      const { ctx } = repo as unknown as { ctx: DurableObjectState };
+      await ctx.storage.put("git-import", { ...done, state: "committing" });
+    });
+    await loseLastSlice(target);
+    await runDurableObjectAlarm(target.repo.stub);
+    expect(await target.repo.stub.importRecord()).toMatchObject({ state: "committed" });
+    expect((await target.repo.stub.importRecord())?.error).toBeUndefined();
+    expect((await repoState(target)).refs).toEqual(cx.source.refs);
+  });
+
+  it("keeps an import that already ended as it is", async () => {
+    const target = await pushTarget();
+    await useNetwork(target, replay(cx.source.exchanges, []));
+    expect((await call(target, "POST", { url: SOURCE })).status).toBe(201);
+    const done = await untilImported(target);
+    await loseLastSlice(target);
+    await runDurableObjectAlarm(target.repo.stub);
+    expect(await target.repo.stub.importRecord()).toEqual(done);
+  });
+
+  it("fails with its cleanup on its last thrown attempt in a row", async () => {
+    const target = await pushTarget();
+    await useNetwork(target, replay(cx.source.exchanges, []));
+    expect((await call(target, "POST", { url: SOURCE })).status).toBe(201);
+    expect(await runDurableObjectAlarm(target.repo.stub)).toBe(true);
+    expect((await target.repo.stub.importRecord())?.state).toBe("indexing");
+    const status = vi
+      .spyOn(RepoPush.prototype, "status")
+      .mockRejectedValue(new Error("D1 unavailable"));
+    try {
+      let now = Date.now();
+      for (let i = 0; i < DEFAULT_JOB_POLICY.maxAttempts + 2; i++) {
+        now += 600_000;
+        vi.setSystemTime(now);
+        await runDurableObjectAlarm(target.repo.stub);
+      }
+    } finally {
+      status.mockRestore();
+    }
+    const record = await target.repo.stub.importRecord();
+    expect(record).toMatchObject({ state: "failed", error: "the import failed; try again" });
+    expect(await uploadState(target, record?.uploadId as string)).toBe("rejected");
+  });
+});
+
 function repeated(bytes: Uint8Array, times: number): Uint8Array {
   const out = new Uint8Array(bytes.length * times);
   for (let i = 0; i < times; i++) out.set(bytes, i * bytes.length);

@@ -55,6 +55,7 @@ async function withArchiver<R>(
           kind: "audit_archive",
           cursor: null,
           attempts: 0,
+          lastAttempt: false,
           claim: 1,
         }),
       puts,

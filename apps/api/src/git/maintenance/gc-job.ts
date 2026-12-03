@@ -159,13 +159,16 @@ class GcSlice {
       if (!cursor) return await this.#snapshot();
       // Snapshotted before CI runs' commits were roots: it may condemn one a run names.
       if (cursor.heldRoots === undefined) return await this.#restart(cursor);
+      // Two failed attempts in a row from this checkpoint (thrown, or lost
+      // with a reset): drop it rather than open it a third time.
+      if (job.attempts >= 2) return await this.#afterFailures(cursor);
       switch (cursor.phase) {
         case "mark-refs":
         case "mark-all":
           return await this.#mark(cursor);
         case "write-gc":
         case "write-garbage":
-          return await this.#write(job, cursor);
+          return await this.#write(cursor);
         case "swap":
           return await this.#swap(cursor);
       }
@@ -175,12 +178,6 @@ class GcSlice {
         this.log.error("garbage collection stopped: a reachable object is missing", { error });
         if (cursor) await this.#cleanup(cursor);
         return { done: true };
-      }
-      // A step that keeps failing from its saved state (a checkpoint lost
-      // with a reset): start the run again rather than fail the job.
-      if (cursor && job.attempts >= 2) {
-        this.log.warn("garbage collection restarted after repeated failures", { error });
-        return this.#restart(cursor);
       }
       throw error;
     }
@@ -370,7 +367,25 @@ class GcSlice {
     });
   }
 
-  async #write(job: Job, cursor: GcCursor): Promise<SliceResult> {
+  /**
+   * After two failed attempts in a row: a rewrite in progress loses its
+   * output and starts again; any other step starts the run again.
+   */
+  async #afterFailures(cursor: GcCursor): Promise<SliceResult> {
+    const garbage = cursor.phase === "write-garbage";
+    const rewrite = garbage ? cursor.garbageRewrite : cursor.gcRewrite;
+    if ((cursor.phase === "write-gc" || garbage) && rewrite) {
+      this.log.warn("garbage collection output restarted after repeated failures");
+      await discardOutput(this.git, rewrite.packId);
+      return this.#next(
+        garbage ? { ...cursor, garbageRewrite: undefined } : { ...cursor, gcRewrite: undefined },
+      );
+    }
+    this.log.warn("garbage collection restarted after repeated failures");
+    return this.#restart(cursor, true);
+  }
+
+  async #write(cursor: GcCursor): Promise<SliceResult> {
     const { git } = this;
     if (!this.#sourcesReadable(cursor)) return this.#restart(cursor);
     const sizes = cursor.sources.map((s) => s.count);
@@ -378,27 +393,17 @@ class GcSlice {
     const garbage = cursor.phase === "write-garbage";
     const indexes = (garbage ? cursor.splitSources : cursor.gcSources) ?? [];
     const state = garbage ? cursor.garbageRewrite : cursor.gcRewrite;
-    let outcome: Awaited<ReturnType<typeof rewriteSlice>>;
-    try {
-      outcome = await rewriteSlice(
-        { ...this.#context(cursor.runId), holder: GC_JOB_ID },
-        {
-          kind: garbage ? "garbage" : "gc",
-          sources: indexes.map((i) => (cursor.sources[i] as GcCursor["sources"][number]).id),
-          keep: indexes.map((i) =>
-            garbage ? (bits[i] as BitSet).complement() : (bits[i] as BitSet),
-          ),
-        },
-        state,
-      );
-    } catch (error) {
-      if (job.attempts < 2) throw error;
-      this.log.warn("garbage collection output restarted", { error });
-      if (state) await discardOutput(git, state.packId);
-      return this.#next(
-        garbage ? { ...cursor, garbageRewrite: undefined } : { ...cursor, gcRewrite: undefined },
-      );
-    }
+    const outcome = await rewriteSlice(
+      { ...this.#context(cursor.runId), holder: GC_JOB_ID },
+      {
+        kind: garbage ? "garbage" : "gc",
+        sources: indexes.map((i) => (cursor.sources[i] as GcCursor["sources"][number]).id),
+        keep: indexes.map((i) =>
+          garbage ? (bits[i] as BitSet).complement() : (bits[i] as BitSet),
+        ),
+      },
+      state,
+    );
     if (!outcome.done)
       return this.#next(
         garbage
@@ -445,7 +450,7 @@ class GcSlice {
         if (swapped(git, cursor.gcOutput?.packId) || swapped(git, cursor.garbageOutput?.packId)) {
           git.leases.releaseHolder(GC_JOB_ID);
           await deleteRun(git, cursor.runId);
-          return { done: false, cursor: null, runAfterMs: this.policy.retryMs };
+          return { done: false, cursor: null, runAfterMs: this.policy.retryMs, progress: true };
         }
         return this.#restart(cursor);
       case "remark":
@@ -471,6 +476,7 @@ class GcSlice {
           done: false,
           cursor: null,
           runAfterMs: Math.max(0, result.nextAt - git.context.now()),
+          progress: true,
         };
       }
     }
@@ -503,13 +509,14 @@ class GcSlice {
     await deleteRun(this.git, cursor.runId);
   }
 
-  async #restart(cursor: GcCursor): Promise<SliceResult> {
+  /** Starts the run again: `progress` when it replaces a checkpoint that kept failing. */
+  async #restart(cursor: GcCursor, progress = false): Promise<SliceResult> {
     this.git.context.metrics.count("git.maintenance", { job: "gc", what: "restarts" }, 1);
     await this.#cleanup(cursor);
-    return { done: false, cursor: null, runAfterMs: 0 };
+    return { done: false, cursor: null, runAfterMs: 0, progress };
   }
 
   #next(cursor: GcCursor): SliceResult {
-    return { done: false, cursor: encodeJson(cursor), runAfterMs: 0 };
+    return { done: false, cursor: encodeJson(cursor), runAfterMs: 0, progress: true };
   }
 }

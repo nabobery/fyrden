@@ -1277,11 +1277,12 @@ export class RunEngine {
    * now stands; called after every write that may set or move it. While the
    * job has not failed, its time already falls no later than every other live
    * instance's deadline (it only moves earlier), so only `row`'s is added.
-   * After a failed slice its time is the retry's, so every live instance is read.
+   * After a thrown slice its time is the retry's, so every live instance is read.
    */
   ensureDeadline(row: InstanceRow): void {
     const job = this.host.jobs.get(RUN_JOB.deadlines);
-    const retrying = job?.state === "failed" || (job?.state === "queued" && job.attempts > 0);
+    // Only a thrown slice sets `lastError`: a slice lost with its lease reschedules nothing.
+    const retrying = job?.state === "failed" || (job?.state === "queued" && job.lastError !== null);
     const at = retrying ? this.#earliestDeadline() : this.deadlineOf(row)?.at;
     if (at !== undefined) this.host.jobs.ensure("run_deadlines", RUN_JOB.deadlines, { runAt: at });
   }

@@ -411,6 +411,7 @@ const DELETION_SLICE = {
   kind: "audit_archive",
   cursor: null,
   attempts: 0,
+  lastAttempt: false,
   claim: 0,
 } as const;
 

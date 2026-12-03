@@ -189,6 +189,8 @@ false.
 | `r2.class_b` | `bucket`, `op` | R2 Class B operations (reads) |
 | `do.request` | `class`, `method` | Calls to a Durable Object |
 | `do.rows_written` | `class`, `op` | Durable Object SQLite rows written (the billed unit) |
+| `jobs.exhausted` | `class`, `kind`, `outcome` (`failed`, `hook_failed`, `retry`) | A background job whose slices were cut short (their lease expired) 10 times in a row. `failed`: its cleanup ran and the job failed; `hook_failed`: the cleanup threw and runs again later; `retry`: the job has no cleanup and is queued again after the longest back-off (512 s) |
+| `jobs.claim_unsynced` | `class` | A job claim that could not be made durable before its slice; the slice did not run and the job is queued again |
 | `d1.query` | `db`, `op` | D1 statements |
 | `queue.send` | `queue` | Queue messages sent (an outbox drain sends one per batch of events) |
 | `http.request` | `route`, `method`, `status` | One per HTTP request |

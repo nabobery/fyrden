@@ -1,8 +1,4 @@
-import {
-  DEFAULT_JOB_POLICY,
-  type JobHandler,
-  type RepoGitStorage,
-} from "@fyrden/adapters-cloudflare/git";
+import type { JobHandler, RepoGitStorage } from "@fyrden/adapters-cloudflare/git";
 import type { Logger, Metrics } from "@fyrden/adapters-cloudflare/obs";
 import type { RepoRole } from "@fyrden/domain";
 import { FetchClientError, ProtocolError, SmartHttpClient } from "@fyrden/git-core";
@@ -190,13 +186,32 @@ export class RepoImports {
         try {
           next = await this.#step(record);
         } catch (error) {
-          // Retried by the job queue (a D1 or R2 hiccup); the last attempt ends the import.
-          if (job.attempts + 1 < DEFAULT_JOB_POLICY.maxAttempts) throw error;
+          // Retried by the job queue (a D1 or R2 hiccup); the last attempt in a row ends the import.
+          if (!job.lastAttempt) throw error;
           await this.#fail(record, error);
           return { done: true };
         }
         if (next.state === "committed" || next.state === "failed") return { done: true };
-        return { done: false, cursor: null, runAfterMs: next.retryMs ?? 0 };
+        // A step that moved the import on is progress; waiting (busy, indexing) is not.
+        return {
+          done: false,
+          cursor: null,
+          runAfterMs: next.retryMs ?? 0,
+          progress: next.state !== record.state,
+        };
+      },
+      // Its slices kept dying (each lease expired): end the import, unless it already ended.
+      exhausted: async (job) => {
+        const uploadId = job.jobId.slice("import:".length);
+        const record = await this.record();
+        if (!record || record.uploadId !== uploadId) return;
+        if (record.state === "committed" || record.state === "failed") return;
+        // The refs committed and the slice died before the record said so.
+        if (this.git.uploads.get(uploadId)?.state === "committed") {
+          await this.#save({ ...record, state: "committed" });
+          return;
+        }
+        await this.#fail(record, new ImportError(SLICES_LOST));
       },
     };
   }
@@ -390,6 +405,9 @@ export class RepoImports {
     if (!reportedAsIs(error)) this.log.warn("import failed", { uploadId: record.uploadId, error });
     await this.#abortMultipart(record.uploadId);
     await this.push.abort(record.uploadId);
+    // A newer import may have begun while the cleanup awaited: its record is not this one's to end.
+    const current = await this.record();
+    if (current && current.uploadId !== record.uploadId) return current;
     return this.#save({ ...record, state: "failed", error: message });
   }
 
@@ -412,6 +430,9 @@ export class RepoImports {
     return saved;
   }
 }
+
+/** The import's slices were cut short (the object reset) too many times in a row. */
+const SLICES_LOST = "the import stopped before finishing too many times in a row; start it again";
 
 /** The upload ended while the pack was being fetched (expired, or cancelled by another step). */
 const UPLOAD_NOT_OPEN =

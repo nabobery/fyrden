@@ -5,6 +5,7 @@ import {
   type JobHandler,
   type JobKind,
   JobQueue,
+  SliceLostError,
   type SliceResult,
 } from "@fyrden/adapters-cloudflare/git";
 import {
@@ -2592,9 +2593,34 @@ export class RunDO extends MigratingDO {
     if (run) await this.erase(run.repo_id);
   }
 
-  /** Records a fault on the attempt that exhausts a job, and clears its faults when it succeeds. */
+  /**
+   * Records a fault on the attempt that exhausts a job (its last thrown
+   * attempt in a row, or its slices lost too often in a row), and clears
+   * its faults when it succeeds.
+   */
   #marked(kind: JobKind, handler: JobHandler): JobHandler {
+    const fault = (job: Job, message: string) =>
+      this.#current(job, () => {
+        const now = this.context.now();
+        this.engine.exec(
+          `INSERT INTO run_faults (kind, job_id, error, first_at, last_at, count)
+           VALUES (?, ?, ?, ?, ?, 1)
+           ON CONFLICT (kind, job_id) DO UPDATE SET error = excluded.error,
+             last_at = excluded.last_at, count = count + 1, resolved_at = NULL`,
+          kind,
+          job.jobId,
+          message.slice(0, 1000),
+          now,
+          now,
+        );
+        this.jobs.ensure("run_sweep", RUN_JOB.sweep, { runAt: now + this.policy.sweepMs });
+        this.#log.warn("run job exhausted its attempts", { kind, error: message });
+      });
     return {
+      exhausted: async (job: Job) => {
+        fault(job, new SliceLostError(job.attempts).message);
+        await handler.exhausted?.(job);
+      },
       runSlice: async (job: Job) => {
         try {
           const result = await handler.runSlice(job);
@@ -2613,23 +2639,7 @@ export class RunDO extends MigratingDO {
             await this.#repositoryGone();
             return { done: true };
           }
-          if (job.attempts + 1 >= jobPolicy(this.env).maxAttempts)
-            this.#current(job, () => {
-              const now = this.context.now();
-              this.engine.exec(
-                `INSERT INTO run_faults (kind, job_id, error, first_at, last_at, count)
-                 VALUES (?, ?, ?, ?, ?, 1)
-                 ON CONFLICT (kind, job_id) DO UPDATE SET error = excluded.error,
-                   last_at = excluded.last_at, count = count + 1, resolved_at = NULL`,
-                kind,
-                job.jobId,
-                message.slice(0, 1000),
-                now,
-                now,
-              );
-              this.jobs.ensure("run_sweep", RUN_JOB.sweep, { runAt: now + this.policy.sweepMs });
-              this.#log.warn("run job exhausted its attempts", { kind, error: message });
-            });
+          if (job.lastAttempt) fault(job, message);
           throw error;
         }
       },
@@ -2652,7 +2662,10 @@ export class RunDO extends MigratingDO {
       run_advance: {
         runSlice: async () => {
           const { more } = this.#tx(() => this.engine.step());
-          return more ? { done: false, cursor: null, endInvocation: true } : { done: true };
+          // Each step commits in its transaction: progress.
+          return more
+            ? { done: false, cursor: null, endInvocation: true, progress: true }
+            : { done: true };
         },
       },
       run_deadlines: {

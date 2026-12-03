@@ -49,6 +49,7 @@ const job = (cursor: Uint8Array | null = null) => ({
   kind: "blame_prune" as const,
   cursor,
   attempts: 0,
+  lastAttempt: false,
   claim: 1,
 });
 
