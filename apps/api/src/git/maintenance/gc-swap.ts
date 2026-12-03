@@ -250,9 +250,16 @@ async function prepare(
   const dropBorrowed: PackId[] = [];
   const rescueBorrowed: PackId[] = [];
   let reflogOnly = false;
-  // A borrowed pack stays in the view, or comes back, while anything in its unit is reached.
-  const units = sourceUnits(git, cursor.sources, () => true);
-  const reached = (i: number) => (units.get(i) ?? [i]).some((j) => (bits[j] as BitSet).count() > 0);
+  const units = sourceUnits(git, cursor.sources);
+  const splitIndexes = new Set(cursor.splitSources ?? []);
+  // A borrowed pack stays in the view, or comes back, while a pack of its unit that is not
+  // split is reached or is an own live pack (the decision leaves such a unit unsplit).
+  const reached = (i: number) =>
+    (units.get(i) ?? [i]).some((j) => {
+      const mate = cursor.sources[j] as GcCursor["sources"][number];
+      if (splitIndexes.has(j)) return false;
+      return (bits[j] as BitSet).count() > 0 || (!mate.borrowed && !mate.garbage);
+    });
   cursor.sources.forEach((source, i) => {
     const all = bits[i] as BitSet;
     const fromRefs = refs[i] as BitSet;
