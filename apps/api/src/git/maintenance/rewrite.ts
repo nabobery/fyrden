@@ -48,8 +48,8 @@ import {
  * a run survives a rollback. That format's plan keeps a whole copy over a
  * stored delta; an output kept to one slice keeps stored deltas instead
  * (its sources hold at most `sliceObjects` entries, and one that still
- * does not finish in its slice is given up and written again with
- * checkpoints).
+ * does not finish in its slice is given up for a resumable output, saved
+ * before the slice ends).
  */
 
 export interface RewriteSpec {
@@ -153,7 +153,7 @@ export async function rewriteSlice(
       ({ upload, compaction } = await begin(entries > policy.sliceObjects));
       seq = 0;
     } else if (git.registry.get(state.packId)?.state === "discarded") {
-      // An output given up (below) to be written again with checkpoints.
+      // A restart (below) whose slice was lost before its cursor was saved.
       releaseOutputLease(git, state);
       ({ upload, compaction } = await begin(true));
       seq = 0;
@@ -207,12 +207,15 @@ export async function rewriteSlice(
     }
     if (!done && !compaction.resumable) {
       // Not finished in one slice, and its plan cannot be saved: the output
-      // is given up, and the next slice writes it again with checkpoints.
-      const { state: uploadState } = upload.save();
+      // is given up for a resumable one, checkpointed below before anything
+      // is copied, so the cursor names a checkpoint either release reads.
       compaction.release();
       compaction = undefined;
       await upload.abort();
-      return { done: false, state: { packId: upload.packId, upload: uploadState, seq, leaseId } };
+      releaseOutputLease(git, { leaseId });
+      ({ upload, compaction } = await begin(true));
+      seq = 0;
+      leaseId = holdLease(context, upload.packId, null);
     }
     if (!done) {
       const checkpoint = await compaction.checkpoint();

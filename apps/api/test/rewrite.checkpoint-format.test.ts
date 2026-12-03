@@ -14,7 +14,7 @@ import { testPolicy } from "./helpers/maintenance.js";
 import { inRepo, newRepo } from "./helpers/repo-git.js";
 
 describe("rewrite checkpoints", () => {
-  it("gives up an output that keeps deltas and does not finish, then saves version 1 checkpoints", async () => {
+  it("gives up an output that keeps deltas and does not finish, saving a version 1 replacement in the same slice", async () => {
     const blobs = Array.from({ length: 300 }, (_, i) => encoder.encode(`blob ${i}\n`));
     const { stub } = await newRepo();
     const result = await inRepo(stub, async ({ git }) => {
@@ -44,36 +44,49 @@ describe("rewrite checkpoints", () => {
         );
       const first = await slice(undefined);
       if (first.done) throw new Error("the first slice finished");
-      const givenUp = git.registry.get(first.state.packId)?.state;
-      const second = await slice(first.state);
-      if (second.done) throw new Error("the second slice finished");
+      // The cursor names a resumable replacement with a saved checkpoint
+      // (nothing copied yet), which either release can continue.
+      const discarded = git.context.storage.sql
+        .exec<{ n: number }>("SELECT COUNT(*) AS n FROM packs WHERE state = 'discarded'")
+        .toArray()[0]?.n;
+      const replacement = git.registry.get(first.state.packId)?.state;
       const saved = await getScratch(
         git,
         runId,
-        `rw-${second.state.packId.toLowerCase()}-${second.state.seq}`,
+        `rw-${first.state.packId.toLowerCase()}-${first.state.seq}`,
         { calls: 0 },
       );
       // Tail length (4), the upload's tail, then "FPCC", its version, the
-      // source count (2), one source (34), then "FPWC" and its version.
+      // source count (2), one source (34), then "FPWC", its version, flags
+      // (1), object count (4) and entries written (4).
       const at = 4 + new DataView(saved.buffer, saved.byteOffset).getUint32(0);
-      const compaction = saved[at + 4];
-      const writer = saved[at + 7 + 34 + 4];
-      const third = await slice(second.state);
-      if (!third.done) throw new Error("the third slice did not finish");
-      const idx = await git.bucket.get(packObjectKey(git.networkId(), third.packId, "idx"));
-      return {
-        givenUp,
-        restartedAs: second.state.packId !== first.state.packId,
-        compaction,
-        writer,
-        count: PackIdx.parse(new Uint8Array(await (idx as R2ObjectBody).arrayBuffer())).count,
+      const writerAt = at + 7 + 34;
+      const checkpoint = {
+        compaction: saved[at + 4],
+        writer: saved[writerAt + 4],
+        written: new DataView(saved.buffer, saved.byteOffset).getUint32(writerAt + 10),
       };
+      let state: RewriteState = first.state;
+      for (let n = 0; n < 5; n++) {
+        const next = await slice(state);
+        if (!next.done) {
+          state = next.state;
+          continue;
+        }
+        const idx = await git.bucket.get(packObjectKey(git.networkId(), next.packId, "idx"));
+        return {
+          discarded,
+          replacement,
+          checkpoint,
+          count: PackIdx.parse(new Uint8Array(await (idx as R2ObjectBody).arrayBuffer())).count,
+        };
+      }
+      throw new Error("the rewrite did not finish");
     });
     expect(result).toEqual({
-      givenUp: "discarded",
-      restartedAs: true,
-      compaction: 1,
-      writer: 1,
+      discarded: 1,
+      replacement: "pending",
+      checkpoint: { compaction: 1, writer: 1, written: 0 },
       count: 300,
     });
   });
