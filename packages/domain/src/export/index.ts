@@ -6,6 +6,7 @@ export {
   type ImportVerdict,
   judgeImportEligibility,
   type MeasuredReason as ImportMeasuredReason,
+  type MeasuredReasonCode as ImportMeasuredReasonCode,
   REPO_REASON_CODES as IMPORT_REPO_REASON_CODES,
   type RecordedEligibility,
   type RecordedPlan,

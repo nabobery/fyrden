@@ -49,10 +49,10 @@ export const REPO_REASON_CODES = [
   "validation_keys",
 ] as const;
 export type RepoReasonCode = (typeof REPO_REASON_CODES)[number];
-export type ImportReasonCode = RepoReasonCode | "rows_written";
+export type MeasuredReasonCode = RepoReasonCode | "rows_written";
 
 export interface MeasuredReason {
-  readonly code: ImportReasonCode;
+  readonly code: MeasuredReasonCode;
   /** The repository over its limit; null for the archive as a whole. */
   readonly repo: string | null;
   readonly measured: number;
@@ -72,6 +72,7 @@ export interface ImportSumRefusal {
 }
 
 export type ImportReason = MeasuredReason | ImportSumRefusal;
+export type ImportReasonCode = ImportReason["code"];
 
 export type ImportVerdict =
   | { readonly eligible: true }
