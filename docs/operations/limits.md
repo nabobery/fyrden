@@ -368,13 +368,59 @@ already queued ends without running. Retiring packs and pruning the reflog
 go on. A collection a pull import asked for is kept until a run of the
 collection begins: while stopped it waits, and a run queued for it that the
 stop ends before it begins leaves it in place, so it is queued again once
-the stop is cleared. A run that began takes the request: if a stop then ends
-that run, the request is gone, and the borrowed packs wait for the next
-collection. The stop lasts until that failed job is queued again
-(`JobQueue.restart`); no API does that in this version. A job queued before
-the stop gives up its saved run. A release from before the stop ignores it,
-and clears it when it requeues the failed job: a commit requeues a failed
-repack or reachability check, a non-fast-forward commit a failed collection.
+the stop is cleared. A run that began takes the request; clearing the stop
+schedules a collection (after the usual 10-minute collection delay, or at
+once when the collection was the stopped job), which answers a request a
+stopped run took. A job queued before the stop gives up its saved run. Every
+scratch object of a run this release started is read, written and deleted
+under the network the run began in, so such a run across detaches leaves
+none behind. A release from before the stop ignores it, and clears it when it
+requeues the failed job: a commit requeues a failed repack or reachability
+check, a non-fast-forward commit a failed collection.
+
+The stop starts a retire pass at once, and the retire job repairs what it
+can before it retires anything. It reads the object ids the stop's error
+names (an error shows up to three) that no live pack holds, and looks each
+up in packs that are no longer live but whose bytes are still kept
+(`garbage`, `superseded` or `condemned`; up to 100 of them, newest first).
+It reads the object there, checks that its bytes hash to its id, and writes
+it whole into a new live pack. A copy joins each pack unit that still has a
+live pack and whose packs hold the object (a thin pack and its completion
+pack, say), so every thin pack that may need it keeps it. No pack that left
+the live set becomes live again. The stopped job is then queued again
+(`JobQueue.restart`), which clears the stop; if it stops again on another
+missing object (another base of the same thin pack, say), the repair runs
+again. The retire job never deletes or releases a condemned pack whose pack
+unit still has a live pack, whatever its age: a live thin pack may need its
+bases from it. It retires such a pack once no pack of its unit is live
+(after a repack combined the thin pack, say); a unit whose live pack is
+never rewritten keeps such packs, and their claims on the network's packs,
+indefinitely. The repair still searches only the 100 newest kept packs, so
+a held pack older than those is not found. While a repair waits (an R2
+error, retried within 10 minutes), the retire job deletes and releases no
+condemned pack at all. A kept pack whose `.idx` does not parse is skipped;
+one whose `.idx` cannot be read for now (an R2 error) makes the repair wait. An object stored only as a delta whose base is in another kept
+pack, not live, is not found readable. Bytes stay readable for about a day in a
+garbage pack and up to 30 days in a condemned one (longer while its unit
+has a live pack), so a repair is possible only within that time.
+
+A stop the repair cannot mend stays: its error names no object, an object is
+in no such pack (or past the 100 read), its bytes fail the check, the
+repository has more than 50 live packs, or the stop is a live entry whose
+bytes fail their check (`corrupt-source`), which a copy of a missing object
+cannot mend. One error log line (`maintenance
+stays stopped: damaged storage cannot be repaired`) and a `git.maintenance`
+point (`job`: `repair`, `what`: `unrepairable`) report it once, and
+`last_error` gains `; not repairable:` and the reason; the repair does not
+try it again, and condemned packs are retired as usual. Objects the repair
+found are written live even then. No API clears such a stop in this
+version.
+
+A collection deciding pack by pack (releases before units were collected
+whole) puts a repaired base that no ref reaches back into garbage when it
+runs before a repack combines the base's pack with the thin pack, and the
+thin pack loses its base again. The repair then runs again on the next
+stop. Repair relies on collection keeping pack units whole.
 
 ## Chunked upload sessions
 

@@ -107,6 +107,35 @@ describe("pack retire job", () => {
     expect(await exists(packObjectKey(networkId, live, "pack"))).toBe(true);
   });
 
+  it("keeps a condemned pack past its retention while its unit has a live pack, without passing again for it", async () => {
+    const { stub, networkId } = await newProbe();
+    const clock: Clock = { now: Date.now() };
+    await inProbe(stub, async (probe) => {
+      const git = clocked(probe, clock);
+      const unit = "unit-1";
+      const thin = await packIn(git, "live");
+      const completion = await packIn(git, "superseded", "completion");
+      const alone = await packIn(git, "superseded");
+      for (const packId of [thin, completion])
+        git.context.storage.sql
+          .exec("UPDATE packs SET unit_id = ? WHERE pack_id = ?", unit, packId)
+          .toArray();
+      clock.now += 31 * DAY;
+      await retire(git);
+      // A thin pack of the unit may still need the completion pack's objects as delta bases.
+      expect(state(git, completion)).toBe("condemned");
+      expect(await exists(packObjectKey(networkId, completion, "pack"))).toBe(true);
+      expect(state(git, alone)).toBeUndefined();
+      expect(git.jobs.get(RETIRE_JOB_ID)?.state).toBe("done");
+      // Once the unit has no live pack, the next pass retires it as usual.
+      git.registry.transition(thin, ["live"], "superseded");
+      await retire(git);
+      await retire(git);
+      expect(state(git, completion)).toBeUndefined();
+      expect(state(git, thin)).toBe("condemned");
+    });
+  });
+
   it("deletes a materialised fetch object an hour after its last lease, never while leased", async () => {
     const { stub, networkId } = await newProbe();
     const clock: Clock = { now: Date.now() };

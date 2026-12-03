@@ -7,7 +7,9 @@ import { fromHex } from "./git-oracle.js";
 /**
  * History: c1 -> c2 -> c3 on main, tag v1 (annotated) -> c2, c4 on a side
  * branch from c1; `lone` (child of c2) whose tree is only in
- * packLoneWithTree, and `child` of `lone`.
+ * packLoneWithTree, and `child` of `lone`; `orphan` (a root commit) and its
+ * child `orphanChild`, unrelated to main; `wide` (child of c2) and the root
+ * commit `twoBases`.
  */
 export interface PushFixtures {
   readonly c1: string;
@@ -33,6 +35,27 @@ export interface PushFixtures {
   readonly packChildWithoutParent: string;
   /** A pack with no objects (what git sends when the remote has everything). */
   readonly packEmpty: string;
+  /** A root commit (no parent) whose only file is c1's a.txt with a line more. */
+  readonly orphan: string;
+  readonly orphanTree: string;
+  readonly orphanBlob: string;
+  readonly orphanChild: string;
+  /** `orphan` thin against c2 (not an ancestor): its blob a delta on c1's a.txt. */
+  readonly packOrphanThinOnC2: string;
+  /** `orphanChild` and `orphan`, thin against c2 the same way. */
+  readonly packOrphanChildThinOnC2: string;
+  /** c1's a.txt. */
+  readonly aBlob: string;
+  /** A child of c2 adding d.txt. */
+  readonly wide: string;
+  readonly wideDetail: string;
+  /** A root commit changing both a.txt and d.txt of `wide` by a line. */
+  readonly twoBases: string;
+  readonly twoBasesTree: string;
+  readonly twoBasesDetail: string;
+  readonly packWideOnC2: string;
+  /** `twoBases` thin against `wide`: its blobs deltas on c1's a.txt and on `wideDetail`. */
+  readonly packTwoBasesThinOnWide: string;
 }
 
 declare module "vitest" {

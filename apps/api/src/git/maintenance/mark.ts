@@ -16,6 +16,7 @@ import {
   LoadedPacks,
   openReader,
   putScratch,
+  type ScratchRun,
 } from "./storage.js";
 
 /*
@@ -28,7 +29,7 @@ import {
 export interface MarkContext {
   readonly git: RepoGitStorage;
   readonly policy: MaintenancePolicy;
-  readonly runId: string;
+  readonly run: ScratchRun;
   readonly counter: CallCounter;
   readonly blocks?: BlockCache;
   readonly deadline: number;
@@ -98,7 +99,7 @@ export class MarkSession {
           ? ObjectMark.start(markOptions)
           : ObjectMark.resume(
               markOptions,
-              await getScratch(git, context.runId, options.from, counter),
+              await getScratch(git, context.run, options.from, counter),
             );
       return new MarkSession(context, loaded, readerPacks, reader, mark);
     } catch (error) {
@@ -139,7 +140,7 @@ export class MarkSession {
   async save(name: string): Promise<void> {
     await putScratch(
       this.#context.git,
-      this.#context.runId,
+      this.#context.run,
       name,
       this.#mark.checkpoint(),
       this.#context.counter,
@@ -152,7 +153,7 @@ export class MarkSession {
    * cursor's own checkpoint, never further).
    */
   async dropCheckpoint(name: string | undefined): Promise<void> {
-    if (name !== undefined) await deleteScratch(this.#context.git, this.#context.runId, [name]);
+    if (name !== undefined) await deleteScratch(this.#context.git, this.#context.run, [name]);
   }
 
   release(): void {

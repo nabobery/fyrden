@@ -1,4 +1,8 @@
-import { FinalJobError, type RepoGitStorage } from "@fyrden/adapters-cloudflare/git";
+import {
+  FinalJobError,
+  type RepoGitStorage,
+  schedulePackRetire,
+} from "@fyrden/adapters-cloudflare/git";
 import type { Logger } from "@fyrden/adapters-cloudflare/obs";
 import {
   MissingObjectError,
@@ -15,7 +19,7 @@ import { LoadedPacks } from "./storage.js";
  * live pack holds. Retrying reads the same bytes, and starting the run again reads
  * them too, so the job ends `failed` at once and the repository's repack,
  * collection and reachability check stop (see `maintenanceStopped`) until
- * the stop is cleared.
+ * the stop is cleared, which a repair does (`repair.ts`).
  */
 
 /** The start of a job's `last_error` when it stopped on damaged storage. */
@@ -104,6 +108,8 @@ export async function stopOnDamage(
     error: message,
   });
   git.context.metrics.count("git.maintenance", { job: site.job, what: "damaged" }, 1);
+  // The retire job repairs what it can (`repair.ts`), at once.
+  schedulePackRetire(git.jobs, git.context.now());
   try {
     await cleanup();
   } catch (cleanupError) {
