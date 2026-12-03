@@ -502,9 +502,11 @@ export class RepoArchiveValidator {
       this.#report("inconsistent", `${this.#assetBytes} asset bytes`, ["assets", "bytes"]);
     if (this.#errors.length > 0) return { ok: false, errors: [...this.#errors] };
     const mustHave = [...this.#present].sort();
-    const historical = [...this.#historical].filter((oid) => !this.#present.has(oid)).sort();
+    const historical: string[] = [];
+    for (const oid of this.#historical) if (!this.#present.has(oid)) historical.push(oid);
+    historical.sort();
     const missing = [...this.#missing];
-    // The result is built while the state is still held: both count at the peak.
+    // The result is built while the state is still held, with no other copy: both count at the peak.
     this.#measure(mustHave.length + historical.length + missing.length);
     return { ok: true, value: { mustHave, historical, missing } };
   }
