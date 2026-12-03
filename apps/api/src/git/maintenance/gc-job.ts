@@ -43,7 +43,8 @@ import {
  *    and its unreachable ones (into one `garbage` pack per run, so a
  *    rescued object's closure is in that pack or in live packs). A pack unit
  *    (a thin pack and its completion pack) is split whole, as its deltas name
- *    bases only the unit may hold. Objects of
+ *    bases only the unit may hold, and not at all while a pack of it is
+ *    borrowed (a pull import can adopt one pack of a unit and revive another). Objects of
  *    garbage packs found reachable again are copied into the `gc` pack and
  *    the garbage pack is touched. Borrowed packs are marked (so objects of
  *    own packs reached only through them are found) but never rewritten:
@@ -333,16 +334,16 @@ class GcSlice {
 
   #decide(cursor: GcCursor, bits: readonly BitSet[]): SliceResult {
     const marked = bits.map((b) => b.count());
-    const units = sourceUnits(this.git, cursor.sources, (i) => {
-      const source = cursor.sources[i] as GcCursor["sources"][number];
-      return !source.garbage && !source.borrowed;
-    });
+    const units = sourceUnits(this.git, cursor.sources, (i) => !cursor.sources[i]?.garbage);
     const split = new Set<number>();
     cursor.sources.forEach((source, i) => {
       // Borrowed packs are never rewritten; the swap decides whether they stay in the view.
       if (source.borrowed || source.garbage) return;
-      // A thin pack's deltas name bases in its completion pack: a unit is split whole.
-      if ((marked[i] as number) < source.count) for (const j of units.get(i) ?? [i]) split.add(j);
+      // A thin pack's deltas name bases in its completion pack: a unit is split whole, and
+      // not at all while a pack of it is borrowed.
+      const unit = units.get(i) ?? [i];
+      if (unit.some((j) => cursor.sources[j]?.borrowed)) return;
+      if ((marked[i] as number) < source.count) for (const j of unit) split.add(j);
     });
     const splitSources: number[] = [];
     const gcSources: number[] = [];
