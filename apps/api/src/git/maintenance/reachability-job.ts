@@ -12,7 +12,7 @@ import { newRunId } from "./ids.js";
 import { MarkSession, markName } from "./mark.js";
 import type { MaintenancePolicy } from "./policy.js";
 import { attemptCleanup, nextRestart, repeatedFailure, restartsOf } from "./restarts.js";
-import { decodeJson, deleteRunScratch, encodeJson } from "./storage.js";
+import { decodeJson, deleteRunScratch, encodeJson, scratchRun } from "./storage.js";
 
 /*
  * Flags packs all-reachable (every object reachable from the current refs),
@@ -197,7 +197,7 @@ function openSession(
     {
       git,
       policy,
-      runId: cursor.runId,
+      run: scratchRun(git, cursor),
       counter: { calls: 0 },
       ...(blocks ? { blocks } : {}),
       deadline: git.context.now() + policy.sliceMs,

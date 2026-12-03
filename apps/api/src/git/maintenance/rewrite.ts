@@ -29,6 +29,7 @@ import {
   LoadedPacks,
   openReader,
   putScratch,
+  type ScratchRun,
 } from "./storage.js";
 
 /*
@@ -82,8 +83,8 @@ export type RewriteOutcome =
 export interface RewriteContext {
   readonly git: RepoGitStorage;
   readonly policy: MaintenancePolicy;
-  /** The run's id: its scratch objects are under it. */
-  readonly runId: string;
+  /** The run: its scratch objects are under it. */
+  readonly run: ScratchRun;
   /** Holder of the output's lease (the job's id). */
   readonly holder: string;
   readonly counter: CallCounter;
@@ -154,21 +155,21 @@ export async function rewriteSlice(
       // its multipart abort may not have reached R2.
       await abortUpload(git, state);
       releaseOutputLease(git, state);
-      await deleteScratch(git, context.runId, [planName(state.packId)]);
+      await deleteScratch(git, context.run, [planName(state.packId)]);
       ({ upload, compaction } = await begin());
       seq = 0;
       leaseId = null;
     } else {
       const saved = await getScratch(
         git,
-        context.runId,
+        context.run,
         checkpointName(state.packId, state.seq),
         counter,
       );
       const { tail, checkpoint } = splitCheckpoint(saved);
       upload = ResumablePackUpload.resume(git, state.upload, tail);
       seq = state.seq;
-      const plan = await findScratch(git, context.runId, planName(state.packId), counter);
+      const plan = await findScratch(git, context.run, planName(state.packId), counter);
       try {
         compaction = await Compaction.resume(sources, checkpoint, {
           ...options(upload),
@@ -176,8 +177,7 @@ export async function rewriteSlice(
         });
         started = false;
         // The cursor has moved past the previous checkpoint: it is not needed again.
-        if (seq > 1)
-          await deleteScratch(git, context.runId, [checkpointName(state.packId, seq - 1)]);
+        if (seq > 1) await deleteScratch(git, context.run, [checkpointName(state.packId, seq - 1)]);
       } catch (error) {
         // A checkpoint this release cannot continue (of another version, or
         // one the previous release saved past a delta this release writes
@@ -188,7 +188,7 @@ export async function rewriteSlice(
         if (!(error instanceof PackWriteError && error.code === "bad-checkpoint")) throw error;
         await upload.abort();
         releaseOutputLease(git, state);
-        await deleteScratch(git, context.runId, [planName(state.packId)]);
+        await deleteScratch(git, context.run, [planName(state.packId)]);
         ({ upload, compaction } = await begin());
         seq = 0;
         leaseId = null;
@@ -214,19 +214,13 @@ export async function rewriteSlice(
     if (!done) {
       const checkpoint = await compaction.checkpoint();
       if (started)
-        await putScratch(
-          git,
-          context.runId,
-          planName(upload.packId),
-          compaction.savePlan(),
-          counter,
-        );
+        await putScratch(git, context.run, planName(upload.packId), compaction.savePlan(), counter);
       compaction.release();
       compaction = undefined;
       const { state: uploadState, tail } = upload.save();
       await putScratch(
         git,
-        context.runId,
+        context.run,
         checkpointName(upload.packId, seq + 1),
         joinCheckpoint(tail, checkpoint),
         counter,
@@ -260,7 +254,7 @@ export async function rewriteSlice(
         trailerSha: new Uint8Array(finished.checksum).buffer,
       });
       if (seq > 0)
-        await deleteScratch(git, context.runId, [
+        await deleteScratch(git, context.run, [
           checkpointName(upload.packId, seq),
           planName(upload.packId),
         ]);

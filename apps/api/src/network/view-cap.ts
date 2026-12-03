@@ -102,7 +102,7 @@ export async function compactBorrowedSlice(
     {
       git,
       policy,
-      runId,
+      run: { runId, networkId: git.networkId() },
       holder: "view-cap",
       counter: { calls: 0 },
       ...(blocks ? { blocks } : {}),

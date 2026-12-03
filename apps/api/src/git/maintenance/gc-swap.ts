@@ -102,7 +102,7 @@ async function swapOnce(
   const refsVersion = git.refStore.state().version;
   const sizes = cursor.sources.map((s) => s.count);
   const bits = decodeBitSets(
-    await getScratch(git, cursor.runId, plan.allBits, context.counter),
+    await getScratch(git, context.run, plan.allBits, context.counter),
     sizes,
   );
   renew();
@@ -115,7 +115,7 @@ async function swapOnce(
   }
   await hooks.afterCatchUp?.();
   const refs = decodeBitSets(
-    await getScratch(git, cursor.runId, plan.refsBits, context.counter),
+    await getScratch(git, context.run, plan.refsBits, context.counter),
     sizes,
   );
   renew();
@@ -207,13 +207,7 @@ async function catchUp(
     if (!(await session.run(policy.maxCatchUpObjects))) return "too-far";
     if (session.mark.marked === before) return undefined;
     await session.save(plan.nextMark);
-    await putScratch(
-      git,
-      plan.cursor.runId,
-      plan.allBits,
-      encodeBitSets(session.bits),
-      context.counter,
-    );
+    await putScratch(git, context.run, plan.allBits, encodeBitSets(session.bits), context.counter);
     return session.bits;
   } finally {
     session.release();
