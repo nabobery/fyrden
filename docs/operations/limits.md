@@ -348,7 +348,8 @@ scheduled time have no random part.
 
 A job whose tenth failed attempt in a row is a slice cut short is not run
 again. An import is marked failed with its cleanup (or committed, if its refs
-already were), and a CI run records a fault that its sweep retries. Other
+already were), and a CI run records a fault that its sweep retries (a run's deadlines job
+also runs again at once, since a deadline may already be due). Other
 jobs are queued again after 512 to 768 s from where they were. Collection, repack
 and the reachability mark discard a checkpoint after two failed attempts in a
 row on it and start that step again. Before each slice the job's claim is
