@@ -820,7 +820,6 @@ describe("a slow or stalled source", () => {
   });
 });
 
-/** `bytes`, `times` times over. */
 describe("an import that keeps failing", () => {
   /** Leaves the import's job as a run that died on its last allowed attempt, its lease over. */
   function loseLastSlice(target: PushTarget) {
@@ -870,6 +869,29 @@ describe("an import that keeps failing", () => {
     expect((await repoState(target)).refs).toEqual(cx.source.refs);
   });
 
+  it("leaves an import its cut-short runner ended while the cleanup ran", async () => {
+    const target = await pushTarget();
+    const seen: string[] = [];
+    await useNetwork(target, replay(cx.source.exchanges, seen));
+    expect((await call(target, "POST", { url: SOURCE })).status).toBe(201);
+    await loseLastSlice(target);
+    // The runner whose lease expired is still going: it ends the import while the cleanup aborts the upload.
+    const abort = await inRepo(target.repo.stub, (repo) => {
+      const { ctx } = repo as unknown as { ctx: DurableObjectState };
+      return vi.spyOn(RepoPush.prototype, "abort").mockImplementation(async () => {
+        const record = await repo.importRecord();
+        await ctx.storage.put("git-import", { ...record, state: "committed" });
+      });
+    });
+    try {
+      await runDurableObjectAlarm(target.repo.stub);
+    } finally {
+      abort.mockRestore();
+    }
+    expect(await target.repo.stub.importRecord()).toMatchObject({ state: "committed" });
+    expect((await target.repo.stub.importRecord())?.error).toBeUndefined();
+  });
+
   it("keeps an import that already ended as it is", async () => {
     const target = await pushTarget();
     await useNetwork(target, replay(cx.source.exchanges, []));
@@ -905,6 +927,7 @@ describe("an import that keeps failing", () => {
   });
 });
 
+/** `bytes`, `times` times over. */
 function repeated(bytes: Uint8Array, times: number): Uint8Array {
   const out = new Uint8Array(bytes.length * times);
   for (let i = 0; i < times; i++) out.set(bytes, i * bytes.length);

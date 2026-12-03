@@ -149,7 +149,7 @@ describe("JobQueue and the reflog prune job", () => {
       }
       return { attempts, state: jobs.get(jobId)?.state };
     });
-    expect(result.attempts).toEqual([1, 2, 2, 2]);
+    expect(result.attempts).toEqual([1, 2, 3, 3]);
     expect(result.state).toBe("failed");
   });
 
@@ -990,7 +990,7 @@ describe("consecutive failures", () => {
     });
     expect(result.slices).toBe(5);
     expect(result.last).toEqual([false, false, false, true, true]);
-    expect(result.row).toMatchObject({ state: "failed", attempts: 2, last_error: "D1 hiccup" });
+    expect(result.row).toMatchObject({ state: "failed", attempts: 3, last_error: "D1 hiccup" });
   });
 
   it("counts an expired-lease takeover once, in runDue and in runJob", async () => {
@@ -1204,12 +1204,22 @@ describe("consecutive failures", () => {
       events.length = 0;
       const second = jobs.enqueue("archive");
       const failed = await jobs.runJob(second, handler, memory(), clock.now + 1);
-      return { ordered, failed, sliced: events.includes("slice"), row: row(context, second) };
+      return {
+        ordered,
+        failed,
+        sliced: events.includes("slice"),
+        row: row(context, second),
+        now: clock.now,
+      };
     });
     expect(result.ordered.slice(0, 3)).toEqual([`alarm ${policy.leaseMs}`, "durable", "slice"]);
     expect(result.failed).toEqual({ slices: 0, state: "busy" });
     expect(result.sliced).toBe(false);
-    expect(result.row).toMatchObject({ state: "queued", attempts: 0 });
+    expect(result.row).toMatchObject({
+      state: "queued",
+      attempts: 0,
+      next_run_at: result.now + policy.memoryRetryMs,
+    });
   });
 
   it("runs nothing for a claim restarted while it waited to be durable", async () => {

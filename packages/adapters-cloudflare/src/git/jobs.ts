@@ -124,8 +124,8 @@ export interface JobHandler {
   /** Runs one bounded slice. Throwing counts as a failed attempt. */
   runSlice(job: Job): Promise<SliceResult>;
   /**
-   * The job's terminal cleanup when its slices were lost with their lease
-   * `maxAttempts` times in a row: called instead of the slice, under the
+   * The job's terminal cleanup when a slice lost with its lease brings its
+   * failed attempts in a row to `maxAttempts`: called instead of the slice, under the
    * job's claim but outside the slice (an `ensure` it makes is recorded),
    * then the job is marked failed. If it throws, the job is queued again and
    * the next run calls it again, never the slice. Without it, such a job is
@@ -135,11 +135,11 @@ export interface JobHandler {
   exhausted?(job: Job): Promise<void>;
 }
 
-/** Why a job's slices stopped: each was lost with its lease (the object reset, say). */
+/** Why a job stopped: failed attempts in a row, the last a slice lost with its lease (the object reset, say). */
 export class SliceLostError extends Error {
   override name = "SliceLostError";
   constructor(attempts: number) {
-    super(`its last ${attempts} slices did not finish (each lease expired)`);
+    super(`${attempts} failed attempts in a row, the last cut short (its lease expired)`);
   }
 }
 
@@ -556,7 +556,7 @@ export class JobQueue {
    * asked to end the invocation (what it spent is the invocation's whoever
    * holds the job now); "unsynced" when the claim could not be made durable
    * (nothing runs; the job is queued again, or else its claim expires). A job
-   * whose slices were lost `maxAttempts` times in a row runs its handler's
+   * taken over at `maxAttempts` failed attempts in a row runs its handler's
    * `exhausted` instead of the slice.
    */
   async #runClaimed(
@@ -565,7 +565,7 @@ export class JobQueue {
     reservation: MemoryReservation | undefined,
   ): Promise<Ran> {
     try {
-      // The claim's lease is now a pending time: a reset from here on leaves an alarm.
+      // A reset from here on leaves an alarm for the claim's lease.
       this.rearm();
       try {
         await this.durable();
@@ -573,7 +573,7 @@ export class JobQueue {
         this.context.metrics.count("jobs.claim_unsynced", { class: this.context.doClass }, 1);
         // The slice never started: queued again as it was claimed, if the storage takes the write.
         try {
-          this.#update(job, undefined, job.attempts, 0, KEEP_ERROR);
+          this.#update(job, undefined, job.attempts, this.policy.memoryRetryMs, KEEP_ERROR);
         } catch {}
         return "unsynced";
       }
@@ -595,7 +595,7 @@ export class JobQueue {
         const { result } = outcome;
         ending = result.endInvocation === true;
         recorded = result.done
-          ? this.#finish(job, "done", null)
+          ? this.#finish(job, "done", null, 0)
           : this.#update(
               job,
               result.cursor,
@@ -609,7 +609,7 @@ export class JobQueue {
         const message = error instanceof Error ? error.message : String(error);
         recorded =
           attempts >= this.policy.maxAttempts
-            ? this.#finish(job, "failed", message)
+            ? this.#finish(job, "failed", message, attempts)
             : // The cursor stays as it is: the one the slice started from, or its checkpoint.
               this.#update(job, undefined, attempts, this.#retryDelay(attempts), message);
       }
@@ -621,14 +621,14 @@ export class JobQueue {
   }
 
   /**
-   * Ends a job whose slices were lost `maxAttempts` times in a row: its
+   * Ends a job taken over at `maxAttempts` failed attempts in a row: its
    * handler's `exhausted`, then failed (queued again for the next run to
    * call it again if it throws); without one, queued again after the longest
    * back-off from its stored cursor, its count of failures cleared.
    */
   async #exhaust(job: Job, handler: JobHandler): Promise<Ran> {
     const backoff = this.#retryDelay(this.policy.maxAttempts);
-    let outcome: "failed" | "retry" | "hook_failed";
+    let outcome: "cleaned" | "retry" | "hook_failed";
     let recorded: boolean;
     if (!handler.exhausted) {
       outcome = "retry";
@@ -640,9 +640,9 @@ export class JobQueue {
       } catch {
         cleaned = false;
       }
-      outcome = cleaned ? "failed" : "hook_failed";
+      outcome = cleaned ? "cleaned" : "hook_failed";
       recorded = cleaned
-        ? this.#finish(job, "failed", KEEP_ERROR)
+        ? this.#finish(job, "failed", KEEP_ERROR, job.attempts)
         : this.#update(job, undefined, job.attempts, backoff, KEEP_ERROR);
     }
     if (!recorded) return "taken-over";
@@ -654,7 +654,6 @@ export class JobQueue {
     return "ran";
   }
 
-  /** Whether `job`'s claim is still the job's. */
   #owns(job: Job): boolean {
     return (
       rows(
@@ -854,12 +853,12 @@ export class JobQueue {
    * Ends the job under its claim, or queues it again from no cursor when it
    * was asked for while it ran; false when the claim is no longer the job's.
    */
-  #finish(job: Job, state: "done" | "failed", error: LastError): boolean {
+  #finish(job: Job, state: "done" | "failed", error: LastError, attempts: number): boolean {
     const written = run(
       this.context.storage,
       `UPDATE jobs SET state = CASE WHEN next_run_at < ?1 THEN 'queued' ELSE ?2 END,
          cursor = CASE WHEN next_run_at < ?1 THEN NULL ELSE cursor END,
-         attempts = CASE WHEN next_run_at < ?1 OR ?2 = 'done' THEN 0 ELSE attempts END,
+         attempts = CASE WHEN next_run_at < ?1 THEN 0 ELSE ?8 END,
          lease_expires_at = NULL, last_error = CASE WHEN ?7 THEN last_error ELSE ?3 END,
          updated_at = ?4
        WHERE job_id = ?5 AND state = 'running' AND claim = ?6`,
@@ -870,6 +869,7 @@ export class JobQueue {
       job.jobId,
       job.claim,
       error === KEEP_ERROR ? 1 : 0,
+      attempts,
     );
     countRowsWritten(this.context, "jobs.finish", written);
     return written > 0;

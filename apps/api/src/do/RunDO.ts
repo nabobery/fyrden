@@ -2663,7 +2663,6 @@ export class RunDO extends MigratingDO {
       run_advance: {
         runSlice: async () => {
           const { more } = this.#tx(() => this.engine.step());
-          // Each step commits in its transaction: progress.
           return more
             ? { done: false, cursor: null, endInvocation: true, progress: true }
             : { done: true };
@@ -2671,14 +2670,28 @@ export class RunDO extends MigratingDO {
       },
       run_deadlines: {
         runSlice: async () => {
-          const next = this.#tx(() => {
+          const { next, applied } = this.#tx(() => {
             const expiry = this.#expireApproval();
             const due = this.engine.applyDeadlines();
-            return expiry === undefined || (due !== undefined && due < expiry) ? due : expiry;
+            const next =
+              expiry === undefined || (due.next !== undefined && due.next < expiry)
+                ? due.next
+                : expiry;
+            return { next, applied: due.applied };
           });
           return next === undefined
             ? { done: true }
-            : { done: false, cursor: null, runAfterMs: Math.max(0, next - this.context.now()) };
+            : {
+                done: false,
+                cursor: null,
+                runAfterMs: Math.max(0, next - this.context.now()),
+                progress: applied > 0,
+              };
+        },
+        // Its slices kept dying: another pass at once, since a deadline may already be due
+        // (one asked for meanwhile could be later).
+        exhausted: async () => {
+          this.jobs.ensure("run_deadlines", RUN_JOB.deadlines, { runAt: this.context.now() });
         },
       },
       run_checks: { runSlice: (job) => this.#tellRepository(job) },

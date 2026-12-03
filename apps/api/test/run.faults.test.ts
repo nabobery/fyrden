@@ -250,7 +250,7 @@ describe("work whose slices are lost again and again", () => {
     expect((await runStub(runId).get())?.faults).toEqual([
       expect.objectContaining({
         kind: "run_checks",
-        error: expect.stringContaining("did not finish"),
+        error: expect.stringContaining("cut short"),
         count: 1,
       }),
     ]);
@@ -264,6 +264,28 @@ describe("work whose slices are lost again and again", () => {
     await loseSlices(runId, RUN_JOB.sweep);
     await advance(runId, 2_000);
     expect(await inRun(runId, (r) => r.jobs.get(RUN_JOB.sweep)?.state)).toBe("queued");
+    expect((await runStub(runId).get())?.faults).toEqual([
+      expect.objectContaining({ kind: "run_sweep" }),
+    ]);
+    // The sweep runs again, succeeds, and clears its own fault.
+    await advance(runId, 31 * MIN);
+    expect((await runStub(runId).get())?.faults).toEqual([]);
+  });
+
+  it("asks for a deadline pass at once when the deadlines job's slices are the ones lost", async () => {
+    const f = await repoWithCommit();
+    const runId = await started(f, one);
+    await inRun(runId, (r) =>
+      r.jobs.ensure("run_deadlines", RUN_JOB.deadlines, { runAt: Number.MAX_SAFE_INTEGER }),
+    );
+    await loseSlices(runId, RUN_JOB.deadlines);
+    await advance(runId, 2_000);
+    const after = await inRun(runId, (r) => ({
+      state: r.jobs.get(RUN_JOB.deadlines)?.state,
+      faults: r.engine.rows<{ kind: string }>("SELECT kind FROM run_faults").map((f) => f.kind),
+    }));
+    expect(after.state).not.toBe("failed");
+    expect(after.faults).toEqual(["run_deadlines"]);
   });
 });
 

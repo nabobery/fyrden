@@ -1296,14 +1296,18 @@ export class RunEngine {
     return earliest;
   }
 
-  /** Applies every deadline due now; returns when the next one falls, if any. */
-  applyDeadlines(): number | undefined {
+  /** Applies every deadline due now: how many, and when the next one falls, if any. */
+  applyDeadlines(): { applied: number; next: number | undefined } {
     const now = this.host.now();
+    let applied = 0;
     for (const row of this.liveInstances()) {
       const due = this.deadlineOf(row);
-      if (due && due.at <= now) this.applyInstance(row, due.event);
+      if (due && due.at <= now) {
+        this.applyInstance(row, due.event);
+        applied++;
+      }
     }
-    return this.#earliestDeadline();
+    return { applied, next: this.#earliestDeadline() };
   }
 
   // ---------------------------------------------------------------- outputs
