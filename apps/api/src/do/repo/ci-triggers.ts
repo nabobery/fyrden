@@ -1605,7 +1605,6 @@ class Evaluation {
   /** The trusted runs' variables, read once per evaluation (see `#variables`). */
   #vars: Readonly<Record<string, string>> | undefined;
   #retention: number | undefined;
-  /** The agent of the event's grant, read once per evaluation (null: none found). */
   #grantAgent: string | null | undefined;
 
   constructor(
@@ -2596,11 +2595,7 @@ class Evaluation {
     return this.#vars;
   }
 
-  /**
-   * The agent that acted for the event's actor: as recorded, else the
-   * agent of the grant it recorded. A fork's revision of a pull request
-   * carries the pusher's grant to this repository, not their act chain.
-   */
+  /** A fork's revision of a pull request carries the pusher's grant here, not their act chain. */
   async #agent(): Promise<string | undefined> {
     const facts = this.#facts<{ actor_agent?: string; actor_grant?: string | null }>();
     if (facts.actor_agent || !facts.actor_grant || !this.#row.actor_id) return facts.actor_agent;
