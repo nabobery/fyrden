@@ -47,11 +47,12 @@ import type { WindowReader } from "./window-reader.js";
  * never a kept copy, nor a base).
  *
  * A plan built without `keepDeltas` keeps the copies the release before
- * this one keeps, so a compaction checkpoint it saves is continued the same
- * way by either release: the first whole copy in output order, else the
- * first copy. Only duplicated entries' headers are read, and no chain is
- * cut (the compaction writes a delta whole when its base's kept copy is
- * another delta).
+ * this one keeps, in the same order, so a compaction checkpoint it saves is
+ * continued the same way by either release: the first whole copy in output
+ * order, else the first copy. Its deltas follow that release's rules (see
+ * compact.ts: a delta is written whole when its base's kept copy is another
+ * delta), and its chains are bounded the same way, a cut entry always
+ * written whole so the kept copies do not change.
  */
 
 /** Not written: another copy of the same object is. */
@@ -63,6 +64,8 @@ const FLAG_DELTA = 2;
 const FLAG_EXCLUDED = 4;
 /** A delta the plan cut from its chain: written whole. */
 const FLAG_FORCED_WHOLE = 8;
+/** A REF_DELTA (else an OFS_DELTA, when a delta). */
+const FLAG_REF = 16;
 /** Plan arrays per entry: order, rank, canonical, output index (4 each) and flags (1). */
 const PLAN_BYTES_PER_ENTRY = 17;
 /** While planning: base (4) and depth (1) per entry. */
@@ -156,16 +159,16 @@ export class CompactionPlan {
       plan.#sortByOffset();
       plan.#exclude();
       const groups = plan.#findDuplicates();
-      if (!keepDeltas) {
-        if (groups.length > 0) await plan.#readHeaders(reader, true);
-        for (const group of groups) plan.#keepFirstWhole(group);
-      } else if (total > 0) {
+      if (total > 0) {
         bound = await memory.reserve(total * BOUND_BYTES_PER_ENTRY);
         plan.#base = new Uint32Array(total);
         plan.#depth = new Uint8Array(total);
         await plan.#readHeaders(reader);
         plan.outIndex.fill(DROPPED);
-        for (const group of groups) plan.#keepOne(group);
+        for (const group of groups) {
+          if (keepDeltas) plan.#keepOne(group);
+          else plan.#keepFirstWhole(group);
+        }
         plan.#settleChains();
         plan.#boundDepth();
         for (let g = 0; g < total; g++)
@@ -234,7 +237,7 @@ export class CompactionPlan {
     return ((this.#flags[g] as number) & FLAG_DUPLICATED) !== 0;
   }
 
-  /** Whether entry `g` is a delta; without `keepDeltas`, known only for duplicated entries. */
+  /** Whether entry `g` is a delta. */
   isDelta(g: number): boolean {
     return ((this.#flags[g] as number) & FLAG_DELTA) !== 0;
   }
@@ -343,18 +346,13 @@ export class CompactionPlan {
     return groups;
   }
 
-  /**
-   * Reads entry headers (every one, or only duplicated entries'): which
-   * entries are deltas and, with `keepDeltas`, the entry holding each
-   * delta's base.
-   */
-  async #readHeaders(reader: WindowReader, onlyDuplicated = false): Promise<void> {
+  /** Reads every entry header: which entries are deltas, and the entry holding each delta's base. */
+  async #readHeaders(reader: WindowReader): Promise<void> {
     for (let s = 0; s < this.sources.length; s++) {
       const source = this.sources[s] as CompactionSource;
       const limit = source.packLength - PACK_TRAILER_BYTES;
       for (let r = this.firsts[s] as number; r < (this.firsts[s + 1] as number); r++) {
         const g = this.order[r] as number;
-        if (onlyDuplicated && !this.isDuplicated(g)) continue;
         const offset = this.offsetOf(g, s);
         const length = Math.min(MAX_HEADER_BYTES, this.endOf(g, s) - offset);
         const bytes = await reader.bytes(source.packId, offset, length, limit);
@@ -367,11 +365,11 @@ export class CompactionPlan {
         if (header === undefined)
           throw new PackWriteError("corrupt-source", "entry header is truncated");
         if (header.kind !== "ofs-delta" && header.kind !== "ref-delta") {
-          if (!onlyDuplicated) this.#base[g] = NOT_DELTA;
+          this.#base[g] = NOT_DELTA;
           continue;
         }
-        this.#flags[g] = (this.#flags[g] as number) | FLAG_DELTA;
-        if (onlyDuplicated) continue;
+        const ref = header.kind === "ref-delta" ? FLAG_REF : 0;
+        this.#flags[g] = (this.#flags[g] as number) | FLAG_DELTA | ref;
         const base = this.baseEntryOf(s, header);
         this.#base[g] = base < 0 ? NO_BASE : base;
       }
@@ -439,7 +437,13 @@ export class CompactionPlan {
   #parent(g: number): number {
     if (!this.isDelta(g) || this.isForcedWhole(g)) return -1;
     const base = this.#base[g] as number;
-    return base === NO_BASE ? -1 : this.#keptOf(base);
+    if (base === NO_BASE) return -1;
+    const kept = this.#keptOf(base);
+    if (this.keepsDeltas || !this.isDelta(kept)) return kept;
+    // The previous release's rules (compact.ts `#sameBase`): a REF_DELTA
+    // only against an object stored once, an OFS_DELTA against its own base.
+    const ref = ((this.#flags[g] as number) & FLAG_REF) !== 0;
+    return (ref ? this.isDuplicated(kept) : kept !== base) ? -1 : kept;
   }
 
   /** Cuts kept entry `g` from its chain: its whole copy is kept instead, or it is written whole. */

@@ -252,24 +252,28 @@ export class Compaction {
       await this.#builder.copyEntry(entry);
       return;
     }
-    const base = plan.keepsDeltas ? this.#keptBase(s, g, header) : this.#sameBase(s, header);
+    let base: DeltaBase | undefined;
+    if (plan.isForcedWhole(g)) base = undefined;
+    else if (plan.keepsDeltas) base = this.#keptBase(s, header);
+    else base = this.#sameBase(s, header);
     if (base === undefined) await this.#writeWhole(oid);
     else await this.#builder.copyEntry(entry, base);
   }
 
   /** The kept copy of a delta's base object, or undefined to write the delta whole. */
-  #keptBase(s: number, g: number, header: EntryHeader): DeltaBase | undefined {
+  #keptBase(s: number, header: EntryHeader): DeltaBase | undefined {
     const plan = this.#plan;
-    const base = plan.isForcedWhole(g) ? -1 : plan.baseEntryOf(s, header);
+    const base = plan.baseEntryOf(s, header);
     if (base < 0) return undefined;
     const kept = plan.canonical[base] as number;
     return { oid: plan.oidOf(kept), offset: this.#writtenAt(kept) };
   }
 
   /**
-   * Without `keepDeltas`: the delta's base when its kept copy is the entry
-   * the delta was made against or a whole copy, else undefined (write it
-   * whole).
+   * Without `keepDeltas`, the previous release's rules: the delta's base
+   * when its kept copy is the entry the delta was made against or a whole
+   * copy, else undefined (write it whole). compaction-plan.ts `#parent`
+   * follows the same rules to bound the chains.
    */
   #sameBase(s: number, header: EntryHeader): DeltaBase | undefined {
     const plan = this.#plan;

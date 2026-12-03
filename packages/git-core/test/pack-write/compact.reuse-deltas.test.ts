@@ -267,4 +267,49 @@ describe("compaction keeps every chain acyclic and at most 50 deltas deep", () =
     const s = await shape(empty, bytes);
     expect(Math.max(...[...s.values()].map((r) => r.depth))).toBeLessThanOrEqual(50);
   });
+
+  it("bounds that chain in a resumable compaction too, also across a checkpoint", async () => {
+    // As above, with the plan the previous release keeps (whole copies
+    // first): its copy rules write V51 against Pa's V50, at depth 51.
+    const v = versions(52);
+    const objects = lookupOf(v);
+    const Pa = pack([
+      blob(v[0] as Uint8Array),
+      ...Array.from({ length: 50 }, (_, k) => ofs(k, v[k] as Uint8Array, v[k + 1] as Uint8Array)),
+    ]);
+    const T = pack([
+      {
+        kind: "ref",
+        baseOid: gitOid("blob", v[50] as Uint8Array),
+        delta: makeDelta(v[50] as Uint8Array, v[51] as Uint8Array),
+      },
+    ]);
+    const stored = await storePacks([Pa, T], objects);
+    for (const slice of [52, 51, 10]) {
+      const parts: Uint8Array[] = [];
+      let sink = memorySink();
+      const options = () => ({
+        read: stored.read,
+        sink,
+        zlib,
+        memory: budget(),
+        resolveObject: stored.resolveObject,
+        resumable: true,
+      });
+      let job = await Compaction.start(stored.sources, options());
+      while (!(await job.run(slice))) {
+        const saved = await job.checkpoint();
+        job.release();
+        parts.push(sink.bytes());
+        sink = memorySink();
+        job = await Compaction.resume(stored.sources, saved, options());
+      }
+      const done = await job.finish();
+      parts.push(sink.bytes());
+      const bytes = Buffer.concat(parts);
+      expect(hex(done.idx.bytes)).toBe(hex(await gitIndexStrict(empty, bytes)));
+      expect(await readerWalk(bytes, done.idx.bytes, objects)).toBe(52);
+      done.release();
+    }
+  });
 });
