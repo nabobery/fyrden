@@ -172,7 +172,8 @@ export async function deleteRun(
 /**
  * Deletes every scratch object of a run, under the network it began in
  * (`begunIn`; absent from a cursor saved before it was recorded) and the
- * repository's now: a detach between moves later writes to the new one.
+ * repository's now: an earlier release wrote a run's later scratch objects
+ * under the network a detach moved the repository to.
  */
 export async function deleteRunScratch(
   git: RepoGitStorage,

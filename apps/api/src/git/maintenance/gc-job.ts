@@ -243,7 +243,7 @@ class GcSlice {
         | number
         | null) ?? 0;
     const runId = newRunId(git);
-    // Before any write: a detach that begins during one moves later writes to its new network.
+    // Every scratch object of the run is written under this network, whatever detach comes later.
     const networkId = git.networkId();
     const roots = new Map<string, Uint8Array>();
     for (const oid of reflog) roots.set(Array.from(oid).join(","), oid);

@@ -413,7 +413,11 @@ export class SqliteRefStore implements RefStore {
         const pack = this.registry.get(packId);
         if (pack?.state !== "live")
           return { result: { ok: false, reason: "unknown-pack", packId } as const, written: 0 };
-        checkWholeUnit(unitMembers(this.registry, pack), request.removePacks, packId);
+        checkWholeUnit(
+          unitMembers(this.registry, pack).filter((member) => member.state === "live"),
+          request.removePacks,
+          packId,
+        );
       }
       rescue = rescue.filter((id) => !request.removePacks.includes(id));
 

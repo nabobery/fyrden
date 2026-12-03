@@ -41,10 +41,12 @@ import { BUCKET, type CallCounter, discardOutput, type LoadedPack, openReader } 
  * collection is scheduled (a pull import's request a stopped run took is
  * answered by it).
  *
- * The new pack joins the pack unit of the row the object was found in,
- * when that unit still has a live pack: a thin pack's completion pack is in
- * its unit, so repack and collection move the base with the deltas that
- * need it.
+ * The new pack joins the pack unit of each row the object was found in
+ * whose unit still has a live pack: a thin pack's completion pack is in its
+ * unit, so repack and collection move the base with the deltas that need
+ * it. The retire job keeps a unit's other packs while it has a live pack
+ * (`pack-retire.ts`), so a later stop on another base of the same thin pack
+ * finds that base too.
  *
  * A stop that names no object, or an object no such pack holds (or whose
  * bytes fail their check), stays: one error log line and a
@@ -64,9 +66,6 @@ const MOST_SEARCHED = 100;
 
 /** Live packs whose indexes one repair reads; past them it reads none. Proposed (the default cap is 16). */
 const MOST_LIVE = 50;
-
-/** Objects one repair writes besides those the stop names (see `completionMates`). Proposed. */
-const MOST_MATES = 1_000;
 
 const HOUR = 60 * 60_000;
 
@@ -115,8 +114,7 @@ export async function repairStops(context: RepairContext): Promise<RepairOutcome
     if (needed.length > 0) {
       const found = await findRetained(git, needed, counter);
       try {
-        const mates = completionMates(found, needed, live);
-        const objects = await readVerified(context, [...needed, ...mates], found, live, counter);
+        const objects = await readVerified(context, needed, found, live, counter);
         const lost = needed.filter((oid) => !objects.has(oidToHex(oid)));
         if (objects.size > 0) await writeLive(git, [...objects.values()]);
         if (lost.length > 0) {
@@ -185,8 +183,16 @@ async function loadIndex(
   const object = await git.bucket.get(packObjectKey(row.networkId, row.packId, "idx"));
   if (!object) return undefined;
   const reservation: MemoryReservation = await git.memory.reserve(Math.max(1, object.size));
+  let body: Uint8Array;
   try {
-    const idx = PackIdx.parse(new Uint8Array(await object.arrayBuffer()));
+    body = new Uint8Array(await object.arrayBuffer());
+  } catch (error) {
+    // A body that cannot be read now may be read on a later try.
+    reservation.release();
+    throw error;
+  }
+  try {
+    const idx = PackIdx.parse(body);
     return {
       packId: row.packId,
       networkId: row.networkId,
@@ -228,8 +234,6 @@ interface Found {
   readonly holders: ReadonlyMap<string, readonly HeldIndex[]>;
   /** Every pack in `holders`, held until released. */
   readonly packs: readonly HeldIndex[];
-  add(oid: Oid, pack: HeldIndex): void;
-  unitOf(pack: HeldIndex): string | null;
 }
 
 /**
@@ -271,12 +275,7 @@ async function findRetained(
     for (const pack of packs) pack.release();
     throw error;
   }
-  return {
-    holders,
-    packs,
-    add: (oid, pack) => addHolder(git, holders, oid, pack),
-    unitOf: (pack) => unitFor(git, pack.row),
-  };
+  return { holders, packs };
 }
 
 function addHolder(
@@ -291,30 +290,6 @@ function addHolder(
   if (unitFor(git, pack.row) !== null) list.unshift(pack);
   else list.push(pack);
   holders.set(hex, list);
-}
-
-/**
- * The other objects of the completion packs found (those whose unit still
- * has a live pack) that no live pack holds: the bases the unit's thin pack
- * may need besides the one the stop names. Copied with it, so a stop on the
- * next one does not find its only copy retired meanwhile. At most
- * `MOST_MATES`; each is added to `found.holders`.
- */
-function completionMates(found: Found, needed: readonly Oid[], live: readonly HeldIndex[]): Oid[] {
-  const seen = new Set(needed.map(oidToHex));
-  const mates: Oid[] = [];
-  for (const pack of found.packs) {
-    if (pack.row.kind !== "completion" || found.unitOf(pack) === null) continue;
-    for (let i = 0; i < pack.idx.count && mates.length < MOST_MATES; i++) {
-      const oid = pack.idx.oidAt(i);
-      const hex = oidToHex(oid);
-      if (seen.has(hex) || live.some((p) => p.idx.find(oid) >= 0)) continue;
-      seen.add(hex);
-      mates.push(oid);
-      for (const holder of found.packs) if (holder.idx.find(oid) >= 0) found.add(oid, holder);
-    }
-  }
-  return mates;
 }
 
 /** The unit a pack's objects rejoin: its own, while one of its packs is live. */

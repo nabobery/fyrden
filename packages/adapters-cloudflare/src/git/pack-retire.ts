@@ -158,6 +158,14 @@ const NO_OPEN_UPLOAD = `NOT EXISTS (SELECT 1 FROM uploads u
   WHERE u.upload_id = p.upload_id AND u.state <> 'committed')`;
 const MAINTENANCE_OUTPUTS = "('compact', 'gc', 'garbage')";
 
+/**
+ * The pack's unit has no live pack. A thin pack still live may need the
+ * objects of its unit's other packs as delta bases, so those bytes stay
+ * while it is.
+ */
+const UNIT_RETIRED = `(p.unit_id IS NULL OR NOT EXISTS (SELECT 1 FROM packs m
+  WHERE m.unit_id = p.unit_id AND m.state = 'live'))`;
+
 /** Where a pack's retention starts: when it left the live set. */
 const RETENTION_FROM = "coalesce(p.superseded_at, p.condemned_at)";
 
@@ -247,7 +255,7 @@ class PackRetire {
   #nextBorrowed(skipped: ReadonlySet<string>): RawPack | undefined {
     if (!this.config.network) return undefined;
     return this.#candidate(
-      "p.state = 'condemned' AND p.origin = 'borrowed' AND p.last_touched_at <= ?",
+      `p.state = 'condemned' AND p.origin = 'borrowed' AND p.last_touched_at <= ? AND ${UNIT_RETIRED}`,
       skipped,
       this.#now(),
     );
@@ -274,7 +282,7 @@ class PackRetire {
   #nextDeletable(skipped: ReadonlySet<string>): RawPack | undefined {
     return this.#candidate(
       `p.state = 'condemned' AND p.origin = 'own' AND p.kind <> 'fetch'
-       AND ${RETENTION_FROM} IS NOT NULL AND ${RETENTION_FROM} <= ?`,
+       AND ${RETENTION_FROM} IS NOT NULL AND ${RETENTION_FROM} <= ? AND ${UNIT_RETIRED}`,
       skipped,
       this.#now() - this.config.retentionMs,
     );
@@ -422,13 +430,13 @@ class PackRetire {
       ),
       at(
         `SELECT min(${RETENTION_FROM}) + ? AS at FROM packs p
-         WHERE state = 'condemned' AND origin = 'own' AND kind <> 'fetch'`,
+         WHERE state = 'condemned' AND origin = 'own' AND kind <> 'fetch' AND ${UNIT_RETIRED}`,
         this.config.retentionMs,
       ),
       this.config.network
         ? at(
             `SELECT min(last_touched_at) AS at FROM packs p
-             WHERE state = 'condemned' AND origin = 'borrowed'`,
+             WHERE state = 'condemned' AND origin = 'borrowed' AND ${UNIT_RETIRED}`,
           )
         : null,
     ].filter((t): t is number => t !== null);

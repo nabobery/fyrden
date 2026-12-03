@@ -386,18 +386,20 @@ up in packs that are no longer live but whose bytes are still kept
 It reads the object there, checks that its bytes hash to its id, and writes
 it whole into a new live pack. A copy joins each pack unit that still has a
 live pack and whose packs hold the object (a thin pack and its completion
-pack, say), so every thin pack that may need it keeps it. The other objects
-of a completion pack found this way that no live pack holds (up to 1,000)
-are copied too: they are the other bases its thin pack may need, and a
-later stop on one of them would otherwise find its only copy retired. No pack that left the live set becomes live again. The stopped
-job is then queued again (`JobQueue.restart`), which clears the stop; if it
-stops again on another missing object, the repair runs again. While a
-repair waits (an R2 error, retried within 10 minutes), the retire job deletes
-and releases no condemned pack. A kept pack whose `.idx` does not parse is
-skipped. An object stored only as a delta whose base is in another kept
+pack, say), so every thin pack that may need it keeps it. No pack that left
+the live set becomes live again. The stopped job is then queued again
+(`JobQueue.restart`), which clears the stop; if it stops again on another
+missing object (another base of the same thin pack, say), the repair runs
+again. The retire job never deletes or releases a condemned pack whose pack
+unit still has a live pack, whatever its age: a live thin pack may need its
+bases from it. It retires such a pack once no pack of its unit is live
+(after a repack combined the thin pack, say). While a repair waits (an R2
+error, retried within 10 minutes), the retire job deletes and releases no
+condemned pack at all. A kept pack whose `.idx` does not parse is skipped;
+one whose `.idx` cannot be read for now (an R2 error) makes the repair wait. An object stored only as a delta whose base is in another kept
 pack, not live, is not found readable. Bytes stay readable for about a day in a
-garbage pack and up to 30 days in a condemned one, so a repair is possible
-only within that time.
+garbage pack and up to 30 days in a condemned one (longer while its unit
+has a live pack), so a repair is possible only within that time.
 
 A stop the repair cannot mend stays: its error names no object, an object is
 in no such pack (or past the 100 read), its bytes fail the check, the

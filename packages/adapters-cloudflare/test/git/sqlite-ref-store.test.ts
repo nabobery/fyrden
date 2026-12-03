@@ -1,4 +1,4 @@
-import { type Oid, oidFromBytes } from "@fyrden/git-core";
+import { type Oid, oidFromBytes, type PackId } from "@fyrden/git-core";
 import { describe, expect, it } from "vitest";
 import type { RepoGitStorage } from "../../src/git/index.js";
 import { inProbe, newProbe } from "./harness.js";
@@ -314,6 +314,58 @@ describe("SqliteRefStore bookkeeping", () => {
         });
       }),
     ).rejects.toThrow(/pack unit/);
+  });
+
+  it("removes a unit's live packs when another of its packs already left the live set", async () => {
+    const { stub } = await newProbe();
+    const result = await inProbe(stub, async ({ git }) => {
+      const unit = "unit-1";
+      const ids: PackId[] = [];
+      for (let i = 0; i < 3; i++) {
+        const writer = git.packStore.beginPack();
+        await writer.write(new Uint8Array([i]));
+        await writer.finish();
+        git.context.storage.sql.exec(
+          "UPDATE packs SET unit_id = ? WHERE pack_id = ?",
+          unit,
+          writer.packId,
+        );
+        ids.push(writer.packId);
+      }
+      git.refStore.commitSync({
+        addPacks: ids,
+        removePacks: [],
+        refUpdates: [],
+        expectedVersion: 0,
+      });
+      const [kept, live, gone] = ids as [PackId, PackId, PackId];
+      git.registry.transition(gone, ["live"], "superseded");
+      git.registry.transition(gone, ["superseded"], "condemned");
+      const partial = (() => {
+        try {
+          git.refStore.commitSync({
+            addPacks: [],
+            removePacks: [live],
+            refUpdates: [],
+            expectedVersion: 1,
+          });
+          return "committed";
+        } catch (error) {
+          return String(error);
+        }
+      })();
+      const whole = git.refStore.commitSync({
+        addPacks: [],
+        removePacks: [kept, live],
+        refUpdates: [],
+        expectedVersion: 1,
+      });
+      return { partial, whole: whole.ok, states: ids.map((id) => git.registry.get(id)?.state) };
+    });
+    // The live packs are still named whole; the one already out of the live set is not asked for.
+    expect(result.partial).toMatch(/pack unit/);
+    expect(result.whole).toBe(true);
+    expect(result.states).toEqual(["superseded", "superseded", "condemned"]);
   });
 
   it("counts rows written for the commit", async () => {
