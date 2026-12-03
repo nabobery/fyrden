@@ -7,7 +7,7 @@ import {
 } from "@fyrden/adapters-cloudflare/git";
 import type { Logger } from "@fyrden/adapters-cloudflare/obs";
 import type { BlockCache, PackId } from "@fyrden/git-core";
-import { isDamage, stopOnDamage } from "./damage.js";
+import { damageFound, looksLikeDamage, stopOnDamage } from "./damage.js";
 import { newRunId } from "./ids.js";
 import { MarkSession, markName } from "./mark.js";
 import type { MaintenancePolicy } from "./policy.js";
@@ -46,7 +46,7 @@ export function reachabilityHandler(
       try {
         return await reachabilitySlice(git, policy(), job, blocks?.());
       } catch (error) {
-        if (!isDamage(error)) throw error;
+        if (!(await damageFound(git, error))) throw error;
         const cursor = decodeJson<Cursor>(job.cursor);
         throw await stopOnDamage(
           git,
@@ -98,7 +98,7 @@ async function reachabilitySlice(
     session = await openSession(git, policy, cursor, live, blocks);
   } catch (error) {
     // Failing again and again from its checkpoint (lost with a reset): start over, as a failed attempt.
-    if (saved === undefined || job.attempts < 2 || isDamage(error)) throw error;
+    if (saved === undefined || job.attempts < 2 || looksLikeDamage(error)) throw error;
     await deleteRun(git, saved.runId);
     return { done: false, cursor: null, failure: error };
   }

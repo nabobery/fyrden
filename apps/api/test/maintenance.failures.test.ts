@@ -30,7 +30,7 @@ const fixtures = inject("fetchFixtures");
 interface Step {
   readonly state: string;
   readonly attempts: number;
-  /** How long after the slice the job is due again. */
+  /** How long after the slice recorded its result the job is due again. */
   readonly dueInMs: number;
   readonly cursor: boolean;
   readonly lastError: string | null;
@@ -78,17 +78,18 @@ function slice(stub: Stub, jobId: JobId): Promise<Step> {
         state: string;
         attempts: number;
         next_run_at: number;
+        updated_at: number;
         cursor: ArrayBuffer | null;
         last_error: string | null;
       }>(
-        "SELECT state, attempts, next_run_at, cursor, last_error FROM jobs WHERE job_id = ?",
+        "SELECT state, attempts, next_run_at, updated_at, cursor, last_error FROM jobs WHERE job_id = ?",
         jobId,
       )
       .one();
     return {
       state: row.state,
       attempts: row.attempts,
-      dueInMs: row.next_run_at - git.context.now(),
+      dueInMs: row.next_run_at - row.updated_at,
       cursor: row.cursor !== null,
       lastError: row.last_error,
       errors,
@@ -132,6 +133,13 @@ const breakIndexReads = (stub: Stub, fault: () => Error | undefined) =>
     });
   });
 
+/** Makes every range read of a pack's bytes throw what `fault` gives (index reads still work). */
+const breakPackReads = (stub: Stub, fault: () => Error) =>
+  inRepo(stub, ({ git }) => {
+    (git.packStore as { openRange: RepoGitStorage["packStore"]["openRange"] }).openRange = () =>
+      Promise.reject(fault());
+  });
+
 const queue = (stub: Stub, jobId: JobId) =>
   inRepo(stub, ({ git }) => {
     git.jobs.ensure(jobId, jobId);
@@ -152,7 +160,7 @@ describe("a maintenance job that finds damaged storage", () => {
   it("repack: a missing delta base ends the job failed at once, with what was missing", async () => {
     const { stub } = await splitRepo();
     await queue(stub, "repack");
-    await breakIndexReads(stub, missingBase);
+    await breakPackReads(stub, missingBase);
     const steps = await slices(stub, "repack", 30);
     // The plan, then the write that finds the missing base.
     expect(steps.map((s) => s.state)).toEqual(["queued", "failed"]);
@@ -205,7 +213,7 @@ describe("a maintenance job that finds damaged storage", () => {
       // Once the run has marked and saved its decision, every source read finds the damage.
       if (!broken && step.cursor) {
         broken = true;
-        await breakIndexReads(stub, missingBase);
+        await breakPackReads(stub, missingBase);
       }
     });
     expect(broken).toBe(true);
@@ -215,6 +223,22 @@ describe("a maintenance job that finds damaged storage", () => {
     expect(steps.at(-1)?.errors).toEqual([
       expect.objectContaining({ msg: "maintenance stopped: storage is damaged", job: "gc" }),
     ]);
+  });
+
+  it("does not take a delta base that another live pack holds for damage", async () => {
+    const { stub } = await splitRepo();
+    await queue(stub, "repack");
+    const held = fixtures.split.objects[0] as string;
+    let failures = 1;
+    await breakIndexReads(stub, () =>
+      failures-- > 0
+        ? new PackWriteError("missing-base", `REF_DELTA base ${held} is not in the pack`)
+        : undefined,
+    );
+    const steps = await slices(stub, "repack", 30);
+    expect(steps.find((s) => s.lastError !== null)).toMatchObject({ state: "queued", attempts: 1 });
+    expect(steps.at(-1)?.state).toBe("done");
+    expect(steps.flatMap((s) => s.errors)).toEqual([]);
   });
 
   it("collection: a ref naming an object no pack holds ends the job failed, not done", async () => {
@@ -237,9 +261,9 @@ describe("a maintenance job that finds damaged storage", () => {
       // From a saved mark: the case that started the run again after two failures.
       if (!broken && step.cursor) {
         broken = true;
-        await breakIndexReads(
+        await breakPackReads(
           stub,
-          () => new PackError("missing-base", "delta base is not in the view"),
+          () => new PackError("missing-base", `delta base ${"cd".repeat(20)} is not in the view`),
         );
       }
     });
@@ -252,7 +276,7 @@ describe("a maintenance job that finds damaged storage", () => {
   it("stops repack, collection and the reachability check until the stop is cleared", async () => {
     const { stub } = await splitRepo();
     await queue(stub, "repack");
-    await breakIndexReads(stub, missingBase);
+    await breakPackReads(stub, missingBase);
     expect((await slices(stub, "repack", 30)).at(-1)?.state).toBe("failed");
     const after = await inRepo(stub, ({ git }) => {
       const policy = testPolicy({ reachabilityDelayMs: 0, repackDelayMs: 0, gcDelayMs: 0 });
@@ -326,6 +350,26 @@ describe("a maintenance job that fails for other reasons", () => {
     expect(restarts[0]?.cursor).toBe(false);
     expect(steps.at(-1)?.state).toBe("done");
     expect((await packStates(stub)).filter((p) => p.state === "live")).toHaveLength(1);
+  });
+
+  it("reachability: starts again after its mark checkpoint was lost, holding no memory", async () => {
+    const { stub } = await splitRepo({ sliceObjects: 1 });
+    await queue(stub, "reachability");
+    let lost = false;
+    const steps = await slices(stub, "reachability", 200, async (step) => {
+      if (lost || !step.cursor || step.lastError !== null) return;
+      lost = await inRepo(stub, async ({ git }) => {
+        const listed = await git.bucket.list({ prefix: `net/${git.networkId()}/scratch/` });
+        const keys = listed.objects.map((o) => o.key).filter((k) => /\/reach-[^/]+$/.test(k));
+        if (keys.length > 0) await git.bucket.delete(keys);
+        return keys.length > 0;
+      });
+    });
+    expect(lost).toBe(true);
+    const restart = steps.find((s) => s.lastError !== null && !s.cursor);
+    expect(restart?.dueInMs).toBeGreaterThan(0);
+    expect(steps.at(-1)?.state).toBe("done");
+    expect(await inRepo(stub, ({ git }) => git.memory.stats().reservedBytes)).toBe(0);
   });
 
   it("does not start the run again forever: a failure every time spends the job's attempts", async () => {

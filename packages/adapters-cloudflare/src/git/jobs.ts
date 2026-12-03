@@ -122,7 +122,11 @@ export interface JobHandler {
   runSlice(job: Job): Promise<SliceResult>;
 }
 
-/** A slice's failure that no retry can mend: the job is marked failed at once, with this message. */
+/**
+ * A slice's failure that no retry can mend: the job is marked failed at
+ * once, with this message, even when it was asked for again while the slice
+ * ran (that request is dropped).
+ */
 export class FinalJobError extends Error {
   override readonly name = "FinalJobError";
 }
@@ -526,7 +530,7 @@ export class JobQueue {
     } catch (error) {
       recorded =
         error instanceof FinalJobError
-          ? this.#finish(job, "failed", error.message)
+          ? this.#finishFailed(job, error.message)
           : // The cursor stays as it is: the one the slice started from, or its checkpoint.
             this.#failed(job, undefined, error);
     } finally {
@@ -543,6 +547,23 @@ export class JobQueue {
     return attempts >= this.policy.maxAttempts
       ? this.#finish(job, "failed", message)
       : this.#update(job, cursor, attempts, this.#retryDelay(attempts), message);
+  }
+
+  /** Ends the job failed under its claim, whatever was asked for while it ran. */
+  #finishFailed(job: Job, error: string): boolean {
+    const written = run(
+      this.context.storage,
+      `UPDATE jobs SET state = 'failed', next_run_at = ?, lease_expires_at = NULL, last_error = ?,
+         updated_at = ?
+       WHERE job_id = ? AND state = 'running' AND claim = ?`,
+      NOT_REQUESTED,
+      error,
+      this.context.now(),
+      job.jobId,
+      job.claim,
+    );
+    countRowsWritten(this.context, "jobs.finish", written);
+    return written > 0;
   }
 
   #retryDelay(attempts: number): number {

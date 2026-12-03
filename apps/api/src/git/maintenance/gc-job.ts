@@ -7,7 +7,7 @@ import {
   oidFromBytes,
   type PackId,
 } from "@fyrden/git-core";
-import { isDamage, stopOnDamage } from "./damage.js";
+import { damageFound, looksLikeDamage, stopOnDamage } from "./damage.js";
 import { type GcSwapPlan, gcSwap } from "./gc-swap.js";
 import { newRunId } from "./ids.js";
 import { decodeBitSets, encodeBitSets, MarkSession, markName } from "./mark.js";
@@ -171,7 +171,7 @@ class GcSlice {
       }
     } catch (error) {
       // A reachable object missing included: an incomplete mark must never decide what is garbage.
-      if (isDamage(error))
+      if (await damageFound(this.git, error))
         throw await stopOnDamage(
           this.git,
           this.log,
@@ -280,7 +280,13 @@ class GcSlice {
       heldRoots: held.size,
     };
     await this.hooks.afterSnapshot?.();
-    return this.#mark(cursor, refRoots);
+    try {
+      return await this.#mark(cursor, refRoots);
+    } catch (error) {
+      // No cursor names this run yet: nothing else would find its scratch objects.
+      await deleteRun(git, runId).catch(() => {});
+      throw error;
+    }
   }
 
   async #mark(cursor: GcCursor, refRoots?: readonly Oid[]): Promise<SliceResult> {
@@ -401,7 +407,7 @@ class GcSlice {
         state,
       );
     } catch (error) {
-      if (job.attempts < 2 || isDamage(error)) throw error;
+      if (job.attempts < 2 || looksLikeDamage(error)) throw error;
       this.log.warn("garbage collection output restarted", { error });
       if (state) await discardOutput(git, state.packId);
       return this.#next(

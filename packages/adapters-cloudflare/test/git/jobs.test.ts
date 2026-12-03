@@ -178,6 +178,40 @@ describe("JobQueue and the reflog prune job", () => {
     expect(result.due).toBeNull();
   });
 
+  it("keeps a final failure failed when the job was asked for again while the slice ran", async () => {
+    const { stub } = await newProbe();
+    const result = await inProbe(stub, async ({ git }) => {
+      const jobs = new JobQueue(git.context, () => {}, policy);
+      const jobId = "final";
+      const running = Promise.withResolvers<void>();
+      const held = Promise.withResolvers<void>();
+      let slices = 0;
+      const handler = {
+        async runSlice(): Promise<never> {
+          slices++;
+          running.resolve();
+          await held.promise;
+          throw new FinalJobError("the stored bytes are damaged");
+        },
+      };
+      jobs.ensure("mergeability", jobId);
+      const run = jobs.runDue(
+        { mergeability: handler },
+        createDoMemoryBudget(100),
+        Date.now() + 60_000,
+      );
+      await running.promise;
+      jobs.ensure("mergeability", jobId);
+      held.resolve();
+      await run;
+      return { job: jobs.get(jobId), due: jobs.nextAt(), slices };
+    });
+    expect(result.job?.state).toBe("failed");
+    expect(result.due).toBeNull();
+    // Not queued again by the request and run once more.
+    expect(result.slices).toBe(1);
+  });
+
   it("counts a slice that returns a failure as a failed attempt, from the cursor it chose", async () => {
     const { stub } = await newProbe();
     const result = await inProbe(stub, async ({ git }) => {

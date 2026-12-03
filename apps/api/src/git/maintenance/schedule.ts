@@ -34,7 +34,7 @@ export function scheduleAfterCommit(
   if (maintenanceStopped(git)) return;
   git.jobs.ensure("reachability", REACHABILITY_JOB_ID, { runAt: now + policy.reachabilityDelayMs });
   git.jobs.ensure("repack", REPACK_JOB_ID, { runAt: now + policy.repackDelayMs });
-  if (nonFastForward) scheduleGc(git, now + policy.gcDelayMs);
+  if (nonFastForward) git.jobs.ensure("gc", GC_JOB_ID, { runAt: now + policy.gcDelayMs });
 }
 
 export function scheduleGc(git: RepoGitStorage, at: number): void {

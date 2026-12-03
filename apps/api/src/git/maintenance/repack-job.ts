@@ -9,7 +9,7 @@ import {
 } from "@fyrden/adapters-cloudflare/git";
 import type { Logger } from "@fyrden/adapters-cloudflare/obs";
 import type { BlockCache, PackId } from "@fyrden/git-core";
-import { isDamage, stopOnDamage } from "./damage.js";
+import { damageFound, stopOnDamage } from "./damage.js";
 import { newRunId } from "./ids.js";
 import type { MaintenancePolicy } from "./policy.js";
 import { selectGeometricRepack } from "./repack-plan.js";
@@ -122,7 +122,7 @@ class RepackSlice {
         cursor.rewrite,
       );
     } catch (error) {
-      if (isDamage(error))
+      if (await damageFound(this.git, error))
         throw await stopOnDamage(
           this.git,
           this.log,

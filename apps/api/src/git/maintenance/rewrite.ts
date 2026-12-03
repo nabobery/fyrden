@@ -21,6 +21,7 @@ import {
   type CallCounter,
   countingStore,
   deleteScratch,
+  discardOutput,
   getScratch,
   LoadedPacks,
   openReader,
@@ -119,11 +120,14 @@ export async function rewriteSlice(
     },
   });
   let compaction: Compaction | undefined;
+  // An output begun in this slice: no cursor names it until the slice returns.
+  let begun: PackId | undefined;
   try {
     let upload: ResumablePackUpload;
     let seq: number;
     if (state === undefined) {
       upload = ResumablePackUpload.begin(git, spec.kind, { partBytes: policy.partBytes });
+      begun = upload.packId;
       seq = 0;
       compaction = await Compaction.start(sources, options(upload));
     } else {
@@ -207,6 +211,9 @@ export async function rewriteSlice(
     } finally {
       finished.release();
     }
+  } catch (error) {
+    if (begun !== undefined) await discardOutput(git, begun).catch(() => {});
+    throw error;
   } finally {
     compaction?.release();
     partReservation.release();

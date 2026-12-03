@@ -343,17 +343,27 @@ A repack, collection or reachability run that fails twice from its saved
 place (a checkpoint lost with a reset, say) starts again from nothing. That
 start counts as a failed attempt with the same backoff, so a failure that
 recurs ends the job failed after ten attempts rather than starting it again
-at once forever. Damaged stored data is not retried: a delta whose base no
-pack holds, a copied entry that fails its check, or a reachable object no
-pack holds ends the job failed at once. Its `last_error` begins
-`storage damaged:` and names the job, the phase, the packs it read and what
-was missing. One error log line (`maintenance stopped: storage is damaged`)
-and a `git.maintenance` point (`what`: `damaged`) report it. Repack,
-collection and the reachability check then stop for that repository:
-commits no longer schedule them, and one already queued ends without
-running. Retiring packs and pruning the reflog go on. The stop lasts until
-that failed job is queued again (`JobQueue.restart`). No API does that in
-this version.
+at once forever. As for any job, a commit that asks for the job while it
+waits brings the retry forward, and one that asks while its last attempt
+runs queues it again with its attempts reset.
+
+Damaged stored data is not retried. Three signals end the job failed at
+once: a delta whose base no live pack holds (`missing-base`), a copied entry
+whose bytes fail their check (`corrupt-source`), and a reachable object no
+live pack holds. An object reported missing that a live pack does hold is
+an ordinary failure, since the run only read too few packs; checking that
+reads each live pack's `.idx` once. Other corruption, such as a corrupt
+zlib stream or an unreadable `.idx`, takes the ordinary retries. The failed
+job's `last_error` begins `storage damaged:` and names the job, the phase,
+up to eight of the packs it read and the error. One error log line
+(`maintenance stopped: storage is damaged`) and a `git.maintenance` point
+(`what`: `damaged`) report it. Repack, collection and the reachability check
+then stop for that repository: commits no longer schedule them, and one
+already queued ends without running. Retiring packs and pruning the reflog
+go on. The stop lasts until that failed job is queued again
+(`JobQueue.restart`); no API does that in this version. A release from
+before the stop requeues a failed maintenance job on the next commit, so
+rolling back to one clears the stop.
 
 ## Chunked upload sessions
 
