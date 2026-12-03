@@ -82,11 +82,11 @@ export function utf8Length(text: string): number {
  * A key equal for two texts exactly when SQLite's `NOCASE` collation
  * compares them equal: ASCII letters' case ignored, others kept, and
  * nothing after a NUL compared (only the lengths still differ), and a
- * lone surrogate taken as U+FFFD, as binding a string stores it. Storage's
+ * lone surrogate taken as U+FFFD, as Node's SQLite binding stores it (the
+ * Workerd binding is unverified). Storage's
  * unique indexes on names use it.
  */
 export function sqliteNocaseKey(raw: string): string {
-  // A lone surrogate reaches SQLite as U+FFFD (strings are bound as UTF-8).
   const text = raw.toWellFormed();
   const nul = text.indexOf("\u0000");
   const compared = (nul < 0 ? text : text.slice(0, nul)).replace(/[A-Z]/g, (c) => c.toLowerCase());

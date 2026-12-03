@@ -144,7 +144,8 @@ export const ExportIssueSchema = z
   })
   .refine(
     (i) => {
-      // As SQL evaluates the table's CHECK: a NULL reason on a closed issue leaves it NULL, which passes.
+      // As SQL evaluates the table's CHECK: a closed issue with a NULL reason makes it NULL, which
+      // passes, so such an issue may carry duplicateOf or not.
       const duplicate =
         i.state !== "closed"
           ? false
@@ -563,7 +564,7 @@ export const FILE_LINE_KIND = {
 } as const satisfies Record<EntityFile, EntityLineKind>;
 
 const MAX_ERROR_TEXT = 200;
-/** At most `MAX_ERROR_TEXT` units, in a string of its own: a slice would keep the whole input alive. */
+/** The first `MAX_ERROR_TEXT` UTF-16 units, then an ellipsis if clipped, in a string of its own: a slice would keep the whole input alive. */
 const clip = (text: string) => {
   const kept = Math.min(text.length, MAX_ERROR_TEXT);
   const units: number[] = [];
