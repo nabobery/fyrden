@@ -651,7 +651,6 @@ describe("chunked upload", () => {
         const b = await stub.chunkedPartTarget(id, principalId, 1, pack.length);
         if (!b.ok) throw new Error(b.code);
         await stub.releaseChunkedPart(id, principalId, 1, b.token);
-        // Released: the part can be reserved again at once, not `part_in_progress`.
         expect((await stub.chunkedPartTarget(id, principalId, 1, pack.length)).ok).toBe(true);
 
         expect(await stub.chunkedView(id, principalId)).toMatchObject({
