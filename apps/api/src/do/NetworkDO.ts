@@ -153,16 +153,7 @@ export class NetworkDO extends MigratingDO {
     const parent = this.env.REPO.getByName(input.parentRepoId);
     let exported: ForkExport;
     try {
-      const answer = await parent.exportForForkIn(
-        input.networkId,
-        `fork:${input.forkRepoId}`,
-        FORK_EXPORT_LEASE_MS,
-      );
-      if (!answer.ok) {
-        this.#abandon(input.forkRepoId);
-        return answer;
-      }
-      exported = answer.export;
+      exported = await parent.exportForFork(`fork:${input.forkRepoId}`, FORK_EXPORT_LEASE_MS);
     } catch (error) {
       this.#abandon(input.forkRepoId);
       return {

@@ -272,7 +272,7 @@ describe("detach and fork creation", () => {
     expect((await inNetwork(networkId, (n) => n.status())).packs).toEqual([]);
   });
 
-  it("a fork whose parent began to detach before the export is refused, leasing nothing", async () => {
+  it("a fork whose parent began to detach before the export claims nothing, and the parent's lease is released", async () => {
     const { p, networkId } = await parent();
     const { paused, release, forkId } = await pauseFork(networkId, "beforeForkExport");
     const forked = tracked(fork(owner, p, owner));
@@ -283,8 +283,48 @@ describe("detach and fork creation", () => {
 
     release.open();
     await forked.settled;
-    expect(String(forked.state.error)).toMatch(/parent_detaching/);
+    expect(String(forked.state.error)).toMatch(/network_busy/);
     expect(await traces(networkId, p, forkId())).toEqual(nothingLeft);
+  });
+
+  it("asks the parent for the export every deployed version of the repository object serves", async () => {
+    const { p, networkId } = await parent();
+    const asked = await inNetwork(networkId, async (n) => {
+      const held = n as unknown as { env: Env };
+      const real = held.env;
+      const names: string[] = [];
+      const stubs = new Proxy(real.REPO, {
+        get(target, prop) {
+          if (prop !== "getByName") {
+            const value = Reflect.get(target, prop);
+            return typeof value === "function" ? value.bind(target) : value;
+          }
+          return (name: string) =>
+            new Proxy(target.getByName(name), {
+              get(stub, method) {
+                if (typeof method === "string" && method.startsWith("exportForFork"))
+                  names.push(method);
+                return Reflect.get(stub, method);
+              },
+            });
+        },
+      });
+      held.env = new Proxy(real, {
+        get: (target, prop) => (prop === "REPO" ? stubs : Reflect.get(target, prop)),
+      });
+      try {
+        const begun = await n.beginFork({
+          networkId,
+          parentRepoId: p.id,
+          forkRepoId: uniqueId("rep"),
+        });
+        expect(begun.ok).toBe(true);
+      } finally {
+        held.env = real;
+      }
+      return names;
+    });
+    expect(asked).toEqual(["exportForFork"]);
   });
 
   it("the parent refuses to export for a fork while it is detaching, or for another network", async () => {

@@ -4698,9 +4698,9 @@ export class RepoDO extends MigratingDO {
   }
 
   /**
-   * `exportForForkIn` without the network check, for a network object still
-   * running the previous release while a deployment rolls out. Remove once
-   * no deployed version calls it.
+   * `exportForForkIn` without the network check: what the network object
+   * asks for until every repository object it may reach during a deploy
+   * serves `exportForForkIn`.
    */
   async exportForFork(holder: string, ttlMs: number): Promise<ForkExport> {
     await this.#epochFirst();
