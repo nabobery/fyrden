@@ -114,6 +114,7 @@ import type {
   CondemnAnswer,
   ExportedRef,
   ForkExport,
+  ForkExportResult,
   MemberPack,
   ViewPack,
 } from "../network/types.js";
@@ -4680,10 +4681,29 @@ export class RepoDO extends MigratingDO {
     return this.#networkOps;
   }
 
-  /** A parent's half of fork creation: branches, tags, tips and live packs, read-leased by `holder`. */
-  async exportForFork(holder: string, ttlMs: number): Promise<ForkExport> {
+  /**
+   * A parent's half of fork creation into `networkId`: branches, tags, tips
+   * and live packs, read-leased by `holder`. Refused while the repository
+   * is detaching or in another network.
+   */
+  async exportForForkIn(
+    networkId: string,
+    holder: string,
+    ttlMs: number,
+  ): Promise<ForkExportResult> {
     await this.#epochFirst();
     // Its packs are about to be erased: a fork must not borrow them.
+    if (this.events.isDeleted()) throw new Error(REPO_DELETED);
+    return this.#network().exportForForkIn(networkId, holder, ttlMs);
+  }
+
+  /**
+   * `exportForForkIn` without the network check, for a network object still
+   * running the previous release while a deployment rolls out. Remove once
+   * no deployed version calls it.
+   */
+  async exportForFork(holder: string, ttlMs: number): Promise<ForkExport> {
+    await this.#epochFirst();
     if (this.events.isDeleted()) throw new Error(REPO_DELETED);
     return this.#network().exportForFork(holder, ttlMs);
   }

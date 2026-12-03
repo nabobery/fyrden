@@ -20,10 +20,16 @@ import type {
   CondemnAnswer,
   ExportedRef,
   ForkExport,
+  ForkExportResult,
   MemberPack,
   ViewPack,
 } from "./types.js";
-import { type CompactSliceInput, compactBorrowedSlice, swapCompactedView } from "./view-cap.js";
+import {
+  type CompactSliceInput,
+  compactBorrowedSlice,
+  isDetaching,
+  swapCompactedView,
+} from "./view-cap.js";
 
 export interface RepoNetworkWiring {
   readonly git: RepoGitStorage;
@@ -68,6 +74,26 @@ export class RepoNetwork {
 
   get #git(): RepoGitStorage {
     return this.wiring.git;
+  }
+
+  /**
+   * The export for a fork joining `networkId`, refused while the repository
+   * is detaching or in another network. Checked in the same synchronous
+   * block as the export reads its packs and refs.
+   */
+  async exportForForkIn(
+    networkId: string,
+    holder: string,
+    ttlMs: number,
+  ): Promise<ForkExportResult> {
+    const git = this.#git;
+    if (isDetaching(git) || git.networkId() !== networkId)
+      return {
+        ok: false,
+        code: "parent_detaching",
+        error: "The parent is leaving its fork network.",
+      };
+    return { ok: true, export: await exportForFork(git, this.wiring.blocks(), holder, ttlMs) };
   }
 
   exportForFork(holder: string, ttlMs: number): Promise<ForkExport> {

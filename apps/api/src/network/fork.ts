@@ -176,7 +176,9 @@ export async function forkRepository(
         fork,
         chosen.map((p) => p.packId),
       );
-      await network.recordCompaction({ networkId, forkRepoId: forkId, output });
+      // A network object of the previous release answers nothing (undefined) when it records.
+      if ((await network.recordCompaction({ networkId, forkRepoId: forkId, output })) === false)
+        throw new Error("the fork is no longer joining its network");
       packsCompacted = chosen.length;
     }
 
