@@ -41,7 +41,6 @@ async function pushTo(
   expect(pushed.report).toContain(`ok ${ref}\n`);
 }
 
-/** The base's live borrowed packs, oldest first. */
 const borrowed = (stub: Stub) =>
   inRepo(stub, (r: RepoDO) =>
     r.git.context.storage.sql
@@ -67,7 +66,6 @@ const merged = (stub: Stub) =>
 const compactionState = (stub: Stub) =>
   inRepo(stub, (r: RepoDO) => r.git.jobs.get(VIEW_COMPACT_JOB)?.state);
 
-/** Runs the base's alarms until its view's compaction is done, at most `max` times. */
 async function compactView(stub: Stub, max = 20): Promise<string | undefined> {
   let state: string | undefined;
   for (let i = 0; i < max && state !== "done"; i++) {
@@ -173,7 +171,6 @@ async function thinRecordDropped() {
   return { stub, unit, open, tip, fork, exported };
 }
 
-/** The base's packs of the thin pack's unit in its view. */
 const unitInView = async (stub: Stub, unit: { thin: string; completion: string }) => {
   const ids = (await borrowed(stub)).map((p) => p.pack_id);
   return [unit.thin, unit.completion].filter((id) => ids.includes(id));
@@ -210,8 +207,14 @@ describe("a borrowed thin pack whose merge record the output's cap dropped", () 
         thin.createdAt,
         now,
       );
+      // The base's own pack among them, replaced meanwhile: the refusal leaves it so.
+      const own = exported.find((p) => p.origin === "borrowed" && p.unitId !== thin.unitId);
+      r.git.context.storage.sql.exec(
+        "UPDATE packs SET state = 'superseded' WHERE pack_id = ? AND origin = 'own'",
+        own?.packId,
+      );
       // Its saved import, about to publish: started again, to borrow the unit whole.
-      return readyToPublish(
+      const ready = readyToPublish(
         {
           git: r.git,
           ownCap: () => r.packCap.cap,
@@ -226,8 +229,14 @@ describe("a borrowed thin pack whose merge record the output's cap dropped", () 
           state: { packs: exported, networkId: r.git.networkId() },
         },
       );
+      return {
+        ready,
+        own: r.git.context.storage.sql
+          .exec<{ state: string }>("SELECT state FROM packs WHERE pack_id = ?", own?.packId)
+          .one().state,
+      };
     });
-    expect(saved).toBe(false);
+    expect(saved).toEqual({ ready: false, own: "superseded" });
     expect(await unitInView(stub, unit)).toEqual([unit.thin]);
     expect((await open("again")).status).toBe(201);
     expect(await unitInView(stub, unit)).toEqual([unit.thin, unit.completion]);

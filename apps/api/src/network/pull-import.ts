@@ -335,12 +335,15 @@ function borrowedLive(git: RepoGitStorage): ViewPack[] {
  * borrowed again together (a compaction merging its borrowed thin pack must
  * have its completion pack among its sources).
  */
-function readThroughMerge(git: RepoGitStorage, packs: readonly ViewPack[]): Set<string> {
-  const ids = JSON.stringify(packs.map((p) => p.packId));
-  const merged = mergedInto(
+function readThroughMerge(
+  git: RepoGitStorage,
+  packs: readonly ViewPack[],
+  merged = mergedInto(
     git,
     packs.map((p) => p.packId),
-  );
+  ),
+): Set<string> {
+  const ids = JSON.stringify(packs.map((p) => p.packId));
   const ownLive = new Set(
     git.context.storage.sql
       .exec<{ pack_id: string }>(
@@ -551,17 +554,18 @@ export function readyToPublish(deps: ViewDeps, work: ImportWork): boolean {
     git,
     packs.map((p) => p.packId),
   );
-  const covered = readThroughMerge(git, packs);
+  const covered = readThroughMerge(git, packs, merged);
+  // Merged by the view compaction: read through the pack it went into while the view reads that
+  // one and the rest of its unit is read so too. Dropped from the view, that pack (and this one,
+  // which the import did not adopt) may have had its claim released and its deletion acknowledged
+  // meanwhile: neither is taken back unclaimed, the import starts again and shares and adopts this
+  // one anew. So does a unit read only in part through a merge (its merge record dropped since
+  // adoption, or adopted so by the previous release), to borrow the rest of it. Decided before
+  // anything is taken back, which the refusal would otherwise leave live.
+  if (packs.some((p) => !covered.has(p.packId) && merged.has(p.packId))) return false;
   let tookBack: "none" | "own" | "borrowed" = "none";
   for (const pack of packs) {
-    // Merged by the view compaction: read through the pack it went into while the view reads that
-    // one, and so does the rest of its unit. Dropped from the view, that pack (and this one, which
-    // the import did not adopt) may have had its claim released and its deletion acknowledged
-    // meanwhile: neither is taken back unclaimed, the import starts again and shares and adopts
-    // this one anew. So does a unit read in part through a merge (adopted by the previous
-    // release), to borrow the rest of it.
     if (covered.has(pack.packId)) continue;
-    if (merged.has(pack.packId)) return false;
     const row = sql
       .exec<{ state: string; origin: string }>(
         "SELECT state, origin FROM packs WHERE pack_id = ?",
