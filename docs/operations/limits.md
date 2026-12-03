@@ -352,9 +352,9 @@ once: a delta whose base no live pack holds (`missing-base`), a copied entry
 whose bytes fail their check (`corrupt-source`), and a reachable object no
 live pack holds. An object reported missing that a live pack does hold is
 an ordinary failure, since the run only read too few packs; checking that
-reads each live pack's `.idx` once. Collection skips a reflog id no source
-pack holds rather than stop: a reflog entry may name an object lost
-before. A repository with more than 500 live
+reads each live pack's `.idx` once. Collection skips an id that only the
+reflog names when no source pack holds it, rather than stop: a reflog
+entry may name an object lost before. A repository with more than 500 live
 packs (far past the default cap of 16), or one whose indexes cannot be read
 for the check, takes the ordinary retries instead. Damage read from packs
 that were replaced during the run (a detach, say) starts the run again. Other corruption, such as a corrupt
@@ -365,8 +365,9 @@ up to eight of the packs it read and the error. One error log line
 (`what`: `damaged`) report it. Repack, collection and the reachability check
 then stop for that repository: commits no longer schedule them, and one
 already queued ends without running. Retiring packs and pruning the reflog
-go on. A collection a pull import asked for waits and runs once the stop
-is cleared. The stop lasts until that failed job is queued again
+go on. A collection a pull import asked for and not yet queued waits, and is
+queued once the stop is cleared; one already queued when the stop came
+ends without running, and its request is not kept. The stop lasts until that failed job is queued again
 (`JobQueue.restart`); no API does that in this version. A job queued before
 the stop gives up its saved run. A release from before the stop ignores it,
 and clears it when it requeues the failed job: a commit requeues a failed
