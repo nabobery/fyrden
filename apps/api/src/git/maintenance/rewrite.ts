@@ -174,12 +174,11 @@ export async function rewriteSlice(
         if (seq > 1)
           await deleteScratch(git, context.runId, [checkpointName(state.packId, seq - 1)]);
       } catch (error) {
-        // A checkpoint in a format this release does not write (one saved
-        // by the release before or after it) cannot be continued: the
-        // pack is written again from the start. Only idempotent steps run
-        // before the caller saves the new cursor, and the old checkpoint
-        // stays (the run's scratch is deleted with the run), so a slice
-        // lost here restarts the same way.
+        // A checkpoint this release cannot read (one saved by a later
+        // release) cannot be continued: the pack is written again from the
+        // start. Only idempotent steps run before the caller saves the new
+        // cursor, and the old checkpoint stays (the run's scratch is deleted
+        // with the run), so a slice lost here restarts the same way.
         if (!(error instanceof PackWriteError && error.code === "bad-checkpoint")) throw error;
         await discardOutput(git, state.packId);
         releaseOutputLease(git, state);
