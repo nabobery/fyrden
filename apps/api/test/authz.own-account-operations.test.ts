@@ -220,6 +220,21 @@ const CASES: Record<string, () => Promise<void>> = {
     expect(
       (await json<{ agents: unknown[] }>(api("GET", "/agents", owner.token))).body.agents,
     ).toEqual([]);
+    // For an organization, only by its owners: the same request from an outsider is refused.
+    const login = uniqueId("org").slice(0, 39);
+    expect(
+      await status(
+        api("POST", "/admin/organizations", admin.token, { login, admin: owner.handle }),
+      ),
+    ).toBe(201);
+    const forOrg = () => ({ handle: uniqueId("bot").slice(0, 39), org: login });
+    expect(await outcomeOf(await api("POST", "/agents", stranger.token, forOrg()))).toEqual({
+      status: 404,
+      code: "org_not_found",
+    });
+    expect(
+      await json<{ owner: string }>(api("POST", "/agents", owner.token, forOrg())),
+    ).toMatchObject({ status: 201, body: { owner: login } });
   },
 
   "agents.list": async () => {
@@ -316,7 +331,7 @@ const CASES: Record<string, () => Promise<void>> = {
       code: "grant_not_found",
     });
     // A grant naming the owner's repository is refused: the stranger cannot read it.
-    const made = await json<{ full_name: string }>(
+    const made = await json<{ id: string; full_name: string }>(
       api("POST", "/user/repos", owner.token, { name: uniqueId("g") }),
     );
     expect(
@@ -327,8 +342,13 @@ const CASES: Record<string, () => Promise<void>> = {
         }),
       ),
     ).toEqual({ status: 404, code: "repo_not_found" });
-    expect(await outcomeOf(await api("POST", "/grants", owner.token, grant))).toEqual({
+    expect(
+      await json(
+        api("POST", "/grants", owner.token, { ...grant, repositories: [made.body.full_name] }),
+      ),
+    ).toMatchObject({
       status: 201,
+      body: { grantor: owner.handle, repositories: [made.body.id] },
     });
   },
 
@@ -798,6 +818,24 @@ async function ownKey(owner: Who) {
 
 const agentOps = classOps.filter((o) => o.principals.includes("agent"));
 
+/**
+ * The thread operations, for an agent whose grant holds every permission
+ * they need but names another repository than the thread's: refused, and
+ * how the thread reads to its user afterwards.
+ */
+const THREAD_OPS: Record<string, { method: string; suffix: string; body?: unknown }> = {
+  "notifications.thread_get": { method: "GET", suffix: "" },
+  "notifications.thread_read": { method: "PATCH", suffix: "" },
+  "notifications.thread_done": { method: "DELETE", suffix: "" },
+  "notifications.subscription_get": { method: "GET", suffix: "/subscription" },
+  "notifications.subscription_put": {
+    method: "PUT",
+    suffix: "/subscription",
+    body: { ignored: false },
+  },
+  "notifications.subscription_delete": { method: "DELETE", suffix: "/subscription" },
+};
+
 describe("operations on the caller's own account", () => {
   it("have a case here for each operation the class lists", () => {
     expect(classOps.map((o) => o.id).sort()).toEqual([...caseKeysOf("own account")].sort());
@@ -808,6 +846,33 @@ describe("operations on the caller's own account", () => {
   it.each(Object.entries(CASES))("%s reaches nothing of another user's", async (_, check) => {
     await check();
   });
+
+  it.each(Object.entries(THREAD_OPS))(
+    "%s refuses an agent whose grant names another repository",
+    async (_, { method, suffix, body }) => {
+      const { reader, id } = await inboxes();
+      const path = `/notifications/threads/${id}`;
+      expect(
+        await status(api("PUT", `${path}/subscription`, reader.token, { ignored: true })),
+      ).toBe(200);
+      const elsewhere = await json<{ full_name: string }>(
+        api("POST", "/user/repos", reader.token, { name: uniqueId("e") }),
+      );
+      const agent = await agentFor(
+        reader,
+        ["notifications:write", "issues:read"],
+        [elsewhere.body.full_name],
+      );
+      expect(await outcomeOf(await api(method, `${path}${suffix}`, agent.delegated, body))).toEqual(
+        { status: 404, code: "thread_not_found" },
+      );
+      expect(await threadIds(reader.token)).toEqual([id]);
+      expect(await unread(reader, id)).toBe(true);
+      expect((await json(api("GET", `${path}/subscription`, reader.token))).body).toMatchObject({
+        ignored: true,
+      });
+    },
+  );
 
   it.each(agentOps.map((o) => [o.id, o] as const))(
     "%s lets an agent act for a user only within its grant",

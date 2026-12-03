@@ -535,7 +535,7 @@ describe("chunked upload", () => {
     // A repository made through the API, so a collaborator's role reaches git's check.
     const owner = await principalWithToken("user", "git");
     const pat = await scopedToken(owner.principalId, []);
-    const handle = owner.principalId.toLowerCase().replace("_", "-");
+    const handle = handleOf(owner.principalId);
     const json = (method: string, path: string, body: unknown) =>
       call(
         new Request(`${ORIGIN}/api${path}`, {
@@ -556,7 +556,7 @@ describe("chunked upload", () => {
       path: `/${handle}/${made.json.name}.git`,
     };
     const writer = await principalWithToken("user", "git");
-    const writerHandle = writer.principalId.toLowerCase().replace("_", "-");
+    const writerHandle = handleOf(writer.principalId);
     expect(
       (
         await json("PUT", `/repos/${handle}/${made.json.name}/collaborators/${writerHandle}`, {

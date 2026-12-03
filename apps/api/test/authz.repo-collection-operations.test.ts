@@ -125,30 +125,29 @@ const CASES: Record<string, () => Promise<void>> = {
       status: 403,
       code: "missing_permission",
     });
-    // An agent whose grant names one repository, and a token limited to it, delete nothing else.
-    const agent = await agentFor(owner, ["administration:write"], [a.full_name]);
-    expect(
-      (
-        await json<{ results: { state: string }[] }>(
-          api("POST", "/user/repos/delete", agent.delegated, { names: [b.name] }),
-        )
-      ).body.results.map((r) => r.state),
-    ).toEqual(["not_found"]);
-    const onlyA = await scopedToken(owner.principalId, ["administration:write"], "pat", [a.id]);
-    expect(
-      (
-        await json<{ results: { state: string }[] }>(
-          api("POST", "/user/repos/delete", onlyA, { names: [b.name] }),
-        )
-      ).body.results.map((r) => r.state),
-    ).toEqual(["not_found"]);
     await stillThere(owner, a);
     await stillThere(owner, b);
-    // The owner's own request goes through.
-    expect((await results(owner.token)).map((r) => r.split(" ")[1])).toEqual([
-      expect.stringMatching(/^delet(ing|ed)$/),
-      expect.stringMatching(/^delet(ing|ed)$/),
+    // An agent whose grant names one repository, and a token limited to one, delete that one
+    // of a batch naming both, and nothing else.
+    const mixed = async (token: string, allowed: Repo, other: Repo) => {
+      const res = await json<{ results: { name: string; id: string | null; state: string }[] }>(
+        api("POST", "/user/repos/delete", token, { names: [allowed.name, other.name] }),
+      );
+      expect(res.status).toBe(200);
+      expect(res.body.results).toEqual([
+        { name: allowed.name, id: allowed.id, state: expect.stringMatching(/^delet(ing|ed)$/) },
+        { name: other.name, id: null, state: "not_found" },
+      ]);
+    };
+    const agent = await agentFor(owner, ["administration:write"], [a.full_name]);
+    await mixed(agent.delegated, a, b);
+    await stillThere(owner, b);
+    const second = await ownerWithTwo();
+    const onlyA = await scopedToken(second.owner.principalId, ["administration:write"], "pat", [
+      second.a.id,
     ]);
+    await mixed(onlyA, second.a, second.b);
+    await stillThere(second.owner, second.b);
   },
 
   "orgs.repos.list": async () => {

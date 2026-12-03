@@ -13,10 +13,13 @@ export function fillPath(op: OperationDef, params: Readonly<Record<string, strin
   });
 }
 
-/** Calls an operation over REST with a bearer token: a GET's input is its query, a write's its body. */
+/**
+ * Calls an operation over REST with a bearer token (none when `token` is
+ * null): a GET's input is its query, a write's its body.
+ */
 export function callOperation(
   op: OperationDef,
-  token: string,
+  token: string | null,
   params: Readonly<Record<string, string>>,
   input: Record<string, unknown> = {},
 ): Promise<Response> {
@@ -28,7 +31,7 @@ export function callOperation(
   return exports.default.fetch(`${ORIGIN}/api${fillPath(op, params)}${query}`, {
     method: op.method,
     headers: {
-      Authorization: `Bearer ${token}`,
+      ...(token !== null && { Authorization: `Bearer ${token}` }),
       ...(!get && { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() }),
     },
     ...(!get && { body: JSON.stringify(input) }),

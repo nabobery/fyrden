@@ -1,5 +1,5 @@
 import { runInDurableObject } from "cloudflare:test";
-import { env, exports } from "cloudflare:workers";
+import { env } from "cloudflare:workers";
 import type { TokenRecord } from "@fyrden/adapters-cloudflare/auth";
 import { createLogger, createMetrics } from "@fyrden/adapters-cloudflare/obs";
 import { createFakeDataset } from "@fyrden/adapters-cloudflare/obs/testing";
@@ -15,7 +15,7 @@ import { reconcileSource } from "../src/search/reconcile.js";
 import { agentFor } from "./helpers/agents.js";
 import { api, json, user, type Who } from "./helpers/api.js";
 import { caseKeysOf } from "./helpers/authz-classes.js";
-import { fillPath, outcomeOf } from "./helpers/authz-requests.js";
+import { callOperation, outcomeOf } from "./helpers/authz-requests.js";
 import {
   digestRepo,
   drain,
@@ -27,7 +27,6 @@ import {
   stubOf,
 } from "./helpers/digests.js";
 import { entry } from "./helpers/feed.js";
-import { ORIGIN } from "./helpers/git-http.js";
 import { scopedToken } from "./helpers/principals.js";
 
 // Operations open to any authenticated principal: a request without a
@@ -227,13 +226,30 @@ const CASES: Record<string, () => Promise<void>> = {
     const key = await tell(reader.principalId, repo.id);
     const ack = (token: string) =>
       api("POST", "/feed/ack", token, { item_key: key, epoch: 1, version: 1 });
+    const acked = async () =>
+      (
+        await json<{ items: { item_key: string; acked_version: number }[] }>(
+          api("GET", "/feed", reader.token),
+        )
+      ).body.items.map((i) => `${i.item_key} ${i.acked_version}`);
     const stranger = await user();
     await tell(stranger.principalId, repo.id);
     expect(await outcomeOf(await ack(stranger.token))).toEqual({
       status: 404,
       code: "feed_item_not_found",
     });
+    // An agent acting for the reader under a grant naming another repository acknowledges nothing.
+    const elsewhere = await json<{ full_name: string }>(
+      api("POST", "/user/repos", reader.token, { name: uniqueId("e") }),
+    );
+    const agent = await agentFor(reader, ["issues:read"], [elsewhere.body.full_name]);
+    expect(await outcomeOf(await ack(agent.delegated))).toEqual({
+      status: 404,
+      code: "feed_item_not_found",
+    });
+    expect(await acked()).toEqual([`${key} 0`]);
     expect(await outcomeOf(await ack(reader.token))).toEqual({ status: 200 });
+    expect(await acked()).toEqual([`${key} 1`]);
   },
 
   "feed.digest": async () => {
@@ -281,36 +297,48 @@ const PARAMS = {
   epoch: "1",
 };
 
-/** What a principal of each type the operation allows gets, past authentication. */
-const ALLOWED: Record<string, { input: Record<string, unknown>; expected: number }> = {
-  "meta.whoami": { input: {}, expected: 200 },
-  "meta.signing_keys.list": { input: {}, expected: 200 },
-  "feed.list": { input: {}, expected: 200 },
-  "feed.sync": { input: {}, expected: 200 },
-  // No such item or digest: answered, not refused.
-  "feed.ack": {
-    input: { item_key: "rep_checked:issue/1:assigned", epoch: 1, version: 1 },
-    expected: 404,
+type Outcome = { status: number; code?: string };
+
+/**
+ * The principal types each operation allows, and what each of them gets
+ * past authentication with no item, digest or scope named: answered, not
+ * refused for who it is.
+ */
+const ALLOWED: Record<
+  string,
+  { principals: string[]; input: Record<string, unknown>; expected: Outcome }
+> = {
+  "meta.whoami": {
+    principals: ["user", "org", "agent", "installation"],
+    input: {},
+    expected: { status: 200 },
   },
-  "feed.digest": { input: {}, expected: 404 },
-  "search.issues": { input: { q: "is:open" }, expected: 422 },
+  "meta.signing_keys.list": {
+    principals: ["user", "org", "agent", "installation"],
+    input: {},
+    expected: { status: 200 },
+  },
+  "feed.list": { principals: ["user", "agent"], input: {}, expected: { status: 200 } },
+  "feed.sync": { principals: ["user", "agent"], input: {}, expected: { status: 200 } },
+  "feed.ack": {
+    principals: ["user", "agent"],
+    input: { item_key: "rep_checked:issue/1:assigned", epoch: 1, version: 1 },
+    expected: { status: 404, code: "feed_item_not_found" },
+  },
+  "feed.digest": {
+    principals: ["user", "agent"],
+    input: {},
+    expected: { status: 404, code: "feed_digest_not_found" },
+  },
+  "search.issues": {
+    principals: ["user", "agent"],
+    input: { q: "is:open" },
+    expected: { status: 422, code: "search_scope_required" },
+  },
 };
 
-function send(o: OperationDef, token: string | null, input: Record<string, unknown>) {
-  const get = o.method === "GET";
-  const query =
-    get && Object.keys(input).length > 0
-      ? `?${new URLSearchParams(Object.entries(input).map(([k, v]) => [k, String(v)]))}`
-      : "";
-  return exports.default.fetch(`${ORIGIN}/api${fillPath(o, PARAMS)}${query}`, {
-    method: o.method,
-    headers: {
-      ...(token !== null && { Authorization: `Bearer ${token}` }),
-      ...(!get && { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() }),
-    },
-    ...(!get && { body: JSON.stringify(input) }),
-  });
-}
+const send = (o: OperationDef, token: string | null) =>
+  callOperation(o, token, PARAMS, ALLOWED[o.id]?.input ?? {});
 
 const newId = createIdFactory(() => Date.now(), secureRandomBytes);
 
@@ -355,37 +383,45 @@ describe("operations open to any authenticated principal", () => {
     expect(classOps.map((o) => o.id).sort()).toEqual([...caseKeysOf("authenticated only")].sort());
     expect(Object.keys(CASES).sort()).toEqual(classOps.map((o) => o.id).sort());
     expect(Object.keys(ALLOWED).sort()).toEqual(classOps.map((o) => o.id).sort());
+    for (const o of classOps)
+      expect([...o.principals].sort(), o.id).toEqual([...(ALLOWED[o.id]?.principals ?? [])].sort());
   });
 
   it.each(classOps.map((o) => [o.id, o] as const))(
     "%s refuses a request without a credential",
     async (_, o) => {
-      const res = await send(o, null, ALLOWED[o.id]?.input ?? {});
-      expect(res.status).toBe(401);
+      expect(await outcomeOf(await send(o, null))).toEqual({
+        status: 401,
+        code: "unauthenticated",
+      });
     },
   );
 
   it.each(classOps.map((o) => [o.id, o] as const))(
     "%s answers each principal type it allows",
     async (_, o) => {
-      const expected = ALLOWED[o.id]?.expected;
+      const allowed = ALLOWED[o.id];
+      if (!allowed) throw new Error(`${o.id} has no case`);
       const owner = await user();
       const agent = await agentFor(owner, ["metadata:read"]);
-      const outcomes: Record<string, number> = {};
-      for (const type of o.principals) {
-        if (type === "user")
-          outcomes.user = (await send(o, owner.token, ALLOWED[o.id]?.input ?? {})).status;
+      const outcomes: Record<string, Outcome> = {};
+      for (const type of allowed.principals) {
+        if (type === "user") outcomes.user = await outcomeOf(await send(o, owner.token));
         if (type === "agent") {
-          outcomes.agent = (await send(o, agent.own, ALLOWED[o.id]?.input ?? {})).status;
-          outcomes.delegated = (await send(o, agent.delegated, ALLOWED[o.id]?.input ?? {})).status;
+          outcomes.agent = await outcomeOf(await send(o, agent.own));
+          outcomes.delegated = await outcomeOf(await send(o, agent.delegated));
         }
         if (type === "org" || type === "installation") {
           const { result } = await asType(o, type);
-          outcomes[type] = result.ok ? 200 : result.problem.status;
+          outcomes[type] = result.ok
+            ? { status: 200 }
+            : { status: result.problem.status, code: result.problem.code };
         }
       }
-      const types = o.principals.flatMap((t) => (t === "agent" ? ["agent", "delegated"] : [t]));
-      expect(outcomes).toEqual(Object.fromEntries(types.map((t) => [t, expected])));
+      const types = allowed.principals.flatMap((t) =>
+        t === "agent" ? ["agent", "delegated"] : [t],
+      );
+      expect(outcomes).toEqual(Object.fromEntries(types.map((t) => [t, allowed.expected])));
     },
   );
 
