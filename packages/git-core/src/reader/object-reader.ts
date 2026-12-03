@@ -114,8 +114,11 @@ interface Location {
  * pack's existence summary before its `.idx`. Random reads go through the
  * block cache to the pack store; `walk` reads many objects in pack order
  * with large sequential ranges. Deltas (OFS and REF) are resolved through a
- * per-operation delta-base cache; REF_DELTA bases are found by oid across
- * the whole view, so a thin pack and its completion pack read as one.
+ * per-operation delta-base cache; a REF_DELTA base is found by oid in the
+ * delta's own pack, then in the other packs of its unit, then across the
+ * view. A thin pack and its completion pack thus read as one, on the
+ * unit's own copy of each base: a newer pack may hold the same base as a
+ * delta, which would make the thin pack's chains longer than git made them.
  *
  * Authorization: the reader has no call that takes a pack id or a block
  * index. It reads only the packs of the view it was opened with, and keys
@@ -138,6 +141,8 @@ export class ObjectReader {
   readonly #reservation: MemoryReservation;
   readonly #strictCache: boolean;
   readonly #work: ReaderWork | undefined;
+  /** By view index: the other packs of the pack's unit, in view order. */
+  readonly #unitMates: readonly (readonly number[])[];
   /** Where `prefetch` found objects, by hex oid (undefined: in no pack of the view). */
   readonly #located = new Map<string, Location | undefined>();
   /** Where other lookups found objects, by hex oid, oldest first; at most `RECENT_LOCATIONS`. */
@@ -161,6 +166,7 @@ export class ObjectReader {
     this.#reservation = reservation;
     this.#strictCache = options.strictDeltaCache ?? false;
     this.#work = options.work;
+    this.#unitMates = unitMates(options.view);
     this.#blocks = new BlockReader(
       options.view.scope,
       options.packStore,
@@ -475,7 +481,10 @@ export class ObjectReader {
     }
   }
 
-  /** Where a delta's base is: in the same pack (OFS), or by oid in the view, same pack first (REF). */
+  /**
+   * Where a delta's base is: in the same pack (OFS), or by oid (REF) in the
+   * same pack, then the other packs of its unit, then the view.
+   */
   async #baseOf(at: Location, header: EntryHeader): Promise<Location> {
     if (header.kind === "ofs-delta") return { pack: at.pack, offset: header.baseOffset };
     if (header.kind !== "ref-delta") throw new Error("not a delta");
@@ -491,17 +500,21 @@ export class ObjectReader {
   }
 
   /**
-   * The first pack of the view holding `oid` (trying `prefer` first), or
-   * undefined. Remembered for the reader's later lookups of the same oid.
+   * The first pack of the view holding `oid` (trying `prefer` and then the
+   * other packs of its unit first), or undefined. A lookup in view order is
+   * remembered for the reader's later lookups of the same oid.
    */
   async #locate(oid: Uint8Array, prefer?: number): Promise<Location | undefined> {
     if (oid.length !== OID_BYTES) throw new RangeError(`an oid has ${OID_BYTES} bytes`);
     const { packs } = this.#view;
-    // A delta's base is looked for in the delta's own pack first, whatever
-    // `prefetch` found: another pack's copy may be a longer delta chain.
+    // A delta's base is looked for in the delta's own unit first, whatever
+    // `prefetch` or an earlier lookup found: another pack's copy may be a
+    // longer delta chain.
     if (prefer !== undefined) {
-      const found = await this.#lookupIn(prefer, oid);
-      if (found) return found;
+      for (const index of [prefer, ...(this.#unitMates[prefer] ?? [])]) {
+        const found = await this.#lookupIn(index, oid);
+        if (found) return found;
+      }
     }
     const hex = oidHex(oid);
     if (this.#located.has(hex)) return this.#located.get(hex);
@@ -548,6 +561,19 @@ function oidHex(oid: Uint8Array): string {
   let hex = "";
   for (const byte of oid) hex += byte.toString(16).padStart(2, "0");
   return hex;
+}
+
+function unitMates(view: RepoView): number[][] {
+  const units = new Map<string, number[]>();
+  view.packs.forEach((pack, index) => {
+    if (pack.unitId === undefined) return;
+    units.set(pack.unitId, [...(units.get(pack.unitId) ?? []), index]);
+  });
+  return view.packs.map((pack, index) =>
+    pack.unitId === undefined
+      ? []
+      : (units.get(pack.unitId) ?? []).filter((mate) => mate !== index),
+  );
 }
 
 function tooDeep(limits: ReaderLimits, offset: number): PackError {
