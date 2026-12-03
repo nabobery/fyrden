@@ -620,7 +620,6 @@ function ownUnitPack(git: RepoGitStorage): PackId {
   return row.pack_id as PackId;
 }
 
-/** Adds the unit's own pack to the repack's saved sources once its cursor is in `phase`; records the phase of each cursor after. */
 function addOwnUnitPackAt(stub: Stub, phase: string, edits: (string | undefined)[]) {
   return () =>
     inRepo(stub, ({ git }) => {
