@@ -51,13 +51,26 @@ export const REPO_REASON_CODES = [
 export type RepoReasonCode = (typeof REPO_REASON_CODES)[number];
 export type ImportReasonCode = RepoReasonCode | "rows_written";
 
-export interface ImportReason {
+export interface MeasuredReason {
   readonly code: ImportReasonCode;
   /** The repository over its limit; null for the archive as a whole. */
   readonly repo: string | null;
   readonly measured: number;
   readonly limit: number;
 }
+
+/**
+ * The archive's rows written sum past `Number.MAX_SAFE_INTEGER`: over any
+ * limit, and not exact as a number, so no measure is given.
+ */
+export interface ImportSumRefusal {
+  readonly code: "sum_unrepresentable";
+  readonly repo: null;
+  readonly quantity: "estimatedRowsWritten";
+  readonly limit: number;
+}
+
+export type ImportReason = MeasuredReason | ImportSumRefusal;
 
 export type ImportVerdict =
   | { readonly eligible: true }
@@ -75,8 +88,8 @@ function checkLimits(limits: ImportLimits): void {
 }
 
 /** One repository's breached limits, in code order. */
-function repoReasons(repo: RepoImportMeasures, limits: ImportLimits): ImportReason[] {
-  const reasons: ImportReason[] = [];
+function repoReasons(repo: RepoImportMeasures, limits: ImportLimits): MeasuredReason[] {
+  const reasons: MeasuredReason[] = [];
   for (const { code, measure, limit } of PER_REPO) {
     const measured = quantity(repo[measure], measure);
     if (measured > limits[limit])
@@ -85,16 +98,27 @@ function repoReasons(repo: RepoImportMeasures, limits: ImportLimits): ImportReas
   return reasons;
 }
 
-function rowsWritten(repos: readonly RepoImportMeasures[]): number {
+/** The archive's rows written, or undefined past the safe-integer range. */
+function rowsWritten(repos: readonly RepoImportMeasures[]): number | undefined {
   let rows = 0;
   for (const repo of repos) rows += quantity(repo.estimatedRowsWritten, "estimatedRowsWritten");
-  return quantity(rows, "estimatedRowsWritten in all");
+  return Number.isSafeInteger(rows) ? rows : undefined;
+}
+
+function sumRefusal(limits: ImportLimits): ImportSumRefusal {
+  return {
+    code: "sum_unrepresentable",
+    repo: null,
+    quantity: "estimatedRowsWritten",
+    limit: limits.maxRowsWritten,
+  };
 }
 
 /**
  * Eligible, or every breached limit: each repository's in archive order
  * (pack bytes, header bytes, declared objects, header entries, validation
- * keys), then the archive's rows written. A measure equal to its limit is
+ * keys), then the archive's rows written, or `sum_unrepresentable` when
+ * they sum past the safe-integer range. A measure equal to its limit is
  * within it.
  */
 export function judgeImportEligibility(
@@ -102,9 +126,10 @@ export function judgeImportEligibility(
   limits: ImportLimits,
 ): ImportVerdict {
   checkLimits(limits);
-  const reasons = repos.flatMap((repo) => repoReasons(repo, limits));
+  const reasons: ImportReason[] = repos.flatMap((repo) => repoReasons(repo, limits));
   const rows = rowsWritten(repos);
-  if (rows > limits.maxRowsWritten)
+  if (rows === undefined) reasons.push(sumRefusal(limits));
+  else if (rows > limits.maxRowsWritten)
     reasons.push({
       code: "rows_written",
       repo: null,
@@ -146,18 +171,24 @@ export function recordRepoReasons(
   }));
 }
 
+export type RecordedEligibility =
+  | {
+      readonly ok: true;
+      readonly plan: RecordedPlan;
+      readonly repoReasons: ReadonlyMap<string, readonly RecordedRepoReason[]>;
+    }
+  | { readonly ok: false; readonly refusal: ImportSumRefusal };
+
 /**
  * The judgement as an archive records it: the plan's fixed-size record for
  * the manifest, and each repository's own reasons for its entry, so the
- * manifest does not grow with the number of repositories.
+ * manifest does not grow with the number of repositories. Refused when the
+ * rows written sum past the safe-integer range, which no manifest can record.
  */
 export function recordEligibility(
   repos: readonly RepoImportMeasures[],
   limits: ImportLimits,
-): {
-  readonly plan: RecordedPlan;
-  readonly repoReasons: ReadonlyMap<string, readonly RecordedRepoReason[]>;
-} {
+): RecordedEligibility {
   checkLimits(limits);
   const { plan, ...rest } = limits;
   const byRepo = new Map<string, readonly RecordedRepoReason[]>();
@@ -168,8 +199,10 @@ export function recordEligibility(
     byRepo.set(repo.repo, reasons);
   }
   const measured = rowsWritten(repos);
+  if (measured === undefined) return { ok: false, refusal: sumRefusal(limits) };
   const over = measured > limits.maxRowsWritten;
   return {
+    ok: true,
     plan: {
       plan,
       limits: rest,
