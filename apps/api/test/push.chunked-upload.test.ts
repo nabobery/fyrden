@@ -20,6 +20,7 @@ import { basic, ORIGIN } from "./helpers/git-http.js";
 import { fromHex } from "./helpers/git-oracle.js";
 import { principalWithToken, scopedToken } from "./helpers/principals.js";
 import { type PushTarget, pushTarget } from "./helpers/push.js";
+import { setStorageLimit } from "./helpers/quota.js";
 import { inRepo } from "./helpers/repo-git.js";
 import { recordingSessionCalls } from "./helpers/session-calls.js";
 
@@ -568,18 +569,24 @@ describe("chunked upload", () => {
         grantId: string | null,
       ) {
         const stub = target.repo.stub;
+        const id: string = session.json.id;
         const holder = { principal: target.owner.principalId, grantId };
-        const part = await stub.chunkedPartTarget(session.json.id, holder, 1, pack.length);
-        const view = await stub.chunkedView(session.json.id, holder);
-        const ended = await stub.abortChunked(session.json.id, holder);
-        const outcome = (answer: { ok: boolean; code?: string }) => answer.code ?? "ok";
-        return { part: outcome(part), view: outcome(view), abort: outcome(ended) };
+        const outcome = (answer: { ok: boolean; status?: number; code?: string }) =>
+          answer.ok ? "ok" : [answer.status, answer.code];
+        const reserved = await stub.chunkedPartTarget(id, holder, 1, pack.length);
+        let part = outcome(reserved);
+        if (reserved.ok) {
+          const stored = await env.GIT.resumeMultipartUpload(
+            reserved.key,
+            reserved.multipartId,
+          ).uploadPart(reserved.partNumber, pack);
+          part = outcome(await stub.recordChunkedPart(id, holder, 1, stored.etag, reserved.token));
+        }
+        const view = outcome(await stub.chunkedView(id, holder));
+        return { part, view, abort: outcome(await stub.abortChunked(id, holder)) };
       }
-      const refusedByObject = {
-        part: "upload_not_found",
-        view: "upload_not_found",
-        abort: "upload_not_found",
-      };
+      const notFound = [404, "upload_not_found"];
+      const refusedByObject = { part: notFound, view: notFound, abort: notFound };
       const allowedByObject = { part: "ok", view: "ok", abort: "ok" };
 
       it("keeps an agent acting for the user out of the user's own session", async () => {
@@ -617,44 +624,58 @@ describe("chunked upload", () => {
 
     it("names the caller by its principal alone in every Worker call this release", async () => {
       const target = await pushTarget();
+      const { principalId } = target.owner;
       const agent = await agentFor(await ownerOf(target), ["contents:write"]);
       const recorder = recordingSessionCalls();
       const options = { token: agent.delegated, env: recorder.env };
       const pack = fromHex(fx.packC2);
       const body = { size: pack.length, ref_updates: [{ ref: MAIN, old: null, new: fx.c2 }] };
+      const sent = async (request: () => Promise<Reply>) => {
+        const from = recorder.calls.length;
+        const reply = await request();
+        return { reply, calls: recorder.calls.slice(from) };
+      };
+      const byPrincipal = (...methods: string[]) =>
+        methods.map((method) => ({ method, caller: principalId }));
 
+      const first = await sent(() => api(target, "POST", "", body, options));
+      expect([first.reply.status, first.calls]).toEqual([201, []]);
       const failing = new ReadableStream<Uint8Array>({
         pull(controller) {
           controller.error(new Error("connection reset"));
         },
       });
-      const first = await api(target, "POST", "", body, options);
-      const lost = await putPart(target, first.json.parts_url, 1, failing, {
-        ...options,
-        length: pack.length,
-      });
-      expect(lost.json.code).toBe("part_not_stored");
-      expect((await putPart(target, first.json.parts_url, 1, pack, options)).status).toBe(200);
-      expect((await api(target, "GET", `/${first.json.id}`, undefined, options)).status).toBe(200);
-      const done = await api(target, "POST", `/${first.json.id}/complete`, undefined, options);
-      expect(done.json.state).toBe("committed");
-      const second = await api(target, "POST", "", body, options);
-      expect((await api(target, "DELETE", `/${second.json.id}`, undefined, options)).status).toBe(
-        200,
+      const lost = await sent(() =>
+        putPart(target, first.reply.json.parts_url, 1, failing, {
+          ...options,
+          length: pack.length,
+        }),
       );
+      expect(lost.reply.json.code).toBe("part_not_stored");
+      expect(lost.calls).toEqual(byPrincipal("chunkedPartTarget", "releaseChunkedPart"));
+      const stored = await sent(() =>
+        putPart(target, first.reply.json.parts_url, 1, pack, options),
+      );
+      expect(stored.reply.status).toBe(200);
+      expect(stored.calls).toEqual(byPrincipal("chunkedPartTarget", "recordChunkedPart"));
+      const id: string = first.reply.json.id;
+      const viewed = await sent(() => api(target, "GET", `/${id}`, undefined, options));
+      expect(viewed.reply.status).toBe(200);
+      expect(viewed.calls).toEqual(byPrincipal("chunkedView"));
+      const done = await sent(() => api(target, "POST", `/${id}/complete`, undefined, options));
+      expect(done.reply.json.state).toBe("committed");
+      expect(done.calls).toEqual(byPrincipal("completeChunked", "chunkedView"));
 
-      expect(new Set(recorder.calls.map((c) => c.method))).toEqual(
-        new Set([
-          "chunkedPartTarget",
-          "releaseChunkedPart",
-          "recordChunkedPart",
-          "chunkedView",
-          "completeChunked",
-          "abortChunked",
-        ]),
+      const second = await api(target, "POST", "", body, options);
+      const ended = await sent(() =>
+        api(target, "DELETE", `/${second.json.id}`, undefined, options),
       );
-      for (const call of recorder.calls)
-        expect([call.method, call.caller]).toEqual([call.method, target.owner.principalId]);
+      expect(ended.reply.status).toBe(200);
+      expect(ended.calls).toEqual(byPrincipal("abortChunked"));
+      await setStorageLimit(principalId, 1);
+      const refused = await sent(() => api(target, "POST", "", body, options));
+      expect(refused.reply.json.code).toBe("quota_exceeded");
+      expect(refused.calls).toEqual(byPrincipal("abortChunked"));
     });
 
     it("serves another plain token of the user as before", async () => {

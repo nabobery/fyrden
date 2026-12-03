@@ -79,18 +79,16 @@ describe("a session's grant", () => {
   describe("checked by the object, for a caller named with its grant", () => {
     async function reachObject(uploadId: string, grantId: string | null) {
       const holder = { principal: r.owner.principalId, grantId };
-      const outcome = (answer: { ok: boolean; code?: string }) => answer.code ?? "ok";
+      const outcome = (answer: { ok: boolean; status?: number; code?: string }) =>
+        answer.ok ? "ok" : [answer.status, answer.code];
       return {
         part: outcome(await r.stub.releaseAssetPartTarget(uploadId, holder, 1, 4)),
         view: outcome(await r.stub.releaseAssetUpload(uploadId, holder)),
         abort: outcome(await r.stub.abortReleaseAsset(uploadId, holder)),
       };
     }
-    const refusedByObject = {
-      part: "upload_not_found",
-      view: "upload_not_found",
-      abort: "upload_not_found",
-    };
+    const notFound = [404, "upload_not_found"];
+    const refusedByObject = { part: notFound, view: notFound, abort: notFound };
     const allowedByObject = { part: "ok", view: "ok", abort: "ok" };
 
     it("keeps an agent acting for the user out of the user's own session", async () => {

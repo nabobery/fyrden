@@ -8,6 +8,7 @@ import { beforeEach, describe, expect, inject, it } from "vitest";
 import type { RepoDO } from "../src/do/RepoDO.js";
 import { api, json, user } from "./helpers/api.js";
 import { scopedToken } from "./helpers/principals.js";
+import { setStorageLimit } from "./helpers/quota.js";
 import {
   abort,
   begin,
@@ -43,16 +44,7 @@ const quota = async () =>
     )
   ).body;
 
-const setLimit = async (bytes: number) => {
-  await env.ORG.getByName(r.owner.principalId).quotaLimits();
-  await inRepoOrg((sql) =>
-    sql.exec(
-      `INSERT INTO quota_limits (id, max_storage_bytes, updated_at) VALUES (1, ?, 0)
-       ON CONFLICT (id) DO UPDATE SET max_storage_bytes = excluded.max_storage_bytes`,
-      bytes,
-    ),
-  );
-};
+const setLimit = (bytes: number) => setStorageLimit(r.owner.principalId, bytes);
 
 async function inRepoOrg(fn: (sql: SqlStorage) => unknown) {
   const { runInDurableObject } = await import("cloudflare:test");
