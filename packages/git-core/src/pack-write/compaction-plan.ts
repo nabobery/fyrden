@@ -346,7 +346,6 @@ export class CompactionPlan {
     return groups;
   }
 
-  /** Reads every entry header: which entries are deltas, and the entry holding each delta's base. */
   async #readHeaders(reader: WindowReader): Promise<void> {
     for (let s = 0; s < this.sources.length; s++) {
       const source = this.sources[s] as CompactionSource;
