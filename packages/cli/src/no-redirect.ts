@@ -14,8 +14,9 @@ export class RedirectRefused extends Error {
 
 /**
  * `fetcher(url, init)` without following a redirect: a redirect answer throws
- * `RedirectRefused`, naming the status and only the origin of its `Location`, with each of
- * `credentials` (the request's, in the forms it is sent) left out in any letter case.
+ * `RedirectRefused`, naming the status and the origins it was sent to and pointed at. An
+ * origin that contains one of `credentials` (the request's, in each form it is sent), in any
+ * letter case, is left out whole.
  */
 export async function fetchWithoutRedirect(
   fetcher: typeof fetch,
@@ -28,17 +29,21 @@ export async function fetchWithoutRedirect(
     return response;
   // Unread and unneeded; an already failed body must not turn the refusal into a network error.
   response.body?.cancel().catch(() => {});
-  let message = `${new URL(url).origin} answered ${response.status} redirecting to ${redirectTarget(response, url)}; redirects are not followed, so use the origin that answers directly`;
-  for (const credential of credentials)
-    if (credential !== "")
-      message = message.replace(
-        new RegExp(credential.replace(/[\\^$.*+?()[\]{}|/-]/g, "\\$&"), "gi"),
-        "<credential>",
-      );
-  throw new RedirectRefused(message);
+  const shown = (origin: string, instead: string) =>
+    credentials.some((c) => c !== "" && origin.toLowerCase().includes(c.toLowerCase()))
+      ? instead
+      : origin;
+  const from = shown(new URL(url).origin, "the origin asked");
+  throw new RedirectRefused(
+    `${from} answered ${response.status} redirecting to ${redirectTarget(response, url, shown)}; redirects are not followed, so use the origin that answers directly`,
+  );
 }
 
-function redirectTarget(response: Response, url: string | URL): string {
+function redirectTarget(
+  response: Response,
+  url: string | URL,
+  shown: (origin: string, instead: string) => string,
+): string {
   const location = response.headers.get("Location");
   if (location === null) return "no Location";
   let origin: string;
@@ -47,5 +52,6 @@ function redirectTarget(response: Response, url: string | URL): string {
   } catch {
     return "an unreadable Location";
   }
-  return origin === "null" ? "a Location without an origin" : origin;
+  if (origin === "null") return "a Location without an origin";
+  return shown(origin, "a Location that repeats the credential");
 }

@@ -155,6 +155,21 @@ describe("fyrden push --chunked", () => {
     expect(d.err.join("\n").toLowerCase()).not.toContain(basic.toLowerCase());
   });
 
+  it("leaves out a Location that repeats the Basic credential when the token is part of it", async () => {
+    // The token "zg" is inside its own Basic payload, ZnlyZGVuOnpn, in any letter case.
+    const { srv, d } = setup({ password: "zg" });
+    const fetcher = (async (input: string | URL | Request, init?: RequestInit) =>
+      new Request(input, init).method === "PUT"
+        ? new Response(null, {
+            status: 308,
+            headers: { Location: `https://${btoa("fyrden:zg")}.elsewhere.test/` },
+          })
+        : srv.fetch(input, init)) as typeof fetch;
+    expect(await push(args(), { ...d, fetch: fetcher })).toBe(1);
+    expect(d.err.join("\n")).toMatch(/answered 308 redirecting to a Location/);
+    expect(d.err.join("\n")).not.toMatch(/vuonpn|elsewhere/i);
+  });
+
   it("takes the token from FYRDEN_TOKEN, the remote URL, or git's credential helper", async () => {
     const helper = setup({ password: "from-helper" });
     await push(args(), helper.d);

@@ -48,6 +48,24 @@ describe("callApi", () => {
     await expect(check).rejects.not.toThrow(/re_key/);
   });
 
+  it("leaves out a whole origin that repeats the token, and keeps the status", async () => {
+    const overlapping = callApi(
+      answering(302, "https://ababab.elsewhere.test/").fetcher,
+      { url: TARGET.url, token: "abab" },
+      "GET",
+      "/x",
+    );
+    await expect(overlapping).rejects.toThrow(/answered 302 redirecting to a Location/);
+    await expect(overlapping).rejects.not.toThrow(/elsewhere/);
+    const numeric = callApi(
+      answering(302, "/x").fetcher,
+      { url: TARGET.url, token: "302" },
+      "GET",
+      "/x",
+    );
+    await expect(numeric).rejects.toThrow(/api\.fyrden\.test answered 302 redirecting to https/);
+  });
+
   it("names a redirect without a Location as such", async () => {
     const { fetcher } = answering(302);
     await expect(callApi(fetcher, TARGET, "GET", "/admin/x")).rejects.toThrow(/302.*no Location/);
