@@ -117,6 +117,27 @@ export default function setup(project: TestProject): () => void {
     "-m",
     "more",
   ]);
+  // Two bases in one completion pack: `twoBases` changes a.txt and d.txt of `wide`, whose d.txt c2 lacks.
+  const detail = Array.from({ length: 300 }, (_, i) => `detail ${i}\n`).join("");
+  const wideDetail = text(["hash-object", "-w", "--stdin"], detail);
+  const aBlob = text(["rev-parse", `${c1}:a.txt`]);
+  const wide = text([
+    "commit-tree",
+    text(
+      ["mktree"],
+      `100644 blob ${aBlob}\ta.txt\n100644 blob ${text(["rev-parse", `${c2}:b.txt`])}\tb.txt\n100644 blob ${wideDetail}\td.txt\n`,
+    ),
+    "-p",
+    c2,
+    "-m",
+    "wide",
+  ]);
+  const twoBasesDetail = text(["hash-object", "-w", "--stdin"], `${detail}rewritten\n`);
+  const twoBasesTree = text(
+    ["mktree"],
+    `100644 blob ${orphanBlob}\ta.txt\n100644 blob ${twoBasesDetail}\td.txt\n`,
+  );
+  const twoBases = text(["commit-tree", twoBasesTree, "-m", "both files rewritten"]);
 
   const fixtures: PushFixtures = {
     c1,
@@ -140,6 +161,14 @@ export default function setup(project: TestProject): () => void {
     orphanChild,
     packOrphanThinOnC2: pack([orphan, `^${c2}`], true, true),
     packOrphanChildThinOnC2: pack([orphanChild, `^${c2}`], true, true),
+    aBlob,
+    wide,
+    wideDetail,
+    twoBases,
+    twoBasesTree,
+    twoBasesDetail,
+    packWideOnC2: pack([wide, `^${c2}`]),
+    packTwoBasesThinOnWide: pack([twoBases, `^${wide}`], true, true),
   };
   project.provide("pushFixtures", fixtures);
   return () => rmSync(root, { recursive: true, force: true });

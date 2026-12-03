@@ -3,11 +3,25 @@
 // become unreachable while the thin pack's objects stay reachable, every
 // reachable object still reads after the collection.
 import { env } from "cloudflare:workers";
-import { createClockBlockCache } from "@fyrden/adapters-cloudflare";
-import { createSha1Hasher, hashObject, oidFromHex, oidToHex } from "@fyrden/git-core";
+import { createClockBlockCache, createWorkersZlib } from "@fyrden/adapters-cloudflare";
+import { packObjectKey } from "@fyrden/adapters-cloudflare/git";
+import {
+  createSha1Hasher,
+  hashObject,
+  ObjectReader,
+  oidFromHex,
+  oidToHex,
+  PackIdx,
+} from "@fyrden/git-core";
+import { uniqueId } from "@fyrden/testing";
 import { describe, expect, inject, it } from "vitest";
 import type { RepoDO } from "../src/do/RepoDO.js";
+import { openRequestBlockCache } from "../src/git/cache/pack-blocks.js";
 import { openLiveReader } from "../src/git/live-reader.js";
+import type { GcCursor } from "../src/git/maintenance/gc-job.js";
+import { decodeJson, encodeJson } from "../src/git/maintenance/storage.js";
+import { liveView } from "../src/git/pack-view.js";
+import { api, json, user } from "./helpers/api.js";
 import { DAY, moveRef, objectsIn, objectsOf } from "./helpers/gc.js";
 import { createRepo } from "./helpers/git-http.js";
 import { advance, now, packStates, runJob, setPolicy } from "./helpers/maintenance.js";
@@ -23,8 +37,8 @@ const MAIN = "refs/heads/main";
 const sha1 = () => createSha1Hasher({ detectCollisions: false });
 const REWRITE = "refs/heads/rewrite";
 
-async function push(stub: Stub, bytes: Uint8Array) {
-  const begun = await stub.beginPush({ principal: "usr_thin", tokenId: "tok_thin" });
+async function push(stub: Stub, bytes: Uint8Array, principal = "usr_thin") {
+  const begun = await stub.beginPush({ principal, tokenId: "tok_thin" });
   if (!begun.ok) throw new Error(begun.error);
   await env.GIT.put(begun.bodyKey, bytes);
   let progress = await stub.runPush(begun.uploadId, bytes.length, 10_000);
@@ -64,27 +78,86 @@ const readAll = (stub: Stub, oids: readonly string[]) =>
     }
   });
 
-/** A repository with c2 on main and `pack` (thin on c2, not its descendant) pushed to `rewrite` at `tip`. */
-async function rewritten(pack: string, tip: string, stub?: Stub) {
+/**
+ * Every object of every live pack, read with its own pack first in the view
+ * (the reader takes the first pack holding an oid): those that fail, with the error.
+ */
+const unreadable = (stub: Stub) =>
+  inRepo(stub, async ({ git }) => {
+    const failed: string[] = [];
+    for (const pack of git.registry.inState("live")) {
+      const idxObject = await git.bucket.get(packObjectKey(pack.networkId, pack.packId, "idx"));
+      if (!idxObject) throw new Error(`no index for ${pack.packId}`);
+      const idx = PackIdx.parse(new Uint8Array(await idxObject.arrayBuffer()));
+      const view = liveView(git);
+      const packs = [
+        ...view.packs.filter((p) => p.packId === pack.packId),
+        ...view.packs.filter((p) => p.packId !== pack.packId),
+      ];
+      const blocks = await openRequestBlockCache(createClockBlockCache(), {
+        scope: view.scope,
+        maxCalls: 0,
+      });
+      const reader = await ObjectReader.open({
+        view: { ...view, packs },
+        packStore: git.packStore,
+        zlib: createWorkersZlib(),
+        memory: git.memory,
+        blockCache: blocks.cache,
+        limits: { deltaBaseCacheBytes: 1 << 20 },
+      });
+      try {
+        for (let i = 0; i < idx.count; i++) {
+          const oid = idx.oidAt(i);
+          const error = await reader.readObject(oid).then(
+            (found) => (found ? undefined : "missing"),
+            (e: unknown) => (e instanceof Error ? e.message : String(e)),
+          );
+          if (error) failed.push(`${pack.kind} ${oidToHex(oid)}: ${error}`);
+        }
+      } finally {
+        reader.release();
+      }
+    }
+    return failed;
+  });
+
+/**
+ * A repository with c2 on main (or `wide`, with `wide` set) and `pack` (thin
+ * on main, not its descendant) pushed to `rewrite` at `tip`.
+ */
+async function rewritten(
+  pack: string,
+  tip: string,
+  { stub, wide = false, pusher }: { stub?: Stub; wide?: boolean; pusher?: string } = {},
+) {
   stub ??= (await newRepo()).stub;
   await setPolicy(stub);
   expect(
-    await push(stub, pushBody([{ old: ZERO, new: fx.c2, ref: MAIN }], { pack: fx.packC2 })),
+    await push(stub, pushBody([{ old: ZERO, new: fx.c2, ref: MAIN }], { pack: fx.packC2 }), pusher),
   ).toEqual(ok(MAIN));
-  expect(await push(stub, pushBody([{ old: ZERO, new: tip, ref: REWRITE }], { pack }))).toEqual(
-    ok(REWRITE),
-  );
+  if (wide)
+    expect(
+      await push(
+        stub,
+        pushBody([{ old: fx.c2, new: fx.wide, ref: MAIN }], { pack: fx.packWideOnC2 }),
+        pusher,
+      ),
+    ).toEqual(ok(MAIN));
+  expect(
+    await push(stub, pushBody([{ old: ZERO, new: tip, ref: REWRITE }], { pack }), pusher),
+  ).toEqual(ok(REWRITE));
   expect((await packStates(stub)).filter((p) => p.state === "live").map((p) => p.kind)).toContain(
     "completion",
   );
   return stub;
 }
 
-/** Drops main, then collects past the reflog's retention (90 days). */
-async function collectWithoutMain(stub: Stub) {
-  await moveRef(stub, MAIN, fx.c2, null);
+/** Drops main (at `tip`), then collects past the reflog's retention (90 days). */
+async function collectWithoutMain(stub: Stub, tip = fx.c2) {
+  await moveRef(stub, MAIN, tip, null);
   await advance(stub, 91 * DAY);
-  expect(["done", "scheduled"]).toContain((await runJob(stub, "gc")).state);
+  await collect(stub);
 }
 
 const orphanObjects = () => ({
@@ -95,6 +168,30 @@ const orphanObjects = () => ({
 
 async function expectOrphanReadable(stub: Stub) {
   expect(await readAll(stub, Object.keys(orphanObjects()))).toEqual(orphanObjects());
+  expect(await unreadable(stub)).toEqual([]);
+}
+
+async function collect(stub: Stub) {
+  expect(["done", "scheduled"]).toContain((await runJob(stub, "gc")).state);
+}
+
+/**
+ * A fork of a repository holding `pack` at `tip` on `rewrite`, whose unit's
+ * `ownKind` pack is its own: the state a pull import leaves when it takes
+ * one retained pack of a unit back and borrows the other.
+ */
+async function forkWithMixedUnit(ownKind: string, pack: string, tip: string, wide = false) {
+  const owner = await principalWithToken("user", "git");
+  const parent = await createRepo(owner.principalId);
+  await rewritten(pack, tip, { stub: parent.stub, wide });
+  const { repo } = await fork(owner, parent, owner);
+  await setPolicy(repo.stub);
+  await inRepo(repo.stub, ({ git }) => {
+    git.context.storage.sql
+      .exec("UPDATE packs SET origin = 'own' WHERE kind = ? AND unit_id IS NOT NULL", ownKind)
+      .toArray();
+  });
+  return repo.stub;
 }
 
 describe("collection of a thin pack's unit", () => {
@@ -167,7 +264,7 @@ describe("collection of a thin pack's unit", () => {
   it("keeps a fork's borrowed unit in its view while the unit's deltas are reachable", async () => {
     const owner = await principalWithToken("user", "git");
     const parent = await createRepo(owner.principalId);
-    await rewritten(fx.packOrphanThinOnC2, fx.orphan, parent.stub);
+    await rewritten(fx.packOrphanThinOnC2, fx.orphan, { stub: parent.stub });
     const { repo } = await fork(owner, parent, owner);
     await setPolicy(repo.stub);
     await collectWithoutMain(repo.stub);
@@ -183,7 +280,7 @@ describe("collection of a thin pack's unit", () => {
   it("brings a fork's borrowed unit back whole when its deltas are reached again", async () => {
     const owner = await principalWithToken("user", "git");
     const parent = await createRepo(owner.principalId);
-    await rewritten(fx.packOrphanThinOnC2, fx.orphan, parent.stub);
+    await rewritten(fx.packOrphanThinOnC2, fx.orphan, { stub: parent.stub });
     const { repo } = await fork(owner, parent, owner);
     await setPolicy(repo.stub);
     // Only b.txt (in main's pack, reaching nothing else) stays reachable: the unit leaves the view.
@@ -203,23 +300,188 @@ describe("collection of a thin pack's unit", () => {
     await expectOrphanReadable(repo.stub);
   });
 
-  // A pull import revives a retained unit pack with its own origin and adopts a missing one as
-  // borrowed: one unit, two origins.
-  it.each(["receive", "completion"])(
-    "keeps a unit with packs of both origins readable (own %s pack)",
-    async (ownKind) => {
-      const owner = await principalWithToken("user", "git");
-      const parent = await createRepo(owner.principalId);
-      await rewritten(fx.packOrphanThinOnC2, fx.orphan, parent.stub);
-      const { repo } = await fork(owner, parent, owner);
-      await setPolicy(repo.stub);
-      await inRepo(repo.stub, ({ git }) => {
-        git.context.storage.sql
-          .exec("UPDATE packs SET origin = 'own' WHERE kind = ? AND unit_id IS NOT NULL", ownKind)
-          .toArray();
+  // A pull import takes a retained pack of a unit back as the base's own and borrows the other
+  // (released): one unit, two origins.
+  it.each(["thin", "completion"])(
+    "keeps a unit readable whose %s pack a pull import took back and whose other pack it borrowed",
+    async (taken) => {
+      const owner = await user();
+      const contributor = await user();
+      const made = await json<{ id: string; name: string }>(
+        api("POST", "/user/repos", owner.token, { name: uniqueId("base") }),
+      );
+      const basePath = `/repos/${owner.handle}/${made.body.name}`;
+      const stub = await rewritten(fx.packOrphanThinOnC2, fx.orphan, {
+        stub: env.REPO.getByName(made.body.id),
+        pusher: owner.principalId,
       });
-      await collectWithoutMain(repo.stub);
-      await expectOrphanReadable(repo.stub);
+      await api("PUT", `${basePath}/collaborators/${contributor.handle}`, owner.token, {
+        permission: "pull",
+      });
+      const forked = await json<{ id: string; name: string }>(
+        api("POST", `${basePath}/forks`, contributor.token, { name: uniqueId("fork") }),
+      );
+      expect(forked.status).toBe(201);
+      const unit = await inRepo(stub, ({ git }) => {
+        const completion = git.registry.inState("live").find((p) => p.kind === "completion");
+        const thin =
+          completion && git.registry.unitOf(completion).find((p) => p.kind === "receive");
+        return { thin: thin?.packId as string, completion: completion?.packId as string };
+      });
+      // The base repacks the unit away; retiring releases one pack (the fork reads it) while a
+      // reader still holds the other.
+      expect((await runJob(stub, "repack")).state).not.toBe("failed");
+      await inRepo(stub, ({ git }) => {
+        git.leases.grant(
+          "read",
+          [unit[taken as keyof typeof unit] as never],
+          "test-reader",
+          60 * DAY,
+        );
+      });
+      // Past the retention of condemned packs (30 days).
+      await advance(stub, 31 * DAY);
+      expect(["done", "scheduled"]).toContain((await runJob(stub, "retire-packs")).state);
+      const rows = async () =>
+        inRepo(stub, ({ git }) =>
+          git.context.storage.sql
+            .exec<{ pack_id: string; origin: string; state: string }>(
+              "SELECT pack_id, origin, state FROM packs WHERE pack_id IN (?, ?) ORDER BY kind",
+              unit.completion,
+              unit.thin,
+            )
+            .toArray()
+            .map((r) => [r.pack_id === unit.thin ? "thin" : "completion", r.origin, r.state]),
+        );
+      expect((await rows()).map(([kind]) => kind)).toEqual([taken]);
+      // Main leaves c2 (a pull request's base stays a root of the collection).
+      await moveRef(stub, MAIN, fx.c2, fx.orphan);
+      // A pull request from the fork's branch past `orphan`: the base imports it.
+      const forkPath = `/repos/${contributor.handle}/${forked.body.name}`;
+      const committed = await json(
+        api("POST", `${forkPath}/file-commits`, contributor.token, {
+          branch: "rewrite",
+          message: "change",
+          changes: [{ path: "z.txt", content: "z\n" }],
+        }),
+      );
+      expect(committed.status).toBe(201);
+      const opened = await json(
+        api("POST", `${basePath}/pulls`, contributor.token, {
+          title: "From a fork",
+          head: `${contributor.handle}:rewrite`,
+          base: "main",
+        }),
+      );
+      expect(opened.status).toBe(201);
+      for (const id of [made.body.id, forked.body.id, made.body.id])
+        for (let i = 0; i < 3; i++) await inRepo(env.REPO.getByName(id), (r: RepoDO) => r.alarm());
+      const origin = (kind: string) => (kind === taken ? "own" : "borrowed");
+      expect(await rows()).toEqual([
+        ["completion", origin("completion"), "live"],
+        ["thin", origin("thin"), "live"],
+      ]);
+      await moveRef(stub, REWRITE, fx.orphan, null);
+      await advance(stub, 91 * DAY);
+      await collect(stub);
+      expect(await objectsIn(stub, "garbage")).toContain(fx.c2);
+      await expectOrphanReadable(stub);
     },
   );
+
+  it.each(["receive", "completion"])(
+    "keeps a unit with packs of both origins readable once nothing reaches it (own %s pack)",
+    async (ownKind) => {
+      const stub = await forkWithMixedUnit(ownKind, fx.packOrphanThinOnC2, fx.orphan);
+      await moveRef(stub, REWRITE, fx.orphan, null);
+      await collectWithoutMain(stub);
+      // Past the garbage's time to live: condemned, then retired.
+      await advance(stub, 2 * DAY);
+      await collect(stub);
+      expect(["done", "scheduled"]).toContain((await runJob(stub, "retire-packs")).state);
+      await collect(stub);
+      expect(await unreadable(stub)).toEqual([]);
+    },
+  );
+
+  it("keeps a borrowed thin pack readable when one base of its own completion pack is reached again", async () => {
+    const stub = await forkWithMixedUnit(
+      "completion",
+      fx.packTwoBasesThinOnWide,
+      fx.twoBases,
+      true,
+    );
+    await moveRef(stub, REWRITE, fx.twoBases, null);
+    await collectWithoutMain(stub, fx.wide);
+    await moveRef(stub, "refs/tags/detail", null, fx.wideDetail);
+    await collect(stub);
+    expect(await unreadable(stub)).toEqual([]);
+  });
+
+  it("keeps reachable deltas readable when only some of the completion pack's bases stay reachable", async () => {
+    const stub = await rewritten(fx.packTwoBasesThinOnWide, fx.twoBases, { wide: true });
+    const completion = await inRepo(stub, async ({ git }) => {
+      const pack = git.registry.inState("live").find((p) => p.kind === "completion");
+      return pack ? objectsOf(git, pack.packId) : [];
+    });
+    expect(completion).toEqual([fx.aBlob, fx.wideDetail].sort());
+    await moveRef(stub, "refs/tags/detail", null, fx.wideDetail);
+    await collectWithoutMain(stub, fx.wide);
+    expect(
+      await readAll(stub, [
+        fx.twoBases,
+        fx.twoBasesTree,
+        fx.orphanBlob,
+        fx.twoBasesDetail,
+        fx.wideDetail,
+      ]),
+    ).toEqual({
+      [fx.twoBases]: "commit",
+      [fx.twoBasesTree]: "tree",
+      [fx.orphanBlob]: "blob",
+      [fx.twoBasesDetail]: "blob",
+      [fx.wideDetail]: "blob",
+    });
+    expect(await unreadable(stub)).toEqual([]);
+    const garbage = await objectsIn(stub, "garbage");
+    expect(garbage).toContain(fx.aBlob);
+    expect(garbage).not.toContain(fx.wideDetail);
+  });
+
+  it("starts again a run planned pack by pack that splits a unit", async () => {
+    const stub = await rewritten(fx.packOrphanThinOnC2, fx.orphan);
+    await moveRef(stub, MAIN, fx.c2, null);
+    await advance(stub, 91 * DAY);
+    let replanned = false;
+    // What the previous release planned: the packs with unreachable objects split, the thin pack not.
+    const planPackByPack = () =>
+      inRepo(stub, ({ git }) => {
+        const job = git.jobs.get("gc");
+        const cursor = decodeJson<GcCursor>(job?.cursor ?? null);
+        if (!cursor?.phase.startsWith("write-")) return false;
+        const thin = git.registry
+          .inState("live")
+          .find((p) => p.kind === "receive" && git.registry.unitOf(p).length > 1);
+        const split = cursor.sources.flatMap((s, i) => (s.id === thin?.packId ? [] : [i]));
+        const old: GcCursor = {
+          ...cursor,
+          phase: "write-garbage",
+          gcSources: [],
+          splitSources: split,
+        };
+        git.context.storage.sql.exec(
+          "UPDATE jobs SET cursor = ? WHERE job_id = 'gc'",
+          encodeJson(old).buffer,
+        );
+        return true;
+      });
+    const run = await runJob(stub, "gc", {
+      between: async () => {
+        if (!replanned) replanned = await planPackByPack();
+      },
+    });
+    expect(replanned).toBe(true);
+    expect(["done", "scheduled"]).toContain(run.state);
+    await expectOrphanReadable(stub);
+  });
 });
