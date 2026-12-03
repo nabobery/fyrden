@@ -886,6 +886,11 @@ needs `starring:read`. A repository's `stargazers_count` counts stars of
 enabled users. Deleting a repository deletes its stars. A listing leaves out
 repositories the caller can no longer read, so a page can be short.
 
+| What | Value |
+|---|---|
+| Listing's cursor | `next_cursor` names the last star the page read, shown or not, so a page can be short, even empty, and the listing still moves on. It is sealed with the deployment's webhook key (`WEBHOOKS_KEY`; without one, a page with more after it answers 503 `keys_unavailable`), bound to the principal, the credential and `per_page`, and good for an hour; any other answers 422 `invalid_cursor`. At most 175 characters (the input takes 200) |
+| Cursors issued before they were sealed | A `<time>:<repository id>` cursor still continues from that position in this release; the next release refuses it (remove `parseSeekCursor`'s use in `stars.list`) |
+
 ## Commit signing
 
 Commits Fyrden makes itself (file writes, generated repositories) are signed

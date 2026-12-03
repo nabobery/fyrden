@@ -1,7 +1,8 @@
 import type { Metrics } from "@fyrden/adapters-cloudflare/obs";
 import type { Input, listStarred, Output, starRepo, unstarRepo } from "@fyrden/api-contract";
+import { isId } from "@fyrden/domain";
 import { repoFor } from "../git/chunked/operations.js";
-import { decodeSeekCursor, encodeSeekCursor } from "../ops/cursor.js";
+import { invalidCursor, openCursor, parseSeekCursor, sealCursor } from "../ops/cursor.js";
 import type { OpContext } from "../ops/execute.js";
 import { clock } from "../services.js";
 import {
@@ -54,10 +55,36 @@ export async function unstarRepoOperation(
   return { repo: `${entry.ownerHandle}/${entry.name}`, starred: false };
 }
 
+/** A position in the caller's stars: a star's time and repository. */
+interface StarPosition {
+  readonly at: number;
+  readonly id: string;
+}
+
+/**
+ * The position `cursor` names (null without one): a sealed one, or one
+ * issued before cursors were sealed (`<time>:<repository id>`), which
+ * tells only what the caller could already name.
+ */
+async function starPosition(
+  ctx: OpContext,
+  perPage: number,
+  cursor: string | undefined,
+): Promise<StarPosition | null> {
+  if (cursor === undefined) return null;
+  const issuedBefore = parseSeekCursor(cursor);
+  if (issuedBefore) return issuedBefore;
+  const { at, id } = await openCursor(ctx, "stars", perPage, cursor);
+  if (typeof at !== "number" || !Number.isSafeInteger(at) || at < 0) throw invalidCursor();
+  if (typeof id !== "string" || !isId(id, "rep")) throw invalidCursor();
+  return { at, id };
+}
+
 /**
  * The `stars.list` operation: the caller's stars, most recent first, of
  * repositories it may still see. The cursor is the last star the page
- * read, whether shown or not, so a page can be short.
+ * read, whether shown or not, so a page can be short; it is sealed, so it
+ * never tells which star that was.
  */
 export async function listStarredOperation(
   ctx: OpContext,
@@ -68,7 +95,7 @@ export async function listStarredOperation(
     env,
     auth.principalId,
     {
-      before: decodeSeekCursor(input.cursor),
+      before: await starPosition(ctx, input.per_page, input.cursor),
       limit: input.per_page + 1,
       onlyIds: auth.repoIds,
     },
@@ -103,7 +130,7 @@ export async function listStarredOperation(
     })),
     next_cursor:
       rows.length > input.per_page && last
-        ? encodeSeekCursor({ at: last.starredAt, id: last.entry.id })
+        ? await sealCursor(ctx, "stars", input.per_page, { at: last.starredAt, id: last.entry.id })
         : null,
   };
 }
@@ -118,7 +145,7 @@ async function listStars(
   env: Env,
   userId: string,
   page: {
-    readonly before: { readonly at: number; readonly id: string } | null;
+    readonly before: StarPosition | null;
     readonly limit: number;
     readonly onlyIds: readonly string[] | null;
   },
