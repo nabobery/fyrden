@@ -17,9 +17,9 @@ import type { WindowReader } from "./window-reader.js";
 /*
  * Which entries a compaction copies, and in what order. Every source entry
  * gets a global number `g` (source by source, in `.idx` position order).
- * The output is the sources in order, each in pack-offset order, so a
- * source's entries stay contiguous and their OFS_DELTA distances stay
- * valid.
+ * The output is the sources in order, each in pack-offset order, less the
+ * entries not written; the writer gives each copied OFS_DELTA its new
+ * distance.
  *
  * An object stored more than once is written once, from its smallest
  * usable copy: a stored delta is kept in preference to a whole copy (a

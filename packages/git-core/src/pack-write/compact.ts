@@ -14,9 +14,9 @@ export type { CompactionSource } from "./compaction-plan.js";
 
 /*
  * Compaction without delta search: several packs become one self-contained pack and its
- * `.idx`. Each source's entries are copied in pack order, so a source's
- * region stays contiguous and its OFS_DELTA distances stay valid; the CRC32
- * of every entry copied unchanged comes from the source `.idx`.
+ * `.idx`. Each source's entries are copied in pack order (an OFS_DELTA gets
+ * its distance in the output); the CRC32 of every entry copied unchanged
+ * comes from the source `.idx`.
  *
  * An entry is rewritten only when it must be:
  * - its object is stored more than once: the other copies are dropped (see

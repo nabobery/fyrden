@@ -23,7 +23,7 @@ import { PackWriteError } from "./errors.js";
  * Streams a version 2 pack (git Documentation/gitformat-pack.adoc) to a
  * sink: the 12-byte header, the entries, the SHA-1 trailer. Nothing holds
  * the whole pack: output goes out in `chunkBytes` pieces, and memory holds
- * one chunk, one entry and the per-entry table (32 bytes per entry) that the
+ * one chunk, one entry and the per-entry table (36 bytes per entry) that the
  * `.idx` is written from.
  *
  * The object count is fixed when the writer starts. The header holds it and
