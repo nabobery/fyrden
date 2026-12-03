@@ -98,6 +98,7 @@ import { internalCallLimit, jobPolicy } from "../invocation-calls.js";
 import { ClaimReleases } from "../network/claim-releases.js";
 import type { DetachHooks } from "../network/detach.js";
 import {
+  collectionBegins,
   collectLater,
   IMPORT_POLICY,
   type ImportDeps,
@@ -4618,6 +4619,7 @@ export class RepoDO extends MigratingDO {
         gc: this.gcHooks,
         roots: () => this.gcRoots(),
         heldRoots: () => this.gcRunRoots(),
+        collectionBegins: () => collectionBegins(this.git),
       }),
     } satisfies Partial<Record<JobKind, JobHandler>>;
   }

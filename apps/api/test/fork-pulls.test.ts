@@ -815,7 +815,58 @@ describe("the base's collection after imports", () => {
     await inRepo(stub, (r: RepoDO) =>
       r.git.jobs.runJob("revision-import", r.pullImports.handler(), r.git.memory, 0),
     );
+    expect(await inRepo(stub, (r: RepoDO) => r.git.jobs.get("gc")?.state)).toBe("queued");
+    // Kept until the run begins.
+    expect(await requested()).toHaveLength(1);
+    await runJobs(base.id);
     expect(await requested()).toEqual([]);
+  });
+
+  it("is kept when the stop ends the run it became before it began, and becomes a run once cleared", async () => {
+    const stub = env.REPO.getByName(base.id);
+    await open(contributor, `${contributor.handle}:main`);
+    const state = () =>
+      inRepo(stub, (r: RepoDO) => ({
+        requested: r.git.context.storage.sql.exec("SELECT 1 FROM collect_requests").toArray()
+          .length,
+        gc: r.git.jobs.get("gc")?.state,
+      }));
+    const runImports = () =>
+      inRepo(stub, (r: RepoDO) => {
+        r.git.context.storage.sql.exec(
+          "UPDATE jobs SET next_run_at = ? WHERE job_id = ?",
+          r.git.context.now(),
+          REVISION_IMPORT_JOB,
+        );
+        return r.git.jobs.runJob(REVISION_IMPORT_JOB, r.pullImports.handler(), r.git.memory, 0);
+      });
+    // Due now, and no run under way: it becomes a queued run.
+    await inRepo(stub, (r: RepoDO) => {
+      r.git.context.storage.sql.exec("UPDATE collect_requests SET due_at = ?", r.git.context.now());
+      r.git.context.storage.sql.exec("DELETE FROM jobs WHERE job_id = 'gc'");
+    });
+    await runImports();
+    expect(await state()).toEqual({ requested: 1, gc: "queued" });
+    // Repack failed on damaged storage before that run began: the run ends without collecting.
+    await inRepo(stub, (r: RepoDO) => {
+      const now = r.git.context.now();
+      r.git.context.storage.sql.exec(
+        `INSERT INTO jobs (job_id, kind, state, next_run_at, last_error, created_at, updated_at)
+         VALUES ('repack', 'repack', 'failed', ?, 'storage damaged: repack write', ?, ?)
+         ON CONFLICT (job_id) DO UPDATE SET state = 'failed', last_error = excluded.last_error`,
+        now,
+        now,
+        now,
+      );
+    });
+    await runJobs(base.id);
+    expect(await state()).toEqual({ requested: 1, gc: "done" });
+    // Cleared: the next look turns the request into a run again, and that run takes it.
+    await inRepo(stub, (r: RepoDO) => r.git.jobs.restart("repack", "repack"));
+    await runImports();
+    expect(await state()).toEqual({ requested: 1, gc: "queued" });
+    await runJobs(base.id);
+    expect((await state()).requested).toBe(0);
   });
 
   it("is kept while the base's maintenance is stopped, and becomes a run once it is cleared", async () => {
@@ -848,7 +899,7 @@ describe("the base's collection after imports", () => {
       );
     await runImports();
     expect(await state()).toEqual({ requested: 1, gc: undefined, imports: "queued" });
-    // Cleared: the next look turns the request into a run.
+    // Cleared: the next look turns the request into a run (which takes it as it begins).
     await inRepo(stub, (r: RepoDO) => {
       r.git.jobs.restart("repack", "repack");
       r.git.context.storage.sql.exec(
@@ -858,7 +909,7 @@ describe("the base's collection after imports", () => {
       );
     });
     await runImports();
-    expect(await state()).toMatchObject({ requested: 0, gc: "queued" });
+    expect(await state()).toMatchObject({ requested: 1, gc: "queued" });
   });
 });
 

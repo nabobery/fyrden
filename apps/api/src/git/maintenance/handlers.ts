@@ -29,6 +29,11 @@ export interface MaintenanceWiring {
    * stopping the collection.
    */
   readonly heldRoots?: () => readonly Oid[];
+  /**
+   * Called as a collection run begins, before it reads the packs it
+   * collects: requests for a run due by then are answered by this one.
+   */
+  readonly collectionBegins: () => void;
 }
 
 export function maintenanceHandlers(
@@ -51,6 +56,7 @@ export function maintenanceHandlers(
         wiring.gc,
         wiring.roots,
         wiring.heldRoots,
+        wiring.collectionBegins,
       ),
       discardSavedGcRun,
     ),

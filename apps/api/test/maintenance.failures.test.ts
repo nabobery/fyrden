@@ -7,16 +7,18 @@
 // run one at a time, explicitly; nothing waits on an alarm.
 import { newUlid, packObjectKey, type RepoGitStorage } from "@fyrden/adapters-cloudflare/git";
 import { createLogger } from "@fyrden/adapters-cloudflare/obs";
-import { PackError, PackWriteError } from "@fyrden/git-core";
+import { oidFromHex, PackError, type PackId, PackWriteError } from "@fyrden/git-core";
 import { describe, expect, inject, it } from "vitest";
 import type { RepoDO } from "../src/do/RepoDO.js";
 import { maintenanceHandlers } from "../src/git/maintenance/handlers.js";
+import { MarkSession, markName } from "../src/git/maintenance/mark.js";
 import {
   maintenanceStopped,
   scheduleAfterCommit,
   scheduleGc,
 } from "../src/git/maintenance/schedule.js";
 import { beginDetach } from "../src/network/detach.js";
+import { collectionBegins } from "../src/network/pull-import.js";
 import { loadFixture } from "./helpers/fetch-repo.js";
 import { DAY, gcRepo, moveRef } from "./helpers/gc.js";
 import { advance, packStates, setPolicy, testPolicy } from "./helpers/maintenance.js";
@@ -69,6 +71,7 @@ function slice(stub: Stub, jobId: JobId): Promise<Step> {
         gc: repo.gcHooks,
         roots: () => repo.gcRoots(),
         heldRoots: () => repo.gcRunRoots(),
+        collectionBegins: () => collectionBegins(git),
       });
       await git.jobs.runJob(jobId, handlers[jobId] as never, git.memory, 0);
     } finally {
@@ -486,5 +489,157 @@ describe("a maintenance job that fails for other reasons", () => {
         return { stopped: maintenanceStopped(git), repack: git.jobs.get("repack")?.state };
       }),
     ).toEqual({ stopped: false, repack: "queued" });
+  });
+});
+
+/** The job's saved cursor, decoded (null without one). */
+const savedCursor = (stub: Stub, jobId: JobId) =>
+  inRepo(stub, ({ git }) => {
+    const cursor = git.jobs.get(jobId)?.cursor;
+    return cursor
+      ? (JSON.parse(new TextDecoder().decode(cursor)) as Record<string, unknown>)
+      : null;
+  });
+
+/** Saves the job's cursor as `change` makes it, without the network it began in: as the previous release saved it. */
+const savedByPreviousRelease = (stub: Stub, jobId: JobId, change: Record<string, unknown> = {}) =>
+  inRepo(stub, ({ git }) => {
+    const cursor = JSON.parse(
+      new TextDecoder().decode(git.jobs.get(jobId)?.cursor as Uint8Array),
+    ) as Record<string, unknown>;
+    delete cursor.networkId;
+    git.context.storage.sql
+      .exec(
+        "UPDATE jobs SET cursor = ? WHERE job_id = ?",
+        new TextEncoder().encode(JSON.stringify({ ...cursor, ...change })),
+        jobId,
+      )
+      .toArray();
+  });
+
+describe("a run the previous release saved", () => {
+  it.each(["repack", "gc", "reachability"] as const)(
+    "%s: is started again from nothing, not resumed, and completes",
+    async (jobId) => {
+      const { stub } = await splitRepo({ sliceObjects: 1 });
+      await queue(stub, jobId);
+      for (let i = 0; i < 5 && (await savedCursor(stub, jobId)) === null; i++)
+        expect((await slice(stub, jobId)).state).toBe("queued");
+      expect((await savedCursor(stub, jobId))?.networkId).toEqual(expect.any(String));
+      await savedByPreviousRelease(stub, jobId);
+      const restart = await slice(stub, jobId);
+      // At once and not as a failed attempt: nothing failed.
+      expect(restart).toMatchObject({ state: "queued", cursor: false, attempts: 0, dueInMs: 0 });
+      await setPolicy(stub, { geometricFactor: 1000 });
+      expect((await slices(stub, jobId, 60)).at(-1)?.state).toBe("done");
+      expect(await inRepo(stub, ({ git }) => maintenanceStopped(git))).toBe(false);
+    },
+  );
+
+  it("collection: a mark holding a reflog id no pack holds starts again, not a stop", async () => {
+    const { stub } = await gcRepo();
+    await moveRef(stub, "refs/heads/side", inject("gcFixtures").side, null);
+    await setPolicy(stub, { sliceObjects: 1 });
+    await queue(stub, "gc");
+    expect(await slice(stub, "gc")).toMatchObject({ state: "queued", cursor: true });
+    const saved = (await savedCursor(stub, "gc")) as {
+      runId: string;
+      sources: { id: PackId }[];
+    };
+    expect(saved).toMatchObject({ phase: "mark-refs", seq: 1 });
+    // The previous release pushed every reflog id unfiltered: a mark-all checkpoint may hold one
+    // for an object lost before.
+    const gone = "e".repeat(40);
+    await inRepo(stub, async (repo) => {
+      const { git } = repo;
+      const session = await MarkSession.open(
+        {
+          git,
+          policy: repo.maintenance,
+          runId: saved.runId,
+          counter: { calls: 0 },
+          deadline: git.context.now() + 60_000,
+        },
+        saved.sources.map((s) => s.id),
+        { outside: "error", from: markName("mark", 1) },
+      );
+      try {
+        session.mark.push([oidFromHex(gone)]);
+        await session.save(markName("mark", 1));
+      } finally {
+        session.release();
+      }
+    });
+    await savedByPreviousRelease(stub, "gc", { phase: "mark-all" });
+    await setPolicy(stub);
+    // Until the run is over: the job is then done, or due later for the next run.
+    const steps: Step[] = [];
+    for (let i = 0; i < 40; i++) {
+      const step = await slice(stub, "gc");
+      steps.push(step);
+      if (step.state !== "queued" || (!step.cursor && step.dueInMs > 0)) break;
+    }
+    expect(steps.map((s) => s.lastError).filter((e) => e !== null)).toEqual([]);
+    expect(steps.at(-1)?.state).not.toBe("failed");
+    expect(steps.length).toBeLessThan(40);
+    expect(steps.flatMap((s) => s.errors)).toEqual([]);
+    expect(await inRepo(stub, ({ git }) => maintenanceStopped(git))).toBe(false);
+  });
+});
+
+describe("a collection's snapshot while a detach begins", () => {
+  /** Begins a detach right after the snapshot's first scratch write; answers the network the run began in. */
+  const detachDuringFirstWrite = (stub: Stub) =>
+    inRepo(stub, ({ git }) => {
+      const begunIn = git.networkId();
+      const bucket = git.bucket;
+      let detached = false;
+      (git as { bucket: R2Bucket }).bucket = new Proxy(bucket, {
+        get(target, key, receiver) {
+          const value = Reflect.get(target, key, receiver);
+          if (key !== "put") return typeof value === "function" ? value.bind(target) : value;
+          return async (...args: Parameters<R2Bucket["put"]>) => {
+            const put = await target.put(...args);
+            if (!detached && String(args[0]).includes("/scratch/")) {
+              detached = true;
+              expect(beginDetach(git, `net_${newUlid()}`)).toEqual({ ok: true });
+            }
+            return put;
+          };
+        },
+      });
+      return begunIn;
+    });
+
+  const scratchUnder = (stub: Stub, networkId: string) =>
+    inRepo(stub, async ({ git }) => {
+      const listed = await git.bucket.list({ prefix: `net/${networkId}/scratch/` });
+      return listed.objects.length;
+    });
+
+  it("records the network it began in, not the one the detach moved to", async () => {
+    const { stub } = await gcRepo();
+    await moveRef(stub, "refs/heads/side", inject("gcFixtures").side, null);
+    await setPolicy(stub, { sliceObjects: 1 });
+    await queue(stub, "gc");
+    const begunIn = await detachDuringFirstWrite(stub);
+    expect(await slice(stub, "gc")).toMatchObject({ state: "queued", cursor: true });
+    expect((await savedCursor(stub, "gc"))?.networkId).toBe(begunIn);
+  });
+
+  it("deletes what it wrote under that network when it fails", async () => {
+    const { stub } = await gcRepo();
+    await moveRef(stub, "refs/heads/side", inject("gcFixtures").side, null);
+    await queue(stub, "gc");
+    const begunIn = await detachDuringFirstWrite(stub);
+    await inRepo(stub, (repo) => {
+      repo.gcHooks = {
+        afterSnapshot: () => {
+          throw new Error("R2 put failed: 500 Internal Error");
+        },
+      };
+    });
+    expect(await slice(stub, "gc")).toMatchObject({ state: "queued", cursor: false });
+    expect(await scratchUnder(stub, begunIn)).toBe(0);
   });
 });

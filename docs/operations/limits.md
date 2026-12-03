@@ -365,9 +365,10 @@ up to eight of the packs it read and the error. One error log line
 (`what`: `damaged`) report it. Repack, collection and the reachability check
 then stop for that repository: commits no longer schedule them, and one
 already queued ends without running. Retiring packs and pruning the reflog
-go on. A collection a pull import asked for and not yet queued waits, and is
-queued once the stop is cleared; one already queued when the stop came
-ends without running, and its request is not kept. The stop lasts until that failed job is queued again
+go on. A collection a pull import asked for is kept until a run of the
+collection begins: while stopped it waits, and a run queued for it that the
+stop ends leaves it in place, so it is queued again once the stop is
+cleared. The stop lasts until that failed job is queued again
 (`JobQueue.restart`); no API does that in this version. A job queued before
 the stop gives up its saved run. A release from before the stop ignores it,
 and clears it when it requeues the failed job: a commit requeues a failed

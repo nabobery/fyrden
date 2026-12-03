@@ -19,7 +19,6 @@ import {
   attemptEach,
   type CallCounter,
   decodeJson,
-  deleteRun,
   deleteRunScratch,
   discardOutput,
   encodeJson,
@@ -132,12 +131,14 @@ export function gcHandler(
   roots: () => readonly Oid[] = () => [],
   /** Further roots walked with them only if a source pack holds them (CI runs' commits). */
   heldRoots: () => readonly Oid[] = () => [],
+  /** Called as a run begins, before it reads the packs (see `MaintenanceWiring`). */
+  begins: () => void = () => {},
 ): JobHandler {
   return {
     runSlice: async (job) => {
       const cursor = decodeJson<GcCursor>(job.cursor);
       await hooks.onSlice?.(cursor?.v === 1 ? cursor : undefined);
-      return new GcSlice(git, policy(), log, blocks?.(), hooks, roots, heldRoots).run(
+      return new GcSlice(git, policy(), log, blocks?.(), hooks, roots, heldRoots, begins).run(
         job,
         cursor?.v === 1 ? cursor : undefined,
       );
@@ -157,6 +158,7 @@ class GcSlice {
     readonly hooks: GcHooks = {},
     readonly roots: () => readonly Oid[] = () => [],
     readonly heldRoots: () => readonly Oid[] = () => [],
+    readonly begins: () => void = () => {},
   ) {
     this.deadline = git.context.now() + policy.sliceMs;
   }
@@ -164,8 +166,10 @@ class GcSlice {
   async run(job: Job, cursor: GcCursor | undefined): Promise<SliceResult> {
     try {
       if (!cursor) return await this.#snapshot();
-      // Snapshotted before CI runs' commits were roots: it may condemn one a run names.
-      if (cursor.heldRoots === undefined) return await this.#restart(cursor);
+      // Snapshotted before CI runs' commits were roots (it may condemn one a run names), or by a
+      // release that recorded no network (its mark may hold reflog ids no pack holds).
+      if (cursor.heldRoots === undefined || cursor.networkId === undefined)
+        return await this.#restart(cursor);
       switch (cursor.phase) {
         case "mark-refs":
         case "mark-all":
@@ -219,6 +223,7 @@ class GcSlice {
   async #snapshot(): Promise<SliceResult> {
     const { git, policy } = this;
     const { storage } = git.context;
+    this.begins();
     const sources = storage.sql
       .exec<{ pack_id: string; state: string; object_count: number | null; origin: string }>(
         `SELECT pack_id, state, object_count, origin FROM packs
@@ -237,6 +242,8 @@ class GcSlice {
         | number
         | null) ?? 0;
     const runId = newRunId(git);
+    // Before any write: a detach that begins during one moves later writes to its new network.
+    const networkId = git.networkId();
     const roots = new Map<string, Uint8Array>();
     for (const oid of reflog) roots.set(Array.from(oid).join(","), oid);
     // Further roots the repository keeps (pull requests' recorded bases) go with the reflog's.
@@ -276,7 +283,7 @@ class GcSlice {
       const cursor: GcCursor = {
         v: 1,
         runId,
-        networkId: git.networkId(),
+        networkId,
         phase: "mark-refs",
         version: state.version,
         nonff: state.nonffVersion,
@@ -295,7 +302,7 @@ class GcSlice {
       return await this.#mark(cursor, refRoots);
     } catch (error) {
       // No cursor names this run yet: nothing else would find its scratch objects.
-      await deleteRun(git, runId).catch(() => {});
+      await deleteRunScratch(git, runId, networkId).catch(() => {});
       throw error;
     }
   }

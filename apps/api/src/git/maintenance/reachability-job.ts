@@ -75,8 +75,9 @@ async function reachabilitySlice(
 ): Promise<SliceResult> {
   const saved = decodeJson<Cursor>(job.cursor);
   const nonff = git.refStore.state().nonffVersion;
-  if (saved && saved.nonff !== nonff) {
-    // Flags cleared meanwhile: start over from the current refs.
+  if (saved && (saved.nonff !== nonff || saved.networkId === undefined)) {
+    // Flags cleared meanwhile, or saved by a release that recorded no network (see
+    // `deleteRunScratch`): start over from the current refs.
     await deleteRunScratch(git, saved.runId, saved.networkId);
     return { done: false, cursor: null, runAfterMs: 0 };
   }

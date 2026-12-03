@@ -87,6 +87,9 @@ class RepackSlice {
     if (inProgress(this.git, GC_JOB_ID)) return this.#later(job.cursor, this.policy.retryMs);
     const cursor = decodeJson<Cursor>(job.cursor);
     if (cursor?.v !== 1) return this.#plan();
+    // Saved by a release that recorded no network (see `deleteRunScratch`): started again.
+    if (cursor.phase === "write" && cursor.networkId === undefined)
+      return this.#abandon(cursor, cursor.rewrite?.packId);
     if (cursor.phase === "write") return this.#write(job, cursor);
     return this.#swap(cursor);
   }
