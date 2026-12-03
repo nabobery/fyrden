@@ -11,7 +11,7 @@ import { damageFound, looksLikeDamage, stopOnDamage } from "./damage.js";
 import { newRunId } from "./ids.js";
 import { MarkSession, markName } from "./mark.js";
 import type { MaintenancePolicy } from "./policy.js";
-import { decodeJson, deleteRun, encodeJson } from "./storage.js";
+import { decodeJson, deleteRunScratch, encodeJson } from "./storage.js";
 
 /*
  * Flags packs all-reachable (every object reachable from the current refs),
@@ -28,6 +28,8 @@ import { decodeJson, deleteRun, encodeJson } from "./storage.js";
 type Cursor = {
   readonly v: 1;
   readonly runId: string;
+  /** The network the run began in (see `deleteRunScratch`). */
+  readonly networkId?: string;
   readonly nonff: number;
   readonly sources: readonly PackId[];
   readonly seq: number;
@@ -57,7 +59,7 @@ export function reachabilityHandler(
           { job: "reachability", phase: "mark", packs: cursor?.sources ?? [] },
           error,
           async () => {
-            if (cursor) await deleteRun(git, cursor.runId);
+            if (cursor) await deleteRunScratch(git, cursor.runId, cursor.networkId);
           },
         );
       }
@@ -75,7 +77,7 @@ async function reachabilitySlice(
   const nonff = git.refStore.state().nonffVersion;
   if (saved && saved.nonff !== nonff) {
     // Flags cleared meanwhile: start over from the current refs.
-    await deleteRun(git, saved.runId);
+    await deleteRunScratch(git, saved.runId, saved.networkId);
     return { done: false, cursor: null, runAfterMs: 0 };
   }
   let cursor = saved;
@@ -88,12 +90,12 @@ async function reachabilitySlice(
       .toArray()
       .map((r) => r.pack_id as PackId);
     if (sources.length === 0) return { done: true };
-    cursor = { v: 1, runId: newRunId(git), nonff, sources, seq: 0 };
+    cursor = { v: 1, runId: newRunId(git), networkId: git.networkId(), nonff, sources, seq: 0 };
   }
   const live = git.registry.liveForFetch().map((p) => p.packId);
   if (!cursor.sources.every((id) => live.includes(id))) {
     // A source was replaced; the next run sees the new packs.
-    await deleteRun(git, cursor.runId);
+    await deleteRunScratch(git, cursor.runId, cursor.networkId);
     return { done: false, cursor: null, runAfterMs: 0 };
   }
   let session: MarkSession;
@@ -102,7 +104,7 @@ async function reachabilitySlice(
   } catch (error) {
     // Failing again and again from its checkpoint (lost with a reset): start over, as a failed attempt.
     if (saved === undefined || job.attempts < 2 || looksLikeDamage(error)) throw error;
-    await deleteRun(git, saved.runId);
+    await deleteRunScratch(git, saved.runId, saved.networkId);
     return { done: false, cursor: null, failure: error };
   }
   try {
@@ -133,7 +135,7 @@ async function reachabilitySlice(
   } finally {
     session.release();
   }
-  await deleteRun(git, cursor.runId);
+  await deleteRunScratch(git, cursor.runId, cursor.networkId);
   return { done: true };
 }
 
@@ -168,5 +170,5 @@ export async function discardReachabilityRun(
   saved: Uint8Array,
 ): Promise<void> {
   const cursor = decodeJson<Cursor>(saved);
-  if (cursor) await deleteRun(git, cursor.runId);
+  if (cursor) await deleteRunScratch(git, cursor.runId, cursor.networkId);
 }

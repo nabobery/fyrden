@@ -5,7 +5,7 @@
 // other failure retries with backoff, starting the run again from nothing
 // after repeated failures, until the job's attempts are spent. Slices are
 // run one at a time, explicitly; nothing waits on an alarm.
-import { packObjectKey, type RepoGitStorage } from "@fyrden/adapters-cloudflare/git";
+import { newUlid, packObjectKey, type RepoGitStorage } from "@fyrden/adapters-cloudflare/git";
 import { createLogger } from "@fyrden/adapters-cloudflare/obs";
 import { PackError, PackWriteError } from "@fyrden/git-core";
 import { describe, expect, inject, it } from "vitest";
@@ -16,6 +16,7 @@ import {
   scheduleAfterCommit,
   scheduleGc,
 } from "../src/git/maintenance/schedule.js";
+import { beginDetach } from "../src/network/detach.js";
 import { loadFixture } from "./helpers/fetch-repo.js";
 import { DAY, gcRepo, moveRef } from "./helpers/gc.js";
 import { advance, packStates, setPolicy, testPolicy } from "./helpers/maintenance.js";
@@ -298,6 +299,42 @@ describe("a maintenance job that finds damaged storage", () => {
       (await packStates(stub)).filter((p) => p.state === "pending" || p.state === "indexing"),
     ).toEqual([]);
   });
+
+  it.each(["repack", "gc", "reachability"] as const)(
+    "%s: gives up a saved run under the network it was written in, after a detach began",
+    async (jobId) => {
+      const { stub } = await splitRepo({ sliceObjects: 1 });
+      const oldNetwork = await inRepo(stub, ({ git }) => git.networkId());
+      const scratch = () =>
+        inRepo(stub, async ({ git }) => {
+          const listed = await git.bucket.list({ prefix: `net/${oldNetwork}/scratch/` });
+          return listed.objects.length;
+        });
+      await queue(stub, jobId);
+      // Until the run saved something.
+      for (let i = 0; i < 5 && (await scratch()) === 0; i++)
+        expect((await slice(stub, jobId)).state).toBe("queued");
+      expect(await scratch()).toBeGreaterThan(0);
+      // Another maintenance job stopped on damage, and a detach began.
+      const stopper = jobId === "gc" ? "repack" : "gc";
+      await inRepo(stub, ({ git }) => {
+        expect(beginDetach(git, `net_${newUlid()}`)).toEqual({ ok: true });
+        const now = git.context.now();
+        git.context.storage.sql
+          .exec(
+            `INSERT INTO jobs (job_id, kind, state, next_run_at, last_error, created_at, updated_at)
+             VALUES (?1, ?1, 'failed', ?2, 'storage damaged: x', ?2, ?2)
+             ON CONFLICT (job_id) DO UPDATE SET state = 'failed', last_error = excluded.last_error`,
+            stopper,
+            now,
+          )
+          .toArray();
+      });
+      expect(await inRepo(stub, ({ git }) => maintenanceStopped(git))).toBe(true);
+      expect((await slice(stub, jobId)).state).toBe("done");
+      expect(await scratch()).toBe(0);
+    },
+  );
 
   it("collection: a ref naming an object no pack holds ends the job failed, not done", async () => {
     const { stub } = await gcRepo();

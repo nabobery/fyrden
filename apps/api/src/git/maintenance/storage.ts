@@ -152,6 +152,20 @@ export async function deleteRun(
 }
 
 /**
+ * Deletes every scratch object of a run, under the network it began in
+ * (`begunIn`; absent from a cursor saved before it was recorded) and the
+ * repository's now: a detach between moves later writes to the new one.
+ */
+export async function deleteRunScratch(
+  git: RepoGitStorage,
+  runId: string,
+  begunIn: string | undefined,
+): Promise<void> {
+  for (const networkId of new Set([begunIn ?? git.networkId(), git.networkId()]))
+    await deleteRun(git, runId, networkId);
+}
+
+/**
  * Deletes a maintenance output that will not be used: its row is
  * discarded, its bytes deleted. An output that already went live or became
  * garbage (its swap committed, the cursor saying so was lost) is left alone.

@@ -19,7 +19,7 @@ import {
   attemptEach,
   type CallCounter,
   decodeJson,
-  deleteRun,
+  deleteRunScratch,
   discardOutput,
   encodeJson,
   swapped,
@@ -41,6 +41,8 @@ type Cursor =
       readonly v: 1;
       readonly phase: "write";
       readonly runId: string;
+      /** The network the run began in (see `deleteRunScratch`). */
+      readonly networkId?: string;
       readonly sources: readonly PackId[];
       readonly rewrite?: RewriteState;
     }
@@ -48,6 +50,7 @@ type Cursor =
       readonly v: 1;
       readonly phase: "swap";
       readonly runId: string;
+      readonly networkId?: string;
       readonly sources: readonly PackId[];
       readonly output: PackId;
       readonly objects: number;
@@ -101,7 +104,13 @@ class RepackSlice {
       .liveOwn()
       .filter((p) => chosen.has(p.packId))
       .map((p) => p.packId);
-    return this.#next({ v: 1, phase: "write", runId: newRunId(this.git), sources });
+    return this.#next({
+      v: 1,
+      phase: "write",
+      runId: newRunId(this.git),
+      networkId: this.git.networkId(),
+      sources,
+    });
   }
 
   async #write(job: Job, cursor: Extract<Cursor, { phase: "write" }>): Promise<SliceResult> {
@@ -147,6 +156,7 @@ class RepackSlice {
       v: 1,
       phase: "swap",
       runId: cursor.runId,
+      ...(cursor.networkId === undefined ? {} : { networkId: cursor.networkId }),
       sources: cursor.sources,
       output: outcome.packId,
       objects: outcome.objectCount,
@@ -194,7 +204,7 @@ class RepackSlice {
     const { git } = this;
     schedulePackRetire(git.jobs, git.context.now());
     git.leases.releaseHolder(REPACK_JOB_ID);
-    await deleteRun(git, cursor.runId);
+    await deleteRunScratch(git, cursor.runId, cursor.networkId);
     // Another roll-up may be due now that the progression changed.
     return { done: false, cursor: null, runAfterMs: 0 };
   }
@@ -240,7 +250,7 @@ function releaseRun(
     async () => {
       if (output) await discardOutput(git, output);
     },
-    () => deleteRun(git, cursor.runId),
+    () => deleteRunScratch(git, cursor.runId, cursor.networkId),
   ]);
 }
 

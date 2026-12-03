@@ -20,6 +20,7 @@ import {
   type CallCounter,
   decodeJson,
   deleteRun,
+  deleteRunScratch,
   discardOutput,
   encodeJson,
   getScratch,
@@ -69,6 +70,8 @@ interface Output {
 export interface GcCursor {
   readonly v: 1;
   readonly runId: string;
+  /** The network the run began in (see `deleteRunScratch`). */
+  readonly networkId?: string;
   readonly phase: "mark-refs" | "mark-all" | "write-gc" | "write-garbage" | "swap";
   readonly version: number;
   readonly nonff: number;
@@ -273,6 +276,7 @@ class GcSlice {
       const cursor: GcCursor = {
         v: 1,
         runId,
+        networkId: git.networkId(),
         phase: "mark-refs",
         version: state.version,
         nonff: state.nonffVersion,
@@ -473,7 +477,7 @@ class GcSlice {
         // Swapped already (the cursor saying so was lost): the run is over.
         if (swapped(git, cursor.gcOutput?.packId) || swapped(git, cursor.garbageOutput?.packId)) {
           git.leases.releaseHolder(GC_JOB_ID);
-          await deleteRun(git, cursor.runId);
+          await deleteRunScratch(git, cursor.runId, cursor.networkId);
           return { done: false, cursor: null, runAfterMs: this.policy.retryMs };
         }
         return this.#restart(cursor);
@@ -493,7 +497,7 @@ class GcSlice {
         );
       case "done": {
         git.leases.releaseHolder(GC_JOB_ID);
-        await deleteRun(git, cursor.runId);
+        await deleteRunScratch(git, cursor.runId, cursor.networkId);
         if (result.nextAt === undefined) return { done: true };
         // The job reschedules itself: scheduling it from inside its own slice would not.
         return {
@@ -562,6 +566,6 @@ export function discardGcRun(git: RepoGitStorage, cursor: GcCursor): Promise<voi
     ].map((packId) => async () => {
       if (packId) await discardOutput(git, packId);
     }),
-    () => deleteRun(git, cursor.runId),
+    () => deleteRunScratch(git, cursor.runId, cursor.networkId),
   ]);
 }
