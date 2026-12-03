@@ -1,5 +1,6 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { parseEnv } from "node:util";
 import { assertConfigAccount, pinAccount, resolveAccount } from "../account.ts";
 import { parseJsonc } from "../jsonc.ts";
 import { isNoDeployments, liveVersions } from "../live-version.ts";
@@ -24,15 +25,25 @@ const FROM_CACHE = new Set(["HIT", "STALE", "UPDATING", "REVALIDATED"]);
 /*
  * Wrangler (the pinned 4.156.1) selects a config environment from CLOUDFLARE_ENV, also when a
  * `.env` or `.env.local` in its working directory sets it (wrangler-dist/cli.js
- * getDefaultEnvFiles, loadDotEnv), and the web build's Cloudflare Vite plugin reads it from
- * apps/web's `.env.<mode>` files too, as it does CLOUDFLARE_VITE_WRANGLER_CONFIG_PATH, which
- * picks another web config (@cloudflare/vite-plugin dist). Every deploy step runs in one of
- * these directories. Any `.env*` file (any case: macOS and Windows file names are) assigning
- * one (`=` or `:`) is refused, even where a parser would not read it.
+ * getDefaultEnvFiles, loadDotEnv; on Windows its keys are case-insensitive), and the web
+ * build's Cloudflare Vite plugin reads it from apps/web's `.env.<mode>` files too, as it does
+ * CLOUDFLARE_VITE_WRANGLER_CONFIG_PATH, which picks another web config (@cloudflare/vite-plugin
+ * dist). Every deploy step runs in one of these directories. Any `.env*` file (any case: macOS
+ * and Windows file names are) that assigns one, in any case, is refused: by a line assigning
+ * it (`=` or `:`), even where a parser would not read it, or by a key Node's `parseEnv` (which
+ * Vite's `loadEnv` uses: vite dist/node/chunks/node.js) reads, which drops a lone carriage return inside a key.
  */
 const WRANGLER_DIRS = [".", "apps/api", "apps/web"];
 const TARGET_VARIABLES = ["CLOUDFLARE_ENV", "CLOUDFLARE_VITE_WRANGLER_CONFIG_PATH"] as const;
-const SETS_TARGET = new RegExp(`^\\s*(?:export\\s+)?(${TARGET_VARIABLES.join("|")})\\s*[=:]`, "m");
+const SETS_TARGET = new RegExp(`^\\s*(?:export\\s+)?(${TARGET_VARIABLES.join("|")})\\s*[=:]`, "im");
+
+function assignedTarget(text: string): string | undefined {
+  const line = SETS_TARGET.exec(text)?.[1];
+  if (line !== undefined) return line;
+  return Object.keys(parseEnv(text)).find((key) =>
+    (TARGET_VARIABLES as readonly string[]).includes(key.toUpperCase()),
+  );
+}
 
 /** No deploy step ran. */
 export class UpgradeRefused extends Error {
@@ -85,7 +96,6 @@ export async function checkoutRelease(repoRoot: string): Promise<number> {
   return Number(release);
 }
 
-/** Refuses another Worker config than the committed ones: `deploy` deploys those only. */
 async function refuseWranglerEnvironment(
   repoRoot: string,
   env: Record<string, string | undefined>,
@@ -108,7 +118,7 @@ async function refuseWranglerEnvironment(
           throw error;
         },
       );
-      const variable = SETS_TARGET.exec(text)?.[1];
+      const variable = assignedTarget(text);
       if (variable !== undefined) throw refuse(join(dir, name), variable);
     }
   }
@@ -212,7 +222,10 @@ export interface UpgradeDeps {
   fetch: typeof fetch;
   /** CLOUDFLARE_ACCOUNT_ID, if set. */
   envAccountId: string | undefined;
-  /** The environment wrangler runs with (its CLOUDFLARE_ENV is refused). */
+  /**
+   * The environment wrangler and the web build run with (CLOUDFLARE_ENV and
+   * CLOUDFLARE_VITE_WRANGLER_CONFIG_PATH are refused).
+   */
   env: Record<string, string | undefined>;
   log: (line: string) => void;
   /**

@@ -37,8 +37,8 @@ Before any deploy step, `upgrade`:
    `CLOUDFLARE_ENV`, and a web build pointed at another config with
    `CLOUDFLARE_VITE_WRANGLER_CONFIG_PATH` (in the shell, or in any `.env*`
    file at the checkout's root, `apps/api` or `apps/web`, which wrangler and
-   the web build read): `deploy` installs the committed configs' Workers
-   only;
+   the web build read), so the upgrade installs the Workers of the committed
+   configs it checked;
 2. resolves the Cloudflare account as `deploy` does (`CLOUDFLARE_ACCOUNT_ID`,
    or the login's only account) and checks both Workers' configs name no other
    account;

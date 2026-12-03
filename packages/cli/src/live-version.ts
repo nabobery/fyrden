@@ -1,3 +1,4 @@
+import { stripVTControlCharacters } from "node:util";
 import { WranglerError, type WranglerRunner, wrangler } from "./wrangler.ts";
 
 /*
@@ -12,14 +13,17 @@ export interface LiveVersion {
 
 /**
  * Whether `error` is the pinned wrangler's answer for a `worker` with no deployment: a
- * `UserError` "The Worker <name> has no deployments." its logger prints to stderr
- * (wrangler-dist/cli.js, deployments status), so it is read from `WranglerError.output`.
+ * `UserError` "The Worker <name> has no deployments." (wrangler-dist/cli.js, deployments
+ * status) that its logger prints to stderr as a coloured `✘ [ERROR] <message>` headline
+ * (esbuild's formatter, colour on whatever NO_COLOR says). Only that line counts, so the
+ * sentence elsewhere in the output, such as a log file's path, does not.
  */
 export function isNoDeployments(error: unknown, worker: string): boolean {
-  return (
-    error instanceof WranglerError &&
-    error.output.includes(`The Worker ${worker} has no deployments.`)
-  );
+  if (!(error instanceof WranglerError)) return false;
+  const headline = `[ERROR] The Worker ${worker} has no deployments.`;
+  return stripVTControlCharacters(error.output)
+    .split(/\r?\n/)
+    .some((line) => line.trim().replace(/^✘\s*/, "") === headline);
 }
 
 /** Throws when the answer has no list of versions; a Worker with none throws (`isNoDeployments`). */

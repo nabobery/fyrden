@@ -461,11 +461,13 @@ describe("fyrden upgrade", () => {
     ["apps/web/.env.production.local", "  CLOUDFLARE_ENV = staging"],
     ["apps/api/.ENV", "CLOUDFLARE_ENV=staging"],
     ["apps/web/.env", "CLOUDFLARE_VITE_WRANGLER_CONFIG_PATH=./other.jsonc"],
+    ["apps/web/.env.production", "CLOUDFLARE_VITE_WRANGLER_\rCONFIG_PATH=./other.jsonc"],
+    ["apps/api/.env", "cloudflare_env=staging"],
   ])("refuses a wrangler environment chosen in %s", async (file, line) => {
     await writeFile(join(repoRoot, file), `FOO=1\n${line}\n`);
     const fake = await deployed();
     const { d } = upgradeDeps(fake, healthz(200, apiHealth(200)).fetcher);
-    await expect(upgrade(d)).rejects.toThrow(/CLOUDFLARE_(ENV|VITE_WRANGLER_CONFIG_PATH)/);
+    await expect(upgrade(d)).rejects.toThrow(/CLOUDFLARE_(ENV|VITE_WRANGLER_CONFIG_PATH)/i);
     expect(fake.calls).toEqual([]);
   });
 
