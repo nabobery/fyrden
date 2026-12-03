@@ -113,7 +113,8 @@ const unreadable = (stub: Stub) =>
             (found) => (found ? undefined : "missing"),
             (e: unknown) => (e instanceof Error ? e.message : String(e)),
           );
-          if (error) failed.push(`${pack.kind} ${oidToHex(oid)}: ${error}`);
+          if (error !== undefined)
+            failed.push(`${pack.kind} ${pack.packId} ${oidToHex(oid)}: ${error}`);
         }
       } finally {
         reader.release();
@@ -192,6 +193,54 @@ async function forkWithMixedUnit(ownKind: string, pack: string, tip: string, wid
       .toArray();
   });
   return repo.stub;
+}
+
+/** The kind, origin and state of each pack of the completion pack's unit. */
+const unitStates = (stub: Stub) =>
+  inRepo(stub, ({ git }) =>
+    git.context.storage.sql
+      .exec<{ kind: string; origin: string; state: string }>(
+        `SELECT kind, origin, state FROM packs
+         WHERE unit_id = (SELECT unit_id FROM packs WHERE kind = 'completion') ORDER BY kind`,
+      )
+      .toArray()
+      .map((p) => [p.kind, p.origin, p.state]),
+  );
+
+const mixedLive = (ownKind: string) =>
+  ["completion", "receive"].map((kind) => [kind, kind === ownKind ? "own" : "borrowed", "live"]);
+
+/** Runs the collection with `edit` applied to its cursor once `when` holds; the slices after it. */
+async function collectEditing(
+  stub: Stub,
+  when: (cursor: GcCursor) => boolean,
+  edit: (cursor: GcCursor, thin: number) => GcCursor,
+) {
+  let edited = false;
+  const after: (GcCursor | undefined)[] = [];
+  const run = await runJob(stub, "gc", {
+    between: () =>
+      inRepo(stub, ({ git }) => {
+        const cursor = decodeJson<GcCursor>(git.jobs.get("gc")?.cursor ?? null);
+        if (edited) {
+          after.push(cursor);
+          return;
+        }
+        if (!cursor || !when(cursor)) return;
+        const thin = git.registry
+          .inState("live")
+          .find((p) => p.kind === "receive" && git.registry.unitOf(p).length > 1);
+        const index = cursor.sources.findIndex((s) => s.id === thin?.packId);
+        git.context.storage.sql.exec(
+          "UPDATE jobs SET cursor = ? WHERE job_id = 'gc'",
+          encodeJson(edit(cursor, index)).buffer,
+        );
+        edited = true;
+      }),
+  });
+  expect(edited).toBe(true);
+  expect(["done", "scheduled"]).toContain(run.state);
+  return after;
 }
 
 describe("collection of a thin pack's unit", () => {
@@ -356,7 +405,6 @@ describe("collection of a thin pack's unit", () => {
       expect((await rows()).map(([kind]) => kind)).toEqual([taken]);
       // Main leaves c2 (a pull request's base stays a root of the collection).
       await moveRef(stub, MAIN, fx.c2, fx.orphan);
-      // A pull request from the fork's branch past `orphan`: the base imports it.
       const forkPath = `/repos/${contributor.handle}/${forked.body.name}`;
       const committed = await json(
         api("POST", `${forkPath}/file-commits`, contributor.token, {
@@ -400,9 +448,24 @@ describe("collection of a thin pack's unit", () => {
       await collect(stub);
       expect(["done", "scheduled"]).toContain((await runJob(stub, "retire-packs")).state);
       await collect(stub);
+      expect(await unitStates(stub)).toEqual(mixedLive(ownKind));
       expect(await unreadable(stub)).toEqual([]);
     },
   );
+
+  it("brings a borrowed pack back from garbage while its unit has an own pack", async () => {
+    const stub = await forkWithMixedUnit("receive", fx.packOrphanThinOnC2, fx.orphan);
+    // Where a collection deciding pack by pack left it.
+    await inRepo(stub, ({ git }) => {
+      git.context.storage.sql
+        .exec("UPDATE packs SET state = 'garbage' WHERE kind = 'completion'")
+        .toArray();
+    });
+    await moveRef(stub, REWRITE, fx.orphan, null);
+    await collectWithoutMain(stub);
+    expect(await unitStates(stub)).toEqual(mixedLive("receive"));
+    expect(await unreadable(stub)).toEqual([]);
+  });
 
   it("keeps a borrowed thin pack readable when one base of its own completion pack is reached again", async () => {
     const stub = await forkWithMixedUnit(
@@ -415,6 +478,7 @@ describe("collection of a thin pack's unit", () => {
     await collectWithoutMain(stub, fx.wide);
     await moveRef(stub, "refs/tags/detail", null, fx.wideDetail);
     await collect(stub);
+    expect(await unitStates(stub)).toEqual(mixedLive("completion"));
     expect(await unreadable(stub)).toEqual([]);
   });
 
@@ -448,40 +512,39 @@ describe("collection of a thin pack's unit", () => {
     expect(garbage).not.toContain(fx.wideDetail);
   });
 
-  it("starts again a run planned pack by pack that splits a unit", async () => {
+  // The previous release decided pack by pack: the packs with unreachable objects split, the
+  // thin pack not.
+  it("starts again, before writing, a run planned pack by pack that splits a unit", async () => {
     const stub = await rewritten(fx.packOrphanThinOnC2, fx.orphan);
     await moveRef(stub, MAIN, fx.c2, null);
     await advance(stub, 91 * DAY);
-    let replanned = false;
-    // What the previous release planned: the packs with unreachable objects split, the thin pack not.
-    const planPackByPack = () =>
-      inRepo(stub, ({ git }) => {
-        const job = git.jobs.get("gc");
-        const cursor = decodeJson<GcCursor>(job?.cursor ?? null);
-        if (!cursor?.phase.startsWith("write-")) return false;
-        const thin = git.registry
-          .inState("live")
-          .find((p) => p.kind === "receive" && git.registry.unitOf(p).length > 1);
-        const split = cursor.sources.flatMap((s, i) => (s.id === thin?.packId ? [] : [i]));
-        const old: GcCursor = {
-          ...cursor,
-          phase: "write-garbage",
-          gcSources: [],
-          splitSources: split,
-        };
-        git.context.storage.sql.exec(
-          "UPDATE jobs SET cursor = ? WHERE job_id = 'gc'",
-          encodeJson(old).buffer,
-        );
-        return true;
-      });
-    const run = await runJob(stub, "gc", {
-      between: async () => {
-        if (!replanned) replanned = await planPackByPack();
-      },
-    });
-    expect(replanned).toBe(true);
-    expect(["done", "scheduled"]).toContain(run.state);
+    const after = await collectEditing(
+      stub,
+      (cursor) => cursor.phase.startsWith("write-"),
+      (cursor, thin) => ({
+        ...cursor,
+        phase: "write-garbage",
+        gcSources: [],
+        splitSources: cursor.sources.flatMap((_, i) => (i === thin ? [] : [i])),
+      }),
+    );
+    expect(after[0]).toBeUndefined();
+    await expectOrphanReadable(stub);
+  });
+
+  it("starts again, before swapping, a run whose saved plan splits a unit in part", async () => {
+    const stub = await rewritten(fx.packOrphanThinOnC2, fx.orphan);
+    await moveRef(stub, MAIN, fx.c2, null);
+    await advance(stub, 91 * DAY);
+    const after = await collectEditing(
+      stub,
+      (cursor) => cursor.phase === "swap" && cursor.garbageOutput !== undefined,
+      (cursor, thin) => ({
+        ...cursor,
+        splitSources: (cursor.splitSources ?? []).filter((i) => i !== thin),
+      }),
+    );
+    expect(after[0]).toBeUndefined();
     await expectOrphanReadable(stub);
   });
 });
