@@ -582,7 +582,6 @@ function unitOf(view: RepoView): number[][] {
   ]);
 }
 
-/** Adds to a lookup memo, dropping its oldest entry past `RECENT_LOCATIONS`. */
 function remember(memo: Map<string, Location | undefined>, key: string, at: Location | undefined) {
   if (memo.size >= RECENT_LOCATIONS) {
     const oldest = memo.keys().next();
