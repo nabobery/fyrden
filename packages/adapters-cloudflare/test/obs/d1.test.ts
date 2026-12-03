@@ -7,7 +7,17 @@ import {
   d1StatementsRun,
   measureInvocation,
 } from "../../src/obs/index.js";
-import { createMetrics } from "../../src/obs/metrics.js";
+import { createMetrics, METRIC_VALUES } from "../../src/obs/metrics.js";
+
+/** The `invocation` points' blobs, each with the named values asked for. */
+function invocationValues(
+  points: { name: string; blobs: string[]; doubles: number[] }[],
+  names: readonly (typeof METRIC_VALUES)["invocation"][number][],
+) {
+  return points
+    .filter((p) => p.name === "invocation")
+    .map((p) => [p.blobs, names.map((n) => p.doubles[METRIC_VALUES.invocation.indexOf(n)])]);
+}
 
 /** A D1 binding that answers every statement with no rows. */
 function fakeD1(): D1Database {
@@ -61,9 +71,7 @@ describe("a counted D1 binding", () => {
         db.prepare("SELECT 2").first(),
       );
     });
-    expect(
-      points.filter((p) => p.name === "d1.invocation_statements").map((p) => [p.blobs, p.value]),
-    ).toEqual([[["do", "outer"], 2]]);
+    expect(invocationValues(points, ["d1_statements"])).toEqual([[["do", "outer", ""], [2]]]);
   });
 
   it("writes the rows D1 reported its statements read and wrote, once, for the whole invocation", async () => {
@@ -92,11 +100,11 @@ describe("a counted D1 binding", () => {
     });
     expect(first).toEqual([{ x: 7 }, 7, { read: 9, written: 3 }, { read: 15, written: 5 }]);
     expect(d1RowsRun()).toEqual({ read: 0, written: 0 });
-    expect(
-      points.filter((p) => p.name === "d1.invocation_rows").map((p) => [p.blobs, p.value]),
-    ).toEqual([
-      [["worker", "rows", "read"], 15],
-      [["worker", "rows", "written"], 5],
+    expect(invocationValues(points, ["d1_rows_read", "d1_rows_written"])).toEqual([
+      [
+        ["worker", "rows", ""],
+        [15, 5],
+      ],
     ]);
   });
 

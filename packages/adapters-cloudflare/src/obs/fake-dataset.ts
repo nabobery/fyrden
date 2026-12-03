@@ -3,7 +3,9 @@ import { ANALYTICS_ENGINE_POINTS_PER_INVOCATION, currentInvocation } from "./inv
 export interface RecordedPoint {
   readonly name: string;
   readonly blobs: string[];
+  /** The first double: the point's value, or the first of a metric's several. */
   readonly value: number;
+  readonly doubles: number[];
 }
 
 /** The error the platform throws past its per-invocation limit (measured on a deployment, 2026-10-11). */
@@ -51,10 +53,12 @@ export function createFakeDataset(): {
       } else {
         perInvocation.set(key, used + 1);
       }
+      const doubles = (point?.doubles ?? []).map(Number);
       points.push({
         name: String(point?.indexes?.[0] ?? ""),
         blobs: (point?.blobs ?? []).map(String),
-        value: Number(point?.doubles?.[0] ?? 0),
+        value: doubles[0] ?? 0,
+        doubles,
       });
     },
   };

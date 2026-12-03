@@ -128,10 +128,10 @@ async function rowsWrittenBy(work: () => Promise<unknown>): Promise<number> {
   const restore = await inRepo(stub(), (r: RepoDO) => {
     const metrics = r.git.context.metrics;
     const count = metrics.count.bind(metrics);
-    metrics.count = (name, dimensions, value = 1) => {
+    metrics.count = (name, dimensions, value) => {
       const op = String((dimensions as Record<string, unknown>)?.op ?? "");
       if (name === "do.rows_written" && (op.startsWith("code_owners") || op.startsWith("jobs.")))
-        written += value;
+        written += typeof value === "number" ? value : 1;
       count(name, dimensions, value);
     };
     return () => {

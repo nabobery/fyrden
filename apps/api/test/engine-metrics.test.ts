@@ -1,9 +1,14 @@
-// The engine metrics a push and a clone write: per-invocation subrequests in
+// The engine metrics a push and a clone write: each invocation's subrequests in
 // the Worker and in the repository object, the object's active time, and the
 // repository's pack count and storage after each commit.
 import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { env } from "cloudflare:workers";
-import { repoStorage } from "@fyrden/adapters-cloudflare/git";
+import {
+  REPO_STORAGE_GROUPS,
+  recordRepoStorage,
+  repoStorage,
+} from "@fyrden/adapters-cloudflare/git";
+import { METRIC_VALUES } from "@fyrden/adapters-cloudflare/obs";
 import { fetchPlanMemoryBytes, pushIndexMemoryBytes } from "@fyrden/git-core";
 import { beforeEach, describe, expect, inject, it } from "vitest";
 import { createApp } from "../src/app.js";
@@ -60,6 +65,33 @@ async function pushC2(): Promise<void> {
 }
 
 const points = (all: Points, name: string) => all.filter((p) => p.name === name);
+/** The `invocation` points of `where` (and `op`), each with its named values. */
+const invocations = (all: Points, where: string, op?: string) =>
+  points(all, "invocation")
+    .filter((p) => p.blobs[0] === where && (op === undefined || p.blobs[1] === op))
+    .map(
+      (p) =>
+        ({
+          blobs: p.blobs,
+          ...Object.fromEntries(
+            METRIC_VALUES.invocation.map((name, i) => [name, p.doubles[i] ?? 0]),
+          ),
+        }) as { blobs: string[] } & Record<(typeof METRIC_VALUES.invocation)[number], number>,
+    );
+/**
+ * A repository's storage by group as the operator query reads it: the latest
+ * `git.repo.storage` point, packs then bytes of each group.
+ */
+function storage(all: Points, repoId: string): Record<string, [number, number]> {
+  const latest = points(all, "git.repo.storage")
+    .filter((p) => p.blobs[0] === repoId)
+    .at(-1);
+  const at = (name: string) =>
+    latest?.doubles[METRIC_VALUES["git.repo.storage"].indexOf(name as never)];
+  return Object.fromEntries(
+    REPO_STORAGE_GROUPS.map((g) => [g, [at(`${g}_packs`), at(`${g}_bytes`)]]),
+  ) as Record<string, [number, number]>;
+}
 const sum = (all: Points, name: string, blobs: readonly string[]) =>
   points(all, name)
     .filter((p) => blobs.every((b, i) => b === "*" || p.blobs[i] === b))
@@ -72,12 +104,12 @@ describe("engine metrics", () => {
 
     // The Worker: one invocation, written once, counting its calls to the
     // object, R2 (the body PUT) and D1 (the token and repository lookups).
-    const workerCalls = points(worker.points, "subrequests");
-    expect(workerCalls.map((p) => p.blobs)).toEqual([["worker", "internal", route]]);
+    const workerCalls = invocations(worker.points, "worker");
+    expect(workerCalls.map((p) => p.blobs)).toEqual([["worker", route, ""]]);
     expect(sum(worker.points, "do.request", ["RepoDO", "*"])).toBeGreaterThanOrEqual(3); // beginPush, runPush, finalizePush
     expect(sum(worker.points, "do.request", ["OrgDO", "reserveStorage"])).toBe(1);
     const objectCalls = sum(worker.points, "do.request", ["*", "*"]);
-    expect(workerCalls[0]?.value).toBe(
+    expect(workerCalls[0]?.internal).toBe(
       objectCalls +
         sum(worker.points, "r2.class_a", ["*", "*"]) +
         sum(worker.points, "r2.class_b", ["*", "*"]) +
@@ -86,34 +118,28 @@ describe("engine metrics", () => {
     expect(sum(worker.points, "r2.class_a", ["fyrden-git", "put_body"])).toBe(1);
 
     // The object: each RPC is an invocation with its wall time and its R2 calls.
-    const methods = points(repoObject.points, "do.active_ms").map((p) => p.blobs[1]);
+    const objectInvocations = invocations(repoObject.points, "do");
+    const methods = objectInvocations.map((p) => p.blobs[1]);
     expect(methods).toEqual(expect.arrayContaining(["runPush", "finalizePush"]));
-    for (const p of points(repoObject.points, "do.active_ms")) {
-      expect(p.blobs[0]).toBe("RepoDO");
-      expect(p.value).toBeGreaterThanOrEqual(0);
+    for (const p of objectInvocations) {
+      expect(p.blobs[2]).toBe("RepoDO");
+      expect(p.active_ms).toBeGreaterThanOrEqual(0);
     }
-    expect(sum(repoObject.points, "subrequests", ["do", "internal", "runPush"])).toBeGreaterThan(0);
+    expect(invocations(repoObject.points, "do", "runPush")[0]?.internal).toBeGreaterThan(0);
 
-    // The repository after the commit: one own live pack, with its bytes,
-    // and every other group written as zero.
-    const repoId = target.repo.id;
-    const gauge = (name: string) =>
-      Object.fromEntries(
-        points(repoObject.points, name)
-          .filter((p) => p.blobs[0] === repoId)
-          .map((p) => [p.blobs[1], p.value]),
-      );
-    expect(gauge("git.repo.packs")).toEqual({
-      live_own: 1,
-      live_borrowed: 0,
-      pending: 0,
-      superseded: 0,
-      garbage: 0,
-      condemned: 0,
-      discarded: 0,
-      fetch: 0,
+    // The repository after the commit, in one point: one own live pack, with
+    // its bytes, and every other group written as zero.
+    expect(points(repoObject.points, "git.repo.storage")).toHaveLength(1);
+    expect(storage(repoObject.points, target.repo.id)).toEqual({
+      live_own: [1, fx.packC2.length / 2],
+      live_borrowed: [0, 0],
+      pending: [0, 0],
+      superseded: [0, 0],
+      garbage: [0, 0],
+      condemned: [0, 0],
+      discarded: [0, 0],
+      fetch: [0, 0],
     });
-    expect(gauge("git.repo.bytes").live_own).toBe(fx.packC2.length / 2);
     expect(sum(repoObject.points, "git.push", ["committed", "pushes"])).toBe(1);
 
     // Each indexing phase was admitted to the object's memory at once: one point
@@ -147,28 +173,24 @@ describe("engine metrics", () => {
 
     // The Worker's count includes the R2 reads made while the body streamed
     // and the lease release after it.
-    const workerCalls = points(worker.points, "subrequests");
+    const workerCalls = invocations(worker.points, "worker");
     expect(workerCalls.map((p) => p.blobs)).toEqual([
-      ["worker", "internal", "POST /:owner/:repo/git-upload-pack"],
+      ["worker", "POST /:owner/:repo/git-upload-pack", ""],
     ]);
     const streamed = sum(worker.points, "git.fetch.calls", ["worker", "r2"]);
     expect(streamed).toBeGreaterThan(0);
     expect(sum(worker.points, "do.request", ["RepoDO", "planFetch"])).toBe(1);
     expect(sum(worker.points, "do.request", ["RepoDO", "releaseFetchLease"])).toBe(1);
-    expect(workerCalls[0]?.value).toBe(
+    expect(workerCalls[0]?.internal).toBe(
       sum(worker.points, "do.request", ["*", "*"]) +
         sum(worker.points, "r2.class_b", ["*", "*"]) +
         sum(worker.points, "d1.query", ["*", "*"]),
     );
 
     // The object's plan: its R2 reads match what it reported to the Worker.
-    expect(points(repoObject.points, "do.active_ms").map((p) => p.blobs)).toContainEqual([
-      "RepoDO",
-      "planFetch",
-    ]);
-    expect(sum(repoObject.points, "subrequests", ["do", "internal", "planFetch"])).toBe(
-      sum(worker.points, "git.fetch.calls", ["do", "r2"]),
-    );
+    const plans = invocations(repoObject.points, "do", "planFetch");
+    expect(plans.map((p) => p.blobs)).toEqual([["do", "planFetch", "RepoDO"]]);
+    expect(plans[0]?.internal).toBe(sum(worker.points, "git.fetch.calls", ["do", "r2"]));
 
     // The plan's admission to the object's memory, granted at once.
     const waits = points(repoObject.points, "memory.share_wait_ms");
@@ -178,6 +200,28 @@ describe("engine metrics", () => {
     const shares = points(repoObject.points, "memory.share_bytes");
     expect(shares.map((p) => p.blobs)).toEqual([["fetch_plan", "granted", "false"]]);
     expect(shares[0]?.value).toBeGreaterThanOrEqual(fetchPlanMemoryBytes());
+  });
+
+  it("reads a group back as zero once its last pack leaves it", async () => {
+    await pushC2();
+    const repoId = target.repo.id;
+    await inRepo(target.repo.stub, ({ git }) => {
+      const packId = crypto.randomUUID();
+      git.context.storage.sql.exec(
+        `INSERT INTO packs (pack_id, network_id, r2_key, origin, kind, state, bytes, created_at, last_touched_at)
+         VALUES (?, ?, 'net/x/p/y.pack', 'own', 'receive', 'superseded', 100, 0, 0)`,
+        packId,
+        git.networkId(),
+      );
+      recordRepoStorage(git, repoId);
+      git.context.storage.sql.exec("UPDATE packs SET state = 'deleted' WHERE pack_id = ?", packId);
+      recordRepoStorage(git, repoId);
+    });
+    const written = points(repoObject.points, "git.repo.storage");
+    expect(written.at(-2)?.blobs).toEqual([repoId]);
+    expect(storage(written.slice(0, -1), repoId).superseded).toEqual([1, 100]);
+    expect(storage(repoObject.points, repoId).superseded).toEqual([0, 0]);
+    expect(storage(repoObject.points, repoId).live_own).toEqual([1, fx.packC2.length / 2]);
   });
 
   it("groups the repository's packs by state, origin and kind, leaving deleted packs out", async () => {
