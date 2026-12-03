@@ -73,6 +73,58 @@ import {
  */
 
 export const DETACH_JOB_ID = "detach";
+
+const MiB = 1024 * 1024;
+
+/**
+ * The largest repository a detach starts for: each round marks the whole
+ * closure, and the swap drops commit-graph rows in one transaction. All
+ * Proposed, the same on every plan; not measured.
+ */
+export interface DetachLimits {
+  /** Bytes of the live packs it reads (own and borrowed). */
+  readonly packBytes: number;
+  /** Objects in those packs. */
+  readonly objects: number;
+  /** Commit-graph rows. */
+  readonly commits: number;
+}
+
+export const DETACH_LIMITS: DetachLimits = Object.freeze({
+  packBytes: 256 * MiB,
+  objects: 250_000,
+  commits: 50_000,
+});
+
+export type BeginDetachResult =
+  | { readonly ok: true }
+  | { readonly ok: false; readonly code?: "too_large"; readonly error: string };
+
+/** Why the repository is too large to detach, or undefined. Reads at most `limits.commits + 1` commit rows. */
+export function detachTooLarge(
+  git: RepoGitStorage,
+  limits: DetachLimits,
+): BeginDetachResult | undefined {
+  const { sql } = git.context.storage;
+  const packs = sql
+    .exec<{ bytes: number | null; objects: number | null; uncounted: number | null }>(
+      `SELECT sum(bytes) AS bytes, sum(object_count) AS objects,
+         sum(object_count IS NULL) AS uncounted
+       FROM packs WHERE state = 'live'`,
+    )
+    .one();
+  const refuse = (error: string) => ({ ok: false as const, code: "too_large" as const, error });
+  if ((packs.uncounted ?? 0) > 0)
+    return refuse("a live pack has no object count, so the repository's size is not known");
+  if ((packs.bytes ?? 0) > limits.packBytes)
+    return refuse(`live pack bytes ${packs.bytes} are over the limit of ${limits.packBytes}`);
+  if ((packs.objects ?? 0) > limits.objects)
+    return refuse(`objects ${packs.objects} are over the limit of ${limits.objects}`);
+  const overCommits =
+    sql.exec("SELECT 1 AS one FROM commits LIMIT 1 OFFSET ?", limits.commits).toArray().length > 0;
+  if (overCommits) return refuse(`commits are over the limit of ${limits.commits}`);
+  return undefined;
+}
 /** Rounds before the swap keeps the write freeze across a catch-up. Proposed. */
 const FREEZE_AFTER_ROUNDS = 3;
 /** How long the freeze (the commit lock) is held without renewal. Proposed. */
@@ -150,10 +202,7 @@ const PRUNE_PAGE = 1_000;
 const OID_BYTES = 20;
 
 /** Starts a detach into `newNetworkId`; new packs go there from now on. */
-export function beginDetach(
-  git: RepoGitStorage,
-  newNetworkId: string,
-): { ok: true } | { ok: false; error: string } {
+export function beginDetach(git: RepoGitStorage, newNetworkId: string): BeginDetachResult {
   const job = git.jobs.get(DETACH_JOB_ID);
   if (job && (job.state === "queued" || job.state === "running"))
     return { ok: false, error: "a detach is already running" };
@@ -328,10 +377,17 @@ class DetachSlice {
       }
       const counts = session.sources.map((p) => p.idx.count);
       const sources = cursor.sources.map((s, i) => ({ ...s, count: counts[i] as number }));
-      await putScratch(git, cursor.runId, BITS, encodeBitSets(session.bits), this.counter);
       const keep = await this.#keep(sources, cursor.outputs, session.bits);
-      await putScratch(git, cursor.runId, KEEP, encodeBitSets(keep), this.counter);
       const kept = keep.reduce((n, b) => n + b.count(), 0);
+      // The rewrite plan scans every entry of the old sources' indexes (as garbage collection
+      // counts a pack it rewrites).
+      const rewritten = kept > 0 ? sources.reduce((n, s) => n + (s.old ? s.count : 0), 0) : 0;
+      if (rewritten > this.policy.maxRewriteObjects)
+        throw new Error(
+          `detach would rewrite packs of ${rewritten} objects, over the limit of ${this.policy.maxRewriteObjects}`,
+        );
+      await putScratch(git, cursor.runId, BITS, encodeBitSets(session.bits), this.counter);
+      await putScratch(git, cursor.runId, KEEP, encodeBitSets(keep), this.counter);
       return this.#next({ ...next, sources, phase: kept > 0 ? "write" : "verify" });
     } finally {
       session.release();

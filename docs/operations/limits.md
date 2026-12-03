@@ -448,6 +448,24 @@ a fork, detaching, and a pull request from a fork wait for it up to 10
 seconds, then answer `network_busy` (retry later); a collection that fails
 for good stops holding them up and runs again a day later.
 
+A fork leaving its network (detach; nothing exposes it yet) copies its whole
+reachable history into packs of its own, in rounds. Until a detach copies
+only what moved since its last round, a repository over these limits is
+refused with `too_large` before the repository changes; its membership goes
+back to active (a fork of it requested meanwhile is refused as
+`parent_detaching`). Each value is Proposed, the same on every plan, and not
+measured:
+
+| Limit | Value |
+|---|---|
+| Bytes of the live packs the repository reads (its own and borrowed) | 256 MiB |
+| Objects in those packs | 250,000. A live pack without a recorded object count is refused too; the completion pack of a thin push has none (its unit's count is recorded on the pack received), so a repository is refused while such a pack is live, its own or borrowed, until a repack replaces it |
+| Commit-graph rows | 50,000 (the swap drops rows the new packs lack in one transaction) |
+
+Once started, a round whose write would read old-network packs of more than
+500,000 objects (garbage collection's limit, `maxRewriteObjects`) fails its
+attempt, and the detach job fails when its attempts run out.
+
 ## Repository deletion
 
 `DELETE /repos/{owner}/{repo}` and the bulk `POST /user/repos/delete` start a

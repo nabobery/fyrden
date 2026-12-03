@@ -433,7 +433,7 @@ export class NetworkDO extends MigratingDO {
     const begun = await this.env.REPO.getByName(input.repoId).beginDetach(newNetworkId);
     if (!begun.ok) {
       this.registry.setMemberState(input.repoId, ["detaching"], "active");
-      return { ok: false, code: "bad_state", error: begun.error };
+      return { ok: false, code: begun.code ?? "bad_state", error: begun.error };
     }
     return { ok: true, newNetworkId };
   }
