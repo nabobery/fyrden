@@ -218,7 +218,6 @@ type PassKind = "push" | "pull_request" | "pull_request_target" | "schedule";
 /** A trigger kind a run is allocated under (`ci_event_runs.trigger_kind`). */
 type RunKind = PassKind | "workflow_dispatch";
 
-/** The agent acting for `actor` under a grant (the current one of its act chain), if any. */
 const actingAgent = (actor: RefActor): string | undefined => actor.actChain?.[0];
 
 const isPull = (kind: RunKind): kind is "pull_request" | "pull_request_target" =>
@@ -1606,6 +1605,8 @@ class Evaluation {
   /** The trusted runs' variables, read once per evaluation (see `#variables`). */
   #vars: Readonly<Record<string, string>> | undefined;
   #retention: number | undefined;
+  /** The agent of the event's grant, read once per evaluation (null: none found). */
+  #grantAgent: string | null | undefined;
 
   constructor(
     triggers: CiTriggers,
@@ -2289,6 +2290,7 @@ class Evaluation {
         return {
           vars: await this.#variables(pass, names),
           retentionDays: await this.#retentionDays(names),
+          agent: await this.#agent(),
         };
       } catch (error) {
         if (error instanceof AccountRefused) return { refused: true as const };
@@ -2306,6 +2308,7 @@ class Evaluation {
       held ? { workflowBlob: file.oid, action: this.#facts<PullFacts>().action } : undefined,
       read.vars,
       read.retentionDays,
+      read.agent,
     );
     let spec: RunSpec;
     try {
@@ -2529,11 +2532,11 @@ class Evaluation {
     approval: RunSpec["approval"],
     vars: Readonly<Record<string, string>>,
     retentionDays: number,
+    agent: string | undefined,
   ): Promise<(runId: string, runNumber: number) => RunSpec> {
     const resolved = this.#resolved as Resolved;
     const repoId = this.#t.repo.repoId();
     const actorId = this.#actor();
-    const agent = this.#facts<{ actor_agent?: string }>().actor_agent;
     const parsed = parseWorkflow(path, bytes);
     const name = parsed.ok ? parsed.workflow.name?.value : undefined;
     const fork = this.#fork(pass);
@@ -2591,6 +2594,26 @@ class Evaluation {
     if (runTrust(pass.kind, this.#fork(pass)) !== "trusted") return {};
     this.#vars ??= await this.#t.readVariables(names.ownerId);
     return this.#vars;
+  }
+
+  /**
+   * The agent that acted for the event's actor: as recorded, else the
+   * agent of the grant it recorded. A fork's revision of a pull request
+   * carries the pusher's grant to this repository, not their act chain.
+   */
+  async #agent(): Promise<string | undefined> {
+    const facts = this.#facts<{ actor_agent?: string; actor_grant?: string | null }>();
+    if (facts.actor_agent || !facts.actor_grant || !this.#row.actor_id) return facts.actor_agent;
+    if (this.#grantAgent === undefined) {
+      this.#t.repo.git.context.metrics.count("d1.query", { db: "directory", op: "ci_grant_agent" });
+      const row = await this.#t
+        .boundTo()
+        .DIRECTORY.prepare("SELECT agent_id FROM grants WHERE id = ? AND grantor_id = ?")
+        .bind(facts.actor_grant, this.#row.actor_id)
+        .first<{ agent_id: string }>();
+      this.#grantAgent = row?.agent_id ?? null;
+    }
+    return this.#grantAgent ?? undefined;
   }
 
   async #retentionDays(names: Names): Promise<number> {

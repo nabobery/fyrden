@@ -5,13 +5,15 @@
 // same instant, and runs the alarms it needs itself.
 
 import { env } from "cloudflare:workers";
+import { uniqueId } from "@fyrden/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, inject, it, vi } from "vitest";
 import { CI_NOW, ciVariableOverrides } from "../src/ci/budget.js";
 import { startRun } from "../src/ci/runs.js";
 import { CI_FREE_AGENT_MINUTES } from "../src/do/org/ci-minutes.js";
+import type { RepoDO } from "../src/do/RepoDO.js";
 import { validateRunSpec } from "../src/do/run/spec.js";
 import { agentFor } from "./helpers/agents.js";
-import { api, json, type Who } from "./helpers/api.js";
+import { api, json, user, type Who } from "./helpers/api.js";
 import {
   type CiRepo,
   ciRepo,
@@ -27,6 +29,7 @@ import {
 import { pinD1Clock } from "./helpers/d1.js";
 import { postPush } from "./helpers/push.js";
 import { pushBody, ZERO } from "./helpers/push-fixtures.js";
+import { inRepo } from "./helpers/repo-git.js";
 import { at, drain, inRun, jobNamed, runStub, specFor } from "./helpers/runs.js";
 
 const MIN = 60_000;
@@ -127,7 +130,6 @@ describe("a delegated push's run", () => {
     const f = await pushRepo();
     const agent = await agentFor(f.owner, ["contents:write"]);
     const runId = await pushBranch(f, "agent", await gitTokenOf(agent.delegated), t);
-    // The run acts as the user the agent acts for; the attempt was started by the agent.
     expect(await viewOf(runId)).toMatchObject({
       event: "push",
       actor: f.owner.principalId,
@@ -212,6 +214,57 @@ describe("other events an agent causes under its grant", () => {
     expect(await reservationOf(run.run_id)).toMatchObject({
       account_id: f.owner.principalId,
       agent_id: agent.id,
+    });
+  });
+});
+
+describe("a fork's pull request", () => {
+  // A fork's job is reserved only while some runner takes fork jobs, so this stops at the
+  // attempt's actor, which the reservation reads (as the tests above show).
+  it("synchronized by an agent's push to the fork starts its attempt as the agent", async () => {
+    const base = await ciRepo({ [CI]: workflowFile("pull_request") });
+    const contributor = await user();
+    expect(
+      (
+        await api("PUT", `${base.path}/collaborators/${contributor.handle}`, base.owner.token, {
+          permission: "push",
+        })
+      ).status,
+    ).toBe(200);
+    const forked = await json<{ id: string; name: string }>(
+      api("POST", `${base.path}/forks`, contributor.token, { name: uniqueId("fork") }),
+    );
+    expect(forked.status).toBe(201);
+    const fork = {
+      id: forked.body.id,
+      path: `/repos/${contributor.handle}/${forked.body.name}`,
+      owner: contributor,
+    };
+    await commit(fork, "main", { "b.txt": "fork\n" });
+    const opened = await api("POST", `${base.path}/pulls`, contributor.token, {
+      title: "A change",
+      head: `${contributor.handle}:main`,
+      base: "main",
+    });
+    expect(opened.status).toBe(201);
+    await runTriggers(base.stub);
+    const agent = await agentFor(contributor, ["contents:write"]);
+    await commit(fork, "main", { "c.txt": "agent\n" }, "by the agent", {
+      ...contributor,
+      token: agent.delegated,
+    });
+    // The base follows the fork's branch: it asks, the fork tells it of the push, it imports it.
+    for (const id of [base.repo.id, fork.id, base.repo.id])
+      for (let i = 0; i < 3; i++) await inRepo(env.REPO.getByName(id), (r: RepoDO) => r.alarm());
+    await runTriggers(base.stub);
+    const event = (await eventsOf(base.stub)).find(
+      (e) => e.kind === "pull_request" && JSON.parse(e.facts).action === "synchronize",
+    );
+    const run = (await eventRunsOf(base.stub)).find((r) => r.event_id === event?.id);
+    if (!run) throw new Error("no run for the synchronize");
+    expect(await viewOf(run.run_id)).toMatchObject({
+      actor: contributor.principalId,
+      triggeringActor: agent.id,
     });
   });
 });
