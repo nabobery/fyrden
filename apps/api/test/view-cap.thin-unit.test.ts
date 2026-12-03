@@ -1,9 +1,3 @@
-// The base's view compaction merges a borrowed thin pack and its completion
-// pack as one unit. Its merge records are capped per output, so a later
-// import can find one pack of the unit read through the output and the
-// other not: it borrows the whole unit again, never the thin pack alone,
-// and the compaction that follows still holds every base the thin pack's
-// deltas name.
 import { env } from "cloudflare:workers";
 import { uniqueId } from "@fyrden/testing";
 import { describe, expect, inject, it } from "vitest";
@@ -213,7 +207,8 @@ describe("a borrowed thin pack whose merge record the output's cap dropped", () 
         "UPDATE packs SET state = 'superseded' WHERE pack_id = ? AND origin = 'own'",
         own?.packId,
       );
-      // Its saved import, about to publish: started again, to borrow the unit whole.
+      // Its saved import, about to publish, the own pack first (taken back first were it not
+      // refused): refused, so that it starts again; a fresh import then borrows the unit whole.
       const ready = readyToPublish(
         {
           git: r.git,
@@ -226,7 +221,13 @@ describe("a borrowed thin pack whose merge record the output's cap dropped", () 
           sha: tip,
           step: "publish",
           leaseId: null,
-          state: { packs: exported, networkId: r.git.networkId() },
+          state: {
+            packs: [
+              ...exported.filter((p) => p.packId === own?.packId),
+              ...exported.filter((p) => p.packId !== own?.packId),
+            ],
+            networkId: r.git.networkId(),
+          },
         },
       );
       return {

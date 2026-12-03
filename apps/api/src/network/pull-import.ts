@@ -561,7 +561,7 @@ export function readyToPublish(deps: ViewDeps, work: ImportWork): boolean {
   );
   const covered = readThroughMerge(git, packs, merged);
   // Merged by the view compaction: read through the pack it went into while the view reads that
-  // one and the rest of its unit is read so too. Dropped from the view, that pack (and this one,
+  // one and the rest of its unit is read so too (or is the base's own live pack). Dropped from the view, that pack (and this one,
   // which the import did not adopt) may have had its claim released and its deletion acknowledged
   // meanwhile: neither is taken back unclaimed, the import starts again and shares and adopts this
   // one anew. So does a unit read only in part through a merge (its merge record dropped since
