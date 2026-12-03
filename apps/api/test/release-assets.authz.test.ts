@@ -74,42 +74,49 @@ describe("a session's grant", () => {
       abort: [ended.status, ended.body.code ?? null],
     };
   }
-  const refused = {
-    part: [404, "upload_not_found"],
-    view: "upload_not_found",
-    abort: [404, "upload_not_found"],
-  };
   const allowed = { part: [200, null], view: "ok", abort: [200, null] };
 
-  it("keeps an agent acting for the user out of the user's own session", async () => {
-    const agent = await agentFor(r.owner, ["contents:write"]);
-    const begun = await begin(r, release, { name: "u", size: 4 });
-    expect(
-      await reach(begun.body.id, begun.body.parts_url, agent.delegated, agent.grantId),
-    ).toEqual(refused);
-    expect(await reach(begun.body.id, begun.body.parts_url, r.owner.token, null)).toEqual(allowed);
-  });
+  describe("checked by the object, for a caller named with its grant", () => {
+    async function reachObject(uploadId: string, grantId: string | null) {
+      const holder = { principal: r.owner.principalId, grantId };
+      const outcome = (answer: { ok: boolean; code?: string }) => answer.code ?? "ok";
+      return {
+        part: outcome(await r.stub.releaseAssetPartTarget(uploadId, holder, 1, 4)),
+        view: outcome(await r.stub.releaseAssetUpload(uploadId, holder)),
+        abort: outcome(await r.stub.abortReleaseAsset(uploadId, holder)),
+      };
+    }
+    const refusedByObject = {
+      part: "upload_not_found",
+      view: "upload_not_found",
+      abort: "upload_not_found",
+    };
+    const allowedByObject = { part: "ok", view: "ok", abort: "ok" };
 
-  it("keeps the user out of a session their agent began for them", async () => {
-    const agent = await agentFor(r.owner, ["contents:write"]);
-    const begun = await begin(r, release, { name: "g", size: 4 }, agent.delegated);
-    expect(begun.status).toBe(201);
-    expect(await reach(begun.body.id, begun.body.parts_url, r.owner.token, null)).toEqual(refused);
-    expect(
-      await reach(begun.body.id, begun.body.parts_url, agent.delegated, agent.grantId),
-    ).toEqual(allowed);
-  });
+    it("keeps an agent acting for the user out of the user's own session", async () => {
+      const agent = await agentFor(r.owner, ["contents:write"]);
+      const begun = await begin(r, release, { name: "u", size: 4 });
+      expect(await reachObject(begun.body.id, agent.grantId)).toEqual(refusedByObject);
+      expect(await reachObject(begun.body.id, null)).toEqual(allowedByObject);
+    });
 
-  it("keeps two grants of the same agent apart", async () => {
-    const agent = await agentFor(r.owner, ["contents:write"]);
-    const second = await delegate(r.owner, agent.handle, agent.own, { scopes: ["contents:write"] });
-    const begun = await begin(r, release, { name: "g", size: 4 }, agent.delegated);
-    expect(
-      await reach(begun.body.id, begun.body.parts_url, second.delegated, second.grantId),
-    ).toEqual(refused);
-    expect(
-      await reach(begun.body.id, begun.body.parts_url, agent.delegated, agent.grantId),
-    ).toEqual(allowed);
+    it("keeps the user out of a session their agent began for them", async () => {
+      const agent = await agentFor(r.owner, ["contents:write"]);
+      const begun = await begin(r, release, { name: "g", size: 4 }, agent.delegated);
+      expect(begun.status).toBe(201);
+      expect(await reachObject(begun.body.id, null)).toEqual(refusedByObject);
+      expect(await reachObject(begun.body.id, agent.grantId)).toEqual(allowedByObject);
+    });
+
+    it("keeps two grants of the same agent apart", async () => {
+      const agent = await agentFor(r.owner, ["contents:write"]);
+      const second = await delegate(r.owner, agent.handle, agent.own, {
+        scopes: ["contents:write"],
+      });
+      const begun = await begin(r, release, { name: "g", size: 4 }, agent.delegated);
+      expect(await reachObject(begun.body.id, second.grantId)).toEqual(refusedByObject);
+      expect(await reachObject(begun.body.id, agent.grantId)).toEqual(allowedByObject);
+    });
   });
 
   it("serves another plain token of the user as before", async () => {
@@ -146,7 +153,7 @@ describe("a session's grant", () => {
     expect([ended.status, ended.body.state]).toEqual([200, "aborted"]);
   });
 
-  it("takes a Worker of the earlier version's principal alone, as before the grant", async () => {
+  it("takes the principal alone, as this release's and the earlier Worker name it", async () => {
     const agent = await agentFor(r.owner, ["contents:write"]);
     const begun = await begin(r, release, { name: "g", size: 4 }, agent.delegated);
     const id: string = begun.body.id;

@@ -21,6 +21,7 @@ import { fromHex } from "./helpers/git-oracle.js";
 import { principalWithToken, scopedToken } from "./helpers/principals.js";
 import { type PushTarget, pushTarget } from "./helpers/push.js";
 import { inRepo } from "./helpers/repo-git.js";
+import { recordingSessionCalls } from "./helpers/session-calls.js";
 
 const fx = inject("pushFixtures");
 const cx = inject("chunkedFixtures");
@@ -39,9 +40,13 @@ interface Reply {
   json: any;
 }
 
-async function call(request: Request, vars: Record<string, string> = {}): Promise<Reply> {
+async function call(
+  request: Request,
+  vars: Record<string, string> = {},
+  base: Env = env,
+): Promise<Reply> {
   const ctx = createExecutionContext();
-  const response = await createApp().fetch(request, { ...env, ...vars }, ctx);
+  const response = await createApp().fetch(request, { ...base, ...vars }, ctx);
   const text = await response.text();
   await waitOnExecutionContext(ctx);
   const json = (response.headers.get("Content-Type") ?? "").includes("json");
@@ -58,7 +63,7 @@ function api(
   method: string,
   rest: string,
   body?: unknown,
-  options: { token?: string; vars?: Record<string, string> } = {},
+  options: { token?: string; vars?: Record<string, string>; env?: Env } = {},
 ): Promise<Reply> {
   return call(
     new Request(apiPath(target, rest), {
@@ -71,6 +76,7 @@ function api(
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     }),
     options.vars,
+    options.env,
   );
 }
 
@@ -79,7 +85,7 @@ function putPart(
   partsUrl: string,
   n: number,
   bytes: Uint8Array | ReadableStream<Uint8Array>,
-  options: { token?: string; length?: number } = {},
+  options: { token?: string; length?: number; env?: Env } = {},
 ): Promise<Reply> {
   const length = options.length ?? (bytes instanceof Uint8Array ? bytes.length : 0);
   return call(
@@ -92,6 +98,8 @@ function putPart(
       body: bytes,
       ...(bytes instanceof Uint8Array ? {} : { duplex: "half" }),
     } as RequestInit),
+    {},
+    options.env,
   );
 }
 
@@ -542,11 +550,6 @@ describe("chunked upload", () => {
         abort: [ended.status, ended.json.code ?? null],
       };
     }
-    const refused = {
-      part: [404, "upload_not_found"],
-      view: [404, "upload_not_found"],
-      abort: [404, "upload_not_found"],
-    };
     const allowed = { part: [200, null], view: [200, null], abort: [200, null] };
     const begin = (target: PushTarget, pack: Uint8Array, token: string) =>
       api(
@@ -557,34 +560,101 @@ describe("chunked upload", () => {
         { token },
       );
 
-    it("keeps an agent acting for the user out of the user's own session", async () => {
-      const target = await pushTarget();
-      const agent = await agentFor(await ownerOf(target), ["contents:write"]);
-      const pack = fromHex(fx.packC2);
-      const session = await create(target, pack, [{ ref: MAIN, old: null, new: fx.c2 }]);
-      expect(await reach(target, session, pack, agent.delegated)).toEqual(refused);
-      expect(await reach(target, session, pack, target.owner.token)).toEqual(allowed);
+    describe("checked by the object, for a caller named with its grant", () => {
+      async function reachObject(
+        target: PushTarget,
+        session: Reply,
+        pack: Uint8Array,
+        grantId: string | null,
+      ) {
+        const stub = target.repo.stub;
+        const holder = { principal: target.owner.principalId, grantId };
+        const part = await stub.chunkedPartTarget(session.json.id, holder, 1, pack.length);
+        const view = await stub.chunkedView(session.json.id, holder);
+        const ended = await stub.abortChunked(session.json.id, holder);
+        const outcome = (answer: { ok: boolean; code?: string }) => answer.code ?? "ok";
+        return { part: outcome(part), view: outcome(view), abort: outcome(ended) };
+      }
+      const refusedByObject = {
+        part: "upload_not_found",
+        view: "upload_not_found",
+        abort: "upload_not_found",
+      };
+      const allowedByObject = { part: "ok", view: "ok", abort: "ok" };
+
+      it("keeps an agent acting for the user out of the user's own session", async () => {
+        const target = await pushTarget();
+        const agent = await agentFor(await ownerOf(target), ["contents:write"]);
+        const pack = fromHex(fx.packC2);
+        const session = await create(target, pack, [{ ref: MAIN, old: null, new: fx.c2 }]);
+        expect(await reachObject(target, session, pack, agent.grantId)).toEqual(refusedByObject);
+        expect(await reachObject(target, session, pack, null)).toEqual(allowedByObject);
+      });
+
+      it("keeps the user out of a session their agent began for them", async () => {
+        const target = await pushTarget();
+        const agent = await agentFor(await ownerOf(target), ["contents:write"]);
+        const pack = fromHex(fx.packC2);
+        const session = await begin(target, pack, agent.delegated);
+        expect(session.status).toBe(201);
+        expect(await reachObject(target, session, pack, null)).toEqual(refusedByObject);
+        expect(await reachObject(target, session, pack, agent.grantId)).toEqual(allowedByObject);
+      });
+
+      it("keeps two grants of the same agent apart", async () => {
+        const target = await pushTarget();
+        const owner = await ownerOf(target);
+        const agent = await agentFor(owner, ["contents:write"]);
+        const second = await delegate(owner, agent.handle, agent.own, {
+          scopes: ["contents:write"],
+        });
+        const pack = fromHex(fx.packC2);
+        const session = await begin(target, pack, agent.delegated);
+        expect(await reachObject(target, session, pack, second.grantId)).toEqual(refusedByObject);
+        expect(await reachObject(target, session, pack, agent.grantId)).toEqual(allowedByObject);
+      });
     });
 
-    it("keeps the user out of a session their agent began for them", async () => {
+    it("names the caller by its principal alone in every Worker call this release", async () => {
       const target = await pushTarget();
       const agent = await agentFor(await ownerOf(target), ["contents:write"]);
+      const recorder = recordingSessionCalls();
+      const options = { token: agent.delegated, env: recorder.env };
       const pack = fromHex(fx.packC2);
-      const session = await begin(target, pack, agent.delegated);
-      expect(session.status).toBe(201);
-      expect(await reach(target, session, pack, target.owner.token)).toEqual(refused);
-      expect(await reach(target, session, pack, agent.delegated)).toEqual(allowed);
-    });
+      const body = { size: pack.length, ref_updates: [{ ref: MAIN, old: null, new: fx.c2 }] };
 
-    it("keeps two grants of the same agent apart", async () => {
-      const target = await pushTarget();
-      const owner = await ownerOf(target);
-      const agent = await agentFor(owner, ["contents:write"]);
-      const second = await delegate(owner, agent.handle, agent.own, { scopes: ["contents:write"] });
-      const pack = fromHex(fx.packC2);
-      const session = await begin(target, pack, agent.delegated);
-      expect(await reach(target, session, pack, second.delegated)).toEqual(refused);
-      expect(await reach(target, session, pack, agent.delegated)).toEqual(allowed);
+      const failing = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          controller.error(new Error("connection reset"));
+        },
+      });
+      const first = await api(target, "POST", "", body, options);
+      const lost = await putPart(target, first.json.parts_url, 1, failing, {
+        ...options,
+        length: pack.length,
+      });
+      expect(lost.json.code).toBe("part_not_stored");
+      expect((await putPart(target, first.json.parts_url, 1, pack, options)).status).toBe(200);
+      expect((await api(target, "GET", `/${first.json.id}`, undefined, options)).status).toBe(200);
+      const done = await api(target, "POST", `/${first.json.id}/complete`, undefined, options);
+      expect(done.json.state).toBe("committed");
+      const second = await api(target, "POST", "", body, options);
+      expect((await api(target, "DELETE", `/${second.json.id}`, undefined, options)).status).toBe(
+        200,
+      );
+
+      expect(new Set(recorder.calls.map((c) => c.method))).toEqual(
+        new Set([
+          "chunkedPartTarget",
+          "releaseChunkedPart",
+          "recordChunkedPart",
+          "chunkedView",
+          "completeChunked",
+          "abortChunked",
+        ]),
+      );
+      for (const call of recorder.calls)
+        expect([call.method, call.caller]).toEqual([call.method, target.owner.principalId]);
     });
 
     it("serves another plain token of the user as before", async () => {
@@ -629,7 +699,7 @@ describe("chunked upload", () => {
       expect([ended.status, ended.json.state]).toEqual([200, "rejected"]);
     });
 
-    describe("from a Worker of the earlier version, which names the principal alone", () => {
+    describe("from a Worker that names the principal alone, as this release's and the earlier one do", () => {
       it("sends parts, views and aborts by principal, as before the grant", async () => {
         const target = await pushTarget();
         const agent = await agentFor(await ownerOf(target), ["contents:write"]);
@@ -682,7 +752,7 @@ describe("chunked upload", () => {
           token: agent.delegated,
         });
         expect(done.json.state).toBe("committed");
-        // The earlier Worker's completion reads the view with the principal alone.
+        // A completion reads the view with the principal alone.
         expect(await target.repo.stub.chunkedView(id, target.owner.principalId)).toMatchObject({
           ok: true,
           view: { state: "committed", refs: [{ ref: MAIN, status: "ok" }] },

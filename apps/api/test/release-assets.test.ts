@@ -24,6 +24,7 @@ import {
 } from "./helpers/release-assets.js";
 import { type ReleaseOut, type ReleaseRepo, releaseRepo } from "./helpers/releases.js";
 import { inRepo } from "./helpers/repo-git.js";
+import { fetchWith, recordingSessionCalls } from "./helpers/session-calls.js";
 
 const fx = inject("gcFixtures");
 
@@ -189,6 +190,45 @@ describe("beginning an upload", () => {
     const reader = await scopedToken(r.owner.principalId, ["contents:read"]);
     const begun = await begin(r, release, { name: "a", size: 1 }, reader);
     expect([begun.status, begun.body.code]).toEqual([403, "missing_permission"]);
+  });
+});
+
+describe("the Worker's calls to a session", () => {
+  it("name the caller by its principal alone this release", async () => {
+    const recorder = recordingSessionCalls();
+    const begun = await begin(r, release, { name: "a", size: 4 });
+    const put = await fetchWith(
+      recorder.env,
+      "PUT",
+      `${begun.body.parts_url}/1`,
+      r.owner.token,
+      bytesOf(4),
+    );
+    expect(put.status).toBe(200);
+    const ended = await fetchWith(
+      recorder.env,
+      "DELETE",
+      `/api${r.path}/releases/assets/uploads/${begun.body.id}`,
+      r.owner.token,
+    );
+    expect(ended.status).toBe(200);
+    await setLimit(500);
+    const refused = await fetchWith(
+      recorder.env,
+      "POST",
+      `/api${r.path}/releases/${release}/assets/uploads`,
+      r.owner.token,
+      { name: "b", size: 501 },
+    );
+    expect(refused.body.code).toBe("quota_exceeded");
+
+    expect(recorder.calls.map((c) => c.method)).toEqual([
+      "releaseAssetPartTarget",
+      "abortReleaseAsset",
+      "abortReleaseAsset",
+    ]);
+    for (const call of recorder.calls)
+      expect([call.method, call.caller]).toEqual([call.method, r.owner.principalId]);
   });
 });
 
