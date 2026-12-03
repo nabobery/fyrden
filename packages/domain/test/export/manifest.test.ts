@@ -298,7 +298,9 @@ describe("ArchiveEntriesCheck", () => {
     entry({ estimatedRowsWritten: 30 }, { count: 2, bytes: 9 }),
   ];
   const measures = entries.map((e) => ({ repo: e.sourceRepoId, ...e.measures }));
-  const { plan, repoReasons } = recordEligibility(measures, LIMITS);
+  const recorded = recordEligibility(measures, LIMITS);
+  if (!recorded.ok) throw new Error("refused");
+  const { plan, repoReasons } = recorded;
   const withReasons = entries.map((e) => ({
     ...e,
     eligibility: [{ plan: "free", reasons: [...(repoReasons.get(e.sourceRepoId) ?? [])] }],

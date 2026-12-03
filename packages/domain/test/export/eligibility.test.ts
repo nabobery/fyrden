@@ -116,6 +116,35 @@ describe("judgeImportEligibility", () => {
       judgeImportEligibility([repo("rep_a")], { ...LIMITS, maxHeaderEntriesPerRepo: Number.NaN }),
     ).toThrow(RangeError);
   });
+  it("refuses, naming the quantity, rows written that sum past the safe-integer range", () => {
+    const huge = [
+      repo("rep_a", { packBytes: 1001, estimatedRowsWritten: Number.MAX_SAFE_INTEGER }),
+      repo("rep_b", { estimatedRowsWritten: 1 }),
+    ];
+    expect(judgeImportEligibility(huge, LIMITS)).toEqual({
+      eligible: false,
+      reasons: [
+        { code: "pack_bytes", repo: "rep_a", measured: 1001, limit: 1000 },
+        { code: "sum_unrepresentable", repo: null, quantity: "estimatedRowsWritten", limit: 50 },
+      ],
+    });
+    expect(
+      judgeImportEligibility(
+        [repo("rep_a", { estimatedRowsWritten: Number.MAX_SAFE_INTEGER })],
+        LIMITS,
+      ),
+    ).toEqual({
+      eligible: false,
+      reasons: [
+        {
+          code: "rows_written",
+          repo: null,
+          measured: Number.MAX_SAFE_INTEGER,
+          limit: 50,
+        },
+      ],
+    });
+  });
 });
 
 describe("recordEligibility", () => {
@@ -123,7 +152,9 @@ describe("recordEligibility", () => {
     const repos = Array.from({ length: 2000 }, (_, i) =>
       repo(`rep_${i}`, { packBytes: i % 2 === 0 ? 5000 : 0, estimatedRowsWritten: 1 }),
     );
-    const { plan, repoReasons } = recordEligibility(repos, LIMITS);
+    const recorded = recordEligibility(repos, LIMITS);
+    if (!recorded.ok) throw new Error("refused");
+    const { plan, repoReasons } = recorded;
     expect(plan).toEqual({
       plan: "free",
       limits: {
@@ -144,8 +175,24 @@ describe("recordEligibility", () => {
   });
 
   it("is eligible exactly when the judgement is", () => {
-    const { plan } = recordEligibility([repo("rep_a")], LIMITS);
-    expect(plan.eligible).toBe(true);
-    expect(plan.reposWithReasons).toBe(0);
+    const recorded = recordEligibility([repo("rep_a")], LIMITS);
+    expect(recorded.ok && recorded.plan.eligible).toBe(true);
+    expect(recorded.ok && recorded.plan.reposWithReasons).toBe(0);
+  });
+
+  it("refuses, naming the quantity, rows written that sum past the safe-integer range", () => {
+    const huge = [
+      repo("rep_a", { estimatedRowsWritten: Number.MAX_SAFE_INTEGER }),
+      repo("rep_b", { estimatedRowsWritten: 1 }),
+    ];
+    expect(recordEligibility(huge, LIMITS)).toEqual({
+      ok: false,
+      refusal: {
+        code: "sum_unrepresentable",
+        repo: null,
+        quantity: "estimatedRowsWritten",
+        limit: 50,
+      },
+    });
   });
 });
