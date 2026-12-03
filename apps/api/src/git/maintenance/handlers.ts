@@ -11,6 +11,7 @@ import { type GcHooks, gcHandler } from "./gc-job.js";
 import type { MaintenancePolicy } from "./policy.js";
 import { reachabilityHandler } from "./reachability-job.js";
 import { repackHandler } from "./repack-job.js";
+import { maintenanceStopped } from "./schedule.js";
 
 export interface MaintenanceWiring {
   readonly policy: () => MaintenancePolicy;
@@ -34,17 +35,32 @@ export function maintenanceHandlers(
   wiring: MaintenanceWiring,
 ): Partial<Record<JobKind, JobHandler>> {
   return {
-    repack: repackHandler(git, wiring.policy, wiring.log, wiring.blocks),
-    gc: gcHandler(
+    repack: unlessStopped(git, repackHandler(git, wiring.policy, wiring.log, wiring.blocks)),
+    gc: unlessStopped(
       git,
-      wiring.policy,
-      wiring.log,
-      wiring.blocks,
-      wiring.gc,
-      wiring.roots,
-      wiring.heldRoots,
+      gcHandler(
+        git,
+        wiring.policy,
+        wiring.log,
+        wiring.blocks,
+        wiring.gc,
+        wiring.roots,
+        wiring.heldRoots,
+      ),
     ),
-    reachability: reachabilityHandler(git, wiring.policy, wiring.blocks),
+    reachability: unlessStopped(
+      git,
+      reachabilityHandler(git, wiring.policy, wiring.log, wiring.blocks),
+    ),
     retire_packs: packRetireHandler(git, wiring.retire),
+  };
+}
+
+/** Ends a job queued before maintenance stopped (`maintenanceStopped`) without running it. */
+function unlessStopped(git: RepoGitStorage, handler: JobHandler): JobHandler {
+  return {
+    ...handler,
+    runSlice: (job) =>
+      maintenanceStopped(git) ? Promise.resolve({ done: true }) : handler.runSlice(job),
   };
 }

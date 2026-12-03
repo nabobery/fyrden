@@ -5,7 +5,9 @@ import {
   type SliceResult,
   swapPacks,
 } from "@fyrden/adapters-cloudflare/git";
+import type { Logger } from "@fyrden/adapters-cloudflare/obs";
 import type { BlockCache, PackId } from "@fyrden/git-core";
+import { isDamage, stopOnDamage } from "./damage.js";
 import { newRunId } from "./ids.js";
 import { MarkSession, markName } from "./mark.js";
 import type { MaintenancePolicy } from "./policy.js";
@@ -36,9 +38,28 @@ const MARK = "reach";
 export function reachabilityHandler(
   git: RepoGitStorage,
   policy: () => MaintenancePolicy,
+  log: Logger,
   blocks?: () => BlockCache,
 ): JobHandler {
-  return { runSlice: (job) => reachabilitySlice(git, policy(), job, blocks?.()) };
+  return {
+    runSlice: async (job) => {
+      try {
+        return await reachabilitySlice(git, policy(), job, blocks?.());
+      } catch (error) {
+        if (!isDamage(error)) throw error;
+        const cursor = decodeJson<Cursor>(job.cursor);
+        throw await stopOnDamage(
+          git,
+          log,
+          { job: "reachability", phase: "mark", packs: cursor?.sources ?? [] },
+          error,
+          async () => {
+            if (cursor) await deleteRun(git, cursor.runId);
+          },
+        );
+      }
+    },
+  };
 }
 
 async function reachabilitySlice(
@@ -76,10 +97,10 @@ async function reachabilitySlice(
   try {
     session = await openSession(git, policy, cursor, live, blocks);
   } catch (error) {
-    // Failing again and again from its checkpoint (lost with a reset): start over.
-    if (saved === undefined || job.attempts < 2) throw error;
+    // Failing again and again from its checkpoint (lost with a reset): start over, as a failed attempt.
+    if (saved === undefined || job.attempts < 2 || isDamage(error)) throw error;
     await deleteRun(git, saved.runId);
-    return { done: false, cursor: null, runAfterMs: 0 };
+    return { done: false, cursor: null, failure: error };
   }
   try {
     if (cursor.seq === 0) session.mark.push([...git.refStore.readRefsSync().refs.values()]);

@@ -3,6 +3,7 @@ export type { Oid, PackId, RefUpdate } from "@fyrden/git-core";
 export { FetchObjectStore } from "./fetch-objects.js";
 export {
   DEFAULT_JOB_POLICY,
+  FinalJobError,
   type Job,
   type JobHandler,
   type JobKind,

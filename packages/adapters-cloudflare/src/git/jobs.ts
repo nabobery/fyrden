@@ -97,6 +97,13 @@ export type SliceResult =
       readonly cursor: Uint8Array | null;
       readonly runAfterMs?: number;
       /**
+       * The slice failed and chose the cursor to go on from itself (a run
+       * started again from nothing, say): counted as a failed attempt, as a
+       * throw is (`runAfterMs` gives way to the retry's backoff; the job
+       * fails once its attempts are spent), with this as its error.
+       */
+      readonly failure?: unknown;
+      /**
        * The slice used about what an invocation's CPU allows: no other slice
        * runs in this invocation (the alarm goes on in a new one). The clock
        * cannot tell: in Workers it does not move while code runs without I/O,
@@ -108,8 +115,16 @@ export type SliceResult =
 export interface JobHandler {
   /** Bytes to reserve from the operation pool for one slice (0 or absent: none). */
   readonly memoryBytes?: number;
-  /** Runs one bounded slice. Throwing counts as a failed attempt. */
+  /**
+   * Runs one bounded slice. Throwing counts as a failed attempt; throwing a
+   * `FinalJobError` marks the job failed at once.
+   */
   runSlice(job: Job): Promise<SliceResult>;
+}
+
+/** A slice's failure that no retry can mend: the job is marked failed at once, with this message. */
+export class FinalJobError extends Error {
+  override readonly name = "FinalJobError";
 }
 
 export interface JobPolicy {
@@ -504,22 +519,30 @@ export class JobQueue {
         handler.runSlice(job),
       );
       ending = result.endInvocation === true;
-      recorded = result.done
-        ? this.#finish(job, "done", null)
-        : this.#update(job, result.cursor, job.attempts, result.runAfterMs ?? 0, null);
+      if (result.done) recorded = this.#finish(job, "done", null);
+      else if (result.failure !== undefined)
+        recorded = this.#failed(job, result.cursor, result.failure);
+      else recorded = this.#update(job, result.cursor, job.attempts, result.runAfterMs ?? 0, null);
     } catch (error) {
-      const attempts = job.attempts + 1;
-      const message = error instanceof Error ? error.message : String(error);
       recorded =
-        attempts >= this.policy.maxAttempts
-          ? this.#finish(job, "failed", message)
+        error instanceof FinalJobError
+          ? this.#finish(job, "failed", error.message)
           : // The cursor stays as it is: the one the slice started from, or its checkpoint.
-            this.#update(job, undefined, attempts, this.#retryDelay(attempts), message);
+            this.#failed(job, undefined, error);
     } finally {
       reservation?.release();
     }
     if (!recorded) return ending ? "taken-over-ending" : "taken-over";
     return ending ? "ran-ending" : "ran";
+  }
+
+  /** Records a failed attempt: queued again after the retry's backoff, or failed once attempts are spent. */
+  #failed(job: Job, cursor: Uint8Array | null | undefined, error: unknown): boolean {
+    const attempts = job.attempts + 1;
+    const message = error instanceof Error ? error.message : String(error);
+    return attempts >= this.policy.maxAttempts
+      ? this.#finish(job, "failed", message)
+      : this.#update(job, cursor, attempts, this.#retryDelay(attempts), message);
   }
 
   #retryDelay(attempts: number): number {

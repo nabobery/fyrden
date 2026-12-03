@@ -3,11 +3,11 @@ import type { Logger } from "@fyrden/adapters-cloudflare/obs";
 import {
   type BitSet,
   type BlockCache,
-  MissingObjectError,
   type Oid,
   oidFromBytes,
   type PackId,
 } from "@fyrden/git-core";
+import { isDamage, stopOnDamage } from "./damage.js";
 import { type GcSwapPlan, gcSwap } from "./gc-swap.js";
 import { newRunId } from "./ids.js";
 import { decodeBitSets, encodeBitSets, MarkSession, markName } from "./mark.js";
@@ -170,17 +170,26 @@ class GcSlice {
           return await this.#swap(cursor);
       }
     } catch (error) {
-      if (error instanceof MissingObjectError) {
-        // An incomplete mark must never decide what is garbage: stop here.
-        this.log.error("garbage collection stopped: a reachable object is missing", { error });
-        if (cursor) await this.#cleanup(cursor);
-        return { done: true };
-      }
+      // A reachable object missing included: an incomplete mark must never decide what is garbage.
+      if (isDamage(error))
+        throw await stopOnDamage(
+          this.git,
+          this.log,
+          {
+            job: "gc",
+            phase: cursor?.phase ?? "snapshot",
+            packs: cursor?.sources.map((s) => s.id) ?? [],
+          },
+          error,
+          async () => {
+            if (cursor) await this.#cleanup(cursor);
+          },
+        );
       // A step that keeps failing from its saved state (a checkpoint lost
-      // with a reset): start the run again rather than fail the job.
+      // with a reset): start the run again, as a failed attempt.
       if (cursor && job.attempts >= 2) {
         this.log.warn("garbage collection restarted after repeated failures", { error });
-        return this.#restart(cursor);
+        return this.#restart(cursor, error);
       }
       throw error;
     }
@@ -392,11 +401,12 @@ class GcSlice {
         state,
       );
     } catch (error) {
-      if (job.attempts < 2) throw error;
+      if (job.attempts < 2 || isDamage(error)) throw error;
       this.log.warn("garbage collection output restarted", { error });
       if (state) await discardOutput(git, state.packId);
       return this.#next(
         garbage ? { ...cursor, garbageRewrite: undefined } : { ...cursor, gcRewrite: undefined },
+        error,
       );
     }
     if (!outcome.done)
@@ -503,13 +513,18 @@ class GcSlice {
     await deleteRun(this.git, cursor.runId);
   }
 
-  async #restart(cursor: GcCursor): Promise<SliceResult> {
+  /** Starts the run again from nothing; `failure`: as a failed attempt (see `SliceResult`). */
+  async #restart(cursor: GcCursor, failure?: unknown): Promise<SliceResult> {
     this.git.context.metrics.count("git.maintenance", { job: "gc", what: "restarts" }, 1);
     await this.#cleanup(cursor);
-    return { done: false, cursor: null, runAfterMs: 0 };
+    return failure === undefined
+      ? { done: false, cursor: null, runAfterMs: 0 }
+      : { done: false, cursor: null, failure };
   }
 
-  #next(cursor: GcCursor): SliceResult {
-    return { done: false, cursor: encodeJson(cursor), runAfterMs: 0 };
+  #next(cursor: GcCursor, failure?: unknown): SliceResult {
+    return failure === undefined
+      ? { done: false, cursor: encodeJson(cursor), runAfterMs: 0 }
+      : { done: false, cursor: encodeJson(cursor), failure };
   }
 }

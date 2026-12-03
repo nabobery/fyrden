@@ -9,6 +9,7 @@ import {
 } from "@fyrden/adapters-cloudflare/git";
 import type { Logger } from "@fyrden/adapters-cloudflare/obs";
 import type { BlockCache, PackId } from "@fyrden/git-core";
+import { isDamage, stopOnDamage } from "./damage.js";
 import { newRunId } from "./ids.js";
 import type { MaintenancePolicy } from "./policy.js";
 import { selectGeometricRepack } from "./repack-plan.js";
@@ -121,11 +122,19 @@ class RepackSlice {
         cursor.rewrite,
       );
     } catch (error) {
+      if (isDamage(error))
+        throw await stopOnDamage(
+          this.git,
+          this.log,
+          { job: "repack", phase: "write", packs: cursor.sources },
+          error,
+          () => this.#release(cursor, cursor.rewrite?.packId),
+        );
       // A slice that keeps failing from its checkpoint (one lost with a
-      // reset, a completed upload) starts the pack again.
+      // reset, a completed upload) starts the pack again, as a failed attempt.
       if (job.attempts < 2) throw error;
       this.log.warn("repack output restarted", { error });
-      return this.#abandon(cursor, cursor.rewrite?.packId);
+      return this.#abandon(cursor, cursor.rewrite?.packId, error);
     }
     if (!outcome.done) return this.#next({ ...cursor, rewrite: outcome.state });
     return this.#next({
@@ -184,13 +193,25 @@ class RepackSlice {
     return { done: false, cursor: null, runAfterMs: 0 };
   }
 
-  async #abandon(cursor: Cursor, output: PackId | undefined): Promise<SliceResult> {
+  /** Starts the run again from nothing; `failure`: as a failed attempt (see `SliceResult`). */
+  async #abandon(
+    cursor: Cursor,
+    output: PackId | undefined,
+    failure?: unknown,
+  ): Promise<SliceResult> {
     this.#count("restarts", 1);
+    await this.#release(cursor, output);
+    return failure === undefined
+      ? { done: false, cursor: null, runAfterMs: 0 }
+      : { done: false, cursor: null, failure };
+  }
+
+  /** Gives up what the run holds: its leases, its output, its scratch objects. */
+  async #release(cursor: Cursor, output: PackId | undefined): Promise<void> {
     if (cursor.phase === "write") releaseOutputLease(this.git, cursor.rewrite);
     this.git.leases.releaseHolder(REPACK_JOB_ID);
     if (output) await discardOutput(this.git, output);
     await deleteRun(this.git, cursor.runId);
-    return { done: false, cursor: null, runAfterMs: 0 };
   }
 
   #next(cursor: Cursor): SliceResult {

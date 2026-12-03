@@ -339,6 +339,22 @@ of one object may wake it twice. A delay a slice asks for, a wait for memory
 (5 s) and a job's scheduled time have no random part. These values are
 defaults and are not configurable in this version.
 
+A repack, collection or reachability run that fails twice from its saved
+place (a checkpoint lost with a reset, say) starts again from nothing. That
+start counts as a failed attempt with the same backoff, so a failure that
+recurs ends the job failed after ten attempts rather than starting it again
+at once forever. Damaged stored data is not retried: a delta whose base no
+pack holds, a copied entry that fails its check, or a reachable object no
+pack holds ends the job failed at once. Its `last_error` begins
+`storage damaged:` and names the job, the phase, the packs it read and what
+was missing. One error log line (`maintenance stopped: storage is damaged`)
+and a `git.maintenance` point (`what`: `damaged`) report it. Repack,
+collection and the reachability check then stop for that repository:
+commits no longer schedule them, and one already queued ends without
+running. Retiring packs and pruning the reflog go on. The stop lasts until
+that failed job is queued again (`JobQueue.restart`). No API does that in
+this version.
+
 ## Chunked upload sessions
 
 The `uploads.*` operations (and `fyrden push --chunked`) take a pack in parts:

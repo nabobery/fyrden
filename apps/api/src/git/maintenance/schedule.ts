@@ -3,10 +3,10 @@ import {
   schedulePackRetire,
   scheduleReflogPrune,
 } from "@fyrden/adapters-cloudflare/git";
+import { DAMAGED } from "./damage.js";
+import type { MaintenancePolicy } from "./policy.js";
 
 const DAY = 24 * 60 * 60 * 1000;
-
-import type { MaintenancePolicy } from "./policy.js";
 
 export const REPACK_JOB_ID = "repack";
 export const GC_JOB_ID = "gc";
@@ -30,14 +30,38 @@ export function scheduleAfterCommit(
   // At least daily on an active repository: the retire job also removes
   // what a maintenance run that died left behind.
   schedulePackRetire(git.jobs, now + DAY);
+  scheduleReflogPrune(git.jobs, git.context, { retentionMs: policy.reflogRetentionMs });
+  if (maintenanceStopped(git)) return;
   git.jobs.ensure("reachability", REACHABILITY_JOB_ID, { runAt: now + policy.reachabilityDelayMs });
   git.jobs.ensure("repack", REPACK_JOB_ID, { runAt: now + policy.repackDelayMs });
   if (nonFastForward) scheduleGc(git, now + policy.gcDelayMs);
-  scheduleReflogPrune(git.jobs, git.context, { retentionMs: policy.reflogRetentionMs });
 }
 
 export function scheduleGc(git: RepoGitStorage, at: number): void {
+  if (maintenanceStopped(git)) return;
   git.jobs.ensure("gc", GC_JOB_ID, { runAt: at });
+}
+
+/**
+ * Whether repack, collection and the reachability check are stopped: one of
+ * them failed on damaged storage (`damage.ts`). The failed job's row is the
+ * stop; queueing that job again (`JobQueue.restart`, by a repair or an
+ * operator) clears it. Rows a release without the stop wrote never match.
+ */
+export function maintenanceStopped(git: RepoGitStorage): boolean {
+  return (
+    git.context.storage.sql
+      .exec(
+        `SELECT 1 FROM jobs WHERE job_id IN (?, ?, ?) AND state = 'failed'
+           AND substr(last_error, 1, ?) = ? LIMIT 1`,
+        REPACK_JOB_ID,
+        GC_JOB_ID,
+        REACHABILITY_JOB_ID,
+        DAMAGED.length,
+        DAMAGED,
+      )
+      .toArray().length > 0
+  );
 }
 
 /** Whether a job is part-way through a run (queued or running, with a cursor). */
