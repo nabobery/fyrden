@@ -11,7 +11,8 @@ import {
 } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
 import { uniqueId } from "@fyrden/testing";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
+import { grantHooks } from "../src/accounts/delegation.js";
 import { recordedAccount } from "../src/accounts/grants.js";
 import { createApp } from "../src/app.js";
 import type { RepoDO } from "../src/do/RepoDO.js";
@@ -71,6 +72,9 @@ async function delegated(agentToken: string, grantId: string, scope?: string) {
     body: await res.json<{ access_token: string; error?: string; scope: string }>(),
   };
 }
+
+const revoke = (id: string, token: string) =>
+  json<{ code?: string; revoked_at: number | null }>(api("DELETE", `/grants/${id}`, token));
 
 async function repoOf(owner: Who): Promise<{ id: string; name: string; path: string }> {
   const made = await json<{ id: string; name: string }>(
@@ -336,6 +340,107 @@ describe("delegation grants", () => {
     expect((await api("DELETE", `/grants/${root.body.id}`, owner.token)).status).toBe(200);
     expect((await delegated(second.token, sub.body.id)).body.error).toBe("invalid_grant");
     expect((await api("POST", `${repo.path}/rulesets`, token, {})).status).toBe(401);
+  });
+
+  it("are revoked by their agent's own token, with those it passed down, and by no other agent", async () => {
+    const grantor = await user();
+    const repo = await repoOf(grantor);
+    const owner = await user();
+    const first = await agentOf(owner);
+    const second = await agentOf(owner);
+    const foreign = await agentOf(await user());
+    const root = await grant(grantor, {
+      agent: first.handle,
+      scopes: ["contents:read", "grants:write"],
+    });
+    const sub = await grant(first, {
+      agent: second.handle,
+      scopes: ["metadata:read"],
+      parent: root.body.id,
+    });
+    const subExchange = await delegated(second.token, sub.body.id);
+    expect(subExchange.status).toBe(200);
+    const subToken = subExchange.body.access_token;
+    // Another agent, of the same owner or not, and the sub-grant's agent: not found.
+    for (const other of [second, foreign])
+      expect(await revoke(root.body.id, other.token)).toMatchObject({
+        status: 404,
+        body: { code: "grant_not_found" },
+      });
+    // The agent's owner neither sees nor revokes a grant it did not make.
+    const seen = await json<{ grants: { id: string }[] }>(api("GET", "/grants", owner.token));
+    expect(seen.body.grants.map((g) => g.id)).not.toContain(root.body.id);
+    expect((await revoke(root.body.id, owner.token)).status).toBe(404);
+    // A token issued under the grant manages no grants, its own included.
+    const rootToken = (await delegated(first.token, root.body.id)).body.access_token;
+    expect(await revoke(root.body.id, rootToken)).toMatchObject({
+      status: 403,
+      body: { code: "delegated_token" },
+    });
+    // The agent's own token revokes it and the grant it passed down.
+    const revoked = await revoke(root.body.id, first.token);
+    expect(revoked.status).toBe(200);
+    expect(revoked.body.revoked_at).not.toBeNull();
+    const audit = await env.DIRECTORY.prepare(
+      "SELECT actor_id FROM audit_log WHERE action = 'grant.revoke' AND target_id = ?",
+    )
+      .bind(root.body.id)
+      .first<{ actor_id: string }>();
+    expect(audit?.actor_id).toBe(first.id);
+    const listed = await json<{ grants: { id: string; revoked_at: number | null }[] }>(
+      api("GET", "/grants", first.token),
+    );
+    const child = listed.body.grants.find((g) => g.id === sub.body.id);
+    expect(child?.revoked_at).toBe(revoked.body.revoked_at);
+    expect((await delegated(second.token, sub.body.id)).body.error).toBe("invalid_grant");
+    expect((await api("POST", `${repo.path}/rulesets`, subToken, {})).status).toBe(401);
+    // A sub-grant's agent revokes the grant it holds too; the grantor still revokes its own.
+    const again = await grant(grantor, { agent: first.handle, scopes: ["contents:read"] });
+    const held = await grant(first, {
+      agent: second.handle,
+      scopes: ["metadata:read"],
+      parent: again.body.id,
+    });
+    expect((await revoke(held.body.id, second.token)).status).toBe(200);
+    const parent = await revoke(again.body.id, grantor.token);
+    expect(parent.status).toBe(200);
+    const parentAudit = await env.DIRECTORY.prepare(
+      "SELECT actor_id FROM audit_log WHERE action = 'grant.revoke' AND target_id = ?",
+    )
+      .bind(again.body.id)
+      .all<{ actor_id: string }>();
+    expect(parentAudit.results).toEqual([{ actor_id: grantor.principalId }]);
+  });
+
+  it("are revoked once when the user and the agent revoke at the same time", async () => {
+    const grantor = await user();
+    const agent = await agentOf(await user());
+    const made = await grant(grantor, { agent: agent.handle, scopes: ["metadata:read"] });
+    let first: Awaited<ReturnType<typeof revoke>> | undefined;
+    // The grantor's revocation lands after the agent's request has read the grant.
+    grantHooks.beforeRevoke = async () => {
+      delete grantHooks.beforeRevoke;
+      first = await revoke(made.body.id, grantor.token);
+      vi.setSystemTime(Date.now() + 60_000);
+    };
+    try {
+      const second = await revoke(made.body.id, agent.token);
+      expect(first?.status).toBe(200);
+      expect(second.status).toBe(200);
+      const stored = await env.DIRECTORY.prepare("SELECT revoked_at FROM grants WHERE id = ?")
+        .bind(made.body.id)
+        .first<{ revoked_at: number }>();
+      expect(first?.body.revoked_at).toBe(stored?.revoked_at);
+      expect(second.body.revoked_at).toBe(stored?.revoked_at);
+    } finally {
+      delete grantHooks.beforeRevoke;
+    }
+    const audit = await env.DIRECTORY.prepare(
+      "SELECT actor_id FROM audit_log WHERE action = 'grant.revoke' AND target_id = ?",
+    )
+      .bind(made.body.id)
+      .all<{ actor_id: string }>();
+    expect(audit.results).toEqual([{ actor_id: grantor.principalId }]);
   });
 
   it("cap an agent of an organization by the organization's own rights", async () => {

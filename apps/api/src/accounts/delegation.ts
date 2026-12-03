@@ -19,7 +19,8 @@ import { issuerRefused } from "./lifecycle.js";
  * exchange, `oauth/token.ts`), and an agent holding a grant may pass a
  * narrower one to another agent of its owner. A grant never exceeds the
  * token that makes it, nor (for a sub-grant) its parent; it is immutable
- * but for its revocation, which takes its sub-grants with it.
+ * but for its revocation (by its user, the agent that passed it down, or
+ * the agent it was made to), which takes its sub-grants with it.
  */
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -142,7 +143,10 @@ function withinRepos(repoIds: readonly string[] | null, limit: readonly string[]
   return repoIds?.every((id) => limit.includes(id)) ?? false;
 }
 
-export const grantHooks: { beforeInsert?: () => Promise<void> } = {};
+export const grantHooks: {
+  beforeInsert?: () => Promise<void>;
+  beforeRevoke?: () => Promise<void>;
+} = {};
 
 /** An SQL condition: the agent bound at `agent` and its owner are enabled. */
 const agentEnabled = (agent: string) =>
@@ -342,7 +346,10 @@ export async function listGrantsOperation(
   };
 }
 
-/** The `grants.revoke` operation: the grant and those passed down from it. Again, nothing changes. */
+/**
+ * The `grants.revoke` operation: the grant and those passed down from it, by its user, the agent
+ * that passed it down, or the agent it was made to. Again, nothing changes.
+ */
 export async function revokeGrantOperation(
   ctx: OpContext,
   input: Input<typeof revokeGrant>,
@@ -350,24 +357,29 @@ export async function revokeGrantOperation(
   refuseDelegated(ctx);
   const me = ctx.auth.principalId;
   const grant = await grantById(ctx.env, input.grant_id);
-  if (!grant || (grant.grantor_id !== me && grant.created_by !== me))
+  if (!grant || (grant.grantor_id !== me && grant.created_by !== me && grant.agent_id !== me))
     throw notFound(input.grant_id);
   if (grant.revoked_at !== null) return output(grant);
+  await grantHooks.beforeRevoke?.();
   const now = clock();
   const db = ctx.env.DIRECTORY;
   ctx.metrics.count("d1.query", { db: "directory", op: "grant_revoke" }, 2);
-  await db.batch([
+  // Audited only by the request that revokes it: another may have since.
+  const [audited] = await db.batch([
+    db
+      .prepare(
+        `INSERT INTO audit_log (at, actor_id, action, target_id, details, request_id)
+         SELECT ?1, ?2, 'grant.revoke', ?3, NULL, ?4
+         WHERE EXISTS (SELECT 1 FROM grants WHERE id = ?3 AND revoked_at IS NULL)`,
+      )
+      .bind(now, me, grant.id, ctx.requestId ?? null),
     db
       .prepare(
         `UPDATE grants SET revoked_at = ?1 WHERE (id = ?2 OR parent_id = ?2) AND revoked_at IS NULL`,
       )
       .bind(now, grant.id),
-    db
-      .prepare(
-        `INSERT INTO audit_log (at, actor_id, action, target_id, details, request_id)
-         VALUES (?, ?, 'grant.revoke', ?, NULL, ?)`,
-      )
-      .bind(now, me, grant.id, ctx.requestId ?? null),
   ]);
-  return output({ ...grant, revoked_at: now });
+  if (audited?.meta.changes === 1) return output({ ...grant, revoked_at: now });
+  const stored = await grantById(ctx.env, grant.id);
+  return output(stored ?? { ...grant, revoked_at: now });
 }
