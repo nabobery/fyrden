@@ -505,8 +505,8 @@ describe("RepoArchiveValidator", () => {
     const { result, v, entry } = run(files);
     expect(validationKeysOf(entry)).toBe(237);
     expect(result).toMatchObject({ ok: true });
-    // State 218 (100 asset ids, 100 asset names, 4 current and 11 earlier objects, a pull, a tag,
-    // the last key), then the result: 4 required and 10 historical objects.
+    // State 218 (100 asset ids, 100 asset names, 4 current objects, 11 in the history set including
+    // the current head, a pull, a tag, the last key), then the result: 4 required and 10 historical.
     expect(v.retainedKeys).toBe(232);
   });
 

@@ -61,7 +61,8 @@ export interface MeasuredReason {
 
 /**
  * The archive's rows written sum past `Number.MAX_SAFE_INTEGER`: over any
- * limit, and not exact as a number, so no measure is given.
+ * limit, and outside the range where a number is exact, so no measure is
+ * given.
  */
 export interface ImportSumRefusal {
   readonly code: "sum_unrepresentable";
@@ -98,7 +99,6 @@ function repoReasons(repo: RepoImportMeasures, limits: ImportLimits): MeasuredRe
   return reasons;
 }
 
-/** The archive's rows written, or undefined past the safe-integer range. */
 function rowsWritten(repos: readonly RepoImportMeasures[]): number | undefined {
   let rows = 0;
   for (const repo of repos) rows += quantity(repo.estimatedRowsWritten, "estimatedRowsWritten");
