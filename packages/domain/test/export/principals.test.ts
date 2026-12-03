@@ -1,0 +1,49 @@
+import { describe, expect, it } from "vitest";
+import { utf8Length } from "../../src/export/format.js";
+import { externalAuthorId } from "../../src/export/id-map.js";
+import { PrincipalCatalog } from "../../src/export/validate.js";
+
+const usr = "usr_0000000000000000000000000A";
+const lines = [
+  { kind: "principal", id: usr, type: "user", handle: "ada" },
+  {
+    kind: "external",
+    id: externalAuthorId({ system: "fyrden", id: usr }),
+    system: "fyrden",
+    sourceId: usr,
+    login: null,
+  },
+].map((v) => JSON.stringify(v));
+const declared = (ls: string[]) => ({
+  path: "principals.jsonl",
+  count: ls.length,
+  bytes: ls.reduce((n, l) => n + utf8Length(l) + 1, 0),
+  sha256: "0".repeat(64),
+});
+const feed = (ls: string[], d = declared(ls)) => {
+  const c = new PrincipalCatalog(d);
+  const immediate = ls.map((l) => c.add(l)).filter((e) => e !== undefined);
+  return { c, immediate, errors: c.finish().map((e) => `${e.code}:${e.path?.join(".")}`) };
+};
+
+describe("PrincipalCatalog", () => {
+  it("lists a principal and the external author derived from it as two actors", () => {
+    const { c, errors } = feed(lines);
+    expect(errors).toEqual([]);
+    expect(c.has(usr)).toBe(true);
+    expect(c.has(externalAuthorId({ system: "fyrden", id: usr }))).toBe(true);
+    expect(c.has("usr_0000000000000000000000000B")).toBe(false);
+  });
+
+  it("refuses an actor listed twice, a line past the count, and counts or bytes that disagree", () => {
+    const twice = [lines[0] as string, lines[0] as string];
+    expect(feed(twice).errors).toContain("inconsistent:principals.1.id");
+    const over = feed(lines, { ...declared(lines), count: 1 });
+    expect(over.immediate).toMatchObject([{ code: "inconsistent", path: ["principals", 1] }]);
+    expect(over.errors).toContain("inconsistent:principals.count");
+    expect(feed(lines, { ...declared(lines), bytes: 3 }).errors).toContain(
+      "inconsistent:principals.bytes",
+    );
+    expect(feed(["{"]).errors).toContain("invalid:principals.0");
+  });
+});

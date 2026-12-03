@@ -1,0 +1,151 @@
+import fc from "fast-check";
+import { describe, expect, it } from "vitest";
+import {
+  type ImportLimits,
+  judgeImportEligibility,
+  type RepoImportMeasures,
+  recordEligibility,
+} from "../../src/export/eligibility.js";
+
+const LIMITS: ImportLimits = {
+  plan: "free",
+  maxPackBytesPerRepo: 1000,
+  maxDeclaredObjectsPerRepo: 100,
+  maxHeaderEntriesPerRepo: 10,
+  maxHeaderBytesPerRepo: 500,
+  maxValidationKeysPerRepo: 70,
+  maxRowsWritten: 50,
+};
+
+const repo = (id: string, m: Partial<RepoImportMeasures> = {}): RepoImportMeasures => ({
+  repo: id,
+  packBytes: 0,
+  declaredObjects: 0,
+  headerEntries: 0,
+  headerBytes: 0,
+  validationKeys: 0,
+  estimatedRowsWritten: 0,
+  ...m,
+});
+
+describe("judgeImportEligibility", () => {
+  it("is eligible with every measure at its limit", () => {
+    expect(
+      judgeImportEligibility(
+        [
+          repo("rep_a", {
+            packBytes: 1000,
+            declaredObjects: 100,
+            headerEntries: 10,
+            headerBytes: 500,
+            validationKeys: 70,
+            estimatedRowsWritten: 50,
+          }),
+        ],
+        LIMITS,
+      ),
+    ).toEqual({ eligible: true });
+    expect(judgeImportEligibility([], LIMITS)).toEqual({ eligible: true });
+  });
+
+  it("names each breached limit, per repository then for the archive, in a fixed order", () => {
+    expect(
+      judgeImportEligibility(
+        [
+          repo("rep_a", { headerBytes: 501, packBytes: 1001, estimatedRowsWritten: 30 }),
+          repo("rep_b", {
+            headerEntries: 11,
+            declaredObjects: 101,
+            validationKeys: 71,
+            estimatedRowsWritten: 21,
+          }),
+        ],
+        LIMITS,
+      ),
+    ).toEqual({
+      eligible: false,
+      reasons: [
+        { code: "pack_bytes", repo: "rep_a", measured: 1001, limit: 1000 },
+        { code: "header_bytes", repo: "rep_a", measured: 501, limit: 500 },
+        { code: "declared_objects", repo: "rep_b", measured: 101, limit: 100 },
+        { code: "header_entries", repo: "rep_b", measured: 11, limit: 10 },
+        { code: "validation_keys", repo: "rep_b", measured: 71, limit: 70 },
+        { code: "rows_written", repo: null, measured: 51, limit: 50 },
+      ],
+    });
+  });
+
+  it("is eligible exactly when every measure is within its limit", () => {
+    const measure = fc.integer({ min: 0, max: 2000 });
+    fc.assert(
+      fc.property(
+        fc.array(fc.tuple(measure, measure, measure, measure, measure, measure), { maxLength: 5 }),
+        (rows) => {
+          const repos = rows.map(([p, d, e, h, v, w], i) =>
+            repo(`rep_${i}`, {
+              packBytes: p,
+              declaredObjects: d,
+              headerEntries: e,
+              headerBytes: h,
+              validationKeys: v,
+              estimatedRowsWritten: w,
+            }),
+          );
+          const verdict = judgeImportEligibility(repos, LIMITS);
+          const expected =
+            repos.every(
+              (m) =>
+                m.packBytes <= 1000 &&
+                m.declaredObjects <= 100 &&
+                m.headerEntries <= 10 &&
+                m.headerBytes <= 500 &&
+                m.validationKeys <= 70,
+            ) && repos.reduce((n, m) => n + m.estimatedRowsWritten, 0) <= 50;
+          expect(verdict.eligible).toBe(expected);
+          if (!verdict.eligible) expect(verdict.reasons.length).toBeGreaterThan(0);
+        },
+      ),
+    );
+  });
+
+  it("refuses measures and limits that are not non-negative safe integers", () => {
+    expect(() => judgeImportEligibility([repo("rep_a", { packBytes: -1 })], LIMITS)).toThrow(
+      RangeError,
+    );
+    expect(() =>
+      judgeImportEligibility([repo("rep_a")], { ...LIMITS, maxHeaderEntriesPerRepo: Number.NaN }),
+    ).toThrow(RangeError);
+  });
+});
+
+describe("recordEligibility", () => {
+  it("keeps the manifest's record fixed-size, each repository's reasons with the repository", () => {
+    const repos = Array.from({ length: 2000 }, (_, i) =>
+      repo(`rep_${i}`, { packBytes: i % 2 === 0 ? 5000 : 0, estimatedRowsWritten: 1 }),
+    );
+    const { plan, repoReasons } = recordEligibility(repos, LIMITS);
+    expect(plan).toEqual({
+      plan: "free",
+      limits: {
+        maxPackBytesPerRepo: 1000,
+        maxDeclaredObjectsPerRepo: 100,
+        maxHeaderEntriesPerRepo: 10,
+        maxHeaderBytesPerRepo: 500,
+        maxValidationKeysPerRepo: 70,
+        maxRowsWritten: 50,
+      },
+      eligible: false,
+      reposWithReasons: 1000,
+      rowsWritten: { measured: 2000, limit: 50, over: true },
+    });
+    expect(repoReasons.get("rep_0")).toEqual([{ code: "pack_bytes", measured: 5000, limit: 1000 }]);
+    expect(repoReasons.get("rep_1")).toEqual([]);
+    expect(JSON.stringify(plan).length).toBeLessThan(512);
+  });
+
+  it("is eligible exactly when the judgement is", () => {
+    const { plan } = recordEligibility([repo("rep_a")], LIMITS);
+    expect(plan.eligible).toBe(true);
+    expect(plan.reposWithReasons).toBe(0);
+  });
+});
