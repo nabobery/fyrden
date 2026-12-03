@@ -22,6 +22,7 @@ import {
   type CallCounter,
   countingStore,
   deleteScratch,
+  discardOutput,
   getScratch,
   LoadedPacks,
   openReader,
@@ -131,6 +132,11 @@ export async function rewriteSlice(
     if (state === undefined) {
       ({ upload, compaction } = await begin());
       seq = 0;
+    } else if (git.registry.get(state.packId)?.state === "discarded") {
+      // A restart (below) whose slice was lost before its cursor was saved.
+      releaseOutputLease(git, state);
+      ({ upload, compaction } = await begin());
+      seq = 0;
     } else {
       const saved = await getScratch(
         git,
@@ -150,16 +156,13 @@ export async function rewriteSlice(
       } catch (error) {
         // A checkpoint in a format this release does not write (one saved
         // by the release before or after it) cannot be continued: the
-        // pack is written again from the start.
+        // pack is written again from the start. Only idempotent steps run
+        // before the caller saves the new cursor, and the old checkpoint
+        // stays (the run's scratch is deleted with the run), so a slice
+        // lost here restarts the same way.
         if (!(error instanceof PackWriteError && error.code === "bad-checkpoint")) throw error;
-        await upload.abort();
+        await discardOutput(git, state.packId);
         releaseOutputLease(git, state);
-        const stale = [state.seq - 1, state.seq].filter((n) => n > 0);
-        await deleteScratch(
-          git,
-          context.runId,
-          stale.map((n) => checkpointName(state.packId, n)),
-        );
         ({ upload, compaction } = await begin());
         seq = 0;
         leaseId = null;
