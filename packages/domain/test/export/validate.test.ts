@@ -488,6 +488,28 @@ describe("RepoArchiveValidator", () => {
     expect(v.retainedKeys).toBe(validationKeysOf(entry));
   });
 
+  it("holds no more keys than its bound with reviewed history and a full release", () => {
+    const files: Files = {
+      pulls: [pull(1)],
+      pullHeads: [{ number: 1, sha: oid(2) }],
+      reviews: Array.from({ length: 10 }, (_, i) => review(i + 1, 1, oid(100 + i))),
+      releases: [
+        release(
+          1,
+          "v1",
+          true,
+          Array.from({ length: 100 }, (_, i) => asset(i + 1, `f${i}`)),
+        ),
+      ],
+    };
+    const { result, v, entry } = run(files);
+    expect(validationKeysOf(entry)).toBe(237);
+    expect(result).toMatchObject({ ok: true });
+    // State 218 (100 asset ids, 100 asset names, 4 current and 11 earlier objects, a pull, a tag,
+    // the last key), then the result: 4 required and 10 historical objects.
+    expect(v.retainedKeys).toBe(232);
+  });
+
   it("refuses a pull request whose head is not among its heads", () => {
     expect(errors(edit((f) => void f.pullHeads?.pop()))).toContain("inconsistent:pulls.1.headSha");
   });
@@ -625,6 +647,93 @@ describe("RepoArchiveValidator", () => {
         expect(v.retainedKeys).toBeLessThanOrEqual(validationKeysOf(entry));
       }),
       { numRuns: 60 },
+    );
+  });
+});
+
+describe("RepoArchiveValidator peak", () => {
+  // Mostly fresh ids, so the history set nears its bound; the rest repeat a current or earlier object.
+  const choice = fc.oneof(
+    { arbitrary: fc.constant("new"), weight: 6 },
+    { arbitrary: fc.constantFrom("head", "base", "earlier"), weight: 1 },
+  );
+  const pullShape = fc.record({
+    heads: fc.integer({ min: 1, max: 4 }),
+    reviews: fc.array(choice, { maxLength: 10 }),
+    threads: fc.array(fc.record({ commit: choice, base: fc.constantFrom("none", "new", "base") }), {
+      maxLength: 3,
+    }),
+    merge: fc.constantFrom("none", "new", "head"),
+  });
+  const releaseShape = fc.record({
+    published: fc.boolean(),
+    assets: fc.oneof(fc.constant(100), fc.integer({ min: 0, max: 100 })),
+  });
+  const shape = fc.record({
+    pulls: fc.array(pullShape, { maxLength: 3 }),
+    releases: fc.array(releaseShape, { maxLength: 2 }),
+    missing: fc.integer({ min: 0, max: 3 }),
+  });
+
+  it("never holds more keys than validationKeysOf, with distinct and repeated history", () => {
+    fc.assert(
+      fc.property(shape, (n) => {
+        let reviewId = 0;
+        let threadId = 0;
+        let assetId = 0;
+        const files: Files = { pulls: [], pullHeads: [], reviews: [], reviewThreads: [] };
+        n.pulls.forEach((s, i) => {
+          const number = i + 1;
+          const heads = Array.from({ length: s.heads }, (_, h) => oid(1000 + i * 10 + h));
+          const headSha = heads[heads.length - 1] as string;
+          const pick = (c: string, fresh: number) =>
+            c === "new"
+              ? oid(fresh)
+              : c === "head"
+                ? headSha
+                : c === "base"
+                  ? oid(1)
+                  : oid(1000 + i * 10);
+          files.pulls?.push(
+            pull(number, {
+              baseSha: oid(1),
+              headSha,
+              mergeCommitSha:
+                s.merge === "none" ? null : s.merge === "head" ? headSha : oid(5000 + i),
+            }),
+          );
+          for (const sha of heads) files.pullHeads?.push({ number, sha });
+          for (const c of s.reviews) {
+            reviewId++;
+            files.reviews?.push(review(reviewId, number, pick(c, 20_000 + reviewId)));
+          }
+          for (const t of s.threads) {
+            threadId++;
+            files.reviewThreads?.push(
+              thread(threadId, number, {
+                commitSha: pick(t.commit, 30_000 + threadId),
+                mergeBaseSha:
+                  t.base === "none" ? null : t.base === "base" ? oid(1) : oid(40_000 + threadId),
+              }),
+            );
+          }
+        });
+        files.releases = n.releases.map((r, i) =>
+          release(
+            i + 1,
+            `v${i}`,
+            r.published,
+            Array.from({ length: r.assets }, (_, a) => asset(++assetId, `f${a}`)),
+          ),
+        );
+        files.missingObjects = Array.from({ length: n.missing }, (_, m) => ({
+          oid: oid(90_000 + m),
+        }));
+        const { result, v, entry } = run(files);
+        expect(result).toMatchObject({ ok: true });
+        expect(v.retainedKeys).toBeLessThanOrEqual(validationKeysOf(entry));
+      }),
+      { numRuns: 200 },
     );
   });
 });
