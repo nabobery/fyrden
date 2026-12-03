@@ -506,4 +506,54 @@ describe("compaction keeps every chain acyclic and at most 50 deltas deep", () =
       }
     }
   });
+
+  it("gives up a compaction that keeps deltas for a resumable one without planning it again", async () => {
+    const { packs, objects } = layout(51);
+    const { layouts, objects: more } = previousReleaseLayouts();
+    const second = layouts[1] as (typeof layouts)[number];
+    for (const [name, input, lookup, keepSet] of [
+      ["a cut that keeps a whole copy", packs, objects, false],
+      ["a stored duplicate", second.packs, more, false],
+      ["a keep set", packs, objects, true],
+    ] as const) {
+      const stored = await storePacks([...input], lookup);
+      const sources: CompactionSource[] = stored.sources.map((s, i) => {
+        if (!keepSet || i !== 1) return s;
+        // Leave out Pb's entry at the largest offset (a delta nothing is made against).
+        const last = [...s.idx.entries()].reduce((a, b) => (b.offset > a.offset ? b : a));
+        const position = s.idx.find(last.oid);
+        const kept = new BitSet(s.idx.count);
+        for (let p = 0; p < s.idx.count; p++) if (p !== position) kept.set(p);
+        return { ...s, keep: kept };
+      });
+      const options = (sink: ReturnType<typeof memorySink>, resumable: boolean) => ({
+        read: stored.read,
+        sink,
+        zlib,
+        memory: budget(),
+        resolveObject: stored.resolveObject,
+        resumable,
+      });
+      const fresh = memorySink();
+      const reference = await Compaction.start(sources, options(fresh, true));
+      const expected = await reference.checkpoint();
+      reference.release();
+      for (const copied of [0, 5]) {
+        const kept = await Compaction.start(sources, options(memorySink(), false));
+        expect(kept.resumable, name).toBe(false);
+        await kept.run(copied);
+        const sink = memorySink();
+        const saved = await kept.restartCheckpoint(sink);
+        kept.release();
+        expect(hex(saved), name).toBe(hex(expected));
+        expect(hex(sink.bytes()), name).toBe(hex(fresh.bytes()));
+        const job = await Compaction.resume(sources, saved, options(sink, true));
+        expect(await job.run(), name).toBe(true);
+        const done = await job.finish();
+        const bytes = sink.bytes();
+        expect(hex(done.idx.bytes), name).toBe(hex(await gitIndexStrict(empty, bytes)));
+        done.release();
+      }
+    }
+  });
 });

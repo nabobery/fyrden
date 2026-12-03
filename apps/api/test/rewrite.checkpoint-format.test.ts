@@ -29,6 +29,14 @@ describe("rewrite checkpoints", () => {
       // 300 entries fit `sliceObjects`; one R2 call ends each slice after
       // its first step of 256 entries.
       const policy = testPolicy({ sliceObjects: 1000, sliceR2Calls: 1 });
+      // Range reads of the source: planning reads every entry header.
+      const store = git.packStore;
+      const openRange = store.openRange.bind(store);
+      let sourceReads = 0;
+      store.openRange = (id, offset, length) => {
+        if (id === packId) sourceReads++;
+        return openRange(id, offset, length);
+      };
       const slice = (state: RewriteState | undefined) =>
         rewriteSlice(
           {
@@ -44,6 +52,9 @@ describe("rewrite checkpoints", () => {
         );
       const first = await slice(undefined);
       if (first.done) throw new Error("the first slice finished");
+      // The pack fits one read window: the given-up output's plan and copies
+      // read it once, and the replacement is planned in the next slice.
+      const firstSliceReads = sourceReads;
       // The cursor names a resumable replacement with a saved checkpoint
       // (nothing copied yet), which either release can continue.
       const discarded = git.context.storage.sql
@@ -74,9 +85,16 @@ describe("rewrite checkpoints", () => {
           continue;
         }
         const idx = await git.bucket.get(packObjectKey(git.networkId(), next.packId, "idx"));
+        const discardedAtEnd = git.context.storage.sql
+          .exec<{ n: number }>("SELECT COUNT(*) AS n FROM packs WHERE state = 'discarded'")
+          .toArray()[0]?.n;
         return {
           discarded,
           replacement,
+          firstSliceReads,
+          // The replacement is continued, not refused and started again.
+          finished: next.packId === first.state.packId,
+          discardedAtEnd,
           checkpoint,
           count: PackIdx.parse(new Uint8Array(await (idx as R2ObjectBody).arrayBuffer())).count,
         };
@@ -86,6 +104,9 @@ describe("rewrite checkpoints", () => {
     expect(result).toEqual({
       discarded: 1,
       replacement: "pending",
+      firstSliceReads: 1,
+      finished: true,
+      discardedAtEnd: 1,
       checkpoint: { compaction: 1, writer: 1, written: 0 },
       count: 300,
     });

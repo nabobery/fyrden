@@ -195,20 +195,29 @@ export class Compaction {
   /** The state to persist and pass to `resume`, after the sink has the bytes written so far. */
   async checkpoint(): Promise<Uint8Array> {
     if (!this.resumable) throw new Error("a compaction that keeps stored deltas is not resumable");
-    const writer = await this.#builder.checkpoint();
-    const sources = this.#plan.sources;
-    const out = new Uint8Array(SOURCES_AT + sources.length * SOURCE_BYTES + writer.length);
-    const view = new DataView(out.buffer);
-    out.set(MAGIC);
-    out[4] = WHOLE_FIRST_VERSION;
-    view.setUint16(5, sources.length);
-    sources.forEach((s, i) => {
-      for (let c = 0; c < PACK_ID_BYTES; c++)
-        out[SOURCES_AT + i * SOURCE_BYTES + c] = s.packId.charCodeAt(c);
-      view.setFloat64(SOURCES_AT + i * SOURCE_BYTES + PACK_ID_BYTES, s.packLength);
+    return encodeCheckpoint(this.#plan.sources, await this.#builder.checkpoint());
+  }
+
+  /**
+   * The checkpoint of a resumable compaction of the same sources that has
+   * copied nothing, its pack header written to `sink` (a new output); the
+   * first `resume` plans it. Both plans write one entry per object, so the
+   * object count is this plan's. Gives up a compaction that keeps stored
+   * deltas without planning its replacement in the same call.
+   */
+  async restartCheckpoint(sink: PackSink): Promise<Uint8Array> {
+    const { chunkBytes, memory, zlib } = this.#options;
+    const builder = await PackBuilder.start(this.#plan.objectCount, {
+      sink,
+      zlib,
+      memory,
+      ...(chunkBytes === undefined ? {} : { chunkBytes }),
     });
-    out.set(writer, SOURCES_AT + sources.length * SOURCE_BYTES);
-    return out;
+    try {
+      return encodeCheckpoint(this.#plan.sources, await builder.checkpoint());
+    } finally {
+      builder.release();
+    }
   }
 
   /** Writes the trailer and the `.idx`; call after `run` returned true. */
@@ -385,6 +394,21 @@ function newReader(options: CompactionOptions): WindowReader {
     options.readBytes ?? DEFAULT_COMPACTION_READ_BYTES,
     options.memory,
   );
+}
+
+function encodeCheckpoint(sources: readonly CompactionSource[], writer: Uint8Array): Uint8Array {
+  const out = new Uint8Array(SOURCES_AT + sources.length * SOURCE_BYTES + writer.length);
+  const view = new DataView(out.buffer);
+  out.set(MAGIC);
+  out[4] = WHOLE_FIRST_VERSION;
+  view.setUint16(5, sources.length);
+  sources.forEach((s, i) => {
+    for (let c = 0; c < PACK_ID_BYTES; c++)
+      out[SOURCES_AT + i * SOURCE_BYTES + c] = s.packId.charCodeAt(c);
+    view.setFloat64(SOURCES_AT + i * SOURCE_BYTES + PACK_ID_BYTES, s.packLength);
+  });
+  out.set(writer, SOURCES_AT + sources.length * SOURCE_BYTES);
+  return out;
 }
 
 /** Checks the checkpoint names these sources; returns its version and the writer's part. */

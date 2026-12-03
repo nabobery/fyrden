@@ -205,20 +205,24 @@ export async function rewriteSlice(
       )
         break;
     }
-    if (!done && !compaction.resumable) {
-      // Not finished in one slice, and its plan cannot be saved: the output
-      // is given up for a resumable one, checkpointed below before anything
-      // is copied, so the cursor names a checkpoint either release reads.
-      compaction.release();
-      compaction = undefined;
-      await upload.abort();
-      releaseOutputLease(git, { leaseId });
-      ({ upload, compaction } = await begin(true));
-      seq = 0;
-      leaseId = holdLease(context, upload.packId, null);
-    }
     if (!done) {
-      const checkpoint = await compaction.checkpoint();
+      let checkpoint: Uint8Array;
+      if (compaction.resumable) checkpoint = await compaction.checkpoint();
+      else {
+        // Not finished in one slice, and its plan cannot be saved: the
+        // output is given up for a resumable one with nothing copied, so
+        // the cursor names a checkpoint either release reads. The next
+        // slice plans it: this one has spent its budget.
+        const replacement = ResumablePackUpload.begin(git, spec.kind, {
+          partBytes: policy.partBytes,
+        });
+        checkpoint = await compaction.restartCheckpoint(replacement);
+        await upload.abort();
+        releaseOutputLease(git, { leaseId });
+        upload = replacement;
+        seq = 0;
+        leaseId = holdLease(context, upload.packId, null);
+      }
       compaction.release();
       compaction = undefined;
       const { state: uploadState, tail } = upload.save();
