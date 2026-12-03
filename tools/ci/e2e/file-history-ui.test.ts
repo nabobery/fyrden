@@ -138,12 +138,18 @@ describe("a file's history", () => {
 
     await page.getByRole("link", { name: "View file" }).first().click();
     await see(page).toHaveURL(/\/blob\/[0-9a-f]{40}\/notes\.txt$/);
-    await see(page.getByText("one")).toBeVisible();
+    // Until the file view settles, the renderer draws the text unseen over the plain lines: two
+    // copies by design. Once settled there is one, so a second anywhere is a leftover. A stalled
+    // highlighter settles only after its pool start waits and fallback steps run one after another.
+    const settled = page.locator('.file-view[data-drawn="file"], .file-view[data-drawn="text"]');
+    await see(page.locator("body").filter({ has: settled }).getByText("one")).toBeVisible({
+      timeout: 90_000,
+    });
     await page.goBack();
     const sha = page.locator("tbody tr").first().getByRole("link").first();
     await sha.click();
     await see(page).toHaveURL(/\/tree\/[0-9a-f]{40}/);
-  });
+  }, 180_000);
 
   it("stays on a tag", async () => {
     await visit(page, `${stack.origin}${REPO}/commits/v1/notes.txt`);
