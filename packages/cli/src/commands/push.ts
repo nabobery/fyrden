@@ -12,6 +12,8 @@
  * session indexes, checks and commits it as a push.
  */
 
+import { fetchWithoutRedirect, RedirectRefused } from "../no-redirect.ts";
+
 /** The request body limit on Cloudflare Free and Pro (measured on Workers Free, 2026-10-10). */
 export const DEFAULT_BODY_LIMIT = 104_857_600;
 
@@ -119,7 +121,7 @@ export async function push(args: PushArgs, deps: PushDeps): Promise<number> {
   try {
     return await run(args, deps);
   } catch (error) {
-    if (!(error instanceof PushError)) throw error;
+    if (!(error instanceof PushError || error instanceof RedirectRefused)) throw error;
     deps.error(`fyrden: ${error.message}`);
     return 1;
   }
@@ -354,7 +356,7 @@ async function uploadChunked(
   const repo = repoGit.replace(/\.git$/, "");
   const api = `${url.origin}/api/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/uploads`;
   const call = async (method: string, target: string, body?: unknown): Promise<Session> => {
-    const response = await deps.fetch(target, {
+    const response = await fetchWithoutRedirect(deps.fetch, target, {
       method,
       headers: {
         Authorization: `Bearer ${token}`,
@@ -414,12 +416,13 @@ async function putPart(
 ): Promise<{ retry: boolean; message: string; retryAfterMs?: number } | undefined> {
   let response: Response;
   try {
-    response = await deps.fetch(target, {
+    response = await fetchWithoutRedirect(deps.fetch, target, {
       method: "PUT",
       headers: { Authorization: auth, "Content-Length": String(bytes.length) },
       body: bytes,
     });
   } catch (error) {
+    if (error instanceof RedirectRefused) throw error;
     return { retry: true, message: error instanceof Error ? error.message : String(error) };
   }
   if (response.ok) {

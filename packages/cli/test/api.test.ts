@@ -1,0 +1,62 @@
+import { describe, expect, it } from "vitest";
+import { callApi } from "../src/api.ts";
+import { checkEmailKey } from "../src/index.ts";
+
+const TARGET = { url: "https://api.fyrden.test", token: "tok-secret" };
+const REDIRECTS = [301, 302, 303, 307, 308];
+
+/** A fetch that answers `status` (with `location`) and records what it was sent. */
+function answering(status: number, location?: string) {
+  const sent: { url: string; init: RequestInit | undefined }[] = [];
+  const fetcher = (async (url: string | URL, init?: RequestInit) => {
+    sent.push({ url: String(url), init });
+    return new Response(status === 200 ? JSON.stringify({ ok: true }) : null, {
+      status,
+      headers: location === undefined ? {} : { Location: location },
+    });
+  }) as typeof fetch;
+  return { fetcher, sent };
+}
+
+describe("callApi", () => {
+  it.each(REDIRECTS)("refuses a %i without following it or repeating the token", async (status) => {
+    const { fetcher, sent } = answering(status, "https://elsewhere.test/steal?token=tok-secret");
+    const call = callApi(fetcher, TARGET, "POST", "/admin/read-model/pause");
+    await expect(call).rejects.toThrow(
+      new RegExp(`https://api\\.fyrden\\.test answered ${status}.*https://elsewhere\\.test`),
+    );
+    await expect(call).rejects.not.toThrow(/tok-secret|steal/);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]?.init?.redirect).toBe("manual");
+  });
+
+  it("names a redirect without a Location as such", async () => {
+    const { fetcher } = answering(302);
+    await expect(callApi(fetcher, TARGET, "GET", "/admin/x")).rejects.toThrow(/302.*no Location/);
+  });
+
+  it("still returns a 200's answer", async () => {
+    const { fetcher, sent } = answering(200);
+    expect(await callApi(fetcher, TARGET, "GET", "/admin/x")).toEqual({ ok: true });
+    expect(sent[0]?.init?.redirect).toBe("manual");
+  });
+});
+
+describe("checkEmailKey", () => {
+  it.each(REDIRECTS)("refuses a %i from Resend without following it", async (status) => {
+    const { fetcher, sent } = answering(status, "/v2/suppressions?limit=1");
+    const check = checkEmailKey("re_secret_key", fetcher);
+    await expect(check).rejects.toThrow(
+      new RegExp(`https://api\\.resend\\.com answered ${status}.*https://api\\.resend\\.com`),
+    );
+    await expect(check).rejects.not.toThrow(/re_secret_key/);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]?.init?.redirect).toBe("manual");
+  });
+
+  it("still accepts a key Resend answers 200 for", async () => {
+    const { fetcher, sent } = answering(200);
+    await checkEmailKey("re_secret_key", fetcher);
+    expect(sent[0]?.init?.redirect).toBe("manual");
+  });
+});

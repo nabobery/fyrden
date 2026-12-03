@@ -4,6 +4,8 @@
  * only, never repeated by an error.
  */
 
+import { fetchWithoutRedirect, RedirectRefused } from "./no-redirect.ts";
+
 /** Where the API is and the token it is called with. */
 export interface ApiTarget {
   /** The API's origin (its workers.dev URL or custom domain). */
@@ -62,7 +64,7 @@ export class ApiError extends Error {
 /**
  * Calls `path` (under `/api`) with `body` as JSON (none for a GET); its
  * JSON answer, or an `ApiError`. A failure to reach it names the origin and
- * what went wrong, never the token.
+ * what went wrong, never the token; a redirect is refused (`RedirectRefused`).
  */
 export async function callApi<T>(
   fetcher: typeof fetch,
@@ -74,7 +76,7 @@ export async function callApi<T>(
   const origin = new URL(target.url).origin;
   let response: Response;
   try {
-    response = await fetcher(`${origin}/api${path}`, {
+    response = await fetchWithoutRedirect(fetcher, `${origin}/api${path}`, {
       method,
       headers: {
         Authorization: `Bearer ${target.token}`,
@@ -84,6 +86,7 @@ export async function callApi<T>(
       signal: AbortSignal.timeout(60_000),
     });
   } catch (error) {
+    if (error instanceof RedirectRefused) throw error;
     throw new Error(
       `could not reach ${origin} (${String(error).replaceAll(target.token, "<token>")})`,
     );

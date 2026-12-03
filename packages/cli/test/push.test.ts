@@ -90,6 +90,36 @@ describe("fyrden push --chunked", () => {
     );
   });
 
+  it.each([
+    ["the session request", "POST", 307],
+    ["a part's upload", "PUT", 308],
+    ["the session request", "POST", 301],
+  ] as const)("refuses a redirect of %s without following it", async (_, method, status) => {
+    const { srv, d } = setup();
+    const sent: { method: string; redirect: RequestInit["redirect"] }[] = [];
+    let redirected = false;
+    const fetcher = (async (input: string | URL | Request, init?: RequestInit) => {
+      const request = new Request(input, init);
+      sent.push({ method: request.method, redirect: init?.redirect });
+      if (!redirected && request.method === method) {
+        redirected = true;
+        return new Response(null, {
+          status,
+          headers: { Location: "https://elsewhere.test/take?token=tok" },
+        });
+      }
+      return srv.fetch(input, init);
+    }) as typeof fetch;
+    expect(await push(args(), { ...d, fetch: fetcher })).toBe(1);
+    expect(d.err.join("\n")).toMatch(
+      new RegExp(`https://fyrden\\.example answered ${status}.*https://elsewhere\\.test`),
+    );
+    expect(d.err.join("\n")).not.toContain("take");
+    // Nothing is sent after the redirect: no retry and no other part.
+    expect(sent.at(-1)?.method).toBe(method);
+    expect(sent.every((s) => s.redirect === "manual")).toBe(true);
+  });
+
   it("takes the token from FYRDEN_TOKEN, the remote URL, or git's credential helper", async () => {
     const helper = setup({ password: "from-helper" });
     await push(args(), helper.d);

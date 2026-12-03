@@ -474,6 +474,33 @@ describe("fyrden deploy", () => {
     }
   });
 
+  it("does not follow a redirect from the deployed API's health check", async () => {
+    const fake = fakeWrangler();
+    const recorded: string[] = [];
+    fake.state.d1Query = (_, sql) => {
+      if (!sql.includes("SET executor_version")) return undefined;
+      recorded.push(sql);
+      return [{ shard: "default" }];
+    };
+    const sent: (RequestInit | undefined)[] = [];
+    const redirected = deps(fake.runner, {
+      fetch: async (_, init) => {
+        sent.push(init);
+        return new Response(null, {
+          status: 302,
+          headers: { Location: "https://elsewhere.test/healthz" },
+        });
+      },
+    });
+    await deploy(redirected.d);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]?.redirect).toBe("manual");
+    expect(recorded).toEqual([]);
+    expect(redirected.lines.join("\n")).toMatch(
+      /WARN the read model protocol the API serves is not verified: .*answered 302 .*https:\/\/elsewhere\.test/,
+    );
+  });
+
   it("holds the read model's work back when given, and lets it go when a later deploy leaves it out", async () => {
     const fake = fakeWrangler();
     await deploy(deps(fake.runner, { readModelMaintenance: true }).d);

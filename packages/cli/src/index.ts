@@ -20,6 +20,7 @@ import {
   recoverReadModel,
 } from "./commands/read-model.ts";
 import { upgrade } from "./commands/upgrade.ts";
+import { fetchWithoutRedirect, RedirectRefused } from "./no-redirect.ts";
 import { readSource, type SourceState } from "./source.ts";
 import { nodeWranglerRunner, type WranglerRunner } from "./wrangler.ts";
 
@@ -703,11 +704,12 @@ export async function emailDeploy(
 export async function checkEmailKey(apiKey: string, fetcher: typeof fetch = fetch): Promise<void> {
   let response: Response;
   try {
-    response = await fetcher("https://api.resend.com/suppressions?limit=1", {
+    response = await fetchWithoutRedirect(fetcher, "https://api.resend.com/suppressions?limit=1", {
       headers: { Authorization: `Bearer ${apiKey}` },
       signal: AbortSignal.timeout(10_000),
     });
   } catch (error) {
+    if (error instanceof RedirectRefused) throw error;
     throw new Error(`could not reach Resend to check RESEND_API_KEY (${String(error)})`);
   }
   if (response.ok) return;

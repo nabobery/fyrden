@@ -12,6 +12,7 @@ import {
 } from "../d1-schema.ts";
 import { parseJsonc } from "../jsonc.ts";
 import { isNoDeployments, liveVersions, versionVars } from "../live-version.ts";
+import { fetchWithoutRedirect } from "../no-redirect.ts";
 import { readApiConfig, resourcePlan } from "../resources.ts";
 import { commitLabel, type SourceState } from "../source.ts";
 import { WranglerError, type WranglerRunner, wrangler } from "../wrangler.ts";
@@ -467,7 +468,7 @@ async function verifyReadModelProtocol(
   if (apiUrl === undefined) return unverified("fyrden-api has no workers.dev URL");
   let protocol: unknown;
   try {
-    const response = await (deps.fetch ?? fetch)(new URL("/healthz", apiUrl));
+    const response = await fetchWithoutRedirect(deps.fetch ?? fetch, new URL("/healthz", apiUrl));
     protocol = ((await response.json()) as { readModel?: { protocol?: unknown } }).readModel
       ?.protocol;
   } catch (error) {
