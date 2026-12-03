@@ -356,15 +356,20 @@ async function uploadChunked(
   const repo = repoGit.replace(/\.git$/, "");
   const api = `${url.origin}/api/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/uploads`;
   const call = async (method: string, target: string, body?: unknown): Promise<Session> => {
-    const response = await fetchWithoutRedirect(deps.fetch, target, {
-      method,
-      headers: {
-        Authorization: `Bearer ${token}`,
-        "Content-Type": "application/json",
-        ...(method === "GET" ? {} : { "Idempotency-Key": deps.randomId() }),
+    const response = await fetchWithoutRedirect(
+      deps.fetch,
+      target,
+      {
+        method,
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+          ...(method === "GET" ? {} : { "Idempotency-Key": deps.randomId() }),
+        },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    });
+      token,
+    );
     const json = (await response.json().catch(() => ({}))) as Session & { detail?: string };
     if (!response.ok)
       throw new PushError(
@@ -378,14 +383,13 @@ async function uploadChunked(
     ref_updates: updates.map((u) => ({ ref: u.ref, old: u.old, new: u.new })),
   });
   deps.error(`Uploading ${size} bytes in ${session.part_count} parts (upload ${session.id})`);
-  const basic = `Basic ${btoa(`fyrden:${token}`)}`;
   const received = new Set(session.parts_received);
   for (let n = 1; n <= session.part_count; n++) {
     if (received.has(n)) continue;
     const offset = (n - 1) * session.part_size;
     const bytes = await deps.files.read(path, offset, Math.min(session.part_size, size - offset));
     for (let attempt = 1; ; attempt++) {
-      const failure = await putPart(deps, `${url.origin}${session.parts_url}/${n}`, basic, bytes);
+      const failure = await putPart(deps, `${url.origin}${session.parts_url}/${n}`, token, bytes);
       if (failure === undefined) break;
       if (!failure.retry || attempt >= PART_ATTEMPTS)
         throw new PushError(`part ${n} could not be uploaded: ${failure.message}`);
@@ -411,16 +415,24 @@ async function uploadChunked(
 async function putPart(
   deps: PushDeps,
   target: string,
-  auth: string,
+  token: string,
   bytes: Uint8Array,
 ): Promise<{ retry: boolean; message: string; retryAfterMs?: number } | undefined> {
   let response: Response;
   try {
-    response = await fetchWithoutRedirect(deps.fetch, target, {
-      method: "PUT",
-      headers: { Authorization: auth, "Content-Length": String(bytes.length) },
-      body: bytes,
-    });
+    response = await fetchWithoutRedirect(
+      deps.fetch,
+      target,
+      {
+        method: "PUT",
+        headers: {
+          Authorization: `Basic ${btoa(`fyrden:${token}`)}`,
+          "Content-Length": String(bytes.length),
+        },
+        body: bytes,
+      },
+      token,
+    );
   } catch (error) {
     if (error instanceof RedirectRefused) throw error;
     return { retry: true, message: error instanceof Error ? error.message : String(error) };

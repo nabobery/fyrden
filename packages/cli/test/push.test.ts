@@ -90,35 +90,55 @@ describe("fyrden push --chunked", () => {
     );
   });
 
+  const UPLOADS = "/api/repos/alice/proj/uploads";
   it.each([
-    ["the session request", "POST", 307],
-    ["a part's upload", "PUT", 308],
-    ["the session request", "POST", 301],
-  ] as const)("refuses a redirect of %s without following it", async (_, method, status) => {
-    const { srv, d } = setup();
-    const sent: { method: string; redirect: RequestInit["redirect"] }[] = [];
-    let redirected = false;
-    const fetcher = (async (input: string | URL | Request, init?: RequestInit) => {
-      const request = new Request(input, init);
-      sent.push({ method: request.method, redirect: init?.redirect });
-      if (!redirected && request.method === method) {
-        redirected = true;
-        return new Response(null, {
-          status,
-          headers: { Location: "https://elsewhere.test/take?token=tok" },
-        });
-      }
-      return srv.fetch(input, init);
-    }) as typeof fetch;
-    expect(await push(args(), { ...d, fetch: fetcher })).toBe(1);
-    expect(d.err.join("\n")).toMatch(
-      new RegExp(`https://fyrden\\.example answered ${status}.*https://elsewhere\\.test`),
-    );
-    expect(d.err.join("\n")).not.toContain("take");
-    // Nothing is sent after the redirect: no retry and no other part.
-    expect(sent.at(-1)?.method).toBe(method);
-    expect(sent.every((s) => s.redirect === "manual")).toBe(true);
-  });
+    ["the session request", "POST", 307, "empty", [`POST ${UPLOADS}`]],
+    ["the session request", "POST", 301, "empty", [`POST ${UPLOADS}`]],
+    [
+      "a part's upload",
+      "PUT",
+      308,
+      "empty",
+      [`POST ${UPLOADS}`, "PUT /alice/proj.git/uploads/01JABCDEFGHJKMNPQRSTVWXYZ0/parts/1"],
+    ],
+    [
+      "a part's upload",
+      "PUT",
+      308,
+      "errored",
+      [`POST ${UPLOADS}`, "PUT /alice/proj.git/uploads/01JABCDEFGHJKMNPQRSTVWXYZ0/parts/1"],
+    ],
+  ] as const)(
+    "refuses a redirect of %s (%s %i, %s body) and sends nothing after it",
+    async (_, method, status, body, expected) => {
+      const { srv, d } = setup();
+      const sent: string[] = [];
+      let redirected = false;
+      const fetcher = (async (input: string | URL | Request, init?: RequestInit) => {
+        const request = new Request(input, init);
+        expect(init?.redirect).toBe("manual");
+        sent.push(`${request.method} ${new URL(request.url).pathname}`);
+        if (!redirected && request.method === method) {
+          redirected = true;
+          const stream =
+            body === "errored"
+              ? new ReadableStream({ start: (c) => c.error(new TypeError("terminated")) })
+              : null;
+          return new Response(stream, {
+            status,
+            headers: { Location: "https://elsewhere.test/take?token=tok" },
+          });
+        }
+        return srv.fetch(input, init);
+      }) as typeof fetch;
+      expect(await push(args(), { ...d, fetch: fetcher })).toBe(1);
+      expect(d.err.join("\n")).toMatch(
+        new RegExp(`https://fyrden\\.example answered ${status}.*https://elsewhere\\.test`),
+      );
+      expect(d.err.join("\n")).not.toContain("take");
+      expect(sent).toEqual(expected);
+    },
+  );
 
   it("takes the token from FYRDEN_TOKEN, the remote URL, or git's credential helper", async () => {
     const helper = setup({ password: "from-helper" });

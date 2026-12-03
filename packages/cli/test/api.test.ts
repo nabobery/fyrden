@@ -5,7 +5,6 @@ import { checkEmailKey } from "../src/index.ts";
 const TARGET = { url: "https://api.fyrden.test", token: "tok-secret" };
 const REDIRECTS = [301, 302, 303, 307, 308];
 
-/** A fetch that answers `status` (with `location`) and records what it was sent. */
 function answering(status: number, location?: string) {
   const sent: { url: string; init: RequestInit | undefined }[] = [];
   const fetcher = (async (url: string | URL, init?: RequestInit) => {
@@ -28,6 +27,16 @@ describe("callApi", () => {
     await expect(call).rejects.not.toThrow(/tok-secret|steal/);
     expect(sent).toHaveLength(1);
     expect(sent[0]?.init?.redirect).toBe("manual");
+  });
+
+  it("does not print a credential the Location's host repeats", async () => {
+    const { fetcher } = answering(302, "https://tok-secret.elsewhere.test/");
+    const call = callApi(fetcher, { url: TARGET.url, token: "Tok-Secret" }, "GET", "/admin/x");
+    await expect(call).rejects.toThrow(/answered 302/);
+    await expect(call).rejects.not.toThrow(/tok-secret/i);
+    const check = checkEmailKey("re_key", answering(307, "https://re_key.elsewhere.test/").fetcher);
+    await expect(check).rejects.toThrow(/answered 307/);
+    await expect(check).rejects.not.toThrow(/re_key/);
   });
 
   it("names a redirect without a Location as such", async () => {

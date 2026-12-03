@@ -76,15 +76,20 @@ export async function callApi<T>(
   const origin = new URL(target.url).origin;
   let response: Response;
   try {
-    response = await fetchWithoutRedirect(fetcher, `${origin}/api${path}`, {
-      method,
-      headers: {
-        Authorization: `Bearer ${target.token}`,
-        ...(method !== "GET" && { "Content-Type": "application/json" }),
+    response = await fetchWithoutRedirect(
+      fetcher,
+      `${origin}/api${path}`,
+      {
+        method,
+        headers: {
+          Authorization: `Bearer ${target.token}`,
+          ...(method !== "GET" && { "Content-Type": "application/json" }),
+        },
+        ...(method !== "GET" && { body: JSON.stringify(body ?? {}) }),
+        signal: AbortSignal.timeout(60_000),
       },
-      ...(method !== "GET" && { body: JSON.stringify(body ?? {}) }),
-      signal: AbortSignal.timeout(60_000),
-    });
+      target.token,
+    );
   } catch (error) {
     if (error instanceof RedirectRefused) throw error;
     throw new Error(

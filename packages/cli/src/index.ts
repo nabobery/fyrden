@@ -704,10 +704,15 @@ export async function emailDeploy(
 export async function checkEmailKey(apiKey: string, fetcher: typeof fetch = fetch): Promise<void> {
   let response: Response;
   try {
-    response = await fetchWithoutRedirect(fetcher, "https://api.resend.com/suppressions?limit=1", {
-      headers: { Authorization: `Bearer ${apiKey}` },
-      signal: AbortSignal.timeout(10_000),
-    });
+    response = await fetchWithoutRedirect(
+      fetcher,
+      "https://api.resend.com/suppressions?limit=1",
+      {
+        headers: { Authorization: `Bearer ${apiKey}` },
+        signal: AbortSignal.timeout(10_000),
+      },
+      apiKey,
+    );
   } catch (error) {
     if (error instanceof RedirectRefused) throw error;
     throw new Error(`could not reach Resend to check RESEND_API_KEY (${String(error)})`);
