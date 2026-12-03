@@ -218,6 +218,9 @@ type PassKind = "push" | "pull_request" | "pull_request_target" | "schedule";
 /** A trigger kind a run is allocated under (`ci_event_runs.trigger_kind`). */
 type RunKind = PassKind | "workflow_dispatch";
 
+/** The agent acting for `actor` under a grant (the current one of its act chain), if any. */
+const actingAgent = (actor: RefActor): string | undefined => actor.actChain?.[0];
+
 const isPull = (kind: RunKind): kind is "pull_request" | "pull_request_target" =>
   kind === "pull_request" || kind === "pull_request_target";
 
@@ -225,6 +228,8 @@ interface PushFacts {
   readonly ref: string;
   readonly before: string | null;
   readonly after: string;
+  /** The agent that pushed for the actor under a grant (absent: the actor itself, or recorded before). */
+  readonly actor_agent?: string;
 }
 
 /** What a pull request event recorded: the pull request as it stood, and its webhook capture. */
@@ -239,6 +244,8 @@ interface PullFacts {
   readonly author_root: string;
   /** The grant the event's actor acted under, if any (absent on rows recorded without it). */
   readonly actor_grant?: string | null;
+  /** The agent that acted under that grant (absent: none, or recorded before). */
+  readonly actor_agent?: string;
   readonly payload: Record<string, unknown>;
 }
 
@@ -607,12 +614,14 @@ export class CiTriggers {
         outcome: "too_many_tags",
       });
     }
+    const agent = actingAgent(actor);
     for (const r of moved) {
       if (tooManyTags && r.name.startsWith(TAG)) continue;
       const facts: PushFacts = {
         ref: r.name,
         before: r.oldOid && oidToHex(r.oldOid),
         after: oidToHex(r.newOid as Oid),
+        ...(agent && { actor_agent: agent }),
       };
       this.#insert(`${group}${r.name}`, "push", actor.principal, facts, now);
     }
@@ -685,6 +694,7 @@ export class CiTriggers {
       return;
     }
     if (!PULL_TRIGGER_ACTIONS.has(action)) return;
+    const agent = actor ? actingAgent(actor) : undefined;
     const facts: PullFacts = {
       number: pull.number,
       action,
@@ -695,6 +705,7 @@ export class CiTriggers {
       author_id: pull.authorId,
       author_root: pull.authorRoot,
       actor_grant: actor?.grantId ?? null,
+      ...(agent && { actor_agent: agent }),
       payload: capture(),
     };
     // An event without an actor (the server following a fork's branch) runs as the author.
@@ -920,6 +931,8 @@ export class CiTriggers {
     readonly ref: string;
     readonly inputs: unknown;
     readonly actor: string;
+    /** The agent acting for `actor` under a grant, if any. */
+    readonly agent?: string;
     readonly key: string;
     /**
      * The owner the request was authorized for, and the directory's name
@@ -1079,6 +1092,7 @@ export class CiTriggers {
           ref: ref.name,
           event: "workflow_dispatch",
           actor: input.actor,
+          ...(input.agent && { triggeringActor: input.agent }),
           workflow: { path: file.path, source },
           // A dispatch runs the repository's own code, by someone who may write it.
           trust: "trusted",
@@ -2519,6 +2533,7 @@ class Evaluation {
     const resolved = this.#resolved as Resolved;
     const repoId = this.#t.repo.repoId();
     const actorId = this.#actor();
+    const agent = this.#facts<{ actor_agent?: string }>().actor_agent;
     const parsed = parseWorkflow(path, bytes);
     const name = parsed.ok ? parsed.workflow.name?.value : undefined;
     const fork = this.#fork(pass);
@@ -2549,6 +2564,7 @@ class Evaluation {
         ref: pass.ref,
         event: pass.kind,
         actor: actorId,
+        ...(agent && { triggeringActor: agent }),
         workflow: { path, source },
         trust: runTrust(pass.kind, fork),
         fork,

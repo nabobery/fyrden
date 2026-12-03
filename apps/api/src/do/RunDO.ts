@@ -805,7 +805,11 @@ export class RunDO extends MigratingDO {
         );
         this.jobs.ensure("run_deadlines", RUN_JOB.deadlines, { runAt: expires });
       }
-      this.engine.insertAttempt(1, spec.actor, loaded.ok && !errors ? loaded.model : undefined);
+      this.engine.insertAttempt(
+        1,
+        spec.triggeringActor ?? spec.actor,
+        loaded.ok && !errors ? loaded.model : undefined,
+      );
       const attempt = this.engine.attempt(1) as AttemptRow;
       if (errors) {
         this.engine.exec(

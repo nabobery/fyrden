@@ -2884,6 +2884,7 @@ export class RepoDO extends MigratingDO {
     readonly ref: string;
     readonly inputs: unknown;
     readonly actor: string;
+    readonly agent?: string;
     readonly key: string;
     readonly authorized: { readonly ownerId: string; readonly nameGen: number };
   }): Promise<DispatchAnswer> {
