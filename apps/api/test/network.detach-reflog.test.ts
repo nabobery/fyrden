@@ -7,6 +7,7 @@ import { newUlid } from "@fyrden/adapters-cloudflare/git";
 import { oidFromHex } from "@fyrden/git-core";
 import { beforeAll, describe, expect, inject, it } from "vitest";
 import type { RepoDO } from "../src/do/RepoDO.js";
+import { maintenanceStopped } from "../src/git/maintenance/schedule.js";
 import type { DetachCursor } from "../src/network/detach.js";
 import { user } from "./helpers/api.js";
 import { loadFixture, storeFixture } from "./helpers/fetch-repo.js";
@@ -217,6 +218,9 @@ describe("a fork's detach and its reflog", () => {
     await inRepo(f.stub, (repo: RepoDO) => logged(repo, { old: gone, new: null }));
     await detach(f);
     expect(await reflogOf(f)).toContain(gone);
+    // Collection skips it too: an object lost before is not damage found now.
+    expect((await runJob(f.stub, "gc")).state).toBe("done");
+    expect(await inRepo(f.stub, ({ git }) => maintenanceStopped(git))).toBe(false);
   }, 60_000);
 
   it("copies entries within the retention only", async () => {

@@ -83,7 +83,10 @@ export interface GcCursor {
   }[];
   /** The mark checkpoint (`mark-<seq>`); 0 before the first save. */
   readonly seq: number;
-  /** Roots marked after the refs: the reflog's and the further ones the repository names. */
+  /**
+   * Roots marked after the refs: the reflog's (only those a source pack
+   * holds) and the further ones the repository names.
+   */
   readonly reflogRoots: number;
   /**
    * Roots marked with them only if a source pack holds them. Absent from a
@@ -316,8 +319,14 @@ class GcSlice {
         phase = "mark-all";
         if (cursor.reflogRoots > 0) {
           const packed = await getScratch(git, cursor.runId, REFLOG_ROOTS, this.counter);
+          const named = new Set(this.roots().map((oid) => oid.join(",")));
           const oids: Oid[] = [];
-          for (let at = 0; at < packed.length; at += 20) oids.push(oidFromBytes(packed, at));
+          for (let at = 0; at < packed.length; at += 20) {
+            const oid = oidFromBytes(packed, at);
+            // A reflog id may name an object lost before (see `reflogRoots`): marked only if held.
+            if (named.has(oid.join(",")) || session.sources.some((pack) => pack.idx.find(oid) >= 0))
+              oids.push(oid);
+          }
           session.mark.push(oids);
         }
         if ((cursor.heldRoots ?? 0) > 0) {
