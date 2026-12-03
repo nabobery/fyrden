@@ -2,6 +2,8 @@ import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import {
   type ImportLimits,
+  type ImportReason,
+  type ImportReasonCode,
   judgeImportEligibility,
   type RepoImportMeasures,
   recordEligibility,
@@ -194,5 +196,28 @@ describe("recordEligibility", () => {
         limit: 50,
       },
     });
+  });
+});
+
+describe("ImportReasonCode", () => {
+  it("names the code of every reason a verdict can carry", () => {
+    const codes: Record<ImportReasonCode, true> = {
+      pack_bytes: true,
+      header_bytes: true,
+      declared_objects: true,
+      header_entries: true,
+      validation_keys: true,
+      rows_written: true,
+      sum_unrepresentable: true,
+    };
+    const lookup = (reason: ImportReason): true => codes[reason.code];
+    expect(
+      lookup({
+        code: "sum_unrepresentable",
+        repo: null,
+        quantity: "estimatedRowsWritten",
+        limit: 1,
+      }),
+    ).toBe(true);
   });
 });
