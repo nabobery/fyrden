@@ -130,13 +130,31 @@ describe("reader: a thin unit next to a newer pack holding its base as a delta",
         expect(await reader.has(yOid)).toBe(true);
         expect(await reader.readHeader(topOid)).toEqual({ type: "blob", size: top.length });
         expect(hex((await reader.readObject(topOid))?.bytes as Uint8Array)).toBe(hex(top));
+        // A plain read still follows the view: the unit's lookup is not remembered for it.
+        store.calls.length = 0;
         expect(hex((await reader.readObject(yOid))?.bytes as Uint8Array)).toBe(hex(Y));
+        expect(store.calls.map((c) => c.packId)).toContain(compacted.packId);
       } finally {
         reader.release();
       }
     });
 
-    it(`resolves the unit's base after prefetch and in a walk (${order})`, async () => {
+    it(`resolves the unit's base after prefetch (${order})`, async () => {
+      const { store, compacted, thin, completion } = await setup();
+      const mates = thinFirst
+        ? [unit(thin, "u1"), unit(completion, "u1")]
+        : [unit(completion, "u1"), unit(thin, "u1")];
+      const reader = await open(store, [compacted, ...mates]);
+      try {
+        await reader.prefetch([yOid, ...idxOids(thin.idx as PackIdx)]);
+        expect(await reader.readHeader(topOid)).toEqual({ type: "blob", size: top.length });
+        expect(hex((await reader.readObject(topOid))?.bytes as Uint8Array)).toBe(hex(top));
+      } finally {
+        reader.release();
+      }
+    });
+
+    it(`resolves the unit's base in a walk (${order})`, async () => {
       const { store, compacted, thin, completion } = await setup();
       const mates = thinFirst
         ? [unit(thin, "u1"), unit(completion, "u1")]
@@ -144,8 +162,6 @@ describe("reader: a thin unit next to a newer pack holding its base as a delta",
       const reader = await open(store, [compacted, ...mates]);
       try {
         const oids = [yOid, ...idxOids(thin.idx as PackIdx)];
-        await reader.prefetch(oids);
-        expect(hex((await reader.readObject(topOid))?.bytes as Uint8Array)).toBe(hex(top));
         const walked = new Map<string, string>();
         await reader.walk(oids, ({ oid, bytes }) => {
           walked.set(hex(oid), hex(bytes));
@@ -153,6 +169,40 @@ describe("reader: a thin unit next to a newer pack holding its base as a delta",
         expect(walked.size).toBe(oids.length);
         expect(walked.get(hex(topOid))).toBe(hex(top));
         expect(walked.get(hex(yOid))).toBe(hex(Y));
+      } finally {
+        reader.release();
+      }
+    });
+
+    it(`looks a shared base up in the unit once (${order})`, async () => {
+      const store = countingPackStore(createMemoryRepoStore().packStore);
+      const targets = Array.from({ length: 20 }, (_, i) => blob(200 + i));
+      const thin = await loadPack(
+        store,
+        buildPack(targets.map((t) => ({ kind: "ref", baseOid: hex(yOid), delta: makeDelta(Y, t) })))
+          .bytes,
+        async (oid) => (hex(oid) === hex(yOid) ? { type: "blob", data: Y } : undefined),
+      );
+      const completion = await loadPack(store, buildPack([{ kind: "blob", data: Y }]).bytes);
+      let lookups = 0;
+      const counted: ViewPack = {
+        ...unit(completion, "u1"),
+        idx: {
+          lookup: (oid, at, budget) => {
+            if (hex(oid) === hex(yOid)) lookups++;
+            return completion.idx.lookup(oid, at, budget);
+          },
+          crc32At: (position, budget) => completion.idx.crc32At(position, budget),
+        },
+      };
+      const packs = thinFirst ? [unit(thin, "u1"), counted] : [counted, unit(thin, "u1")];
+      const reader = await open(store, packs);
+      try {
+        for (const t of targets) {
+          const found = await reader.readObject(oidFromHex(gitOid("blob", t)));
+          expect(hex(found?.bytes as Uint8Array)).toBe(hex(t));
+        }
+        expect(lookups).toBe(1);
       } finally {
         reader.release();
       }
