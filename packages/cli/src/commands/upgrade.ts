@@ -2,7 +2,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { assertConfigAccount, pinAccount, resolveAccount } from "../account.ts";
 import { parseJsonc } from "../jsonc.ts";
-import { liveVersions } from "../live-version.ts";
+import { isNoDeployments, liveVersions } from "../live-version.ts";
 import { readApiConfig } from "../resources.ts";
 import { WranglerError, type WranglerRunner } from "../wrangler.ts";
 import { type DeployDeps, type DeployResult, deploy } from "./deploy.ts";
@@ -256,10 +256,7 @@ export async function upgrade(deps: UpgradeDeps): Promise<UpgradeOutcome> {
   try {
     versions = await liveVersions(runner, config.name, ["-c", apiConfigFile]);
   } catch (error) {
-    if (
-      error instanceof WranglerError &&
-      error.output.includes(`The Worker ${config.name} has no deployments.`)
-    )
+    if (isNoDeployments(error, config.name))
       throw new UpgradeRefused(
         `${config.name} has no deployment in account ${account.name} (${account.id}): install with fyrden deploy`,
       );

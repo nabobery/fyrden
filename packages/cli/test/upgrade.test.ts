@@ -357,6 +357,7 @@ describe("fyrden upgrade", () => {
     ["no versions field", "{}"],
     ["versions that are not a list", JSON.stringify({ versions: {} })],
     ["null", "null"],
+    ["an empty list of versions", JSON.stringify({ versions: [] })],
     ["a version without its id", JSON.stringify({ versions: [{ percentage: 100 }] })],
   ])("refuses a deployment status with %s, without install advice", async (_, stdout) => {
     const fake = await deployed();

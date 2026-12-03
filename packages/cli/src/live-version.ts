@@ -1,4 +1,4 @@
-import { type WranglerRunner, wrangler } from "./wrangler.ts";
+import { WranglerError, type WranglerRunner, wrangler } from "./wrangler.ts";
 
 /*
  * The JSON shapes of wrangler's `deployments status --json` and `versions view
@@ -11,12 +11,18 @@ export interface LiveVersion {
 }
 
 /**
- * The pinned wrangler's answer (`WranglerError.output`) for a Worker with no deployment:
- * "The Worker <name> has no deployments." (wrangler-dist/cli.js, deployments status).
+ * Whether `error` is the pinned wrangler's answer for a `worker` with no deployment: a
+ * `UserError` "The Worker <name> has no deployments." its logger prints to stderr
+ * (wrangler-dist/cli.js, deployments status), so it is read from `WranglerError.output`.
  */
-export const NO_DEPLOYMENTS = /no deployments/i;
+export function isNoDeployments(error: unknown, worker: string): boolean {
+  return (
+    error instanceof WranglerError &&
+    error.output.includes(`The Worker ${worker} has no deployments.`)
+  );
+}
 
-/** Throws when the answer has no list of versions; a Worker with none throws (`NO_DEPLOYMENTS`). */
+/** Throws when the answer has no list of versions; a Worker with none throws (`isNoDeployments`). */
 export async function liveVersions(
   runner: WranglerRunner,
   worker: string,

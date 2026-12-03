@@ -11,7 +11,7 @@ import {
   SCHEMA_RUNBOOK,
 } from "../d1-schema.ts";
 import { parseJsonc } from "../jsonc.ts";
-import { liveVersions, NO_DEPLOYMENTS, versionVars } from "../live-version.ts";
+import { isNoDeployments, liveVersions, versionVars } from "../live-version.ts";
 import { readApiConfig, resourcePlan } from "../resources.ts";
 import { commitLabel, type SourceState } from "../source.ts";
 import { WranglerError, type WranglerRunner, wrangler } from "../wrangler.ts";
@@ -650,11 +650,11 @@ async function carriedCiSince(
   try {
     versions = await liveVersions(runner, worker);
   } catch (error) {
-    if (error instanceof WranglerError && NO_DEPLOYMENTS.test(error.message)) return switchedOn();
+    if (isNoDeployments(error, worker)) return switchedOn();
     throw cannot(error instanceof Error ? error.message : String(error));
   }
   const [live, ...others] = versions;
-  if (!live) return switchedOn();
+  if (!live) throw cannot("wrangler deployments status listed no version");
   if (others.length > 0 || live.percentage !== 100)
     throw cannot(`${versions.length} versions share its traffic`);
   let vars: Record<string, string>;

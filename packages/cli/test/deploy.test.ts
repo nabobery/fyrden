@@ -647,7 +647,7 @@ describe("fyrden deploy", () => {
   });
 
   it("stops before the API's upload when the live CI state cannot be read", async () => {
-    for (const failure of ["fail", "split", "null", "unlisted"] as const) {
+    for (const failure of ["fail", "split", "null", "unlisted", "empty"] as const) {
       const fake = fakeWrangler();
       await deploy(deps(fake.runner).d);
       await deploy(deps(fake.runner).d);
@@ -660,6 +660,39 @@ describe("fyrden deploy", () => {
       // Runners off, or an explicit cutoff, need no read.
       await deploy(deps(fake.runner, { ci: { runners: "off" } }).d);
       await deploy(deps(fake.runner, { ci: { since: "2026-11-01T00:00:00Z" } }).d);
+    }
+  });
+
+  it("starts CI's cutoff afresh on an existing Worker only on wrangler's answer that it has no deployment", async () => {
+    const at = Date.parse("2026-11-22T09:00:00Z");
+    const answering = (fake: ReturnType<typeof fakeWrangler>, stderr: string): WranglerRunner => ({
+      run: (args, options) =>
+        args[0] === "deployments"
+          ? Promise.resolve({ code: 1, stdout: "", stderr })
+          : fake.runner.run(args, options),
+    });
+    const fresh = fakeWrangler();
+    await deploy(deps(fresh.runner, { now: () => at }).d);
+    await deploy(
+      deps(answering(fresh, "✘ [ERROR] The Worker fyrden-api has no deployments.\n\n"), {
+        now: () => at + HOUR,
+      }).d,
+    );
+    expect((await generatedConfig()).vars).toMatchObject({
+      FYRDEN_CI_SINCE: "2026-11-22T10:00:00.000Z",
+    });
+
+    for (const stderr of [
+      'Invalid config value "no deployments": expected a string',
+      "✘ [ERROR] The Worker fyrden-web has no deployments.",
+    ]) {
+      const fake = fakeWrangler();
+      await deploy(deps(fake.runner, { now: () => at }).d);
+      const versions = fake.state.apiVersions.length;
+      await expect(
+        deploy(deps(answering(fake, stderr), { now: () => at + HOUR }).d),
+      ).rejects.toThrow(/when CI was switched on .* --ci-since/);
+      expect(fake.state.apiVersions.length, stderr).toBe(versions);
     }
   });
 

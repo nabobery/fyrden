@@ -30,9 +30,9 @@ export function fakeWrangler() {
     apiVersions: [] as { id: string; vars: Record<string, string> }[],
     /**
      * `deployments status` fails, answers two versions sharing the traffic, or answers
-     * `null` or an object without its list of versions.
+     * `null`, an object without its list of versions, or an empty list.
      */
-    deploymentsStatus: "ok" as "ok" | "fail" | "split" | "null" | "unlisted",
+    deploymentsStatus: "ok" as "ok" | "fail" | "split" | "null" | "unlisted" | "empty",
     /** The read model protocol a deploy recorded as served (fyrden-directory). */
     executorVersion: 0,
     orgInUse: false,
@@ -254,6 +254,7 @@ export function fakeWrangler() {
           return fail("A request to the Cloudflare API failed. [code: 10013]");
         if (state.deploymentsStatus === "null") return ok("null");
         if (state.deploymentsStatus === "unlisted") return ok("{}");
+        if (state.deploymentsStatus === "empty") return ok(JSON.stringify({ versions: [] }));
         const latest = state.apiVersions.at(-1);
         const before = state.apiVersions.at(-2);
         if (state.deploymentsStatus === "split" && latest && before)
@@ -266,7 +267,8 @@ export function fakeWrangler() {
             }),
           );
         if (args[3] !== "fyrden-api" || !latest)
-          return fail(`The Worker ${args[3]} has no deployments.`);
+          // wrangler's UserError, printed by its logger to stderr (wrangler-dist/cli.js, deployments status).
+          return fail(`✘ [ERROR] The Worker ${args[3]} has no deployments.\n\n`);
         return ok(JSON.stringify({ versions: [{ version_id: latest.id, percentage: 100 }] }));
       }
       if (args[0] === "versions" && args[1] === "view") {
