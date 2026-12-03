@@ -201,7 +201,7 @@ const SHA = "a".repeat(40);
 const BIG = Number.MAX_SAFE_INTEGER;
 
 describe("the line cap", () => {
-  it("holds the largest entity of every kind, fully escaped", () => {
+  it("holds the largest issue, pull request, review, thread and release, fully escaped (other kinds are smaller)", () => {
     const actor = ext;
     const chain = Array.from({ length: 16 }, () => actor);
     const assignees = Array.from({ length: 100 }, (_, i) => ({

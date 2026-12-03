@@ -163,7 +163,6 @@ const sameReasons = (a: readonly RecordedRepoReason[], b: readonly RecordedRepoR
     (r, i) => r.code === b[i]?.code && r.measured === b[i]?.measured && r.limit === b[i]?.limit,
   );
 
-/** The measures an entry's own git state fixes, as \[field, value it must have\]. */
 function derivedMeasures(entry: ExportRepoEntry): [keyof ExportRepoEntry["measures"], bigint][] {
   const { git, measures } = entry;
   const keys: [keyof ExportRepoEntry["measures"], bigint][] = [
@@ -195,7 +194,8 @@ function derivedMeasures(entry: ExportRepoEntry): [keyof ExportRepoEntry["measur
  * each repository's reasons in its entry, re-judged from the entry's own
  * measures), and names unique as the directory's `NOCASE` index compares
  * them. Checks the archive against itself; whether an importer takes it
- * is the importer's own judgement. Holds one key per repository.
+ * is the importer's own judgement. Holds one name key per repository
+ * and the last id.
  */
 export class ArchiveEntriesCheck {
   readonly #manifest: ExportManifest;

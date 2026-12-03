@@ -13,7 +13,9 @@ const lines = [
     sourceId: usr,
     login: null,
   },
-].map((v) => JSON.stringify(v));
+]
+  .map((v) => JSON.stringify(v))
+  .reverse(); // ext_… sorts before usr_…
 const declared = (ls: string[]) => ({
   path: "principals.jsonl",
   count: ls.length,
@@ -36,6 +38,7 @@ describe("PrincipalCatalog", () => {
   });
 
   it("refuses an actor listed twice, a line past the count, and counts or bytes that disagree", () => {
+    expect(feed([...lines].reverse()).errors).toContain("inconsistent:principals.1.id");
     const twice = [lines[0] as string, lines[0] as string];
     expect(feed(twice).errors).toContain("inconsistent:principals.1.id");
     const over = feed(lines, { ...declared(lines), count: 1 });

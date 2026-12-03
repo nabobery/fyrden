@@ -412,6 +412,10 @@ describe("RepoArchiveValidator", () => {
       "inconsistent:labels.1.name",
     );
     expect(errors(edit({ labels: [label(1, "a\u0000x"), label(2, "a\u0000xy")] }))).toEqual([]);
+    // A lone surrogate reaches SQLite as U+FFFD, so the two names are one there.
+    expect(errors(edit({ labels: [label(1, "\uD800"), label(2, "\uFFFD")] }))).toContain(
+      "inconsistent:labels.1.name",
+    );
     expect(
       errors(
         edit({
@@ -478,9 +482,7 @@ describe("RepoArchiveValidator", () => {
 
   it("holds no more keys than its bound with a release at its asset ceiling", () => {
     const assets = Array.from({ length: 100 }, (_, i) => asset(i + 1, `f${i}`));
-    const { result, v, entry } = run({
-      releases: [release(1, "v1", true, assets), release(2, "v2", true)],
-    });
+    const { result, v, entry } = run({ releases: [release(1, "v1", true, assets)] });
     expect(result).toMatchObject({ ok: true });
     expect(v.retainedKeys).toBeLessThanOrEqual(validationKeysOf(entry));
   });
