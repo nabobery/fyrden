@@ -515,7 +515,7 @@ export class RepoArchiveValidator {
  * declared count and bytes, and which ids it lists, for each repository's
  * `RepoArchiveValidator`. A principal and the external author derived
  * from it (`X`, `ext_fyrden_X`) are two actors. Ids strictly increase.
- * Holds one key per line.
+ * Holds one key per line and the last id.
  */
 export class PrincipalCatalog {
   readonly #declared: FileDescriptor;

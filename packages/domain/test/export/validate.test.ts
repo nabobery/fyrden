@@ -412,7 +412,6 @@ describe("RepoArchiveValidator", () => {
       "inconsistent:labels.1.name",
     );
     expect(errors(edit({ labels: [label(1, "a\u0000x"), label(2, "a\u0000xy")] }))).toEqual([]);
-    // A lone surrogate reaches SQLite as U+FFFD, so the two names are one there.
     expect(errors(edit({ labels: [label(1, "\uD800"), label(2, "\uFFFD")] }))).toContain(
       "inconsistent:labels.1.name",
     );
@@ -485,6 +484,8 @@ describe("RepoArchiveValidator", () => {
     const { result, v, entry } = run({ releases: [release(1, "v1", true, assets)] });
     expect(result).toMatchObject({ ok: true });
     expect(v.retainedKeys).toBeLessThanOrEqual(validationKeysOf(entry));
+    // The peak is reached in finish, with the two published objects held in the state and the result.
+    expect(v.retainedKeys).toBe(validationKeysOf(entry));
   });
 
   it("refuses a pull request whose head is not among its heads", () => {
