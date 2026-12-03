@@ -1,8 +1,10 @@
 import { createWorkersZlib } from "@fyrden/adapters-cloudflare";
 import {
+  ORPHAN_REAPER_DEFAULTS,
   type PackRow,
   packObjectKey,
   type RepoGitStorage,
+  scheduleOrphanReaper,
   swapPacks,
 } from "@fyrden/adapters-cloudflare/git";
 import type { Logger } from "@fyrden/adapters-cloudflare/obs";
@@ -58,10 +60,15 @@ import { BUCKET, type CallCounter, discardOutput, type LoadedPack, openReader } 
  * 1,000 internal calls an invocation allows (measured on Workers Free,
  * 2026-10-10).
  */
-const MOST_SEARCHED = 200;
+const MOST_SEARCHED = 100;
 
-/** Live packs whose indexes one repair reads; past them it reads none (see `damage.ts`). */
-const MOST_LIVE = 200;
+/** Live packs whose indexes one repair reads; past them it reads none. Proposed (the default cap is 16). */
+const MOST_LIVE = 50;
+
+/** Objects one repair writes besides those the stop names (see `completionMates`). Proposed. */
+const MOST_MATES = 1_000;
+
+const HOUR = 60 * 60_000;
 
 const NOT_LIVE_READABLE = ["superseded", "garbage", "condemned"] as const;
 
@@ -87,8 +94,15 @@ export interface RepairContext {
  */
 export async function repairStops(context: RepairContext): Promise<RepairOutcome> {
   const { git, log } = context;
-  const stops = pendingStops(git);
-  if (stops.length === 0) return "none";
+  const all = pendingStops(git);
+  if (all.length === 0) return "none";
+  // A live entry whose bytes fail their check names an object a live pack holds: a copy of a
+  // missing object cannot mend it.
+  const corrupt = all.filter((s) => s.lastError.includes("corrupt-source"));
+  const stops = all.filter((s) => !corrupt.includes(s));
+  if (corrupt.length > 0)
+    giveUp(context, corrupt, "stored bytes of a live pack fail their check", []);
+  if (stops.length === 0) return "unrepairable";
   const named = namedObjects(stops);
   if (named.length === 0) return giveUp(context, stops, "the stop names no missing object", []);
   const counter: CallCounter = { calls: 0 };
@@ -101,7 +115,8 @@ export async function repairStops(context: RepairContext): Promise<RepairOutcome
     if (needed.length > 0) {
       const found = await findRetained(git, needed, counter);
       try {
-        const objects = await readVerified(context, needed, found, live, counter);
+        const mates = completionMates(found, needed, live);
+        const objects = await readVerified(context, [...needed, ...mates], found, live, counter);
         const lost = needed.filter((oid) => !objects.has(oidToHex(oid)));
         if (objects.size > 0) await writeLive(git, [...objects.values()]);
         if (lost.length > 0) {
@@ -180,9 +195,10 @@ async function loadIndex(
       row,
       release: () => reservation.release(),
     };
-  } catch (error) {
+  } catch {
     reservation.release();
-    throw error;
+    // An index that does not parse cannot vouch for any object: another copy may.
+    return undefined;
   }
 }
 
@@ -197,7 +213,7 @@ async function liveIndexes(
   try {
     for (const row of rows) {
       const loaded = await loadIndex(git, row, counter);
-      if (!loaded) throw new Error(`the index of live pack ${row.packId} is missing`);
+      if (!loaded) throw new Error(`the index of live pack ${row.packId} is missing or unreadable`);
       held.push(loaded);
     }
   } catch (error) {
@@ -212,6 +228,8 @@ interface Found {
   readonly holders: ReadonlyMap<string, readonly HeldIndex[]>;
   /** Every pack in `holders`, held until released. */
   readonly packs: readonly HeldIndex[];
+  add(oid: Oid, pack: HeldIndex): void;
+  unitOf(pack: HeldIndex): string | null;
 }
 
 /**
@@ -247,19 +265,56 @@ async function findRetained(
         continue;
       }
       packs.push(loaded);
-      for (const oid of holds) {
-        const hex = oidToHex(oid);
-        const list = holders.get(hex) ?? [];
-        if (unitFor(git, row) !== null) list.unshift(loaded);
-        else list.push(loaded);
-        holders.set(hex, list);
-      }
+      for (const oid of holds) addHolder(git, holders, oid, loaded);
     }
   } catch (error) {
     for (const pack of packs) pack.release();
     throw error;
   }
-  return { holders, packs };
+  return {
+    holders,
+    packs,
+    add: (oid, pack) => addHolder(git, holders, oid, pack),
+    unitOf: (pack) => unitFor(git, pack.row),
+  };
+}
+
+function addHolder(
+  git: RepoGitStorage,
+  holders: Map<string, HeldIndex[]>,
+  oid: Oid,
+  pack: HeldIndex,
+): void {
+  const hex = oidToHex(oid);
+  const list = holders.get(hex) ?? [];
+  if (list.includes(pack)) return;
+  if (unitFor(git, pack.row) !== null) list.unshift(pack);
+  else list.push(pack);
+  holders.set(hex, list);
+}
+
+/**
+ * The other objects of the completion packs found (those whose unit still
+ * has a live pack) that no live pack holds: the bases the unit's thin pack
+ * may need besides the one the stop names. Copied with it, so a stop on the
+ * next one does not find its only copy retired meanwhile. At most
+ * `MOST_MATES`; each is added to `found.holders`.
+ */
+function completionMates(found: Found, needed: readonly Oid[], live: readonly HeldIndex[]): Oid[] {
+  const seen = new Set(needed.map(oidToHex));
+  const mates: Oid[] = [];
+  for (const pack of found.packs) {
+    if (pack.row.kind !== "completion" || found.unitOf(pack) === null) continue;
+    for (let i = 0; i < pack.idx.count && mates.length < MOST_MATES; i++) {
+      const oid = pack.idx.oidAt(i);
+      const hex = oidToHex(oid);
+      if (seen.has(hex) || live.some((p) => p.idx.find(oid) >= 0)) continue;
+      seen.add(hex);
+      mates.push(oid);
+      for (const holder of found.packs) if (holder.idx.find(oid) >= 0) found.add(oid, holder);
+    }
+  }
+  return mates;
 }
 
 /** The unit a pack's objects rejoin: its own, while one of its packs is live. */
@@ -272,7 +327,11 @@ interface Repaired {
   readonly oid: Oid;
   readonly type: ObjectType;
   readonly bytes: Uint8Array;
-  readonly unitId: string | null;
+  /**
+   * The units it rejoins: each live unit a pack holding it belongs to (each
+   * such unit may need it, and may be collected alone); none: no unit.
+   */
+  readonly unitIds: readonly string[];
 }
 
 /**
@@ -308,12 +367,12 @@ async function readVerified(
       if (!object) continue;
       const id = await hashObject(() => createSha1Hasher(), object.type, object.bytes);
       if (oidToHex(id) !== hex) continue;
-      out.set(hex, {
-        oid,
-        type: object.type,
-        bytes: object.bytes,
-        unitId: unitFor(git, holder.row),
-      });
+      const units = new Set<string>();
+      for (const pack of found.holders.get(hex) ?? []) {
+        const unit = unitFor(git, pack.row);
+        if (unit !== null) units.add(unit);
+      }
+      out.set(hex, { oid, type: object.type, bytes: object.bytes, unitIds: [...units] });
       break;
     }
   }
@@ -335,9 +394,11 @@ function unreadable(error: unknown): boolean {
 async function writeLive(git: RepoGitStorage, objects: readonly Repaired[]): Promise<void> {
   const byUnit = new Map<string | null, Repaired[]>();
   for (const object of objects) {
-    const list = byUnit.get(object.unitId) ?? [];
-    list.push(object);
-    byUnit.set(object.unitId, list);
+    for (const unitId of object.unitIds.length > 0 ? object.unitIds : [null]) {
+      const list = byUnit.get(unitId) ?? [];
+      list.push(object);
+      byUnit.set(unitId, list);
+    }
   }
   const written: PackId[] = [];
   try {
@@ -350,6 +411,8 @@ async function writeLive(git: RepoGitStorage, objects: readonly Repaired[]): Pro
     });
     if (!swapped.ok) throw new Error(`repair packs could not go live: ${swapped.reason}`);
   } catch (error) {
+    // Should deleting an output's bytes fail, the orphan reaper removes discarded packs later.
+    scheduleOrphanReaper(git.jobs, git.context.now() + ORPHAN_REAPER_DEFAULTS.ttlMs + HOUR);
     for (const packId of written) await discardOutput(git, packId).catch(() => {});
     throw error;
   }
@@ -403,6 +466,7 @@ async function writePack(
       builder.release();
     }
   } catch (error) {
+    scheduleOrphanReaper(git.jobs, git.context.now() + ORPHAN_REAPER_DEFAULTS.ttlMs + HOUR);
     if (!finished) await writer.abort().catch(() => {});
     else await discardOutput(git, writer.packId).catch(() => {});
     throw error;

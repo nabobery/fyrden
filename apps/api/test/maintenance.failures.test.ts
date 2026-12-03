@@ -120,6 +120,15 @@ async function slices(
   return steps;
 }
 
+/** The run id the job's saved cursor names. */
+const savedRunId = (stub: Stub, jobId: JobId) =>
+  inRepo(stub, ({ git }) => {
+    const cursor = git.jobs.get(jobId)?.cursor;
+    return cursor
+      ? (JSON.parse(new TextDecoder().decode(cursor)) as { runId: string }).runId
+      : null;
+  });
+
 /** Makes reading any pack's `.idx` from the bucket throw what `fault` gives (or read as usual on undefined). */
 const breakIndexReads = (stub: Stub, fault: () => Error | undefined) =>
   inRepo(stub, ({ git }) => {
@@ -366,8 +375,11 @@ describe("a maintenance job that finds damaged storage", () => {
       expect(await scratch(networks[0] as string)).toBeGreaterThan(0);
       // A slice after the first detach began reads where the run saved its place, and saves it again.
       networks.push(await detach());
+      const run = await savedRunId(stub, jobId);
       const after = await slice(stub, jobId);
       expect([after.state, after.attempts, after.lastError]).toEqual(["queued", 0, null]);
+      // The same run went on (it was not started again).
+      expect(await savedRunId(stub, jobId)).toBe(run);
       expect(await scratch(networks[1] as string)).toBe(0);
       // A second detach, then another job stops maintenance: the run is given up.
       networks.push(await detach());

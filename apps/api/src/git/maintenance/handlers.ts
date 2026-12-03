@@ -108,8 +108,12 @@ function repairingFirst(
         waiting = true;
       }
       const result = await retire.runSlice(job);
-      if (waiting && result.done) return { done: false, cursor: null, runAfterMs: REPAIR_RETRY_MS };
-      return result;
+      if (!waiting) return result;
+      if (result.done) return { done: false, cursor: null, runAfterMs: REPAIR_RETRY_MS };
+      return {
+        ...result,
+        runAfterMs: Math.min(result.runAfterMs ?? REPAIR_RETRY_MS, REPAIR_RETRY_MS),
+      };
     },
   };
 }

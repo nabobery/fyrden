@@ -218,6 +218,20 @@ const unreadableReachable = (stub: Stub) =>
     return { failed, read: seen.size };
   });
 
+/** How long until the job is due. */
+const dueIn = (stub: Stub, jobId: string) =>
+  inRepo(
+    stub,
+    ({ git }) =>
+      git.context.storage.sql
+        .exec<{ due: number }>(
+          "SELECT next_run_at - ? AS due FROM jobs WHERE job_id = ?",
+          git.context.now(),
+          jobId,
+        )
+        .one().due,
+  );
+
 /** The objects each live pack's index lists (a thin pack is not parsed whole). */
 const liveObjects = (stub: Stub) =>
   inRepo(stub, async ({ git }) => {
@@ -255,9 +269,9 @@ describe("repairing a repository an earlier collection damaged", () => {
       });
       expect(await inRepo(stub, ({ git }) => maintenanceStopped(git))).toBe(false);
       const repaired = (await liveObjects(stub)).filter((p) => p.oids.includes(fx.aBlob));
-      expect(repaired).toHaveLength(1);
-      expect(repaired[0]?.oids).toEqual([fx.aBlob]);
-      expect(thinUnits).toContain(repaired[0]?.unitId);
+      // One copy in each thin pack's unit: both need it, and either unit may be collected alone.
+      expect(repaired.map((p) => p.oids)).toEqual([[fx.aBlob], [fx.aBlob]]);
+      expect(repaired.map((p) => p.unitId).sort()).toEqual([...thinUnits].sort());
       // The repaired pack is never flagged all-reachable: its base is reached by no ref.
       expect(
         await inRepo(
@@ -395,7 +409,6 @@ describe("repairing a repository an earlier collection damaged", () => {
     const { stub, completions } = await damaged("condemned");
     await queue(stub, "repack");
     expect((await settle(stub, "repack")).state).toBe("failed");
-    await advance(stub, 31 * DAY);
     // The repair cannot read an index for now (an R2 error).
     const restore = await inRepo(stub, ({ git }) => {
       const bucket = git.bucket;
@@ -413,6 +426,11 @@ describe("repairing a repository an earlier collection damaged", () => {
         (git as { bucket: R2Bucket }).bucket = bucket;
       };
     });
+    // Tried again within 10 minutes, though nothing is due for retiring for 30 days.
+    const early = await slice(stub, "retire-packs");
+    expect(early.state).toBe("queued");
+    expect(await dueIn(stub, "retire-packs")).toBeLessThanOrEqual(10 * 60_000);
+    await advance(stub, 31 * DAY);
     const waiting = await slice(stub, "retire-packs");
     expect(waiting.state).toBe("queued");
     const kept = await inRepo(stub, async ({ git }) => {
@@ -475,5 +493,73 @@ describe("repairing a repository an earlier collection damaged", () => {
         .one();
     });
     expect(requeued).toEqual({ state: "queued", attempts: 0, last_error: null });
+  });
+
+  it("copies every base the found completion pack lacks live, so a second stop finds nothing gone", async () => {
+    const { stub } = await newRepo();
+    await setPolicy(stub, { geometricFactor: 1_000 });
+    for (const [command, pack] of [
+      [{ old: ZERO, new: fx.c2, ref: MAIN }, fx.packC2],
+      [{ old: fx.c2, new: fx.wide, ref: MAIN }, fx.packWideOnC2],
+      [{ old: ZERO, new: fx.orphan, ref: REWRITE }, fx.packOrphanThinOnC2],
+      [{ old: ZERO, new: fx.twoBases, ref: MORE }, fx.packTwoBasesThinOnWide],
+    ] as const)
+      expect(await push(stub, pushBody([command], { pack }))).toEqual(ok(command.ref));
+    await moveRef(stub, MAIN, fx.wide, null);
+    await inRepo(stub, ({ git }) => {
+      for (const pack of git.registry.inState("live")) {
+        if (pack.kind === "receive" && git.registry.unitOf(pack).length > 1) continue;
+        git.registry.transition(pack.packId, ["live"], "superseded");
+        git.registry.transition(pack.packId, ["superseded"], "condemned");
+      }
+    });
+    await queue(stub, "repack");
+    const stopped = await settle(stub, "repack");
+    expect(stopped.lastError).toMatch(/^storage damaged: repack write/);
+    // Past the retention: the retire pass after the repair deletes the condemned packs.
+    await advance(stub, 31 * DAY);
+    const repair = await slice(stub, "retire-packs");
+    expect(repair.errors).toEqual([]);
+    const live = (await liveObjects(stub)).flatMap((p) => p.oids);
+    expect(live).toContain(fx.aBlob);
+    expect(live).toContain(fx.wideDetail);
+    expect((await settle(stub, "repack")).state).toBe("done");
+    expect((await unreadableReachable(stub)).failed).toEqual([]);
+  });
+
+  it("keeps a stop whose live bytes fail their check: a copy of a missing object cannot mend it", async () => {
+    const { stub } = await damaged("condemned");
+    await inRepo(stub, ({ git }) => {
+      const now = git.context.now();
+      git.context.storage.sql
+        .exec(
+          `INSERT INTO jobs (job_id, kind, state, next_run_at, last_error, created_at, updated_at)
+           VALUES ('reachability', 'reachability', 'failed', ?1, ?2, ?1, ?1)
+           ON CONFLICT (job_id) DO UPDATE SET state = 'failed', last_error = excluded.last_error`,
+          now,
+          `storage damaged: reachability mark, reading packs P: corrupt-source: object ${fx.orphanBlob} read back with other contents`,
+        )
+        .toArray();
+    });
+    const repair = await slice(stub, "retire-packs");
+    expect(repair.errors).toHaveLength(1);
+    expect(await inRepo(stub, ({ git }) => maintenanceStopped(git))).toBe(true);
+    expect(await inRepo(stub, ({ git }) => git.jobs.get("reachability")?.state)).toBe("failed");
+  });
+
+  it("skips a kept pack whose index does not parse and repairs from another copy", async () => {
+    const { stub, completions } = await damaged("condemned");
+    await inRepo(stub, async ({ git }) => {
+      const row = git.registry.get(completions[0] as string);
+      if (!row) throw new Error("no completion pack");
+      await git.bucket.put(packObjectKey(row.networkId, row.packId, "idx"), new Uint8Array(64));
+    });
+    await queue(stub, "repack");
+    expect((await settle(stub, "repack")).state).toBe("failed");
+    const repair = await slice(stub, "retire-packs");
+    expect(repair.errors).toEqual([]);
+    expect(await inRepo(stub, ({ git }) => maintenanceStopped(git))).toBe(false);
+    expect((await settle(stub, "repack")).state).toBe("done");
+    expect((await unreadableReachable(stub)).failed).toEqual([]);
   });
 });

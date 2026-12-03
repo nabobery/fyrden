@@ -369,11 +369,12 @@ go on. A collection a pull import asked for is kept until a run of the
 collection begins: while stopped it waits, and a run queued for it that the
 stop ends before it begins leaves it in place, so it is queued again once
 the stop is cleared. A run that began takes the request; clearing the stop
-schedules a collection (after the usual 10-minute collection delay), which
-answers a request a stopped run took. A job queued before the stop gives up
-its saved run. Every scratch object of a run is read, written and deleted
-under the network the run began in, so a run across detaches leaves none
-behind. A release from before the stop ignores it, and clears it when it
+schedules a collection (after the usual 10-minute collection delay, or at
+once when the collection was the stopped job), which answers a request a
+stopped run took. A job queued before the stop gives up its saved run. Every
+scratch object of a run this release started is read, written and deleted
+under the network the run began in, so such a run across detaches leaves
+none behind. A release from before the stop ignores it, and clears it when it
 requeues the failed job: a commit requeues a failed repack or reachability
 check, a non-fast-forward commit a failed collection.
 
@@ -381,21 +382,28 @@ The stop starts a retire pass at once, and the retire job repairs what it
 can before it retires anything. It reads the object ids the stop's error
 names (an error shows up to three) that no live pack holds, and looks each
 up in packs that are no longer live but whose bytes are still kept
-(`garbage`, `superseded` or `condemned`; up to 200 of them, newest first).
+(`garbage`, `superseded` or `condemned`; up to 100 of them, newest first).
 It reads the object there, checks that its bytes hash to its id, and writes
-it whole into a new live pack, which joins the pack unit of the pack it was
-found in while a pack of that unit is live (a thin pack and its completion
-pack, say). No pack that left the live set becomes live again. The stopped
+it whole into a new live pack. A copy joins each pack unit that still has a
+live pack and whose packs hold the object (a thin pack and its completion
+pack, say), so every thin pack that may need it keeps it. The other objects
+of a completion pack found this way that no live pack holds (up to 1,000)
+are copied too: they are the other bases its thin pack may need, and a
+later stop on one of them would otherwise find its only copy retired. No pack that left the live set becomes live again. The stopped
 job is then queued again (`JobQueue.restart`), which clears the stop; if it
 stops again on another missing object, the repair runs again. While a
-repair waits (an R2 error, retried every 10 minutes), the retire job deletes
-and releases no condemned pack. Bytes stay readable for about a day in a
+repair waits (an R2 error, retried within 10 minutes), the retire job deletes
+and releases no condemned pack. A kept pack whose `.idx` does not parse is
+skipped. An object stored only as a delta whose base is in another kept
+pack, not live, is not found readable. Bytes stay readable for about a day in a
 garbage pack and up to 30 days in a condemned one, so a repair is possible
 only within that time.
 
 A stop the repair cannot mend stays: its error names no object, an object is
-in no such pack (or past the 200 read), its bytes fail the check, or the
-repository has more than 200 live packs. One error log line (`maintenance
+in no such pack (or past the 100 read), its bytes fail the check, the
+repository has more than 50 live packs, or the stop is a live entry whose
+bytes fail their check (`corrupt-source`), which a copy of a missing object
+cannot mend. One error log line (`maintenance
 stays stopped: damaged storage cannot be repaired`) and a `git.maintenance`
 point (`job`: `repair`, `what`: `unrepairable`) report it once, and
 `last_error` gains `; not repairable:` and the reason; the repair does not
