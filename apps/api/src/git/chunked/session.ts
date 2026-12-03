@@ -57,8 +57,20 @@ export interface SessionHolder {
   readonly grantId: string | null;
 }
 
-export function holds(holder: SessionHolder, principal: string, grantId: string | null): boolean {
-  return holder.principal === principal && holder.grantId === grantId;
+/**
+ * The caller of a session method. A bare principal id is how a Worker of the
+ * earlier version names it while a deploy rolls out; it is checked by
+ * principal alone, as that version did.
+ */
+export type SessionCaller = SessionHolder | string;
+
+function isHolder(caller: SessionCaller): caller is SessionHolder {
+  return typeof caller !== "string";
+}
+
+export function holds(caller: SessionCaller, principal: string, grantId: string | null): boolean {
+  if (!isHolder(caller)) return caller === principal;
+  return caller.principal === principal && caller.grantId === grantId;
 }
 
 export interface BeginChunked {
@@ -225,13 +237,13 @@ export class ChunkedUploads {
    */
   partTarget(
     uploadId: string,
-    holder: SessionHolder,
+    caller: SessionCaller,
     part: number,
     bytes: number,
   ):
     | { ok: true; key: string; multipartId: string; partNumber: number; token: string }
     | ChunkedFailure {
-    const open = this.#open(uploadId, holder);
+    const open = this.#open(uploadId, caller);
     if (!open.ok) return open;
     const { body, session } = open.record;
     const layout = partLayout(body.packBytes, body.partBytes ?? body.packBytes);
@@ -286,12 +298,12 @@ export class ChunkedUploads {
    */
   recordPart(
     uploadId: string,
-    holder: SessionHolder,
+    caller: SessionCaller,
     part: number,
     etag: string,
     token: string,
   ): { ok: true; view: ChunkedView } | ChunkedFailure {
-    const open = this.#open(uploadId, holder);
+    const open = this.#open(uploadId, caller);
     if (!open.ok) return open;
     const { session } = open.record;
     if (session.completing)
@@ -314,8 +326,8 @@ export class ChunkedUploads {
   }
 
   /** Ends a reservation whose upload failed (nothing was stored), so the part can be sent again at once. */
-  releasePart(uploadId: string, holder: SessionHolder, part: number, token: string): void {
-    const open = this.#open(uploadId, holder);
+  releasePart(uploadId: string, caller: SessionCaller, part: number, token: string): void {
+    const open = this.#open(uploadId, caller);
     if (!open.ok) return;
     const { session } = open.record;
     const key = String(part);
@@ -369,10 +381,10 @@ export class ChunkedUploads {
 
   async abort(
     uploadId: string,
-    holder: SessionHolder,
+    caller: SessionCaller,
   ): Promise<{ ok: true; view: ChunkedView } | ChunkedFailure> {
     const upload = this.#chunkedUpload(uploadId);
-    if (!upload || !holds(holder, upload.principal, upload.grantId)) return notFound;
+    if (!upload || !holds(caller, upload.principal, upload.grantId)) return notFound;
     if (upload.state === "committed")
       return fail(409, "upload_committed", "The upload has already been committed.");
     await this.#abortMultipart(uploadId);
@@ -382,10 +394,10 @@ export class ChunkedUploads {
 
   async view(
     uploadId: string,
-    holder: SessionHolder,
+    caller: SessionCaller,
   ): Promise<{ ok: true; view: ChunkedView } | ChunkedFailure> {
     const upload = this.#chunkedUpload(uploadId);
-    if (!upload || !holds(holder, upload.principal, upload.grantId)) return notFound;
+    if (!upload || !holds(caller, upload.principal, upload.grantId)) return notFound;
     let refs: RefOutcome[] | undefined;
     if (upload.state === "committed") {
       const progress = await this.push.status(uploadId, 0);
@@ -498,10 +510,10 @@ export class ChunkedUploads {
 
   #open(
     uploadId: string,
-    holder: SessionHolder,
+    caller: SessionCaller,
   ): { ok: true; upload: UploadRecord; record: SessionRecord } | ChunkedFailure {
     const upload = this.git.uploads.get(uploadId);
-    if (!upload || !holds(holder, upload.principal, upload.grantId)) return notFound;
+    if (!upload || !holds(caller, upload.principal, upload.grantId)) return notFound;
     const record = sessionRecord(this.git, uploadId);
     if (!record) return notFound;
     if (upload.state !== "open")

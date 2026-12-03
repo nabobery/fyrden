@@ -355,10 +355,12 @@ The `uploads.*` operations (and `fyrden push --chunked`) take a pack in parts:
 Only the principal that started a session, under the same delegation grant,
 can send its parts, view it or abort it: an agent acting for a user and the
 user's own tokens or site session don't reach each other's sessions, nor do
-two grants of the same agent (each answers 404 `upload_not_found`). Only the
-token that started a session can complete it, and the push is re-authorized
-when it commits. A part can be uploaded again; the last upload
-wins. One request at a time uploads a given part: another upload of the same
+two grants of the same agent (each answers 404 `upload_not_found`). While a
+deploy rolls out, a Worker of the earlier version still reaches a session by
+its principal alone, as before; this release accepts that earlier call and
+the next one removes it. Only the token that started a session can complete
+it, and the push is re-authorized when it commits. A part can be uploaded
+again; the last upload wins. One request at a time uploads a given part: another upload of the same
 part meanwhile is refused with `part_in_progress` (HTTP 409, `Retry-After`),
 and `complete` waits (`parts_in_progress`) until no part is being uploaded. A
 request that stalls for 10 minutes (default) loses the part to the next
@@ -1052,7 +1054,7 @@ An asset is uploaded through a session of its own (`POST …/releases/{release_i
 |---|---|
 | Assets | At most 100 a release (Proposed), listed only with their release. Names: 1 to 255 UTF-8 bytes in NFC, no slash, backslash, control or bidirectional formatting character, not `.` or `..`; two names that differ only in case are the same name. The declared content type is metadata only |
 | Size | Exact: each part's length is checked as it arrives, and the assembled size at completion. At most 2 GiB (`RELEASE_ASSET_MAX_BYTES`, never more than 2,000 parts), so on a default account (1 GiB) the quota stops an upload first |
-| Sessions | 20 open a repository, each 24 hours (Proposed). Only the principal that began one, under the same delegation grant, may use it (an agent acting for a user and the user's own tokens or site session don't reach each other's sessions: 404 `upload_not_found`), and only the token that began it may complete it (409 `wrong_token`). Parts are 16 MiB but the last (`GIT_UPLOAD_PART_BYTES`); sending a part again replaces it. A reload loses the etags, so the upload starts again. So does signing in again during an upload from the site, which makes a new session: completing answers 409 `wrong_token` |
+| Sessions | 20 open a repository, each 24 hours (Proposed). Only the principal that began one, under the same delegation grant, may use it (an agent acting for a user and the user's own tokens or site session don't reach each other's sessions: 404 `upload_not_found`; while a deploy rolls out, a Worker of the earlier version still reaches it by principal alone, accepted for this release and removed in the next), and only the token that began it may complete it (409 `wrong_token`). Parts are 16 MiB but the last (`GIT_UPLOAD_PART_BYTES`); sending a part again replaces it. A reload loses the etags, so the upload starts again. So does signing in again during an upload from the site, which makes a new session: completing answers 409 `wrong_token` |
 | Quota | Beginning reserves the whole size, held until the session ends or commits (its expiry plus an hour). Completing states the repository's total to the account and commits only if it fits: 403 `quota_exceeded` otherwise, and the object goes. `state: completing` means another request holds the completion or it is still being decided: complete it again. While the account can't be asked: 503 `quota_unavailable`, nothing decided |
 | Replacing and deleting | The old object is kept for 30 days and still counted, so replacing a 1 GiB asset needs 1 GiB free and holds 2 GiB for 30 days. Deleting a release keeps all its assets' objects the same way. After a restore, objects stay at least 30 days past it |
 | Early purge | A repository admin (`administration:write`, users only, no MCP tool) can purge what is retained (`POST …/releases/retained/purge`, 202). A restore can't bring those objects back: one to a state naming such an asset finds it missing (404 `asset_missing`), still counted until it's deleted and purged again. A download under way may fail when its object goes. `GET …/releases/retained` shows the count, the bytes and when the next one goes. A purge covers only what was retained before it: an asset replaced or deleted afterwards keeps its old object on the quota for 30 days again, until it is purged too |

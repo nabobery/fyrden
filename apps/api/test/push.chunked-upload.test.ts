@@ -628,6 +628,68 @@ describe("chunked upload", () => {
       });
       expect([ended.status, ended.json.state]).toEqual([200, "rejected"]);
     });
+
+    describe("from a Worker of the earlier version, which names the principal alone", () => {
+      it("sends parts, views and aborts by principal, as before the grant", async () => {
+        const target = await pushTarget();
+        const agent = await agentFor(await ownerOf(target), ["contents:write"]);
+        const pack = fromHex(fx.packC2);
+        const session = await begin(target, pack, agent.delegated);
+        const id: string = session.json.id;
+        const stub = target.repo.stub;
+        const { principalId } = target.owner;
+
+        const a = await stub.chunkedPartTarget(id, principalId, 1, pack.length);
+        if (!a.ok) throw new Error(a.code);
+        const stored = await env.GIT.resumeMultipartUpload(a.key, a.multipartId).uploadPart(
+          a.partNumber,
+          pack,
+        );
+        const recorded = await stub.recordChunkedPart(id, principalId, 1, stored.etag, a.token);
+        expect(recorded).toMatchObject({ ok: true, view: { partsReceived: [1] } });
+
+        const b = await stub.chunkedPartTarget(id, principalId, 1, pack.length);
+        if (!b.ok) throw new Error(b.code);
+        await stub.releaseChunkedPart(id, principalId, 1, b.token);
+        // Released: the part can be reserved again at once, not `part_in_progress`.
+        expect((await stub.chunkedPartTarget(id, principalId, 1, pack.length)).ok).toBe(true);
+
+        expect(await stub.chunkedView(id, principalId)).toMatchObject({
+          ok: true,
+          view: { state: "receiving" },
+        });
+        const stranger = (await principalWithToken()).principalId;
+        expect(await stub.chunkedView(id, stranger)).toMatchObject({
+          ok: false,
+          code: "upload_not_found",
+        });
+        expect(await stub.abortChunked(id, principalId)).toMatchObject({
+          ok: true,
+          view: { state: "rejected" },
+        });
+      });
+
+      it("answers the view after a completion commits, never 404", async () => {
+        const target = await pushTarget();
+        const agent = await agentFor(await ownerOf(target), ["contents:write"]);
+        const pack = fromHex(fx.packC2);
+        const session = await begin(target, pack, agent.delegated);
+        const id: string = session.json.id;
+        expect(
+          (await putPart(target, session.json.parts_url, 1, pack, { token: agent.delegated }))
+            .status,
+        ).toBe(200);
+        const done = await api(target, "POST", `/${id}/complete`, undefined, {
+          token: agent.delegated,
+        });
+        expect(done.json.state).toBe("committed");
+        // The earlier Worker's completion reads the view with the principal alone.
+        expect(await target.repo.stub.chunkedView(id, target.owner.principalId)).toMatchObject({
+          ok: true,
+          view: { state: "committed", refs: [{ ref: MAIN, status: "ok" }] },
+        });
+      });
+    });
   });
 
   it("never commits for a token revoked before the commit", async () => {

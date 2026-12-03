@@ -145,6 +145,27 @@ describe("a session's grant", () => {
     const ended = await abort(r, begun.body.id, sibling);
     expect([ended.status, ended.body.state]).toEqual([200, "aborted"]);
   });
+
+  it("takes a Worker of the earlier version's principal alone, as before the grant", async () => {
+    const agent = await agentFor(r.owner, ["contents:write"]);
+    const begun = await begin(r, release, { name: "g", size: 4 }, agent.delegated);
+    const id: string = begun.body.id;
+    const { principalId } = r.owner;
+    expect(await r.stub.releaseAssetPartTarget(id, principalId, 1, 4)).toMatchObject({ ok: true });
+    expect(await r.stub.releaseAssetUpload(id, principalId)).toMatchObject({
+      ok: true,
+      view: { state: "receiving" },
+    });
+    const stranger = await user();
+    expect(await r.stub.releaseAssetUpload(id, stranger.principalId)).toMatchObject({
+      ok: false,
+      code: "upload_not_found",
+    });
+    expect(await r.stub.abortReleaseAsset(id, principalId)).toMatchObject({
+      ok: true,
+      view: { state: "aborted" },
+    });
+  });
 });
 
 describe("a download", () => {
