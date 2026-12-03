@@ -11,6 +11,18 @@ install N+1 first, then N+2. Each release may change the databases, the
 Durable Objects and the messages the Workers exchange on the assumption
 that the release before it is what is running.
 
+Wait at least 5 minutes after one upgrade finishes before starting the next
+(N to N+1, then N+1 to N+2). The Workers and Durable Objects of the two
+releases can run side by side for up to that long: by default, "Durable
+Objects defer code updates for up to 300 seconds (5 minutes)"
+([Cloudflare](https://developers.cloudflare.com/durable-objects/deployments/durable-objects-code-updates/)),
+so a Worker of the new release may call an object still running the release
+before. Deploy again within that window and an object can miss a release:
+"If you deploy multiple versions before an object hibernates, it might skip
+intermediate versions and use the latest version when it wakes"
+([Cloudflare](https://developers.cloudflare.com/durable-objects/platform/known-issues/#code-updates)).
+`fyrden deploy` uses wrangler's default code update mode.
+
 ## `fyrden upgrade`
 
 Run it from the checkout of the release you are installing, with the same
@@ -126,6 +138,8 @@ answer marked as served from the cache.
 - **Draining.** Events already queued by the release before are not waited
   for. The event envelope carries no format version yet, so the drain check
   that would need one does not exist.
+- **The wait between upgrades.** `upgrade` does not check when the release
+  before went out. Wait the 5 minutes yourself.
 - **Another deploy at the same time.** Run one deploy or upgrade per
   deployment at a time.
 
