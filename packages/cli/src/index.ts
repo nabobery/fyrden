@@ -711,7 +711,7 @@ export async function checkEmailKey(apiKey: string, fetcher: typeof fetch = fetc
         headers: { Authorization: `Bearer ${apiKey}` },
         signal: AbortSignal.timeout(10_000),
       },
-      apiKey,
+      [apiKey],
     );
   } catch (error) {
     if (error instanceof RedirectRefused) throw error;

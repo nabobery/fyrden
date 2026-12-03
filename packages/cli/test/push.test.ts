@@ -140,6 +140,21 @@ describe("fyrden push --chunked", () => {
     },
   );
 
+  it("does not print the part upload's Basic credential from a redirect", async () => {
+    const { srv, d } = setup();
+    const basic = btoa("fyrden:tok");
+    const fetcher = (async (input: string | URL | Request, init?: RequestInit) =>
+      new Request(input, init).method === "PUT"
+        ? new Response(null, {
+            status: 308,
+            headers: { Location: `https://${basic}.elsewhere.test/` },
+          })
+        : srv.fetch(input, init)) as typeof fetch;
+    expect(await push(args(), { ...d, fetch: fetcher })).toBe(1);
+    expect(d.err.join("\n")).toMatch(/answered 308/);
+    expect(d.err.join("\n").toLowerCase()).not.toContain(basic.toLowerCase());
+  });
+
   it("takes the token from FYRDEN_TOKEN, the remote URL, or git's credential helper", async () => {
     const helper = setup({ password: "from-helper" });
     await push(args(), helper.d);

@@ -368,7 +368,7 @@ async function uploadChunked(
         },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       },
-      token,
+      [token],
     );
     const json = (await response.json().catch(() => ({}))) as Session & { detail?: string };
     if (!response.ok)
@@ -418,6 +418,7 @@ async function putPart(
   token: string,
   bytes: Uint8Array,
 ): Promise<{ retry: boolean; message: string; retryAfterMs?: number } | undefined> {
+  const basic = btoa(`fyrden:${token}`);
   let response: Response;
   try {
     response = await fetchWithoutRedirect(
@@ -425,13 +426,10 @@ async function putPart(
       target,
       {
         method: "PUT",
-        headers: {
-          Authorization: `Basic ${btoa(`fyrden:${token}`)}`,
-          "Content-Length": String(bytes.length),
-        },
+        headers: { Authorization: `Basic ${basic}`, "Content-Length": String(bytes.length) },
         body: bytes,
       },
-      token,
+      [token, basic],
     );
   } catch (error) {
     if (error instanceof RedirectRefused) throw error;

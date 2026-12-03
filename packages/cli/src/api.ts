@@ -88,7 +88,7 @@ export async function callApi<T>(
         ...(method !== "GET" && { body: JSON.stringify(body ?? {}) }),
         signal: AbortSignal.timeout(60_000),
       },
-      target.token,
+      [target.token],
     );
   } catch (error) {
     if (error instanceof RedirectRefused) throw error;

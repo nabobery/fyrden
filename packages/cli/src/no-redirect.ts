@@ -14,26 +14,31 @@ export class RedirectRefused extends Error {
 
 /**
  * `fetcher(url, init)` without following a redirect: a redirect answer throws
- * `RedirectRefused`, naming the status and only the origin of its `Location`, or not even
- * that when the origin repeats `credential`.
+ * `RedirectRefused`, naming the status and only the origin of its `Location`, with each of
+ * `credentials` (the request's, in the forms it is sent) left out in any letter case.
  */
 export async function fetchWithoutRedirect(
   fetcher: typeof fetch,
   url: string | URL,
   init: RequestInit = {},
-  credential?: string,
+  credentials: readonly string[] = [],
 ): Promise<Response> {
   const response = await fetcher(url, { ...init, redirect: "manual" });
   if (!REDIRECT_STATUSES.has(response.status) && response.type !== "opaqueredirect")
     return response;
   // Unread and unneeded; an already failed body must not turn the refusal into a network error.
   response.body?.cancel().catch(() => {});
-  throw new RedirectRefused(
-    `${new URL(url).origin} answered ${response.status} redirecting to ${redirectTarget(response, url, credential)}; redirects are not followed, so use the origin that answers directly`,
-  );
+  let message = `${new URL(url).origin} answered ${response.status} redirecting to ${redirectTarget(response, url)}; redirects are not followed, so use the origin that answers directly`;
+  for (const credential of credentials)
+    if (credential !== "")
+      message = message.replace(
+        new RegExp(credential.replace(/[\\^$.*+?()[\]{}|/-]/g, "\\$&"), "gi"),
+        "<credential>",
+      );
+  throw new RedirectRefused(message);
 }
 
-function redirectTarget(response: Response, url: string | URL, credential?: string): string {
+function redirectTarget(response: Response, url: string | URL): string {
   const location = response.headers.get("Location");
   if (location === null) return "no Location";
   let origin: string;
@@ -42,8 +47,5 @@ function redirectTarget(response: Response, url: string | URL, credential?: stri
   } catch {
     return "an unreadable Location";
   }
-  if (origin === "null") return "a Location without an origin";
-  if (credential && origin.toLowerCase().includes(credential.toLowerCase()))
-    return "a Location that repeats the credential";
-  return origin;
+  return origin === "null" ? "a Location without an origin" : origin;
 }

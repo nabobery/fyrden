@@ -34,6 +34,15 @@ describe("callApi", () => {
     const call = callApi(fetcher, { url: TARGET.url, token: "Tok-Secret" }, "GET", "/admin/x");
     await expect(call).rejects.toThrow(/answered 302/);
     await expect(call).rejects.not.toThrow(/tok-secret/i);
+    const own = answering(302, "/elsewhere");
+    const named = callApi(
+      own.fetcher,
+      { url: "https://tok-secret.test", token: "Tok-Secret" },
+      "GET",
+      "/x",
+    );
+    await expect(named).rejects.toThrow(/answered 302/);
+    await expect(named).rejects.not.toThrow(/tok-secret/i);
     const check = checkEmailKey("re_key", answering(307, "https://re_key.elsewhere.test/").fetcher);
     await expect(check).rejects.toThrow(/answered 307/);
     await expect(check).rejects.not.toThrow(/re_key/);
