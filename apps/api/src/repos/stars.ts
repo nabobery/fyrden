@@ -55,7 +55,6 @@ export async function unstarRepoOperation(
   return { repo: `${entry.ownerHandle}/${entry.name}`, starred: false };
 }
 
-/** A position in the caller's stars: a star's time and repository. */
 interface StarPosition {
   readonly at: number;
   readonly id: string;

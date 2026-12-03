@@ -211,7 +211,6 @@ export async function copyPreference(
   }
 }
 
-/** The repository id a listing's sealed continuation names. */
 async function openAfter(ctx: OpContext, perPage: number, cursor: string): Promise<string> {
   const { after } = await openCursor(ctx, "subscriptions", perPage, cursor);
   if (typeof after !== "string") throw invalidCursor();

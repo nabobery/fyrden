@@ -1,6 +1,4 @@
-// The `GET /user/starred` continuation: sealed, bound to the caller, its
-// credential and page size, good for an hour; it never tells which star the
-// page stopped at. Cursors issued before it was sealed still continue.
+// The `GET /user/starred` continuation.
 import { env } from "cloudflare:workers";
 import { uniqueId } from "@fyrden/testing";
 import { describe, expect, it, vi } from "vitest";
@@ -15,12 +13,11 @@ interface Page {
 
 const page = (token: string, perPage: number, cursor?: string) => {
   const query = new URLSearchParams({ per_page: String(perPage) });
-  if (cursor) query.set("cursor", cursor);
+  if (cursor !== undefined) query.set("cursor", cursor);
   return json<Page & { code?: string }>(api("GET", `/user/starred?${query}`, token));
 };
 
-/** `fan` stars a new private repository of `owner` per time, starred then. */
-async function starred(owner: Who, fan: Who, times: readonly number[]): Promise<string[]> {
+async function starredAt(owner: Who, fan: Who, times: readonly number[]): Promise<string[]> {
   const ids: string[] = [];
   for (const at of times) {
     const repo = await json<{ id: string; name: string }>(
@@ -50,13 +47,12 @@ async function revoke(owner: Who, fan: Who, repoId: string) {
   );
 }
 
-/** What a cursor carries, read as text. */
 const decoded = (cursor: string) => atob(cursor.replaceAll("-", "+").replaceAll("_", "/"));
 
 describe("the starred listing's cursor", () => {
   it("tells nothing of a repository the caller lost, and goes on past it", async () => {
     const [owner, fan] = [await user(), await user()];
-    const [a, b, c] = await starred(owner, fan, [3000, 2000, 1000]);
+    const [a, b, c] = await starredAt(owner, fan, [3000, 2000, 1000]);
     await revoke(owner, fan, b as string);
     const first = await page(fan.token, 2);
     expect(first.body.repos.map((r) => r.id)).toEqual([a]);
@@ -72,7 +68,7 @@ describe("the starred listing's cursor", () => {
 
   it("moves on from a page whose every star the caller lost", async () => {
     const [owner, fan] = [await user(), await user()];
-    const [a, b] = await starred(owner, fan, [2000, 1000]);
+    const [a, b] = await starredAt(owner, fan, [2000, 1000]);
     await revoke(owner, fan, a as string);
     const first = await page(fan.token, 1);
     expect(first.body.repos).toEqual([]);
@@ -86,8 +82,8 @@ describe("the starred listing's cursor", () => {
 
   it("is refused to another principal, another credential and another page size", async () => {
     const [owner, fan, other] = [await user(), await user(), await user()];
-    await starred(owner, fan, [2000, 1000]);
-    await starred(owner, other, [2000, 1000]);
+    await starredAt(owner, fan, [2000, 1000]);
+    await starredAt(owner, other, [2000, 1000]);
     const cursor = (await page(fan.token, 1)).body.next_cursor as string;
     const fanOther = await scopedToken(fan.principalId, []);
     for (const [token, perPage] of [
@@ -104,13 +100,15 @@ describe("the starred listing's cursor", () => {
 
   it("is refused after an hour", async () => {
     const [owner, fan] = [await user(), await user()];
-    await starred(owner, fan, [2000, 1000]);
-    const cursor = (await page(fan.token, 1)).body.next_cursor as string;
+    await starredAt(owner, fan, [2000, 1000]);
+    const issued = Date.now();
     vi.useFakeTimers({ toFake: ["Date"] });
     try {
-      vi.setSystemTime(Date.now() + 60 * 60_000 - 1_000);
+      vi.setSystemTime(issued);
+      const cursor = (await page(fan.token, 1)).body.next_cursor as string;
+      vi.setSystemTime(issued + 60 * 60_000 - 1);
       expect((await page(fan.token, 1, cursor)).status).toBe(200);
-      vi.setSystemTime(Date.now() + 2_000);
+      vi.setSystemTime(issued + 60 * 60_000);
       expect(await page(fan.token, 1, cursor)).toMatchObject({
         status: 422,
         body: { code: "invalid_cursor" },
@@ -122,7 +120,7 @@ describe("the starred listing's cursor", () => {
 
   it("still continues from a cursor issued before it was sealed, and seals the next", async () => {
     const [owner, fan] = [await user(), await user()];
-    const [, b, c, d] = await starred(owner, fan, [4000, 3000, 2000, 1000]);
+    const [, b, c, d] = await starredAt(owner, fan, [4000, 3000, 2000, 1000]);
     const legacy = encodeSeekCursor({ at: 3000, id: b as string });
     const next = await page(fan.token, 1, legacy);
     expect(next.body.repos.map((r) => r.id)).toEqual([c]);
@@ -134,8 +132,13 @@ describe("the starred listing's cursor", () => {
   it("fits the input's bound at its longest", async () => {
     const [owner, fan] = [await user(), await user()];
     // The largest star time a cursor can name, 16 digits.
-    await starred(owner, fan, [9_007_199_254_740_990, 9_007_199_254_740_989]);
-    const cursor = (await page(fan.token, 1)).body.next_cursor as string;
-    expect((await page(fan.token, 1, cursor)).status).toBe(200);
+    const [, older] = await starredAt(owner, fan, [9_007_199_254_740_990, 9_007_199_254_740_989]);
+    const cursor = (await page(fan.token, 1)).body.next_cursor;
+    expect(cursor?.length).toBeGreaterThan(0);
+    expect(cursor?.length).toBeLessThanOrEqual(200);
+    expect((await page(fan.token, 1, cursor as string)).body).toEqual({
+      repos: [expect.objectContaining({ id: older })],
+      next_cursor: null,
+    });
   });
 });
