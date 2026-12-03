@@ -393,7 +393,10 @@ missing object (another base of the same thin pack, say), the repair runs
 again. The retire job never deletes or releases a condemned pack whose pack
 unit still has a live pack, whatever its age: a live thin pack may need its
 bases from it. It retires such a pack once no pack of its unit is live
-(after a repack combined the thin pack, say). While a repair waits (an R2
+(after a repack combined the thin pack, say); a unit whose live pack is
+never rewritten keeps such packs, and their claims on the network's packs,
+indefinitely. The repair still searches only the 100 newest kept packs, so
+a held pack older than those is not found. While a repair waits (an R2
 error, retried within 10 minutes), the retire job deletes and releases no
 condemned pack at all. A kept pack whose `.idx` does not parse is skipped;
 one whose `.idx` cannot be read for now (an R2 error) makes the repair wait. An object stored only as a delta whose base is in another kept
