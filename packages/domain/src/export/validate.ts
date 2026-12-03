@@ -1,9 +1,13 @@
-import { labelNameKey } from "../issues/metadata.js";
-import { MAX_RELEASE_ASSETS } from "../releases/assets.js";
-import { type ExportFormatError, MAX_REPORTED_ERRORS, utf8Length } from "./format.js";
+import {
+  type ExportFormatError,
+  MAX_REPORTED_ERRORS,
+  sqliteNocaseKey,
+  utf8Length,
+} from "./format.js";
 import {
   type EntityLine,
   type EntityLineKind,
+  EXPORT_BOUNDS,
   type ExportRepoEntry,
   FILE_LINE_KIND,
   type FileDescriptor,
@@ -40,7 +44,8 @@ const LINE_KIND: Record<ValidatedFile, EntityLineKind> = {
 /**
  * The keys and relations validating `entry`'s repository holds at most,
  * from its declared counts alone: what an importer admits against its
- * limit before reading the repository's files.
+ * limit before reading the repository's files. The objects `finish`
+ * returns are its output, at most the keys it held.
  */
 export function validationKeysOf(entry: ExportRepoEntry): number {
   const n = (f: keyof ExportRepoEntry["files"]) => entry.files[f].count;
@@ -57,7 +62,8 @@ export function validationKeysOf(entry: ExportRepoEntry): number {
     3 * n("releases") + // tag, tag object, commit
     entry.assets.count + // asset ids
     entry.git.missingObjects.count +
-    MAX_RELEASE_ASSETS; // one release's asset names
+    EXPORT_BOUNDS.releaseAssets + // one release's asset names
+    1; // the last key, for order
   return Math.min(keys, Number.MAX_SAFE_INTEGER);
 }
 
@@ -143,8 +149,8 @@ export class RepoArchiveValidator {
   /**
    * Feeds one line of `file`, without its newline. Returns the first error
    * the line raised, if any: a line past the file's declared count or a
-   * file fed after a later one is not read at all. `finish` reports every
-   * error.
+   * file fed after a later one is not read at all. `finish` reports the
+   * errors, up to `MAX_REPORTED_ERRORS`.
    */
   add(file: ValidatedFile, line: string): ExportFormatError | undefined {
     this.#first = undefined;
@@ -196,7 +202,8 @@ export class RepoArchiveValidator {
       this.#releaseAssetNames.size +
       this.#present.size +
       this.#historical.size +
-      this.#missing.length;
+      this.#missing.length +
+      (this.#lastKey === undefined ? 0 : 1);
     if (held > this.#peak) this.#peak = held;
     if (held > this.#bound)
       this.#report("inconsistent", `holds ${held} keys, over ${this.#bound}`, []);
@@ -256,7 +263,7 @@ export class RepoArchiveValidator {
         const l = value as EntityLine<"label">;
         increasing([l.id], ["id"]);
         below(l.id, seq.label, p("id"));
-        const key = labelNameKey(l.name);
+        const key = sqliteNocaseKey(l.name);
         if (this.#labelNames.has(key))
           this.#report("inconsistent", "another label has this name", p("name"));
         this.#labelNames.add(key);
@@ -293,6 +300,12 @@ export class RepoArchiveValidator {
         subjectMeta(r);
         actor(r.mergedBy, p("mergedBy"));
         actor(r.lastPusher, p("lastPusher"));
+        if (r.head.kind === "fork" && r.head.sourceRepoId === this.#entry.sourceRepoId)
+          this.#report(
+            "inconsistent",
+            "a fork head in its own repository is a same-repository head",
+            p("head", "sourceRepoId"),
+          );
         this.#pendingHeads.set(r.number, { line: at, sha: r.headSha });
         if (r.approvalsAfterReview !== null) {
           const waiting = this.#pendingCutoffs.get(r.approvalsAfterReview) ?? [];
@@ -437,7 +450,10 @@ export class RepoArchiveValidator {
     }
   }
 
-  /** Every error found, or the objects the repository requires. */
+  /**
+   * The errors found, at most `MAX_REPORTED_ERRORS` (never ok when any was
+   * found, even past the cap), or the objects the repository requires.
+   */
   finish(): RepoValidation {
     for (const file of VALIDATION_ORDER) {
       const seen = this.#lines.get(file) ?? { count: 0, bytes: 0 };

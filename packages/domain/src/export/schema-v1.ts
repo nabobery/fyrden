@@ -1,12 +1,6 @@
 import { z } from "zod";
 import { isId } from "../ids.js";
-import { ISSUE_STATE_REASONS, ISSUE_STATES, LOCK_REASONS } from "../issues/issue.js";
-import { MILESTONE_STATES } from "../issues/metadata.js";
-import { PRINCIPAL_ID_PREFIX, PRINCIPAL_TYPES } from "../principals/principal.js";
-import { REVIEW_STATES } from "../pulls/approvals.js";
-import { PULL_STATES } from "../pulls/pull.js";
-import { COMMENT_SIDES } from "../pulls/review-comment.js";
-import { MAX_RELEASE_ASSETS } from "../releases/assets.js";
+import { PRINCIPAL_ID_PREFIX } from "../principals/principal.js";
 import { REPO_REASON_CODES } from "./eligibility.js";
 import {
   ENTITY_FILES,
@@ -56,7 +50,31 @@ export const EXPORT_BOUNDS = {
   release: 64,
   deploymentId: 255,
   handle: 64,
+  labelColor: 255,
+  releaseAssets: 100,
 } as const;
+
+/**
+ * Version 1's enumerations, fixed with the format: a product that adds a
+ * value adds it to a newer minor, so a version 1 reader never meets one it
+ * does not know.
+ */
+export const V1_ENUMS = {
+  issueState: ["open", "closed"],
+  issueStateReason: ["completed", "not_planned", "duplicate", "reopened"],
+  lockReason: ["off-topic", "too heated", "resolved", "spam"],
+  milestoneState: ["open", "closed"],
+  reviewState: ["APPROVED", "CHANGES_REQUESTED", "COMMENTED"],
+  pullState: ["open", "closed", "merged"],
+  commentSide: ["LEFT", "RIGHT"],
+  principalType: ["user", "org", "agent", "installation"],
+} as const;
+
+/** A text's length as SQLite's `length()` counts it: code points before the first NUL. */
+function sqliteLength(text: string): number {
+  const nul = text.indexOf("\u0000");
+  return [...(nul < 0 ? text : text.slice(0, nul))].length;
+}
 
 const safe = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 const positive = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER);
@@ -84,7 +102,7 @@ const actor = z
     "not a principal or external author id",
   );
 const actChain = z.array(actor).max(EXPORT_BOUNDS.actChain);
-const lockReason = z.enum(LOCK_REASONS).nullable();
+const lockReason = z.enum(V1_ENUMS.lockReason).nullable();
 
 const unique = <T>(values: readonly T[]) => new Set(values).size === values.length;
 
@@ -106,8 +124,8 @@ export const ExportIssueSchema = z
     number: positive,
     title: text(EXPORT_BOUNDS.title),
     body: text(EXPORT_BOUNDS.body).nullable(),
-    state: z.enum(ISSUE_STATES),
-    stateReason: z.enum(ISSUE_STATE_REASONS).nullable(),
+    state: z.enum(V1_ENUMS.issueState),
+    stateReason: z.enum(V1_ENUMS.issueStateReason).nullable(),
     duplicateOf: positive.nullable(),
     locked: z.boolean(),
     lockReason,
@@ -121,7 +139,16 @@ export const ExportIssueSchema = z
     ...subjectMeta,
   })
   .refine(
-    (i) => (i.duplicateOf !== null) === (i.state === "closed" && i.stateReason === "duplicate"),
+    (i) => {
+      // As SQL evaluates the table's CHECK: a NULL reason on a closed issue leaves it NULL, which passes.
+      const duplicate =
+        i.state !== "closed"
+          ? false
+          : i.stateReason === null
+            ? null
+            : i.stateReason === "duplicate";
+      return duplicate === null || (i.duplicateOf !== null) === duplicate;
+    },
     { message: "duplicateOf is set exactly when closed as a duplicate", path: ["duplicateOf"] },
   )
   .refine((i) => (i.state === "closed") === (i.closedAt !== null), {
@@ -139,7 +166,7 @@ export const ExportPullSchema = z.strictObject({
   number: positive,
   title: text(EXPORT_BOUNDS.title),
   body: text(EXPORT_BOUNDS.body).nullable(),
-  state: z.enum(PULL_STATES),
+  state: z.enum(V1_ENUMS.pullState),
   draft: z.boolean(),
   authorId: actor,
   authorRoot: actor,
@@ -190,7 +217,7 @@ export const ExportReviewSchema = z.strictObject({
   reviewerRoot: actor,
   byAgent: z.boolean(),
   actChain,
-  state: z.enum(REVIEW_STATES),
+  state: z.enum(V1_ENUMS.reviewState),
   commitSha: oid,
   body: text(EXPORT_BOUNDS.body).nullable(),
   submittedAt: time,
@@ -205,7 +232,7 @@ export const ExportReviewThreadSchema = z.strictObject({
   commitSha: oid,
   mergeBaseSha: oid.nullable(),
   path: text(EXPORT_BOUNDS.path),
-  side: z.enum(COMMENT_SIDES),
+  side: z.enum(V1_ENUMS.commentSide),
   line: safe,
   startLine: safe.nullable(),
   resolvedAt: time.nullable(),
@@ -230,7 +257,10 @@ export const ExportLabelSchema = z.strictObject({
   id: positive,
   name: text(EXPORT_BOUNDS.labelName),
   /** Six characters, as stored (the table checks only the length). */
-  color: z.string().length(6),
+  color: z
+    .string()
+    .max(EXPORT_BOUNDS.labelColor)
+    .refine((c) => sqliteLength(c) === 6, "length() must be 6"),
   description: text(EXPORT_BOUNDS.labelDescription).nullable(),
   isDefault: z.boolean(),
   createdAt: time,
@@ -242,7 +272,7 @@ export const ExportMilestoneSchema = z
     number: positive,
     title: text(EXPORT_BOUNDS.title),
     description: text(EXPORT_BOUNDS.body).nullable(),
-    state: z.enum(MILESTONE_STATES),
+    state: z.enum(V1_ENUMS.milestoneState),
     dueOn: time.nullable(),
     closedAt: time.nullable(),
     creator: actor,
@@ -280,7 +310,7 @@ export const ExportReleaseSchema = z
     publishedAt: time.nullable(),
     createdAt: time,
     updatedAt: time,
-    assets: z.array(ExportAssetSchema).max(MAX_RELEASE_ASSETS),
+    assets: z.array(ExportAssetSchema).max(EXPORT_BOUNDS.releaseAssets),
   })
   .refine(
     (r) =>
@@ -291,7 +321,7 @@ export const ExportReleaseSchema = z
   );
 
 const PRINCIPAL_TYPE_BY_PREFIX = new Map<string, string>(
-  PRINCIPAL_TYPES.map((type) => [PRINCIPAL_ID_PREFIX[type], type]),
+  V1_ENUMS.principalType.map((type) => [PRINCIPAL_ID_PREFIX[type], type]),
 );
 
 /** Who an exported row names: a principal of the source, or an author an earlier import could not match. */
@@ -300,12 +330,16 @@ export const ExportPrincipalSchema = z.discriminatedUnion("kind", [
     .strictObject({
       kind: z.literal("principal"),
       id: actor.refine(isPrincipalId, "not a principal id"),
-      type: z.enum(PRINCIPAL_TYPES),
+      type: z.enum(V1_ENUMS.principalType),
       handle: text(EXPORT_BOUNDS.handle).nullable(),
     })
     .refine((p) => PRINCIPAL_TYPE_BY_PREFIX.get(p.id.slice(0, 3)) === p.type, {
       message: "type does not match the id",
       path: ["type"],
+    })
+    .refine((p) => p.type !== "installation" || p.handle === null, {
+      message: "an installation has no handle",
+      path: ["handle"],
     }),
   z
     .strictObject({
@@ -408,7 +442,7 @@ export const ExportRepoEntrySchema = z
     measures: z.strictObject({
       packBytes: safe,
       declaredObjects: safe,
-      /** Every header line, `HEAD` and synthetic refs included. */
+      /** Ref records in the bundle header, `HEAD` and synthetic refs included. */
       headerEntries: safe,
       headerBytes: safe,
       validationKeys: safe,
@@ -430,6 +464,7 @@ export const ExportRepoEntrySchema = z
   })
   .superRefine((entry, ctx) => {
     const id = entry.sourceRepoId;
+    if (!isId(id, "rep")) return; // already refused; paths derive only from a valid id
     const expect = (path: (string | number)[], actual: string | undefined, wanted: string) => {
       if (actual !== wanted) ctx.addIssue({ code: "custom", path, message: `must be ${wanted}` });
     };
@@ -519,13 +554,17 @@ export const FILE_LINE_KIND = {
   releases: "release",
 } as const satisfies Record<EntityFile, EntityLineKind>;
 
-/** A zod failure as the format's `invalid` refusal, naming its first issue. */
+const MAX_ERROR_TEXT = 200;
+const clip = (text: string) =>
+  text.length > MAX_ERROR_TEXT ? `${text.slice(0, MAX_ERROR_TEXT)}…` : text;
+
+/** A zod failure as the format's `invalid` refusal, naming its first issue; its text clipped, whatever the input held. */
 export function zodInvalid(error: z.ZodError) {
   const issue = error.issues[0];
   return formatError(
     "invalid",
-    issue?.message ?? "invalid",
-    issue?.path.map((p) => (typeof p === "symbol" ? String(p) : p)),
+    clip(issue?.message ?? "invalid"),
+    issue?.path.slice(0, 16).map((p) => (typeof p === "number" ? p : clip(String(p)))),
   );
 }
 

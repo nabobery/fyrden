@@ -195,11 +195,17 @@ export const label = fc.record({
   id,
   name: text(255),
   // Six code points, as SQLite's length() and zod count them.
-  color: fc.string({
-    unit: fc.integer({ min: 0, max: 0x10ffff }).map((n) => String.fromCodePoint(n)),
-    minLength: 6,
-    maxLength: 6,
-  }),
+  // Six code points before any NUL, as the table's length() check counts; any tail after a NUL.
+  color: fc
+    .tuple(
+      fc.string({
+        unit: fc.integer({ min: 1, max: 0x10ffff }).map((n) => String.fromCodePoint(n)),
+        minLength: 6,
+        maxLength: 6,
+      }),
+      fc.option(text(20), { nil: "" }),
+    )
+    .map(([head, tail]) => (tail === "" ? head : `${head}\u0000${tail}`)),
   description: nullable(text(1024)),
   isDefault: fc.boolean(),
   createdAt: time,
@@ -288,7 +294,7 @@ export const principal = fc.oneof(
           pid.slice(0, 3) as "usr" | "org" | "agt" | "ins"
         ],
       ),
-      handle: nullable(handle),
+      handle: pid.startsWith("ins_") ? fc.constant(null) : nullable(handle),
     }),
   ),
   fc

@@ -1,5 +1,6 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
+import { MAX_REPORTED_ERRORS } from "../../src/export/format.js";
 import {
   type BundleRef,
   checkBundleRefs,
@@ -58,6 +59,19 @@ describe("chooseSyntheticPrefix", () => {
         // Deterministic, and independent of order.
         expect(chooseSyntheticPrefix([...names].reverse())).toBe(prefix);
       }),
+    );
+  });
+
+  it("finds the first free candidate past many blocked ones in linear time", () => {
+    const names = Array.from(
+      { length: 20_000 },
+      (_, i) => `refs/fyrden-export${i === 0 ? "" : `-${i}`}/x`,
+    );
+    const started = Date.now();
+    expect(chooseSyntheticPrefix(names)).toBe("refs/fyrden-export-20000/");
+    expect(Date.now() - started).toBeLessThan(1000);
+    expect(chooseSyntheticPrefix(["refs/fyrden-export-01/x", "refs/fyrden-export-1x/y"])).toBe(
+      "refs/fyrden-export/",
     );
   });
 
@@ -183,6 +197,9 @@ describe("planBundleRefs", () => {
   });
 });
 
+/** A stand-in for git's ref-name rule, which the caller supplies. */
+const valid = (name: string) => name.startsWith("refs/") && !name.includes("..");
+
 describe("checkBundleRefs", () => {
   const stored = [
     { name: "refs/heads/main", oid: A },
@@ -202,14 +219,15 @@ describe("checkBundleRefs", () => {
     syntheticPrefix: plan.prefix,
     syntheticRefs: plan.synthetic.length,
   };
-  const check = (header: readonly BundleRef[], g = git) =>
+  const check = (header: readonly BundleRef[], g = git, defaultBranch = "refs/heads/main") =>
     checkBundleRefs({
       git: g,
-      defaultBranch: "refs/heads/main",
+      defaultBranch,
       header,
       mustHave: new Set([C]),
       historical: new Set([D]),
       missing: new Set(plan.missing),
+      isValidRefName: valid,
     });
 
   it("accepts the header the plan made", () => {
@@ -258,6 +276,7 @@ describe("checkBundleRefs", () => {
         mustHave: new Set([C, D]),
         historical: new Set([D]),
         missing: new Set([D]),
+        isValidRefName: valid,
       }).map((e) => e.code),
     ).toContain("missing_not_allowed");
     expect(
@@ -268,6 +287,7 @@ describe("checkBundleRefs", () => {
         mustHave: new Set([C]),
         historical: new Set(),
         missing: new Set([D]),
+        isValidRefName: valid,
       }).map((e) => e.code),
     ).toContain("missing_not_allowed");
   });
@@ -277,6 +297,36 @@ describe("checkBundleRefs", () => {
       check([...plan.header, { name: `${plan.prefix}x/y`, oid: A }]).map((e) => e.code),
     ).toContain("synthetic_mismatch");
     expect(check(plan.header, { ...git, state: "empty" }).map((e) => e.code)).toContain("state");
+  });
+
+  it("refuses a default branch or header ref git would not take, even with nothing held", () => {
+    expect(check(plan.header, git, "refs/heads/../main").map((e) => e.code)).toContain("ref_name");
+    expect(
+      check([...plan.header, { name: "refs/tags/a..b", oid: A }]).map((e) => e.code),
+    ).toContain("ref_name");
+    const empty = {
+      state: "empty" as const,
+      head: "unborn" as const,
+      refs: 0,
+      syntheticPrefix: plan.prefix,
+      syntheticRefs: 0,
+    };
+    expect(
+      checkBundleRefs({
+        git: empty,
+        defaultBranch: "refs/heads/../main",
+        header: [],
+        mustHave: new Set(),
+        historical: new Set(),
+        missing: new Set(),
+        isValidRefName: valid,
+      }).map((e) => e.code),
+    ).toEqual(["ref_name"]);
+  });
+
+  it("reports at most a fixed number of errors", () => {
+    const pulls = Array.from({ length: 500 }, (_, i) => ({ name: `refs/pull/${i}/head`, oid: A }));
+    expect(check([...plan.header, ...pulls]).length).toBeLessThanOrEqual(MAX_REPORTED_ERRORS);
   });
 
   it("refuses a duplicated ref name", () => {
