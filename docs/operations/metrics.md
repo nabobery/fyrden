@@ -52,20 +52,21 @@ Workers Free includes 100,000 Analytics Engine points written a day
 ([pricing](https://developers.cloudflare.com/analytics/analytics-engine/pricing/)).
 In the local runtime (`apps/api/test/metrics.points-per-request.test.ts`,
 which asserts the upper bounds), counting the Worker's and the repository
-object's points:
+object's points for a repository created through the API:
 
 | Request | Points |
 |---|---|
 | A REST read (repository, issues, pulls, commits, branches) | 7 to 9 (7.8 on average) |
-| A push of two commits | 53 |
+| A push of two commits: its ref discovery and the receive-pack request | 62 |
 | A repository alarm with no job due | 3 |
 
-A quiet day of 3,000 REST reads and 50 pushes comes to about 26,000 points,
-about a quarter of the allowance, plus 3 for each repository alarm and the
-points of the jobs it runs (not measured here). A busy day of 30,000 reads and
-300 pushes comes to about 250,000, past the allowance; what Analytics Engine
-does with writes past it is not documented, so the metrics of such a day may
-be incomplete.
+A quiet day of 3,000 REST reads and 50 pushes comes to about 27,000 points,
+about a quarter of the allowance. Not counted there: the repository alarms
+that follow a push (3 each, plus the points of the jobs they run), the
+delivery of a push's events (the queue consumers' invocations), and scheduled
+work. A busy day of 30,000 reads and 300 pushes comes to about 250,000, past
+the allowance; what Analytics Engine does with writes past it is not
+documented, so the metrics of such a day may be incomplete.
 
 ### Refused writes
 
@@ -120,6 +121,11 @@ The values of `invocation`, zeros included:
 | `double4` | `d1_rows_read` | D1's rows the platform invocation read in all, as D1 reported each result's: what live work's prices are measured by |
 | `double5` | `d1_rows_written` | D1's rows it wrote in all, likewise |
 | `double6` | `active_ms` | A Durable Object invocation's wall time, in milliseconds: a proxy for the object's billed active time. The runtime's clock advances only on I/O, so time spent computing after the last I/O is not included, and overlapping invocations of one object are each counted. 0 for the Worker |
+
+Every invocation point carries every value, so a quantile over `double1` or
+`double2` counts the invocations that made no such call as 0. Add
+`AND double2 > 0` (or `double1 > 0`) to take only the invocations that made
+one. A Worker invocation with no calls and no D1 work writes no point.
 
 The three D1 values belong to the platform invocation, so only its outermost
 measured invocation carries them; one measured inside another (the repository
@@ -383,9 +389,11 @@ SELECT
   blob2 AS method,
   max(double1) AS max_internal,
   SUM(_sample_interval * double1) AS total_internal,
-  max(double2) AS max_external
+  max(double2) AS max_external,
+  SUM(_sample_interval * double2) AS total_external
 FROM fyrden_metrics
-WHERE index1 = 'invocation' AND blob1 = 'do'
+WHERE index1 = 'invocation' AND blob1 = 'do' AND blob3 = 'RepoDO'
+  AND blob2 IN ('runPush', 'pushStatus', 'finalizePush', 'completeChunked', 'alarm')
   AND timestamp > NOW() - INTERVAL '1' DAY
 GROUP BY method
 ORDER BY max_internal DESC

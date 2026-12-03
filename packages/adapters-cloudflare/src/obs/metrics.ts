@@ -203,7 +203,6 @@ export type MetricName = keyof typeof METRICS;
  * order (Analytics Engine allows 20 a point); every other metric carries one.
  */
 export const METRIC_VALUES = {
-  // Packs, then bytes, of each group (see `git.repo.storage`).
   "git.repo.storage": [
     "live_own_packs",
     "live_borrowed_packs",
@@ -241,7 +240,7 @@ type MultiValueMetric = keyof typeof METRIC_VALUES;
 
 /**
  * The value of one point: a number (1 when not given), or each named value of
- * a metric in `METRIC_VALUES`.
+ * a metric in `METRIC_VALUES` (a point of one called without them is not written).
  */
 export type MetricValue<N extends MetricName> = N extends MultiValueMetric
   ? Record<(typeof METRIC_VALUES)[N][number], number>
@@ -300,6 +299,7 @@ export function createMetrics(dataset: AnalyticsEngineDataset): Metrics {
     count(name, dimensions, given) {
       const blobs = METRICS[name].map((key) => (dimensions as Record<string, string>)[key] ?? "");
       const doubles = doublesOf(name, given);
+      if (doubles === undefined) return;
       const point = { name, blobs, doubles };
       const invocation = currentInvocation();
       if (invocation === undefined) writeOutsideInvocation(dataset, point);
@@ -312,11 +312,15 @@ export function createMetrics(dataset: AnalyticsEngineDataset): Metrics {
   };
 }
 
-function doublesOf(name: MetricName, given: number | Record<string, number> | undefined): number[] {
+/** The point's doubles; none for a metric with several values given no record of them (never written as zeros). */
+function doublesOf(
+  name: MetricName,
+  given: number | Record<string, number> | undefined,
+): number[] | undefined {
   const names: readonly string[] | undefined = (
     METRIC_VALUES as Partial<Record<MetricName, readonly string[]>>
   )[name];
   if (names === undefined) return [typeof given === "number" ? given : 1];
-  const values = typeof given === "object" ? given : {};
-  return names.map((key) => values[key] ?? 0);
+  if (typeof given !== "object" || given === null) return undefined;
+  return names.map((key) => given[key] ?? 0);
 }

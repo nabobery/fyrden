@@ -56,7 +56,7 @@ export interface InvocationOptions {
   readonly where: "worker" | "do";
   /** The route pattern or method name: a short name from code, never a value from a request. */
   op: string;
-  /** For a Durable Object: its class, to record the invocation's wall time as `do.active_ms`. */
+  /** For a Durable Object: its class, to record the invocation's wall time as `invocation`'s `active_ms`. */
   readonly doClass?: string;
   readonly now?: () => number;
   /**
@@ -329,7 +329,6 @@ export class Invocation {
       d1_rows_written: this.#outermost ? this.tally.d1RowsWritten : 0,
       active_ms: doClass === undefined ? 0 : Math.max(0, this.#now() - this.#startedAt),
     };
-    // An object's wall time is written even when it made no calls; a Worker's empty count is not.
     if (doClass !== undefined || Object.values(values).some((v) => v > 0))
       this.#metrics.count("invocation", { where, op, class: doClass ?? "" }, values);
     const budget = this.pointBudget;

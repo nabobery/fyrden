@@ -132,6 +132,14 @@ describe("metric catalogue", () => {
     expect(doubles.filter((d) => d !== 0)).toEqual([2, 9]);
   });
 
+  it("writes nothing for a metric with several values called without them, rather than zeros", () => {
+    const { metrics, points } = recording();
+    const untyped = metrics as { count(name: string, dimensions: object, value?: unknown): void };
+    untyped.count("git.repo.storage", STORAGE);
+    untyped.count("git.repo.storage", STORAGE, 3);
+    expect(points).toEqual([]);
+  });
+
   it("assigns R2, D1 and Durable Object calls to the internal budget", () => {
     expect(SUBREQUEST_BUDGETS).toEqual({
       "r2.class_a": "internal",
