@@ -52,6 +52,13 @@ export interface ViewPack {
    * Absent means a pack of the repository's own.
    */
   readonly shared?: boolean;
+  /**
+   * The pack unit the pack belongs to: a thin pack and its completion pack
+   * share one, and together hold every base the thin pack's REF_DELTAs
+   * name. A REF_DELTA base is looked for in the delta's own pack, then in
+   * the other packs of its unit, then in view order. Absent: a unit of its own.
+   */
+  readonly unitId?: string | undefined;
 }
 
 /**

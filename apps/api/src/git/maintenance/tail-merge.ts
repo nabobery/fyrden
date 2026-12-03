@@ -8,6 +8,7 @@ import {
   type PackId,
   PackIdx,
   type PackWriter,
+  type ViewPack,
 } from "@fyrden/git-core";
 import { BUCKET_NAME } from "../push/scratch.js";
 import { type CapUnit, type PackCapPolicy, selectTailMerge } from "./tail-merge-plan.js";
@@ -169,12 +170,20 @@ async function writeCompacted(
   writer: PackWriter,
 ): Promise<number> {
   const inputs: CompactionSource[] = [];
+  const view: ViewPack[] = [];
   for (const row of sources) {
     if (row.bytes === null) throw new Error(`pack ${row.packId} has no length`);
-    inputs.push({ packId: row.packId, packLength: row.bytes, idx: await loadIdx(git, row) });
+    const idx = await loadIdx(git, row);
+    inputs.push({ packId: row.packId, packLength: row.bytes, idx });
+    view.push({
+      packId: row.packId,
+      bytes: row.bytes,
+      idx,
+      ...(row.unitId === null ? {} : { unitId: row.unitId }),
+    });
   }
   const zlib = createWorkersZlib();
-  const resolver = lazyResolver(git, inputs, zlib);
+  const resolver = lazyResolver(git, view, zlib);
   let finished: Awaited<ReturnType<typeof compactPacks>>;
   try {
     finished = await compactPacks(inputs, {
@@ -222,17 +231,14 @@ async function loadIdx(git: RepoGitStorage, row: PackRow): Promise<PackIdx> {
  */
 function lazyResolver(
   git: RepoGitStorage,
-  sources: readonly CompactionSource[],
+  sources: readonly ViewPack[],
   zlib: ReturnType<typeof createWorkersZlib>,
 ): { lookup: ExternalBaseLookup; release(): void } {
   let opened: Promise<ObjectReader> | undefined;
   return {
     async lookup(oid) {
       opened ??= ObjectReader.open({
-        view: {
-          scope: git.networkId(),
-          packs: sources.map((s) => ({ packId: s.packId, bytes: s.packLength, idx: s.idx })),
-        },
+        view: { scope: git.networkId(), packs: sources },
         packStore: git.packStore,
         zlib,
         memory: git.memory,

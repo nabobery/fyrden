@@ -247,6 +247,7 @@ async function fetchView(
         lookup: async (oid, at) => (await idx()).lookup(oid, at),
         crc32At: async (position) => (await idx()).crc32At(position),
       },
+      ...(row.unitId === null ? {} : { unitId: row.unitId }),
     });
     candidates.push({
       packId: row.packId,
