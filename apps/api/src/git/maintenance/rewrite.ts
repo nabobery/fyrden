@@ -83,7 +83,6 @@ export type RewriteOutcome =
 export interface RewriteContext {
   readonly git: RepoGitStorage;
   readonly policy: MaintenancePolicy;
-  /** The run: its scratch objects are under it. */
   readonly run: ScratchRun;
   /** Holder of the output's lease (the job's id). */
   readonly holder: string;

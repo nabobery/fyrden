@@ -605,14 +605,28 @@ describe("a maintenance job that finds damaged storage", () => {
           expect(beginDetach(git, next)).toEqual({ ok: true });
           return next;
         });
+      const saved = () =>
+        inRepo(stub, ({ git }) => {
+          const { cursor } = git.context.storage.sql
+            .exec<{ cursor: ArrayBuffer | null }>("SELECT cursor FROM jobs WHERE job_id = ?", jobId)
+            .one();
+          return cursor === null ? null : new TextDecoder().decode(cursor);
+        });
       await queue(stub, jobId);
       for (let i = 0; i < 5 && (await scratch(networks[0] as string)) === 0; i++)
         expect((await slice(stub, jobId)).state).toBe("queued");
       expect(await scratch(networks[0] as string)).toBeGreaterThan(0);
       // A slice after the first detach began reads where the run saved its place, and saves it again.
+      const before = await saved();
       networks.push(await detach());
       const after = await slice(stub, jobId);
       expect([after.state, after.attempts, after.lastError]).toEqual(["queued", 0, null]);
+      // The same run went on from its checkpoint: not started again, not left where it was.
+      const resumed = await saved();
+      const runId = JSON.parse(before as string).runId;
+      expect(runId).toEqual(expect.any(String));
+      expect(JSON.parse(resumed as string).runId).toBe(runId);
+      expect(resumed).not.toBe(before);
       expect(await scratch(networks[1] as string)).toBe(0);
       // A second detach, then another job stops maintenance: the run is given up.
       networks.push(await detach());
