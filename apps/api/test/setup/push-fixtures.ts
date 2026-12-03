@@ -54,10 +54,17 @@ export default function setup(project: TestProject): () => void {
     return text(["rev-parse", "HEAD"]);
   };
   /** What `git push` sends for `revs` (`git pack-objects --revs`, thin when asked). */
-  const pack = (revs: string[], thin = false) =>
+  const pack = (revs: string[], thin = false, shallow = false) =>
     toHex(
       git(
-        ["pack-objects", "--stdout", "--revs", "-q", ...(thin ? ["--thin"] : [])],
+        [
+          "pack-objects",
+          "--stdout",
+          "--revs",
+          "-q",
+          ...(thin ? ["--thin"] : []),
+          ...(shallow ? ["--shallow"] : []),
+        ],
         `${revs.join("\n")}\n`,
       ),
     );
@@ -95,6 +102,28 @@ export default function setup(project: TestProject): () => void {
   ]);
   const childBlob = text(["rev-parse", `${childTree}:child.txt`]);
 
+  // History rewritten from scratch: `orphan` has only a.txt (c1's version and a line more),
+  // `orphanChild` adds a file. Pushed from a shallow repository, git (`pack-objects --shallow`,
+  // as send-pack runs it there) may delta against any tip the remote has, not only parents.
+  const orphanBlob = text(["hash-object", "-w", "--stdin"], `${lines}rewritten\n`);
+  const orphan = text([
+    "commit-tree",
+    text(["mktree"], `100644 blob ${orphanBlob}\ta.txt\n`),
+    "-m",
+    "history rewritten",
+  ]);
+  const orphanChild = text([
+    "commit-tree",
+    text(
+      ["mktree"],
+      `100644 blob ${orphanBlob}\ta.txt\n100644 blob ${text(["hash-object", "-w", "--stdin"], "more\n")}\tmore.txt\n`,
+    ),
+    "-p",
+    orphan,
+    "-m",
+    "more",
+  ]);
+
   const fixtures: PushFixtures = {
     c1,
     c2,
@@ -111,6 +140,11 @@ export default function setup(project: TestProject): () => void {
     packLoneWithTree: pack([lone, `^${c2}`]),
     packChildWithoutParent: objects([child, childTree, childBlob]),
     packEmpty: objects([]),
+    orphan,
+    orphanBlob,
+    orphanChild,
+    packOrphanThinOnC2: pack([orphan, `^${c2}`], true, true),
+    packOrphanChildThinOnC2: pack([orphanChild, `^${c2}`], true, true),
   };
   project.provide("pushFixtures", fixtures);
   return () => rmSync(root, { recursive: true, force: true });
