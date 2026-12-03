@@ -4,7 +4,7 @@
 // reachable object still reads after the collection.
 import { env } from "cloudflare:workers";
 import { createClockBlockCache, createWorkersZlib } from "@fyrden/adapters-cloudflare";
-import { packObjectKey, type RepoGitStorage } from "@fyrden/adapters-cloudflare/git";
+import { type PackRow, packObjectKey, type RepoGitStorage } from "@fyrden/adapters-cloudflare/git";
 import { createLogger } from "@fyrden/adapters-cloudflare/obs";
 import {
   createSha1Hasher,
@@ -81,6 +81,14 @@ const readAll = (stub: Stub, oids: readonly string[]) =>
       reader.release();
     }
   });
+
+/** The oids a pack's `.idx` lists (a thin pack's too, which cannot be parsed alone). */
+async function indexed(git: RepoGitStorage, pack: PackRow): Promise<string[]> {
+  const object = await git.bucket.get(packObjectKey(pack.networkId, pack.packId, "idx"));
+  if (!object) throw new Error(`no index for ${pack.packId}`);
+  const idx = PackIdx.parse(new Uint8Array(await object.arrayBuffer()));
+  return Array.from({ length: idx.count }, (_, i) => oidToHex(idx.oidAt(i)));
+}
 
 /**
  * Every object of every live pack, read with its own pack first in the view
@@ -560,12 +568,14 @@ describe("collection of a thin pack's unit", () => {
 });
 
 /**
- * The repository's own live packs outside the unit, after pushing one more (c2 again, to a
- * branch of its own) so that at least two can be merged.
+ * The own live packs outside the unit, after pushing one more (the annotated tag on c2, which
+ * holds none of c2's objects): at least two to merge.
  */
 async function ordinaryPacks(stub: Stub, pusher: string): Promise<string[]> {
-  const body = pushBody([{ old: ZERO, new: fx.c2, ref: "refs/heads/extra" }], { pack: fx.packC2 });
-  expect(await push(stub, body, pusher)).toEqual(ok("refs/heads/extra"));
+  const body = pushBody([{ old: ZERO, new: fx.tag, ref: "refs/tags/extra" }], {
+    pack: fx.packTagOnC2,
+  });
+  expect(await push(stub, body, pusher)).toEqual(ok("refs/tags/extra"));
   const packs = await ownOutsideUnit(stub);
   expect(packs.length).toBeGreaterThanOrEqual(2);
   return packs;
@@ -573,14 +583,15 @@ async function ordinaryPacks(stub: Stub, pusher: string): Promise<string[]> {
 
 const ownOutsideUnit = (stub: Stub) =>
   inRepo(stub, ({ git }) => {
-    const unit = git.registry.inState("live").find((p) => p.kind === "completion")?.unitId;
+    const unit = git.context.storage.sql
+      .exec<{ unit_id: string }>("SELECT unit_id FROM packs WHERE kind = 'completion'")
+      .one().unit_id;
     return git.registry
       .liveOwn()
       .filter((p) => p.unitId === null || p.unitId !== unit)
       .map((p) => p.packId as string);
   });
 
-/** The merge ran: the ordinary packs went into one new `compact` pack. */
 async function expectMerged(stub: Stub, before: readonly string[]) {
   const after = await ownOutsideUnit(stub);
   expect(after).toHaveLength(1);
@@ -598,7 +609,6 @@ async function repackAll(stub: Stub, pusher: string, between?: (slice: number) =
   return before;
 }
 
-/** The unit's own pack, live. */
 function ownUnitPack(git: RepoGitStorage): PackId {
   const row = git.context.storage.sql
     .exec<{ pack_id: string }>(
@@ -610,7 +620,7 @@ function ownUnitPack(git: RepoGitStorage): PackId {
   return row.pack_id as PackId;
 }
 
-/** Adds the unit's own pack to the repack's saved sources once its cursor is in `phase`. */
+/** Adds the unit's own pack to the repack's saved sources once its cursor is in `phase`; records the phase of each cursor after. */
 function addOwnUnitPackAt(stub: Stub, phase: string, edits: (string | undefined)[]) {
   return () =>
     inRepo(stub, ({ git }) => {
@@ -654,7 +664,16 @@ describe("repack and tail merge of a unit with packs of both origins", () => {
     await advance(stub, 91 * DAY);
     await collect(stub);
     expect(await objectsIn(stub, "garbage")).toContain(fx.c2);
-    const before = await repackAll(stub, pusher);
+    await setPolicy(stub, { geometricFactor: 1000 });
+    const before = await ordinaryPacks(stub, pusher);
+    const holders = await inRepo(stub, async ({ git }) => {
+      const out: string[] = [];
+      for (const p of git.registry.inState("live"))
+        if ((await indexed(git, p)).includes(fx.aBlob)) out.push(p.kind);
+      return out;
+    });
+    expect(holders).toEqual(["completion"]);
+    expect((await runJob(stub, "repack")).state).toBe("done");
     await expectMerged(stub, before);
     expect(await unitStates(stub)).toEqual(mixedLive("receive"));
     await expectOrphanReadable(stub);
@@ -689,6 +708,37 @@ describe("repack and tail merge of a unit with packs of both origins", () => {
     },
   );
 
+  it("a push's tail merge leaves the unit whole while its borrowed pack is in garbage", async () => {
+    const { stub, pusher } = await importedMixedUnit("thin");
+    await inRepo(stub, (repo) => {
+      repo.git.leases.releaseHolder("test-reader");
+      repo.git.context.storage.sql
+        .exec(
+          "UPDATE packs SET state = 'garbage' WHERE kind = 'completion' AND origin = 'borrowed'",
+        )
+        .toArray();
+      repo.packCap = { ...PACK_CAP_DEFAULTS, cap: 2 };
+    });
+    const before = await ownOutsideUnit(stub);
+    expect(before).toHaveLength(1);
+    const body = pushBody([{ old: ZERO, new: fx.c2, ref: "refs/heads/extra" }], {
+      pack: fx.packC2,
+    });
+    expect(await push(stub, body, pusher)).toEqual(ok("refs/heads/extra"));
+    const own = await inRepo(stub, ({ git }) => ownUnitPack(git));
+    const after = await ownOutsideUnit(stub);
+    expect(after).toHaveLength(1);
+    expect(before).not.toContain(after[0]);
+    const live = await inRepo(stub, ({ git }) =>
+      git.registry.liveOwn().map((p) => p.packId as string),
+    );
+    expect(live.sort()).toEqual([own, ...after].sort());
+    expect(await unitStates(stub)).toEqual([
+      ["completion", "borrowed", "garbage"],
+      ["receive", "own", "live"],
+    ]);
+  });
+
   // A run the previous release planned may hold the unit's own pack.
   it.each([
     ["writing", "write"],
@@ -698,7 +748,7 @@ describe("repack and tail merge of a unit with packs of both origins", () => {
     const edits: (string | undefined)[] = [];
     const before = await repackAll(stub, pusher, addOwnUnitPackAt(stub, phase, edits));
     expect(edits[0]).toBe("edited");
-    // The next slice planned again (no cursor) instead of going on with the edited one.
+    // The run was reset (no cursor) instead of going on with the edited one.
     expect(edits[1]).toBeUndefined();
     await expectMerged(stub, before);
     expect(await unitStates(stub)).toEqual(mixedLive("completion"));
