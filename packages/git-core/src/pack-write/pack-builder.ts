@@ -4,6 +4,7 @@ import { OID_BYTES, type Oid, oidFromBytes, oidToHex } from "../object/oid.js";
 import { crc32 } from "../pack/crc32.js";
 import {
   decodeEntryHeader,
+  type EntryHeader,
   type EntryHeaderFields,
   encodeEntryHeader,
   encodePackHeader,
@@ -312,23 +313,47 @@ export class PackBuilder {
    */
   async copyEntry(entry: CopiedEntry, base?: DeltaBase): Promise<number> {
     this.#beginEntry();
-    const { bytes } = entry;
-    let header: ReturnType<typeof decodeEntryHeader>;
-    try {
-      header = decodeEntryHeader(bytes, 0, entry.offset, Number.MAX_SAFE_INTEGER);
-    } catch (error) {
-      throw new PackWriteError("corrupt-source", `entry header: ${(error as Error).message}`);
-    }
-    if (header === undefined || header.length >= bytes.length) {
-      throw new PackWriteError("corrupt-source", "copied entry is truncated");
-    }
-    if (this.#verify && entry.crc32 !== undefined && crc32(bytes) !== entry.crc32) {
+    const header = copiedHeader(entry);
+    if (this.#verify && entry.crc32 !== undefined && crc32(entry.bytes) !== entry.crc32) {
       throw new PackWriteError("corrupt-source", "copied entry does not match its CRC32");
     }
     const offset = this.offset;
+    const copy = this.#encodeCopy(entry, header, base, offset);
+    if (copy.refBase) await this.#refBases.add(copy.refBase, this.#entries.count);
+    return this.#writeEntry(entry.oid, offset, copy.header, copy.body, copy.crc, copy.baseEntry);
+  }
+
+  /**
+   * Whether entry `index` holds what `copyEntry(entry, base)` writes at its
+   * offset: the same length and CRC32. A checkpoint saves neither entry
+   * bytes nor delta bases; this tells how a restored entry was written.
+   */
+  holdsCopy(index: number, entry: CopiedEntry, base?: DeltaBase): boolean {
+    const offset = this.offsetOf(index);
+    const table = this.#entries;
+    const end = index + 1 < table.count ? (table.offsets[index + 1] as number) : this.offset;
+    const copy = this.#encodeCopy(entry, copiedHeader(entry), base, offset);
+    const length = (copy.header?.length ?? 0) + copy.body.length;
+    return end - offset === length && table.crc32s[index] === copy.crc;
+  }
+
+  /** What `copyEntry(entry, base)` writes at `offset`. */
+  #encodeCopy(
+    entry: CopiedEntry,
+    header: EntryHeader,
+    base: DeltaBase | undefined,
+    offset: number,
+  ): {
+    header: Uint8Array | undefined;
+    body: Uint8Array;
+    crc: number;
+    baseEntry: number;
+    refBase: Uint8Array | undefined;
+  } {
+    const { bytes } = entry;
+    const verbatim = { header: undefined, body: bytes, crc: entry.crc32 ?? crc32(bytes) };
     if (header.kind !== "ofs-delta" && header.kind !== "ref-delta") {
-      const crc = entry.crc32 ?? crc32(bytes);
-      return this.#writeEntry(entry.oid, offset, undefined, bytes, crc, WHOLE_ENTRY);
+      return { ...verbatim, baseEntry: WHOLE_ENTRY, refBase: undefined };
     }
     if (base === undefined) throw new RangeError("a copied delta needs its base");
     let fields: EntryHeaderFields;
@@ -349,15 +374,13 @@ export class PackBuilder {
     } else {
       fields = { kind: "ref-delta", size: header.size, baseOid: oidFromBytes(base.oid) };
     }
+    const refBase = fields.kind === "ref-delta" ? base.oid : undefined;
     const newHeader = encodeEntryHeader(fields, offset);
-    if (fields.kind === "ref-delta") await this.#refBases.add(base.oid, this.#entries.count);
     if (sameBytes(newHeader, bytes.subarray(0, header.length))) {
-      const crc = entry.crc32 ?? crc32(bytes);
-      return this.#writeEntry(entry.oid, offset, undefined, bytes, crc, baseEntry);
+      return { ...verbatim, baseEntry, refBase };
     }
     const body = bytes.subarray(header.length);
-    const crc = crc32(body, crc32(newHeader));
-    return this.#writeEntry(entry.oid, offset, newHeader, body, crc, baseEntry);
+    return { header: newHeader, body, crc: crc32(body, crc32(newHeader)), baseEntry, refBase };
   }
 
   /**
@@ -626,4 +649,18 @@ function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
   return true;
+}
+
+/** The header of a copied entry; throws `corrupt-source` when it cannot be read. */
+function copiedHeader(entry: CopiedEntry): EntryHeader {
+  let header: EntryHeader | undefined;
+  try {
+    header = decodeEntryHeader(entry.bytes, 0, entry.offset, Number.MAX_SAFE_INTEGER);
+  } catch (error) {
+    throw new PackWriteError("corrupt-source", `entry header: ${(error as Error).message}`);
+  }
+  if (header === undefined || header.length >= entry.bytes.length) {
+    throw new PackWriteError("corrupt-source", "copied entry is truncated");
+  }
+  return header;
 }

@@ -1,6 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { BitSet } from "../../src/graph/bitset.js";
 import { Compaction, type CompactionSource, compactPacks } from "../../src/pack-write/compact.js";
+import { PackWriteError } from "../../src/pack-write/errors.js";
+import { PackBuilder } from "../../src/pack-write/pack-builder.js";
 import { createGitSandbox, type GitSandbox } from "../../testing/git-cli.js";
 import { gitPackRows } from "../pack/git-oracle.js";
 import { buildPack, gitOid, makeDelta, type PackEntrySpec, text } from "../pack/pack-builder.js";
@@ -310,6 +312,198 @@ describe("compaction keeps every chain acyclic and at most 50 deltas deep", () =
       expect(hex(done.idx.bytes)).toBe(hex(await gitIndexStrict(empty, bytes)));
       expect(await readerWalk(bytes, done.idx.bytes, objects)).toBe(52);
       done.release();
+    }
+  });
+
+  /**
+   * A compaction checkpoint as the previous release saves it (version 1)
+   * after copying `copies` in order, with that release's copy rules: each
+   * entry copied as stored, a delta against the output entry `base`. That
+   * release does not bound chains, so it copies the entry this plan cuts.
+   * Returns the checkpoint and the bytes written before it.
+   */
+  async function previousCheckpoint(
+    stored: Awaited<ReturnType<typeof storePacks>>,
+    packs: Uint8Array[],
+    objectCount: number,
+    copies: { source: number; entry: number; base?: number }[],
+  ): Promise<{ saved: Uint8Array; written: Uint8Array }> {
+    const sink = memorySink();
+    const builder = await PackBuilder.start(objectCount, {
+      sink,
+      zlib,
+      memory: budget(),
+    });
+    const oids: Uint8Array[] = [];
+    for (const { source, entry, base } of copies) {
+      const { idx, packLength } = stored.sources[source] as CompactionSource;
+      const byOffset = [...idx.entries()].sort((a, b) => a.offset - b.offset);
+      const at = byOffset[entry] as (typeof byOffset)[number];
+      const end = byOffset[entry + 1]?.offset ?? packLength - 20;
+      const bytes = (packs[source] as Uint8Array).subarray(at.offset, end);
+      await builder.copyEntry(
+        { oid: at.oid, bytes, offset: at.offset, crc32: at.crc32 },
+        base === undefined
+          ? undefined
+          : { oid: oids[base] as Uint8Array, offset: builder.offsetOf(base) },
+      );
+      oids.push(at.oid);
+    }
+    const writer = await builder.checkpoint();
+    builder.release();
+    const { sources } = stored;
+    const out = new Uint8Array(7 + sources.length * 34 + writer.length);
+    const view = new DataView(out.buffer);
+    out.set([0x46, 0x50, 0x43, 0x43, 1]);
+    view.setUint16(5, sources.length);
+    sources.forEach((source, i) => {
+      out.set(Buffer.from(source.packId, "latin1"), 7 + i * 34);
+      view.setFloat64(7 + i * 34 + 26, source.packLength);
+    });
+    out.set(writer, 7 + sources.length * 34);
+    return { saved: out, written: sink.bytes() };
+  }
+
+  /** Runs a resumable compaction from `from` (or the start) to the end, `slice` entries a slice. */
+  async function resumableRun(
+    stored: Awaited<ReturnType<typeof storePacks>>,
+    from: { saved: Uint8Array; written: Uint8Array } | undefined,
+    slice: number,
+  ) {
+    const parts: Uint8Array[] = from === undefined ? [] : [from.written];
+    let sink = memorySink();
+    const options = () => ({
+      read: stored.read,
+      sink,
+      zlib,
+      memory: budget(),
+      resolveObject: stored.resolveObject,
+      resumable: true,
+    });
+    let job =
+      from === undefined
+        ? await Compaction.start(stored.sources, options())
+        : await Compaction.resume(stored.sources, from.saved, options());
+    while (!(await job.run(slice))) {
+      const next = await job.checkpoint();
+      job.release();
+      parts.push(sink.bytes());
+      sink = memorySink();
+      job = await Compaction.resume(stored.sources, next, options());
+    }
+    const done = await job.finish();
+    parts.push(sink.bytes());
+    const bytes = Buffer.concat(parts);
+    const idx = done.idx.bytes.slice();
+    done.release();
+    return { bytes, idx };
+  }
+
+  /**
+   * The chain above (V51 written 51 deep by the previous release's copy
+   * rules), alone or after a pack holding V0 whole and another blob: then
+   * V0's whole copy there is kept, and V1, the entry this plan cuts, is
+   * copied with a new OFS_DELTA distance.
+   */
+  function previousReleaseLayouts() {
+    const v = versions(52);
+    const other = text("another file\n");
+    const Pa = pack([
+      blob(v[0] as Uint8Array),
+      ...Array.from({ length: 50 }, (_, k) => ofs(k, v[k] as Uint8Array, v[k + 1] as Uint8Array)),
+    ]);
+    const T = pack([
+      {
+        kind: "ref",
+        baseOid: gitOid("blob", v[50] as Uint8Array),
+        delta: makeDelta(v[50] as Uint8Array, v[51] as Uint8Array),
+      },
+    ]);
+    const chain = (source: number, from: number, to: number) =>
+      Array.from({ length: to - from }, (_, k) => ({
+        source,
+        entry: from + k,
+        base: from + k - 1,
+      }));
+    return {
+      objects: lookupOf([...v, other]),
+      layouts: [
+        {
+          name: "copied unchanged",
+          packs: [Pa, T],
+          objectCount: 52,
+          // V0, then V1 to V9 each against the entry before.
+          before: [{ source: 0, entry: 0 }],
+          past: [{ source: 0, entry: 0 }, ...chain(0, 1, 10)],
+        },
+        {
+          name: "copied with a new distance",
+          packs: [pack([blob(v[0] as Uint8Array), blob(other)]), Pa, T],
+          objectCount: 53,
+          before: [
+            { source: 0, entry: 0 },
+            { source: 0, entry: 1 },
+          ],
+          // Pa's V0 is not written: V1 goes against the first pack's V0.
+          past: [
+            { source: 0, entry: 0 },
+            { source: 0, entry: 1 },
+            { source: 1, entry: 1, base: 0 },
+            ...chain(1, 2, 9).map((c) => ({ ...c, base: c.entry })),
+          ],
+        },
+      ],
+    };
+  }
+
+  it("refuses a previous release's checkpoint that already copied the entry the plan cuts", async () => {
+    const { objects, layouts } = previousReleaseLayouts();
+    for (const layout of layouts) {
+      const stored = await storePacks(layout.packs, objects);
+      const { saved } = await previousCheckpoint(
+        stored,
+        layout.packs,
+        layout.objectCount,
+        layout.past,
+      );
+      const resumed = Compaction.resume(stored.sources, saved, {
+        read: stored.read,
+        sink: memorySink(),
+        zlib,
+        memory: budget(),
+        resolveObject: stored.resolveObject,
+        resumable: true,
+      });
+      await expect(resumed, layout.name).rejects.toThrow(PackWriteError);
+      await expect(resumed, layout.name).rejects.toMatchObject({ code: "bad-checkpoint" });
+      // Written again from the start, the output is readable.
+      const { bytes, idx } = await resumableRun(stored, undefined, 10);
+      expect(hex(idx), layout.name).toBe(hex(await gitIndexStrict(empty, bytes)));
+      const s = await shape(empty, bytes);
+      expect(Math.max(...[...s.values()].map((r) => r.depth)), layout.name).toBeLessThanOrEqual(50);
+    }
+  });
+
+  it("resumes a previous release's checkpoint saved before the cut, and its own past the cut", async () => {
+    const { objects, layouts } = previousReleaseLayouts();
+    for (const layout of layouts) {
+      const stored = await storePacks(layout.packs, objects);
+      const before = await previousCheckpoint(
+        stored,
+        layout.packs,
+        layout.objectCount,
+        layout.before,
+      );
+      for (const run of [
+        await resumableRun(stored, before, 10),
+        await resumableRun(stored, undefined, 10),
+      ]) {
+        expect(hex(run.idx), layout.name).toBe(hex(await gitIndexStrict(empty, run.bytes)));
+        const s = await shape(empty, run.bytes);
+        expect(Math.max(...[...s.values()].map((r) => r.depth)), layout.name).toBeLessThanOrEqual(
+          50,
+        );
+      }
     }
   });
 });

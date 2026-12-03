@@ -7,7 +7,13 @@ import type { MemoryBudget } from "../ports/memory-budget.js";
 import type { Zlib } from "../ports/zlib.js";
 import { CompactionPlan, type CompactionSource, DROPPED } from "./compaction-plan.js";
 import { PackWriteError } from "./errors.js";
-import { type DeltaBase, type FinishedPack, PackBuilder, type PackSink } from "./pack-builder.js";
+import {
+  type CopiedEntry,
+  type DeltaBase,
+  type FinishedPack,
+  PackBuilder,
+  type PackSink,
+} from "./pack-builder.js";
 import { type PackRangeRead, WindowReader } from "./window-reader.js";
 
 export type { CompactionSource } from "./compaction-plan.js";
@@ -149,7 +155,16 @@ export class Compaction {
         builder.release();
         throw new PackWriteError("bad-checkpoint", "the checkpoint is for another object count");
       }
-      return new Compaction(plan, builder, reader, options);
+      const job = new Compaction(plan, builder, reader, options);
+      if (!keepDeltas) {
+        try {
+          await job.#checkWrittenCuts();
+        } catch (error) {
+          builder.release();
+          throw error;
+        }
+      }
+      return job;
     } catch (error) {
       plan?.release();
       reader.release();
@@ -227,7 +242,33 @@ export class Compaction {
     }
   }
 
-  async #copy(g: number): Promise<void> {
+  /**
+   * Throws `bad-checkpoint` when the entries a version 1 checkpoint saved
+   * include, copied as a delta, one this plan cuts from its chain: the
+   * release before this one does not cut chains, and continuing its
+   * output would finish a chain the reader refuses. Started again, the
+   * output is cut.
+   */
+  async #checkWrittenCuts(): Promise<void> {
+    const plan = this.#plan;
+    for (let r = 0; r < this.#cursor; r++) {
+      const g = plan.order[r] as number;
+      if (!plan.isForcedWhole(g)) continue;
+      const out = plan.outIndex[g] as number;
+      const { s, entry, header } = await this.#readEntry(g);
+      const base = this.#sameBase(s, header, out);
+      if (base !== undefined && this.#builder.holdsCopy(out, entry, base)) {
+        throw new PackWriteError(
+          "bad-checkpoint",
+          `entry ${out} is copied as a delta that this compaction writes whole`,
+        );
+      }
+    }
+  }
+
+  async #readEntry(
+    g: number,
+  ): Promise<{ s: number; oid: Oid; entry: CopiedEntry; header: EntryHeader }> {
     const plan = this.#plan;
     const s = plan.sourceOf(g);
     const source = plan.sources[s] as CompactionSource;
@@ -239,15 +280,20 @@ export class Compaction {
       plan.endOf(g, s) - offset,
       source.packLength - PACK_TRAILER_BYTES,
     );
-    const oid = source.idx.oidAt(position);
-    let header: ReturnType<typeof decodeEntryHeader>;
+    let header: EntryHeader | undefined;
     try {
       header = decodeEntryHeader(bytes, 0, offset, Number.MAX_SAFE_INTEGER);
     } catch (error) {
       throw new PackWriteError("corrupt-source", `entry header: ${(error as Error).message}`);
     }
     if (header === undefined) throw new PackWriteError("corrupt-source", "entry is truncated");
-    const entry = { oid, bytes, offset, crc32: source.idx.crc32At(position) };
+    const oid = source.idx.oidAt(position);
+    return { s, oid, entry: { oid, bytes, offset, crc32: source.idx.crc32At(position) }, header };
+  }
+
+  async #copy(g: number): Promise<void> {
+    const plan = this.#plan;
+    const { s, oid, entry, header } = await this.#readEntry(g);
     if (header.kind !== "ofs-delta" && header.kind !== "ref-delta") {
       await this.#builder.copyEntry(entry);
       return;
@@ -273,16 +319,17 @@ export class Compaction {
    * Without `keepDeltas`, the previous release's rules: the delta's base
    * when its kept copy is the entry the delta was made against or a whole
    * copy, else undefined (write it whole). compaction-plan.ts `#parent`
-   * follows the same rules to bound the chains.
+   * follows the same rules to bound the chains. `before`: the output
+   * index the delta is written at.
    */
-  #sameBase(s: number, header: EntryHeader): DeltaBase | undefined {
+  #sameBase(s: number, header: EntryHeader, before = this.#builder.count): DeltaBase | undefined {
     const plan = this.#plan;
     if (header.kind === "ofs-delta") {
       const g = plan.baseEntryOf(s, header);
       if (g < 0) return undefined;
       const kept = plan.canonical[g] as number;
       if (kept !== g && plan.isDelta(kept)) return undefined;
-      return { oid: plan.oidOf(g, s), offset: this.#writtenAt(kept) };
+      return { oid: plan.oidOf(g, s), offset: this.#writtenAt(kept, before) };
     }
     if (header.kind !== "ref-delta") throw new RangeError("not a delta");
     const kept = plan.findKept(header.baseOid);
@@ -292,10 +339,10 @@ export class Compaction {
     return { oid: header.baseOid };
   }
 
-  /** The output offset of kept entry `g`, or undefined when it is not written yet. */
-  #writtenAt(g: number): number | undefined {
+  /** The output offset of kept entry `g`, or undefined when it is not among the first `before` written. */
+  #writtenAt(g: number, before = this.#builder.count): number | undefined {
     const out = this.#plan.outIndex[g] as number;
-    return out < this.#builder.count ? this.#builder.offsetOf(out) : undefined;
+    return out < before ? this.#builder.offsetOf(out) : undefined;
   }
 
   async #writeWhole(oid: Oid): Promise<void> {
