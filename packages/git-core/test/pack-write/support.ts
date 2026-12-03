@@ -8,6 +8,7 @@ import { PackIdx } from "../../src/pack/idx-read.js";
 import { writeIdx } from "../../src/pack/idx-write.js";
 import { type CompactionSource, compactPacks } from "../../src/pack-write/compact.js";
 import type { PackSink } from "../../src/pack-write/pack-builder.js";
+import type { Zlib } from "../../src/ports/zlib.js";
 import { ObjectReader } from "../../src/reader/object-reader.js";
 import { createReadStats } from "../../src/reader/stats.js";
 import type { ViewPack } from "../../src/reader/view.js";
@@ -193,7 +194,8 @@ export async function readerWalk(
  * newest first (view order); thin against `held` when given. `units[i]`
  * names pack `i`'s pack unit (a thin pack and its completion pack share
  * one), as the live view does. Returns the pack, its counters and its
- * entries' oids and kinds in pack order.
+ * entries' oids and kinds in pack order. `writerZlib` is the pack
+ * writer's zlib (the reader's is the default).
  */
 export async function regenerate(
   packs: Uint8Array[],
@@ -201,6 +203,7 @@ export async function regenerate(
   send: string[],
   held?: string[],
   units?: (string | undefined)[],
+  writerZlib: Zlib = zlib,
 ) {
   const repo = createMemoryRepoStore();
   const viewPacks: ViewPack[] = [];
@@ -242,7 +245,7 @@ export async function regenerate(
     const result = await writeRegeneratedPack(table, {
       view,
       packStore: repo.packStore,
-      zlib,
+      zlib: writerZlib,
       memory: budget(),
       reader,
       stats: createReadStats(),

@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { Zlib } from "../../src/ports/zlib.js";
 import { createGitSandbox, type GitSandbox } from "../../testing/git-cli.js";
 import { gitPackRows } from "../pack/git-oracle.js";
 import { buildPack, gitOid, makeDelta, type PackEntrySpec, text } from "../pack/pack-builder.js";
@@ -7,6 +8,7 @@ import {
   type Lookup,
   readerWalk,
   regenerate as regeneratePack,
+  zlib,
 } from "../pack-write/support.js";
 
 /*
@@ -140,5 +142,44 @@ describe("regenerated packs keep chains acyclic and at most 50 deltas deep", () 
     const shape = await judged(bytes, objects);
     expect(Math.max(...[...shape.values()].map((r) => r.depth))).toBeLessThanOrEqual(50);
     expect([...shape.values()].filter((r) => r.depth === 0)).toHaveLength(2);
+  });
+});
+
+describe("a regenerated pack reads a waiting delta once", () => {
+  it("inflates each entry of a chain stored in reverse order about once", async () => {
+    // One pack: V50 as a REF_DELTA of V49, ..., V1 of V0, then V0 whole.
+    // Each pass writes one more delta; a delta still waiting for its base
+    // is not read again.
+    const v = versions(51);
+    const objects = lookupOf(v);
+    const entries: PackEntrySpec[] = [];
+    for (let k = 50; k >= 1; k--) {
+      entries.push({
+        kind: "ref",
+        baseOid: gitOid("blob", v[k - 1] as Uint8Array),
+        delta: makeDelta(v[k - 1] as Uint8Array, v[k] as Uint8Array),
+      });
+    }
+    entries.push({ kind: "blob", data: v[0] as Uint8Array });
+    let inflations = 0;
+    const counting: Zlib = {
+      ...zlib,
+      inflate(input, options) {
+        inflations++;
+        return zlib.inflate(input, options);
+      },
+    };
+    const send = v.map((data) => gitOid("blob", data));
+    const { bytes, result } = await regeneratePack(
+      [buildPack(entries).bytes],
+      objects,
+      send,
+      undefined,
+      undefined,
+      counting,
+    );
+    expect(result).toMatchObject({ objectCount: 51, copied: 51, rebuilt: 0 });
+    await gitIndexStrict(empty, bytes);
+    expect(inflations).toBeLessThanOrEqual(2 * 51);
   });
 });

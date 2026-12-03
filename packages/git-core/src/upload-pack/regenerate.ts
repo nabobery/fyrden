@@ -336,6 +336,14 @@ async function emit(
           options.stats,
         );
         const offset = copies.offset[c] as number;
+        const header = await readHeader(sequential, pack, offset);
+        const delta = header.kind === "ofs-delta" || header.kind === "ref-delta";
+        const base = delta ? sentBase(copies, objects, header, p) : -1;
+        // A delta waiting for its base is read in the pass that writes it.
+        if (base >= 0 && (copies.written[base] as number) < 0 && !last) {
+          if (firstWaiting < 0) firstWaiting = i;
+          continue;
+        }
         const raw = await readRawEntry(sequential, pack, offset, options.zlib);
         const copy = {
           oid: objects.oidAt(i),
@@ -343,19 +351,14 @@ async function emit(
           offset,
           crc32: copies.crc32[c] as number,
         };
-        if (raw.header.kind !== "ofs-delta" && raw.header.kind !== "ref-delta") {
+        if (!delta) {
           wrote(i, await builder.copyEntry(copy), 0);
           copied++;
           continue;
         }
-        const base = sentBase(copies, objects, raw.header, p);
         if (base >= 0) {
           const at = copies.written[base] as number;
           const depth = (copies.depth[base] as number) + 1;
-          if (at < 0 && !last) {
-            if (firstWaiting < 0) firstWaiting = i;
-            continue;
-          }
           if (at < 0 || depth > MAX_DELTA_DEPTH) {
             await fallBack(i, last);
             continue;
@@ -366,7 +369,7 @@ async function emit(
         }
         // A delta whose base is not sent: keep it against a base the
         // client holds (thin), else rebuild the object whole.
-        const held = await heldBase?.(raw.header, p);
+        const held = await heldBase?.(header, p);
         if (held !== undefined) {
           wrote(i, await builder.copyEntry(copy, { oid: held }), 1);
           thin++;
