@@ -27,7 +27,7 @@ const MAIN = "refs/heads/main";
 const POINTS_PER_READ = 9;
 /** At most this many points for a push of two commits, its ref discovery included (62; 83 before). */
 const POINTS_PER_PUSH = 64;
-/** At most this many points for a repository alarm with no job due (3; 18 before). */
+/** At most this many points for a repository alarm with no job or event delivery due (3; 18 before). */
 const POINTS_PER_IDLE_ALARM = 3;
 
 let target: { owner: { token: string }; path: string; api: string; stub: DurableObjectStub };
@@ -61,7 +61,6 @@ beforeEach(async () => {
   });
 });
 
-/** The points `fn` adds to both datasets, each written in full: none refused or dropped. */
 async function pointsOf(fn: () => Promise<void>): Promise<RecordedPoint[]> {
   const w = worker.points.length;
   const o = repoObject.points.length;
@@ -84,6 +83,8 @@ async function send(request: Request): Promise<void> {
   await waitOnExecutionContext(ctx);
   if (request.method === "POST")
     expect(reportLines(bytes).report).toEqual(["unpack ok\n", `ok ${MAIN}\n`, "0000"]);
+  else if (request.url.includes("/info/refs"))
+    expect(new TextDecoder().decode(bytes)).toMatch(/^001f# service=git-receive-pack\n0000/);
 }
 
 async function pushTwoCommits(): Promise<void> {
@@ -132,9 +133,18 @@ describe("Analytics Engine points per request", () => {
     }
   });
 
-  it(`a repository alarm with no job due writes at most ${POINTS_PER_IDLE_ALARM}, its storage one`, async () => {
+  it(`a repository alarm with no job or event delivery due writes at most ${POINTS_PER_IDLE_ALARM}, its storage one`, async () => {
     await pushTwoCommits();
-    // The push queued maintenance for later: the alarm finds nothing due.
+    // The push queued maintenance for later. Its events wait for a drain a second
+    // after they were appended: held for a day, so a slow run finds nothing due either.
+    await inRepo(target.stub as DurableObjectStub<never>, (repo) => {
+      const now = repo.git.context.now();
+      repo.git.context.storage.sql.exec(
+        `INSERT INTO outbox_state (id, next_drain_at) VALUES (1, ?1)
+         ON CONFLICT (id) DO UPDATE SET next_drain_at = ?1`,
+        now + 24 * 60 * 60_000,
+      );
+    });
     const points = await pointsOf(async () => {
       expect(await runDurableObjectAlarm(target.stub)).toBe(true);
     });

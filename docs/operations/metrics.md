@@ -58,7 +58,7 @@ object's points for a repository created through the API:
 |---|---|
 | A REST read (repository, issues, pulls, commits, branches) | 7 to 9 (7.8 on average) |
 | A push of two commits: its ref discovery and the receive-pack request | 62 |
-| A repository alarm with no job due | 3 |
+| A repository alarm with no job and no event delivery due | 3 |
 
 A quiet day of 3,000 REST reads and 50 pushes comes to about 27,000 points,
 about a quarter of the allowance. Not counted there: the repository alarms

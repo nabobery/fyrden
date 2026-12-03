@@ -312,7 +312,6 @@ export function createMetrics(dataset: AnalyticsEngineDataset): Metrics {
   };
 }
 
-/** The point's doubles; none for a metric with several values given no record of them (never written as zeros). */
 function doublesOf(
   name: MetricName,
   given: number | Record<string, number> | undefined,
