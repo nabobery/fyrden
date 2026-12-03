@@ -111,6 +111,12 @@ export interface PackRetireOptions {
    */
   readonly forget?: (packId: PackId) => void;
   /**
+   * While true, no condemned pack is deleted or released (its bytes stay
+   * readable): a repair of damaged storage may still need them. Checked
+   * once per slice.
+   */
+  readonly keepCondemned?: () => boolean;
+  /**
    * Called after a pack is chosen for deletion and before its bytes are
    * deleted (the gap a network-wide fence must survive). For tests.
    */
@@ -118,7 +124,7 @@ export interface PackRetireOptions {
 }
 
 export const PACK_RETIRE_DEFAULTS: Required<
-  Omit<PackRetireOptions, "beforeDelete" | "network" | "forget">
+  Omit<PackRetireOptions, "beforeDelete" | "network" | "forget" | "keepCondemned">
 > = {
   retentionMs: 30 * DAY,
   fetchObjectTtlMs: 60 * 60 * 1000,
@@ -164,8 +170,10 @@ export function packRetireHandler(
   return { runSlice: () => retire.runSlice() };
 }
 
-type RetireConfig = Required<Omit<PackRetireOptions, "beforeDelete" | "network" | "forget">> &
-  Pick<PackRetireOptions, "network" | "forget">;
+type RetireConfig = Required<
+  Omit<PackRetireOptions, "beforeDelete" | "network" | "forget" | "keepCondemned">
+> &
+  Pick<PackRetireOptions, "network" | "forget" | "keepCondemned">;
 
 class PackRetire {
   readonly #context: GitStorageContext;
@@ -196,11 +204,12 @@ class PackRetire {
     const spent = () => deletions >= this.config.maxDeletionsPerSlice || this.#now() >= deadline;
 
     this.#condemnSuperseded();
+    const keepCondemned = this.config.keepCondemned?.() === true;
     for (const step of [
-      () => this.#nextBorrowed(skipped),
+      () => (keepCondemned ? undefined : this.#nextBorrowed(skipped)),
       () => this.#nextFetchObject(skipped),
       () => this.#nextStaleOutput(skipped),
-      () => this.#nextDeletable(skipped),
+      () => (keepCondemned ? undefined : this.#nextDeletable(skipped)),
     ]) {
       for (let pack = step(); pack; pack = step()) {
         if (spent()) return false;
