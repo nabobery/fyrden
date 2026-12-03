@@ -250,8 +250,9 @@ export const SUBREQUEST_BUDGETS: Partial<Record<MetricName, SubrequestBudget>> =
 };
 
 /**
- * Metrics written to `dataset`: held and combined in the current invocation,
- * or written at once outside any. A failed write is counted, never thrown.
+ * Metrics written to `dataset`: held and combined in the current invocation
+ * (written at once there if aggregated `now`), or written at once outside
+ * any. A failed write is counted, never thrown.
  */
 export function createMetrics(dataset: AnalyticsEngineDataset): Metrics {
   return {

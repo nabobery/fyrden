@@ -38,11 +38,12 @@ it ends:
 - **Samples** (`subrequests`, `do.active_ms`, `worker.cpu_ms`,
   `worker.wall_ms`): one point each, as before, for quantiles.
 
-One invocation writes at most 200 points, the last of them kept for its
+Fyrden's budget is 200 points an invocation, the last of them kept for its
 `metrics.dropped` point. Points past that are dropped and counted in
 `metrics.dropped`; a metrics write never fails the operation. A Worker
 request's `http.request` point is written at once, as its response is ready,
-outside that budget.
+outside that budget: a request can write 201 points, all of them counted
+against the platform's 250.
 
 ### Refused writes
 

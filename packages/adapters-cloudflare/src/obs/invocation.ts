@@ -165,10 +165,10 @@ export function writeOutsideInvocation(dataset: AnalyticsEngineDataset, point: P
 /**
  * One invocation's metrics. Subrequests are counted as they are made and
  * written as `subrequests` data points (one per budget used) when it ends.
- * Every other point counted inside it is held and combined by metric and
- * dimensions (see `MetricAggregation`), and written once at the end, within
- * `METRIC_POINT_BUDGET`; points over the budget are dropped and counted as
- * `metrics.dropped`. Once Analytics Engine refuses a write, the invocation
+ * Every other point counted inside it, except one aggregated `now`, is held
+ * and combined by metric and dimensions (see `MetricAggregation`), and
+ * written once at the end, within `METRIC_POINT_BUDGET`; points over the
+ * budget are dropped and counted as `metrics.dropped`. Once Analytics Engine refuses a write, the invocation
  * reports what it dropped in a log line instead (see `#reportDropped`).
  * Nothing here ever throws into the caller.
  *
