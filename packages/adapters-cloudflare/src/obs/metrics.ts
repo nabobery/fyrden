@@ -209,9 +209,11 @@ export type MetricName = keyof typeof METRICS;
 /**
  * Metrics whose points do not add up within an invocation (every other
  * metric is a counter: `sum`). Gauges keep their latest value; samples keep
- * one point per event, as their quantiles are queried.
+ * one point per event, as their quantiles are queried. The Worker's request
+ * count is written as its response is ready, not when a streamed body ends.
  */
 export const METRIC_AGGREGATION: Partial<Record<MetricName, MetricAggregation>> = {
+  "http.request": "now",
   "git.repo.packs": "last",
   "git.repo.bytes": "last",
   subrequests: "each",

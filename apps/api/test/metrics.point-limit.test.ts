@@ -103,10 +103,12 @@ function pkt(line: string): string {
   return (encoder.encode(line).length + 4).toString(16).padStart(4, "0") + line;
 }
 
-/** Every point either dataset got stays within the budget: nothing was dropped. */
+/** Every point either dataset got stays within the budget: nothing was dropped or refused. */
 function expectNothingDropped(): void {
   expect(named(worker.points, "metrics.dropped")).toEqual([]);
   expect(named(repoObject.points, "metrics.dropped")).toEqual([]);
+  expect(worker.refused).toEqual([]);
+  expect(repoObject.refused).toEqual([]);
 }
 
 describe("the Analytics Engine point limit on real operations", () => {

@@ -38,8 +38,11 @@ it ends:
 - **Samples** (`subrequests`, `do.active_ms`, `worker.cpu_ms`,
   `worker.wall_ms`): one point each, as before, for quantiles.
 
-One invocation writes at most 200 points. Points past that are dropped and
-counted in `metrics.dropped`; a metrics write never fails the operation.
+One invocation writes at most 200 points, the last of them kept for its
+`metrics.dropped` point. Points past that are dropped and counted in
+`metrics.dropped`; a metrics write never fails the operation. A Worker
+request's `http.request` point is written at once, as its response is ready,
+outside that budget.
 
 ### Refused writes
 
@@ -61,8 +64,8 @@ fields, never a point's dimensions:
 |---|---|
 | `where`, `op` | The invocation, as for `subrequests` |
 | `refused` | Writes Analytics Engine refused in the invocation |
-| `dropped` | The invocation's points not written, refused or over its budget (the refused `metrics.dropped` point included) |
-| `outside` | Points written outside any invocation that Analytics Engine refused since the last report (the Worker writes `http.request` after its request's invocation, so a refused one is reported by that invocation) |
+| `dropped` | The invocation's points not written: the refused ones, those not tried after a refusal, those over its budget, and a refused `metrics.dropped` point |
+| `outside` | Points written outside any invocation that Analytics Engine refused since the last invocation in the same isolate reported |
 
 To find refused writes, query the Workers Logs of `fyrden-api` and
 `fyrden-web` (both enable Workers Logs in their `wrangler.jsonc`) for

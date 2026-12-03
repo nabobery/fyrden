@@ -30,9 +30,11 @@ export const METRIC_POINT_BUDGET = 200;
 /**
  * How the points of one metric with the same dimensions combine within an
  * invocation: `sum` adds the values (counters), `last` keeps the latest
- * value (gauges), `each` keeps every point (one sample per event).
+ * value (gauges), `each` keeps every point (one sample per event). `now`
+ * writes each point at once, outside the budget, as a write outside any
+ * invocation would be, while a refusal of it is still the invocation's to report.
  */
-export type MetricAggregation = "sum" | "last" | "each";
+export type MetricAggregation = "sum" | "last" | "each" | "now";
 
 /** A data point to write: its index (the metric name), dimensions and value. */
 export interface PendingPoint {
@@ -95,11 +97,32 @@ export class PointBudget {
       this.written++;
       return true;
     } catch {
-      this.refused = true;
-      this.refusals++;
-      this.dropped++;
+      this.#refuse();
       return false;
     }
+  }
+
+  /** Writes one point at once, outside the budget; a refusal is counted, never thrown. */
+  writeNow(dataset: AnalyticsEngineDataset, point: PendingPoint): void {
+    if (this.refused) {
+      this.dropped++;
+      return;
+    }
+    try {
+      dataset.writeDataPoint({
+        indexes: [point.name],
+        blobs: [...point.blobs],
+        doubles: [point.value],
+      });
+    } catch {
+      this.#refuse();
+    }
+  }
+
+  #refuse(): void {
+    this.refused = true;
+    this.refusals++;
+    this.dropped++;
   }
 }
 
@@ -215,6 +238,10 @@ export class Invocation {
     point: PendingPoint,
     aggregation: MetricAggregation,
   ): void {
+    if (aggregation === "now") {
+      this.pointBudget.writeNow(dataset, point);
+      return;
+    }
     if (this.#holds === 0) {
       // The dropped count uses the slot the budget keeps for it.
       this.pointBudget.write(dataset, point, this.#reportingDropped ? 0 : 1);

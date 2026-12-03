@@ -1,5 +1,6 @@
 import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
+import { currentInvocation } from "@fyrden/adapters-cloudflare/obs";
 import { describe, expect, it } from "vitest";
 import { createApp } from "../src/app.js";
 import { logs } from "./setup/log-capture.js";
@@ -55,5 +56,40 @@ describe("request logging", () => {
       headers: { Authorization: `Bearer ${token}` },
     });
     expect(logs.lines.join("\n")).not.toContain(token);
+  });
+});
+
+describe("a refused metrics write", () => {
+  const refusing: AnalyticsEngineDataset = {
+    writeDataPoint() {
+      throw new Error("Analytics Engine refused the write.");
+    },
+  };
+  const refusals = () => logs.entries().filter((e) => e.msg === "metrics refused");
+
+  it("is logged by the request whose count was refused, while another request ends first", async () => {
+    const app = createApp();
+    let releaseStream = () => {};
+    app.get("/stream", () => {
+      releaseStream = currentInvocation()?.hold() ?? releaseStream;
+      return new Response("streaming");
+    });
+    app.get("/other", () => new Response("ok"));
+    const ctx = createExecutionContext();
+    const streamed = await app.request(
+      "https://fyrden.test/stream",
+      {},
+      { ...env, METRICS: refusing },
+      ctx,
+    );
+    expect(streamed.status).toBe(200);
+    const other = await app.request("https://fyrden.test/other", {}, env, ctx);
+    expect(other.status).toBe(200);
+    expect(refusals()).toEqual([]);
+    releaseStream();
+    await waitOnExecutionContext(ctx);
+    expect(refusals()).toEqual([
+      expect.objectContaining({ where: "worker", op: "GET /stream", refused: 1, outside: 0 }),
+    ]);
   });
 });

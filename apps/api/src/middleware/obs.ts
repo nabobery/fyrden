@@ -37,7 +37,10 @@ export const obs = createMiddleware<{ Bindings: Env; Variables: ObsVariables }>(
     const status = c.res.status;
     // The current logger: authentication adds the principal to it.
     c.get("log").info("request", { route, method: c.req.method, status, ms: Date.now() - start });
-    metrics.count("http.request", { route, method: c.req.method, status: String(status) });
+    // Written at once, and a refusal is reported by this request's invocation.
+    invocation.run(() =>
+      metrics.count("http.request", { route, method: c.req.method, status: String(status) }),
+    );
     invocation.op = `${c.req.method} ${route}`;
     invocation.end();
   }

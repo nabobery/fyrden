@@ -32,8 +32,8 @@ const named = (points: Point[], name: string) => points.filter((p) => p.name ===
 
 // A write refused outside any invocation is counted per isolate and reported
 // by the next invocation that ends (by design). A test that leaves one behind
-// would add it to another test's `metrics.dropped`: hand it to a throwaway
-// invocation first.
+// would add it to another test's report: hand it to a throwaway invocation
+// first.
 beforeEach(async () => {
   await measureInvocation(recording().metrics, { where: "worker", op: "drain" }, () => {});
 });
@@ -196,13 +196,14 @@ describe("the per-invocation data point limit", () => {
   };
 
   it("the fake dataset throws past 250 points in one invocation, as the platform does", async () => {
-    const { dataset } = createFakeDataset();
+    const { dataset, refused } = createFakeDataset();
     const write = (i: number) =>
       dataset.writeDataPoint({ indexes: ["x"], blobs: [String(i)], doubles: [1] });
     await measureInvocation(createMetrics(dataset), { where: "do", op: "a" }, () => {
       for (let i = 0; i < ANALYTICS_ENGINE_POINTS_PER_INVOCATION; i++) write(i);
       expect(() => write(250)).toThrow(WRITE_LIMIT_MESSAGE);
     });
+    expect(refused).toEqual(["x"]);
     await measureInvocation(createMetrics(dataset), { where: "do", op: "b" }, () => write(0));
   });
 
@@ -335,6 +336,21 @@ describe("the per-invocation data point limit", () => {
     expect(runs).toBe(2);
   });
 
+  it("writes a request's count at once, outside the budget, while its invocation is open", async () => {
+    const { metrics, points } = recording();
+    const invocation = new Invocation(metrics, { where: "worker", op: "GET /x" });
+    const release = invocation.hold();
+    invocation.run(() => {
+      for (let i = 0; i < 300; i++) metrics.count("git.reaped", { what: `k${i}` });
+      metrics.count("http.request", { route: "/x", method: "GET", status: "200" });
+    });
+    invocation.end();
+    expect(named(points, "http.request")).toHaveLength(1);
+    release();
+    expect(named(points, "git.reaped")).toHaveLength(METRIC_POINT_BUDGET - 1);
+    expect(named(points, "metrics.dropped")[0]?.value).toBe(300 - (METRIC_POINT_BUDGET - 1));
+  });
+
   it("writes points counted after the end at once, still within the budget", async () => {
     const { metrics, points } = recording();
     const invocation = new Invocation(metrics, { where: "worker", op: "late" });
@@ -440,6 +456,25 @@ describe("a write Analytics Engine refuses", () => {
         dropped: 0,
         outside: 1,
       }),
+    ]);
+  });
+
+  it("of a request's count is reported by its own request, not one that ends while it streams", async () => {
+    const { metrics, state } = refusable();
+    const streamed = new Invocation(metrics, { where: "worker", op: "GET /stream" });
+    const releaseStream = streamed.hold();
+    streamed.run(() =>
+      metrics.count("http.request", { route: "/stream", method: "GET", status: "200" }),
+    );
+    streamed.end();
+    expect(state.attempts).toEqual(["http.request"]);
+    state.refusing = false;
+    const other = new Invocation(metrics, { where: "worker", op: "GET /other" });
+    other.end();
+    expect(refusals()).toEqual([]);
+    releaseStream();
+    expect(refusals()).toEqual([
+      expect.objectContaining({ op: "GET /stream", refused: 1, dropped: 1, outside: 0 }),
     ]);
   });
 
