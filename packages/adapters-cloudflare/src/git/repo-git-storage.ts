@@ -38,6 +38,8 @@ export interface RepoGitStorageOptions {
   readonly memory?: DoMemoryBudget;
   readonly partBytes?: number;
   readonly jobPolicy?: JobPolicy;
+  /** Makes pending writes durable (`ctx.storage.sync()`), for the job queue's claims. */
+  readonly durable?: () => Promise<void>;
 }
 
 /**
@@ -99,6 +101,9 @@ export class RepoGitStorage {
       this.context,
       options.setAlarm ?? (() => {}),
       options.jobPolicy ?? DEFAULT_JOB_POLICY,
+      undefined,
+      undefined,
+      options.durable,
     );
     this.memory =
       options.memory ??

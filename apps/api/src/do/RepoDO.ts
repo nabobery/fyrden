@@ -605,6 +605,7 @@ export class RepoDO extends MigratingDO {
       }),
       setAlarm: (at) => this.#arm(at),
       jobPolicy: jobPolicy(env),
+      durable: () => ctx.storage.sync(),
     });
     this.retireOptions = {
       network: new ClaimReleases({

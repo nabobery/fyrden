@@ -431,6 +431,7 @@ export class RunDO extends MigratingDO {
       jobPolicy(env),
       undefined,
       () => this.jitter(),
+      () => ctx.storage.sync(),
     );
     this.policy = {
       ...RUN_DEFAULTS,

@@ -67,6 +67,9 @@ export class NetworkDO extends MigratingDO {
         void ctx.storage.setAlarm(at);
       },
       jobPolicy(env),
+      undefined,
+      undefined,
+      () => ctx.storage.sync(),
     );
   }
 
