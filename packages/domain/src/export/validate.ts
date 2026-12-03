@@ -49,21 +49,27 @@ const LINE_KIND: Record<ValidatedFile, EntityLineKind> = {
  */
 export function validationKeysOf(entry: ExportRepoEntry): number {
   const n = (f: keyof ExportRepoEntry["files"]) => entry.files[f].count;
+  // Object ids named by entities: held as sets, then copied once into the result.
+  const objects =
+    3 * n("pulls") + // base, head, merge commit
+    n("pullHeads") +
+    n("reviews") +
+    2 * n("reviewThreads") + // commit, merge base
+    2 * n("releases") + // tag object, commit
+    entry.git.missingObjects.count;
   const keys =
     n("labels") + // name keys
     n("milestones") + // titles
     2 * n("issues") + // subject kinds, pending duplicateOf
     n("issueTombstones") +
-    6 * n("pulls") + // kind, pending head, pending cutoff, base, head, merge commit
-    n("pullHeads") +
-    n("reviews") +
-    3 * n("reviewThreads") + // thread's pull, commit, merge base
+    3 * n("pulls") + // kind, pending head, pending cutoff
+    n("reviewThreads") + // thread's pull
     2 * n("reviewComments") + // comment's thread, pending reply
-    3 * n("releases") + // tag, tag object, commit
+    n("releases") + // tag
     entry.assets.count + // asset ids
-    entry.git.missingObjects.count +
     EXPORT_BOUNDS.releaseAssets + // one release's asset names
-    1; // the last key, for order
+    1 + // the last key, for order
+    2 * objects;
   return Math.min(keys, Number.MAX_SAFE_INTEGER);
 }
 
@@ -186,8 +192,9 @@ export class RepoArchiveValidator {
     return this.#first;
   }
 
-  #measure(): void {
+  #measure(extra = 0): void {
     const held =
+      extra +
       this.#labelNames.size +
       this.#milestoneTitles.size +
       this.#subjects.size +
@@ -494,14 +501,12 @@ export class RepoArchiveValidator {
     if (this.#assetBytes !== BigInt(this.#entry.assets.bytes))
       this.#report("inconsistent", `${this.#assetBytes} asset bytes`, ["assets", "bytes"]);
     if (this.#errors.length > 0) return { ok: false, errors: [...this.#errors] };
-    return {
-      ok: true,
-      value: {
-        mustHave: [...this.#present].sort(),
-        historical: [...this.#historical].filter((oid) => !this.#present.has(oid)).sort(),
-        missing: [...this.#missing],
-      },
-    };
+    const mustHave = [...this.#present].sort();
+    const historical = [...this.#historical].filter((oid) => !this.#present.has(oid)).sort();
+    const missing = [...this.#missing];
+    // The result is built while the state is still held: both count at the peak.
+    this.#measure(mustHave.length + historical.length + missing.length);
+    return { ok: true, value: { mustHave, historical, missing } };
   }
 }
 
@@ -509,12 +514,14 @@ export class RepoArchiveValidator {
  * `principals.jsonl`, fed line by line: each actor listed once, its
  * declared count and bytes, and which ids it lists, for each repository's
  * `RepoArchiveValidator`. A principal and the external author derived
- * from it (`X`, `ext_fyrden_X`) are two actors. Holds one key per line.
+ * from it (`X`, `ext_fyrden_X`) are two actors. Ids strictly increase.
+ * Holds one key per line.
  */
 export class PrincipalCatalog {
   readonly #declared: FileDescriptor;
   readonly #ids = new Set<string>();
   readonly #errors: ExportFormatError[] = [];
+  #lastId: string | undefined;
   #count = 0;
   #bytes = 0;
 
@@ -544,10 +551,12 @@ export class PrincipalCatalog {
         path: ["principals", at, ...(parsed.error.path ?? [])],
       });
     const { id } = parsed.value;
-    if (this.#ids.has(id))
+    const last = this.#lastId;
+    this.#lastId = id;
+    if (last !== undefined && id <= last)
       return this.#report({
         code: "inconsistent",
-        message: "listed twice",
+        message: "ids must strictly increase",
         path: ["principals", at, "id"],
       });
     this.#ids.add(id);

@@ -70,10 +70,14 @@ export const V1_ENUMS = {
   principalType: ["user", "org", "agent", "installation"],
 } as const;
 
-/** A text's length as SQLite's `length()` counts it: code points before the first NUL. */
-function sqliteLength(text: string): number {
-  const nul = text.indexOf("\u0000");
-  return [...(nul < 0 ? text : text.slice(0, nul))].length;
+/** A text's length as SQLite's `length()` counts it (code points before the first NUL), counting past `atMost` by one at most. */
+function sqliteLength(text: string, atMost: number): number {
+  let length = 0;
+  for (const c of text) {
+    if (c === "\u0000" || length > atMost) break;
+    length++;
+  }
+  return length;
 }
 
 const safe = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
@@ -149,7 +153,11 @@ export const ExportIssueSchema = z
             : i.stateReason === "duplicate";
       return duplicate === null || (i.duplicateOf !== null) === duplicate;
     },
-    { message: "duplicateOf is set exactly when closed as a duplicate", path: ["duplicateOf"] },
+    {
+      message:
+        "duplicateOf is set when closed as a duplicate, and not when open or closed for another reason",
+      path: ["duplicateOf"],
+    },
   )
   .refine((i) => (i.state === "closed") === (i.closedAt !== null), {
     message: "closedAt is set exactly when closed",
@@ -260,7 +268,7 @@ export const ExportLabelSchema = z.strictObject({
   color: z
     .string()
     .max(EXPORT_BOUNDS.labelColor)
-    .refine((c) => sqliteLength(c) === 6, "length() must be 6"),
+    .refine((c) => sqliteLength(c, 6) === 6, "length() must be 6"),
   description: text(EXPORT_BOUNDS.labelDescription).nullable(),
   isDefault: z.boolean(),
   createdAt: time,
@@ -555,8 +563,13 @@ export const FILE_LINE_KIND = {
 } as const satisfies Record<EntityFile, EntityLineKind>;
 
 const MAX_ERROR_TEXT = 200;
-const clip = (text: string) =>
-  text.length > MAX_ERROR_TEXT ? `${text.slice(0, MAX_ERROR_TEXT)}…` : text;
+/** At most `MAX_ERROR_TEXT` units, in a string of its own: a slice would keep the whole input alive. */
+const clip = (text: string) => {
+  const kept = Math.min(text.length, MAX_ERROR_TEXT);
+  const units: number[] = [];
+  for (let i = 0; i < kept; i++) units.push(text.charCodeAt(i));
+  return String.fromCharCode(...units) + (text.length > kept ? "…" : "");
+};
 
 /** A zod failure as the format's `invalid` refusal, naming its first issue; its text clipped, whatever the input held. */
 export function zodInvalid(error: z.ZodError) {
