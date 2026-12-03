@@ -426,7 +426,11 @@ describe("fyrden upgrade", () => {
     const fake = await deployed();
     const webConfig = join(repoRoot, "apps/web/wrangler.jsonc");
     const text = await readFile(webConfig, "utf8");
-    await writeFile(webConfig, text.replace("{", '{\n  "account_id": "acct-other",'));
+    const afterBrace = text.indexOf("{") + 1;
+    await writeFile(
+      webConfig,
+      `${text.slice(0, afterBrace)}\n  "account_id": "acct-other",${text.slice(afterBrace)}`,
+    );
     const { d, prepared } = upgradeDeps(fake, healthz(200, apiHealth(200)).fetcher);
     await expect(upgrade(d)).rejects.toThrow(/acct-other/);
     expect(prepared()).toBe(0);
