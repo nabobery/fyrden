@@ -23,6 +23,37 @@ export function sourceUnits(
 }
 
 /**
+ * The units with a borrowed pack among a collection's sources (live or in
+ * garbage): a pull import can leave a unit with one pack of each origin.
+ * Collection never splits such a unit, and repack and tail merge, which
+ * rewrite only own packs, never take one: rewriting its own pack alone
+ * would separate the unit.
+ */
+export function unitsWithBorrowedPacks(git: RepoGitStorage): Set<string> {
+  return new Set(
+    git.context.storage.sql
+      .exec<{ unit_id: string }>(
+        `SELECT DISTINCT unit_id FROM packs
+         WHERE origin = 'borrowed' AND unit_id IS NOT NULL AND state IN ('live', 'garbage')`,
+      )
+      .toArray()
+      .map((r) => r.unit_id),
+  );
+}
+
+/** Whether any of `packIds` belongs to a unit with a borrowed pack (see `unitsWithBorrowedPacks`). */
+export function inUnitWithBorrowedPack(git: RepoGitStorage, packIds: readonly PackId[]): boolean {
+  const units = unitsWithBorrowedPacks(git);
+  return (
+    units.size > 0 &&
+    packIds.some((id) => {
+      const unitId = git.registry.get(id)?.unitId;
+      return unitId !== null && unitId !== undefined && units.has(unitId);
+    })
+  );
+}
+
+/**
  * Whether a planned split keeps every unit whole: a split unit has no
  * borrowed pack, all of its live packs are split, and each is a source of
  * the `gc` output while anything in the unit is marked (the rewrite reads
