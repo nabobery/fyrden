@@ -165,6 +165,19 @@ export async function discardOutput(git: RepoGitStorage, packId: PackId): Promis
   await git.bucket.delete([row.r2Key, packObjectKey(row.networkId, packId, "idx")]);
 }
 
+/** Runs every step, each whatever the others did; throws the first error after the last step. */
+export async function attemptEach(steps: readonly (() => Promise<void>)[]): Promise<void> {
+  let first: { error: unknown } | undefined;
+  for (const step of steps) {
+    try {
+      await step();
+    } catch (error) {
+      first ??= { error };
+    }
+  }
+  if (first) throw first.error;
+}
+
 /** Whether an output's swap already happened (it is live, or garbage). */
 export function swapped(git: RepoGitStorage, packId: PackId | undefined): boolean {
   if (packId === undefined) return false;

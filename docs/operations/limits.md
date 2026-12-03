@@ -352,7 +352,10 @@ once: a delta whose base no live pack holds (`missing-base`), a copied entry
 whose bytes fail their check (`corrupt-source`), and a reachable object no
 live pack holds. An object reported missing that a live pack does hold is
 an ordinary failure, since the run only read too few packs; checking that
-reads each live pack's `.idx` once. Other corruption, such as a corrupt
+reads each live pack's `.idx` once. A repository with more than 500 live
+packs (far past the default cap of 16), or one whose indexes cannot be read
+for the check, takes the ordinary retries instead. Damage read from packs
+that were replaced during the run (a detach, say) starts the run again. Other corruption, such as a corrupt
 zlib stream or an unreadable `.idx`, takes the ordinary retries. The failed
 job's `last_error` begins `storage damaged:` and names the job, the phase,
 up to eight of the packs it read and the error. One error log line
@@ -361,9 +364,10 @@ up to eight of the packs it read and the error. One error log line
 then stop for that repository: commits no longer schedule them, and one
 already queued ends without running. Retiring packs and pruning the reflog
 go on. The stop lasts until that failed job is queued again
-(`JobQueue.restart`); no API does that in this version. A release from
-before the stop requeues a failed maintenance job on the next commit, so
-rolling back to one clears the stop.
+(`JobQueue.restart`); no API does that in this version. A job queued before
+the stop gives up its saved run. A release from before the stop ignores it,
+and clears it when it requeues the failed job: a commit requeues a failed
+repack or reachability check, a non-fast-forward commit a failed collection.
 
 ## Chunked upload sessions
 

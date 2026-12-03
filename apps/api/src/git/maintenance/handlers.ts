@@ -7,11 +7,12 @@ import {
 } from "@fyrden/adapters-cloudflare/git";
 import type { Logger } from "@fyrden/adapters-cloudflare/obs";
 import type { BlockCache, Oid } from "@fyrden/git-core";
-import { type GcHooks, gcHandler } from "./gc-job.js";
+import { discardGcRun, type GcCursor, type GcHooks, gcHandler } from "./gc-job.js";
 import type { MaintenancePolicy } from "./policy.js";
-import { reachabilityHandler } from "./reachability-job.js";
-import { repackHandler } from "./repack-job.js";
+import { discardReachabilityRun, reachabilityHandler } from "./reachability-job.js";
+import { discardRepackRun, repackHandler } from "./repack-job.js";
 import { maintenanceStopped } from "./schedule.js";
+import { decodeJson } from "./storage.js";
 
 export interface MaintenanceWiring {
   readonly policy: () => MaintenancePolicy;
@@ -35,7 +36,11 @@ export function maintenanceHandlers(
   wiring: MaintenanceWiring,
 ): Partial<Record<JobKind, JobHandler>> {
   return {
-    repack: unlessStopped(git, repackHandler(git, wiring.policy, wiring.log, wiring.blocks)),
+    repack: unlessStopped(
+      git,
+      repackHandler(git, wiring.policy, wiring.log, wiring.blocks),
+      discardRepackRun,
+    ),
     gc: unlessStopped(
       git,
       gcHandler(
@@ -47,20 +52,38 @@ export function maintenanceHandlers(
         wiring.roots,
         wiring.heldRoots,
       ),
+      discardSavedGcRun,
     ),
     reachability: unlessStopped(
       git,
       reachabilityHandler(git, wiring.policy, wiring.log, wiring.blocks),
+      discardReachabilityRun,
     ),
     retire_packs: packRetireHandler(git, wiring.retire),
   };
 }
 
-/** Ends a job queued before maintenance stopped (`maintenanceStopped`) without running it. */
-function unlessStopped(git: RepoGitStorage, handler: JobHandler): JobHandler {
+/**
+ * Ends a job queued before maintenance stopped (`maintenanceStopped`)
+ * without running it, giving up the run its cursor names (kept for a retry
+ * if that fails).
+ */
+function unlessStopped(
+  git: RepoGitStorage,
+  handler: JobHandler,
+  discard: (git: RepoGitStorage, saved: Uint8Array) => Promise<void>,
+): JobHandler {
   return {
     ...handler,
-    runSlice: (job) =>
-      maintenanceStopped(git) ? Promise.resolve({ done: true }) : handler.runSlice(job),
+    runSlice: async (job) => {
+      if (!maintenanceStopped(git)) return handler.runSlice(job);
+      if (job.cursor) await discard(git, job.cursor);
+      return { done: true };
+    },
   };
+}
+
+async function discardSavedGcRun(git: RepoGitStorage, saved: Uint8Array): Promise<void> {
+  const cursor = decodeJson<GcCursor>(saved);
+  if (cursor?.v === 1) await discardGcRun(git, cursor);
 }

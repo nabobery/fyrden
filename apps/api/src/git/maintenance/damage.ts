@@ -47,7 +47,6 @@ export async function damageFound(git: RepoGitStorage, error: unknown): Promise<
   return !(await liveHoldsAny(git, oids));
 }
 
-/** Most `.idx` reads `damageFound` makes. */
 const MOST_INDEX_READS = 500;
 
 async function liveHoldsAny(git: RepoGitStorage, oids: readonly Oid[]): Promise<boolean> {

@@ -241,6 +241,64 @@ describe("a maintenance job that finds damaged storage", () => {
     expect(steps.flatMap((s) => s.errors)).toEqual([]);
   });
 
+  it("collection: damage read from packs replaced under the run starts it again, not a stop", async () => {
+    const { stub } = await gcRepo();
+    await moveRef(stub, "refs/heads/side", inject("gcFixtures").side, null);
+    await advance(stub, 91 * DAY);
+    await queue(stub, "gc");
+    let replaced = false;
+    const steps = await slices(stub, "gc", 40, async (step) => {
+      if (replaced || !step.cursor) return;
+      replaced = true;
+      // As a detach does: the run's sources are superseded once their objects were copied.
+      await inRepo(stub, ({ git }) => {
+        git.context.storage.sql
+          .exec("UPDATE packs SET state = 'superseded' WHERE state IN ('live', 'garbage')")
+          .toArray();
+      });
+      await breakPackReads(
+        stub,
+        () => new PackWriteError("corrupt-source", "copied entry does not match its CRC32"),
+      );
+    });
+    expect(replaced).toBe(true);
+    const restart = steps.find((s) => s.metrics.some((m) => m.tags.what === "restarts"));
+    expect(restart).toMatchObject({ state: "queued", cursor: false, errors: [] });
+    expect(await inRepo(stub, ({ git }) => maintenanceStopped(git))).toBe(false);
+  });
+
+  it("gives up the saved run of a job queued before the stop", async () => {
+    const { stub } = await splitRepo({ sliceObjects: 2 });
+    await queue(stub, "repack");
+    // The plan, then a write slice that saves a checkpoint.
+    const first = await slices(stub, "repack", 2);
+    expect(first.at(-1)?.cursor).toBe(true);
+    const scratch = () =>
+      inRepo(stub, async ({ git }) => {
+        const listed = await git.bucket.list({ prefix: `net/${git.networkId()}/scratch/` });
+        return listed.objects.length;
+      });
+    expect(await scratch()).toBeGreaterThan(0);
+    // Another job stopped maintenance meanwhile.
+    await inRepo(stub, ({ git }) => {
+      const now = git.context.now();
+      git.context.storage.sql
+        .exec(
+          `INSERT INTO jobs (job_id, kind, state, next_run_at, last_error, created_at, updated_at)
+           VALUES ('gc', 'gc', 'failed', ?, 'storage damaged: gc mark-all, reading packs x: y', ?, ?)`,
+          now,
+          now,
+          now,
+        )
+        .toArray();
+    });
+    expect((await slice(stub, "repack")).state).toBe("done");
+    expect(await scratch()).toBe(0);
+    expect(
+      (await packStates(stub)).filter((p) => p.state === "pending" || p.state === "indexing"),
+    ).toEqual([]);
+  });
+
   it("collection: a ref naming an object no pack holds ends the job failed, not done", async () => {
     const { stub } = await gcRepo();
     const missing = "de".repeat(20);

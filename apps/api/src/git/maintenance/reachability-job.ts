@@ -46,8 +46,11 @@ export function reachabilityHandler(
       try {
         return await reachabilitySlice(git, policy(), job, blocks?.());
       } catch (error) {
-        if (!(await damageFound(git, error))) throw error;
         const cursor = decodeJson<Cursor>(job.cursor);
+        // A source replaced under the run: the next slice starts it again from the new packs.
+        const live = git.registry.liveForFetch().map((p) => p.packId);
+        if (cursor && !cursor.sources.every((id) => live.includes(id))) throw error;
+        if (!(await damageFound(git, error))) throw error;
         throw await stopOnDamage(
           git,
           log,
@@ -157,4 +160,13 @@ function openSession(
       ...(cursor.seq > 0 ? { from: markName(MARK, cursor.seq) } : {}),
     },
   );
+}
+
+/** Deletes the scratch objects of the run a saved cursor names. */
+export async function discardReachabilityRun(
+  git: RepoGitStorage,
+  saved: Uint8Array,
+): Promise<void> {
+  const cursor = decodeJson<Cursor>(saved);
+  if (cursor) await deleteRun(git, cursor.runId);
 }

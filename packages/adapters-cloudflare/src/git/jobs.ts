@@ -540,7 +540,6 @@ export class JobQueue {
     return ending ? "ran-ending" : "ran";
   }
 
-  /** Records a failed attempt: queued again after the retry's backoff, or failed once attempts are spent. */
   #failed(job: Job, cursor: Uint8Array | null | undefined, error: unknown): boolean {
     const attempts = job.attempts + 1;
     const message = error instanceof Error ? error.message : String(error);

@@ -9,13 +9,14 @@ import {
 } from "@fyrden/adapters-cloudflare/git";
 import type { Logger } from "@fyrden/adapters-cloudflare/obs";
 import type { BlockCache, PackId } from "@fyrden/git-core";
-import { damageFound, stopOnDamage } from "./damage.js";
+import { damageFound, looksLikeDamage, stopOnDamage } from "./damage.js";
 import { newRunId } from "./ids.js";
 import type { MaintenancePolicy } from "./policy.js";
 import { selectGeometricRepack } from "./repack-plan.js";
 import { type RewriteState, releaseOutputLease, rewriteSlice } from "./rewrite.js";
 import { GC_JOB_ID, inProgress, REPACK_JOB_ID } from "./schedule.js";
 import {
+  attemptEach,
   type CallCounter,
   decodeJson,
   deleteRun,
@@ -122,6 +123,11 @@ class RepackSlice {
         cursor.rewrite,
       );
     } catch (error) {
+      if (
+        looksLikeDamage(error) &&
+        !cursor.sources.every((id) => this.git.registry.get(id)?.state === "live")
+      )
+        return this.#abandon(cursor, cursor.rewrite?.packId);
       if (await damageFound(this.git, error))
         throw await stopOnDamage(
           this.git,
@@ -206,12 +212,8 @@ class RepackSlice {
       : { done: false, cursor: null, failure };
   }
 
-  /** Gives up what the run holds: its leases, its output, its scratch objects. */
-  async #release(cursor: Cursor, output: PackId | undefined): Promise<void> {
-    if (cursor.phase === "write") releaseOutputLease(this.git, cursor.rewrite);
-    this.git.leases.releaseHolder(REPACK_JOB_ID);
-    if (output) await discardOutput(this.git, output);
-    await deleteRun(this.git, cursor.runId);
+  #release(cursor: Cursor, output: PackId | undefined): Promise<void> {
+    return releaseRun(this.git, cursor, output);
   }
 
   #next(cursor: Cursor): SliceResult {
@@ -225,4 +227,26 @@ class RepackSlice {
   #count(what: string, n: number): void {
     if (n > 0) this.git.context.metrics.count("git.maintenance", { job: "repack", what }, n);
   }
+}
+
+function releaseRun(
+  git: RepoGitStorage,
+  cursor: Cursor,
+  output: PackId | undefined,
+): Promise<void> {
+  if (cursor.phase === "write") releaseOutputLease(git, cursor.rewrite);
+  git.leases.releaseHolder(REPACK_JOB_ID);
+  return attemptEach([
+    async () => {
+      if (output) await discardOutput(git, output);
+    },
+    () => deleteRun(git, cursor.runId),
+  ]);
+}
+
+/** Gives up what the run a saved cursor names holds: its output's lease, its output, its scratch objects. */
+export async function discardRepackRun(git: RepoGitStorage, saved: Uint8Array): Promise<void> {
+  const cursor = decodeJson<Cursor>(saved);
+  if (cursor?.v !== 1) return;
+  await releaseRun(git, cursor, cursor.phase === "write" ? cursor.rewrite?.packId : cursor.output);
 }
