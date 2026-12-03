@@ -17,6 +17,7 @@ import {
   scheduleAfterCommit,
   scheduleGc,
 } from "../src/git/maintenance/schedule.js";
+import { scratchRun } from "../src/git/maintenance/storage.js";
 import { beginDetach } from "../src/network/detach.js";
 import { collectionBegins } from "../src/network/pull-import.js";
 import { loadFixture } from "./helpers/fetch-repo.js";
@@ -339,6 +340,54 @@ describe("a maintenance job that finds damaged storage", () => {
     },
   );
 
+  it.each(["repack", "gc", "reachability"] as const)(
+    "%s: a run spanning two detaches leaves no scratch in any network",
+    async (jobId) => {
+      const { stub } = await splitRepo({ sliceObjects: 1 });
+      const networks = [await inRepo(stub, ({ git }) => git.networkId())];
+      const scratch = (networkId: string) =>
+        inRepo(stub, async ({ git }) => {
+          const listed = await git.bucket.list({ prefix: `net/${networkId}/scratch/` });
+          return listed.objects.length;
+        });
+      const detach = () =>
+        inRepo(stub, ({ git }) => {
+          // The previous detach is over (its job's run is not what this test is about).
+          git.context.storage.sql
+            .exec("UPDATE jobs SET state = 'done' WHERE kind = 'detach'")
+            .toArray();
+          const next = `net_${newUlid()}`;
+          expect(beginDetach(git, next)).toEqual({ ok: true });
+          return next;
+        });
+      await queue(stub, jobId);
+      for (let i = 0; i < 5 && (await scratch(networks[0] as string)) === 0; i++)
+        expect((await slice(stub, jobId)).state).toBe("queued");
+      expect(await scratch(networks[0] as string)).toBeGreaterThan(0);
+      // A slice after the first detach began reads where the run saved its place, and saves it again.
+      networks.push(await detach());
+      const after = await slice(stub, jobId);
+      expect([after.state, after.attempts, after.lastError]).toEqual(["queued", 0, null]);
+      expect(await scratch(networks[1] as string)).toBe(0);
+      // A second detach, then another job stops maintenance: the run is given up.
+      networks.push(await detach());
+      await inRepo(stub, ({ git }) => {
+        const now = git.context.now();
+        git.context.storage.sql
+          .exec(
+            `INSERT INTO jobs (job_id, kind, state, next_run_at, last_error, created_at, updated_at)
+             VALUES (?1, ?1, 'failed', ?2, 'storage damaged: x', ?2, ?2)
+             ON CONFLICT (job_id) DO UPDATE SET state = 'failed', last_error = excluded.last_error`,
+            jobId === "gc" ? "repack" : "gc",
+            now,
+          )
+          .toArray();
+      });
+      expect((await slice(stub, jobId)).state).toBe("done");
+      for (const networkId of networks) expect(await scratch(networkId)).toBe(0);
+    },
+  );
+
   it("collection: a ref naming an object no pack holds ends the job failed, not done", async () => {
     const { stub } = await gcRepo();
     const missing = "de".repeat(20);
@@ -556,7 +605,7 @@ describe("a run the previous release saved", () => {
         {
           git,
           policy: repo.maintenance,
-          runId: saved.runId,
+          run: scratchRun(git, saved),
           counter: { calls: 0 },
           deadline: git.context.now() + 60_000,
         },

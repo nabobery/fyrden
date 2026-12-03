@@ -97,42 +97,60 @@ export function openReader(
   });
 }
 
-export function scratchKey(git: RepoGitStorage, runId: string, name: string): string {
+/**
+ * A run's scratch objects: the run's id, and the network it began in, where
+ * every one of them is read, written and deleted (a detach during the run
+ * changes the repository's network, not the run's).
+ */
+export interface ScratchRun {
+  readonly runId: string;
+  readonly networkId: string;
+}
+
+/** The scratch of the run a cursor names; one saved before the network was recorded: the repository's. */
+export function scratchRun(
+  git: RepoGitStorage,
+  cursor: { readonly runId: string; readonly networkId?: string },
+): ScratchRun {
+  return { runId: cursor.runId, networkId: cursor.networkId ?? git.networkId() };
+}
+
+export function scratchKey(run: ScratchRun, name: string): string {
   if (!/^[a-z0-9-]{1,64}$/.test(name)) throw new RangeError("bad scratch object name");
-  return `${scratchPrefix(git.networkId(), runId)}${name}`;
+  return `${scratchPrefix(run.networkId, run.runId)}${name}`;
 }
 
 export async function putScratch(
   git: RepoGitStorage,
-  runId: string,
+  run: ScratchRun,
   name: string,
   bytes: Uint8Array,
   counter: CallCounter,
 ): Promise<void> {
   counter.calls++;
   git.context.metrics.count("r2.class_a", { bucket: BUCKET, op: "put_scratch" });
-  await git.bucket.put(scratchKey(git, runId, name), bytes);
+  await git.bucket.put(scratchKey(run, name), bytes);
 }
 
 export async function getScratch(
   git: RepoGitStorage,
-  runId: string,
+  run: ScratchRun,
   name: string,
   counter: CallCounter,
 ): Promise<Uint8Array> {
   counter.calls++;
   git.context.metrics.count("r2.class_b", { bucket: BUCKET, op: "get_scratch" });
-  const object = await git.bucket.get(scratchKey(git, runId, name));
-  if (!object) throw new Error(`maintenance scratch object ${name} of run ${runId} is missing`);
+  const object = await git.bucket.get(scratchKey(run, name));
+  if (!object) throw new Error(`maintenance scratch object ${name} of run ${run.runId} is missing`);
   return new Uint8Array(await object.arrayBuffer());
 }
 
 export async function deleteScratch(
   git: RepoGitStorage,
-  runId: string,
+  run: ScratchRun,
   names: readonly string[],
 ): Promise<void> {
-  if (names.length > 0) await git.bucket.delete(names.map((n) => scratchKey(git, runId, n)));
+  if (names.length > 0) await git.bucket.delete(names.map((n) => scratchKey(run, n)));
 }
 
 /** Deletes every scratch object of a run (paged). */

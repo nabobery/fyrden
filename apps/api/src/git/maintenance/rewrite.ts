@@ -26,6 +26,7 @@ import {
   LoadedPacks,
   openReader,
   putScratch,
+  type ScratchRun,
 } from "./storage.js";
 
 /*
@@ -71,8 +72,8 @@ export type RewriteOutcome =
 export interface RewriteContext {
   readonly git: RepoGitStorage;
   readonly policy: MaintenancePolicy;
-  /** The run's id: its scratch objects are under it. */
-  readonly runId: string;
+  /** The run: its scratch objects are under it. */
+  readonly run: ScratchRun;
   /** Holder of the output's lease (the job's id). */
   readonly holder: string;
   readonly counter: CallCounter;
@@ -133,7 +134,7 @@ export async function rewriteSlice(
     } else {
       const saved = await getScratch(
         git,
-        context.runId,
+        context.run,
         checkpointName(state.packId, state.seq),
         counter,
       );
@@ -142,7 +143,7 @@ export async function rewriteSlice(
       seq = state.seq;
       compaction = await Compaction.resume(sources, checkpoint, options(upload));
       // The cursor has moved past the previous checkpoint: it is not needed again.
-      if (seq > 1) await deleteScratch(git, context.runId, [checkpointName(state.packId, seq - 1)]);
+      if (seq > 1) await deleteScratch(git, context.run, [checkpointName(state.packId, seq - 1)]);
     }
     const leaseId = holdLease(context, upload.packId, state?.leaseId ?? null);
     const startBytes = upload.bytes;
@@ -168,7 +169,7 @@ export async function rewriteSlice(
       const { state: uploadState, tail } = upload.save();
       await putScratch(
         git,
-        context.runId,
+        context.run,
         checkpointName(upload.packId, seq + 1),
         joinCheckpoint(tail, checkpoint),
         counter,
@@ -201,7 +202,7 @@ export async function rewriteSlice(
         objectCount: finished.objectCount,
         trailerSha: new Uint8Array(finished.checksum).buffer,
       });
-      if (seq > 0) await deleteScratch(git, context.runId, [checkpointName(upload.packId, seq)]);
+      if (seq > 0) await deleteScratch(git, context.run, [checkpointName(upload.packId, seq)]);
       return {
         done: true,
         packId: upload.packId,
