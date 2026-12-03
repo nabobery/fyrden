@@ -264,7 +264,11 @@ const CASES: Record<string, () => Promise<void>> = {
       outcomeOf(await api("GET", path, await scopedToken(who.principalId, [])));
     expect(await read(reader)).toEqual({ status: 200 });
     const within = await agentFor(reader, ["issues:read"], [repo.fullName]);
-    expect(await outcomeOf(await api("GET", path, within.delegated))).toEqual({ status: 200 });
+    const answer = await json<{ threads: { number: number }[] }>(
+      api("GET", path, within.delegated),
+    );
+    expect(answer.status).toBe(200);
+    expect(answer.body.threads.map((t) => t.number)).toEqual([number]);
     expect(await read(await user())).toEqual({ status: 404, code: "feed_digest_not_found" });
   },
 
@@ -278,7 +282,12 @@ const CASES: Record<string, () => Promise<void>> = {
     expect(await count(reader.token, `repo:${repo.fullName} ${term}`)).toBe(1);
     expect(await count(reader.token, `user:${owner.handle} ${term}`)).toBe(1);
     const within = await agentFor(reader, ["issues:read"], [repo.fullName]);
-    expect(await count(within.delegated, `user:${owner.handle} ${term}`)).toBe(1);
+    const found = await json<{ items: { title: string; repository: { id: string } }[] }>(
+      searchIssues(within.delegated, `user:${owner.handle} ${term}`),
+    );
+    expect(found.body.items.map((i) => `${i.repository.id} ${i.title}`)).toEqual([
+      `${repo.id} About ${term}`,
+    ]);
     // A stranger is told the repository is not there, and finds nothing of it by its owner.
     const stranger = await user();
     expect(

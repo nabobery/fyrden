@@ -825,19 +825,25 @@ async function ownKey(owner: Who) {
 
 const agentOps = classOps.filter((o) => o.principals.includes("agent"));
 
-/** The thread operations, and what each answers an agent whose grant names the thread's repository. */
-const THREAD_OPS: Record<string, { method: string; suffix: string; body?: unknown; ok: number }> = {
-  "notifications.thread_get": { method: "GET", suffix: "", ok: 200 },
-  "notifications.thread_read": { method: "PATCH", suffix: "", ok: 205 },
-  "notifications.thread_done": { method: "DELETE", suffix: "", ok: 204 },
-  "notifications.subscription_get": { method: "GET", suffix: "/subscription", ok: 200 },
+const THREAD_OPS: Record<
+  string,
+  { method: string; suffix: string; body?: unknown; successStatus: number }
+> = {
+  "notifications.thread_get": { method: "GET", suffix: "", successStatus: 200 },
+  "notifications.thread_read": { method: "PATCH", suffix: "", successStatus: 205 },
+  "notifications.thread_done": { method: "DELETE", suffix: "", successStatus: 204 },
+  "notifications.subscription_get": { method: "GET", suffix: "/subscription", successStatus: 200 },
   "notifications.subscription_put": {
     method: "PUT",
     suffix: "/subscription",
     body: { ignored: false },
-    ok: 200,
+    successStatus: 200,
   },
-  "notifications.subscription_delete": { method: "DELETE", suffix: "/subscription", ok: 204 },
+  "notifications.subscription_delete": {
+    method: "DELETE",
+    suffix: "/subscription",
+    successStatus: 204,
+  },
 };
 
 describe("operations on the caller's own account", () => {
@@ -853,7 +859,7 @@ describe("operations on the caller's own account", () => {
 
   it.each(Object.entries(THREAD_OPS))(
     "%s refuses an agent whose grant names another repository, not one naming the thread's",
-    async (_, { method, suffix, body, ok }) => {
+    async (_, { method, suffix, body, successStatus }) => {
       const { reader, id, fullName } = await inboxes();
       const path = `/notifications/threads/${id}`;
       expect(
@@ -878,7 +884,7 @@ describe("operations on the caller's own account", () => {
       const within = await agentFor(reader, ["notifications:write", "issues:read"], [fullName]);
       expect(
         await outcomeOf(await api(method, `${path}${suffix}`, within.delegated, body)),
-      ).toEqual({ status: ok });
+      ).toEqual({ status: successStatus });
     },
   );
 
