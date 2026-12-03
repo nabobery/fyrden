@@ -41,7 +41,6 @@ export function unitsWithBorrowedPacks(git: RepoGitStorage): Set<string> {
   );
 }
 
-/** Whether any of `packIds` belongs to a unit with a borrowed pack (see `unitsWithBorrowedPacks`). */
 export function inUnitWithBorrowedPack(git: RepoGitStorage, packIds: readonly PackId[]): boolean {
   const units = unitsWithBorrowedPacks(git);
   return (
