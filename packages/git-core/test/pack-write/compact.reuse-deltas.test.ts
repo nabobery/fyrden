@@ -320,13 +320,14 @@ describe("compaction keeps every chain acyclic and at most 50 deltas deep", () =
    * after copying `copies` in order, with that release's copy rules: each
    * entry copied as stored, a delta against the output entry `base`. That
    * release does not bound chains, so it copies the entry this plan cuts.
-   * Returns the checkpoint and the bytes written before it.
+   * `ref`: the base object of a delta copied as a REF_DELTA (its kept copy
+   * comes later). Returns the checkpoint and the bytes written before it.
    */
   async function previousCheckpoint(
     stored: Awaited<ReturnType<typeof storePacks>>,
     packs: Uint8Array[],
     objectCount: number,
-    copies: { source: number; entry: number; base?: number }[],
+    copies: { source: number; entry: number; base?: number; ref?: Uint8Array }[],
   ): Promise<{ saved: Uint8Array; written: Uint8Array }> {
     const sink = memorySink();
     const builder = await PackBuilder.start(objectCount, {
@@ -335,7 +336,7 @@ describe("compaction keeps every chain acyclic and at most 50 deltas deep", () =
       memory: budget(),
     });
     const oids: Uint8Array[] = [];
-    for (const { source, entry, base } of copies) {
+    for (const { source, entry, base, ref } of copies) {
       const { idx, packLength } = stored.sources[source] as CompactionSource;
       const byOffset = [...idx.entries()].sort((a, b) => a.offset - b.offset);
       const at = byOffset[entry] as (typeof byOffset)[number];
@@ -343,9 +344,11 @@ describe("compaction keeps every chain acyclic and at most 50 deltas deep", () =
       const bytes = (packs[source] as Uint8Array).subarray(at.offset, end);
       await builder.copyEntry(
         { oid: at.oid, bytes, offset: at.offset, crc32: at.crc32 },
-        base === undefined
-          ? undefined
-          : { oid: oids[base] as Uint8Array, offset: builder.offsetOf(base) },
+        ref !== undefined
+          ? { oid: ref }
+          : base === undefined
+            ? undefined
+            : { oid: oids[base] as Uint8Array, offset: builder.offsetOf(base) },
       );
       oids.push(at.oid);
     }
@@ -403,10 +406,13 @@ describe("compaction keeps every chain acyclic and at most 50 deltas deep", () =
    * The chain above (V51 written 51 deep by the previous release's copy
    * rules), alone or after a pack holding V0 whole and another blob: then
    * V0's whole copy there is kept, and V1, the entry this plan cuts, is
-   * copied with a new OFS_DELTA distance.
+   * copied with a new OFS_DELTA distance. Third: the thin pack holds V51
+   * and V52, and a later pack holds V1 whole, so V52 is 51 deep and the cut
+   * entry, V2, is copied as a REF_DELTA of V1 (written later); the
+   * checkpoint ends right after it.
    */
   function previousReleaseLayouts() {
-    const v = versions(52);
+    const v = versions(53);
     const other = text("another file\n");
     const Pa = pack([
       blob(v[0] as Uint8Array),
@@ -450,6 +456,28 @@ describe("compaction keeps every chain acyclic and at most 50 deltas deep", () =
             { source: 0, entry: 1 },
             { source: 1, entry: 1, base: 0 },
             ...chain(1, 2, 9).map((c) => ({ ...c, base: c.entry })),
+          ],
+        },
+        {
+          name: "copied as a REF_DELTA, the last entry saved",
+          packs: [
+            Pa,
+            pack([
+              {
+                kind: "ref",
+                baseOid: gitOid("blob", v[50] as Uint8Array),
+                delta: makeDelta(v[50] as Uint8Array, v[51] as Uint8Array),
+              },
+              ofs(0, v[51] as Uint8Array, v[52] as Uint8Array),
+            ]),
+            pack([blob(v[1] as Uint8Array)]),
+          ],
+          objectCount: 53,
+          before: [{ source: 0, entry: 0 }],
+          // Pa's V1 is not written (the last pack's whole copy is kept).
+          past: [
+            { source: 0, entry: 0 },
+            { source: 0, entry: 2, ref: Buffer.from(gitOid("blob", v[1] as Uint8Array), "hex") },
           ],
         },
       ],
