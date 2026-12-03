@@ -14,6 +14,7 @@ import {
   type CompactionSource,
   type ObjectReader,
   type PackId,
+  PackWriteError,
 } from "@fyrden/git-core";
 import type { MaintenancePolicy } from "./policy.js";
 import {
@@ -122,10 +123,14 @@ export async function rewriteSlice(
   try {
     let upload: ResumablePackUpload;
     let seq: number;
+    let leaseId: string | null = null;
+    const begin = async () => {
+      const output = ResumablePackUpload.begin(git, spec.kind, { partBytes: policy.partBytes });
+      return { upload: output, compaction: await Compaction.start(sources, options(output)) };
+    };
     if (state === undefined) {
-      upload = ResumablePackUpload.begin(git, spec.kind, { partBytes: policy.partBytes });
+      ({ upload, compaction } = await begin());
       seq = 0;
-      compaction = await Compaction.start(sources, options(upload));
     } else {
       const saved = await getScratch(
         git,
@@ -136,11 +141,31 @@ export async function rewriteSlice(
       const { tail, checkpoint } = splitCheckpoint(saved);
       upload = ResumablePackUpload.resume(git, state.upload, tail);
       seq = state.seq;
-      compaction = await Compaction.resume(sources, checkpoint, options(upload));
-      // The cursor has moved past the previous checkpoint: it is not needed again.
-      if (seq > 1) await deleteScratch(git, context.runId, [checkpointName(state.packId, seq - 1)]);
+      leaseId = state.leaseId;
+      try {
+        compaction = await Compaction.resume(sources, checkpoint, options(upload));
+        // The cursor has moved past the previous checkpoint: it is not needed again.
+        if (seq > 1)
+          await deleteScratch(git, context.runId, [checkpointName(state.packId, seq - 1)]);
+      } catch (error) {
+        // A checkpoint in a format this release does not write (one saved
+        // by the release before or after it) cannot be continued: the
+        // pack is written again from the start.
+        if (!(error instanceof PackWriteError && error.code === "bad-checkpoint")) throw error;
+        await upload.abort();
+        releaseOutputLease(git, state);
+        const stale = [state.seq - 1, state.seq].filter((n) => n > 0);
+        await deleteScratch(
+          git,
+          context.runId,
+          stale.map((n) => checkpointName(state.packId, n)),
+        );
+        ({ upload, compaction } = await begin());
+        seq = 0;
+        leaseId = null;
+      }
     }
-    const leaseId = holdLease(context, upload.packId, state?.leaseId ?? null);
+    leaseId = holdLease(context, upload.packId, leaseId);
     const startBytes = upload.bytes;
     let done = false;
     let copied = 0;

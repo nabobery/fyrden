@@ -210,6 +210,55 @@ describe("repack", () => {
     expect(result.scratch).toBe(0);
   }, 60_000);
 
+  it("starts the pack again, in the same slice, when its checkpoint is from the previous release", async () => {
+    const reference = await splitRepo(true);
+    await runJob(reference.stub, "repack");
+    const expected = await inRepo(reference.stub, async ({ git }) =>
+      hex((await livePack(git)).bytes),
+    );
+
+    const { stub } = await splitRepo(true);
+    await setPolicy(stub, { geometricFactor: 1000, sliceObjects: 3 });
+    const cursor = () =>
+      inRepo(stub, ({ git }) => {
+        const bytes = git.jobs.get("repack")?.cursor;
+        return bytes ? new TextDecoder().decode(bytes) : "";
+      });
+    for (let slice = 0; slice < 20 && !(await cursor()).includes('"rewrite"'); slice++)
+      await runJob(stub, "repack", { max: 1 });
+    const first = JSON.parse(await cursor()).rewrite.packId as string;
+    // The saved checkpoint: tail length (4), the upload's tail, then the
+    // compaction checkpoint ("FPCC", format version). Version 1 is the
+    // previous release's.
+    await inRepo(stub, async ({ git }) => {
+      const listed = await env.GIT.list({ prefix: `net/${git.networkId()}/scratch/` });
+      const key = listed.objects.map((o) => o.key).find((k) => /\/rw-/.test(k)) as string;
+      const bytes = new Uint8Array(await ((await env.GIT.get(key)) as R2ObjectBody).arrayBuffer());
+      const at = 4 + new DataView(bytes.buffer).getUint32(0) + 4;
+      expect(bytes[at]).toBe(2);
+      bytes[at] = 1;
+      await env.GIT.put(key, bytes);
+    });
+    let failed = 0;
+    const run = await runJob(stub, "repack", {
+      max: 400,
+      between: () =>
+        inRepo(stub, ({ git }) => {
+          failed = Math.max(failed, git.jobs.get("repack")?.attempts ?? 0);
+        }),
+    });
+    expect(run.state).toBe("done");
+    expect(failed).toBe(0);
+    const states = await packStates(stub);
+    expect(states.find((p) => p.pack_id === first)?.state).toBe("discarded");
+    const result = await inRepo(stub, async ({ git }) => ({
+      bytes: hex((await livePack(git)).bytes),
+      scratch: (await env.GIT.list({ prefix: `net/${git.networkId()}/scratch/` })).objects.length,
+    }));
+    expect(result.bytes).toBe(expected);
+    expect(result.scratch).toBe(0);
+  }, 60_000);
+
   it("a swap whose cursor was lost is recognised as done; the live pack is never discarded", async () => {
     const { stub } = await splitRepo(true);
     let swapCursor: ArrayBuffer | null = null;

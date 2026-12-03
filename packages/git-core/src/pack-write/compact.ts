@@ -7,7 +7,7 @@ import type { MemoryBudget } from "../ports/memory-budget.js";
 import type { Zlib } from "../ports/zlib.js";
 import { CompactionPlan, type CompactionSource, DROPPED } from "./compaction-plan.js";
 import { PackWriteError } from "./errors.js";
-import { type DeltaBase, type FinishedPack, PackBuilder, type PackSink } from "./pack-builder.js";
+import { type FinishedPack, PackBuilder, type PackSink } from "./pack-builder.js";
 import { type PackRangeRead, WindowReader } from "./window-reader.js";
 
 export type { CompactionSource } from "./compaction-plan.js";
@@ -20,14 +20,12 @@ export type { CompactionSource } from "./compaction-plan.js";
  *
  * An entry is rewritten only when it must be:
  * - its object is stored more than once: the other copies are dropped (see
- *   compaction-plan.ts), and an OFS_DELTA whose base was a dropped copy gets
- *   a new distance, or becomes a REF_DELTA when the kept copy comes later;
+ *   compaction-plan.ts, which picks the copy kept and bounds every chain);
+ * - it is a delta: it is copied against its base object's kept copy, as an
+ *   OFS_DELTA when that copy is already written, else as a REF_DELTA;
  * - it is a REF_DELTA whose base is in no source (a thin pack compacted
- *   without the pack that holds its bases), or a delta whose base a keep
- *   set leaves out: it is written whole;
- * - it is a delta whose base is a duplicated object whose kept copy is
- *   itself a delta it was not originally resolved against: written whole,
- *   since keeping the edge could close a delta cycle across sources.
+ *   without the pack that holds its bases), a delta whose base a keep set
+ *   leaves out, or a delta the plan cut from its chain: it is written whole.
  * Whole objects come from `resolveObject` (the repository's object reader).
  *
  * The work is resumable: `run` copies a bounded number of entries,
@@ -57,10 +55,12 @@ export interface CompactionOptions {
 /*
  * Checkpoint: "FPCC", version (1 byte), source count (2 bytes), then per
  * source its pack id (26 ASCII bytes) and length (8-byte float), then the
- * pack writer's checkpoint.
+ * pack writer's checkpoint. Version 1 was written under a plan that kept
+ * other copies: such a checkpoint is refused, and the caller writes its
+ * pack again.
  */
 const MAGIC = [0x46, 0x50, 0x43, 0x43]; // "FPCC"
-const VERSION = 1;
+const VERSION = 2;
 const SOURCES_AT = 7;
 const PACK_ID_BYTES = 26;
 const SOURCE_BYTES = PACK_ID_BYTES + 8;
@@ -231,41 +231,17 @@ export class Compaction {
       await this.#builder.copyEntry(entry);
       return;
     }
-    const base =
-      header.kind === "ofs-delta"
-        ? this.#ofsBase(s, header.baseOffset)
-        : this.#refBase(header.baseOid);
-    if (base === undefined) await this.#writeWhole(oid);
-    else await this.#builder.copyEntry(entry, base);
-  }
-
-  /** Where an OFS_DELTA's base is in the output, or undefined to write the entry whole. */
-  #ofsBase(s: number, baseOffset: number): DeltaBase | undefined {
-    const plan = this.#plan;
-    const g = plan.entryAt(s, baseOffset);
-    if (g < 0) {
-      throw new PackWriteError("corrupt-source", `OFS_DELTA base at ${baseOffset} is not an entry`);
+    const base = plan.isForcedWhole(g) ? -1 : plan.baseEntryOf(s, header);
+    if (base < 0) {
+      await this.#writeWhole(oid);
+      return;
     }
-    // A base the keep set leaves out is not written: write the delta whole.
-    if (plan.isExcluded(g)) return undefined;
-    const source = plan.sources[s] as CompactionSource;
-    const oid = source.idx.oidAt(g - (plan.firsts[s] as number));
-    const kept = plan.canonical[g] as number;
-    // The kept copy is the base this delta was made against, or a whole copy.
-    if (kept !== g && plan.isKnownDelta(kept)) return undefined;
+    const kept = plan.canonical[base] as number;
     const out = plan.outIndex[kept] as number;
-    return { oid, offset: out < this.#builder.count ? this.#builder.offsetOf(out) : undefined };
-  }
-
-  /** A REF_DELTA's base, kept as a REF_DELTA, or undefined to write the entry whole. */
-  #refBase(oid: Uint8Array): DeltaBase | undefined {
-    const plan = this.#plan;
-    const g = plan.findKept(oid);
-    if (g < 0) return undefined;
-    // Stored once: the copy this delta was resolved against. Stored more
-    // than once: safe only when the kept copy is whole.
-    if (plan.isDuplicated(g) && plan.isKnownDelta(g)) return undefined;
-    return { oid };
+    await this.#builder.copyEntry(entry, {
+      oid: plan.oidOf(kept),
+      offset: out < this.#builder.count ? this.#builder.offsetOf(out) : undefined,
+    });
   }
 
   async #writeWhole(oid: Oid): Promise<void> {

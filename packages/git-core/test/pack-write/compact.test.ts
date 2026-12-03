@@ -1,26 +1,24 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createSha1Hasher } from "../../src/hash/sha1.js";
 import { concatBytes } from "../../src/object/bytes.js";
 import type { ObjectType } from "../../src/object/object.js";
-import { PackIdx } from "../../src/pack/idx-read.js";
-import { writeIdx } from "../../src/pack/idx-write.js";
 import { Compaction, type CompactionSource, compactPacks } from "../../src/pack-write/compact.js";
 import { createMemoryRepoStore } from "../../testing/fakes/memory-repo-store.js";
 import { createGitSandbox, type GitSandbox } from "../../testing/git-cli.js";
 import { gitAccepts } from "../pack/git-oracle.js";
 import { buildPack, gitOid, makeDelta, type PackEntrySpec, text } from "../pack/pack-builder.js";
-import { parseBytes } from "../pack/parse-helpers.js";
 import { buildRepo, packObjects } from "../pack/repo-fixture.js";
 import {
   budget,
+  compact,
   gitIndexStrict,
   gitObjectSet,
   hex,
+  type Lookup,
   memorySink,
   objectsOf,
-  type ParsedObjects,
+  storePacks,
   zlib,
 } from "./support.js";
 
@@ -38,46 +36,6 @@ async function sandbox(): Promise<GitSandbox> {
   const s = await createGitSandbox();
   sandboxes.push(s);
   return s;
-}
-
-type Lookup = ParsedObjects["byOid"];
-
-/** Stores packs in a memory store with an `.idx` from the engine's parser (thin packs included). */
-async function storePacks(packs: Uint8Array[], objects: Lookup) {
-  const repo = createMemoryRepoStore();
-  const sources: CompactionSource[] = [];
-  for (const bytes of packs) {
-    const { pack } = await parseBytes(bytes, {
-      externalBase: async (oid) => objects.get(hex(oid)),
-    });
-    const idx = await writeIdx(pack.entries, pack.checksum, {
-      createHasher: () => createSha1Hasher({ detectCollisions: false }),
-    });
-    pack.release();
-    const writer = repo.packStore.beginPack();
-    await writer.write(bytes);
-    const info = await writer.finish();
-    sources.push({ packId: info.packId, packLength: bytes.length, idx: PackIdx.parse(idx.bytes) });
-  }
-  const read = repo.packStore.openRange.bind(repo.packStore);
-  const resolveObject = async (oid: Uint8Array) => objects.get(hex(oid));
-  return { sources, read, resolveObject };
-}
-
-async function compact(
-  stored: Awaited<ReturnType<typeof storePacks>>,
-  options: { resolve?: boolean; readBytes?: number } = {},
-) {
-  const sink = memorySink();
-  const done = await compactPacks(stored.sources, {
-    read: stored.read,
-    sink,
-    zlib,
-    memory: budget(),
-    ...(options.resolve === false ? {} : { resolveObject: stored.resolveObject }),
-    ...(options.readBytes ? { readBytes: options.readBytes } : {}),
-  });
-  return { bytes: sink.bytes(), done };
 }
 
 async function objectsReachable(repo: GitSandbox, ...revs: string[]): Promise<Set<string>> {
@@ -123,7 +81,8 @@ describe("compaction of git-made packs", () => {
     const stored = await storePacks([p1, p2, p3], objects);
     const { bytes } = await compact(stored);
     const regions = [p1, p2, p3].reduce((n, p) => n + p.length - 32, 0);
-    expect(bytes.length).toBe(regions + 32);
+    // REF_DELTAs whose base is already written become OFS_DELTAs, a shorter header.
+    expect(bytes.length).toBeLessThanOrEqual(regions + 32);
   });
 
   it("writes whole the deltas whose base is outside the sources, so the output is self-contained", async () => {
@@ -198,6 +157,23 @@ describe("compaction of git-made packs", () => {
       expect(hex(concatBytes(parts))).toBe(hex(reference.bytes));
       expect(hex(done.idx.bytes)).toBe(hex(reference.done.idx.bytes));
     }
+  });
+
+  it("refuses a checkpoint the previous release saved (format 1, another plan)", async () => {
+    const stored = await storePacks([p1, p2, p3], objects);
+    const options = () => ({ read: stored.read, sink: memorySink(), zlib, memory: budget() });
+    const job = await Compaction.start(stored.sources, options());
+    await job.run(3);
+    const saved = await job.checkpoint();
+    job.release();
+    // "FPCC", then the format version.
+    expect(saved[4]).toBe(2);
+    const previous = saved.slice();
+    previous[4] = 1;
+    await expect(Compaction.resume(stored.sources, previous, options())).rejects.toMatchObject({
+      code: "bad-checkpoint",
+      message: expect.stringContaining("version 1"),
+    });
   });
 
   it("refuses a checkpoint taken over other sources", async () => {
