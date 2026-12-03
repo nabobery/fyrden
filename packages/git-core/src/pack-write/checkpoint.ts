@@ -1,5 +1,6 @@
 import { OID_BYTES } from "../object/oid.js";
 import { PACK_HEADER_BYTES } from "../pack/entry-header.js";
+import { UNKNOWN_BASE } from "./entry-table.js";
 import { PackWriteError } from "./errors.js";
 
 /*
@@ -7,7 +8,7 @@ import { PackWriteError } from "./errors.js";
  * survives an eviction. Layout, big-endian:
  *
  *   "FPWC"                         4  magic
- *   version                        1  (2)
+ *   version                        1  (1 or 2)
  *   flags                          1  bit 0: OFS_DELTA allowed
  *   object count                   4
  *   entries written                4
@@ -18,20 +19,27 @@ import { PackWriteError } from "./errors.js";
  *   oids                          20 × entries
  *   offsets                        8 × entries
  *   CRC32s                         4 × entries
- *   delta bases                    4 × entries  (entry index, or a marker)
+ *   delta bases                    4 × entries  (version 2: entry index, or a marker)
  *   REF_DELTA base oids           20 × bases
- *   REF_DELTA entry indexes        4 × bases
+ *   REF_DELTA entry indexes        4 × bases    (version 2)
  *
- * Version 1 had no delta bases; such a checkpoint is refused, and the
- * caller writes its pack again.
+ * Version 1 is written: the release before this one reads only version 1.
+ * Version 2 is read, so a checkpoint saved by a later release that writes
+ * it can be resumed here. A version 1 checkpoint does not save delta
+ * bases: the entries it restores have base `UNKNOWN_BASE`.
  */
 
 const MAGIC = [0x46, 0x50, 0x57, 0x43]; // "FPWC"
-const VERSION = 2;
+const WRITTEN_VERSION = 1;
+const READ_VERSIONS = [1, 2];
 const FIXED_BYTES = 4 + 1 + 1 + 4 + 4 + 4 + 8 + 4;
 const FLAG_OFS = 1;
 /** Delta base markers (whole, REF_DELTA, outside base) are at or above this. */
 const MARKERS_FROM = 0xfffffffd;
+
+/** Bytes after the hasher state, per entry and per REF_DELTA base, in `version`. */
+const perEntry = (version: number) => OID_BYTES + 12 + (version >= 2 ? 4 : 0);
+const perRefBase = (version: number) => OID_BYTES + (version >= 2 ? 4 : 0);
 
 export interface WriterCheckpoint {
   readonly objectCount: number;
@@ -49,14 +57,18 @@ export interface WriterCheckpoint {
   readonly refEntries: ArrayLike<number>;
 }
 
+/** Saves the state in version 1; delta bases and REF_DELTA entry indexes are not saved. */
 export function encodeCheckpoint(state: WriterCheckpoint): Uint8Array {
   const { count, refBaseCount, hasherState } = state;
   const length =
-    FIXED_BYTES + hasherState.length + count * (OID_BYTES + 16) + refBaseCount * (OID_BYTES + 4);
+    FIXED_BYTES +
+    hasherState.length +
+    count * perEntry(WRITTEN_VERSION) +
+    refBaseCount * perRefBase(WRITTEN_VERSION);
   const out = new Uint8Array(length);
   const view = new DataView(out.buffer);
   out.set(MAGIC, 0);
-  out[4] = VERSION;
+  out[4] = WRITTEN_VERSION;
   out[5] = state.ofsDelta ? FLAG_OFS : 0;
   view.setUint32(6, state.objectCount);
   view.setUint32(10, count);
@@ -70,10 +82,7 @@ export function encodeCheckpoint(state: WriterCheckpoint): Uint8Array {
   at += count * OID_BYTES;
   for (let i = 0; i < count; i++, at += 8) setUint64(view, at, state.offsets[i] as number);
   for (let i = 0; i < count; i++, at += 4) view.setUint32(at, state.crc32s[i] as number);
-  for (let i = 0; i < count; i++, at += 4) view.setUint32(at, state.bases[i] as number);
   out.set(state.refBases.subarray(0, refBaseCount * OID_BYTES), at);
-  at += refBaseCount * OID_BYTES;
-  for (let i = 0; i < refBaseCount; i++, at += 4) view.setUint32(at, state.refEntries[i] as number);
   return out;
 }
 
@@ -89,7 +98,8 @@ export function decodeCheckpoint(bytes: Uint8Array): DecodedCheckpoint {
   const bad = (why: string) => new PackWriteError("bad-checkpoint", why);
   if (bytes.length < FIXED_BYTES) throw bad("truncated");
   if (MAGIC.some((b, i) => bytes[i] !== b)) throw bad("not a pack writer checkpoint");
-  if (bytes[4] !== VERSION) throw bad(`version ${bytes[4]} is not supported`);
+  const version = bytes[4] as number;
+  if (!READ_VERSIONS.includes(version)) throw bad(`version ${version} is not supported`);
   const flags = bytes[5] as number;
   if ((flags & ~FLAG_OFS) !== 0) throw bad("unknown flags");
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -99,7 +109,7 @@ export function decodeCheckpoint(bytes: Uint8Array): DecodedCheckpoint {
   const offset = getUint64(view, 18);
   const stateLength = view.getUint32(26);
   const expected =
-    FIXED_BYTES + stateLength + count * (OID_BYTES + 16) + refBaseCount * (OID_BYTES + 4);
+    FIXED_BYTES + stateLength + count * perEntry(version) + refBaseCount * perRefBase(version);
   if (bytes.length !== expected) throw bad(`${bytes.length} bytes, expected ${expected}`);
   if (count > objectCount || refBaseCount > count) throw bad("entry counts out of range");
   if (!Number.isSafeInteger(offset) || offset < PACK_HEADER_BYTES) throw bad("bad offset");
@@ -119,8 +129,8 @@ export function decodeCheckpoint(bytes: Uint8Array): DecodedCheckpoint {
   }
   const crc32s = new Uint32Array(count);
   for (let i = 0; i < count; i++, at += 4) crc32s[i] = view.getUint32(at);
-  const bases = new Uint32Array(count);
-  for (let i = 0; i < count; i++, at += 4) {
+  const bases = new Uint32Array(count).fill(UNKNOWN_BASE);
+  for (let i = 0; version >= 2 && i < count; i++, at += 4) {
     const base = view.getUint32(at);
     // An OFS_DELTA's base comes before it; the markers are above every index.
     if (base >= i && base < MARKERS_FROM) throw bad(`entry ${i} has base ${base}`);
@@ -128,8 +138,8 @@ export function decodeCheckpoint(bytes: Uint8Array): DecodedCheckpoint {
   }
   const refBases = bytes.slice(at, at + refBaseCount * OID_BYTES);
   at += refBaseCount * OID_BYTES;
-  const refEntries = new Uint32Array(refBaseCount);
-  for (let i = 0; i < refBaseCount; i++, at += 4) {
+  const refEntries = new Uint32Array(refBaseCount).fill(UNKNOWN_BASE);
+  for (let i = 0; version >= 2 && i < refBaseCount; i++, at += 4) {
     const entry = view.getUint32(at);
     if (entry >= count) throw bad(`REF_DELTA ${i} names entry ${entry}`);
     refEntries[i] = entry;

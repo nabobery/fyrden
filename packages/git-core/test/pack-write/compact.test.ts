@@ -132,18 +132,23 @@ describe("compaction of git-made packs", () => {
 
   it("resumes from checkpoints to the same bytes and .idx", async () => {
     const stored = await storePacks([p1, p2, p3], objects);
-    const reference = await compact(stored);
+    const base = {
+      read: stored.read,
+      zlib,
+      resolveObject: stored.resolveObject,
+      readBytes: 1000,
+      resumable: true,
+    };
+    const reference = memorySink();
+    const whole = await compactPacks(stored.sources, {
+      ...base,
+      sink: reference,
+      memory: budget(),
+    });
     for (const slice of [1, 7, 50]) {
       const parts: Uint8Array[] = [];
       let sink = memorySink();
-      const options = () => ({
-        read: stored.read,
-        sink,
-        zlib,
-        memory: budget(),
-        resolveObject: stored.resolveObject,
-        readBytes: 1000,
-      });
+      const options = () => ({ ...base, sink, memory: budget() });
       let job = await Compaction.start(stored.sources, options());
       while (!(await job.run(slice))) {
         const saved = await job.checkpoint();
@@ -154,25 +159,62 @@ describe("compaction of git-made packs", () => {
       }
       const done = await job.finish();
       parts.push(sink.bytes());
-      expect(hex(concatBytes(parts))).toBe(hex(reference.bytes));
-      expect(hex(done.idx.bytes)).toBe(hex(reference.done.idx.bytes));
+      expect(hex(concatBytes(parts))).toBe(hex(reference.bytes()));
+      expect(hex(done.idx.bytes)).toBe(hex(whole.idx.bytes));
     }
   });
 
-  it("refuses a checkpoint the previous release saved (format 1, another plan)", async () => {
+  it("saves a version 1 checkpoint, with a version 1 writer checkpoint (what the previous release reads)", async () => {
     const stored = await storePacks([p1, p2, p3], objects);
-    const options = () => ({ read: stored.read, sink: memorySink(), zlib, memory: budget() });
+    const job = await Compaction.start(stored.sources, {
+      read: stored.read,
+      sink: memorySink(),
+      zlib,
+      memory: budget(),
+      resumable: true,
+    });
+    await job.run(3);
+    const saved = await job.checkpoint();
+    job.release();
+    // "FPCC", version, source count (2 bytes), 34 bytes per source, then "FPWC" and its version.
+    expect(String.fromCharCode(...saved.subarray(0, 4))).toBe("FPCC");
+    expect(saved[4]).toBe(1);
+    const writerAt = 7 + 3 * 34;
+    expect(String.fromCharCode(...saved.subarray(writerAt, writerAt + 4))).toBe("FPWC");
+    expect(saved[writerAt + 4]).toBe(1);
+  });
+
+  it("does not checkpoint a compaction that keeps stored deltas", async () => {
+    const stored = await storePacks([p1, p2, p3], objects);
+    const job = await Compaction.start(stored.sources, {
+      read: stored.read,
+      sink: memorySink(),
+      zlib,
+      memory: budget(),
+    });
+    expect(job.resumable).toBe(false);
+    await job.run(3);
+    await expect(job.checkpoint()).rejects.toThrow(/not resumable/);
+    job.release();
+  });
+
+  it("refuses a checkpoint in a version it does not read", async () => {
+    const stored = await storePacks([p1, p2, p3], objects);
+    const options = () => ({
+      read: stored.read,
+      sink: memorySink(),
+      zlib,
+      memory: budget(),
+      resumable: true,
+    });
     const job = await Compaction.start(stored.sources, options());
     await job.run(3);
     const saved = await job.checkpoint();
     job.release();
-    // "FPCC", then the format version.
-    expect(saved[4]).toBe(2);
-    const previous = saved.slice();
-    previous[4] = 1;
-    await expect(Compaction.resume(stored.sources, previous, options())).rejects.toMatchObject({
+    saved[4] = 3;
+    await expect(Compaction.resume(stored.sources, saved, options())).rejects.toMatchObject({
       code: "bad-checkpoint",
-      message: expect.stringContaining("version 1"),
+      message: expect.stringContaining("version 3"),
     });
   });
 
@@ -184,6 +226,7 @@ describe("compaction of git-made packs", () => {
       sink: memorySink(),
       zlib,
       memory: budget(),
+      resumable: true,
     });
     await job.run(3);
     const saved = await job.checkpoint();

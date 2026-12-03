@@ -49,7 +49,7 @@ describe("compaction: planning failure", () => {
     const failing: PackRangeRead = async () => {
       throw new Error("R2 unavailable");
     };
-    const options = { sink: memorySink(), zlib, memory: pool, readBytes: 4096 };
+    const options = { sink: memorySink(), zlib, memory: pool, readBytes: 4096, resumable: true };
 
     await expect(Compaction.start(sources, { ...options, read: failing })).rejects.toThrow(
       "R2 unavailable",

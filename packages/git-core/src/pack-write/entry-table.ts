@@ -13,6 +13,11 @@ export const ENTRY_TABLE_BYTES_PER_ENTRY = OID_BYTES + 8 + 4 + 4;
 export const WHOLE_ENTRY = 0xffffffff;
 /** `bases` of a REF_DELTA: its base is found from the REF_DELTA list when the pack is finished. */
 export const REF_DELTA_ENTRY = 0xfffffffe;
+/**
+ * `bases` of an entry restored from a checkpoint that does not save bases
+ * (and the entry index of its REF_DELTA record): the chain check stops there.
+ */
+export const UNKNOWN_BASE = 0xfffffffc;
 const MIN_CAPACITY = 256;
 
 export class EntryTable {

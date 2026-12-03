@@ -43,6 +43,13 @@ import {
  *
  * The pack is leased (kind `maintenance`) while it is written, so the
  * reapers leave it alone until its run is over or has been dead a while.
+ *
+ * Checkpoints are saved only in the format the previous release reads, so
+ * a run survives a rollback. That format's plan keeps a whole copy over a
+ * stored delta; an output kept to one slice keeps stored deltas instead
+ * (its sources hold at most `sliceObjects` entries, and one that still
+ * does not finish in its slice is given up and written again with
+ * checkpoints).
  */
 
 export interface RewriteSpec {
@@ -133,17 +140,22 @@ export async function rewriteSlice(
     let upload: ResumablePackUpload;
     let seq: number;
     let leaseId: string | null = null;
-    const begin = async () => {
+    const begin = async (resumable: boolean) => {
       const output = ResumablePackUpload.begin(git, spec.kind, { partBytes: policy.partBytes });
-      return { upload: output, compaction: await Compaction.start(sources, options(output)) };
+      const started = await Compaction.start(sources, { ...options(output), resumable });
+      return { upload: output, compaction: started };
     };
     if (state === undefined) {
-      ({ upload, compaction } = await begin());
+      // Stored deltas are kept only in an output written in one slice: a
+      // checkpoint is saved in the format the previous release continues,
+      // which keeps whole copies over deltas.
+      const entries = sources.reduce((n, s) => n + s.idx.count, 0);
+      ({ upload, compaction } = await begin(entries > policy.sliceObjects));
       seq = 0;
     } else if (git.registry.get(state.packId)?.state === "discarded") {
-      // A restart (below) whose slice was lost before its cursor was saved.
+      // An output given up (below) to be written again with checkpoints.
       releaseOutputLease(git, state);
-      ({ upload, compaction } = await begin());
+      ({ upload, compaction } = await begin(true));
       seq = 0;
     } else {
       const saved = await getScratch(
@@ -171,7 +183,7 @@ export async function rewriteSlice(
         if (!(error instanceof PackWriteError && error.code === "bad-checkpoint")) throw error;
         await discardOutput(git, state.packId);
         releaseOutputLease(git, state);
-        ({ upload, compaction } = await begin());
+        ({ upload, compaction } = await begin(true));
         seq = 0;
         leaseId = null;
       }
@@ -192,6 +204,15 @@ export async function rewriteSlice(
         counter.calls >= policy.sliceR2Calls
       )
         break;
+    }
+    if (!done && !compaction.resumable) {
+      // Not finished in one slice, and its plan cannot be saved: the output
+      // is given up, and the next slice writes it again with checkpoints.
+      const { state: uploadState } = upload.save();
+      compaction.release();
+      compaction = undefined;
+      await upload.abort();
+      return { done: false, state: { packId: upload.packId, upload: uploadState, seq, leaseId } };
     }
     if (!done) {
       const checkpoint = await compaction.checkpoint();

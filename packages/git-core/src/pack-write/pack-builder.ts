@@ -16,7 +16,7 @@ import type { Hasher, HasherFactory, ResumableHasher } from "../ports/hasher.js"
 import type { MemoryBudget, MemoryReservation } from "../ports/memory-budget.js";
 import type { Zlib } from "../ports/zlib.js";
 import { decodeCheckpoint, encodeCheckpoint } from "./checkpoint.js";
-import { EntryTable, OidList, REF_DELTA_ENTRY, WHOLE_ENTRY } from "./entry-table.js";
+import { EntryTable, OidList, REF_DELTA_ENTRY, UNKNOWN_BASE, WHOLE_ENTRY } from "./entry-table.js";
 import { PackWriteError } from "./errors.js";
 
 /*
@@ -37,7 +37,9 @@ import { PackWriteError } from "./errors.js";
  * REF_DELTA base is in the pack) and hold each object once, so
  * `git index-pack --strict` accepts them. Their delta chains are acyclic
  * and at most `MAX_DELTA_DEPTH` deltas long, so the reader can read every
- * object: `finish` checks that too, whichever writer chose the deltas. The one exception is opt-in:
+ * object: `finish` checks that too, whichever writer chose the deltas (a
+ * writer resumed from a version 1 checkpoint, which does not save delta
+ * bases, checks the chains through the entries written since). The one exception is opt-in:
  * with `externalBases`, a REF_DELTA may name a base outside the pack that
  * the receiver is known to hold (a thin pack, for a fetch client that sent
  * `thin-pack`; gitformat-pack). No delta search is done: deltas appear only
@@ -455,7 +457,9 @@ export class PackBuilder {
   /**
    * Throws for a REF_DELTA base that is neither in the pack nor allowed;
    * returns the allowed ones. Records each REF_DELTA's base entry in the
-   * table (`OUTSIDE_BASE` for a base outside the pack).
+   * table (`OUTSIDE_BASE` for a base outside the pack), unless the
+   * REF_DELTA was restored from a checkpoint that does not say which entry
+   * it is.
    */
   #checkRefBases(idx: PackIdx): Oid[] {
     const bases = this.#refBases;
@@ -464,11 +468,12 @@ export class PackBuilder {
     for (let i = 0; i < bases.count; i++) {
       const p = idx.find(bases.bytes, i * OID_BYTES);
       const entry = bases.entries[i] as number;
+      const known = entry !== UNKNOWN_BASE;
       if (p >= 0) {
-        table.bases[entry] = table.indexAt(idx.offsetAt(p));
+        if (known) table.bases[entry] = table.indexAt(idx.offsetAt(p));
         continue;
       }
-      table.bases[entry] = OUTSIDE_BASE;
+      if (known) table.bases[entry] = OUTSIDE_BASE;
       const oid = oidFromBytes(bases.bytes, i * OID_BYTES);
       if (!this.#externalBases?.has(oid)) {
         throw new PackWriteError(
@@ -514,8 +519,10 @@ export class PackBuilder {
           depth[at] = ON_WALK;
           steps++;
           const next = table.bases[at] as number;
-          if (next === WHOLE_ENTRY || next === OUTSIDE_BASE) {
-            top = (next === WHOLE_ENTRY ? 0 : 1) + steps - 1;
+          // An entry restored without its base counts as whole: the check
+          // covers the chains of the entries written since.
+          if (next === WHOLE_ENTRY || next === UNKNOWN_BASE || next === OUTSIDE_BASE) {
+            top = (next === OUTSIDE_BASE ? 1 : 0) + steps - 1;
             break;
           }
           if (next === REF_DELTA_ENTRY) throw new Error("a REF_DELTA base was not resolved");

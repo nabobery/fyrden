@@ -1,10 +1,20 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { BitSet } from "../../src/graph/bitset.js";
-import type { CompactionSource } from "../../src/pack-write/compact.js";
+import { Compaction, type CompactionSource, compactPacks } from "../../src/pack-write/compact.js";
 import { createGitSandbox, type GitSandbox } from "../../testing/git-cli.js";
 import { gitPackRows } from "../pack/git-oracle.js";
 import { buildPack, gitOid, makeDelta, type PackEntrySpec, text } from "../pack/pack-builder.js";
-import { compact, gitIndexStrict, hex, type Lookup, readerWalk, storePacks } from "./support.js";
+import {
+  budget,
+  compact,
+  gitIndexStrict,
+  hex,
+  type Lookup,
+  memorySink,
+  readerWalk,
+  storePacks,
+  zlib,
+} from "./support.js";
 
 /*
  * Compaction keeps a stored delta when the same object is also stored
@@ -95,6 +105,53 @@ describe("compaction keeps stored deltas", () => {
       expect(s.get(oid.D)).toEqual({ depth: 2, base: oid.X });
     });
   }
+
+  it("keeps the whole copy in a resumable compaction (the copies the previous release keeps)", async () => {
+    const stored = await storePacks([P1, C], objects);
+    const sink = memorySink();
+    const done = await compactPacks(stored.sources, {
+      read: stored.read,
+      sink,
+      zlib,
+      memory: budget(),
+      resolveObject: stored.resolveObject,
+      resumable: true,
+    });
+    const bytes = sink.bytes();
+    expect(hex(done.idx.bytes)).toBe(hex(await gitIndexStrict(empty, bytes)));
+    const s = await shape(empty, bytes);
+    expect(s.get(oid.X)).toEqual({ depth: 0, base: undefined });
+    expect(s.get(oid.B)).toEqual({ depth: 0, base: undefined });
+  });
+
+  it("resumes a version 2 checkpoint keeping stored deltas", async () => {
+    const stored = await storePacks([P1, C], objects);
+    const options = (sink: ReturnType<typeof memorySink>) => ({
+      read: stored.read,
+      sink,
+      zlib,
+      memory: budget(),
+      resolveObject: stored.resolveObject,
+    });
+    const head = memorySink();
+    const first = await Compaction.start(stored.sources, {
+      ...options(head),
+      resumable: true,
+    });
+    const saved = await first.checkpoint();
+    first.release();
+    // Nothing written yet: versions 1 and 2 differ only in their version bytes.
+    const writerAt = 7 + 2 * 34;
+    saved[4] = 2;
+    saved[writerAt + 4] = 2;
+    const sink = memorySink();
+    const job = await Compaction.resume(stored.sources, saved, options(sink));
+    expect(job.resumable).toBe(false);
+    expect(await job.run()).toBe(true);
+    (await job.finish()).release();
+    // The pack header went to the first sink.
+    expect(hex(head.bytes()) + hex(sink.bytes())).toBe(hex((await compact(stored)).bytes));
+  });
 
   it("keeps the whole copy when the delta's base is left out by the keep set", async () => {
     // P1's .idx is in oid order: keep every position but B's.

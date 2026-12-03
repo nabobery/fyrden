@@ -6,8 +6,9 @@ import { budget, memorySink, zlib } from "./support.js";
 /*
  * Every pack the builder finishes has acyclic delta chains of at most 50
  * deltas (the reader's limit), whichever writer copied the deltas: `finish`
- * refuses a pack that breaks either rule, and a resumed writer still sees
- * the deltas written before its checkpoint.
+ * refuses a pack that breaks either rule. A writer resumed from a version
+ * 2 checkpoint still sees the deltas written before it; one resumed from
+ * version 1 (no delta bases) checks the chains written since.
  */
 
 const versions = (n: number) =>
@@ -89,16 +90,23 @@ describe("PackBuilder delta chains", () => {
     builder.release();
   });
 
-  it("counts the deltas written before a checkpoint", async () => {
-    const entries = chain(52);
-    let sink = memorySink();
-    let builder = await PackBuilder.start(52, { sink, zlib, memory: budget() });
+  /** Writes `chain(n)`, checkpointing before entry `at` and resuming from `convert(saved)`. */
+  async function writeChainAcross(
+    n: number,
+    at: number,
+    convert: (saved: Uint8Array) => Uint8Array = (saved) => saved,
+  ) {
+    const entries = chain(n);
+    let builder = await PackBuilder.start(n, { sink: memorySink(), zlib, memory: budget() });
     for (const [i, e] of entries.entries()) {
-      if (i === 30) {
+      if (i === at) {
         const saved = await builder.checkpoint();
         builder.release();
-        sink = memorySink();
-        builder = await PackBuilder.resume(saved, { sink, zlib, memory: budget() });
+        builder = await PackBuilder.resume(convert(saved), {
+          sink: memorySink(),
+          zlib,
+          memory: budget(),
+        });
       }
       if (i === 0) await builder.copyEntry(e);
       else
@@ -107,28 +115,67 @@ describe("PackBuilder delta chains", () => {
           offset: builder.offsetOf(i - 1),
         });
     }
+    return builder;
+  }
+
+  it("saves its checkpoint in version 1, without delta bases (what the previous release reads)", async () => {
+    const builder = await writeChain(3);
+    const saved = await builder.checkpoint();
+    builder.release();
+    const view = new DataView(saved.buffer, saved.byteOffset, saved.byteLength);
+    expect(saved[4]).toBe(1);
+    // Fixed fields (30 bytes), hasher state, then 20 + 8 + 4 bytes per entry and 20 per REF_DELTA base.
+    const count = view.getUint32(10);
+    expect(count).toBe(3);
+    expect(saved.length).toBe(30 + view.getUint32(26) + count * 32 + view.getUint32(14) * 20);
+    const resumed = await PackBuilder.resume(saved, { sink: memorySink(), zlib, memory: budget() });
+    expect(resumed.count).toBe(3);
+    resumed.release();
+  });
+
+  it("checks the chains written after a version 1 checkpoint", async () => {
+    // Entry 0 is restored without its base; entries 1..52 make 52 deltas after it.
+    const builder = await writeChainAcross(53, 1);
     await expect(builder.finish()).rejects.toMatchObject({ code: "delta-chain" });
     builder.release();
   });
 
-  it("refuses a writer checkpoint in the previous format (no delta bases)", async () => {
+  it("counts the deltas written before a version 2 checkpoint", async () => {
+    const builder = await writeChainAcross(52, 30, (saved) => toVersion2(saved, (i) => i - 1));
+    await expect(builder.finish()).rejects.toMatchObject({ code: "delta-chain" });
+    builder.release();
+  });
+
+  it("refuses a writer checkpoint in a version it does not read", async () => {
     const builder = await writeChain(3);
     const saved = await builder.checkpoint();
     builder.release();
-    // Format 2 adds 4 bytes of delta base per entry after the CRC32s; format 1 has none.
-    const view = new DataView(saved.buffer, saved.byteOffset, saved.byteLength);
-    const count = view.getUint32(10);
-    expect(view.getUint32(14)).toBe(0);
-    const basesAt = 30 + view.getUint32(26) + count * (20 + 8 + 4);
-    const v1 = new Uint8Array(saved.length - count * 4);
-    v1.set(saved.subarray(0, basesAt));
-    v1.set(saved.subarray(basesAt + count * 4), basesAt);
-    v1[4] = 1;
+    saved[4] = 3;
     await expect(
-      PackBuilder.resume(v1, { sink: memorySink(), zlib, memory: budget() }),
+      PackBuilder.resume(saved, { sink: memorySink(), zlib, memory: budget() }),
     ).rejects.toMatchObject({
       code: "bad-checkpoint",
-      message: expect.stringContaining("version 1"),
+      message: expect.stringContaining("version 3"),
     });
   });
 });
+
+/**
+ * A version 2 writer checkpoint from a version 1 one with no REF_DELTA
+ * bases: the delta base of entry `i` is `baseOf(i)` (below 0: whole).
+ */
+function toVersion2(saved: Uint8Array, baseOf: (i: number) => number): Uint8Array {
+  const view = new DataView(saved.buffer, saved.byteOffset, saved.byteLength);
+  const count = view.getUint32(10);
+  if (view.getUint32(14) !== 0) throw new Error("only without REF_DELTA bases");
+  const basesAt = 30 + view.getUint32(26) + count * 32;
+  const out = new Uint8Array(saved.length + count * 4);
+  out.set(saved);
+  out[4] = 2;
+  const outView = new DataView(out.buffer);
+  for (let i = 0; i < count; i++) {
+    const base = baseOf(i);
+    outView.setUint32(basesAt + i * 4, base < 0 ? 0xffffffff : base);
+  }
+  return out;
+}

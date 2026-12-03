@@ -210,7 +210,7 @@ describe("repack", () => {
     expect(result.scratch).toBe(0);
   }, 60_000);
 
-  it("starts the pack again when its checkpoint is from the previous release, also after losing that slice", async () => {
+  it("starts the pack again when its checkpoint is in a format it does not read, also after losing that slice", async () => {
     const reference = await splitRepo(true);
     await runJob(reference.stub, "repack");
     const expected = await inRepo(reference.stub, async ({ git }) =>
@@ -228,15 +228,15 @@ describe("repack", () => {
       await runJob(stub, "repack", { max: 1 });
     const first = JSON.parse(await cursor()).rewrite.packId as string;
     // The saved checkpoint: tail length (4), the upload's tail, then the
-    // compaction checkpoint ("FPCC", format version). Version 1 is the
-    // previous release's.
+    // compaction checkpoint ("FPCC", format version). Version 1 is written
+    // (the previous release reads it); version 3 is read by neither.
     await inRepo(stub, async ({ git }) => {
       const listed = await env.GIT.list({ prefix: `net/${git.networkId()}/scratch/` });
       const key = listed.objects.map((o) => o.key).find((k) => /\/rw-/.test(k)) as string;
       const bytes = new Uint8Array(await ((await env.GIT.get(key)) as R2ObjectBody).arrayBuffer());
       const at = 4 + new DataView(bytes.buffer).getUint32(0) + 4;
-      expect(bytes[at]).toBe(2);
-      bytes[at] = 1;
+      expect(bytes[at]).toBe(1);
+      bytes[at] = 3;
       await env.GIT.put(key, bytes);
     });
     // The slice that restarts the pack is evicted before its cursor is
