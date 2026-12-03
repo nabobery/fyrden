@@ -13,13 +13,10 @@ export interface AuthzClass {
   readonly name: string;
   readonly matches: (op: OperationDef) => boolean;
   /**
-   * Where its refusals are tested, with the operations its case table names
-   * when that table is here (the repository file checks its own); or what is
-   * left to test, with the operations it holds today.
+   * Where its refusals are tested, with the operations its cases name when
+   * they are listed here (the repository and instance files check their own).
    */
-  readonly coverage:
-    | { readonly tested: string; readonly caseKeys?: readonly string[] }
-    | { readonly pending: string; readonly ops: readonly string[] };
+  readonly coverage: { readonly tested: string; readonly caseKeys?: readonly string[] };
 }
 
 const resourceOf = (op: OperationDef) =>
@@ -72,9 +69,8 @@ export const AUTHZ_CLASSES: readonly AuthzClass[] = [
     name: "repository collection",
     matches: (op) => resourceOf(op) === "repo" && !op.path.includes("{repo}"),
     coverage: {
-      pending:
-        "a stranger's list or search leaves out a private repository; ids in a body are checked one by one",
-      ops: [
+      tested: "authz.repo-collection-operations.test.ts",
+      caseKeys: [
         "orgs.repos.list",
         "repos.delete_many",
         "repos.list",
@@ -88,9 +84,8 @@ export const AUTHZ_CLASSES: readonly AuthzClass[] = [
     name: "own account",
     matches: (op) => resourceOf(op) === "account" && !onOrg(op) && !namesRepo(op),
     coverage: {
-      pending:
-        "another account's token, agent, grant, key or notification thread named by id is not found",
-      ops: [
+      tested: "authz.own-account-operations.test.ts",
+      caseKeys: [
         "agents.create",
         "agents.disable",
         "agents.get",
@@ -136,9 +131,8 @@ export const AUTHZ_CLASSES: readonly AuthzClass[] = [
     name: "authenticated only",
     matches: (op) => op.permission === AUTHENTICATED,
     coverage: {
-      pending:
-        "a feed digest or sync of a repository the caller cannot read, and issue search results, leave it out",
-      ops: [
+      tested: "authz.authenticated-operations.test.ts",
+      caseKeys: [
         "feed.ack",
         "feed.digest",
         "feed.list",
@@ -174,7 +168,7 @@ export function partition(ops: readonly OperationDef[], classes = AUTHZ_CLASSES)
     if (matched.length > 1) ambiguous.push({ id: op.id, classes: matched });
   }
   const drift = classes.flatMap((c) => {
-    const list = "pending" in c.coverage ? c.coverage.ops : c.coverage.caseKeys;
+    const list = c.coverage.caseKeys;
     if (list === undefined) return [];
     const held = new Set(byClass.get(c.name));
     const listed = new Set(list);
@@ -183,4 +177,11 @@ export function partition(ops: readonly OperationDef[], classes = AUTHZ_CLASSES)
     return unlisted.length + stale.length > 0 ? [{ name: c.name, unlisted, stale }] : [];
   });
   return { unclassified, ambiguous, drift, byClass };
+}
+
+/** The operations the class `name` lists as its cases; throws for a class without a list. */
+export function caseKeysOf(name: string): readonly string[] {
+  const keys = AUTHZ_CLASSES.find((c) => c.name === name)?.coverage.caseKeys;
+  if (keys === undefined) throw new Error(`the class ${name} lists no cases`);
+  return keys;
 }
