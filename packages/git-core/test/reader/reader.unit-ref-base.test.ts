@@ -114,6 +114,9 @@ describe("reader: a thin unit next to a newer pack holding its base as a delta",
         expect(await reader.readHeader(topOid)).toEqual({ type: "blob", size: top.length });
         // The base came from the completion pack, never from the newer pack's delta copy.
         expect(store.calls.some((c) => c.packId === compacted.packId)).toBe(false);
+        // A plain read still follows the view: the unit's lookup is not remembered for it.
+        expect(hex((await reader.readObject(yOid))?.bytes as Uint8Array)).toBe(hex(Y));
+        expect(store.calls.some((c) => c.packId === compacted.packId)).toBe(true);
       } finally {
         reader.release();
       }
@@ -130,10 +133,7 @@ describe("reader: a thin unit next to a newer pack holding its base as a delta",
         expect(await reader.has(yOid)).toBe(true);
         expect(await reader.readHeader(topOid)).toEqual({ type: "blob", size: top.length });
         expect(hex((await reader.readObject(topOid))?.bytes as Uint8Array)).toBe(hex(top));
-        // A plain read still follows the view: the unit's lookup is not remembered for it.
-        store.calls.length = 0;
         expect(hex((await reader.readObject(yOid))?.bytes as Uint8Array)).toBe(hex(Y));
-        expect(store.calls.map((c) => c.packId)).toContain(compacted.packId);
       } finally {
         reader.release();
       }
@@ -161,14 +161,12 @@ describe("reader: a thin unit next to a newer pack holding its base as a delta",
         : [unit(completion, "u1"), unit(thin, "u1")];
       const reader = await open(store, [compacted, ...mates]);
       try {
-        const oids = [yOid, ...idxOids(thin.idx as PackIdx)];
-        const walked = new Map<string, string>();
-        await reader.walk(oids, ({ oid, bytes }) => {
-          walked.set(hex(oid), hex(bytes));
+        // The chain's top alone: other walked objects would warm the delta-base cache.
+        const walked: string[] = [];
+        await reader.walk([topOid], ({ bytes }) => {
+          walked.push(hex(bytes));
         });
-        expect(walked.size).toBe(oids.length);
-        expect(walked.get(hex(topOid))).toBe(hex(top));
-        expect(walked.get(hex(yOid))).toBe(hex(Y));
+        expect(walked).toEqual([hex(top)]);
       } finally {
         reader.release();
       }
