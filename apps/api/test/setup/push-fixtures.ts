@@ -102,10 +102,7 @@ export default function setup(project: TestProject): () => void {
   ]);
   const childBlob = text(["rev-parse", `${childTree}:child.txt`]);
 
-  // History rewritten from scratch: `orphan` has only a.txt (c1's version and a line more),
-  // `orphanChild` adds a file. `pack-objects --shallow --thin` deltas against objects of any
-  // excluded tip, not only of parents (send-pack passing `--shallow` from a shallow repository
-  // is unverified against git's source); the server accepts any base it holds.
+  // `--shallow --thin` lets pack-objects delta `orphan`'s a.txt on c2's, though c2 is no ancestor.
   const orphanBlob = text(["hash-object", "-w", "--stdin"], `${lines}rewritten\n`);
   const orphanTree = text(["mktree"], `100644 blob ${orphanBlob}\ta.txt\n`);
   const orphan = text(["commit-tree", orphanTree, "-m", "history rewritten"]);

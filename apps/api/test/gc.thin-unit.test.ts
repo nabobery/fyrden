@@ -1,8 +1,7 @@
 // A thin pack's deltas name bases that only its completion pack (or an
 // older pack) holds. Collection keeps the two together: when the bases
 // become unreachable while the thin pack's objects stay reachable, every
-// reachable object still reads after the collection. Pushes go through the
-// object's RPC methods with packs git wrote; jobs run explicitly.
+// reachable object still reads after the collection.
 import { env } from "cloudflare:workers";
 import { createClockBlockCache } from "@fyrden/adapters-cloudflare";
 import { createSha1Hasher, hashObject, oidFromHex, oidToHex } from "@fyrden/git-core";
@@ -75,21 +74,19 @@ async function rewritten(pack: string, tip: string, stub?: Stub) {
   expect(await push(stub, pushBody([{ old: ZERO, new: tip, ref: REWRITE }], { pack }))).toEqual(
     ok(REWRITE),
   );
-  // The push was thin: its base was written whole into a completion pack.
   expect((await packStates(stub)).filter((p) => p.state === "live").map((p) => p.kind)).toContain(
     "completion",
   );
   return stub;
 }
 
-/** Drops main, then collects past the reflog's retention. */
+/** Drops main, then collects past the reflog's retention (90 days). */
 async function collectWithoutMain(stub: Stub) {
   await moveRef(stub, MAIN, fx.c2, null);
   await advance(stub, 91 * DAY);
   expect(["done", "scheduled"]).toContain((await runJob(stub, "gc")).state);
 }
 
-/** What the `orphan` commit reaches, by type. */
 const orphanObjects = () => ({
   [fx.orphan]: "commit",
   [fx.orphanTree]: "tree",
@@ -105,7 +102,6 @@ describe("collection of a thin pack's unit", () => {
     const stub = await rewritten(fx.packOrphanThinOnC2, fx.orphan);
     await collectWithoutMain(stub);
     await expectOrphanReadable(stub);
-    // main's history is garbage now, and the unit was rewritten whole.
     expect(await objectsIn(stub, "garbage")).toContain(fx.c2);
     const kinds = (await packStates(stub)).filter((p) => p.state === "live").map((p) => p.kind);
     expect(kinds).toEqual(["gc"]);
@@ -176,7 +172,6 @@ describe("collection of a thin pack's unit", () => {
     await setPolicy(repo.stub);
     await collectWithoutMain(repo.stub);
     await expectOrphanReadable(repo.stub);
-    // main's pack alone left the fork's view.
     const states = (await packStates(repo.stub)).map((p) => [p.kind, p.state]);
     expect(states.sort()).toEqual([
       ["completion", "live"],
@@ -207,4 +202,24 @@ describe("collection of a thin pack's unit", () => {
     expect(await kinds("live")).toEqual(["completion", "receive", "receive"]);
     await expectOrphanReadable(repo.stub);
   });
+
+  // A pull import revives a retained unit pack with its own origin and adopts a missing one as
+  // borrowed: one unit, two origins.
+  it.each(["receive", "completion"])(
+    "keeps a unit with packs of both origins readable (own %s pack)",
+    async (ownKind) => {
+      const owner = await principalWithToken("user", "git");
+      const parent = await createRepo(owner.principalId);
+      await rewritten(fx.packOrphanThinOnC2, fx.orphan, parent.stub);
+      const { repo } = await fork(owner, parent, owner);
+      await setPolicy(repo.stub);
+      await inRepo(repo.stub, ({ git }) => {
+        git.context.storage.sql
+          .exec("UPDATE packs SET origin = 'own' WHERE kind = ? AND unit_id IS NOT NULL", ownKind)
+          .toArray();
+      });
+      await collectWithoutMain(repo.stub);
+      await expectOrphanReadable(repo.stub);
+    },
+  );
 });
