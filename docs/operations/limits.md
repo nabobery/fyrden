@@ -888,7 +888,7 @@ repositories the caller can no longer read, so a page can be short.
 
 | What | Value |
 |---|---|
-| Listing's cursor | `next_cursor` names the last star the page read, shown or not, so a page can be short, even empty, and the listing still moves on. It is sealed with the deployment's webhook key (`WEBHOOKS_KEY`, or `WEBHOOKS_KEY_NEXT` while one is set; with no usable sealing key, a page with more after it answers 503 `keys_unavailable`), bound to the principal, the credential and `per_page`, and good for an hour; any other answers 422 `invalid_cursor`, as does one sealed with a key no longer in the keyring (keep a replaced key in `WEBHOOKS_KEYS_RETIRED` for an hour after it last sealed, or listings in progress start again). At most 175 characters (the input takes 200) |
+| Listing's cursor | `next_cursor` names the last star the page read, shown or not, so a page can be short, even empty, and the listing still moves on. It is sealed with the deployment's webhook key (`WEBHOOKS_KEY`, or `WEBHOOKS_KEY_NEXT` while one is set; with no usable sealing key, a page with more after it answers 503 `keys_unavailable`), bound to the principal, the credential and `per_page`, and good for an hour; any other answers 422 `invalid_cursor`, as does one sealed with a key no longer in the keyring (in a rotation, wait an hour after setting `WEBHOOKS_KEY_NEXT` before it replaces `WEBHOOKS_KEY`, or listings in progress start again). At most 175 characters (the input takes 200) |
 | Cursors issued before they were sealed | A base64url `<time>:<repository id>` cursor still continues from that position in this release; the next release refuses it (remove `parseSeekCursor`'s use in `stars.list`) |
 
 ## Commit signing

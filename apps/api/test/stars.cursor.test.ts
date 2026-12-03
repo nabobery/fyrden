@@ -1,4 +1,3 @@
-// The `GET /user/starred` continuation.
 import { env } from "cloudflare:workers";
 import { uniqueId } from "@fyrden/testing";
 import { describe, expect, it, vi } from "vitest";
