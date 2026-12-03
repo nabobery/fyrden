@@ -30,6 +30,7 @@ export {
 export { type LeaseGrant, type LeaseKind, PackLeases } from "./leases.js";
 export {
   type AcquireOptions,
+  DETACH_FREEZE_HOLDER,
   LOCK_MAINTENANCE,
   LOCK_REF_COMMIT,
   type LockHandle,

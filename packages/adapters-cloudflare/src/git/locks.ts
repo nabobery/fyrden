@@ -19,6 +19,12 @@ import { countRowsWritten, first, type GitStorageContext, run } from "./sql.js";
  */
 export const LOCK_REF_COMMIT = "ref-commit";
 export const LOCK_MAINTENANCE = "maintenance";
+/**
+ * The holder of `ref-commit` while a detach freezes the repository's
+ * writes: commits through the ref store are refused as `frozen` until it
+ * releases the lock or the lock expires.
+ */
+export const DETACH_FREEZE_HOLDER = "detach";
 
 export interface LockHandle {
   readonly name: string;

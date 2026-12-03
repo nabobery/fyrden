@@ -210,6 +210,13 @@ export function pushCommitter(
           };
         case "refused":
           return { ok: false, reason: "refused", message: result.message };
+        case "frozen":
+          return {
+            ok: false,
+            reason: "failed",
+            message:
+              "the repository is detaching from its fork network; try the push again shortly",
+          };
         case "dependency-gone":
           return {
             ok: false,

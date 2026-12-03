@@ -1,4 +1,5 @@
 import {
+  DETACH_FREEZE_HOLDER,
   type Job,
   type JobHandler,
   LOCK_REF_COMMIT,
@@ -569,7 +570,7 @@ class DetachSlice {
   async #swap(job: Job, cursor: DetachCursor): Promise<SliceResult> {
     const { git } = this;
     let lock = cursor.freeze ? git.locks.renew(cursor.freeze, FREEZE_MS) : undefined;
-    lock ??= git.locks.tryAcquire(LOCK_REF_COMMIT, DETACH_JOB_ID, SWAP_LOCK_MS);
+    lock ??= git.locks.tryAcquire(LOCK_REF_COMMIT, DETACH_FREEZE_HOLDER, SWAP_LOCK_MS);
     if (!lock) return { done: false, cursor: encodeJson(cursor), runAfterMs: BUSY_RETRY_MS };
     let keepLock = false;
     try {

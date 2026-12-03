@@ -13,6 +13,7 @@ import {
   type RefUpdate,
   refnameConflicts,
 } from "@fyrden/git-core";
+import { DETACH_FREEZE_HOLDER, LOCK_REF_COMMIT } from "./locks.js";
 import {
   FINISHED_STATES,
   type PackRegistry,
@@ -138,6 +139,8 @@ export interface RepoCommitRequest extends RefCommitRequest {
 export type RepoCommitResult =
   | RefCommitResult
   | { readonly ok: false; readonly reason: "refused"; readonly message: string }
+  /** A detach holds the repository's write freeze: retry once it ends. */
+  | { readonly ok: false; readonly reason: "frozen" }
   | {
       readonly ok: false;
       readonly reason: "upload-not-ready";
@@ -304,14 +307,12 @@ export class SqliteRefStore implements RefStore {
   }
 
   async commit(request: RefCommitRequest): Promise<RefCommitResult> {
-    // Without an upload or hooks, only the port's failure reasons can occur.
+    // Without an upload or hooks, only the port's failure reasons and a freeze can occur.
     const { addPacks, removePacks, refUpdates, expectedVersion } = request;
-    return this.commitSync({
-      addPacks,
-      removePacks,
-      refUpdates,
-      expectedVersion,
-    }) as RefCommitResult;
+    const result = this.commitSync({ addPacks, removePacks, refUpdates, expectedVersion });
+    if (!result.ok && result.reason === "frozen")
+      throw new Error("the repository's writes are frozen for a detach; try again shortly");
+    return result as RefCommitResult;
   }
 
   /**
@@ -322,6 +323,7 @@ export class SqliteRefStore implements RefStore {
     validate(request);
     const { storage } = this.context;
     const outcome = storage.transactionSync(() => {
+      if (this.#frozen()) return { result: { ok: false, reason: "frozen" } as const, written: 0 };
       const version = this.#version();
       if (request.expectedVersion !== version)
         return { result: { ok: false, reason: "version-conflict", version } as const, written: 0 };
@@ -584,6 +586,18 @@ export class SqliteRefStore implements RefStore {
 
   #version(): number {
     return this.state().version;
+  }
+
+  #frozen(): boolean {
+    return (
+      first<{ one: number }>(
+        this.context.storage,
+        "SELECT 1 AS one FROM locks WHERE name = ? AND holder = ? AND expires_at > ?",
+        LOCK_REF_COMMIT,
+        DETACH_FREEZE_HOLDER,
+        this.context.now(),
+      ) !== undefined
+    );
   }
 }
 

@@ -25,6 +25,7 @@ import {
   oidToHex,
   type RefUpdate,
 } from "@fyrden/git-core";
+import { ImportBusy } from "../../network/pull-import.js";
 import { labelOutput, milestoneOutput, pullOutput } from "../../repos/shapes.js";
 import type { CaptureValue } from "../../webhooks/capture.js";
 import { ALL_KINDS, capturable, userOf } from "../../webhooks/captures.js";
@@ -462,6 +463,8 @@ export class RepoPulls {
         moved = true;
       },
     });
+    if (!result.ok && result.reason === "frozen")
+      throw new ImportBusy("the repository's writes are frozen for a detach; try again shortly");
     if (!result.ok)
       throw new Error(`moving pull request ${number}'s head failed: ${result.reason}`);
     return moved;
@@ -618,6 +621,7 @@ export class RepoPulls {
   ):
     | { ok: true; record: PullRecord }
     | { ok: false; code: "version-conflict" }
+    | { ok: false; code: "frozen" }
     | { ok: false; code: "already_exists"; number: number }
     | { ok: false; code: "access_lost" } {
     const existing = this.openBetween(input.headRef, input.baseRef, input.headRepoId ?? null);
@@ -676,6 +680,7 @@ export class RepoPulls {
     });
     if (result.ok) return { ok: true, record: opened as PullRecord };
     if (result.reason === "version-conflict") return { ok: false, code: "version-conflict" };
+    if (result.reason === "frozen") return { ok: false, code: "frozen" };
     if (result.reason === "refused") return { ok: false, code: "access_lost" };
     throw new Error(`opening pull request ${number} failed: ${result.reason}`);
   }
@@ -693,6 +698,7 @@ export class RepoPulls {
   ):
     | { ok: true; record: PullRecord }
     | { ok: false; code: "version-conflict" }
+    | { ok: false; code: "frozen" }
     | { ok: false; code: "already_exists"; number: number }
     | { ok: false; code: Exclude<PullChangeFailure, "already_exists"> | "access_lost" } {
     const current = this.get(number);
@@ -750,10 +756,12 @@ export class RepoPulls {
         onCommitted: ({ now }) => apply(now),
       });
       // Nothing else can move the ref meanwhile: the read and the commit run without an await.
-      if (!result.ok)
+      if (!result.ok) {
+        if (result.reason === "frozen") return { ok: false, code: "frozen" };
         return result.reason === "refused"
           ? { ok: false, code: "access_lost" }
           : { ok: false, code: "version-conflict" };
+      }
     } else {
       this.deps.git.context.storage.transactionSync(() => apply(this.deps.git.context.now()));
     }

@@ -7,8 +7,11 @@ import { env } from "cloudflare:workers";
 import { createClockBlockCache } from "@fyrden/adapters-cloudflare";
 import {
   DEFAULT_JOB_POLICY,
+  DETACH_FREEZE_HOLDER,
   type GitSqlStorage,
   JobQueue,
+  LOCK_REF_COMMIT,
+  type LockHandle,
   packRetireHandler,
   RETIRE_JOB_ID,
   type ReleaseDelivery,
@@ -776,6 +779,70 @@ describe("a base frozen for a transfer", () => {
     await stub.unfreezeTransfer(transferId);
     // Its retry delay is on the object's clock: brought forward for the test.
     await inRepo(stub, (r: RepoDO) => {
+      const now = r.git.context.now();
+      r.git.context.storage.sql.exec("UPDATE revision_imports SET requested_at = ?", now);
+      r.git.context.storage.sql.exec(
+        "UPDATE jobs SET next_run_at = ? WHERE job_id = 'revision-import'",
+        now,
+      );
+    });
+    await runJobs(base.id);
+    expect((await pull()).head.sha).toBe(next);
+  });
+});
+
+describe("a base under a detach's write freeze", () => {
+  const freeze = (r: RepoDO): LockHandle => {
+    const handle = r.git.locks.tryAcquire(LOCK_REF_COMMIT, DETACH_FREEZE_HOLDER, 60 * 60_000);
+    if (!handle) throw new Error("the commit lock is taken");
+    return handle;
+  };
+
+  it("refuses an opening from a fork as busy, opening nothing, and opens once it ends", async () => {
+    const stub = env.REPO.getByName(base.id);
+    await inRepo(stub, (r: RepoDO) => {
+      r.forkPullHooks = {
+        beforePublish: async () => {
+          r.forkPullHooks = {};
+          freeze(r);
+        },
+      };
+    });
+    const refused = await open(contributor, `${contributor.handle}:main`);
+    expect(refused.status).toBe(409);
+    expect(refused.body.code).toBe("busy");
+    expect((await json(api("GET", `${base.path}/pulls/1`, owner.token))).status).toBe(404);
+
+    await inRepo(stub, (r: RepoDO) =>
+      r.git.context.storage.sql.exec("DELETE FROM locks WHERE name = ?", LOCK_REF_COMMIT),
+    );
+    const opened = await open(contributor, `${contributor.handle}:main`);
+    expect(opened.status).toBe(201);
+    expect(opened.body.head_repo_id).toBe(fork.id);
+  });
+
+  it("keeps a revision waiting, its attempts unspent, and takes it once the freeze ends", async () => {
+    await open(contributor, `${contributor.handle}:main`);
+    await runJobs(base.id);
+    const next = await commitOn(contributor, fork.path, "main", [
+      { path: "c.txt", content: "c\n" },
+    ]);
+    const stub = env.REPO.getByName(base.id);
+    await runJobs(fork.id);
+    const held = await inRepo(stub, freeze);
+    for (let i = 0; i < 4; i++) await runJobs(base.id);
+    const waiting = await inRepo(stub, (r: RepoDO) => ({
+      row: r.pullImports.get(1),
+      now: r.git.context.now(),
+    }));
+    // Waiting at publication, not retried at once nor imported again from an earlier step.
+    expect(waiting.row).toMatchObject({ sha: next, attempts: 0, step: "publish" });
+    expect(waiting.row?.requestedAt).toBeGreaterThan(waiting.now);
+    expect((await pull()).head.sha).not.toBe(next);
+
+    await inRepo(stub, (r: RepoDO) => {
+      r.git.locks.release(held);
+      // Its retry delay is on the object's clock: brought forward for the test.
       const now = r.git.context.now();
       r.git.context.storage.sql.exec("UPDATE revision_imports SET requested_at = ?", now);
       r.git.context.storage.sql.exec(
