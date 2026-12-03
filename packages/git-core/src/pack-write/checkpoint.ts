@@ -7,7 +7,7 @@ import { PackWriteError } from "./errors.js";
  * survives an eviction. Layout, big-endian:
  *
  *   "FPWC"                         4  magic
- *   version                        1  (1)
+ *   version                        1  (2)
  *   flags                          1  bit 0: OFS_DELTA allowed
  *   object count                   4
  *   entries written                4
@@ -18,13 +18,20 @@ import { PackWriteError } from "./errors.js";
  *   oids                          20 × entries
  *   offsets                        8 × entries
  *   CRC32s                         4 × entries
+ *   delta bases                    4 × entries  (entry index, or a marker)
  *   REF_DELTA base oids           20 × bases
+ *   REF_DELTA entry indexes        4 × bases
+ *
+ * Version 1 had no delta bases; such a checkpoint is refused, and the
+ * caller writes its pack again.
  */
 
 const MAGIC = [0x46, 0x50, 0x57, 0x43]; // "FPWC"
-const VERSION = 1;
+const VERSION = 2;
 const FIXED_BYTES = 4 + 1 + 1 + 4 + 4 + 4 + 8 + 4;
 const FLAG_OFS = 1;
+/** Delta base markers (whole, REF_DELTA, outside base) are at or above this. */
+const MARKERS_FROM = 0xfffffffd;
 
 export interface WriterCheckpoint {
   readonly objectCount: number;
@@ -36,14 +43,16 @@ export interface WriterCheckpoint {
   readonly oids: Uint8Array;
   readonly offsets: ArrayLike<number>;
   readonly crc32s: ArrayLike<number>;
+  readonly bases: ArrayLike<number>;
   readonly refBaseCount: number;
   readonly refBases: Uint8Array;
+  readonly refEntries: ArrayLike<number>;
 }
 
 export function encodeCheckpoint(state: WriterCheckpoint): Uint8Array {
   const { count, refBaseCount, hasherState } = state;
   const length =
-    FIXED_BYTES + hasherState.length + count * (OID_BYTES + 12) + refBaseCount * OID_BYTES;
+    FIXED_BYTES + hasherState.length + count * (OID_BYTES + 16) + refBaseCount * (OID_BYTES + 4);
   const out = new Uint8Array(length);
   const view = new DataView(out.buffer);
   out.set(MAGIC, 0);
@@ -61,13 +70,18 @@ export function encodeCheckpoint(state: WriterCheckpoint): Uint8Array {
   at += count * OID_BYTES;
   for (let i = 0; i < count; i++, at += 8) setUint64(view, at, state.offsets[i] as number);
   for (let i = 0; i < count; i++, at += 4) view.setUint32(at, state.crc32s[i] as number);
+  for (let i = 0; i < count; i++, at += 4) view.setUint32(at, state.bases[i] as number);
   out.set(state.refBases.subarray(0, refBaseCount * OID_BYTES), at);
+  at += refBaseCount * OID_BYTES;
+  for (let i = 0; i < refBaseCount; i++, at += 4) view.setUint32(at, state.refEntries[i] as number);
   return out;
 }
 
 export interface DecodedCheckpoint extends WriterCheckpoint {
   readonly offsets: Float64Array;
   readonly crc32s: Uint32Array;
+  readonly bases: Uint32Array;
+  readonly refEntries: Uint32Array;
 }
 
 /** Reads a checkpoint; throws `PackWriteError` (`bad-checkpoint`) for anything malformed. */
@@ -84,7 +98,8 @@ export function decodeCheckpoint(bytes: Uint8Array): DecodedCheckpoint {
   const refBaseCount = view.getUint32(14);
   const offset = getUint64(view, 18);
   const stateLength = view.getUint32(26);
-  const expected = FIXED_BYTES + stateLength + count * (OID_BYTES + 12) + refBaseCount * OID_BYTES;
+  const expected =
+    FIXED_BYTES + stateLength + count * (OID_BYTES + 16) + refBaseCount * (OID_BYTES + 4);
   if (bytes.length !== expected) throw bad(`${bytes.length} bytes, expected ${expected}`);
   if (count > objectCount || refBaseCount > count) throw bad("entry counts out of range");
   if (!Number.isSafeInteger(offset) || offset < PACK_HEADER_BYTES) throw bad("bad offset");
@@ -104,7 +119,21 @@ export function decodeCheckpoint(bytes: Uint8Array): DecodedCheckpoint {
   }
   const crc32s = new Uint32Array(count);
   for (let i = 0; i < count; i++, at += 4) crc32s[i] = view.getUint32(at);
+  const bases = new Uint32Array(count);
+  for (let i = 0; i < count; i++, at += 4) {
+    const base = view.getUint32(at);
+    // An OFS_DELTA's base comes before it; the markers are above every index.
+    if (base >= i && base < MARKERS_FROM) throw bad(`entry ${i} has base ${base}`);
+    bases[i] = base;
+  }
   const refBases = bytes.slice(at, at + refBaseCount * OID_BYTES);
+  at += refBaseCount * OID_BYTES;
+  const refEntries = new Uint32Array(refBaseCount);
+  for (let i = 0; i < refBaseCount; i++, at += 4) {
+    const entry = view.getUint32(at);
+    if (entry >= count) throw bad(`REF_DELTA ${i} names entry ${entry}`);
+    refEntries[i] = entry;
+  }
   return {
     objectCount,
     ofsDelta: (flags & FLAG_OFS) !== 0,
@@ -114,8 +143,10 @@ export function decodeCheckpoint(bytes: Uint8Array): DecodedCheckpoint {
     oids,
     offsets,
     crc32s,
+    bases,
     refBaseCount,
     refBases,
+    refEntries,
   };
 }
 
