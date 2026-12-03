@@ -40,7 +40,9 @@ import {
  * 3. Decide: a live pack fully marked is left alone; one with unmarked
  *    objects is split into its reachable objects (into one new `gc` pack)
  *    and its unreachable ones (into one `garbage` pack per run, so a
- *    rescued object's closure is in that pack or in live packs). Objects of
+ *    rescued object's closure is in that pack or in live packs). A pack unit
+ *    (a thin pack and its completion pack) is split whole, as its deltas name
+ *    bases only the unit may hold. Objects of
  *    garbage packs found reachable again are copied into the `gc` pack and
  *    the garbage pack is touched. Borrowed packs are marked (so objects of
  *    own packs reached only through them are found) but never rewritten:
@@ -326,20 +328,24 @@ class GcSlice {
   }
 
   #decide(cursor: GcCursor, bits: readonly BitSet[]): SliceResult {
-    const gcSources: number[] = [];
+    const marked = bits.map((b) => b.count());
+    const units = this.#units(cursor);
+    const split = new Set<number>();
+    cursor.sources.forEach((source, i) => {
+      // Borrowed packs are never rewritten; the swap decides whether they stay in the view.
+      if (source.borrowed || source.garbage) return;
+      // A thin pack's deltas name bases in its completion pack: a unit is split whole.
+      if ((marked[i] as number) < source.count) for (const j of units.get(i) ?? [i]) split.add(j);
+    });
     const splitSources: number[] = [];
+    const gcSources: number[] = [];
     let rewriteObjects = 0;
     cursor.sources.forEach((source, i) => {
-      const marked = (bits[i] as BitSet).count();
-      // Borrowed packs are never rewritten; the swap decides whether they stay in the view.
-      if (source.borrowed) return;
-      if (source.garbage) {
-        if (marked > 0) gcSources.push(i);
-      } else if (marked < source.count) {
-        gcSources.push(i);
-        splitSources.push(i);
-      }
-      if (gcSources.includes(i)) rewriteObjects += source.count;
+      const rescued = source.garbage && !source.borrowed && (marked[i] as number) > 0;
+      if (!split.has(i) && !rescued) return;
+      if (split.has(i)) splitSources.push(i);
+      gcSources.push(i);
+      rewriteObjects += source.count;
     });
     if (rewriteObjects > this.policy.maxRewriteObjects) {
       // Over the budget for one run: leave the packs as they are rather than
@@ -355,8 +361,11 @@ class GcSlice {
         waitingSince: this.git.context.now(),
       });
     }
-    // A live pack nothing reaches is split into garbage alone.
-    const kept = gcSources.filter((i) => (bits[i] as BitSet).count() > 0);
+    // A live pack nothing reaches is split into garbage alone, unless its unit keeps
+    // objects: it stays a source then, for the bases of their deltas.
+    const kept = gcSources.filter((i) =>
+      (units.get(i) ?? [i]).some((j) => (marked[j] as number) > 0),
+    );
     const phase = kept.length > 0 ? "write-gc" : splitSources.length > 0 ? "write-garbage" : "swap";
     return this.#next({
       ...cursor,
@@ -480,6 +489,19 @@ class GcSlice {
         };
       }
     }
+  }
+
+  /** The pack units among the own live sources: each source's index to its unit's indexes. */
+  #units(cursor: GcCursor): Map<number, number[]> {
+    const byUnit = new Map<string, number[]>();
+    cursor.sources.forEach((source, i) => {
+      if (source.garbage || source.borrowed) return;
+      const unitId = this.git.registry.get(source.id)?.unitId;
+      if (unitId) byUnit.set(unitId, [...(byUnit.get(unitId) ?? []), i]);
+    });
+    const units = new Map<number, number[]>();
+    for (const unit of byUnit.values()) for (const i of unit) units.set(i, unit);
+    return units;
   }
 
   /** Whether every source can still be read (a source deleted under the run would make it fail). */
