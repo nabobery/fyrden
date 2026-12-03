@@ -78,7 +78,7 @@ describe("receive-pack through the Worker", () => {
         .sort(),
     );
     expect(kinds).toEqual(["completion", "receive", "receive"]);
-    // Readers see the unit, so the thin pack's bases resolve in its completion pack first.
+    // The views readers open carry each pack's unit id from the registry.
     const units = await inRepo(target.repo.stub, async ({ git }) => {
       const rows = git.registry.inState("live");
       const completion = rows.find((p) => p.kind === "completion");

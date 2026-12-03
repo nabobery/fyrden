@@ -141,12 +141,18 @@ export class ObjectReader {
   readonly #reservation: MemoryReservation;
   readonly #strictCache: boolean;
   readonly #work: ReaderWork | undefined;
-  /** By view index: the other packs of the pack's unit, in view order. */
-  readonly #unitMates: readonly (readonly number[])[];
+  /** By view index: the pack, then the other packs of its unit in view order. */
+  readonly #unitOf: readonly (readonly number[])[];
   /** Where `prefetch` found objects, by hex oid (undefined: in no pack of the view). */
   readonly #located = new Map<string, Location | undefined>();
   /** Where other lookups found objects, by hex oid, oldest first; at most `RECENT_LOCATIONS`. */
   readonly #recent = new Map<string, Location | undefined>();
+  /**
+   * Where REF_DELTA bases were found in their delta's unit, by delta pack
+   * index and hex oid (undefined: not in the unit), oldest first; at most
+   * `RECENT_LOCATIONS`. Kept apart from `#recent`, which follows the view.
+   */
+  readonly #recentInUnit = new Map<string, Location | undefined>();
   #released = false;
   /** Bytes built so far (see `ReaderLimits.maxBuiltBytes`). */
   #built = 0;
@@ -166,7 +172,7 @@ export class ObjectReader {
     this.#reservation = reservation;
     this.#strictCache = options.strictDeltaCache ?? false;
     this.#work = options.work;
-    this.#unitMates = unitMates(options.view);
+    this.#unitOf = unitOf(options.view);
     this.#blocks = new BlockReader(
       options.view.scope,
       options.packStore,
@@ -198,6 +204,7 @@ export class ObjectReader {
     this.#cache.clear();
     this.#located.clear();
     this.#recent.clear();
+    this.#recentInUnit.clear();
     this.#reservation.release();
   }
 
@@ -481,10 +488,7 @@ export class ObjectReader {
     }
   }
 
-  /**
-   * Where a delta's base is: in the same pack (OFS), or by oid (REF) in the
-   * same pack, then the other packs of its unit, then the view.
-   */
+  /** Where a delta's base is: in the same pack (OFS), or by oid (REF, see `#locate`). */
   async #baseOf(at: Location, header: EntryHeader): Promise<Location> {
     if (header.kind === "ofs-delta") return { pack: at.pack, offset: header.baseOffset };
     if (header.kind !== "ref-delta") throw new Error("not a delta");
@@ -500,35 +504,38 @@ export class ObjectReader {
   }
 
   /**
-   * The first pack of the view holding `oid` (trying `prefer` and then the
-   * other packs of its unit first), or undefined. A lookup in view order is
-   * remembered for the reader's later lookups of the same oid.
+   * Where `oid` is, or undefined: in the first pack of the view holding it,
+   * except that a REF_DELTA base (`prefer`, the delta's pack) is first
+   * looked for in the delta's own pack unit. Remembered for the reader's
+   * later lookups of the same oid.
    */
   async #locate(oid: Uint8Array, prefer?: number): Promise<Location | undefined> {
     if (oid.length !== OID_BYTES) throw new RangeError(`an oid has ${OID_BYTES} bytes`);
     const { packs } = this.#view;
-    // A delta's base is looked for in the delta's own unit first, whatever
-    // `prefetch` or an earlier lookup found: another pack's copy may be a
-    // longer delta chain.
-    if (prefer !== undefined) {
-      for (const index of [prefer, ...(this.#unitMates[prefer] ?? [])]) {
-        const found = await this.#lookupIn(index, oid);
-        if (found) return found;
-      }
-    }
     const hex = oidHex(oid);
+    // The unit's own copy, whatever `prefetch` or an earlier lookup found:
+    // another pack's copy may be a longer delta chain.
+    const unit = prefer === undefined ? [] : (this.#unitOf[prefer] ?? [prefer]);
+    if (prefer !== undefined) {
+      const key = `${prefer}:${hex}`;
+      let found: Location | undefined;
+      if (this.#recentInUnit.has(key)) found = this.#recentInUnit.get(key);
+      else {
+        for (let k = 0; k < unit.length && !found; k++) {
+          found = await this.#lookupIn(unit[k] as number, oid);
+        }
+        remember(this.#recentInUnit, key, found);
+      }
+      if (found) return found;
+    }
     if (this.#located.has(hex)) return this.#located.get(hex);
     if (this.#recent.has(hex)) return this.#recent.get(hex);
     let found: Location | undefined;
     for (let index = 0; index < packs.length && !found; index++) {
-      if (index !== prefer) found = await this.#lookupIn(index, oid);
+      if (!unit.includes(index)) found = await this.#lookupIn(index, oid);
     }
     // A header read then a body read (or `has` then a read) look the object up once.
-    if (this.#recent.size >= RECENT_LOCATIONS) {
-      const oldest = this.#recent.keys().next();
-      if (!oldest.done) this.#recent.delete(oldest.value);
-    }
-    this.#recent.set(hex, found);
+    remember(this.#recent, hex, found);
     return found;
   }
 
@@ -563,17 +570,25 @@ function oidHex(oid: Uint8Array): string {
   return hex;
 }
 
-function unitMates(view: RepoView): number[][] {
+function unitOf(view: RepoView): number[][] {
   const units = new Map<string, number[]>();
   view.packs.forEach((pack, index) => {
     if (pack.unitId === undefined) return;
     units.set(pack.unitId, [...(units.get(pack.unitId) ?? []), index]);
   });
-  return view.packs.map((pack, index) =>
-    pack.unitId === undefined
-      ? []
-      : (units.get(pack.unitId) ?? []).filter((mate) => mate !== index),
-  );
+  return view.packs.map((pack, index) => [
+    index,
+    ...(pack.unitId === undefined ? [] : (units.get(pack.unitId) ?? [])).filter((i) => i !== index),
+  ]);
+}
+
+/** Adds to a lookup memo, dropping its oldest entry past `RECENT_LOCATIONS`. */
+function remember(memo: Map<string, Location | undefined>, key: string, at: Location | undefined) {
+  if (memo.size >= RECENT_LOCATIONS) {
+    const oldest = memo.keys().next();
+    if (!oldest.done) memo.delete(oldest.value);
+  }
+  memo.set(key, at);
 }
 
 function tooDeep(limits: ReaderLimits, offset: number): PackError {
