@@ -5,12 +5,15 @@
 // object's RPC methods with packs git wrote; jobs run explicitly.
 import { env } from "cloudflare:workers";
 import { createClockBlockCache } from "@fyrden/adapters-cloudflare";
-import { oidFromHex } from "@fyrden/git-core";
+import { createSha1Hasher, hashObject, oidFromHex, oidToHex } from "@fyrden/git-core";
 import { describe, expect, inject, it } from "vitest";
 import type { RepoDO } from "../src/do/RepoDO.js";
 import { openLiveReader } from "../src/git/live-reader.js";
 import { DAY, moveRef, objectsIn, objectsOf } from "./helpers/gc.js";
+import { createRepo } from "./helpers/git-http.js";
 import { advance, now, packStates, runJob, setPolicy } from "./helpers/maintenance.js";
+import { fork } from "./helpers/network.js";
+import { principalWithToken } from "./helpers/principals.js";
 import { pushBody, reportLines, ZERO } from "./helpers/push-fixtures.js";
 import { inRepo, newRepo } from "./helpers/repo-git.js";
 
@@ -18,6 +21,7 @@ type Stub = DurableObjectStub<RepoDO>;
 
 const fx = inject("pushFixtures");
 const MAIN = "refs/heads/main";
+const sha1 = () => createSha1Hasher({ detectCollisions: false });
 const REWRITE = "refs/heads/rewrite";
 
 async function push(stub: Stub, bytes: Uint8Array) {
@@ -62,8 +66,8 @@ const readAll = (stub: Stub, oids: readonly string[]) =>
   });
 
 /** A repository with c2 on main and `pack` (thin on c2, not its descendant) pushed to `rewrite` at `tip`. */
-async function rewritten(pack: string, tip: string) {
-  const { stub } = await newRepo();
+async function rewritten(pack: string, tip: string, stub?: Stub) {
+  stub ??= (await newRepo()).stub;
   await setPolicy(stub);
   expect(
     await push(stub, pushBody([{ old: ZERO, new: fx.c2, ref: MAIN }], { pack: fx.packC2 })),
@@ -85,15 +89,22 @@ async function collectWithoutMain(stub: Stub) {
   expect(["done", "scheduled"]).toContain((await runJob(stub, "gc")).state);
 }
 
-const readable = (oids: readonly string[]) => Object.fromEntries(oids.map((o) => [o, "blob"]));
+/** What the `orphan` commit reaches, by type. */
+const orphanObjects = () => ({
+  [fx.orphan]: "commit",
+  [fx.orphanTree]: "tree",
+  [fx.orphanBlob]: "blob",
+});
+
+async function expectOrphanReadable(stub: Stub) {
+  expect(await readAll(stub, Object.keys(orphanObjects()))).toEqual(orphanObjects());
+}
 
 describe("collection of a thin pack's unit", () => {
   it("keeps reachable deltas readable when only the completion pack held their base", async () => {
     const stub = await rewritten(fx.packOrphanThinOnC2, fx.orphan);
     await collectWithoutMain(stub);
-    expect(await readAll(stub, [fx.orphanBlob])).toEqual(readable([fx.orphanBlob]));
-    const commit = await readAll(stub, [fx.orphan]);
-    expect(commit[fx.orphan]).toBe("commit");
+    await expectOrphanReadable(stub);
     // main's history is garbage now, and the unit was rewritten whole.
     expect(await objectsIn(stub, "garbage")).toContain(fx.c2);
     const kinds = (await packStates(stub)).filter((p) => p.state === "live").map((p) => p.kind);
@@ -121,7 +132,7 @@ describe("collection of a thin pack's unit", () => {
     expect((await packStates(stub)).map((p) => [p.pack_id, p.state])).toEqual(
       before.map((p) => [p.pack_id, p.state]),
     );
-    expect(await readAll(stub, [fx.orphanBlob])).toEqual(readable([fx.orphanBlob]));
+    await expectOrphanReadable(stub);
   });
 
   it("leaves a unit alone while everything in it is reachable", async () => {
@@ -150,10 +161,50 @@ describe("collection of a thin pack's unit", () => {
     const stub = await rewritten(fx.packOrphanChildThinOnC2, fx.orphanChild);
     await moveRef(stub, REWRITE, fx.orphanChild, fx.orphan);
     await collectWithoutMain(stub);
-    expect(await readAll(stub, [fx.orphanBlob])).toEqual(readable([fx.orphanBlob]));
+    await expectOrphanReadable(stub);
     const garbage = await objectsIn(stub, "garbage");
     expect(garbage).toContain(fx.orphanChild);
     expect(garbage).toContain(fx.c2);
     expect(await objectsIn(stub, "live")).not.toContain(fx.orphanChild);
+  });
+
+  it("keeps a fork's borrowed unit in its view while the unit's deltas are reachable", async () => {
+    const owner = await principalWithToken("user", "git");
+    const parent = await createRepo(owner.principalId);
+    await rewritten(fx.packOrphanThinOnC2, fx.orphan, parent.stub);
+    const { repo } = await fork(owner, parent, owner);
+    await setPolicy(repo.stub);
+    await collectWithoutMain(repo.stub);
+    await expectOrphanReadable(repo.stub);
+    // main's pack alone left the fork's view.
+    const states = (await packStates(repo.stub)).map((p) => [p.kind, p.state]);
+    expect(states.sort()).toEqual([
+      ["completion", "live"],
+      ["receive", "garbage"],
+      ["receive", "live"],
+    ]);
+  });
+
+  it("brings a fork's borrowed unit back whole when its deltas are reached again", async () => {
+    const owner = await principalWithToken("user", "git");
+    const parent = await createRepo(owner.principalId);
+    await rewritten(fx.packOrphanThinOnC2, fx.orphan, parent.stub);
+    const { repo } = await fork(owner, parent, owner);
+    await setPolicy(repo.stub);
+    // Only b.txt (in main's pack, reaching nothing else) stays reachable: the unit leaves the view.
+    const two = oidToHex(await hashObject(sha1, "blob", new TextEncoder().encode("two\n")));
+    await moveRef(repo.stub, "refs/tags/two", null, two);
+    await moveRef(repo.stub, REWRITE, fx.orphan, null);
+    await collectWithoutMain(repo.stub);
+    const kinds = async (state: string) =>
+      (await packStates(repo.stub))
+        .filter((p) => p.state === state)
+        .map((p) => p.kind)
+        .sort();
+    expect(await kinds("garbage")).toEqual(["completion", "receive"]);
+    await moveRef(repo.stub, REWRITE, null, fx.orphan);
+    expect(["done", "scheduled"]).toContain((await runJob(repo.stub, "gc")).state);
+    expect(await kinds("live")).toEqual(["completion", "receive", "receive"]);
+    await expectOrphanReadable(repo.stub);
   });
 });

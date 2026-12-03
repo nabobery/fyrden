@@ -9,6 +9,7 @@ import {
   type PackId,
 } from "@fyrden/git-core";
 import { type GcSwapPlan, gcSwap } from "./gc-swap.js";
+import { sourceUnits } from "./gc-units.js";
 import { newRunId } from "./ids.js";
 import { decodeBitSets, encodeBitSets, MarkSession, markName } from "./mark.js";
 import type { MaintenancePolicy } from "./policy.js";
@@ -46,8 +47,8 @@ import {
  *    garbage packs found reachable again are copied into the `gc` pack and
  *    the garbage pack is touched. Borrowed packs are marked (so objects of
  *    own packs reached only through them are found) but never rewritten:
- *    their bytes are the network's. A borrowed pack nothing reaches leaves
- *    the view as garbage, comes back if something reaches it again, and is
+ *    their bytes are the network's. A borrowed pack nothing reaches (in
+ *    it or in its unit) leaves the view as garbage, comes back if something reaches it again, and is
  *    condemned after the garbage time to live (its claim is then released
  *    to the network, see pack-retire.ts).
  * 4. Write the outputs (resumable, see rewrite.ts).
@@ -329,7 +330,10 @@ class GcSlice {
 
   #decide(cursor: GcCursor, bits: readonly BitSet[]): SliceResult {
     const marked = bits.map((b) => b.count());
-    const units = this.#units(cursor);
+    const units = sourceUnits(this.git, cursor.sources, (i) => {
+      const source = cursor.sources[i] as GcCursor["sources"][number];
+      return !source.garbage && !source.borrowed;
+    });
     const split = new Set<number>();
     cursor.sources.forEach((source, i) => {
       // Borrowed packs are never rewritten; the swap decides whether they stay in the view.
@@ -489,19 +493,6 @@ class GcSlice {
         };
       }
     }
-  }
-
-  /** The pack units among the own live sources: each source's index to its unit's indexes. */
-  #units(cursor: GcCursor): Map<number, number[]> {
-    const byUnit = new Map<string, number[]>();
-    cursor.sources.forEach((source, i) => {
-      if (source.garbage || source.borrowed) return;
-      const unitId = this.git.registry.get(source.id)?.unitId;
-      if (unitId) byUnit.set(unitId, [...(byUnit.get(unitId) ?? []), i]);
-    });
-    const units = new Map<number, number[]>();
-    for (const unit of byUnit.values()) for (const i of unit) units.set(i, unit);
-    return units;
   }
 
   /** Whether every source can still be read (a source deleted under the run would make it fail). */

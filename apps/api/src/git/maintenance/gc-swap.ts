@@ -8,6 +8,7 @@ import {
 import type { Logger } from "@fyrden/adapters-cloudflare/obs";
 import { type BitSet, type Oid, oidFromBytes, type PackId } from "@fyrden/git-core";
 import type { GcCursor, GcHooks } from "./gc-job.js";
+import { sourceUnits } from "./gc-units.js";
 import { decodeBitSets, encodeBitSets, type MarkContext, MarkSession } from "./mark.js";
 import { GC_JOB_ID } from "./schedule.js";
 import { getScratch, LoadedPacks, putScratch } from "./storage.js";
@@ -249,13 +250,17 @@ async function prepare(
   const dropBorrowed: PackId[] = [];
   const rescueBorrowed: PackId[] = [];
   let reflogOnly = false;
+  // A borrowed pack unit stays in the view, or comes back, whole while anything in it is reached.
+  const borrowedUnits = sourceUnits(git, cursor.sources, (i) => !!cursor.sources[i]?.borrowed);
+  const reached = (i: number) =>
+    (borrowedUnits.get(i) ?? [i]).some((j) => (bits[j] as BitSet).count() > 0);
   cursor.sources.forEach((source, i) => {
     const all = bits[i] as BitSet;
     const fromRefs = refs[i] as BitSet;
     if (all.count() > fromRefs.count()) reflogOnly = true;
-    if (source.borrowed && source.garbage && all.count() > 0) {
+    if (source.borrowed && source.garbage && reached(i)) {
       rescueBorrowed.push(source.id);
-    } else if (source.borrowed && !source.garbage && all.count() === 0) {
+    } else if (source.borrowed && !source.garbage && !reached(i)) {
       dropBorrowed.push(source.id);
     } else if (source.garbage) {
       if (all.count() > 0) touch.push(source.id);
