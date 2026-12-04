@@ -155,6 +155,20 @@ describe("manifest", () => {
         error: { code: "not_an_export" },
       });
     expect(parseManifest("{")).toMatchObject({ ok: false, error: { code: "invalid" } });
+    const withRatio = (format: object) =>
+      `${JSON.stringify({ ...valid, format }).slice(0, -1)},"ratio":1.00}`;
+    expect(parseManifest(withRatio({ ...valid.format, major: 2 }))).toMatchObject({
+      ok: false,
+      error: { code: "unsupported_version" },
+    });
+    expect(parseManifest(withRatio({ name: "other" }))).toMatchObject({
+      ok: false,
+      error: { code: "not_an_export" },
+    });
+    expect(parseManifest(withRatio(valid.format))).toMatchObject({
+      ok: false,
+      error: { code: "invalid", message: "a number not written in its shortest form" },
+    });
   });
 
   it("refuses text over its cap before parsing it", () => {
