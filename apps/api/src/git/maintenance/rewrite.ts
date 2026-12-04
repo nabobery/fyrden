@@ -14,6 +14,7 @@ import {
   type CompactionSource,
   type ObjectReader,
   type PackId,
+  PackWriteError,
 } from "@fyrden/git-core";
 import type { MaintenancePolicy } from "./policy.js";
 import {
@@ -21,10 +22,12 @@ import {
   type CallCounter,
   countingStore,
   deleteScratch,
+  discardOutput,
   getScratch,
   LoadedPacks,
   openReader,
   putScratch,
+  unitSiblings,
 } from "./storage.js";
 
 /*
@@ -40,6 +43,13 @@ import {
  *
  * The pack is leased (kind `maintenance`) while it is written, so the
  * reapers leave it alone until its run is over or has been dead a while.
+ *
+ * Checkpoints are saved only in the format the previous release reads, so
+ * a run survives a rollback. That format's plan keeps a whole copy over a
+ * stored delta; an output kept to one slice keeps stored deltas instead
+ * (its sources hold at most `sliceObjects` entries, and one that still
+ * does not finish in its slice is given up for a resumable output, saved
+ * before the slice ends).
  */
 
 export interface RewriteSpec {
@@ -106,14 +116,21 @@ export async function rewriteSlice(
   });
   const zlib = createWorkersZlib();
   let reader: Promise<ObjectReader> | undefined;
+  let siblings: Promise<LoadedPacks> | undefined;
   const options = (sink: ResumablePackUpload): CompactionOptions => ({
     read: countingStore(git, counter).openRange,
     sink,
     zlib,
     memory: git.memory,
-    // Whole objects for deltas whose base is not written, read from the sources.
+    // Whole objects for deltas the output cannot keep, read from the sources
+    // and the other packs of their pack units: a thin pack's deltas resolve
+    // within its unit, which the sources alone may not hold.
     resolveObject: async (oid) => {
-      reader ??= openReader(git, loaded.packs, counter, context.blocks);
+      reader ??= (async () => {
+        siblings = LoadedPacks.load(git, unitSiblings(git, loaded.packs), counter);
+        const extra = (await siblings).packs;
+        return openReader(git, [...loaded.packs, ...extra], counter, context.blocks);
+      })();
       const found = await (await reader).readObject(oid);
       return found && { type: found.type, data: found.bytes };
     },
@@ -122,10 +139,24 @@ export async function rewriteSlice(
   try {
     let upload: ResumablePackUpload;
     let seq: number;
+    let leaseId: string | null = null;
+    const begin = async (resumable: boolean) => {
+      const output = ResumablePackUpload.begin(git, spec.kind, { partBytes: policy.partBytes });
+      const started = await Compaction.start(sources, { ...options(output), resumable });
+      return { upload: output, compaction: started };
+    };
     if (state === undefined) {
-      upload = ResumablePackUpload.begin(git, spec.kind, { partBytes: policy.partBytes });
+      // Stored deltas are kept only in an output written in one slice: a
+      // checkpoint is saved in the format the previous release continues,
+      // which keeps whole copies over deltas.
+      const entries = sources.reduce((n, s) => n + s.idx.count, 0);
+      ({ upload, compaction } = await begin(entries > policy.sliceObjects));
       seq = 0;
-      compaction = await Compaction.start(sources, options(upload));
+    } else if (git.registry.get(state.packId)?.state === "discarded") {
+      // A restart (below) whose slice was lost before its cursor was saved.
+      releaseOutputLease(git, state);
+      ({ upload, compaction } = await begin(true));
+      seq = 0;
     } else {
       const saved = await getScratch(
         git,
@@ -136,11 +167,28 @@ export async function rewriteSlice(
       const { tail, checkpoint } = splitCheckpoint(saved);
       upload = ResumablePackUpload.resume(git, state.upload, tail);
       seq = state.seq;
-      compaction = await Compaction.resume(sources, checkpoint, options(upload));
-      // The cursor has moved past the previous checkpoint: it is not needed again.
-      if (seq > 1) await deleteScratch(git, context.runId, [checkpointName(state.packId, seq - 1)]);
+      leaseId = state.leaseId;
+      try {
+        compaction = await Compaction.resume(sources, checkpoint, options(upload));
+        // The cursor has moved past the previous checkpoint: it is not needed again.
+        if (seq > 1)
+          await deleteScratch(git, context.runId, [checkpointName(state.packId, seq - 1)]);
+      } catch (error) {
+        // A checkpoint this release cannot continue (one saved by a later
+        // release, or by the previous one past a delta this release writes
+        // whole) is refused: the pack is written again from the start. Only
+        // idempotent steps run before the caller saves the new cursor, and
+        // the old checkpoint stays (the run's scratch is deleted with the
+        // run), so a slice lost here restarts the same way.
+        if (!(error instanceof PackWriteError && error.code === "bad-checkpoint")) throw error;
+        await discardOutput(git, state.packId);
+        releaseOutputLease(git, state);
+        ({ upload, compaction } = await begin(true));
+        seq = 0;
+        leaseId = null;
+      }
     }
-    const leaseId = holdLease(context, upload.packId, state?.leaseId ?? null);
+    leaseId = holdLease(context, upload.packId, leaseId);
     const startBytes = upload.bytes;
     let done = false;
     let copied = 0;
@@ -158,7 +206,23 @@ export async function rewriteSlice(
         break;
     }
     if (!done) {
-      const checkpoint = await compaction.checkpoint();
+      let checkpoint: Uint8Array;
+      if (compaction.resumable) checkpoint = await compaction.checkpoint();
+      else {
+        // Not finished in one slice, and its plan cannot be saved: the
+        // output is given up for a resumable one with nothing copied, so
+        // the cursor names a checkpoint either release reads. The next
+        // slice plans it: this one has spent its budget.
+        const replacement = ResumablePackUpload.begin(git, spec.kind, {
+          partBytes: policy.partBytes,
+        });
+        checkpoint = await compaction.restartCheckpoint(replacement);
+        await upload.abort();
+        releaseOutputLease(git, { leaseId });
+        upload = replacement;
+        seq = 0;
+        leaseId = holdLease(context, upload.packId, null);
+      }
       compaction.release();
       compaction = undefined;
       const { state: uploadState, tail } = upload.save();
@@ -211,6 +275,7 @@ export async function rewriteSlice(
     compaction?.release();
     partReservation.release();
     if (reader) void reader.then((r) => r.release()).catch(() => {});
+    if (siblings) void siblings.then((p) => p.release()).catch(() => {});
     loaded.release();
   }
 }

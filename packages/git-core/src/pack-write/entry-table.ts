@@ -3,12 +3,21 @@ import type { MemoryBudget, MemoryReservation } from "../ports/memory-budget.js"
 
 /*
  * The entries written so far, in pack order, as flat typed arrays (what the
- * `.idx` writer takes and what a checkpoint saves): 20-byte oid, offset and
- * CRC32 per entry, 32 bytes in all. Every byte is reserved from the memory
- * budget before it is allocated.
+ * `.idx` writer takes and what a checkpoint saves): 20-byte oid, offset,
+ * CRC32 and delta base per entry, 36 bytes in all. Every byte is reserved
+ * from the memory budget before it is allocated.
  */
 
-export const ENTRY_TABLE_BYTES_PER_ENTRY = OID_BYTES + 8 + 4;
+export const ENTRY_TABLE_BYTES_PER_ENTRY = OID_BYTES + 8 + 4 + 4;
+/** `bases` of a whole entry. */
+export const WHOLE_ENTRY = 0xffffffff;
+/** `bases` of a REF_DELTA: its base is found from the REF_DELTA list when the pack is finished. */
+export const REF_DELTA_ENTRY = 0xfffffffe;
+/**
+ * `bases` of an entry restored from a checkpoint that does not save bases
+ * (and the entry index of its REF_DELTA record): the chain check stops there.
+ */
+export const UNKNOWN_BASE = 0xfffffffc;
 const MIN_CAPACITY = 256;
 
 export class EntryTable {
@@ -20,6 +29,8 @@ export class EntryTable {
   oids = new Uint8Array(0);
   offsets = new Float64Array(0);
   crc32s = new Uint32Array(0);
+  /** Per entry: the index of its OFS_DELTA base entry, `WHOLE_ENTRY` or `REF_DELTA_ENTRY`. */
+  bases = new Uint32Array(0);
 
   /** The table never grows past `maxCount` entries (the pack's object count). */
   constructor(memory: MemoryBudget, maxCount: number) {
@@ -27,12 +38,27 @@ export class EntryTable {
     this.#maxCount = maxCount;
   }
 
-  async add(oid: Uint8Array, offset: number, crc: number): Promise<void> {
+  async add(oid: Uint8Array, offset: number, crc: number, base: number): Promise<void> {
     if (this.count === this.#capacity) await this.#grow(this.count + 1);
     const i = this.count++;
     this.oids.set(oid.subarray(0, OID_BYTES), i * OID_BYTES);
     this.offsets[i] = offset;
     this.crc32s[i] = crc;
+    this.bases[i] = base;
+  }
+
+  /** The index of the entry at `offset`, or -1 (offsets increase in pack order). */
+  indexAt(offset: number): number {
+    let lo = 0;
+    let hi = this.count - 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >>> 1;
+      const at = this.offsets[mid] as number;
+      if (at === offset) return mid;
+      if (at < offset) lo = mid + 1;
+      else hi = mid - 1;
+    }
+    return -1;
   }
 
   /** Makes room for `count` entries at once (restoring a checkpoint). */
@@ -57,39 +83,47 @@ export class EntryTable {
     offsets.set(this.offsets);
     const crc32s = new Uint32Array(capacity);
     crc32s.set(this.crc32s);
+    const bases = new Uint32Array(capacity);
+    bases.set(this.bases);
     this.oids = oids;
     this.offsets = offsets;
     this.crc32s = crc32s;
+    this.bases = bases;
     this.#reservation?.release();
     this.#reservation = reservation;
     this.#capacity = capacity;
   }
 }
 
-/** A growable list of 20-byte oids (the bases of REF_DELTA entries written). */
+/** The REF_DELTA entries written: each one's base oid (20 bytes) and entry index (4 bytes). */
 export class OidList {
   readonly #memory: MemoryBudget;
   #reservation: MemoryReservation | undefined;
   count = 0;
   bytes = new Uint8Array(0);
+  entries = new Uint32Array(0);
 
   constructor(memory: MemoryBudget) {
     this.#memory = memory;
   }
 
-  async add(oid: Uint8Array): Promise<void> {
+  async add(oid: Uint8Array, entry: number): Promise<void> {
     await this.ensure(this.count + 1);
     this.bytes.set(oid.subarray(0, OID_BYTES), this.count * OID_BYTES);
+    this.entries[this.count] = entry;
     this.count++;
   }
 
   async ensure(count: number): Promise<void> {
-    if (count * OID_BYTES <= this.bytes.length) return;
+    if (count <= this.entries.length) return;
     const slots = Math.max(count, this.count * 2, MIN_CAPACITY);
-    const reservation = await this.#memory.reserve(slots * OID_BYTES);
+    const reservation = await this.#memory.reserve(slots * (OID_BYTES + 4));
     const next = new Uint8Array(slots * OID_BYTES);
     next.set(this.bytes);
+    const entries = new Uint32Array(slots);
+    entries.set(this.entries);
     this.bytes = next;
+    this.entries = entries;
     this.#reservation?.release();
     this.#reservation = reservation;
   }

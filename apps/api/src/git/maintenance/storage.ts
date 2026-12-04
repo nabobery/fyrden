@@ -74,6 +74,22 @@ export class LoadedPacks {
   }
 }
 
+/** The live packs that share a pack unit with one of `packs` and are not among them. */
+export function unitSiblings(git: RepoGitStorage, packs: readonly LoadedPack[]): PackId[] {
+  const seen = new Set<string>(packs.map((p) => p.packId));
+  const siblings: PackId[] = [];
+  for (const pack of packs) {
+    const row = pack.unitId === null ? undefined : git.registry.get(pack.packId);
+    if (!row) continue;
+    for (const sibling of git.registry.unitOf(row)) {
+      if (seen.has(sibling.packId) || sibling.state !== "live" || sibling.bytes === null) continue;
+      seen.add(sibling.packId);
+      siblings.push(sibling.packId);
+    }
+  }
+  return siblings;
+}
+
 /** A pack store whose range reads are counted. */
 export function countingStore(
   git: RepoGitStorage,

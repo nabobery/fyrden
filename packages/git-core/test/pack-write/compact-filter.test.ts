@@ -194,6 +194,7 @@ describe("compaction with keep sets", () => {
       memory: budget(),
       resolveObject: stored.resolveObject,
       readBytes: 1000,
+      resumable: true,
     });
     const whole = await compactPacks(sources, options(reference));
     const parts: Uint8Array[] = [];
