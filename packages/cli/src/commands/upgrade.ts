@@ -110,7 +110,7 @@ async function refuseWranglerEnvironment(
       `${where} sets ${variable}, which makes wrangler or the web build pick another Worker than the one checked: unset it`,
     );
   for (const variable of TARGET_VARIABLES)
-    if (env[variable]) throw refuse("the environment", variable);
+    if (env[variable] !== undefined) throw refuse("the environment", variable);
   for (const dir of WRANGLER_DIRS) {
     const names = await readdir(join(repoRoot, dir)).catch((error: { code?: string }) => {
       if (error.code === "ENOENT") return [];

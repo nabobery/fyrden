@@ -487,6 +487,15 @@ describe("fyrden upgrade", () => {
     expect(fake.calls).toEqual([]);
   });
 
+  it("refuses wrangler's CI override when it is set but empty", async () => {
+    const fake = await deployed();
+    const { d } = upgradeDeps(fake, healthz(200, apiHealth(200)).fetcher, {
+      env: { WRANGLER_CI_OVERRIDE_NAME: "" },
+    });
+    await expect(upgrade(d)).rejects.toThrow(/WRANGLER_CI_OVERRIDE_NAME/);
+    expect(fake.calls).toEqual([]);
+  });
+
   it("refuses a Worker name that wrangler's CI override would deploy to instead", async () => {
     const fake = await deployed();
     const { d } = upgradeDeps(fake, healthz(200, apiHealth(200)).fetcher, {
