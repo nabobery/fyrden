@@ -96,7 +96,12 @@ import {
 } from "../git/push/repo-push.js";
 import { internalCallLimit, jobPolicy } from "../invocation-calls.js";
 import { ClaimReleases } from "../network/claim-releases.js";
-import type { DetachHooks } from "../network/detach.js";
+import {
+  type BeginDetachResult,
+  DETACH_LIMITS,
+  type DetachHooks,
+  type DetachLimits,
+} from "../network/detach.js";
 import {
   collectLater,
   IMPORT_POLICY,
@@ -4625,6 +4630,9 @@ export class RepoDO extends MigratingDO {
 
   detachHooks: DetachHooks = {};
 
+  /** The largest repository a detach starts for. Tests may replace it. */
+  detachLimits: DetachLimits = DETACH_LIMITS;
+
   /** Hooks into a generation from a template. For tests. */
   generationHooks: { beforeWrite?: () => Promise<void> } = {};
 
@@ -5554,14 +5562,23 @@ export class RepoDO extends MigratingDO {
     return this.#network().registeredPacks(packIds);
   }
 
-  /** Starts a detach into `newNetworkId` (the network object calls this); it runs in the alarm. */
-  async beginDetach(newNetworkId: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  /**
+   * Starts a detach into `newNetworkId` (the network object calls this); it
+   * runs in the alarm. Refused (`too_large`) before anything changes when
+   * the repository is over `detachLimits`, or has more objects than a rewrite may scan.
+   */
+  async beginDetach(newNetworkId: string): Promise<BeginDetachResult> {
     // Refused, not thrown: the network undoes its own step for an answer.
     try {
       await this.#epochFirst();
     } catch {
       return { ok: false, error: "the repository's restore generation could not be read" };
     }
+    const tooLarge = this.#network().detachTooLarge({
+      ...this.detachLimits,
+      objects: Math.min(this.detachLimits.objects, this.maintenance.maxRewriteObjects),
+    });
+    if (tooLarge) return tooLarge;
     const now = this.git.context.now();
     // The one it leaves too (an object older than the history has no record of it).
     if (this.#hasGitStorage()) recordNetwork(this.ctx.storage, this.git.networkId(), now);

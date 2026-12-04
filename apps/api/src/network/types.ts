@@ -77,6 +77,7 @@ export type NetworkFailure = {
     | "parent_detaching"
     | "export_failed"
     | "not_found"
-    | "bad_state";
+    | "bad_state"
+    | "too_large";
   readonly error: string;
 };

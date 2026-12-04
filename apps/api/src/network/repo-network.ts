@@ -3,7 +3,14 @@ import type { Logger } from "@fyrden/adapters-cloudflare/obs";
 import type { BlockCache, Oid } from "@fyrden/git-core";
 import type { MaintenancePolicy } from "../git/maintenance/policy.js";
 import type { RewriteOutcome } from "../git/maintenance/rewrite.js";
-import { beginDetach, type DetachHooks, detachHandler } from "./detach.js";
+import {
+  type BeginDetachResult,
+  beginDetach,
+  type DetachHooks,
+  type DetachLimits,
+  detachHandler,
+  detachTooLarge,
+} from "./detach.js";
 import {
   commitPage,
   condemnShared,
@@ -164,7 +171,11 @@ export class RepoNetwork {
     return registeredPacks(this.#git, packIds);
   }
 
-  beginDetach(newNetworkId: string): { ok: true } | { ok: false; error: string } {
+  detachTooLarge(limits: DetachLimits): BeginDetachResult | undefined {
+    return detachTooLarge(this.#git, limits);
+  }
+
+  beginDetach(newNetworkId: string): BeginDetachResult {
     return beginDetach(this.#git, newNetworkId);
   }
 
