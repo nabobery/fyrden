@@ -1,0 +1,294 @@
+# Monitoring a deployment
+
+Fyrden itself sends no notifications on either plan. On Workers Free it
+writes no alert lines either. What an operator can watch:
+
+- **`GET /healthz` on `fyrden-api`**, polled by an external monitor. A
+  deployment whose effects or deletions are late still answers 200, so only
+  a monitor that reads the body catches it.
+- **Alert log lines**, on Workers Paid only. Each one marks a `fyrden-api`
+  invocation that ended as `exception`, `exceededCpu`, `exceededMemory` or
+  `canceled`, or that recorded an exception. An HTTP 5xx answer alone, such
+  as a `/healthz` 503, writes none.
+- **Workers Issues**, an optional Cloudflare feature for the whole account:
+  it records uncaught exceptions and 5xx answers, and can notify you.
+- **Workers Logs and traces** of both Workers.
+- **Workers Analytics Engine metrics** ([Metrics](metrics.md)).
+
+## `GET /healthz`
+
+The route is unauthenticated and answers with `Cache-Control: no-store`
+(`apps/api/src/app.ts`). Each call that the rate limit admits runs five
+checks (`checkHealth` in `apps/api/src/health.ts`):
+
+| Check | What it does | Counts toward `ok` and the status code |
+|---|---|---|
+| `checks.d1` | Reads `SELECT 1` from the directory database | Yes |
+| `checks.durableObject` | Writes a value to a Durable Object's storage and reads it back | Yes |
+| `checks.r2` | Puts, gets and deletes one object in `fyrden-assets` | Yes |
+| `checks.effects` | Effects of every sink together: webhook deliveries, activity feed entries and references between repositories (`apps/api/src/effects/sinks.ts`). How long the oldest pending one has been due (`overdueS`, in seconds), and whether one failed for good in the last hour (`failed`) | No |
+| `checks.deletions` | User deletions: whether one is `blocked` on an organization it solely owns, whether one's last run is `failing`, and how long the longest due one has waited (`overdueS`) | No |
+
+Each check also reports `ms`, its duration. A check that threw reports
+`ok: false`, `ms` and `error`, the error's name, and leaves out `overdueS`,
+`failed`, `blocked` and `failing`. The answer also carries `release` (see
+[Upgrading a deployment](upgrades.md)), `readModel` and `requestId`.
+
+| Status | Meaning |
+|---|---|
+| 200 | D1, the Durable Object and R2 work. Effects and deletions may still be late: read their checks |
+| 503 | At least one of D1, the Durable Object or R2 failed |
+| 429 | The health check's rate limit refused the call. It ran no checks, so the answer says nothing about health. The body has `ok: false`, `error: "rate_limited"`, `release` and `readModel` |
+| 500 | The health check itself failed before it could report (the app's error handler in `apps/api/src/app.ts`). The body is a problem document (`application/problem+json`, `code: "internal_error"`) with no `checks` |
+
+Treat a 500, and any answer without `checks` other than a 429, as a failed
+probe.
+
+### Effects and deletions
+
+The top-level `ok` and the status code leave effects and deletions out: the
+API serves without them, so their failures make the deployment degraded,
+not down (`HealthReport` in `packages/api-contract/src/rpc.ts`). A monitor
+must read `checks.effects.ok` and `checks.deletions.ok` itself. Use the
+`ok` flags as the alert condition, and the other fields as the reason: the
+fields are absent when the check itself failed.
+
+`checks.effects.ok` is false when any of these holds (`checkEffects`). Its
+queries do not filter by sink, so one late or failed effect of any sink
+counts:
+
+- the oldest pending effect has been due for more than 15 minutes
+  (`EFFECTS_OVERDUE_MS`);
+- an effect failed for good in the last hour (`EFFECTS_FAILED_MS`). An
+  effect ended because its source repository went does not count;
+- the check's query failed.
+
+`checks.deletions.ok` is false when any of these holds (`checkDeletions`):
+
+- a user deletion is blocked on an organization the user solely owns, until
+  an administrator gives it another owner ([Limits](limits.md), User
+  deletion);
+- a deletion's last run failed;
+- a due deletion that no run holds has waited for more than an hour
+  (`DELETIONS_OVERDUE_MS`);
+- the check's query failed.
+
+All three thresholds are marked Proposed in `apps/api/src/health.ts`.
+
+`failed` clears itself an hour after the failure. Poll well inside that
+hour, or a failed effect can come and go between two polls.
+
+### The rate limit
+
+Every caller of the health check takes from one rate-limit key, `healthz`,
+on the `RATE_LIMIT_HEALTHZ` binding: 10 calls per 60 seconds
+(`apps/api/wrangler.jsonc`, `deepHealth` in `apps/api/src/health.ts`). The
+callers are your monitor, `fyrden-web`'s `/healthz`, `fyrden upgrade`,
+which reads `release` from it, and `fyrden deploy`, which reads `readModel`
+(`packages/cli/src/commands/upgrade.ts`, `deploy.ts`).
+
+Cloudflare counts a rate limit separately in each Cloudflare location, and
+only approximately: calls can pass the limit before the counts catch up
+(verified:
+[Rate Limiting](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/),
+read 2026-12-04). So the limit does not cap probes from a monitor that
+checks from several regions.
+
+Keep to one monitor that polls once a minute or less often. That leaves the
+limit for upgrades and for a person checking by hand. A single 429 means
+no answer this time: try again at the next interval. The route is
+unauthenticated, so anyone can keep the key spent. Treat 429s that last for
+several intervals as unknown health, and alert on them.
+
+### What to poll
+
+Poll `fyrden-api`'s `/healthz`. `fyrden-web` also has a `/healthz`
+(`apps/web/app/routes/healthz.ts`). It returns the same checks through the
+service binding, plus `binding: "ok"`. When the call to the API fails, it
+answers 503 with `ok: false`, `binding: "failed"` and `error`, and no
+`checks`: treat that as a failed probe. Its answers carry no `release`, its
+429 carries no `readModel`, and it sets no `Cache-Control` header. It takes
+from the same rate-limit key as the API's. Poll it instead of the API's
+only if you want the binding checked, never both.
+
+A check with `curl` and `jq`, which exits 0 when healthy, 1 when not, and 2
+when rate limited. `API` is `fyrden-api`'s origin:
+
+```sh
+#!/bin/sh
+body=$(mktemp) || exit 1
+trap 'rm -f "$body"' EXIT
+status=$(curl -sS --max-time 10 -o "$body" -w '%{http_code}' "$API/healthz") || exit 1
+case "$status" in
+  200)
+    jq -es 'length == 1 and (.[0] | .ok == true and .checks.effects.ok == true
+      and .checks.deletions.ok == true)' "$body" > /dev/null || exit 1
+    ;;
+  429) exit 2 ;;
+  *) exit 1 ;;
+esac
+```
+
+A 503 fails whatever its body says. A 200 passes only when its body is a
+single JSON document whose three `ok` flags are all `true`. A transport
+failure or any other status fails.
+
+A cache rule on a custom domain can still cache `/healthz`: an Edge TTL of
+"Ignore cache-control header and use this TTL" caches responses whatever
+their `Cache-Control` (verified:
+[Cache Rules settings](https://developers.cloudflare.com/cache/how-to/cache-rules/settings/),
+read 2026-12-05). Exclude `/healthz` from every cache rule
+([Upgrading a deployment](upgrades.md), Caches).
+
+### What polling costs
+
+This section covers the probe's direct operations. A probe that succeeds
+makes, in the account's usage (`checkHealth`):
+
+- one Worker request, which the API's request middleware also counts as an
+  `http.request` metric (`apps/api/src/middleware/obs.ts`);
+- one Durable Object request (`RepoDO.healthProbe`), with one row written
+  and one read;
+- in R2, a put (Class A), a get (Class B) and a delete (free). When the put
+  fails, the get and the delete are skipped;
+- four D1 statements: `SELECT 1` on the directory, two on the read model
+  for `checks.effects`, and one on the directory for `checks.deletions`;
+- cost-counter points in Workers Analytics Engine ([Metrics](metrics.md),
+  Cost counters).
+
+D1 bills rows read and written, not statements (verified:
+[Workers pricing](https://developers.cloudflare.com/workers/platform/pricing/),
+read 2026-12-04). The effects statements each read one row through an
+index (`health.ts`). The deletions statement reads the unfinished deletion
+jobs, so its rows read grow with the jobs waiting.
+
+A refused call (429) skips every probe operation. Its Worker request still
+counts, and the request middleware still records its `http.request` point.
+
+Each call also produces observability data that the table below leaves out:
+its log lines and, for about one call in ten, a trace, which count toward
+log and trace ingestion and storage ([Logs and traces](#logs-and-traces)).
+On Workers Paid, `fyrden-web`'s Tail Worker also runs for each `fyrden-api`
+invocation, billed by CPU time (verified:
+[Tail Workers](https://developers.cloudflare.com/workers/observability/logs/tail-workers/),
+read 2026-12-05).
+
+A month of 30 days has 2,592,000 seconds, so a monitor that polls every
+*N* seconds makes 2,592,000 / *N* calls a month. The costs below are
+unrounded estimates, proportional to the calls:
+
+| Interval | Calls a month | Share of the Class A free tier | Class A cost once the free tier is spent | Class B cost once the free tier is spent |
+|---|---|---|---|---|
+| 60 s | 43,200 | 4.3% | $0.19 | $0.016 |
+| 300 s | 8,640 | 0.9% | $0.039 | $0.003 |
+
+R2 prices (verified:
+[R2 pricing](https://developers.cloudflare.com/r2/pricing/), read
+2026-12-04): 1 million Class A and 10 million Class B operations a month
+free, then $4.50 per million Class A and $0.36 per million Class B, on
+Standard storage. The free tier is the account's, shared with every other
+use of R2: pushes, clones, CI logs and the rest.
+
+R2 rounds usage up to the next billing unit: one million and one operations
+are billed as two million (verified, same page, read 2026-12-05). So polling
+that takes the account past the free million Class A operations in a month
+costs a whole unit, about $4.50, however few operations it adds.
+
+On Workers Free, the daily allowances are 100,000 Worker requests,
+100,000 Durable Object requests and 100,000 Durable Object rows written
+(verified:
+[Workers pricing](https://developers.cloudflare.com/workers/platform/pricing/),
+read 2026-12-04). Polling once a minute uses 1,440 of each a day, about
+1.4%.
+
+## Alert log lines (Workers Paid)
+
+On Workers Paid, `fyrden-web` is `fyrden-api`'s Tail Worker
+(`tail_consumers` in `apps/api/wrangler.jsonc`). Its `tail` handler
+(`apps/web/workers/tail.ts`) writes a `warn` line with message `alert` to
+`fyrden-web`'s logs for each `fyrden-api` invocation whose outcome is
+`exception`, `exceededCpu`, `exceededMemory` or `canceled`, or that recorded
+an exception (`reportTailAlerts` in
+`packages/adapters-cloudflare/src/obs/alerts.ts`). An invocation that
+answers with an HTTP 5xx and throws nothing, such as a `/healthz` 503, writes
+no alert line.
+
+```json
+{"level":"warn","msg":"alert","alert":"worker_error","script":"fyrden-api","outcome":"exception","exceptions":["TypeError"]}
+```
+
+`alert` is `cpu_limit` for `exceededCpu` and `worker_error` otherwise.
+`exceptions` lists exception names only. To find the lines, query
+`fyrden-web`'s Workers Logs for `msg` `alert`. Fyrden writes each line as a
+JSON string. Cloudflare's examples show fields extracted from logged
+objects, so whether `msg` is a queryable field for these lines is
+unverified
+([Workers Logs](https://developers.cloudflare.com/workers/observability/logs/workers-logs/#logging-structured-json-objects),
+read 2026-12-05). A text search for `"msg":"alert"` does not depend on it.
+
+Fyrden sets no thresholds on these lines and sends no notification
+(`alerts.ts`: "Alert metrics and thresholds are not built yet").
+Cloudflare documents alerts on Workers Logs queries
+([Workers Logs](https://developers.cloudflare.com/workers/observability/logs/workers-logs/#alert-on-application-events),
+read 2026-12-04). Whether they are available on each plan, and how they
+match these lines, is unverified.
+
+Tail Workers are available on the Workers Paid and Enterprise plans
+(verified:
+[Tail Workers](https://developers.cloudflare.com/workers/observability/logs/tail-workers/),
+read 2026-12-05). On Workers Free, `fyrden deploy` removes `tail_consumers`
+before deploying (`PAID_ONLY_KEYS` in `packages/cli/src/commands/deploy.ts`),
+so a Free deployment writes no alert lines.
+
+## Workers Issues (optional)
+
+Cloudflare's Workers Issues records each uncaught exception, failed
+invocation, 5xx answer and logged error of a Worker, and groups them into
+issues. An automation sends an issue to a webhook, a chat service or an
+incident-management tool when its occurrences cross a threshold, or when it
+comes back after a quiet period (verified:
+[Issues](https://developers.cloudflare.com/workers/observability/issues/)
+and
+[Set up an automation](https://developers.cloudflare.com/workers/observability/issues/automations/),
+read 2026-12-05).
+
+Cloudflare publishes two sets of terms for its cost, both read 2026-12-05.
+The Issues page says Issues is in open beta for all Workers accounts and
+free during the beta. The
+[Observability pricing](https://developers.cloudflare.com/observability/pricing/)
+and
+[Datasets](https://developers.cloudflare.com/observability/logs/datasets/#pricing)
+pages list Issues among the logs and traces that share the account's
+ingestion and storage allowances from 2026-12-01. How Issues data is
+charged past those allowances is unverified.
+
+Fyrden's `wrangler.jsonc` files do not turn Issues on. Turning it on in the
+dashboard does not last: a Wrangler deploy turns Issues off unless the
+Worker's configuration sets `observability.issues.enabled` to `true`
+(verified: [Enable Issues](https://developers.cloudflare.com/workers/observability/issues/#enable-issues),
+read 2026-12-05). `fyrden deploy` deploys with Wrangler, so the next deploy
+or upgrade turns off Issues that was enabled in the dashboard. Fyrden's
+shipped configuration does not set the key yet. Issues sees a `/healthz` 503, which is a
+5xx, but not late effects or deletions, which answer 200. Keep polling
+`/healthz` for those.
+
+## Logs and traces
+
+Both Workers turn on Workers observability in their `wrangler.jsonc`
+(`apps/api/wrangler.jsonc`, `apps/web/wrangler.jsonc`):
+
+- **Logs** of every invocation (`logs.head_sampling_rate: 1`). Fyrden's own
+  lines are one redacted JSON object each, written as a string
+  (`createLogger` in `packages/adapters-cloudflare/src/obs/logger.ts`).
+  Errors are logged at level `error`.
+- **Traces** of about one invocation in ten (`traces.head_sampling_rate:
+  0.1`). Sampling is decided per request, at its start (verified:
+  [Traces](https://developers.cloudflare.com/workers/observability/traces/#sampling)
+  and
+  [Workers Logs](https://developers.cloudflare.com/workers/observability/logs/workers-logs/#head-based-sampling),
+  read 2026-12-05).
+- **Query strings removed from request URLs** in logs and traces
+  (`redact_query_string`), since they can carry tokens (verified:
+  [Worker script settings API](https://developers.cloudflare.com/api/resources/workers/subresources/scripts/subresources/settings/methods/get/),
+  read 2026-12-05). It does not change the lines Fyrden writes, which go
+  through Fyrden's redacting logger.
