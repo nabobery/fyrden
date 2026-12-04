@@ -359,7 +359,7 @@ const AUDIT_BATCH = 50;
 const DELIVERY_BATCHES = 20;
 const RECORD_OWED = "memberships.record_owed";
 /** Wait before the alarm retries a delivery that failed. Proposed. */
-const AUDIT_RETRY_MS = 60_000;
+export const AUDIT_RETRY_MS = 60_000;
 
 /**
  * One account (an organization, or a user's own namespace): the source of
@@ -2603,6 +2603,7 @@ export class OrgDO extends MigratingDO {
       await this.#armBy(this.#now() + AUDIT_RETRY_MS);
     }
     // Events first (a failure backs off and never stops the audit delivery).
+    let outboxUnscheduled: { error: unknown } | undefined;
     try {
       const outbox = this.#outbox;
       const now = this.#now();
@@ -2623,6 +2624,11 @@ export class OrgDO extends MigratingDO {
       createLogger({ op: "org.outbox", doClass: "OrgDO" }).warn("draining the outbox failed", {
         error,
       });
+      try {
+        await this.#armBy(this.#now() + AUDIT_RETRY_MS);
+      } catch (armError) {
+        outboxUnscheduled = { error: armError };
+      }
     }
     try {
       await this.deliverAudit();
@@ -2632,6 +2638,7 @@ export class OrgDO extends MigratingDO {
       });
       await this.#armBy(this.#now() + AUDIT_RETRY_MS);
     }
+    if (outboxUnscheduled) throw outboxUnscheduled.error;
   }
 
   /**
