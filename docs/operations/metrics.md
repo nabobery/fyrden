@@ -324,6 +324,19 @@ functions (`toStartOfInterval`, `quantileExactWeighted`, `argMax`). Adjust the
 time windows to taste. Analytics Engine may take a minute or so to show new
 points.
 
+### Points written under retired names
+
+Releases before the `invocation` and `git.repo.storage` points wrote the same
+values under other names: `subrequests`, `do.active_ms`,
+`d1.invocation_statements` and `d1.invocation_rows` (now `invocation`), and
+`git.repo.packs` and `git.repo.bytes` (now `git.repo.storage`). Those points
+stay in the dataset until the three-month retention drops them. The queries
+on this page read only the new names, so for that time a dashboard built from
+them shows no invocation history from before the upgrade, and a repository
+that has written no `git.repo.storage` point yet has no storage row. To cover
+the window, query the retired names separately, with the layout their
+release documented; this page has no query that reads both.
+
 ### Push dashboard
 
 Pushes per hour by outcome:
