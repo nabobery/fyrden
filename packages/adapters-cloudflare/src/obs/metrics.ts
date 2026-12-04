@@ -12,7 +12,8 @@ import {
  * per-deployment cost can be reported.
  *
  * Data point layout: index = metric name; blobs = dimensions in a fixed order;
- * doubles[0] = value. The index is always the metric name, never a value from
+ * doubles[0] = value, or, for a metric with several values (`METRIC_VALUES`),
+ * one double per value in that order. The index is always the metric name, never a value from
  * a request, so Analytics Engine samples each metric on its own; ids such as
  * a repository id go in blobs. Public reference: docs/operations/metrics.md.
  *
@@ -113,12 +114,10 @@ export const METRICS = {
   "git.maintenance": ["job", "what"],
   // The pack-count cap at a commit: outcome = within | merged | refused_budget | refused_leased.
   "git.pack_cap": ["outcome"],
-  // Per repository, written after every commit and every alarm run: packs
-  // and their bytes (.pack files only) by group = live_own | live_borrowed |
-  // pending | superseded | garbage | condemned | discarded | fetch. Every
-  // group is written each time (zeros too), so the latest point is the value.
-  "git.repo.packs": ["repo", "group"],
-  "git.repo.bytes": ["repo", "group"],
+  // Per repository, written after every commit and every alarm run, one point:
+  // packs and their bytes (.pack files only) of every group (see
+  // METRIC_VALUES), zeros too, so the latest point holds each group's value.
+  "git.repo.storage": ["repo"],
   // The effects pipeline, one point per run by outcome = ok | error: the
   // effects cron's recovery of overdue effects and its webhook
   // reconciliation, an events consumer message's sending and inline
@@ -174,23 +173,16 @@ export const METRICS = {
   // Live job log sockets opened, and closed by reason (done, life, protocol, unavailable, broken,
   // credential, access, erased, slow, client).
   "live.log_socket": ["event", "reason"],
-  "d1.invocation_statements": ["where", "op"],
-  // D1's rows one platform invocation read and wrote in all (kind = read | written), as D1
-  // reports each result's, one point each an invocation: what live work's prices are measured by.
-  "d1.invocation_rows": ["where", "op", "kind"],
   // Wall time of one stage of making webhook deliveries, in ms: an event's
   // rows, body, claim and hooks once per event; post and record once per
   // attempt the event's effect makes. The clock advances only on I/O.
   "webhooks.stage_ms": ["stage"],
   "feed.stage_ms": ["stage"],
-  // Calls one invocation made against one subrequest budget, written once
-  // when it ends: where = worker | do; budget = internal (R2, D1, Durable
-  // Object calls) | external (outbound fetch and Cache API); op = the route
-  // pattern (Worker) or method (Durable Object).
-  subrequests: ["where", "budget", "op"],
-  // Wall time of one Durable Object invocation (RPC method or alarm), in ms:
-  // a proxy for billed active time. The clock advances only on I/O.
-  "do.active_ms": ["class", "method"],
+  // One measured invocation, written once when it ends (values in
+  // METRIC_VALUES): where = worker | do; op = the route pattern (Worker) or
+  // method (Durable Object); class = the Durable Object's class (empty for
+  // the Worker).
+  invocation: ["where", "op", "class"],
   // CPU and wall time of one invocation, in ms, from Tail events (the only
   // place the platform reports CPU): script, entrypoint (Durable Object
   // class or empty), event = fetch | rpc | alarm | queue | scheduled | other,
@@ -198,13 +190,61 @@ export const METRICS = {
   "worker.cpu_ms": ["script", "entrypoint", "event", "method", "outcome"],
   "worker.wall_ms": ["script", "entrypoint", "event", "method", "outcome"],
   // Data points one invocation dropped over its budget. Written once, by the
-  // invocation (where, op as for `subrequests`), when it ends, unless
+  // invocation (where, op as for `invocation`), when it ends, unless
   // Analytics Engine refused a write: then a `metrics refused` log line
   // reports the counts instead.
   "metrics.dropped": ["where", "op"],
 } as const satisfies Record<string, readonly string[]>;
 
 export type MetricName = keyof typeof METRICS;
+
+/**
+ * Metrics that carry several values in one point, one double each in this
+ * order (Analytics Engine allows 20 a point); every other metric carries one.
+ */
+export const METRIC_VALUES = {
+  "git.repo.storage": [
+    "live_own_packs",
+    "live_borrowed_packs",
+    "pending_packs",
+    "superseded_packs",
+    "garbage_packs",
+    "condemned_packs",
+    "discarded_packs",
+    "fetch_packs",
+    "live_own_bytes",
+    "live_borrowed_bytes",
+    "pending_bytes",
+    "superseded_bytes",
+    "garbage_bytes",
+    "condemned_bytes",
+    "discarded_bytes",
+    "fetch_bytes",
+  ],
+  // internal = calls to R2, D1 and Durable Objects; external = outbound fetch and Cache API calls
+  // (the two subrequest budgets). The D1 statements the platform invocation ran, and the rows D1
+  // reported them reading and writing, carried by its outermost measured invocation only (0 on
+  // one measured inside another). active_ms = a Durable Object invocation's wall time (a proxy
+  // for billed active time; the clock advances only on I/O), 0 for the Worker.
+  invocation: [
+    "internal",
+    "external",
+    "d1_statements",
+    "d1_rows_read",
+    "d1_rows_written",
+    "active_ms",
+  ],
+} as const satisfies Partial<Record<MetricName, readonly string[]>>;
+
+type MultiValueMetric = keyof typeof METRIC_VALUES;
+
+/**
+ * The value of one point: a number (1 when not given), or each named value of
+ * a metric in `METRIC_VALUES` (a point of one called without them is not written).
+ */
+export type MetricValue<N extends MetricName> = N extends MultiValueMetric
+  ? Record<(typeof METRIC_VALUES)[N][number], number>
+  : number;
 
 /**
  * Metrics whose points do not add up within an invocation (every other
@@ -214,25 +254,25 @@ export type MetricName = keyof typeof METRICS;
  */
 export const METRIC_AGGREGATION: Partial<Record<MetricName, MetricAggregation>> = {
   "http.request": "now",
-  "git.repo.packs": "last",
-  "git.repo.bytes": "last",
-  subrequests: "each",
-  "do.active_ms": "each",
+  "git.repo.storage": "last",
+  invocation: "each",
   "webhooks.stage_ms": "each",
   "feed.stage_ms": "each",
   "acl.snapshot_age_ms": "each",
   "memory.share_wait_ms": "each",
   "memory.share_bytes": "each",
   "worker.cpu_ms": "each",
-  "d1.invocation_statements": "each",
-  "d1.invocation_rows": "each",
   "worker.wall_ms": "each",
   "metrics.dropped": "each",
 };
 export type MetricDimensions<N extends MetricName> = Record<(typeof METRICS)[N][number], string>;
 
 export interface Metrics {
-  count<N extends MetricName>(name: N, dimensions: MetricDimensions<N>, value?: number): void;
+  count<N extends MetricName>(
+    name: N,
+    dimensions: MetricDimensions<N>,
+    value?: MetricValue<N>,
+  ): void;
 }
 
 /**
@@ -256,16 +296,30 @@ export const SUBREQUEST_BUDGETS: Partial<Record<MetricName, SubrequestBudget>> =
  */
 export function createMetrics(dataset: AnalyticsEngineDataset): Metrics {
   return {
-    count(name, dimensions, value = 1) {
+    count(name, dimensions, given) {
       const blobs = METRICS[name].map((key) => (dimensions as Record<string, string>)[key] ?? "");
-      const point = { name, blobs, value };
+      const doubles = doublesOf(name, given);
+      if (doubles === undefined) return;
+      const point = { name, blobs, doubles };
       const invocation = currentInvocation();
       if (invocation === undefined) writeOutsideInvocation(dataset, point);
       else invocation.record(dataset, point, METRIC_AGGREGATION[name] ?? "sum");
       const budget = SUBREQUEST_BUDGETS[name];
       // D1's calls are counted by the bindings themselves where they count them.
       if (name === "d1.query" && invocation?.d1Counting === "binding") return;
-      if (budget !== undefined) countSubrequests(budget, value);
+      if (budget !== undefined) countSubrequests(budget, doubles[0]);
     },
   };
+}
+
+function doublesOf(
+  name: MetricName,
+  given: number | Record<string, number> | undefined,
+): number[] | undefined {
+  const names: readonly string[] | undefined = (
+    METRIC_VALUES as Partial<Record<MetricName, readonly string[]>>
+  )[name];
+  if (names === undefined) return [typeof given === "number" ? given : 1];
+  if (typeof given !== "object" || given === null) return undefined;
+  return names.map((key) => given[key] ?? 0);
 }

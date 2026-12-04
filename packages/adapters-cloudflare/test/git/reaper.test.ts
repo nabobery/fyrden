@@ -50,8 +50,12 @@ function clocked(
   extra: { deleted?: DeleteLog; metrics?: RecordedMetric[] } = {},
 ): RepoGitStorage {
   const recorder: Metrics = {
-    count: (name, dimensions, value = 1) => {
-      extra.metrics?.push({ name, dimensions: dimensions as Record<string, string>, value });
+    count: (name, dimensions, value) => {
+      extra.metrics?.push({
+        name,
+        dimensions: dimensions as Record<string, string>,
+        value: typeof value === "number" ? value : 1,
+      });
     },
   };
   return new RepoGitStorage({

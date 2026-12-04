@@ -71,8 +71,8 @@ function setup({ lookupMs = 0 }: { lookupMs?: number } = {}) {
     ledger: new TouchLedger(),
     defer: (p) => deferred.push(p),
     metrics: {
-      count: (name, dims, value = 1) =>
-        queries.push(`${name} ${Object.values(dims).at(-1)} x${value}`),
+      count: (name, dims, value) =>
+        queries.push(`${name} ${Object.values(dims).at(-1)} x${value ?? 1}`),
     },
   });
   return {

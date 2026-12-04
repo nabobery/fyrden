@@ -1142,7 +1142,8 @@ describe("deliveries with nothing to recover", () => {
       const storage = (r as unknown as { ctx: DurableObjectState }).ctx.storage;
       vi.spyOn(storage, "sync").mockImplementation(async () => void synced++);
       vi.spyOn(r.context.metrics, "count").mockImplementation((name, dims, n) => {
-        if (name === "d1.query") queries.push([String(dims?.op), n]);
+        if (name === "d1.query")
+          queries.push([String(dims?.op), typeof n === "number" ? n : undefined]);
       });
     });
     expect((await fetchTask(runner, 0)).task).toBeDefined();

@@ -850,8 +850,9 @@ describe("a job requested again while its slice runs", () => {
         ...withClock(git.context, clock),
         metrics: {
           ...git.context.metrics,
-          count: (name: string, dims: Record<string, string>, value = 1) => {
-            if (name === "do.rows_written" && dims.op === "jobs.ensure") written.push(value);
+          count: (name: string, dims: Record<string, string>, value: unknown = 1) => {
+            if (name === "do.rows_written" && dims.op === "jobs.ensure")
+              written.push(Number(value));
           },
         } as GitStorageContext["metrics"],
       };

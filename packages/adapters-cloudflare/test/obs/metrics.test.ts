@@ -12,6 +12,7 @@ import {
   currentInvocation,
   Invocation,
   METRIC_POINT_BUDGET,
+  METRIC_VALUES,
   METRICS,
   type MetricName,
   measureInvocation,
@@ -29,6 +30,19 @@ function recording() {
 }
 
 const named = (points: Point[], name: string) => points.filter((p) => p.name === name);
+
+/** The `invocation` points, each with its values by name. */
+const invocations = (points: Point[]) =>
+  named(points, "invocation").map((p) => ({
+    blobs: p.blobs,
+    values: Object.fromEntries(METRIC_VALUES.invocation.map((name, i) => [name, p.doubles[i]])),
+  }));
+const STORAGE = { repo: "rep_1" };
+/** The storage gauge's values, every group zero except those given. */
+const storage = (values: Record<string, number>) =>
+  Object.fromEntries(
+    METRIC_VALUES["git.repo.storage"].map((name) => [name, values[name] ?? 0]),
+  ) as Record<(typeof METRIC_VALUES)["git.repo.storage"][number], number>;
 
 // A write refused outside any invocation is counted per isolate and reported
 // by the next invocation that ends (by design). A test that leaves one behind
@@ -65,10 +79,30 @@ describe("metric catalogue", () => {
   });
 
   it("names the engine metrics the operator docs describe", () => {
-    expect(METRICS["git.repo.packs"]).toEqual(["repo", "group"]);
-    expect(METRICS["git.repo.bytes"]).toEqual(["repo", "group"]);
-    expect(METRICS.subrequests).toEqual(["where", "budget", "op"]);
-    expect(METRICS["do.active_ms"]).toEqual(["class", "method"]);
+    expect(METRICS["git.repo.storage"]).toEqual(["repo"]);
+    const groups = [
+      "live_own",
+      "live_borrowed",
+      "pending",
+      "superseded",
+      "garbage",
+      "condemned",
+      "discarded",
+      "fetch",
+    ];
+    expect(METRIC_VALUES["git.repo.storage"]).toEqual([
+      ...groups.map((g) => `${g}_packs`),
+      ...groups.map((g) => `${g}_bytes`),
+    ]);
+    expect(METRICS.invocation).toEqual(["where", "op", "class"]);
+    expect(METRIC_VALUES.invocation).toEqual([
+      "internal",
+      "external",
+      "d1_statements",
+      "d1_rows_read",
+      "d1_rows_written",
+      "active_ms",
+    ]);
     expect(METRICS["worker.cpu_ms"]).toEqual([
       "script",
       "entrypoint",
@@ -80,11 +114,30 @@ describe("metric catalogue", () => {
 
   it("writes only the metric name as the index, whatever the dimensions hold", () => {
     const { metrics, points } = recording();
-    metrics.count("git.repo.packs", { repo: "rep_1", group: "live_own" });
-    metrics.count("subrequests", { where: "do", budget: "internal", op: "planFetch" }, 3);
-    expect(points.map((p) => p.name)).toEqual(["git.repo.packs", "subrequests"]);
-    expect(points[0]?.blobs).toEqual(["rep_1", "live_own"]);
-    expect(points[1]?.value).toBe(3);
+    metrics.count("git.reaped", { what: "pack" });
+    metrics.count("do.request", { class: "RepoDO", method: "planFetch" }, 3);
+    expect(points.map((p) => p.name)).toEqual(["git.reaped", "do.request"]);
+    expect(points[0]?.blobs).toEqual(["pack"]);
+    expect(points[1]?.doubles).toEqual([3]);
+  });
+
+  it("writes a metric's several values as the doubles of one point, in their listed order", () => {
+    const { metrics, points } = recording();
+    metrics.count("git.repo.storage", STORAGE, storage({ live_own_packs: 2, fetch_bytes: 9 }));
+    expect(points.map((p) => [p.name, p.blobs])).toEqual([["git.repo.storage", ["rep_1"]]]);
+    const doubles = points[0]?.doubles ?? [];
+    expect(doubles).toHaveLength(16);
+    expect(doubles[0]).toBe(2);
+    expect(doubles[15]).toBe(9);
+    expect(doubles.filter((d) => d !== 0)).toEqual([2, 9]);
+  });
+
+  it("writes nothing for a metric with several values called without them, rather than zeros", () => {
+    const { metrics, points } = recording();
+    const untyped = metrics as { count(name: string, dimensions: object, value?: unknown): void };
+    untyped.count("git.repo.storage", STORAGE);
+    untyped.count("git.repo.storage", STORAGE, 3);
+    expect(points).toEqual([]);
   });
 
   it("assigns R2, D1 and Durable Object calls to the internal budget", () => {
@@ -114,12 +167,18 @@ describe("invocations", () => {
         clock = 1_250;
       },
     );
-    expect(named(points, "subrequests").map((p) => [p.blobs, [p.value]])).toEqual([
-      [["do", "internal", "planFetch"], [3]],
-      [["do", "external", "planFetch"], [4]],
-    ]);
-    expect(named(points, "do.active_ms").map((p) => [p.blobs, [p.value]])).toEqual([
-      [["RepoDO", "planFetch"], [250]],
+    expect(invocations(points)).toEqual([
+      {
+        blobs: ["do", "planFetch", "RepoDO"],
+        values: {
+          internal: 3,
+          external: 4,
+          d1_statements: 0,
+          d1_rows_read: 0,
+          d1_rows_written: 0,
+          active_ms: 250,
+        },
+      },
     ]);
   });
 
@@ -135,7 +194,7 @@ describe("invocations", () => {
       });
     await Promise.all([one("a", 3), one("b", 5)]);
     const totals = Object.fromEntries(
-      named(points, "subrequests").map((p) => [p.blobs[2], p.value]),
+      invocations(points).map((p) => [p.blobs[1], p.values.internal]),
     );
     expect(totals).toEqual({ a: 3, b: 5 });
   });
@@ -144,14 +203,16 @@ describe("invocations", () => {
     const { metrics, points } = recording();
     metrics.count("r2.class_b", { bucket: "b", op: "get" });
     expect(currentInvocation()).toBeUndefined();
-    expect(named(points, "subrequests")).toEqual([]);
+    expect(named(points, "invocation")).toEqual([]);
   });
 
-  it("writes nothing for a budget it did not use, and still records the wall time", async () => {
+  it("records an object's wall time though it made no calls, and writes nothing for a Worker that made none", async () => {
     const { metrics, points } = recording();
     await measureInvocation(metrics, { where: "do", op: "alarm", doClass: "RepoDO" }, () => 1);
-    expect(named(points, "subrequests")).toEqual([]);
-    expect(named(points, "do.active_ms")).toHaveLength(1);
+    await measureInvocation(metrics, { where: "worker", op: "GET /x" }, () => 1);
+    expect(invocations(points).map((p) => [p.blobs, p.values.internal])).toEqual([
+      [["do", "alarm", "RepoDO"], 0],
+    ]);
   });
 
   it("writes on the last release when background work holds it open, once", async () => {
@@ -164,16 +225,16 @@ describe("invocations", () => {
     });
     invocation.op = "/:owner/:repo/git-upload-pack";
     invocation.end();
-    expect(named(points, "subrequests")).toEqual([]);
+    expect(named(points, "invocation")).toEqual([]);
     invocation.run(() => metrics.count("r2.class_b", { bucket: "b", op: "get" }, 2));
     release();
     release();
     invocation.end();
-    expect(named(points, "subrequests").map((p) => [p.blobs, [p.value]])).toEqual([
-      [["worker", "internal", "/:owner/:repo/git-upload-pack"], [3]],
+    expect(invocations(points).map((p) => [p.blobs, p.values.internal])).toEqual([
+      [["worker", "/:owner/:repo/git-upload-pack", ""], 3],
     ]);
     invocation.run(() => metrics.count("r2.class_b", { bucket: "b", op: "get" }));
-    expect(named(points, "subrequests")).toHaveLength(1);
+    expect(named(points, "invocation")).toHaveLength(1);
   });
 
   it("writes its counts when the work throws", async () => {
@@ -184,7 +245,7 @@ describe("invocations", () => {
         throw new Error("boom");
       }),
     ).rejects.toThrow("boom");
-    expect(named(points, "subrequests").map((p) => p.value)).toEqual([1]);
+    expect(invocations(points).map((p) => p.values.internal)).toEqual([1]);
   });
 });
 
@@ -232,21 +293,26 @@ describe("the per-invocation data point limit", () => {
       [["fyrden-git", "get"], 1_000],
       [["fyrden-git", "head"], 2],
     ]);
-    expect(named(points, "subrequests").map((p) => p.value)).toEqual([1_002]);
+    expect(invocations(points).map((p) => p.values.internal)).toEqual([1_002]);
   });
 
-  it("writes a gauge once per invocation with its last value", async () => {
+  it("writes a gauge once per invocation with its last values, a value back to zero as zero", async () => {
     const { metrics, points } = recording();
     await measureInvocation(metrics, { where: "do", op: "finalizePush" }, () => {
       for (let commit = 1; commit <= 30; commit++) {
-        metrics.count("git.repo.packs", { repo: "rep_1", group: "live_own" }, commit);
-        metrics.count("git.repo.packs", { repo: "rep_1", group: "pending" }, 0);
+        const pending = commit < 30 ? 1 : 0;
+        metrics.count(
+          "git.repo.storage",
+          STORAGE,
+          storage({ live_own_packs: commit, pending_packs: pending, pending_bytes: pending * 7 }),
+        );
       }
     });
-    expect(named(points, "git.repo.packs").map((p) => [p.blobs[1], p.value])).toEqual([
-      ["live_own", 30],
-      ["pending", 0],
-    ]);
+    const written = named(points, "git.repo.storage");
+    expect(written).toHaveLength(1);
+    expect(written[0]?.doubles).toEqual(
+      METRIC_VALUES["git.repo.storage"].map((name) => (name === "live_own_packs" ? 30 : 0)),
+    );
   });
 
   it("keeps a budget below the platform's limit and counts the points it drops", async () => {
@@ -256,7 +322,7 @@ describe("the per-invocation data point limit", () => {
     });
     expect(points.length).toBe(METRIC_POINT_BUDGET);
     expect(METRIC_POINT_BUDGET).toBeLessThan(ANALYTICS_ENGINE_POINTS_PER_INVOCATION);
-    expect(named(points, "do.active_ms")).toHaveLength(1);
+    expect(named(points, "invocation")).toHaveLength(1);
     const dropped = named(points, "metrics.dropped");
     expect(dropped.map((p) => p.blobs)).toEqual([["do", "alarm"]]);
     const written = named(points, "git.reaped").length;
@@ -321,7 +387,7 @@ describe("the per-invocation data point limit", () => {
     let runs = 0;
     const gauge = () => {
       runs++;
-      metrics.count("git.repo.packs", { repo: "rep_1", group: "live_own" }, runs);
+      metrics.count("git.repo.storage", STORAGE, storage({ live_own_packs: runs }));
     };
     await measureInvocation(metrics, { where: "do", op: "finalizePush" }, () => {
       for (let i = 0; i < 30; i++) atInvocationEnd("storage", gauge);
@@ -331,7 +397,7 @@ describe("the per-invocation data point limit", () => {
       expect(runs).toBe(0);
     });
     expect(runs).toBe(1);
-    expect(named(points, "git.repo.packs").map((p) => p.value)).toEqual([1]);
+    expect(named(points, "git.repo.storage").map((p) => p.doubles[0])).toEqual([1]);
     atInvocationEnd("storage", gauge);
     expect(runs).toBe(2);
   });
@@ -492,7 +558,7 @@ describe("a write Analytics Engine refuses", () => {
     const token = `fyrden_pat_${"A1b2C3d4E5".repeat(3)}x9Y8z7`;
     const repo = registerSecretValue(`rep_${crypto.randomUUID()}`);
     await measureInvocation(metrics, { where: "worker", op: `GET /x?t=${token}` }, () => {
-      metrics.count("git.repo.packs", { repo, group: "live_own" }, 1);
+      metrics.count("git.repo.storage", { repo }, storage({ live_own_packs: 1 }));
     });
     expect(refusals()).toHaveLength(1);
     expect(logs.lines.join("\n")).not.toContain(token);

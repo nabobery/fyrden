@@ -12,6 +12,7 @@ import {
   waitOnExecutionContext,
 } from "cloudflare:test";
 import { env } from "cloudflare:workers";
+import { METRIC_VALUES } from "@fyrden/adapters-cloudflare/obs";
 import type { DomainEvent } from "@fyrden/domain";
 import { uniqueId } from "@fyrden/testing";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -65,9 +66,9 @@ async function rows(who: Who, fn: () => Promise<unknown>): Promise<Rows> {
   const d1 = { d1Read: 0, d1Written: 0 };
   dataset.writeDataPoint = (point: unknown) => {
     const p = point as { indexes?: string[]; blobs?: string[]; doubles?: number[] };
-    if (p.indexes?.[0] === "d1.invocation_rows") {
-      if (p.blobs?.[2] === "read") d1.d1Read += p.doubles?.[0] ?? 0;
-      if (p.blobs?.[2] === "written") d1.d1Written += p.doubles?.[0] ?? 0;
+    if (p.indexes?.[0] === "invocation") {
+      d1.d1Read += p.doubles?.[METRIC_VALUES.invocation.indexOf("d1_rows_read")] ?? 0;
+      d1.d1Written += p.doubles?.[METRIC_VALUES.invocation.indexOf("d1_rows_written")] ?? 0;
     }
     write.call(dataset, point);
   };

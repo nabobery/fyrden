@@ -51,7 +51,9 @@ describe("createMetrics", () => {
   it("writes the name as the index and dimensions in their declared order", () => {
     const { dataset, points } = createFakeDataset();
     createMetrics(dataset).count("r2.class_a", { op: "put", bucket: "fyrden-git" }, 2);
-    expect(points).toEqual([{ name: "r2.class_a", blobs: ["fyrden-git", "put"], value: 2 }]);
+    expect(points).toEqual([
+      { name: "r2.class_a", blobs: ["fyrden-git", "put"], value: 2, doubles: [2] },
+    ]);
   });
 });
 

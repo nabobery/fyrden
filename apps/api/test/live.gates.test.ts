@@ -13,6 +13,7 @@ import { env } from "cloudflare:workers";
 import {
   countedD1,
   createMetrics,
+  METRIC_VALUES,
   type Metrics,
   measureInvocation,
 } from "@fyrden/adapters-cloudflare/obs";
@@ -303,8 +304,12 @@ describe("a refused grant", () => {
       const { db } = at(day);
       const points: { name: string; dimensions: Record<string, string>; value: number }[] = [];
       const metrics: Metrics = {
-        count: (name, dimensions, value = 1) => {
-          points.push({ name, dimensions: dimensions as Record<string, string>, value });
+        count: (name, dimensions, value) => {
+          points.push({
+            name,
+            dimensions: dimensions as Record<string, string>,
+            value: typeof value === "number" ? value : 1,
+          });
         },
       };
       expect(
@@ -648,7 +653,7 @@ describe("on the wire", () => {
   });
 
   describe("measured as a whole attempt", () => {
-    type Point = { name: string; blobs: string[]; value: number };
+    type Point = { name: string; blobs: string[]; value: number; doubles: number[] };
 
     /** `fn` run as one Worker invocation over a counted directory; the metrics it wrote. */
     async function measured(fn: () => Promise<unknown>) {
@@ -661,6 +666,7 @@ describe("on the wire", () => {
           name: p.indexes?.[0] ?? "",
           blobs: p.blobs ?? [],
           value: p.doubles?.[0] ?? 0,
+          doubles: p.doubles ?? [],
         });
         write.call(dataset, point);
       };
@@ -674,7 +680,10 @@ describe("on the wire", () => {
         attempts: named("live.refusal").map((p) => [p.blobs[0], p.blobs[1], p.value]),
         grants: named("live.grant_refusal").map((p) => [p.blobs[0], p.blobs[1], p.value]),
         rows: named("live.refused_rows").map((p) => [p.blobs[0], p.value]),
-        whole: named("d1.invocation_rows").find((p) => p.blobs[2] === "read")?.value ?? 0,
+        whole:
+          named("invocation").find((p) => p.blobs[1] === "test")?.doubles[
+            METRIC_VALUES.invocation.indexOf("d1_rows_read")
+          ] ?? 0,
       };
     }
 
