@@ -4,7 +4,10 @@ Each Fyrden release has a number, `FYRDEN_RELEASE` in
 `packages/api-contract/src/release.ts`. `fyrden-api` reports the release it
 runs on `GET /healthz`, as `release`, whether it answers 200 (healthy), 503
 (degraded) or 429 (health checks rate limited). An API deployed before
-releases were numbered reports none, which counts as release 0.
+releases were numbered reports none. That counts as release 0 only when the
+rest of the answer is the API's health report with a read model protocol
+(deployed on or after 2026-11-01). `upgrade` refuses an older report: see
+[First install](#first-install).
 
 Releases are installed one at a time: to go from release N to release N+2,
 install N+1 first, then N+2. Each release may change the databases, the
@@ -30,12 +33,16 @@ deploy flags you deploy with:
 
 ```sh
 API_URL='https://fyrden-api.example.workers.dev'   # your fyrden-api origin
-node packages/cli/src/index.ts upgrade --url "$API_URL" --check
+node packages/cli/src/index.ts upgrade --url "$API_URL" --check --plan free
 node packages/cli/src/index.ts upgrade --url "$API_URL" --plan free
 ```
 
 Add every other flag your deployment uses (email, CI, live, discretionary)
-to both commands, exactly as you give them to `fyrden deploy`.
+to both commands, exactly as you give them to `fyrden deploy`. The check
+validates the same flags: some are accepted only with `--plan free`.
+
+The command runs the CLI from this checkout, so run it only from a checkout
+you trust.
 
 `--url` is `fyrden-api`'s production origin: the `workers.dev` URL `deploy`
 printed, or a custom domain routed to it. It is not `fyrden-web`'s URL, a
@@ -44,13 +51,14 @@ origin with a path, query or credentials.
 
 Before any deploy step, `upgrade`:
 
-1. reads this checkout's release from `release.ts` (as text: none of the
-   checkout's code runs first), and refuses a wrangler environment chosen with
-   `CLOUDFLARE_ENV`, and a web build pointed at another config with
-   `CLOUDFLARE_VITE_WRANGLER_CONFIG_PATH` (in the shell, or in any `.env*`
-   file at the checkout's root, `apps/api` or `apps/web`, which wrangler and
-   the web build read), so the upgrade installs the Workers of the committed
-   configs it checked;
+1. reads this checkout's release from `release.ts` as text, without
+   importing it, and refuses a wrangler environment chosen with
+   `CLOUDFLARE_ENV`, a web build pointed at another config with
+   `CLOUDFLARE_VITE_WRANGLER_CONFIG_PATH`, and another Worker name set with
+   `WRANGLER_CI_OVERRIDE_NAME` (in the shell, or in any `.env*` file at the
+   checkout's root, `apps/api` or `apps/web`, which wrangler and the web
+   build read), so the upgrade installs the Workers of the committed configs
+   it checked;
 2. resolves the Cloudflare account as `deploy` does (`CLOUDFLARE_ACCOUNT_ID`,
    or the login's only account) and checks both Workers' configs name no other
    account;
@@ -138,6 +146,14 @@ answer marked as served from the cache.
 - **Draining.** Events already queued by the release before are not waited
   for. The event envelope carries no format version yet, so the drain check
   that would need one does not exist.
+- **A rollback that has not reached every location.** The version check
+  reads which version takes `fyrden-api`'s traffic from Cloudflare's API,
+  and the release comes from `/healthz`. Nothing ties the two together.
+  A deployment change takes time to reach every Cloudflare location
+  (unverified: no bound checked). Right after a rollback from release N to
+  N-1, `/healthz` can still answer from N, so a checkout of N+1 passes the
+  check and deploys over N-1. Wait a few minutes after a rollback, and rerun
+  `--check`, before upgrading.
 - **The wait between upgrades.** `upgrade` does not check when the release
   before went out. Wait the 5 minutes yourself.
 - **Another deploy at the same time.** Run one deploy or upgrade per
