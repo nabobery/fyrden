@@ -893,10 +893,6 @@ describe("consecutive failures", () => {
   const noCalls = () => 0;
   const atBackOff = () => 0;
   const memory = () => createDoMemoryBudget(1024);
-  /** Lets started runs reach their slices (each awaits its claim's durability first). */
-  const settle = async () => {
-    for (let i = 0; i < 10; i++) await Promise.resolve();
-  };
   const row = (context: GitStorageContext, jobId: string) =>
     context.storage.sql
       .exec<{
@@ -914,13 +910,22 @@ describe("consecutive failures", () => {
   /** A slice that never returns (its object died): released at the end so nothing dangles. */
   function dying() {
     const gates: (() => void)[] = [];
+    const waiting: { slices: number; resolve: () => void }[] = [];
     let slices = 0;
     return {
       get slices() {
         return slices;
       },
+      /** Resolves once `count` slices have started. */
+      entered(count: number): Promise<void> {
+        if (slices >= count) return Promise.resolve();
+        const { promise, resolve } = Promise.withResolvers<void>();
+        waiting.push({ slices: count, resolve });
+        return promise;
+      },
       async runSlice(): Promise<{ done: true }> {
         slices++;
+        for (const waiter of waiting) if (slices >= waiter.slices) waiter.resolve();
         await new Promise<void>((resolve) => gates.push(resolve));
         return { done: true };
       },
@@ -1008,11 +1013,11 @@ describe("consecutive failures", () => {
             ? jobs.runDue({ archive: lost }, memory(), clock.now + 1)
             : jobs.runJob(jobId, lost, memory(), clock.now + 1);
         void run();
-        await settle();
+        await lost.entered(lost.slices + 1);
         clock.now += policy.leaseMs;
-        void run();
-        void run();
-        await settle();
+        const taken = lost.entered(lost.slices + 1);
+        // One run takes the job over; the other finds it leased and returns.
+        await Promise.all([taken, Promise.race([run(), run()])]);
         counts.push(row(context, jobId).attempts);
       }
       lost.release();
@@ -1040,7 +1045,7 @@ describe("consecutive failures", () => {
       const runs: Promise<number>[] = [];
       for (let i = 0; i <= policy.maxAttempts; i++) {
         runs.push(jobs.runDue({ archive: handler }, memory(), clock.now + 1));
-        await settle();
+        if (i < policy.maxAttempts) await lost.entered(i + 1);
         clock.now += policy.leaseMs;
       }
       await runs.at(-1);
