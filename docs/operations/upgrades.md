@@ -3,7 +3,10 @@
 Each Fyrden release has a number, `FYRDEN_RELEASE` in
 `packages/api-contract/src/release.ts`. `fyrden-api` reports the release it
 runs on `GET /healthz`, as `release`, whether it answers 200 (healthy), 503
-(degraded) or 429 (health checks rate limited). An API deployed before
+(degraded) or 429 (health checks rate limited), and next to it the id of
+the Worker version that answered, as `versionId` (from Cloudflare's
+[version metadata binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/version-metadata/)).
+`fyrden-web`'s `/healthz` reports neither. An API deployed before
 releases were numbered reports none. That counts as release 0 only when the
 rest of the answer is the API's health report with a read model protocol
 (`readModel`, which the API's source has reported since 2026-11-01). `upgrade` refuses an older report: see
@@ -65,10 +68,15 @@ Before any deploy step, `upgrade`:
 3. asks wrangler which versions of `fyrden-api` serve traffic, and refuses
    unless exactly one serves all of it. During a gradual deployment `/healthz`
    answers from either version, so the release it reports is not reliable;
-4. reads `release` from `/healthz` at `--url`. It refuses a redirect, an
-   answer that is not `fyrden-api`'s health report, and an answer
+4. reads `release` and `versionId` from `/healthz` at `--url`. It refuses a
+   redirect, an answer that is not `fyrden-api`'s health report, an answer
    Cloudflare's cache served (`cf-cache-status` `HIT`, `STALE`, `UPDATING` or
-   `REVALIDATED`).
+   `REVALIDATED`), and a `versionId` that is not a Worker version id (a
+   UUID);
+5. refuses unless `versionId` is the version wrangler named in step 3. See
+   [Deployment still spreading](#deployment-still-spreading). A report
+   without `versionId`, from a release before it was added, skips this
+   step.
 
 Then it decides:
 
@@ -120,6 +128,20 @@ When two versions share `fyrden-api`'s traffic (a gradual deployment or a
 version override), finish or roll back that deployment in the dashboard or
 with `wrangler versions deploy`, then rerun.
 
+### Deployment still spreading
+
+A deployment change, a rollback included, takes time to reach every
+Cloudflare location, and until it does, locations can use different
+versions ([Cloudflare](https://developers.cloudflare.com/workers/versions-and-deployments/#default-behavior);
+how long is unverified: no bound checked). An edge can still answer
+`/healthz` from the version before. After a rollback from
+release N to N-1, wrangler already names N-1 while `/healthz` can still
+report N, and a checkout of N+1 would look one release ahead. `upgrade`
+refuses when the version that answered `/healthz` is not the one wrangler
+names. After a recent deploy or rollback, the deployment may not have
+reached every location yet: wait a few minutes and rerun. If the refusal
+persists, check that `--url` is this account's `fyrden-api`, and the account.
+
 ## What `/healthz` costs
 
 Each request takes a token from the health check's rate limit. One the limit
@@ -141,19 +163,21 @@ answer marked as served from the cache.
 - **Plain `fyrden deploy`** checks no release order. Use `upgrade` to move
   between releases.
 - **The URL and the account.** `upgrade` checks the account's `fyrden-api`
-  for split traffic but reads the release from `--url`. It cannot tell
-  whether `--url` belongs to that account.
+  for split traffic but reads the release from `--url`. Only a report that
+  names its `versionId` ties `--url` to that account's live version; with
+  an older report, `upgrade` cannot tell whether `--url` belongs to that
+  account.
 - **Draining.** Events already queued by the release before are not waited
   for. The event envelope carries no format version yet, so the drain check
   that would need one does not exist.
-- **A rollback that has not reached every location.** The version check
-  reads which version takes `fyrden-api`'s traffic from Cloudflare's API,
-  and the release comes from `/healthz`. Nothing ties the two together.
-  A deployment change takes time to reach every Cloudflare location
-  (unverified: no bound checked). Right after a rollback from release N to
-  N-1, `/healthz` can still answer from N, so a checkout of N+1 passes the
-  check and deploys over N-1. Wait a few minutes after a rollback, and rerun
-  `--check`, before upgrading.
+- **A version that does not name itself.** An API from before `versionId`
+  was added reports only its release, so `upgrade` cannot tell whether a
+  stale edge answered. Right after a rollback to such a release, wait a few
+  minutes and rerun `--check` before upgrading.
+- **The id's form.** That the binding's version id and the `version_id`
+  `wrangler deployments status` prints are the same string for the same
+  version is unverified against a live account (both are documented as the
+  version's id). `upgrade` compares them ignoring case.
 - **The wait between upgrades.** `upgrade` does not check when the release
   before went out. Wait the 5 minutes yourself.
 - **Another deploy at the same time.** Run one deploy or upgrade per
