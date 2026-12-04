@@ -11383,7 +11383,7 @@ export interface Operations {
   "grants.create": { input: GrantsCreateInput; output: GrantsCreateOutput };
   /** List delegation grants. The grants you made (a user), or that you hold or passed down (an agent), newest first; revoked ones too. */
   "grants.list": { input: GrantsListInput; output: GrantsListOutput };
-  /** Revoke a delegation grant. Revokes a grant and the grants passed down from it: every token issued under them stops working at once for writes (within 30 seconds for reads). Its user, or the agent that passed it down, may revoke it. */
+  /** Revoke a delegation grant. Revokes a grant and the grants passed down from it: every token issued under them stops working at once for writes (within 30 seconds for reads). Its user, the agent that passed it down, or the agent it was made to (with its own token, not a delegated one) may revoke it. */
   "grants.revoke": { input: GrantsRevokeInput; output: GrantsRevokeOutput };
   /** Create an organization. Creates an organization with a user as its first owner. Instance administrators only. */
   "admin.orgs.create": { input: AdminOrgsCreateInput; output: AdminOrgsCreateOutput };

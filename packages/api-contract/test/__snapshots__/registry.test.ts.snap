@@ -5098,7 +5098,7 @@ exports[`generated artifacts > produces the OpenAPI document for the whole regis
     },
     "/grants/{grant_id}": {
       "delete": {
-        "description": "Revokes a grant and the grants passed down from it: every token issued under them stops working at once for writes (within 30 seconds for reads). Its user, or the agent that passed it down, may revoke it.",
+        "description": "Revokes a grant and the grants passed down from it: every token issued under them stops working at once for writes (within 30 seconds for reads). Its user, the agent that passed it down, or the agent it was made to (with its own token, not a delegated one) may revoke it.",
         "operationId": "grants.revoke",
         "parameters": [
           {
