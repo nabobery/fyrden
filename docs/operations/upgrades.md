@@ -6,7 +6,7 @@ runs on `GET /healthz`, as `release`, whether it answers 200 (healthy), 503
 (degraded) or 429 (health checks rate limited). An API deployed before
 releases were numbered reports none. That counts as release 0 only when the
 rest of the answer is the API's health report with a read model protocol
-(deployed on or after 2026-11-01). `upgrade` refuses an older report: see
+(`readModel`, which the API's source has reported since 2026-11-01). `upgrade` refuses an older report: see
 [First install](#first-install).
 
 Releases are installed one at a time: to go from release N to release N+2,
@@ -88,7 +88,7 @@ decision, then stops. It only runs `wrangler whoami` and
 provider. It checks the release order and the account, not everything a
 deploy needs: a later deploy step can still fail.
 
-Exit codes: 0 when the check passed or the deploy finished, 1 when the upgrade
+Exit codes: 0 when the check passed, the deploy finished or help was printed, 1 when the upgrade
 is refused or a deploy step fails, 2 for a usage error.
 
 ### Retrying

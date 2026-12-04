@@ -136,7 +136,7 @@ const positiveInteger = (v: unknown) => Number.isSafeInteger(v) && (v as number)
 
 const STORAGE_CHECKS = ["d1", "durableObject", "r2"];
 
-/** The checks every report with a read model carries (apps/api/src/health.ts). */
+/** The checks every 200 or 503 report with a read model carries (apps/api/src/health.ts). */
 const REPORT_CHECKS = [...STORAGE_CHECKS, "effects", "deletions"];
 
 const hasChecks = (body: Record<string, unknown>, names: readonly string[]) => {

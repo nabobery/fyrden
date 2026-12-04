@@ -556,7 +556,18 @@ describe("fyrden upgrade", () => {
 
   it("suggests a plain deploy for a health report from before releases and read models", async () => {
     const fake = await deployed();
-    const { readModel: _, ...legacy } = apiHealth(200) as { readModel: unknown };
+    const {
+      readModel: _,
+      checks,
+      ...report
+    } = apiHealth(200) as {
+      readModel: unknown;
+      checks: Record<string, unknown>;
+    };
+    const legacy = {
+      ...report,
+      checks: { d1: checks.d1, durableObject: checks.durableObject, r2: checks.r2 },
+    };
     const { d } = upgradeDeps(fake, healthz(200, legacy).fetcher);
     await expect(upgrade(d)).rejects.toThrow(/before 2026-11-01.*fyrden deploy/s);
   });
