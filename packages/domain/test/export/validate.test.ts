@@ -515,9 +515,11 @@ describe("RepoArchiveValidator", () => {
   });
 
   it("does not scan a line past the count or over the line cap", () => {
-    const long = "x".repeat(MAX_LINE_BYTES);
     const charCodeAt = String.prototype.charCodeAt;
-    for (const count of [0, 1]) {
+    for (const [count, line, most] of [
+      [0, "x".repeat(1000), 0],
+      [1, "x".repeat(MAX_LINE_BYTES), MAX_LINE_BYTES - 1],
+    ] as const) {
       const { entry } = build({});
       const v = new RepoArchiveValidator(
         { ...entry, files: { ...entry.files, labels: { ...entry.files.labels, count } } },
@@ -530,13 +532,40 @@ describe("RepoArchiveValidator", () => {
       };
       let error: ReturnType<RepoArchiveValidator["add"]>;
       try {
-        error = v.add("labels", long);
+        error = v.add("labels", line);
       } finally {
         String.prototype.charCodeAt = charCodeAt;
       }
-      expect(reads).toBeLessThan(long.length);
+      expect(reads).toBeLessThanOrEqual(most);
       expect(error).toMatchObject({ code: count === 0 ? "inconsistent" : "too_large" });
     }
+  });
+
+  it("reports bytes it did not measure only when even their lower bound disagrees", () => {
+    const long = "\u00e9".repeat(MAX_LINE_BYTES);
+    const withLabels = (count: number, bytes: number) => {
+      const { entry } = build({});
+      const v = new RepoArchiveValidator(
+        { ...entry, files: { ...entry.files, labels: { ...entry.files.labels, count, bytes } } },
+        { hasPrincipal: () => true },
+      );
+      return v;
+    };
+    const errorsOf = (v: RepoArchiveValidator) => {
+      const result = v.finish();
+      return result.ok ? [] : result.errors.map((e) => `${e.code}:${e.path?.join(".")}`);
+    };
+    const exact = withLabels(1, utf8Length(long) + 1);
+    exact.add("labels", long);
+    expect(errorsOf(exact)).toEqual(["too_large:labels.0"]);
+    const under = withLabels(1, 1);
+    under.add("labels", long);
+    expect(errorsOf(under)).toContain("inconsistent:files.labels.bytes");
+    const line = JSON.stringify(label(1, "a"));
+    const extra = withLabels(1, utf8Length(line) + 1);
+    extra.add("labels", line);
+    extra.add("labels", line);
+    expect(errorsOf(extra)).toEqual(["inconsistent:labels.1", "inconsistent:files.labels.count"]);
   });
 
   it("refuses a stream past its declared count at once, and counts or totals that disagree", () => {

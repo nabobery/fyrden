@@ -16,13 +16,23 @@ import {
 } from "./schema-v1.js";
 
 /**
- * A line's bytes with its newline. A line longer than the cap in UTF-16
- * units is refused unread, so it counts its units, a lower bound on its
- * bytes; its own error already fails the file.
+ * A file's bytes so far; a lower bound once a line past the count was
+ * skipped or a line the cap refuses was counted by its UTF-16 length.
  */
-function lineBytes(line: string): number {
-  return (line.length >= MAX_LINE_BYTES ? line.length : utf8Length(line)) + 1;
+interface ByteCount {
+  bytes: number;
+  exact: boolean;
 }
+
+function countLine(total: ByteCount, line: string): void {
+  if (line.length >= MAX_LINE_BYTES) {
+    total.bytes += line.length + 1;
+    total.exact = false;
+  } else total.bytes += utf8Length(line) + 1;
+}
+
+const bytesDisagree = (total: ByteCount, declared: number): boolean =>
+  total.exact ? total.bytes !== declared : total.bytes > declared;
 
 /**
  * The order a repository's files are fed in. Each reference points to an
@@ -118,7 +128,7 @@ export class RepoArchiveValidator {
   readonly #errors: ExportFormatError[] = [];
   #first: ExportFormatError | undefined;
   #file = 0;
-  readonly #lines = new Map<ValidatedFile, { count: number; bytes: number }>();
+  readonly #lines = new Map<ValidatedFile, { count: number } & ByteCount>();
   #lastKey: readonly (number | string)[] | undefined;
 
   readonly #labelNames = new Set<string>();
@@ -179,17 +189,18 @@ export class RepoArchiveValidator {
       this.#file = index;
       this.#lastKey = undefined;
     }
-    const seen = this.#lines.get(file) ?? { count: 0, bytes: 0 };
+    const seen = this.#lines.get(file) ?? { count: 0, bytes: 0, exact: true };
     this.#lines.set(file, seen);
     const at = seen.count++;
     if (at >= this.#declared(file).count) {
+      seen.exact = false;
       this.#report("inconsistent", `past the declared ${this.#declared(file).count} lines`, [
         file,
         at,
       ]);
       return this.#first;
     }
-    seen.bytes += lineBytes(line);
+    countLine(seen, line);
     const parsed = parseEntityLine(LINE_KIND[file], line);
     if (!parsed.ok)
       this.#report(parsed.error.code, parsed.error.message, [
@@ -473,13 +484,16 @@ export class RepoArchiveValidator {
    */
   finish(): RepoValidation {
     for (const file of VALIDATION_ORDER) {
-      const seen = this.#lines.get(file) ?? { count: 0, bytes: 0 };
+      const seen = this.#lines.get(file) ?? { count: 0, bytes: 0, exact: true };
       const declared = this.#declared(file);
       const at: Path = file === "missingObjects" ? ["git", "missingObjects"] : ["files", file];
       if (seen.count !== declared.count)
         this.#report("inconsistent", `${seen.count} lines`, [...at, "count"]);
-      if (seen.bytes !== declared.bytes)
-        this.#report("inconsistent", `${seen.bytes} bytes`, [...at, "bytes"]);
+      if (bytesDisagree(seen, declared.bytes))
+        this.#report("inconsistent", `${seen.exact ? "" : "at least "}${seen.bytes} bytes`, [
+          ...at,
+          "bytes",
+        ]);
     }
     for (const d of this.#pendingDuplicates)
       if (!this.#subjects.has(d.target))
@@ -535,7 +549,7 @@ export class PrincipalCatalog {
   readonly #errors: ExportFormatError[] = [];
   #lastId: string | undefined;
   #count = 0;
-  #bytes = 0;
+  readonly #bytes: ByteCount = { bytes: 0, exact: true };
 
   constructor(declared: FileDescriptor) {
     this.#declared = declared;
@@ -549,13 +563,15 @@ export class PrincipalCatalog {
   /** Feeds one line, without its newline; returns the error it raised, if any. */
   add(line: string): ExportFormatError | undefined {
     const at = this.#count++;
-    if (at >= this.#declared.count)
+    if (at >= this.#declared.count) {
+      this.#bytes.exact = false;
       return this.#report({
         code: "inconsistent",
         message: `past the declared ${this.#declared.count} lines`,
         path: ["principals", at],
       });
-    this.#bytes += lineBytes(line);
+    }
+    countLine(this.#bytes, line);
     const parsed = parseEntityLine("principal", line);
     if (!parsed.ok)
       return this.#report({
@@ -587,10 +603,10 @@ export class PrincipalCatalog {
         message: `${this.#count} lines`,
         path: ["principals", "count"],
       });
-    if (this.#bytes !== this.#declared.bytes)
+    if (bytesDisagree(this.#bytes, this.#declared.bytes))
       this.#report({
         code: "inconsistent",
-        message: `${this.#bytes} bytes`,
+        message: `${this.#bytes.exact ? "" : "at least "}${this.#bytes.bytes} bytes`,
         path: ["principals", "bytes"],
       });
     return [...this.#errors];

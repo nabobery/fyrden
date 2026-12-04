@@ -66,12 +66,24 @@ describe("PrincipalCatalog", () => {
   });
 
   it("does not scan a line past the count or over the line cap", () => {
+    const extra = new PrincipalCatalog({ ...declared([]), count: 0 });
+    let error: ReturnType<PrincipalCatalog["add"]>;
+    expect(unitsRead(() => (error = extra.add("x".repeat(1000))))).toBe(0);
+    expect(error).toMatchObject({ code: "inconsistent", path: ["principals", 0] });
     const long = "x".repeat(MAX_LINE_BYTES);
-    for (const declaredCount of [0, 1]) {
-      const c = new PrincipalCatalog({ ...declared([]), count: declaredCount });
-      let error: ReturnType<PrincipalCatalog["add"]>;
-      expect(unitsRead(() => (error = c.add(long)))).toBeLessThan(long.length);
-      expect(error).toMatchObject({ code: declaredCount === 0 ? "inconsistent" : "too_large" });
-    }
+    const capped = new PrincipalCatalog({ ...declared([]), count: 1 });
+    expect(unitsRead(() => (error = capped.add(long)))).toBeLessThan(long.length);
+    expect(error).toMatchObject({ code: "too_large" });
+  });
+
+  it("reports bytes it did not measure only when even their lower bound disagrees", () => {
+    const long = "\u00e9".repeat(MAX_LINE_BYTES);
+    const exact = { ...declared([]), count: 1, bytes: utf8Length(long) + 1 };
+    expect(feed([long], exact).errors).toEqual(["too_large:principals.0"]);
+    expect(feed([long], { ...exact, bytes: 1 }).errors).toContain("inconsistent:principals.bytes");
+    expect(feed(lines, { ...declared(lines), count: 1 }).errors).toEqual([
+      "inconsistent:principals.1",
+      "inconsistent:principals.count",
+    ]);
   });
 });
