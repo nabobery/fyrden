@@ -6,9 +6,9 @@ import { EPHEMERAL_REPORT_MS } from "../../runner/registry.js";
 export const DIRECTORY_PRUNE_PAGE = 100;
 
 /**
- * `pending`: the run's pending jobs, at once. `late_pending`: once the late
- * window has passed, any a dispatch write in flight at the erasure published
- * after the first pass. `tasks`: then its offers and their job tokens.
+ * `pending`: the run's pending jobs and its place among the waiting runs, at
+ * once. `late_pending`: once the late window has passed, any a dispatch write
+ * or a reservation's read in flight at the erasure wrote after the first pass. `tasks`: then its offers and their job tokens.
  */
 export type DirectoryPrunePhase = "pending" | "late_pending" | "tasks";
 
@@ -71,22 +71,25 @@ export async function directoryPruneSlice(input: {
     return { done: false, cursor: encode(cursor), runAfterMs: input.lateAt - now };
   await hooks.beforeDirectoryPrune?.(cursor.phase);
   if (cursor.phase !== "tasks") {
-    input.metrics.count("d1.query", { db: "directory", op: "ci_prune_pending" });
-    const result = await db
-      .prepare(
-        `DELETE FROM ci_pending_jobs WHERE run_id = ?1 AND job_id IN (
-           SELECT job_id FROM ci_pending_jobs WHERE run_id = ?1 AND job_id > ?2
-           ORDER BY job_id LIMIT ${DIRECTORY_PRUNE_PAGE})
-         RETURNING job_id`,
-      )
-      .bind(runId, cursor.after)
-      .all<{ job_id: number }>();
+    input.metrics.count("d1.query", { db: "directory", op: "ci_prune_pending" }, 2);
+    const [result, waiting] = await db.batch<{ job_id: number }>([
+      db
+        .prepare(
+          `DELETE FROM ci_pending_jobs WHERE run_id = ?1 AND job_id IN (
+             SELECT job_id FROM ci_pending_jobs WHERE run_id = ?1 AND job_id > ?2
+             ORDER BY job_id LIMIT ${DIRECTORY_PRUNE_PAGE})
+           RETURNING job_id`,
+        )
+        .bind(runId, cursor.after),
+      db.prepare("DELETE FROM ci_waiting_runs WHERE run_id = ?").bind(runId),
+    ]);
+    if (!result) throw new Error("the directory answered no prune result");
     const deleted = result.results.map((row) => row.job_id);
     hooks.afterDirectoryPrune?.({
       phase: cursor.phase,
       deleted: deleted.length,
-      rowsRead: result.meta.rows_read ?? 0,
-      rowsWritten: result.meta.rows_written ?? 0,
+      rowsRead: (result.meta.rows_read ?? 0) + (waiting?.meta.rows_read ?? 0),
+      rowsWritten: (result.meta.rows_written ?? 0) + (waiting?.meta.rows_written ?? 0),
     });
     if (deleted.length === DIRECTORY_PRUNE_PAGE)
       return {

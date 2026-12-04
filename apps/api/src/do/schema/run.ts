@@ -609,4 +609,15 @@ export const runSchema: readonly DoMigration[] = [
         CHECK (retention_days IS NULL OR retention_days BETWEEN 7 AND 400);
     `,
   },
+  {
+    version: 17,
+    // `waiting_listed`: the directory may list the run among its account's runs waiting for a
+    // runner (`ci_waiting_runs`): set before a read that may list it, cleared once D1 said the
+    // row is gone (src/do/run/reservations.ts).
+    name: "ci_waiting_runs",
+    sql: `
+      ALTER TABLE runs ADD COLUMN waiting_listed INTEGER NOT NULL DEFAULT 0
+        CHECK (waiting_listed IN (0, 1));
+    `,
+  },
 ];

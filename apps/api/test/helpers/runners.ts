@@ -183,7 +183,14 @@ export const selectRepos = (runner: { id: number }, ids: readonly string[]) =>
 export async function registerRunner(
   org: string,
   owner: Who,
-  more: { labels?: string[]; ephemeral?: boolean } = {},
+  more: {
+    labels?: string[];
+    ephemeral?: boolean;
+    /** The registration token's access, as `orgs.runners.createRegistrationToken` takes it. */
+    access?: Record<string, unknown>;
+    /** Bindings the Register call runs with. */
+    overrides?: Partial<Env>;
+  } = {},
 ): Promise<RegisteredRunner> {
   const minted = await call(
     `/api/orgs/${org}/actions/runners/registration-token`,
@@ -194,6 +201,7 @@ export async function registerRunner(
         "Content-Type": "application/json",
         "Idempotency-Key": crypto.randomUUID(),
       },
+      ...(more.access && { body: JSON.stringify(more.access) }),
     },
     ON,
   );
@@ -211,6 +219,7 @@ export async function registerRunner(
       ephemeral: more.ephemeral ?? false,
       capabilities: ["cancelling"],
     }),
+    more.overrides && { overrides: { ...ON, ...more.overrides } },
   );
   const { runner } = decodeRunnerResponse(await proto(res));
   if (!runner) throw new Error("no runner in the answer");

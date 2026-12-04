@@ -38,6 +38,7 @@ describe("D1 directory schema", () => {
       "ci_runner_repos",
       "ci_runners",
       "ci_tasks",
+      "ci_waiting_runs",
       "deployment_settings",
       "dpop_proofs",
       "email_admissions",

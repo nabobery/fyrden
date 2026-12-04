@@ -1,4 +1,4 @@
-import type { Logger, Metrics } from "@fyrden/adapters-cloudflare/obs";
+import { currentInvocation, type Logger, type Metrics } from "@fyrden/adapters-cloudflare/obs";
 import { generateToken, hashToken, parseToken, secureRandomBytes } from "@fyrden/domain";
 import type { Context, Hono } from "hono";
 import type { AppEnv } from "../app.js";
@@ -62,6 +62,7 @@ import {
   type RunnerAuthentication,
   registerRunner,
 } from "./registry.js";
+import { wakeWaitingRuns } from "./wake.js";
 
 export const RUNNER_SERVICE_PREFIX = "/api/actions/";
 
@@ -245,6 +246,20 @@ async function register(call: CallContext): Promise<Response> {
     accountId: registered.accountId,
     ephemeral: request.ephemeral,
   });
+  // Only a runner opted in to public or fork jobs may take a job no other could. Not awaited:
+  // the runner's one-time credential is answered without waiting for the runs it wakes.
+  if (registered.optedIn) {
+    // The request's metrics are written once the wake ends too.
+    const release = currentInvocation()?.hold();
+    call.c.executionCtx.waitUntil(
+      wakeWaitingRuns(
+        call.env,
+        { accountId: registered.accountId, runnerId: registered.id, now: clock() },
+        call.metrics,
+        call.log,
+      ).finally(release),
+    );
+  }
   return protoResponse(
     encodeRegisterResponse({
       runner: runnerMessage(

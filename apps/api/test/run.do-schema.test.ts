@@ -29,6 +29,7 @@ import runV13 from "./fixtures/do-schemas/RunDO/v13.sql?raw";
 import runV14 from "./fixtures/do-schemas/RunDO/v14.sql?raw";
 import runV15 from "./fixtures/do-schemas/RunDO/v15.sql?raw";
 import runV16 from "./fixtures/do-schemas/RunDO/v16.sql?raw";
+import runV17 from "./fixtures/do-schemas/RunDO/v17.sql?raw";
 
 const versions: Record<number, string> = {
   0: runV0,
@@ -48,6 +49,7 @@ const versions: Record<number, string> = {
   14: runV14,
   15: runV15,
   16: runV16,
+  17: runV17,
 };
 
 describe("RunDO schema", () => {

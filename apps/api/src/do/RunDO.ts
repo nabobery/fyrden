@@ -124,6 +124,7 @@ import {
   RunReservations,
   runCiPolicy,
   type WaitingFor,
+  type WakeOutcome,
 } from "./run/reservations.js";
 import { runRetentionMs } from "./run/retention.js";
 import { type JobStep, jobSteps } from "./run/steps.js";
@@ -2216,6 +2217,17 @@ export class RunDO extends MigratingDO {
       this.engine.advanceAttempt(attempt, { kind: "displaced" });
     else if (attempt.attempt === this.engine.run()?.attempt)
       this.engine.cancel("concurrency", reason === "evicted" ? "force" : "graceful");
+  }
+
+  /**
+   * A runner of the account that may take the run's jobs found ineligible
+   * registered or was given access: they are checked again now. Writes
+   * nothing to a run that is gone.
+   */
+  wakeWaiting(): WakeOutcome {
+    return this.#tx(() =>
+      this.#hidden() || !this.engine.run() ? "gone" : this.#reservations.wake(),
+    );
   }
 
   /**
