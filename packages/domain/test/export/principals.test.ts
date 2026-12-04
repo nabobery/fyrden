@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { utf8Length } from "../../src/export/format.js";
+import { MAX_LINE_BYTES, utf8Length } from "../../src/export/format.js";
 import { externalAuthorId } from "../../src/export/id-map.js";
 import { PrincipalCatalog } from "../../src/export/validate.js";
 
@@ -22,6 +22,21 @@ const declared = (ls: string[]) => ({
   bytes: ls.reduce((n, l) => n + utf8Length(l) + 1, 0),
   sha256: "0".repeat(64),
 });
+const unitsRead = (run: () => void): number => {
+  const charCodeAt = String.prototype.charCodeAt;
+  let reads = 0;
+  String.prototype.charCodeAt = function (this: string, index: number) {
+    reads++;
+    return charCodeAt.call(this, index);
+  };
+  try {
+    run();
+  } finally {
+    String.prototype.charCodeAt = charCodeAt;
+  }
+  return reads;
+};
+
 const feed = (ls: string[], d = declared(ls)) => {
   const c = new PrincipalCatalog(d);
   const immediate = ls.map((l) => c.add(l)).filter((e) => e !== undefined);
@@ -48,5 +63,15 @@ describe("PrincipalCatalog", () => {
       "inconsistent:principals.bytes",
     );
     expect(feed(["{"]).errors).toContain("invalid:principals.0");
+  });
+
+  it("does not scan a line past the count or over the line cap", () => {
+    const long = "x".repeat(MAX_LINE_BYTES);
+    for (const declaredCount of [0, 1]) {
+      const c = new PrincipalCatalog({ ...declared([]), count: declaredCount });
+      let error: ReturnType<PrincipalCatalog["add"]>;
+      expect(unitsRead(() => (error = c.add(long)))).toBeLessThan(long.length);
+      expect(error).toMatchObject({ code: declaredCount === 0 ? "inconsistent" : "too_large" });
+    }
   });
 });
