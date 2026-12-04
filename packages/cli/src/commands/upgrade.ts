@@ -10,7 +10,6 @@ import { type DeployDeps, type DeployResult, deploy } from "./deploy.ts";
 
 export const RELEASE_FILE = "packages/api-contract/src/release.ts";
 
-/** What follows `release.ts`'s optional leading comment: the one declaration. */
 const RELEASE_DECLARATION =
   /^(?:\r?\n)?export const FYRDEN_RELEASE = ([1-9][0-9]{0,8});(?:\r?\n)?$/;
 
@@ -32,9 +31,16 @@ const FROM_CACHE = new Set(["HIT", "STALE", "UPDATING", "REVALIDATED"]);
  * and Windows file names are) that assigns one, in any case, is refused: by a line assigning
  * it (`=` or `:`), even where a parser would not read it, or by a key Node's `parseEnv` (which
  * Vite's `loadEnv` uses: vite dist/node/chunks/node.js) reads, which drops a lone carriage return inside a key.
+ * WRANGLER_CI_OVERRIDE_NAME replaces the config's Worker name for `deploy` and `versions upload`
+ * (wrangler-dist/cli.js mergeSharedConfigArgs) but not for `deployments status`, which reads
+ * `--name` or the config (versionsDeploymentsStatusHandler).
  */
 const WRANGLER_DIRS = [".", "apps/api", "apps/web"];
-const TARGET_VARIABLES = ["CLOUDFLARE_ENV", "CLOUDFLARE_VITE_WRANGLER_CONFIG_PATH"] as const;
+const TARGET_VARIABLES = [
+  "CLOUDFLARE_ENV",
+  "CLOUDFLARE_VITE_WRANGLER_CONFIG_PATH",
+  "WRANGLER_CI_OVERRIDE_NAME",
+] as const;
 const SETS_TARGET = new RegExp(`^\\s*(?:export\\s+)?(${TARGET_VARIABLES.join("|")})\\s*[=:]`, "im");
 
 function assignedTarget(text: string): string | undefined {
@@ -68,8 +74,8 @@ export function upgradeVerdict(deployed: number, target: number): Verdict {
 }
 
 /**
- * The release of the checkout at `repoRoot`, read as text (none of its code runs before the
- * upgrade is allowed): exactly one `export const FYRDEN_RELEASE = <n>;` line.
+ * The release of the checkout at `repoRoot`, read as text without importing it: exactly one
+ * `export const FYRDEN_RELEASE = <n>;` line.
  */
 export async function checkoutRelease(repoRoot: string): Promise<number> {
   const file = join(repoRoot, RELEASE_FILE);
@@ -81,7 +87,6 @@ export async function checkoutRelease(repoRoot: string): Promise<number> {
       `${RELEASE_FILE} is not readable (${(error as { code?: string }).code ?? "error"}): run fyrden upgrade in a Fyrden checkout that names its release`,
     );
   }
-  // A leading comment ends at its first `*/`, as in JavaScript.
   const commentEnd = text.startsWith("/*") ? text.indexOf("*/", 2) : -1;
   const declaration = text.startsWith("/*")
     ? commentEnd < 0
@@ -129,13 +134,16 @@ const isRecord = (v: unknown): v is Record<string, unknown> =>
 
 const positiveInteger = (v: unknown) => Number.isSafeInteger(v) && (v as number) >= 1;
 
-const hasStorageChecks = (body: Record<string, unknown>) => {
+const STORAGE_CHECKS = ["d1", "durableObject", "r2"];
+
+/** The checks every report with a read model carries (apps/api/src/health.ts). */
+const REPORT_CHECKS = [...STORAGE_CHECKS, "effects", "deletions"];
+
+const hasChecks = (body: Record<string, unknown>, names: readonly string[]) => {
   const { checks } = body;
   return (
     isRecord(checks) &&
-    ["d1", "durableObject", "r2"].every(
-      (name) => isRecord(checks[name]) && typeof checks[name].ok === "boolean",
-    )
+    names.every((name) => isRecord(checks[name]) && typeof checks[name].ok === "boolean")
   );
 };
 
@@ -147,7 +155,7 @@ function apiHealthBody(status: number, body: unknown): body is Record<string, un
   if (!isRecord(body) || "binding" in body) return false;
   if (!isRecord(body.readModel) || !positiveInteger(body.readModel.protocol)) return false;
   if (status === 429) return body.ok === false && body.error === "rate_limited";
-  return body.ok === (status === 200) && hasStorageChecks(body);
+  return body.ok === (status === 200) && hasChecks(body, REPORT_CHECKS);
 }
 
 /**
@@ -198,7 +206,7 @@ export async function deployedRelease(fetcher: typeof fetch, origin: string): Pr
       !("readModel" in body) &&
       !("release" in body) &&
       !("binding" in body) &&
-      hasStorageChecks(body);
+      hasChecks(body, STORAGE_CHECKS);
     throw new UpgradeRefused(
       legacy
         ? `${url} answered with a health report from before 2026-11-01, which names no release: bring it up to date with fyrden deploy first`
@@ -223,8 +231,8 @@ export interface UpgradeDeps {
   /** CLOUDFLARE_ACCOUNT_ID, if set. */
   envAccountId: string | undefined;
   /**
-   * The environment wrangler and the web build run with (CLOUDFLARE_ENV and
-   * CLOUDFLARE_VITE_WRANGLER_CONFIG_PATH are refused).
+   * The environment wrangler and the web build run with (CLOUDFLARE_ENV,
+   * CLOUDFLARE_VITE_WRANGLER_CONFIG_PATH and WRANGLER_CI_OVERRIDE_NAME are refused).
    */
   env: Record<string, string | undefined>;
   log: (line: string) => void;

@@ -10,7 +10,7 @@ import {
   upgrade,
   upgradeVerdict,
 } from "../src/commands/upgrade.ts";
-import { runUpgrade } from "../src/index.ts";
+import { parseUpgradeArgs, runUpgrade } from "../src/index.ts";
 import type { WranglerRunner } from "../src/wrangler.ts";
 import { fakeWrangler } from "./fake-wrangler.ts";
 
@@ -50,7 +50,6 @@ function deployDeps(runner: WranglerRunner, overrides: Partial<DeployDeps> = {})
   };
 }
 
-/** What fyrden-api answers on /healthz, per status, as apps/api/src/app.ts builds it. */
 function apiHealth(status: 200 | 503 | 429, release?: unknown): Record<string, unknown> {
   const named = release === undefined ? {} : { release };
   if (status === 429)
@@ -283,6 +282,11 @@ describe("fyrden upgrade", () => {
     expect(fake.state.migrated).toEqual([]);
   });
 
+  const checksOf = (status: 200 | 503) => apiHealth(status).checks as Record<string, unknown>;
+  const withoutCheck = (status: 200 | 503, name: string) => {
+    const { [name]: _, ...checks } = checksOf(status);
+    return { ...apiHealth(status), checks };
+  };
   const webHealth = { ...apiHealth(200), binding: "ok" };
   const { checks: _, ...noChecks } = apiHealth(200) as { checks: unknown };
   it.each([
@@ -307,6 +311,14 @@ describe("fyrden upgrade", () => {
       {},
     ],
     ["a partial proxy body", 503, { readModel: { protocol: 2 } }, {}],
+    ["a healthy report missing its effects check", 200, withoutCheck(200, "effects"), {}],
+    ["a degraded report missing its deletions check", 503, withoutCheck(503, "deletions"), {}],
+    [
+      "a report whose effects check has no verdict",
+      200,
+      { ...apiHealth(200), checks: { ...checksOf(200), effects: { ms: 1 } } },
+      {},
+    ],
     ["a fractional release", 200, apiHealth(200, 1.5), {}],
     ["a negative release", 200, apiHealth(200, -1), {}],
     ["a release as text", 200, apiHealth(200, "1"), {}],
@@ -472,6 +484,23 @@ describe("fyrden upgrade", () => {
     const fake = await deployed();
     const { d } = upgradeDeps(fake, healthz(200, apiHealth(200)).fetcher);
     await expect(upgrade(d)).rejects.toThrow(/CLOUDFLARE_(ENV|VITE_WRANGLER_CONFIG_PATH)/i);
+    expect(fake.calls).toEqual([]);
+  });
+
+  it("refuses a Worker name that wrangler's CI override would deploy to instead", async () => {
+    const fake = await deployed();
+    const { d } = upgradeDeps(fake, healthz(200, apiHealth(200)).fetcher, {
+      env: { WRANGLER_CI_OVERRIDE_NAME: "other-worker" },
+    });
+    await expect(upgrade(d)).rejects.toThrow(/WRANGLER_CI_OVERRIDE_NAME/);
+    expect(fake.calls).toEqual([]);
+  });
+
+  it("refuses a Worker name override set in a .env file", async () => {
+    await writeFile(join(repoRoot, "apps/api/.env"), "WRANGLER_CI_OVERRIDE_NAME=other-worker\n");
+    const fake = await deployed();
+    const { d } = upgradeDeps(fake, healthz(200, apiHealth(200)).fetcher);
+    await expect(upgrade(d)).rejects.toThrow(/apps\/api\/\.env sets WRANGLER_CI_OVERRIDE_NAME/);
     expect(fake.calls).toEqual([]);
   });
 
@@ -663,26 +692,20 @@ describe("fyrden upgrade from the command line", () => {
     expect(health.asked.map((a) => a.url)).toEqual([`${ORIGIN}/healthz`]);
   });
 
-  it("keeps a deploy flag's value whole, even one spelled --check", async () => {
-    const fake = await deployed();
-    const health = healthz(200, apiHealth(200));
-    const run = io(fake, health.fetcher);
-    // `--check` is the secrets file's name here, so this is not a check: the deploy reads it.
-    await expect(
-      runUpgrade(
-        [
-          "--url",
-          ORIGIN,
-          "--email",
-          "resend",
-          "--email-from",
-          "bot@example.com",
-          "--email-secrets-file",
-          "--check",
-        ],
-        run.io,
-      ),
-    ).rejects.toThrow(/--email-secrets-file --check: not readable/);
-    expect(fake.state.migrated).toEqual([]);
+  it("keeps a deploy flag's value whole, even one spelled --check", () => {
+    const parsed = parseUpgradeArgs([
+      "--url",
+      ORIGIN,
+      "--email",
+      "resend",
+      "--email-from",
+      "bot@example.com",
+      "--email-secrets-file",
+      "--check",
+    ]);
+    expect(parsed).toMatchObject({
+      check: false,
+      deploy: { email: { secretsFile: "--check" } },
+    });
   });
 });
