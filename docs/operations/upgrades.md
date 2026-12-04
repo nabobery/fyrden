@@ -1,0 +1,166 @@
+# Upgrading a deployment
+
+Each Fyrden release has a number, `FYRDEN_RELEASE` in
+`packages/api-contract/src/release.ts`. `fyrden-api` reports the release it
+runs on `GET /healthz`, as `release`, whether it answers 200 (healthy), 503
+(degraded) or 429 (health checks rate limited). An API deployed before
+releases were numbered reports none. That counts as release 0 only when the
+rest of the answer is the API's health report with a read model protocol
+(`readModel`, which the API's source has reported since 2026-11-01). `upgrade` refuses an older report: see
+[First install](#first-install).
+
+Releases are installed one at a time: to go from release N to release N+2,
+install N+1 first, then N+2. Each release may change the databases, the
+Durable Objects and the messages the Workers exchange on the assumption
+that the release before it is what is running.
+
+Wait at least 5 minutes after one upgrade finishes before starting the next
+(N to N+1, then N+1 to N+2). The Workers and Durable Objects of the two
+releases can run side by side for up to that long: by default, "Durable
+Objects defer code updates for up to 300 seconds (5 minutes)"
+([Cloudflare](https://developers.cloudflare.com/durable-objects/deployments/durable-objects-code-updates/)),
+so a Worker of the new release may call an object still running the release
+before. Deploy again within that window and an object can miss a release:
+"If you deploy multiple versions before an object hibernates, it might skip
+intermediate versions and use the latest version when it wakes"
+([Cloudflare](https://developers.cloudflare.com/durable-objects/platform/known-issues/#code-updates)).
+`fyrden deploy` uses wrangler's default code update mode.
+
+## `fyrden upgrade`
+
+Run it from the checkout of the release you are installing, with the same
+deploy flags you deploy with:
+
+```sh
+API_URL='https://fyrden-api.example.workers.dev'   # your fyrden-api origin
+node packages/cli/src/index.ts upgrade --url "$API_URL" --check --plan free
+node packages/cli/src/index.ts upgrade --url "$API_URL" --plan free
+```
+
+Add every other flag your deployment uses (email, CI, live, discretionary)
+to both commands, exactly as you give them to `fyrden deploy`. The check
+validates the same flags: some are accepted only with `--plan free`.
+
+The command runs the CLI from this checkout, so run it only from a checkout
+you trust.
+
+`--url` is `fyrden-api`'s production origin: the `workers.dev` URL `deploy`
+printed, or a custom domain routed to it. It is not `fyrden-web`'s URL, a
+preview URL or an address that redirects. The command refuses an
+origin with a path, query or credentials.
+
+Before any deploy step, `upgrade`:
+
+1. reads this checkout's release from `release.ts` as text, without
+   importing it, and refuses a wrangler environment chosen with
+   `CLOUDFLARE_ENV`, a web build pointed at another config with
+   `CLOUDFLARE_VITE_WRANGLER_CONFIG_PATH`, and another Worker name set with
+   `WRANGLER_CI_OVERRIDE_NAME` (in the shell, or in any `.env*` file at the
+   checkout's root, `apps/api` or `apps/web`, which wrangler and the web
+   build read), so the upgrade installs the Workers of the committed configs
+   it checked;
+2. resolves the Cloudflare account as `deploy` does (`CLOUDFLARE_ACCOUNT_ID`,
+   or the login's only account) and checks both Workers' configs name no other
+   account;
+3. asks wrangler which versions of `fyrden-api` serve traffic, and refuses
+   unless exactly one serves all of it. During a gradual deployment `/healthz`
+   answers from either version, so the release it reports is not reliable;
+4. reads `release` from `/healthz` at `--url`. It refuses a redirect, an
+   answer that is not `fyrden-api`'s health report, and an answer
+   Cloudflare's cache served (`cf-cache-status` `HIT`, `STALE`, `UPDATING` or
+   `REVALIDATED`).
+
+Then it decides:
+
+| The API serves | This checkout is | `upgrade` |
+|---|---|---|
+| N | N+1 | deploys (`fyrden deploy` with the flags given) |
+| N | N | deploys again, finishing an interrupted run (resume) |
+| N | N+2 or later | refuses: install N+1 first |
+| N | earlier than N | refuses: no downgrades |
+
+`fyrden-web` reports no release of its own: its `/healthz` relays the API's
+report. `upgrade` prints its release as unknown, and redeploys it with the API.
+
+With `--check`, `upgrade` prints the release deployed, the target and its
+decision, then stops. It only runs `wrangler whoami` and
+`wrangler deployments status`, reads no secrets file and calls no email
+provider. It checks the release order and the account, not everything a
+deploy needs: a later deploy step can still fail.
+
+Exit codes: 0 when the check passed, the deploy finished or help was printed, 1 when the upgrade
+is refused or a deploy step fails, 2 for a usage error.
+
+### Retrying
+
+A deploy interrupted after `fyrden-api` went out (the web build failed, the
+network dropped) leaves the API on the new release. Run the same `upgrade`
+again: the releases are equal, so it resumes and finishes. D1 migrations
+already applied are skipped.
+
+Use the same checkout, account, `--url` and deploy flags each time. The
+flags are not remembered: a flag left out goes back to `deploy`'s default.
+A retry without `--plan free` deploys as Paid, one without the email flags
+turns email off, and one without `--ci-runners` turns CI runners on for Paid
+and off for Free. Keep the checkout unchanged while `upgrade` runs: it
+refuses to deploy if `release.ts` changed after the check.
+
+### First install
+
+`upgrade` refuses when `fyrden-api` has no deployment. Install with
+`fyrden deploy`.
+
+An API deployed before 2026-11-01 sends no health report `upgrade`
+recognizes, so `upgrade` refuses it. Bring it up to date with
+`fyrden deploy` first.
+
+### Traffic split
+
+When two versions share `fyrden-api`'s traffic (a gradual deployment or a
+version override), finish or roll back that deployment in the dashboard or
+with `wrangler versions deploy`, then rerun.
+
+## What `/healthz` costs
+
+Each request takes a token from the health check's rate limit. One the limit
+admits also runs the API's health probe: a value written to a Durable Object
+and an R2 object put and deleted. A 429 answer skips the probe. Refusals
+before the request (a wrangler environment, split traffic, no deployment)
+make none. A refused upgrade or a `--check` that reached `/healthz` made
+those writes, but changed no deployment.
+
+## Caches
+
+`/healthz` answers with `Cache-Control: no-store`. A cache rule on a custom
+domain can still cache it (unverified: depends on the rule's edge TTL
+setting). Exclude `/healthz` from every cache rule. `upgrade` refuses an
+answer marked as served from the cache.
+
+## Not checked yet
+
+- **Plain `fyrden deploy`** checks no release order. Use `upgrade` to move
+  between releases.
+- **The URL and the account.** `upgrade` checks the account's `fyrden-api`
+  for split traffic but reads the release from `--url`. It cannot tell
+  whether `--url` belongs to that account.
+- **Draining.** Events already queued by the release before are not waited
+  for. The event envelope carries no format version yet, so the drain check
+  that would need one does not exist.
+- **A rollback that has not reached every location.** The version check
+  reads which version takes `fyrden-api`'s traffic from Cloudflare's API,
+  and the release comes from `/healthz`. Nothing ties the two together.
+  A deployment change takes time to reach every Cloudflare location
+  (unverified: no bound checked). Right after a rollback from release N to
+  N-1, `/healthz` can still answer from N, so a checkout of N+1 passes the
+  check and deploys over N-1. Wait a few minutes after a rollback, and rerun
+  `--check`, before upgrading.
+- **The wait between upgrades.** `upgrade` does not check when the release
+  before went out. Wait the 5 minutes yourself.
+- **Another deploy at the same time.** Run one deploy or upgrade per
+  deployment at a time.
+
+## For contributors
+
+A release increments `FYRDEN_RELEASE` by one and changes nothing else in
+`release.ts`: `upgrade` reads that one line as text and refuses any other
+form. Nothing enforces a bump yet.
