@@ -332,8 +332,8 @@ importers:
         specifier: 1.6.2
         version: 1.6.2(@shikijs/themes@4.4.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@pierre/highlights':
-        specifier: 0.3.0
-        version: 0.3.0
+        specifier: 0.6.0
+        version: 0.6.0
       isbot:
         specifier: 5.2.4
         version: 5.2.4
@@ -1598,6 +1598,9 @@ packages:
 
   '@pierre/highlights@0.3.0':
     resolution: {integrity: sha512-s6xZ/giPPrSeCO2w254GiysUXD4ditKMTOrl1vHynvPqP7VdlujYi01O9joxJ0T16XkoXGQMN6zkRi9+O8NCzg==}
+
+  '@pierre/highlights@0.6.0':
+    resolution: {integrity: sha512-5RhenEkZxlcsw2hrDaYlGyT6ERfQgHSvZxRg/ByZ11SVkoWuAwDMozL7HxUfUnOVyShD5WKMxqiakg8S/8Fi7A==}
 
   '@pierre/theme@2.0.0':
     resolution: {integrity: sha512-yNDd9GYLQl1mEUJR8AneJ5e4ohLIHQd/wZLWr4fagt78vS2RwwZNW530vVgHqXFAyFVcFlRmGUD5ramXH46OXw==}
@@ -4460,6 +4463,8 @@ snapshots:
       - '@shikijs/themes'
 
   '@pierre/highlights@0.3.0': {}
+
+  '@pierre/highlights@0.6.0': {}
 
   '@pierre/theme@2.0.0': {}
 
