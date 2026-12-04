@@ -4,6 +4,7 @@
 // clock is held throughout, so the resync, 5 minutes away, never runs: `drain`
 // runs only what is due now.
 import { env } from "cloudflare:workers";
+import { METRIC_VALUES } from "@fyrden/adapters-cloudflare/obs";
 import { createFakeDataset } from "@fyrden/adapters-cloudflare/obs/testing";
 import { uniqueId } from "@fyrden/testing";
 import { describe, expect, it } from "vitest";
@@ -146,9 +147,10 @@ describe("a registration's request", () => {
         ...(access && { access }),
         overrides: { METRICS: metrics.dataset } as Partial<Env>,
       });
+      const internal = METRIC_VALUES.invocation.indexOf("internal");
       return metrics.points
-        .filter((p) => p.name === "subrequests" && p.blobs[1] === "internal")
-        .reduce((n, p) => n + p.value, 0);
+        .filter((p) => p.name === "invocation")
+        .reduce((n, p) => n + (p.doubles[internal] ?? 0), 0);
     };
     const gone = await ghost(f.org.id, f.repo.id, 1);
     const plain = await internalCalls();
