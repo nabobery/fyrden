@@ -79,6 +79,11 @@ export interface CapUnit {
   readonly createdAt: number;
   /** Some pack of the unit has an unexpired lease: it must not be superseded. */
   readonly leased: boolean;
+  /**
+   * The unit also has a borrowed pack: its own packs count against the cap
+   * but are never merged, which would separate them from it.
+   */
+  readonly withBorrowed: boolean;
 }
 
 export type TailSelection =
@@ -118,9 +123,9 @@ export function selectTailMerge(
   if (livePacks + incomingPacks <= target) return { kind: "within-cap" };
 
   const eligible = live
-    .filter((u) => !u.leased)
+    .filter((u) => !u.leased && !u.withBorrowed)
     .sort((a, b) => a.bytes - b.bytes || b.createdAt - a.createdAt || (a.id < b.id ? -1 : 1));
-  const anyLeased = eligible.length < live.length;
+  const anyLeased = live.some((u) => u.leased);
 
   // With the push's unit: the merged pack replaces the push and the units taken.
   if (incoming && fits(incoming.bytes, incoming.objects, policy)) {

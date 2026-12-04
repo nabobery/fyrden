@@ -4,13 +4,15 @@
 // reachable object still reads after the collection.
 import { env } from "cloudflare:workers";
 import { createClockBlockCache, createWorkersZlib } from "@fyrden/adapters-cloudflare";
-import { packObjectKey } from "@fyrden/adapters-cloudflare/git";
+import { type PackRow, packObjectKey, type RepoGitStorage } from "@fyrden/adapters-cloudflare/git";
+import { createLogger } from "@fyrden/adapters-cloudflare/obs";
 import {
   createSha1Hasher,
   hashObject,
   ObjectReader,
   oidFromHex,
   oidToHex,
+  type PackId,
   PackIdx,
 } from "@fyrden/git-core";
 import { uniqueId } from "@fyrden/testing";
@@ -20,6 +22,8 @@ import { openRequestBlockCache } from "../src/git/cache/pack-blocks.js";
 import { openLiveReader } from "../src/git/live-reader.js";
 import type { GcCursor } from "../src/git/maintenance/gc-job.js";
 import { decodeJson, encodeJson } from "../src/git/maintenance/storage.js";
+import { packCapCompactionHandler } from "../src/git/maintenance/tail-merge-job.js";
+import { PACK_CAP_DEFAULTS } from "../src/git/maintenance/tail-merge-plan.js";
 import { liveView } from "../src/git/pack-view.js";
 import { api, json, user } from "./helpers/api.js";
 import { DAY, moveRef, objectsIn, objectsOf } from "./helpers/gc.js";
@@ -77,6 +81,14 @@ const readAll = (stub: Stub, oids: readonly string[]) =>
       reader.release();
     }
   });
+
+/** The oids a pack's `.idx` lists (a thin pack's too, which cannot be parsed alone). */
+async function indexed(git: RepoGitStorage, pack: PackRow): Promise<string[]> {
+  const object = await git.bucket.get(packObjectKey(pack.networkId, pack.packId, "idx"));
+  if (!object) throw new Error(`no index for ${pack.packId}`);
+  const idx = PackIdx.parse(new Uint8Array(await object.arrayBuffer()));
+  return Array.from({ length: idx.count }, (_, i) => oidToHex(idx.oidAt(i)));
+}
 
 /**
  * Every object of every live pack, read with its own pack first in the view
@@ -243,6 +255,86 @@ async function collectEditing(
   return after;
 }
 
+/**
+ * A repository holding the orphan thin pack on `rewrite` whose unit a pull import left with
+ * packs of both origins: its `taken` pack ("thin" or "completion") own, the other borrowed from a fork.
+ * Built by the real sequence: the unit is repacked away, retired past retention while a reader
+ * holds the `taken` pack, and a pull request from the fork imports the other back. `pusher`
+ * may push to it.
+ */
+async function importedMixedUnit(taken: string): Promise<{ stub: Stub; pusher: string }> {
+  const owner = await user();
+  const contributor = await user();
+  const made = await json<{ id: string; name: string }>(
+    api("POST", "/user/repos", owner.token, { name: uniqueId("base") }),
+  );
+  const basePath = `/repos/${owner.handle}/${made.body.name}`;
+  const stub = await rewritten(fx.packOrphanThinOnC2, fx.orphan, {
+    stub: env.REPO.getByName(made.body.id),
+    pusher: owner.principalId,
+  });
+  await api("PUT", `${basePath}/collaborators/${contributor.handle}`, owner.token, {
+    permission: "pull",
+  });
+  const forked = await json<{ id: string; name: string }>(
+    api("POST", `${basePath}/forks`, contributor.token, { name: uniqueId("fork") }),
+  );
+  expect(forked.status).toBe(201);
+  const unit = await inRepo(stub, ({ git }) => {
+    const completion = git.registry.inState("live").find((p) => p.kind === "completion");
+    const thin = completion && git.registry.unitOf(completion).find((p) => p.kind === "receive");
+    return { thin: thin?.packId as string, completion: completion?.packId as string };
+  });
+  // The base repacks the unit away; retiring releases one pack (the fork reads it) while a
+  // reader still holds the other.
+  expect((await runJob(stub, "repack")).state).not.toBe("failed");
+  await inRepo(stub, ({ git }) => {
+    git.leases.grant("read", [unit[taken as keyof typeof unit] as never], "test-reader", 60 * DAY);
+  });
+  // Past the retention of condemned packs (30 days).
+  await advance(stub, 31 * DAY);
+  expect(["done", "scheduled"]).toContain((await runJob(stub, "retire-packs")).state);
+  const rows = async () =>
+    inRepo(stub, ({ git }) =>
+      git.context.storage.sql
+        .exec<{ pack_id: string; origin: string; state: string }>(
+          "SELECT pack_id, origin, state FROM packs WHERE pack_id IN (?, ?) ORDER BY kind",
+          unit.completion,
+          unit.thin,
+        )
+        .toArray()
+        .map((r) => [r.pack_id === unit.thin ? "thin" : "completion", r.origin, r.state]),
+    );
+  expect((await rows()).map(([kind]) => kind)).toEqual([taken]);
+  // Main leaves c2 (a pull request's base stays a root of the collection).
+  await moveRef(stub, MAIN, fx.c2, fx.orphan);
+  const forkPath = `/repos/${contributor.handle}/${forked.body.name}`;
+  const committed = await json(
+    api("POST", `${forkPath}/file-commits`, contributor.token, {
+      branch: "rewrite",
+      message: "change",
+      changes: [{ path: "z.txt", content: "z\n" }],
+    }),
+  );
+  expect(committed.status).toBe(201);
+  const opened = await json(
+    api("POST", `${basePath}/pulls`, contributor.token, {
+      title: "From a fork",
+      head: `${contributor.handle}:rewrite`,
+      base: "main",
+    }),
+  );
+  expect(opened.status).toBe(201);
+  for (const id of [made.body.id, forked.body.id, made.body.id])
+    for (let i = 0; i < 3; i++) await inRepo(env.REPO.getByName(id), (r: RepoDO) => r.alarm());
+  const origin = (kind: string) => (kind === taken ? "own" : "borrowed");
+  expect(await rows()).toEqual([
+    ["completion", origin("completion"), "live"],
+    ["thin", origin("thin"), "live"],
+  ]);
+  return { stub, pusher: owner.principalId };
+}
+
 describe("collection of a thin pack's unit", () => {
   it("keeps reachable deltas readable when only the completion pack held their base", async () => {
     const stub = await rewritten(fx.packOrphanThinOnC2, fx.orphan);
@@ -354,81 +446,7 @@ describe("collection of a thin pack's unit", () => {
   it.each(["thin", "completion"])(
     "keeps a unit readable whose %s pack a pull import took back and whose other pack it borrowed",
     async (taken) => {
-      const owner = await user();
-      const contributor = await user();
-      const made = await json<{ id: string; name: string }>(
-        api("POST", "/user/repos", owner.token, { name: uniqueId("base") }),
-      );
-      const basePath = `/repos/${owner.handle}/${made.body.name}`;
-      const stub = await rewritten(fx.packOrphanThinOnC2, fx.orphan, {
-        stub: env.REPO.getByName(made.body.id),
-        pusher: owner.principalId,
-      });
-      await api("PUT", `${basePath}/collaborators/${contributor.handle}`, owner.token, {
-        permission: "pull",
-      });
-      const forked = await json<{ id: string; name: string }>(
-        api("POST", `${basePath}/forks`, contributor.token, { name: uniqueId("fork") }),
-      );
-      expect(forked.status).toBe(201);
-      const unit = await inRepo(stub, ({ git }) => {
-        const completion = git.registry.inState("live").find((p) => p.kind === "completion");
-        const thin =
-          completion && git.registry.unitOf(completion).find((p) => p.kind === "receive");
-        return { thin: thin?.packId as string, completion: completion?.packId as string };
-      });
-      // The base repacks the unit away; retiring releases one pack (the fork reads it) while a
-      // reader still holds the other.
-      expect((await runJob(stub, "repack")).state).not.toBe("failed");
-      await inRepo(stub, ({ git }) => {
-        git.leases.grant(
-          "read",
-          [unit[taken as keyof typeof unit] as never],
-          "test-reader",
-          60 * DAY,
-        );
-      });
-      // Past the retention of condemned packs (30 days).
-      await advance(stub, 31 * DAY);
-      expect(["done", "scheduled"]).toContain((await runJob(stub, "retire-packs")).state);
-      const rows = async () =>
-        inRepo(stub, ({ git }) =>
-          git.context.storage.sql
-            .exec<{ pack_id: string; origin: string; state: string }>(
-              "SELECT pack_id, origin, state FROM packs WHERE pack_id IN (?, ?) ORDER BY kind",
-              unit.completion,
-              unit.thin,
-            )
-            .toArray()
-            .map((r) => [r.pack_id === unit.thin ? "thin" : "completion", r.origin, r.state]),
-        );
-      expect((await rows()).map(([kind]) => kind)).toEqual([taken]);
-      // Main leaves c2 (a pull request's base stays a root of the collection).
-      await moveRef(stub, MAIN, fx.c2, fx.orphan);
-      const forkPath = `/repos/${contributor.handle}/${forked.body.name}`;
-      const committed = await json(
-        api("POST", `${forkPath}/file-commits`, contributor.token, {
-          branch: "rewrite",
-          message: "change",
-          changes: [{ path: "z.txt", content: "z\n" }],
-        }),
-      );
-      expect(committed.status).toBe(201);
-      const opened = await json(
-        api("POST", `${basePath}/pulls`, contributor.token, {
-          title: "From a fork",
-          head: `${contributor.handle}:rewrite`,
-          base: "main",
-        }),
-      );
-      expect(opened.status).toBe(201);
-      for (const id of [made.body.id, forked.body.id, made.body.id])
-        for (let i = 0; i < 3; i++) await inRepo(env.REPO.getByName(id), (r: RepoDO) => r.alarm());
-      const origin = (kind: string) => (kind === taken ? "own" : "borrowed");
-      expect(await rows()).toEqual([
-        ["completion", origin("completion"), "live"],
-        ["thin", origin("thin"), "live"],
-      ]);
+      const { stub } = await importedMixedUnit(taken);
       await moveRef(stub, REWRITE, fx.orphan, null);
       await advance(stub, 91 * DAY);
       await collect(stub);
@@ -546,5 +564,193 @@ describe("collection of a thin pack's unit", () => {
     );
     expect(after[0]).toBeUndefined();
     await expectOrphanReadable(stub);
+  });
+});
+
+/**
+ * The own live packs outside the unit, after pushing one more (the annotated tag on c2, which
+ * holds none of c2's objects): at least two to merge.
+ */
+async function ordinaryPacks(stub: Stub, pusher: string): Promise<string[]> {
+  const body = pushBody([{ old: ZERO, new: fx.tag, ref: "refs/tags/extra" }], {
+    pack: fx.packTagOnC2,
+  });
+  expect(await push(stub, body, pusher)).toEqual(ok("refs/tags/extra"));
+  const packs = await ownOutsideUnit(stub);
+  expect(packs.length).toBeGreaterThanOrEqual(2);
+  return packs;
+}
+
+const ownOutsideUnit = (stub: Stub) =>
+  inRepo(stub, ({ git }) => {
+    const unit = git.context.storage.sql
+      .exec<{ unit_id: string }>("SELECT unit_id FROM packs WHERE kind = 'completion'")
+      .one().unit_id;
+    return git.registry
+      .liveOwn()
+      .filter((p) => p.unitId === null || p.unitId !== unit)
+      .map((p) => p.packId as string);
+  });
+
+async function expectMerged(stub: Stub, before: readonly string[]) {
+  const after = await ownOutsideUnit(stub);
+  expect(after).toHaveLength(1);
+  expect(before).not.toContain(after[0]);
+  const kind = await inRepo(stub, ({ git }) => git.registry.get(after[0] as PackId)?.kind);
+  expect(kind).toBe("compact");
+}
+
+/** Rolls every own pack it may into one (a high geometric factor), the reader's lease gone. */
+async function repackAll(stub: Stub, pusher: string, between?: (slice: number) => Promise<void>) {
+  await setPolicy(stub, { geometricFactor: 1000 });
+  await inRepo(stub, ({ git }) => git.leases.releaseHolder("test-reader"));
+  const before = await ordinaryPacks(stub, pusher);
+  expect((await runJob(stub, "repack", between ? { between } : {})).state).toBe("done");
+  return before;
+}
+
+function ownUnitPack(git: RepoGitStorage): PackId {
+  const row = git.context.storage.sql
+    .exec<{ pack_id: string }>(
+      `SELECT pack_id FROM packs WHERE origin = 'own' AND state = 'live' AND unit_id =
+         (SELECT unit_id FROM packs WHERE kind = 'completion')`,
+    )
+    .toArray()[0];
+  if (!row) throw new Error("the unit has no own live pack");
+  return row.pack_id as PackId;
+}
+
+function addOwnUnitPackAt(stub: Stub, phase: string, edits: (string | undefined)[]) {
+  return () =>
+    inRepo(stub, ({ git }) => {
+      const cursor = decodeJson<{ phase: string; sources: PackId[] }>(
+        git.jobs.get("repack")?.cursor ?? null,
+      );
+      if (edits.length > 0) {
+        edits.push(cursor?.phase);
+        return;
+      }
+      if (cursor?.phase !== phase) return;
+      git.context.storage.sql.exec(
+        "UPDATE jobs SET cursor = ? WHERE job_id = 'repack'",
+        encodeJson({ ...cursor, sources: [...cursor.sources, ownUnitPack(git)] }).buffer,
+      );
+      edits.push("edited");
+    });
+}
+
+describe("repack and tail merge of a unit with packs of both origins", () => {
+  const ownKind = (taken: string) => (taken === "thin" ? "receive" : "completion");
+
+  it.each(["thin", "completion"])(
+    "a repack leaves the unit whole and its deltas readable (%s pack own)",
+    async (taken) => {
+      const { stub, pusher } = await importedMixedUnit(taken);
+      const before = await repackAll(stub, pusher);
+      await expectMerged(stub, before);
+      expect(await unitStates(stub)).toEqual(mixedLive(ownKind(taken)));
+      expect(await unreadable(stub)).toEqual([]);
+      await moveRef(stub, REWRITE, fx.orphan, null);
+      await advance(stub, 91 * DAY);
+      await collect(stub);
+      await expectOrphanReadable(stub);
+    },
+  );
+
+  it("a repack after a collection left the thin pack's bases only in its borrowed completion pack", async () => {
+    const { stub, pusher } = await importedMixedUnit("thin");
+    await moveRef(stub, REWRITE, fx.orphan, null);
+    await advance(stub, 91 * DAY);
+    await collect(stub);
+    expect(await objectsIn(stub, "garbage")).toContain(fx.c2);
+    await setPolicy(stub, { geometricFactor: 1000 });
+    const before = await ordinaryPacks(stub, pusher);
+    const holders = await inRepo(stub, async ({ git }) => {
+      const out: string[] = [];
+      for (const p of git.registry.inState("live"))
+        if ((await indexed(git, p)).includes(fx.aBlob)) out.push(p.kind);
+      return out;
+    });
+    expect(holders).toEqual(["completion"]);
+    expect((await runJob(stub, "repack")).state).toBe("done");
+    await expectMerged(stub, before);
+    expect(await unitStates(stub)).toEqual(mixedLive("receive"));
+    await expectOrphanReadable(stub);
+  });
+
+  it.each(["thin", "completion"])(
+    "the pack-count compaction leaves the unit whole (%s pack own)",
+    async (taken) => {
+      const { stub, pusher } = await importedMixedUnit(taken);
+      await inRepo(stub, ({ git }) => git.leases.releaseHolder("test-reader"));
+      const before = await ordinaryPacks(stub, pusher);
+      const own = await inRepo(stub, ({ git }) => ownUnitPack(git));
+      const ran = await inRepo(stub, ({ git }) =>
+        packCapCompactionHandler(
+          git,
+          () => ({ ...PACK_CAP_DEFAULTS, cap: 3 }),
+          createLogger({ test: "thin-unit" }),
+        ).runSlice({} as never),
+      );
+      expect(ran.done).toBe(true);
+      await expectMerged(stub, before);
+      expect(await unitStates(stub)).toEqual(mixedLive(ownKind(taken)));
+      // Counted against the cap though not merged: below the cap, one pack besides it is left.
+      const live = await inRepo(stub, ({ git }) =>
+        git.registry.liveOwn().map((p) => p.packId as string),
+      );
+      expect(live.sort()).toEqual([own, ...(await ownOutsideUnit(stub))].sort());
+      await moveRef(stub, REWRITE, fx.orphan, null);
+      await advance(stub, 91 * DAY);
+      await collect(stub);
+      await expectOrphanReadable(stub);
+    },
+  );
+
+  it("a push's tail merge leaves the unit whole while its borrowed pack is in garbage", async () => {
+    const { stub, pusher } = await importedMixedUnit("thin");
+    await inRepo(stub, (repo) => {
+      repo.git.leases.releaseHolder("test-reader");
+      repo.git.context.storage.sql
+        .exec(
+          "UPDATE packs SET state = 'garbage' WHERE kind = 'completion' AND origin = 'borrowed'",
+        )
+        .toArray();
+      repo.packCap = { ...PACK_CAP_DEFAULTS, cap: 2 };
+    });
+    const before = await ownOutsideUnit(stub);
+    expect(before).toHaveLength(1);
+    const body = pushBody([{ old: ZERO, new: fx.c2, ref: "refs/heads/extra" }], {
+      pack: fx.packC2,
+    });
+    expect(await push(stub, body, pusher)).toEqual(ok("refs/heads/extra"));
+    const own = await inRepo(stub, ({ git }) => ownUnitPack(git));
+    const after = await ownOutsideUnit(stub);
+    expect(after).toHaveLength(1);
+    expect(before).not.toContain(after[0]);
+    const live = await inRepo(stub, ({ git }) =>
+      git.registry.liveOwn().map((p) => p.packId as string),
+    );
+    expect(live.sort()).toEqual([own, ...after].sort());
+    expect(await unitStates(stub)).toEqual([
+      ["completion", "borrowed", "garbage"],
+      ["receive", "own", "live"],
+    ]);
+  });
+
+  // A run the previous release planned may hold the unit's own pack.
+  it.each([
+    ["writing", "write"],
+    ["swapping", "swap"],
+  ])("starts again, before %s, a saved repack that holds the unit's own pack", async (_, phase) => {
+    const { stub, pusher } = await importedMixedUnit("completion");
+    const edits: (string | undefined)[] = [];
+    const before = await repackAll(stub, pusher, addOwnUnitPackAt(stub, phase, edits));
+    expect(edits[0]).toBe("edited");
+    // The run was reset (no cursor) instead of going on with the edited one.
+    expect(edits[1]).toBeUndefined();
+    await expectMerged(stub, before);
+    expect(await unitStates(stub)).toEqual(mixedLive("completion"));
+    expect(await unreadable(stub)).toEqual([]);
   });
 });

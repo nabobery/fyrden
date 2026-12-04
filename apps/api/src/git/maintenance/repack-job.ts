@@ -9,6 +9,7 @@ import {
 } from "@fyrden/adapters-cloudflare/git";
 import type { Logger } from "@fyrden/adapters-cloudflare/obs";
 import type { BlockCache, PackId } from "@fyrden/git-core";
+import { inUnitWithBorrowedPack } from "./gc-units.js";
 import { newRunId } from "./ids.js";
 import type { MaintenancePolicy } from "./policy.js";
 import { selectGeometricRepack } from "./repack-plan.js";
@@ -103,7 +104,10 @@ class RepackSlice {
   }
 
   async #write(job: Job, cursor: Extract<Cursor, { phase: "write" }>): Promise<SliceResult> {
-    if (!cursor.sources.every((id) => this.git.registry.get(id)?.state === "live"))
+    if (
+      !cursor.sources.every((id) => this.git.registry.get(id)?.state === "live") ||
+      inUnitWithBorrowedPack(this.git, cursor.sources)
+    )
       return this.#abandon(cursor, cursor.rewrite?.packId);
     let outcome: Awaited<ReturnType<typeof rewriteSlice>>;
     try {
@@ -142,6 +146,11 @@ class RepackSlice {
 
   async #swap(cursor: Extract<Cursor, { phase: "swap" }>): Promise<SliceResult> {
     const { git, policy } = this;
+    // A plan the previous release saved may hold the own pack of a unit with a borrowed pack.
+    if (inUnitWithBorrowedPack(git, cursor.sources))
+      return swapped(git, cursor.output)
+        ? this.#finished(cursor)
+        : this.#abandon(cursor, cursor.output);
     const lock = git.locks.tryAcquire(LOCK_REF_COMMIT, REPACK_JOB_ID, SWAP_LOCK_MS);
     if (!lock) return this.#later(encodeJson(cursor), BUSY_RETRY_MS);
     const waited = git.context.now() - cursor.waitingSince;
