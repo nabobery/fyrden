@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { isId } from "../ids.js";
 import { PRINCIPAL_ID_PREFIX } from "../principals/principal.js";
-import { REPO_REASON_CODES } from "./eligibility.js";
+import { MAX_PLAN_NAME_LENGTH, REPO_REASON_CODES } from "./eligibility.js";
 import {
   ENTITY_FILES,
   type EntityFile,
@@ -46,7 +46,7 @@ export const EXPORT_BOUNDS = {
   actChain: 16,
   subjectLabels: 1000,
   assignees: 100,
-  plan: 32,
+  plan: MAX_PLAN_NAME_LENGTH,
   release: 64,
   deploymentId: 255,
   handle: 64,
