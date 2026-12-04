@@ -382,14 +382,18 @@ const CASES: Record<string, () => Promise<void>> = {
       status: 404,
       code: "grant_not_found",
     });
-    // Nor does the agent it was made to revoke it: only who granted it.
-    expect(await outcomeOf(await api("DELETE", path, agent.own))).toEqual({
+    // Nor does another agent of the same user: only who granted it, or the agent it was made to.
+    const sibling = await agentFor(owner, ["metadata:read"]);
+    expect(await outcomeOf(await api("DELETE", path, sibling.own))).toEqual({
       status: 404,
       code: "grant_not_found",
     });
     expect(await revoked("grants", agent.grantId)).toBe(false);
-    expect(await outcomeOf(await api("DELETE", path, owner.token))).toEqual({ status: 200 });
+    expect(await outcomeOf(await api("DELETE", path, agent.own))).toEqual({ status: 200 });
     expect(await revoked("grants", agent.grantId)).toBe(true);
+    const siblingPath = `/grants/${sibling.grantId}`;
+    expect(await outcomeOf(await api("DELETE", siblingPath, owner.token))).toEqual({ status: 200 });
+    expect(await revoked("grants", sibling.grantId)).toBe(true);
   },
 
   "notifications.list": async () => {
