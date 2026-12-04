@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { createLogger } from "./logger.js";
 import type { Metrics } from "./metrics.js";
 
 /**
@@ -29,9 +30,11 @@ export const METRIC_POINT_BUDGET = 200;
 /**
  * How the points of one metric with the same dimensions combine within an
  * invocation: `sum` adds the values (counters), `last` keeps the latest
- * value (gauges), `each` keeps every point (one sample per event).
+ * value (gauges), `each` keeps every point (one sample per event). `now`
+ * writes each point at once, outside the budget, as a write outside any
+ * invocation would be, while a refusal of it is still the invocation's to report.
  */
-export type MetricAggregation = "sum" | "last" | "each";
+export type MetricAggregation = "sum" | "last" | "each" | "now";
 
 /** A data point to write: its index (the metric name), dimensions and value. */
 export interface PendingPoint {
@@ -62,6 +65,9 @@ export type D1Counting = "metrics" | "binding";
 
 const scope = new AsyncLocalStorage<Invocation>();
 
+/** Where a refused write is reported: Workers Logs, as the refusing dataset cannot take it. */
+const log = createLogger();
+
 /**
  * The data points one platform invocation may still write, shared by an
  * invocation and any invocation measured inside it.
@@ -71,6 +77,8 @@ export class PointBudget {
   dropped = 0;
   /** The platform refused a write: nothing more is tried in this invocation. */
   refused = false;
+  /** Writes the platform refused that are not reported yet. */
+  refusals = 0;
   /** Invocations using this budget that have not written their points yet. */
   open = 0;
 
@@ -89,10 +97,32 @@ export class PointBudget {
       this.written++;
       return true;
     } catch {
-      this.refused = true;
-      this.dropped++;
+      this.#refuse();
       return false;
     }
+  }
+
+  /** Writes one point at once, outside the budget; a refusal is counted, never thrown. */
+  writeNow(dataset: AnalyticsEngineDataset, point: PendingPoint): void {
+    if (this.refused) {
+      this.dropped++;
+      return;
+    }
+    try {
+      dataset.writeDataPoint({
+        indexes: [point.name],
+        blobs: [...point.blobs],
+        doubles: [point.value],
+      });
+    } catch {
+      this.#refuse();
+    }
+  }
+
+  #refuse(): void {
+    this.refused = true;
+    this.refusals++;
+    this.dropped++;
   }
 }
 
@@ -116,7 +146,7 @@ export class SubrequestTally {
   d1RowsWritten = 0;
 }
 
-/** Points written outside any invocation that the platform refused, reported by the next invocation. */
+/** Points written outside any invocation that the platform refused, reported by the next invocation to end. */
 let droppedOutside = 0;
 
 /** Writes one point outside any invocation, at once; a failure is counted, never thrown. */
@@ -135,10 +165,12 @@ export function writeOutsideInvocation(dataset: AnalyticsEngineDataset, point: P
 /**
  * One invocation's metrics. Subrequests are counted as they are made and
  * written as `subrequests` data points (one per budget used) when it ends.
- * Every other point counted inside it is held and combined by metric and
- * dimensions (see `MetricAggregation`), and written once at the end, within
- * `METRIC_POINT_BUDGET`; points over the budget are dropped and counted as
- * `metrics.dropped`. Nothing here ever throws into the caller.
+ * Every other point counted inside it, except one aggregated `now`, is held
+ * and combined by metric and dimensions (see `MetricAggregation`), and
+ * written once at the end, within `METRIC_POINT_BUDGET`; points over the
+ * budget are dropped and counted as `metrics.dropped`. Once Analytics Engine refuses a write, the invocation
+ * reports what it dropped in a log line instead (see `#reportDropped`).
+ * Nothing here ever throws into the caller.
  *
  * Calls are attributed through async context, so concurrent invocations of
  * one Durable Object are counted apart. Background work that outlives the
@@ -206,6 +238,10 @@ export class Invocation {
     point: PendingPoint,
     aggregation: MetricAggregation,
   ): void {
+    if (aggregation === "now") {
+      this.pointBudget.writeNow(dataset, point);
+      return;
+    }
     if (this.#holds === 0) {
       // The dropped count uses the slot the budget keeps for it.
       this.pointBudget.write(dataset, point, this.#reportingDropped ? 0 : 1);
@@ -311,16 +347,36 @@ export class Invocation {
     this.#heldCount = 0;
     // The last invocation of the budget to finish reports what was dropped.
     if (--budget.open > 0) return;
-    const dropped = budget.dropped + droppedOutside;
-    if (dropped === 0 || budget.refused) return;
+    this.#reportDropped(where, op);
+  }
+
+  /**
+   * Reports the points not written: as a `metrics.dropped` point while
+   * Analytics Engine accepts writes, or, once it has refused one (here, or
+   * outside any invocation since the last report), as one log line, since
+   * the dataset that refused would likely refuse the report too.
+   */
+  #reportDropped(where: InvocationOptions["where"], op: string): void {
+    const budget = this.pointBudget;
+    const report = { refused: budget.refusals, dropped: budget.dropped, outside: droppedOutside };
+    if (report.dropped + report.outside === 0) return;
     budget.dropped = 0;
+    budget.refusals = 0;
     droppedOutside = 0;
-    this.#reportingDropped = true;
-    try {
-      this.#metrics.count("metrics.dropped", { where, op }, dropped);
-    } finally {
-      this.#reportingDropped = false;
+    if (report.refused === 0 && report.outside === 0) {
+      this.#reportingDropped = true;
+      try {
+        this.#metrics.count("metrics.dropped", { where, op }, report.dropped);
+      } finally {
+        this.#reportingDropped = false;
+      }
+      if (budget.refusals === 0) return;
+      report.refused += budget.refusals;
+      report.dropped += budget.dropped;
+      budget.dropped = 0;
+      budget.refusals = 0;
     }
+    log.warn("metrics refused", { where, op, ...report });
   }
 }
 

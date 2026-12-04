@@ -197,9 +197,10 @@ export const METRICS = {
   // method (RPC method or empty), outcome.
   "worker.cpu_ms": ["script", "entrypoint", "event", "method", "outcome"],
   "worker.wall_ms": ["script", "entrypoint", "event", "method", "outcome"],
-  // Data points one invocation could not write: over its budget, or
-  // refused by Analytics Engine. Written once, by the invocation (where,
-  // op as for `subrequests`), when it ends.
+  // Data points one invocation dropped over its budget. Written once, by the
+  // invocation (where, op as for `subrequests`), when it ends, unless
+  // Analytics Engine refused a write: then a `metrics refused` log line
+  // reports the counts instead.
   "metrics.dropped": ["where", "op"],
 } as const satisfies Record<string, readonly string[]>;
 
@@ -208,9 +209,11 @@ export type MetricName = keyof typeof METRICS;
 /**
  * Metrics whose points do not add up within an invocation (every other
  * metric is a counter: `sum`). Gauges keep their latest value; samples keep
- * one point per event, as their quantiles are queried.
+ * one point per event, as their quantiles are queried. The Worker's request
+ * count is written as its response is ready, not when a streamed body ends.
  */
 export const METRIC_AGGREGATION: Partial<Record<MetricName, MetricAggregation>> = {
+  "http.request": "now",
   "git.repo.packs": "last",
   "git.repo.bytes": "last",
   subrequests: "each",
@@ -247,8 +250,9 @@ export const SUBREQUEST_BUDGETS: Partial<Record<MetricName, SubrequestBudget>> =
 };
 
 /**
- * Metrics written to `dataset`: held and combined in the current invocation,
- * or written at once outside any. A failed write is counted, never thrown.
+ * Metrics written to `dataset`: held and combined in the current invocation
+ * (written at once there if aggregated `now`), or written at once outside
+ * any. A failed write is counted, never thrown.
  */
 export function createMetrics(dataset: AnalyticsEngineDataset): Metrics {
   return {

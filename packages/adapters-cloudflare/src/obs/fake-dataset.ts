@@ -23,8 +23,11 @@ export const WRITE_LIMIT_MESSAGE = "Analytics Engine write limit exceeded.";
 export function createFakeDataset(): {
   dataset: AnalyticsEngineDataset;
   points: RecordedPoint[];
+  /** The metric names of the writes it refused. */
+  refused: string[];
 } {
   const points: RecordedPoint[] = [];
+  const refused: string[] = [];
   const perInvocation = new WeakMap<object, number>();
   let outside = 0;
   let resetScheduled = false;
@@ -32,7 +35,10 @@ export function createFakeDataset(): {
     writeDataPoint(point) {
       const key = currentInvocation()?.pointBudget;
       const used = key === undefined ? outside : (perInvocation.get(key) ?? 0);
-      if (used >= ANALYTICS_ENGINE_POINTS_PER_INVOCATION) throw new Error(WRITE_LIMIT_MESSAGE);
+      if (used >= ANALYTICS_ENGINE_POINTS_PER_INVOCATION) {
+        refused.push(String(point?.indexes?.[0] ?? ""));
+        throw new Error(WRITE_LIMIT_MESSAGE);
+      }
       if (key === undefined) {
         outside = used + 1;
         if (!resetScheduled) {
@@ -52,5 +58,5 @@ export function createFakeDataset(): {
       });
     },
   };
-  return { dataset, points };
+  return { dataset, points, refused };
 }
