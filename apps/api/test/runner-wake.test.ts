@@ -197,6 +197,28 @@ describe("the account's waiting runs", () => {
     expect(await inRun(runId, (r) => r.engine.run()?.waiting_listed)).toBe(0);
   });
 
+  it("stay marked listed when a slice that lost its claim finds a runner may take the run", async () => {
+    const f = await orgRepo();
+    const runId = await forkRun(f);
+    expect(await inRun(runId, (r) => r.engine.run()?.waiting_listed)).toBe(1);
+    let taken = false;
+    await inRun(runId, (run) => {
+      run.hooks = {
+        ...run.hooks,
+        // Another slice takes the reserve job over while this one's read is in flight.
+        afterDirectoryRead: () => {
+          if (taken) return;
+          taken = true;
+          run.engine.exec("UPDATE jobs SET claim = claim + 1 WHERE kind = 'ci_reserve'");
+        },
+      };
+    });
+    await registerRunner(f.org.login, f.owner, { ephemeral: true, access: { allows_forks: true } });
+    await drain(runId);
+    expect(taken).toBe(true);
+    expect(await inRun(runId, (r) => r.engine.run()?.waiting_listed)).toBe(1);
+  });
+
   it("drop a run whose waiting job was cancelled", async () => {
     const f = await orgRepo();
     const runId = await forkRun(f);

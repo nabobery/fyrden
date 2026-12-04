@@ -403,7 +403,7 @@ export class RunReservations {
     );
     let directory: Promise<Directory> | undefined;
     const read = () => {
-      directory ??= this.#readDirectory(run, rows);
+      directory ??= this.#readDirectory(job, run, rows);
       return directory;
     };
     let progressed = false;
@@ -846,7 +846,7 @@ export class RunReservations {
     return refs;
   }
 
-  async #readDirectory(run: RunRow, due: readonly ReservationRow[]): Promise<Directory> {
+  async #readDirectory(job: Job, run: RunRow, due: readonly ReservationRow[]): Promise<Directory> {
     const wakes = this.#wakes;
     // Before the batch that may list it: a reply lost after D1 committed still leaves it to unlist.
     this.host.tx(() => this.#listed(true));
@@ -933,7 +933,7 @@ export class RunReservations {
       | { owner_id: string; handle: string; active: number }
       | undefined;
     const eligibleNow = (eligible?.results[0] as { eligible: number } | undefined)?.eligible === 1;
-    if (ownerRow?.active !== 1 || eligibleNow) this.host.tx(() => this.#listed(false));
+    if (ownerRow?.active !== 1 || eligibleNow) this.host.guarded(job, () => this.#listed(false));
     return {
       wakes,
       handle: ownerRow?.handle,
