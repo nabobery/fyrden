@@ -5,6 +5,8 @@ import { env } from "cloudflare:workers";
 import { gzipSync } from "node:zlib";
 import { oidToHex } from "@fyrden/git-core";
 import { beforeEach, describe, expect, inject, it } from "vitest";
+import { LoadedPacks } from "../src/git/maintenance/storage.js";
+import { liveView } from "../src/git/pack-view.js";
 import { type PushTarget, postPush, pushTarget } from "./helpers/push.js";
 import { pushBody, ZERO } from "./helpers/push-fixtures.js";
 import { inRepo } from "./helpers/repo-git.js";
@@ -76,6 +78,28 @@ describe("receive-pack through the Worker", () => {
         .sort(),
     );
     expect(kinds).toEqual(["completion", "receive", "receive"]);
+    // The views readers open carry each pack's unit id from the registry.
+    const units = await inRepo(target.repo.stub, async ({ git }) => {
+      const rows = git.registry.inState("live");
+      const completion = rows.find((p) => p.kind === "completion");
+      const loaded = await LoadedPacks.load(
+        git,
+        rows.map((p) => p.packId),
+        { calls: 0 },
+      );
+      loaded.release();
+      return {
+        unit: completion?.unitId,
+        inUnit: rows.filter((p) => p.unitId === completion?.unitId).length,
+        rows: Object.fromEntries(rows.map((p) => [p.packId, p.unitId ?? undefined])),
+        view: Object.fromEntries(liveView(git).packs.map((p) => [p.packId, p.unitId])),
+        loaded: Object.fromEntries(loaded.packs.map((p) => [p.packId, p.unitId ?? undefined])),
+      };
+    });
+    expect(units.unit).toEqual(expect.any(String));
+    expect(units.inUnit).toBe(2);
+    expect(units.view).toEqual(units.rows);
+    expect(units.loaded).toEqual(units.rows);
   });
 
   it("force-pushes, deletes a branch and pushes an annotated tag", async () => {

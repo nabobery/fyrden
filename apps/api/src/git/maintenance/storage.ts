@@ -30,6 +30,7 @@ export interface LoadedPack {
   readonly networkId: string;
   readonly bytes: number;
   readonly idx: PackIdx;
+  readonly unitId: string | null;
 }
 
 /** Packs loaded for one slice, with the memory their indexes hold. */
@@ -53,7 +54,13 @@ export class LoadedPacks {
         if (!object) throw new Error(`the index of pack ${packId} is missing`);
         loaded.#reservations.push(await git.memory.reserve(Math.max(1, object.size)));
         const idx = PackIdx.parse(new Uint8Array(await object.arrayBuffer()));
-        loaded.packs.push({ packId, networkId: row.networkId, bytes: row.bytes, idx });
+        loaded.packs.push({
+          packId,
+          networkId: row.networkId,
+          bytes: row.bytes,
+          idx,
+          unitId: row.unitId,
+        });
       }
     } catch (error) {
       loaded.release();
@@ -87,7 +94,12 @@ export function openReader(
   counter: CallCounter,
   blocks?: BlockCache,
 ): Promise<ObjectReader> {
-  const view: ViewPack[] = packs.map((p) => ({ packId: p.packId, bytes: p.bytes, idx: p.idx }));
+  const view: ViewPack[] = packs.map((p) => ({
+    packId: p.packId,
+    bytes: p.bytes,
+    idx: p.idx,
+    ...(p.unitId === null ? {} : { unitId: p.unitId }),
+  }));
   return ObjectReader.open({
     view: { scope: git.networkId(), packs: view },
     packStore: countingStore(git, counter),
