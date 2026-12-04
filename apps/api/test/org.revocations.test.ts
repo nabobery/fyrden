@@ -1,11 +1,12 @@
 // An account tells, with an event, when a change of access leaves
 // principals unable to read some of its repositories, so their activity
 // feeds forget what they held of them.
-import { runInDurableObject } from "cloudflare:test";
+import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import type { DomainEvent } from "@fyrden/domain";
 import { uniqueId } from "@fyrden/testing";
 import { beforeAll, describe, expect, it } from "vitest";
+import { AUDIT_RETRY_MS, type OrgDO } from "../src/do/OrgDO.js";
 import { HELD_REPOS } from "../src/repos/directory.js";
 import { api, user, type Who } from "./helpers/api.js";
 
@@ -172,5 +173,104 @@ describe("a repository released for a transfer", () => {
     expect(data.principals).toEqual(expect.arrayContaining([owner.principalId, dev.principalId]));
     // Its collaborator goes with it.
     expect(data.principals).not.toContain(guest.principalId);
+  });
+});
+
+describe("an account's events", () => {
+  it("are tried again by a later alarm when reading the outbox's storage fails", async () => {
+    const owner = await user();
+    const bob = await user();
+    const made = await api("POST", "/user/repos", owner.token, { name: uniqueId("r") });
+    const repo = await made.json<{ full_name: string }>();
+    const collaborator = `/repos/${repo.full_name}/collaborators/${bob.handle}`;
+    await api("PUT", collaborator, owner.token, { permission: "push" });
+    expect((await api("DELETE", collaborator, owner.token)).status).toBe(200);
+    expect(await events(owner.principalId)).toHaveLength(1);
+
+    const stub = env.ORG.getByName(owner.principalId);
+    let refused = 0;
+    let restore = () => {};
+    await runInDurableObject(stub, async (_instance, state) => {
+      state.storage.sql.exec("UPDATE outbox_state SET next_drain_at = 1");
+      await state.storage.setAlarm(Date.now());
+      const { sql } = state.storage;
+      const exec = sql.exec;
+      sql.exec = ((query: string, ...bindings: unknown[]) => {
+        if (query.includes("outbox_state")) {
+          refused++;
+          throw new Error("storage unavailable");
+        }
+        return exec.call(sql, query, ...bindings);
+      }) as typeof sql.exec;
+      restore = () => {
+        sql.exec = exec;
+      };
+    });
+    const ranFrom = Date.now();
+    try {
+      expect(await runDurableObjectAlarm(stub)).toBe(true);
+    } finally {
+      await runInDurableObject(stub, () => restore());
+    }
+    const ranUntil = Date.now();
+    expect(refused).toBeGreaterThan(0);
+    expect(await events(owner.principalId)).toHaveLength(1);
+    const retryAt = await runInDurableObject(stub, (_instance, state) => state.storage.getAlarm());
+    expect(retryAt).toBeGreaterThanOrEqual(ranFrom + AUDIT_RETRY_MS);
+    expect(retryAt).toBeLessThanOrEqual(ranUntil + AUDIT_RETRY_MS);
+
+    expect(await runDurableObjectAlarm(stub)).toBe(true);
+    expect(await events(owner.principalId)).toEqual([]);
+  });
+
+  it("still deliver the audit rows when the outbox cannot be scheduled again, and the alarm then fails", async () => {
+    const { id, owner } = await orgWithMember();
+    const carol = await user();
+    const stub = env.ORG.getByName(id);
+    expect(
+      await stub.setMember(
+        { principalId: owner.principalId },
+        { id: carol.principalId, handle: carol.handle },
+        "member",
+      ),
+    ).toMatchObject({ ok: true, changed: true });
+    const delivered = async () =>
+      (
+        await env.DIRECTORY.prepare(
+          "SELECT count(*) AS n FROM audit_log WHERE target_id = ? AND action = 'org.member.set'",
+        )
+          .bind(id)
+          .first<{ n: number }>()
+      )?.n;
+    const before = await delivered();
+    const pending = await runInDurableObject(
+      stub,
+      (_instance, state) =>
+        state.storage.sql.exec("SELECT count(*) AS n FROM pending_audit").one().n,
+    );
+    expect(pending).toBe(1);
+
+    const outcome = await runInDurableObject(stub, async (instance: OrgDO, state) => {
+      await state.storage.deleteAlarm();
+      const { sql } = state.storage;
+      const exec = sql.exec;
+      const setAlarm = state.storage.setAlarm;
+      sql.exec = ((query: string, ...bindings: unknown[]) => {
+        if (query.includes("outbox_state")) throw new Error("storage unavailable");
+        return exec.call(sql, query, ...bindings);
+      }) as typeof sql.exec;
+      state.storage.setAlarm = () => Promise.reject(new Error("alarm unavailable"));
+      try {
+        await instance.alarm();
+        return "resolved";
+      } catch (error) {
+        return (error as Error).message;
+      } finally {
+        sql.exec = exec;
+        state.storage.setAlarm = setAlarm;
+      }
+    });
+    expect(await delivered()).toBe((before ?? 0) + 1);
+    expect(outcome).toBe("alarm unavailable");
   });
 });
