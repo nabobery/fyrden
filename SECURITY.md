@@ -36,5 +36,7 @@ by volume alone.
 
 ## Threat model
 
-The trust boundaries, data flows and the tests that cover each boundary's
-authorization are in [docs/security/threat-model.md](docs/security/threat-model.md).
+The trust boundaries and data flows are in
+[docs/security/threat-model.md](docs/security/threat-model.md). For each
+boundary it names the tests that cover its authorization, or marks it
+unfilled where none do yet.
