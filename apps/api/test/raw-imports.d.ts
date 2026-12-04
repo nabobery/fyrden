@@ -9,8 +9,10 @@ declare module "*.sql?raw" {
   export default sql;
 }
 
-// Vite's `import.meta.glob`, used by tests that read the API's own source as text.
+// Vite's `import.meta.glob`, used by tests that read the API's own source as text, and
+// lazily by tests that check which test files exist (nothing is imported until called).
 interface ImportMeta {
+  glob(pattern: string): Record<string, () => Promise<unknown>>;
   glob(
     pattern: string,
     options: { query: "?raw"; import: "default"; eager: true },

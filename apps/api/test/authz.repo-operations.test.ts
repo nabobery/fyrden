@@ -1,7 +1,7 @@
 import { exports } from "cloudflare:workers";
-import { AUTHENTICATED, type OperationDef, registry } from "@fyrden/api-contract";
-import { permissionDef } from "@fyrden/domain";
+import { type OperationDef, registry } from "@fyrden/api-contract";
 import { beforeAll, describe, expect, it } from "vitest";
+import { isRepoOp, isSecondaryRepoOp } from "./helpers/authz-classes.js";
 import { createRepo, type TestRepo } from "./helpers/git-http.js";
 import { principalWithToken, scopedToken } from "./helpers/principals.js";
 
@@ -459,13 +459,7 @@ const CASES: Record<
 
 type Outcome = { status: number; code?: string };
 
-// Operations on one repository (a list checks each repository it returns).
-const repoOps = registry.filter(
-  (op) =>
-    op.permission !== AUTHENTICATED &&
-    permissionDef(op.permission).resource === "repo" &&
-    op.path.includes("{repo}"),
-);
+const repoOps = registry.filter(isRepoOp);
 
 /**
  * Operations whose declared permission is not a repository's (creating
@@ -486,12 +480,7 @@ const SECONDARY: Record<string, { permission: string; input: Record<string, unkn
   "notifications.repo_list": { permission: "metadata:read", input: {} },
   "notifications.repo_mark": { permission: "metadata:read", input: {} },
 };
-// Organization operations on a repository (a team's) check the organization
-// first; their tests are with the organization's.
-const secondaryOps = registry.filter(
-  (op) =>
-    !repoOps.includes(op) && !op.path.startsWith("/orgs/") && /\{(template_)?repo\}/.test(op.path),
-);
+const secondaryOps = registry.filter(isSecondaryRepoOp);
 
 let owner: { principalId: string; token: string };
 let handle: string;
