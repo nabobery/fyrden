@@ -6,6 +6,9 @@
  * measures it derived itself.
  */
 
+/** A plan's name at most, in UTF-16 code units, as the manifest records it. */
+export const MAX_PLAN_NAME_LENGTH = 32;
+
 export interface ImportLimits {
   readonly plan: string;
   readonly maxPackBytesPerRepo: number;
@@ -85,11 +88,13 @@ function quantity(value: number, what: string): number {
 }
 
 function checkLimits(limits: ImportLimits): void {
+  const { plan } = limits;
+  if (typeof plan !== "string" || plan.length < 1 || plan.length > MAX_PLAN_NAME_LENGTH)
+    throw new RangeError(`plan must be 1 to ${MAX_PLAN_NAME_LENGTH} code units`);
   for (const { limit } of PER_REPO) quantity(limits[limit], limit);
   quantity(limits.maxRowsWritten, "maxRowsWritten");
 }
 
-/** One repository's breached limits, in code order. */
 function repoReasons(repo: RepoImportMeasures, limits: ImportLimits): MeasuredReason[] {
   const reasons: MeasuredReason[] = [];
   for (const { code, measure, limit } of PER_REPO) {
@@ -165,11 +170,27 @@ export function recordRepoReasons(
   repo: RepoImportMeasures,
   limits: ImportLimits,
 ): RecordedRepoReason[] {
+  checkLimits(limits);
+  return recordedReasons(repo, limits);
+}
+
+function recordedReasons(repo: RepoImportMeasures, limits: ImportLimits): RecordedRepoReason[] {
   return repoReasons(repo, limits).map(({ code, measured, limit }) => ({
     code: code as RepoReasonCode,
     measured,
     limit,
   }));
+}
+
+function recordedLimits(limits: ImportLimits): RecordedPlan["limits"] {
+  return {
+    maxPackBytesPerRepo: limits.maxPackBytesPerRepo,
+    maxDeclaredObjectsPerRepo: limits.maxDeclaredObjectsPerRepo,
+    maxHeaderEntriesPerRepo: limits.maxHeaderEntriesPerRepo,
+    maxHeaderBytesPerRepo: limits.maxHeaderBytesPerRepo,
+    maxValidationKeysPerRepo: limits.maxValidationKeysPerRepo,
+    maxRowsWritten: limits.maxRowsWritten,
+  };
 }
 
 export type RecordedEligibility =
@@ -191,11 +212,10 @@ export function recordEligibility(
   limits: ImportLimits,
 ): RecordedEligibility {
   checkLimits(limits);
-  const { plan, ...rest } = limits;
   const byRepo = new Map<string, readonly RecordedRepoReason[]>();
   let reposWithReasons = 0;
   for (const repo of repos) {
-    const reasons = recordRepoReasons(repo, limits);
+    const reasons = recordedReasons(repo, limits);
     if (reasons.length > 0) reposWithReasons++;
     byRepo.set(repo.repo, reasons);
   }
@@ -205,8 +225,8 @@ export function recordEligibility(
   return {
     ok: true,
     plan: {
-      plan,
-      limits: rest,
+      plan: limits.plan,
+      limits: recordedLimits(limits),
       eligible: reposWithReasons === 0 && !over,
       reposWithReasons,
       rowsWritten: { measured, limit: limits.maxRowsWritten, over },

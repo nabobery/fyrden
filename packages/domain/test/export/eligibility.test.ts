@@ -5,8 +5,10 @@ import {
   type ImportReason,
   type ImportReasonCode,
   judgeImportEligibility,
+  MAX_PLAN_NAME_LENGTH,
   type RepoImportMeasures,
   recordEligibility,
+  recordRepoReasons,
 } from "../../src/export/eligibility.js";
 
 const LIMITS: ImportLimits = {
@@ -176,6 +178,30 @@ describe("recordEligibility", () => {
     expect(JSON.stringify(plan).length).toBeLessThan(512);
   });
 
+  it("records only the plan's limits, whatever else the caller's object carries", () => {
+    const withMetadata = { ...LIMITS, displayName: "Free" } as ImportLimits;
+    const recorded = recordEligibility([repo("rep_a")], withMetadata);
+    if (!recorded.ok) throw new Error("refused");
+    expect(Object.keys(recorded.plan.limits).sort()).toEqual([
+      "maxDeclaredObjectsPerRepo",
+      "maxHeaderBytesPerRepo",
+      "maxHeaderEntriesPerRepo",
+      "maxPackBytesPerRepo",
+      "maxRowsWritten",
+      "maxValidationKeysPerRepo",
+    ]);
+  });
+
+  it("refuses a plan name the manifest cannot record", () => {
+    for (const plan of ["", "p".repeat(MAX_PLAN_NAME_LENGTH + 1)])
+      expect(() => recordEligibility([repo("rep_a")], { ...LIMITS, plan })).toThrow(RangeError);
+    const longest = recordEligibility([repo("rep_a")], {
+      ...LIMITS,
+      plan: "p".repeat(MAX_PLAN_NAME_LENGTH),
+    });
+    expect(longest.ok && longest.plan.plan).toBe("p".repeat(MAX_PLAN_NAME_LENGTH));
+  });
+
   it("is eligible exactly when the judgement is", () => {
     const recorded = recordEligibility([repo("rep_a")], LIMITS);
     expect(recorded.ok && recorded.plan.eligible).toBe(true);
@@ -196,6 +222,17 @@ describe("recordEligibility", () => {
         limit: 50,
       },
     });
+  });
+});
+
+describe("recordRepoReasons", () => {
+  it("refuses limits that are not non-negative safe integers", () => {
+    expect(() =>
+      recordRepoReasons(repo("rep_a", { packBytes: 1001 }), {
+        ...LIMITS,
+        maxPackBytesPerRepo: Number.NaN,
+      }),
+    ).toThrow(RangeError);
   });
 });
 
