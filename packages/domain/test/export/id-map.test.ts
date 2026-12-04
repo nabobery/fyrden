@@ -141,6 +141,12 @@ describe("freeExternalAuthorId", () => {
     expect(() =>
       freeExternalAuthorId({ system: "github", id: "9" }, takenBelowEightDigits),
     ).toThrow(RangeError);
+    const lastFree: ReadonlySet<string> = {
+      has: (id: string) => id !== `ext_github_9_${lastValid}`,
+    } as ReadonlySet<string>;
+    expect(freeExternalAuthorId({ system: "github", id: "9" }, lastFree)).toBe(
+      `ext_github_9_${lastValid}`,
+    );
   });
 
   it("refuses non-canonical numbered forms", () => {
