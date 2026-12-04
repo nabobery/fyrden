@@ -1,6 +1,6 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import { MAX_REPORTED_ERRORS, utf8Length } from "../../src/export/format.js";
+import { MAX_LINE_BYTES, MAX_REPORTED_ERRORS, utf8Length } from "../../src/export/format.js";
 import type { ExportRepoEntry } from "../../src/export/schema-v1.js";
 import {
   RepoArchiveValidator,
@@ -512,6 +512,31 @@ describe("RepoArchiveValidator", () => {
 
   it("refuses a pull request whose head is not among its heads", () => {
     expect(errors(edit((f) => void f.pullHeads?.pop()))).toContain("inconsistent:pulls.1.headSha");
+  });
+
+  it("does not scan a line past the count or over the line cap", () => {
+    const long = "x".repeat(MAX_LINE_BYTES);
+    const charCodeAt = String.prototype.charCodeAt;
+    for (const count of [0, 1]) {
+      const { entry } = build({});
+      const v = new RepoArchiveValidator(
+        { ...entry, files: { ...entry.files, labels: { ...entry.files.labels, count } } },
+        { hasPrincipal: () => true },
+      );
+      let reads = 0;
+      String.prototype.charCodeAt = function (this: string, index: number) {
+        reads++;
+        return charCodeAt.call(this, index);
+      };
+      let error: ReturnType<RepoArchiveValidator["add"]>;
+      try {
+        error = v.add("labels", long);
+      } finally {
+        String.prototype.charCodeAt = charCodeAt;
+      }
+      expect(reads).toBeLessThan(long.length);
+      expect(error).toMatchObject({ code: count === 0 ? "inconsistent" : "too_large" });
+    }
   });
 
   it("refuses a stream past its declared count at once, and counts or totals that disagree", () => {

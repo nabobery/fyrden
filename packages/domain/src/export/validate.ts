@@ -1,5 +1,6 @@
 import {
   type ExportFormatError,
+  MAX_LINE_BYTES,
   MAX_REPORTED_ERRORS,
   sqliteNocaseKey,
   utf8Length,
@@ -13,6 +14,15 @@ import {
   type FileDescriptor,
   parseEntityLine,
 } from "./schema-v1.js";
+
+/**
+ * A line's bytes with its newline. A line longer than the cap in UTF-16
+ * units is refused unread, so it counts its units, a lower bound on its
+ * bytes; its own error already fails the file.
+ */
+function lineBytes(line: string): number {
+  return (line.length >= MAX_LINE_BYTES ? line.length : utf8Length(line)) + 1;
+}
 
 /**
  * The order a repository's files are fed in. Each reference points to an
@@ -172,7 +182,6 @@ export class RepoArchiveValidator {
     const seen = this.#lines.get(file) ?? { count: 0, bytes: 0 };
     this.#lines.set(file, seen);
     const at = seen.count++;
-    seen.bytes += utf8Length(line) + 1;
     if (at >= this.#declared(file).count) {
       this.#report("inconsistent", `past the declared ${this.#declared(file).count} lines`, [
         file,
@@ -180,6 +189,7 @@ export class RepoArchiveValidator {
       ]);
       return this.#first;
     }
+    seen.bytes += lineBytes(line);
     const parsed = parseEntityLine(LINE_KIND[file], line);
     if (!parsed.ok)
       this.#report(parsed.error.code, parsed.error.message, [
@@ -539,13 +549,13 @@ export class PrincipalCatalog {
   /** Feeds one line, without its newline; returns the error it raised, if any. */
   add(line: string): ExportFormatError | undefined {
     const at = this.#count++;
-    this.#bytes += utf8Length(line) + 1;
     if (at >= this.#declared.count)
       return this.#report({
         code: "inconsistent",
         message: `past the declared ${this.#declared.count} lines`,
         path: ["principals", at],
       });
+    this.#bytes += lineBytes(line);
     const parsed = parseEntityLine("principal", line);
     if (!parsed.ok)
       return this.#report({
