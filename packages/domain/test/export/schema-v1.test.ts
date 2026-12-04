@@ -127,6 +127,18 @@ describe("entity lines", () => {
     if (!result.ok) expect(result.error.message.length).toBeLessThanOrEqual(256);
   });
 
+  it("generates label colours of six code points, which two joined surrogates would not be", () => {
+    const valid = fc.sample(arb.label, { numRuns: 1, seed: 1 })[0] as Record<string, unknown>;
+    const joined = { ...valid, color: "\uD800\uDC00ABCD" };
+    expect(parseEntityLine("label", JSON.stringify(joined)).ok).toBe(false);
+    fc.assert(
+      fc.property(arb.labelColourUnit, (unit) => {
+        expect(unit.isWellFormed()).toBe(true);
+      }),
+      { numRuns: 20_000, seed: 1 },
+    );
+  });
+
   it("refuses text that is not JSON", () => {
     expect(parseEntityLine("label", "{")).toMatchObject({ ok: false, error: { code: "invalid" } });
   });
