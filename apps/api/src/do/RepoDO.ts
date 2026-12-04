@@ -1760,7 +1760,7 @@ export class RepoDO extends MigratingDO {
         // Nothing awaits between the read and the commit: a conflict means a
         // concurrent change no retry here could see past.
         if (changed.ok) return { ok: true as const, record: this.#viewed(changed.record) };
-        return changed.code === "version-conflict"
+        return changed.code === "version-conflict" || changed.code === "frozen"
           ? { ok: false as const, code: "busy" as const }
           : changed;
       },
