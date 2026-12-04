@@ -70,6 +70,15 @@ export const METRICS = {
   "r2.class_a": ["bucket", "op"],
   "r2.class_b": ["bucket", "op"],
   "do.rows_written": ["class", "op"],
+  // A background job taken over at maxAttempts failed attempts in a row
+  // (its last slice lost with its lease): kind, outcome = cleaned (its
+  // handler's cleanup ran; the job fails unless asked for again meanwhile) |
+  // hook_failed (that cleanup threw; tried again later) | retry (no cleanup:
+  // queued again after the longest back-off).
+  "jobs.exhausted": ["class", "kind", "outcome"],
+  // A job claim that could not be made durable before its slice: the slice
+  // did not run.
+  "jobs.claim_unsynced": ["class"],
   "do.request": ["class", "method"],
   "d1.query": ["db", "op"],
   // Queue messages sent (Queues bill per 64 KB of a message).

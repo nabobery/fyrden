@@ -220,6 +220,7 @@ describe("pack retire job", () => {
         kind: "retire_packs",
         cursor: null,
         attempts: 0,
+        lastAttempt: false,
         claim: 0,
       };
       expect(await handler.runSlice(job)).toEqual({

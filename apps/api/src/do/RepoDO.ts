@@ -411,6 +411,7 @@ const DELETION_SLICE = {
   kind: "audit_archive",
   cursor: null,
   attempts: 0,
+  lastAttempt: false,
   claim: 0,
 } as const;
 
@@ -604,6 +605,7 @@ export class RepoDO extends MigratingDO {
       }),
       setAlarm: (at) => this.#arm(at),
       jobPolicy: jobPolicy(env),
+      durable: () => ctx.storage.sync(),
     });
     this.retireOptions = {
       network: new ClaimReleases({

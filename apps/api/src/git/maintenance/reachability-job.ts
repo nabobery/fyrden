@@ -54,6 +54,12 @@ async function reachabilitySlice(
     await deleteRun(git, saved.runId);
     return { done: false, cursor: null, runAfterMs: 0 };
   }
+  if (saved && job.attempts >= 2) {
+    // Two failed attempts in a row from this checkpoint (thrown, or lost
+    // with a reset): start over rather than open it a third time.
+    await deleteRun(git, saved.runId);
+    return { done: false, cursor: null, runAfterMs: 0, progress: true };
+  }
   let cursor = saved;
   if (!cursor) {
     const sources = git.context.storage.sql
@@ -72,22 +78,14 @@ async function reachabilitySlice(
     await deleteRun(git, cursor.runId);
     return { done: false, cursor: null, runAfterMs: 0 };
   }
-  let session: MarkSession;
-  try {
-    session = await openSession(git, policy, cursor, live, blocks);
-  } catch (error) {
-    // Failing again and again from its checkpoint (lost with a reset): start over.
-    if (saved === undefined || job.attempts < 2) throw error;
-    await deleteRun(git, saved.runId);
-    return { done: false, cursor: null, runAfterMs: 0 };
-  }
+  const session = await openSession(git, policy, cursor, live, blocks);
   try {
     if (cursor.seq === 0) session.mark.push([...git.refStore.readRefsSync().refs.values()]);
     if (!(await session.run())) {
       const next = { ...cursor, seq: cursor.seq + 1 };
       await session.save(markName(MARK, next.seq));
       if (cursor.seq > 1) await session.dropCheckpoint(markName(MARK, cursor.seq - 1));
-      return { done: false, cursor: encodeJson(next), runAfterMs: 0 };
+      return { done: false, cursor: encodeJson(next), runAfterMs: 0, progress: true };
     }
     const full = session.sources
       .filter((p, i) => session.bits[i]?.count() === p.idx.count)

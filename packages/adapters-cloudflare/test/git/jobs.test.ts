@@ -149,7 +149,7 @@ describe("JobQueue and the reflog prune job", () => {
       }
       return { attempts, state: jobs.get(jobId)?.state };
     });
-    expect(result.attempts).toEqual([1, 2, 2, 2]);
+    expect(result.attempts).toEqual([1, 2, 3, 3]);
     expect(result.state).toBe("failed");
   });
 
@@ -329,7 +329,7 @@ describe("JobQueue and the reflog prune job", () => {
       clock.now += 10_000;
       await jobs.runDue({ archive: handler }, memory, clock.now + 10_000);
       const stale = jobs.checkpoint(
-        { jobId, kind: "archive", cursor: null, attempts: 0, claim: 1 },
+        { jobId, kind: "archive", cursor: null, attempts: 0, lastAttempt: false, claim: 1 },
         new Uint8Array([9]),
       );
       return { seen, afterFailure, stale, final: jobs.get(jobId) };
@@ -339,6 +339,7 @@ describe("JobQueue and the reflog prune job", () => {
       state: "queued",
       attempts: 1,
       cursor: new Uint8Array([2]),
+      lastError: "cleanup failed",
     });
     expect(result.stale).toBe(false);
     expect(result.final?.state).toBe("done");
@@ -402,7 +403,7 @@ describe("JobQueue and the reflog prune job", () => {
       expect(result[ending]).toEqual({
         b: { slices: 2, state: "done" },
         late: { slices: 0, state: "busy" },
-        job: { state: "done", attempts: 0, cursor: new Uint8Array([0xbb]) },
+        job: { state: "done", attempts: 0, cursor: new Uint8Array([0xbb]), lastError: null },
       });
     }
   });
@@ -441,7 +442,7 @@ describe("JobQueue and the reflog prune job", () => {
     expect(result.due).toBe(3);
     expect(result.afterDue).toEqual({
       calls: 12,
-      job: { state: "queued", attempts: 0, cursor: new Uint8Array([3]) },
+      job: { state: "queued", attempts: 0, cursor: new Uint8Array([3]), lastError: null },
       alarm: 1_000_000,
     });
     expect(result.spent).toEqual({ slices: 0, state: "queued" });
@@ -885,5 +886,385 @@ describe("a job requested again while its slice runs", () => {
     expect(result.successor).toBe(1);
     expect(result.slices).toBe(2);
     expect(result.row.state).toBe("done");
+  });
+});
+
+describe("consecutive failures", () => {
+  const noCalls = () => 0;
+  const atBackOff = () => 0;
+  const memory = () => createDoMemoryBudget(1024);
+  const row = (context: GitStorageContext, jobId: string) =>
+    context.storage.sql
+      .exec<{
+        state: string;
+        attempts: number;
+        last_error: string | null;
+        next_run_at: number;
+        cursor: ArrayBuffer | null;
+      }>(
+        "SELECT state, attempts, last_error, next_run_at, cursor FROM jobs WHERE job_id = ?",
+        jobId,
+      )
+      .one();
+
+  /** A slice that never returns (its object died): released at the end so nothing dangles. */
+  function dying() {
+    const gates: (() => void)[] = [];
+    const waiting: { slices: number; resolve: () => void }[] = [];
+    let slices = 0;
+    return {
+      get slices() {
+        return slices;
+      },
+      /** Resolves once `count` slices have started. */
+      entered(count: number): Promise<void> {
+        if (slices >= count) return Promise.resolve();
+        const { promise, resolve } = Promise.withResolvers<void>();
+        waiting.push({ slices: count, resolve });
+        return promise;
+      },
+      async runSlice(): Promise<{ done: true }> {
+        slices++;
+        for (const waiter of waiting) if (slices >= waiter.slices) waiter.resolve();
+        await new Promise<void>((resolve) => gates.push(resolve));
+        return { done: true };
+      },
+      release: () => {
+        for (const open of gates) open();
+      },
+    };
+  }
+
+  it("never exhausts a job that records progress between failures", async () => {
+    const { stub } = await newProbe();
+    const result = await inProbe(stub, async ({ git }) => {
+      const clock = { now: 1_000_000 };
+      const context = withClock(git.context, clock);
+      const jobs = new JobQueue(context, () => {}, policy, noCalls, atBackOff);
+      const jobId = jobs.enqueue("archive");
+      let slice = 0;
+      const handlers = {
+        archive: {
+          async runSlice() {
+            if (slice++ % 2 === 1) throw new Error("R2 hiccup");
+            return {
+              done: false as const,
+              cursor: Uint8Array.of(slice),
+              runAfterMs: 1,
+              progress: true,
+            };
+          },
+        },
+      };
+      const attempts: number[] = [];
+      for (let i = 0; i < 12; i++) {
+        await jobs.runDue(handlers, memory(), clock.now + 1);
+        attempts.push(row(context, jobId).attempts);
+        clock.now += 10_000;
+      }
+      return { attempts, state: row(context, jobId).state };
+    });
+    expect(result.attempts).toEqual([0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1]);
+    expect(result.state).toBe("queued");
+  });
+
+  it("keeps counting across a busy result that records no progress, and says which attempt is the last", async () => {
+    const { stub } = await newProbe();
+    const result = await inProbe(stub, async ({ git }) => {
+      const clock = { now: 1_000_000 };
+      const context = withClock(git.context, clock);
+      const jobs = new JobQueue(context, () => {}, policy, noCalls, atBackOff);
+      const jobId = jobs.enqueue("archive", Uint8Array.of(7));
+      let slice = 0;
+      const last: boolean[] = [];
+      const handlers = {
+        archive: {
+          async runSlice(job: { lastAttempt: boolean; cursor: Uint8Array | null }) {
+            last.push(job.lastAttempt);
+            if (slice++ % 2 === 1)
+              return { done: false as const, cursor: job.cursor, runAfterMs: 50 };
+            throw new Error("D1 hiccup");
+          },
+        },
+      };
+      for (let i = 0; i < 6; i++) {
+        await jobs.runDue(handlers, memory(), clock.now + 1);
+        clock.now += 10_000;
+      }
+      return { last, slices: slice, row: row(context, jobId) };
+    });
+    expect(result.slices).toBe(5);
+    expect(result.last).toEqual([false, false, false, true, true]);
+    expect(result.row).toMatchObject({ state: "failed", attempts: 3, last_error: "D1 hiccup" });
+  });
+
+  it("counts an expired-lease takeover once, in runDue and in runJob", async () => {
+    const { stub } = await newProbe();
+    const result = await inProbe(stub, async ({ git }) => {
+      const clock = { now: 1_000_000 };
+      const context = withClock(git.context, clock);
+      const jobs = new JobQueue(context, () => {}, policy, noCalls, atBackOff);
+      const counts: number[] = [];
+      const lost = dying();
+      for (const entry of ["runDue", "runJob"] as const) {
+        const jobId = jobs.enqueue("archive");
+        const run = () =>
+          entry === "runDue"
+            ? jobs.runDue({ archive: lost }, memory(), clock.now + 1)
+            : jobs.runJob(jobId, lost, memory(), clock.now + 1);
+        void run();
+        await lost.entered(lost.slices + 1);
+        clock.now += policy.leaseMs;
+        const taken = lost.entered(lost.slices + 1);
+        // One run takes the job over; the other finds it leased and returns.
+        await Promise.all([taken, Promise.race([run(), run()])]);
+        counts.push(row(context, jobId).attempts);
+      }
+      lost.release();
+      return { counts, slices: lost.slices };
+    });
+    expect(result.counts).toEqual([1, 1]);
+    expect(result.slices).toBe(4);
+  });
+
+  it("ends repeated takeovers through the handler's exhausted path, without running the slice again", async () => {
+    const { stub } = await newProbe();
+    const result = await inProbe(stub, async ({ git }) => {
+      const clock = { now: 1_000_000 };
+      const context = withClock(git.context, clock);
+      const jobs = new JobQueue(context, () => {}, policy, noCalls, atBackOff);
+      const jobId = jobs.enqueue("archive");
+      const lost = dying();
+      const exhausted: number[] = [];
+      const handler = {
+        runSlice: () => lost.runSlice(),
+        async exhausted(job: { attempts: number }) {
+          exhausted.push(job.attempts);
+        },
+      };
+      const runs: Promise<number>[] = [];
+      for (let i = 0; i <= policy.maxAttempts; i++) {
+        runs.push(jobs.runDue({ archive: handler }, memory(), clock.now + 1));
+        if (i < policy.maxAttempts) await lost.entered(i + 1);
+        clock.now += policy.leaseMs;
+      }
+      await runs.at(-1);
+      lost.release();
+      return { slices: lost.slices, exhausted, row: row(context, jobId) };
+    });
+    expect(result.slices).toBe(policy.maxAttempts);
+    expect(result.exhausted).toEqual([policy.maxAttempts]);
+    expect(result.row).toMatchObject({
+      state: "failed",
+      attempts: policy.maxAttempts,
+      last_error: null,
+    });
+  });
+
+  it("runs a failed exhausted path again at the next claim, never the slice", async () => {
+    const { stub } = await newProbe();
+    const result = await inProbe(stub, async ({ git }) => {
+      const clock = { now: 1_000_000 };
+      const context = withClock(git.context, clock);
+      const jobs = new JobQueue(context, () => {}, policy, noCalls, atBackOff);
+      const jobId = jobs.enqueue("archive", Uint8Array.of(5));
+      context.storage.sql.exec(
+        "UPDATE jobs SET state = 'running', attempts = ?, lease_expires_at = ? WHERE job_id = ?",
+        policy.maxAttempts - 1,
+        clock.now,
+        jobId,
+      );
+      let slices = 0;
+      let hooks = 0;
+      const handler = {
+        async runSlice() {
+          slices++;
+          return { done: true as const };
+        },
+        async exhausted() {
+          if (hooks++ === 0) throw new Error("cleanup unavailable");
+        },
+      };
+      await jobs.runDue({ archive: handler }, memory(), clock.now + 1);
+      const afterFailedHook = row(context, jobId);
+      clock.now = afterFailedHook.next_run_at;
+      await jobs.runDue({ archive: handler }, memory(), clock.now + 1);
+      return { slices, hooks, afterFailedHook, end: row(context, jobId) };
+    });
+    expect(result.slices).toBe(0);
+    expect(result.hooks).toBe(2);
+    expect(result.afterFailedHook).toMatchObject({
+      state: "queued",
+      attempts: policy.maxAttempts,
+      last_error: null,
+      cursor: Uint8Array.of(5).buffer,
+    });
+    expect(result.end.state).toBe("failed");
+  });
+
+  it("backs a job with no exhausted path off after repeated takeovers, keeping its cursor", async () => {
+    const { stub } = await newProbe();
+    const result = await inProbe(stub, async ({ git }) => {
+      const clock = { now: 1_000_000 };
+      const context = withClock(git.context, clock);
+      const jobs = new JobQueue(context, () => {}, policy, noCalls, atBackOff);
+      const jobId = jobs.enqueue("archive", Uint8Array.of(9));
+      context.storage.sql.exec(
+        "UPDATE jobs SET state = 'running', attempts = ?, lease_expires_at = ?, last_error = 'earlier' WHERE job_id = ?",
+        policy.maxAttempts - 1,
+        clock.now,
+        jobId,
+      );
+      let slices = 0;
+      await jobs.runDue(
+        {
+          archive: {
+            async runSlice() {
+              slices++;
+              return { done: true as const };
+            },
+          },
+        },
+        memory(),
+        clock.now + 1,
+      );
+      return { slices, now: clock.now, row: row(context, jobId) };
+    });
+    expect(result.slices).toBe(0);
+    expect(result.row).toEqual({
+      state: "queued",
+      attempts: 0,
+      last_error: "earlier",
+      next_run_at: result.now + policy.backoffMs * 2 ** (policy.maxAttempts - 1),
+      cursor: Uint8Array.of(9).buffer,
+    });
+  });
+
+  it("runs the exhausted path outside the slice, so a request it makes queues the job again", async () => {
+    const { stub } = await newProbe();
+    const result = await inProbe(stub, async ({ git }) => {
+      const clock = { now: 1_000_000 };
+      const context = withClock(git.context, clock);
+      const jobs = new JobQueue(context, () => {}, policy, noCalls, atBackOff);
+      const jobId = "sweep";
+      jobs.ensure("archive", jobId);
+      context.storage.sql.exec(
+        "UPDATE jobs SET state = 'running', attempts = ?, lease_expires_at = ? WHERE job_id = ?",
+        policy.maxAttempts - 1,
+        clock.now,
+        jobId,
+      );
+      await jobs.runDue(
+        {
+          archive: {
+            async runSlice() {
+              return { done: true as const };
+            },
+            async exhausted() {
+              jobs.ensure("archive", jobId, { runAt: clock.now + 5_000 });
+            },
+          },
+        },
+        memory(),
+        clock.now + 1,
+      );
+      return { now: clock.now, row: row(context, jobId) };
+    });
+    expect(result.row).toMatchObject({
+      state: "queued",
+      attempts: 0,
+      next_run_at: result.now + 5_000,
+    });
+  });
+
+  it("arms the alarm and waits for the claim to be durable before the slice; a failed wait runs nothing", async () => {
+    const { stub } = await newProbe();
+    const result = await inProbe(stub, async ({ git }) => {
+      const clock = { now: 1_000_000 };
+      const context = withClock(git.context, clock);
+      const events: string[] = [];
+      let sync: "ok" | "fail" = "ok";
+      const jobs = new JobQueue(
+        context,
+        (at) => events.push(`alarm ${at - clock.now}`),
+        policy,
+        noCalls,
+        atBackOff,
+        async () => {
+          events.push("durable");
+          if (sync === "fail") throw new Error("storage unavailable");
+        },
+      );
+      const handler = {
+        async runSlice() {
+          events.push("slice");
+          return { done: true as const };
+        },
+      };
+      const first = jobs.enqueue("archive");
+      events.length = 0;
+      await jobs.runJob(first, handler, memory(), clock.now + 1);
+      const ordered = [...events];
+      sync = "fail";
+      events.length = 0;
+      const second = jobs.enqueue("archive");
+      const failed = await jobs.runJob(second, handler, memory(), clock.now + 1);
+      return {
+        ordered,
+        failed,
+        sliced: events.includes("slice"),
+        row: row(context, second),
+        now: clock.now,
+      };
+    });
+    expect(result.ordered.slice(0, 3)).toEqual([`alarm ${policy.leaseMs}`, "durable", "slice"]);
+    expect(result.failed).toEqual({ slices: 0, state: "busy" });
+    expect(result.sliced).toBe(false);
+    expect(result.row).toMatchObject({
+      state: "queued",
+      attempts: 0,
+      next_run_at: result.now + policy.memoryRetryMs,
+    });
+  });
+
+  it("runs nothing for a claim restarted while it waited to be durable", async () => {
+    const { stub } = await newProbe();
+    const result = await inProbe(stub, async ({ git }) => {
+      const held = Promise.withResolvers<void>();
+      const waiting = Promise.withResolvers<void>();
+      const jobs = new JobQueue(
+        git.context,
+        () => {},
+        policy,
+        noCalls,
+        atBackOff,
+        async () => {
+          waiting.resolve();
+          await held.promise;
+        },
+      );
+      const jobId = "restarted";
+      jobs.ensure("archive", jobId);
+      let slices = 0;
+      const running = jobs.runJob(
+        jobId,
+        {
+          async runSlice() {
+            slices++;
+            return { done: true as const };
+          },
+        },
+        memory(),
+        Date.now() + 60_000,
+      );
+      await waiting.promise;
+      jobs.restart("archive", jobId);
+      held.resolve();
+      const ran = await running;
+      return { ran, slices, state: jobs.get(jobId)?.state };
+    });
+    expect(result.slices).toBe(0);
+    expect(result.ran).toEqual({ slices: 0, state: "busy" });
+    expect(result.state).toBe("queued");
   });
 });

@@ -326,18 +326,37 @@ wait for them to finish.
 
 Background work (indexing, repacks, collection, CI runs and the rest of the
 jobs each Durable Object runs from its alarm) is retried when a slice fails.
-The wait before a retry is 1 s, doubling with each failed attempt, plus a
-random part of up to half of it: 1 to 1.5 s after the first failure, 256 to
-384 s after the ninth. The tenth failed attempt marks the job failed. The
+A job counts its failed attempts in a row: a slice that throws, and a slice
+cut short with its object (a reset, the CPU limit), counted when another run
+takes the job over at the end of its lease (60 s). A slice that completes or
+records progress clears the count; one that only waits (busy, or polling
+other work) leaves it.
+
+The wait before a retry after a thrown slice is 1 s, doubling with each
+failed attempt in a row, plus a random part of up to half of it: 1 to 1.5 s
+after the first failure, 256 to 384 s after the ninth. The tenth thrown
+failure in a row marks the job failed. For ten thrown failures in a row the
 nine waits add up to at least 511 s and less than 766.5 s (about 8.5 to 13
-minutes). That is scheduled waiting only: the time slices take, alarms that
-run late and waits for memory or the call budget come on top, and a request
-that runs a job itself can bring a retry forward. The random part spreads
-the retries of objects whose jobs failed together (a D1 or R2 outage, say)
-instead of sending them all at once; each failure draws its own, so two jobs
-of one object may wake it twice. A delay a slice asks for, a wait for memory
-(5 s) and a job's scheduled time have no random part. These values are
-defaults and are not configurable in this version.
+minutes); slices cut short wait for their lease instead. That is scheduled
+waiting only: the time slices take, alarms that run late and waits for memory
+or the call budget come on top, and a request that runs a job itself can
+bring a retry forward. The random part spreads the retries of objects whose
+jobs failed together (a D1 or R2 outage, say) instead of sending them all at
+once; each failure draws its own, so two jobs of one object may wake it
+twice. A delay a slice asks for, a wait for memory (5 s) and a job's
+scheduled time have no random part.
+
+A job whose tenth failed attempt in a row is a slice cut short is not run
+again. An import is marked failed with its cleanup (or committed, if its refs
+already were), and a CI run records a fault that its sweep retries (a run's deadlines job
+also runs again at once, since a deadline may already be due). Other
+jobs are queued again after 512 to 768 s from where they were. Collection, repack
+and the reachability mark discard a checkpoint after two failed attempts in a
+row on it and start that step again. Before each slice the job's claim is
+made durable (`ctx.storage.sync()`), so a reset during the slice still finds
+it; whether a synced write survives the CPU limit's reset has not been
+measured on a deployment. These values are defaults and are not configurable
+in this version.
 
 ## Chunked upload sessions
 

@@ -475,7 +475,7 @@ describe("archives", () => {
       // A runner whose claim is gone: nothing it writes is recorded.
       const stale = await archives
         .handler()
-        .runSlice({ jobId, kind: "archive", cursor, attempts: 0, claim: -1 });
+        .runSlice({ jobId, kind: "archive", cursor, attempts: 0, lastAttempt: false, claim: -1 });
       const recorded = git.context.storage.sql
         .exec<{ n: number }>("SELECT count(*) AS n FROM archive_segments WHERE run_id = ?", runId)
         .one().n;
