@@ -404,8 +404,11 @@ export class RepoImports {
     await this.push.abort(record.uploadId);
     // While the cleanup awaited, a runner that outlived its lease may have
     // ended this import, or a newer one begun: neither is this one's to end.
+    // That runner may also have committed the refs without saying so yet.
     const current = await this.record();
     if (current && (current.uploadId !== record.uploadId || ended(current))) return current;
+    if (this.git.uploads.get(record.uploadId)?.state === "committed")
+      return this.#save({ ...record, state: "committed" });
     return this.#save({ ...record, state: "failed", error: message });
   }
 

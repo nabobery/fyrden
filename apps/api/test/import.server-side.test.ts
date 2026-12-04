@@ -892,6 +892,41 @@ describe("an import that keeps failing", () => {
     expect((await target.repo.stub.importRecord())?.error).toBeUndefined();
   });
 
+  it("is reported committed when a cut-short runner commits its refs while the cleanup runs", async () => {
+    const target = await pushTarget();
+    await useNetwork(target, replay(cx.source.exchanges, []));
+    expect((await call(target, "POST", { url: SOURCE })).status).toBe(201);
+    const done = await untilImported(target);
+    expect(done.state).toBe("committed");
+    // The runner whose lease expired has stored the pack but not yet committed it.
+    await inRepo(target.repo.stub, async (repo) => {
+      const { ctx } = repo as unknown as { ctx: DurableObjectState };
+      await ctx.storage.put("git-import", { ...done, state: "committing" });
+      ctx.storage.sql.exec(
+        "UPDATE uploads SET state = 'indexed' WHERE upload_id = ?",
+        done.uploadId,
+      );
+    });
+    await loseLastSlice(target);
+    // It commits the refs while the cleanup aborts the upload, and has not saved the record yet.
+    const abort = await inRepo(target.repo.stub, (repo) => {
+      const { ctx } = repo as unknown as { ctx: DurableObjectState };
+      return vi.spyOn(RepoPush.prototype, "abort").mockImplementation(async () => {
+        ctx.storage.sql.exec(
+          "UPDATE uploads SET state = 'committed' WHERE upload_id = ?",
+          done.uploadId,
+        );
+      });
+    });
+    try {
+      await runDurableObjectAlarm(target.repo.stub);
+    } finally {
+      abort.mockRestore();
+    }
+    expect(await target.repo.stub.importRecord()).toMatchObject({ state: "committed" });
+    expect((await target.repo.stub.importRecord())?.error).toBeUndefined();
+  });
+
   it("keeps an import that already ended as it is", async () => {
     const target = await pushTarget();
     await useNetwork(target, replay(cx.source.exchanges, []));
