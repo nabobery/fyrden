@@ -70,6 +70,15 @@ describe("command line", () => {
     expect(asksForHelp(["deploy", "help"])).toBe(true);
   });
 
+  it("reads upgrade's help flag only where a flag goes, not as a flag's value", () => {
+    expect(asksForHelp(["upgrade", "--help"])).toBe(true);
+    expect(asksForHelp(["upgrade", "--url", "https://a.example", "--help"])).toBe(true);
+    expect(asksForHelp(["upgrade", "--check", "-h"])).toBe(true);
+    expect(asksForHelp(["upgrade", "--plan", "free", "--help"])).toBe(true);
+    expect(asksForHelp(["upgrade", "--email-secrets-file", "--help"])).toBe(false);
+    expect(asksForHelp(["upgrade", "--url", "-h", "--check"])).toBe(false);
+  });
+
   it("accepts exactly the deploy plans", () => {
     expect(parseDeployArgs([])).toEqual({ plan: "paid" });
     expect(parseDeployArgs(["--plan", "free"])).toEqual({ plan: "free" });

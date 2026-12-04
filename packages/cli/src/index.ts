@@ -417,12 +417,21 @@ export function validAllowance(value: string, resources: ReadonlySet<string>): b
  */
 export function asksForHelp(argv: readonly string[]): boolean {
   const [command, ...rest] = argv;
+  const flags = command === "upgrade" ? upgradeFlags(rest) : rest;
   return (
     command === "help" ||
     HELP_FLAGS.has(command ?? "") ||
-    rest.some((arg) => HELP_FLAGS.has(arg)) ||
+    flags.some((arg) => HELP_FLAGS.has(arg)) ||
     (command !== "push" && rest.length === 1 && rest[0] === "help")
   );
+}
+
+const upgradeFlagWidth = (flag: string | undefined) => (flag === "--check" ? 1 : 2);
+
+function upgradeFlags(args: readonly string[]): string[] {
+  const flags: string[] = [];
+  for (let i = 0; i < args.length; i += upgradeFlagWidth(args[i])) flags.push(args[i] as string);
+  return flags;
 }
 
 export async function main(argv: string[]): Promise<number> {
@@ -555,7 +564,6 @@ function nodeDeployIo(
   };
 }
 
-/** The deploy's settings from its flags; reads the email secrets file and checks its key. */
 async function deployDeps(args: DeployArgs, io: DeployIo): Promise<DeployDeps> {
   const { log } = io;
   return {
@@ -595,21 +603,18 @@ export function parseUpgradeArgs(
   let url: string | undefined;
   let check = false;
   const deployPairs: string[] = [];
-  for (let i = 0; i < args.length; ) {
+  for (let i = 0; i < args.length; i += upgradeFlagWidth(args[i])) {
     const flag = args[i] as string;
     if (flag === "--check") {
       if (check) return { error: `--check given twice\n${usage}` };
       check = true;
-      i += 1;
     } else if (flag === "--url") {
       const value = args[i + 1];
       if (url !== undefined || value === undefined)
         return { error: `--url needs one value\n${usage}` };
       url = value;
-      i += 2;
     } else {
       deployPairs.push(...args.slice(i, i + 2));
-      i += 2;
     }
   }
   // Checked as typed, before URL normalizes away a path such as `/a/..` or an empty `@`.
