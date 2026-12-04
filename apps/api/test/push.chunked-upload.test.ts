@@ -574,20 +574,27 @@ describe("chunked upload", () => {
         const outcome = (answer: { ok: boolean; status?: number; code?: string }) =>
           answer.ok ? "ok" : [answer.status, answer.code];
         const reserved = await stub.chunkedPartTarget(id, holder, 1, pack.length);
-        let part = outcome(reserved);
+        let record = null;
         if (reserved.ok) {
           const stored = await env.GIT.resumeMultipartUpload(
             reserved.key,
             reserved.multipartId,
           ).uploadPart(reserved.partNumber, pack);
-          part = outcome(await stub.recordChunkedPart(id, holder, 1, stored.etag, reserved.token));
+          record = outcome(
+            await stub.recordChunkedPart(id, holder, 1, stored.etag, reserved.token),
+          );
         }
         const view = outcome(await stub.chunkedView(id, holder));
-        return { part, view, abort: outcome(await stub.abortChunked(id, holder)) };
+        return {
+          target: outcome(reserved),
+          record,
+          view,
+          abort: outcome(await stub.abortChunked(id, holder)),
+        };
       }
       const notFound = [404, "upload_not_found"];
-      const refusedByObject = { part: notFound, view: notFound, abort: notFound };
-      const allowedByObject = { part: "ok", view: "ok", abort: "ok" };
+      const refusedByObject = { target: notFound, record: null, view: notFound, abort: notFound };
+      const allowedByObject = { target: "ok", record: "ok", view: "ok", abort: "ok" };
 
       it("keeps an agent acting for the user out of the user's own session", async () => {
         const target = await pushTarget();

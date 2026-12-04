@@ -61,7 +61,8 @@ export interface SessionHolder {
  * The caller of a session method. A bare principal id is checked by
  * principal alone: the Worker names the caller that way until every object
  * it may reach takes a holder, since a deploy can send a new Worker's call
- * to an object still running the earlier code.
+ * to an object still running the earlier code
+ * (https://developers.cloudflare.com/durable-objects/platform/known-issues/#code-updates).
  */
 export type SessionCaller = SessionHolder | string;
 
