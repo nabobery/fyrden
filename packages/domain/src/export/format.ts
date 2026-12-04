@@ -93,15 +93,36 @@ export function sqliteNocaseKey(raw: string): string {
   return nul < 0 ? compared : `${compared}\u0000${utf8Length(text)}`;
 }
 
-/** `JSON.parse` of text within `maxBytes`, or the refusal: the bound is checked before parsing. */
+class InexactNumber extends Error {}
+
+function exactNumbers(
+  _key: string,
+  value: unknown,
+  context?: { readonly source?: string },
+): unknown {
+  if (typeof value === "number" && context?.source !== String(value)) throw new InexactNumber();
+  return value;
+}
+
+/**
+ * `JSON.parse` of text within `maxBytes`, or the refusal: the bound is
+ * checked before parsing. A number must be written as `JSON.stringify`
+ * writes it, its shortest form, because `JSON.parse` rounds a token such
+ * as `1.0000000000000001` to `1` before any schema sees it. The check
+ * reads each token through the reviver's source text (verified:
+ * https://github.com/tc39/proposal-json-parse-with-source; measured on
+ * Node 26) and refuses every number on a runtime without it.
+ */
 export function parseBoundedJson(text: string, maxBytes: number): ExportParse<unknown> {
   // A UTF-16 unit is at most three UTF-8 bytes; only text that could be over is measured.
   if (text.length > maxBytes || (text.length * 3 > maxBytes && utf8Length(text) > maxBytes))
     return formatError("too_large", `over ${maxBytes} bytes`);
   try {
-    return { ok: true, value: JSON.parse(text) };
-  } catch {
-    return formatError("invalid", "not JSON");
+    return { ok: true, value: JSON.parse(text, exactNumbers) };
+  } catch (error) {
+    return error instanceof InexactNumber
+      ? formatError("invalid", "a number not written in its shortest form")
+      : formatError("invalid", "not JSON");
   }
 }
 
