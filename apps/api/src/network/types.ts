@@ -35,6 +35,9 @@ export interface ForkExport {
   readonly leaseId: string | null;
 }
 
+/** A parent's answer to a fork's export: refused while it leaves the network, or is in another one. */
+export type ForkExportResult = { readonly ok: true; readonly export: ForkExport } | NetworkFailure;
+
 /** One verified commit-graph row, as the graph copy moves it. */
 export interface CommitRowData {
   readonly oid: Uint8Array;

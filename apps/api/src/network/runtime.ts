@@ -74,6 +74,10 @@ export class SliceCalls {
 export interface NetworkHooks {
   /** Before the collection snapshots member `repoId` in its mark phase. */
   readonly onMarkMember?: (epoch: number, repoId: string) => Promise<void> | void;
+  /** Fork creation: the fork is joining, and the parent is about to be asked for its export. */
+  readonly beforeForkExport?: (forkRepoId: string) => Promise<void> | void;
+  /** Fork creation: the parent exported, and the network is about to record the fork's claims. */
+  readonly beforeForkShare?: (forkRepoId: string) => Promise<void> | void;
   /** Each time fork creation or a pack share finds the collection's fence up and waits. */
   readonly onFenceWait?: () => Promise<void> | void;
   /** Before member `repoId` is asked to acknowledge condemned packs; throwing leaves it unacknowledged. */

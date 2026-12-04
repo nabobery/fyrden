@@ -151,6 +151,16 @@ export class NetworkRegistry {
     ).map(toMember);
   }
 
+  /** The forks of `parentRepoId` still joining, in the order they joined. */
+  joiningForks(parentRepoId: string): Member[] {
+    return all<MemberRow>(
+      this.#sql,
+      `SELECT ${MEMBER_COLUMNS} FROM members WHERE state = 'joining' AND parent_repo_id = ?
+       ORDER BY joined_at, repo_id`,
+      parentRepoId,
+    ).map(toMember);
+  }
+
   member(repoId: string): Member | undefined {
     return all<MemberRow>(
       this.#sql,

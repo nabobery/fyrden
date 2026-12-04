@@ -8,7 +8,7 @@ import { createLogger, createMetrics, measureInvocation } from "@fyrden/adapters
 import { createIdFactory, secureRandomBytes } from "@fyrden/domain";
 import { jobPolicy } from "../invocation-calls.js";
 import { deletionHandler } from "../network/deletion.js";
-import { fenced, networkGcHandler, wakeGc } from "../network/gc.js";
+import { fenced, joinExpiresAt, networkGcHandler, reapJoining, wakeGc } from "../network/gc.js";
 import { type GcState, type Member, NetworkRegistry } from "../network/registry.js";
 import {
   NETWORK_DEFAULTS,
@@ -105,7 +105,11 @@ export class NetworkDO extends MigratingDO {
    * the collection's fence: the fork joins as `joining`; the parent exports
    * its branches, tags and live packs (read-leased for the fork); the packs
    * become shared, claimed by the parent and the fork. A network with no
-   * members yet takes the parent as its root.
+   * members yet takes the parent as its root. When the export comes back,
+   * the parent must still be active, the fork still joining and every pack
+   * of this network and not being deleted; otherwise the fork is abandoned
+   * (a detach or a collection came in between), claims nothing, and the
+   * parent's read lease is released.
    */
   async beginFork(input: {
     networkId: string;
@@ -121,29 +125,35 @@ export class NetworkDO extends MigratingDO {
         error: "The fork network is being collected; try again shortly.",
       };
     const { registry } = this;
-    const joined = this.context.storage.transactionSync((): NetworkFailure | undefined => {
-      if (registry.members().length === 0) registry.addMember(input.parentRepoId, null, "active");
-      const parent = registry.member(input.parentRepoId);
-      if (!parent)
-        return { ok: false, code: "not_member", error: "The parent is not in this network." };
-      if (parent.state !== "active")
-        return {
-          ok: false,
-          code: "parent_detaching",
-          error: "The parent is leaving its fork network.",
-        };
-      if (registry.member(input.forkRepoId))
-        return { ok: false, code: "bad_state", error: "The fork already exists." };
-      registry.addMember(input.forkRepoId, input.parentRepoId, "joining");
-      return undefined;
-    });
-    if (joined) return joined;
+    const runtime = this.runtime;
+    const joined = this.context.storage.transactionSync(
+      (): NetworkFailure | { readonly fork: Member | undefined } => {
+        if (registry.members().length === 0) registry.addMember(input.parentRepoId, null, "active");
+        const parent = registry.member(input.parentRepoId);
+        if (!parent)
+          return { ok: false, code: "not_member", error: "The parent is not in this network." };
+        if (parent.state !== "active")
+          return {
+            ok: false,
+            code: "parent_detaching",
+            error: "The parent is leaving its fork network.",
+          };
+        if (registry.member(input.forkRepoId))
+          return { ok: false, code: "bad_state", error: "The fork already exists." };
+        registry.addMember(input.forkRepoId, input.parentRepoId, "joining");
+        return { fork: registry.member(input.forkRepoId) };
+      },
+    );
+    if ("ok" in joined) return joined;
+    // A fork that never finishes (nothing aborts it) is reaped by a collection. A queued one
+    // keeps its time (it waits for joins when it starts); a running one is queued again.
+    if (joined.fork && this.jobs.get(NETWORK_GC_JOB_ID)?.state !== "queued")
+      scheduleNetworkGc(runtime, joinExpiresAt(joined.fork, this.policy));
+    await this.hooks.beforeForkExport?.(input.forkRepoId);
+    const parent = this.env.REPO.getByName(input.parentRepoId);
     let exported: ForkExport;
     try {
-      exported = await this.env.REPO.getByName(input.parentRepoId).exportForFork(
-        `fork:${input.forkRepoId}`,
-        FORK_EXPORT_LEASE_MS,
-      );
+      exported = await parent.exportForFork(`fork:${input.forkRepoId}`, FORK_EXPORT_LEASE_MS);
     } catch (error) {
       this.#abandon(input.forkRepoId);
       return {
@@ -152,21 +162,37 @@ export class NetworkDO extends MigratingDO {
         error: error instanceof Error ? error.message : String(error),
       };
     }
+    await this.hooks.beforeForkShare?.(input.forkRepoId);
     // A pack the network did not share yet was written by the parent (one
-    // it borrowed is already known, with its writer). A pack whose deletion
-    // has begun cannot be borrowed: the fork is not created.
+    // it borrowed is already known, with its writer).
     const shared = this.context.storage.transactionSync(() => {
-      const ours = exported.packs.filter((p) => p.networkId === input.networkId);
-      if (ours.some((p) => registry.deleting(p.packId))) return false;
-      registry.share(ours, () => input.parentRepoId, [input.parentRepoId, input.forkRepoId]);
+      if (registry.member(input.parentRepoId)?.state !== "active") return false;
+      const fork = registry.member(input.forkRepoId);
+      if (fork?.state !== "joining" || fork.parentRepoId !== input.parentRepoId) return false;
+      if (
+        exported.packs.some((p) => p.networkId !== input.networkId || registry.deleting(p.packId))
+      )
+        return false;
+      registry.share(exported.packs, () => input.parentRepoId, [
+        input.parentRepoId,
+        input.forkRepoId,
+      ]);
       return true;
     });
     if (!shared) {
       this.#abandon(input.forkRepoId);
+      if (exported.leaseId)
+        await parent.releaseFetchLease(exported.leaseId).catch((error: unknown) => {
+          // It expires on its own after FORK_EXPORT_LEASE_MS.
+          runtime.log.warn("fork export lease not released", {
+            parentRepoId: input.parentRepoId,
+            error,
+          });
+        });
       return {
         ok: false,
         code: "network_busy",
-        error: "A pack of the repository is being deleted; try again shortly.",
+        error: "The repository changed while the fork was being created; try again shortly.",
       };
     }
     return { ok: true, export: exported };
@@ -225,10 +251,19 @@ export class NetworkDO extends MigratingDO {
     });
   }
 
-  /** Records a pack the fork wrote to keep its view under the cap (shared base packs compacted), claimed by the fork. */
-  recordCompaction(input: { networkId: string; forkRepoId: string; output: ViewPack }): void {
+  /**
+   * Records a pack the fork wrote to keep its view under the cap (shared
+   * base packs compacted), claimed by the fork. False, recording nothing,
+   * when the fork is no longer a member (an abandoned join was reaped).
+   */
+  recordCompaction(input: { networkId: string; forkRepoId: string; output: ViewPack }): boolean {
     this.registry.ensure(input.networkId);
-    this.registry.share([input.output], () => input.forkRepoId, [input.forkRepoId]);
+    const { registry } = this;
+    return this.context.storage.transactionSync(() => {
+      if (!registry.member(input.forkRepoId)) return false;
+      registry.share([input.output], () => input.forkRepoId, [input.forkRepoId]);
+      return true;
+    });
   }
 
   /**
@@ -358,7 +393,8 @@ export class NetworkDO extends MigratingDO {
    * Starts detaching `repoId`: behind the collection's
    * fence it becomes `detaching` (no fork of it is created from now on), a
    * new network id is allocated, and the repository starts its closure
-   * rewrite into the new network.
+   * rewrite into the new network. Refused as busy while a fork of it is
+   * joining (one whose join expired is reaped first).
    */
   async detach(input: {
     networkId: string;
@@ -368,12 +404,30 @@ export class NetworkDO extends MigratingDO {
     if (bad) return bad;
     if (!(await this.#passFence()))
       return { ok: false, code: "network_busy", error: "The fork network is being collected." };
-    const moved = this.context.storage.transactionSync(() => {
-      if (this.registry.members().length === 0)
-        this.registry.addMember(input.repoId, null, "active");
-      return this.registry.setMemberState(input.repoId, ["active"], "detaching");
+    const runtime = this.runtime;
+    const { registry } = this;
+    const now = this.context.now();
+    let reaped = 0;
+    const unclaimed: string[] = [];
+    const moved = this.context.storage.transactionSync((): "moved" | "busy" | "bad_state" => {
+      if (registry.members(undefined, 1).length === 0)
+        registry.addMember(input.repoId, null, "active");
+      for (const fork of registry.joiningForks(input.repoId)) {
+        if (joinExpiresAt(fork, this.policy) > now) return "busy";
+        unclaimed.push(...reapJoining(runtime, fork.repoId));
+        reaped++;
+      }
+      return registry.setMemberState(input.repoId, ["active"], "detaching") ? "moved" : "bad_state";
     });
-    if (!moved)
+    if (unclaimed.length > 0) scheduleDeletions(runtime);
+    if (reaped > 0) wakeGc(runtime);
+    if (moved === "busy")
+      return {
+        ok: false,
+        code: "network_busy",
+        error: "A fork of the repository is being created; try again shortly.",
+      };
+    if (moved === "bad_state")
       return { ok: false, code: "bad_state", error: "The repository is not an active member." };
     const newNetworkId = allocateNetworkId();
     const begun = await this.env.REPO.getByName(input.repoId).beginDetach(newNetworkId);
