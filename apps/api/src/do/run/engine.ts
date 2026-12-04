@@ -1300,7 +1300,9 @@ export class RunEngine {
   applyDeadlines(): { applied: number; next: number | undefined } {
     const now = this.host.now();
     let applied = 0;
-    for (const row of this.liveInstances()) {
+    for (const { job_id } of this.liveInstances()) {
+      // Re-read: an earlier deadline in this pass may have moved it (fail-fast cancels siblings).
+      const row = this.instance(job_id) as InstanceRow;
       const due = this.deadlineOf(row);
       if (due && due.at <= now) {
         this.applyInstance(row, due.event);
