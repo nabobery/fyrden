@@ -218,6 +218,8 @@ type PassKind = "push" | "pull_request" | "pull_request_target" | "schedule";
 /** A trigger kind a run is allocated under (`ci_event_runs.trigger_kind`). */
 type RunKind = PassKind | "workflow_dispatch";
 
+const actingAgent = (actor: RefActor): string | undefined => actor.actChain?.[0];
+
 const isPull = (kind: RunKind): kind is "pull_request" | "pull_request_target" =>
   kind === "pull_request" || kind === "pull_request_target";
 
@@ -225,6 +227,8 @@ interface PushFacts {
   readonly ref: string;
   readonly before: string | null;
   readonly after: string;
+  /** The agent that pushed for the actor under a grant (absent: the actor itself, or recorded before). */
+  readonly actor_agent?: string;
 }
 
 /** What a pull request event recorded: the pull request as it stood, and its webhook capture. */
@@ -239,6 +243,8 @@ interface PullFacts {
   readonly author_root: string;
   /** The grant the event's actor acted under, if any (absent on rows recorded without it). */
   readonly actor_grant?: string | null;
+  /** The agent that acted under that grant (absent: none, or recorded before). */
+  readonly actor_agent?: string;
   readonly payload: Record<string, unknown>;
 }
 
@@ -607,12 +613,14 @@ export class CiTriggers {
         outcome: "too_many_tags",
       });
     }
+    const agent = actingAgent(actor);
     for (const r of moved) {
       if (tooManyTags && r.name.startsWith(TAG)) continue;
       const facts: PushFacts = {
         ref: r.name,
         before: r.oldOid && oidToHex(r.oldOid),
         after: oidToHex(r.newOid as Oid),
+        ...(agent && { actor_agent: agent }),
       };
       this.#insert(`${group}${r.name}`, "push", actor.principal, facts, now);
     }
@@ -685,6 +693,7 @@ export class CiTriggers {
       return;
     }
     if (!PULL_TRIGGER_ACTIONS.has(action)) return;
+    const agent = actor ? actingAgent(actor) : undefined;
     const facts: PullFacts = {
       number: pull.number,
       action,
@@ -695,6 +704,7 @@ export class CiTriggers {
       author_id: pull.authorId,
       author_root: pull.authorRoot,
       actor_grant: actor?.grantId ?? null,
+      ...(agent && { actor_agent: agent }),
       payload: capture(),
     };
     // An event without an actor (the server following a fork's branch) runs as the author.
@@ -920,6 +930,8 @@ export class CiTriggers {
     readonly ref: string;
     readonly inputs: unknown;
     readonly actor: string;
+    /** The agent acting for `actor` under a grant, if any. */
+    readonly agent?: string;
     readonly key: string;
     /**
      * The owner the request was authorized for, and the directory's name
@@ -1079,6 +1091,7 @@ export class CiTriggers {
           ref: ref.name,
           event: "workflow_dispatch",
           actor: input.actor,
+          ...(input.agent && { triggeringActor: input.agent }),
           workflow: { path: file.path, source },
           // A dispatch runs the repository's own code, by someone who may write it.
           trust: "trusted",
@@ -1592,6 +1605,7 @@ class Evaluation {
   /** The trusted runs' variables, read once per evaluation (see `#variables`). */
   #vars: Readonly<Record<string, string>> | undefined;
   #retention: number | undefined;
+  #grantAgent: string | null | undefined;
 
   constructor(
     triggers: CiTriggers,
@@ -2275,6 +2289,7 @@ class Evaluation {
         return {
           vars: await this.#variables(pass, names),
           retentionDays: await this.#retentionDays(names),
+          agent: await this.#agent(),
         };
       } catch (error) {
         if (error instanceof AccountRefused) return { refused: true as const };
@@ -2292,6 +2307,7 @@ class Evaluation {
       held ? { workflowBlob: file.oid, action: this.#facts<PullFacts>().action } : undefined,
       read.vars,
       read.retentionDays,
+      read.agent,
     );
     let spec: RunSpec;
     try {
@@ -2515,6 +2531,7 @@ class Evaluation {
     approval: RunSpec["approval"],
     vars: Readonly<Record<string, string>>,
     retentionDays: number,
+    agent: string | undefined,
   ): Promise<(runId: string, runNumber: number) => RunSpec> {
     const resolved = this.#resolved as Resolved;
     const repoId = this.#t.repo.repoId();
@@ -2549,6 +2566,7 @@ class Evaluation {
         ref: pass.ref,
         event: pass.kind,
         actor: actorId,
+        ...(agent && { triggeringActor: agent }),
         workflow: { path, source },
         trust: runTrust(pass.kind, fork),
         fork,
@@ -2575,6 +2593,22 @@ class Evaluation {
     if (runTrust(pass.kind, this.#fork(pass)) !== "trusted") return {};
     this.#vars ??= await this.#t.readVariables(names.ownerId);
     return this.#vars;
+  }
+
+  /** A fork's revision of a pull request carries the pusher's grant here, not their act chain. */
+  async #agent(): Promise<string | undefined> {
+    const facts = this.#facts<{ actor_agent?: string; actor_grant?: string | null }>();
+    if (facts.actor_agent || !facts.actor_grant || !this.#row.actor_id) return facts.actor_agent;
+    if (this.#grantAgent === undefined) {
+      this.#t.repo.git.context.metrics.count("d1.query", { db: "directory", op: "ci_grant_agent" });
+      const row = await this.#t
+        .boundTo()
+        .DIRECTORY.prepare("SELECT agent_id FROM grants WHERE id = ? AND grantor_id = ?")
+        .bind(facts.actor_grant, this.#row.actor_id)
+        .first<{ agent_id: string }>();
+      this.#grantAgent = row?.agent_id ?? null;
+    }
+    return this.#grantAgent ?? undefined;
   }
 
   async #retentionDays(names: Names): Promise<number> {
