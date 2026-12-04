@@ -14,11 +14,15 @@ import { afterEach, describe, expect, inject, it, vi } from "vitest";
 import { createApp } from "../src/app.js";
 import { PART_RESERVATION_MS } from "../src/git/chunked/session.js";
 import { CHUNKED_TUNING_DEFAULTS } from "../src/git/chunked/tuning.js";
+import { agentFor, delegate, exchange } from "./helpers/agents.js";
+import { handleOf, type Who } from "./helpers/api.js";
 import { basic, ORIGIN } from "./helpers/git-http.js";
 import { fromHex } from "./helpers/git-oracle.js";
-import { principalWithToken } from "./helpers/principals.js";
+import { principalWithToken, scopedToken } from "./helpers/principals.js";
 import { type PushTarget, pushTarget } from "./helpers/push.js";
+import { setStorageLimit } from "./helpers/quota.js";
 import { inRepo } from "./helpers/repo-git.js";
+import { recordingSessionCalls } from "./helpers/session-calls.js";
 
 const fx = inject("pushFixtures");
 const cx = inject("chunkedFixtures");
@@ -37,9 +41,13 @@ interface Reply {
   json: any;
 }
 
-async function call(request: Request, vars: Record<string, string> = {}): Promise<Reply> {
+async function call(
+  request: Request,
+  vars: Record<string, string> = {},
+  base: Env = env,
+): Promise<Reply> {
   const ctx = createExecutionContext();
-  const response = await createApp().fetch(request, { ...env, ...vars }, ctx);
+  const response = await createApp().fetch(request, { ...base, ...vars }, ctx);
   const text = await response.text();
   await waitOnExecutionContext(ctx);
   const json = (response.headers.get("Content-Type") ?? "").includes("json");
@@ -56,7 +64,7 @@ function api(
   method: string,
   rest: string,
   body?: unknown,
-  options: { token?: string; vars?: Record<string, string> } = {},
+  options: { token?: string; vars?: Record<string, string>; env?: Env } = {},
 ): Promise<Reply> {
   return call(
     new Request(apiPath(target, rest), {
@@ -69,6 +77,7 @@ function api(
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     }),
     options.vars,
+    options.env,
   );
 }
 
@@ -77,7 +86,7 @@ function putPart(
   partsUrl: string,
   n: number,
   bytes: Uint8Array | ReadableStream<Uint8Array>,
-  options: { token?: string; length?: number } = {},
+  options: { token?: string; length?: number; env?: Env } = {},
 ): Promise<Reply> {
   const length = options.length ?? (bytes instanceof Uint8Array ? bytes.length : 0);
   return call(
@@ -90,6 +99,8 @@ function putPart(
       body: bytes,
       ...(bytes instanceof Uint8Array ? {} : { duplex: "half" }),
     } as RequestInit),
+    {},
+    options.env,
   );
 }
 
@@ -229,7 +240,12 @@ describe("chunked upload", () => {
     const id: string = session.json.id;
     const stub = target.repo.stub;
 
-    const a = await stub.chunkedPartTarget(id, principalId, 1, pack.length);
+    const a = await stub.chunkedPartTarget(
+      id,
+      { principal: principalId, grantId: null },
+      1,
+      pack.length,
+    );
     if (!a.ok) throw new Error(a.error);
     const stored = await env.GIT.resumeMultipartUpload(a.key, a.multipartId).uploadPart(
       a.partNumber,
@@ -244,7 +260,17 @@ describe("chunked upload", () => {
     expect(early.status).toBe(409);
     expect(early.json.code).toBe("parts_in_progress");
 
-    expect((await stub.recordChunkedPart(id, principalId, 1, stored.etag, a.token)).ok).toBe(true);
+    expect(
+      (
+        await stub.recordChunkedPart(
+          id,
+          { principal: principalId, grantId: null },
+          1,
+          stored.etag,
+          a.token,
+        )
+      ).ok,
+    ).toBe(true);
     // B again: it replaces A's part, and its etag is the one recorded.
     expect((await putPart(target, session.json.parts_url, 1, pack)).status).toBe(200);
     const done = await api(target, "POST", `/${id}/complete`);
@@ -260,7 +286,12 @@ describe("chunked upload", () => {
     const id: string = session.json.id;
     const stub = target.repo.stub;
 
-    const a = await stub.chunkedPartTarget(id, principalId, 1, pack.length);
+    const a = await stub.chunkedPartTarget(
+      id,
+      { principal: principalId, grantId: null },
+      1,
+      pack.length,
+    );
     if (!a.ok) throw new Error(a.error);
     // A stalls past its reservation; B takes the part over and records it.
     const clock = (offset: number) =>
@@ -274,7 +305,13 @@ describe("chunked upload", () => {
       a.partNumber,
       new Uint8Array(pack.length).fill(7),
     );
-    const late = await stub.recordChunkedPart(id, principalId, 1, stored.etag, a.token);
+    const late = await stub.recordChunkedPart(
+      id,
+      { principal: principalId, grantId: null },
+      1,
+      stored.etag,
+      a.token,
+    );
     expect(late).toMatchObject({ ok: false, status: 409, code: "part_superseded" });
     // (Back to the Worker's clock: the commit checks how recent its re-authorization is.)
     await clock(0);
@@ -290,7 +327,12 @@ describe("chunked upload", () => {
     const id: string = session.json.id;
     const stub = target.repo.stub;
 
-    const a = await stub.chunkedPartTarget(id, principalId, 1, pack.length);
+    const a = await stub.chunkedPartTarget(
+      id,
+      { principal: principalId, grantId: null },
+      1,
+      pack.length,
+    );
     if (!a.ok) throw new Error(a.error);
     const clock = (offset: number) =>
       inRepo(stub, ({ git }) => {
@@ -308,7 +350,13 @@ describe("chunked upload", () => {
     const done = await api(target, "POST", `/${id}/complete`);
     expect(done.json).toMatchObject({ state: "committed", refs: [{ ref: MAIN, status: "ok" }] });
     // A's record, last: refused, and the committed push is untouched.
-    const late = await stub.recordChunkedPart(id, principalId, 1, "etag-of-a", a.token);
+    const late = await stub.recordChunkedPart(
+      id,
+      { principal: principalId, grantId: null },
+      1,
+      "etag-of-a",
+      a.token,
+    );
     expect(late.ok).toBe(false);
     expect(await repoState(target)).toEqual({ refs: { [MAIN]: fx.c2 }, scratch: [] });
   });
@@ -330,7 +378,12 @@ describe("chunked upload", () => {
         (git.context as { now: () => number }).now = () => Date.now() + offset;
       });
     const reserve = async () => {
-      const t = await stub.chunkedPartTarget(id, principalId, 1, pack.length);
+      const t = await stub.chunkedPartTarget(
+        id,
+        { principal: principalId, grantId: null },
+        1,
+        pack.length,
+      );
       if (!t.ok) return t.code;
       return t;
     };
@@ -341,7 +394,7 @@ describe("chunked upload", () => {
     expect(b).toMatchObject({ partNumber: 2 });
     if (typeof b === "string") throw new Error(b);
     // B's upload fails: its number is handed back.
-    await stub.releaseChunkedPart(id, principalId, 1, b.token);
+    await stub.releaseChunkedPart(id, { principal: principalId, grantId: null }, 1, b.token);
     const c = await reserve();
     expect(c).toMatchObject({ partNumber: 2 });
     await clock(2 * (PART_RESERVATION_MS + 1));
@@ -413,7 +466,12 @@ describe("chunked upload", () => {
     vi.setSystemTime(now);
     // (The test token has expired too, so ask the object directly.)
     const late = await inRepo(target.repo.stub, (repo) =>
-      repo.chunkedPartTarget(session.json.id, target.owner.principalId, 1, pack.length),
+      repo.chunkedPartTarget(
+        session.json.id,
+        { principal: target.owner.principalId, grantId: null },
+        1,
+        pack.length,
+      ),
     );
     expect(late).toMatchObject({ ok: false, code: "upload_expired" });
     for (let i = 0; i < 50; i++) {
@@ -471,6 +529,264 @@ describe("chunked upload", () => {
     });
     expect(other.status).toBe(409);
     expect(other.json.code).toBe("wrong_token");
+  });
+
+  describe("a session's grant", () => {
+    async function ownerOf(target: PushTarget): Promise<Who> {
+      const { principalId } = target.owner;
+      return {
+        principalId,
+        token: await scopedToken(principalId, []),
+        handle: handleOf(principalId),
+      };
+    }
+
+    async function reach(target: PushTarget, session: Reply, pack: Uint8Array, token: string) {
+      const part = await putPart(target, session.json.parts_url, 1, pack, { token });
+      const view = await api(target, "GET", `/${session.json.id}`, undefined, { token });
+      const ended = await api(target, "DELETE", `/${session.json.id}`, undefined, { token });
+      return {
+        part: [part.status, part.json.code ?? null],
+        view: [view.status, view.json.code ?? null],
+        abort: [ended.status, ended.json.code ?? null],
+      };
+    }
+    const allowed = { part: [200, null], view: [200, null], abort: [200, null] };
+    const begin = (target: PushTarget, pack: Uint8Array, token: string) =>
+      api(
+        target,
+        "POST",
+        "",
+        { size: pack.length, ref_updates: [{ ref: MAIN, old: null, new: fx.c2 }] },
+        { token },
+      );
+
+    describe("checked by the object, for a caller named with its grant", () => {
+      async function reachObject(
+        target: PushTarget,
+        session: Reply,
+        pack: Uint8Array,
+        grantId: string | null,
+      ) {
+        const stub = target.repo.stub;
+        const id: string = session.json.id;
+        const holder = { principal: target.owner.principalId, grantId };
+        const outcome = (answer: { ok: boolean; status?: number; code?: string }) =>
+          answer.ok ? "ok" : [answer.status, answer.code];
+        const reserved = await stub.chunkedPartTarget(id, holder, 1, pack.length);
+        let record = null;
+        if (reserved.ok) {
+          const stored = await env.GIT.resumeMultipartUpload(
+            reserved.key,
+            reserved.multipartId,
+          ).uploadPart(reserved.partNumber, pack);
+          record = outcome(
+            await stub.recordChunkedPart(id, holder, 1, stored.etag, reserved.token),
+          );
+        }
+        const view = outcome(await stub.chunkedView(id, holder));
+        return {
+          target: outcome(reserved),
+          record,
+          view,
+          abort: outcome(await stub.abortChunked(id, holder)),
+        };
+      }
+      const notFound = [404, "upload_not_found"];
+      const refusedByObject = { target: notFound, record: null, view: notFound, abort: notFound };
+      const allowedByObject = { target: "ok", record: "ok", view: "ok", abort: "ok" };
+
+      it("keeps an agent acting for the user out of the user's own session", async () => {
+        const target = await pushTarget();
+        const agent = await agentFor(await ownerOf(target), ["contents:write"]);
+        const pack = fromHex(fx.packC2);
+        const session = await create(target, pack, [{ ref: MAIN, old: null, new: fx.c2 }]);
+        expect(await reachObject(target, session, pack, agent.grantId)).toEqual(refusedByObject);
+        expect(await reachObject(target, session, pack, null)).toEqual(allowedByObject);
+      });
+
+      it("keeps the user out of a session their agent began for them", async () => {
+        const target = await pushTarget();
+        const agent = await agentFor(await ownerOf(target), ["contents:write"]);
+        const pack = fromHex(fx.packC2);
+        const session = await begin(target, pack, agent.delegated);
+        expect(session.status).toBe(201);
+        expect(await reachObject(target, session, pack, null)).toEqual(refusedByObject);
+        expect(await reachObject(target, session, pack, agent.grantId)).toEqual(allowedByObject);
+      });
+
+      it("keeps two grants of the same agent apart", async () => {
+        const target = await pushTarget();
+        const owner = await ownerOf(target);
+        const agent = await agentFor(owner, ["contents:write"]);
+        const second = await delegate(owner, agent.handle, agent.own, {
+          scopes: ["contents:write"],
+        });
+        const pack = fromHex(fx.packC2);
+        const session = await begin(target, pack, agent.delegated);
+        expect(await reachObject(target, session, pack, second.grantId)).toEqual(refusedByObject);
+        expect(await reachObject(target, session, pack, agent.grantId)).toEqual(allowedByObject);
+      });
+    });
+
+    it("names the caller by its principal alone in every Worker call this release", async () => {
+      const target = await pushTarget();
+      const { principalId } = target.owner;
+      const agent = await agentFor(await ownerOf(target), ["contents:write"]);
+      const recorder = recordingSessionCalls();
+      const options = { token: agent.delegated, env: recorder.env };
+      const pack = fromHex(fx.packC2);
+      const body = { size: pack.length, ref_updates: [{ ref: MAIN, old: null, new: fx.c2 }] };
+      const sent = async (request: () => Promise<Reply>) => {
+        const from = recorder.calls.length;
+        const reply = await request();
+        return { reply, calls: recorder.calls.slice(from) };
+      };
+      const byPrincipal = (...methods: string[]) =>
+        methods.map((method) => ({ method, caller: principalId }));
+
+      const first = await sent(() => api(target, "POST", "", body, options));
+      expect([first.reply.status, first.calls]).toEqual([201, []]);
+      const failing = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          controller.error(new Error("connection reset"));
+        },
+      });
+      const lost = await sent(() =>
+        putPart(target, first.reply.json.parts_url, 1, failing, {
+          ...options,
+          length: pack.length,
+        }),
+      );
+      expect(lost.reply.json.code).toBe("part_not_stored");
+      expect(lost.calls).toEqual(byPrincipal("chunkedPartTarget", "releaseChunkedPart"));
+      const stored = await sent(() =>
+        putPart(target, first.reply.json.parts_url, 1, pack, options),
+      );
+      expect(stored.reply.status).toBe(200);
+      expect(stored.calls).toEqual(byPrincipal("chunkedPartTarget", "recordChunkedPart"));
+      const id: string = first.reply.json.id;
+      const viewed = await sent(() => api(target, "GET", `/${id}`, undefined, options));
+      expect(viewed.reply.status).toBe(200);
+      expect(viewed.calls).toEqual(byPrincipal("chunkedView"));
+      const done = await sent(() => api(target, "POST", `/${id}/complete`, undefined, options));
+      expect(done.reply.json.state).toBe("committed");
+      expect(done.calls).toEqual(byPrincipal("completeChunked", "chunkedView"));
+
+      const second = await api(target, "POST", "", body, options);
+      const ended = await sent(() =>
+        api(target, "DELETE", `/${second.json.id}`, undefined, options),
+      );
+      expect(ended.reply.status).toBe(200);
+      expect(ended.calls).toEqual(byPrincipal("abortChunked"));
+      await setStorageLimit(principalId, 1);
+      const refused = await sent(() => api(target, "POST", "", body, options));
+      expect(refused.reply.json.code).toBe("quota_exceeded");
+      expect(refused.calls).toEqual(byPrincipal("abortChunked"));
+    });
+
+    it("serves another plain token of the user as before", async () => {
+      const target = await pushTarget();
+      const pack = fromHex(fx.packC2);
+      const session = await create(target, pack, [{ ref: MAIN, old: null, new: fx.c2 }]);
+      const other = await scopedToken(target.owner.principalId, [], "git");
+      expect(await reach(target, session, pack, other)).toEqual(allowed);
+    });
+
+    it("serves another token under the same grant, and completes only with the token that began it", async () => {
+      const target = await pushTarget();
+      const agent = await agentFor(await ownerOf(target), ["contents:write"]);
+      const sibling = await exchange(agent.own, agent.grantId);
+      const pack = fromHex(fx.packC2);
+      const session = await begin(target, pack, agent.delegated);
+      expect(
+        (await putPart(target, session.json.parts_url, 1, pack, { token: sibling })).status,
+      ).toBe(200);
+      const view = await api(target, "GET", `/${session.json.id}`, undefined, { token: sibling });
+      expect(view.json.parts_received).toEqual([1]);
+      for (const token of [sibling, target.owner.token]) {
+        const other = await api(target, "POST", `/${session.json.id}/complete`, undefined, {
+          token,
+        });
+        expect([other.status, other.json.code]).toEqual([409, "wrong_token"]);
+      }
+      const done = await api(target, "POST", `/${session.json.id}/complete`, undefined, {
+        token: agent.delegated,
+      });
+      expect([done.status, done.json.state]).toEqual([200, "committed"]);
+    });
+
+    it("lets another token under the same grant abort the session", async () => {
+      const target = await pushTarget();
+      const agent = await agentFor(await ownerOf(target), ["contents:write"]);
+      const sibling = await exchange(agent.own, agent.grantId);
+      const session = await begin(target, fromHex(fx.packC2), agent.delegated);
+      const ended = await api(target, "DELETE", `/${session.json.id}`, undefined, {
+        token: sibling,
+      });
+      expect([ended.status, ended.json.state]).toEqual([200, "rejected"]);
+    });
+
+    describe("from a Worker that names the principal alone, as this release's and the earlier one do", () => {
+      it("sends parts, views and aborts by principal, as before the grant", async () => {
+        const target = await pushTarget();
+        const agent = await agentFor(await ownerOf(target), ["contents:write"]);
+        const pack = fromHex(fx.packC2);
+        const session = await begin(target, pack, agent.delegated);
+        const id: string = session.json.id;
+        const stub = target.repo.stub;
+        const { principalId } = target.owner;
+
+        const a = await stub.chunkedPartTarget(id, principalId, 1, pack.length);
+        if (!a.ok) throw new Error(a.code);
+        const stored = await env.GIT.resumeMultipartUpload(a.key, a.multipartId).uploadPart(
+          a.partNumber,
+          pack,
+        );
+        const recorded = await stub.recordChunkedPart(id, principalId, 1, stored.etag, a.token);
+        expect(recorded).toMatchObject({ ok: true, view: { partsReceived: [1] } });
+
+        const b = await stub.chunkedPartTarget(id, principalId, 1, pack.length);
+        if (!b.ok) throw new Error(b.code);
+        await stub.releaseChunkedPart(id, principalId, 1, b.token);
+        expect((await stub.chunkedPartTarget(id, principalId, 1, pack.length)).ok).toBe(true);
+
+        expect(await stub.chunkedView(id, principalId)).toMatchObject({
+          ok: true,
+          view: { state: "receiving" },
+        });
+        const stranger = (await principalWithToken()).principalId;
+        expect(await stub.chunkedView(id, stranger)).toMatchObject({
+          ok: false,
+          code: "upload_not_found",
+        });
+        expect(await stub.abortChunked(id, principalId)).toMatchObject({
+          ok: true,
+          view: { state: "rejected" },
+        });
+      });
+
+      it("answers the view after a completion commits, never 404", async () => {
+        const target = await pushTarget();
+        const agent = await agentFor(await ownerOf(target), ["contents:write"]);
+        const pack = fromHex(fx.packC2);
+        const session = await begin(target, pack, agent.delegated);
+        const id: string = session.json.id;
+        expect(
+          (await putPart(target, session.json.parts_url, 1, pack, { token: agent.delegated }))
+            .status,
+        ).toBe(200);
+        const done = await api(target, "POST", `/${id}/complete`, undefined, {
+          token: agent.delegated,
+        });
+        expect(done.json.state).toBe("committed");
+        // A completion reads the view with the principal alone.
+        expect(await target.repo.stub.chunkedView(id, target.owner.principalId)).toMatchObject({
+          ok: true,
+          view: { state: "committed", refs: [{ ref: MAIN, status: "ok" }] },
+        });
+      });
+    });
   });
 
   it("never commits for a token revoked before the commit", async () => {

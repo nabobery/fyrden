@@ -6,7 +6,7 @@ import {
 } from "@fyrden/adapters-cloudflare/git";
 import type { Logger } from "@fyrden/adapters-cloudflare/obs";
 import { MAX_ASSET_UPLOADS, MAX_RELEASE_ASSETS } from "@fyrden/domain";
-import { partLayout } from "../../git/chunked/session.js";
+import { holds, partLayout, type SessionCaller } from "../../git/chunked/session.js";
 import type { PushDecision } from "../../git/push/commit.js";
 import type { RepoEvents } from "./events.js";
 
@@ -374,10 +374,9 @@ export class RepoReleaseAssets {
     return { ok: true, view: this.#view(this.#row(uploadId) as UploadRow) };
   }
 
-  /** A session's view, for its principal. */
-  view(uploadId: string, principal: string): UploadAnswer {
+  view(uploadId: string, caller: SessionCaller): UploadAnswer {
     const row = this.#row(uploadId);
-    if (!row || row.principal !== principal) return NO_UPLOAD;
+    if (!row || !holds(caller, row.principal, row.grant_id)) return NO_UPLOAD;
     return { ok: true, view: this.#view(row) };
   }
 
@@ -386,9 +385,9 @@ export class RepoReleaseAssets {
    * a read, writing nothing. Each part has its own number, 1 to n, and an
    * upload again replaces it.
    */
-  partTarget(uploadId: string, principal: string, part: number, length: number): PartTarget {
+  partTarget(uploadId: string, caller: SessionCaller, part: number, length: number): PartTarget {
     const row = this.#row(uploadId);
-    if (!row || row.principal !== principal) return NO_UPLOAD;
+    if (!row || !holds(caller, row.principal, row.grant_id)) return NO_UPLOAD;
     const refused = this.deps.writeRefusal();
     if (refused) return fail(refused.status, refused.code, refused.error);
     if (row.epoch_gen !== this.deps.events.epochGen())
@@ -412,9 +411,9 @@ export class RepoReleaseAssets {
   }
 
   /** Ends a session: its multipart upload aborted, its key deleted if it may hold an object. */
-  async abort(uploadId: string, principal: string): Promise<UploadAnswer> {
+  async abort(uploadId: string, caller: SessionCaller): Promise<UploadAnswer> {
     const row = this.#row(uploadId);
-    if (!row || row.principal !== principal) return NO_UPLOAD;
+    if (!row || !holds(caller, row.principal, row.grant_id)) return NO_UPLOAD;
     if (row.state === "completed")
       return fail(409, "upload_completed", "The upload made its asset already.");
     if (row.state !== "aborted") this.#end(row);
