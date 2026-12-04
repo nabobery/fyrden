@@ -5,9 +5,12 @@ import {
   freeExternalAuthorId,
   IdMap,
   isExternalAuthorId,
+  LOCAL_KINDS,
   missingMappings,
   orderViolations,
+  parseSourceKey,
   type SourceRef,
+  type SourceScope,
   sourceKey,
 } from "../../src/export/id-map.js";
 import { ID_PREFIXES, isId } from "../../src/ids.js";
@@ -21,6 +24,36 @@ const principalId = fc
 const githubId = fc.bigInt({ min: 1n, max: 10n ** 20n - 1n }).map(String);
 const repoId = ulidBody.map((b) => `rep_${b}`);
 const usr = (c: string) => `usr_${c.repeat(26)}`;
+const sourceScope = fc.oneof(
+  repoId.map((repo): SourceScope => ({ system: "fyrden", repo })),
+  githubId.map((repo): SourceScope => ({ system: "github", repo })),
+);
+const sourceRef = fc.oneof(
+  principalId.map((id): SourceRef => ({ kind: "principal", system: "fyrden", id })),
+  principalId.map(
+    (id): SourceRef => ({
+      kind: "principal",
+      system: "fyrden",
+      id: externalAuthorId({ system: "fyrden", id }),
+    }),
+  ),
+  githubId.map((id): SourceRef => ({ kind: "principal", system: "github", id })),
+  sourceScope.map((scope): SourceRef => ({ kind: "repo", scope })),
+  fc
+    .tuple(
+      fc.constantFrom(...LOCAL_KINDS),
+      sourceScope,
+      fc.integer({ min: 1, max: 2 ** 40 }),
+      githubId,
+    )
+    .map(
+      ([kind, scope, fyrdenLocal, githubLocal]): SourceRef => ({
+        kind,
+        scope,
+        local: scope.system === "fyrden" ? fyrdenLocal : githubLocal,
+      }),
+    ),
+);
 
 describe("external-author ids", () => {
   it("are never a principal's id, whatever the source", () => {
@@ -97,6 +130,19 @@ describe("freeExternalAuthorId", () => {
     );
   });
 
+  it("refuses to number past the seven digits an external author id allows", () => {
+    const lastValid = 9_999_999;
+    const takenBelowEightDigits: ReadonlySet<string> = {
+      has: (id: string) => {
+        const k = id.match(/_(\d+)$/)?.[1];
+        return k === undefined || Number(k) <= lastValid;
+      },
+    } as ReadonlySet<string>;
+    expect(() =>
+      freeExternalAuthorId({ system: "github", id: "9" }, takenBelowEightDigits),
+    ).toThrow(RangeError);
+  });
+
   it("refuses non-canonical numbered forms", () => {
     expect(isExternalAuthorId("ext_github_9_0")).toBe(false);
     expect(isExternalAuthorId("ext_github_9_01")).toBe(false);
@@ -106,36 +152,8 @@ describe("freeExternalAuthorId", () => {
 
 describe("source keys", () => {
   it("are distinct for distinct references and stable for equal ones", () => {
-    const ref = fc.oneof(
-      principalId.map((id): SourceRef => ({ kind: "principal", system: "fyrden", id })),
-      githubId.map((id): SourceRef => ({ kind: "principal", system: "github", id })),
-      repoId.map((id): SourceRef => ({ kind: "repo", scope: { system: "fyrden", repo: id } })),
-      fc
-        .tuple(
-          fc.constantFrom(
-            "subject",
-            "label",
-            "milestone",
-            "comment",
-            "review",
-            "thread",
-            "reviewComment",
-            "release",
-            "asset",
-          ),
-          repoId,
-          fc.integer({ min: 1, max: 2 ** 40 }),
-        )
-        .map(
-          ([kind, repo, local]): SourceRef => ({
-            kind,
-            scope: { system: "fyrden", repo },
-            local,
-          }),
-        ),
-    );
     fc.assert(
-      fc.property(ref, ref, (a, b) => {
+      fc.property(sourceRef, sourceRef, (a, b) => {
         expect(sourceKey(a) === sourceKey(b)).toBe(JSON.stringify(a) === JSON.stringify(b));
       }),
     );
@@ -168,8 +186,37 @@ describe("source keys", () => {
 
   it("names a GitHub repository by its canonical decimal id", () => {
     expect(() =>
-      sourceKey({ kind: "label", scope: { system: "github", repo: "007" }, local: 1 }),
+      sourceKey({ kind: "label", scope: { system: "github", repo: "007" }, local: "1" }),
     ).toThrow(RangeError);
+    expect(sourceKey({ kind: "label", scope: { system: "github", repo: "7" }, local: "1" })).toBe(
+      "label|github:7|1",
+    );
+  });
+
+  it("parse back to the reference they were made from", () => {
+    fc.assert(
+      fc.property(sourceRef, (ref) => {
+        expect(parseSourceKey(sourceKey(ref))).toEqual(ref);
+      }),
+    );
+  });
+
+  it("parse only in canonical form", () => {
+    const decimal = fc.integer({ min: 1, max: 2 ** 40 }).map(String);
+    const zeros = fc.integer({ min: 1, max: 3 }).map((n) => "0".repeat(n));
+    fc.assert(
+      fc.property(repoId, githubId, decimal, zeros, (repo, github, local, pad) => {
+        for (const key of [
+          `label|fyrden:${repo}|${pad}${local}`,
+          `label|github:${github}|${pad}${local}`,
+          `label|github:${pad}${github}|${local}`,
+          `principal|github|${pad}${github}`,
+          `repo|fyrden:${repo}|${local}`,
+          `label|fyrden:${repo}|${local}.0`,
+        ])
+          expect(parseSourceKey(key)).toBeUndefined();
+      }),
+    );
   });
 });
 
