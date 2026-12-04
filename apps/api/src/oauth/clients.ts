@@ -78,16 +78,6 @@ export function matchesRedirect(registered: readonly string[], uri: string): boo
   });
 }
 
-/**
- * How client ID metadata documents are fetched: through the outbound URL
- * policy (public https hosts only, not this deployment's, no redirects).
- * Tests replace it.
- */
-export const metadataNetwork: {
-  fetch: (url: string, init: RequestInit, policy: SsrfPolicy) => Promise<Response>;
-  resolve: Resolver;
-} = { fetch: guardedFetch, resolve: dohResolver() };
-
 /** Proposed. */
 export const METADATA_POLICY = {
   /** A fetched document is used this long before it is fetched again. */
@@ -96,6 +86,21 @@ export const METADATA_POLICY = {
   staleMs: 7 * 24 * 60 * 60 * 1000,
   maxBytes: 5 * 1024,
   timeoutMs: 5000,
+};
+
+/**
+ * How client ID metadata documents are fetched: through the outbound URL
+ * policy (public https hosts only, not this deployment's, no redirects),
+ * the host's lookup and the fetch under one deadline. Tests replace it.
+ */
+export const metadataNetwork: {
+  fetch: (url: string, init: RequestInit, policy: SsrfPolicy) => Promise<Response>;
+  resolver: (deadline: AbortSignal) => Resolver;
+  deadline: () => AbortSignal;
+} = {
+  fetch: guardedFetch,
+  resolver: (deadline) => dohResolver(undefined, deadline),
+  deadline: () => AbortSignal.timeout(METADATA_POLICY.timeoutMs),
 };
 
 type ClientRow = {
@@ -176,13 +181,11 @@ async function fetchMetadata(
   url: string,
   requestHost: string,
 ): Promise<OAuthClient | undefined> {
+  const deadline = metadataNetwork.deadline();
   const response = await metadataNetwork.fetch(
     url,
-    {
-      headers: { Accept: "application/json" },
-      signal: AbortSignal.timeout(METADATA_POLICY.timeoutMs),
-    },
-    { ownHosts: ownHostsOf(env, requestHost), resolve: metadataNetwork.resolve },
+    { headers: { Accept: "application/json" }, signal: deadline },
+    { ownHosts: ownHostsOf(env, requestHost), resolve: metadataNetwork.resolver(deadline) },
   );
   if (!response.ok) {
     await response.body?.cancel();

@@ -5,8 +5,8 @@
 
 import { env, exports } from "cloudflare:workers";
 import { uniqueId } from "@fyrden/testing";
-import { afterEach, describe, expect, it } from "vitest";
-import { clientById, metadataNetwork } from "../src/oauth/clients.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { clientById, METADATA_POLICY, metadataNetwork } from "../src/oauth/clients.js";
 import { ACCESS_TOKEN_TYPE, TOKEN_EXCHANGE } from "../src/oauth/exchange.js";
 import { api, json, user } from "./helpers/api.js";
 import { dpopKey } from "./helpers/dpop.js";
@@ -229,9 +229,117 @@ describe("an organization's DPoP policy", () => {
 });
 
 describe("client ID metadata documents", () => {
-  const original = metadataNetwork.fetch;
+  const original = { ...metadataNetwork };
   afterEach(() => {
-    metadataNetwork.fetch = original;
+    Object.assign(metadataNetwork, original);
+    vi.restoreAllMocks();
+  });
+
+  const DOH_URL = "https://cloudflare-dns.com/dns-query";
+
+  interface Outbound {
+    readonly url: string;
+    readonly signal: AbortSignal | null | undefined;
+  }
+
+  function stubNetwork(
+    clientId: string,
+    handlers: {
+      lookup: (type: string, signal: AbortSignal | null | undefined) => Promise<Response>;
+      metadata?: (signal: AbortSignal | null | undefined) => Promise<Response>;
+    },
+  ) {
+    const sent: Outbound[] = [];
+    const unexpected: string[] = [];
+    const lookups = Promise.withResolvers<void>();
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = input instanceof Request ? input.url : String(input);
+      sent.push({ url, signal: init?.signal });
+      if (url.startsWith(`${DOH_URL}?`)) {
+        if (sent.filter((s) => s.url.startsWith(DOH_URL)).length === 2) lookups.resolve();
+        return handlers.lookup(new URL(url).searchParams.get("type") ?? "", init?.signal);
+      }
+      if (url === clientId && handlers.metadata) return handlers.metadata(init?.signal);
+      unexpected.push(url);
+      throw new Error(`unexpected request: ${url}`);
+    });
+    return { sent, unexpected, lookups: lookups.promise };
+  }
+
+  function controlledDeadline() {
+    const controller = new AbortController();
+    let made = 0;
+    metadataNetwork.deadline = () => {
+      made++;
+      return controller.signal;
+    };
+    return { controller, signal: controller.signal, made: () => made };
+  }
+
+  const urlsOf = (sent: readonly Outbound[]) =>
+    sent.map((s) => (s.url.startsWith(DOH_URL) ? "lookup" : s.url));
+
+  const untilAborted = (signal: AbortSignal | null | undefined) =>
+    new Promise<Response>((_, reject) => {
+      if (!signal) throw new Error("a request the deadline cannot stop");
+      signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+    });
+
+  async function clientWhileLookingUp(clientId: string) {
+    const deadline = controlledDeadline();
+    const { sent, unexpected, lookups } = stubNetwork(clientId, {
+      lookup: (_type, signal) => untilAborted(signal),
+    });
+    const client = clientById(env, clientId, "web.example.com");
+    expect(await Promise.race([lookups.then(() => "both lookups sent"), client])).toBe(
+      "both lookups sent",
+    );
+    deadline.controller.abort(new DOMException("The metadata deadline passed.", "TimeoutError"));
+    const settled = await client;
+    expect(urlsOf(sent)).toEqual(["lookup", "lookup"]);
+    expect(unexpected).toEqual([]);
+    for (const { signal } of sent) expect(signal).toBe(deadline.signal);
+    expect(deadline.made()).toBe(1);
+    return settled;
+  }
+
+  it("are refused when the host lookup outlasts the deadline", async () => {
+    const clientId = `https://client.example/${uniqueId("slow")}/oauth.json`;
+    expect(await clientWhileLookingUp(clientId)).toBeUndefined();
+  });
+
+  it("are used stale when the host lookup outlasts the deadline", async () => {
+    const clientId = `https://client.example/${uniqueId("slow-stale")}/oauth.json`;
+    const fetchedAt = Date.now() - METADATA_POLICY.cacheMs - 1;
+    await env.DIRECTORY.prepare(
+      `INSERT INTO oauth_clients (client_id, kind, client_name, redirect_uris, created_at, fetched_at)
+       VALUES (?1, 'metadata_document', 'Stale client', ?2, ?3, ?3)`,
+    )
+      .bind(clientId, JSON.stringify([REDIRECT]), fetchedAt)
+      .run();
+    expect(await clientWhileLookingUp(clientId)).toEqual({
+      clientId,
+      name: "Stale client",
+      redirectUris: [REDIRECT],
+    });
+  });
+
+  it("are fetched under the same deadline as the host lookup", async () => {
+    const clientId = `https://client.example/${uniqueId("deadline")}/oauth.json`;
+    const deadline = controlledDeadline();
+    const { sent, unexpected } = stubNetwork(clientId, {
+      lookup: async (type) =>
+        Response.json({
+          Status: 0,
+          Answer: type === "A" ? [{ type: 1, data: "93.184.215.14" }] : [],
+        }),
+      metadata: async () => Response.json({ client_id: clientId, redirect_uris: [REDIRECT] }),
+    });
+    expect(await clientById(env, clientId, "web.example.com")).toMatchObject({ clientId });
+    expect(urlsOf(sent)).toEqual(["lookup", "lookup", clientId]);
+    expect(unexpected).toEqual([]);
+    for (const { signal } of sent) expect(signal).toBe(deadline.signal);
+    expect(deadline.made()).toBe(1);
   });
 
   it("are fetched with the deployment's own hosts refused, the configured ones included", async () => {
