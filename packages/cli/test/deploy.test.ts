@@ -252,6 +252,7 @@ describe("fyrden deploy", () => {
     expect(generated.kv_namespaces[0]?.id).toMatch(/^kv-/);
     expect(generated.vars).toMatchObject({ FYRDEN_PLAN: "paid" });
     expect(generated.tail_consumers).toEqual([{ service: "fyrden-web" }]);
+    expect(generated.version_metadata).toEqual({ binding: "CF_VERSION_METADATA" });
   });
 
   it("attaches the Tail Worker only after fyrden-web exists on a first Paid deploy", async () => {
@@ -813,6 +814,7 @@ describe("fyrden deploy", () => {
     expect(generated.vars).toMatchObject({ FYRDEN_PLAN: "free" });
     expect(generated.vars).not.toHaveProperty("FYRDEN_INTERNAL_CALLS");
     expect(generated).not.toHaveProperty("tail_consumers");
+    expect(generated.version_metadata).toEqual({ binding: "CF_VERSION_METADATA" });
   });
 
   it("migrates D1 before deploying, and deploys the API before the web Worker", async () => {
