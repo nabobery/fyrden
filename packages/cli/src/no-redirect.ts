@@ -29,8 +29,10 @@ export async function fetchWithoutRedirect(
     return response;
   // Unread and unneeded; an already failed body must not turn the refusal into a network error.
   response.body?.cancel().catch(() => {});
+  // A header value is sent without the HTTP whitespace around it (https://fetch.spec.whatwg.org/#concept-header-value-normalize).
+  const forms = credentials.flatMap((c) => [c, c.replace(/^[\t\n\r ]+|[\t\n\r ]+$/g, "")]);
   const shown = (origin: string, instead: string) =>
-    credentials.some((c) => c !== "" && origin.toLowerCase().includes(c.toLowerCase()))
+    forms.some((c) => c !== "" && origin.toLowerCase().includes(c.toLowerCase()))
       ? instead
       : origin;
   const from = shown(new URL(url).origin, "the origin asked");

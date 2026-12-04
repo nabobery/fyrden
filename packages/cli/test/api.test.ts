@@ -48,6 +48,19 @@ describe("callApi", () => {
     await expect(check).rejects.not.toThrow(/re_key/);
   });
 
+  it("does not print a token sent trimmed of the whitespace around it", async () => {
+    for (const token of ["tok-secret ", "\ttok-secret\r\n"]) {
+      const call = callApi(
+        answering(302, "https://tok-secret.elsewhere.test/").fetcher,
+        { url: TARGET.url, token },
+        "GET",
+        "/admin/x",
+      );
+      await expect(call).rejects.toThrow(/answered 302/);
+      await expect(call).rejects.not.toThrow(/tok-secret/i);
+    }
+  });
+
   it("leaves out a whole origin that repeats the token, and keeps the status", async () => {
     const overlapping = callApi(
       answering(302, "https://ababab.elsewhere.test/").fetcher,
