@@ -364,12 +364,18 @@ describe("ArchiveEntriesCheck", () => {
     const big = Number.MAX_SAFE_INTEGER;
     const huge = [
       entry({ estimatedRowsWritten: big, packBytes: big }),
-      entry({ estimatedRowsWritten: big, packBytes: big }),
+      entry({ estimatedRowsWritten: 2, packBytes: 2 }),
     ];
-    const errors = check({ ...m, repos: { ...m.repos, count: 2 } }, huge);
+    const c = new ArchiveEntriesCheck({ ...m, repos: { ...m.repos, count: 2 } });
+    for (const e of huge) c.add(e);
+    const reported = c.finish().map((e) => [`${e.code}:${e.path?.join(".")}`, e.message]);
+    const errors = reported.map(([at]) => at);
     expect(errors).toContain("inconsistent:totals.packBytes");
-    expect(errors).toContain("inconsistent:totals.estimatedRowsWritten");
     expect(errors).toContain("inconsistent:eligibility.0");
+    expect(reported).toContainEqual([
+      "inconsistent:totals.estimatedRowsWritten",
+      "entries sum to 9007199254740993",
+    ]);
   });
 
   it("refuses two entries for one repository, entries out of order, and names that fold to one", () => {

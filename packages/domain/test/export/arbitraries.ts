@@ -191,6 +191,10 @@ export const reviewComment = fc.record({
   updatedAt: time,
 });
 
+export const labelColourUnit = fc
+  .oneof(fc.integer({ min: 1, max: 0xd7ff }), fc.integer({ min: 0xe000, max: 0x10ffff }))
+  .map((n) => String.fromCodePoint(n));
+
 export const label = fc.record({
   id,
   name: text(255),
@@ -199,7 +203,7 @@ export const label = fc.record({
   color: fc
     .tuple(
       fc.string({
-        unit: fc.integer({ min: 1, max: 0x10ffff }).map((n) => String.fromCodePoint(n)),
+        unit: labelColourUnit,
         minLength: 6,
         maxLength: 6,
       }),
