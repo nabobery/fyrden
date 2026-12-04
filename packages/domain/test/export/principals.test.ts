@@ -80,7 +80,14 @@ describe("PrincipalCatalog", () => {
     const long = "\u00e9".repeat(MAX_LINE_BYTES);
     const exact = { ...declared([]), count: 1, bytes: utf8Length(long) + 1 };
     expect(feed([long], exact).errors).toEqual(["too_large:principals.0"]);
-    expect(feed([long], { ...exact, bytes: 1 }).errors).toContain("inconsistent:principals.bytes");
+    const under = new PrincipalCatalog({ ...exact, bytes: 1 });
+    under.add(long);
+    expect(under.finish()).toContainEqual(
+      expect.objectContaining({
+        message: `at least ${MAX_LINE_BYTES + 1} bytes`,
+        path: ["principals", "bytes"],
+      }),
+    );
     expect(feed(lines, { ...declared(lines), count: 1 }).errors).toEqual([
       "inconsistent:principals.1",
       "inconsistent:principals.count",

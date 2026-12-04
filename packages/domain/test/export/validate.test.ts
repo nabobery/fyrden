@@ -560,12 +560,20 @@ describe("RepoArchiveValidator", () => {
     expect(errorsOf(exact)).toEqual(["too_large:labels.0"]);
     const under = withLabels(1, 1);
     under.add("labels", long);
-    expect(errorsOf(under)).toContain("inconsistent:files.labels.bytes");
+    const result = under.finish();
+    expect(result.ok ? [] : result.errors).toContainEqual(
+      expect.objectContaining({
+        message: `at least ${MAX_LINE_BYTES + 1} bytes`,
+        path: ["files", "labels", "bytes"],
+      }),
+    );
     const line = JSON.stringify(label(1, "a"));
-    const extra = withLabels(1, utf8Length(line) + 1);
-    extra.add("labels", line);
-    extra.add("labels", line);
-    expect(errorsOf(extra)).toEqual(["inconsistent:labels.1", "inconsistent:files.labels.count"]);
+    for (const declaredBytes of [1, 2].map((n) => n * (utf8Length(line) + 1))) {
+      const extra = withLabels(1, declaredBytes);
+      extra.add("labels", line);
+      extra.add("labels", line);
+      expect(errorsOf(extra)).toEqual(["inconsistent:labels.1", "inconsistent:files.labels.count"]);
+    }
   });
 
   it("refuses a stream past its declared count at once, and counts or totals that disagree", () => {
