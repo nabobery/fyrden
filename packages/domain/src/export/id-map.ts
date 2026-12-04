@@ -37,6 +37,7 @@ export function externalAuthorId(source: {
 
 /** A fallback's number: positive, decimal, no leading zero; at most the principal count's digits. */
 const FALLBACK = /^[1-9][0-9]{0,6}$/;
+const MAX_FALLBACK = 9_999_999;
 /** A Fyrden principal id's length: a three-letter prefix, `_`, 26 ULID characters. */
 const PRINCIPAL_ID_LENGTH = 30;
 
@@ -60,7 +61,7 @@ export function isExternalAuthorId(value: string): boolean {
 /**
  * The external id an unmatched author gets on a destination where some of
  * them are taken: the usual one, else the first of `<usual>_1`, `<usual>_2`,
- * … that is free. An archive can hold a principal and, from an earlier
+ * … `<usual>_9999999` that is free; a RangeError when none is. An archive can hold a principal and, from an earlier
  * round trip, the external author made from it; the two stay two actors.
  */
 export function freeExternalAuthorId(
@@ -69,7 +70,8 @@ export function freeExternalAuthorId(
 ): string {
   const usual = externalAuthorId(source);
   if (!taken.has(usual)) return usual;
-  for (let k = 1; ; k++) if (!taken.has(`${usual}_${k}`)) return `${usual}_${k}`;
+  for (let k = 1; k <= MAX_FALLBACK; k++) if (!taken.has(`${usual}_${k}`)) return `${usual}_${k}`;
+  throw new RangeError("every numbered external author id is taken");
 }
 
 /** Where a repository-local id comes from: a repository of a Fyrden archive, or a GitHub repository. */
