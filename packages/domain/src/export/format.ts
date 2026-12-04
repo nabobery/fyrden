@@ -93,37 +93,45 @@ export function sqliteNocaseKey(raw: string): string {
   return nul < 0 ? compared : `${compared}\u0000${utf8Length(text)}`;
 }
 
-class InexactNumber extends Error {}
-
-function exactNumbers(
-  _key: string,
-  value: unknown,
-  context?: { readonly source?: string },
-): unknown {
-  if (typeof value === "number" && context?.source !== String(value)) throw new InexactNumber();
-  return value;
+export interface BoundedJson {
+  readonly value: unknown;
+  /** Every number token is its value's shortest spelling, as `JSON.stringify` writes it. */
+  readonly numbersExact: boolean;
 }
 
 /**
  * `JSON.parse` of text within `maxBytes`, or the refusal: the bound is
- * checked before parsing. A number must be written as `JSON.stringify`
- * writes it, its shortest form, because `JSON.parse` rounds a token such
- * as `1.0000000000000001` to `1` before any schema sees it. The check
- * reads each token through the reviver's source text (verified:
+ * checked before parsing. `JSON.parse` rounds a token such as
+ * `1.0000000000000001` to `1`, so each number's token is compared with its
+ * value through the reviver's source text (verified:
  * https://github.com/tc39/proposal-json-parse-with-source; measured on
- * Node 26) and refuses every number on a runtime without it.
+ * Node 26), and a runtime without it reports no number exact.
  */
-export function parseBoundedJson(text: string, maxBytes: number): ExportParse<unknown> {
+export function readBoundedJson(text: string, maxBytes: number): ExportParse<BoundedJson> {
   // A UTF-16 unit is at most three UTF-8 bytes; only text that could be over is measured.
   if (text.length > maxBytes || (text.length * 3 > maxBytes && utf8Length(text) > maxBytes))
     return formatError("too_large", `over ${maxBytes} bytes`);
+  let numbersExact = true;
+  const checkNumber = (_key: string, value: unknown, context?: { readonly source?: string }) => {
+    if (typeof value === "number" && context?.source !== String(value)) numbersExact = false;
+    return value;
+  };
   try {
-    return { ok: true, value: JSON.parse(text, exactNumbers) };
-  } catch (error) {
-    return error instanceof InexactNumber
-      ? formatError("invalid", "a number not written in its shortest form")
-      : formatError("invalid", "not JSON");
+    const value: unknown = JSON.parse(text, checkNumber);
+    return { ok: true, value: { value, numbersExact } };
+  } catch {
+    return formatError("invalid", "not JSON");
   }
+}
+
+export const inexactNumber = () =>
+  formatError("invalid", "a number not written in its shortest form");
+
+/** `readBoundedJson`, refusing a number not written in its shortest form. */
+export function parseBoundedJson(text: string, maxBytes: number): ExportParse<unknown> {
+  const json = readBoundedJson(text, maxBytes);
+  if (!json.ok) return json;
+  return json.value.numbersExact ? { ok: true, value: json.value.value } : inexactNumber();
 }
 
 export interface ExportFormatVersion {

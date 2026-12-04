@@ -13,12 +13,13 @@ import {
   type ExportFormatError,
   type ExportParse,
   exportPaths,
+  inexactNumber,
   MAX_EXPORT_PLANS,
   MAX_EXPORT_PRINCIPALS,
   MAX_EXPORT_REPOS,
   MAX_MANIFEST_BYTES,
   MAX_REPORTED_ERRORS,
-  parseBoundedJson,
+  readBoundedJson,
   readFormatVersion,
   sqliteNocaseKey,
   utf8Length,
@@ -115,14 +116,17 @@ export type ExportManifest = z.infer<typeof ExportManifestSchema>;
 
 /**
  * `manifest.json`'s text as a manifest, or why not: its size before
- * parsing, its format version before its shape, unknown fields refused.
+ * parsing, its format version before its shape or its numbers' spelling,
+ * unknown fields refused.
  */
 export function parseManifest(text: string): ExportParse<ExportManifest> {
-  const json = parseBoundedJson(text, MAX_MANIFEST_BYTES);
+  const json = readBoundedJson(text, MAX_MANIFEST_BYTES);
   if (!json.ok) return json;
-  const version = readFormatVersion(json.value);
+  const { value, numbersExact } = json.value;
+  const version = readFormatVersion(value);
   if (!version.ok) return version;
-  const parsed = ExportManifestSchema.safeParse(json.value);
+  if (!numbersExact) return inexactNumber();
+  const parsed = ExportManifestSchema.safeParse(value);
   return parsed.success ? { ok: true, value: parsed.data } : zodInvalid(parsed.error);
 }
 
