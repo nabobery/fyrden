@@ -5565,7 +5565,7 @@ export class RepoDO extends MigratingDO {
   /**
    * Starts a detach into `newNetworkId` (the network object calls this); it
    * runs in the alarm. Refused (`too_large`) before anything changes when
-   * the repository is over `detachLimits`.
+   * the repository is over `detachLimits`, or has more objects than a rewrite may scan.
    */
   async beginDetach(newNetworkId: string): Promise<BeginDetachResult> {
     // Refused, not thrown: the network undoes its own step for an answer.
@@ -5574,7 +5574,10 @@ export class RepoDO extends MigratingDO {
     } catch {
       return { ok: false, error: "the repository's restore generation could not be read" };
     }
-    const tooLarge = this.#network().detachTooLarge(this.detachLimits);
+    const tooLarge = this.#network().detachTooLarge({
+      ...this.detachLimits,
+      objects: Math.min(this.detachLimits.objects, this.maintenance.maxRewriteObjects),
+    });
     if (tooLarge) return tooLarge;
     const now = this.git.context.now();
     // The one it leaves too (an object older than the history has no record of it).

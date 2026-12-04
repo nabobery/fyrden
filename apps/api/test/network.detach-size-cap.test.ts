@@ -94,17 +94,31 @@ describe("detach size limits", () => {
       expect(await stateOf(f, networkId)).toEqual(before);
     });
 
+  it("objects over the rewrite budget are refused before anything changes", async () => {
+    const { f, networkId } = await forked();
+    const size = await sizeOf(f);
+    await inRepo(f.stub, (r) => {
+      r.maintenance = { ...r.maintenance, maxRewriteObjects: size.objects - 1 };
+    });
+    const before = await stateOf(f, networkId);
+    const refused = await detach(networkId, f.id);
+    expect(refused).toMatchObject({ ok: false, code: "too_large" });
+    if (!refused.ok) expect(refused.error).toMatch(/objects/);
+    expect(await stateOf(f, networkId)).toEqual(before);
+    expect(before).toMatchObject({ networkId, job: null, member: "active" });
+  });
+
   for (const budget of ["one object", "the closure but not the packs it reads"] as const)
-    it(`a round over the rewrite budget (${budget}) fails its attempt and writes no pack`, async () => {
+    it(`a round over a rewrite budget lowered after the start (${budget}) fails its attempt and writes no pack`, async () => {
       const { f, networkId } = await forked();
       const size = await sizeOf(f);
+      const detached = await detach(networkId, f.id);
+      if (!detached.ok) throw new Error(detached.error);
       // The fixture has objects no ref reaches, so the closure is smaller than the packs.
       const limit = budget === "one object" ? 1 : size.objects - 1;
       await inRepo(f.stub, (r) => {
         r.maintenance = { ...r.maintenance, maxRewriteObjects: limit };
       });
-      const detached = await detach(networkId, f.id);
-      if (!detached.ok) throw new Error(detached.error);
       const failed = await inRepo(f.stub, async (r) => {
         for (let i = 0; i < 20 && (r.git.jobs.get("detach")?.attempts ?? 0) === 0; i++)
           await r.alarm();
