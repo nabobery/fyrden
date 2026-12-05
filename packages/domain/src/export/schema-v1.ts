@@ -199,7 +199,11 @@ export const ExportPullSchema = z.strictObject({
   mergedAt: time.nullable(),
   lastPusher: actor.nullable(),
   lastPushAt: time.nullable(),
-  /** Approvals count only from reviews after this one of the pull request (set by a retarget). */
+  /**
+   * Approvals count only from reviews after this one of the pull request
+   * (set by a retarget); null when no retarget cutoff applies, which
+   * storage keeps as `approvals_after` 0.
+   */
   approvalsAfterReview: positive.nullable(),
   createdAt: time,
   updatedAt: time,
@@ -493,6 +497,12 @@ export const ExportRepoEntrySchema = z
           message: "a bundle state has a bundle",
         });
       else expect(["git", "bundle", "path"], git.bundle.path, exportPaths.bundle(id));
+      if (git.head === "branch" && git.refs === 0)
+        ctx.addIssue({
+          code: "custom",
+          path: ["git", "refs"],
+          message: "a held default branch is one of the refs",
+        });
     } else if (
       git.bundle !== null ||
       git.refs !== 0 ||

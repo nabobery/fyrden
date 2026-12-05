@@ -11,6 +11,7 @@ import {
   ENTITY_LINE_SCHEMAS,
   type EntityLineKind,
   EXPORT_BOUNDS,
+  type ExportRepoEntry,
   encodeEntityLine,
   parseEntityLine,
   V1_ENUMS,
@@ -403,6 +404,44 @@ describe("version 1's own rules", () => {
     expect(V1_ENUMS.commentSide).toEqual([...COMMENT_SIDES]);
     expect(V1_ENUMS.principalType).toEqual([...PRINCIPAL_TYPES]);
     expect(EXPORT_BOUNDS.releaseAssets).toBeGreaterThanOrEqual(MAX_RELEASE_ASSETS);
+  });
+});
+
+describe("repository entries", () => {
+  it("refuse a held default branch without a ref to hold it", () => {
+    const entry = fc.sample(arb.repoEntry, { numRuns: 1, seed: 5 })[0] as ExportRepoEntry;
+    const bundled = {
+      ...entry,
+      repo: { ...entry.repo, defaultBranch: "refs/heads/main" },
+      git: {
+        ...entry.git,
+        state: "bundle" as const,
+        bundle: { path: exportPaths.bundle(entry.sourceRepoId), bytes: 10, sha256: "0".repeat(64) },
+        head: "branch" as const,
+        syntheticRefs: 1,
+      },
+    };
+    expect(
+      parseEntityLine(
+        "repoEntry",
+        JSON.stringify({ ...bundled, git: { ...bundled.git, refs: 0 } }),
+      ),
+    ).toMatchObject({
+      ok: false,
+      error: { code: "invalid", path: ["git", "refs"] },
+    });
+    expect(
+      parseEntityLine(
+        "repoEntry",
+        JSON.stringify({ ...bundled, git: { ...bundled.git, refs: 1 } }),
+      ),
+    ).toMatchObject({ ok: true });
+    const unborn = {
+      ...bundled,
+      repo: { ...bundled.repo },
+      git: { ...bundled.git, head: "unborn" as const, refs: 0 },
+    };
+    expect(parseEntityLine("repoEntry", JSON.stringify(unborn))).toMatchObject({ ok: true });
   });
 });
 

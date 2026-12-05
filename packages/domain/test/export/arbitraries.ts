@@ -354,15 +354,17 @@ export const repoEntry = repoId.chain((sourceRepoId) => {
     Object.entries(ENTITY_FILES).map(([k, f]) => [k, descriptor(`${dir}/${f}`)]),
   ) as { [K in keyof typeof ENTITY_FILES]: ReturnType<typeof descriptor> };
   const git = fc.oneof(
-    fc.record({
-      state: fc.constant("bundle" as const),
-      bundle: fc.record({ path: fc.constant(`${dir}/repo.bundle`), bytes, sha256 }),
-      head: fc.constantFrom("branch" as const, "unborn" as const, "none" as const),
-      refs: count,
-      syntheticPrefix: fc.constantFrom("refs/fyrden-export/", "refs/fyrden-export-3/"),
-      syntheticRefs: count,
-      missingObjects: descriptor(`${dir}/missing-objects.jsonl`),
-    }),
+    fc
+      .record({
+        state: fc.constant("bundle" as const),
+        bundle: fc.record({ path: fc.constant(`${dir}/repo.bundle`), bytes, sha256 }),
+        head: fc.constantFrom("branch" as const, "unborn" as const, "none" as const),
+        refs: count,
+        syntheticPrefix: fc.constantFrom("refs/fyrden-export/", "refs/fyrden-export-3/"),
+        syntheticRefs: count,
+        missingObjects: descriptor(`${dir}/missing-objects.jsonl`),
+      })
+      .map((g) => (g.head === "branch" && g.refs === 0 ? { ...g, refs: 1 } : g)),
     fc.record({
       state: fc.constant("empty" as const),
       bundle: fc.constant(null),
