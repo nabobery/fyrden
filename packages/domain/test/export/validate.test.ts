@@ -407,6 +407,29 @@ describe("RepoArchiveValidator", () => {
     ];
     for (const [files, expected] of cases) expect(errors(files), expected).toContain(expected);
     expect(errors(edit({ labels: [label(1, "É"), label(2, "é")] }))).toEqual([]);
+    // The title index is binary: case and a lone surrogate each make another title.
+    expect(
+      errors(
+        edit({
+          milestones: [
+            milestone(1, "v1"),
+            milestone(2, "V1"),
+            milestone(3, "\uD800"),
+            milestone(4, "\uFFFD"),
+          ],
+        }),
+      ),
+    ).toEqual([]);
+    for (const name of ["\u00e9".repeat(128), "a/b", "..", "a\u202Eb"])
+      expect(
+        errors(edit({ releases: [release(1, "v1", true, [asset(1, name)])] })),
+        name,
+      ).toContain("invalid:releases.0.assets.0.name");
+    expect(
+      errors(
+        edit({ releases: [release(1, "v1", true, [asset(1, "e\u0301"), asset(2, "\u00e9")])] }),
+      ),
+    ).toContain("inconsistent:releases.0.assets.1.name");
     // SQLite's NOCASE stops comparing at a NUL, so the table's unique index takes these as one name.
     expect(errors(edit({ labels: [label(1, "A\u0000x"), label(2, "a\u0000y")] }))).toContain(
       "inconsistent:labels.1.name",

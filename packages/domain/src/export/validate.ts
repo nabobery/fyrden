@@ -1,3 +1,4 @@
+import { assetName } from "../releases/assets.js";
 import {
   type ExportFormatError,
   MAX_LINE_BYTES,
@@ -454,15 +455,17 @@ export class RepoArchiveValidator {
           if (this.#assetIds.has(a.id))
             this.#report("inconsistent", "another asset has this id", p("assets", k, "id"));
           this.#assetIds.add(a.id);
-          // The stored name is NFC already; its fold is what `name_fold` holds.
-          const fold = a.name.normalize("NFC").toLowerCase();
-          if (this.#releaseAssetNames.has(fold))
-            this.#report(
-              "inconsistent",
-              "another asset of this release has this name",
-              p("assets", k, "name"),
-            );
-          this.#releaseAssetNames.add(fold);
+          const named = assetName(a.name);
+          if (!named.ok) this.#report("invalid", `name ${named.reason}`, p("assets", k, "name"));
+          else {
+            if (this.#releaseAssetNames.has(named.fold))
+              this.#report(
+                "inconsistent",
+                "another asset of this release has this name",
+                p("assets", k, "name"),
+              );
+            this.#releaseAssetNames.add(named.fold);
+          }
           actor(a.uploader, p("assets", k, "uploader"));
         });
         if (r.tagOid !== null) this.#present.add(r.tagOid);
@@ -532,6 +535,7 @@ export class RepoArchiveValidator {
     const missing = [...this.#missing];
     // The result is built while the state is still held, with no other copy: both count at the peak.
     this.#measure(mustHave.length + historical.length + missing.length);
+    if (this.#errors.length > 0) return { ok: false, errors: [...this.#errors] };
     return { ok: true, value: { mustHave, historical, missing } };
   }
 }
