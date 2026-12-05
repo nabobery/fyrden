@@ -7,7 +7,14 @@ import type { MemoryBudget } from "../ports/memory-budget.js";
 import type { Zlib } from "../ports/zlib.js";
 import { CompactionPlan, type CompactionSource, DROPPED } from "./compaction-plan.js";
 import { PackWriteError } from "./errors.js";
-import { type DeltaBase, type FinishedPack, PackBuilder, type PackSink } from "./pack-builder.js";
+import {
+  type DeltaBase,
+  type FinishedPack,
+  GIT_MAX_DELTA_DEPTH,
+  MAX_DELTA_DEPTH,
+  PackBuilder,
+  type PackSink,
+} from "./pack-builder.js";
 import { type PackRangeRead, WindowReader } from "./window-reader.js";
 
 export type { CompactionSource } from "./compaction-plan.js";
@@ -27,16 +34,31 @@ export type { CompactionSource } from "./compaction-plan.js";
  *   set leaves out: it is written whole;
  * - it is a delta whose base is a duplicated object whose kept copy is
  *   itself a delta it was not originally resolved against: written whole,
- *   since keeping the edge could close a delta cycle across sources.
+ *   since keeping the edge could close a delta cycle across sources;
+ * - it is a delta that would end more than `MAX_DELTA_DEPTH` deltas deep in
+ *   the output (see compaction-plan.ts): written whole.
  * Whole objects come from `resolveObject` (the repository's object reader).
  *
  * The work is resumable: `run` copies a bounded number of entries,
  * `checkpoint` saves the writer, and `Compaction.resume` continues on the
- * same sources (the plan is recomputed, not saved).
+ * same sources (the plan is recomputed, not saved). The previous release
+ * saved checkpoints in the same format but copied as deltas the entries
+ * this one writes whole; `resume` refuses a checkpoint that already holds
+ * such a copy (`bad-checkpoint`), so the output is started again rather
+ * than finished with a chain the reader refuses.
  */
 
 /** Proposed default; tuned under load. */
 export const DEFAULT_COMPACTION_READ_BYTES = 8 * 1024 * 1024;
+
+/**
+ * The delta chain limit for the object reader behind `resolveObject`. An
+ * object written whole because its output chain would pass
+ * `MAX_DELTA_DEPTH` lies deeper than that through the sources. 4095 is
+ * git's own limit on `pack.depth`, and still stops a REF_DELTA cycle
+ * across packs.
+ */
+export const RESOLVE_MAX_DELTA_DEPTH = GIT_MAX_DELTA_DEPTH;
 
 export interface CompactionOptions {
   /** Range reads of the source packs (`PackStore.openRange`). */
@@ -46,7 +68,10 @@ export interface CompactionOptions {
   readonly zlib: Zlib;
   /** Plan arrays, read windows, the output chunk and the entry table are reserved here. */
   readonly memory: MemoryBudget;
-  /** Objects that must be written whole. Without it, needing one fails with `missing-base`. */
+  /**
+   * Objects that must be written whole. Without it, needing one fails with
+   * `missing-base`. A reader over the sources needs `RESOLVE_MAX_DELTA_DEPTH`.
+   */
   readonly resolveObject?: ExternalBaseLookup;
   /** Bytes per source read. Default 8 MiB. */
   readonly readBytes?: number;
@@ -134,7 +159,14 @@ export class Compaction {
         builder.release();
         throw new PackWriteError("bad-checkpoint", "the checkpoint is for another object count");
       }
-      return new Compaction(plan, builder, reader, options);
+      const compaction = new Compaction(plan, builder, reader, options);
+      try {
+        await compaction.#refuseCutCopies();
+      } catch (error) {
+        builder.release();
+        throw error;
+      }
+      return compaction;
     } catch (error) {
       plan?.release();
       reader.release();
@@ -206,7 +238,35 @@ export class Compaction {
     }
   }
 
-  async #copy(g: number): Promise<void> {
+  /**
+   * Throws `bad-checkpoint` when an entry already written that this plan
+   * cuts holds the delta copy the previous release wrote there.
+   */
+  async #refuseCutCopies(): Promise<void> {
+    const plan = this.#plan;
+    // In output order: the read window moves forward through each source.
+    for (let r = 0; r < plan.total; r++) {
+      const g = plan.order[r] as number;
+      const out = plan.outIndex[g] as number;
+      if (out === DROPPED || out >= this.#builder.count || !plan.isCut(g)) continue;
+      const { entry, header, s } = await this.#entry(g);
+      const base =
+        header.kind === "ofs-delta"
+          ? this.#ofsBase(s, header.baseOffset, out)
+          : header.kind === "ref-delta"
+            ? this.#refBase(header.baseOid)
+            : undefined;
+      if (base !== undefined && this.#builder.holdsCopy(out, entry, base)) {
+        throw new PackWriteError(
+          "bad-checkpoint",
+          `entry ${out} was copied as a delta that passes ${MAX_DELTA_DEPTH} deltas`,
+        );
+      }
+    }
+  }
+
+  /** Entry `g`'s bytes and header, read from its source. */
+  async #entry(g: number) {
     const plan = this.#plan;
     const s = plan.sourceOf(g);
     const source = plan.sources[s] as CompactionSource;
@@ -226,46 +286,47 @@ export class Compaction {
       throw new PackWriteError("corrupt-source", `entry header: ${(error as Error).message}`);
     }
     if (header === undefined) throw new PackWriteError("corrupt-source", "entry is truncated");
-    const entry = { oid, bytes, offset, crc32: source.idx.crc32At(position) };
+    return { entry: { oid, bytes, offset, crc32: source.idx.crc32At(position) }, header, s };
+  }
+
+  async #copy(g: number): Promise<void> {
+    const { entry, header, s } = await this.#entry(g);
+    const { oid } = entry;
     if (header.kind !== "ofs-delta" && header.kind !== "ref-delta") {
       await this.#builder.copyEntry(entry);
       return;
     }
-    const base =
-      header.kind === "ofs-delta"
+    const base = this.#plan.isCut(g)
+      ? undefined
+      : header.kind === "ofs-delta"
         ? this.#ofsBase(s, header.baseOffset)
         : this.#refBase(header.baseOid);
     if (base === undefined) await this.#writeWhole(oid);
     else await this.#builder.copyEntry(entry, base);
   }
 
-  /** Where an OFS_DELTA's base is in the output, or undefined to write the entry whole. */
-  #ofsBase(s: number, baseOffset: number): DeltaBase | undefined {
+  /**
+   * Where an OFS_DELTA's base is in the output, or undefined to write the
+   * entry whole. `before`: the output index of the delta (default: the next
+   * one written); a base written before it is named by offset.
+   */
+  #ofsBase(s: number, baseOffset: number, before = this.#builder.count): DeltaBase | undefined {
     const plan = this.#plan;
     const g = plan.entryAt(s, baseOffset);
     if (g < 0) {
       throw new PackWriteError("corrupt-source", `OFS_DELTA base at ${baseOffset} is not an entry`);
     }
-    // A base the keep set leaves out is not written: write the delta whole.
-    if (plan.isExcluded(g)) return undefined;
+    const kept = plan.keptOfsBase(g);
+    if (kept < 0) return undefined;
     const source = plan.sources[s] as CompactionSource;
     const oid = source.idx.oidAt(g - (plan.firsts[s] as number));
-    const kept = plan.canonical[g] as number;
-    // The kept copy is the base this delta was made against, or a whole copy.
-    if (kept !== g && plan.isKnownDelta(kept)) return undefined;
     const out = plan.outIndex[kept] as number;
-    return { oid, offset: out < this.#builder.count ? this.#builder.offsetOf(out) : undefined };
+    return { oid, offset: out < before ? this.#builder.offsetOf(out) : undefined };
   }
 
   /** A REF_DELTA's base, kept as a REF_DELTA, or undefined to write the entry whole. */
   #refBase(oid: Uint8Array): DeltaBase | undefined {
-    const plan = this.#plan;
-    const g = plan.findKept(oid);
-    if (g < 0) return undefined;
-    // Stored once: the copy this delta was resolved against. Stored more
-    // than once: safe only when the kept copy is whole.
-    if (plan.isDuplicated(g) && plan.isKnownDelta(g)) return undefined;
-    return { oid };
+    return this.#plan.keptRefBase(oid) < 0 ? undefined : { oid };
   }
 
   async #writeWhole(oid: Oid): Promise<void> {

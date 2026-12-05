@@ -7,6 +7,7 @@ import {
   type PackId,
   PackIdx,
   type PackStore,
+  type ReaderLimits,
   type ViewPack,
 } from "@fyrden/git-core";
 
@@ -86,6 +87,7 @@ export function openReader(
   packs: readonly LoadedPack[],
   counter: CallCounter,
   blocks?: BlockCache,
+  limits?: Partial<ReaderLimits>,
 ): Promise<ObjectReader> {
   const view: ViewPack[] = packs.map((p) => ({ packId: p.packId, bytes: p.bytes, idx: p.idx }));
   return ObjectReader.open({
@@ -94,6 +96,7 @@ export function openReader(
     zlib: createWorkersZlib(),
     memory: git.memory,
     ...(blocks ? { blockCache: blocks } : {}),
+    ...(limits ? { limits } : {}),
   });
 }
 

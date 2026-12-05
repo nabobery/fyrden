@@ -1,0 +1,359 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { BitSet } from "../../src/graph/bitset.js";
+import { createSha1Hasher } from "../../src/hash/sha1.js";
+import { concatBytes } from "../../src/object/bytes.js";
+import { oidFromHex } from "../../src/object/oid.js";
+import { decodeEntryHeader } from "../../src/pack/entry-header.js";
+import { PackIdx } from "../../src/pack/idx-read.js";
+import { writeIdx } from "../../src/pack/idx-write.js";
+import { DEFAULT_PACK_LIMITS } from "../../src/pack/parse.js";
+import {
+  Compaction,
+  type CompactionSource,
+  RESOLVE_MAX_DELTA_DEPTH,
+} from "../../src/pack-write/compact.js";
+import { PackBuilder } from "../../src/pack-write/pack-builder.js";
+import { ObjectReader } from "../../src/reader/object-reader.js";
+import { createMemoryRepoStore } from "../../testing/fakes/memory-repo-store.js";
+import { createGitSandbox, type GitSandbox } from "../../testing/git-cli.js";
+import { buildPack, gitOid, makeDelta, type PackEntrySpec, text } from "../pack/pack-builder.js";
+import { parseBytes } from "../pack/parse-helpers.js";
+import { budget, gitIndexStrict, hex, memorySink, zlib } from "./support.js";
+
+/*
+ * The reader refuses a delta chain longer than `maxDeltaDepth` (50), so a
+ * compacted pack must never hold one. Layout: pack A holds V0 whole and
+ * V1..V50 as an OFS_DELTA chain (50 deep, the most the reader takes); a
+ * thin pack T holds V51 as a REF_DELTA of V50. T's completion pack (V50
+ * whole) is not a source, as when GC rewrites only packs holding
+ * unreachable objects. Copied as is, V51 would sit 51 deep.
+ */
+
+const MAX = DEFAULT_PACK_LIMITS.maxDeltaDepth;
+
+const versions = Array.from({ length: MAX + 2 }, (_, i) =>
+  text(`${"line of the file\n".repeat(40)}version ${i}\n`),
+);
+const oids = versions.map((v) => gitOid("blob", v));
+/** Blobs a keep set leaves out (unreachable, as GC finds them). */
+const unreachable = [text("left out of the first pack\n"), text("left out of the thin pack\n")];
+/** Many objects, each a REF_DELTA of V50 in one thin pack: each one is cut. */
+const branches = Array.from({ length: 40 }, (_, k) =>
+  text(`${"line of the file\n".repeat(40)}version 51, branch ${k}\n`),
+);
+const objects = new Map(
+  [...versions, ...unreachable, ...branches].map((data) => [
+    gitOid("blob", data),
+    { type: "blob" as const, data },
+  ]),
+);
+
+/** V0 whole, then V1..V(n) each an OFS_DELTA of the one before, then `extra` whole. */
+function chainPack(n: number, extra: readonly Uint8Array[] = []) {
+  const entries: PackEntrySpec[] = [{ kind: "blob", data: versions[0] as Uint8Array }];
+  for (let i = 1; i <= n; i++) {
+    entries.push({
+      kind: "ofs",
+      base: i - 1,
+      delta: makeDelta(versions[i - 1] as Uint8Array, versions[i] as Uint8Array),
+    });
+  }
+  for (const data of extra) entries.push({ kind: "blob", data });
+  return buildPack(entries);
+}
+
+const delta = (from: number, to: number) =>
+  makeDelta(versions[from] as Uint8Array, versions[to] as Uint8Array);
+
+const builtA = chainPack(MAX);
+const builtT = buildPack([
+  {
+    kind: "ref",
+    baseOid: oids[MAX] as string,
+    delta: makeDelta(versions[MAX] as Uint8Array, versions[MAX + 1] as Uint8Array),
+  },
+]);
+const A = builtA.bytes;
+const T = builtT.bytes;
+/** As A and T, each with a blob the keep sets leave out. */
+const AU = chainPack(MAX, [unreachable[0] as Uint8Array]).bytes;
+const TU = buildPack([
+  { kind: "ref", baseOid: oids[MAX] as string, delta: delta(MAX, MAX + 1) },
+  { kind: "blob", data: unreachable[1] as Uint8Array },
+]).bytes;
+/**
+ * The cut lands on an OFS_DELTA: A49 holds V0..V49; T2 holds V50 as a
+ * REF_DELTA of V49 (50 deep once copied) and V51 as an OFS_DELTA of V50.
+ */
+const A49 = chainPack(MAX - 1).bytes;
+const T2 = buildPack([
+  { kind: "ref", baseOid: oids[MAX - 1] as string, delta: delta(MAX - 1, MAX) },
+  { kind: "ofs", base: 0, delta: delta(MAX, MAX + 1) },
+]).bytes;
+/** The branches, stored in an order unrelated to their `.idx` (oid) order. */
+const TB = buildPack(
+  branches.map((data) => ({
+    kind: "ref" as const,
+    baseOid: oids[MAX] as string,
+    delta: makeDelta(versions[MAX] as Uint8Array, data),
+  })),
+).bytes;
+const B = buildPack([{ kind: "blob", data: unreachable[0] as Uint8Array }]).bytes;
+const leftOut = new Set(unreachable.map((data) => gitOid("blob", data)));
+
+async function storePacks(packs: readonly Uint8Array[]) {
+  const repo = createMemoryRepoStore();
+  const sources: CompactionSource[] = [];
+  for (const bytes of packs) {
+    const { pack } = await parseBytes(bytes, {
+      externalBase: async (oid) => objects.get(hex(oid)),
+    });
+    const idx = await writeIdx(pack.entries, pack.checksum, {
+      createHasher: () => createSha1Hasher({ detectCollisions: false }),
+    });
+    pack.release();
+    const writer = repo.packStore.beginPack();
+    await writer.write(bytes);
+    const info = await writer.finish();
+    sources.push({ packId: info.packId, packLength: bytes.length, idx: PackIdx.parse(idx.bytes) });
+  }
+  return { repo, sources };
+}
+
+/**
+ * Compacts in one go, or in slices of `slice` entries through checkpoints.
+ * `drop`: objects the sources' keep sets leave out.
+ */
+async function compact(
+  packs: readonly Uint8Array[],
+  slice = Number.POSITIVE_INFINITY,
+  drop: ReadonlySet<string> = new Set(),
+) {
+  const stored = await storePacks(packs);
+  const { repo } = stored;
+  const sources = stored.sources.map((source) => {
+    if (drop.size === 0) return source;
+    const keep = new BitSet(source.idx.count);
+    for (let p = 0; p < source.idx.count; p++) if (!drop.has(hex(source.idx.oidAt(p)))) keep.set(p);
+    return { ...source, keep };
+  });
+  const parts: Uint8Array[] = [];
+  let sink = memorySink();
+  let reader: Promise<ObjectReader> | undefined;
+  const options = () => ({
+    read: repo.packStore.openRange.bind(repo.packStore),
+    sink,
+    zlib,
+    memory: budget(),
+    resolveObject: async (oid: Uint8Array) => {
+      // As maintenance does: an object reader over the sources alone.
+      reader ??= ObjectReader.open({
+        view: {
+          scope: "net-chain-depth",
+          packs: sources.map((s) => ({ packId: s.packId, bytes: s.packLength, idx: s.idx })),
+        },
+        packStore: repo.packStore,
+        zlib,
+        memory: budget(),
+        limits: { maxDeltaDepth: RESOLVE_MAX_DELTA_DEPTH },
+      });
+      const found = await (await reader).readObject(oid);
+      return found && { type: found.type, data: found.bytes };
+    },
+  });
+  let job = await Compaction.start(sources, options());
+  while (!(await job.run(slice))) {
+    const saved = await job.checkpoint();
+    job.release();
+    parts.push(sink.bytes());
+    sink = memorySink();
+    job = await Compaction.resume(sources, saved, options());
+  }
+  const done = await job.finish();
+  parts.push(sink.bytes());
+  return { bytes: concatBytes(parts), idx: done.idx.bytes };
+}
+
+/**
+ * Reads every object of the pack, each through a new reader (no delta base
+ * cached), and checks the pack holds exactly `expected` (hex oids).
+ */
+async function readEachCold(
+  bytes: Uint8Array,
+  idxBytes: Uint8Array,
+  expected: readonly string[],
+): Promise<void> {
+  const repo = createMemoryRepoStore();
+  const writer = repo.packStore.beginPack();
+  await writer.write(bytes);
+  const { packId } = await writer.finish();
+  const idx = PackIdx.parse(idxBytes);
+  const held = Array.from({ length: idx.count }, (_, p) => hex(idx.oidAt(p)));
+  expect(new Set(held)).toEqual(new Set(expected));
+  for (const oid of held) {
+    const reader = await ObjectReader.open({
+      view: { scope: "net-chain-depth", packs: [{ packId, bytes: bytes.length, idx }] },
+      packStore: repo.packStore,
+      zlib,
+      memory: budget(),
+    });
+    try {
+      const object = await reader.readObject(oidFromHex(oid));
+      expect(object?.type, oid).toBe("blob");
+      expect(hex(object?.bytes ?? new Uint8Array()), oid).toBe(
+        hex(objects.get(oid)?.data ?? new Uint8Array()),
+      );
+    } finally {
+      reader.release();
+    }
+  }
+}
+
+/** The number of delta entries in the pack. */
+function deltaCount(bytes: Uint8Array, idxBytes: Uint8Array): number {
+  const idx = PackIdx.parse(idxBytes);
+  let n = 0;
+  for (let p = 0; p < idx.count; p++) {
+    const header = decodeEntryHeader(bytes, idx.offsetAt(p), idx.offsetAt(p), bytes.length);
+    if (header?.kind === "ofs-delta" || header?.kind === "ref-delta") n++;
+  }
+  return n;
+}
+
+const sandboxes: GitSandbox[] = [];
+afterAll(() => Promise.all(sandboxes.map((s) => s.dispose())));
+
+describe("compaction never writes a delta chain longer than the reader takes", () => {
+  let empty: GitSandbox;
+  beforeAll(async () => {
+    empty = await createGitSandbox();
+    sandboxes.push(empty);
+    await empty.git(["init", "-q"]);
+  });
+
+  const all = oids;
+  const layouts: Record<string, { packs: Uint8Array[]; drop?: Set<string>; expected: string[] }> = {
+    "A T": { packs: [A, T], expected: all },
+    "T A": { packs: [T, A], expected: all },
+    "A T, keep sets": { packs: [AU, TU], drop: leftOut, expected: all },
+    "T A, keep sets": { packs: [TU, AU], drop: leftOut, expected: all },
+    "A49 T2 (cut on an OFS_DELTA)": { packs: [A49, T2], expected: all },
+    "T2 A49 (cut on an OFS_DELTA)": { packs: [T2, A49], expected: all },
+  };
+  for (const [name, { packs, drop, expected }] of Object.entries(layouts)) {
+    it(`${name}: every object reads back through a cold reader, one delta written whole`, async () => {
+      const { bytes, idx } = await compact(packs, Number.POSITIVE_INFINITY, drop);
+      await readEachCold(bytes, idx, expected);
+      expect(deltaCount(bytes, idx)).toBe(MAX);
+      expect(hex(await gitIndexStrict(empty, bytes))).toBe(hex(idx));
+    });
+
+    it(`${name}: the same bytes across checkpoints`, async () => {
+      const once = await compact(packs, Number.POSITIVE_INFINITY, drop);
+      for (const slice of [1, 10]) {
+        const { bytes, idx } = await compact(packs, slice, drop);
+        expect(hex(bytes), `slice ${slice}`).toBe(hex(once.bytes));
+        await readEachCold(bytes, idx, expected);
+      }
+    });
+  }
+
+  it("a checkpoint the previous release saved past the 51st delta is refused", async () => {
+    for (const [name, packs] of Object.entries({ "A T": [A, T], "T A": [T, A] })) {
+      const { repo, sources } = await storePacks(packs);
+      const saved = await previousReleaseCheckpoint(name === "A T", sources);
+      await expect(
+        Compaction.resume(sources, saved, {
+          read: repo.packStore.openRange.bind(repo.packStore),
+          sink: memorySink(),
+          zlib,
+          memory: budget(),
+        }),
+        name,
+      ).rejects.toMatchObject({ code: "bad-checkpoint" });
+    }
+  });
+
+  it("checks a checkpoint's cut entries with a read per window, not per entry", async () => {
+    const { repo, sources } = await storePacks([A, TB, B]);
+    const openRange = repo.packStore.openRange.bind(repo.packStore);
+    let reads = 0;
+    const read = (packId: string, offset: number, length: number) => {
+      reads++;
+      return openRange(packId as never, offset, length);
+    };
+    const options = (sink: ReturnType<typeof memorySink>) => ({
+      read,
+      sink,
+      zlib,
+      memory: budget(),
+      resolveObject: async (oid: Uint8Array) => objects.get(hex(oid)),
+    });
+    const job = await Compaction.start(sources, options(memorySink()));
+    // A and every branch are written (the branches whole); B is left.
+    expect(await job.run(MAX + 1 + branches.length)).toBe(false);
+    const saved = await job.checkpoint();
+    job.release();
+    reads = 0;
+    const resumed = await Compaction.resume(sources, saved, options(memorySink()));
+    resumed.release();
+    // One window per source for the plan's headers, one for the branches' check.
+    expect(reads).toBeLessThanOrEqual(sources.length + 1);
+  });
+
+  it("keeps a chain of exactly the limit as deltas", async () => {
+    const { bytes, idx } = await compact([A]);
+    expect(deltaCount(bytes, idx)).toBe(MAX);
+    await readEachCold(bytes, idx, oids.slice(0, MAX + 1));
+  });
+});
+
+/** An entry of a built pack, as compaction copies it. */
+function entryOf(built: ReturnType<typeof buildPack>, i: number, oid: string) {
+  const offset = built.offsets[i] as number;
+  const end = built.offsets[i + 1] ?? built.trailerOffset;
+  return { oid: oidFromHex(oid), offset, bytes: built.bytes.subarray(offset, end) };
+}
+
+/**
+ * The checkpoint the previous release saves once it has copied V51 as a
+ * REF_DELTA of V50: with A first, after all 52 entries but the trailer;
+ * with T first, after V51 alone. Its compaction header names `sources`.
+ */
+async function previousReleaseCheckpoint(
+  aFirst: boolean,
+  sources: readonly CompactionSource[],
+): Promise<Uint8Array> {
+  const builder = await PackBuilder.start(MAX + 2, {
+    sink: memorySink(),
+    zlib,
+    memory: budget(),
+  });
+  const v51 = entryOf(builtT, 0, oids[MAX + 1] as string);
+  if (aFirst) {
+    const at: number[] = [];
+    for (let i = 0; i <= MAX; i++) {
+      const entry = entryOf(builtA, i, oids[i] as string);
+      at.push(
+        i === 0
+          ? await builder.copyEntry(entry)
+          : await builder.copyEntry(entry, {
+              oid: oidFromHex(oids[i - 1] as string),
+              offset: at[i - 1],
+            }),
+      );
+    }
+  }
+  await builder.copyEntry(v51, { oid: oidFromHex(oids[MAX] as string) });
+  const writer = await builder.checkpoint();
+  builder.release();
+  const header = new Uint8Array(7 + sources.length * 34);
+  const view = new DataView(header.buffer);
+  header.set([0x46, 0x50, 0x43, 0x43, 1]);
+  view.setUint16(5, sources.length);
+  sources.forEach((source, i) => {
+    for (let c = 0; c < 26; c++) header[7 + i * 34 + c] = source.packId.charCodeAt(c);
+    view.setFloat64(7 + i * 34 + 26, source.packLength);
+  });
+  return concatBytes([header, writer]);
+}

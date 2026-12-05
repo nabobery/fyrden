@@ -8,7 +8,9 @@ export type PackWriteErrorCode =
   /** A checkpoint that is truncated, of another version, or for other sources. */
   | "bad-checkpoint"
   /** A checkpoint was asked of a writer whose hasher cannot save its state. */
-  | "not-resumable";
+  | "not-resumable"
+  /** Deltas written in a cycle, or a chain of more than 50 deltas (the reader's limit). */
+  | "delta-chain";
 
 export class PackWriteError extends Error {
   readonly code: PackWriteErrorCode;
