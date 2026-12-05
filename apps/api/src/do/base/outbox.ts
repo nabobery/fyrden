@@ -1,4 +1,4 @@
-import type { Metrics } from "@fyrden/adapters-cloudflare/obs";
+import { createLogger, type Metrics } from "@fyrden/adapters-cloudflare/obs";
 import { type DomainEvent, type Envelope, type EventId, eventKey } from "@fyrden/domain";
 
 /**
@@ -77,6 +77,20 @@ export class Outbox {
     },
   ) {}
 
+  /**
+   * A backoff `drain` could not write: no send is due before `until`. Held in
+   * memory only, so a new instance goes back to the stored time.
+   */
+  #unwrittenBackoff: Retry | undefined;
+  /** A failed `prunePayloads`: payloads past their retention are not due before `until`. */
+  #failedPrune: Retry | undefined;
+
+  #retry(attempts: number): Retry {
+    const policy = this.#policy;
+    const delay = Math.min(policy.backoffMs * 2 ** (attempts - 1), policy.maxBackoffMs);
+    return { until: this.deps.now() + delay, attempts };
+  }
+
   #exec(op: string, query: string, ...bindings: unknown[]): void {
     const cursor = this.storage.sql.exec(query, ...bindings);
     cursor.toArray();
@@ -147,7 +161,7 @@ export class Outbox {
         "SELECT next_drain_at AS at FROM outbox_state WHERE id = 1 AND EXISTS (SELECT 1 FROM outbox)",
       )
       .toArray()[0];
-    return row ? (row.at ?? this.deps.now()) : null;
+    return row ? notBefore(row.at ?? this.deps.now(), this.#unwrittenBackoff) : null;
   }
 
   /**
@@ -161,7 +175,10 @@ export class Outbox {
         "SELECT min(sent_at) AS at FROM event_payloads WHERE sent_at IS NOT NULL",
       )
       .one().at;
-    const pruneAt = oldest === null ? null : oldest + this.#policy.payloadRetentionMs;
+    const pruneAt =
+      oldest === null
+        ? null
+        : notBefore(oldest + this.#policy.payloadRetentionMs, this.#failedPrune);
     if (sendAt === null) return pruneAt;
     return pruneAt === null ? sendAt : Math.min(sendAt, pruneAt);
   }
@@ -181,7 +198,7 @@ export class Outbox {
     const policy = this.#policy;
     let sent = 0;
     try {
-      this.prunePayloads();
+      this.#pruneUnlessHeld();
       for (let batch = 0; batch < policy.maxBatches; batch++) {
         const events = this.#nextBatch(sourceId);
         if (events.length === 0) break;
@@ -205,6 +222,7 @@ export class Outbox {
             "UPDATE outbox_state SET attempts = 0, last_error = NULL WHERE id = 1 AND attempts > 0",
           );
         });
+        this.#unwrittenBackoff = undefined;
         sent += events.length;
       }
       const remaining = this.pending() > 0;
@@ -215,12 +233,13 @@ export class Outbox {
          ON CONFLICT (id) DO UPDATE SET next_drain_at = excluded.next_drain_at`,
         remaining ? this.deps.now() : null,
       );
+      this.#unwrittenBackoff = undefined;
       return { ok: true, sent, remaining };
     } catch (error) {
       try {
         this.#backOff(error);
       } catch {
-        // Storage itself is failing: the alarm's re-arm retries later.
+        // Storage itself is failing: `#unwrittenBackoff` holds the next drain back instead.
       }
       return { ok: false, sent, error };
     }
@@ -233,15 +252,35 @@ export class Outbox {
    */
   prunePayloads(): void {
     const policy = this.#policy;
-    this.#exec(
-      "outbox.payload_prune",
-      `DELETE FROM event_payloads WHERE event_key IN (
-         SELECT event_key FROM event_payloads
-         WHERE sent_at IS NOT NULL AND sent_at <= ?
-         ORDER BY sent_at LIMIT ?)`,
-      this.deps.now() - policy.payloadRetentionMs,
-      policy.payloadPruneLimit,
-    );
+    try {
+      this.#exec(
+        "outbox.payload_prune",
+        `DELETE FROM event_payloads WHERE event_key IN (
+           SELECT event_key FROM event_payloads
+           WHERE sent_at IS NOT NULL AND sent_at <= ?
+           ORDER BY sent_at LIMIT ?)`,
+        this.deps.now() - policy.payloadRetentionMs,
+        policy.payloadPruneLimit,
+      );
+    } catch (error) {
+      this.#failedPrune = this.#retry((this.#failedPrune?.attempts ?? 0) + 1);
+      throw error;
+    }
+    this.#failedPrune = undefined;
+  }
+
+  /** A failed prune is logged and retried later; it never holds back a send. */
+  #pruneUnlessHeld(): void {
+    const held = this.#failedPrune;
+    if (held && this.deps.now() < held.until) return;
+    try {
+      this.prunePayloads();
+    } catch (error) {
+      createLogger({ op: "outbox.prune", doClass: this.deps.doClass ?? "unknown" }).warn(
+        "deleting payloads past their retention failed",
+        { error },
+      );
+    }
   }
 
   /** The oldest rows that fit one message: at least one, then while under both limits. */
@@ -265,22 +304,36 @@ export class Outbox {
   }
 
   #backOff(error: unknown): void {
-    const policy = this.#policy;
-    const attempts =
-      (this.storage.sql
+    const stored =
+      this.storage.sql
         .exec<{ attempts: number }>("SELECT attempts FROM outbox_state WHERE id = 1")
-        .toArray()[0]?.attempts ?? 0) + 1;
-    const delay = Math.min(policy.backoffMs * 2 ** (attempts - 1), policy.maxBackoffMs);
-    this.#exec(
-      "outbox.state",
-      `INSERT INTO outbox_state (id, next_drain_at, attempts, last_error) VALUES (1, ?, ?, ?)
-       ON CONFLICT (id) DO UPDATE SET next_drain_at = excluded.next_drain_at,
-         attempts = excluded.attempts, last_error = excluded.last_error`,
-      this.deps.now() + delay,
-      attempts,
-      (error instanceof Error ? error.message : String(error)).slice(0, 500),
-    );
+        .toArray()[0]?.attempts ?? 0;
+    const retry = this.#retry(Math.max(stored, this.#unwrittenBackoff?.attempts ?? 0) + 1);
+    try {
+      this.#exec(
+        "outbox.state",
+        `INSERT INTO outbox_state (id, next_drain_at, attempts, last_error) VALUES (1, ?, ?, ?)
+         ON CONFLICT (id) DO UPDATE SET next_drain_at = excluded.next_drain_at,
+           attempts = excluded.attempts, last_error = excluded.last_error`,
+        retry.until,
+        retry.attempts,
+        (error instanceof Error ? error.message : String(error)).slice(0, 500),
+      );
+    } catch (writeError) {
+      this.#unwrittenBackoff = retry;
+      throw writeError;
+    }
+    this.#unwrittenBackoff = undefined;
   }
+}
+
+interface Retry {
+  readonly until: number;
+  readonly attempts: number;
+}
+
+function notBefore(at: number, retry: Retry | undefined): number {
+  return retry ? Math.max(at, retry.until) : at;
 }
 
 const encoder = new TextEncoder();
