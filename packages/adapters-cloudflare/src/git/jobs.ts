@@ -107,8 +107,16 @@ export type SliceResult =
        * The slice moved the work forward and recorded it (a new cursor, a
        * state saved): the job's failed attempts go back to 0. Absent for a
        * wait, a busy return or a restart, which leave them as they are.
+       * Ignored with `failure`.
        */
       readonly progress?: boolean;
+      /**
+       * The slice failed and chose the cursor to go on from itself (a run
+       * started again from nothing, say): counted as a failed attempt, as a
+       * throw is (`runAfterMs` gives way to the retry's backoff; the job
+       * fails once its attempts are spent), with this as its error.
+       */
+      readonly failure?: unknown;
       /**
        * The slice used about what an invocation's CPU allows: no other slice
        * runs in this invocation (the alarm goes on in a new one). The clock
@@ -121,7 +129,10 @@ export type SliceResult =
 export interface JobHandler {
   /** Bytes to reserve from the operation pool for one slice (0 or absent: none). */
   readonly memoryBytes?: number;
-  /** Runs one bounded slice. Throwing counts as a failed attempt. */
+  /**
+   * Runs one bounded slice. Throwing counts as a failed attempt; throwing a
+   * `FinalJobError` marks the job failed at once.
+   */
   runSlice(job: Job): Promise<SliceResult>;
   /**
    * The job's terminal cleanup when a slice lost with its lease brings its
@@ -141,6 +152,15 @@ export class SliceLostError extends Error {
   constructor(attempts: number) {
     super(`${attempts} failed attempts in a row, the last cut short (its lease expired)`);
   }
+}
+
+/**
+ * A slice's failure that no retry can mend: the job is marked failed at
+ * once, with this message, even when it was asked for again while the slice
+ * ran (that request is dropped).
+ */
+export class FinalJobError extends Error {
+  override readonly name = "FinalJobError";
 }
 
 export interface JobPolicy {
@@ -199,7 +219,7 @@ type RawJob = {
   claim: number;
 };
 
-/** `last_error` left as it is: only a thrown slice writes it (`RunEngine.ensureDeadline` reads it so). */
+/** `last_error` left as it is: only a failed slice writes it (`RunEngine.ensureDeadline` reads it so). */
 const KEEP_ERROR = Symbol("keep last_error");
 type LastError = string | null | typeof KEEP_ERROR;
 
@@ -216,7 +236,8 @@ type Ran = "ran" | "ran-ending" | "taken-over" | "taken-over-ending" | "unsynced
  * lost with its lease (counted when it is taken over) each add one; a slice
  * that completes or reports progress clears it, and so does queuing the job
  * afresh (`ensure` of a finished job, `restart`). A busy or waiting slice
- * leaves it. Only a thrown slice writes `last_error`.
+ * leaves it. Only a failed slice (thrown, or returning `failure`) writes
+ * `last_error`.
  *
  * Every claim increments the job's `claim` number, and a slice's result is
  * recorded only while its claim is still the job's: a runner that outlives
@@ -594,24 +615,24 @@ export class JobQueue {
       if ("result" in outcome) {
         const { result } = outcome;
         ending = result.endInvocation === true;
-        recorded = result.done
-          ? this.#finish(job, "done", null, 0)
-          : this.#update(
-              job,
-              result.cursor,
-              result.progress ? 0 : job.attempts,
-              result.runAfterMs ?? 0,
-              null,
-            );
+        if (result.done) recorded = this.#finish(job, "done", null, 0);
+        else if (result.failure !== undefined)
+          recorded = this.#failed(job, result.cursor, result.failure);
+        else
+          recorded = this.#update(
+            job,
+            result.cursor,
+            result.progress ? 0 : job.attempts,
+            result.runAfterMs ?? 0,
+            null,
+          );
       } else {
-        const attempts = job.attempts + 1;
         const { error } = outcome;
-        const message = error instanceof Error ? error.message : String(error);
         recorded =
-          attempts >= this.policy.maxAttempts
-            ? this.#finish(job, "failed", message, attempts)
+          error instanceof FinalJobError
+            ? this.#finishFailed(job, error.message)
             : // The cursor stays as it is: the one the slice started from, or its checkpoint.
-              this.#update(job, undefined, attempts, this.#retryDelay(attempts), message);
+              this.#failed(job, undefined, error);
       }
       if (!recorded) return ending ? "taken-over-ending" : "taken-over";
       return ending ? "ran-ending" : "ran";
@@ -663,6 +684,31 @@ export class JobQueue {
         job.claim,
       ).length > 0
     );
+  }
+
+  #failed(job: Job, cursor: Uint8Array | null | undefined, error: unknown): boolean {
+    const attempts = job.attempts + 1;
+    const message = error instanceof Error ? error.message : String(error);
+    return attempts >= this.policy.maxAttempts
+      ? this.#finish(job, "failed", message, attempts)
+      : this.#update(job, cursor, attempts, this.#retryDelay(attempts), message);
+  }
+
+  /** Ends the job failed under its claim, whatever was asked for while it ran. */
+  #finishFailed(job: Job, error: string): boolean {
+    const written = run(
+      this.context.storage,
+      `UPDATE jobs SET state = 'failed', next_run_at = ?, lease_expires_at = NULL, last_error = ?,
+         updated_at = ?
+       WHERE job_id = ? AND state = 'running' AND claim = ?`,
+      NOT_REQUESTED,
+      error,
+      this.context.now(),
+      job.jobId,
+      job.claim,
+    );
+    countRowsWritten(this.context, "jobs.finish", written);
+    return written > 0;
   }
 
   #retryDelay(attempts: number): number {

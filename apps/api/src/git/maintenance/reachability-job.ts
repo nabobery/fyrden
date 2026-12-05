@@ -5,11 +5,14 @@ import {
   type SliceResult,
   swapPacks,
 } from "@fyrden/adapters-cloudflare/git";
+import type { Logger } from "@fyrden/adapters-cloudflare/obs";
 import type { BlockCache, PackId } from "@fyrden/git-core";
+import { damageFound, stopOnDamage } from "./damage.js";
 import { newRunId } from "./ids.js";
 import { MarkSession, markName } from "./mark.js";
 import type { MaintenancePolicy } from "./policy.js";
-import { decodeJson, deleteRun, encodeJson } from "./storage.js";
+import { nextRestart, repeatedFailure, restartsOf } from "./restarts.js";
+import { decodeJson, deleteRunScratch, encodeJson } from "./storage.js";
 
 /*
  * Flags packs all-reachable (every object reachable from the current refs),
@@ -26,9 +29,13 @@ import { decodeJson, deleteRun, encodeJson } from "./storage.js";
 type Cursor = {
   readonly v: 1;
   readonly runId: string;
+  /** The network the run began in (see `deleteRunScratch`). */
+  readonly networkId?: string;
   readonly nonff: number;
   readonly sources: readonly PackId[];
   readonly seq: number;
+  /** Failed restarts before this run (see `restarts.ts`); absent: none. */
+  readonly restarts?: number;
 };
 
 const MARK = "reach";
@@ -36,48 +43,68 @@ const MARK = "reach";
 export function reachabilityHandler(
   git: RepoGitStorage,
   policy: () => MaintenancePolicy,
+  log: Logger,
   blocks?: () => BlockCache,
 ): JobHandler {
-  return { runSlice: (job) => reachabilitySlice(git, policy(), job, blocks?.()) };
+  return {
+    runSlice: async (job) => {
+      try {
+        return await reachabilitySlice(git, policy(), log, job, blocks?.());
+      } catch (error) {
+        const cursor = decodeJson<Cursor>(job.cursor);
+        // A source replaced under the run: the next slice starts it again from the new packs.
+        const live = git.registry.liveForFetch().map((p) => p.packId);
+        if (cursor && !cursor.sources.every((id) => live.includes(id))) throw error;
+        if (!(await damageFound(git, error))) throw error;
+        throw await stopOnDamage(
+          git,
+          log,
+          { job: "reachability", phase: "mark", packs: cursor?.sources ?? [] },
+          error,
+          async () => {
+            if (cursor) await deleteRunScratch(git, cursor.runId, cursor.networkId);
+          },
+        );
+      }
+    },
+  };
 }
 
 async function reachabilitySlice(
   git: RepoGitStorage,
   policy: MaintenancePolicy,
+  log: Logger,
   job: Job,
   blocks: BlockCache | undefined,
 ): Promise<SliceResult> {
   const saved = decodeJson<Cursor>(job.cursor);
+  const restarts = restartsOf(saved);
   const nonff = git.refStore.state().nonffVersion;
-  if (saved && saved.nonff !== nonff) {
-    // Flags cleared meanwhile: start over from the current refs.
-    await deleteRun(git, saved.runId);
-    return { done: false, cursor: null, runAfterMs: 0 };
-  }
-  if (saved && job.attempts >= 2) {
-    // Two failed attempts in a row from this checkpoint (thrown, or lost
-    // with a reset): start over rather than open it a third time.
-    await deleteRun(git, saved.runId);
-    return { done: false, cursor: null, runAfterMs: 0, progress: true };
-  }
-  let cursor = saved;
-  if (!cursor) {
-    const sources = git.context.storage.sql
-      .exec<{ pack_id: string }>(
-        `SELECT pack_id FROM packs WHERE state = 'live' AND origin = 'own' AND all_reachable = 0
-         ORDER BY created_at DESC, pack_id DESC`,
-      )
-      .toArray()
-      .map((r) => r.pack_id as PackId);
-    if (sources.length === 0) return { done: true };
-    cursor = { v: 1, runId: newRunId(git), nonff, sources, seq: 0 };
-  }
   const live = git.registry.liveForFetch().map((p) => p.packId);
-  if (!cursor.sources.every((id) => live.includes(id))) {
-    // A source was replaced; the next run sees the new packs.
-    await deleteRun(git, cursor.runId);
-    return { done: false, cursor: null, runAfterMs: 0 };
+  if (
+    saved &&
+    (saved.nonff !== nonff ||
+      saved.networkId === undefined ||
+      !saved.sources.every((id) => live.includes(id)))
+  ) {
+    // Flags cleared meanwhile, saved by a release that recorded no network (see
+    // `deleteRunScratch`), or a source replaced: start over from the current refs and packs.
+    await deleteRunScratch(git, saved.runId, saved.networkId);
+    if (restarts === 0) return { done: false, cursor: null, runAfterMs: 0 };
+    const next = newRun(git, nonff, restarts);
+    return next ? { done: false, cursor: encodeJson(next), runAfterMs: 0 } : { done: true };
   }
+  if (saved && saved.seq > 0 && job.attempts >= 2) {
+    // Two failed attempts in a row from this checkpoint (thrown, or lost
+    // with a reset): start over rather than open it a third time, as a failed restart.
+    const failure = repeatedFailure(git, job);
+    await deleteRunScratch(git, saved.runId, saved.networkId);
+    log.warn("reachability check restarted after repeated failures", { restarts, error: failure });
+    const next = newRun(git, nonff, nextRestart("reachability check", restarts, failure));
+    return next ? { done: false, cursor: encodeJson(next), failure } : { done: true };
+  }
+  const cursor = saved ?? newRun(git, nonff, 0);
+  if (!cursor) return { done: true };
   const session = await openSession(git, policy, cursor, live, blocks);
   try {
     if (cursor.seq === 0) session.mark.push([...git.refStore.readRefsSync().refs.values()]);
@@ -107,8 +134,28 @@ async function reachabilitySlice(
   } finally {
     session.release();
   }
-  await deleteRun(git, cursor.runId);
+  await deleteRunScratch(git, cursor.runId, cursor.networkId);
   return { done: true };
+}
+
+function newRun(git: RepoGitStorage, nonff: number, restarts: number): Cursor | undefined {
+  const sources = git.context.storage.sql
+    .exec<{ pack_id: string }>(
+      `SELECT pack_id FROM packs WHERE state = 'live' AND origin = 'own' AND all_reachable = 0
+       ORDER BY created_at DESC, pack_id DESC`,
+    )
+    .toArray()
+    .map((r) => r.pack_id as PackId);
+  if (sources.length === 0) return undefined;
+  return {
+    v: 1,
+    runId: newRunId(git),
+    networkId: git.networkId(),
+    nonff,
+    sources,
+    seq: 0,
+    ...(restarts > 0 ? { restarts } : {}),
+  };
 }
 
 function openSession(
@@ -134,4 +181,13 @@ function openSession(
       ...(cursor.seq > 0 ? { from: markName(MARK, cursor.seq) } : {}),
     },
   );
+}
+
+/** Deletes the scratch objects of the run a saved cursor names. */
+export async function discardReachabilityRun(
+  git: RepoGitStorage,
+  saved: Uint8Array,
+): Promise<void> {
+  const cursor = decodeJson<Cursor>(saved);
+  if (cursor) await deleteRunScratch(git, cursor.runId, cursor.networkId);
 }

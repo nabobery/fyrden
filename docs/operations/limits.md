@@ -350,13 +350,64 @@ A job whose tenth failed attempt in a row is a slice cut short is not run
 again. An import is marked failed with its cleanup (or committed, if its refs
 already were), and a CI run records a fault that its sweep retries (a run's deadlines job
 also runs again at once, since a deadline may already be due). Other
-jobs are queued again after 512 to 768 s from where they were. Collection, repack
-and the reachability mark discard a checkpoint after two failed attempts in a
-row on it and start that step again. Before each slice the job's claim is
+jobs are queued again after 512 to 768 s from where they were. Before each slice the job's claim is
 made durable (`ctx.storage.sync()`), so a reset during the slice still finds
 it; whether a synced write survives the CPU limit's reset has not been
 measured on a deployment. These values are defaults and are not configurable
 in this version.
+
+A repack, collection or reachability run that fails twice in a row from
+its saved place (thrown, or a checkpoint lost with a reset) starts again
+from nothing before a third slice opens it; a repack swap, a collection
+snapshot and a reachability check's first slice take the ordinary retries. That restart counts as a failed attempt,
+with the same backoff. A collection writing an output starts only that
+output again; the run's other state stands, so that restart does not count
+as a failed attempt. Either kind counts against the run: after 3 restarts, a
+run that fails twice again ends the job failed for good, even if a commit
+asked for it meanwhile, its `last_error` ending `gave up: the run failed
+again after 3 restarts (…)` with the last error recorded (for slices cut
+short, the count of failed attempts). The count lives in the job's cursor
+and is cleared once a run finishes, so a failure that recurs after each
+restart cannot cycle forever even though each restarted run makes progress
+(which clears the job's count of failed attempts). A restart because the
+plan changed (a source replaced, the flags cleared, a run saved by an
+earlier release) happens at once and is not counted. A collection that
+finds its packs' units no longer whole only after two failures counts that
+restart. Such a failed job is
+not a stop: a commit queues it again, as after spent attempts. A release
+from before the cap ignores the count; it reads repack and collection's
+between-runs cursor as no run. As for any job, a commit that asks for the
+job while it waits brings the retry forward, and one that asks while its
+last ordinary attempt runs queues it again with its attempts reset.
+
+Damaged stored data is not retried. Three signals end the job failed at
+once: a delta whose base no live pack holds (`missing-base`), a copied entry
+whose bytes fail their check (`corrupt-source`), and a reachable object no
+live pack holds. An object reported missing that a live pack does hold is
+an ordinary failure, since the run only read too few packs; checking that
+reads each live pack's `.idx` once. Collection skips an id that only the
+reflog names when no source pack holds it, rather than stop: a reflog
+entry may name an object lost before. A repository with more than 500 live
+packs (far past the default cap of 16), or one whose indexes cannot be read
+for the check, takes the ordinary retries instead. Damage read from packs
+that were replaced during the run (a detach, say) starts the run again. Other corruption, such as a corrupt
+zlib stream or an unreadable `.idx`, takes the ordinary retries. The failed
+job's `last_error` begins `storage damaged:` and names the job, the phase,
+up to eight of the packs it read and the error. One error log line
+(`maintenance stopped: storage is damaged`) and a `git.maintenance` point
+(`what`: `damaged`) report it. Repack, collection and the reachability check
+then stop for that repository: commits no longer schedule them, and one
+already queued ends without running. Retiring packs and pruning the reflog
+go on. A collection a pull import asked for is kept until a run of the
+collection begins: while stopped it waits, and a run queued for it that the
+stop ends before it begins leaves it in place, so it is queued again once
+the stop is cleared. A run that began takes the request: if a stop then ends
+that run, the request is gone, and the borrowed packs wait for the next
+collection. The stop lasts until that failed job is queued again
+(`JobQueue.restart`); no API does that in this version. A job queued before
+the stop gives up its saved run. A release from before the stop ignores it,
+and clears it when it requeues the failed job: a commit requeues a failed
+repack or reachability check, a non-fast-forward commit a failed collection.
 
 ## Chunked upload sessions
 
