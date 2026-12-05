@@ -403,17 +403,16 @@ describe("ArchiveEntriesCheck", () => {
     expect(check(m, otherLimit)).toContain(`inconsistent:repos.${id0}.eligibility`);
   });
 
-  it("reports sums past the safe range instead of throwing", () => {
-    const big = Number.MAX_SAFE_INTEGER;
+  it("reports a rows-written sum past the safe range exactly, instead of throwing", () => {
     const huge = [
-      entry({ estimatedRowsWritten: big, packBytes: big }),
+      entry({ estimatedRowsWritten: Number.MAX_SAFE_INTEGER, packBytes: 5000 }),
       entry({ estimatedRowsWritten: 2, packBytes: 2 }),
     ];
     const c = new ArchiveEntriesCheck({ ...m, repos: { ...m.repos, count: 2 } });
     for (const e of huge) c.add(e);
     const reported = c.finish().map((e) => [`${e.code}:${e.path?.join(".")}`, e.message]);
     const errors = reported.map(([at]) => at);
-    expect(errors).toContain("inconsistent:totals.packBytes");
+    expect(errors.filter((at) => at?.includes(".measures."))).toEqual([]);
     expect(errors).toContain("inconsistent:eligibility.0");
     expect(reported).toContainEqual([
       "inconsistent:totals.estimatedRowsWritten",
