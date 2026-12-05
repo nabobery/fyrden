@@ -7,10 +7,12 @@ import {
 } from "@fyrden/adapters-cloudflare/git";
 import type { Logger } from "@fyrden/adapters-cloudflare/obs";
 import type { BlockCache, Oid } from "@fyrden/git-core";
-import { type GcHooks, gcHandler } from "./gc-job.js";
+import { discardGcRun, type GcCursor, type GcHooks, gcHandler } from "./gc-job.js";
 import type { MaintenancePolicy } from "./policy.js";
-import { reachabilityHandler } from "./reachability-job.js";
-import { repackHandler } from "./repack-job.js";
+import { discardReachabilityRun, reachabilityHandler } from "./reachability-job.js";
+import { discardRepackRun, repackHandler } from "./repack-job.js";
+import { maintenanceStopped } from "./schedule.js";
+import { decodeJson } from "./storage.js";
 
 export interface MaintenanceWiring {
   readonly policy: () => MaintenancePolicy;
@@ -27,6 +29,11 @@ export interface MaintenanceWiring {
    * stopping the collection.
    */
   readonly heldRoots?: () => readonly Oid[];
+  /**
+   * Called as a collection run begins, before it reads the packs it
+   * collects: requests for a run due by then are answered by this one.
+   */
+  readonly collectionBegins: () => void;
 }
 
 export function maintenanceHandlers(
@@ -34,17 +41,55 @@ export function maintenanceHandlers(
   wiring: MaintenanceWiring,
 ): Partial<Record<JobKind, JobHandler>> {
   return {
-    repack: repackHandler(git, wiring.policy, wiring.log, wiring.blocks),
-    gc: gcHandler(
+    repack: unlessStopped(
       git,
-      wiring.policy,
-      wiring.log,
-      wiring.blocks,
-      wiring.gc,
-      wiring.roots,
-      wiring.heldRoots,
+      repackHandler(git, wiring.policy, wiring.log, wiring.blocks),
+      discardRepackRun,
     ),
-    reachability: reachabilityHandler(git, wiring.policy, wiring.blocks),
+    gc: unlessStopped(
+      git,
+      gcHandler(
+        git,
+        wiring.policy,
+        wiring.log,
+        wiring.blocks,
+        wiring.gc,
+        wiring.roots,
+        wiring.heldRoots,
+        wiring.collectionBegins,
+      ),
+      discardSavedGcRun,
+    ),
+    reachability: unlessStopped(
+      git,
+      reachabilityHandler(git, wiring.policy, wiring.log, wiring.blocks),
+      discardReachabilityRun,
+    ),
     retire_packs: packRetireHandler(git, wiring.retire),
   };
+}
+
+/**
+ * Ends a job queued before maintenance stopped (`maintenanceStopped`)
+ * without running it, giving up the run its cursor names (kept for a retry
+ * if that fails).
+ */
+function unlessStopped(
+  git: RepoGitStorage,
+  handler: JobHandler,
+  discard: (git: RepoGitStorage, saved: Uint8Array) => Promise<void>,
+): JobHandler {
+  return {
+    ...handler,
+    runSlice: async (job) => {
+      if (!maintenanceStopped(git)) return handler.runSlice(job);
+      if (job.cursor) await discard(git, job.cursor);
+      return { done: true };
+    },
+  };
+}
+
+async function discardSavedGcRun(git: RepoGitStorage, saved: Uint8Array): Promise<void> {
+  const cursor = decodeJson<GcCursor>(saved);
+  if (cursor?.v === 1) await discardGcRun(git, cursor);
 }

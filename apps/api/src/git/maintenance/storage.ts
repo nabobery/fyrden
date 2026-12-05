@@ -165,6 +165,20 @@ export async function deleteRun(
 }
 
 /**
+ * Deletes every scratch object of a run, under the network it began in
+ * (`begunIn`; absent from a cursor saved before it was recorded) and the
+ * repository's now: a detach between moves later writes to the new one.
+ */
+export async function deleteRunScratch(
+  git: RepoGitStorage,
+  runId: string,
+  begunIn: string | undefined,
+): Promise<void> {
+  for (const networkId of new Set([begunIn ?? git.networkId(), git.networkId()]))
+    await deleteRun(git, runId, networkId);
+}
+
+/**
  * Deletes a maintenance output that will not be used: its row is
  * discarded, its bytes deleted. An output that already went live or became
  * garbage (its swap committed, the cursor saying so was lost) is left alone.
@@ -176,6 +190,19 @@ export async function discardOutput(git: RepoGitStorage, packId: PackId): Promis
   if (git.registry.get(packId)?.state !== "discarded") return;
   git.context.storage.sql.exec("DELETE FROM leases WHERE pack_id = ?", packId).toArray();
   await git.bucket.delete([row.r2Key, packObjectKey(row.networkId, packId, "idx")]);
+}
+
+/** Runs every step, each whatever the others did; throws the first error after the last step. */
+export async function attemptEach(steps: readonly (() => Promise<void>)[]): Promise<void> {
+  let first: { error: unknown } | undefined;
+  for (const step of steps) {
+    try {
+      await step();
+    } catch (error) {
+      first ??= { error };
+    }
+  }
+  if (first) throw first.error;
 }
 
 /** Whether an output's swap already happened (it is live, or garbage). */

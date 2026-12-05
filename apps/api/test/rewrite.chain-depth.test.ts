@@ -580,7 +580,10 @@ describe("an output dropped after its upload's abort failed", () => {
         claim: 0,
         lastAttempt: false,
       });
-      const first = await handler.runSlice(job({ v: 1, phase: "write", runId, sources }, 0));
+      const networkId = git.networkId();
+      const first = await handler.runSlice(
+        job({ v: 1, phase: "write", runId, networkId, sources }, 0),
+      );
       if (first.done || !first.cursor) throw new Error("the first slice ended the run");
       const written = JSON.parse(new TextDecoder().decode(first.cursor)) as {
         rewrite: RewriteState;
@@ -598,7 +601,11 @@ describe("an output dropped after its upload's abort failed", () => {
         aborted,
         deletes: deleted.filter((keys) => keys.includes(r2Key as string)).length,
         output: git.registry.get(saved.packId)?.state,
-        restarted: !result.done && result.cursor === null,
+        // Started again from no run, as a failed restart the next run carries.
+        restarted:
+          !result.done &&
+          result.cursor !== null &&
+          new TextDecoder().decode(result.cursor) === JSON.stringify({ restarts: 1 }),
       };
     });
     // Once by the refused checkpoint's restart, whose abort fails and fails the slice, then by

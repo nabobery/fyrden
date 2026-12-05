@@ -32,6 +32,8 @@ export interface GcSwapPlan {
   readonly refsBits: string;
   readonly mark: string;
   readonly nextMark: string;
+  /** Saves the job's cursor as swapped, in the swap's transaction (see `PackSwap.record`). */
+  readonly record: () => boolean;
 }
 
 export type GcSwapResult =
@@ -140,6 +142,7 @@ async function swapOnce(
     respectLeases: waited < policy.leaseWaitMs,
     waitForIndexing: waited < policy.indexingWaitMs,
     fence: { lock: held.lock, refsVersion },
+    record: plan.record,
   });
   if (!result.ok) {
     if (result.reason === "refs-moved") {

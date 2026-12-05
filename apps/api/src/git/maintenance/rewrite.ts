@@ -134,6 +134,8 @@ export async function rewriteSlice(
     },
   });
   let compaction: Compaction | undefined;
+  // An output begun in this slice: no cursor names it until the slice returns.
+  let begun: PackId | undefined;
   try {
     let upload: ResumablePackUpload;
     let seq: number;
@@ -141,6 +143,7 @@ export async function rewriteSlice(
     let started = true;
     const begin = async () => {
       const output = ResumablePackUpload.begin(git, spec.kind, { partBytes: policy.partBytes });
+      begun = output.packId;
       return { upload: output, compaction: await Compaction.start(sources, options(output)) };
     };
     if (state === undefined) {
@@ -270,6 +273,9 @@ export async function rewriteSlice(
     } finally {
       finished.release();
     }
+  } catch (error) {
+    if (begun !== undefined) await discardOutput(git, begun).catch(() => {});
+    throw error;
   } finally {
     compaction?.release();
     partReservation.release();

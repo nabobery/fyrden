@@ -1,7 +1,12 @@
 import type { JobHandler, RepoGitStorage, SliceResult } from "@fyrden/adapters-cloudflare/git";
 import type { Logger } from "@fyrden/adapters-cloudflare/obs";
 import { oidFromBytes, oidFromHex, oidToHex } from "@fyrden/git-core";
-import { GC_JOB_ID, inProgress, scheduleGc } from "../git/maintenance/schedule.js";
+import {
+  GC_JOB_ID,
+  inProgress,
+  maintenanceStopped,
+  scheduleGc,
+} from "../git/maintenance/schedule.js";
 import { learnClaimSeq, releasesSoFar } from "./claim-releases.js";
 import { liveViewPacks } from "./member.js";
 import type { CommitRowData, ViewPack } from "./types.js";
@@ -617,12 +622,14 @@ export function collectLater(git: RepoGitStorage): void {
   git.jobs.ensure("revision_import", REVISION_IMPORT_JOB, { runAt: due });
 }
 
-/** When to look again at a due collection request while a run of the collection is under way. */
+/** When to look again at a due collection request not yet taken by a run of the collection. */
 const COLLECT_RECHECK_MS = 10 * 60_000;
 
 /**
- * A due collection request becomes a run of the collection, unless one is
- * under way (then later); answers when to look again (null: no request).
+ * A due collection request is queued as a run of the collection, unless one
+ * is under way or maintenance is stopped (then later); answers when to look
+ * again (null: no request). The request is kept until a run begins
+ * (`collectionBegins`): a stop may end the queued run before that.
  */
 function collectDue(git: RepoGitStorage): number | null {
   const sql = git.context.storage.sql;
@@ -632,10 +639,18 @@ function collectDue(git: RepoGitStorage): number | null {
   if (due === undefined) return null;
   const now = git.context.now();
   if (due > now) return due;
-  if (inProgress(git, GC_JOB_ID)) return now + COLLECT_RECHECK_MS;
+  if (inProgress(git, GC_JOB_ID) || maintenanceStopped(git)) return now + COLLECT_RECHECK_MS;
   scheduleGc(git, now);
-  sql.exec("DELETE FROM collect_requests");
-  return null;
+  return now + COLLECT_RECHECK_MS;
+}
+
+/**
+ * As a run of the collection begins, before it reads the packs: a request
+ * due by now was made after the packs it asks about were borrowed, so this
+ * run collects them.
+ */
+export function collectionBegins(git: RepoGitStorage): void {
+  git.context.storage.sql.exec("DELETE FROM collect_requests WHERE due_at <= ?", git.context.now());
 }
 
 /** Releases an import's lease on the head's packs (best effort: it expires anyway). */

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   createDoMemoryBudget,
   enqueueReflogPrune,
+  FinalJobError,
   JobQueue,
   REFLOG_RETENTION_MS,
   reflogPruneHandler,
@@ -151,6 +152,114 @@ describe("JobQueue and the reflog prune job", () => {
     });
     expect(result.attempts).toEqual([1, 2, 3, 3]);
     expect(result.state).toBe("failed");
+  });
+
+  it("marks a job failed at once when its slice throws a final error", async () => {
+    const { stub } = await newProbe();
+    const result = await inProbe(stub, async ({ git }) => {
+      const clock = { now: 1_000_000 };
+      const jobs = new JobQueue(withClock(git.context, clock), () => {}, policy);
+      const jobId = jobs.enqueue("archive");
+      const handlers = {
+        archive: {
+          async runSlice(): Promise<never> {
+            throw new FinalJobError("the stored bytes are damaged");
+          },
+        },
+      };
+      await jobs.runDue(handlers, createDoMemoryBudget(1024), clock.now + 10_000);
+      const row = git.context.storage.sql
+        .exec<{ last_error: string }>("SELECT last_error FROM jobs WHERE job_id = ?", jobId)
+        .one();
+      return { job: jobs.get(jobId), error: row.last_error, due: jobs.nextAt() };
+    });
+    expect(result.job).toMatchObject({ state: "failed", attempts: 0 });
+    expect(result.error).toBe("the stored bytes are damaged");
+    expect(result.due).toBeNull();
+  });
+
+  it("keeps a final failure failed when the job was asked for again while the slice ran", async () => {
+    const { stub } = await newProbe();
+    const result = await inProbe(stub, async ({ git }) => {
+      const jobs = new JobQueue(git.context, () => {}, policy);
+      const jobId = "final";
+      const running = Promise.withResolvers<void>();
+      const held = Promise.withResolvers<void>();
+      let slices = 0;
+      const handler = {
+        async runSlice(): Promise<never> {
+          slices++;
+          running.resolve();
+          await held.promise;
+          throw new FinalJobError("the stored bytes are damaged");
+        },
+      };
+      jobs.ensure("mergeability", jobId);
+      const run = jobs.runDue(
+        { mergeability: handler },
+        createDoMemoryBudget(100),
+        Date.now() + 60_000,
+      );
+      await running.promise;
+      jobs.ensure("mergeability", jobId);
+      held.resolve();
+      await run;
+      return { job: jobs.get(jobId), due: jobs.nextAt(), slices };
+    });
+    expect(result.job?.state).toBe("failed");
+    expect(result.due).toBeNull();
+    // Not queued again by the request and run once more.
+    expect(result.slices).toBe(1);
+  });
+
+  it("counts a slice that returns a failure as a failed attempt, from the cursor it chose", async () => {
+    const { stub } = await newProbe();
+    const result = await inProbe(stub, async ({ git }) => {
+      const clock = { now: 1_000_000 };
+      const jobs = new JobQueue(
+        withClock(git.context, clock),
+        () => {},
+        policy,
+        undefined,
+        () => 0,
+      );
+      const jobId = jobs.enqueue("archive", new Uint8Array([7]));
+      const handlers = {
+        archive: {
+          runSlice: () =>
+            Promise.resolve({
+              done: false as const,
+              cursor: null,
+              runAfterMs: 0,
+              failure: new Error("checkpoint lost"),
+            }),
+        },
+      };
+      const steps: {
+        attempts: number | undefined;
+        state: string | undefined;
+        cursor: boolean;
+        dueIn: number | null;
+      }[] = [];
+      for (let i = 0; i < policy.maxAttempts; i++) {
+        await jobs.runDue(handlers, createDoMemoryBudget(1024), clock.now + 10_000);
+        const job = jobs.get(jobId);
+        const due = jobs.nextAt();
+        steps.push({
+          attempts: job?.attempts,
+          state: job?.state,
+          cursor: job?.cursor != null,
+          dueIn: due === null ? null : due - clock.now,
+        });
+        clock.now += 10_000;
+      }
+      return steps;
+    });
+    expect(result).toEqual([
+      { attempts: 1, state: "queued", cursor: false, dueIn: policy.backoffMs },
+      { attempts: 2, state: "queued", cursor: false, dueIn: 2 * policy.backoffMs },
+      { attempts: 3, state: "failed", cursor: false, dueIn: null },
+    ]);
   });
 
   it("spreads each retry from its back-off up to half again, one draw a failure", async () => {
@@ -967,6 +1076,36 @@ describe("consecutive failures", () => {
     });
     expect(result.attempts).toEqual([0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1]);
     expect(result.state).toBe("queued");
+  });
+
+  it("counts a failure that also says progress as a failed attempt", async () => {
+    const { stub } = await newProbe();
+    const result = await inProbe(stub, async ({ git }) => {
+      const clock = { now: 1_000_000 };
+      const context = withClock(git.context, clock);
+      const jobs = new JobQueue(context, () => {}, policy, noCalls, atBackOff);
+      const jobId = jobs.enqueue("archive");
+      const handlers = {
+        archive: {
+          runSlice: () =>
+            Promise.resolve({
+              done: false as const,
+              cursor: Uint8Array.of(1),
+              runAfterMs: 0,
+              progress: true,
+              failure: new Error("restarted"),
+            }),
+        },
+      };
+      const attempts: number[] = [];
+      for (let i = 0; i < 2; i++) {
+        await jobs.runDue(handlers, memory(), clock.now + 1);
+        attempts.push(row(context, jobId).attempts);
+        clock.now += 10_000;
+      }
+      return attempts;
+    });
+    expect(result).toEqual([1, 2]);
   });
 
   it("keeps counting across a busy result that records no progress, and says which attempt is the last", async () => {
