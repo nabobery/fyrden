@@ -10,7 +10,7 @@ import {
   secureRandomBytes,
 } from "@fyrden/domain";
 import { uniqueId } from "@fyrden/testing";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   MAX_MESSAGE_BYTES,
   type NewEvent,
@@ -18,13 +18,16 @@ import {
   Outbox,
   type OutboxPolicy,
 } from "../src/do/base/outbox.js";
+import type { OrgDO } from "../src/do/OrgDO.js";
 import type { RepoDO } from "../src/do/RepoDO.js";
 import { REFS_PER_EVENT } from "../src/do/repo/events.js";
 import { repoSchema } from "../src/do/schema/repo.js";
 import { allocateEpoch } from "../src/events/epochs.js";
+import { api, user } from "./helpers/api.js";
 import { ORIGIN } from "./helpers/git-http.js";
 import { principalWithToken } from "./helpers/principals.js";
 import { inRepo, newNetworkId, oid } from "./helpers/repo-git.js";
+import { logs } from "./setup/log-capture.js";
 
 const SOURCE = "rep_01K742SG0021RA8PP539MVRVBJ";
 const newId = createIdFactory(Date.now, secureRandomBytes);
@@ -82,6 +85,23 @@ async function withOutbox<R>(
 }
 
 const keys = (envelopes: Envelope[]) => envelopes.map((e) => e.events.map((x) => x.id.sourceSeq));
+
+function refuseWrites(storage: DurableObjectStorage, ...tables: string[]) {
+  const { sql } = storage;
+  const exec = sql.exec;
+  const fault = { refused: 0, restore: () => {} };
+  sql.exec = ((query: string, ...bindings: unknown[]) => {
+    if (/^\s*(INSERT|UPDATE|DELETE)\b/i.test(query) && tables.some((t) => query.includes(t))) {
+      fault.refused++;
+      throw new Error("storage unavailable");
+    }
+    return exec.call(sql, query, ...bindings);
+  }) as typeof sql.exec;
+  fault.restore = () => {
+    sql.exec = exec;
+  };
+  return fault;
+}
 
 describe("Outbox", () => {
   it("is due after the delay once something is appended, and empty again after a drain", async () => {
@@ -313,6 +333,213 @@ describe("Outbox", () => {
     expect(result.failed).toBe(false);
     expect(result.ok).toEqual({ ok: true, sent: 1, remaining: false });
     expect(result.sent).toEqual([[1], [1]]);
+  });
+
+  it("holds back the next drain for the backoff when the backoff itself cannot be written", async () => {
+    const backoffMs = 7_000;
+    const result = await withOutbox(
+      async ({ outbox, storage, setSend, advance }) => {
+        outbox.append(id(1), activity());
+        advance(5_000);
+        let sends = 0;
+        setSend(async () => {
+          sends++;
+          throw new Error("queue down");
+        });
+        const fault = refuseWrites(storage, "outbox_state");
+        let first: { failed: boolean; sendDue: number | null; due: number | null };
+        let second: { sendDue: number | null; due: number | null };
+        try {
+          first = {
+            failed: !(await outbox.drain(SOURCE)).ok,
+            sendDue: outbox.sendDueAt(),
+            due: outbox.dueAt(),
+          };
+          await outbox.drain(SOURCE);
+          second = { sendDue: outbox.sendDueAt(), due: outbox.dueAt() };
+        } finally {
+          fault.restore();
+        }
+        await outbox.drain(SOURCE);
+        const persisted = {
+          due: outbox.dueAt(),
+          attempts: storage.sql.exec("SELECT attempts FROM outbox_state WHERE id = 1").one()
+            .attempts,
+        };
+        return { first, second, persisted, sends, refused: fault.refused };
+      },
+      { backoffMs },
+    );
+    const now = 1_005_000;
+    expect(result.sends).toBe(3);
+    expect(result.refused).toBe(2);
+    expect(result.first).toEqual({ failed: true, sendDue: now + backoffMs, due: now + backoffMs });
+    expect(result.second).toEqual({ sendDue: now + 2 * backoffMs, due: now + 2 * backoffMs });
+    expect(result.persisted).toEqual({ due: now + 4 * backoffMs, attempts: 3 });
+  });
+
+  it("lifts a backoff it could not write once a drain succeeds", async () => {
+    const result = await withOutbox(
+      async ({ outbox, storage, setSend, advance }) => {
+        outbox.append(id(1), activity());
+        advance(5_000);
+        setSend(async () => {
+          throw new Error("queue down");
+        });
+        const fault = refuseWrites(storage, "outbox_state");
+        try {
+          await outbox.drain(SOURCE);
+        } finally {
+          fault.restore();
+        }
+        const held = outbox.dueAt();
+        setSend(async () => {});
+        const drained = await outbox.drain(SOURCE);
+        outbox.append(id(2), activity());
+        return { held, drained, due: outbox.dueAt() };
+      },
+      { backoffMs: 7_000 },
+    );
+    expect(result.held).toBe(1_005_000 + 7_000);
+    expect(result.drained).toEqual({ ok: true, sent: 1, remaining: false });
+    expect(result.due).toBe(1_005_000 + OUTBOX_POLICY.delayMs);
+  });
+
+  it("holds back payloads past their retention too when the backoff cannot be written", async () => {
+    const backoffMs = 7_000;
+    const result = await withOutbox(
+      async ({ outbox, storage, setSend, advance }) => {
+        outbox.append(id(1), activity({ pad: "x".repeat(2_000) }));
+        await outbox.drain(SOURCE);
+        advance(OUTBOX_POLICY.payloadRetentionMs + 1);
+        outbox.append(id(2), activity());
+        advance(5_000);
+        let sends = 0;
+        setSend(async () => {
+          sends++;
+          throw new Error("queue down");
+        });
+        const fault = refuseWrites(storage, "outbox_state", "event_payloads");
+        try {
+          const drained = await outbox.drain(SOURCE);
+          return {
+            failed: !drained.ok,
+            sends,
+            sendDue: outbox.sendDueAt(),
+            due: outbox.dueAt(),
+            now: 1_000_000 + OUTBOX_POLICY.payloadRetentionMs + 1 + 5_000,
+            refused: fault.refused,
+          };
+        } finally {
+          fault.restore();
+        }
+      },
+      { storeAboveBytes: 1_000, backoffMs },
+    );
+    expect(result.failed).toBe(true);
+    expect(result.sends).toBe(1);
+    expect(result.refused).toBe(2);
+    expect(result.sendDue).toBe(result.now + backoffMs);
+    expect(result.due).toBe(result.now + backoffMs);
+  });
+
+  it("sends events that fall due while a failed prune waits, without pruning early", async () => {
+    const backoffMs = 7_000;
+    const result = await withOutbox(
+      async ({ outbox, storage, sent, advance }) => {
+        outbox.append(id(1), activity({ pad: "x".repeat(2_000) }));
+        await outbox.drain(SOURCE);
+        advance(OUTBOX_POLICY.payloadRetentionMs + 1);
+        const fault = refuseWrites(storage, "event_payloads");
+        try {
+          expect(() => outbox.prunePayloads()).toThrow("storage unavailable");
+          outbox.append(id(2), activity());
+          advance(OUTBOX_POLICY.delayMs);
+          const drained = await outbox.drain(SOURCE);
+          return { drained, sent: keys(sent), pending: outbox.pending(), refused: fault.refused };
+        } finally {
+          fault.restore();
+        }
+      },
+      { storeAboveBytes: 1_000, backoffMs },
+    );
+    expect(result.drained).toEqual({ ok: true, sent: 1, remaining: false });
+    expect(result.sent).toEqual([[1], [2]]);
+    expect(result.pending).toBe(0);
+    expect(result.refused).toBe(1);
+  });
+
+  it("still sends due events when the prune before them fails, and holds the prune back", async () => {
+    const backoffMs = 7_000;
+    const result = await withOutbox(
+      async ({ outbox, storage, sent, advance }) => {
+        outbox.append(id(1), activity({ pad: "x".repeat(2_000) }));
+        await outbox.drain(SOURCE);
+        advance(OUTBOX_POLICY.payloadRetentionMs + 1);
+        outbox.append(id(2), activity());
+        advance(OUTBOX_POLICY.delayMs);
+        const fault = refuseWrites(storage, "event_payloads");
+        try {
+          const drained = await outbox.drain(SOURCE);
+          return {
+            drained,
+            sent: keys(sent),
+            pending: outbox.pending(),
+            refused: fault.refused,
+            due: outbox.dueAt(),
+            warned: logs
+              .entries()
+              .filter((entry) => entry.op === "outbox.prune")
+              .map((entry) => entry.msg),
+          };
+        } finally {
+          fault.restore();
+        }
+      },
+      { storeAboveBytes: 1_000, backoffMs },
+    );
+    const now = 1_000_000 + OUTBOX_POLICY.payloadRetentionMs + 1 + OUTBOX_POLICY.delayMs;
+    expect(result.drained).toEqual({ ok: true, sent: 1, remaining: false });
+    expect(result.sent).toEqual([[1], [2]]);
+    expect(result.pending).toBe(0);
+    expect(result.refused).toBe(1);
+    expect(result.due).toBe(now + backoffMs);
+    expect(result.warned).toEqual(["deleting payloads past their retention failed"]);
+  });
+
+  it("retries a failed deletion of payloads past their retention after a backoff, until one succeeds", async () => {
+    const backoffMs = 7_000;
+    const result = await withOutbox(
+      async ({ outbox, storage, advance }) => {
+        outbox.append(id(1), activity({ pad: "x".repeat(2_000) }));
+        outbox.append(id(2), activity({ pad: "y".repeat(2_000) }));
+        await outbox.drain(SOURCE);
+        advance(OUTBOX_POLICY.payloadRetentionMs + 1);
+        const fault = refuseWrites(storage, "event_payloads");
+        const failures: (number | null)[] = [];
+        try {
+          for (let i = 0; i < 2; i++) {
+            expect(() => outbox.prunePayloads()).toThrow("storage unavailable");
+            failures.push(outbox.dueAt());
+          }
+        } finally {
+          fault.restore();
+        }
+        outbox.prunePayloads();
+        return {
+          failures,
+          refused: fault.refused,
+          due: outbox.dueAt(),
+          payloads: storage.sql.exec("SELECT count(*) AS n FROM event_payloads").one().n,
+        };
+      },
+      { storeAboveBytes: 1_000, backoffMs, payloadPruneLimit: 1 },
+    );
+    const now = 1_000_000 + OUTBOX_POLICY.payloadRetentionMs + 1;
+    expect(result.refused).toBe(2);
+    expect(result.failures).toEqual([now + backoffMs, now + 2 * backoffMs]);
+    expect(result.payloads).toBe(1);
+    expect(result.due).toBe(1_000_000 + OUTBOX_POLICY.payloadRetentionMs);
   });
 
   it("refuses, writing nothing, an event that cannot fit a message even without its row and data", async () => {
@@ -591,6 +818,78 @@ describe("repository events", () => {
     expect(after.alarm).toBe(after.job);
   });
 
+  it("sets the alarm for the backoff when a failed send's backoff cannot be written", async () => {
+    const { stub } = await newRepoWithEvents();
+    const run = await runInDurableObject(stub, async (repo: RepoDO, state) => {
+      state.storage.sql.exec("UPDATE outbox_state SET next_drain_at = 1");
+      await state.storage.deleteAlarm();
+      let sends = 0;
+      const send = repo.sendEvents;
+      repo.sendEvents = async () => {
+        sends++;
+        throw new Error("queue down");
+      };
+      const fault = refuseWrites(state.storage, "outbox_state");
+      const from = Date.now();
+      try {
+        await repo.alarm();
+        return {
+          from,
+          until: Date.now(),
+          sends,
+          refused: fault.refused,
+          alarm: await state.storage.getAlarm(),
+          job: repo.git.jobs.nextAt(),
+          pending: repo.outbox.pending(),
+        };
+      } finally {
+        fault.restore();
+        repo.sendEvents = send;
+      }
+    });
+    expect(run.sends).toBe(1);
+    expect(run.refused).toBeGreaterThan(0);
+    expect(run.pending).toBeGreaterThan(0);
+    expect(run.job === null || run.job > run.until + OUTBOX_POLICY.backoffMs).toBe(true);
+    expect(run.alarm).toBeGreaterThanOrEqual(run.from + OUTBOX_POLICY.backoffMs);
+    expect(run.alarm).toBeLessThanOrEqual(run.until + OUTBOX_POLICY.backoffMs);
+  });
+
+  it("sets the alarm for a retry when deleting payloads past their retention fails", async () => {
+    const { stub, repoId } = await newRepoWithEvents();
+    const run = await runInDurableObject(stub, async (repo: RepoDO, state) => {
+      const send = repo.sendEvents;
+      repo.sendEvents = async () => {};
+      await repo.outbox.drain(repoId);
+      repo.sendEvents = send;
+      state.storage.sql.exec(
+        "INSERT INTO event_payloads (event_key, payload, created_at, sent_at) VALUES (?, '{}', 1, 1)",
+        uniqueId("payload"),
+      );
+      await state.storage.deleteAlarm();
+      const fault = refuseWrites(state.storage, "event_payloads");
+      const from = Date.now();
+      try {
+        await repo.alarm();
+        return {
+          from,
+          until: Date.now(),
+          refused: fault.refused,
+          alarm: await state.storage.getAlarm(),
+          job: repo.git.jobs.nextAt(),
+          pending: repo.outbox.pending(),
+        };
+      } finally {
+        fault.restore();
+      }
+    });
+    expect(run.pending).toBe(0);
+    expect(run.refused).toBe(1);
+    expect(run.job === null || run.job > run.until + OUTBOX_POLICY.backoffMs).toBe(true);
+    expect(run.alarm).toBeGreaterThanOrEqual(run.from + OUTBOX_POLICY.backoffMs);
+    expect(run.alarm).toBeLessThanOrEqual(run.until + OUTBOX_POLICY.backoffMs);
+  });
+
   it("creates a repository through the API with its epoch and creation event", async () => {
     const owner = await principalWithToken("user", "pat");
     const name = uniqueId("api-events");
@@ -616,5 +915,47 @@ describe("repository events", () => {
       ["repo.created", 1, name],
       ...GITHUB_DEFAULT_LABELS.map((l) => ["label.created", 1, l.name]),
     ]);
+  });
+});
+
+describe("account events", () => {
+  it("set the alarm for the backoff when a failed send's backoff cannot be written", async () => {
+    const owner = await user();
+    const bob = await user();
+    const made = await api("POST", "/user/repos", owner.token, { name: uniqueId("r") });
+    const repo = await made.json<{ full_name: string }>();
+    const collaborator = `/repos/${repo.full_name}/collaborators/${bob.handle}`;
+    await api("PUT", collaborator, owner.token, { permission: "push" });
+    expect((await api("DELETE", collaborator, owner.token)).status).toBe(200);
+
+    const stub = env.ORG.getByName(owner.principalId);
+    const run = await runInDurableObject(stub, async (org: OrgDO, state) => {
+      state.storage.sql.exec("UPDATE outbox_state SET next_drain_at = 1");
+      await state.storage.deleteAlarm();
+      const send = vi.spyOn(env.EVENTS, "send").mockRejectedValue(new Error("queue down"));
+      const fault = refuseWrites(state.storage, "outbox_state");
+      const from = Date.now();
+      let sends = 0;
+      try {
+        await org.alarm();
+      } finally {
+        sends = send.mock.calls.length;
+        fault.restore();
+        send.mockRestore();
+      }
+      return {
+        from,
+        until: Date.now(),
+        sends,
+        refused: fault.refused,
+        alarm: await state.storage.getAlarm(),
+        pending: state.storage.sql.exec("SELECT count(*) AS n FROM outbox").one().n,
+      };
+    });
+    expect(run.sends).toBe(1);
+    expect(run.refused).toBeGreaterThan(0);
+    expect(run.pending).toBeGreaterThan(0);
+    expect(run.alarm).toBeGreaterThanOrEqual(run.from + OUTBOX_POLICY.backoffMs);
+    expect(run.alarm).toBeLessThanOrEqual(run.until + OUTBOX_POLICY.backoffMs);
   });
 });
