@@ -151,7 +151,8 @@ export interface ExportFormatVersion {
 /**
  * The format version of a parsed manifest, read before anything else in
  * it: `not_an_export` without the format's name, `unsupported_version` for
- * another major or a newer minor than this reader knows.
+ * another safe-integer major whatever its minor (another major may change
+ * the minor), or a newer minor than this reader knows.
  */
 export function readFormatVersion(value: unknown): ExportParse<ExportFormatVersion> {
   const format =
@@ -161,9 +162,17 @@ export function readFormatVersion(value: unknown): ExportParse<ExportFormatVersi
   const { name, major, minor } = (format ?? {}) as Record<string, unknown>;
   if (format === null || typeof format !== "object" || name !== EXPORT_FORMAT_NAME)
     return formatError("not_an_export", "no fyrden-export format", ["format"]);
-  if (!Number.isSafeInteger(major) || !Number.isSafeInteger(minor) || (minor as number) < 0)
+  if (!Number.isSafeInteger(major))
     return formatError("invalid", "format version must be integers", ["format"]);
-  if (major !== EXPORT_FORMAT_MAJOR || (minor as number) > EXPORT_FORMAT_MINOR)
+  if (major !== EXPORT_FORMAT_MAJOR)
+    return formatError(
+      "unsupported_version",
+      `format ${major}; this reader takes ${EXPORT_FORMAT_MAJOR}.0 to ${EXPORT_FORMAT_MAJOR}.${EXPORT_FORMAT_MINOR}`,
+      ["format"],
+    );
+  if (!Number.isSafeInteger(minor) || (minor as number) < 0)
+    return formatError("invalid", "format version must be integers", ["format"]);
+  if ((minor as number) > EXPORT_FORMAT_MINOR)
     return formatError(
       "unsupported_version",
       `format ${major}.${minor}; this reader takes ${EXPORT_FORMAT_MAJOR}.0 to ${EXPORT_FORMAT_MAJOR}.${EXPORT_FORMAT_MINOR}`,

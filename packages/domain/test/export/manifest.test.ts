@@ -148,6 +148,30 @@ describe("manifest", () => {
     });
   });
 
+  it("names another major unsupported whatever its minor, and refuses a bad minor of this one", () => {
+    const name = valid.format.name;
+    for (const format of [
+      { name, major: 2 },
+      { name, major: 2, minor: "0" },
+      { name, major: 2, minor: -1 },
+      { name, major: Number.MAX_SAFE_INTEGER, minor: 0 },
+    ])
+      expect(parseManifest(text({ ...valid, format })), JSON.stringify(format)).toMatchObject({
+        ok: false,
+        error: { code: "unsupported_version" },
+      });
+    for (const format of [
+      { name, major: 1 },
+      { name, major: 1, minor: "0" },
+      { name, major: "2", minor: 0 },
+      { name, major: Number.MAX_SAFE_INTEGER + 1, minor: 0 },
+    ])
+      expect(parseManifest(text({ ...valid, format })), JSON.stringify(format)).toMatchObject({
+        ok: false,
+        error: { code: "invalid" },
+      });
+  });
+
   it("refuses what is not an export", () => {
     for (const value of [{}, [], null, 3, { format: { name: "other", major: 1, minor: 0 } }])
       expect(parseManifest(text(value))).toMatchObject({
