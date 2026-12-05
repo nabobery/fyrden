@@ -120,6 +120,8 @@ export interface GcCursor {
   readonly waitingSince?: number;
   /** Failed restarts before this run, and of its outputs (see `restarts.ts`); absent: none. */
   readonly restarts?: number;
+  /** Saved in the swap's transaction: the swap committed, and the run is over. */
+  readonly swapped?: true;
 }
 
 const ALL_BITS = "bits";
@@ -184,6 +186,10 @@ class GcSlice {
   async run(job: Job, cursor: GcCursor | undefined, restarts: number): Promise<SliceResult> {
     try {
       if (!cursor) return await this.#snapshot(restarts);
+      // Swapped already (a reset before the run's end was saved): before anything that reads the
+      // run's scratch objects, which the swap's slice deletes.
+      if (cursor.swapped || (cursor.phase === "swap" && this.#swapped(cursor)))
+        return await this.#swappedAlready(cursor);
       // Snapshotted before CI runs' commits were roots (it may condemn one a run names), or by a
       // release that recorded no network (its mark may hold reflog ids no pack holds).
       if (
@@ -203,7 +209,7 @@ class GcSlice {
         case "write-garbage":
           return await this.#write(cursor);
         case "swap":
-          return await this.#swap(cursor);
+          return await this.#swap(job, cursor);
       }
     } catch (error) {
       // Packs replaced under the run (a detach, say): what it read is no longer the view.
@@ -443,8 +449,6 @@ class GcSlice {
    * output and starts again; any other step starts the run again.
    */
   async #afterFailures(job: Job, cursor: GcCursor): Promise<SliceResult> {
-    // Swapped already (a reset before the cursor saying so was saved): the run is over.
-    if (cursor.phase === "swap" && this.#swapped(cursor)) return this.#swappedAlready(cursor);
     const garbage = cursor.phase === "write-garbage";
     const rewrite = garbage ? cursor.garbageRewrite : cursor.gcRewrite;
     const failure = repeatedFailure(this.git, job);
@@ -468,8 +472,9 @@ class GcSlice {
       error: failure,
     });
     this.git.context.metrics.count("git.maintenance", { job: "gc", what: "restarts" }, 1);
-    await this.#cleanup(cursor);
-    return restartAfterFailures("garbage collection", restarts, failure);
+    return restartAfterFailures("garbage collection", restarts, failure, () =>
+      this.#cleanup(cursor),
+    );
   }
 
   async #write(cursor: GcCursor): Promise<SliceResult> {
@@ -519,7 +524,7 @@ class GcSlice {
     });
   }
 
-  async #swap(cursor: GcCursor): Promise<SliceResult> {
+  async #swap(job: Job, cursor: GcCursor): Promise<SliceResult> {
     const { git } = this;
     if ((cursor.splitSources ?? []).length > 0) {
       const sizes = cursor.sources.map((s) => s.count);
@@ -535,6 +540,7 @@ class GcSlice {
       refsBits: REFS_BITS,
       mark: markName(MARK, cursor.seq),
       nextMark: markName(MARK, cursor.seq + 1),
+      record: () => git.jobs.checkpoint(job, encodeJson({ ...cursor, swapped: true })),
     };
     const result = await gcSwap(this.#context(cursor.runId), plan, this.log, this.hooks);
     switch (result.kind) {

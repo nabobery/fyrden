@@ -366,12 +366,23 @@ as a failed attempt. Either kind counts against the run: after 3 restarts, a
 run that fails twice again ends the job failed for good, even if a commit
 asked for it meanwhile, its `last_error` ending `gave up: the run failed
 again after 3 restarts (…)` with the last error recorded (for slices cut
-short, the count of failed attempts). The count lives in the job's cursor
+short, the count of failed attempts). If giving up the run's outputs and
+scratch objects fails at that point, the job still ends failed this way, the
+cleanup's error added; below the cap that failure is retried before a new
+run opens. The count lives in the job's cursor
 and is cleared once a run finishes, so a failure that recurs after each
 restart cannot cycle forever even though each restarted run makes progress
-(which clears the job's count of failed attempts). A restart because the
+(which clears the job's count of failed attempts). The cap bounds restarts
+that were recorded: a restart whose slice is cut short (a reset) every time
+records nothing, and at the tenth such attempt in a row the job is queued
+again from the same cursor with its attempts cleared, as these jobs have no
+terminal cleanup, so repeated resets can repeat that cycle. A restart because the
 plan changed (a source replaced, the flags cleared, a run saved by an
-earlier release) happens at once and is not counted. A collection that
+earlier release) happens at once and is not counted, also when the plan
+changed while a reachability check at the cap gave up its state. A
+collection records that its swap committed in the swap's own transaction,
+so a slice that fails after the swap ends the run rather than starts it
+again, even when the swap wrote no pack. A collection that
 finds its packs' units no longer whole only after two failures counts that
 restart. Such a failed job is
 not a stop: a commit queues it again, as after spent attempts. A release
@@ -385,7 +396,8 @@ once: a delta whose base no live pack holds (`missing-base`), a copied entry
 whose bytes fail their check (`corrupt-source`), and a reachable object no
 live pack holds. An object reported missing that a live pack does hold is
 an ordinary failure, since the run only read too few packs; checking that
-reads each live pack's `.idx` once. Collection skips an id that only the
+reads each live pack's `.idx` once, then lists the live packs again and
+reads any a push published meanwhile. Collection skips an id that only the
 reflog names when no source pack holds it, rather than stop: a reflog
 entry may name an object lost before. A repository with more than 500 live
 packs (far past the default cap of 16), or one whose indexes cannot be read

@@ -11,7 +11,7 @@ import { damageFound, stopOnDamage } from "./damage.js";
 import { newRunId } from "./ids.js";
 import { MarkSession, markName } from "./mark.js";
 import type { MaintenancePolicy } from "./policy.js";
-import { nextRestart, repeatedFailure, restartsOf } from "./restarts.js";
+import { attemptCleanup, nextRestart, repeatedFailure, restartsOf } from "./restarts.js";
 import { decodeJson, deleteRunScratch, encodeJson } from "./storage.js";
 
 /*
@@ -81,26 +81,27 @@ async function reachabilitySlice(
   const restarts = restartsOf(saved);
   const nonff = git.refStore.state().nonffVersion;
   const live = git.registry.liveForFetch().map((p) => p.packId);
-  if (
-    saved &&
-    (saved.nonff !== nonff ||
-      saved.networkId === undefined ||
-      !saved.sources.every((id) => live.includes(id)))
-  ) {
+  if (saved && planChanged(git, saved)) {
     // Flags cleared meanwhile, saved by a release that recorded no network (see
     // `deleteRunScratch`), or a source replaced: start over from the current refs and packs.
     await deleteRunScratch(git, saved.runId, saved.networkId);
-    if (restarts === 0) return { done: false, cursor: null, runAfterMs: 0 };
-    const next = newRun(git, nonff, restarts);
-    return next ? { done: false, cursor: encodeJson(next), runAfterMs: 0 } : { done: true };
+    return startOver(git, restarts);
   }
   if (saved && saved.seq > 0 && job.attempts >= 2) {
     // Two failed attempts in a row from this checkpoint (thrown, or lost
     // with a reset): start over rather than open it a third time, as a failed restart.
     const failure = repeatedFailure(git, job);
-    await deleteRunScratch(git, saved.runId, saved.networkId);
     log.warn("reachability check restarted after repeated failures", { restarts, error: failure });
-    const next = newRun(git, nonff, nextRestart("reachability check", restarts, failure));
+    const left = await attemptCleanup(() => deleteRunScratch(git, saved.runId, saved.networkId));
+    if (planChanged(git, saved)) {
+      if (left) throw left.error;
+      return startOver(git, restarts);
+    }
+    const next = newRun(
+      git,
+      git.refStore.state().nonffVersion,
+      nextRestart("reachability check", restarts, failure, left),
+    );
     return next ? { done: false, cursor: encodeJson(next), failure } : { done: true };
   }
   const cursor = saved ?? newRun(git, nonff, 0);
@@ -136,6 +137,22 @@ async function reachabilitySlice(
   }
   await deleteRunScratch(git, cursor.runId, cursor.networkId);
   return { done: true };
+}
+
+function planChanged(git: RepoGitStorage, saved: Cursor): boolean {
+  const live = git.registry.liveForFetch().map((p) => p.packId);
+  return (
+    saved.nonff !== git.refStore.state().nonffVersion ||
+    saved.networkId === undefined ||
+    !saved.sources.every((id) => live.includes(id))
+  );
+}
+
+/** Starts again at once after a changed plan, keeping the count of failed restarts. */
+function startOver(git: RepoGitStorage, restarts: number): SliceResult {
+  if (restarts === 0) return { done: false, cursor: null, runAfterMs: 0 };
+  const next = newRun(git, git.refStore.state().nonffVersion, restarts);
+  return next ? { done: false, cursor: encodeJson(next), runAfterMs: 0 } : { done: true };
 }
 
 function newRun(git: RepoGitStorage, nonff: number, restarts: number): Cursor | undefined {

@@ -12,9 +12,10 @@ import {
   type RepoGitStorage,
 } from "@fyrden/adapters-cloudflare/git";
 import { createLogger } from "@fyrden/adapters-cloudflare/obs";
-import { oidFromHex, PackError, type PackId, PackWriteError } from "@fyrden/git-core";
+import { type Oid, oidFromHex, PackError, type PackId, PackWriteError } from "@fyrden/git-core";
 import { describe, expect, inject, it } from "vitest";
 import type { RepoDO } from "../src/do/RepoDO.js";
+import { damageFound } from "../src/git/maintenance/damage.js";
 import { maintenanceHandlers } from "../src/git/maintenance/handlers.js";
 import { MarkSession, markName } from "../src/git/maintenance/mark.js";
 import {
@@ -25,8 +26,8 @@ import {
 import { beginDetach } from "../src/network/detach.js";
 import { collectionBegins } from "../src/network/pull-import.js";
 import { loadFixture } from "./helpers/fetch-repo.js";
-import { DAY, gcRepo, moveRef } from "./helpers/gc.js";
-import { advance, packStates, setPolicy, testPolicy } from "./helpers/maintenance.js";
+import { DAY, gcRepo, inState, minus, moveRef, objectsOf } from "./helpers/gc.js";
+import { advance, packStates, runJob, setPolicy, testPolicy } from "./helpers/maintenance.js";
 import { inRepo, newRepo } from "./helpers/repo-git.js";
 
 type Stub = DurableObjectStub<RepoDO>;
@@ -149,6 +150,26 @@ const breakPackReads = (stub: Stub, fault: () => Error) =>
       Promise.reject(fault());
   });
 
+/** Runs `around` in place of every bucket `method` call, with the real call to make (or not). */
+const wrapBucket = <M extends "delete" | "list">(
+  stub: Stub,
+  method: M,
+  around: (git: RepoGitStorage, call: () => ReturnType<R2Bucket[M]>) => ReturnType<R2Bucket[M]>,
+) =>
+  inRepo(stub, ({ git }) => {
+    const bucket = git.bucket;
+    (git as { bucket: R2Bucket }).bucket = new Proxy(bucket, {
+      get(target, key, receiver) {
+        const value = Reflect.get(target, key, receiver);
+        if (key !== method) return typeof value === "function" ? value.bind(target) : value;
+        return (...args: unknown[]) =>
+          around(git, () =>
+            (value as (...a: unknown[]) => ReturnType<R2Bucket[M]>).apply(target, args),
+          );
+      },
+    });
+  });
+
 const queue = (stub: Stub, jobId: JobId) =>
   inRepo(stub, ({ git }) => {
     git.jobs.ensure(jobId, jobId);
@@ -218,17 +239,19 @@ describe("a maintenance job that finds damaged storage", () => {
     await advance(stub, 91 * DAY);
     await queue(stub, "gc");
     let broken = false;
-    const steps = await slices(stub, "gc", 40, async (step) => {
-      // Once the run has marked and saved its decision, every source read finds the damage.
-      if (!broken && step.cursor) {
+    const steps = await slices(stub, "gc", 40, async () => {
+      // Once the run has marked and saved its decision to write, every source read finds the damage.
+      const phase = (await savedCursor(stub, "gc"))?.phase;
+      if (!broken && (phase === "write-gc" || phase === "write-garbage")) {
         broken = true;
         await breakPackReads(stub, missingBase);
       }
     });
     expect(broken).toBe(true);
     expect(steps.at(-1)?.state).toBe("failed");
-    expect(steps.length).toBeLessThanOrEqual(3);
-    expect(steps.at(-1)?.lastError).toMatch(/^storage damaged: .*missing-base/);
+    expect(steps.at(-1)?.lastError).toMatch(
+      /^storage damaged: gc write-(gc|garbage), .*missing-base/,
+    );
     expect(steps.at(-1)?.errors).toEqual([
       expect.objectContaining({ msg: "maintenance stopped: storage is damaged", job: "gc" }),
     ]);
@@ -248,6 +271,45 @@ describe("a maintenance job that finds damaged storage", () => {
     expect(steps.find((s) => s.lastError !== null)).toMatchObject({ state: "queued", attempts: 1 });
     expect(steps.at(-1)?.state).toBe("done");
     expect(steps.flatMap((s) => s.errors)).toEqual([]);
+  });
+
+  it("does not take an object for missing when a pack holding it goes live during the check", async () => {
+    const { stub, packIds } = await splitRepo();
+    const [first, second] = packIds as [PackId, PackId];
+    const held = await inRepo(stub, async ({ git }) => {
+      const only = minus(await objectsOf(git, second), await objectsOf(git, first));
+      expect(only.length).toBeGreaterThan(0);
+      git.context.storage.sql
+        .exec("UPDATE packs SET state = 'superseded' WHERE pack_id = ?", second)
+        .toArray();
+      return only[0] as string;
+    });
+    let published = false;
+    const damaged = await inRepo(stub, ({ git }) => {
+      const bucket = git.bucket;
+      (git as { bucket: R2Bucket }).bucket = new Proxy(bucket, {
+        get(target, key, receiver) {
+          const value = Reflect.get(target, key, receiver);
+          if (key !== "get") return typeof value === "function" ? value.bind(target) : value;
+          return (name: string, options?: R2GetOptions) => {
+            // A push publishes the pack while the check reads the live packs it listed first.
+            if (!published && name.endsWith(".idx")) {
+              published = true;
+              git.context.storage.sql
+                .exec("UPDATE packs SET state = 'live' WHERE pack_id = ?", second)
+                .toArray();
+            }
+            return target.get(name, options);
+          };
+        },
+      });
+      const error = new PackWriteError("missing-base", `REF_DELTA base ${held} is not in the pack`);
+      return damageFound(git, error).finally(() => {
+        (git as { bucket: R2Bucket }).bucket = bucket;
+      });
+    });
+    expect(published).toBe(true);
+    expect(damaged).toBe(false);
   });
 
   it("collection: damage read from packs replaced under the run starts it again, not a stop", async () => {
@@ -381,6 +443,10 @@ describe("a maintenance job that finds damaged storage", () => {
     await queue(stub, "repack");
     await breakPackReads(stub, missingBase);
     expect((await slices(stub, "repack", 30)).at(-1)?.state).toBe("failed");
+    // The fixture's commit queued the reachability check before the stop: start without it.
+    await inRepo(stub, ({ git }) => {
+      git.context.storage.sql.exec("DELETE FROM jobs WHERE job_id = 'reachability'").toArray();
+    });
     const after = await inRepo(stub, ({ git }) => {
       const policy = testPolicy({ reachabilityDelayMs: 0, repackDelayMs: 0, gcDelayMs: 0 });
       scheduleAfterCommit(git, policy, true);
@@ -389,6 +455,7 @@ describe("a maintenance job that finds damaged storage", () => {
         stopped: maintenanceStopped(git),
         repack: git.jobs.get("repack")?.state,
         gc: git.jobs.get("gc")?.state,
+        reachability: git.jobs.get("reachability")?.state ?? "none",
         retire: git.jobs.get("retire-packs")?.state,
       };
     });
@@ -396,6 +463,7 @@ describe("a maintenance job that finds damaged storage", () => {
       stopped: true,
       repack: "failed",
       gc: undefined,
+      reachability: "none",
       // Retiring packs is not maintenance of their contents: it goes on.
       retire: "queued",
     });
@@ -538,6 +606,122 @@ describe("a run that fails again after each restart", () => {
       expect(scratch).toEqual([]);
     },
   );
+});
+
+describe("a run at its last restart whose cleanup fails", () => {
+  it.each([
+    ["repack", /\/rw-[^/]+$/],
+    ["gc", /\/(mark|rw)-[^/]+$/],
+    ["reachability", /\/reach-[^/]+$/],
+  ] as const)(
+    "%s: still fails for good with the cap, naming the cleanup",
+    async (jobId, checkpoint) => {
+      const { stub } = await splitRepo({ sliceObjects: 1 });
+      await queue(stub, jobId);
+      let losses = 0;
+      const steps = await slices(stub, jobId, 300, async (step) => {
+        if (step.lastError !== null || losses === 4) return;
+        losses += await inRepo(stub, async ({ git }) => {
+          const listed = await git.bucket.list({ prefix: `net/${git.networkId()}/scratch/` });
+          const keys = listed.objects.map((o) => o.key).filter((k) => checkpoint.test(k));
+          if (keys.length > 0) await git.bucket.delete(keys);
+          return keys.length > 0 ? 1 : 0;
+        });
+        // The last run's checkpoint is lost: from here listing the scratch objects to delete fails.
+        if (losses === 4)
+          await wrapBucket(stub, "list", async () => {
+            throw new Error("R2 list failed: 500 Internal Error");
+          });
+      });
+      expect(losses).toBe(4);
+      const last = steps.at(-1);
+      expect(last?.state).toBe("failed");
+      expect(last?.lastError).toMatch(
+        /gave up: the run failed again after 3 restarts \(.*\); giving up its state failed too: R2 list failed/,
+      );
+      expect(Math.max(...steps.map((s) => s.attempts))).toBeLessThan(
+        DEFAULT_JOB_POLICY.maxAttempts,
+      );
+    },
+  );
+
+  it("reachability: starts again uncounted when the flags were cleared during the cleanup", async () => {
+    const { stub } = await splitRepo({ sliceObjects: 1 });
+    await queue(stub, "reachability");
+    let losses = 0;
+    let cleared = false;
+    const steps = await slices(stub, "reachability", 300, async (step) => {
+      if (step.lastError !== null || losses === 4) return;
+      losses += await inRepo(stub, async ({ git }) => {
+        const listed = await git.bucket.list({ prefix: `net/${git.networkId()}/scratch/` });
+        const keys = listed.objects.map((o) => o.key).filter((k) => /\/reach-[^/]+$/.test(k));
+        if (keys.length > 0) await git.bucket.delete(keys);
+        return keys.length > 0 ? 1 : 0;
+      });
+      // At the last restart, a ref is deleted (a non-fast-forward update) while the cleanup runs.
+      if (losses === 4)
+        await wrapBucket(stub, "list", async (git, list) => {
+          const listed = await list();
+          if (cleared) return listed;
+          cleared = true;
+          const [name, oid] = [...git.refStore.readRefsSync().refs.entries()][0] as [string, Oid];
+          const result = git.refStore.commitSync({
+            addPacks: [],
+            removePacks: [],
+            refUpdates: [{ name, oldOid: oid, newOid: null }],
+            expectedVersion: git.refStore.state().version,
+          });
+          expect(result.ok).toBe(true);
+          return listed;
+        });
+    });
+    expect(cleared).toBe(true);
+    expect(steps.map((s) => s.lastError).filter((e) => e?.includes("gave up"))).toEqual([]);
+    expect(steps.at(-1)?.state).toBe("done");
+  });
+
+  it("collection: a swap that wrote no pack and committed is not restarted after its slice failed", async () => {
+    const { stub } = await gcRepo();
+    await moveRef(stub, "refs/heads/side", inject("gcFixtures").side, null);
+    await advance(stub, 91 * DAY);
+    expect(["done", "scheduled"]).toContain((await runJob(stub, "gc")).state);
+    const garbage = await inRepo(stub, ({ git }) => inState(git, "garbage"));
+    expect(garbage.length).toBeGreaterThan(0);
+    // Past the garbage's time to live: the next run only condemns it, writing nothing.
+    await advance(stub, 2 * DAY);
+    await queue(stub, "gc");
+    expect(await slice(stub, "gc")).toMatchObject({ state: "queued", cursor: true });
+    const saved = await savedCursor(stub, "gc");
+    expect(saved).toMatchObject({ phase: "swap" });
+    expect(saved?.gcOutput ?? saved?.garbageOutput).toBeUndefined();
+    // At its last restart; the swap's slice fails after it committed and deleted its scratch.
+    await inRepo(stub, ({ git }) => {
+      git.context.storage.sql
+        .exec(
+          "UPDATE jobs SET cursor = ? WHERE job_id = 'gc'",
+          new TextEncoder().encode(JSON.stringify({ ...saved, restarts: 3 })),
+        )
+        .toArray();
+    });
+    let failed = false;
+    await wrapBucket(stub, "delete", async (_git, remove) => {
+      await remove();
+      if (failed) return;
+      failed = true;
+      throw new Error("R2 delete failed: 500 Internal Error");
+    });
+    const steps: Step[] = [];
+    for (let i = 0; i < 10; i++) {
+      const step = await slice(stub, "gc");
+      steps.push(step);
+      if (step.state !== "queued" || (!step.cursor && step.dueInMs > 0)) break;
+    }
+    expect(failed).toBe(true);
+    expect(steps[0]).toMatchObject({ state: "queued", attempts: 1 });
+    expect(steps.at(-1)).toMatchObject({ state: "queued", cursor: false, attempts: 0 });
+    expect(steps.map((s) => s.lastError).filter((e) => e?.includes("gave up"))).toEqual([]);
+    expect(await inRepo(stub, ({ git }) => inState(git, "condemned"))).toEqual(garbage);
+  });
 });
 
 /** The job's saved cursor, decoded (null without one). */

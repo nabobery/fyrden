@@ -244,12 +244,13 @@ class RepackSlice {
   ): Promise<SliceResult> {
     const failure = repeatedFailure(this.git, job);
     this.#count("restarts", 1);
-    await this.#release(cursor, cursor.rewrite?.packId);
     this.log.warn("repack restarted after repeated failures", {
       restarts: restartsOf(cursor),
       error: failure,
     });
-    return restartAfterFailures("repack", restartsOf(cursor), failure);
+    return restartAfterFailures("repack", restartsOf(cursor), failure, () =>
+      this.#release(cursor, cursor.rewrite?.packId),
+    );
   }
 
   #release(cursor: Cursor, output: PackId | undefined): Promise<void> {

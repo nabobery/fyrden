@@ -33,8 +33,8 @@ export function looksLikeDamage(error: unknown): boolean {
  * Whether `error` is damage in the stored data, rather than a failure a
  * retry may mend. An object reported missing that a live pack holds is not:
  * the run read too few packs (a thin pack's base in another live pack, a
- * pack a push added meanwhile). Only that case reads anything (one `.idx`
- * per live pack, up to the slice's R2 calls; past them it is not damage).
+ * pack a push added meanwhile, during this check too). Only that case reads
+ * anything (one `.idx` per live pack, up to 500; past them it is not damage).
  */
 export async function damageFound(git: RepoGitStorage, error: unknown): Promise<boolean> {
   if (!looksLikeDamage(error)) return false;
@@ -49,26 +49,31 @@ export async function damageFound(git: RepoGitStorage, error: unknown): Promise<
 
 const MOST_INDEX_READS = 500;
 
+/** Re-lists the live packs after each pass: a pack published during a read is probed too. */
 async function liveHoldsAny(git: RepoGitStorage, oids: readonly Oid[]): Promise<boolean> {
-  const live = git.registry.liveForFetch();
-  if (live.length > MOST_INDEX_READS) return true;
   const counter = { calls: 0 };
-  for (const pack of live) {
-    let loaded: LoadedPacks;
-    try {
-      loaded = await LoadedPacks.load(git, [pack.packId], counter);
-    } catch {
-      // Unreadable now: it cannot vouch for the object either way.
-      return true;
-    }
-    try {
-      const idx = (loaded.packs[0] as (typeof loaded.packs)[number]).idx;
-      if (oids.some((oid) => idx.find(oid) >= 0)) return true;
-    } finally {
-      loaded.release();
+  const probed = new Set<string>();
+  for (;;) {
+    const unprobed = git.registry.liveForFetch().filter((pack) => !probed.has(pack.packId));
+    if (unprobed.length === 0) return false;
+    if (probed.size + unprobed.length > MOST_INDEX_READS) return true;
+    for (const pack of unprobed) {
+      probed.add(pack.packId);
+      let loaded: LoadedPacks;
+      try {
+        loaded = await LoadedPacks.load(git, [pack.packId], counter);
+      } catch {
+        // Unreadable now: it cannot vouch for the object either way.
+        return true;
+      }
+      try {
+        const idx = (loaded.packs[0] as (typeof loaded.packs)[number]).idx;
+        if (oids.some((oid) => idx.find(oid) >= 0)) return true;
+      } finally {
+        loaded.release();
+      }
     }
   }
-  return false;
 }
 
 export interface DamageSite {
