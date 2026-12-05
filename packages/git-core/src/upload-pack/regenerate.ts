@@ -4,7 +4,7 @@ import { decodeEntryHeader, type EntryHeader, PACK_TRAILER_BYTES } from "../pack
 import { PackError } from "../pack/errors.js";
 import { inflateEntry, maxCompressedBytes, NeedMoreInput } from "../pack/inflate.js";
 import { DEFAULT_PACK_LIMITS } from "../pack/parse.js";
-import { PackBuilder, type PackSink } from "../pack-write/pack-builder.js";
+import { GIT_MAX_DELTA_DEPTH, PackBuilder, type PackSink } from "../pack-write/pack-builder.js";
 import type { MemoryBudget } from "../ports/memory-budget.js";
 import type { PackStore } from "../ports/pack-store.js";
 import type { Zlib } from "../ports/zlib.js";
@@ -26,6 +26,10 @@ import type { RepoView, ViewPack } from "../reader/view.js";
  * client lacks and is not sent, or one outside this repository's
  * reachable closure (a pack shared with other repositories), and a
  * regenerated pack never deltas against such an object.
+ *
+ * Copied deltas can stack stored chains (a thin pack's delta onto another
+ * pack's chain) past the object reader's limit. Only git reads the pack,
+ * so it may hold chains up to git's limit.
  *
  * With `externalBases` (the client sent `thin-pack`), a delta whose base
  * is not sent but is one of those objects is copied as a REF_DELTA against
@@ -79,6 +83,7 @@ export async function writeRegeneratedPack(
     zlib: options.zlib,
     memory: options.memory,
     ofsDelta: options.ofsDelta,
+    maxDeltaDepth: GIT_MAX_DELTA_DEPTH,
     ...(options.externalBases ? { externalBases: options.externalBases } : {}),
   });
   const written = new Float64Array(objects.size).fill(-1);

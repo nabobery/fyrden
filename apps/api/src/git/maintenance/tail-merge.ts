@@ -8,6 +8,7 @@ import {
   type PackId,
   PackIdx,
   type PackWriter,
+  RESOLVE_MAX_DELTA_DEPTH,
 } from "@fyrden/git-core";
 import { BUCKET_NAME } from "../push/scratch.js";
 import { type CapUnit, type PackCapPolicy, selectTailMerge } from "./tail-merge-plan.js";
@@ -236,6 +237,7 @@ function lazyResolver(
         packStore: git.packStore,
         zlib,
         memory: git.memory,
+        limits: { maxDeltaDepth: RESOLVE_MAX_DELTA_DEPTH },
       });
       const found = await (await opened).readObject(oid);
       return found && { type: found.type, data: found.bytes };

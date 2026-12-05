@@ -14,7 +14,7 @@ import { newRunId } from "./ids.js";
 import { decodeBitSets, encodeBitSets, MarkSession, markName } from "./mark.js";
 import type { MaintenancePolicy } from "./policy.js";
 import { reflogRoots } from "./reflog-roots.js";
-import { type RewriteState, releaseOutputLease, rewriteSlice } from "./rewrite.js";
+import { discardRewrite, type RewriteState, releaseOutputLease, rewriteSlice } from "./rewrite.js";
 import { GC_JOB_ID } from "./schedule.js";
 import {
   type CallCounter,
@@ -392,7 +392,7 @@ class GcSlice {
     const rewrite = garbage ? cursor.garbageRewrite : cursor.gcRewrite;
     if ((cursor.phase === "write-gc" || garbage) && rewrite) {
       this.log.warn("garbage collection output restarted after repeated failures");
-      await discardOutput(this.git, rewrite.packId);
+      await discardRewrite(this.git, rewrite);
       return this.#next(
         garbage ? { ...cursor, garbageRewrite: undefined } : { ...cursor, gcRewrite: undefined },
       );
@@ -518,11 +518,12 @@ class GcSlice {
   }
 
   async #discardOutputs(cursor: GcCursor): Promise<void> {
-    for (const packId of [
-      cursor.gcOutput?.packId ?? cursor.gcRewrite?.packId,
-      cursor.garbageOutput?.packId ?? cursor.garbageRewrite?.packId,
-    ]) {
-      if (packId) await discardOutput(this.git, packId);
+    for (const [output, rewrite] of [
+      [cursor.gcOutput, cursor.gcRewrite],
+      [cursor.garbageOutput, cursor.garbageRewrite],
+    ] as const) {
+      if (output) await discardOutput(this.git, output.packId);
+      else if (rewrite) await discardRewrite(this.git, rewrite);
     }
   }
 

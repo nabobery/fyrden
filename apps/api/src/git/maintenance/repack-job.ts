@@ -12,7 +12,7 @@ import type { BlockCache, PackId } from "@fyrden/git-core";
 import { newRunId } from "./ids.js";
 import type { MaintenancePolicy } from "./policy.js";
 import { selectGeometricRepack } from "./repack-plan.js";
-import { type RewriteState, releaseOutputLease, rewriteSlice } from "./rewrite.js";
+import { discardRewrite, type RewriteState, releaseOutputLease, rewriteSlice } from "./rewrite.js";
 import { GC_JOB_ID, inProgress, REPACK_JOB_ID } from "./schedule.js";
 import {
   type CallCounter,
@@ -193,7 +193,8 @@ class RepackSlice {
     this.#count("restarts", 1);
     if (cursor.phase === "write") releaseOutputLease(this.git, cursor.rewrite);
     this.git.leases.releaseHolder(REPACK_JOB_ID);
-    if (output) await discardOutput(this.git, output);
+    if (cursor.phase === "write" && cursor.rewrite) await discardRewrite(this.git, cursor.rewrite);
+    else if (output) await discardOutput(this.git, output);
     await deleteRun(this.git, cursor.runId);
     return { done: false, cursor: null, runAfterMs: 0, progress };
   }

@@ -266,9 +266,11 @@ export { decodeDeltaSize, encodeDeltaSize } from "./pack/varint.js";
 export {
   Compaction,
   type CompactionOptions,
+  type CompactionResumeOptions,
   type CompactionSource,
   compactPacks,
   DEFAULT_COMPACTION_READ_BYTES,
+  RESOLVE_MAX_DELTA_DEPTH,
 } from "./pack-write/compact.js";
 export { PackWriteError, type PackWriteErrorCode } from "./pack-write/errors.js";
 export {

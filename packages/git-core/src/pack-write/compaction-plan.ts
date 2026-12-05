@@ -1,4 +1,5 @@
-import type { BitSet } from "../graph/bitset.js";
+import { BitSet } from "../graph/bitset.js";
+import { Sha1 } from "../hash/sha1.js";
 import { OID_BYTES } from "../object/oid.js";
 import { decodeEntryHeader, PACK_HEADER_BYTES, PACK_TRAILER_BYTES } from "../pack/entry-header.js";
 import type { PackIdx } from "../pack/idx-read.js";
@@ -6,6 +7,7 @@ import type { MemoryBudget, MemoryReservation } from "../ports/memory-budget.js"
 import type { PackId } from "../ports/pack-store.js";
 import { PackWriteError } from "./errors.js";
 import { forEachOidGroup } from "./oid-merge.js";
+import { MAX_DELTA_DEPTH } from "./pack-builder.js";
 import type { WindowReader } from "./window-reader.js";
 
 /*
@@ -17,9 +19,19 @@ import type { WindowReader } from "./window-reader.js";
  *
  * An object stored more than once is written once. The copy kept is the
  * first whole copy in output order, or the first copy when every copy is a
- * delta. Entry kinds are not in the `.idx`, so the headers of duplicated
- * entries (only those) are read first. The plan is a pure function of the
- * sources, so a resumed compaction recomputes it instead of saving it.
+ * delta. Entry kinds and delta bases are not in the `.idx`, so the header
+ * of every entry not left out is read first: one range read per window of
+ * every source.
+ *
+ * The plan is a pure function of the sources. What the header pass found
+ * (which entries are deltas, which deltas are cut) can be saved
+ * (`serialize`) and given back to a resumed compaction (`restore`), which
+ * then reads no source; without it, the plan is computed again.
+ *
+ * The output's delta chains can be longer than any source's: a thin pack's
+ * REF_DELTA copied onto a chain in another source adds to it. A delta that
+ * would end more than `MAX_DELTA_DEPTH` deep is cut: written whole, which
+ * starts its chain again.
  *
  * A source may carry a keep set: then only its entries whose `.idx`
  * position is set are written, and the others count as absent (they are
@@ -32,10 +44,37 @@ const FLAG_DUPLICATED = 1;
 const FLAG_DELTA = 2;
 /** Left out by the source's keep set. */
 const FLAG_EXCLUDED = 4;
+/** A REF_DELTA (else an OFS_DELTA, when `FLAG_DELTA` is set). */
+const FLAG_REF = 8;
+/** Written whole: copied as a delta, its chain would pass `MAX_DELTA_DEPTH`. */
+const FLAG_CUT = 16;
 /** Plan arrays per entry: order, rank, canonical, output index (4 each) and flags (1). */
 const PLAN_BYTES_PER_ENTRY = 17;
+/** Held while planning: each entry's delta base (4) and output chain depth (1). */
+const CHAIN_BYTES_PER_ENTRY = 5;
+/** `links` of a whole entry, or of a REF_DELTA whose base no source writes. */
+const NO_BASE = 0xffffffff;
+/** `#cut` walk states besides a depth (at most `MAX_DELTA_DEPTH`). */
+const UNWALKED = 255;
+const ON_WALK = 254;
 /** Enough for any entry header (type and size, plus a 20-byte base oid). */
 const MAX_HEADER_BYTES = 32;
+
+/*
+ * Saved plan: "FPCP", version (1 byte), source count (2 bytes), then per
+ * source its pack id (26 ASCII bytes), length (8-byte float) and entry
+ * count (4 bytes), then the object count (4 bytes), then three bit sets
+ * over the global numbers (`BitSet.toBytes`): left out by a keep set, a
+ * delta, cut. Then the SHA-1 of everything before it: a cut bit lost in
+ * storage cannot be told from the indexes, and would write a chain the
+ * reader refuses.
+ */
+const PLAN_MAGIC = [0x46, 0x50, 0x43, 0x50]; // "FPCP"
+const PLAN_VERSION = 1;
+const PLAN_SOURCES_AT = 7;
+const PLAN_PACK_ID_BYTES = 26;
+const PLAN_SOURCE_BYTES = PLAN_PACK_ID_BYTES + 8 + 4;
+const PLAN_CHECKSUM_BYTES = 20;
 
 export interface CompactionSource {
   readonly packId: PackId;
@@ -88,6 +127,95 @@ export class CompactionPlan {
     reader: WindowReader,
     memory: MemoryBudget,
   ): Promise<CompactionPlan> {
+    const plan = await CompactionPlan.#allocate(sources, memory);
+    const total = plan.total;
+    let chains: MemoryReservation | undefined;
+    try {
+      chains = total > 0 ? await memory.reserve(total * CHAIN_BYTES_PER_ENTRY) : undefined;
+      plan.#sortByOffset();
+      plan.#exclude();
+      const groups = plan.#findDuplicates();
+      const links = new Uint32Array(total).fill(NO_BASE);
+      await plan.#readHeaders(reader, links);
+      for (const group of groups) plan.#keepOne(group);
+      plan.#numberOutput();
+      plan.#cut(links);
+      return plan;
+    } catch (error) {
+      plan.release();
+      throw error;
+    } finally {
+      chains?.release();
+    }
+  }
+
+  /**
+   * The plan `serialize` saved for these sources, without reading them.
+   * Throws `bad-checkpoint` when the saved plan is not one for these
+   * sources (pack ids, lengths, entry counts and keep sets) or is malformed.
+   */
+  static async restore(
+    sources: readonly CompactionSource[],
+    saved: Uint8Array,
+    memory: MemoryBudget,
+  ): Promise<CompactionPlan> {
+    const decoded = await memory.reserve(Math.max(1, saved.length));
+    let plan: CompactionPlan | undefined;
+    try {
+      const sets = readSavedPlan(saved, sources);
+      plan = await CompactionPlan.#allocate(sources, memory);
+      plan.#sortByOffset();
+      plan.#exclude();
+      const groups = plan.#findDuplicates();
+      plan.#applySavedDeltas(sets);
+      for (const group of groups) plan.#keepOne(group);
+      plan.#numberOutput();
+      plan.#applySavedCuts(sets);
+      return plan;
+    } catch (error) {
+      plan?.release();
+      throw error;
+    } finally {
+      decoded.release();
+    }
+  }
+
+  /** The header pass's results, for `restore`. */
+  serialize(): Uint8Array {
+    const total = this.total;
+    const excluded = new BitSet(total);
+    const delta = new BitSet(total);
+    const cut = new BitSet(total);
+    for (let g = 0; g < total; g++) {
+      if (this.isExcluded(g)) excluded.set(g);
+      if (this.isKnownDelta(g)) delta.set(g);
+      if (this.isCut(g)) cut.set(g);
+    }
+    const setsAt = PLAN_SOURCES_AT + this.sources.length * PLAN_SOURCE_BYTES + 4;
+    const checksumAt = setsAt + 3 * excluded.byteLength;
+    const out = new Uint8Array(checksumAt + PLAN_CHECKSUM_BYTES);
+    const view = new DataView(out.buffer);
+    out.set(PLAN_MAGIC);
+    out[4] = PLAN_VERSION;
+    view.setUint16(5, this.sources.length);
+    this.sources.forEach((s, i) => {
+      const at = PLAN_SOURCES_AT + i * PLAN_SOURCE_BYTES;
+      for (let c = 0; c < PLAN_PACK_ID_BYTES; c++) out[at + c] = s.packId.charCodeAt(c);
+      view.setFloat64(at + PLAN_PACK_ID_BYTES, s.packLength);
+      view.setUint32(at + PLAN_PACK_ID_BYTES + 8, s.idx.count);
+    });
+    view.setUint32(setsAt - 4, this.objectCount);
+    [excluded, delta, cut].forEach((set, i) => {
+      out.set(set.toBytes(), setsAt + i * set.byteLength);
+    });
+    out.set(checksum(out.subarray(0, checksumAt)), checksumAt);
+    return out;
+  }
+
+  static async #allocate(
+    sources: readonly CompactionSource[],
+    memory: MemoryBudget,
+  ): Promise<CompactionPlan> {
     if (sources.length > 0xffff) throw new RangeError(`${sources.length} sources are too many`);
     for (const source of sources) {
       if (source.keep && source.keep.size !== source.idx.count) {
@@ -99,19 +227,7 @@ export class CompactionPlan {
     const total = sources.reduce((n, s) => n + s.idx.count, 0);
     if (total >= DROPPED) throw new RangeError(`${total} entries are too many to compact at once`);
     const reservation = total > 0 ? await memory.reserve(total * PLAN_BYTES_PER_ENTRY) : undefined;
-    const plan = new CompactionPlan(sources, reservation);
-    try {
-      plan.#sortByOffset();
-      plan.#exclude();
-      const groups = plan.#findDuplicates();
-      if (groups.length > 0) await plan.#readDuplicateKinds(reader);
-      for (const group of groups) plan.#keepOne(group);
-      plan.#numberOutput();
-      return plan;
-    } catch (error) {
-      plan.release();
-      throw error;
-    }
+    return new CompactionPlan(sources, reservation);
   }
 
   sourceOf(g: number): number {
@@ -175,9 +291,41 @@ export class CompactionPlan {
     return ((this.#flags[g] as number) & FLAG_DUPLICATED) !== 0;
   }
 
-  /** Whether entry `g` is a delta; known only for entries whose object is stored more than once. */
+  /** Whether entry `g` is a delta (excluded entries are not read: false). */
   isKnownDelta(g: number): boolean {
     return ((this.#flags[g] as number) & FLAG_DELTA) !== 0;
+  }
+
+  /** Whether delta `g` is written whole so that no chain passes `MAX_DELTA_DEPTH`. */
+  isCut(g: number): boolean {
+    return ((this.#flags[g] as number) & FLAG_CUT) !== 0;
+  }
+
+  /**
+   * The entry written as the base of the OFS_DELTA whose base is entry `b`
+   * (its kept copy), or -1 when the delta must be written whole: the keep
+   * set leaves `b` out, or `b`'s object is kept as another copy that is
+   * itself a delta, which could close a cycle across sources.
+   */
+  keptOfsBase(b: number): number {
+    if (this.isExcluded(b)) return -1;
+    const kept = this.canonical[b] as number;
+    return kept !== b && this.isKnownDelta(kept) ? -1 : kept;
+  }
+
+  /**
+   * The entry written as the base of a REF_DELTA against `oid`, or -1 when
+   * the delta must be written whole: no source writes the object, or it is
+   * stored more than once and its kept copy is a delta. Stored once, the
+   * base is the copy the delta was resolved against.
+   */
+  keptRefBase(oid: Uint8Array): number {
+    return this.#keptRefBase(this.findKept(oid));
+  }
+
+  #keptRefBase(kept: number): number {
+    if (kept < 0) return -1;
+    return this.isDuplicated(kept) && this.isKnownDelta(kept) ? -1 : kept;
   }
 
   release(): void {
@@ -235,13 +383,19 @@ export class CompactionPlan {
     return groups;
   }
 
-  async #readDuplicateKinds(reader: WindowReader): Promise<void> {
+  /**
+   * Reads every written-or-duplicated entry's header: its kind, and in
+   * `links` the entry its delta names (an OFS_DELTA's base entry; a
+   * REF_DELTA's first copy the keep sets include, `NO_BASE` when no source
+   * writes one).
+   */
+  async #readHeaders(reader: WindowReader, links: Uint32Array): Promise<void> {
     for (let s = 0; s < this.sources.length; s++) {
       const source = this.sources[s] as CompactionSource;
       const limit = source.packLength - PACK_TRAILER_BYTES;
       for (let r = this.firsts[s] as number; r < (this.firsts[s + 1] as number); r++) {
         const g = this.order[r] as number;
-        if (!this.isDuplicated(g)) continue;
+        if (this.isExcluded(g)) continue;
         const offset = this.offsetOf(g, s);
         const length = Math.min(MAX_HEADER_BYTES, this.endOf(g, s) - offset);
         const bytes = await reader.bytes(source.packId, offset, length, limit);
@@ -253,9 +407,90 @@ export class CompactionPlan {
         }
         if (header === undefined)
           throw new PackWriteError("corrupt-source", "entry header is truncated");
-        if (header.kind === "ofs-delta" || header.kind === "ref-delta")
+        if (header.kind === "ofs-delta") {
+          const b = this.entryAt(s, header.baseOffset);
+          if (b < 0) {
+            throw new PackWriteError(
+              "corrupt-source",
+              `OFS_DELTA base at ${header.baseOffset} is not an entry`,
+            );
+          }
           this.#flags[g] = (this.#flags[g] as number) | FLAG_DELTA;
+          links[g] = b;
+        } else if (header.kind === "ref-delta") {
+          this.#flags[g] = (this.#flags[g] as number) | FLAG_DELTA | FLAG_REF;
+          const first = this.findKept(header.baseOid);
+          links[g] = first < 0 ? NO_BASE : first;
+        }
       }
+    }
+  }
+
+  /**
+   * Flags the deltas to write whole so that no output chain holds more than
+   * `MAX_DELTA_DEPTH` deltas. An entry's output base follows the copy rules
+   * (`keptOfsBase`, `keptRefBase`); walking down a chain, the delta that
+   * would be one past the limit is cut and its chain starts again at 0.
+   */
+  #cut(links: Uint32Array): void {
+    const depth = new Uint8Array(this.total).fill(UNWALKED);
+    const path: number[] = [];
+    for (let r = 0; r < this.total; r++) {
+      let at = this.order[r] as number;
+      if (this.outIndex[at] === DROPPED) continue;
+      while (depth[at] === UNWALKED) {
+        const base = this.#outputBase(at, links);
+        if (base < 0) {
+          depth[at] = 0;
+          break;
+        }
+        depth[at] = ON_WALK;
+        path.push(at);
+        at = base;
+      }
+      if (depth[at] === ON_WALK) {
+        throw new PackWriteError("corrupt-source", "the sources' deltas form a cycle");
+      }
+      let d = depth[at] as number;
+      for (let e = path.pop(); e !== undefined; e = path.pop()) {
+        d++;
+        if (d > MAX_DELTA_DEPTH) {
+          this.#flags[e] = (this.#flags[e] as number) | FLAG_CUT;
+          d = 0;
+        }
+        depth[e] = d;
+      }
+    }
+  }
+
+  /** The written entry that written entry `g` is a delta of, or -1 when it is written whole. */
+  #outputBase(g: number, links: Uint32Array): number {
+    if (!this.isKnownDelta(g)) return -1;
+    const link = links[g] as number;
+    if ((this.#flags[g] as number) & FLAG_REF) {
+      return this.#keptRefBase(link === NO_BASE ? -1 : (this.canonical[link] as number));
+    }
+    return this.keptOfsBase(link);
+  }
+
+  #applySavedDeltas(sets: SavedSets): void {
+    for (let g = 0; g < this.total; g++) {
+      const excluded = this.isExcluded(g);
+      if (sets.excluded.has(g) !== excluded) throw badPlan("it is for other keep sets");
+      if (!sets.delta.has(g)) continue;
+      if (excluded) throw badPlan("an entry left out is a delta");
+      this.#flags[g] = (this.#flags[g] as number) | FLAG_DELTA;
+    }
+  }
+
+  #applySavedCuts(sets: SavedSets): void {
+    if (sets.objectCount !== this.objectCount) throw badPlan("it is for another object count");
+    for (let g = 0; g < this.total; g++) {
+      if (!sets.cut.has(g)) continue;
+      if (this.outIndex[g] === DROPPED || !this.isKnownDelta(g)) {
+        throw badPlan("it cuts an entry that is not a delta written");
+      }
+      this.#flags[g] = (this.#flags[g] as number) | FLAG_CUT;
     }
   }
 
@@ -286,4 +521,61 @@ export class CompactionPlan {
     }
     this.objectCount = k;
   }
+}
+
+interface SavedSets {
+  readonly objectCount: number;
+  readonly excluded: BitSet;
+  readonly delta: BitSet;
+  readonly cut: BitSet;
+}
+
+const badPlan = (why: string) => new PackWriteError("bad-checkpoint", `the saved plan: ${why}`);
+
+const checksum = (bytes: Uint8Array) =>
+  new Sha1({ detectCollisions: false }).update(bytes).digest();
+
+function readSavedPlan(saved: Uint8Array, sources: readonly CompactionSource[]): SavedSets {
+  if (saved.length < PLAN_SOURCES_AT || PLAN_MAGIC.some((b, i) => saved[i] !== b)) {
+    throw badPlan("not a compaction plan");
+  }
+  if (saved[4] !== PLAN_VERSION) throw badPlan(`version ${saved[4]} is not supported`);
+  const view = new DataView(saved.buffer, saved.byteOffset, saved.byteLength);
+  if (view.getUint16(5) !== sources.length) throw badPlan("it is for other sources");
+  const setsAt = PLAN_SOURCES_AT + sources.length * PLAN_SOURCE_BYTES + 4;
+  if (saved.length < setsAt) throw badPlan("it is truncated");
+  let total = 0;
+  sources.forEach((s, i) => {
+    const at = PLAN_SOURCES_AT + i * PLAN_SOURCE_BYTES;
+    const id = String.fromCharCode(...saved.subarray(at, at + PLAN_PACK_ID_BYTES));
+    if (
+      id !== s.packId ||
+      view.getFloat64(at + PLAN_PACK_ID_BYTES) !== s.packLength ||
+      view.getUint32(at + PLAN_PACK_ID_BYTES + 8) !== s.idx.count
+    ) {
+      throw badPlan("it is for other sources");
+    }
+    total += s.idx.count;
+  });
+  const setBytes = Math.ceil(total / 32) * 4;
+  const checksumAt = setsAt + 3 * setBytes;
+  if (saved.length !== checksumAt + PLAN_CHECKSUM_BYTES) throw badPlan("it has the wrong length");
+  const expected = checksum(saved.subarray(0, checksumAt));
+  if (expected.some((b, i) => saved[checksumAt + i] !== b)) throw badPlan("its checksum differs");
+  const set = (i: number) => {
+    try {
+      return BitSet.fromBytes(
+        total,
+        saved.subarray(setsAt + i * setBytes, setsAt + (i + 1) * setBytes),
+      );
+    } catch (error) {
+      throw badPlan((error as Error).message);
+    }
+  };
+  return {
+    objectCount: view.getUint32(setsAt - 4),
+    excluded: set(0),
+    delta: set(1),
+    cut: set(2),
+  };
 }

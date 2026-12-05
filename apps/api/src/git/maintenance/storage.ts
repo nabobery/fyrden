@@ -7,6 +7,7 @@ import {
   type PackId,
   PackIdx,
   type PackStore,
+  type ReaderLimits,
   type ViewPack,
 } from "@fyrden/git-core";
 
@@ -14,8 +15,8 @@ import {
  * What maintenance jobs read and keep in R2: pack indexes (read whole, under
  * a memory reservation), a reader over a set of packs, and the job's scratch
  * objects (`net/<nid>/scratch/<run_id>/<name>`) for state too large for its
- * cursor row: marks, writer checkpoints, the bytes of a part not yet
- * uploaded. A run deletes its scratch objects when it ends.
+ * cursor row: marks, writer checkpoints, compaction plans, the bytes of a
+ * part not yet uploaded. A run deletes its scratch objects when it ends.
  */
 
 export const BUCKET = "fyrden-git";
@@ -86,6 +87,7 @@ export function openReader(
   packs: readonly LoadedPack[],
   counter: CallCounter,
   blocks?: BlockCache,
+  limits?: Partial<ReaderLimits>,
 ): Promise<ObjectReader> {
   const view: ViewPack[] = packs.map((p) => ({ packId: p.packId, bytes: p.bytes, idx: p.idx }));
   return ObjectReader.open({
@@ -94,6 +96,7 @@ export function openReader(
     zlib: createWorkersZlib(),
     memory: git.memory,
     ...(blocks ? { blockCache: blocks } : {}),
+    ...(limits ? { limits } : {}),
   });
 }
 
@@ -120,11 +123,21 @@ export async function getScratch(
   name: string,
   counter: CallCounter,
 ): Promise<Uint8Array> {
+  const bytes = await findScratch(git, runId, name, counter);
+  if (!bytes) throw new Error(`maintenance scratch object ${name} of run ${runId} is missing`);
+  return bytes;
+}
+
+export async function findScratch(
+  git: RepoGitStorage,
+  runId: string,
+  name: string,
+  counter: CallCounter,
+): Promise<Uint8Array | undefined> {
   counter.calls++;
   git.context.metrics.count("r2.class_b", { bucket: BUCKET, op: "get_scratch" });
   const object = await git.bucket.get(scratchKey(git, runId, name));
-  if (!object) throw new Error(`maintenance scratch object ${name} of run ${runId} is missing`);
-  return new Uint8Array(await object.arrayBuffer());
+  return object ? new Uint8Array(await object.arrayBuffer()) : undefined;
 }
 
 export async function deleteScratch(

@@ -14,6 +14,8 @@ import {
   type CompactionSource,
   type ObjectReader,
   type PackId,
+  PackWriteError,
+  RESOLVE_MAX_DELTA_DEPTH,
 } from "@fyrden/git-core";
 import type { MaintenancePolicy } from "./policy.js";
 import {
@@ -21,6 +23,8 @@ import {
   type CallCounter,
   countingStore,
   deleteScratch,
+  discardOutput,
+  findScratch,
   getScratch,
   LoadedPacks,
   openReader,
@@ -37,6 +41,14 @@ import {
  * intact), the multipart state goes to the job's cursor. The last slice
  * completes the upload and stores the `.idx`; the pack is then `indexing`,
  * waiting for its swap.
+ *
+ * Planning reads the header of every entry not left out, about one range
+ * read per 8 MiB of source. The slice that starts an output saves the plan beside its
+ * first checkpoint, and later slices resume from it without reading the
+ * headers again. That first slice still plans before its budget check: on
+ * sources large enough, planning alone passes the slice's R2 call budget.
+ * A checkpoint saved before plans were saved has none; its slices plan
+ * again, as before.
  *
  * The pack is leased (kind `maintenance`) while it is written, so the
  * reapers leave it alone until its run is over or has been dead a while.
@@ -84,6 +96,7 @@ export interface RewriteContext {
 const STEP_ENTRIES = 256;
 
 const checkpointName = (packId: PackId, seq: number) => `rw-${packId.toLowerCase()}-${seq}`;
+const planName = (packId: PackId) => `rw-${packId.toLowerCase()}-plan`;
 
 /** Runs one slice of an output; resumes from `state` when given. */
 export async function rewriteSlice(
@@ -111,9 +124,11 @@ export async function rewriteSlice(
     sink,
     zlib,
     memory: git.memory,
-    // Whole objects for deltas whose base is not written, read from the sources.
+    // Whole objects for deltas the output cannot keep, read from the sources.
     resolveObject: async (oid) => {
-      reader ??= openReader(git, loaded.packs, counter, context.blocks);
+      reader ??= openReader(git, loaded.packs, counter, context.blocks, {
+        maxDeltaDepth: RESOLVE_MAX_DELTA_DEPTH,
+      });
       const found = await (await reader).readObject(oid);
       return found && { type: found.type, data: found.bytes };
     },
@@ -122,10 +137,24 @@ export async function rewriteSlice(
   try {
     let upload: ResumablePackUpload;
     let seq: number;
+    let leaseId = state?.leaseId ?? null;
+    let started = true;
+    const begin = async () => {
+      const output = ResumablePackUpload.begin(git, spec.kind, { partBytes: policy.partBytes });
+      return { upload: output, compaction: await Compaction.start(sources, options(output)) };
+    };
     if (state === undefined) {
-      upload = ResumablePackUpload.begin(git, spec.kind, { partBytes: policy.partBytes });
+      ({ upload, compaction } = await begin());
       seq = 0;
-      compaction = await Compaction.start(sources, options(upload));
+    } else if (git.registry.get(state.packId)?.state === "discarded") {
+      // A restart (below) whose slice was lost before its cursor was saved:
+      // its multipart abort may not have reached R2.
+      await abortUpload(git, state);
+      releaseOutputLease(git, state);
+      await deleteScratch(git, context.runId, [planName(state.packId)]);
+      ({ upload, compaction } = await begin());
+      seq = 0;
+      leaseId = null;
     } else {
       const saved = await getScratch(
         git,
@@ -136,11 +165,33 @@ export async function rewriteSlice(
       const { tail, checkpoint } = splitCheckpoint(saved);
       upload = ResumablePackUpload.resume(git, state.upload, tail);
       seq = state.seq;
-      compaction = await Compaction.resume(sources, checkpoint, options(upload));
-      // The cursor has moved past the previous checkpoint: it is not needed again.
-      if (seq > 1) await deleteScratch(git, context.runId, [checkpointName(state.packId, seq - 1)]);
+      const plan = await findScratch(git, context.runId, planName(state.packId), counter);
+      try {
+        compaction = await Compaction.resume(sources, checkpoint, {
+          ...options(upload),
+          ...(plan ? { plan } : {}),
+        });
+        started = false;
+        // The cursor has moved past the previous checkpoint: it is not needed again.
+        if (seq > 1)
+          await deleteScratch(git, context.runId, [checkpointName(state.packId, seq - 1)]);
+      } catch (error) {
+        // A checkpoint this release cannot continue (of another version, or
+        // one the previous release saved past a delta this release writes
+        // whole), or a saved plan that does not match the sources, is
+        // refused: the pack is written again from the start. The old
+        // checkpoint stays (the run's scratch is deleted with the run), and
+        // a slice lost before its cursor is saved restarts the same way.
+        if (!(error instanceof PackWriteError && error.code === "bad-checkpoint")) throw error;
+        await upload.abort();
+        releaseOutputLease(git, state);
+        await deleteScratch(git, context.runId, [planName(state.packId)]);
+        ({ upload, compaction } = await begin());
+        seq = 0;
+        leaseId = null;
+      }
     }
-    const leaseId = holdLease(context, upload.packId, state?.leaseId ?? null);
+    leaseId = holdLease(context, upload.packId, leaseId);
     const startBytes = upload.bytes;
     let done = false;
     let copied = 0;
@@ -159,6 +210,14 @@ export async function rewriteSlice(
     }
     if (!done) {
       const checkpoint = await compaction.checkpoint();
+      if (started)
+        await putScratch(
+          git,
+          context.runId,
+          planName(upload.packId),
+          compaction.savePlan(),
+          counter,
+        );
       compaction.release();
       compaction = undefined;
       const { state: uploadState, tail } = upload.save();
@@ -197,7 +256,11 @@ export async function rewriteSlice(
         objectCount: finished.objectCount,
         trailerSha: new Uint8Array(finished.checksum).buffer,
       });
-      if (seq > 0) await deleteScratch(git, context.runId, [checkpointName(upload.packId, seq)]);
+      if (seq > 0)
+        await deleteScratch(git, context.runId, [
+          checkpointName(upload.packId, seq),
+          planName(upload.packId),
+        ]);
       return {
         done: true,
         packId: upload.packId,
@@ -213,6 +276,27 @@ export async function rewriteSlice(
     if (reader) void reader.then((r) => r.release()).catch(() => {});
     loaded.release();
   }
+}
+
+/**
+ * Deletes an output that will not be used, aborting its multipart upload
+ * first. An abort that fails leaves an incomplete upload, as an
+ * interrupted push does.
+ */
+export async function discardRewrite(git: RepoGitStorage, state: RewriteState): Promise<void> {
+  await abortUpload(git, state);
+  await discardOutput(git, state.packId);
+}
+
+/** Aborts the multipart upload of an output not finished; a failure is ignored. */
+async function abortUpload(git: RepoGitStorage, state: RewriteState): Promise<void> {
+  const row = git.registry.get(state.packId);
+  if (!row || state.upload.multipartId === null) return;
+  if (row.state !== "pending" && row.state !== "discarded") return;
+  await git.bucket
+    .resumeMultipartUpload(row.r2Key, state.upload.multipartId)
+    .abort()
+    .catch(() => {});
 }
 
 function finishedOutput(git: RepoGitStorage, packId: PackId): RewriteOutcome | undefined {
