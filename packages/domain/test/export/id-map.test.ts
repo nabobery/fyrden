@@ -2,10 +2,12 @@ import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import {
   externalAuthorId,
+  firstFreeNumbered,
   freeExternalAuthorId,
   IdMap,
   isExternalAuthorId,
   LOCAL_KINDS,
+  MAX_EXTERNAL_AUTHOR_SUFFIX,
   missingMappings,
   orderViolations,
   parseSourceKey,
@@ -130,23 +132,17 @@ describe("freeExternalAuthorId", () => {
     );
   });
 
-  it("refuses to number past the seven digits an external author id allows", () => {
-    const lastValid = 9_999_999;
-    const takenBelowEightDigits: ReadonlySet<string> = {
-      has: (id: string) => {
-        const k = id.match(/_(\d+)$/)?.[1];
-        return k === undefined || Number(k) <= lastValid;
-      },
-    } as ReadonlySet<string>;
-    expect(() =>
-      freeExternalAuthorId({ system: "github", id: "9" }, takenBelowEightDigits),
-    ).toThrow(RangeError);
-    const lastFree: ReadonlySet<string> = {
-      has: (id: string) => id !== `ext_github_9_${lastValid}`,
-    } as ReadonlySet<string>;
-    expect(freeExternalAuthorId({ system: "github", id: "9" }, lastFree)).toBe(
-      `ext_github_9_${lastValid}`,
+  it("numbers up to the last suffix it may use, then refuses", () => {
+    expect(firstFreeNumbered("u", new Set(["u", "u_1", "u_2"]), 3)).toBe("u_3");
+    expect(() => firstFreeNumbered("u", new Set(["u", "u_1", "u_2", "u_3"]), 3)).toThrow(
+      RangeError,
     );
+  });
+
+  it("stops at the largest suffix an external author id accepts", () => {
+    const usual = externalAuthorId({ system: "github", id: "9" });
+    expect(isExternalAuthorId(`${usual}_${MAX_EXTERNAL_AUTHOR_SUFFIX}`)).toBe(true);
+    expect(isExternalAuthorId(`${usual}_${MAX_EXTERNAL_AUTHOR_SUFFIX + 1}`)).toBe(false);
   });
 
   it("refuses non-canonical numbered forms", () => {
