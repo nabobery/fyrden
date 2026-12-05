@@ -9,7 +9,7 @@ import {
 } from "@fyrden/adapters-cloudflare/git";
 import type { Logger } from "@fyrden/adapters-cloudflare/obs";
 import type { BlockCache, PackId } from "@fyrden/git-core";
-import { damageFound, looksLikeDamage, stopOnDamage } from "./damage.js";
+import { CLEARED, type DamageProbe, damageFound, looksLikeDamage, stopOnDamage } from "./damage.js";
 import { newRunId } from "./ids.js";
 import type { MaintenancePolicy } from "./policy.js";
 import { selectGeometricRepack } from "./repack-plan.js";
@@ -99,10 +99,7 @@ class RepackSlice {
     // Saved by a release that recorded no network (see `deleteRunScratch`): started again.
     if (cursor.phase === "write" && cursor.networkId === undefined)
       return this.#abandon(cursor, cursor.rewrite?.packId);
-    if (
-      cursor.phase === "write" &&
-      !cursor.sources.every((id) => this.git.registry.get(id)?.state === "live")
-    )
+    if (cursor.phase === "write" && !this.#sourcesLive(cursor))
       return this.#abandon(cursor, cursor.rewrite?.packId);
     if (cursor.phase === "write") {
       // Two failed attempts in a row from this checkpoint (thrown, or lost
@@ -154,20 +151,25 @@ class RepackSlice {
         cursor.rewrite,
       );
     } catch (error) {
-      if (
-        looksLikeDamage(error) &&
-        !cursor.sources.every((id) => this.git.registry.get(id)?.state === "live")
-      )
+      if (looksLikeDamage(error) && !this.#sourcesLive(cursor))
         return this.#abandon(cursor, cursor.rewrite?.packId);
-      if (await damageFound(this.git, error))
-        throw await stopOnDamage(
-          this.git,
-          this.log,
-          { job: "repack", phase: "write", packs: cursor.sources },
-          error,
-          () => this.#release(cursor, cursor.rewrite?.packId),
-        );
-      throw error;
+      const probe: DamageProbe = new Set();
+      if (!(await damageFound(this.git, error, probe))) throw error;
+      const stop = await stopOnDamage(
+        this.git,
+        this.log,
+        {
+          job: "repack",
+          phase: "write",
+          packs: cursor.sources,
+          unchanged: () => this.#sourcesLive(cursor),
+        },
+        error,
+        probe,
+        () => this.#release(cursor, cursor.rewrite?.packId),
+      );
+      if (stop === CLEARED) return this.#restarted(cursor);
+      throw stop;
     }
     if (!outcome.done) return this.#next({ ...cursor, rewrite: outcome.state });
     return this.#next({
@@ -230,8 +232,13 @@ class RepackSlice {
 
   /** Starts the run again from nothing after a changed plan: its count of failed restarts kept. */
   async #abandon(cursor: Cursor, output: PackId | undefined): Promise<SliceResult> {
-    this.#count("restarts", 1);
     await this.#release(cursor, output);
+    return this.#restarted(cursor);
+  }
+
+  /** `#abandon` once the run's state was given up already. */
+  #restarted(cursor: Cursor): SliceResult {
+    this.#count("restarts", 1);
     const restarts = restartsOf(cursor);
     const next: RestartCursor | null = restarts > 0 ? { restarts } : null;
     return { done: false, cursor: next && encodeJson(next), runAfterMs: 0 };
@@ -251,6 +258,10 @@ class RepackSlice {
     return restartAfterFailures("repack", restartsOf(cursor), failure, () =>
       this.#release(cursor, cursor.rewrite?.packId),
     );
+  }
+
+  #sourcesLive(cursor: Cursor): boolean {
+    return cursor.sources.every((id) => this.git.registry.get(id)?.state === "live");
   }
 
   #release(cursor: Cursor, output: PackId | undefined): Promise<void> {

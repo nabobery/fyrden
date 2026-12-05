@@ -399,11 +399,20 @@ an ordinary failure, since the run only read too few packs; checking that
 reads each live pack's `.idx` once, then lists the live packs again and
 reads any a push published meanwhile. Collection skips an id that only the
 reflog names when no source pack holds it, rather than stop: a reflog
-entry may name an object lost before. A repository with more than 500 live
-packs (far past the default cap of 16), or one whose indexes cannot be read
-for the check, takes the ordinary retries instead. Damage read from packs
-that were replaced during the run (a detach, say) starts the run again. Other corruption, such as a corrupt
-zlib stream or an unreadable `.idx`, takes the ordinary retries. The failed
+entry may name an object lost before. For a missing object (a missing
+base included), a repository with more than 500 live packs (far past the
+default cap of 16), or one whose indexes cannot be read for the check,
+takes the ordinary retries instead; a `corrupt-source` entry needs no
+check and stops the job at any pack count. Damage read from packs that
+were replaced during the run (a detach, say) starts the run again. Before
+it stops, the job gives up the run's state, then looks again: if the
+run's packs were replaced meanwhile, or a pack a push published holds the
+missing object, the run starts again from nothing at once, its count of
+failed restarts kept and this restart not counted (if giving up the state
+failed, the job retries instead). That second look reads
+only the indexes of packs that went live after the first, so the two
+together read at most 500. Other corruption, such as a corrupt zlib
+stream or an unreadable `.idx`, takes the ordinary retries. The failed
 job's `last_error` begins `storage damaged:` and names the job, the phase,
 up to eight of the packs it read and the error. One error log line
 (`maintenance stopped: storage is damaged`) and a `git.maintenance` point

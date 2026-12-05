@@ -16,7 +16,7 @@ import { createLogger } from "@fyrden/adapters-cloudflare/obs";
 import { type Oid, oidFromHex, PackError, type PackId, PackWriteError } from "@fyrden/git-core";
 import { describe, expect, inject, it } from "vitest";
 import type { RepoDO } from "../src/do/RepoDO.js";
-import { damageFound, stopOnDamage } from "../src/git/maintenance/damage.js";
+import { CLEARED, damageFound, stopOnDamage } from "../src/git/maintenance/damage.js";
 import { maintenanceHandlers } from "../src/git/maintenance/handlers.js";
 import { MarkSession, markName } from "../src/git/maintenance/mark.js";
 import {
@@ -329,25 +329,119 @@ describe("a maintenance job that finds damaged storage", () => {
           .toArray();
       setState("superseded");
       const error = new PackWriteError("missing-base", `REF_DELTA base ${held} is not in the pack`);
-      expect(await damageFound(git, error)).toBe(true);
       const errors: string[] = [];
       const log = createLogger({ test: "maintenance.failures" }, (level, line) => {
         if (level === "error") errors.push(line);
       });
-      const site = { job: "repack", phase: "write", packs: [first] } as const;
+      const site = {
+        job: "repack",
+        phase: "write",
+        packs: [first],
+        unchanged: () => true,
+      } as const;
       // A push publishes the pack while the run's state is given up.
-      const raced = await stopOnDamage(git, log, site, error, async () => {
+      const racedProbe = new Set<string>();
+      expect(await damageFound(git, error, racedProbe)).toBe(true);
+      const raced = await stopOnDamage(git, log, site, error, racedProbe, async () => {
         setState("live");
       });
       setState("superseded");
-      const stopped = await stopOnDamage(git, log, site, error, async () => {});
+      const probe = new Set<string>();
+      expect(await damageFound(git, error, probe)).toBe(true);
+      const stopped = await stopOnDamage(git, log, site, error, probe, async () => {});
       return {
-        raced: raced === error,
+        raced: raced === CLEARED,
         stopped: stopped instanceof FinalJobError,
         errors: errors.length,
       };
     });
     expect(outcome).toEqual({ raced: true, stopped: true, errors: 1 });
+  });
+
+  it("does not stop maintenance when the run's packs were replaced during the cleanup", async () => {
+    const { stub, packIds } = await splitRepo();
+    const outcome = await inRepo(stub, async ({ git }) => {
+      const error = new PackWriteError("corrupt-source", "copied entry does not match its CRC32");
+      const log = createLogger({ test: "maintenance.failures" }, () => {});
+      let replaced = false;
+      const site = {
+        job: "repack",
+        phase: "write",
+        packs: packIds,
+        unchanged: () => !replaced,
+      } as const;
+      const raced = await stopOnDamage(git, log, site, error, new Set(), async () => {
+        replaced = true;
+      });
+      replaced = false;
+      const stopped = await stopOnDamage(git, log, site, error, new Set(), async () => {});
+      return { raced: raced === CLEARED, stopped: stopped instanceof FinalJobError };
+    });
+    expect(outcome).toEqual({ raced: true, stopped: true });
+  });
+
+  it("reads after the cleanup only the indexes of packs that went live since the first check", async () => {
+    const { stub } = await splitRepo();
+    let reads = 0;
+    await breakIndexReads(stub, () => {
+      reads++;
+      return undefined;
+    });
+    const outcome = await inRepo(stub, async ({ git }) => {
+      const error = missingBase();
+      const log = createLogger({ test: "maintenance.failures" }, () => {});
+      const site = { job: "repack", phase: "write", packs: [], unchanged: () => true } as const;
+      const probe = new Set<string>();
+      const confirmed = await damageFound(git, error, probe);
+      const first = reads;
+      const stopped = await stopOnDamage(git, log, site, error, probe, async () => {});
+      return { confirmed, first, again: reads - first, stopped: stopped instanceof FinalJobError };
+    });
+    expect(outcome).toEqual({ confirmed: true, first: 2, again: 0, stopped: true });
+  });
+
+  it("repack: a source replaced while the damage stop gives up the run starts it again, uncounted", async () => {
+    const { stub, packIds } = await splitRepo({ sliceObjects: 2 });
+    await queue(stub, "repack");
+    // The plan, then a write slice that saves a checkpoint.
+    expect((await slices(stub, "repack", 2)).at(-1)?.cursor).toBe(true);
+    await inRepo(stub, ({ git }) => {
+      const saved = JSON.parse(
+        new TextDecoder().decode(git.jobs.get("repack")?.cursor as Uint8Array),
+      ) as Record<string, unknown>;
+      git.context.storage.sql
+        .exec(
+          "UPDATE jobs SET cursor = ? WHERE job_id = 'repack'",
+          new TextEncoder().encode(JSON.stringify({ ...saved, restarts: 2 })),
+        )
+        .toArray();
+    });
+    await breakPackReads(
+      stub,
+      () => new PackWriteError("corrupt-source", "copied entry does not match its CRC32"),
+    );
+    let replaced = false;
+    await wrapBucket(stub, "delete", async (git, remove) => {
+      if (!replaced) {
+        replaced = true;
+        // A tail merge supersedes a source while the run's scratch objects are deleted.
+        git.context.storage.sql
+          .exec("UPDATE packs SET state = 'superseded' WHERE pack_id = ?", packIds[1] as string)
+          .toArray();
+      }
+      return remove();
+    });
+    const step = await slice(stub, "repack");
+    expect(replaced).toBe(true);
+    expect(step).toMatchObject({ state: "queued", attempts: 0, lastError: null, errors: [] });
+    expect(step.metrics).toContainEqual({
+      name: "git.maintenance",
+      tags: { job: "repack", what: "restarts" },
+      n: 1,
+    });
+    // No run to reopen: the next slice plans a new one, its count of failed restarts kept.
+    expect(await savedCursor(stub, "repack")).toEqual({ restarts: 2 });
+    expect(await inRepo(stub, ({ git }) => maintenanceStopped(git))).toBe(false);
   });
 
   it("collection: damage read from packs replaced under the run starts it again, not a stop", async () => {

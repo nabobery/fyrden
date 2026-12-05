@@ -7,7 +7,7 @@ import {
   oidFromBytes,
   type PackId,
 } from "@fyrden/git-core";
-import { damageFound, looksLikeDamage, stopOnDamage } from "./damage.js";
+import { CLEARED, type DamageProbe, damageFound, looksLikeDamage, stopOnDamage } from "./damage.js";
 import { type GcSwapPlan, gcSwap } from "./gc-swap.js";
 import { sourceUnits, splitsUnitsWhole } from "./gc-units.js";
 import { newRunId } from "./ids.js";
@@ -216,21 +216,27 @@ class GcSlice {
       if (cursor && looksLikeDamage(error) && !this.#viewUnchanged(cursor))
         return this.#restart(cursor);
       // A reachable object missing included: an incomplete mark must never decide what is garbage.
-      if (await damageFound(this.git, error))
-        throw await stopOnDamage(
-          this.git,
-          this.log,
-          {
-            job: "gc",
-            phase: cursor?.phase ?? "snapshot",
-            packs: cursor?.sources.map((s) => s.id) ?? [],
-          },
-          error,
-          async () => {
-            if (cursor) await this.#cleanup(cursor);
-          },
-        );
-      throw error;
+      const probe: DamageProbe = new Set();
+      if (!(await damageFound(this.git, error, probe))) throw error;
+      const stop = await stopOnDamage(
+        this.git,
+        this.log,
+        {
+          job: "gc",
+          phase: cursor?.phase ?? "snapshot",
+          packs: cursor?.sources.map((s) => s.id) ?? [],
+          unchanged: () => !cursor || this.#viewUnchanged(cursor),
+        },
+        error,
+        probe,
+        async () => {
+          if (cursor) await this.#cleanup(cursor);
+        },
+      );
+      if (stop !== CLEARED) throw stop;
+      // The snapshot's own catch gave up what it wrote; it saved no checkpoint to lose.
+      if (!cursor) throw error;
+      return this.#restarted(cursor);
     }
   }
 
@@ -634,8 +640,13 @@ class GcSlice {
 
   /** Starts the run again at once after a changed plan, keeping its count of failed restarts. */
   async #restart(cursor: GcCursor): Promise<SliceResult> {
-    this.git.context.metrics.count("git.maintenance", { job: "gc", what: "restarts" }, 1);
     await this.#cleanup(cursor);
+    return this.#restarted(cursor);
+  }
+
+  /** `#restart` once the run's state was given up already. */
+  #restarted(cursor: GcCursor): SliceResult {
+    this.git.context.metrics.count("git.maintenance", { job: "gc", what: "restarts" }, 1);
     const restarts = restartsOf(cursor);
     const next: RestartCursor | null = restarts > 0 ? { restarts } : null;
     return { done: false, cursor: next && encodeJson(next), runAfterMs: 0 };

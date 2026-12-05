@@ -7,7 +7,7 @@ import {
 } from "@fyrden/adapters-cloudflare/git";
 import type { Logger } from "@fyrden/adapters-cloudflare/obs";
 import type { BlockCache, PackId } from "@fyrden/git-core";
-import { damageFound, stopOnDamage } from "./damage.js";
+import { CLEARED, type DamageProbe, damageFound, stopOnDamage } from "./damage.js";
 import { newRunId } from "./ids.js";
 import { MarkSession, markName } from "./mark.js";
 import type { MaintenancePolicy } from "./policy.js";
@@ -53,18 +53,30 @@ export function reachabilityHandler(
       } catch (error) {
         const cursor = decodeJson<Cursor>(job.cursor);
         // A source replaced under the run: the next slice starts it again from the new packs.
-        const live = git.registry.liveForFetch().map((p) => p.packId);
-        if (cursor && !cursor.sources.every((id) => live.includes(id))) throw error;
-        if (!(await damageFound(git, error))) throw error;
-        throw await stopOnDamage(
+        const sourcesLive = () => {
+          const live = new Set(git.registry.liveForFetch().map((p) => p.packId));
+          return !cursor || cursor.sources.every((id) => live.has(id));
+        };
+        if (!sourcesLive()) throw error;
+        const probe: DamageProbe = new Set();
+        if (!(await damageFound(git, error, probe))) throw error;
+        const stop = await stopOnDamage(
           git,
           log,
-          { job: "reachability", phase: "mark", packs: cursor?.sources ?? [] },
+          {
+            job: "reachability",
+            phase: "mark",
+            packs: cursor?.sources ?? [],
+            unchanged: sourcesLive,
+          },
           error,
+          probe,
           async () => {
             if (cursor) await deleteRunScratch(git, cursor.runId, cursor.networkId);
           },
         );
+        if (stop !== CLEARED) throw stop;
+        return startOver(git, restartsOf(cursor));
       }
     },
   };
