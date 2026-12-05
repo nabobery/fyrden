@@ -114,8 +114,11 @@ interface Location {
  * pack's existence summary before its `.idx`. Random reads go through the
  * block cache to the pack store; `walk` reads many objects in pack order
  * with large sequential ranges. Deltas (OFS and REF) are resolved through a
- * per-operation delta-base cache; REF_DELTA bases are found by oid across
- * the whole view, so a thin pack and its completion pack read as one.
+ * per-operation delta-base cache; a REF_DELTA base is found by oid in the
+ * delta's own pack, then in the other packs of its unit, then across the
+ * view. A thin pack and its completion pack thus read as one, on the
+ * unit's own copy of each base: a newer pack may hold the same base as a
+ * delta, which would make the thin pack's chains longer than git made them.
  *
  * Authorization: the reader has no call that takes a pack id or a block
  * index. It reads only the packs of the view it was opened with, and keys
@@ -138,10 +141,18 @@ export class ObjectReader {
   readonly #reservation: MemoryReservation;
   readonly #strictCache: boolean;
   readonly #work: ReaderWork | undefined;
+  /** By view index: the pack, then the other packs of its unit in view order. */
+  readonly #unitOf: readonly (readonly number[])[];
   /** Where `prefetch` found objects, by hex oid (undefined: in no pack of the view). */
   readonly #located = new Map<string, Location | undefined>();
   /** Where other lookups found objects, by hex oid, oldest first; at most `RECENT_LOCATIONS`. */
   readonly #recent = new Map<string, Location | undefined>();
+  /**
+   * Where REF_DELTA bases were found in their delta's unit, by delta pack
+   * index and hex oid (undefined: not in the unit), oldest first; at most
+   * `RECENT_LOCATIONS`. Kept apart from `#recent`, which follows the view.
+   */
+  readonly #recentInUnit = new Map<string, Location | undefined>();
   #released = false;
   /** Bytes built so far (see `ReaderLimits.maxBuiltBytes`). */
   #built = 0;
@@ -161,6 +172,7 @@ export class ObjectReader {
     this.#reservation = reservation;
     this.#strictCache = options.strictDeltaCache ?? false;
     this.#work = options.work;
+    this.#unitOf = unitOf(options.view);
     this.#blocks = new BlockReader(
       options.view.scope,
       options.packStore,
@@ -192,6 +204,7 @@ export class ObjectReader {
     this.#cache.clear();
     this.#located.clear();
     this.#recent.clear();
+    this.#recentInUnit.clear();
     this.#reservation.release();
   }
 
@@ -475,7 +488,7 @@ export class ObjectReader {
     }
   }
 
-  /** Where a delta's base is: in the same pack (OFS), or by oid in the view, same pack first (REF). */
+  /** Where a delta's base is: in the same pack (OFS), or by oid (REF, see `#locate`). */
   async #baseOf(at: Location, header: EntryHeader): Promise<Location> {
     if (header.kind === "ofs-delta") return { pack: at.pack, offset: header.baseOffset };
     if (header.kind !== "ref-delta") throw new Error("not a delta");
@@ -491,31 +504,38 @@ export class ObjectReader {
   }
 
   /**
-   * The first pack of the view holding `oid` (trying `prefer` first), or
-   * undefined. Remembered for the reader's later lookups of the same oid.
+   * Where `oid` is, or undefined: in the first pack of the view holding it,
+   * except that a REF_DELTA base (`prefer`, the delta's pack) is first
+   * looked for in the delta's own pack unit. Remembered for the reader's
+   * later lookups of the same oid.
    */
   async #locate(oid: Uint8Array, prefer?: number): Promise<Location | undefined> {
     if (oid.length !== OID_BYTES) throw new RangeError(`an oid has ${OID_BYTES} bytes`);
     const { packs } = this.#view;
-    // A delta's base is looked for in the delta's own pack first, whatever
-    // `prefetch` found: another pack's copy may be a longer delta chain.
+    const hex = oidHex(oid);
+    // The unit's own copy, whatever `prefetch` or an earlier lookup found:
+    // another pack's copy may be a longer delta chain.
+    const unit = prefer === undefined ? [] : (this.#unitOf[prefer] ?? [prefer]);
     if (prefer !== undefined) {
-      const found = await this.#lookupIn(prefer, oid);
+      const key = `${prefer}:${hex}`;
+      let found: Location | undefined;
+      if (this.#recentInUnit.has(key)) found = this.#recentInUnit.get(key);
+      else {
+        for (let k = 0; k < unit.length && !found; k++) {
+          found = await this.#lookupIn(unit[k] as number, oid);
+        }
+        remember(this.#recentInUnit, key, found);
+      }
       if (found) return found;
     }
-    const hex = oidHex(oid);
     if (this.#located.has(hex)) return this.#located.get(hex);
     if (this.#recent.has(hex)) return this.#recent.get(hex);
     let found: Location | undefined;
     for (let index = 0; index < packs.length && !found; index++) {
-      if (index !== prefer) found = await this.#lookupIn(index, oid);
+      if (!unit.includes(index)) found = await this.#lookupIn(index, oid);
     }
     // A header read then a body read (or `has` then a read) look the object up once.
-    if (this.#recent.size >= RECENT_LOCATIONS) {
-      const oldest = this.#recent.keys().next();
-      if (!oldest.done) this.#recent.delete(oldest.value);
-    }
-    this.#recent.set(hex, found);
+    remember(this.#recent, hex, found);
     return found;
   }
 
@@ -548,6 +568,26 @@ function oidHex(oid: Uint8Array): string {
   let hex = "";
   for (const byte of oid) hex += byte.toString(16).padStart(2, "0");
   return hex;
+}
+
+function unitOf(view: RepoView): number[][] {
+  const units = new Map<string, number[]>();
+  view.packs.forEach((pack, index) => {
+    if (pack.unitId === undefined) return;
+    units.set(pack.unitId, [...(units.get(pack.unitId) ?? []), index]);
+  });
+  return view.packs.map((pack, index) => [
+    index,
+    ...(pack.unitId === undefined ? [] : (units.get(pack.unitId) ?? [])).filter((i) => i !== index),
+  ]);
+}
+
+function remember(memo: Map<string, Location | undefined>, key: string, at: Location | undefined) {
+  if (memo.size >= RECENT_LOCATIONS) {
+    const oldest = memo.keys().next();
+    if (!oldest.done) memo.delete(oldest.value);
+  }
+  memo.set(key, at);
 }
 
 function tooDeep(limits: ReaderLimits, offset: number): PackError {

@@ -143,6 +143,7 @@ export function liveView(
       bytes,
       idx: cachedIdx(git, { ...pack, bytes }, onRead),
       ...(borrowed.has(pack.packId) ? { shared: true } : {}),
+      ...(pack.unitId === null ? {} : { unitId: pack.unitId }),
     });
   }
   return { scope: git.networkId(), packs };
