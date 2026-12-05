@@ -28,6 +28,7 @@ import {
   deleteRunScratch,
   discardOutput,
   encodeJson,
+  scratchRun,
   swapped,
 } from "./storage.js";
 import { liveCapUnits } from "./tail-merge.js";
@@ -141,7 +142,7 @@ class RepackSlice {
         {
           git: this.git,
           policy: this.policy,
-          runId: cursor.runId,
+          run: scratchRun(this.git, cursor),
           holder: REPACK_JOB_ID,
           counter: this.#counter,
           ...(this.blocks ? { blocks: this.blocks } : {}),

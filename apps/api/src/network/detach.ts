@@ -32,6 +32,7 @@ import {
   getScratch,
   LoadedPacks,
   putScratch,
+  type ScratchRun,
 } from "../git/maintenance/storage.js";
 
 /*
@@ -253,11 +254,16 @@ class DetachSlice {
     this.deadline = git.context.now() + this.policy.sliceMs;
   }
 
+  /** A detach's scratch is under the repository's network (the new one: no other detach begins meanwhile). */
+  #run(runId: string): ScratchRun {
+    return { runId, networkId: this.git.networkId() };
+  }
+
   #context(runId: string) {
     return {
       git: this.git,
       policy: this.policy,
-      runId,
+      run: this.#run(runId),
       counter: this.counter,
       ...(this.blocks ? { blocks: this.blocks } : {}),
       deadline: this.deadline,
@@ -387,8 +393,14 @@ class DetachSlice {
         throw new Error(
           `detach would rewrite packs of ${rewritten} objects, over the limit of ${this.policy.maxRewriteObjects}`,
         );
-      await putScratch(git, cursor.runId, BITS, encodeBitSets(session.bits), this.counter);
-      await putScratch(git, cursor.runId, KEEP, encodeBitSets(keep), this.counter);
+      await putScratch(
+        git,
+        this.#run(cursor.runId),
+        BITS,
+        encodeBitSets(session.bits),
+        this.counter,
+      );
+      await putScratch(git, this.#run(cursor.runId), KEEP, encodeBitSets(keep), this.counter);
       return this.#next({ ...next, sources, phase: kept > 0 ? "write" : "verify" });
     } finally {
       session.release();
@@ -434,7 +446,7 @@ class DetachSlice {
     if (!this.#readable(cursor)) return this.#restartRound(cursor);
     const old = cursor.sources.map((s, i) => ({ s, i })).filter(({ s }) => s.old);
     const keep = decodeBitSets(
-      await getScratch(git, cursor.runId, KEEP, this.counter),
+      await getScratch(git, this.#run(cursor.runId), KEEP, this.counter),
       cursor.sources.map((s) => s.count),
     );
     const outcome = await rewriteSlice(
@@ -486,7 +498,8 @@ class DetachSlice {
       const inSources = await this.#heldInSources(cursor);
       roots = [...own, ...inSources];
       held = inSources.length;
-      if (held > 0) await putScratch(git, cursor.runId, HELD, concatOids(inSources), this.counter);
+      if (held > 0)
+        await putScratch(git, this.#run(cursor.runId), HELD, concatOids(inSources), this.counter);
     }
     const prune: DetachCursor = { ...cursor, phase: "prune", after: undefined, drops: 0, held };
     if (check === 0 && roots.length === 0) return this.#next(prune);
@@ -558,7 +571,13 @@ class DetachSlice {
     let drops = cursor.drops ?? 0;
     if (drop.length > 0) {
       drops++;
-      await putScratch(git, cursor.runId, markName(DROP, drops), concatOids(drop), this.counter);
+      await putScratch(
+        git,
+        this.#run(cursor.runId),
+        markName(DROP, drops),
+        concatOids(drop),
+        this.counter,
+      );
     }
     return this.#next(
       done
@@ -585,7 +604,12 @@ class DetachSlice {
         return { done: false, cursor: encodeJson(cursor), runAfterMs: BUSY_RETRY_MS };
       const dropCommits: ArrayBuffer[] = [];
       for (let n = 1; n <= (cursor.drops ?? 0); n++) {
-        const bytes = await getScratch(git, cursor.runId, markName(DROP, n), this.counter);
+        const bytes = await getScratch(
+          git,
+          this.#run(cursor.runId),
+          markName(DROP, n),
+          this.counter,
+        );
         for (let at = 0; at + OID_BYTES <= bytes.length; at += OID_BYTES)
           dropCommits.push(bytes.slice(at, at + OID_BYTES).buffer);
       }
@@ -721,7 +745,7 @@ class DetachSlice {
     if (!roots) return { any: () => false, release: () => {} };
     const verified = new Set<string>();
     if (cursor.held) {
-      const bytes = await getScratch(git, cursor.runId, HELD, this.counter);
+      const bytes = await getScratch(git, this.#run(cursor.runId), HELD, this.counter);
       for (let at = 0; at + OID_BYTES <= bytes.length; at += OID_BYTES)
         verified.add(bytesHex(bytes.subarray(at, at + OID_BYTES)));
     }

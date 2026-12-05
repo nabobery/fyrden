@@ -228,7 +228,7 @@ async function rewrite(
   const context = {
     git,
     policy: testPolicy({ sliceObjects }),
-    runId,
+    run: { runId, networkId: git.networkId() },
     holder: "test",
     counter: { calls: 0 },
     deadline: Number.POSITIVE_INFINITY,
@@ -272,11 +272,13 @@ describe("maintenance rewrite delta chains", () => {
         if (slice !== 1) return;
         // Turn the saved compaction checkpoint into a version this release refuses.
         const name = `rw-${state.packId.toLowerCase()}-${state.seq}`;
-        const saved = await getScratch(git, runId, name, { calls: 0 });
+        const saved = await getScratch(git, { runId, networkId: git.networkId() }, name, {
+          calls: 0,
+        });
         const at = 4 + new DataView(saved.buffer, saved.byteOffset).getUint32(0);
         const changed = new Uint8Array(saved);
         changed[at + 4] = 0xee;
-        await putScratch(git, runId, name, changed, { calls: 0 });
+        await putScratch(git, { runId, networkId: git.networkId() }, name, changed, { calls: 0 });
         refused = state.packId;
       });
       return {
@@ -299,7 +301,7 @@ describe("maintenance rewrite delta chains", () => {
       const context = {
         git,
         policy: testPolicy({ sliceObjects: 10 }),
-        runId: newRunId(git),
+        run: { runId: newRunId(git), networkId: git.networkId() },
         holder: "test",
         counter: { calls: 0 },
         deadline: Number.POSITIVE_INFINITY,
@@ -406,7 +408,12 @@ describe("a rewrite's saved plan", () => {
             if (slice !== 0) return;
             planned = state.packId;
             savedAfterFirstSlice =
-              (await findScratch(git, runId, planName(state.packId), { calls: 0 })) !== undefined;
+              (await findScratch(
+                git,
+                { runId, networkId: git.networkId() },
+                planName(state.packId),
+                { calls: 0 },
+              )) !== undefined;
           }),
         ),
       );
@@ -418,7 +425,12 @@ describe("a rewrite's saved plan", () => {
         savedAfterFirstSlice,
         samePack: done.packId === planned,
         planLeft:
-          (await findScratch(git, done.runId, planName(done.packId), { calls: 0 })) !== undefined,
+          (await findScratch(
+            git,
+            { runId: done.runId, networkId: git.networkId() },
+            planName(done.packId),
+            { calls: 0 },
+          )) !== undefined,
         read: await readCold(git, done.packId),
       };
     });
@@ -447,9 +459,13 @@ describe("a rewrite's saved plan", () => {
           if (slice === 0) {
             planned = state.packId;
             // As when the output began in the previous release: its checkpoint has no plan.
-            await git.bucket.delete(scratchKeyOf(git, runId, name));
+            await git.bucket.delete(scratchKeyOf({ runId, networkId: git.networkId() }, name));
           } else {
-            planFound.push((await findScratch(git, runId, name, { calls: 0 })) !== undefined);
+            planFound.push(
+              (await findScratch(git, { runId, networkId: git.networkId() }, name, {
+                calls: 0,
+              })) !== undefined,
+            );
           }
         }),
       );
@@ -478,9 +494,11 @@ describe("a rewrite's saved plan", () => {
         if (slice !== 1) return;
         // Damage the saved plan.
         const name = planName(state.packId);
-        const changed = new Uint8Array(await getScratch(git, runId, name, { calls: 0 }));
+        const changed = new Uint8Array(
+          await getScratch(git, { runId, networkId: git.networkId() }, name, { calls: 0 }),
+        );
         changed[7 + 26 + 7] = (changed[7 + 26 + 7] as number) ^ 1;
-        await putScratch(git, runId, name, changed, { calls: 0 });
+        await putScratch(git, { runId, networkId: git.networkId() }, name, changed, { calls: 0 });
         refused = state.packId;
         refusedRunId = runId;
       });
@@ -489,7 +507,12 @@ describe("a rewrite's saved plan", () => {
         restarted: refused !== undefined && done.packId !== refused,
         refusedPlanLeft:
           refused !== undefined &&
-          (await findScratch(git, refusedRunId, planName(refused), { calls: 0 })) !== undefined,
+          (await findScratch(
+            git,
+            { runId: refusedRunId, networkId: git.networkId() },
+            planName(refused),
+            { calls: 0 },
+          )) !== undefined,
         read: await readCold(git, done.packId),
       };
     });
@@ -550,11 +573,11 @@ async function withFailingAborts<R>(git: RepoGitStorage, run: () => Promise<R>) 
 /** Makes the saved checkpoint of `state` one this release refuses (another version). */
 async function refuseCheckpoint(git: RepoGitStorage, runId: string, state: RewriteState) {
   const name = `rw-${state.packId.toLowerCase()}-${state.seq}`;
-  const saved = await getScratch(git, runId, name, { calls: 0 });
+  const saved = await getScratch(git, { runId, networkId: git.networkId() }, name, { calls: 0 });
   const at = 4 + new DataView(saved.buffer, saved.byteOffset).getUint32(0);
   const changed = new Uint8Array(saved);
   changed[at + 4] = 0xee;
-  await putScratch(git, runId, name, changed, { calls: 0 });
+  await putScratch(git, { runId, networkId: git.networkId() }, name, changed, { calls: 0 });
 }
 
 const log = createLogger({ test: "chain-depth" });

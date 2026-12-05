@@ -32,6 +32,7 @@ import {
   encodeJson,
   getScratch,
   putScratch,
+  scratchRun,
   swapped,
 } from "./storage.js";
 
@@ -240,11 +241,11 @@ class GcSlice {
     }
   }
 
-  #context(runId: string) {
+  #context(cursor: GcCursor) {
     return {
       git: this.git,
       policy: this.policy,
-      runId,
+      run: scratchRun(this.git, cursor),
       counter: this.counter,
       ...(this.blocks ? { blocks: this.blocks } : {}),
       deadline: this.deadline,
@@ -273,7 +274,7 @@ class GcSlice {
         | number
         | null) ?? 0;
     const runId = newRunId(git);
-    // Before any write: a detach that begins during one moves later writes to its new network.
+    // Before any write: every scratch object of the run goes under the network it began in.
     const networkId = git.networkId();
     const roots = new Map<string, Uint8Array>();
     for (const oid of reflog) roots.set(Array.from(oid).join(","), oid);
@@ -300,7 +301,8 @@ class GcSlice {
       at += 20;
     }
     try {
-      if (roots.size > 0) await putScratch(git, runId, REFLOG_ROOTS, packed, this.counter);
+      if (roots.size > 0)
+        await putScratch(git, { runId, networkId }, REFLOG_ROOTS, packed, this.counter);
       if (held.size > 0) {
         const heldPacked = new Uint8Array(held.size * 20);
         let h = 0;
@@ -308,7 +310,7 @@ class GcSlice {
           heldPacked.set(oid, h);
           h += 20;
         }
-        await putScratch(git, runId, HELD_ROOTS, heldPacked, this.counter);
+        await putScratch(git, { runId, networkId }, HELD_ROOTS, heldPacked, this.counter);
       }
       // Sources: live packs ('live' > 'garbage', so first), then garbage packs, each oldest first.
       const cursor: GcCursor = {
@@ -343,7 +345,7 @@ class GcSlice {
     const { git } = this;
     if (!this.#sourcesReadable(cursor)) return this.#restart(cursor);
     const session = await MarkSession.open(
-      this.#context(cursor.runId),
+      this.#context(cursor),
       cursor.sources.map((s) => s.id),
       { outside: "error", ...(cursor.seq > 0 ? { from: markName(MARK, cursor.seq) } : {}) },
     );
@@ -358,10 +360,16 @@ class GcSlice {
           return this.#next(next);
         }
         if (phase === "mark-all") break;
-        await putScratch(git, cursor.runId, REFS_BITS, encodeBitSets(session.bits), this.counter);
+        await putScratch(
+          git,
+          scratchRun(git, cursor),
+          REFS_BITS,
+          encodeBitSets(session.bits),
+          this.counter,
+        );
         phase = "mark-all";
         if (cursor.reflogRoots > 0) {
-          const packed = await getScratch(git, cursor.runId, REFLOG_ROOTS, this.counter);
+          const packed = await getScratch(git, scratchRun(git, cursor), REFLOG_ROOTS, this.counter);
           const named = new Set(this.roots().map((oid) => oid.join(",")));
           const oids: Oid[] = [];
           for (let at = 0; at < packed.length; at += 20) {
@@ -373,7 +381,7 @@ class GcSlice {
           session.mark.push(oids);
         }
         if ((cursor.heldRoots ?? 0) > 0) {
-          const packed = await getScratch(git, cursor.runId, HELD_ROOTS, this.counter);
+          const packed = await getScratch(git, scratchRun(git, cursor), HELD_ROOTS, this.counter);
           const oids: Oid[] = [];
           for (let at = 0; at < packed.length; at += 20) {
             const oid = oidFromBytes(packed, at);
@@ -384,7 +392,13 @@ class GcSlice {
           session.mark.push(oids);
         }
       }
-      await putScratch(git, cursor.runId, ALL_BITS, encodeBitSets(session.bits), this.counter);
+      await putScratch(
+        git,
+        scratchRun(git, cursor),
+        ALL_BITS,
+        encodeBitSets(session.bits),
+        this.counter,
+      );
       // The final mark is kept too: the swap's catch-up walk continues it.
       const next: GcCursor = { ...cursor, phase: "mark-all", seq: cursor.seq + 1 };
       await session.save(markName(MARK, next.seq));
@@ -487,13 +501,16 @@ class GcSlice {
     const { git } = this;
     if (!this.#sourcesReadable(cursor)) return this.#restart(cursor);
     const sizes = cursor.sources.map((s) => s.count);
-    const bits = decodeBitSets(await getScratch(git, cursor.runId, ALL_BITS, this.counter), sizes);
+    const bits = decodeBitSets(
+      await getScratch(git, scratchRun(git, cursor), ALL_BITS, this.counter),
+      sizes,
+    );
     if (!this.#keepsUnitsWhole(cursor, bits)) return this.#restart(cursor);
     const garbage = cursor.phase === "write-garbage";
     const indexes = (garbage ? cursor.splitSources : cursor.gcSources) ?? [];
     const state = garbage ? cursor.garbageRewrite : cursor.gcRewrite;
     const outcome = await rewriteSlice(
-      { ...this.#context(cursor.runId), holder: GC_JOB_ID },
+      { ...this.#context(cursor), holder: GC_JOB_ID },
       {
         kind: garbage ? "garbage" : "gc",
         sources: indexes.map((i) => (cursor.sources[i] as GcCursor["sources"][number]).id),
@@ -535,7 +552,7 @@ class GcSlice {
     if ((cursor.splitSources ?? []).length > 0) {
       const sizes = cursor.sources.map((s) => s.count);
       const bits = decodeBitSets(
-        await getScratch(git, cursor.runId, ALL_BITS, this.counter),
+        await getScratch(git, scratchRun(git, cursor), ALL_BITS, this.counter),
         sizes,
       );
       if (!this.#keepsUnitsWhole(cursor, bits)) return this.#restart(cursor);
@@ -548,7 +565,7 @@ class GcSlice {
       nextMark: markName(MARK, cursor.seq + 1),
       record: () => git.jobs.checkpoint(job, encodeJson({ ...cursor, swapped: true })),
     };
-    const result = await gcSwap(this.#context(cursor.runId), plan, this.log, this.hooks);
+    const result = await gcSwap(this.#context(cursor), plan, this.log, this.hooks);
     switch (result.kind) {
       case "busy":
       case "waiting":
