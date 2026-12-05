@@ -7,6 +7,7 @@
 // run one at a time, explicitly; nothing waits on an alarm.
 import {
   DEFAULT_JOB_POLICY,
+  FinalJobError,
   newUlid,
   packObjectKey,
   type RepoGitStorage,
@@ -15,7 +16,7 @@ import { createLogger } from "@fyrden/adapters-cloudflare/obs";
 import { type Oid, oidFromHex, PackError, type PackId, PackWriteError } from "@fyrden/git-core";
 import { describe, expect, inject, it } from "vitest";
 import type { RepoDO } from "../src/do/RepoDO.js";
-import { damageFound } from "../src/git/maintenance/damage.js";
+import { damageFound, stopOnDamage } from "../src/git/maintenance/damage.js";
 import { maintenanceHandlers } from "../src/git/maintenance/handlers.js";
 import { MarkSession, markName } from "../src/git/maintenance/mark.js";
 import {
@@ -314,6 +315,39 @@ describe("a maintenance job that finds damaged storage", () => {
     });
     expect(published).toBe(true);
     expect(damaged).toBe(false);
+  });
+
+  it("does not stop maintenance when a pack holding the object goes live during the cleanup", async () => {
+    const { stub, packIds } = await splitRepo();
+    const [first, second] = packIds as [PackId, PackId];
+    const outcome = await inRepo(stub, async ({ git }) => {
+      const only = minus(await objectsOf(git, second), await objectsOf(git, first));
+      const held = only[0] as string;
+      const setState = (state: string) =>
+        git.context.storage.sql
+          .exec("UPDATE packs SET state = ? WHERE pack_id = ?", state, second)
+          .toArray();
+      setState("superseded");
+      const error = new PackWriteError("missing-base", `REF_DELTA base ${held} is not in the pack`);
+      expect(await damageFound(git, error)).toBe(true);
+      const errors: string[] = [];
+      const log = createLogger({ test: "maintenance.failures" }, (level, line) => {
+        if (level === "error") errors.push(line);
+      });
+      const site = { job: "repack", phase: "write", packs: [first] } as const;
+      // A push publishes the pack while the run's state is given up.
+      const raced = await stopOnDamage(git, log, site, error, async () => {
+        setState("live");
+      });
+      setState("superseded");
+      const stopped = await stopOnDamage(git, log, site, error, async () => {});
+      return {
+        raced: raced === error,
+        stopped: stopped instanceof FinalJobError,
+        errors: errors.length,
+      };
+    });
+    expect(outcome).toEqual({ raced: true, stopped: true, errors: 1 });
   });
 
   it("collection: damage read from packs replaced under the run starts it again, not a stop", async () => {

@@ -85,9 +85,11 @@ export interface DamageSite {
 const SHOWN_PACKS = 8;
 
 /**
- * Logs and counts the damage, runs `cleanup` (what the run holds: leases,
- * outputs, scratch objects; its failure is logged, never in place of the
- * damage), and returns the error that ends the job.
+ * Runs `cleanup` (what the run holds: leases, outputs, scratch objects; its
+ * failure is logged, never in place of the damage), then looks at the live
+ * packs again: a push may have published the object meanwhile. Still
+ * damaged, it logs and counts the damage and returns the error that ends
+ * the job; otherwise `error` itself, an ordinary failure the job retries.
  */
 export async function stopOnDamage(
   git: RepoGitStorage,
@@ -95,8 +97,24 @@ export async function stopOnDamage(
   site: DamageSite,
   error: unknown,
   cleanup: () => Promise<void>,
-): Promise<FinalJobError> {
+): Promise<unknown> {
+  try {
+    await cleanup();
+  } catch (cleanupError) {
+    log.warn("maintenance cleanup failed after damage was found", {
+      job: site.job,
+      error: cleanupError,
+    });
+  }
   const message = error instanceof Error ? error.message : String(error);
+  if (!(await damageFound(git, error))) {
+    log.warn("maintenance damage not confirmed after cleanup: a live pack now holds the object", {
+      job: site.job,
+      phase: site.phase,
+      error: message,
+    });
+    return error;
+  }
   const packs = site.packs.slice(0, SHOWN_PACKS).join(", ");
   const more =
     site.packs.length > SHOWN_PACKS ? ` and ${site.packs.length - SHOWN_PACKS} more` : "";
@@ -108,14 +126,6 @@ export async function stopOnDamage(
     error: message,
   });
   git.context.metrics.count("git.maintenance", { job: site.job, what: "damaged" }, 1);
-  try {
-    await cleanup();
-  } catch (cleanupError) {
-    log.warn("maintenance cleanup failed after damage was found", {
-      job: site.job,
-      error: cleanupError,
-    });
-  }
   return new FinalJobError(
     `${DAMAGED}: ${site.job} ${site.phase}, reading packs ${packs}${more}: ${message}`,
   );
