@@ -13,7 +13,10 @@ import {
 const MiB = 1024 * 1024;
 let next = 0;
 
-function unit(bytes: number, options: { packs?: number; leased?: boolean } = {}): CapUnit {
+function unit(
+  bytes: number,
+  options: { packs?: number; leased?: boolean; withBorrowed?: boolean } = {},
+): CapUnit {
   const n = next++;
   return {
     id: `u${n}`,
@@ -22,6 +25,7 @@ function unit(bytes: number, options: { packs?: number; leased?: boolean } = {})
     objects: Math.ceil(bytes / 100),
     createdAt: n,
     leased: options.leased ?? false,
+    withBorrowed: options.withBorrowed ?? false,
   };
 }
 
@@ -60,6 +64,25 @@ describe("pack-count cap: tail selection", () => {
 
     const allLeased = Array.from({ length: 16 }, () => unit(10, { leased: true }));
     expect(selectTailMerge(allLeased, unit(10), policy())).toEqual({
+      kind: "over-budget",
+      reason: "leased",
+    });
+  });
+
+  it("counts a unit that has a borrowed pack but never merges it, and does not call it leased", () => {
+    const kept = Array.from({ length: 15 }, () => unit(10, { withBorrowed: true }));
+    const free = unit(5000);
+    const selection = selectTailMerge([...kept, free], unit(10), policy());
+    expect(selection).toMatchObject({ kind: "merge", withIncoming: true, livePacksAfter: 16 });
+    if (selection.kind === "merge") expect(selection.units.map((u) => u.id)).toEqual([free.id]);
+
+    const allKept = Array.from({ length: 16 }, () => unit(10, { withBorrowed: true }));
+    expect(selectTailMerge(allKept, unit(10), policy())).toEqual({
+      kind: "over-budget",
+      reason: "budget",
+    });
+    const keptAndLeased = [...allKept.slice(1), unit(10, { leased: true })];
+    expect(selectTailMerge(keptAndLeased, unit(10), policy())).toEqual({
       kind: "over-budget",
       reason: "leased",
     });

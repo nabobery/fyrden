@@ -17,13 +17,14 @@ const fixtures = inject("fetchFixtures");
 const hex = (bytes: Uint8Array) =>
   Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 
-const unit = (id: string, objects: number): CapUnit => ({
+const unit = (id: string, objects: number, withBorrowed = false): CapUnit => ({
   id,
   packIds: [id as PackId],
   bytes: objects * 100,
   objects,
   createdAt: 0,
   leased: false,
+  withBorrowed,
 });
 
 /** The live compacted pack's bytes, its stored `.idx`, and the `.idx` the parser writes for those bytes. */
@@ -93,6 +94,22 @@ describe("geometric repack selection (git repack --geometric)", () => {
     ]);
     expect(selectGeometricRepack([unit("a", 5), unit("b", 5)], 2, 5)).toEqual([]);
     expect(selectGeometricRepack([], 2, 10)).toEqual([]);
+  });
+
+  it("never takes a unit that has a borrowed pack", () => {
+    const ids = (units: CapUnit[]) => units.map((u) => u.id);
+    expect(
+      ids(
+        selectGeometricRepack(
+          [unit("a", 1, true), unit("b", 1), unit("c", 1), unit("d", 100)],
+          2,
+          1e6,
+        ),
+      ),
+    ).toEqual(["b", "c"]);
+    expect(
+      selectGeometricRepack([unit("a", 1, true), unit("b", 1), unit("d", 100)], 2, 1e6),
+    ).toEqual([]);
   });
 });
 
