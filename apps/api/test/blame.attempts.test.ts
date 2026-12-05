@@ -4,7 +4,7 @@
 // then one step, then refuses the step as step_lost; and a run that dies
 // even then is kept lost, so it isn't started again only to die the same way.
 import { createClockBlockCache } from "@fyrden/adapters-cloudflare";
-import { describe, expect, inject, it, vi } from "vitest";
+import { describe, expect, inject, it } from "vitest";
 import type { RepoDO } from "../src/do/RepoDO.js";
 import {
   type BlameAnswer,
@@ -17,6 +17,7 @@ import { BlameRuns } from "../src/do/repo/blame-runs.js";
 import { postPush, pushTarget } from "./helpers/push.js";
 import { pushBody, ZERO } from "./helpers/push-fixtures.js";
 import { inRepo } from "./helpers/repo-git.js";
+import { logs } from "./setup/log-capture.js";
 
 const fx = inject("blameFixtures");
 
@@ -237,7 +238,6 @@ describe("blame after slices die", () => {
 
   it("keeps a run lost after three, without reading its checkpoint, and starts no new run for it", async () => {
     const { stub, repoId } = await pushed();
-    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
     const seen = await inRepo(stub, async (repo) => {
       const before = await partway(repo, repoId);
       const runs = new BlameRuns(repo.git.context.storage);
@@ -271,8 +271,6 @@ describe("blame after slices die", () => {
         before,
       };
     });
-    const logged = errors.mock.calls.map((c) => String(c[0]));
-    errors.mockRestore();
     expect(seen.fourth).toEqual({ status: 422, code: "work_limit", retryAfter: undefined });
     expect(seen.fifth).toEqual(seen.fourth);
     expect(seen.gets).toEqual([]);
@@ -282,7 +280,14 @@ describe("blame after slices die", () => {
       checkpoint_key: null,
     });
     expect(seen.all).toBe(1);
-    expect(logged.some((line) => line.includes("blame run lost"))).toBe(true);
+    expect(logs.entries().find((e) => e.msg === "blame run lost")).toMatchObject({
+      level: "error",
+      op: "blame.run",
+      do: "RepoDO",
+      repoId,
+      event: "lost",
+      run: seen.before.run_id,
+    });
   });
 });
 
