@@ -148,7 +148,6 @@ function planChanged(git: RepoGitStorage, saved: Cursor): boolean {
   );
 }
 
-/** Starts again at once after a changed plan, keeping the count of failed restarts. */
 function startOver(git: RepoGitStorage, restarts: number): SliceResult {
   if (restarts === 0) return { done: false, cursor: null, runAfterMs: 0 };
   const next = newRun(git, git.refStore.state().nonffVersion, restarts);

@@ -608,6 +608,23 @@ describe("a run that fails again after each restart", () => {
   );
 });
 
+/** A collection whose next slice is a swap that only condemns garbage past its time to live. */
+async function condemnOnlySwap() {
+  const { stub } = await gcRepo();
+  await moveRef(stub, "refs/heads/side", inject("gcFixtures").side, null);
+  await advance(stub, 91 * DAY);
+  expect(["done", "scheduled"]).toContain((await runJob(stub, "gc")).state);
+  const garbage = await inRepo(stub, ({ git }) => inState(git, "garbage"));
+  expect(garbage.length).toBeGreaterThan(0);
+  await advance(stub, 2 * DAY);
+  await queue(stub, "gc");
+  expect(await slice(stub, "gc")).toMatchObject({ state: "queued", cursor: true });
+  const saved = await savedCursor(stub, "gc");
+  expect(saved).toMatchObject({ phase: "swap" });
+  expect(saved?.gcOutput ?? saved?.garbageOutput).toBeUndefined();
+  return { stub, saved, garbage };
+}
+
 describe("a run at its last restart whose cleanup fails", () => {
   it.each([
     ["repack", /\/rw-[^/]+$/],
@@ -650,7 +667,9 @@ describe("a run at its last restart whose cleanup fails", () => {
     await queue(stub, "reachability");
     let losses = 0;
     let cleared = false;
+    let replan: { step: Step; cursor: Record<string, unknown> | null } | undefined;
     const steps = await slices(stub, "reachability", 300, async (step) => {
+      if (cleared && !replan) replan = { step, cursor: await savedCursor(stub, "reachability") };
       if (step.lastError !== null || losses === 4) return;
       losses += await inRepo(stub, async ({ git }) => {
         const listed = await git.bucket.list({ prefix: `net/${git.networkId()}/scratch/` });
@@ -676,24 +695,15 @@ describe("a run at its last restart whose cleanup fails", () => {
         });
     });
     expect(cleared).toBe(true);
+    // A new run at once, its count of failed restarts kept, not charged a failed attempt.
+    expect(replan?.cursor).toMatchObject({ restarts: 3, seq: 0 });
+    expect(replan?.step).toMatchObject({ state: "queued", attempts: 2, dueInMs: 0 });
     expect(steps.map((s) => s.lastError).filter((e) => e?.includes("gave up"))).toEqual([]);
     expect(steps.at(-1)?.state).toBe("done");
   });
 
   it("collection: a swap that wrote no pack and committed is not restarted after its slice failed", async () => {
-    const { stub } = await gcRepo();
-    await moveRef(stub, "refs/heads/side", inject("gcFixtures").side, null);
-    await advance(stub, 91 * DAY);
-    expect(["done", "scheduled"]).toContain((await runJob(stub, "gc")).state);
-    const garbage = await inRepo(stub, ({ git }) => inState(git, "garbage"));
-    expect(garbage.length).toBeGreaterThan(0);
-    // Past the garbage's time to live: the next run only condemns it, writing nothing.
-    await advance(stub, 2 * DAY);
-    await queue(stub, "gc");
-    expect(await slice(stub, "gc")).toMatchObject({ state: "queued", cursor: true });
-    const saved = await savedCursor(stub, "gc");
-    expect(saved).toMatchObject({ phase: "swap" });
-    expect(saved?.gcOutput ?? saved?.garbageOutput).toBeUndefined();
+    const { stub, saved, garbage } = await condemnOnlySwap();
     // At its last restart; the swap's slice fails after it committed and deleted its scratch.
     await inRepo(stub, ({ git }) => {
       git.context.storage.sql
@@ -718,9 +728,31 @@ describe("a run at its last restart whose cleanup fails", () => {
     }
     expect(failed).toBe(true);
     expect(steps[0]).toMatchObject({ state: "queued", attempts: 1 });
-    expect(steps.at(-1)).toMatchObject({ state: "queued", cursor: false, attempts: 0 });
+    // The first retry ends the run.
+    expect(steps).toHaveLength(2);
+    expect(steps[1]).toMatchObject({ state: "queued", cursor: false, attempts: 0 });
     expect(steps.map((s) => s.lastError).filter((e) => e?.includes("gave up"))).toEqual([]);
     expect(await inRepo(stub, ({ git }) => inState(git, "condemned"))).toEqual(garbage);
+  });
+
+  it("collection: a swap whose job was taken over writes nothing", async () => {
+    const { stub, garbage } = await condemnOnlySwap();
+    await inRepo(stub, (repo) => {
+      repo.gcHooks = {
+        afterCatchUp: () => {
+          repo.git.context.storage.sql
+            .exec("UPDATE jobs SET claim = claim + 1 WHERE job_id = 'gc'")
+            .toArray();
+        },
+      };
+    });
+    await slice(stub, "gc");
+    await inRepo(stub, (repo) => {
+      repo.gcHooks = {};
+    });
+    expect(await inRepo(stub, ({ git }) => inState(git, "garbage"))).toEqual(garbage);
+    expect(await inRepo(stub, ({ git }) => inState(git, "condemned"))).toEqual([]);
+    expect((await savedCursor(stub, "gc"))?.swapped).toBeUndefined();
   });
 });
 

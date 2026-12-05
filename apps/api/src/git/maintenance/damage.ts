@@ -49,7 +49,6 @@ export async function damageFound(git: RepoGitStorage, error: unknown): Promise<
 
 const MOST_INDEX_READS = 500;
 
-/** Re-lists the live packs after each pass: a pack published during a read is probed too. */
 async function liveHoldsAny(git: RepoGitStorage, oids: readonly Oid[]): Promise<boolean> {
   const counter = { calls: 0 };
   const probed = new Set<string>();
