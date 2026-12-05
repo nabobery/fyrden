@@ -100,7 +100,8 @@ env files and that state directory afterwards.
    `remaining` 0.
 5. If you kept the old key's value, add it to `CI_SECRETS_KEYS_RETIRED`
    (base64 keys, one per line) **before** the next step, and keep it there
-   for at least 30 days. Jobs that were already running when you set
+   for at least 30 days after the last call of the sweep in step 4 that
+   added up to `remaining` 0 (see below). Jobs that were already running when you set
    `CI_SECRETS_KEY_NEXT` keep their log masks encrypted under the old key
    until their logs close, so the old key must stay readable. If you don't
    have the old key's value, wait instead. Take as the cutoff the moment
@@ -116,10 +117,16 @@ env files and that state directory afterwards.
    as `CI_SECRETS_KEY` it opens and encrypts. Leave the old key's line.
 
 Keys in `CI_SECRETS_KEYS_RETIRED` only open, never encrypt. Keep the old
-key for at least 30 days because Durable Object point-in-time recovery can
-restore an account's storage as it was up to 30 days ago (verified:
+key for at least 30 days after the last call of the step 4 sweep that
+added up to `remaining` 0, because Durable
+Object point-in-time recovery can restore an account's storage as it was up
+to 30 days ago (verified:
 [SQLite storage API, PITR](https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/#pitr-point-in-time-recovery-api)),
-and a restored data key is still encrypted under the old master key.
+and storage from before an account's data key was encrypted again still
+holds it under the old master key. Every data key leaves the old key before
+that sweep's last call answers, so that call, not the cutoff of step 5, is
+where the 30 days start: a sweep can end weeks after the cutoff. Note its
+time.
 A key `fyrden deploy` made was never shown, so its value cannot be kept
 this way: an account restored to a point before such a rotation is in the
 situation of [a lost key](#restoring-after-a-lost-key) until its secrets
@@ -128,7 +135,8 @@ store a copy.
 
 Never remove a retired key while any data key still uses it. The rewrap
 call's `remaining` count says how many still do; remove the key only after
-a pass reports `remaining` 0 and `unreadable` 0, and after the 30 days. The
+a pass reports `remaining` 0 and `unreadable` 0, and 30 days after that
+pass's last call. The
 one exception is the line of a key that is also `CI_SECRETS_KEY` (step 6):
 it still opens as the current key. A generation retired by
 [a replacement](#a-compromised-account-data-key) holds no key any more and

@@ -172,7 +172,14 @@ fetched 2026-12-04), and nothing restores one. `fyrden-api` needs five
 `fyrden deploy` makes each one once when it is missing. It prints a
 `BOOTSTRAP_SECRET` it made once, and never shows the others. To be able
 to keep a copy of a key, make the value yourself and set it with
-`wrangler secret put`.
+`wrangler secret put` before `fyrden deploy` makes one. Once
+`CI_SECRETS_KEY` or `WEBHOOKS_KEY` is in use, never set it directly: that
+replaces the key that opens what it sealed, and webhook deliveries or CI
+secrets stop opening. Replace a live key with
+[rotating the key](ci-secrets.md#rotating-the-key) for CI or
+[rotating the key](webhooks.md#rotating-the-key) for webhooks (both make
+the new key yourself, so you can keep it), and set one directly only to
+recover from a lost key, as those pages describe.
 
 | Secret | What a restored object needs it for |
 |---|---|
@@ -198,8 +205,13 @@ Restoring changes none of its rules. Remove a retired master key from
   `remaining` 0 and `unreadable` 0 over **all** its calls (one call's
   counts cover only the accounts it visited, so a last page of zeros
   proves nothing), **and**
-- at least 30 days have passed, because point-in-time recovery can bring
-  back an account's data key still encrypted under it.
+- at least 30 days have passed since that sweep's last call answered.
+  Every data key that left the old key did so before then, and
+  point-in-time recovery can bring back an account's storage as it was up
+  to 30 days earlier, with its data key still encrypted under the old key.
+  Counting from the cutoff is not enough: an account the sweep encrypts
+  again on day 31 after the cutoff can be restored, on day 35, to a
+  bookmark from day 20. Note the time of the sweep's last call.
 
 Meeting one is not enough.
 
