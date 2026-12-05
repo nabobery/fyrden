@@ -644,7 +644,6 @@ class GcSlice {
     return this.#restarted(cursor);
   }
 
-  /** `#restart` once the run's state was given up already. */
   #restarted(cursor: GcCursor): SliceResult {
     this.git.context.metrics.count("git.maintenance", { job: "gc", what: "restarts" }, 1);
     const restarts = restartsOf(cursor);

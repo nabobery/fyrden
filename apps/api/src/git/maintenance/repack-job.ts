@@ -236,7 +236,6 @@ class RepackSlice {
     return this.#restarted(cursor);
   }
 
-  /** `#abandon` once the run's state was given up already. */
   #restarted(cursor: Cursor): SliceResult {
     this.#count("restarts", 1);
     const restarts = restartsOf(cursor);

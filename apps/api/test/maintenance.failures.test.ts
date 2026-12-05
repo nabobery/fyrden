@@ -380,6 +380,43 @@ describe("a maintenance job that finds damaged storage", () => {
     expect(outcome).toEqual({ raced: true, stopped: true });
   });
 
+  it("does not stop maintenance when a source is replaced while the second look reads an index", async () => {
+    const { stub, packIds } = await splitRepo();
+    let replaced = false;
+    let published = false;
+    await breakIndexReads(stub, () => {
+      if (published && !replaced) replaced = true;
+      return undefined;
+    });
+    const outcome = await inRepo(stub, async ({ git }) => {
+      const [first, second] = packIds as [PackId, PackId];
+      const setState = (id: PackId, state: string) =>
+        git.context.storage.sql
+          .exec("UPDATE packs SET state = ? WHERE pack_id = ?", state, id)
+          .toArray();
+      setState(second, "superseded");
+      const error = missingBase();
+      const log = createLogger({ test: "maintenance.failures" }, () => {});
+      const site = {
+        job: "repack",
+        phase: "write",
+        packs: [first],
+        unchanged: () => !replaced,
+      } as const;
+      const probe = new Set<string>();
+      expect(await damageFound(git, error, probe)).toBe(true);
+      // A push publishes a pack during the cleanup; a tail merge replaces a source while the
+      // second look reads that pack's index.
+      const stop = await stopOnDamage(git, log, site, error, probe, async () => {
+        setState(second, "live");
+        published = true;
+      });
+      return { stop: stop === CLEARED };
+    });
+    expect(replaced).toBe(true);
+    expect(outcome).toEqual({ stop: true });
+  });
+
   it("reads after the cleanup only the indexes of packs that went live since the first check", async () => {
     const { stub } = await splitRepo();
     let reads = 0;
@@ -433,12 +470,16 @@ describe("a maintenance job that finds damaged storage", () => {
     });
     const step = await slice(stub, "repack");
     expect(replaced).toBe(true);
-    expect(step).toMatchObject({ state: "queued", attempts: 0, lastError: null, errors: [] });
-    expect(step.metrics).toContainEqual({
-      name: "git.maintenance",
-      tags: { job: "repack", what: "restarts" },
-      n: 1,
+    expect(step).toMatchObject({
+      state: "queued",
+      attempts: 0,
+      dueInMs: 0,
+      lastError: null,
+      errors: [],
     });
+    expect(step.metrics.filter((m) => m.tags.what === "restarts")).toEqual([
+      { name: "git.maintenance", tags: { job: "repack", what: "restarts" }, n: 1 },
+    ]);
     // No run to reopen: the next slice plans a new one, its count of failed restarts kept.
     expect(await savedCursor(stub, "repack")).toEqual({ restarts: 2 });
     expect(await inRepo(stub, ({ git }) => maintenanceStopped(git))).toBe(false);
@@ -989,7 +1030,7 @@ describe("a run the previous release saved", () => {
 });
 
 describe("a collection's snapshot while a detach begins", () => {
-  /** Begins a detach right after the snapshot's first scratch write; answers the network the run began in and the one it moves to. */
+  /** Begins a detach right after the snapshot's first scratch write; answers the network the run began in. */
   const detachDuringFirstWrite = (stub: Stub) =>
     inRepo(stub, ({ git }) => {
       const begunIn = git.networkId();

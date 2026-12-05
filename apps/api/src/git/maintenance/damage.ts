@@ -130,7 +130,7 @@ export async function stopOnDamage(
     });
   }
   const message = error instanceof Error ? error.message : String(error);
-  if (!site.unchanged() || !(await damageFound(git, error, probe))) {
+  if (!(await damageFound(git, error, probe)) || !site.unchanged()) {
     log.warn("maintenance damage not confirmed after cleanup: the packs changed", {
       job: site.job,
       phase: site.phase,
