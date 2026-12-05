@@ -5,7 +5,7 @@
 
 import { env, exports } from "cloudflare:workers";
 import { uniqueId } from "@fyrden/testing";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { clientById, METADATA_POLICY, metadataNetwork } from "../src/oauth/clients.js";
 import { ACCESS_TOKEN_TYPE, TOKEN_EXCHANGE } from "../src/oauth/exchange.js";
 import { api, json, user } from "./helpers/api.js";
@@ -232,38 +232,34 @@ describe("client ID metadata documents", () => {
   const original = { ...metadataNetwork };
   afterEach(() => {
     Object.assign(metadataNetwork, original);
-    vi.restoreAllMocks();
   });
 
-  const DOH_URL = "https://cloudflare-dns.com/dns-query";
-
-  interface Outbound {
-    readonly url: string;
-    readonly signal: AbortSignal | null | undefined;
-  }
-
-  function stubNetwork(
-    clientId: string,
-    handlers: {
-      lookup: (type: string, signal: AbortSignal | null | undefined) => Promise<Response>;
-      metadata?: (signal: AbortSignal | null | undefined) => Promise<Response>;
-    },
-  ) {
-    const sent: Outbound[] = [];
-    const unexpected: string[] = [];
-    const lookups = Promise.withResolvers<void>();
-    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
-      const url = input instanceof Request ? input.url : String(input);
-      sent.push({ url, signal: init?.signal });
-      if (url.startsWith(`${DOH_URL}?`)) {
-        if (sent.filter((s) => s.url.startsWith(DOH_URL)).length === 2) lookups.resolve();
-        return handlers.lookup(new URL(url).searchParams.get("type") ?? "", init?.signal);
-      }
-      if (url === clientId && handlers.metadata) return handlers.metadata(init?.signal);
-      unexpected.push(url);
-      throw new Error(`unexpected request: ${url}`);
-    });
-    return { sent, unexpected, lookups: lookups.promise };
+  /**
+   * Runs the metadata seam with `lookup` as the host lookup. The fetch stays
+   * `guardedFetch` unless `metadata` answers it, after looking the host up.
+   */
+  function seamNetwork(handlers: {
+    lookup: (host: string, deadline: AbortSignal) => Promise<string[]>;
+    metadata?: (url: string) => Promise<Response>;
+  }) {
+    const resolvers: AbortSignal[] = [];
+    const fetches: { url: string; signal: AbortSignal | null | undefined }[] = [];
+    const looking = Promise.withResolvers<void>();
+    metadataNetwork.resolver = (deadline) => {
+      resolvers.push(deadline);
+      return (host) => {
+        looking.resolve();
+        return handlers.lookup(host, deadline);
+      };
+    };
+    const { metadata } = handlers;
+    if (metadata)
+      metadataNetwork.fetch = async (url, init, policy) => {
+        fetches.push({ url, signal: init.signal });
+        await policy.resolve(new URL(url).hostname);
+        return metadata(url);
+      };
+    return { resolvers, fetches, looking: looking.promise };
   }
 
   function controlledDeadline() {
@@ -276,29 +272,22 @@ describe("client ID metadata documents", () => {
     return { controller, signal: controller.signal, made: () => made };
   }
 
-  const urlsOf = (sent: readonly Outbound[]) =>
-    sent.map((s) => (s.url.startsWith(DOH_URL) ? "lookup" : s.url));
-
-  const untilAborted = (signal: AbortSignal | null | undefined) =>
-    new Promise<Response>((_, reject) => {
-      if (!signal) throw new Error("a request the deadline cannot stop");
+  const untilAborted = <T>(signal: AbortSignal) =>
+    new Promise<T>((_, reject) => {
       signal.addEventListener("abort", () => reject(signal.reason), { once: true });
     });
 
   async function clientWhileLookingUp(clientId: string) {
     const deadline = controlledDeadline();
-    const { sent, unexpected, lookups } = stubNetwork(clientId, {
-      lookup: (_type, signal) => untilAborted(signal),
+    const { resolvers, looking } = seamNetwork({
+      lookup: (_host, signal) => untilAborted<string[]>(signal),
     });
     const client = clientById(env, clientId, "web.example.com");
-    expect(await Promise.race([lookups.then(() => "both lookups sent"), client])).toBe(
-      "both lookups sent",
-    );
+    expect(await Promise.race([looking.then(() => "looking up"), client])).toBe("looking up");
     deadline.controller.abort(new DOMException("The metadata deadline passed.", "TimeoutError"));
     const settled = await client;
-    expect(urlsOf(sent)).toEqual(["lookup", "lookup"]);
-    expect(unexpected).toEqual([]);
-    for (const { signal } of sent) expect(signal).toBe(deadline.signal);
+    expect(resolvers).toHaveLength(1);
+    expect(resolvers[0]).toBe(deadline.signal);
     expect(deadline.made()).toBe(1);
     return settled;
   }
@@ -327,18 +316,15 @@ describe("client ID metadata documents", () => {
   it("are fetched under the same deadline as the host lookup", async () => {
     const clientId = `https://client.example/${uniqueId("deadline")}/oauth.json`;
     const deadline = controlledDeadline();
-    const { sent, unexpected } = stubNetwork(clientId, {
-      lookup: async (type) =>
-        Response.json({
-          Status: 0,
-          Answer: type === "A" ? [{ type: 1, data: "93.184.215.14" }] : [],
-        }),
-      metadata: async () => Response.json({ client_id: clientId, redirect_uris: [REDIRECT] }),
+    const { resolvers, fetches } = seamNetwork({
+      lookup: async () => ["93.184.215.14"],
+      metadata: async (url) => Response.json({ client_id: url, redirect_uris: [REDIRECT] }),
     });
     expect(await clientById(env, clientId, "web.example.com")).toMatchObject({ clientId });
-    expect(urlsOf(sent)).toEqual(["lookup", "lookup", clientId]);
-    expect(unexpected).toEqual([]);
-    for (const { signal } of sent) expect(signal).toBe(deadline.signal);
+    expect(fetches.map((f) => f.url)).toEqual([clientId]);
+    expect(fetches[0]?.signal).toBe(deadline.signal);
+    expect(resolvers).toHaveLength(1);
+    expect(resolvers[0]).toBe(deadline.signal);
     expect(deadline.made()).toBe(1);
   });
 
