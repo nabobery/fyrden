@@ -9,6 +9,7 @@ import {
   type PackId,
 } from "@fyrden/git-core";
 import { type GcSwapPlan, gcSwap } from "./gc-swap.js";
+import { sourceUnits, splitsUnitsWhole } from "./gc-units.js";
 import { newRunId } from "./ids.js";
 import { decodeBitSets, encodeBitSets, MarkSession, markName } from "./mark.js";
 import type { MaintenancePolicy } from "./policy.js";
@@ -40,15 +41,21 @@ import {
  * 3. Decide: a live pack fully marked is left alone; one with unmarked
  *    objects is split into its reachable objects (into one new `gc` pack)
  *    and its unreachable ones (into one `garbage` pack per run, so a
- *    rescued object's closure is in that pack or in live packs). Objects of
+ *    rescued object's closure is in that pack or in live packs). A pack unit
+ *    (a thin pack and its completion pack) is split whole, as its deltas name
+ *    bases only the unit may hold. A unit with a borrowed pack is not split:
+ *    a pull import can take one retained pack of a unit back as its own and
+ *    borrow another (pull-import.ts), and such a unit stays in the view whole
+ *    while it has an own pack. Objects of
  *    garbage packs found reachable again are copied into the `gc` pack and
  *    the garbage pack is touched. Borrowed packs are marked (so objects of
  *    own packs reached only through them are found) but never rewritten:
- *    their bytes are the network's. A borrowed pack nothing reaches leaves
- *    the view as garbage, comes back if something reaches it again, and is
- *    condemned after the garbage time to live (its claim is then released
- *    to the network, see pack-retire.ts).
- * 4. Write the outputs (resumable, see rewrite.ts).
+ *    their bytes are the network's. A borrowed pack nothing in its unit
+ *    reaches leaves the view as garbage, comes back if something reaches it
+ *    again, and is condemned after the garbage time to live (its claim is
+ *    then released to the network, see pack-retire.ts).
+ * 4. Write the outputs (resumable, see rewrite.ts). A plan that splits a
+ *    unit in part (one decided by an earlier release) starts the run again.
  * 5. Swap, under the commit lock, after a final walk from refs that moved
  *    during the run (which restarts the decision if it finds an object the
  *    run was about to treat as garbage): the outputs go in, the split packs
@@ -326,20 +333,26 @@ class GcSlice {
   }
 
   #decide(cursor: GcCursor, bits: readonly BitSet[]): SliceResult {
-    const gcSources: number[] = [];
+    const marked = bits.map((b) => b.count());
+    const units = sourceUnits(this.git, cursor.sources);
+    const split = new Set<number>();
+    cursor.sources.forEach((source, i) => {
+      // Borrowed packs are never rewritten; the swap decides whether they stay in the view.
+      if (source.borrowed || source.garbage) return;
+      const unit = units.get(i) ?? [i];
+      if (unit.some((j) => cursor.sources[j]?.borrowed)) return;
+      if ((marked[i] as number) < source.count)
+        for (const j of unit) if (!cursor.sources[j]?.garbage) split.add(j);
+    });
     const splitSources: number[] = [];
+    const gcSources: number[] = [];
     let rewriteObjects = 0;
     cursor.sources.forEach((source, i) => {
-      const marked = (bits[i] as BitSet).count();
-      // Borrowed packs are never rewritten; the swap decides whether they stay in the view.
-      if (source.borrowed) return;
-      if (source.garbage) {
-        if (marked > 0) gcSources.push(i);
-      } else if (marked < source.count) {
-        gcSources.push(i);
-        splitSources.push(i);
-      }
-      if (gcSources.includes(i)) rewriteObjects += source.count;
+      const rescued = source.garbage && !source.borrowed && (marked[i] as number) > 0;
+      if (!split.has(i) && !rescued) return;
+      if (split.has(i)) splitSources.push(i);
+      gcSources.push(i);
+      rewriteObjects += source.count;
     });
     if (rewriteObjects > this.policy.maxRewriteObjects) {
       // Over the budget for one run: leave the packs as they are rather than
@@ -355,8 +368,11 @@ class GcSlice {
         waitingSince: this.git.context.now(),
       });
     }
-    // A live pack nothing reaches is split into garbage alone.
-    const kept = gcSources.filter((i) => (bits[i] as BitSet).count() > 0);
+    // A live pack nothing reaches is split into garbage alone, unless its unit keeps
+    // objects: it stays a source then, for the bases of their deltas.
+    const kept = gcSources.filter((i) =>
+      (units.get(i) ?? [i]).some((j) => (marked[j] as number) > 0),
+    );
     const phase = kept.length > 0 ? "write-gc" : splitSources.length > 0 ? "write-garbage" : "swap";
     return this.#next({
       ...cursor,
@@ -390,6 +406,7 @@ class GcSlice {
     if (!this.#sourcesReadable(cursor)) return this.#restart(cursor);
     const sizes = cursor.sources.map((s) => s.count);
     const bits = decodeBitSets(await getScratch(git, cursor.runId, ALL_BITS, this.counter), sizes);
+    if (!this.#keepsUnitsWhole(cursor, bits)) return this.#restart(cursor);
     const garbage = cursor.phase === "write-garbage";
     const indexes = (garbage ? cursor.splitSources : cursor.gcSources) ?? [];
     const state = garbage ? cursor.garbageRewrite : cursor.gcRewrite;
@@ -433,6 +450,14 @@ class GcSlice {
 
   async #swap(cursor: GcCursor): Promise<SliceResult> {
     const { git } = this;
+    if ((cursor.splitSources ?? []).length > 0) {
+      const sizes = cursor.sources.map((s) => s.count);
+      const bits = decodeBitSets(
+        await getScratch(git, cursor.runId, ALL_BITS, this.counter),
+        sizes,
+      );
+      if (!this.#keepsUnitsWhole(cursor, bits)) return this.#restart(cursor);
+    }
     const plan: GcSwapPlan = {
       cursor,
       allBits: ALL_BITS,
@@ -507,6 +532,16 @@ class GcSlice {
     this.git.leases.releaseHolder(GC_JOB_ID);
     await this.#discardOutputs(cursor);
     await deleteRun(this.git, cursor.runId);
+  }
+
+  #keepsUnitsWhole(cursor: GcCursor, bits: readonly BitSet[]): boolean {
+    return splitsUnitsWhole(
+      sourceUnits(this.git, cursor.sources),
+      cursor.sources,
+      bits,
+      cursor.splitSources ?? [],
+      cursor.gcSources ?? [],
+    );
   }
 
   /** Starts the run again: `progress` when it replaces a checkpoint that kept failing. */

@@ -8,6 +8,7 @@ import {
 import type { Logger } from "@fyrden/adapters-cloudflare/obs";
 import { type BitSet, type Oid, oidFromBytes, type PackId } from "@fyrden/git-core";
 import type { GcCursor, GcHooks } from "./gc-job.js";
+import { sourceUnits } from "./gc-units.js";
 import { decodeBitSets, encodeBitSets, type MarkContext, MarkSession } from "./mark.js";
 import { GC_JOB_ID } from "./schedule.js";
 import { getScratch, LoadedPacks, putScratch } from "./storage.js";
@@ -249,13 +250,23 @@ async function prepare(
   const dropBorrowed: PackId[] = [];
   const rescueBorrowed: PackId[] = [];
   let reflogOnly = false;
+  const units = sourceUnits(git, cursor.sources);
+  const splitIndexes = new Set(cursor.splitSources ?? []);
+  // A borrowed pack stays in the view, or comes back, while a pack of its unit that is not
+  // split is reached or is an own live pack (the decision leaves such a unit unsplit).
+  const keepInView = (i: number) =>
+    (units.get(i) ?? [i]).some((j) => {
+      const mate = cursor.sources[j] as GcCursor["sources"][number];
+      if (splitIndexes.has(j)) return false;
+      return (bits[j] as BitSet).count() > 0 || (!mate.borrowed && !mate.garbage);
+    });
   cursor.sources.forEach((source, i) => {
     const all = bits[i] as BitSet;
     const fromRefs = refs[i] as BitSet;
     if (all.count() > fromRefs.count()) reflogOnly = true;
-    if (source.borrowed && source.garbage && all.count() > 0) {
+    if (source.borrowed && source.garbage && keepInView(i)) {
       rescueBorrowed.push(source.id);
-    } else if (source.borrowed && !source.garbage && all.count() === 0) {
+    } else if (source.borrowed && !source.garbage && !keepInView(i)) {
       dropBorrowed.push(source.id);
     } else if (source.garbage) {
       if (all.count() > 0) touch.push(source.id);
