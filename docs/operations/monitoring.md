@@ -280,7 +280,10 @@ Both Workers turn on Workers observability in their `wrangler.jsonc`
 - **Logs** of every invocation (`logs.head_sampling_rate: 1`). Fyrden's own
   lines are one redacted JSON object each, written as a string
   (`createLogger` in `packages/adapters-cloudflare/src/obs/logger.ts`).
-  Errors are logged at level `error`.
+  Failures are logged at level `error` or `warn`: many caught failures a
+  retry or the client recovers from are `warn` (for example a release
+  asset part R2 did not store, in `apps/api/src/rest/release-assets.ts`).
+  Filter on both levels.
 - **Traces** of about one invocation in ten (`traces.head_sampling_rate:
   0.1`). Sampling is decided per request, at its start (verified:
   [Traces](https://developers.cloudflare.com/workers/observability/traces/#sampling)
