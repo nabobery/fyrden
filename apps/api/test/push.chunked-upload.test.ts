@@ -531,6 +531,64 @@ describe("chunked upload", () => {
     expect(other.json.code).toBe("wrong_token");
   });
 
+  it("refuses a part from another principal who may write to the repository", async () => {
+    // A repository made through the API, so a collaborator's role reaches git's check.
+    const owner = await principalWithToken("user", "git");
+    const pat = await scopedToken(owner.principalId, []);
+    const handle = handleOf(owner.principalId);
+    const json = (method: string, path: string, body: unknown) =>
+      call(
+        new Request(`${ORIGIN}/api${path}`, {
+          method,
+          headers: {
+            Authorization: `Bearer ${pat}`,
+            "Content-Type": "application/json",
+            "Idempotency-Key": crypto.randomUUID(),
+          },
+          body: JSON.stringify(body),
+        }),
+      );
+    const made = await json("POST", "/user/repos", { name: `chunked-${crypto.randomUUID()}` });
+    expect(made.status).toBe(201);
+    const target: PushTarget = {
+      owner,
+      repo: { id: made.json.id, name: made.json.name, stub: env.REPO.getByName(made.json.id) },
+      path: `/${handle}/${made.json.name}.git`,
+    };
+    const writer = await principalWithToken("user", "git");
+    const writerHandle = handleOf(writer.principalId);
+    expect(
+      (
+        await json("PUT", `/repos/${handle}/${made.json.name}/collaborators/${writerHandle}`, {
+          permission: "push",
+        })
+      ).status,
+    ).toBe(200);
+    // The writer passes the check a part's route makes first: it may push.
+    const discover = await call(
+      new Request(`${ORIGIN}${target.path}/info/refs?service=git-receive-pack`, {
+        headers: { "Git-Protocol": "version=2", Authorization: basic(writer.token) },
+      }),
+    );
+    expect(discover.status).toBe(200);
+
+    const pack = fromHex(fx.packC2);
+    const session = await create(target, pack, [{ ref: MAIN, old: null, new: fx.c2 }]);
+    expect(session.status).toBe(201);
+    const part = await putPart(target, session.json.parts_url, 1, pack, { token: writer.token });
+    expect({ status: part.status, code: part.json.code }).toEqual({
+      status: 404,
+      code: "upload_not_found",
+    });
+    expect((await api(target, "GET", `/${session.json.id}`)).json).toMatchObject({
+      state: "receiving",
+      parts_received: [],
+    });
+    expect((await putPart(target, session.json.parts_url, 1, pack)).json.parts_received).toEqual([
+      1,
+    ]);
+  });
+
   describe("a session's grant", () => {
     async function ownerOf(target: PushTarget): Promise<Who> {
       const { principalId } = target.owner;

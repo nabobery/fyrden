@@ -4,16 +4,8 @@ import { z } from "zod";
 import { AUTHZ_CLASSES, partition } from "./helpers/authz-classes.js";
 
 // Every registry operation belongs to exactly one authorization class, and
-// every class is either tested by a named file or listed, operation by
-// operation, as pending. Requests are made by the class files, not here.
-
-/**
- * How many operations are still pending. Lower it as classes get tested,
- * never raise it: an operation added to a pending class needs its class
- * tested. Swapping one listed operation for another keeps the count, so a
- * review of the pending lists' diff is what catches that.
- */
-const PENDING_CEILING = 50;
+// every class is tested by a named file. Requests are made by the class
+// files, not here.
 
 const testFiles = Object.keys(import.meta.glob("./authz.*.test.ts")).map((path) =>
   path.replace("./", ""),
@@ -45,20 +37,12 @@ describe("the authorization classes", () => {
     expect(held.sort()).toEqual(registry.map((op) => op.id).sort());
   });
 
-  it("each name what they hold: a case table here, or the pending operations", () => {
+  it("each name what they hold, where their cases are listed here", () => {
     expect(result.drift).toEqual([]);
   });
 
   it("are tested by files that exist", () => {
-    for (const c of AUTHZ_CLASSES)
-      if ("tested" in c.coverage) expect(testFiles, c.name).toContain(c.coverage.tested);
-  });
-
-  it("leave no more operations pending than they did", () => {
-    const pending = AUTHZ_CLASSES.flatMap((c) =>
-      "pending" in c.coverage ? c.coverage.ops : [],
-    ).length;
-    expect(pending).toBeLessThanOrEqual(PENDING_CEILING);
+    for (const c of AUTHZ_CLASSES) expect(testFiles, c.name).toContain(c.coverage.tested);
   });
 });
 
@@ -70,7 +54,7 @@ describe("a new operation", () => {
     ]);
   });
 
-  it("in a pending class is refused until it is listed", () => {
+  it("in the own account class, without a case, is refused", () => {
     const op = synthetic({ id: "users.checked.get", path: "/user/checked" });
     expect(partition([...registry, op]).drift).toEqual([
       { name: "own account", unlisted: ["users.checked.get"], stale: [] },
@@ -98,7 +82,7 @@ describe("a new operation", () => {
     expect(partition([op], others).unclassified).toEqual(["admin.checked.get"]);
   });
 
-  it("removed from the registry leaves its listing stale", () => {
+  it("removed from the registry leaves its case stale", () => {
     const without = registry.filter((op) => op.id !== "meta.whoami");
     expect(partition(without).drift).toEqual([
       { name: "authenticated only", unlisted: [], stale: ["meta.whoami"] },
