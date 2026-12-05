@@ -1,7 +1,12 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import { exportPaths, MAX_LINE_BYTES, utf8Length } from "../../src/export/format.js";
+import {
+  exportPaths,
+  MAX_LINE_BYTES,
+  parseBoundedJson,
+  utf8Length,
+} from "../../src/export/format.js";
 import {
   ENTITY_LINE_SCHEMAS,
   type EntityLineKind,
@@ -49,6 +54,8 @@ describe("entity lines", () => {
         fc.property(ARBITRARIES[kind], (value) => {
           const line = encodeEntityLine(kind, value);
           expect(line).not.toContain("\n");
+          expect(JSON.stringify(JSON.parse(line))).toBe(line);
+          expect(parseBoundedJson(line, MAX_LINE_BYTES - 1)).toMatchObject({ ok: true });
           expect(parseEntityLine(kind, line)).toEqual({ ok: true, value });
         }),
         { numRuns: 60 },
@@ -137,6 +144,25 @@ describe("entity lines", () => {
       }),
       { numRuns: 20_000, seed: 1 },
     );
+  });
+
+  it("refuses a line that is not its canonical text, a duplicate member included", () => {
+    const value = fc.sample(arb.label, { numRuns: 1, seed: 3 })[0] as Record<string, unknown>;
+    const line = encodeEntityLine("label", value);
+    const body = line.slice(1, -1);
+    for (const variant of [
+      `{"isDefault":true,${body}}`,
+      `{${body},"id":${JSON.stringify(value.id)}}`,
+      line.replace('"id":', '"id": '),
+      line.replace('"id":', '"\\u0069d":'),
+      line.replace(/"createdAt":(\d+)/, '"createdAt":$1.0'),
+    ]) {
+      expect(variant).not.toBe(line);
+      expect(parseEntityLine("label", variant), variant).toMatchObject({
+        ok: false,
+        error: { code: "invalid", message: expect.stringContaining("canonical") },
+      });
+    }
   });
 
   it("refuses text that is not JSON", () => {

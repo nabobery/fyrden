@@ -167,7 +167,36 @@ describe("manifest", () => {
     });
     expect(parseManifest(withRatio(valid.format))).toMatchObject({
       ok: false,
-      error: { code: "invalid", message: "a number not written in its shortest form" },
+      error: { code: "invalid", message: expect.stringContaining("canonical") },
+    });
+    const pretty = (format: object) => JSON.stringify({ ...valid, format }, null, 2);
+    expect(parseManifest(pretty({ ...valid.format, major: 2 }))).toMatchObject({
+      ok: false,
+      error: { code: "unsupported_version" },
+    });
+    expect(parseManifest(pretty(valid.format))).toMatchObject({
+      ok: false,
+      error: { code: "invalid", message: expect.stringContaining("canonical") },
+    });
+    const v2 = text({ ...valid, format: { ...valid.format, major: 2 } });
+    const stringify = JSON.stringify;
+    JSON.stringify = (() => {
+      throw new RangeError("Maximum call stack size exceeded");
+    }) as typeof JSON.stringify;
+    try {
+      expect(parseManifest(v2)).toMatchObject({
+        ok: false,
+        error: { code: "unsupported_version" },
+      });
+    } finally {
+      JSON.stringify = stringify;
+    }
+    const encoded = encodeManifest(valid);
+    expect(
+      parseManifest(`${encoded.slice(0, -1)},"producer":${JSON.stringify(valid.producer)}}`),
+    ).toMatchObject({
+      ok: false,
+      error: { code: "invalid", message: expect.stringContaining("canonical") },
     });
   });
 

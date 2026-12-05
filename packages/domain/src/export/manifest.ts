@@ -13,12 +13,12 @@ import {
   type ExportFormatError,
   type ExportParse,
   exportPaths,
-  inexactNumber,
   MAX_EXPORT_PLANS,
   MAX_EXPORT_PRINCIPALS,
   MAX_EXPORT_REPOS,
   MAX_MANIFEST_BYTES,
   MAX_REPORTED_ERRORS,
+  notCanonical,
   readBoundedJson,
   readFormatVersion,
   sqliteNocaseKey,
@@ -116,21 +116,24 @@ export type ExportManifest = z.infer<typeof ExportManifestSchema>;
 
 /**
  * `manifest.json`'s text as a manifest, or why not: its size before
- * parsing, its format version before its shape or its numbers' spelling,
- * unknown fields refused.
+ * parsing, its format version before its shape or whether its text is
+ * canonical, unknown fields refused.
  */
 export function parseManifest(text: string): ExportParse<ExportManifest> {
   const json = readBoundedJson(text, MAX_MANIFEST_BYTES);
   if (!json.ok) return json;
-  const { value, numbersExact } = json.value;
+  const { value, canonical } = json.value;
   const version = readFormatVersion(value);
   if (!version.ok) return version;
-  if (!numbersExact) return inexactNumber();
+  if (!canonical) return notCanonical();
   const parsed = ExportManifestSchema.safeParse(value);
   return parsed.success ? { ok: true, value: parsed.data } : zodInvalid(parsed.error);
 }
 
-/** A manifest as its text; an invalid or oversized one throws, being the exporter's bug. */
+/**
+ * A manifest as its canonical text, `JSON.stringify` of the schema-checked
+ * value; an invalid or oversized one throws, being the exporter's bug.
+ */
 export function encodeManifest(manifest: ExportManifest): string {
   const parsed = ExportManifestSchema.safeParse(manifest);
   if (!parsed.success) throw new RangeError(`invalid manifest: ${parsed.error.issues[0]?.message}`);

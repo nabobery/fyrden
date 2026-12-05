@@ -583,9 +583,9 @@ export function zodInvalid(error: z.ZodError) {
 }
 
 /**
- * A record as its line, without the newline: checked against its schema
- * (an exporter's bug throws rather than writing an archive no importer
- * takes), keys in schema order.
+ * A record as its canonical line, `JSON.stringify` without the newline:
+ * checked against its schema (an exporter's bug throws rather than
+ * writing an archive no importer takes), keys in schema order.
  */
 export function encodeEntityLine<K extends EntityLineKind>(kind: K, value: unknown): string {
   const parsed = ENTITY_LINE_SCHEMAS[kind].safeParse(value);
@@ -596,7 +596,10 @@ export function encodeEntityLine<K extends EntityLineKind>(kind: K, value: unkno
   return line;
 }
 
-/** A line (without its newline) as a record of `kind`, or why not; its size is checked before parsing. */
+/**
+ * A line (without its newline) as a record of `kind`, or why not: its size
+ * is checked before parsing, and text other than its canonical form is refused.
+ */
 export function parseEntityLine<K extends EntityLineKind>(
   kind: K,
   line: string,

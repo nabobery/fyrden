@@ -3,7 +3,12 @@
  * the bounds a reader checks before allocating. A reader refuses a major
  * version other than 1 and a newer minor than it knows (a newer minor may
  * carry data it would drop), and every object refuses unknown fields: an
- * import that loses data silently is not a round trip.
+ * import that loses data silently is not a round trip. The manifest and
+ * every JSON Lines line are canonical: exactly `JSON.stringify` of
+ * `JSON.parse` of their text. A reader refuses any other text, so a
+ * duplicate member, whitespace, an escape or a number spelling that
+ * `JSON.stringify` does not write cannot carry data the parsed value drops.
+ * Writers emit members in schema order; the check does not require it.
  */
 
 import { isId } from "../ids.js";
@@ -95,43 +100,47 @@ export function sqliteNocaseKey(raw: string): string {
 
 export interface BoundedJson {
   readonly value: unknown;
-  /** Every number token is its value's shortest spelling, as `JSON.stringify` writes it. */
-  readonly numbersExact: boolean;
+  /** The text is exactly `JSON.stringify` of `value`, as every version 1 writer emits it. */
+  readonly canonical: boolean;
 }
 
 /**
  * `JSON.parse` of text within `maxBytes`, or the refusal: the bound is
- * checked before parsing. `JSON.parse` rounds a token such as
- * `1.0000000000000001` to `1`, so each number's token is compared with its
- * value through the reviver's source text (verified:
- * https://github.com/tc39/proposal-json-parse-with-source; measured on
- * Node 26), and a runtime without it reports no number exact.
+ * checked before parsing. Whether the text is canonical is reported, not
+ * refused, so a manifest's version can be read first.
  */
 export function readBoundedJson(text: string, maxBytes: number): ExportParse<BoundedJson> {
   // A UTF-16 unit is at most three UTF-8 bytes; only text that could be over is measured.
   if (text.length > maxBytes || (text.length * 3 > maxBytes && utf8Length(text) > maxBytes))
     return formatError("too_large", `over ${maxBytes} bytes`);
-  let numbersExact = true;
-  const checkNumber = (_key: string, value: unknown, context?: { readonly source?: string }) => {
-    if (typeof value === "number" && context?.source !== String(value)) numbersExact = false;
-    return value;
-  };
+  let value: unknown;
   try {
-    const value: unknown = JSON.parse(text, checkNumber);
-    return { ok: true, value: { value, numbersExact } };
+    value = JSON.parse(text);
   } catch {
     return formatError("invalid", "not JSON");
   }
+  return { ok: true, value: { value, canonical: writesBackAs(value, text) } };
 }
 
-export const inexactNumber = () =>
-  formatError("invalid", "a number not written in its shortest form");
+function writesBackAs(value: unknown, text: string): boolean {
+  try {
+    return JSON.stringify(value) === text;
+  } catch {
+    return false;
+  }
+}
 
-/** `readBoundedJson`, refusing a number not written in its shortest form. */
+export const notCanonical = () =>
+  formatError(
+    "invalid",
+    "not canonical JSON: the text must be exactly JSON.stringify of its value",
+  );
+
+/** `readBoundedJson`, refusing text that is not canonical. */
 export function parseBoundedJson(text: string, maxBytes: number): ExportParse<unknown> {
   const json = readBoundedJson(text, maxBytes);
   if (!json.ok) return json;
-  return json.value.numbersExact ? { ok: true, value: json.value.value } : inexactNumber();
+  return json.value.canonical ? { ok: true, value: json.value.value } : notCanonical();
 }
 
 export interface ExportFormatVersion {
