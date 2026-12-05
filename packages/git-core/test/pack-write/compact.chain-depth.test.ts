@@ -1,6 +1,7 @@
+import fc from "fast-check";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { BitSet } from "../../src/graph/bitset.js";
-import { createSha1Hasher } from "../../src/hash/sha1.js";
+import { createSha1Hasher, Sha1 } from "../../src/hash/sha1.js";
 import { concatBytes } from "../../src/object/bytes.js";
 import { oidFromHex } from "../../src/object/oid.js";
 import { decodeEntryHeader } from "../../src/pack/entry-header.js";
@@ -12,7 +13,9 @@ import {
   type CompactionSource,
   RESOLVE_MAX_DELTA_DEPTH,
 } from "../../src/pack-write/compact.js";
+import { CompactionPlan } from "../../src/pack-write/compaction-plan.js";
 import { PackBuilder } from "../../src/pack-write/pack-builder.js";
+import { WindowReader } from "../../src/pack-write/window-reader.js";
 import { ObjectReader } from "../../src/reader/object-reader.js";
 import { createMemoryRepoStore } from "../../testing/fakes/memory-repo-store.js";
 import { createGitSandbox, type GitSandbox } from "../../testing/git-cli.js";
@@ -383,12 +386,15 @@ describe("compaction never writes a delta chain longer than the reader takes", (
       started.release();
       return bytes;
     };
+    /** `plan` with one bit changed and its checksum made to match. */
     const flipped = (i: number, bit = 0) => {
       const bytes = new Uint8Array(plan);
       bytes[i] = (bytes[i] as number) ^ (1 << bit);
-      return bytes;
+      return resigned(bytes);
     };
     const first = sources[0] as CompactionSource;
+    const cutsAt = plan.length - 20 - 8;
+    expect(plan.subarray(cutsAt, cutsAt + 8).some((b) => b !== 0)).toBe(true);
     // V0 (whole) is entry `v0` of A, the first source.
     const v0 = Array.from({ length: first.idx.count }, (_, p) => hex(first.idx.oidAt(p))).indexOf(
       oids[0] as string,
@@ -396,7 +402,8 @@ describe("compaction never writes a delta chain longer than the reader takes", (
     const allButFirst = new BitSet(first.idx.count);
     for (let p = 1; p < first.idx.count; p++) allButFirst.set(p);
     // Layout: magic (4), version (1), source count (2), then per source its
-    // pack id (26), length (8) and entry count (4); the bit sets end it.
+    // pack id (26), length (8) and entry count (4); then the object count
+    // (4), three bit sets and a 20-byte checksum.
     const mismatched: Record<string, Uint8Array> = {
       empty: new Uint8Array(),
       "another version": flipped(4),
@@ -406,10 +413,13 @@ describe("compaction never writes a delta chain longer than the reader takes", (
       "for the sources in another order": await planOf([...sources].reverse()),
       "for another keep set": await planOf([{ ...first, keep: allButFirst }, ...sources.slice(1)]),
       // The last bit set (cuts) is 8 bytes for 52 entries, little-endian 32-bit words.
-      "a cut on an entry written whole": flipped(
-        plan.length - 8 + (v0 >> 5) * 4 + ((v0 & 31) >> 3),
-        v0 & 7,
-      ),
+      "a cut on an entry written whole": flipped(cutsAt + (v0 >> 5) * 4 + ((v0 & 31) >> 3), v0 & 7),
+      // V51's cut is needed, and cannot be told from the indexes: the checksum catches it.
+      "V51's cut lost in storage": (() => {
+        const bytes = new Uint8Array(plan);
+        bytes.fill(0, cutsAt, cutsAt + 8);
+        return bytes;
+      })(),
     };
     for (const [name, bad] of Object.entries(mismatched)) {
       reads = 0;
@@ -427,6 +437,88 @@ describe("compaction never writes a delta chain longer than the reader takes", (
     await readEachCold(bytes, idx, oids.slice(0, MAX + 1));
   });
 });
+
+describe("saved compaction plans", () => {
+  const packs = [AU, TU, C, A49];
+  const planOptions = (repo: Awaited<ReturnType<typeof storePacks>>["repo"]) => ({
+    reader: new WindowReader(repo.packStore.openRange.bind(repo.packStore), 1 << 20, budget()),
+  });
+  const keepSets = fc.array(fc.option(fc.array(fc.boolean(), { minLength: 60, maxLength: 60 })), {
+    minLength: packs.length,
+    maxLength: packs.length,
+  });
+
+  it("restore gives the plan build gives, for any keep sets", async () => {
+    const { repo, sources } = await storePacks(packs);
+    await fc.assert(
+      fc.asyncProperty(keepSets, async (keeps) => {
+        const kept = sources.map((source, s) => {
+          const bits = keeps[s];
+          if (!bits) return source;
+          const keep = new BitSet(source.idx.count);
+          for (let p = 0; p < source.idx.count; p++) if (bits[p]) keep.set(p);
+          return { ...source, keep };
+        });
+        const { reader } = planOptions(repo);
+        const built = await CompactionPlan.build(kept, reader, budget());
+        reader.release();
+        const restored = await CompactionPlan.restore(kept, built.serialize(), budget());
+        try {
+          expect(hex(restored.serialize())).toBe(hex(built.serialize()));
+          expect(restored.objectCount).toBe(built.objectCount);
+          expect([...restored.outIndex]).toEqual([...built.outIndex]);
+          expect([...restored.canonical]).toEqual([...built.canonical]);
+          for (let g = 0; g < built.total; g++) {
+            expect(restored.isCut(g), `entry ${g}`).toBe(built.isCut(g));
+            expect(restored.isKnownDelta(g), `entry ${g}`).toBe(built.isKnownDelta(g));
+          }
+        } finally {
+          built.release();
+          restored.release();
+        }
+      }),
+      { numRuns: 40 },
+    );
+  });
+
+  it("refuses any changed byte or any shorter or longer copy", async () => {
+    const { repo, sources } = await storePacks(packs);
+    const { reader } = planOptions(repo);
+    const built = await CompactionPlan.build(sources, reader, budget());
+    reader.release();
+    const plan = built.serialize();
+    built.release();
+    const changed = fc.oneof(
+      fc
+        .record({
+          at: fc.integer({ min: 0, max: plan.length - 1 }),
+          xor: fc.integer({ min: 1, max: 255 }),
+        })
+        .map(({ at, xor }) => {
+          const bytes = new Uint8Array(plan);
+          bytes[at] = (bytes[at] as number) ^ xor;
+          return bytes;
+        }),
+      fc.integer({ min: 0, max: plan.length - 1 }).map((n) => plan.slice(0, n)),
+      fc.uint8Array({ minLength: 1, maxLength: 8 }).map((extra) => concatBytes([plan, extra])),
+    );
+    await fc.assert(
+      fc.asyncProperty(changed, async (bytes) => {
+        await expect(CompactionPlan.restore(sources, bytes, budget())).rejects.toMatchObject({
+          code: "bad-checkpoint",
+        });
+      }),
+      { numRuns: 200 },
+    );
+  });
+});
+
+/** A saved plan whose last 20 bytes are made the SHA-1 of the rest again. */
+function resigned(bytes: Uint8Array): Uint8Array {
+  const at = bytes.length - 20;
+  bytes.set(new Sha1({ detectCollisions: false }).update(bytes.subarray(0, at)).digest(), at);
+  return bytes;
+}
 
 /** An entry of a built pack, as compaction copies it. */
 function entryOf(built: ReturnType<typeof buildPack>, i: number, oid: string) {

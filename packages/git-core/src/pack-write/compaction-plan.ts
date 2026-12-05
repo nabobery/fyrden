@@ -1,4 +1,5 @@
 import { BitSet } from "../graph/bitset.js";
+import { Sha1 } from "../hash/sha1.js";
 import { OID_BYTES } from "../object/oid.js";
 import { decodeEntryHeader, PACK_HEADER_BYTES, PACK_TRAILER_BYTES } from "../pack/entry-header.js";
 import type { PackIdx } from "../pack/idx-read.js";
@@ -18,8 +19,9 @@ import type { WindowReader } from "./window-reader.js";
  *
  * An object stored more than once is written once. The copy kept is the
  * first whole copy in output order, or the first copy when every copy is a
- * delta. Entry kinds and delta bases are not in the `.idx`, so every entry
- * header is read first: one range read per window of every source.
+ * delta. Entry kinds and delta bases are not in the `.idx`, so the header
+ * of every entry not left out is read first: one range read per window of
+ * every source.
  *
  * The plan is a pure function of the sources. What the header pass found
  * (which entries are deltas, which deltas are cut) can be saved
@@ -63,13 +65,16 @@ const MAX_HEADER_BYTES = 32;
  * source its pack id (26 ASCII bytes), length (8-byte float) and entry
  * count (4 bytes), then the object count (4 bytes), then three bit sets
  * over the global numbers (`BitSet.toBytes`): left out by a keep set, a
- * delta, cut.
+ * delta, cut. Then the SHA-1 of everything before it: a cut bit lost in
+ * storage cannot be told from the indexes, and would write a chain the
+ * reader refuses.
  */
 const PLAN_MAGIC = [0x46, 0x50, 0x43, 0x50]; // "FPCP"
 const PLAN_VERSION = 1;
 const PLAN_SOURCES_AT = 7;
 const PLAN_PACK_ID_BYTES = 26;
 const PLAN_SOURCE_BYTES = PLAN_PACK_ID_BYTES + 8 + 4;
+const PLAN_CHECKSUM_BYTES = 20;
 
 export interface CompactionSource {
   readonly packId: PackId;
@@ -154,20 +159,24 @@ export class CompactionPlan {
     saved: Uint8Array,
     memory: MemoryBudget,
   ): Promise<CompactionPlan> {
-    const sets = readSavedPlan(saved, sources);
-    const plan = await CompactionPlan.#allocate(sources, memory);
+    const decoded = await memory.reserve(Math.max(1, saved.length));
+    let plan: CompactionPlan | undefined;
     try {
+      const sets = readSavedPlan(saved, sources);
+      plan = await CompactionPlan.#allocate(sources, memory);
       plan.#sortByOffset();
       plan.#exclude();
       const groups = plan.#findDuplicates();
-      plan.#applySaved(sets);
+      plan.#applySavedDeltas(sets);
       for (const group of groups) plan.#keepOne(group);
       plan.#numberOutput();
       plan.#applySavedCuts(sets);
       return plan;
     } catch (error) {
-      plan.release();
+      plan?.release();
       throw error;
+    } finally {
+      decoded.release();
     }
   }
 
@@ -183,7 +192,8 @@ export class CompactionPlan {
       if (this.isCut(g)) cut.set(g);
     }
     const setsAt = PLAN_SOURCES_AT + this.sources.length * PLAN_SOURCE_BYTES + 4;
-    const out = new Uint8Array(setsAt + 3 * excluded.byteLength);
+    const checksumAt = setsAt + 3 * excluded.byteLength;
+    const out = new Uint8Array(checksumAt + PLAN_CHECKSUM_BYTES);
     const view = new DataView(out.buffer);
     out.set(PLAN_MAGIC);
     out[4] = PLAN_VERSION;
@@ -198,6 +208,7 @@ export class CompactionPlan {
     [excluded, delta, cut].forEach((set, i) => {
       out.set(set.toBytes(), setsAt + i * set.byteLength);
     });
+    out.set(checksum(out.subarray(0, checksumAt)), checksumAt);
     return out;
   }
 
@@ -462,8 +473,7 @@ export class CompactionPlan {
     return this.keptOfsBase(link);
   }
 
-  /** Sets the saved delta flags, after checking the saved keep sets are these. */
-  #applySaved(sets: SavedSets): void {
+  #applySavedDeltas(sets: SavedSets): void {
     for (let g = 0; g < this.total; g++) {
       const excluded = this.isExcluded(g);
       if (sets.excluded.has(g) !== excluded) throw badPlan("it is for other keep sets");
@@ -522,7 +532,9 @@ interface SavedSets {
 
 const badPlan = (why: string) => new PackWriteError("bad-checkpoint", `the saved plan: ${why}`);
 
-/** Checks a saved plan names these sources and is whole; returns its bit sets. */
+const checksum = (bytes: Uint8Array) =>
+  new Sha1({ detectCollisions: false }).update(bytes).digest();
+
 function readSavedPlan(saved: Uint8Array, sources: readonly CompactionSource[]): SavedSets {
   if (saved.length < PLAN_SOURCES_AT || PLAN_MAGIC.some((b, i) => saved[i] !== b)) {
     throw badPlan("not a compaction plan");
@@ -546,7 +558,10 @@ function readSavedPlan(saved: Uint8Array, sources: readonly CompactionSource[]):
     total += s.idx.count;
   });
   const setBytes = Math.ceil(total / 32) * 4;
-  if (saved.length !== setsAt + 3 * setBytes) throw badPlan("it has the wrong length");
+  const checksumAt = setsAt + 3 * setBytes;
+  if (saved.length !== checksumAt + PLAN_CHECKSUM_BYTES) throw badPlan("it has the wrong length");
+  const expected = checksum(saved.subarray(0, checksumAt));
+  if (expected.some((b, i) => saved[checksumAt + i] !== b)) throw badPlan("its checksum differs");
   const set = (i: number) => {
     try {
       return BitSet.fromBytes(

@@ -41,7 +41,7 @@ export type { CompactionSource } from "./compaction-plan.js";
  *
  * The work is resumable: `run` copies a bounded number of entries,
  * `checkpoint` saves the writer, and `Compaction.resume` continues on the
- * same sources. Planning reads every entry header of every source;
+ * same sources. Planning reads the header of every entry not left out;
  * `savePlan` returns what it found, and a resume given it reads no source
  * before copying. Without it, the plan is computed again.
  *
@@ -86,9 +86,11 @@ export interface CompactionOptions {
 
 export interface CompactionResumeOptions extends CompactionOptions {
   /**
-   * `savePlan()` of the compaction that saved the checkpoint (or of any
-   * compaction of these sources). Absent: the plan is computed again.
-   * One for other sources is refused (`bad-checkpoint`).
+   * `savePlan()` of the compaction that started the output the checkpoint
+   * belongs to. Given a plan, `resume` does not check the checkpoint for
+   * delta copies of cut entries, so the output must have been written
+   * only by a release that cuts them. Absent: the plan is computed again.
+   * One for other sources, or damaged, is refused (`bad-checkpoint`).
    */
   readonly plan?: Uint8Array;
 }

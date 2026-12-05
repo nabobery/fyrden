@@ -128,7 +128,6 @@ export async function getScratch(
   return bytes;
 }
 
-/** A scratch object, or undefined when the run has none of that name. */
 export async function findScratch(
   git: RepoGitStorage,
   runId: string,

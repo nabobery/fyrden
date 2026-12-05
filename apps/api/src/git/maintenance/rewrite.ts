@@ -42,8 +42,8 @@ import {
  * completes the upload and stores the `.idx`; the pack is then `indexing`,
  * waiting for its swap.
  *
- * Planning reads every entry header of every source, about one range read
- * per 8 MiB. The slice that starts an output saves the plan beside its
+ * Planning reads the header of every entry not left out, about one range
+ * read per 8 MiB of source. The slice that starts an output saves the plan beside its
  * first checkpoint, and later slices resume from it without reading the
  * headers again. That first slice still plans before its budget check: on
  * sources large enough, planning alone passes the slice's R2 call budget.
@@ -138,7 +138,6 @@ export async function rewriteSlice(
     let upload: ResumablePackUpload;
     let seq: number;
     let leaseId = state?.leaseId ?? null;
-    /** Whether this slice planned the output from its start: its plan is saved with the checkpoint. */
     let started = true;
     const begin = async () => {
       const output = ResumablePackUpload.begin(git, spec.kind, { partBytes: policy.partBytes });

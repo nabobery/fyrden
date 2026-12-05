@@ -363,6 +363,29 @@ async function withSliceReads<R>(
   }
 }
 
+/** The number of saved-plan PUTs while `run` runs. */
+async function withPlanPuts<R>(git: RepoGitStorage, run: () => Promise<R>) {
+  let puts = 0;
+  const bucket = git.bucket;
+  (git as { bucket: R2Bucket }).bucket = new Proxy(bucket, {
+    get(target, key) {
+      if (key === "put")
+        return (name: string, ...rest: unknown[]) => {
+          if (name.endsWith("-plan")) puts++;
+          return (target.put as (...args: unknown[]) => unknown)(name, ...rest);
+        };
+      const value = Reflect.get(target, key);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  try {
+    const result = await run();
+    return { puts, result };
+  } finally {
+    (git as { bucket: R2Bucket }).bucket = bucket;
+  }
+}
+
 describe("a rewrite's saved plan", () => {
   // Layout A T, 10 objects a slice: slices 0..4 copy A's V0..V49, slice 5
   // copies V50 and V51. Planning reads T's header; copying slices 1..4 does
@@ -376,16 +399,20 @@ describe("a rewrite's saved plan", () => {
       const thin = sources[1] as PackId;
       let planned: PackId | undefined;
       let savedAfterFirstSlice = false;
-      const { reads, result: done } = await withSliceReads(git, (nextSlice) =>
-        rewrite(git, sources, 10, async (state, slice, runId) => {
-          nextSlice();
-          if (slice !== 0) return;
-          planned = state.packId;
-          savedAfterFirstSlice =
-            (await findScratch(git, runId, planName(state.packId), { calls: 0 })) !== undefined;
-        }),
+      const { puts, result: sliced } = await withPlanPuts(git, () =>
+        withSliceReads(git, (nextSlice) =>
+          rewrite(git, sources, 10, async (state, slice, runId) => {
+            nextSlice();
+            if (slice !== 0) return;
+            planned = state.packId;
+            savedAfterFirstSlice =
+              (await findScratch(git, runId, planName(state.packId), { calls: 0 })) !== undefined;
+          }),
+        ),
       );
+      const { reads, result: done } = sliced;
       return {
+        planPuts: puts,
         firstSliceReadsThin: reads[0]?.includes(thin),
         thinReadsWhileCopyingA: copiesOnlyA.map((s) => reads[s]?.filter((p) => p === thin).length),
         savedAfterFirstSlice,
@@ -396,6 +423,7 @@ describe("a rewrite's saved plan", () => {
       };
     });
     expect(result).toEqual({
+      planPuts: 1,
       firstSliceReadsThin: true,
       thinReadsWhileCopyingA: [0, 0, 0, 0],
       savedAfterFirstSlice: true,
@@ -411,21 +439,29 @@ describe("a rewrite's saved plan", () => {
       const sources = await storeLayout(git, "A T");
       const thin = sources[1] as PackId;
       let planned: PackId | undefined;
+      const planFound: boolean[] = [];
       const { reads, result: done } = await withSliceReads(git, (nextSlice) =>
-        rewrite(git, sources, 10, async (state, _slice, runId) => {
+        rewrite(git, sources, 10, async (state, slice, runId) => {
           nextSlice();
-          planned ??= state.packId;
-          // Every slice finds no plan, as when the output began in the previous release.
-          await git.bucket.delete(scratchKeyOf(git, runId, planName(state.packId)));
+          const name = planName(state.packId);
+          if (slice === 0) {
+            planned = state.packId;
+            // As when the output began in the previous release: its checkpoint has no plan.
+            await git.bucket.delete(scratchKeyOf(git, runId, name));
+          } else {
+            planFound.push((await findScratch(git, runId, name, { calls: 0 })) !== undefined);
+          }
         }),
       );
       return {
+        planSavedLater: planFound.some(Boolean),
         thinReadsWhileCopyingA: copiesOnlyA.every((s) => (reads[s] ?? []).includes(thin)),
         samePack: done.packId === planned,
         read: await readCold(git, done.packId),
       };
     });
     expect(result).toEqual({
+      planSavedLater: false,
       thinReadsWhileCopyingA: true,
       samePack: true,
       read: [...oids].sort(),
@@ -440,7 +476,7 @@ describe("a rewrite's saved plan", () => {
       let refusedRunId = "";
       const done = await rewrite(git, sources, 10, async (state, slice, runId) => {
         if (slice !== 1) return;
-        // Name another length for the first source.
+        // Damage the saved plan.
         const name = planName(state.packId);
         const changed = new Uint8Array(await getScratch(git, runId, name, { calls: 0 }));
         changed[7 + 26 + 7] = (changed[7 + 26 + 7] as number) ^ 1;
