@@ -247,6 +247,12 @@ describe("IdMap", () => {
     const map = new IdMap();
     expect(map.bind(label(1), 7)).toEqual({ ok: true });
     expect(map.bind(label(1), 7)).toEqual({ ok: true });
+    const github = { system: "github", repo: "7" } as const;
+    expect(map.bind({ kind: "label", scope: github, local: 1 }, 7)).toEqual({
+      ok: false,
+      code: "invalid_key",
+    });
+    expect(map.bind({ kind: "label", scope: github, local: "1" }, 7)).toEqual({ ok: true });
     expect(map.get(label(1))).toBe(7);
     expect(map.get(label(2))).toBeUndefined();
   });

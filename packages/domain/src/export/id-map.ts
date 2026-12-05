@@ -200,7 +200,13 @@ export class IdMap {
   readonly #reverse = new Map<string, string>();
 
   bind(ref: SourceRef, destination: Destination): { ok: true } | { ok: false; code: IdMapRefusal } {
-    return this.#bindKey(sourceKey(ref), ref.kind, destination);
+    let key: string;
+    try {
+      key = sourceKey(ref);
+    } catch {
+      return { ok: false, code: "invalid_key" };
+    }
+    return this.#bindKey(key, ref.kind, destination);
   }
 
   #bindKey(
