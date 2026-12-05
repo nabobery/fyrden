@@ -270,7 +270,10 @@ describe("compaction never writes a delta chain longer than the reader takes", (
           memory: budget(),
         }),
         name,
-      ).rejects.toMatchObject({ code: "bad-checkpoint" });
+      ).rejects.toMatchObject({
+        code: "bad-checkpoint",
+        message: expect.stringContaining(`copied as a delta that passes ${MAX} deltas`),
+      });
     }
   });
 
