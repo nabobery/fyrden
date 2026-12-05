@@ -2,9 +2,12 @@
 
 Fyrden is an open-source, self-hostable code forge built on Cloudflare Workers, designed for both humans and AI agents.
 
-> **Status:** early development. Git over HTTPS, the REST API, the MCP
-> server, agents with delegated access, and a web UI for browsing and
-> editing work; pull requests, issues and CI are not built yet. Expect
+> **Status:** early development, with no 1.0 release yet. Built: git over
+> HTTPS, the REST API, the MCP server, agents with delegated access, pull
+> requests with code review, issues, webhooks, releases, issue and
+> repository search, CI that runs GitHub Actions workflows on self-hosted
+> runners ([what it accepts](docs/ci/compatibility.md)), and a web UI. Not
+> built: code search, git over SSH, Git LFS and hosted CI runners. Expect
 > breaking changes.
 
 ## Goals
@@ -84,6 +87,8 @@ Workers Analytics Engine dataset, so it stays.
   retention, and the Worker variables that tune them.
 - [Metrics](docs/operations/metrics.md): what Fyrden writes to Workers
   Analytics Engine, with example queries for push and clone dashboards.
+- [Monitoring](docs/operations/monitoring.md): polling `GET /healthz`, what
+  it costs, and the alerting each plan has.
 
 ## Contributing
 
