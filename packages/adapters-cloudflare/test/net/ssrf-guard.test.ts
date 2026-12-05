@@ -187,4 +187,51 @@ describe("dohResolver", () => {
     );
     await expect(dohResolver()("public.example")).rejects.toThrow(/502/);
   });
+
+  const aborted = (signal: AbortSignal) =>
+    new Promise<void>((resolve) =>
+      signal.addEventListener("abort", () => resolve(), { once: true }),
+    );
+
+  it("stops a lookup when its signal aborts before the answer", async () => {
+    const deadline = new AbortController();
+    const asked = Promise.withResolvers<void>();
+    network.use(
+      http.get("https://cloudflare-dns.com/dns-query", async () => {
+        asked.resolve();
+        await aborted(deadline.signal);
+        return HttpResponse.json({ Status: 0, Answer: [{ type: 1, data: "93.184.215.14" }] });
+      }),
+    );
+    const lookup = dohResolver(undefined, deadline.signal)("public.example");
+    await asked.promise;
+    const reason = new Error("deadline passed");
+    deadline.abort(reason);
+    await expect(lookup).rejects.toBe(reason);
+  });
+
+  it("stops a lookup when its signal aborts while the answer is read", async () => {
+    const deadline = new AbortController();
+    const reading = Promise.withResolvers<void>();
+    network.use(
+      http.get("https://cloudflare-dns.com/dns-query", ({ request }) => {
+        const body = new ReadableStream<Uint8Array>({
+          start: (controller) => controller.enqueue(new TextEncoder().encode('{"Status":0,')),
+          pull: async (controller) => {
+            reading.resolve();
+            await aborted(deadline.signal);
+            if (request.signal.aborted) return controller.error(request.signal.reason);
+            controller.enqueue(new TextEncoder().encode('"Answer":[]}'));
+            controller.close();
+          },
+        });
+        return new HttpResponse(body, { headers: { "Content-Type": "application/dns-json" } });
+      }),
+    );
+    const lookup = dohResolver(undefined, deadline.signal)("public.example");
+    await reading.promise;
+    const reason = new Error("deadline passed");
+    deadline.abort(reason);
+    await expect(lookup).rejects.toBe(reason);
+  });
 });

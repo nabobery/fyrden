@@ -6,7 +6,7 @@
 import { env, exports } from "cloudflare:workers";
 import { uniqueId } from "@fyrden/testing";
 import { afterEach, describe, expect, it } from "vitest";
-import { clientById, metadataNetwork } from "../src/oauth/clients.js";
+import { clientById, METADATA_POLICY, metadataNetwork } from "../src/oauth/clients.js";
 import { ACCESS_TOKEN_TYPE, TOKEN_EXCHANGE } from "../src/oauth/exchange.js";
 import { api, json, user } from "./helpers/api.js";
 import { dpopKey } from "./helpers/dpop.js";
@@ -229,9 +229,103 @@ describe("an organization's DPoP policy", () => {
 });
 
 describe("client ID metadata documents", () => {
-  const original = metadataNetwork.fetch;
+  const original = { ...metadataNetwork };
   afterEach(() => {
-    metadataNetwork.fetch = original;
+    Object.assign(metadataNetwork, original);
+  });
+
+  /**
+   * Runs the metadata seam with `lookup` as the host lookup. The fetch stays
+   * `guardedFetch` unless `metadata` answers it, after looking the host up.
+   */
+  function seamNetwork(handlers: {
+    lookup: (host: string, deadline: AbortSignal) => Promise<string[]>;
+    metadata?: (url: string) => Promise<Response>;
+  }) {
+    const resolvers: AbortSignal[] = [];
+    const fetches: { url: string; signal: AbortSignal | null | undefined }[] = [];
+    const looking = Promise.withResolvers<void>();
+    metadataNetwork.resolver = (deadline) => {
+      resolvers.push(deadline);
+      return (host) => {
+        looking.resolve();
+        return handlers.lookup(host, deadline);
+      };
+    };
+    const { metadata } = handlers;
+    if (metadata)
+      metadataNetwork.fetch = async (url, init, policy) => {
+        fetches.push({ url, signal: init.signal });
+        await policy.resolve(new URL(url).hostname);
+        return metadata(url);
+      };
+    return { resolvers, fetches, looking: looking.promise };
+  }
+
+  function controlledDeadline() {
+    const controller = new AbortController();
+    let made = 0;
+    metadataNetwork.deadline = () => {
+      made++;
+      return controller.signal;
+    };
+    return { controller, signal: controller.signal, made: () => made };
+  }
+
+  const untilAborted = <T>(signal: AbortSignal) =>
+    new Promise<T>((_, reject) => {
+      signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+    });
+
+  async function clientWhileLookingUp(clientId: string) {
+    const deadline = controlledDeadline();
+    const { resolvers, looking } = seamNetwork({
+      lookup: (_host, signal) => untilAborted<string[]>(signal),
+    });
+    const client = clientById(env, clientId, "web.example.com");
+    expect(await Promise.race([looking.then(() => "looking up"), client])).toBe("looking up");
+    deadline.controller.abort(new DOMException("The metadata deadline passed.", "TimeoutError"));
+    const settled = await client;
+    expect(resolvers).toHaveLength(1);
+    expect(resolvers[0]).toBe(deadline.signal);
+    expect(deadline.made()).toBe(1);
+    return settled;
+  }
+
+  it("are refused when the host lookup outlasts the deadline", async () => {
+    const clientId = `https://client.example/${uniqueId("slow")}/oauth.json`;
+    expect(await clientWhileLookingUp(clientId)).toBeUndefined();
+  });
+
+  it("are used stale when the host lookup outlasts the deadline", async () => {
+    const clientId = `https://client.example/${uniqueId("slow-stale")}/oauth.json`;
+    const fetchedAt = Date.now() - METADATA_POLICY.cacheMs - 1;
+    await env.DIRECTORY.prepare(
+      `INSERT INTO oauth_clients (client_id, kind, client_name, redirect_uris, created_at, fetched_at)
+       VALUES (?1, 'metadata_document', 'Stale client', ?2, ?3, ?3)`,
+    )
+      .bind(clientId, JSON.stringify([REDIRECT]), fetchedAt)
+      .run();
+    expect(await clientWhileLookingUp(clientId)).toEqual({
+      clientId,
+      name: "Stale client",
+      redirectUris: [REDIRECT],
+    });
+  });
+
+  it("are fetched under the same deadline as the host lookup", async () => {
+    const clientId = `https://client.example/${uniqueId("deadline")}/oauth.json`;
+    const deadline = controlledDeadline();
+    const { resolvers, fetches } = seamNetwork({
+      lookup: async () => ["93.184.215.14"],
+      metadata: async (url) => Response.json({ client_id: url, redirect_uris: [REDIRECT] }),
+    });
+    expect(await clientById(env, clientId, "web.example.com")).toMatchObject({ clientId });
+    expect(fetches.map((f) => f.url)).toEqual([clientId]);
+    expect(fetches[0]?.signal).toBe(deadline.signal);
+    expect(resolvers).toHaveLength(1);
+    expect(resolvers[0]).toBe(deadline.signal);
+    expect(deadline.made()).toBe(1);
   });
 
   it("are fetched with the deployment's own hosts refused, the configured ones included", async () => {
