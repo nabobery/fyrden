@@ -266,6 +266,7 @@ export { decodeDeltaSize, encodeDeltaSize } from "./pack/varint.js";
 export {
   Compaction,
   type CompactionOptions,
+  type CompactionResumeOptions,
   type CompactionSource,
   compactPacks,
   DEFAULT_COMPACTION_READ_BYTES,

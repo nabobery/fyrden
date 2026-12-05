@@ -41,11 +41,16 @@ export type { CompactionSource } from "./compaction-plan.js";
  *
  * The work is resumable: `run` copies a bounded number of entries,
  * `checkpoint` saves the writer, and `Compaction.resume` continues on the
- * same sources (the plan is recomputed, not saved). The previous release
- * saved checkpoints in the same format but copied as deltas the entries
- * this one writes whole; `resume` refuses a checkpoint that already holds
- * such a copy (`bad-checkpoint`), so the output is started again rather
- * than finished with a chain the reader refuses.
+ * same sources. Planning reads every entry header of every source;
+ * `savePlan` returns what it found, and a resume given it reads no source
+ * before copying. Without it, the plan is computed again.
+ *
+ * The previous release saved checkpoints in the same format, without a
+ * plan, but copied as deltas the entries this one writes whole. `resume`
+ * without a saved plan refuses a checkpoint that already holds such a copy
+ * (`bad-checkpoint`), so the output is started again rather than finished
+ * with a chain the reader refuses. A saved plan comes from this release,
+ * which never writes such a copy, so its checkpoint is not checked.
  */
 
 /** Proposed default; tuned under load. */
@@ -77,6 +82,15 @@ export interface CompactionOptions {
   readonly readBytes?: number;
   /** Bytes per sink write. Default: the pack builder's. */
   readonly chunkBytes?: number;
+}
+
+export interface CompactionResumeOptions extends CompactionOptions {
+  /**
+   * `savePlan()` of the compaction that saved the checkpoint (or of any
+   * compaction of these sources). Absent: the plan is computed again.
+   * One for other sources is refused (`bad-checkpoint`).
+   */
+  readonly plan?: Uint8Array;
 }
 
 /*
@@ -142,13 +156,16 @@ export class Compaction {
   static async resume(
     sources: readonly CompactionSource[],
     checkpoint: Uint8Array,
-    options: CompactionOptions,
+    options: CompactionResumeOptions,
   ): Promise<Compaction> {
     const writerState = checkSources(checkpoint, sources);
     const reader = newReader(options);
     let plan: CompactionPlan | undefined;
     try {
-      plan = await CompactionPlan.build(sources, reader, options.memory);
+      plan =
+        options.plan === undefined
+          ? await CompactionPlan.build(sources, reader, options.memory)
+          : await CompactionPlan.restore(sources, options.plan, options.memory);
       const builder = await PackBuilder.resume(writerState, {
         sink: options.sink,
         zlib: options.zlib,
@@ -160,6 +177,7 @@ export class Compaction {
         throw new PackWriteError("bad-checkpoint", "the checkpoint is for another object count");
       }
       const compaction = new Compaction(plan, builder, reader, options);
+      if (options.plan !== undefined) return compaction;
       try {
         await compaction.#refuseCutCopies();
       } catch (error) {
@@ -176,6 +194,11 @@ export class Compaction {
 
   get objectCount(): number {
     return this.#plan.objectCount;
+  }
+
+  /** The plan, to save with the checkpoints and pass to `resume` as `plan`. */
+  savePlan(): Uint8Array {
+    return this.#plan.serialize();
   }
 
   /** Copies up to `maxEntries` more entries. Returns true when every entry is written. */

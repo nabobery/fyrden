@@ -99,6 +99,8 @@ const TB = buildPack(
   })),
 ).bytes;
 const B = buildPack([{ kind: "blob", data: unreachable[0] as Uint8Array }]).bytes;
+/** T's completion pack: V50 whole. */
+const C = buildPack([{ kind: "blob", data: versions[MAX] as Uint8Array }]).bytes;
 const leftOut = new Set(unreachable.map((data) => gitOid("blob", data)));
 
 async function storePacks(packs: readonly Uint8Array[]) {
@@ -122,12 +124,14 @@ async function storePacks(packs: readonly Uint8Array[]) {
 
 /**
  * Compacts in one go, or in slices of `slice` entries through checkpoints.
- * `drop`: objects the sources' keep sets leave out.
+ * `drop`: objects the sources' keep sets leave out. `plan`: each resume
+ * gets the plan saved at the start, or recomputes it.
  */
 async function compact(
   packs: readonly Uint8Array[],
   slice = Number.POSITIVE_INFINITY,
   drop: ReadonlySet<string> = new Set(),
+  plan: "saved" | "recomputed" = "saved",
 ) {
   const stored = await storePacks(packs);
   const { repo } = stored;
@@ -162,12 +166,16 @@ async function compact(
     },
   });
   let job = await Compaction.start(sources, options());
+  const savedPlan = plan === "saved" ? job.savePlan() : undefined;
   while (!(await job.run(slice))) {
     const saved = await job.checkpoint();
     job.release();
     parts.push(sink.bytes());
     sink = memorySink();
-    job = await Compaction.resume(sources, saved, options());
+    job = await Compaction.resume(sources, saved, {
+      ...options(),
+      ...(savedPlan ? { plan: savedPlan } : {}),
+    });
   }
   const done = await job.finish();
   parts.push(sink.bytes());
@@ -248,12 +256,14 @@ describe("compaction never writes a delta chain longer than the reader takes", (
       expect(hex(await gitIndexStrict(empty, bytes))).toBe(hex(idx));
     });
 
-    it(`${name}: the same bytes across checkpoints`, async () => {
+    it(`${name}: the same bytes across checkpoints, with the plan saved or recomputed`, async () => {
       const once = await compact(packs, Number.POSITIVE_INFINITY, drop);
-      for (const slice of [1, 10]) {
-        const { bytes, idx } = await compact(packs, slice, drop);
-        expect(hex(bytes), `slice ${slice}`).toBe(hex(once.bytes));
-        await readEachCold(bytes, idx, expected);
+      for (const plan of ["saved", "recomputed"] as const) {
+        for (const slice of [1, 10]) {
+          const { bytes, idx } = await compact(packs, slice, drop, plan);
+          expect(hex(bytes), `${plan} plan, slice ${slice}`).toBe(hex(once.bytes));
+          await readEachCold(bytes, idx, expected);
+        }
       }
     });
   }
@@ -302,6 +312,113 @@ describe("compaction never writes a delta chain longer than the reader takes", (
     resumed.release();
     // One window per source for the plan's headers, one for the branches' check.
     expect(reads).toBeLessThanOrEqual(sources.length + 1);
+  });
+
+  it("a saved plan keeps the same copy of an object stored twice, one copy a delta", async () => {
+    // V50 is a delta in A and whole in C: the whole copy is kept, and V51
+    // is copied as a delta of it. A plan that lost which entries are
+    // deltas would keep A's copy instead.
+    const packs = [A, T, C];
+    const once = await compact(packs);
+    expect(deltaCount(once.bytes, once.idx)).toBe(MAX);
+    for (const slice of [1, 10]) {
+      const { bytes, idx } = await compact(packs, slice);
+      expect(hex(bytes), `slice ${slice}`).toBe(hex(once.bytes));
+      await readEachCold(bytes, idx, oids);
+    }
+  });
+
+  it("resumes from a saved plan without reading the sources", async () => {
+    const { repo, sources } = await storePacks([A, TB, B]);
+    const openRange = repo.packStore.openRange.bind(repo.packStore);
+    let reads = 0;
+    const read = (packId: string, offset: number, length: number) => {
+      reads++;
+      return openRange(packId as never, offset, length);
+    };
+    const options = () => ({
+      read,
+      sink: memorySink(),
+      zlib,
+      memory: budget(),
+      resolveObject: async (oid: Uint8Array) => objects.get(hex(oid)),
+    });
+    const job = await Compaction.start(sources, options());
+    const plan = job.savePlan();
+    // Past every cut branch: without a saved plan, resuming reads them again.
+    expect(await job.run(MAX + 1 + branches.length)).toBe(false);
+    const saved = await job.checkpoint();
+    job.release();
+    reads = 0;
+    const resumed = await Compaction.resume(sources, saved, { ...options(), plan });
+    expect(reads).toBe(0);
+    resumed.release();
+    reads = 0;
+    (await Compaction.resume(sources, saved, options())).release();
+    expect(reads).toBeGreaterThan(0);
+  });
+
+  it("refuses a saved plan that does not match the sources, before reading them", async () => {
+    const { repo, sources } = await storePacks([A, T]);
+    let reads = 0;
+    const read = (packId: string, offset: number, length: number) => {
+      reads++;
+      return repo.packStore.openRange(packId as never, offset, length);
+    };
+    const options = () => ({
+      read,
+      sink: memorySink(),
+      zlib,
+      memory: budget(),
+      resolveObject: async (oid: Uint8Array) => objects.get(hex(oid)),
+    });
+    const job = await Compaction.start(sources, options());
+    const plan = job.savePlan();
+    expect(await job.run(10)).toBe(false);
+    const saved = await job.checkpoint();
+    job.release();
+    const planOf = async (other: readonly CompactionSource[]) => {
+      const started = await Compaction.start(other, options());
+      const bytes = started.savePlan();
+      started.release();
+      return bytes;
+    };
+    const flipped = (i: number, bit = 0) => {
+      const bytes = new Uint8Array(plan);
+      bytes[i] = (bytes[i] as number) ^ (1 << bit);
+      return bytes;
+    };
+    const first = sources[0] as CompactionSource;
+    // V0 (whole) is entry `v0` of A, the first source.
+    const v0 = Array.from({ length: first.idx.count }, (_, p) => hex(first.idx.oidAt(p))).indexOf(
+      oids[0] as string,
+    );
+    const allButFirst = new BitSet(first.idx.count);
+    for (let p = 1; p < first.idx.count; p++) allButFirst.set(p);
+    // Layout: magic (4), version (1), source count (2), then per source its
+    // pack id (26), length (8) and entry count (4); the bit sets end it.
+    const mismatched: Record<string, Uint8Array> = {
+      empty: new Uint8Array(),
+      "another version": flipped(4),
+      "another pack id": flipped(7),
+      "another pack length": flipped(7 + 26 + 7),
+      truncated: plan.subarray(0, plan.length - 1),
+      "for the sources in another order": await planOf([...sources].reverse()),
+      "for another keep set": await planOf([{ ...first, keep: allButFirst }, ...sources.slice(1)]),
+      // The last bit set (cuts) is 8 bytes for 52 entries, little-endian 32-bit words.
+      "a cut on an entry written whole": flipped(
+        plan.length - 8 + (v0 >> 5) * 4 + ((v0 & 31) >> 3),
+        v0 & 7,
+      ),
+    };
+    for (const [name, bad] of Object.entries(mismatched)) {
+      reads = 0;
+      await expect(
+        Compaction.resume(sources, saved, { ...options(), plan: bad }),
+        name,
+      ).rejects.toMatchObject({ code: "bad-checkpoint", message: expect.stringContaining("plan") });
+      expect(reads, name).toBe(0);
+    }
   });
 
   it("keeps a chain of exactly the limit as deltas", async () => {

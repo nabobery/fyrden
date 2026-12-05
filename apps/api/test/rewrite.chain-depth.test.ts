@@ -23,7 +23,12 @@ import { type GcCursor, gcHandler } from "../src/git/maintenance/gc-job.js";
 import { newRunId } from "../src/git/maintenance/ids.js";
 import { repackHandler } from "../src/git/maintenance/repack-job.js";
 import { type RewriteState, rewriteSlice } from "../src/git/maintenance/rewrite.js";
-import { getScratch, putScratch } from "../src/git/maintenance/storage.js";
+import {
+  findScratch,
+  getScratch,
+  putScratch,
+  scratchKey as scratchKeyOf,
+} from "../src/git/maintenance/storage.js";
 import { testPolicy } from "./helpers/maintenance.js";
 import { inRepo, newRepo } from "./helpers/repo-git.js";
 
@@ -231,7 +236,7 @@ async function rewrite(
   let state: RewriteState | undefined;
   for (let slice = 0; slice < 200; slice++) {
     const outcome = await rewriteSlice(context, { kind: "gc", sources }, state);
-    if (outcome.done) return { packId: outcome.packId, slices: slice + 1 };
+    if (outcome.done) return { packId: outcome.packId, slices: slice + 1, runId };
     state = outcome.state;
     await between?.(state, slice, runId);
   }
@@ -328,6 +333,136 @@ describe("maintenance rewrite delta chains", () => {
       return { aborted, read: await readCold(git, next.packId) };
     });
     expect(result).toEqual({ aborted: ["upload-of-the-restarted-output"], read: [...oids].sort() });
+  });
+});
+
+const planName = (packId: PackId) => `rw-${packId.toLowerCase()}-plan`;
+
+/** The packs `openRange` reads in each slice of `rewrite` while `run` runs. */
+async function withSliceReads<R>(
+  git: RepoGitStorage,
+  run: (nextSlice: () => void) => Promise<R>,
+): Promise<{ reads: PackId[][]; result: R }> {
+  const reads: PackId[][] = [[]];
+  const packStore = git.packStore;
+  (git as { packStore: typeof packStore }).packStore = new Proxy(packStore, {
+    get(target, key) {
+      if (key === "openRange")
+        return (packId: PackId, offset: number, length: number) => {
+          reads.at(-1)?.push(packId);
+          return target.openRange(packId, offset, length);
+        };
+      const value = Reflect.get(target, key);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  try {
+    return { reads, result: await run(() => reads.push([])) };
+  } finally {
+    (git as { packStore: typeof packStore }).packStore = packStore;
+  }
+}
+
+describe("a rewrite's saved plan", () => {
+  // Layout A T, 10 objects a slice: slices 0..4 copy A's V0..V49, slice 5
+  // copies V50 and V51. Planning reads T's header; copying slices 1..4 does
+  // not read T.
+  const copiesOnlyA = [1, 2, 3, 4];
+
+  it("is saved by the slice that starts the output, read by the others, and deleted at the end", async () => {
+    const { stub } = await newRepo();
+    const result = await inRepo(stub, async ({ git }) => {
+      const sources = await storeLayout(git, "A T");
+      const thin = sources[1] as PackId;
+      let planned: PackId | undefined;
+      let savedAfterFirstSlice = false;
+      const { reads, result: done } = await withSliceReads(git, (nextSlice) =>
+        rewrite(git, sources, 10, async (state, slice, runId) => {
+          nextSlice();
+          if (slice !== 0) return;
+          planned = state.packId;
+          savedAfterFirstSlice =
+            (await findScratch(git, runId, planName(state.packId), { calls: 0 })) !== undefined;
+        }),
+      );
+      return {
+        firstSliceReadsThin: reads[0]?.includes(thin),
+        thinReadsWhileCopyingA: copiesOnlyA.map((s) => reads[s]?.filter((p) => p === thin).length),
+        savedAfterFirstSlice,
+        samePack: done.packId === planned,
+        planLeft:
+          (await findScratch(git, done.runId, planName(done.packId), { calls: 0 })) !== undefined,
+        read: await readCold(git, done.packId),
+      };
+    });
+    expect(result).toEqual({
+      firstSliceReadsThin: true,
+      thinReadsWhileCopyingA: [0, 0, 0, 0],
+      savedAfterFirstSlice: true,
+      samePack: true,
+      planLeft: false,
+      read: [...oids].sort(),
+    });
+  });
+
+  it("is computed again when the checkpoint has none, as one saved before plans were", async () => {
+    const { stub } = await newRepo();
+    const result = await inRepo(stub, async ({ git }) => {
+      const sources = await storeLayout(git, "A T");
+      const thin = sources[1] as PackId;
+      let planned: PackId | undefined;
+      const { reads, result: done } = await withSliceReads(git, (nextSlice) =>
+        rewrite(git, sources, 10, async (state, _slice, runId) => {
+          nextSlice();
+          planned ??= state.packId;
+          // Every slice finds no plan, as when the output began in the previous release.
+          await git.bucket.delete(scratchKeyOf(git, runId, planName(state.packId)));
+        }),
+      );
+      return {
+        thinReadsWhileCopyingA: copiesOnlyA.every((s) => (reads[s] ?? []).includes(thin)),
+        samePack: done.packId === planned,
+        read: await readCold(git, done.packId),
+      };
+    });
+    expect(result).toEqual({
+      thinReadsWhileCopyingA: true,
+      samePack: true,
+      read: [...oids].sort(),
+    });
+  });
+
+  it("starts the output again when the saved plan does not match the sources", async () => {
+    const { stub } = await newRepo();
+    const result = await inRepo(stub, async ({ git }) => {
+      const sources = await storeLayout(git, "A T");
+      let refused: PackId | undefined;
+      let refusedRunId = "";
+      const done = await rewrite(git, sources, 10, async (state, slice, runId) => {
+        if (slice !== 1) return;
+        // Name another length for the first source.
+        const name = planName(state.packId);
+        const changed = new Uint8Array(await getScratch(git, runId, name, { calls: 0 }));
+        changed[7 + 26 + 7] = (changed[7 + 26 + 7] as number) ^ 1;
+        await putScratch(git, runId, name, changed, { calls: 0 });
+        refused = state.packId;
+        refusedRunId = runId;
+      });
+      return {
+        refusedState: refused && git.registry.get(refused)?.state,
+        restarted: refused !== undefined && done.packId !== refused,
+        refusedPlanLeft:
+          refused !== undefined &&
+          (await findScratch(git, refusedRunId, planName(refused), { calls: 0 })) !== undefined,
+        read: await readCold(git, done.packId),
+      };
+    });
+    expect(result).toEqual({
+      refusedState: "discarded",
+      restarted: true,
+      refusedPlanLeft: false,
+      read: [...oids].sort(),
+    });
   });
 });
 
