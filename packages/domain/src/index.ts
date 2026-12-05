@@ -15,6 +15,7 @@ export * from "./codeowners/parse.js";
 export * from "./events/envelope.js";
 export * from "./events/feed.js";
 export * from "./events/snapshots.js";
+export * from "./export/index.js";
 export * from "./ids.js";
 export * from "./issues/issue.js";
 export * from "./issues/lifecycle.js";
