@@ -411,8 +411,8 @@ missing object, the run starts again from nothing at once, its count of
 failed restarts kept and this restart not counted (if giving up the state
 failed, the job retries instead). That second look reads
 only the indexes of packs that went live after the first, so the two
-together read at most 500 distinct packs; a second look that reaches that
-bound, or cannot read a new pack's index, also starts the run again. Other corruption, such as a corrupt zlib
+together read at most 500 distinct packs; a second look that would need
+more than 500, or cannot read a new pack's index, also starts the run again. Other corruption, such as a corrupt zlib
 stream or an unreadable `.idx`, takes the ordinary retries. The failed
 job's `last_error` begins `storage damaged:` and names the job, the phase,
 up to eight of the packs it read and the error. One error log line
