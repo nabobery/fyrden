@@ -449,20 +449,25 @@ describe("a maintenance job that finds damaged storage", () => {
     await moveRef(stub, "refs/heads/side", inject("gcFixtures").side, null);
     await advance(stub, 91 * DAY);
     await queue(stub, "gc");
+    let broken = false;
     let replaced = false;
     const steps = await slices(stub, "gc", 40, async (step) => {
-      if (replaced || !step.cursor) return;
-      replaced = true;
-      // As a detach does: the run's sources are superseded once their objects were copied.
+      if (broken || !step.cursor) return;
+      broken = true;
       await inRepo(stub, ({ git }) => {
-        git.context.storage.sql
-          .exec("UPDATE packs SET state = 'superseded' WHERE state IN ('live', 'garbage')")
-          .toArray();
+        (git.packStore as { openRange: RepoGitStorage["packStore"]["openRange"] }).openRange =
+          () => {
+            // As a detach does, while the slice reads: the run's sources are superseded once
+            // their objects were copied.
+            replaced = true;
+            git.context.storage.sql
+              .exec("UPDATE packs SET state = 'superseded' WHERE state IN ('live', 'garbage')")
+              .toArray();
+            return Promise.reject(
+              new PackWriteError("corrupt-source", "copied entry does not match its CRC32"),
+            );
+          };
       });
-      await breakPackReads(
-        stub,
-        () => new PackWriteError("corrupt-source", "copied entry does not match its CRC32"),
-      );
     });
     expect(replaced).toBe(true);
     const restart = steps.find((s) => s.metrics.some((m) => m.tags.what === "restarts"));
@@ -984,10 +989,11 @@ describe("a run the previous release saved", () => {
 });
 
 describe("a collection's snapshot while a detach begins", () => {
-  /** Begins a detach right after the snapshot's first scratch write; answers the network the run began in. */
+  /** Begins a detach right after the snapshot's first scratch write; answers the network the run began in and the one it moves to. */
   const detachDuringFirstWrite = (stub: Stub) =>
     inRepo(stub, ({ git }) => {
       const begunIn = git.networkId();
+      const movedTo = `net_${newUlid()}`;
       const bucket = git.bucket;
       let detached = false;
       (git as { bucket: R2Bucket }).bucket = new Proxy(bucket, {
@@ -998,14 +1004,16 @@ describe("a collection's snapshot while a detach begins", () => {
             const put = await target.put(...args);
             if (!detached && String(args[0]).includes("/scratch/")) {
               detached = true;
-              expect(beginDetach(git, `net_${newUlid()}`)).toEqual({ ok: true });
+              expect(beginDetach(git, movedTo)).toEqual({ ok: true });
             }
             return put;
           };
         },
       });
-      return begunIn;
+      return { begunIn, movedTo };
     });
+
+  const networkNow = (stub: Stub) => inRepo(stub, ({ git }) => git.networkId());
 
   const scratchUnder = (stub: Stub, networkId: string) =>
     inRepo(stub, async ({ git }) => {
@@ -1018,8 +1026,9 @@ describe("a collection's snapshot while a detach begins", () => {
     await moveRef(stub, "refs/heads/side", inject("gcFixtures").side, null);
     await setPolicy(stub, { sliceObjects: 1 });
     await queue(stub, "gc");
-    const begunIn = await detachDuringFirstWrite(stub);
+    const { begunIn, movedTo } = await detachDuringFirstWrite(stub);
     expect(await slice(stub, "gc")).toMatchObject({ state: "queued", cursor: true });
+    expect(await networkNow(stub)).toBe(movedTo);
     expect((await savedCursor(stub, "gc"))?.networkId).toBe(begunIn);
   });
 
@@ -1027,7 +1036,7 @@ describe("a collection's snapshot while a detach begins", () => {
     const { stub } = await gcRepo();
     await moveRef(stub, "refs/heads/side", inject("gcFixtures").side, null);
     await queue(stub, "gc");
-    const begunIn = await detachDuringFirstWrite(stub);
+    const { begunIn, movedTo } = await detachDuringFirstWrite(stub);
     await inRepo(stub, (repo) => {
       repo.gcHooks = {
         afterSnapshot: () => {
@@ -1036,6 +1045,7 @@ describe("a collection's snapshot while a detach begins", () => {
       };
     });
     expect(await slice(stub, "gc")).toMatchObject({ state: "queued", cursor: false });
+    expect(await networkNow(stub)).toBe(movedTo);
     expect(await scratchUnder(stub, begunIn)).toBe(0);
   });
 });
