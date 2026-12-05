@@ -238,16 +238,20 @@ describe("a maintenance job that finds damaged storage", () => {
     await moveRef(stub, "refs/heads/side", inject("gcFixtures").side, null);
     await advance(stub, 91 * DAY);
     await queue(stub, "gc");
-    let broken = false;
+    let ran = 0;
+    let brokenAfter: number | undefined;
     const steps = await slices(stub, "gc", 40, async () => {
+      ran++;
       // Once the run has marked and saved its decision to write, every source read finds the damage.
       const phase = (await savedCursor(stub, "gc"))?.phase;
-      if (!broken && (phase === "write-gc" || phase === "write-garbage")) {
-        broken = true;
+      if (brokenAfter === undefined && (phase === "write-gc" || phase === "write-garbage")) {
+        brokenAfter = ran;
         await breakPackReads(stub, missingBase);
       }
     });
-    expect(broken).toBe(true);
+    expect(brokenAfter).toBeDefined();
+    // The next slice ends it.
+    expect(steps).toHaveLength((brokenAfter as number) + 1);
     expect(steps.at(-1)?.state).toBe("failed");
     expect(steps.at(-1)?.lastError).toMatch(
       /^storage damaged: gc write-(gc|garbage), .*missing-base/,
