@@ -204,6 +204,11 @@
 
   "analytics_engine_datasets": [{ "binding": "METRICS", "dataset": "fyrden_metrics" }],
 
+  // The id of the version serving a request, which GET /healthz reports so `fyrden upgrade`
+  // can match it to the one `wrangler deployments status` names (verified:
+  // https://developers.cloudflare.com/workers/runtime-apis/bindings/version-metadata/).
+  "version_metadata": { "binding": "CF_VERSION_METADATA" },
+
   // fyrden-web's tail() handler turns fyrden-api exceptions and CPU-limit
   // errors into alert metrics, so alerting needs no third Worker.
   "tail_consumers": [{ "service": "fyrden-web" }]

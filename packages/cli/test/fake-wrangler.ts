@@ -319,7 +319,10 @@ export function fakeWrangler() {
           state.tailAttached = (config.tail_consumers ?? []).length > 0;
           for (const { queue } of config.queues?.consumers ?? [])
             state.consumers.set(queue, new Set([...(state.consumers.get(queue) ?? []), worker]));
-          state.apiVersions.push({ id: `ver-${next++}`, vars: config.vars ?? {} });
+          state.apiVersions.push({
+            id: `fa4e0000-0000-4000-8000-${String(next++).padStart(12, "0")}`,
+            vars: config.vars ?? {},
+          });
         }
         state.deployed.push(worker);
         return ok(`Deployed ${worker}\n  https://${worker}.acct.workers.dev`);
