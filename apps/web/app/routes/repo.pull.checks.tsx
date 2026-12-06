@@ -106,7 +106,7 @@ export default function PullChecks({ loaderData }: Route.ComponentProps) {
         ) : checks.body.check_runs.length === 0 ? (
           <p className="muted">No check runs.</p>
         ) : (
-          // biome-ignore lint/a11y/noRedundantRoles: without markers, WebKit reads a list as a group unless told.
+          // biome-ignore lint/a11y/noRedundantRoles: Safari drops a markerless list's semantics (verified: https://developer.mozilla.org/en-US/docs/Web/CSS/list-style#accessibility).
           <ul role="list" className="run-jobs">
             {checks.body.check_runs.map((c) => (
               <CheckRow key={c.name} check={c} owner={owner} repo={repo} required={required} />
@@ -139,7 +139,7 @@ export default function PullChecks({ loaderData }: Route.ComponentProps) {
         ) : statuses.body.statuses.length === 0 ? (
           <p className="muted">No commit statuses.</p>
         ) : (
-          // biome-ignore lint/a11y/noRedundantRoles: without markers, WebKit reads a list as a group unless told.
+          // biome-ignore lint/a11y/noRedundantRoles: Safari drops a markerless list's semantics (verified: https://developer.mozilla.org/en-US/docs/Web/CSS/list-style#accessibility).
           <ul role="list" className="run-jobs">
             {statuses.body.statuses.map((s) => (
               <StatusRow key={s.id} status={s} required={required} />

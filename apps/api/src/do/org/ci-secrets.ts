@@ -1,25 +1,19 @@
 /*
  * An account's Actions secrets and variables, and the data keys its secrets
- * are sealed with (see `ci/envelope.ts` and docs/operations/ci-secrets.md).
+ * are sealed with. A secret's value is opened from its scope's sealed box and
+ * sealed again at once under its generation's data key: it is never stored or
+ * answered as plain text. A write is prepared outside a transaction and
+ * committed in one that checks nothing it depends on moved meanwhile:
  *
- * A secret arrives sealed for its scope's box key (as `gh secret set` seals
- * it); it is opened here and sealed again at once under the data key of the
- * generation it was sent for, so its value is never stored or answered as
- * plain text. Crypto is asynchronous and transactions are not, so a write is
- * prepared first (data key unwrapped, box opened, value sealed) and committed
- * in a transaction that checks nothing it depends on moved meanwhile:
+ * - a repository's CI epoch refuses a write that spans the repository
+ *   leaving, arriving or being deleted (409 `repository_changed`, never
+ *   retried: a repository that left and came back would pass a check read again);
+ * - a data key's rewrap or a new generation commits only if the row (or the
+ *   newest generation) is still the one it read, else is read again (at most
+ *   `CAS_ATTEMPTS` times).
  *
- * - a repository's CI epoch, read before preparing, refuses a write that
- *   spans the repository leaving, arriving or being deleted (409
- *   `repository_changed`, never retried here, since a repository that left
- *   and came back would pass any check read again);
- * - a data key's rewrap or a new generation commits only if the row (or
- *   the newest generation) is still the one it read, and is otherwise read
- *   again (at most `CAS_ATTEMPTS` times).
- *
- * A replacement (`replaceDataKey`) retires every generation older than the
- * one it makes: their wrapped keys are erased, so no reader opens them again,
- * whatever master keys come back.
+ * `replaceDataKey` erases every older generation's wrapped key, so no reader
+ * opens them again, whatever master keys come back.
  */
 import {
   ciName,
@@ -193,7 +187,6 @@ export interface CiHost {
   ): Promise<void>;
 }
 
-/** How often a guarded data key change reads its row again after losing to another. */
 const CAS_ATTEMPTS = 3;
 
 const KINDS = {
@@ -232,8 +225,8 @@ const ok = <T>(value: T): CiResult<T> => ({ ok: true, value });
 
 /**
  * The value bytes a sealed value's base64 text of `chars` characters, `pad` of them `=`, holds:
- * the decoded bytes less AES-GCM's 16-byte tag (the nonce is stored apart). Exact for the padded
- * base64 a write stores, and never less for other text.
+ * the decoded bytes less AES-GCM's 16-byte tag (unverified; the nonce is stored apart). Exact for
+ * the padded base64 a write stores, and never less for other text.
  */
 const sealedBytes = (chars: number, pad: number) =>
   Math.max(0, Math.ceil((chars * 3) / 4) - pad - 16);
@@ -275,7 +268,6 @@ const invalidName = (kind: CiKind) =>
     `A ${kind} name has letters, digits and underscores, does not start with a digit or GITHUB_${kind === "secret" ? ", and is not GITEA_TOKEN" : ""}.`,
   );
 
-/** A data key's place, for its additional data. */
 const at = (accountId: string, generation: number) => ({ accountId, generation });
 const wrappedOf = (row: DataKeyRow): WrappedDataKey => ({
   masterKeyId: row.master_key_id,
@@ -286,10 +278,6 @@ const wrappedOf = (row: DataKeyRow): WrappedDataKey => ({
 const strictUtf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const KEY_ID = /^([1-9][0-9]{0,8})\.[0-9a-f]{16}$/;
 
-/**
- * The names of `rows` (in their order) while their running total of bytes
- * stays within `cap`, and that total: the first that does not fit ends it.
- */
 function keptPrefix(
   rows: readonly { readonly name: string; readonly bytes: number }[],
   cap: number,
@@ -504,8 +492,8 @@ export class AccountCi {
         row = this.#generation(read.generation);
       }
     }
-    // Counted over one set read at the end, each row once: a replacement during the loop
-    // retires rows it had listed, so counting along the way could go negative.
+    // Counted over one set read at the end: a replacement during the loop retires rows it had
+    // listed, so counting along the way could go negative.
     const left = stale();
     await this.host.pause("rewrapCounted");
     let remaining = 0;
@@ -645,7 +633,6 @@ export class AccountCi {
     };
   }
 
-  /** Data keys by generation, unwrapped; a generation that does not open is absent. */
   async #dataKeys(
     accountId: string,
     generations: Iterable<number>,
@@ -719,7 +706,6 @@ export class AccountCi {
       { accountId: account.id, scope: input.scope, name, generation },
       value,
     );
-    // A write is a moment to move the account's data keys onto the current master key.
     await this.#rewrap(account.id, keys);
     await this.host.pause("prepared");
     const answer = this.host.storage.transactionSync((): CiResult<{ created: boolean }> => {
@@ -867,7 +853,6 @@ export class AccountCi {
         (page - 1) * perPage,
       )
       .toArray();
-    // As the organization's own list marks them: a secret of a generation that does not open.
     const open =
       kind === "secret"
         ? await this.#dataKeys(
@@ -990,7 +975,8 @@ export class AccountCi {
       const tooLarge = this.#variableTooLarge(input.value);
       if (tooLarge) return tooLarge;
     }
-    // A list alone replaces a selected variable's list (GitHub takes one only for `selected`).
+    // A list alone replaces a selected variable's list (GitHub takes one only for `selected`;
+    // unverified).
     const listOnly =
       input.scope === ORG_SCOPE &&
       input.visibility === undefined &&
@@ -1094,7 +1080,6 @@ export class AccountCi {
   async variablesFor(repoId: string): Promise<CiResult<Record<string, string>>> {
     if (this.host.notHere(repoId)) return REPO_GONE;
     const account = this.host.account();
-    // An account never recorded holds no variables.
     if (!account) return ok({});
     const row = await this.host.env.DIRECTORY.withSession("first-primary")
       .prepare("SELECT visibility FROM repos WHERE id = ? AND owner_id = ? AND state = 'active'")
@@ -1144,7 +1129,6 @@ export class AccountCi {
     const org = orgNames.length
       ? this.#sql
           .exec<{ name: string; value: string }>(
-            // Looked up by key, one name at a time: no other organization row is read.
             `SELECT name, value FROM ci_variables
              WHERE scope = 'org' AND name IN (SELECT value FROM json_each(?)) ORDER BY name`,
             JSON.stringify(orgNames),
@@ -1171,9 +1155,7 @@ export class AccountCi {
    * When their values are more than `maxBytes` of text together (each
    * value's exact size, from its stored sealed text's length, before any
    * ciphertext is read), none is sent: the answer names them and their sizes
-   * (`oversize`). The bound counts each secret, equal values too: they are
-   * sealed apart, so which are equal is known only once they are opened, and
-   * the run's masks cap distinct ones.
+   * (`oversize`). The bound counts each secret, equal values too.
    */
   async secretsFor(
     repoId: string,
@@ -1255,7 +1237,6 @@ export class AccountCi {
         : refs.names.flatMap((name) => eligible.get(name) ?? []);
     if (chosen.length > MAX_DELIVERED_SECRETS)
       return ok({ dataKeys: [], entries: [], tooMany: chosen.length });
-    // Their sizes first, from the stored text's length: past the bound, no ciphertext is read.
     const sized = chosen.map((s) => {
       const size = this.#sql
         .exec<{ chars: number; pad: number }>(
@@ -1402,7 +1383,6 @@ export class AccountCi {
     return answer;
   }
 
-  /** The stored name of organization entry `name`, if it exists and its visibility is `selected`. */
   #orgEntry(kind: CiKind, name: string): CiResult<string> {
     const account = this.host.account();
     if (account?.kind !== "org") return NOT_AN_ORG;
@@ -1448,11 +1428,6 @@ export class AccountCi {
     );
   }
 
-  /**
-   * Why an environment scope is not served: its repository gone, or no such
-   * environment. Checked before the account's record, which a repository's
-   * environment does not need to exist.
-   */
   #environmentRefusal(scope: string): CiFailure | undefined {
     const env = parseEnvironmentScope(scope);
     if (!env) return undefined;
@@ -1470,7 +1445,6 @@ export class AccountCi {
     return undefined;
   }
 
-  /** The CI epochs a write depends on: its repository's (a repository scope) and those it lists. */
   #epochs(scope: string, listed: readonly string[] | undefined): Fence {
     const read = (id: string) =>
       this.#sql
@@ -1489,11 +1463,7 @@ export class AccountCi {
     };
   }
 
-  /**
-   * 409 when a repository the write depends on moved since its epochs were
-   * read: one that left during the directory lookup is a change, not an
-   * unknown id.
-   */
+  /** A repository that left during the directory lookup is a change (409), not an unknown id. */
   #movedSince(fence: Fence): CiFailure | undefined {
     const moved = [...(fence.scope ? [fence.scope] : []), ...fence.listed].some(
       (r) => fence.read(r.id) !== r.epoch,
@@ -1559,11 +1529,7 @@ export class AccountCi {
     return fail(422, `too_many_${kind}s`, `${holder} has ${max} ${kind}s at most.`);
   }
 
-  /**
-   * In a transaction: 422 when an environment's variables, with `name` set to
-   * `value`, would hold more than `MAX_ENVIRONMENT_VARIABLES_BYTES` together.
-   * Other scopes have no such budget (a run takes what fits, `variablesFor`).
-   */
+  /** In a transaction. */
   #environmentBudget(scope: string, name: string, value: string): CiFailure | undefined {
     if (!parseEnvironmentScope(scope)) return undefined;
     const others = this.#sql
@@ -1593,11 +1559,7 @@ export class AccountCi {
       : undefined;
   }
 
-  /**
-   * In a transaction: an organization entry's list after a write that set
-   * its visibility: replaced by `listed` when given, emptied unless the
-   * visibility is `selected`, otherwise kept.
-   */
+  /** In a transaction. */
   #keepRepos(
     kind: CiKind,
     name: string,
@@ -1613,9 +1575,7 @@ export class AccountCi {
 }
 
 type Fence = {
-  /** The repository of a repository or environment scope, and its CI epoch. */
   readonly scope: { readonly id: string; readonly epoch: number } | undefined;
-  /** An environment scope's environment, and its generation when read. */
   readonly environment:
     | { readonly repoId: string; readonly key: string; readonly generation: number | undefined }
     | undefined;

@@ -160,8 +160,6 @@ export interface UpdateLogResponse {
   ackIndex: number;
 }
 
-// ---- shared pieces ----
-
 export function decodeTimestamp(bytes: Uint8Array): Timestamp {
   const ts: Timestamp = { seconds: 0, nanos: 0 };
   readFields(bytes, (r, key) => {
@@ -361,8 +359,6 @@ export function encodeTask(task: Task): Uint8Array {
   return w.finish();
 }
 
-// ---- ping.v1.PingService ----
-
 export function decodePingRequest(bytes: Uint8Array): PingRequest {
   let data = "";
   readFields(bytes, (r, key) => {
@@ -376,8 +372,6 @@ export function decodePingRequest(bytes: Uint8Array): PingRequest {
 export function encodePingResponse(response: PingResponse): Uint8Array {
   return new Writer().string(1, response.data).finish();
 }
-
-// ---- runner.v1.RunnerService ----
 
 export function decodeRegisterRequest(bytes: Uint8Array): RegisterRequest {
   const request: RegisterRequest = {

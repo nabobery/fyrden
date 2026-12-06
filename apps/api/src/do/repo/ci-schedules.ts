@@ -440,7 +440,8 @@ export class CiSchedules {
     if (!parsed.ok) return null;
     const [last] = this.#sql()
       .exec<{ last: number | null }>(
-        // SQLite's scalar max() is null when any argument is: each side defaults to -1.
+        // SQLite's scalar max() is null when any argument is (verified:
+        // https://www.sqlite.org/lang_corefunc.html#max_scalar): each side defaults to -1.
         `SELECT nullif(max(
            coalesce((SELECT max(last_fired_at) FROM ci_schedules WHERE workflow_path = ?1), -1),
            coalesce((SELECT last_fired_at FROM ci_schedule_fires WHERE workflow_path = ?1), -1)),

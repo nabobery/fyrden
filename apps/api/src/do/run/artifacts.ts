@@ -23,9 +23,7 @@ import { workersPlan } from "../../git/fetch/mode.js";
 import { type InstanceRow, type RunRow, runsTask } from "./engine.js";
 
 /*
- * A run's CI artifacts: the state of each upload, Free admission, the
- * storage count it reports to the directory, and the R2 work each owes.
- * Every transition is a conditional update of the row the call read, taken
+ * Every artifact transition is a conditional update of the row the call read, taken
  * again after each await; work a call cannot finish (an R2 cleanup, a
  * storage sync) stays recorded on its row, owed, and is finished by a later
  * CreateArtifact, a replayed REST delete, or the run's erasure and purge.
@@ -327,14 +325,12 @@ const toBuffer = (bytes: Uint8Array): ArrayBuffer =>
 const hex = (bytes: Uint8Array): string =>
   Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 
-/** A random value naming one multipart upload, kept on the row and in the upload's custom metadata. */
 const uploadNonce = (): string => hex(crypto.getRandomValues(new Uint8Array(16)));
 
 const PRINTABLE_ETAG = /^[\x20-\x7e]+$/;
 const validPartEtag = (etag: unknown): etag is string =>
   typeof etag === "string" && etag.length <= MAX_PART_ETAG_LENGTH && PRINTABLE_ETAG.test(etag);
 
-/** A row's recorded part ETags (`part_etags`), part n at index n − 1. */
 function partEtags(row: Pick<ArtifactRow, "part_etags">): string[] {
   const parsed: unknown = JSON.parse(row.part_etags);
   return Array.isArray(parsed) ? parsed.map((etag) => (typeof etag === "string" ? etag : "")) : [];
@@ -360,8 +356,6 @@ export class RunArtifacts {
   readonly #hashes = new Map<number, Promise<HashResult>>();
 
   constructor(private readonly host: ArtifactHost) {}
-
-  // ---------------------------------------------------------------- configuration
 
   #paid(): boolean {
     return workersPlan(this.host.env()) === "paid";
@@ -394,8 +388,6 @@ export class RunArtifacts {
       "1"
     );
   }
-
-  // ---------------------------------------------------------------- rows
 
   #rows<T>(query: string, ...bindings: (string | number | null | ArrayBuffer)[]): T[] {
     return this.host.storage.sql.exec(query, ...bindings).toArray() as T[];
@@ -489,13 +481,7 @@ export class RunArtifacts {
     );
   }
 
-  // ---------------------------------------------------------------- admission
-
-  /**
-   * Admits `units` of `pool` on Free, leaving at least `more` units
-   * admissible after them. Credit is taken from the directory's day 64
-   * units at a time, merged with the pool's row and spent in one step.
-   */
+  /** A directory grant is merged with the pool's row and spent in one step. */
   async #admit(pool: ArtifactPool, units: number, more = 0): Promise<Admission> {
     if (this.#paid()) return { ok: true };
     for (let grants = 0; ; grants++) {
@@ -524,7 +510,6 @@ export class RunArtifacts {
         if (this.host.erased()) return { ok: false, retryAt: null, discarded: true } as const;
         this.#merge(pool, grant);
         const spent = this.#spend(pool, units, more);
-        // A grant of a day already past on the run's clock is spent by no call: never asked again here.
         const stale = grant.day < Math.floor(this.host.now() / CI_DAY_MS);
         return { ...spent, discarded: stale };
       });
@@ -623,8 +608,6 @@ export class RunArtifacts {
         pool,
       );
   }
-
-  // ---------------------------------------------------------------- upload
 
   async create(
     caller: ArtifactCaller,
@@ -1298,8 +1281,6 @@ export class RunArtifacts {
     return { ok: false, code: "not_found" };
   }
 
-  // ---------------------------------------------------------------- download
-
   async list(
     caller: ArtifactCaller,
     filter: { readonly name?: string | null; readonly id?: number | null } = {},
@@ -1420,8 +1401,6 @@ export class RunArtifacts {
     };
   }
 
-  // ---------------------------------------------------------------- delete
-
   /** The job's DeleteArtifact: a sealed artifact of the caller's attempt, by name and its own job. */
   async deleteByName(
     caller: ArtifactCaller,
@@ -1480,8 +1459,6 @@ export class RunArtifacts {
     await this.#cleanup(id);
     return { ok: true, id };
   }
-
-  // ---------------------------------------------------------------- owed work
 
   /**
    * Finishes R2 work a terminal row owes: the abort of its upload, then its
@@ -1635,7 +1612,7 @@ export class RunArtifacts {
     return first?.id;
   }
 
-  /** Ends a dead task's unfinished upload: `known`, found before an await, is checked again. */
+  /** `known`, found before an await, is checked again before its row is ended. */
   async #reclaimDead(known?: number): Promise<void> {
     const ended = this.host.tx(() => {
       const id = known ?? this.#deadCandidate();
@@ -1662,8 +1639,6 @@ export class RunArtifacts {
       ).length > 0
     );
   }
-
-  // ---------------------------------------------------------------- erasure
 
   /**
    * In the erasure's transaction, before its tables go: the open uploads are

@@ -572,7 +572,7 @@ export function LogViewer({ owner, repo, runId, job }: Props) {
         onScroll={onScroll}
         onKeyDown={onKeyDown}
         aria-label={`Log of ${job.name}: ${store.length} lines`}
-        // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrolling region must take focus, so the keyboard can scroll the log.
+        // biome-ignore lint/a11y/noNoninteractiveTabindex: the region itself takes focus, so the keyboard can scroll the log (verified: https://dequeuniversity.com/rules/axe/4.10/scrollable-region-focusable).
         tabIndex={0}
       >
         <div className="log-spacer" style={{ height: geometry.spacerPx }}>

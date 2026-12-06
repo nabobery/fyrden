@@ -1,10 +1,6 @@
 /*
- * A repository's deployment environments and their deployment branch and tag
- * policies, kept in its account object beside its Actions secrets and
- * variables (an environment's own are there under its scope, see
- * `environmentScope`). Every change is one transaction with no await, so it
- * reads and writes one state; deleting an environment takes its patterns,
- * secrets and variables with it.
+ * Every change is one transaction with no await. Deleting an environment takes
+ * its patterns, secrets and variables (under `environmentScope`) with it.
  */
 import {
   type BranchPolicy,
@@ -59,7 +55,8 @@ export type EnvironmentAdmission =
       readonly created: boolean;
       /**
        * Admitted only by GitHub's fallback for a protected-branches policy
-       * while no branch is protected: the caller reads the protection again.
+       * while no branch is protected (unverified): the caller reads the
+       * protection again.
        */
       readonly byFallback?: true;
     };
