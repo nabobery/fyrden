@@ -12,6 +12,7 @@ import {
   parseBlameCheckpointKey,
   type RepoGitStorage,
 } from "@fyrden/adapters-cloudflare/git";
+import { createLogger } from "@fyrden/adapters-cloudflare/obs";
 import { BlameRuns } from "./blame-runs.js";
 
 const HOUR = 60 * 60 * 1000;
@@ -123,11 +124,9 @@ export function blamePruneHandler(deps: {
           pass.backoff > 0 ? pass.backoff * 2 : FIRST_BACKOFF_MS,
         );
         git.context.metrics.count("blame.run", { event: "prune_failed" });
-        console.error(
-          JSON.stringify({
-            message: "blame cleanup: R2 failed",
-            error: error instanceof Error ? error.message : String(error),
-          }),
+        createLogger({ op: "blame.prune", do: "RepoDO", repoId }).error(
+          "blame cleanup: R2 failed",
+          { error: error instanceof Error ? error : String(error) },
         );
         return { done: false, cursor: encodePass({ ...pass, backoff }), runAfterMs: backoff };
       }
