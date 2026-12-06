@@ -512,10 +512,10 @@ describe("the real workspace graph", () => {
     );
   });
 
-  it("runs the web app for the API file its tests name", () => {
+  it("runs the web app for the API file its tests name, and the hygiene guards for any source", () => {
     expect(affected("apps/api/src/http/body.ts")).toMatchObject({
       api: true,
-      coveragePackages: ["@fyrden/web"],
+      coveragePackages: ["@fyrden/testing", "@fyrden/web"],
     });
   });
 
