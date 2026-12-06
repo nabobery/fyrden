@@ -2,9 +2,10 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { oidToHex } from "../../src/object/oid.js";
 import { PackBuilder } from "../../src/pack-write/pack-builder.js";
 import { createGitSandbox, type GitSandbox } from "../../testing/git-cli.js";
+import { hex } from "../../testing/git-oracle.js";
 import { parseBytes } from "../pack/parse-helpers.js";
 import { buildRepo, packObjects } from "../pack/repo-fixture.js";
-import { budget, hex, memorySink, zlib } from "./support.js";
+import { budget, memorySink, zlib } from "./support.js";
 
 /*
  * Thin packs (gitformat-pack, "thin pack"): with `externalBases`, a copied

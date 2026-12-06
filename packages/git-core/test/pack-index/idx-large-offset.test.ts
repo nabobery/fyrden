@@ -5,7 +5,8 @@ import { openRangedIdx } from "../../src/pack/idx-range-read.js";
 import { PackIdx } from "../../src/pack/idx-read.js";
 import { type IdxWriteInput, writeIdx } from "../../src/pack/idx-write.js";
 import { createGitSandbox, type GitSandbox } from "../../testing/git-cli.js";
-import { countingReader, hex, idxHasher, randomOids } from "./support.js";
+import { hex } from "../../testing/git-oracle.js";
+import { countingReader, idxHasher, randomOids } from "./support.js";
 
 /*
  * The large-offset table, without a 2 GiB pack: an `.idx` built from

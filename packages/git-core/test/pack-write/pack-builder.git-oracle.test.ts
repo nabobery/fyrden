@@ -7,17 +7,10 @@ import { IdxError } from "../../src/pack/idx-format.js";
 import { PackWriteError } from "../../src/pack-write/errors.js";
 import { PackBuilder } from "../../src/pack-write/pack-builder.js";
 import { createGitSandbox, type GitSandbox } from "../../testing/git-cli.js";
+import { gitIndexPack, gitObjectSet, hex } from "../../testing/git-oracle.js";
 import { parseBytes } from "../pack/parse-helpers.js";
 import { buildRepo, packObjects } from "../pack/repo-fixture.js";
-import {
-  budget,
-  gitIndexStrict,
-  gitObjectSet,
-  hex,
-  memorySink,
-  objectsOf,
-  zlib,
-} from "./support.js";
+import { budget, memorySink, objectsOf, zlib } from "./support.js";
 
 /*
  * Packs written by `PackBuilder` are judged by git: `git index-pack --strict`
@@ -99,7 +92,7 @@ describe("PackBuilder output is accepted by git", () => {
     const { bytes, done } = await writeWhole(objects);
     const empty = await sandbox();
     await empty.git(["init", "-q"]);
-    const gitIdx = await gitIndexStrict(empty, bytes);
+    const gitIdx = await gitIndexPack(empty, bytes, ["--strict"]);
     expect(hex(done.idx.bytes)).toBe(hex(gitIdx));
     expect(done.packLength).toBe(bytes.length);
     expect(hex(done.checksum)).toBe(hex(bytes.subarray(bytes.length - 20)));
@@ -116,7 +109,7 @@ describe("PackBuilder output is accepted by git", () => {
         async (chunkBytes, seed) => {
           const shuffled = shuffle(objects, seed);
           const { bytes, done } = await writeWhole(shuffled, chunkBytes);
-          const gitIdx = await gitIndexStrict(repo, bytes);
+          const gitIdx = await gitIndexPack(repo, bytes, ["--strict"]);
           expect(hex(done.idx.bytes)).toBe(hex(gitIdx));
           expect(await gitObjectSet(repo, bytes)).toEqual(expected);
         },
@@ -140,7 +133,7 @@ describe("PackBuilder output is accepted by git", () => {
     const order = Array.from({ length: pack.entries.count }, (_, i) => pack.entries.count - 1 - i);
     pack.release();
     const { bytes, done } = await copyEntries(gitPack, order);
-    expect(hex(done.idx.bytes)).toBe(hex(await gitIndexStrict(repo, bytes)));
+    expect(hex(done.idx.bytes)).toBe(hex(await gitIndexPack(repo, bytes, ["--strict"])));
     expect(await gitObjectSet(repo, bytes)).toEqual(await gitObjectSet(repo, gitPack));
     const reparsed = await parseBytes(bytes);
     const kinds = new Set<string>();
@@ -154,7 +147,7 @@ describe("PackBuilder output is accepted by git", () => {
     const order = Array.from({ length: pack.entries.count }, (_, i) => i);
     pack.release();
     const { bytes } = await copyEntries(gitPack, order, false);
-    await gitIndexStrict(repo, bytes);
+    await gitIndexPack(repo, bytes, ["--strict"]);
     const reparsed = await parseBytes(bytes);
     for (let i = 0; i < reparsed.pack.entries.count; i++) {
       expect(reparsed.pack.entries.kind(i)).not.toBe("ofs-delta");
@@ -270,7 +263,7 @@ describe("PackBuilder refuses packs git would reject", () => {
     const sink = memorySink();
     const builder = await PackBuilder.start(0, { sink, zlib, memory: budget() });
     const done = await builder.finish();
-    expect(hex(done.idx.bytes)).toBe(hex(await gitIndexStrict(repo, sink.bytes())));
+    expect(hex(done.idx.bytes)).toBe(hex(await gitIndexPack(repo, sink.bytes(), ["--strict"])));
   });
 });
 

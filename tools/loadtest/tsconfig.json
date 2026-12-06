@@ -4,11 +4,7 @@
     "allowImportingTsExtensions": true,
     "allowJs": true,
     "noEmit": true,
-    "types": ["node"],
-    "typeRoots": ["../../node_modules/.pnpm/node_modules/@types"],
-    "paths": {
-      "vitest": ["../../node_modules/.pnpm/node_modules/vitest"]
-    }
+    "types": ["node"]
   },
   "include": ["api/*.ts", "git", "local", "test"]
 }

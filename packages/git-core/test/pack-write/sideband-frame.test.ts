@@ -4,7 +4,8 @@ import { concatBytes } from "../../src/object/bytes.js";
 import { frameSidebandData, sidebandFramedLength } from "../../src/pack-write/sideband-frame.js";
 import { flushPkt, PktLineReader } from "../../src/protocol/pktline.js";
 import { demultiplexSideband, SIDEBAND_64K_MAX_PAYLOAD } from "../../src/protocol/sideband.js";
-import { collect, hex } from "./support.js";
+import { hex } from "../../testing/git-oracle.js";
+import { collect } from "./support.js";
 
 /*
  * A pack framed once for side-band-64k and stored, so a Worker can later

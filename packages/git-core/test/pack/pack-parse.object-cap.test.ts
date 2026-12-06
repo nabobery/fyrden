@@ -1,9 +1,10 @@
 import { deflateSync } from "node:zlib";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createGitSandbox, type GitSandbox } from "../../testing/git-cli.js";
+import { MiB } from "../../testing/git-oracle.js";
 import { gitAccepts, gitPackRows } from "./git-oracle.js";
 import { buildPack, encodeDelta, gitOid, text } from "./pack-builder.js";
-import { MiB, parseBytes, parseCode, rowsOf, spyZlib, trackingBudget } from "./parse-helpers.js";
+import { parseBytes, parseCode, rowsOf, spyZlib, trackingBudget } from "./parse-helpers.js";
 
 /*
  * No object above 32 MiB is accepted, and the three sizes of an entry are

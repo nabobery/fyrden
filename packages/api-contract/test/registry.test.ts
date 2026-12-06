@@ -1,7 +1,9 @@
 import { isPermission } from "@fyrden/domain";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
+import { getCommit } from "../ops/browse.js";
 import { whoami } from "../ops/meta.js";
+import { listStatuses } from "../ops/statuses.js";
 import { IDEMPOTENCY_KEY, mcpInput, mcpTools } from "../src/mcp.js";
 import {
   AUTHENTICATED,
@@ -11,7 +13,9 @@ import {
   type OperationDef,
   openApiPath,
   pathParams,
+  type Registry,
   RegistryError,
+  successStatusesOf,
 } from "../src/op.js";
 import { openApiDocument } from "../src/openapi.js";
 import { registry } from "../src/registry.js";
@@ -239,9 +243,122 @@ describe("defineRegistry", () => {
   });
 });
 
+interface PublishedOperation {
+  readonly operationId: string;
+  readonly responses: Record<string, unknown>;
+  readonly "x-fyrden-permission": string;
+  readonly "x-fyrden-principals": readonly string[];
+}
+
+function publishedOperations(): Map<string, PublishedOperation> {
+  const { paths } = openApiDocument(registry, { version: "0.0.0" }) as {
+    paths: Record<string, Record<string, PublishedOperation>>;
+  };
+  const published = new Map<string, PublishedOperation>();
+  for (const [path, item] of Object.entries(paths))
+    for (const [method, operation] of Object.entries(item))
+      published.set(`${method.toUpperCase()} ${path}`, operation);
+  return published;
+}
+
+const segmentsOf = (path: string): string[] =>
+  path
+    .split("/")
+    .slice(1)
+    .map((segment) => segment.replace(/^\{[a-z_]+\+\}$/, "{+}").replace(/^\{[a-z_]+\}$/, "{}"));
+
+// As apps/api/src/rest/mount.ts routes them: `{name}` takes one segment, `{name+}` the rest.
+function overlaps(a: readonly string[], b: readonly string[]): boolean {
+  for (let i = 0; ; i++) {
+    if (a[i] === "{+}") return b.length > i;
+    if (b[i] === "{+}") return a.length > i;
+    if (i === a.length || i === b.length) return a.length === b.length;
+    if (a[i] !== "{}" && b[i] !== "{}" && a[i] !== b[i]) return false;
+  }
+}
+
+function precedence(ops: Registry): string[] {
+  const pairs: string[] = [];
+  ops.forEach((later, j) => {
+    for (const earlier of ops.slice(0, j))
+      if (
+        earlier.method === later.method &&
+        overlaps(segmentsOf(earlier.path), segmentsOf(later.path))
+      )
+        pairs.push(`${earlier.id} > ${later.id}`);
+  });
+  return pairs;
+}
+
 describe("generated artifacts", () => {
-  it("produces the OpenAPI document for the whole registry", () => {
-    expect(openApiDocument(registry, { version: "0.0.0" })).toMatchSnapshot();
+  it("publishes each operation's route, statuses, permission and principals", async () => {
+    const rows = [...publishedOperations()].map(([route, op]) =>
+      [
+        op.operationId,
+        route,
+        Object.keys(op.responses)
+          .filter((status) => status !== "default")
+          .join(","),
+        op["x-fyrden-permission"],
+        op["x-fyrden-principals"].join(","),
+      ].join("  "),
+    );
+    await expect(`${rows.join("\n")}\n`).toMatchFileSnapshot("./operations.txt");
+  });
+
+  it("publishes every registry operation once, as the registry defines it", () => {
+    const published = publishedOperations();
+    expect(published.size).toBe(registry.length);
+    for (const op of registry) {
+      const route = `${op.method} ${openApiPath(op.path)}`;
+      expect(published.get(route), route).toMatchObject({
+        operationId: op.id,
+        "x-fyrden-permission": op.permission,
+        "x-fyrden-principals": op.principals,
+      });
+      expect(Object.keys(published.get(route)?.responses ?? {}).sort(), route).toEqual(
+        [...successStatusesOf(op).map(String), ...(op.etag ? ["304"] : []), "default"].sort(),
+      );
+    }
+  });
+
+  it("lists each route an earlier one of the same method takes requests from", () => {
+    expect(precedence(registry)).toEqual([
+      "repos.rulesets.rule_suites.list > repos.rulesets.get",
+      "repos.actions.secrets.public_key > repos.actions.secrets.get",
+      "orgs.actions.secrets.public_key > orgs.actions.secrets.get",
+      "repos.environments.secrets.public_key > repos.environments.secrets.get",
+      "pulls.conflicts.get > pulls.comments.get",
+      "pulls.required_checks.get > pulls.comments.get",
+      "pulls.files.list > pulls.comments.get",
+      "pulls.commits.list > pulls.comments.get",
+      "pulls.comments.list > pulls.comments.get",
+      "pulls.comments.get > pulls.threads.list",
+      "pulls.comments.get > pulls.reviews.list",
+      "pulls.comments.get > pulls.requested_reviewers.list",
+      "pulls.comments.delete > pulls.requested_reviewers.remove",
+      "pulls.comments.get > pulls.code_owners.get",
+      "releases.latest > releases.get",
+      "releases.retained.get > releases.get",
+      "issues.references.list > issues.comments.get",
+      "issues.labels.list > issues.comments.get",
+      "issues.comments.list > issues.comments.get",
+      "issues.unlock > issues.comments.delete",
+      "issues.labels.clear > issues.comments.delete",
+      "issues.assignees.remove > issues.comments.delete",
+      "issues.comments.get > reactions.issue.list",
+      "pulls.reviews.get > reactions.review_comment.list",
+      "pulls.threads.unresolve > reactions.review_comment.delete",
+      "issues.comments.get > watching.thread_get",
+      "issues.comments.delete > watching.thread_delete",
+      "statuses.list > repos.commits.get",
+      "statuses.combined > repos.commits.get",
+      "checks.runs.list > repos.commits.get",
+      "orgs.runners.registration_tokens.cancel > orgs.runners.delete",
+    ]);
+    const reordered = registry.filter((op) => op !== getCommit);
+    reordered.splice(reordered.indexOf(listStatuses), 0, getCommit);
+    expect(precedence(reordered)).toContain(`${getCommit.id} > ${listStatuses.id}`);
   });
 
   it("marks a request body optional only when the operation accepts a request without one", () => {

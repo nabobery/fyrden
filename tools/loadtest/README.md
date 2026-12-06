@@ -211,13 +211,16 @@ scenarios. The CPU queries there need Paid.
 
 ## Checking the harness
 
-The Node helpers have unit tests, and the scripts a typecheck. CI runs
-neither, so run them after a change. `k6 inspect` passes the script no
-system environment, so it needs the origin given with `-e`:
+The Node helpers have unit tests, and the scripts a typecheck, as the
+workspace package `@fyrden/loadtest`: `pnpm turbo run test` and
+`pnpm turbo run typecheck` include it. CI runs the typecheck but not the
+tests (its test job runs `test:coverage`, which this package doesn't have),
+so run them after a change. CI runs no k6 check either. `k6 inspect` passes
+the script no system environment, so it needs the origin given with `-e`:
 
 ```sh
-pnpm --filter @fyrden/ci-tools exec vitest run --root ../loadtest
-pnpm exec tsc -p tools/loadtest
+pnpm --filter @fyrden/loadtest test
+pnpm --filter @fyrden/loadtest typecheck
 for f in tools/loadtest/api/*.js; do
   k6 inspect -e FYRDEN_LOADTEST_ORIGIN=http://127.0.0.1:1 "$f" > /dev/null || echo "$f"
 done

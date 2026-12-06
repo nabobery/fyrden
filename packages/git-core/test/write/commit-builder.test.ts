@@ -94,9 +94,11 @@ type Change =
   | { path: string; content: string; mode?: "file" | "executable" }
   | { path: string; delete: true };
 
+let indexFiles = 0;
+
 /** What git makes of the changes in a fresh index over the base tree, or "refused". */
 async function gitTree(changes: readonly Change[]): Promise<string | "refused"> {
-  const env = { GIT_INDEX_FILE: join(sandbox.dir, `index-${Math.random()}`) };
+  const env = { GIT_INDEX_FILE: join(sandbox.dir, `index-${indexFiles++}`) };
   await sandbox.git(["read-tree", baseTree], { cwd: dir, env });
   const ls = (await sandbox.git(["ls-files", "-s"], { cwd: dir, env })).stdout;
   const modes = new Map(

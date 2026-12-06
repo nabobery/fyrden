@@ -138,14 +138,6 @@ export async function shallowFile(cwd: string): Promise<string[]> {
   }
 }
 
-/** `git fsck --full --strict` must pass with nothing dangling or missing to report. */
-export async function fsck(repo: GitSandbox, cwd: string): Promise<string> {
-  const { stdout, stderr } = await repo.git(["fsck", "--full", "--strict", "--no-dangling"], {
-    cwd,
-  });
-  return stdout + stderr;
-}
-
 /** The same operation run by stock git against the source over `file://`, protocol v2. */
 export async function oracle(
   client: GitSandbox,

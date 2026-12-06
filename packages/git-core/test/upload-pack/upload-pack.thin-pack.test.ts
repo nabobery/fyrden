@@ -6,11 +6,11 @@ import { uploadPackRemote } from "../../testing/ext-transport/upload-pack-remote
 import { readRequestLog } from "../../testing/ext-transport/upload-pack-repo.js";
 import { createMemoryBudget } from "../../testing/fakes/memory-budget.js";
 import type { GitSandbox } from "../../testing/git-cli.js";
+import { fsck } from "../../testing/git-oracle.js";
 import { createNodeZlib } from "../../testing/node-zlib.js";
 import {
   commit,
   fetchArgs,
-  fsck,
   gitRemote,
   hexOid,
   objectSet,

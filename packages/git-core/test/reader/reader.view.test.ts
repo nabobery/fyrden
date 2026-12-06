@@ -13,6 +13,7 @@ import type { ViewPack } from "../../src/reader/view.js";
 import { createMemoryBlockCache } from "../../testing/fakes/memory-block-cache.js";
 import { createMemoryBudget } from "../../testing/fakes/memory-budget.js";
 import { createMemoryRepoStore } from "../../testing/fakes/memory-repo-store.js";
+import { hex, MiB } from "../../testing/git-oracle.js";
 import { createNodeZlib } from "../../testing/node-zlib.js";
 import {
   buildPack,
@@ -23,7 +24,7 @@ import {
   text,
 } from "../pack/pack-builder.js";
 import { prng } from "../pack/repo-fixture.js";
-import { countingPackStore, hex, loadPack, MiB, spyBlockCache, toOid } from "./support.js";
+import { countingPackStore, loadPack, spyBlockCache, toOid } from "./support.js";
 
 /*
  * The reader's boundary (design: object authorization): it reads only the
