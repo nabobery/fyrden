@@ -3,15 +3,32 @@
 // what a browser test of the web UI starts from. Needs `pnpm --filter
 // @fyrden/web build` first (turbo does it).
 import { spawn } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import AxeBuilder from "@axe-core/playwright";
-import { type Browser, chromium, type Page, expect as see } from "@playwright/test";
+import { uniqueId } from "@fyrden/testing";
+import {
+  type Browser,
+  chromium,
+  type Locator,
+  type Page,
+  expect as playwrightExpect,
+  type Route,
+} from "@playwright/test";
 import { expect } from "vitest";
 import { FJORD } from "../../../apps/web/app/lib/fjord.js";
+import { auxiliaryApiConfig } from "./auxiliary-api-config.js";
 import { startWranglerDev, type WranglerDev } from "./wrangler-dev.js";
+
+/**
+ * Playwright's `expect` with a 20 s timeout instead of its 5 s default (verified:
+ * https://playwright.dev/docs/test-assertions): an action's answer and the revalidation after
+ * it make several RPC round trips through both Workers, and a parallel run stretches them
+ * (unverified how far).
+ */
+export const see = playwrightExpect.configure({ timeout: 20_000 });
 
 const root = resolve(import.meta.dirname, "../../..");
 const apiConfig = join(root, "apps/api/wrangler.jsonc");
@@ -36,6 +53,17 @@ export interface WebStack {
   readonly emailKey: string;
   /** What the browser refused under the pages' Content Security Policy, on any page. */
   readonly refused: string[];
+  /** A REST call as `token` (the first user's by default) that must succeed: its JSON answer. */
+  rest<T>(method: string, path: string, body?: unknown, token?: string): Promise<T>;
+  /** A page of a new browser context signed in with `token` through the sign-in page. */
+  signedIn(token: string): Promise<{ page: Page; close(): Promise<void> }>;
+  /** Runs `use` on a page of the first user's session with no JavaScript. */
+  withoutScript<T>(use: (plain: Page) => Promise<T>): Promise<T>;
+  /**
+   * Stock git with no user or system config, never prompting, `input` on its stdin: its
+   * output, or a failure with the token of a remote's URL redacted.
+   */
+  git(args: readonly string[], cwd: string, input?: string): Promise<string>;
   output(): string;
   /**
    * The lines the Workers wrote after `from` (an offset into `output()`),
@@ -76,6 +104,73 @@ function wrangler(args: string[], cwd: string): Promise<{ code: number | null; o
   });
 }
 
+async function signIn(page: Page, origin: string, token: string): Promise<void> {
+  await page.goto(`${origin}/auth/sign-in?return_to=%2F`);
+  await page.getByLabel(/personal access token/i).fill(token);
+  await page.getByRole("button", { name: "Sign in with the token" }).click();
+  await page.getByRole("button", { name: "Not now" }).click();
+  await see(page).toHaveURL(`${origin}/`);
+}
+
+async function rest<T>(
+  origin: string,
+  token: string,
+  method: string,
+  path: string,
+  body?: unknown,
+): Promise<T> {
+  const res = await fetch(`${origin}/api${path}`, {
+    method,
+    headers: {
+      Authorization: `Bearer ${token}`,
+      ...(body !== undefined && {
+        "Content-Type": "application/json",
+        "Idempotency-Key": crypto.randomUUID(),
+      }),
+    },
+    ...(body !== undefined && { body: JSON.stringify(body) }),
+  });
+  const text = await res.text();
+  expect(res.ok, `${method} ${path}: ${text}`).toBe(true);
+  return (text ? JSON.parse(text) : undefined) as T;
+}
+
+function git(
+  scratch: string,
+  args: readonly string[],
+  cwd: string,
+  input?: string,
+): Promise<string> {
+  return new Promise((done, fail) => {
+    const child = spawn("git", args, {
+      cwd,
+      env: {
+        ...process.env,
+        HOME: join(scratch, "home"),
+        GIT_CONFIG_NOSYSTEM: "1",
+        GIT_CONFIG_GLOBAL: join(scratch, "home/.gitconfig"),
+        GIT_TERMINAL_PROMPT: "0",
+        GIT_AUTHOR_NAME: "Fyrden E2E",
+        GIT_AUTHOR_EMAIL: "e2e@fyrden.invalid",
+        GIT_COMMITTER_NAME: "Fyrden E2E",
+        GIT_COMMITTER_EMAIL: "e2e@fyrden.invalid",
+      },
+    });
+    let out = "";
+    for (const stream of [child.stdout, child.stderr])
+      stream.on("data", (d: Buffer) => {
+        out += d;
+      });
+    child.on("error", fail);
+    child.on("close", (code) =>
+      code === 0
+        ? done(out)
+        : fail(new Error(`git ${args[0]}: ${out.replace(/\/\/[^/@\s]*@/g, "//***@")}`)),
+    );
+    child.stdin.end(input);
+  });
+}
+
 export interface WebStackOptions {
   /** Sign the user in through the sign-in page before returning (default true). */
   readonly signIn?: boolean;
@@ -99,10 +194,6 @@ export async function startWebStack(
   options: WebStackOptions = {},
 ): Promise<WebStack> {
   const scratch = await mkdtemp(join(tmpdir(), "fyrden-web-stack-"));
-  // Beside the original, so its relative paths hold; removed on stop (and ignored by git).
-  const config = options.vars
-    ? join(root, `apps/api/wrangler.e2e-${crypto.randomUUID()}.jsonc`)
-    : apiConfig;
   let output = "";
   const waiters = new Set<() => void>();
   const workerLines = (from = 0) =>
@@ -140,7 +231,6 @@ export async function startWebStack(
       await server?.stop();
     } finally {
       await rm(scratch, { recursive: true, force: true });
-      if (config !== apiConfig) await rm(config, { force: true });
     }
   };
   try {
@@ -154,14 +244,12 @@ export async function startWebStack(
       envFile,
       `BOOTSTRAP_SECRET=${bootstrapSecret}\nSIGNING_KEY=${signingSeed}\nEMAIL_KEY=${emailKey}\nCI_SECRETS_KEY=${ciSecretsKey}\n`,
     );
-    if (config !== apiConfig) {
-      const original = await readFile(apiConfig, "utf8");
-      expect(original.startsWith("{") && !original.includes('"vars"')).toBe(true);
-      await writeFile(config, `{\n  "vars": ${JSON.stringify(options.vars)},${original.slice(1)}`);
-    }
+    const config = options.vars
+      ? await auxiliaryApiConfig(apiConfig, join(scratch, "api"), envFile, { vars: options.vars })
+      : apiConfig;
     for (const db of ["DIRECTORY", "ORG_READ"]) {
       const migrated = await wrangler(
-        ["d1", "migrations", "apply", db, "--local", "--persist-to", persist, "-c", config],
+        ["d1", "migrations", "apply", db, "--local", "--persist-to", persist, "-c", apiConfig],
         join(root, "apps/api"),
       );
       expect(migrated.code, migrated.output).toBe(0);
@@ -200,13 +288,8 @@ export async function startWebStack(
     page.on("console", (message) => {
       if (message.text().includes("Content Security Policy")) refused.push(message.text());
     });
-    if (options.signIn !== false) {
-      await page.goto(`${origin}/auth/sign-in?return_to=%2F`);
-      await page.getByLabel(/personal access token/i).fill(token);
-      await page.getByRole("button", { name: "Sign in with the token" }).click();
-      await page.getByRole("button", { name: "Not now" }).click();
-      await see(page).toHaveURL(`${origin}/`);
-    }
+    if (options.signIn !== false) await signIn(page, origin, token);
+    const launched = browser;
     return {
       origin,
       port: server.port,
@@ -216,6 +299,25 @@ export async function startWebStack(
       scratch,
       emailKey,
       refused,
+      rest: (method, path, body, as = token) => rest(origin, as, method, path, body),
+      async signedIn(theirs) {
+        const context = await launched.newContext();
+        const tab = await context.newPage();
+        await signIn(tab, origin, theirs);
+        return { page: tab, close: () => context.close() };
+      },
+      async withoutScript(use) {
+        const context = await launched.newContext({
+          javaScriptEnabled: false,
+          storageState: await page.context().storageState(),
+        });
+        try {
+          return await use(await context.newPage());
+        } finally {
+          await context.close();
+        }
+      },
+      git: (args, cwd, input) => git(scratch, args, cwd, input),
       output: () => output,
       workerLines,
       waitForLine,
@@ -242,6 +344,126 @@ export async function visit(page: Page, url: string): Promise<void> {
 export async function reload(page: Page): Promise<void> {
   await page.reload();
   await page.locator("html[data-hydrated]").waitFor({ state: "attached" });
+}
+
+type RoutePattern = string | RegExp;
+type RouteHandler = (route: Route) => unknown;
+
+const intercepted = new WeakSet<Page>();
+const everyRequest = () => true;
+
+/**
+ * Leaves a route on `page` that passes every request on, so the routes these helpers take off
+ * are never its last. Taking off a page's last route turns the browser's interception off, and
+ * Chromium 153 (Playwright 1.63.0's) drops a request it has intercepted but not reported yet
+ * when that happens: never sent, answered or failed (measured; `Detach` and
+ * `CompleteNotifyingClient` in its devtools_url_loader_interceptor.cc). That can be a request
+ * just let go or the page's revalidation after it. Its matcher is this module's own, so no
+ * caller's `unroute` takes it off. A routed page bypasses the HTTP cache (verified:
+ * https://playwright.dev/docs/api/class-page#page-route), so only a page a test routes gets it.
+ */
+async function keepIntercepting(page: Page): Promise<void> {
+  if (intercepted.has(page)) return;
+  intercepted.add(page);
+  await page.route(everyRequest, (route) => route.fallback());
+}
+
+/**
+ * Routes `url` on `page` to `handler`; take it off with `unroute`. A page routed here is never
+ * given to `page.unrouteAll`, which would take the route `unroute` relies on off too.
+ */
+export async function route(page: Page, url: RoutePattern, handler: RouteHandler): Promise<void> {
+  await keepIntercepting(page);
+  await page.route(url, handler);
+}
+
+/**
+ * Takes `handler` (every handler of `url` without one) off `page`, leaving in place the route
+ * `route` keeps on every page it routes.
+ */
+export async function unroute(
+  page: Page,
+  url: RoutePattern,
+  handler?: RouteHandler,
+): Promise<void> {
+  await page.unroute(url, handler);
+}
+
+/** Runs `use` with `url` on `page` routed to `handler`, taking the route off after. */
+export async function withRoute<T>(
+  page: Page,
+  url: RoutePattern,
+  handler: RouteHandler,
+  use: () => Promise<T>,
+): Promise<T> {
+  await route(page, url, handler);
+  try {
+    return await use();
+  } finally {
+    await unroute(page, url, handler);
+  }
+}
+
+export interface HeldRoute {
+  /** Settles once the first request `url` matches is being held. */
+  readonly arrived: Promise<void>;
+  /**
+   * Tells every held request's handler to let it through and takes the route off; a handler
+   * may still be passing its request on when this resolves.
+   */
+  release(): Promise<void>;
+  /** As `release`, failing the held requests instead. */
+  abort(): Promise<void>;
+}
+
+export async function holdRoute(page: Page, url: RoutePattern): Promise<HeldRoute> {
+  const outcome = Promise.withResolvers<"continue" | "abort">();
+  const arrived = Promise.withResolvers<void>();
+  const handler = async (held: Route) => {
+    arrived.resolve();
+    const how = await outcome.promise;
+    // Left while it was held, the browser may have given up on it.
+    await (how === "abort" ? held.abort() : held.continue()).catch(() => undefined);
+  };
+  await route(page, url, handler);
+  const end = (how: "continue" | "abort") => async () => {
+    outcome.resolve(how);
+    await unroute(page, url, handler);
+  };
+  return { arrived: arrived.promise, release: end("continue"), abort: end("abort") };
+}
+
+/** What `scope` says in its status messages, without the live-updates note any page may show. */
+export function statusOf(scope: Page | Locator): Locator {
+  return scope.getByRole("status").filter({ hasNotText: /^Live updates are / });
+}
+
+/** How long a file view may take to settle: its highlighter can fall back through every step. */
+export const FILE_VIEW_SETTLED_MS = 90_000;
+
+/**
+ * The page's body, matched only once its file view has settled: drawn, or left as text. Until
+ * then the renderer draws the file hidden over the plain numbered lines, so a line's text is
+ * in the page twice.
+ */
+export function settledFileView(page: Page): Locator {
+  const view = page.locator('.file-view[data-drawn="file"], .file-view[data-drawn="text"]');
+  return page.locator("body").filter({ has: view });
+}
+
+/**
+ * Resolves once the console messages `page` logged before the call have reached the test's
+ * listeners: they arrive in the order they were logged (measured: 500 of 500 errors logged
+ * before a marker arrived before it in each of 50 runs, Playwright 1.65.1's Chromium 159), so
+ * one logged now arrives after them.
+ * Page errors arrive through another DevTools event, and their order against console messages
+ * is unverified.
+ */
+export async function consoleDrained(page: Page): Promise<void> {
+  const marker = uniqueId("drained");
+  const logged = page.waitForEvent("console", (message) => message.text() === marker);
+  await page.evaluate((text) => console.log(text), marker);
+  await logged;
 }
 
 async function violations(page: Page): Promise<string[]> {

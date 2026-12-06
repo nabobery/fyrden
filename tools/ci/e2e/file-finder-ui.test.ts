@@ -12,11 +12,19 @@ import {
   firefox,
   type Page,
   type Route,
-  expect as see,
   webkit,
 } from "@playwright/test";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { accessibleInEveryTheme, startWebStack, visit, type WebStack } from "./web-stack.js";
+import {
+  accessibleInEveryTheme,
+  consoleDrained,
+  route,
+  see,
+  startWebStack,
+  unroute,
+  visit,
+  type WebStack,
+} from "./web-stack.js";
 
 let stack: WebStack;
 let page: Page;
@@ -40,8 +48,8 @@ const countShown = () => dialog().locator(".file-finder-count");
 
 async function answering(on: Page, ...replies: unknown[]) {
   const asked: URL[] = [];
-  await on.unroute("**/ada/finder/paths*");
-  await on.route("**/ada/finder/paths*", async (route: Route) => {
+  await unroute(on, "**/ada/finder/paths*");
+  await route(on, "**/ada/finder/paths*", async (route: Route) => {
     asked.push(new URL(route.request().url()));
     const reply = replies.shift();
     if (!reply) return route.abort();
@@ -67,7 +75,7 @@ const answer = (fields: object) => ({
 
 /** Opens the home page's finder afresh, on the answers given (none: the real API). */
 async function openFinder(...replies: unknown[]) {
-  await page.unroute("**/ada/finder/paths*");
+  await unroute(page, "**/ada/finder/paths*");
   const asked = replies.length > 0 ? await answering(page, ...replies) : [];
   await visit(page, home());
   await opener().click();
@@ -163,7 +171,7 @@ describe("Go to file", () => {
       page.on("console", onConsole);
       try {
         await visit(page, `${home()}${path}`);
-        await page.evaluate("new Promise((done) => setTimeout(done))");
+        await consoleDrained(page);
         expect(errors).toEqual([]);
       } finally {
         page.off("pageerror", onError);
@@ -243,7 +251,7 @@ describe("Go to file", () => {
   });
 
   it("shows pages as they arrive, keeping the active row", async () => {
-    await page.unroute("**/ada/finder/paths*");
+    await unroute(page, "**/ada/finder/paths*");
     let release: () => void = () => {};
     const held = new Promise<void>((resolve) => {
       release = resolve;
@@ -257,7 +265,7 @@ describe("Go to file", () => {
       }),
       answer({ paths: ["a/3"] }),
     ];
-    await page.route("**/ada/finder/paths*", async (route: Route) => {
+    await route(page, "**/ada/finder/paths*", async (route: Route) => {
       const url = new URL(route.request().url());
       if (url.searchParams.has("cursor")) await held;
       await route.fulfill({
@@ -395,9 +403,9 @@ describe("a list that ends early", () => {
   });
 
   it("stops at its budget on a list that goes on, says so, and goes on when asked", async () => {
-    await page.unroute("**/ada/finder/paths*");
+    await unroute(page, "**/ada/finder/paths*");
     const asked: URL[] = [];
-    await page.route("**/ada/finder/paths*", async (route: Route) => {
+    await route(page, "**/ada/finder/paths*", async (route: Route) => {
       asked.push(new URL(route.request().url()));
       await route.fulfill({
         contentType: "application/json",
@@ -422,9 +430,9 @@ describe("a list that ends early", () => {
   });
 
   it("drops what it is asking when the dialog closes, and goes on when it opens again", async () => {
-    await page.unroute("**/ada/finder/paths*");
+    await unroute(page, "**/ada/finder/paths*");
     const asked: URL[] = [];
-    await page.route("**/ada/finder/paths*", async (route: Route) => {
+    await route(page, "**/ada/finder/paths*", async (route: Route) => {
       const url = new URL(route.request().url());
       asked.push(url);
       if (asked.length === 1)
@@ -537,14 +545,14 @@ async function keyboardPath(on: Page) {
 
 describe("a dialog that closes and opens", () => {
   it("keeps loading when it opens again before the close has been told", async () => {
-    await page.unroute("**/ada/finder/paths*");
+    await unroute(page, "**/ada/finder/paths*");
     const page1 = { state: "incomplete", reason: "more_pages", paths: ["a/1"], next_cursor: "n" };
     let asked = 0;
     let release: () => void = () => {};
     const released = new Promise<void>((done) => {
       release = done;
     });
-    await page.route("**/ada/finder/paths*", async (route: Route) => {
+    await route(page, "**/ada/finder/paths*", async (route: Route) => {
       asked++;
       if (asked === 1)
         return route.fulfill({
@@ -563,22 +571,28 @@ describe("a dialog that closes and opens", () => {
     await visit(page, home());
     await opener().click();
     await see.poll(() => asked).toBe(2);
-    // In one task, so the close's event is still to come when the dialog is open again.
+    // In one task, so the close's event is still to come when the dialog is open again (`close()`
+    // queues it as a task, verified:
+    // https://html.spec.whatwg.org/multipage/interactive-elements.html#close-the-dialog).
+    // Settled once the event has reached this listener, added after the page's own: listeners
+    // of one target run in the order they were added (verified:
+    // https://dom.spec.whatwg.org/#concept-event-listener-inner-invoke).
     await page.evaluate(
-      `(() => {
-        document.querySelector("dialog.file-finder").close();
+      `new Promise((closed) => {
+        const finder = document.querySelector("dialog.file-finder");
+        finder.addEventListener("close", () => closed(), { once: true });
+        finder.close();
         document.querySelector('a[aria-haspopup="dialog"]').click();
-      })()`,
+      })`,
     );
     await see(dialog()).toBeVisible();
-    await page.evaluate("new Promise((done) => setTimeout(done))");
     release();
     await see(options()).toHaveCount(2);
     await see(dialog().getByRole("status").first()).toHaveText("2 files");
   });
 
   it("closes when the revision changes under it, and opens again on the new list", async () => {
-    await page.unroute("**/ada/finder/paths*");
+    await unroute(page, "**/ada/finder/paths*");
     const res = await fetch(`${stack.origin}/api/repos/ada/finder/commits?per_page=100`, {
       headers: { Authorization: `Bearer ${stack.token}` },
     });
@@ -633,13 +647,13 @@ describe("a list that may have moved", () => {
 
 describe("a list that starts over", () => {
   it("drops the old options as soon as a cursor's commit is gone", async () => {
-    await page.unroute("**/ada/finder/paths*");
+    await unroute(page, "**/ada/finder/paths*");
     let asked = 0;
     let release: () => void = () => {};
     const released = new Promise<void>((done) => {
       release = done;
     });
-    await page.route("**/ada/finder/paths*", async (route: Route) => {
+    await route(page, "**/ada/finder/paths*", async (route: Route) => {
       asked++;
       if (asked === 1)
         return route.fulfill({
@@ -830,7 +844,7 @@ describe("the keyboard", () => {
     ["WebKit", webkit],
   ] as const)("doesn't stop at a long list on Tab in %s", async (_name, type) => {
     await inBrowser(type, async (on) => {
-      await on.route("**/ada/finder/paths*", (route: Route) =>
+      await route(on, "**/ada/finder/paths*", (route: Route) =>
         route.fulfill({
           contentType: "application/json",
           body: JSON.stringify(
@@ -849,7 +863,7 @@ describe("the keyboard", () => {
   });
 
   it("keeps focus in the input when the list itself is pressed", async () => {
-    await page.unroute("**/ada/finder/paths*");
+    await unroute(page, "**/ada/finder/paths*");
     await openFinder(answer({ paths: Array.from({ length: 100 }, (_, i) => `row/${i}.ts`) }));
     await see(options()).toHaveCount(100);
     // Its scrollbar or border, say, which a real press can't be aimed at in every browser. The

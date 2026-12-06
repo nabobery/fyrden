@@ -16,6 +16,7 @@ import {
   Git,
   seededRepo,
   startForge,
+  uniqueHandle,
 } from "./forge.js";
 
 const REPO = "conflicts";
@@ -34,7 +35,7 @@ let feed: FeedFollower;
 beforeAll(async () => {
   forge = await startForge("conflict");
   maintainer = forge.admin;
-  author = await forge.user(`author${Date.now().toString(36)}`);
+  author = await forge.user(uniqueHandle("author"));
   maintainerGit = new Git(forge, maintainer);
   authorGit = new Git(forge, author);
   baseWork = await seededRepo(forge, maintainer, maintainerGit, REPO, { "notes.txt": NOTES });

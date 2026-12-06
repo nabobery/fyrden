@@ -17,6 +17,7 @@ import {
   refusal,
   seededRepo,
   startForge,
+  uniqueHandle,
 } from "./forge.js";
 
 const REPO = "reviewed";
@@ -33,9 +34,8 @@ let forkWork = "";
 beforeAll(async () => {
   forge = await startForge("review");
   maintainer = forge.admin;
-  const suffix = Date.now().toString(36);
-  reviewer = await forge.user(`reviewer${suffix}`);
-  contributor = await forge.user(`contrib${suffix}`);
+  reviewer = await forge.user(uniqueHandle("reviewer"));
+  contributor = await forge.user(uniqueHandle("contrib"));
   maintainerGit = new Git(forge, maintainer);
   contributorGit = new Git(forge, contributor);
   baseWork = await seededRepo(forge, maintainer, maintainerGit, REPO, { "README.md": "base\n" });

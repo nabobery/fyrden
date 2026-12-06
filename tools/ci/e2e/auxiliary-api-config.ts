@@ -3,11 +3,18 @@ import { dirname, join, relative, resolve } from "node:path";
 import type { Unstable_RawConfig } from "wrangler";
 import { parseJsonc } from "../../../packages/cli/src/jsonc.ts";
 
+export interface AuxiliaryApiOptions {
+  /** Variables set over the source's own. */
+  readonly vars?: Readonly<Record<string, string>>;
+  /** The limit every rate limit binding allows per period instead of its own. */
+  readonly rateLimit?: number;
+}
+
 export async function auxiliaryApiConfig(
   source: string,
   directory: string,
   envFile: string,
-  vars?: Readonly<Record<string, string>>,
+  { vars, rateLimit }: AuxiliaryApiOptions = {},
 ): Promise<string> {
   const config = parseJsonc<Unstable_RawConfig>(await readFile(source, "utf8"));
   if (typeof config.main !== "string") throw new Error("The API config needs a main path.");
@@ -22,6 +29,12 @@ export async function auxiliaryApiConfig(
       ...config,
       main: relocated(config.main),
       ...(vars && { vars: { ...config.vars, ...vars } }),
+      ...(rateLimit !== undefined && {
+        ratelimits: config.ratelimits?.map((binding) => ({
+          ...binding,
+          simple: { ...binding.simple, limit: rateLimit },
+        })),
+      }),
       d1_databases: config.d1_databases?.map((database) => ({
         ...database,
         ...(database.migrations_dir && { migrations_dir: relocated(database.migrations_dir) }),

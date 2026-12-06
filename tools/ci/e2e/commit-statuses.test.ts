@@ -12,6 +12,7 @@ import {
   refusal,
   seededRepo,
   startForge,
+  uniqueHandle,
 } from "./forge.js";
 
 const REPO = "statuses";
@@ -26,7 +27,7 @@ let work = "";
 beforeAll(async () => {
   forge = await startForge("statuses");
   owner = forge.admin;
-  const bot = await forge.user(`ci${Date.now().toString(36)}`);
+  const bot = await forge.user(uniqueHandle("ci"));
   ownerGit = new Git(forge, owner);
   work = await seededRepo(forge, owner, ownerGit, REPO, { "README.md": "one\n" });
   await owner.api.call("repos.collaborators.set", {

@@ -1,14 +1,14 @@
 // An organization's runner settings, in a real browser against both
 // Workers. Every page is checked with axe for WCAG 2.x A and AA. Needs
 // `pnpm --filter @fyrden/web build` first (turbo does it).
-import { type Page, expect as see } from "@playwright/test";
+import type { Page } from "@playwright/test";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   decodeRunnerResponse,
   encodeDeclareRequest,
   encodeRegisterRequest,
 } from "../../../apps/api/test/helpers/runner-proto.js";
-import { accessible as axe, startWebStack, visit, type WebStack } from "./web-stack.js";
+import { accessible as axe, see, startWebStack, visit, type WebStack } from "./web-stack.js";
 
 let stack: WebStack;
 let page: Page;
@@ -258,16 +258,8 @@ describe("runner settings", () => {
     const token = await userToken("cy");
     await ok("PUT", `/orgs/${org}/memberships/cy`, { role: "member" });
     await ok("PUT", `/repos/${org}/web/collaborators/cy`, { permission: "admin" });
-    const browser = page.context().browser();
-    if (!browser) throw new Error("no browser");
-    const context = await browser.newContext();
-    const theirs = await context.newPage();
+    const { page: theirs, close } = await stack.signedIn(token);
     try {
-      await theirs.goto(`${stack.origin}/auth/sign-in?return_to=%2F`);
-      await theirs.getByLabel(/personal access token/i).fill(token);
-      await theirs.getByRole("button", { name: "Sign in with the token" }).click();
-      await theirs.getByRole("button", { name: "Not now" }).click();
-      await see(theirs).toHaveURL(`${stack.origin}/`);
       const { runners } = await ok<{ runners: { id: number }[] }>(
         "GET",
         `/orgs/${org}/actions/runners?status=serving`,
@@ -280,7 +272,7 @@ describe("runner settings", () => {
       const notAnOrg = await theirs.goto(`${stack.origin}/settings/orgs/ada/runners`);
       expect(notAnOrg?.status()).toBe(404);
     } finally {
-      await context.close();
+      await close();
     }
   });
 });

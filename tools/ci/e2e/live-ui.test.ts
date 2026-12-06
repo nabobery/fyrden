@@ -6,36 +6,49 @@
 // here) pauses the tab's live updates for the day, through a reload, or has
 // them retried, and the page says so.
 // Needs `pnpm --filter @fyrden/web build` first (turbo does it).
-import { type Page, expect as see, type WebSocket } from "@playwright/test";
+import type { Locator, Page, Response } from "@playwright/test";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { accessible, reload, startWebStack, visit, type WebStack } from "./web-stack.js";
+import {
+  accessible,
+  reload,
+  see,
+  startWebStack,
+  statusOf,
+  visit,
+  type WebStack,
+} from "./web-stack.js";
 
 let stack: WebStack;
 let page: Page;
 const handle = "ada";
 const name = "live";
+let boToken = "";
 
-async function rest<T>(
-  method: string,
-  path: string,
-  body?: unknown,
-  token = stack.token,
-): Promise<T> {
-  const res = await fetch(`${stack.origin}/api${path}`, {
-    method,
-    headers: {
-      Authorization: `Bearer ${token}`,
-      ...(body !== undefined && {
-        "Content-Type": "application/json",
-        "Idempotency-Key": crypto.randomUUID(),
-      }),
-    },
-    ...(body !== undefined && { body: JSON.stringify(body) }),
-  });
-  const text = await res.text();
-  expect(res.ok, `${method} ${path}: ${text}`).toBe(true);
-  return (text ? JSON.parse(text) : undefined) as T;
+const HEARD = 1;
+const READ = 2;
+
+async function boMentionsAdaOn(number: number): Promise<void> {
+  await stack.rest(
+    "POST",
+    `/repos/${handle}/${name}/issues/${number}/comments`,
+    { body: `@${handle} have a look` },
+    boToken,
+  );
 }
+
+/** The gap between a hint's reads: `LIVE_HUB.readGapMs` (apps/web/app/lib/live-hub.ts). */
+const READ_GAP_MS = 10_000;
+
+/** Moves `on`'s clock past the read gap until `shown` is visible: no held read is waited out. */
+async function readUntil(on: Page, shown: Locator): Promise<void> {
+  await see(async () => {
+    await on.clock.fastForward(READ_GAP_MS);
+    await see(shown).toBeVisible({ timeout: 1_000 });
+  }).toPass({ timeout: 60_000 });
+}
+
+const isRead = (r: Response) =>
+  new URL(r.url()).pathname === "/notifications.data" && r.request().method() === "GET";
 
 beforeAll(async () => {
   stack = await startWebStack(handle, { vars: { FYRDEN_LIVE: "on" } });
@@ -43,8 +56,16 @@ beforeAll(async () => {
   // The page's own clock, from its next load: time still flows as usual, and a
   // test moves it ahead to a timer instead of waiting it out.
   await page.clock.install();
-  await rest("POST", "/user/repos", { name });
-  await rest("POST", `/repos/${handle}/${name}/issues`, { title: "Heard live" });
+  await stack.rest("POST", "/user/repos", { name });
+  await stack.rest("POST", `/repos/${handle}/${name}/issues`, { title: "Heard live" });
+  await stack.rest("POST", `/repos/${handle}/${name}/issues`, { title: "Read live" });
+  const bo = await stack.rest<{ id: string }>("POST", "/admin/users", { handle: "bo" });
+  ({ token: boToken } = await stack.rest<{ token: string }>(
+    "POST",
+    `/admin/users/${bo.id}/tokens`,
+    { type: "pat", scopes: [], expires_in_days: 1 },
+  ));
+  await stack.rest("PUT", `/repos/${handle}/${name}/collaborators/bo`, { permission: "push" });
 }, 180_000);
 
 afterAll(async () => {
@@ -53,23 +74,22 @@ afterAll(async () => {
 
 describe("live hints", () => {
   it("bring a new thread into an open inbox, read after the hint, acknowledged", async () => {
-    const { id: repoId } = await rest<{ id: string }>("GET", `/repos/${handle}/${name}`);
-    const reads: number[] = [];
+    const { id: repoId } = await stack.rest<{ id: string }>("GET", `/repos/${handle}/${name}`);
+    let reads = 0;
     page.on("request", (request) => {
-      if (new URL(request.url()).pathname === "/notifications.data") reads.push(Date.now());
+      if (new URL(request.url()).pathname === "/notifications.data") reads += 1;
     });
-    const opened = page.waitForEvent("websocket", { timeout: 30_000 });
-    // The read every connect makes (waited for from before it can start).
-    const connectRead = page.waitForResponse(
-      (r) => new URL(r.url()).pathname === "/notifications.data",
-      { timeout: 30_000 },
-    );
-    await visit(page, `${stack.origin}/notifications`);
-    await see(page.getByText("Nothing here.")).toBeVisible();
-    const socket: WebSocket = await opened;
+    // The read every connect makes, waited for from before it can start.
+    const [socket] = await Promise.all([
+      page.waitForEvent("websocket", { timeout: 30_000 }),
+      page.waitForResponse(isRead, { timeout: 30_000 }),
+      visit(page, `${stack.origin}/notifications`),
+    ]);
+    const heardThread = page.getByRole("listitem").filter({ hasText: "Heard live" });
+    await see(page.getByRole("heading", { name: "Inbox" })).toBeVisible();
+    await see(heardThread).toHaveCount(0);
     expect(new URL(socket.url()).pathname).toBe("/api/notifications/live");
-    await connectRead;
-    let heardAt = 0;
+    let readsBeforeHint = 0;
     const heard = socket.waitForEvent("framereceived", {
       predicate: (frame) => {
         const hint = JSON.parse(String(frame.payload)) as {
@@ -77,7 +97,7 @@ describe("live hints", () => {
           streams?: { repo: string }[];
         };
         const ours = hint.t === "changed" && !!hint.streams?.some((s) => s.repo === repoId);
-        if (ours) heardAt = Date.now();
+        if (ours) readsBeforeHint = reads;
         return ours;
       },
       timeout: 90_000,
@@ -89,24 +109,10 @@ describe("live hints", () => {
         if (String(frame.payload).includes('"t":"ack"')) done(String(frame.payload));
       });
     });
-    const bo = await rest<{ id: string }>("POST", "/admin/users", { handle: "bo" });
-    const { token } = await rest<{ token: string }>("POST", `/admin/users/${bo.id}/tokens`, {
-      type: "pat",
-      scopes: [],
-      expires_in_days: 1,
-    });
-    await rest("PUT", `/repos/${handle}/${name}/collaborators/bo`, { permission: "push" });
-    await rest(
-      "POST",
-      `/repos/${handle}/${name}/issues/1/comments`,
-      { body: `@${handle} have a look` },
-      token,
-    );
-    const hint = JSON.parse(String((await heard).payload)) as { n: number };
-    await see(page.getByRole("listitem").filter({ hasText: "Heard live" })).toBeVisible({
-      timeout: 60_000,
-    });
-    expect(reads.some((at) => at >= heardAt)).toBe(true);
+    const [frame] = await Promise.all([heard, boMentionsAdaOn(HEARD)]);
+    const hint = JSON.parse(String(frame.payload)) as { n: number };
+    await see(heardThread).toBeVisible({ timeout: 60_000 });
+    expect(reads).toBeGreaterThan(readsBeforeHint);
     // A lone frame is acknowledged a minute after it came: the page's clock
     // moves that minute on, and the frame the page sends is the real one.
     await page.clock.fastForward(60_000);
@@ -122,16 +128,33 @@ describe("live hints", () => {
     expect(ack.n).toBeGreaterThanOrEqual(hint.n);
   }, 180_000);
 
-  it("keeps what an action answered through the reread its own change brings", async () => {
-    const reread = page.waitForResponse(
-      (r) => new URL(r.url()).pathname === "/notifications.data" && r.request().method() === "GET",
-      { timeout: 60_000 },
-    );
-    await page.getByRole("button", { name: /^Mark read:/ }).click();
-    await see(page.getByRole("status")).toHaveText("Marked read.");
-    await reread;
-    await see(page.getByRole("status")).toHaveText("Marked read.");
-  }, 120_000);
+  it("keeps what an action answered through the live rereads after it", async () => {
+    const tab = await page.context().newPage();
+    try {
+      await Promise.all([
+        tab.waitForResponse(isRead, { timeout: 30_000 }),
+        visit(tab, `${stack.origin}/notifications`),
+      ]);
+      await boMentionsAdaOn(READ);
+      const markRead = tab.getByRole("button", { name: "Mark read: Read live", exact: true });
+      await readUntil(tab, markRead);
+      await markRead.click();
+      await see(statusOf(tab)).toHaveText("Marked read.");
+      // Gone once the action's own revalidation is shown: a thread begun after that shows
+      // only through a live hint's reread.
+      await see(markRead).toBeHidden();
+      const { number } = await stack.rest<{ number: number }>(
+        "POST",
+        `/repos/${handle}/${name}/issues`,
+        { title: "Seen later" },
+      );
+      await boMentionsAdaOn(number);
+      await readUntil(tab, tab.getByRole("button", { name: "Mark read: Seen later", exact: true }));
+      await see(statusOf(tab)).toHaveText("Marked read.");
+    } finally {
+      await tab.close();
+    }
+  }, 180_000);
 
   it("pauses a tab's live updates for the day when its socket is refused for today, through a reload", async () => {
     const tab = await page.context().newPage();

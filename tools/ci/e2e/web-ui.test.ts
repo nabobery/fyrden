@@ -10,14 +10,19 @@
 // --filter @fyrden/web build` first (turbo does it).
 import { createHmac, randomBytes } from "node:crypto";
 import { generateToken, mentionsToken, secureRandomBytes } from "@fyrden/domain";
-import { type Page, expect as see } from "@playwright/test";
+import type { Page } from "@playwright/test";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { FJORD } from "../../../apps/web/app/lib/fjord.js";
 import { runSmoke, webChecks } from "../src/smoke.ts";
 import {
   accessibleInEveryTheme,
   accessible as axe,
+  FILE_VIEW_SETTLED_MS,
+  reload,
+  see,
+  settledFileView,
   startWebStack,
+  visit,
   type WebStack,
 } from "./web-stack.js";
 
@@ -92,6 +97,7 @@ describe("the web UI", () => {
     await page.getByRole("button", { name: "Not now" }).click();
     await see(page).toHaveURL(`${origin}/`);
     await see(page.getByRole("heading", { name: "Your repositories" })).toBeVisible();
+    await page.locator("html[data-hydrated]").waitFor({ state: "attached" });
     await accessible("home");
   });
 
@@ -110,7 +116,7 @@ describe("the web UI", () => {
     await accessible("editor");
     await page.getByRole("button", { name: "Commit" }).click();
     await see(page).toHaveURL(/\/ada\/demo\/blob\//);
-    await page.goto(`${origin}/ada/demo`);
+    await visit(page, `${origin}/ada/demo`);
     await see(page.getByRole("heading", { name: "Demo", exact: true })).toBeVisible();
     await see(page.locator(".markdown table")).toBeVisible();
     await see(page.locator("figure.mermaid img")).toBeVisible({ timeout: 20_000 });
@@ -133,7 +139,7 @@ describe("the web UI", () => {
   });
 
   it("edits a file into hostile Markdown that stays inert, and follows its relative link", async () => {
-    await page.goto(`${origin}/ada/demo/edit/main/?new=1`);
+    await visit(page, `${origin}/ada/demo/edit/main/?new=1`);
     await page.getByLabel("File name").fill("docs/guide.md");
     await page.getByLabel("Content").fill("# Guide\n");
     await page.getByRole("button", { name: "Commit" }).click();
@@ -142,7 +148,7 @@ describe("the web UI", () => {
     await page.goto(`${origin}/ada/demo/tree/main/docs`);
     await see(page.getByRole("link", { name: "guide.md" })).toBeVisible();
     await accessible("directory");
-    await page.goto(`${origin}/ada/demo/blob/main/README.md`);
+    await visit(page, `${origin}/ada/demo/blob/main/README.md`);
     await page.getByRole("link", { name: "Edit" }).click();
     await accessible("editor, an existing file");
     await page.getByLabel("Content").fill(
@@ -178,7 +184,7 @@ describe("the web UI", () => {
     );
     await page.getByRole("button", { name: "Commit" }).click();
     await see(page).toHaveURL(/\/ada\/demo\/blob\/main\/README\.md$/);
-    await page.goto(`${origin}/ada/demo`);
+    await visit(page, `${origin}/ada/demo`);
     await see(page.locator("figure.mermaid img")).toHaveCount(3, { timeout: 20_000 });
     expect(await page.locator(".markdown svg").count()).toBe(0);
     expect(await page.evaluate(() => (globalThis as { pwned?: unknown }).pwned)).toBeUndefined();
@@ -196,7 +202,7 @@ describe("the web UI", () => {
   });
 
   it("downloads an archive, and shows the repository's settings", async () => {
-    await page.goto(`${origin}/ada/demo`);
+    await visit(page, `${origin}/ada/demo`);
     const [download] = await Promise.all([
       page.waitForEvent("download", { timeout: 60_000 }),
       page.getByRole("link", { name: "Download .zip" }).click(),
@@ -223,11 +229,13 @@ describe("the web UI", () => {
     expect(put.status).toBe(200);
     await page.goto(`${origin}/ada/demo/blob/main/notes.data`);
     await see(page).toHaveURL(`${origin}/ada/demo/blob/main/notes.data/`);
-    await see(page.getByText("plain notes")).toBeVisible();
+    await see(settledFileView(page).getByText("plain notes")).toBeVisible({
+      timeout: FILE_VIEW_SETTLED_MS,
+    });
     const data = await page.request.get(`${origin}/ada/demo.data`);
     expect(data.status()).toBe(200);
     expect(data.headers()["cache-control"]).toBe("private, no-store");
-  });
+  }, 180_000);
 
   it("keeps the colour scheme picked in the header, over the operating system's", async () => {
     // Retrying: a page's elements are there before its stylesheet has loaded.
@@ -239,7 +247,7 @@ describe("the web UI", () => {
     const LIGHT = rgbOf(FJORD.light.page.bg);
     const DARK = rgbOf(FJORD.dark.page.bg);
     const path = "/ada/demo/commits";
-    await page.goto(`${origin}${path}?from=header`);
+    await visit(page, `${origin}${path}?from=header`);
     await pressed("System");
     expect(await theme()).toBeNull();
 
@@ -275,8 +283,7 @@ describe("the web UI", () => {
   });
 
   it("keeps what is being written when the colour scheme changes", async () => {
-    await page.goto(`${origin}/ada/demo/edit/main/?new=1`);
-    await page.locator("html[data-hydrated]").waitFor({ state: "attached" });
+    await visit(page, `${origin}/ada/demo/edit/main/?new=1`);
     const content = page.getByLabel("Content");
     await content.fill("Half a thought");
     // Set on this document: a reload or a navigation would lose it.
@@ -292,7 +299,7 @@ describe("the web UI", () => {
     expect(await page.evaluate(() => (globalThis as { sameDocument?: boolean }).sameDocument)).toBe(
       true,
     );
-    await page.reload();
+    await reload(page);
     await see(page.locator("html")).toHaveAttribute("data-theme", "dark");
 
     await page.route("**/appearance", (route) => route.abort());
@@ -308,8 +315,7 @@ describe("the web UI", () => {
   });
 
   it("checks a page in all six colour scheme states through the header's control, and puts it back", async () => {
-    await page.goto(`${origin}/ada/demo/commits`);
-    await page.locator("html[data-hydrated]").waitFor({ state: "attached" });
+    await visit(page, `${origin}/ada/demo/commits`);
     await pickScheme("Light");
     await page.emulateMedia({ colorScheme: "dark" });
     try {
@@ -379,8 +385,7 @@ describe("the web UI", () => {
   });
 
   it("waits for the server to keep its own pick, not one still on its way", async () => {
-    await page.goto(`${origin}/ada/demo/commits`);
-    await page.locator("html[data-hydrated]").waitFor({ state: "attached" });
+    await visit(page, `${origin}/ada/demo/commits`);
     let release = () => {};
     const held = new Promise<void>((done) => {
       release = done;
@@ -415,8 +420,7 @@ describe("the web UI", () => {
   });
 
   it("doesn't take a pick the server refused for one it kept", async () => {
-    await page.goto(`${origin}/ada/demo/commits`);
-    await page.locator("html[data-hydrated]").waitFor({ state: "attached" });
+    await visit(page, `${origin}/ada/demo/commits`);
     await see(page.getByRole("button", { name: "System", exact: true })).toHaveAttribute(
       "aria-pressed",
       "true",
@@ -544,11 +548,11 @@ describe("the web UI", () => {
   });
 
   it("creates a git token and an agent", async () => {
-    await page.goto(`${origin}/settings/tokens`);
+    await visit(page, `${origin}/settings/tokens`);
     await page.getByRole("button", { name: "Create token" }).click();
     await see(page.locator("pre.secret")).toContainText("fyrden_git_");
     await accessible("tokens");
-    await page.goto(`${origin}/settings/agents`);
+    await visit(page, `${origin}/settings/agents`);
     await page.getByPlaceholder("handle").fill("ada-bot");
     await page.getByRole("button", { name: "Create agent" }).click();
     await see(page.getByRole("cell", { name: "ada-bot" })).toBeVisible();
@@ -556,12 +560,12 @@ describe("the web UI", () => {
   });
 
   it("sets what notification email is sent, and says the deployment sends none yet", async () => {
-    await page.goto(`${origin}/settings/notifications`);
+    await visit(page, `${origin}/settings/notifications`);
     await see(page.getByText("No address yet")).toBeVisible();
     await page.getByLabel("Threads you take part in").check();
     await page.getByRole("button", { name: "Save" }).click();
     await see(page.getByRole("status")).toContainText("saved");
-    await page.goto(`${origin}/settings/notifications`);
+    await visit(page, `${origin}/settings/notifications`);
     await see(page.getByLabel("Threads you take part in")).toBeChecked();
     await see(page.getByLabel("Repositories you watch")).not.toBeChecked();
     await page.getByLabel("Add an address").fill("ada@example.com");

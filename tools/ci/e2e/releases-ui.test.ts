@@ -8,12 +8,11 @@
 // conditions, refused once access is lost; hostile files never run; and every
 // page passes axe in each theme. Needs `pnpm --filter @fyrden/web build` first
 // (turbo does it).
-import { execFile } from "node:child_process";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { type APIResponse, type Page, type Request, expect as see } from "@playwright/test";
+import type { APIResponse, Page, Request } from "@playwright/test";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { accessibleInEveryTheme, startWebStack, visit, type WebStack } from "./web-stack.js";
+import { accessibleInEveryTheme, see, startWebStack, visit, type WebStack } from "./web-stack.js";
 
 let stack: WebStack;
 let page: Page;
@@ -24,65 +23,20 @@ const REPO = `/${handle}/${name}`;
 const HOSTILE = "<img src=x onerror=window.pwned=1> crash";
 const PART = 5 * 1024 * 1024;
 
-function git(args: string[], cwd: string): Promise<string> {
-  return new Promise((done, fail) => {
-    execFile(
-      "git",
-      args,
-      {
-        cwd,
-        env: {
-          ...process.env,
-          GIT_AUTHOR_NAME: "Ada",
-          GIT_AUTHOR_EMAIL: "ada@example.com",
-          GIT_COMMITTER_NAME: "Ada",
-          GIT_COMMITTER_EMAIL: "ada@example.com",
-          GIT_CONFIG_NOSYSTEM: "1",
-          GIT_TERMINAL_PROMPT: "0",
-        },
-      },
-      (error, stdout, stderr) =>
-        error ? fail(new Error(`${error.message}\n${stderr}`)) : done(stdout),
-    );
-  });
-}
-
-async function rest<T>(
-  method: string,
-  path: string,
-  body?: unknown,
-  token = stack.token,
-): Promise<T> {
-  const res = await fetch(`${stack.origin}/api${path}`, {
-    method,
-    headers: {
-      Authorization: `Bearer ${token}`,
-      ...(body !== undefined && {
-        "Content-Type": "application/json",
-        "Idempotency-Key": crypto.randomUUID(),
-      }),
-    },
-    ...(body !== undefined && { body: JSON.stringify(body) }),
-  });
-  const text = await res.text();
-  expect(res.ok, `${method} ${path}: ${text}`).toBe(true);
-  return (text ? JSON.parse(text) : undefined) as T;
-}
-
 beforeAll(async () => {
   // Parts of 5 MiB, the least R2 takes, so a file a little larger goes in two.
   stack = await startWebStack(handle, { vars: { GIT_UPLOAD_PART_BYTES: String(PART) } });
   page = stack.page;
-  await rest("POST", "/user/repos", { name });
+  await stack.rest("POST", "/user/repos", { name });
   work = join(stack.scratch, name);
   await mkdir(work);
-  await git(["init", "-q", "-b", "main"], work);
-  await git(["commit", "-q", "--allow-empty", "-m", "first"], work);
-  await git(["tag", "-a", "v1/rc", "-m", "the first"], work);
-  const { token } = await rest<{ token: string }>("POST", "/user/git-tokens", {});
+  await stack.git(["init", "-q", "-b", "main"], work);
+  await stack.git(["commit", "-q", "--allow-empty", "-m", "first"], work);
+  await stack.git(["tag", "-a", "v1/rc", "-m", "the first"], work);
+  const { token } = await stack.rest<{ token: string }>("POST", "/user/git-tokens", {});
   const remote = `http://x-access-token:${token}@127.0.0.1:${stack.port}/${handle}/${name}.git`;
-  await git(["remote", "add", "origin", remote], work);
-  await git(["push", "-q", "origin", "refs/heads/main", "refs/tags/v1/rc"], work);
+  await stack.git(["remote", "add", "origin", remote], work);
+  await stack.git(["push", "-q", "origin", "refs/heads/main", "refs/tags/v1/rc"], work);
 }, 180_000);
 
 afterAll(async () => {
@@ -127,25 +81,25 @@ describe("releases", () => {
   });
 
   it("records a tag of a tag as the commit it finally peels to", async () => {
-    await git(["tag", "-a", "nested", "v1/rc", "-m", "a tag of a tag"], work);
-    await git(["push", "-q", "origin", "refs/tags/nested"], work);
-    const commit = (await git(["rev-parse", "nested^{commit}"], work)).trim();
-    const object = (await git(["rev-parse", "nested"], work)).trim();
-    const made = await rest<{ id: number; tag_sha: string; commit_sha: string }>(
+    await stack.git(["tag", "-a", "nested", "v1/rc", "-m", "a tag of a tag"], work);
+    await stack.git(["push", "-q", "origin", "refs/tags/nested"], work);
+    const commit = (await stack.git(["rev-parse", "nested^{commit}"], work)).trim();
+    const object = (await stack.git(["rev-parse", "nested"], work)).trim();
+    const made = await stack.rest<{ id: number; tag_sha: string; commit_sha: string }>(
       "POST",
       `/repos/${handle}/${name}/releases`,
       { tag_name: "nested" },
     );
     expect(made).toMatchObject({ tag_sha: object, commit_sha: commit });
-    await rest("DELETE", `/repos/${handle}/${name}/releases/${made.id}`);
+    await stack.rest("DELETE", `/repos/${handle}/${name}/releases/${made.id}`);
   });
 
   it("keeps its source archive after the tag is deleted, and says so", async () => {
-    const release = await rest<{ commit_sha: string }>(
+    const release = await stack.rest<{ commit_sha: string }>(
       "GET",
       `/repos/${handle}/${name}/releases/tags/v1/rc`,
     );
-    await git(["push", "-q", "origin", ":refs/tags/v1/rc"], work);
+    await stack.git(["push", "-q", "origin", ":refs/tags/v1/rc"], work);
     await visit(page, `${stack.origin}${REPO}/releases/tag/v1/rc`);
     await see(page.getByRole("note")).toContainText("has been deleted");
     const link = page.getByRole("link", { name: "Source (tar.gz)" });
@@ -180,7 +134,7 @@ describe("release assets", () => {
 
   const assets = async () =>
     (
-      await rest<{ assets: { id: number; name: string; updated_at: number }[] }>(
+      await stack.rest<{ assets: { id: number; name: string; updated_at: number }[] }>(
         "GET",
         `/repos/${handle}/${name}/releases/${releaseId}`,
       )
@@ -232,9 +186,9 @@ describe("release assets", () => {
     JSON.parse(request.postData() ?? "{}").intent === intent;
 
   beforeAll(async () => {
-    await git(["tag", "-a", TAG, "-m", "assets"], work);
-    await git(["push", "-q", "origin", `refs/tags/${TAG}`], work);
-    const made = await rest<{ id: number }>("POST", `/repos/${handle}/${name}/releases`, {
+    await stack.git(["tag", "-a", TAG, "-m", "assets"], work);
+    await stack.git(["push", "-q", "origin", `refs/tags/${TAG}`], work);
+    const made = await stack.rest<{ id: number }>("POST", `/repos/${handle}/${name}/releases`, {
       tag_name: TAG,
       name: "With assets",
     });
@@ -737,19 +691,6 @@ describe("release assets", () => {
       return seen;
     }
 
-    async function signedIn(token: string) {
-      const browser = page.context().browser();
-      if (!browser) throw new Error("no browser");
-      const context = await browser.newContext();
-      const tab = await context.newPage();
-      await tab.goto(`${stack.origin}/auth/sign-in?return_to=%2F`);
-      await tab.getByLabel(/personal access token/i).fill(token);
-      await tab.getByRole("button", { name: "Sign in with the token" }).click();
-      await tab.getByRole("button", { name: "Not now" }).click();
-      await see(tab).toHaveURL(`${stack.origin}/`);
-      return { context, tab };
-    }
-
     const viaPage = (tab: Page) => (headers: Record<string, string>) =>
       tab.request
         .get(downloadUrl(NAME), { headers, maxRedirects: 0 })
@@ -757,18 +698,22 @@ describe("release assets", () => {
 
     beforeAll(async () => {
       etag = (await page.request.head(downloadUrl(NAME))).headers().etag ?? "";
-      const made = await rest<{ id: string }>("POST", "/admin/users", { handle: "bo" });
-      const { token } = await rest<{ token: string }>("POST", `/admin/users/${made.id}/tokens`, {
-        type: "pat",
-        scopes: [],
-        expires_in_days: 1,
-      });
+      const made = await stack.rest<{ id: string }>("POST", "/admin/users", { handle: "bo" });
+      const { token } = await stack.rest<{ token: string }>(
+        "POST",
+        `/admin/users/${made.id}/tokens`,
+        {
+          type: "pat",
+          scopes: [],
+          expires_in_days: 1,
+        },
+      );
       bo = { id: made.id, token };
-      await rest("PUT", `/repos/${handle}/${name}/collaborators/bo`, { permission: "pull" });
+      await stack.rest("PUT", `/repos/${handle}/${name}/collaborators/bo`, { permission: "pull" });
     });
 
     it("refuses a signed-out session at once, sending it to sign in", async () => {
-      const { context, tab } = await signedIn(bo.token);
+      const { page: tab, close } = await stack.signedIn(bo.token);
       try {
         expect(await answers(viaPage(tab))).toEqual({
           206: { status: 206 },
@@ -776,7 +721,9 @@ describe("release assets", () => {
           412: { status: 412 },
           416: { status: 416 },
         });
-        const cookie = (await context.cookies()).map((c) => `${c.name}=${c.value}`).join("; ");
+        const cookie = (await tab.context().cookies())
+          .map((c) => `${c.name}=${c.value}`)
+          .join("; ");
         await tab.getByRole("button", { name: "Sign out" }).click();
         await see(tab.getByRole("banner").getByRole("link", { name: "Sign in" })).toBeVisible();
         const replayed = await answers(async (headers) => {
@@ -790,15 +737,15 @@ describe("release assets", () => {
         for (const answer of Object.values(replayed))
           expect(answer).toEqual({ status: 302, location: signIn });
       } finally {
-        await context.close();
+        await close();
       }
     });
 
     it("refuses a removed collaborator at once, as if nothing were there", async () => {
-      const { context, tab } = await signedIn(bo.token);
+      const { page: tab, close } = await stack.signedIn(bo.token);
       try {
         expect((await viaPage(tab)({ Range: "bytes=0-1" })).status).toBe(206);
-        await rest("DELETE", `/repos/${handle}/${name}/collaborators/bo`);
+        await stack.rest("DELETE", `/repos/${handle}/${name}/collaborators/bo`);
         expect(await answers(viaPage(tab))).toEqual({
           206: { status: 404 },
           304: { status: 404 },
@@ -806,19 +753,19 @@ describe("release assets", () => {
           416: { status: 404 },
         });
       } finally {
-        await context.close();
+        await close();
       }
     });
 
     it("refuses a revoked token at the API, read for the first time after it was revoked", async () => {
-      await rest("PUT", `/repos/${handle}/${name}/collaborators/bo`, { permission: "pull" });
-      const fresh = await rest<{ id: string; token: string }>(
+      await stack.rest("PUT", `/repos/${handle}/${name}/collaborators/bo`, { permission: "pull" });
+      const fresh = await stack.rest<{ id: string; token: string }>(
         "POST",
         "/user/tokens",
         { type: "pat", scopes: [], expires_in_days: 1 },
         bo.token,
       );
-      await rest("DELETE", `/user/tokens/${fresh.id}`, undefined, bo.token);
+      await stack.rest("DELETE", `/user/tokens/${fresh.id}`, undefined, bo.token);
       const api = `${stack.origin}/api/repos/${handle}/${name}/releases/download/${TAG}/${NAME}`;
       expect(
         await answers(async (headers) => ({

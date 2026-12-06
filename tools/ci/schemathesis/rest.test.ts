@@ -13,14 +13,14 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { auxiliaryApiConfig } from "../e2e/auxiliary-api-config.ts";
 import { startWranglerDev, type WranglerDev } from "../e2e/wrangler-dev.ts";
 
 const SCHEMATHESIS = "schemathesis@4.28.0";
 
 const root = resolve(import.meta.dirname, "../../..");
 const apiConfig = join(root, "apps/api/wrangler.jsonc");
-// Beside the original, so its relative paths still resolve (gitignored).
-const fuzzConfig = join(root, `apps/api/wrangler.schemathesis-${crypto.randomUUID()}.jsonc`);
+const RAISED_LIMIT = 1_000_000;
 const wranglerBin = join(
   dirname(createRequire(import.meta.url).resolve("wrangler/package.json")),
   "bin",
@@ -108,15 +108,19 @@ describe("the REST API under Schemathesis", () => {
 
   beforeAll(async () => {
     scratch = await mkdtemp(join(tmpdir(), "fyrden-schemathesis-"));
-    const original = await readFile(apiConfig, "utf8");
-    const raised = original.replaceAll(/"limit": \d+/g, '"limit": 1000000');
-    expect(raised.match(/"limit": 1000000/g)?.length).toBe(original.match(/"limit"/g)?.length);
-    await writeFile(fuzzConfig, raised);
     const persist = join(scratch, "state");
     const secretsFile = join(scratch, "secrets.env");
     await writeFile(secretsFile, `CI_SECRETS_KEY=${randomBytes(32).toString("base64")}\n`, {
       mode: 0o600,
     });
+    const fuzzConfig = await auxiliaryApiConfig(apiConfig, join(scratch, "api"), secretsFile, {
+      rateLimit: RAISED_LIMIT,
+    });
+    const { ratelimits: raised } = JSON.parse(await readFile(fuzzConfig, "utf8")) as {
+      ratelimits?: { simple: { limit: number } }[];
+    };
+    expect(raised?.length).toBeGreaterThan(0);
+    expect(raised?.every(({ simple }) => simple.limit === RAISED_LIMIT)).toBe(true);
     for (const db of ["DIRECTORY", "ORG_READ"]) {
       const migrated = await run(
         process.execPath,
@@ -180,10 +184,8 @@ describe("the REST API under Schemathesis", () => {
   afterAll(async () => {
     try {
       await dev?.stop();
-      if (scratch) await rm(scratch, { recursive: true, force: true });
     } finally {
-      // In the checkout, and nothing running needs it.
-      await rm(fuzzConfig, { force: true });
+      if (scratch) await rm(scratch, { recursive: true, force: true });
     }
   }, 60_000);
 

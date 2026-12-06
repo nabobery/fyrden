@@ -3,7 +3,7 @@ import { mkdtemp, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { uniqueId } from "@fyrden/testing";
-import { type Page, expect as see, type WebSocket } from "@playwright/test";
+import type { Page, WebSocket } from "@playwright/test";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eventually } from "./forge.js";
 import {
@@ -13,7 +13,15 @@ import {
   registerRunner,
   sendLog,
 } from "./runner-play.js";
-import { accessible as axe, startWebStack, visit, type WebStack } from "./web-stack.js";
+import {
+  accessible as axe,
+  route,
+  see,
+  startWebStack,
+  unroute,
+  visit,
+  type WebStack,
+} from "./web-stack.js";
 
 const run = promisify(execFile);
 let stack: WebStack;
@@ -46,23 +54,6 @@ const WORKFLOW = [
   "    steps:",
   "      - run: echo test",
 ].join("\n");
-
-async function rest<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const res = await fetch(`${stack.origin}/api${path}`, {
-    method,
-    headers: {
-      Authorization: `Bearer ${stack.token}`,
-      ...(body !== undefined && {
-        "Content-Type": "application/json",
-        "Idempotency-Key": crypto.randomUUID(),
-      }),
-    },
-    ...(body !== undefined && { body: JSON.stringify(body) }),
-  });
-  const text = await res.text();
-  expect(res.status, `${method} ${path}: ${text}`).toBeLessThan(300);
-  return (text ? JSON.parse(text) : undefined) as T;
-}
 
 async function seam<T>(path: string, body: unknown): Promise<T> {
   const res = await fetch(`${stack.origin}/__runs${path}`, {
@@ -119,7 +110,7 @@ async function runJob(
 ) {
   const queued = await eventually(`job ${job} queued`, async () =>
     (
-      await rest<{ jobs: Job[] }>("GET", `/repos/${org}/${repo}/actions/runs/${runId}/jobs`)
+      await stack.rest<{ jobs: Job[] }>("GET", `/repos/${org}/${repo}/actions/runs/${runId}/jobs`)
     ).jobs.find((j) => j.name === job && j.status === "queued"),
   );
   const assigned = await eventually(`job ${job} assigned`, async () => {
@@ -165,7 +156,7 @@ function navigatedSince(before: string): boolean {
 
 async function finished(runId: string, repo = name) {
   return eventually(`run ${runId} listed as completed`, async () => {
-    const page = await rest<{ workflow_runs: { id: string; status: string }[] }>(
+    const page = await stack.rest<{ workflow_runs: { id: string; status: string }[] }>(
       "GET",
       `/repos/${org}/${repo}/actions/runs`,
     );
@@ -258,7 +249,7 @@ async function takenRun(): Promise<{ runId: string; jobId: number; taskId: numbe
   runner ??= await registerRunner(stack.origin, stack.token, org, [PRINT_LABEL]);
   const task = await fetchTask(stack.origin, runner);
   const jobId = (
-    await rest<{ jobs: Job[] }>("GET", `/repos/${org}/${name}/actions/runs/${runId}/jobs`)
+    await stack.rest<{ jobs: Job[] }>("GET", `/repos/${org}/${name}/actions/runs/${runId}/jobs`)
   ).jobs[0]?.id as number;
   return { runId, jobId, taskId: task.id };
 }
@@ -296,16 +287,16 @@ beforeAll(async () => {
     },
   });
   page = stack.page;
-  await rest("POST", "/admin/organizations", { login: org, admin: handle });
-  await rest("POST", `/orgs/${org}/repos`, { name });
-  const put = await rest<{ commit: { sha: string } }>(
+  await stack.rest("POST", "/admin/organizations", { login: org, admin: handle });
+  await stack.rest("POST", `/orgs/${org}/repos`, { name });
+  const put = await stack.rest<{ commit: { sha: string } }>(
     "PUT",
     `/repos/${org}/${name}/contents/README.md`,
     { message: "Start the runs", content: Buffer.from("# runs\n").toString("base64") },
   );
   sha = put.commit.sha;
-  repoId = (await rest<{ id: string }>("GET", `/repos/${org}/${name}`)).id;
-  actor = (await rest<{ id: string }>("GET", "/user")).id;
+  repoId = (await stack.rest<{ id: string }>("GET", `/repos/${org}/${name}`)).id;
+  actor = (await stack.rest<{ id: string }>("GET", "/user")).id;
   passed = await startRun();
   const t = Date.now();
   await runJob(passed, "build", "success", [
@@ -326,13 +317,13 @@ afterAll(async () => {
 });
 
 async function repoWithReadme(repo: string): Promise<{ id: string; sha: string }> {
-  await rest("POST", `/orgs/${org}/repos`, { name: repo });
-  const put = await rest<{ commit: { sha: string } }>(
+  await stack.rest("POST", `/orgs/${org}/repos`, { name: repo });
+  const put = await stack.rest<{ commit: { sha: string } }>(
     "PUT",
     `/repos/${org}/${repo}/contents/README.md`,
     { message: "Start the runs", content: Buffer.from(`# ${repo}\n`).toString("base64") },
   );
-  const { id } = await rest<{ id: string }>("GET", `/repos/${org}/${repo}`);
+  const { id } = await stack.rest<{ id: string }>("GET", `/repos/${org}/${repo}`);
   return { id, sha: put.commit.sha };
 }
 
@@ -535,7 +526,7 @@ describe("a run and its jobs", () => {
   });
 
   it("shows a past attempt, and its picker follows the attempt shown", async () => {
-    await rest("POST", `/repos/${org}/${name}/actions/runs/${failed}/rerun`, {});
+    await stack.rest("POST", `/repos/${org}/${name}/actions/runs/${failed}/rerun`, {});
     await runJob(failed, "build", "success");
     await runJob(failed, "test", "success");
     await finished(failed);
@@ -780,7 +771,7 @@ describe("the log viewer", () => {
       release = done;
     });
     let held = false;
-    await page.route("**/logs/rows?*", async (route) => {
+    await route(page, "**/logs/rows?*", async (route) => {
       if (!held) {
         held = true;
         await released;
@@ -794,14 +785,14 @@ describe("the log viewer", () => {
       closed.push(new Promise((done) => socket.on("close", () => done())));
     });
     const asked = page.waitForRequest((request) => request.url().includes("/logs/rows?"));
-    await page.goto(`${runs()}/runs/${live.runId}/job/${live.jobId}`);
+    await visit(page, `${runs()}/runs/${live.runId}/job/${live.jobId}`);
     await asked;
     await page.evaluate("location.hash = '#L4'");
     release();
     const log = page.getByRole("region", { name: /^Log of / });
     await see(log).toHaveAccessibleName(/: 100 lines$/);
     await see(page.locator("#L4")).toBeInViewport();
-    await page.unroute("**/logs/rows?*");
+    await unroute(page, "**/logs/rows?*");
     await sendLog(stack.origin, played, live.taskId, logRows(50, 100), 100, false);
     await see(log).toHaveAccessibleName(/: 150 lines$/, { timeout: 30_000 });
     await see(page.getByRole("button", { name: "Jump to latest" })).toBeVisible({
@@ -860,7 +851,7 @@ describe("the log viewer", () => {
     const reading = new Promise<void>((done) => {
       held = done;
     });
-    await page.route("**/logs/rows?*", async (route) => {
+    await route(page, "**/logs/rows?*", async (route) => {
       if (!new URL(route.request().url()).searchParams.has("tail")) {
         held();
         await released;
@@ -871,7 +862,7 @@ describe("the log viewer", () => {
       reading,
       release: async () => {
         release();
-        await page.unrouteAll({ behavior: "wait" });
+        await unroute(page, "**/logs/rows?*");
       },
     };
   }
@@ -1013,7 +1004,7 @@ describe("the log viewer", () => {
   it("says why live updates stopped: for today only when the day's share is spent", async () => {
     const { live, played } = await liveTask(100);
     let refused = "log_viewers_unavailable";
-    await page.route(`**/job/${live.jobId}/live`, (route) =>
+    await route(page, `**/job/${live.jobId}/live`, (route) =>
       route.fulfill({ json: { refused }, headers: { "Cache-Control": "no-store" } }),
     );
     try {
@@ -1028,7 +1019,7 @@ describe("the log viewer", () => {
       await stopped.getByRole("button", { name: "Resume" }).click();
       await see(stopped).toHaveText("Live updates stopped for today on this deployment. Resume");
     } finally {
-      await page.unrouteAll({ behavior: "wait" });
+      await unroute(page, `**/job/${live.jobId}/live`);
     }
     await finishTask(stack.origin, played, live.taskId, 1, [step(4, 1, 0, 100)]);
   });
@@ -1074,7 +1065,7 @@ describe("the log viewer", () => {
 });
 
 async function branchFromMain(branch: string): Promise<void> {
-  const { token } = await rest<{ token: string }>("POST", "/user/git-tokens", {});
+  const { token } = await stack.rest<{ token: string }>("POST", "/user/git-tokens", {});
   const home = await mkdtemp(join(stack.scratch, "git-"));
   const env = {
     ...process.env,
@@ -1090,21 +1081,13 @@ async function branchFromMain(branch: string): Promise<void> {
 }
 
 async function signedInAs(login: string): Promise<Page> {
-  const user = await rest<{ id: string }>("POST", "/admin/users", { handle: login });
-  const made = await rest<{ token: string }>("POST", `/admin/users/${user.id}/tokens`, {
+  const user = await stack.rest<{ id: string }>("POST", "/admin/users", { handle: login });
+  const made = await stack.rest<{ token: string }>("POST", `/admin/users/${user.id}/tokens`, {
     type: "pat",
     scopes: [],
     expires_in_days: 1,
   });
-  const context = await page.context().browser()?.newContext();
-  if (!context) throw new Error("no browser");
-  const other = await context.newPage();
-  await other.goto(`${stack.origin}/auth/sign-in?return_to=%2F`);
-  await other.getByLabel(/personal access token/i).fill(made.token);
-  await other.getByRole("button", { name: "Sign in with the token" }).click();
-  await other.getByRole("button", { name: "Not now" }).click();
-  await see(other).toHaveURL(`${stack.origin}/`);
-  return other;
+  return (await stack.signedIn(made.token)).page;
 }
 
 describe("re-run, cancel and their refusals", () => {
@@ -1149,7 +1132,7 @@ describe("re-run, cancel and their refusals", () => {
     await see(dialog).toBeHidden();
     await see(page.getByRole("status").filter({ hasText: "Cancel requested" })).toBeVisible();
     await eventually("the run cancelled", async () => {
-      const run = await rest<{ status: string; conclusion: string | null }>(
+      const run = await stack.rest<{ status: string; conclusion: string | null }>(
         "GET",
         `/repos/${org}/${name}/actions/runs/${runId}`,
       );
@@ -1182,14 +1165,14 @@ describe("re-run, cancel and their refusals", () => {
     if (!context) throw new Error("no browser");
     const plain = await context.newPage();
     await plain.goto(`${runs()}/runs/${runId}`);
-    await rest("POST", `/repos/${org}/${name}/actions/runs/${runId}/cancel`, { attempt: 1 });
+    await stack.rest("POST", `/repos/${org}/${name}/actions/runs/${runId}/cancel`, { attempt: 1 });
     await finished(runId);
-    await rest("POST", `/repos/${org}/${name}/actions/runs/${runId}/rerun`, {});
+    await stack.rest("POST", `/repos/${org}/${name}/actions/runs/${runId}/rerun`, {});
     await plain.getByRole("button", { name: "Cancel run" }).click();
     await see(plain.getByRole("alert")).toContainText("Cancel this run?");
     await plain.getByRole("button", { name: "Yes, cancel the run" }).click();
     await see(plain.getByRole("alert")).toContainText("newer attempt");
-    const run = await rest<{ run_attempt: number; status: string }>(
+    const run = await stack.rest<{ run_attempt: number; status: string }>(
       "GET",
       `/repos/${org}/${name}/actions/runs/${runId}`,
     );
@@ -1204,7 +1187,7 @@ describe("re-run, cancel and their refusals", () => {
     await runJob(runId, "test", "success");
     await finished(runId);
     await visit(page, `${runs()}/runs/${runId}`);
-    await rest("POST", `/repos/${org}/${name}/actions/runs/${runId}/rerun`, {});
+    await stack.rest("POST", `/repos/${org}/${name}/actions/runs/${runId}/rerun`, {});
     await page.getByRole("button", { name: "Re-run all jobs" }).click();
     await see(page.getByRole("alert")).toContainText("newer attempt");
     await accessible("a refused re-run");
@@ -1212,7 +1195,7 @@ describe("re-run, cancel and their refusals", () => {
     await runJob(runId, "test", "success");
     await finished(runId);
     await visit(page, `${runs()}/runs/${runId}?attempt=2`);
-    await rest("POST", `/repos/${org}/${name}/actions/runs/${runId}/rerun`, {});
+    await stack.rest("POST", `/repos/${org}/${name}/actions/runs/${runId}/rerun`, {});
     await page.getByRole("button", { name: "Re-run all jobs" }).click();
     await see(page.getByRole("alert")).toContainText("newer attempt");
     await see(page.getByRole("status").filter({ hasText: "Attempt 2 of 3" })).toBeVisible();
@@ -1222,7 +1205,9 @@ describe("re-run, cancel and their refusals", () => {
     const runId = await startRun();
     const reader = await signedInAs("reader-of-runs");
     expect((await reader.goto(`${runs()}/runs/${runId}`))?.status()).toBe(404);
-    await rest("PUT", `/repos/${org}/${name}/collaborators/reader-of-runs`, { permission: "pull" });
+    await stack.rest("PUT", `/repos/${org}/${name}/collaborators/reader-of-runs`, {
+      permission: "pull",
+    });
     await reader.goto(`${runs()}/runs/${runId}`);
     await see(reader.getByRole("heading", { level: 2 })).toBeVisible();
     await see(reader.getByRole("button", { name: "Cancel run" })).toHaveCount(0);
@@ -1233,7 +1218,7 @@ describe("re-run, cancel and their refusals", () => {
     });
     expect(forged.status()).toBe(200);
     expect(await forged.text()).toContain("permission");
-    const run = await rest<{ conclusion: string | null }>(
+    const run = await stack.rest<{ conclusion: string | null }>(
       "GET",
       `/repos/${org}/${name}/actions/runs/${runId}`,
     );
@@ -1245,12 +1230,12 @@ describe("re-run, cancel and their refusals", () => {
 describe("a pull request's checks", () => {
   it("lists the head's check runs, each linked to its job, and sums them up on the conversation", async () => {
     await branchFromMain("topic");
-    await rest("PUT", `/repos/${org}/${name}/contents/feature.md`, {
+    await stack.rest("PUT", `/repos/${org}/${name}/contents/feature.md`, {
       message: "Add a feature",
       branch: "topic",
       content: Buffer.from("# feature\n").toString("base64"),
     });
-    const pull = await rest<{ number: number; head: { sha: string } }>(
+    const pull = await stack.rest<{ number: number; head: { sha: string } }>(
       "POST",
       `/repos/${org}/${name}/pulls`,
       {
@@ -1270,7 +1255,7 @@ describe("a pull request's checks", () => {
     await runJob(lint, "build", "failure");
     await finished(lint);
     await eventually("the head's checks, build started by both workflows", async () => {
-      const checks = await rest<{ check_runs: { name: string; attempt: number }[] }>(
+      const checks = await stack.rest<{ check_runs: { name: string; attempt: number }[] }>(
         "GET",
         `/repos/${org}/${name}/commits/${pull.head.sha}/check-runs`,
       );

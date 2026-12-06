@@ -22,6 +22,7 @@ import {
   refusal,
   seededRepo,
   startForge,
+  uniqueHandle,
 } from "./forge.js";
 
 const REPO = "activity";
@@ -42,7 +43,7 @@ let startMcp = "";
 beforeAll(async () => {
   forge = await startForge("feed");
   owner = forge.admin;
-  dev = await forge.user(`dev${Date.now().toString(36)}`);
+  dev = await forge.user(uniqueHandle("dev"));
   ownerGit = new Git(forge, owner);
   devGit = new Git(forge, dev);
   ownerWork = await seededRepo(forge, owner, ownerGit, REPO, { "README.md": "one\ntwo\n" });

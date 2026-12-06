@@ -5,12 +5,11 @@
 // annotation cutoff, deep links, busy and restarted answers, and axe. Needs
 // `pnpm --filter @fyrden/web build` first (turbo does it).
 
-import { spawn } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { type Browser, type Page, type Request, type Route, expect as see } from "@playwright/test";
+import type { Browser, Page, Request, Route } from "@playwright/test";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { accessible, startWebStack, visit, type WebStack } from "./web-stack.js";
+import { accessible, see, startWebStack, visit, type WebStack } from "./web-stack.js";
 
 let stack: WebStack;
 let page: Page;
@@ -30,33 +29,6 @@ const TALL_SUMMARY = `Start tall ${"with a summary long enough to wrap ".repeat(
 
 const blame = (ref: string, path: string, query = "") =>
   `${stack.origin}${REPO}/blame/${ref}/${path}${query}`;
-
-function git(args: string[], cwd: string, input?: string): Promise<string> {
-  return new Promise((done, fail) => {
-    const child = spawn("git", args, {
-      cwd,
-      env: {
-        ...process.env,
-        HOME: join(stack.scratch, "home"),
-        GIT_CONFIG_NOSYSTEM: "1",
-        GIT_CONFIG_GLOBAL: join(stack.scratch, "home/.gitconfig"),
-        GIT_TERMINAL_PROMPT: "0",
-      },
-    });
-    let out = "";
-    for (const stream of [child.stdout, child.stderr])
-      stream.on("data", (d: Buffer) => {
-        out += d;
-      });
-    child.on("error", fail);
-    child.on("close", (code) =>
-      code === 0
-        ? done(out)
-        : fail(new Error(`git ${args[0]}: ${out.replace(/\/\/[^/@\s]*@/g, "//***@")}`)),
-    );
-    child.stdin.end(input);
-  });
-}
 
 /** Text that compresses about as well as base64 does: no delta or zlib makes it small. */
 function noise(bytes: number): string {
@@ -150,19 +122,6 @@ function rangesRequests(on: Page): Request[] {
   return seen;
 }
 
-/** Runs `use` on a page of this session with no JavaScript. */
-async function withoutScript<T>(use: (plain: Page) => Promise<T>): Promise<T> {
-  const context = await browser.newContext({
-    javaScriptEnabled: false,
-    storageState: await page.context().storageState(),
-  });
-  try {
-    return await use(await context.newPage());
-  } finally {
-    await context.close();
-  }
-}
-
 /** A fresh page of this session, for a test that intercepts its requests. */
 async function freshPage<T>(use: (fresh: Page) => Promise<T>): Promise<T> {
   const context = await browser.newContext({ storageState: await page.context().storageState() });
@@ -252,11 +211,11 @@ beforeAll(async () => {
   const { token } = await rest("/user/git-tokens", {});
   const remote = `http://x-access-token:${token}@127.0.0.1:${stack.port}/ada/blamed.git`;
   const work = join(stack.scratch, "work");
-  await git(["init", "-q", "--bare", work], stack.scratch);
-  await git(["fast-import", "--quiet"], work, fixtures());
+  await stack.git(["init", "-q", "--bare", work], stack.scratch);
+  await stack.git(["fast-import", "--quiet"], work, fixtures());
   // No deltas: the small object.txt mustn't be stored as a delta on the oversized one before it.
   for (const ref of ["main", "tall", "deep", "deep-plain", "deep-restart"])
-    await git(
+    await stack.git(
       [
         "-c",
         "pack.window=0",
@@ -604,7 +563,7 @@ describe("with JavaScript", () => {
 
 describe("without JavaScript", () => {
   it("draws the table, and keeps every attributed line through three navigations", async () => {
-    await withoutScript(async (plain) => {
+    await stack.withoutScript(async (plain) => {
       await plain.goto(blame("deep-plain", "deep.txt"));
       const line2 = plain.locator("tbody").filter({ has: plain.locator("#L2") });
       await see(line2).toContainText(`Count ${DEEP_COMMITS}`);
@@ -633,7 +592,7 @@ describe("without JavaScript", () => {
   });
 
   it("says a file over blame's limit is too large", async () => {
-    await withoutScript(async (plain) => {
+    await stack.withoutScript(async (plain) => {
       const answer = await plain.goto(blame("main", "huge.txt"));
       expect(answer?.status()).toBe(422);
       await see(plain.getByText("This file is too large to blame.")).toBeVisible();
@@ -642,7 +601,7 @@ describe("without JavaScript", () => {
   });
 
   it("leads a missing file back to its history", async () => {
-    await withoutScript(async (plain) => {
+    await stack.withoutScript(async (plain) => {
       const answer = await plain.goto(blame("main", "gone.txt"));
       expect(answer?.status()).toBe(404);
       await see(plain.getByRole("link", { name: "See this path's history" })).toBeVisible();

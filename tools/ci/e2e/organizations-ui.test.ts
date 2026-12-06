@@ -1,7 +1,7 @@
 // Needs `pnpm --filter @fyrden/web build` first (turbo does it).
-import { type Locator, type Page, expect as see } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { accessibleInEveryTheme, startWebStack, visit, type WebStack } from "./web-stack.js";
+import { accessibleInEveryTheme, see, startWebStack, visit, type WebStack } from "./web-stack.js";
 
 let stack: WebStack;
 let page: Page;
@@ -31,15 +31,7 @@ async function signedInAs(login: string) {
     scopes: [],
     expires_in_days: 1,
   });
-  const context = await page.context().browser()?.newContext();
-  if (!context) throw new Error("no browser");
-  const theirs = await context.newPage();
-  await theirs.goto(`${stack.origin}/auth/sign-in?return_to=%2F`);
-  await theirs.getByLabel(/personal access token/i).fill(token);
-  await theirs.getByRole("button", { name: "Sign in with the token" }).click();
-  await theirs.getByRole("button", { name: "Not now" }).click();
-  await see(theirs).toHaveURL(`${stack.origin}/`);
-  return { page: theirs, close: () => context.close() };
+  return stack.signedIn(token);
 }
 
 const siteLink = (on: Page) =>

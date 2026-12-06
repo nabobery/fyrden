@@ -81,7 +81,7 @@ describe.skipIf(!RECEIVER_URL || !RECEIVER_PORT)("webhook redelivery (wrangler d
 
   const of = (event: string) => received.filter((r) => r.headers["x-fyrden-event"] === event);
 
-  it("delivers a pull request's event signed, logs it, and redelivers it signed afresh", {
+  it("delivers a pull request's event signed, logs it, and redelivers it signed for its own time", {
     timeout: 180_000,
   }, async () => {
     const hook = await owner.api.call("repos.hooks.create", {
@@ -135,10 +135,7 @@ describe.skipIf(!RECEIVER_URL || !RECEIVER_PORT)("webhook redelivery (wrangler d
     expect(detail.request.payload).toEqual(JSON.parse(first.body.toString()));
     expect(detail.attempts_made.map((a) => a.status_code)).toEqual([200]);
 
-    // A later second, so the fresh signature's timestamp differs.
-    await eventually("the next second", async () =>
-      Math.floor(Date.now() / 1000) > firstAt ? true : undefined,
-    );
+    const beforeRedeliver = Math.floor(Date.now() / 1000);
     const redelivered = await owner.api.call("repos.hooks.deliveries.redeliver", {
       ...at(),
       hook_id: hook.id,
@@ -146,11 +143,16 @@ describe.skipIf(!RECEIVER_URL || !RECEIVER_PORT)("webhook redelivery (wrangler d
     });
     expect(redelivered.id).toBe(id);
     const second = await eventually("the redelivery", async () => of("pull_request").at(1));
+    const afterRedeliver = Math.floor(Date.now() / 1000);
     expect(second.headers["webhook-id"]).toBe(id);
     expect(second.body.equals(first.body)).toBe(true);
-    expect(Number(second.headers["webhook-timestamp"])).toBeGreaterThan(firstAt);
-    expect(second.headers["webhook-signature"]).not.toBe(first.headers["webhook-signature"]);
+    const secondAt = Number(second.headers["webhook-timestamp"]);
+    expect(secondAt).toBeGreaterThanOrEqual(Math.max(firstAt, beforeRedeliver));
+    expect(secondAt).toBeLessThanOrEqual(afterRedeliver);
     expect(verify(hook.secret, second)).toBe(true);
+    expect(second.headers["webhook-signature"] === first.headers["webhook-signature"]).toBe(
+      secondAt === firstAt,
+    );
     const after = await eventually("the redelivery in the log", async () => {
       const again = await owner.api.call("repos.hooks.deliveries.get", {
         ...at(),
