@@ -10,16 +10,10 @@ import { createReadStats } from "../../src/reader/stats.js";
 import { writeRegeneratedPack } from "../../src/upload-pack/regenerate.js";
 import { createMemoryRepoStore } from "../../testing/fakes/memory-repo-store.js";
 import { createGitSandbox, type GitSandbox } from "../../testing/git-cli.js";
+import { gitIndexPack, gitObjectSet, hex } from "../../testing/git-oracle.js";
 import { buildPack, gitOid, makeDelta, type PackEntrySpec, text } from "../pack/pack-builder.js";
 import { parseBytes } from "../pack/parse-helpers.js";
-import {
-  budget,
-  gitIndexStrict,
-  gitObjectSet,
-  hex,
-  memorySink,
-  zlib,
-} from "../pack-write/support.js";
+import { budget, memorySink, zlib } from "../pack-write/support.js";
 
 /*
  * A regenerated pack copies a stored delta when its base is sent before it,
@@ -107,7 +101,7 @@ describe("regenerated packs keep stored delta chains that git reads", () => {
         reader.release();
       }
       const bytes = sink.bytes();
-      await gitIndexStrict(empty, bytes);
+      await gitIndexPack(empty, bytes, ["--strict"]);
       const objectsByGit = await gitObjectSet(empty, bytes);
       expect(new Set(objectsByGit.keys())).toEqual(new Set(oids));
     });

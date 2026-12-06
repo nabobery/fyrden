@@ -6,10 +6,11 @@ import type { RepoView } from "../../src/reader/view.js";
 import { createMemoryBlockCache } from "../../testing/fakes/memory-block-cache.js";
 import { createMemoryBudget } from "../../testing/fakes/memory-budget.js";
 import { createMemoryRepoStore } from "../../testing/fakes/memory-repo-store.js";
+import { hex, MiB } from "../../testing/git-oracle.js";
 import { createNodeZlib } from "../../testing/node-zlib.js";
 import { buildPack, gitOid, makeDelta, type PackEntrySpec, text } from "../pack/pack-builder.js";
 import { prng } from "../pack/repo-fixture.js";
-import { countingPackStore, hex, loadPack, MiB, shuffled, toOid } from "./support.js";
+import { countingPackStore, loadPack, shuffled, toOid } from "./support.js";
 
 /*
  * Invariant: reading 10k objects in depth-16 delta chains reads each base at

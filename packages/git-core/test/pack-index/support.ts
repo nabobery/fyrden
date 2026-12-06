@@ -1,10 +1,7 @@
-import { readFile, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
 import { createSha1Hasher } from "../../src/hash/sha1.js";
 import { OID_BYTES } from "../../src/object/oid.js";
 import type { IdxRangeReader } from "../../src/pack/idx-range-read.js";
 import type { IdxWriteInput } from "../../src/pack/idx-write.js";
-import type { GitSandbox } from "../../testing/git-cli.js";
 import { prng } from "../pack/repo-fixture.js";
 
 /** The `.idx` checksum hasher: Fyrden writes the idx itself, so no collision detection. */
@@ -42,47 +39,6 @@ export function syntheticEntries(oids: Uint8Array, seed = 1): IdxWriteInput {
   return { count, oids, offsets, crc32s };
 }
 
-let counter = 0;
-
-/**
- * What `git index-pack` writes for a pack: the `.idx` bytes, or undefined
- * when it rejects the pack.
- */
-export async function gitIndexPack(
-  sandbox: GitSandbox,
-  pack: Uint8Array,
-  flags: readonly string[] = [],
-): Promise<Uint8Array | undefined> {
-  const name = join(sandbox.dir, `.git/idx-oracle-${process.pid}-${counter++}`);
-  await writeFile(`${name}.pack`, pack);
-  try {
-    await sandbox.git(["index-pack", ...flags, "-o", `${name}.idx`, `${name}.pack`]);
-    return new Uint8Array(await readFile(`${name}.idx`));
-  } catch {
-    return undefined;
-  } finally {
-    await rm(`${name}.pack`, { force: true });
-    await rm(`${name}.idx`, { force: true });
-  }
-}
-
-/** Runs `git verify-pack -v` on a pack with the given `.idx`; returns its stdout. */
-export async function gitVerifyPack(
-  sandbox: GitSandbox,
-  pack: Uint8Array,
-  idx: Uint8Array,
-): Promise<string> {
-  const name = join(sandbox.dir, `.git/verify-${process.pid}-${counter++}`);
-  await writeFile(`${name}.pack`, pack);
-  await writeFile(`${name}.idx`, idx);
-  try {
-    return (await sandbox.git(["verify-pack", "-v", `${name}.idx`])).stdout;
-  } finally {
-    await rm(`${name}.pack`, { force: true });
-    await rm(`${name}.idx`, { force: true });
-  }
-}
-
 /** A range reader over in-memory bytes that counts calls and bytes read. */
 export function countingReader(bytes: Uint8Array): IdxRangeReader & {
   calls: number;
@@ -98,5 +54,3 @@ export function countingReader(bytes: Uint8Array): IdxRangeReader & {
   );
   return reader;
 }
-
-export const hex = (bytes: Uint8Array): string => Buffer.from(bytes).toString("hex");

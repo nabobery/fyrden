@@ -8,10 +8,11 @@ import { ObjectReader } from "../../src/reader/object-reader.js";
 import { createReadStats } from "../../src/reader/stats.js";
 import { createMemoryBlockCache } from "../../testing/fakes/memory-block-cache.js";
 import { createMemoryBudget } from "../../testing/fakes/memory-budget.js";
+import { MiB } from "../../testing/git-oracle.js";
 import { createNodeZlib } from "../../testing/node-zlib.js";
 import { entryHeader } from "../pack/pack-builder.js";
 import { randomOids } from "../pack-index/support.js";
-import { MiB, type RangeCall, spyBlockCache } from "./support.js";
+import { type RangeCall, spyBlockCache } from "./support.js";
 
 /*
  * Invariant: a walk reads a pack in large sequential ranges, not 64 KiB

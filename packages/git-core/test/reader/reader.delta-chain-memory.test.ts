@@ -3,10 +3,11 @@ import type { Zlib } from "../../src/ports/zlib.js";
 import { ObjectReader, ReaderWorkSpent } from "../../src/reader/object-reader.js";
 import type { RepoView } from "../../src/reader/view.js";
 import { createMemoryRepoStore } from "../../testing/fakes/memory-repo-store.js";
+import { hex } from "../../testing/git-oracle.js";
 import { createNodeZlib } from "../../testing/node-zlib.js";
 import { buildPack, encodeDelta, gitOid, type PackEntrySpec, text } from "../pack/pack-builder.js";
 import { trackingBudget } from "../pack/parse-helpers.js";
-import { hex, loadPack, toOid } from "./support.js";
+import { loadPack, toOid } from "./support.js";
 
 /*
  * A cold read of a deep delta chain holds one delta program at a time: the

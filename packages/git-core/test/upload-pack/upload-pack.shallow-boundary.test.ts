@@ -2,10 +2,10 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { GitSandbox } from "../../testing/git-cli.js";
+import { fsck } from "../../testing/git-oracle.js";
 import {
   commit,
   fetchArgs,
-  fsck,
   gitRemote,
   hexOid,
   objectSet,

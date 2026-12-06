@@ -13,9 +13,10 @@ import {
 import type { PackId } from "../../src/ports/pack-store.js";
 import { createMemoryRepoStore } from "../../testing/fakes/memory-repo-store.js";
 import { createGitSandbox, type GitSandbox } from "../../testing/git-cli.js";
+import { gitIndexPack, gitObjectSet, hex } from "../../testing/git-oracle.js";
 import { gitAccepts } from "../pack/git-oracle.js";
 import { buildRepo, packObjects } from "../pack/repo-fixture.js";
-import { collect, gitIndexStrict, gitObjectSet, hex } from "./support.js";
+import { collect } from "./support.js";
 
 /*
  * Verbatim streaming for clones: one stored pack goes out as it is; several
@@ -122,7 +123,7 @@ describe("verbatim pack streaming", () => {
       expect(plan.kind).toBe("stitched");
       const out = await collect(streamVerbatimPack(plan, rangeStreamFromStore(s.packStore)));
       expect(out.length).toBe(plan.length);
-      await gitIndexStrict(empty, out);
+      await gitIndexPack(empty, out, ["--strict"]);
       const set = await gitObjectSet(empty, out);
       expect(new Set(set.keys())).toEqual(n === 3 ? union : await objectsReachable("main~10"));
       expect(set.size).toBe(stored.reduce((sum, p) => sum + p.source.objectCount, 0));
@@ -160,12 +161,14 @@ describe("verbatim pack streaming", () => {
       await packObjects(repo, { ofsDelta: true, revs: ["main"] }),
     ];
     const idx = await Promise.all(
-      overlapping.map(async (p) => PackIdx.parse(await gitIndexStrict(repo, p))),
+      overlapping.map(async (p) => PackIdx.parse(await gitIndexPack(repo, p, ["--strict"]))),
     );
     const tables = idx.map((i) => i.oidTable());
     expect(duplicateObjectCount(tables)).toBe((idx[0] as PackIdx).count);
     const disjoint = await Promise.all(
-      packs.slice(0, 1).map(async (p) => PackIdx.parse(await gitIndexStrict(repo, p)).oidTable()),
+      packs
+        .slice(0, 1)
+        .map(async (p) => PackIdx.parse(await gitIndexPack(repo, p, ["--strict"])).oidTable()),
     );
     expect(duplicateObjectCount([...disjoint, new Uint8Array(0)])).toBe(0);
 
@@ -177,7 +180,7 @@ describe("verbatim pack streaming", () => {
       ),
     );
     expect(await gitAccepts(repo, out)).toBe(true);
-    await expect(gitIndexStrict(repo, out)).rejects.toThrow(/appears twice/);
+    await expect(gitIndexPack(repo, out, ["--strict"])).rejects.toThrow(/appears twice/);
   });
 
   it("refuses an empty plan and a total count above 2^32 - 1", () => {

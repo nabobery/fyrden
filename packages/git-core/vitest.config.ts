@@ -10,6 +10,7 @@ export default defineConfig({
     ...localWorkers(),
     // Stryker's sandboxes are copies of this package; never collect them as tests.
     exclude: [...configDefaults.exclude, "**/.stryker-tmp/**"],
+    setupFiles: ["./test/setup/fast-check-seed.ts"],
     // Many tests run git itself; under coverage and a full parallel run a
     // single git round trip can take seconds.
     testTimeout: 30_000,

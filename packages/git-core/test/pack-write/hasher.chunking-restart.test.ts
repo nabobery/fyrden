@@ -3,8 +3,9 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { concatBytes } from "../../src/object/bytes.js";
 import { PackBuilder } from "../../src/pack-write/pack-builder.js";
 import { createGitSandbox } from "../../testing/git-cli.js";
+import { hex } from "../../testing/git-oracle.js";
 import { buildRepo, packObjects } from "../pack/repo-fixture.js";
-import { budget, hex, memorySink, objectsOf, type ParsedObjects, zlib } from "./support.js";
+import { budget, memorySink, objectsOf, type ParsedObjects, zlib } from "./support.js";
 
 /*
  * Writer half of the streaming SHA-1 invariant: a pack writer that is
