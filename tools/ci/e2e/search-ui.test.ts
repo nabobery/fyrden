@@ -10,9 +10,9 @@
 // in all, within the API's ten a minute. Every page it visits is checked
 // with axe for WCAG 2.x A and AA. Needs `pnpm --filter @fyrden/web build`
 // first (turbo does it).
-import { type Page, expect as see } from "@playwright/test";
+import type { Page } from "@playwright/test";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { accessible as axe, startWebStack, visit, type WebStack } from "./web-stack.js";
+import { accessible as axe, see, startWebStack, visit, type WebStack } from "./web-stack.js";
 
 let stack: WebStack;
 let page: Page;

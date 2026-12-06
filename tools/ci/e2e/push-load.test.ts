@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { runPushLoad } from "../src/push-load.js";
+import { uniqueHandle } from "./forge.js";
 import { startWranglerDev, type WranglerDev } from "./wrangler-dev.js";
 
 const root = resolve(import.meta.dirname, "../../..");
@@ -70,7 +71,7 @@ beforeAll(async () => {
     onOutput: () => {},
   });
   origin = `http://127.0.0.1:${server.port}`;
-  handle = `e2eload${Date.now().toString(36)}`;
+  handle = uniqueHandle("e2eload");
   const boot = await fetch(`${origin}/v0/admin/bootstrap`, {
     method: "POST",
     headers: { "X-Fyrden-Bootstrap-Secret": bootstrapSecret, "Content-Type": "application/json" },

@@ -4,9 +4,12 @@
 // it leaves it blank instead of failing. Run over the whole route tree, the
 // root's loader and the conflicts page's, in React Router's own router.
 
-import { createMemoryRouter, RouterContextProvider } from "react-router";
+import { createElement } from "react";
+import { renderToString } from "react-dom/server";
+import { createMemoryRouter, Outlet, RouterContextProvider, RouterProvider } from "react-router";
 import { describe, expect, it } from "vitest";
 import { cloudflareContext } from "../app/lib/cloudflare.server.js";
+import { useThemeMode } from "../app/lib/use-theme-mode.js";
 import { loader as rootLoader, shouldRevalidate } from "../app/root.js";
 import { loader as conflictsLoader } from "../app/routes/repo.pull.conflicts.js";
 import { json } from "./helpers/context.js";
@@ -159,5 +162,41 @@ describe("a page holding conflict edits, read again", () => {
     });
     expect(shouldRevalidate(args(PAGE, PAGE))).toBe(false);
     expect(shouldRevalidate(args(PAGE, "/ada/demo"))).toBe(true);
+  });
+});
+
+function ThemeMode() {
+  return createElement("p", null, useThemeMode());
+}
+
+function themeModePage(hydrationData: Parameters<typeof createMemoryRouter>[1]) {
+  const router = createMemoryRouter(
+    [
+      {
+        id: "root",
+        path: "/",
+        element: createElement(Outlet),
+        errorElement: createElement(ThemeMode),
+        children: [{ index: true, element: createElement(ThemeMode) }],
+      },
+    ],
+    hydrationData,
+  );
+  const html = renderToString(createElement(RouterProvider, { router }));
+  router.dispose();
+  return html;
+}
+
+describe("the visitor's colour scheme", () => {
+  it("comes from the root's data", () => {
+    expect(themeModePage({ hydrationData: { loaderData: { root: { theme: "dark" } } } })).toContain(
+      ">dark<",
+    );
+  });
+
+  it("is System when the root's loader threw", () => {
+    expect(
+      themeModePage({ hydrationData: { loaderData: {}, errors: { root: new Error("refused") } } }),
+    ).toContain(">system<");
   });
 });
