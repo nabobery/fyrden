@@ -37,8 +37,8 @@ import {
 
 const { windowMs, sealAfterMs } = DIGEST_POLICY;
 
-import { countingExec } from "./helpers/feed.js";
 import { admitted } from "./helpers/read-model.js";
+import { withSqlStats } from "./helpers/sql-stats.js";
 
 afterEach(() => {
   // Back to the suite's clock (held a day ahead).
@@ -649,24 +649,29 @@ describe("digest accumulation", () => {
     await runInDurableObject(stubOf(repo.id), (instance: RepoDO, state) => {
       fund(instance, 200, ["issue"]);
       const measure = (e: DigestEntry) => {
-        const counting = countingExec(state.storage.sql);
-        state.storage.transactionSync(() => instance.digests.record(e));
-        return counting.stop();
+        const { read, written } = withSqlStats(state.storage.sql, () =>
+          state.storage.transactionSync(() => instance.digests.record(e)),
+        );
+        return { read, written };
       };
       const bucket = measure(entry({ conversation: "a" }));
       const thread = measure(entry({ conversation: "b" }));
       const again = measure(entry({ conversation: "b", actorRoot: "usr_other" }));
       for (let i = 0; i < 48; i++) measure(entry({ conversation: `c-${i}` }));
       // Whether the bucket is live reads a thread or so, not all of them.
-      const looking = countingExec(state.storage.sql);
-      expect(instance.digests.liveBuckets(windowOf(Date.now()))).toHaveLength(1);
-      expect(looking.stop().read).toBeLessThanOrEqual(5);
+      const looking = withSqlStats(state.storage.sql, () =>
+        instance.digests.liveBuckets(windowOf(Date.now())),
+      );
+      expect(looking.value).toHaveLength(1);
+      expect(looking.read).toBeLessThanOrEqual(5);
       // Their later deletion: 50 threads and their bucket, by cleanup.
       state.storage.transactionSync(() => instance.digests.discard(windowOf(Date.now())));
-      const counting = countingExec(state.storage.sql);
-      expect(state.storage.transactionSync(() => instance.digests.cleanupStep())).toBe(true);
-      expect(instance.digests.nextDue()).not.toBe(Date.now());
-      const deletion = counting.stop();
+      const deletion = withSqlStats(state.storage.sql, () => ({
+        more: state.storage.transactionSync(() => instance.digests.cleanupStep()),
+        next: instance.digests.nextDue(),
+      }));
+      expect(deletion.value.more).toBe(true);
+      expect(deletion.value.next).not.toBe(Date.now());
       // Each unit priced at 8 rows written and 12 read, its share of the deletion included
       // (measured: a new thread 5 read and 6 written; its deletion's share 6 and 2).
       const share = {

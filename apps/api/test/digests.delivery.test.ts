@@ -39,9 +39,10 @@ import {
   stubOf,
 } from "./helpers/digests.js";
 import { recordingPublish } from "./helpers/effects.js";
-import { countingExec, entry, feedIn, inFeed } from "./helpers/feed.js";
+import { entry, feedIn, inFeed } from "./helpers/feed.js";
 import { scopedToken } from "./helpers/principals.js";
 import { admitted } from "./helpers/read-model.js";
+import { withSqlStats } from "./helpers/sql-stats.js";
 
 type Item = {
   item_key: string;
@@ -451,9 +452,7 @@ describe("a forgotten digest's tombstone", () => {
           priority: "P0",
         });
       apply(Array.from({ length: 99 }, (_, n) => resolved(n)));
-      const counting = countingExec(storage.sql);
-      apply([resolved(99)]);
-      const { read } = counting.stop();
+      const { read } = withSqlStats(storage.sql, () => apply([resolved(99)]));
       const left = storage.sql
         .exec<{ thread_key: string }>(
           "SELECT thread_key FROM feed_items WHERE kind = 'digest' AND feed_seq IS NULL",

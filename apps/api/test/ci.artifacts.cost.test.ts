@@ -22,6 +22,7 @@ import {
   uploaded,
 } from "./helpers/artifacts.js";
 import { drain, job, workflow } from "./helpers/runs.js";
+import { countSql } from "./helpers/sql-stats.js";
 
 const DAY = 86_400_000;
 
@@ -60,10 +61,7 @@ async function populate(
   });
 }
 
-const measured = new WeakMap<
-  RunDO,
-  { cursors: SqlStorageCursor<Record<string, SqlStorageValue>>[]; restore: () => void }
->();
+const counters = new WeakMap<RunDO, ReturnType<typeof countSql>>();
 
 interface Rows {
   readonly read: number;
@@ -75,32 +73,17 @@ async function rowsUsed<F extends () => Promise<unknown>>(
   call: F,
 ): Promise<Rows & { result: Awaited<ReturnType<F>> }> {
   await inRun(runId, (run) => {
-    const sql = storageOf(run).sql;
-    const exec = sql.exec;
-    const cursors: SqlStorageCursor<Record<string, SqlStorageValue>>[] = [];
-    sql.exec = ((query: string, ...bindings: unknown[]) => {
-      const cursor = exec.call(sql, query, ...bindings);
-      cursors.push(cursor);
-      return cursor;
-    }) as typeof sql.exec;
-    measured.set(run, {
-      cursors,
-      restore: () => {
-        sql.exec = exec;
-      },
-    });
+    counters.set(run, countSql(storageOf(run).sql));
   });
-  const result = (await call()) as Awaited<ReturnType<F>>;
-  const rows = await inRun(runId, (run) => {
-    const m = measured.get(run);
-    if (!m) throw new Error("not measured");
-    m.restore();
-    expect(m.cursors.length).toBeGreaterThan(0);
-    return {
-      read: m.cursors.reduce((n, cursor) => n + cursor.rowsRead, 0),
-      written: m.cursors.reduce((n, cursor) => n + cursor.rowsWritten, 0),
-    };
-  });
+  let rows: Rows | undefined;
+  let result: Awaited<ReturnType<F>>;
+  try {
+    result = (await call()) as Awaited<ReturnType<F>>;
+  } finally {
+    rows = await inRun(runId, (run) => counters.get(run)?.stop());
+  }
+  if (!rows) throw new Error("the run object was replaced while counting");
+  expect(rows.read + rows.written).toBeGreaterThan(0);
   return { ...rows, result };
 }
 

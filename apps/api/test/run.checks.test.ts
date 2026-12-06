@@ -12,10 +12,13 @@ import type { AssignAnswer } from "../src/do/RunDO.js";
 import { inRepo } from "./helpers/repo-git.js";
 import {
   advance,
+  advanceUntil,
   assignNamed,
   at,
   checksOf,
+  checksSent,
   drain,
+  erased,
   expr,
   type Fixture,
   finish,
@@ -376,7 +379,7 @@ describe("checks after a restore of the repository", () => {
       r.forgetReported();
       await r.ciReconcileAt(r.context.now());
     });
-    for (let i = 0; i < 3; i++) await advance(runId, 2_000);
+    await advanceUntil(runId, () => checksSent(runId), "sent its checks");
   };
 
   it("starts a check again whose start the restore lost, and completes it", async () => {
@@ -387,7 +390,7 @@ describe("checks after a restore of the repository", () => {
     expect((await checksOf(f)).get("a")?.status).toBe("queued");
     await restore(f, backup);
     await finish(runId, "a");
-    for (let i = 0; i < 3; i++) await advance(runId, 2_000);
+    await advanceUntil(runId, () => checksSent(runId), "sent its checks");
     expect((await checksOf(f)).get("a")).toMatchObject({
       status: "completed",
       conclusion: "success",
@@ -405,7 +408,7 @@ describe("checks after a restore of the repository", () => {
     expect((await checksOf(f)).get("a")?.status).toBe("in_progress");
     const done = await runStub(runId).completeTask(task, { result: "success", logComplete: true });
     expect(done.ok).toBe(true);
-    for (let i = 0; i < 3; i++) await advance(runId, 2_000);
+    await advanceUntil(runId, () => checksSent(runId), "sent its checks");
     expect((await checksOf(f)).get("a")?.conclusion).toBe("success");
     for (let restores = 0; restores < 2; restores++) {
       await restore(f, backup);
@@ -424,7 +427,7 @@ describe("checks after a restore of the repository", () => {
     const backup = await backupOf(f);
     const runId = await started(f, workflow(job("a")));
     await finish(runId, "a", "failure");
-    for (let i = 0; i < 3; i++) await advance(runId, 2_000);
+    await advanceUntil(runId, () => checksSent(runId), "sent its checks");
     await restore(f, backup);
     expect(await checksOf(f)).toEqual(new Map());
     await weeklyCheck(runId);
@@ -443,7 +446,7 @@ describe("checks after a restore of the repository", () => {
     expect((await runStub(runId).rerun(f.owner.principalId)).ok).toBe(true);
     await drain(runId);
     await finish(runId, "a", "success");
-    for (let i = 0; i < 3; i++) await advance(runId, 2_000);
+    await advanceUntil(runId, () => checksSent(runId), "sent its checks");
     expect((await checksOf(f)).get("a")).toMatchObject({ attempt: 2, conclusion: "success" });
     await restore(f, backup);
     await weeklyCheck(runId);
@@ -467,7 +470,7 @@ describe("checks after a restore of the repository", () => {
     await drain(runId);
     await finish(runId, "define", "success", { list: '["linux"]' });
     await finish(runId, "build linux");
-    for (let i = 0; i < 3; i++) await advance(runId, 2_000);
+    await advanceUntil(runId, () => checksSent(runId), "sent its checks");
     expect((await checksOf(f)).get("build windows")?.conclusion).toBe("cancelled");
     await restore(f, backup);
     await weeklyCheck(runId);
@@ -494,7 +497,7 @@ describe("checks after a restore of the repository", () => {
       };
     });
     await runStub(runId).completeTask(task, { result: "success", logComplete: true });
-    for (let i = 0; i < 3; i++) await advance(runId, 2_000);
+    await advanceUntil(runId, () => checksSent(runId), "sent its checks");
     await inRun(runId, (r) => {
       r.hooks = {};
     });
@@ -512,7 +515,7 @@ describe("checks after a restore of the repository", () => {
     await advance(runId, 2_000);
     const backup = await backupOf(f);
     await runStub(runId).completeTask(task, { result: "success", logComplete: true });
-    for (let i = 0; i < 3; i++) await advance(runId, 2_000);
+    await advanceUntil(runId, () => checksSent(runId), "sent its checks");
     await inRun(runId, (r) => r.engine.exec("UPDATE runs SET repo_epoch = 0"));
     await restore(f, backup);
     await weeklyCheck(runId);
@@ -526,14 +529,14 @@ describe("checks after a restore of the repository", () => {
     await advance(runId, 2_000);
     const backup = await backupOf(f);
     await runStub(runId).completeTask(task, { result: "success", logComplete: true });
-    for (let i = 0; i < 3; i++) await advance(runId, 2_000);
+    await advanceUntil(runId, () => checksSent(runId), "sent its checks");
     await restore(f, backup);
     await at(runId, T0 + 8 * DAY);
     await inRun(runId, (r) => {
       r.policy = { ...r.policy, retentionMs: DAY };
     });
     await drain(runId);
-    expect(await runStub(runId).get()).toBeUndefined();
+    expect(await erased(runId)).toBe(true);
     expect((await checksOf(f)).get("a")?.conclusion).toBe("success");
   });
 
@@ -555,12 +558,15 @@ describe("checks after a restore of the repository", () => {
     expect((await startRun(env, spec, { owner: await ownerOf(f.repo.id) })).ok).toBe(true);
     await drain(runId);
     await finish(runId, "a");
-    for (let i = 0; i < 3; i++) await advance(runId, 2_000);
-    expect((await checksOf(f)).get("a")?.conclusion).toBe("success");
+    await advanceUntil(
+      runId,
+      async () => (await checksOf(f)).get("a")?.conclusion === "success",
+      "sent the check's end",
+    );
     await restore(f, backup as Backup);
     expect((await checksOf(f)).get("a")).toBeUndefined();
     reportsLost = false;
-    for (let i = 0; i < 3; i++) await advance(runId, 2_000);
+    await advanceUntil(runId, () => checksSent(runId), "sent its checks");
     await inRun(runId, (r) => {
       r.hooks = {};
     });
@@ -579,14 +585,14 @@ describe("checks after a restore of the repository", () => {
     expect((await runStub(runId).rerun(f.owner.principalId)).ok).toBe(true);
     await drain(runId);
     await finish(runId, "a", "success");
-    for (let i = 0; i < 3; i++) await advance(runId, 2_000);
+    await advanceUntil(runId, () => checksSent(runId), "sent its checks");
     expect((await checksOf(f)).get("a")).toMatchObject({ attempt: 2, conclusion: "success" });
     await restore(f, backup);
     await at(runId, T0 + 8 * DAY);
     await inRun(runId, (r) => {
       r.policy = { ...r.policy, retentionMs: DAY };
     });
-    for (let i = 0; i < 5; i++) await advance(runId, 2_000);
+    await advanceUntil(runId, () => erased(runId), "erased the run");
     expect(await runStub(runId).get()).toBeUndefined();
     expect((await checksOf(f)).get("a")).toMatchObject({
       attempt: 2,

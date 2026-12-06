@@ -3,7 +3,7 @@ import { env } from "cloudflare:workers";
 import type { Oid, RepoGitStorage } from "@fyrden/adapters-cloudflare/git";
 import { createIdFactory, secureRandomBytes } from "@fyrden/domain";
 import { uniqueId } from "@fyrden/testing";
-import { expect } from "vitest";
+import { expect, onTestFinished, TestRunner } from "vitest";
 import type { RepoDO } from "../../src/do/RepoDO.js";
 
 export const newNetworkId = (): string => createIdFactory(Date.now, secureRandomBytes)("net");
@@ -52,20 +52,27 @@ export async function newRepo(): Promise<{ stub: DurableObjectStub<RepoDO>; netw
  * A flag one request sets and another waits for. The tests' runner and each
  * Durable Object have their own I/O context, and a promise resolved from
  * another context continues in that context (where this object's bindings
- * and stubs cannot be used), so waiting polls with a timer instead.
+ * and stubs cannot be used), so waiting polls with a timer instead. A test
+ * blocked on an unopened signal fails at Vitest's test timeout. A signal
+ * belongs to the test attempt that made it: once that attempt has ended, its
+ * waits never settle, opened or not, so paused work never resumes into
+ * another test or a retry.
  */
-export function signal(): { open: () => void; wait: (timeoutMs?: number) => Promise<void> } {
+export function signal(): { open: () => void; wait: () => Promise<void> } {
+  let ended = false;
+  if (TestRunner.getCurrentTest())
+    onTestFinished(() => {
+      ended = true;
+    });
   let opened = false;
   return {
     open: () => {
       opened = true;
     },
-    // Generous: under a fully parallel run a step between open and wait can
-    // take seconds; still below the test timeout, so a lost signal is reported as such.
-    async wait(timeoutMs = 20_000) {
-      const deadline = Date.now() + timeoutMs;
-      while (!opened) {
-        if (Date.now() > deadline) throw new Error("signal never opened");
+    async wait() {
+      for (;;) {
+        if (ended) return new Promise<never>(() => {});
+        if (opened) return;
         await sleep(2);
       }
     },
