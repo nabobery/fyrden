@@ -275,6 +275,7 @@ export async function startWranglerDev(options: {
       { cwd: options.cwd, env: wranglerDevEnv(options.args, options.cwd) },
     );
     let output = "";
+    let ready = false;
     const started = await new Promise<"ready" | "port_taken" | Error>((settle) => {
       // biome-ignore lint/style/noRestrictedGlobals: a deadline for failing, not a wait: wrangler dev's "Ready on" line settles the start.
       const timer = setTimeout(
@@ -283,9 +284,11 @@ export async function startWranglerDev(options: {
       );
       const onData = (d: Buffer) => {
         const text = String(d);
-        output += text;
         options.onOutput(text);
+        if (ready) return;
+        output += text;
         if (/Ready on/.test(output)) {
+          ready = true;
           clearTimeout(timer);
           settle("ready");
         }
