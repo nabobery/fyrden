@@ -2,6 +2,7 @@ import fc from "fast-check";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { isValidRefname } from "../../src/refs/refname.js";
 import { createGitSandbox, type GitSandbox } from "../../testing/git-cli.js";
+import { propertySeed } from "../setup/fast-check-seed.js";
 
 const utf8 = (s: string) => new TextEncoder().encode(s);
 const valid = (name: string, allowOneLevel = false) =>
@@ -82,7 +83,7 @@ describe("isValidRefname against git check-ref-format", () => {
       fc
         .array(fc.constantFrom(...pieces), { minLength: 1, maxLength: 7 })
         .map((p) => `refs/${p.join("")}`),
-      { seed: 20261010, numRuns: 300 },
+      { seed: propertySeed(20261010), numRuns: 300 },
     );
     const results = await Promise.all(
       [...new Set(names)].map(async (name) => {

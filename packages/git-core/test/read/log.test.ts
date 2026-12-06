@@ -8,6 +8,7 @@ import { type Oid, oidFromHex, oidToHex } from "../../src/object/oid.js";
 import { logPage, type PathEntryLookup } from "../../src/read/log.js";
 import { createMemoryCommitGraph } from "../../testing/fakes/memory-commit-graph.js";
 import { createGitSandbox, type GitSandbox } from "../../testing/git-cli.js";
+import { propertySeed } from "../setup/fast-check-seed.js";
 
 /*
  * Differential tests against `git log [-- <path>]`: random histories with
@@ -17,7 +18,7 @@ import { createGitSandbox, type GitSandbox } from "../../testing/git-cli.js";
  * walk's generation order. Pages are small, so most logs span several.
  */
 
-const SEED = 20261013;
+const SEED = propertySeed(20261013);
 const FILES = ["a.txt", "d/x.txt", "d/y.txt", "e/f/z.txt"];
 const PATHS = ["", "a.txt", "d", "d/x.txt", "e", "e/f/z.txt", "nope", "d/x.txt/deeper"];
 

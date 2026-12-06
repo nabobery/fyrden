@@ -13,6 +13,10 @@ Every number on this page is one of three kinds:
   in later releases as they are tuned under load. Those with a variable can be
   set per deployment (see [Configuration variables](#configuration-variables)).
 
+A Fyrden value marked **Proposed** (a default, a product limit or a cost
+estimate) was set from the design or measured locally, and has not been
+measured on a deployment yet. It can change in any release.
+
 ## Push
 
 ### Request body limit

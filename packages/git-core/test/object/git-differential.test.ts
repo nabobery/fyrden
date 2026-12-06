@@ -11,6 +11,7 @@ import { type Oid, oidFromBytes, oidFromHex, oidToHex } from "../../src/object/o
 import { encodeTag, parseTag } from "../../src/object/tag.js";
 import { encodeTree, parseTree } from "../../src/object/tree.js";
 import { createGitSandbox, type GitSandbox } from "../../testing/git-cli.js";
+import { propertySeed } from "../setup/fast-check-seed.js";
 import { headerArb, identArb, messageArb } from "./arbitraries.js";
 
 /*
@@ -19,7 +20,7 @@ import { headerArb, identArb, messageArb } from "./arbitraries.js";
  * well-formed and mutated objects that our checks must judge the same way.
  */
 
-const SEED = 20261010;
+const SEED = propertySeed(20261010);
 type Checked = ObjectType & ("tree" | "commit" | "tag");
 const parsers: Record<Checked, (body: Uint8Array) => Parsed<unknown>> = {
   tree: parseTree,

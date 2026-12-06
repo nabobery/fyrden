@@ -23,6 +23,7 @@ import { REVIEW_STATES } from "../../src/pulls/approvals.js";
 import { PULL_STATES } from "../../src/pulls/pull.js";
 import { COMMENT_SIDES } from "../../src/pulls/review-comment.js";
 import { MAX_RELEASE_ASSETS } from "../../src/releases/assets.js";
+import { propertySeed } from "../setup/fast-check-seed.js";
 import * as arb from "./arbitraries.js";
 
 const ARBITRARIES: { readonly [K in EntityLineKind]: fc.Arbitrary<unknown> } = {
@@ -143,7 +144,7 @@ describe("entity lines", () => {
       fc.property(arb.labelColourUnit, (unit) => {
         expect(unit.isWellFormed()).toBe(true);
       }),
-      { numRuns: 20_000, seed: 1 },
+      { numRuns: 20_000, seed: propertySeed(1) },
     );
   });
 

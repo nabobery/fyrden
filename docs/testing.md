@@ -140,6 +140,78 @@ a machine short of memory add `--concurrency=1` to heavy runs (`test`,
 - Run `pnpm turbo run test:shuffle` before review on any change to alarms, the
   outbox, jobs or a test's setup: it runs the workerd suites in random orders.
 
+## Flake triage
+
+A test that passes and fails on the same code has a nondeterministic input or
+a race in the test far more often than a bug worth deleting it over. Before
+skipping or deleting one, check each of these and reproduce with the failing
+run's flags, shard and seed (the shuffle guard runs with
+`--sequence.shuffle.files --sequence.shuffle.tests` and prints the seed):
+
+1. **Randomness.** `Math.random` in the test, or a production seam that draws
+   from it (`RunDO.jitter` defaults to `Math.random`). Pin the seam in the
+   test.
+2. **Timed polling.** `vi.waitFor`, `vi.waitUntil` or `expect.poll`. Wait on
+   an explicit signal instead.
+3. **An unheld outbox or alarm.** A drain or job slice that runs during the
+   test. Keep the held clock (`apps/api/test/setup/hold-alarms.ts`) and run
+   the alarm the test needs itself.
+4. **`page.unroute`.** See the trap below.
+5. **A browser assertion's timeout.** The end-to-end tests assert on pages
+   with `see` from `tools/ci/e2e/web-stack.ts`, Playwright's `expect`
+   configured with a 20 s timeout; their plain `expect` is Vitest's. A
+   Playwright `expect` imported directly keeps Playwright's 5 s default
+   (verified: [Playwright timeouts](https://playwright.dev/docs/test-timeouts)),
+   too short for server work on a loaded CI runner. Use `see`, and give a
+   longer wait its own timeout.
+
+Delete a flaky test only when the production path it covers is unreachable
+and the tests that remain cover the invariants it checked; name both in the
+commit message.
+
+The end-to-end suite runs in file order only. Nine of its files are serial
+scenarios, where a test builds on the repository, organization or page an
+earlier test in the file left behind, and they fail under
+`--sequence.shuffle.tests` (seeds 11 and 29, measured locally):
+`ci-settings-ui`, `image-preview-ui`, `issues-ui`, `organizations-ui`,
+`releases-ui`, `required-checks`, `runners-ui`, `search-ui` and `web-ui`
+(each `tools/ci/e2e/<name>.test.ts`). Give each test its own setup before a
+nightly job shuffles tests within these files.
+
+Traps already proven here:
+
+- **Shadowing a Durable Object's RPC method** with an own property: the
+  Vitest Workers pool refuses the call ("The RPC receiver does not implement
+  the method"), so the stub never runs (#57). Replace a plain instance field
+  instead.
+- **Awaiting a Durable Object's own promise** from a test can resume the test
+  in that object's I/O context, and the test's next I/O (accepting a socket)
+  throws (#61). Record the outcome and wait for it by round trips.
+- **Faking timers after opening a live socket.** `vi.useFakeTimers()` without
+  `shouldAdvanceTime` stops the timers the socket's work waits on
+  (unverified in workerd). The held clock fakes only `Date` and keeps it
+  advancing (#7).
+- **`page.unroute` while a request is held.** Taking a page's last route off
+  turns interception off, and Chromium drops a request it intercepted but has
+  not reported yet (measured on Chromium 153, #103). Route through
+  `route` in `tools/ci/e2e/web-stack.ts`, which keeps a pass-through route
+  on the page so a helper's `unroute` never takes the last one off; never
+  call `unrouteAll` on such a page.
+- **The file view's hand-off.** The blob page keeps its plain lines in the DOM
+  until the renderer's drawing has rows, so for a moment a line's text
+  appears twice. Wait for `.file-view[data-drawn="file"]` or
+  `.file-view[data-drawn="text"]` before matching text (#223).
+
+`packages/testing/test/hygiene-guards.test.ts` caps some of these at their
+count on `main`: `Math.random`, timed polling, `Date.now() - x` (not
+`x - Date.now()`) and a literal seed passed to an `fc.*` call in tests;
+`.unroute`, string-eval `setTimeout`, Playwright's own `expect` and
+`page.getByRole("status")` without a name in the end-to-end suite; and a few
+comment rules from `AGENTS.md`. Each cap equals the current count: a change
+that removes one must lower the cap in the same change, and none may add one. The other traps above (RPC shadowing, a Durable Object's own
+promise, fake timers, the file view's hand-off) are not checked
+automatically.
+
 ## Coverage and mutation testing
 
 Coverage is Istanbul (V8 coverage does not work inside workerd). `git-core` and
