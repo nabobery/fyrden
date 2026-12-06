@@ -11,7 +11,8 @@ import type { ExternalBaseLookup } from "../../src/pack/parse.js";
 import { compactPacks } from "../../src/pack-write/compact.js";
 import { createMemoryRepoStore } from "../../testing/fakes/memory-repo-store.js";
 import { createGitSandbox, type GitSandbox } from "../../testing/git-cli.js";
-import { budget, gitIndexStrict, hex, memorySink, zlib } from "../pack-write/support.js";
+import { gitIndexPack, hex } from "../../testing/git-oracle.js";
+import { budget, memorySink, zlib } from "../pack-write/support.js";
 import { gitPackRows } from "./git-oracle.js";
 import { buildPack, gitOid, makeDelta, type WholeType } from "./pack-builder.js";
 import { parseBytes, rowsOf } from "./parse-helpers.js";
@@ -239,7 +240,7 @@ describe("receive-pack: compaction of a thin pack unit", () => {
     const fixed = await gitPackRows(sandbox, thin, { fixThin: true });
     expect(listed.sort()).toEqual(fixed?.rows.map((r) => r.oid).sort());
     // git index-pack --strict (links checked in the repository) writes the same `.idx`.
-    expect(hex(done.idx.bytes)).toBe(hex(await gitIndexStrict(sandbox, output)));
+    expect(hex(done.idx.bytes)).toBe(hex(await gitIndexPack(sandbox, output, ["--strict"])));
     done.release();
   });
 });

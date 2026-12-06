@@ -7,11 +7,12 @@ import { createMemoryBlockCache } from "../../testing/fakes/memory-block-cache.j
 import { createMemoryBudget } from "../../testing/fakes/memory-budget.js";
 import { createMemoryRepoStore } from "../../testing/fakes/memory-repo-store.js";
 import { createGitSandbox, type GitSandbox } from "../../testing/git-cli.js";
+import { catFileBatch, hex, MiB } from "../../testing/git-oracle.js";
 import { createNodeZlib } from "../../testing/node-zlib.js";
 import { buildPack, type WholeType } from "../pack/pack-builder.js";
 import { parseBytes } from "../pack/parse-helpers.js";
 import { buildRepo, packObjects } from "../pack/repo-fixture.js";
-import { catFileBatch, hex, idxOids, loadPack, MiB } from "./support.js";
+import { idxOids, loadPack } from "./support.js";
 
 /*
  * A pack unit: a received thin pack, whose REF_DELTAs name bases outside

@@ -9,20 +9,12 @@ import { writeIdx } from "../../src/pack/idx-write.js";
 import { Compaction, type CompactionSource, compactPacks } from "../../src/pack-write/compact.js";
 import { createMemoryRepoStore } from "../../testing/fakes/memory-repo-store.js";
 import { createGitSandbox, type GitSandbox } from "../../testing/git-cli.js";
+import { gitIndexPack, gitObjectSet, hex } from "../../testing/git-oracle.js";
 import { gitAccepts } from "../pack/git-oracle.js";
 import { buildPack, gitOid, makeDelta, type PackEntrySpec, text } from "../pack/pack-builder.js";
 import { parseBytes } from "../pack/parse-helpers.js";
 import { buildRepo, packObjects } from "../pack/repo-fixture.js";
-import {
-  budget,
-  gitIndexStrict,
-  gitObjectSet,
-  hex,
-  memorySink,
-  objectsOf,
-  type ParsedObjects,
-  zlib,
-} from "./support.js";
+import { budget, memorySink, objectsOf, type ParsedObjects, zlib } from "./support.js";
 
 /*
  * Compaction combines source packs into one self-contained pack without
@@ -112,7 +104,7 @@ describe("compaction of git-made packs", () => {
     for (const readBytes of [8 * 1024 * 1024, 97]) {
       const stored = await storePacks([p1, p2, p3], objects);
       const { bytes, done } = await compact(stored, { readBytes });
-      expect(hex(done.idx.bytes)).toBe(hex(await gitIndexStrict(empty, bytes)));
+      expect(hex(done.idx.bytes)).toBe(hex(await gitIndexPack(empty, bytes, ["--strict"])));
       expect(new Set((await gitObjectSet(empty, bytes)).keys())).toEqual(
         await objectsReachable(repo, "main"),
       );
@@ -132,7 +124,7 @@ describe("compaction of git-made packs", () => {
     // Self-contained: every delta resolves with no other objects present
     // (--strict would also want the parents and trees these commits name).
     expect(await gitAccepts(empty, bytes)).toBe(true);
-    expect(hex(done.idx.bytes)).toBe(hex(await gitIndexStrict(repo, bytes)));
+    expect(hex(done.idx.bytes)).toBe(hex(await gitIndexPack(repo, bytes, ["--strict"])));
     const expected = await objectsReachable(repo, "main", "^main~20");
     expect(new Set((await gitObjectSet(empty, bytes)).keys())).toEqual(expected);
     await expect(compact(stored, { resolve: false })).rejects.toMatchObject({
@@ -150,7 +142,7 @@ describe("compaction of git-made packs", () => {
     ]) {
       const stored = await storePacks(order, objects);
       const { bytes, done } = await compact(stored);
-      expect(hex(done.idx.bytes)).toBe(hex(await gitIndexStrict(empty, bytes)));
+      expect(hex(done.idx.bytes)).toBe(hex(await gitIndexPack(empty, bytes, ["--strict"])));
       expect(new Set((await gitObjectSet(empty, bytes)).keys())).toEqual(
         await objectsReachable(repo, "main"),
       );
@@ -318,7 +310,7 @@ describe("compaction with objects stored twice never makes a delta cycle", () =>
     it(`order ${name}`, async () => {
       const stored = await storePacks(packs, objects);
       const { bytes, done } = await compact(stored);
-      expect(hex(done.idx.bytes)).toBe(hex(await gitIndexStrict(empty, bytes)));
+      expect(hex(done.idx.bytes)).toBe(hex(await gitIndexPack(empty, bytes, ["--strict"])));
       const set = new Set((await gitObjectSet(empty, bytes)).keys());
       const expected = new Set<string>();
       for (const p of packs)

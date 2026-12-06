@@ -5,10 +5,11 @@ import type { RepoView } from "../../src/reader/view.js";
 import { createReaderWorkMeter, type ReaderWorkKind } from "../../src/reader/work.js";
 import { createMemoryBudget } from "../../testing/fakes/memory-budget.js";
 import { createMemoryRepoStore } from "../../testing/fakes/memory-repo-store.js";
+import { MiB } from "../../testing/git-oracle.js";
 import { createNodeZlib } from "../../testing/node-zlib.js";
 import { buildPack, gitOid, makeDelta, type PackEntrySpec } from "../pack/pack-builder.js";
 import { prng } from "../pack/repo-fixture.js";
-import { loadPack, MiB, toOid } from "./support.js";
+import { loadPack, toOid } from "./support.js";
 
 /*
  * What a step through long delta chains charges, against the bytes it builds:

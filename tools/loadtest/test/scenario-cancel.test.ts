@@ -1,12 +1,20 @@
-import { spawn } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
+import { once } from "node:events";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 let server: Server | undefined;
+let child: ChildProcess | undefined;
 
 afterEach(async () => {
+  if (child && child.exitCode === null && child.signalCode === null) {
+    const exited = once(child, "exit");
+    child.kill("SIGKILL");
+    await exited;
+  }
+  child = undefined;
   server?.closeAllConnections();
   await new Promise<void>((done) => (server ? server.close(() => done()) : done()));
   server = undefined;
@@ -22,8 +30,6 @@ describe("runScenario stopped by a signal", () => {
     "on %s during %s: ends its git, then deletes the repository, then exits",
     async (signal, during) => {
       const events: string[] = [];
-      const { promise: deleted, resolve: markDeleted } = Promise.withResolvers<void>();
-      let child: ReturnType<typeof spawn> | undefined;
       server = createServer((req, res) => {
         events.push(`${req.method} ${req.url?.split("?")[0]}`);
         if (req.method === "POST" && req.url === "/api/user/repos") {
@@ -39,7 +45,6 @@ describe("runScenario stopped by a signal", () => {
           child?.kill(signal);
           return;
         }
-        if (req.method === "DELETE") markDeleted();
         res.writeHead(204).end();
       });
       await new Promise<void>((done) => server?.listen(0, "127.0.0.1", done));
@@ -52,18 +57,19 @@ describe("runScenario stopped by a signal", () => {
           FYRDEN_LOADTEST_KEEP: "0",
           CANCEL_TEST_GIT: during === "git" ? "1" : "0",
         },
-        stdio: ["ignore", "ignore", "pipe"],
+        stdio: ["pipe", "ignore", "pipe"],
       });
-      const code = await new Promise<number | null>((done) => child?.on("close", done));
-      await deleted;
-      expect(events).toEqual([
+      let stderr = "";
+      child.stderr?.setEncoding("utf8").on("data", (chunk: string) => (stderr += chunk));
+      const [code] = (await once(child, "close")) as [number | null];
+      expect(events, stderr).toEqual([
         "POST /api/user/repos",
         ...(during === "git"
           ? ["GET /load/loadtest-cancel.git/info/refs", "git disconnected"]
           : []),
         "DELETE /api/repos/load/loadtest-cancel",
       ]);
-      expect(code).toBe(signal === "SIGINT" ? 130 : 143);
+      expect(code, stderr).toBe(signal === "SIGINT" ? 130 : 143);
     },
     30_000,
   );

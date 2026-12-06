@@ -14,6 +14,7 @@ import {
 import { createMemoryBlockCache } from "../../testing/fakes/memory-block-cache.js";
 import { createMemoryBudget } from "../../testing/fakes/memory-budget.js";
 import { createMemoryRepoStore } from "../../testing/fakes/memory-repo-store.js";
+import { MiB } from "../../testing/git-oracle.js";
 import { createNodeZlib } from "../../testing/node-zlib.js";
 import {
   buildPack,
@@ -24,7 +25,7 @@ import {
   text,
 } from "../pack/pack-builder.js";
 import { prng } from "../pack/repo-fixture.js";
-import { loadPack, MiB, toOid } from "./support.js";
+import { loadPack, toOid } from "./support.js";
 
 /*
  * The optional work port is charged before each decoding primitive, so a
