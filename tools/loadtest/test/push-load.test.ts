@@ -15,6 +15,7 @@ import {
   type PushLoadReport,
   redactCredentials,
   roundedReport,
+  runGit,
   runPushLoad,
 } from "../../ci/src/push-load.ts";
 
@@ -134,6 +135,14 @@ describe("checkGitVersion", () => {
 
   it.each(["git version 2.31.8", "git version 1.9.5", "not git"])("refuses %j", (text) => {
     expect(() => checkGitVersion(text)).toThrow(/git 2\.32 or later/);
+  });
+});
+
+describe("runGit", () => {
+  it("reports git's exit when git stops reading its input early", async () => {
+    const result = await runGit(["--version"], tmpdir(), process.env, "x".repeat(8 << 20));
+    expect(result.code).toBe(0);
+    expect(result.stdout).toMatch(/^git version /);
   });
 });
 

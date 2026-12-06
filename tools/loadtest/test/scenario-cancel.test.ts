@@ -49,6 +49,7 @@ describe("runScenario stopped by a signal", () => {
           ...process.env,
           FYRDEN_LOADTEST_ORIGIN: origin,
           FYRDEN_LOADTEST_TOKEN: "fyd_synthetic_cancel",
+          FYRDEN_LOADTEST_KEEP: "0",
           CANCEL_TEST_GIT: during === "git" ? "1" : "0",
         },
         stdio: ["ignore", "ignore", "pipe"],

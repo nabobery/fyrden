@@ -94,6 +94,13 @@ of looping VUs would. Shared settings:
 - `FYRDEN_LOADTEST_VUS`: VUs allocated up front (`2`).
 - `FYRDEN_LOADTEST_MAX_VUS`: the most VUs k6 may add (`5 × VUS`).
 
+Each request times out after 60 s, k6's default
+([params](https://grafana.com/docs/k6/latest/javascript-api/k6-http/params/),
+verified). A scenario's
+[graceful stop](https://grafana.com/docs/k6/latest/using-k6/scenarios/concepts/graceful-stop/)
+is its iteration's request timeouts plus 10 s, so an iteration still running
+at the end records its answers instead of being cut off.
+
 | Script | Measures | Default rate a minute |
 |---|---|---|
 | `api/healthz.js` | `GET /healthz`, the deep health check: one D1, Durable Object and R2 round trip each | 6 |
@@ -135,8 +142,9 @@ Every script declares four metrics and their thresholds in
   verified), then Cloudflare's structured JSON error with
   `"cloudflare_error": true` and `"error_code": 1102`
   ([error responses](https://developers.cloudflare.com/fundamentals/reference/error-responses/),
-  verified), then a 5xx page whose text names 1102. That the page text names
-  it is unverified.
+  verified), then a 5xx page that reads `error code: 1102` or `Error 1102`,
+  or marks 1102 as its `cf-error-code` element. That the page reads so is
+  unverified.
 - `fyrden_rate_limited`: the share of 429 answers.
 - `http_req_duration{expected_response:true}`: latency of the expected
   answers only, so fast 429s can't pull the percentile down.
@@ -159,7 +167,7 @@ threshold fails and 2 when the run couldn't finish. Run one with
 |---|---|---|
 | `git/clone-fetch-push.ts` | Concurrent clone, fetch and push. `CLIENTS` clients clone at once. Then push-load's `AGENTS` agents each push `PUSHES` commits to their own branch, and the clients start fetching, `FETCHES` times each, when the pushes start. Reports p50, p95 and max latency, and failures, for each operation | `CLIENTS` 2, `FETCHES` 2, `AGENTS` 2, `PUSHES` 2 |
 | `git/many-refs.ts` | A repository with `REFS` branches, pushed atomically in batches of at most `REF_BATCH` (one push takes at most 10,000 ref updates, from [limits](../../docs/operations/limits.md#objects-and-packs)). Then `SAMPLES` of each advertisement: a protocol v2 `ls-refs` (what clone and fetch ask for first), and receive-pack's `info/refs` (what push reads first). Reports time to the whole answer, its size, and how many refs are missing from it. An answer that doesn't end with a flush packet was cut off, and fails the run. Bytes per ref counts only the ref lines. The service header, capabilities and flushes are reported apart, as `framing_bytes` | `REFS` 300, `REF_BATCH` 5000, `SAMPLES` 3 |
-| `git/large-repo.ts` | `FILES` files of `FILE_KB` KiB of random, incompressible bytes, pushed over `COMMITS` pushes, then cloned by `CLIENTS` clients at once. One push per commit keeps each request under the plan's request body limit (100 MB on Free and Pro, [limits](../../docs/operations/limits.md#request-body-limit)). About 1 GB would be `FILES=1024 FILE_KB=1024 COMMITS=16`, not run yet. Its 16 pushes reach the default pack-count cap of 16 ([pack count](../../docs/operations/limits.md#pack-count)), so later pushes merge packs | `FILES` 200, `FILE_KB` 4, `COMMITS` 2, `CLIENTS` 2 |
+| `git/large-repo.ts` | `FILES` files of `FILE_KB` KiB of random, incompressible bytes, pushed over `COMMITS` pushes (at most `FILES`), spread evenly, then cloned by `CLIENTS` clients at once. One push per commit keeps each request under the plan's request body limit (100 MB on Free and Pro, [limits](../../docs/operations/limits.md#request-body-limit)). About 1 GB would be `FILES=1024 FILE_KB=1024 COMMITS=16`, not run yet. Its 1 GiB of file content alone fills the default storage quota of 1 GiB an account, so raise the account's quota first ([quotas](../../docs/operations/limits.md#quotas)). Its 16 pushes reach the default pack-count cap of 16 ([pack count](../../docs/operations/limits.md#pack-count)), so later pushes merge packs | `FILES` 200, `FILE_KB` 4, `COMMITS` 2, `CLIENTS` 2 |
 | `git/push-burst.ts` | A burst of `AGENTS × PUSHES` pushes, all at once, through push-load. The full burst is 2,000 pushes, for example `AGENTS=100 PUSHES=20`. That is about 4,000 authenticated requests, all spending writes, plus each agent's clone. Within a minute, that needs about 34 tokens' write budgets (120 each) and at least 4 client addresses (1,200 each), or both limits raised on staging. Neither is built yet. With one token, the burst's pushes past about 60 in a minute are refused with 429 | `AGENTS` 4, `PUSHES` 3 |
 
 Each setting is the variable `FYRDEN_LOADTEST_<NAME>`, for example
@@ -168,8 +176,9 @@ server and the transfer, not the local disk. A git failure whose message
 names HTTP 429 or 503 is also counted as `<operation>.failed_429` or
 `<operation>.failed_503`, failure by failure. git doesn't show the response body, so it can't
 tell error 1102 apart from any other 503. The many-refs sizes are of the
-answer as Node's `fetch` hands it over, after any `Content-Encoding` is
-undone, not bytes on the wire.
+raw response body as `node:http` receives it. The request sends no
+`Accept-Encoding` and no `Content-Encoding` is undone, so a compressed
+answer would fail to parse rather than be measured.
 
 ## Thresholds
 
@@ -240,7 +249,7 @@ prints the file's path, not the token. Load the file with
 `set -a; . <file>; set +a` in another shell, then run k6 as shown under
 [Configuration](#configuration).
 
-Ctrl-C, or SIGTERM, stops a run at any point. The launcher ends the scenario
+Ctrl-C, SIGTERM or SIGHUP (the terminal closing) stops a run at any point. The launcher ends the scenario
 running, stops the Worker and removes the state and the env file. A git
 scenario stopped this way first deletes the repositories it made, one still
 being created included, unless `FYRDEN_LOADTEST_KEEP` is `1`.

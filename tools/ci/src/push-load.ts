@@ -204,6 +204,8 @@ export function runGit(
       gitChildren.delete(child);
       done({ code, stdout, stderr });
     });
+    // git can exit before reading all of `input` (EPIPE); `close` still reports its exit.
+    child.stdin.on("error", () => {});
     child.stdin.end(input);
   });
 }

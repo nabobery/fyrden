@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { count } from "./lib/config.ts";
 import type { Threshold } from "./lib/report.ts";
 import { ensureDir, runScenario, tally, timeAll, timedValues } from "./lib/scenario.ts";
+import { splitEvenly } from "./lib/stats.ts";
 
 const settings = {
   files: count(process.env, "FYRDEN_LOADTEST_FILES", 200),
@@ -11,6 +12,9 @@ const settings = {
   commits: count(process.env, "FYRDEN_LOADTEST_COMMITS", 2),
   clients: count(process.env, "FYRDEN_LOADTEST_CLIENTS", 2),
 };
+if (settings.commits > settings.files)
+  throw new Error("FYRDEN_LOADTEST_COMMITS must be at most FYRDEN_LOADTEST_FILES");
+const filesPerCommit = splitEvenly(settings.files, settings.commits);
 
 const thresholds: readonly Threshold[] = [
   { metric: "push.failed", atMost: 0, source: "every request must succeed" },
@@ -24,12 +28,11 @@ await runScenario("large-repo", thresholds, async (context) => {
   const repo = await context.repo("large");
   const work = await ensureDir(join(context.scratch, "work"));
   await git.must(["init", "-q", "-b", "main", work], context.scratch);
-  const perCommit = Math.ceil(settings.files / settings.commits);
   const pushes = [];
   let written = 0;
-  for (let c = 0; c < settings.commits && written < settings.files; c++) {
+  for (const [c, files] of filesPerCommit.entries()) {
     const dir = await ensureDir(join(work, `part-${c}`));
-    for (let f = 0; f < perCommit && written < settings.files; f++, written++)
+    for (let f = 0; f < files; f++, written++)
       await writeFile(join(dir, `file-${f}.bin`), randomBytes(settings.fileKb * 1024));
     await git.must(["add", "-A"], work);
     await git.must(["commit", "-q", "-m", `part ${c}`], work);

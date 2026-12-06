@@ -75,6 +75,14 @@ describe("isCpuLimitError", () => {
         errorType: "",
       }),
     ).toBe(true);
+    expect(
+      isCpuLimitError({
+        status: 503,
+        contentType: "text/html",
+        body: '<h1><span data-translate="error">Error</span><span class="cf-error-code">1102</span></h1>',
+        errorType: "",
+      }),
+    ).toBe(true);
   });
 
   it("takes 1102 under another 5xx status", () => {
@@ -111,6 +119,29 @@ describe("isCpuLimitError", () => {
     ).toBe(false);
     expect(
       isCpuLimitError({ status: 200, contentType: "text/plain", body: "1102", errorType: "" }),
+    ).toBe(false);
+  });
+
+  it("leaves a 5xx page alone when 1102 appears outside an error code", () => {
+    expect(
+      isCpuLimitError({
+        status: 502,
+        contentType: "text/html",
+        body: "<p>Bad gateway. Request ID: ab1102cd</p>",
+        errorType: "",
+      }),
+    ).toBe(false);
+    for (const body of [
+      "Request ID: error1102a",
+      "error 11020",
+      '<p data-note="cf-error-code">1102</p>',
+      '<p class="not-cf-error-code">1102</p>',
+    ])
+      expect(isCpuLimitError({ status: 503, contentType: "text/html", body, errorType: "" })).toBe(
+        false,
+      );
+    expect(
+      isCpuLimitError({ status: 503, contentType: "text/plain", body: "1102", errorType: "" }),
     ).toBe(false);
   });
 });

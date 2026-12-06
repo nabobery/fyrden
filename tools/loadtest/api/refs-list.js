@@ -3,7 +3,7 @@ import { authHeaders, expectStatus, origin, params, record, repo, scenarioOption
 
 expectStatus(200);
 
-export const options = scenarioOptions(150, 500);
+export const options = scenarioOptions(150, 500, 2);
 
 export default function () {
   const base = `${origin()}/api/repos/${repo()}`;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { evaluate, type Threshold } from "../git/lib/report.ts";
-import { forDisplay, quantile, summarize } from "../git/lib/stats.ts";
+import { forDisplay, quantile, splitEvenly, summarize } from "../git/lib/stats.ts";
 
 describe("quantile", () => {
   it("is 0 for no values", () => {
@@ -64,5 +64,18 @@ describe("evaluate", () => {
 describe("forDisplay", () => {
   it("rounds each value to two decimals", () => {
     expect(forDisplay({ a: 999.996, b: 3, c: 0.125 })).toEqual({ a: 1000, b: 3, c: 0.13 });
+  });
+});
+
+describe("splitEvenly", () => {
+  it("makes exactly `parts` groups, sizes differing by at most one", () => {
+    expect(splitEvenly(5, 4)).toEqual([1, 1, 1, 2]);
+    expect(splitEvenly(200, 2)).toEqual([100, 100]);
+    expect(splitEvenly(7, 1)).toEqual([7]);
+    expect(splitEvenly(3, 3)).toEqual([1, 1, 1]);
+  });
+
+  it("refuses more groups than items, which would leave a group empty", () => {
+    expect(() => splitEvenly(3, 4)).toThrow(/at most 3/);
   });
 });

@@ -25,14 +25,22 @@ export function authHeaders(extra = {}) {
 }
 
 /**
+ * k6's default request timeout (verified:
+ * https://grafana.com/docs/k6/latest/javascript-api/k6-http/params/), set on
+ * each request so `gracefulStop` can outlast it.
+ */
+const REQUEST_TIMEOUT_S = 60;
+
+/**
  * A request's params: tagged `name`, and `redirects: 0` on the request
- * itself, which a `--max-redirects` flag cannot raise.
+ * itself, which a `--max-redirects` flag cannot raise (verified: a request's
+ * `redirects` overrides `maxRedirects`,
+ * https://grafana.com/docs/k6/latest/javascript-api/k6-http/params/).
  */
 export function params(name, headers = {}) {
-  return { headers, tags: { name }, redirects: 0 };
+  return { headers, tags: { name }, redirects: 0, timeout: `${REQUEST_TIMEOUT_S}s` };
 }
 
-/** `owner/name` of the repository the read scenarios use. */
 export function repo() {
   const value = required("FYRDEN_LOADTEST_REPO");
   if (!/^[^/\s]+\/[^/\s]+$/.test(value)) throw new Error("FYRDEN_LOADTEST_REPO must be owner/name");
@@ -60,12 +68,7 @@ function whole(name, fallback) {
   return Number(text);
 }
 
-/**
- * One constant-arrival-rate scenario: `FYRDEN_LOADTEST_RATE` iterations a
- * minute (default `perMinute`) for `FYRDEN_LOADTEST_DURATION` (default 1m).
- * Arrival rate, not VUs, so a slow server is not hidden by fewer requests.
- */
-function paced(perMinute) {
+function paced(perMinute, requestsPerIteration) {
   const vus = whole("FYRDEN_LOADTEST_VUS", 2);
   return {
     paced: {
@@ -75,6 +78,10 @@ function paced(perMinute) {
       duration: __ENV.FYRDEN_LOADTEST_DURATION || "1m",
       preAllocatedVUs: vus,
       maxVUs: whole("FYRDEN_LOADTEST_MAX_VUS", vus * 5),
+      // Longer than an iteration's requests can take, so every iteration
+      // started records its answers (a timeout too) instead of being
+      // interrupted uncounted at the end.
+      gracefulStop: `${REQUEST_TIMEOUT_S * requestsPerIteration + 10}s`,
     },
   };
 }
@@ -82,19 +89,22 @@ function paced(perMinute) {
 /**
  * A script's options: its pacing, its thresholds (`p95Ms` is its latency
  * limit; README.md says why each value) and no redirects, so the token goes
- * to no other host. Checks the target as k6 starts, and refuses to run with
- * K6_HTTP_DEBUG set (it prints the Authorization header) or a proxy variable
- * set (k6 would send the token through the proxy). The `--http-debug` flag
- * cannot be seen from here.
+ * to no other host. `requestsPerIteration` is the most requests one
+ * iteration makes. Checks the target as k6 starts, and refuses to run with
+ * K6_HTTP_DEBUG set (it logs each request's headers, verified:
+ * https://grafana.com/docs/k6/latest/using-k6/http-debugging/, so the
+ * Authorization header) or a proxy
+ * variable set (k6 would send the token through the proxy; unverified). The
+ * `--http-debug` flag cannot be seen from here (unverified).
  */
-export function scenarioOptions(perMinute, p95Ms) {
+export function scenarioOptions(perMinute, p95Ms, requestsPerIteration = 1) {
   origin();
   if (__ENV.K6_HTTP_DEBUG) throw new Error("unset K6_HTTP_DEBUG: it prints the token");
   const proxies = proxyVariables(__ENV);
   if (proxies.length > 0)
     throw new Error(`unset ${proxies.join(", ")}: k6 would send the token through a proxy`);
   return {
-    scenarios: paced(perMinute),
+    scenarios: paced(perMinute, requestsPerIteration),
     maxRedirects: 0,
     thresholds: {
       "http_req_duration{expected_response:true}": [`p(95)<${p95Ms}`],

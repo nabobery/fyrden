@@ -6,6 +6,15 @@ export function quantile(sorted: readonly number[], q: number): number {
   ] as number;
 }
 
+/** `total` items in `parts` groups, sizes differing by at most one; none empty. */
+export function splitEvenly(total: number, parts: number): number[] {
+  if (parts > total) throw new Error(`${parts} groups of ${total} items: at most ${total}`);
+  return Array.from(
+    { length: parts },
+    (_, i) => Math.floor(((i + 1) * total) / parts) - Math.floor((i * total) / parts),
+  );
+}
+
 export interface Summary {
   readonly count: number;
   readonly p50: number;

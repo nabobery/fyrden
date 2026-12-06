@@ -9,6 +9,7 @@ import { proxyVariables } from "../api/origin.js";
 import { seedApiRepo } from "../api/seed.ts";
 import type { Target } from "../git/lib/config.ts";
 import { directRequest } from "../git/lib/direct.ts";
+import { SecretWatch } from "./secret-watch.ts";
 
 const here = import.meta.dirname;
 const root = resolve(here, "../../..");
@@ -49,8 +50,8 @@ const SMOKE_ENV: Record<string, string> = {
   FYRDEN_LOADTEST_COMMITS: "2",
 };
 
-const ENDING_SIGNALS = ["SIGINT", "SIGTERM"] as const;
-let stopSignal: NodeJS.Signals | undefined;
+const ENDING_SIGNALS = { SIGHUP: 129, SIGINT: 130, SIGTERM: 143 } as const;
+let stopSignal: keyof typeof ENDING_SIGNALS | undefined;
 const { promise: stopRequested, resolve: requestStop } = Promise.withResolvers<void>();
 /** Children in process groups of their own, ended as a group when the run stops. */
 const active = new Set<ChildProcess>();
@@ -61,7 +62,7 @@ function endGroup(child: ChildProcess): void {
   } catch {}
 }
 
-for (const signal of ENDING_SIGNALS)
+for (const signal of Object.keys(ENDING_SIGNALS) as (keyof typeof ENDING_SIGNALS)[])
   process.on(signal, () => {
     if (stopSignal) return;
     stopSignal = signal;
@@ -158,7 +159,7 @@ const smoke = args[0] === "smoke";
 
 const scratch = await mkdtemp(join(tmpdir(), "fyrden-loadtest-local-"));
 let server: WranglerDev | undefined;
-let output = "";
+const workerOutput = new SecretWatch();
 let token = "";
 const results: { scenario: string; code: number }[] = [];
 try {
@@ -182,13 +183,13 @@ try {
   server = await startWranglerDev({
     args: ["-c", join(apiDir, "wrangler.jsonc"), "--persist-to", persist, "--env-file", envFile],
     cwd: apiDir,
-    onOutput: (text) => {
-      output += text;
-    },
+    onOutput: (text) => workerOutput.add(text),
   });
   const origin = `http://127.0.0.1:${server.port}`;
   stopIfAsked();
   token = await bootstrap(origin, secret);
+  workerOutput.know(token);
+  stopIfAsked();
   const target: Target = { origin, token };
   const repo = await seedApiRepo(target, scratch, "loadtest-api");
   stopIfAsked();
@@ -228,11 +229,11 @@ try {
   await server?.stop();
   await rm(scratch, { recursive: true, force: true });
 }
-if (token && output.includes(token)) {
+if (workerOutput.seen) {
   console.error("the Worker's output shows the token");
   process.exitCode = 1;
 }
 for (const { scenario, code } of results)
   console.log(`${code === 0 ? "pass" : `fail (${code})`}  ${scenario}`);
 if (results.some((r) => r.code !== 0)) process.exitCode = 1;
-if (stopSignal && !serve) process.exitCode = stopSignal === "SIGINT" ? 130 : 143;
+if (stopSignal && !serve) process.exitCode = ENDING_SIGNALS[stopSignal];

@@ -12,7 +12,7 @@ import {
 
 expectStatus(200);
 
-export const options = scenarioOptions(150, 800);
+export const options = scenarioOptions(150, 800, 2);
 
 export default function () {
   const base = `${origin()}/api/repos/${repo()}`;
