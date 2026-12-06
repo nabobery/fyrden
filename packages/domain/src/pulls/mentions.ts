@@ -30,8 +30,7 @@ const HIDDEN = new Set([
   "reference",
   "definition",
   "image",
-  // A footnote reference shows as a number; a footnote's text is not read (a mention there
-  // tells no one: which of its definitions the page shows depends on rules not worth following).
+  // Footnote references render as numbers; mention detection skips footnote definitions.
   "gfmFootnoteCall",
   "gfmFootnoteDefinition",
 ]);
@@ -51,7 +50,6 @@ const PARSE_BUDGET = {
 /** A container marker at a line's start: a quote (no space needed after it), or a list item's. */
 const CONTAINER = /^[ \t]*(?:>|(?:[-*+]|\d{1,9}[.)])(?=[ \t]|$))[ \t]*/;
 
-/** Whether `source` stays within the parse budget. */
 function withinBudget(source: string): boolean {
   let delimiters = 0;
   let brackets = 0;
@@ -152,7 +150,6 @@ export function visibleText(markdown: string): string {
   return out.join("");
 }
 
-/** A character reference (`&#105;`, `&#x69;`, `&nbsp;`) as the character the page shows. */
 function decodeReference(reference: string): string {
   const body = reference.slice(1, -1);
   if (body.startsWith("#")) {

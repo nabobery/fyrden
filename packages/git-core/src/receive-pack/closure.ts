@@ -257,7 +257,6 @@ export class RepoClosure {
     if (type === "tree") (wanted ? this.#later : this.#stack).push(oid);
   }
 
-  /** Reserves memory for every object and commit met so far. */
   async #charge(): Promise<void> {
     const needed = (this.#seen.size + this.#commits.size) * RepoClosure.BYTES_PER_OBJECT;
     while (this.#reserved < needed) {

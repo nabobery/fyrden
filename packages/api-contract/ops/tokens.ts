@@ -111,7 +111,6 @@ export const revokeUserToken = defineOperation({
   },
 });
 
-/** Longest a git token minted for its caller lives, in minutes. Proposed. */
 export const MAX_GIT_TOKEN_MINUTES = 60;
 
 export const createGitToken = defineOperation({

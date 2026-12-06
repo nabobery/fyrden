@@ -122,8 +122,6 @@ function jobOf(workflow: Workflow, jobId: string): Job {
   return job;
 }
 
-// Sinks ---------------------------------------------------------------------------------
-
 interface Sink {
   /** Structural JSON text: ASCII only. */
   raw(text: string): void;
@@ -206,7 +204,6 @@ function isLongEscape(value: string, i: number): boolean {
   );
 }
 
-/** `value` as a JSON string literal. */
 function quoted(value: string): string {
   let out = '"';
   let start = 0;
@@ -249,8 +246,6 @@ const notWellFormed = () =>
   new Error(
     "A string in the payload is not well-formed UTF-16; strings are checked before a payload is built.",
   );
-
-// The emitter ---------------------------------------------------------------------------
 
 /** Writes `{"k":v,...}`, calling `each` for every value after its key. */
 function object<T>(

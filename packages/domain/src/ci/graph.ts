@@ -271,7 +271,6 @@ function listed(names: readonly string[]): string {
   return `${shown.slice(0, -1).join(", ")} and ${shown.at(-1)}`;
 }
 
-/** A binary min-heap of job indices. */
 class MinHeap {
   readonly #items: number[] = [];
 

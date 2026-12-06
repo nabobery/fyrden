@@ -6,7 +6,6 @@ import { principalTypeOf } from "../principals/principal.js";
  * key that does not depend on anything the destination allocates, so an
  * import that stops and resumes finds its bindings again; a binding is
  * injective within its kind and scope, so two sources never become one.
- * Shared by the Fyrden importer and GitHub import.
  */
 
 /** A GitHub id as GitHub's API spells it: positive, decimal, no leading zero, at most 20 digits. */

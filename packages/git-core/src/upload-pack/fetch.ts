@@ -361,7 +361,6 @@ async function selectAll(
 
 const TREE_BATCH = 4096;
 
-/** The root trees of `commits`, from their commit graph rows. */
 async function treesOf(graph: CommitGraph, commits: readonly Oid[]): Promise<Oid[]> {
   const trees: Oid[] = [];
   for (let at = 0; at < commits.length; at += TREE_BATCH) {

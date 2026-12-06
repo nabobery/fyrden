@@ -409,7 +409,7 @@ export async function deploy(deps: DeployDeps): Promise<DeployResult> {
       // Reported the moment it is installed, before anything else can fail.
       if (generated) deps.onSecretGenerated(generated);
     } finally {
-      // Also after a failed pause: its answer may be what failed, the pause applied.
+      // Resume even if pausing threw: the pause may have taken effect before its response failed.
       await wrangler(runner, ["queues", "resume-delivery", EVENTS_QUEUE]);
     }
   } finally {

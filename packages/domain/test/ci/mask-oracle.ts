@@ -2,33 +2,14 @@
 // oracle for `mask.cache.test.ts`: the kept and tiered matching must give
 // exactly these results. Test only; do not change it to follow `src/ci/mask.ts`.
 
-// Masking secrets in a task's log rows before they are stored or sent: the
-// forms a value is covered in, `::add-mask::` registration, and a streaming
-// matcher over the rows joined with no separator, which carries a partial
-// match between requests as a reference into the mask set (never as text).
-//
-// The masked text of a row depends only on the masks in effect at that row,
-// the carry at the boundary before it and the rows themselves, never on how
-// requests batched the rows: a row a viewer saw live is the row stored later,
-// and a resend after a reset reproduces it.
-
-/** Values and variants shorter than this are not masked. */
 export const MASK_MIN_LENGTH = 2;
-/** Variants at least this long may match across a row boundary; shorter ones match within a row. */
 export const MASK_CROSS_MIN_LENGTH = 8;
-/** A partial match at least this long holds its rows; a shorter one is cut at the boundary. */
 export const MASK_HOLD_MIN_LENGTH = 4;
-/** Mask values a task may have. */
 export const MASK_MAX_VALUES = 256;
-/** UTF-8 bytes of mask values a task may have. */
 export const MASK_MAX_TEXT_BYTES = 16 * 1024;
-/** A value longer than this, in UTF-8 bytes, is covered by its trimmed lines only. */
 export const MASK_WHOLE_MAX_BYTES = 4 * 1024;
-/** Secret masks a task may have, counted apart from the caps above. Proposed. */
 export const MASK_SECRET_MAX_VALUES = 200;
-/** UTF-8 bytes of secret mask values a task may have. Proposed. */
 export const MASK_SECRET_MAX_TEXT_BYTES = 256 * 1024;
-/** UTF-8 bytes of the variants of a task's secret masks, which bound the matcher's size. Proposed. */
 export const MASK_SECRET_MAX_VARIANT_BYTES = 32 * 1024;
 
 const COMMAND = "::add-mask::";
@@ -37,18 +18,9 @@ const encoder = new TextEncoder();
 
 export interface MaskVariant {
   readonly text: string;
-  /** Whether a match may span rows: true for variants of `MASK_CROSS_MIN_LENGTH` chars or more. */
   readonly crosses: boolean;
 }
 
-/**
- * The forms a value is masked in, deduplicated, each of at least
- * `MASK_MIN_LENGTH` chars, in a fixed order (a carry names a variant by its
- * position): the value; without CR and LF; each trimmed line; for values of
- * 8+ chars, base64 of its UTF-8 bytes at the three byte alignments and the
- * exact padded encoding; JSON string escaping, plain and HTML-safe; Go's URI
- * data, query and path-segment escaping; workflow-command escaping.
- */
 export function buildVariants(value: string): MaskVariant[] {
   const bytes = encoder.encode(value);
   const texts = [value, value.replace(/[\r\n]/g, ""), ...lineTexts(value)];
@@ -101,11 +73,6 @@ function base64(bytes: Uint8Array): string {
   return out;
 }
 
-/**
- * The value embedded at each byte offset modulo 3: encode `shift` filler
- * bytes and the value, then keep only the chars that neither the filler nor
- * the byte after the value can change. Plus the whole padded encoding.
- */
 function base64Forms(bytes: Uint8Array): string[] {
   const forms: string[] = [];
   for (const shift of [0, 1, 2]) {
@@ -118,7 +85,6 @@ function base64Forms(bytes: Uint8Array): string[] {
   return forms;
 }
 
-/** Go's `encoding/json` HTML-safe escapes, applied to an already JSON-escaped string. */
 function htmlSafe(json: string): string {
   return json.replace(
     /[<>&\u2028\u2029]/g,
@@ -140,15 +106,10 @@ function isUnreserved(byte: number): boolean {
   );
 }
 
-/**
- * Go's `url.PathEscape` keeps `$&+:=@` besides the unreserved bytes
- * (verified: `shouldEscape`, `encodePathSegment`, https://go.dev/src/net/url/url.go).
- */
 function isPathSegmentByte(byte: number): boolean {
   return isUnreserved(byte) || "$&+:=@".includes(String.fromCharCode(byte));
 }
 
-/** Percent-escapes every UTF-8 byte `keep` refuses, upper-case hex; `spacePlus` writes space as `+` (`url.QueryEscape`). */
 function percentEscape(
   bytes: Uint8Array,
   keep: (byte: number) => boolean,
@@ -167,14 +128,6 @@ function utf8Length(value: string): number {
   return encoder.encode(value).length;
 }
 
-/**
- * The value of an `::add-mask::` row: the exact command at the start of the
- * row, its data up to the first CR or LF, unescaped in one left-to-right pass
- * (`%25` to `%`, `%0D` to CR, `%0A` to LF), as the runner parses workflow
- * commands before registering the value
- * (verified: https://gitea.com/gitea/runner/raw/tag/v6.0.0/act/runner/command.go).
- * Null for any other row.
- */
 export function parseAddMask(row: string): string | null {
   const data = commandData(row);
   return data === null ? null : data.replace(/%25|%0D|%0A/g, unescapeCommand);
@@ -191,27 +144,18 @@ function commandData(row: string): string | null {
   return end === -1 ? data : data.slice(0, end);
 }
 
-/** A mask value and the first row (task log position) it applies to. */
 export interface LogMask {
   readonly value: string;
   readonly fromIndex: number;
-  /** Counted inside `reserve` rather than toward the caps (see `MaskRowsOptions.reserve`). */
   readonly reserved?: boolean | undefined;
-  /** A delivered secret: never counted toward the caps or the reserve (see `checkSecretMasks`). */
   readonly secret?: boolean | undefined;
 }
 
-/** A stored mask's first row and crossing length (`maskCrossLength` of its value), without the value. */
 export interface LogMaskReach {
   readonly fromIndex: number;
   readonly crossLen: number;
 }
 
-/**
- * The length of the longest variant of `value` that may cross a row
- * boundary, minus one (0 when none does): what an omitted row's gap must
- * cover for this value.
- */
 export function maskCrossLength(value: string): number {
   let length = 0;
   for (const variant of variantsOf(value)) {
@@ -220,12 +164,6 @@ export function maskCrossLength(value: string): number {
   return length;
 }
 
-/**
- * Raw UTF-16 units after an omitted row that may finish a crossing variant
- * registered by that row's position. Protecting this prefix does not need
- * the omitted text. Row-local variants cannot cross the gap. A mask given by
- * its stored crossing length counts the same as one given by its value.
- */
 export function maskGapLength(masks: readonly (LogMask | LogMaskReach)[], index: number): number {
   let length = 0;
   for (const mask of masks) {
@@ -235,14 +173,12 @@ export function maskGapLength(masks: readonly (LogMask | LogMaskReach)[], index:
   return length;
 }
 
-/** UTF-8 bytes of every variant the masker builds for `value`. */
 export function maskVariantBytes(value: string): number {
   let bytes = 0;
   for (const variant of variantsOf(value)) bytes += utf8Length(variant.text);
   return bytes;
 }
 
-/** A delivered secret offered to be masked: its name, for a refusal, and its value. */
 export interface SecretMaskOffer {
   readonly name: string;
   readonly value: string;
@@ -251,13 +187,11 @@ export interface SecretMaskOffer {
 export type SecretMaskCheck =
   | {
       readonly ok: true;
-      /** The offered values the task does not mask yet, once each, in order. */
       readonly added: readonly string[];
     }
   | {
       readonly ok: false;
       readonly limit: "values" | "bytes" | "variants";
-      /** The offered secrets new to the task, by name and size; never their values. */
       readonly secrets: readonly {
         readonly name: string;
         readonly bytes: number;
@@ -265,16 +199,6 @@ export type SecretMaskCheck =
       }[];
     };
 
-/**
- * Whether a task masking the secret values `stored` can mask `offered` too,
- * within the secret budget: `MASK_SECRET_MAX_VALUES` values,
- * `MASK_SECRET_MAX_TEXT_BYTES` of value text and
- * `MASK_SECRET_MAX_VARIANT_BYTES` of variant text, over every secret the
- * task has had (masks only append, so a re-offer's values add to it). A
- * value the task has already, or shorter than `MASK_MIN_LENGTH` UTF-16
- * units (never masked), adds nothing; every other value counts in full,
- * whatever variants it has.
- */
 export function checkSecretMasks(
   stored: readonly string[],
   offered: readonly SecretMaskOffer[],
@@ -310,54 +234,28 @@ export function checkSecretMasks(
   return limit === undefined ? { ok: true, added } : { ok: false, limit, secrets: sizes };
 }
 
-/**
- * The partial match in progress at a row boundary: the first `length` chars
- * of variant `variant` of mask `mask` (its position in the mask list, which
- * only ever grows by appending). No text, so it can be stored beside the ack.
- */
 export interface LogMaskCarry {
   readonly mask: number;
   readonly variant: number;
   readonly length: number;
-  /** Mask activation rows inside the prefix, with stream offsets relative to this boundary. */
   readonly starts?: readonly { readonly index: number; readonly offset: number }[] | undefined;
 }
 
 export interface MaskRowsOptions {
-  /** Task log position of the first row. */
   readonly start: number;
-  /** The last rows of the log: nothing follows, so no partial match is masked or held. */
   readonly final?: boolean | undefined;
-  /** The rows are stored now whatever is settled: a trailing partial match of 4+ chars is masked. */
   readonly force?: boolean | undefined;
-  /** Raw UTF-16 units of the leading stream to mask after an omission, across rows and requests. */
   readonly gapRemaining?: number | undefined;
-  /**
-   * A fixed allowance kept out of the caps (values and UTF-8 bytes) for the
-   * masks marked `reserved`, given now or later: a row's value is registered
-   * only if it fits beside the allowance, so reserved masks appearing within
-   * it never change which values register. Reserved masks past it count.
-   */
   readonly reserve?: { readonly values: number; readonly bytes: number } | undefined;
-  /** Counts transition lookups made while scanning the rows, so tests can bound the work. */
   readonly work?: { lookups: number } | undefined;
 }
 
 export interface MaskRowsResult {
-  /** Each row's masked text. */
   readonly lines: readonly string[];
-  /** Leading rows whose masked text no later row can change. */
   readonly settled: number;
-  /** The carry at boundary `k` (after `k` rows), for `k` from 0 to the row count. */
   carryAt(k: number): LogMaskCarry | null;
-  /**
-   * Remaining gap protection after `k` rows. An end-of-row high surrogate
-   * retains one unit of protection for a possible following low surrogate.
-   */
   gapRemainingAt(k: number): number;
-  /** Values the rows registered, in order: appended to the mask list once their row is stored. */
   readonly added: readonly { readonly value: string; readonly index: number }[];
-  /** `::add-mask::` values not registered because the task is at a cap. */
   readonly dropped: readonly { readonly index: number; readonly reason: "values" | "bytes" }[];
 }
 
@@ -367,23 +265,6 @@ interface Entry {
   from: number;
 }
 
-/**
- * Masks rows as one stream joined with no separator. A variant of 8+ chars
- * matches anywhere in the stream from its value's row on; a shorter one only
- * within a row. Merged matched ranges become `***` in every row they touch,
- * and an `::add-mask::` row's value is always masked. A row that registers a
- * value applies it from that row on, counting only matches that start there
- * or later; rows before it are never masked again.
- *
- * Where the deepest partial match at a row boundary is 1 to 3 chars, the rows
- * before it settle as they are: a match completed later masks only from the
- * boundary on, so a value split there exposes at most 3 chars. A partial
- * match of 4+ chars holds every row from where it begins (`settled`), unless
- * `force` stores them, masking it.
- *
- * Linear in the rows' length (Aho–Corasick over UTF-16 code units), plus one
- * rebuild of the matcher per registering row.
- */
 export function maskRows(
   masks: readonly LogMask[],
   carry: LogMaskCarry | null,
@@ -596,7 +477,6 @@ function resumable(
   return carry;
 }
 
-/** Merged matched ranges of the stream, added in order of their end. */
 class Ranges {
   readonly #starts: number[] = [];
   readonly #ends: number[] = [];
@@ -634,12 +514,6 @@ class Ranges {
   }
 }
 
-/**
- * An Aho–Corasick automaton over the crossing (or the row-local) variants of
- * the masks in effect. Each pattern keeps the stream offset from which its
- * matches count, so a value registered mid-stream does not match text that
- * starts before its row.
- */
 class Matcher {
   readonly #edges = new Map<number, number>();
   readonly #firstChild: number[] = [-1];

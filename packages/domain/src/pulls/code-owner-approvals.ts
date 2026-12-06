@@ -100,7 +100,6 @@ export function ownershipCandidates(
     .map((r) => ({ principal: r.reviewerId, root: r.reviewerRoot, byAgent: r.byAgent }));
 }
 
-/** The owners of a rule that can approve under `settings`, and why the others cannot. */
 function qualifiedOwners(requirement: CodeOwnerRequirement, settings: ApprovalSettings) {
   const qualified: Exclude<CodeOwnerFact, { qualified: false }>[] = [];
   const reasons: string[] = [];
@@ -149,7 +148,6 @@ function satisfactions(
   }
 }
 
-/** Each requirement's outcome under `settings`: satisfied (and by what), or why not. */
 function judge(
   input: ApprovalInput,
   owners: CodeOwnersInput & { state: "complete" },

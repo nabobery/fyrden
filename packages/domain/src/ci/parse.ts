@@ -84,7 +84,6 @@ export const YAML_OPTIONS = {
   prettyErrors: false,
 } as const;
 
-/** Unwinds the walk once the file has too many errors or is too complex. */
 class Stop extends Error {}
 
 const strict = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
@@ -125,7 +124,6 @@ export function parseTriggers(path: string, bytes: Uint8Array): ParsedTriggers {
       if (on) triggers = readOn(walk, on);
       else missing(walk, "on", "", walk.at(map, 0), "on");
     });
-    // The expression checks `parseWorkflow` applies to `on:`, on a workflow of the triggers alone.
     if (triggers && walk.errors.length === 0) {
       for (const e of checkWorkflowExpressions({ path, on: triggers, env: [], jobs: [] })) {
         walk.fail(e.code, e.feature, e.path, { line: e.line, column: e.column }, e.message);
@@ -140,10 +138,6 @@ type Walked<T> =
   | { readonly ok: true; readonly value: T }
   | { readonly ok: false; readonly errors: readonly WorkflowError[] };
 
-/**
- * Decodes and composes `bytes`, then reads the document's root with `read`:
- * its value when the walk found no error, else every error.
- */
 function walkFile<T>(
   bytes: Uint8Array,
   read: (walk: Walk, root: Node | null) => T | undefined,
@@ -197,7 +191,6 @@ function wholeFile(code: WorkflowErrorCode, message: string): Walked<never> {
   return { ok: false, errors: [{ code, feature: "", path: "", line: 0, column: 0, message }] };
 }
 
-/** The state of one parse: positions, errors, the node budget and the path being walked. */
 class Walk {
   readonly errors: WorkflowError[] = [];
   readonly #text: string;
@@ -312,7 +305,6 @@ class Walk {
     }
   }
 
-  /** The library's errors and warnings; false when the document cannot be walked. */
   checkDiagnostics(doc: Document.Parsed): boolean {
     let walkable = true;
     for (const diagnostic of [...doc.errors, ...doc.warnings]) {
@@ -392,7 +384,6 @@ class Walk {
     return true;
   }
 
-  /** Spends `units` of the walk's budget; past it, the file is too complex and the walk stops. */
   charge(units: number, path: string, at: Position): void {
     this.#units += units;
     if (this.#units > MAX_WORKFLOW_NODES) {
@@ -401,15 +392,10 @@ class Walk {
     }
   }
 
-  /** Pays for reading `length` characters of key or scalar text. */
   chargeText(length: number, path: string, at: Position): void {
     if (length >= CHARS_PER_UNIT) this.charge(Math.floor(length / CHARS_PER_UNIT), path, at);
   }
 
-  /**
-   * Reads `node` with `read`: charges it to the budget, follows an alias,
-   * refuses a cycle, a tag or too much depth. Undefined when refused.
-   */
   enter<T>(
     node: Node | null,
     path: string,
@@ -500,8 +486,6 @@ function reasonOf(feature: string): string {
 
 const join = (path: string, key: string) => (path === "" ? key : `${path}.${key}`);
 
-// Scalars ---------------------------------------------------------------------------------
-
 /** A scalar's text: a string as decoded, a number or boolean as written. */
 function sourceOf(node: Scalar): string {
   if (node.value === null) return "";
@@ -530,7 +514,6 @@ function readText(
   });
 }
 
-/** A string, or a list of strings, as a list; repeats refused when `unique`. */
 /**
  * `${{` in a field that takes no expressions, named as such before the field's own type or
  * format checks would refuse it under another name. True when it was refused.
@@ -696,7 +679,6 @@ function readNumber(
   });
 }
 
-/** Any YAML value, positioned, for matrix values. */
 function readValue(
   w: Walk,
   node: Node | null,
@@ -757,8 +739,6 @@ function readValue(
   });
 }
 
-// Mappings --------------------------------------------------------------------------------
-
 interface Entry {
   readonly key: Text;
   readonly path: string;
@@ -817,7 +797,6 @@ function entriesOf(w: Walk, map: YAMLMap, path: string, fallback: number): Entry
   return entries;
 }
 
-/** A mapping's entries, or an error when `node` is not one. */
 function mapping(
   w: Walk,
   node: Node | null,
@@ -873,17 +852,10 @@ function nullable<T>(
 }
 
 type Reader<T> = (w: Walk, entry: Entry) => Partial<T> | undefined;
-/** One reader for every supported key under `Context`, and none for any other (checked by `satisfies`). */
 type Readers<Context extends string, T> = Record<SupportedKeysOf<Context>, Reader<T>>;
 
-/** Top-level supported keys. */
 type TopKey = SupportedKey extends infer F ? (F extends `${string}.${string}` ? never : F) : never;
 
-/**
- * The fields `readers` make of a mapping's keys: each key is looked up in
- * the support matrix under `context`; unknown and unsupported keys are
- * errors naming them.
- */
 function readKeys<T>(
   w: Walk,
   entries: readonly Entry[],
@@ -931,8 +903,6 @@ const missing = (w: Walk, feature: string, path: string, at: Position, key: stri
     at,
     `\`${path || "The workflow"}\` needs \`${key}\`.`,
   );
-
-// Shared pieces ---------------------------------------------------------------------------
 
 function readPairs(w: Walk, entry: Entry, feature: string): Pairs | undefined {
   let pairs: (readonly [Text, Text])[] | undefined;
@@ -1120,8 +1090,6 @@ function readPermissions(w: Walk, entry: Entry): Permissions | undefined {
     return { kind: "scopes", scopes, at };
   });
 }
-
-// Triggers --------------------------------------------------------------------------------
 
 type FilterFields = { branches: Filter; tags: Filter; paths: Filter; types: readonly Text[] };
 
@@ -1597,8 +1565,6 @@ function readOn(w: Walk, entry: Entry): readonly Trigger[] | undefined {
   });
 }
 
-// Jobs ------------------------------------------------------------------------------------
-
 const JOB = "jobs.<job_id>";
 const STEP = "jobs.<job_id>.steps[*]";
 const CONTAINER = "jobs.<job_id>.container";
@@ -1735,7 +1701,6 @@ function readMatrix(w: Walk, e: Entry): Valued<Matrix> | undefined {
   });
 }
 
-/** A list of values (of mappings when `mappings`), or an expression giving one. */
 function readList(
   w: Walk,
   e: Entry,
@@ -2229,8 +2194,6 @@ function readJobs(w: Walk, e: Entry): readonly Job[] | undefined {
   });
   return jobs;
 }
-
-// The workflow ----------------------------------------------------------------------------
 
 type WorkflowFields = Omit<Workflow, "path" | "on" | "jobs"> & {
   on: readonly Trigger[];
