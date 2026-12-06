@@ -80,7 +80,6 @@ describe("faults", () => {
     const runId = await started(f, one);
     let calls = 0;
     await inRun(runId, (r) => {
-      r.jitter = () => 0;
       r.hooks = {
         beforeRepoCall: async () => {
           calls++;

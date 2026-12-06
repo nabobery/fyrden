@@ -30,8 +30,9 @@ import { DEFAULT_ORG_SHARD, readModelFor } from "../src/events/read-model.js";
 import { feedSink, WATCH_PRICE, watchPrice } from "../src/feed/sink.js";
 import { applyEnvelope } from "../src/queues/events-consumer.js";
 import { recordingPublish } from "./helpers/effects.js";
-import { entry as byHand, countingExec } from "./helpers/feed.js";
+import { entry as byHand } from "./helpers/feed.js";
 import { admitted } from "./helpers/read-model.js";
+import { countSql, withSqlStats } from "./helpers/sql-stats.js";
 
 const newId = createIdFactory(Date.now, secureRandomBytes);
 const OWNER = "usr_01K742SG00NAWD8WB4RTMJF8H9";
@@ -537,7 +538,7 @@ describe("a feed given watched entries", () => {
     const measured: { read: number; written: number }[] = [];
     const call = async (stub: DurableObjectStub<UserDO>, entries: FeedEntry[]) =>
       runInDurableObject(stub, async (instance: UserDO, state) => {
-        const counting = countingExec(state.storage.sql);
+        const counting = countSql(state.storage.sql);
         try {
           await instance.applyFeed(entries);
         } finally {
@@ -690,9 +691,10 @@ describe("a watch effect's price", () => {
     );
     const deleted = await runInDurableObject(stub, (_: UserDO, state) => {
       const feed = new Feed(state.storage.sql, () => t0 + FEED_POLICY.retentionMs + 1);
-      const counting = countingExec(state.storage.sql);
-      while (state.storage.transactionSync(() => feed.retainStep()));
-      return counting.stop();
+      const { read, written } = withSqlStats(state.storage.sql, () => {
+        while (state.storage.transactionSync(() => feed.retainStep()));
+      });
+      return { read, written };
     });
     // The rest of a recipient's price: its call at its worst (measured above) and the alarm.
     expect(Math.ceil(deleted.written / count)).toBeLessThanOrEqual(

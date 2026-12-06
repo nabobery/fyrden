@@ -69,7 +69,7 @@ const MIB = 1024 * KIB;
 
 afterEach(() => {
   for (const key of Object.keys(viewerHooks)) delete viewerHooks[key as keyof typeof viewerHooks];
-  installCounters();
+  Object.assign(viewerHooks, counters);
 });
 
 const sent = new Map<string, number>();
@@ -78,21 +78,21 @@ const messages = new Map<string, number>();
 const rechecks = new Map<string, number>();
 const charged = new Map<string, { gets: number; bytes: number }>();
 const chargedTo = (socket: string) => charged.get(socket) ?? { gets: 0, bytes: 0 };
-function installCounters() {
-  viewerHooks.readCharged = (socket, charge) => {
+const counters: typeof viewerHooks = {
+  readCharged: (socket, charge) => {
     const was = chargedTo(socket);
     charged.set(socket, { gets: was.gets + charge.gets, bytes: was.bytes + charge.bytes });
-  };
-  viewerHooks.afterSend = (socket, frame) => {
+  },
+  afterSend: (socket, frame) => {
     sent.set(socket, (sent.get(socket) ?? 0) + 1);
     sentBytes.set(socket, (sentBytes.get(socket) ?? 0) + new TextEncoder().encode(frame).length);
-  };
-  viewerHooks.messageHandled = (runId) => messages.set(runId, (messages.get(runId) ?? 0) + 1);
-  viewerHooks.beforeRecheck = (runId) => {
+  },
+  messageHandled: (runId) => messages.set(runId, (messages.get(runId) ?? 0) + 1),
+  beforeRecheck: (runId) => {
     rechecks.set(runId, (rechecks.get(runId) ?? 0) + 1);
-  };
-}
-installCounters();
+  },
+};
+Object.assign(viewerHooks, counters);
 
 interface Task {
   f: Awaited<ReturnType<typeof orgRepo>>;

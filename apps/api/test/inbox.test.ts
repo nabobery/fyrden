@@ -19,7 +19,8 @@ import {
   threadId,
 } from "../src/do/user/inbox.js";
 import { WATCH_PRICE } from "../src/feed/sink.js";
-import { countingExec, entry, feedIn, inFeed } from "./helpers/feed.js";
+import { entry, feedIn, inFeed } from "./helpers/feed.js";
+import { withSqlStats } from "./helpers/sql-stats.js";
 
 const REPO = "rep_test";
 const conv = (n: number) => `conv-${n}`;
@@ -365,9 +366,10 @@ describe("an inbox's cost", () => {
       const { feed, apply } = feedIn(storage);
       for (let r = 0; r < 1_000; r++)
         apply([entry({ version: 1, thread: 1, conversation: "c", repoId: `rep_${r}` })]);
-      const counting = countingExec(storage.sql);
-      storage.transactionSync(() => feed.inbox.take(comment(1, 1), OPEN_GATE));
-      expect(counting.stop().read).toBeLessThan(30);
+      const { read } = withSqlStats(storage.sql, () =>
+        storage.transactionSync(() => feed.inbox.take(comment(1, 1), OPEN_GATE)),
+      );
+      expect(read).toBeLessThan(30);
     });
   });
 

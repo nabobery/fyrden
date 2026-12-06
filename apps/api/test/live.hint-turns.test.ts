@@ -22,11 +22,11 @@ import { feedHooks, type UserDO } from "../src/do/UserDO.js";
 import { expireLiveReceipts, type LiveEnvelope } from "../src/live/budget.js";
 import { applyEnvelope } from "../src/queues/events-consumer.js";
 import { api, json, user, type Who } from "./helpers/api.js";
-import { countingExec } from "./helpers/feed.js";
 import { clockedD1, DAY } from "./helpers/live-budget.js";
 import { say } from "./helpers/live-sockets.js";
 import { scopedToken } from "./helpers/principals.js";
 import { inRepo } from "./helpers/repo-git.js";
+import { countSql, type SqlStats } from "./helpers/sql-stats.js";
 
 const ORIGIN = "https://fyrden.test";
 const HOUR = 3_600_000;
@@ -72,13 +72,15 @@ async function rows(who: Who, fn: () => Promise<unknown>): Promise<Rows> {
     }
     write.call(dataset, point);
   };
-  const count = countingExec(sql);
+  const count = countSql(sql);
+  let rows: SqlStats;
   try {
     await fn();
   } finally {
     dataset.writeDataPoint = write;
+    rows = count.stop();
   }
-  return { ...count.stop(), ...d1 };
+  return { ...rows, ...d1 };
 }
 
 /** A held feed's shape: its hours, minutes between mentions (0: none), its sockets' credentials. */

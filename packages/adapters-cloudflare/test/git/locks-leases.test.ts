@@ -42,18 +42,12 @@ describe("RepoLocks", () => {
       const waiter = (name: string, waitMs: number) =>
         git.locks.acquire(LOCK_REF_COMMIT, name, { ttlMs: 60_000, waitMs }).then((handle) => {
           order.push(handle ? name : `${name}:busy`);
-          // biome-ignore lint/style/noRestrictedGlobals: holds the lock a moment so the next waiter queues; the order asserted does not depend on how long.
-          if (handle) setTimeout(() => git.locks.release(handle), 5);
+          if (handle) git.locks.release(handle);
         });
-      const all = [
-        waiter("w1", 5_000),
-        waiter("w2", 5_000),
-        waiter("impatient", 0),
-        waiter("short", 20),
-      ];
-      await sleep(50);
+      const patient = [waiter("w1", 60 * 60_000), waiter("w2", 60 * 60_000)];
+      await Promise.all([waiter("impatient", 0), waiter("short", 20)]);
       if (first) git.locks.release(first);
-      await Promise.all(all);
+      await Promise.all(patient);
       return order;
     });
     expect(order).toEqual(["impatient:busy", "short:busy", "w1", "w2"]);

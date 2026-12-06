@@ -80,7 +80,7 @@ const fresh = (label: string): string =>
 
 afterEach(() => {
   for (const key of Object.keys(viewerHooks)) delete viewerHooks[key as keyof typeof viewerHooks];
-  installCounters();
+  Object.assign(viewerHooks, counters);
 });
 
 async function withTask(source = one) {
@@ -257,10 +257,10 @@ function hold(runId: string) {
 }
 
 const sent = new Map<string, number>();
-function installCounters() {
-  viewerHooks.afterSend = (socket) => sent.set(socket, (sent.get(socket) ?? 0) + 1);
-}
-installCounters();
+const counters: typeof viewerHooks = {
+  afterSend: (socket) => sent.set(socket, (sent.get(socket) ?? 0) + 1),
+};
+Object.assign(viewerHooks, counters);
 
 async function call(request: Request): Promise<Response> {
   const ctx = createExecutionContext();
