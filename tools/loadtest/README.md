@@ -251,8 +251,10 @@ prints the file's path, not the token. Load the file with
 
 Ctrl-C, SIGTERM or SIGHUP (the terminal closing) stops a run at any point. The launcher ends the scenario
 running, stops the Worker and removes the state and the env file. A git
-scenario stopped this way first deletes the repositories it made, one still
-being created included, unless `FYRDEN_LOADTEST_KEEP` is `1`.
+scenario stopped this way tries to delete the repositories it made, one
+still being created included, unless `FYRDEN_LOADTEST_KEEP` is `1`. Under
+this launcher the Worker may already be stopping when it tries; the
+repositories then go with the local state it removes.
 
 On a machine others share, run one heavy job at a time, holding a lock file
 the other jobs also take:
