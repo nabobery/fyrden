@@ -11,7 +11,8 @@ import { userSchema } from "../src/do/schema/user.js";
 import type { UserDO } from "../src/do/UserDO.js";
 import { FEED_POLICY, Feed, type StreamRead } from "../src/do/user/feed.js";
 import userV5 from "./fixtures/do-schemas/UserDO/v5.sql?raw";
-import { countingExec, DAY, entry, FROM_START, feedIn, inFeed } from "./helpers/feed.js";
+import { DAY, entry, FROM_START, feedIn, inFeed } from "./helpers/feed.js";
+import { withSqlStats } from "./helpers/sql-stats.js";
 
 type V5Row = {
   repo: string;
@@ -733,9 +734,7 @@ describe("a stream at its caps", () => {
       apply(resolved);
       const feed = new Feed(storage.sql, Date.now);
       const one = (e: ReturnType<typeof entry>) => {
-        const counting = countingExec(storage.sql);
-        storage.transactionSync(() => feed.apply([e]));
-        return counting.stop();
+        return withSqlStats(storage.sql, () => storage.transactionSync(() => feed.apply([e])));
       };
       // A fence trim reads the stream's fences it keeps (100); nothing else reads past a few rows.
       const bound = FEED_POLICY.streamFences + 30;

@@ -28,6 +28,7 @@ import {
   started,
   workflow,
 } from "./helpers/runs.js";
+import { withSqlStats } from "./helpers/sql-stats.js";
 
 interface CheckRun {
   name: string;
@@ -298,18 +299,12 @@ describe("a commit's check runs", () => {
     const names = Array.from({ length: 100 }, (_, i) => `check ${String(i).padStart(3, "0")}`);
     for (let attempt = 1; attempt <= 3; attempt++)
       await start(f, names, (n) => `run${attempt}/${n}`);
-    const read = await inRepo(env.REPO.getByName(f.repo.id), (r: RepoDO) => {
-      const { sql } = r.git.context.storage;
-      const exec = sql.exec.bind(sql);
-      const cursors: { rowsRead: number }[] = [];
-      sql.exec = ((query: string, ...bindings: unknown[]) => {
-        const cursor = exec(query, ...(bindings as []));
-        cursors.push(cursor);
-        return cursor;
-      }) as typeof sql.exec;
-      r.checks.checkRunsOn(f.sha, {}, null, 10);
-      return cursors.reduce((sum, c) => sum + c.rowsRead, 0);
-    });
+    const read = await inRepo(
+      env.REPO.getByName(f.repo.id),
+      (r: RepoDO) =>
+        withSqlStats(r.git.context.storage.sql, () => r.checks.checkRunsOn(f.sha, {}, null, 10))
+          .read,
+    );
     // And the commit's expiry row, for the generation its facts are read in.
     expect(read).toBeLessThanOrEqual(100 + 2 + 2 * 10 + 1);
   });

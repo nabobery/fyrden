@@ -17,6 +17,7 @@ import {
 } from "../src/do/repo/issues.js";
 import { HEAD_MOVED } from "../src/do/repo/pulls.js";
 import { inRepo } from "./helpers/repo-git.js";
+import { withSqlStats } from "./helpers/sql-stats.js";
 
 /** Subjects of each kind the repository holds. */
 const N = 3_000;
@@ -95,32 +96,13 @@ async function shared(shape: string, build: () => Promise<Fixture>): Promise<Fix
   return { name, stub: env.REPO.getByName(name), held };
 }
 
-/**
- * `list(query)` inside the repository object, with the rows its queries read (every cursor's, once
- * the listing is done with it: iterated or read whole). The cursors are let go before returning:
- * kept, the object's later queries slow down with every cursor still held, and a shared fixture's
- * walks grew several times slower test after test.
- */
 function counted(r: RepoDO, query: SubjectQuery) {
-  const sql = r.git.context.storage.sql;
-  const exec = sql.exec;
-  const cursors: { rowsRead: number }[] = [];
-  sql.exec = ((q: string, ...bindings: unknown[]) => {
-    const cursor = exec.call(sql, q, ...bindings);
-    cursors.push(cursor);
-    return cursor;
-  }) as typeof sql.exec;
-  try {
-    const page = r.issues.list(query);
-    return {
-      numbers: page.subjects.map((s) => (s.kind === "issue" ? s.issue.number : s.pull.number)),
-      next: page.next,
-      rowsRead: cursors.reduce((sum, c) => sum + c.rowsRead, 0),
-    };
-  } finally {
-    sql.exec = exec;
-    cursors.length = 0;
-  }
+  const { value: page, read } = withSqlStats(r.git.context.storage.sql, () => r.issues.list(query));
+  return {
+    numbers: page.subjects.map((s) => (s.kind === "issue" ? s.issue.number : s.pull.number)),
+    next: page.next,
+    rowsRead: read,
+  };
 }
 
 /** The listing's page for `query`, with the rows its queries read. */

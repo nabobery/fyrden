@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import type { RunDO } from "../src/do/RunDO.js";
 import { fetchTask, orgRepo, registerRunner } from "./helpers/runners.js";
 import { inRun, job, started, workflow } from "./helpers/runs.js";
+import { withSqlStats } from "./helpers/sql-stats.js";
 
 const CHUNKS = 400;
 
@@ -31,20 +32,8 @@ async function chunked(hole?: number) {
 }
 
 function counted<T>(run: RunDO, fn: () => T) {
-  const { sql } = run.context.storage;
-  const exec = sql.exec.bind(sql);
-  const cursors: { rowsRead: number }[] = [];
-  sql.exec = ((query: string, ...bindings: unknown[]) => {
-    const cursor = exec(query, ...(bindings as []));
-    cursors.push(cursor);
-    return cursor;
-  }) as typeof sql.exec;
-  try {
-    const value = fn();
-    return { value, read: cursors.reduce((sum, c) => sum + c.rowsRead, 0) };
-  } finally {
-    sql.exec = exec as typeof sql.exec;
-  }
+  const { value, read } = withSqlStats(run.context.storage.sql, fn);
+  return { value, read };
 }
 
 describe("a stored log", () => {
