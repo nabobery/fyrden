@@ -15,7 +15,8 @@ Preserve required notices and caller-facing API documentation when they
 explain a contract that names and types cannot express.
 
 Apply rule 9 to platform facts in docs and comments: label them measured,
-verified with a link, or unverified. Separate a repository decision from an
+verified with a link, or unverified. A Fyrden value not yet measured on a
+deployment is labelled Proposed, as `docs/operations/limits.md` defines it. Separate a repository decision from an
 external platform claim. Verify that the source supports the specific claim.
 
 Review operational docs and routing instructions with the same care as

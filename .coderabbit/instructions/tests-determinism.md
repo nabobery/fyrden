@@ -30,3 +30,15 @@ End-to-end tests start Wrangler only through `startWranglerDev` in
 alarms, outbox, jobs or test setup needs shuffle verification. Tests that read
 files outside their package/dependencies must list them in the package's
 Turbo task inputs to prevent stale cached passes.
+
+A change that skips or deletes a flaky test must show the "Flake triage" in
+`docs/testing.md` was done: `Math.random` or `RunDO.jitter`, `vi.waitFor` or
+`expect.poll`, an unheld outbox or alarm, `page.unroute`, and Playwright's 5 s
+default `expect` timeout ruled out. Accept the deletion only when the
+production path is unreachable and remaining tests cover its invariants.
+Flag the proven traps listed there: shadowing a Durable Object RPC method
+(#57), awaiting a Durable Object's own promise from a test (#61), fake timers
+without `shouldAdvanceTime` after opening a live socket, `page.unroute` while
+a request is held (#103), and matching file text before
+`.file-view[data-drawn]` settles (#223). A new occurrence of an idiom that
+`packages/testing/test/hygiene-guards.test.ts` caps needs a reason.

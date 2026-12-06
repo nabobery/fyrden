@@ -140,6 +140,59 @@ a machine short of memory add `--concurrency=1` to heavy runs (`test`,
 - Run `pnpm turbo run test:shuffle` before review on any change to alarms, the
   outbox, jobs or a test's setup: it runs the workerd suites in random orders.
 
+## Flake triage
+
+A test that passes and fails on the same code has a nondeterministic input or
+a race in the test far more often than a bug worth deleting it over. Before
+skipping or deleting one, check each of these and reproduce with the failing
+run's flags, shard and seed (the shuffle guard runs with
+`--sequence.shuffle.files --sequence.shuffle.tests` and prints the seed):
+
+1. **Randomness.** `Math.random` in the test, or a production seam that draws
+   from it (`RunDO.jitter` defaults to `Math.random`). Pin the seam in the
+   test.
+2. **Timed polling.** `vi.waitFor`, `vi.waitUntil` or `expect.poll`. Wait on
+   an explicit signal instead.
+3. **An unheld outbox or alarm.** A drain or job slice that runs during the
+   test. Keep the held clock (`apps/api/test/setup/hold-alarms.ts`) and run
+   the alarm the test needs itself.
+4. **`page.unroute`.** See the trap below.
+5. **Playwright's default `expect` timeout.** The end-to-end tests import
+   `expect` from `@playwright/test` and run it under Vitest, so its 5 s
+   default applies (verified:
+   [Playwright timeouts](https://playwright.dev/docs/test-timeouts)). A wait
+   that covers server work on a loaded CI runner names its own timeout.
+
+Delete a flaky test only when the production path it covers is unreachable
+and the tests that remain cover the invariants it checked; name both in the
+commit message.
+
+Traps already proven here:
+
+- **Shadowing a Durable Object's RPC method** with an own property: the
+  Vitest Workers pool refuses the call ("The RPC receiver does not implement
+  the method"), so the stub never runs (#57). Replace a plain instance field
+  instead.
+- **Awaiting a Durable Object's own promise** from a test can resume the test
+  in that object's I/O context, and the test's next I/O (accepting a socket)
+  throws (#61). Record the outcome and wait for it by round trips.
+- **Faking timers after opening a live socket.** `vi.useFakeTimers()` without
+  `shouldAdvanceTime` stops the timers the socket's work waits on
+  (unverified in workerd). The held clock fakes only `Date` and keeps it
+  advancing (#7).
+- **`page.unroute` while a request is held.** Taking a page's last route off
+  turns interception off, and Chromium drops a request it intercepted but has
+  not reported yet (measured on Chromium 153, #103). Leave the route on, or
+  call `unrouteAll({ behavior: "wait" })` once nothing is held.
+- **The file view's hand-off.** The blob page keeps its plain lines in the DOM
+  until the renderer's drawing has rows, so for a moment a line's text
+  appears twice. Wait for `.file-view[data-drawn="file"]` or
+  `.file-view[data-drawn="text"]` before matching text (#223).
+
+`packages/testing/test/hygiene-guards.test.ts` caps these idioms (and a few
+comment rules from `AGENTS.md`) at their count on `main`: a change may remove
+one and lower its cap, never add one.
+
 ## Coverage and mutation testing
 
 Coverage is Istanbul (V8 coverage does not work inside workerd). `git-core` and
