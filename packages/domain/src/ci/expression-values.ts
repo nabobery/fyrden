@@ -335,8 +335,6 @@ export function equalsIgnoreCase(left: string, right: string): boolean {
   return foldCase(left) === foldCase(right);
 }
 
-// --- JSON -----------------------------------------------------------------------------------
-
 export type JsonRead =
   | { readonly ok: true; readonly value: ExprValue }
   | { readonly ok: false; readonly message: string };
@@ -429,7 +427,6 @@ export function readJson(text: string, maxDepth = MAX_JSON_DEPTH): JsonRead {
   };
 
   for (;;) {
-    // A value starts here.
     skip();
     let value: ExprValue;
     const character = text[position];

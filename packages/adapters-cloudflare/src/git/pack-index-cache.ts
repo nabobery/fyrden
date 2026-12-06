@@ -110,7 +110,6 @@ export class PackIndexCache {
     }
   }
 
-  /** Starts the waiting loads, in order, while there is room for the next. */
   #startWaiting(): void {
     for (let next = this.#waiting[0]; next; next = this.#waiting[0]) {
       if (!this.#makeRoom(next.bytes)) return;
@@ -125,7 +124,6 @@ export class PackIndexCache {
     }
   }
 
-  /** Keeps a loaded index if it may stay and fits, then starts the loads its room frees. */
   #settle(packId: string, entry: Entry, held: HeldPackIndex | undefined): void {
     this.#loadingBytes -= entry.bytes;
     if (

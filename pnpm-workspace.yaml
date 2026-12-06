@@ -61,9 +61,11 @@ catalog:
 
 # Supply-chain policy. These match or tighten pnpm's defaults and are written
 # out so a pnpm upgrade cannot loosen them silently.
-# A release must be public for a day before it can be installed. Setting it
-# explicitly also turns on strict mode: resolution fails when no version in
-# the requested range is old enough (an older eligible version is still fine).
+# A release with a registry publish time must be a day old (the value is in
+# minutes) before it can be installed. Setting it explicitly also makes
+# `minimumReleaseAgeStrict` default to true: resolution fails when no version
+# in the requested range is old enough (an older eligible version is still
+# fine). Verified: https://pnpm.io/settings/dependency-resolution
 minimumReleaseAge: 1440
 # Refuse a package whose new version lost the trust evidence (provenance or
 # trusted publishing) that an earlier version had: the shape of a hijacked
@@ -96,8 +98,9 @@ allowBuilds:
 
 peerDependencyRules:
   allowedVersions:
-    # Vitest's mocker declares msw 2 for browser-mode mocking, which Fyrden
-    # does not use; outbound mocks use msw 3 through @msw/cloudflare.
+    # @vitest/mocker declares an optional msw 2 peer (verified in pnpm-lock.yaml)
+    # for browser-mode mocking, which Fyrden does not use; outbound mocks use
+    # msw 3 through @msw/cloudflare.
     "@vitest/mocker>msw": "3"
 
 overrides:

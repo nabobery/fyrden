@@ -123,7 +123,6 @@ type SubjectKind = "issue" | "pull" | "tombstone";
  */
 export class RepoArchiveValidator {
   readonly #entry: ExportRepoEntry;
-  /** Whether `principals.jsonl` lists the actor. */
   readonly #hasPrincipal: (id: string) => boolean;
   readonly #bound: number;
   readonly #errors: ExportFormatError[] = [];

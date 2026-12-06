@@ -171,7 +171,6 @@ function specialPacket(length: number): PktLine {
   return length === 0 ? FLUSH : length === 1 ? DELIM : RESPONSE_END;
 }
 
-/** Bytes a packet with this announced length occupies. */
 const packetSize = (length: number): number => (length < 4 ? 4 : length);
 
 class Budget {
@@ -345,7 +344,6 @@ export class PktLineStreamReader implements PktLineSource {
     return { kind: "data", data: this.#take(length - 4) };
   }
 
-  /** Pulls chunks until `n` bytes are buffered; false if the source ends first. */
   async #fill(n: number): Promise<boolean> {
     while (this.#buffered < n && !this.#sourceDone) {
       const r = await this.#iterator.next();
@@ -374,7 +372,6 @@ export class PktLineStreamReader implements PktLineSource {
     return out;
   }
 
-  /** Removes `n` buffered bytes and returns a copy of them. */
   #take(n: number): Uint8Array {
     this.#buffered -= n;
     const out = new Uint8Array(n);

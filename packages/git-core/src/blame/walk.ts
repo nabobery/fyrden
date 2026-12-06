@@ -508,7 +508,6 @@ function totalsOf(state: BlameState): Totals {
   return known;
 }
 
-/** Where a commit is in the queue, or where it would go. */
 function queueSearch(
   queue: readonly PendingCommit[],
   commit: { oid: Oid; generation: number; level: number },
@@ -676,7 +675,6 @@ export async function advanceBlame(
   }
 }
 
-/** States an `advanceBlame` call is walking now. */
 const advancing = new WeakSet<BlameState>();
 
 async function advance(

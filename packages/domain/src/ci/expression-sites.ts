@@ -485,13 +485,10 @@ export function noExpressions(feature: string): string {
   return `\`${feature}\` takes no expressions; GitHub evaluates \`\${{ }}\` only in the keys its context availability table lists.`;
 }
 
-// --- The check -----------------------------------------------------------------------------
-
 type Parsed =
   | { readonly ok: true; readonly roots: readonly ExprNode[] }
   | { readonly ok: false; readonly problem: ExpressionProblem };
 
-/** A problem in one field, before it is placed at the field's path and position. */
 interface Finding {
   readonly code: WorkflowError["code"];
   readonly feature?: string;
@@ -664,8 +661,6 @@ function checkNames(
   };
   visit(root);
 }
-
-// --- Evaluating a field --------------------------------------------------------------------
 
 function place(field: ExpressionField, problem: ExpressionProblem): WorkflowError {
   return {

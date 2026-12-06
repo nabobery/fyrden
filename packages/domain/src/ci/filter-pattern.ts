@@ -12,7 +12,6 @@
  * input length, whatever the pattern.
  */
 
-/** One step of a compiled pattern. */
 type Step =
   | {
       readonly kind: "char";
