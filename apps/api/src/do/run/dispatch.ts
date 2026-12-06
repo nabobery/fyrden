@@ -68,11 +68,10 @@ export interface SecretsRequest {
 import { storedSteps } from "./steps.js";
 
 /*
- * A failed delivery of a job's secrets is recorded here before the directory
- * is asked to end its offer, so that one whose end did not commit, whose
- * answer was lost, or whose object was reset before its job was failed is
- * settled later (`recoverySlice`) by what the directory then says, as is an
- * assignment not known to be recorded (`assignmentLost`).
+ * A failed delivery is recorded before the directory is asked to end its
+ * offer, so one left unsettled (end not committed, answer lost, object reset)
+ * is settled later by `recoverySlice`, as is an assignment not known to be
+ * recorded (`assignmentLost`).
  */
 
 const OWNER_CHANGED_ERROR =
@@ -335,13 +334,13 @@ export const OFFERS_SQL = `SELECT id, task, ended_at, superseded_at,
  * lease is as long), though an attempt already running may still settle it. Proposed.
  */
 export const DELIVERY_RECOVERY_MS = 30_000;
-/** The stored error of an assignment whose record failed: it has none, and fails no job with one. */
+/** The stored error of an assignment whose record failed: it fails no job. */
 const NOT_RECORDED = "";
 const RECOVERY_PAGE = 100;
 
 /** A job token outlives its job's timeout by this. Proposed. */
 const JOB_TOKEN_GRACE_MS = 10 * 60_000;
-/** And never lives longer than this (GitHub's ceiling for a self-hosted job's token). */
+/** GitHub's ceiling for a self-hosted job's token (unverified). */
 const JOB_TOKEN_MAX_MS = 24 * 60 * 60_000;
 
 /** How long a job token lives, and a task's runtime token from its first assignment. */
@@ -353,7 +352,6 @@ const jobTokenTtlMs = (timeoutMinutes: number): number =>
  * account) is followed within this time. Proposed.
  */
 export const DISPATCH_RESYNC_MS = 5 * 60_000;
-/** Rows one pass of either handler deals with. */
 const PAGE = 256;
 
 const NEED_RESULT: Record<NeedResult, number> = {
@@ -434,7 +432,6 @@ export class RunDispatch {
     accountId: string,
     origin?: string,
   ): Promise<AssignTaskAnswer> {
-    // The memory reserved for the job's secrets is held until the answer is made, whatever it is.
     const held: HeldAssignment = {};
     try {
       return await this.#assignTask(wireId, jobId, runnerId, accountId, origin, held);
@@ -525,8 +522,8 @@ export class RunDispatch {
     const request = run ? host.secretsRequest(jobId) : undefined;
     let delivery: ReadSecrets | undefined;
     // A run gets secrets only from the account it is bound to: after a transfer the new owner's
-    // are never read for it, and its jobs that read secrets fail. A run bound to no owner (made
-    // before runs were bound, or from an allocation stored without its owner) gets none either.
+    // are never read for it, and its jobs that read secrets fail. A run bound to no owner gets none
+    // either.
     const readsSecrets =
       request?.trusted === true && (request.refs.kind === "all" || request.refs.names.length > 0);
     const environment = request?.environment;
@@ -1033,16 +1030,12 @@ export class RunDispatch {
   }
 
   /**
-   * Answers an assignment whose secrets cannot be delivered. The directory decides, in one batch
-   * that ends the offer only while it was never recorded (no task, no token): a re-offer, for
-   * which an answer may already have left (its task recorded or a token minted for it), is
-   * refused retryably: an earlier answer may be running the job, so it is not failed, nothing is
-   * minted, and the offer and its earlier tokens stand. A first offer is ended there, so no
-   * attempt can record it after (`RECORD_TASK_SQL`), and its job fails: nothing was recorded or
-   * handed out, and no runner's credential is spent. An end whose outcome is not known is refused
-   * retryably too. The failure is on disk before the directory is asked, so what this attempt
-   * does not settle (an end refused or unanswered, a reset before the job is failed) the run
-   * settles later (`recoverySlice`).
+   * The directory ends the offer only while it was never recorded (no task, no token), so no
+   * attempt can record it after (`RECORD_TASK_SQL`), and its job fails. A re-offer is refused
+   * retryably: an earlier answer may be running the job, so nothing is failed or minted and the
+   * offer and its earlier tokens stand. An end whose outcome is not known is refused retryably
+   * too. The failure is on disk before the directory is asked, so what this attempt does not
+   * settle `recoverySlice` settles.
    */
   async #deliveryFailed(
     wireId: number,
@@ -1175,7 +1168,6 @@ export class RunDispatch {
     }
   }
 
-  /** Forgets task `ref`'s failure; another task's, under the same offer, is kept. */
   #settled(wireId: number, ref: TaskRef): void {
     this.host.engine.exec(
       "DELETE FROM ci_delivery_failures WHERE wire_id = ? AND task = ?",
@@ -1248,9 +1240,8 @@ export class RunDispatch {
   }
 
   /**
-   * Settles one failure, unless its own attempt did, or its slice was taken over. One that failed
-   * again since it was read (its delivery did) is left for a later answer of the directory: this
-   * one may be from before that attempt ended the offer.
+   * One that failed again since it was read is left for a later answer of the directory: this one
+   * may be from before that attempt ended the offer.
    */
   #recover(job: Job, row: DeliveryFailureRow, offer: OfferRow | undefined): void {
     const { host } = this;
@@ -1279,12 +1270,7 @@ export class RunDispatch {
     if (outcome !== undefined) this.#recovery(outcome, row.wire_id, ref);
   }
 
-  /**
-   * Answers an assignment whose token (`what`) its task's log could not take as a mask, once that
-   * assignment's own job token is revoked: out of token masks (`full`), no key to seal it with
-   * (the key went after the check before the assignment), or the task's stored masks do not open
-   * under any key there is. The offer and its earlier tokens stand.
-   */
+  /** Only once the assignment's own job token is revoked; the offer and its earlier tokens stand. */
   #tokenWithheld(
     masked: Exclude<AddMaskAnswer, "added">,
     what: "job token" | "runtime token",
@@ -1327,11 +1313,6 @@ export class RunDispatch {
     return { refused: "tokens_exhausted" };
   }
 
-  /**
-   * The handle of who started the attempt: the context's `actor` when that
-   * is the run's original trigger, else read from the directory (a re-run
-   * by someone else); empty when it cannot be read.
-   */
   async #triggeringActor(
     assigned: Extract<AssignAnswer, { ok: true }>,
     github: Record<string, unknown>,
@@ -1351,11 +1332,7 @@ export class RunDispatch {
     }
   }
 
-  /**
-   * Why account `accountId` may not be given work of repository `repoId` now:
-   * another account owns it, or a transfer is under way (it begins before the
-   * owner changes); undefined when it may. One read of the primary.
-   */
+  /** A transfer under way refuses too: it begins before the owner changes. */
   async #notOwnedBy(
     repoId: string,
     accountId: string,
@@ -1364,7 +1341,6 @@ export class RunDispatch {
     return "refused" in owner ? owner.refused : undefined;
   }
 
-  /** The repository's owner handle and last transfer id, while account `accountId` owns it. */
   async #ownership(
     repoId: string,
     accountId: string,

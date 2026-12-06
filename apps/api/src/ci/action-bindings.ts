@@ -58,8 +58,8 @@ const WITHIN_LIMIT = `(SELECT count(*) FROM ci_action_bindings b WHERE b.consume
       WHERE b.owner = ${pairOwner("q")} AND b.name = ${pairName("q")}))
   + json_array_length(?3) <= ${MAX_ACTION_BINDINGS_PER_REPO}`;
 
-// A CASE, not an AND: SQLite may hoist an uncorrelated AND term (the limit) above the loop, and a
-// job whose pairs are all bound must read only their primary keys.
+// A CASE, not an AND: SQLite may hoist an uncorrelated AND term (the limit) above the loop
+// (unverified), and a job whose pairs are all bound must read only their primary keys.
 const NOT_BOUND_YET = `NOT EXISTS (SELECT 1 FROM ci_action_bindings b WHERE b.consumer_repo_id = ?1
     AND b.owner = ${pairOwner("p")} AND b.name = ${pairName("p")})`;
 
@@ -191,9 +191,8 @@ export async function bindAndRead(
 /**
  * The deployment's forge action settings: `FYRDEN_CI_FORGE_ACTIONS` makes new bindings unset,
  * empty or `on`, and any other value stops them (unbound pairs go to github.com unbound);
- * `FYRDEN_CI_FORGE_ACTIONS_DELIVERY`
- * `off` stops every forge action from being delivered and its grant minted, bindings kept (on
- * by default).
+ * `FYRDEN_CI_FORGE_ACTIONS_DELIVERY` `off` stops every forge action from being delivered and its
+ * grant minted, bindings kept (on by default).
  */
 export function forgeActionsSettings(env: object): { bind: boolean; deliver: boolean } {
   const vars = env as {

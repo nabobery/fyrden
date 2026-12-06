@@ -108,7 +108,7 @@ export function JobGraph({
           className="graph"
           ref={box}
           aria-label="Job graph, scrolls sideways"
-          // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrolling region must take focus, so the keyboard can scroll a wide graph.
+          // biome-ignore lint/a11y/noNoninteractiveTabindex: the region itself takes focus, so the keyboard can scroll a wide graph (verified: https://dequeuniversity.com/rules/axe/4.10/scrollable-region-focusable).
           tabIndex={0}
         >
           <svg className="graph-edges" aria-hidden="true" focusable="false">
@@ -127,7 +127,7 @@ export function JobGraph({
       </section>
       <section aria-labelledby="jobs-title">
         <h3 id="jobs-title">Jobs</h3>
-        {/* biome-ignore lint/a11y/noRedundantRoles: without markers, WebKit reads a list as a group unless told. */}
+        {/* biome-ignore lint/a11y/noRedundantRoles: Safari drops a markerless list's semantics (verified: https://developer.mozilla.org/en-US/docs/Web/CSS/list-style#accessibility). */}
         <ul role="list" className="run-jobs">
           {graph.jobs.map((node) => (
             <li key={node.key} id={groupId(node.key)}>
@@ -139,7 +139,7 @@ export function JobGraph({
                   )}
                 </p>
               ) : (
-                // biome-ignore lint/a11y/noRedundantRoles: without markers, WebKit reads a list as a group unless told.
+                // biome-ignore lint/a11y/noRedundantRoles: Safari drops a markerless list's semantics (verified: https://developer.mozilla.org/en-US/docs/Web/CSS/list-style#accessibility).
                 <ul role="list">
                   {node.jobs.map((job) => {
                     const took = duration(job.started_at, job.completed_at);

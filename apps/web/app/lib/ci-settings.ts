@@ -42,8 +42,12 @@ export const environmentsPath = (owner: string, repo: string): string =>
 
 /**
  * An environment's page. React Router reads a path ending `/_.data` or
- * `.data` as a data request, so a name `_`, or one ending `.data`, has those
- * characters escaped: its page is never read as another's.
+ * `.data` as a data request (verified in react-router 8.5.3's `server.ts` and
+ * `getNormalizedPath`:
+ * https://github.com/remix-run/react-router/blob/react-router%408.5.3/packages/react-router/lib/server-runtime/server.ts,
+ * https://github.com/remix-run/react-router/blob/react-router%408.5.3/packages/react-router/lib/server-runtime/urls.ts),
+ * so a name `_`, or one ending `.data`, has those characters escaped: its
+ * page is never read as another's.
  */
 export function environmentPath(owner: string, repo: string, environment: string): string {
   let segment = encodeURIComponent(environment);

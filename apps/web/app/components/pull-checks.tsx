@@ -111,7 +111,7 @@ export function ChecksSummary({
         <p className="muted">Some checks could not be read; reload to try again.</p>
       )}
       {notPassed.length + statusesNotPassed.length > 0 && (
-        // biome-ignore lint/a11y/noRedundantRoles: without markers, WebKit reads a list as a group unless told.
+        // biome-ignore lint/a11y/noRedundantRoles: Safari drops a markerless list's semantics (verified: https://developer.mozilla.org/en-US/docs/Web/CSS/list-style#accessibility).
         <ul role="list" className="run-jobs">
           {notPassed.slice(0, SUMMARY_LISTED).map((c) => (
             <CheckRow key={c.name} check={c} owner={owner} repo={repo} required={required} />

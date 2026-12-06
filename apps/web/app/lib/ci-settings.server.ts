@@ -44,9 +44,12 @@ export const CI_VALUE_FORM_MAX_BYTES = 2 * MAX_CI_VALUE_BYTES + 16 * 1024;
 /**
  * The environment a page's URL names: on every environment route its sixth
  * segment (`/:owner/:repo/settings/environments/:environment/…`), decoded
- * once. React Router decodes params twice, so a name holding `%` (`a%2Fb`,
- * linked as `a%252Fb`) would reach them as another (`a/b`); and it matches
- * static segments decoded and in any case, so they are not compared here.
+ * once. React Router turns a decoded `%2F` into `/` in params, so a name
+ * holding `%` (`a%2Fb`, linked as `a%252Fb`) would reach them as another
+ * (`a/b`); and it matches static segments decoded and in any case, so they
+ * are not compared here (verified in react-router 8.5.3's `decodePath` and
+ * `matchPath`:
+ * https://github.com/remix-run/react-router/blob/react-router%408.5.3/packages/react-router/lib/router/utils.ts).
  * A malformed escape answers 404.
  */
 export function environmentOf(request: Request): string {

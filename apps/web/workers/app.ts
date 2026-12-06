@@ -3,8 +3,9 @@ import { cloudflareContext } from "../app/lib/cloudflare.server.js";
 import { tail } from "./tail.js";
 
 const requestHandler = createRequestHandler(
-  // The virtual module's inferred type marks `basename` optional, which
-  // exactOptionalPropertyTypes rejects; it is a ServerBuild at runtime.
+  // The virtual module's inferred `basename` is `string | undefined`, which
+  // exactOptionalPropertyTypes rejects as a ServerBuild (measured with
+  // react-router 8.5.3: tsc fails without the cast).
   () => import("virtual:react-router/server-build") as Promise<ServerBuild>,
   import.meta.env.MODE,
 );

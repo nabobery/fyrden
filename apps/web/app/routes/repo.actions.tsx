@@ -86,8 +86,11 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
 
 /**
  * The workflow file named by the path's own last segment, decoded once: the
- * router's parameter is decoded twice for an escaped `%`, so a file named
- * `a%2Fb.yml` would read as `a/b.yml`. A client navigation's data request
+ * router turns a decoded `%2F` into `/` in params, so a file named
+ * `a%2Fb.yml` would read as `a/b.yml` (verified in react-router 8.5.3's
+ * `matchPath`:
+ * https://github.com/remix-run/react-router/blob/react-router%408.5.3/packages/react-router/lib/router/utils.ts).
+ * A client navigation's data request
  * ends in `.data` (measured), which no workflow file does: they end in `.yml` or `.yaml`.
  */
 function workflowOf(pathname: string): string {
@@ -252,7 +255,7 @@ function Sidebar({
         Workflows with runs
         {workflows.next_cursor !== null || workflowsCursor ? " (100 a page)" : ""}
       </summary>
-      {/* biome-ignore lint/a11y/noRedundantRoles: without markers, WebKit reads a list as a group unless told. */}
+      {/* biome-ignore lint/a11y/noRedundantRoles: Safari drops a markerless list's semantics (verified: https://developer.mozilla.org/en-US/docs/Web/CSS/list-style#accessibility). */}
       <ul role="list">
         <li>
           <Link
@@ -353,7 +356,7 @@ export default function Actions({ loaderData }: Route.ComponentProps) {
                       : "No runs yet. Workflows go in .github/workflows or .fyrden/workflows."}
               </p>
             ) : (
-              // biome-ignore lint/a11y/noRedundantRoles: without markers, WebKit reads a list as a group unless told.
+              // biome-ignore lint/a11y/noRedundantRoles: Safari drops a markerless list's semantics (verified: https://developer.mozilla.org/en-US/docs/Web/CSS/list-style#accessibility).
               <ul role="list" className="runs">
                 {listing.runs.map((run) => (
                   <RunRow key={run.id} run={run} owner={owner} repo={name} />

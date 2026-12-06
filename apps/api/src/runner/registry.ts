@@ -126,7 +126,7 @@ export async function createRegistration(
         access.allowsPublic ? 1 : 0,
         access.allowsForks ? 1 : 0,
       ),
-    // changes() is the insert's, run just before on the same connection.
+    // changes() is the insert's, run just before on the same connection (unverified).
     db
       .prepare(
         `INSERT INTO audit_log (at, actor_id, act_chain, action, target_id, details, request_id)
@@ -175,12 +175,6 @@ export async function cancelRegistrations(
   return cancelled?.meta.changes ?? 0;
 }
 
-/**
- * SQL summing today's polls (D1's day) of runners that no longer serve:
- * revoked ones, through their poll-day index, and ephemeral ones past
- * their end at `now` that the cron has not stamped yet, a range of the
- * live-runner index.
- */
 function spentPolls(now: string): string {
   return `((SELECT coalesce(sum(poll_used), 0) FROM ci_runners INDEXED BY ci_runners_polls
       WHERE revoked_at IS NOT NULL AND poll_day = ${CI_TODAY})
@@ -189,12 +183,9 @@ function spentPolls(now: string): string {
 }
 
 /**
- * SQL true while one more runner fits the fleet (`f`, its state; `cap`
- * and `budget` SQL): fewer than `cap` may serve, and today's polls of
- * runners that no longer serve fit the slots left besides the new one,
- * each slot holding a day's budget. Every runner that serves is held to
- * its budget, so the day's polls stay within `cap × budget` however
- * runners are deleted and replaced.
+ * Today's polls of runners that no longer serve must fit the slots left besides the new one, each
+ * holding a day's budget: with every serving runner held to its budget, the day's polls stay
+ * within `cap × budget` however runners are deleted and replaced.
  */
 function fleetHasRoom(cap: string, budget: string): string {
   return `(f.serving < ${cap} AND f.spent <= (${cap} - f.serving - 1) * ${budget})`;
@@ -347,7 +338,6 @@ export async function registerRunner(
          WHERE r.uuid = ?1`,
       )
       .bind(runner.uuid, runner.registrationHash, runner.nonce, runner.now, runner.requestId),
-    // Whether the token is good, for an ephemeral runner alone.
     db
       .prepare(
         `SELECT 1 FROM ci_runner_registrations WHERE token_hash = ?1 AND consumed_at IS NULL
@@ -380,7 +370,6 @@ export async function registerRunner(
   if ((givenBack?.results.length ?? 0) === 0)
     return { status: (needs?.results.length ?? 0) > 0 ? "needs_ephemeral" : "refused" };
   const state = room?.results[0] as { serving: number; spent: number } | undefined;
-  // Given back for want of room; when the room read shows some, a slot freed in between.
   return { status: state && roomOf(fleet, state) === "polls_spent" ? "polls_spent" : "fleet_full" };
 }
 
@@ -459,12 +448,8 @@ export async function stampSpentRunners(
 }
 
 /**
- * A live offer of task row `o` at `now` (a SQL parameter): not yet reported
- * on (an ephemeral runner's confirmed task is `ci_runners.task_confirmed_at`),
- * not superseded or ended, and either assigned or within its claim's lease (a
- * claim whose Worker died stops counting when the lease lapses). Its first
- * three terms are `ci_tasks_runner_open`'s condition, so a lookup by runner
- * reads only the runner's open rows, never its history.
+ * Its first three terms are `ci_tasks_runner_open`'s condition, so a lookup by runner reads only
+ * the runner's open rows, never its history (measured: `runner.query-plan.test.ts`).
  */
 function liveOffer(now: string): string {
   return `o.confirmed_at IS NULL AND o.superseded_at IS NULL AND o.ended_at IS NULL
@@ -804,10 +789,9 @@ export const PENDING_COLUMNS = [
 
 /**
  * How long a job refused for a runner not limited to its repository is held for one that is:
- * after it, any runner may claim it again and its run resolves it again (marking it again if it
- * still needs one). Bounds what a mark gone stale costs. The account's earliest hold is kept in
- * `ci_dispatch.hold_until`, which every poll reads: once it passes, the poll clears the holds
- * due (`clearLapsedClaims`) and makes every runner search again. Proposed.
+ * after it, any runner may claim it again and its run resolves it again. The account's earliest
+ * hold is kept in `ci_dispatch.hold_until`, which every poll reads: once it passes, the poll
+ * clears the holds due (`clearLapsedClaims`) and makes every runner search again. Proposed.
  */
 export const DEDICATED_RUNNER_HOLD_MS = 10 * 60_000;
 
@@ -874,7 +858,7 @@ export async function clearLapsedClaims(
          WHERE account_id = ? AND claim_until IS NOT NULL AND claim_until < ?`,
       )
       .bind(accountId, now),
-    // changes() is the update's, run just before on the same connection.
+    // changes() is the update's, run just before on the same connection (unverified).
     db
       .prepare(
         "UPDATE ci_dispatch SET tasks_version = tasks_version + 1 WHERE account_id = ? AND changes() > 0",
@@ -899,10 +883,11 @@ export interface Claimed {
  * Claims the account's oldest pending job that may be given to this runner
  * (`mayTake`, read in this statement, as is whether it still serves) and
  * whose labels are all among the runner's (case-insensitive, ASCII),
- * unclaimed or with a lapsed claim, for `CLAIM_LEASE_MS`, and inserts the task row offered with `version`: one
- * batch, the insert reading only the row stamped with this claim's nonce, so
- * a batch that claimed nothing inserts nothing. Undefined when no job is
- * eligible. The pending row stays until its run withdraws it.
+ * unclaimed or with a lapsed claim, for `CLAIM_LEASE_MS`, and inserts the
+ * task row offered with `version`: one batch, the insert reading only the
+ * row stamped with this claim's nonce, so a batch that claimed nothing
+ * inserts nothing. Undefined when no job is eligible. The pending row stays
+ * until its run withdraws it.
  */
 export async function claimPending(
   db: D1Database,
@@ -1062,7 +1047,6 @@ export async function releaseClaim(
   metrics?: Metrics,
 ): Promise<void> {
   count(metrics, "runner_claim_release");
-  // ?1 the pending row, ?2 this claim's nonce, ?3 the task row, ?4 when it may be claimed again.
   const held = `id = ?1 AND claim_nonce = ?2
     AND EXISTS (SELECT 1 FROM ci_tasks WHERE id = ?3 AND task IS NULL AND superseded_at IS NOT NULL)`;
   const hold =
@@ -1101,7 +1085,7 @@ export async function releaseClaim(
           )
           .bind(claim.pendingId, claim.nonce, claim.taskId, claim.notBefore),
     // changes() is the release's, run just before on the same connection (a replacing insert
-    // counts its row once: the row it deletes is not counted).
+    // counts its row once: the row it deletes is not counted; unverified).
     db
       .prepare(
         "UPDATE ci_dispatch SET tasks_version = tasks_version + 1 WHERE account_id = ? AND changes() > 0",
@@ -1134,8 +1118,9 @@ const STILL_UNSHARED = `EXISTS (SELECT 1 FROM repos sr WHERE sr.id = ci_pending_
  * A re-offer its run refused for a runner not limited to the job's repository
  * alone: the offer is superseded while it is unrecorded (one recorded by another
  * poll meanwhile is that poll's answer), and the job held for such a runner only
- * by the refusal that superseded it, so a repeated refusal changes no hold. No claim is released: the offer's lapses on its own, so a
- * claim another runner made since is never touched. One batch.
+ * by the refusal that superseded it, so a repeated refusal changes no hold. No
+ * claim is released: the offer's lapses on its own, so a claim another runner
+ * made since is never touched. One batch.
  */
 export async function refuseForRunnerScope(
   db: D1Database,

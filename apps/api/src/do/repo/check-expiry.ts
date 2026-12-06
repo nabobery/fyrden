@@ -32,7 +32,6 @@ export const CHECKS_PRUNE_POLICY = {
   holdCheckMs: 24 * 60 * 60 * 1000,
 } as const;
 
-/** The run states in which a run's latest attempt has not completed. */
 const ACTIVE = "('waiting', 'queued', 'pending', 'in_progress')";
 
 type ExpiryRow = {
@@ -48,7 +47,6 @@ type ExpiryRow = {
   held_check_at: number | null;
 };
 
-/** What one slice examined and did, for its caller's next run and for tests. */
 export interface PruneSlice {
   readonly examined: number;
   readonly expired: number;
@@ -172,8 +170,8 @@ export class CheckExpiry {
    * later anchor wins, with its days; a commit that had no live facts starts
    * one now. A new row counts the open pull requests with it as their head,
    * open since `openSince` (now: when a head became open is not known, and a
-   * report's own time may be long past).
-   * A held commit's anchor moves too; its deadline is scheduled at release.
+   * report's own time may be long past). A held commit's anchor moves too;
+   * its deadline is scheduled at release.
    */
   touch(
     sha: string,
@@ -276,11 +274,7 @@ export class CheckExpiry {
     }
   }
 
-  /**
-   * A released commit with no anchor and no purge left is the marker its hold kept past the
-   * purge: nothing else selects it, so it goes. Not while a summary stands (every fact has one),
-   * since its generation must not start again under live facts.
-   */
+  /** Never while a summary stands: its generation must not start again under live facts. */
   #dropBare(sha: string): void {
     const { rowsWritten } = this.#sql.exec(
       `DELETE FROM check_expiry
@@ -392,7 +386,6 @@ export class CheckExpiry {
       if (!row) break;
       const done = this.deps.git.context.storage.transactionSync(() => {
         let left = budget - deleted;
-        // Each by its whole key, so the delete looks rows up rather than reading the commit's.
         for (const [table, key] of [
           ["check_attempts", "sha, name_key, source, attempt"],
           ["commit_statuses", "id"],
@@ -516,11 +509,8 @@ export class CheckExpiry {
   /**
    * In a transaction: anchors `sha` at its newest current fact's own time,
    * kept the deployment's days, unless a write since the upgrade anchored
-   * it at that time or later (a write's anchor and its summary share one
-   * time, so its own days stand). An open head counts as open since
-   * `upgradeAt`, or its pull request's last change if later, and is
-   * evaluated by the next slice. Facts that anchor makes due expire before
-   * the commit's runs hold it. Returns the generation reads see.
+   * it at that time or later. Facts that anchor makes due expire before the
+   * commit's runs hold it.
    */
   #backfillSha(sha: string, upgradeAt: () => number): number {
     this.#anchorBackfilled(sha, upgradeAt);
@@ -557,10 +547,10 @@ export class CheckExpiry {
   /**
    * One slice of the upgrade's backfill: anchors each commit with facts,
    * after `cursor` by sha, at its newest summary's own time, kept the
-   * deployment's days; a write since the upgrade (a status, a check, a run's
-   * report) keeps its anchor when later. When a head became open was not recorded before, so an open
-   * head counts as open since `upgradeAt`, or its pull request's last change
-   * if later. The next cursor, or null once every commit is anchored.
+   * deployment's days; a write since the upgrade keeps its anchor when
+   * later. An open head counts as open since `upgradeAt`, or its pull
+   * request's last change if later. Returns the next cursor, or null once
+   * every commit is anchored.
    */
   backfill(
     cursor: string,
