@@ -47,7 +47,7 @@ async function d1Ids(runner: WranglerRunner): Promise<Record<string, string>> {
  * title the account already has is refused (verified:
  * developers.cloudflare.com/api/resources/kv/subresources/namespaces/methods/create/),
  * but renames and jurisdictions are not documented to keep titles unique
- * [U]. So a title more than one namespace holds is an error, never a guess:
+ * (unverified). So a title more than one namespace holds is an error, never a guess:
  * a guess could bind one namespace and later delete another.
  */
 export async function kvNamespaceIds(

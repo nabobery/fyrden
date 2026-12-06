@@ -374,7 +374,6 @@ function coalesce<T extends { readonly lo: number; readonly hi: number }>(
   return runs;
 }
 
-/** `read`, adding each read to `budget` when given. */
 function counted(read: IdxRangeReader, budget: IdxReadBudget | undefined): IdxRangeReader {
   if (!budget) return read;
   return (offset, length) => {

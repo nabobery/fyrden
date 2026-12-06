@@ -20,7 +20,6 @@ const MiB = 1024 * 1024;
 export const DEFAULT_PART_BYTES = 16 * MiB;
 export const MIN_PART_BYTES = 5 * MiB;
 
-/** States a pack can be written again from (see `rewritePack`). */
 const REWRITABLE_STATES: readonly PackState[] = ["pending", "indexing", "discarded"];
 
 export interface NewPackUnit {

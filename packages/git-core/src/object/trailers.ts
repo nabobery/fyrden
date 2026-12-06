@@ -25,7 +25,6 @@
 type Kind = "blank" | "comment" | "trailer" | "continuation" | "other";
 
 interface Line {
-  /** Where the line starts in the text, and where the next one does. */
   readonly start: number;
   readonly next: number;
   readonly kind: Kind;

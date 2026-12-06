@@ -18,14 +18,13 @@ import {
 import { externalAuthorId, isExternalAuthorId, isPrincipalId } from "./id-map.js";
 
 /*
- * Version 1's records, one schema per kind. Each follows the stored
- * columns, not the event rows: a bound is an allocation ceiling at or
- * above what any write path admits, and a cross-field rule only what the
- * table's own constraints guarantee, so nothing a repository holds is
- * refused on the way out. Fields that are internal, derived or
- * credential-adjacent (event versions, fencing generations, grant ids,
- * object keys, upload sessions) are not part of any record, and strict
- * objects refuse a record that carries one.
+ * Version 1's records, one schema per kind, following the stored columns.
+ * Nothing a repository holds is refused on the way out: a bound is at or
+ * above what any write path admits, and a cross-field rule checks only what
+ * the table's own constraints guarantee. Internal, derived or
+ * credential-adjacent fields (event versions, fencing generations, grant
+ * ids, object keys, upload sessions) are in no record, and strict objects
+ * refuse a record that carries one.
  */
 
 /** Bounds above the product's own limits (titles 256, labels 50, …), for rows older builds stored. */
@@ -110,7 +109,6 @@ const lockReason = z.enum(V1_ENUMS.lockReason).nullable();
 
 const unique = <T>(values: readonly T[]) => new Set(values).size === values.length;
 
-/** Labels, assignees and milestone of an issue or pull request, as their tables key them. */
 const subjectMeta = {
   milestone: positive.nullable(),
   labels: z

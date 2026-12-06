@@ -1,11 +1,13 @@
 // Fails when a pull request modifies, deletes or renames a D1 migration that
-// already exists on its base branch. D1 records a migration as applied by file
-// name only, so a database that ran a migration never runs its new text: a
-// change must be a new migration. CI runs it on every pull request:
-//   node tools/ci/src/check-migrations.ts <base-sha> <head-sha>
-// Only the migration files (apps/api/migrations/<database>/...) are frozen;
-// the expected schemas beside them (<database>.expected.sql) change with
-// every new migration.
+// already exists on its base branch. D1 records an applied migration by its
+// file name in `d1_migrations` (verified:
+// https://developers.cloudflare.com/d1/reference/migrations/), and wrangler
+// skips every migration whose name is recorded without reading its SQL
+// (verified: `getUnappliedMigrations` in wrangler 4.156.1,
+// https://github.com/cloudflare/workers-sdk/blob/wrangler%404.156.1/packages/wrangler/src/d1/migrations/helpers.ts),
+// so a change must be a new migration. Only the migration files
+// (apps/api/migrations/<database>/...) are frozen; the expected schemas beside
+// them (<database>.expected.sql) change with every new migration.
 import { execFileSync } from "node:child_process";
 
 const MIGRATIONS = "apps/api/migrations/";

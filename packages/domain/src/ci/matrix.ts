@@ -28,7 +28,6 @@ export type MatrixScalar = null | boolean | number | string;
 export type MatrixArray = ExprArray;
 export type MatrixObject = ExprObject;
 
-/** Where a part of the matrix came from, for its errors. */
 interface Located {
   readonly at: Position;
   /** Such as `jobs.build.strategy.matrix.include[0].os`. */
@@ -90,8 +89,6 @@ const INCLUDE = `${MATRIX}.include`;
 const EXCLUDE = `${MATRIX}.exclude`;
 /** Code units of text one work unit pays for when folded or compared. */
 const UNITS_TEXT = 64;
-
-// The matrix as written, or as evaluated ------------------------------------------------
 
 /** The value of the expression at one place in a matrix, or the error saying why not. */
 export type MatrixResolver = (place: {
@@ -204,7 +201,6 @@ function specFromLiteral(
   };
 }
 
-/** A key's values, or an `include`/`exclude` list: literal items converted, or the list an expression gives. */
 function list(
   values: Valued<readonly Value[]>,
   path: string,
@@ -376,7 +372,6 @@ function holdsExpression(value: Value): boolean {
   return false;
 }
 
-/** Records `key` under its fold, or reports it as a duplicate of an earlier spelling. */
 function unique(
   seen: Map<string, string>,
   key: string,
@@ -401,7 +396,6 @@ function unique(
   return false;
 }
 
-/** A positioned YAML value as matrix data, checking nested keys; a scalar holding `${{` evaluated. */
 function convert(
   value: Value,
   path: string,
@@ -435,8 +429,6 @@ function convert(
     }
   }
 }
-
-// Expansion ---------------------------------------------------------------------------
 
 class OutOfWork {}
 

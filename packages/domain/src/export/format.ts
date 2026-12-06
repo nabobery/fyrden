@@ -1,14 +1,11 @@
 /*
  * The org export archive, format version 1: its version, its layout and
  * the bounds a reader checks before allocating. A reader refuses a major
- * version other than 1 and a newer minor than it knows (a newer minor may
- * carry data it would drop), and every object refuses unknown fields: an
- * import that loses data silently is not a round trip. The manifest and
- * every JSON Lines line are canonical: exactly `JSON.stringify` of
- * `JSON.parse` of their text. A reader refuses any other text, so a
- * duplicate member, whitespace, an escape or a number spelling that
- * `JSON.stringify` does not write cannot carry data the parsed value drops.
- * Writers emit members in schema order; the check does not require it.
+ * version other than 1, a newer minor than it knows, and unknown fields in
+ * any object, so an import never drops data silently. The manifest and every
+ * JSON Lines line are canonical: exactly `JSON.stringify` of `JSON.parse` of
+ * their text; a reader refuses any other text. Writers emit members in schema
+ * order; the check does not require it.
  */
 
 import { isId } from "../ids.js";
@@ -20,11 +17,7 @@ export const EXPORT_FORMAT_MINOR = 0;
 
 /** `manifest.json` at most: it has a fixed shape, the plans list its largest part. */
 export const MAX_MANIFEST_BYTES = 64 * 1024;
-/**
- * One JSON Lines line at most, its newline included. The largest entity, a
- * release with every string at its bound and each code unit escaped to six
- * bytes, is about 0.75 MiB.
- */
+/** One JSON Lines line at most, its newline included; `schema-v1.test.ts` checks the worst-case release fits. */
 export const MAX_LINE_BYTES = 1024 * 1024;
 export const MAX_ENTITIES_PER_FILE = 10_000_000;
 /** Any one file or asset object at most (8 TiB): an allocation ceiling, not a plan limit. */

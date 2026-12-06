@@ -14,17 +14,14 @@ export type DiffEntry =
 
 const SLASH = 0x2f;
 
-/** A path's last component's bytes, as a map key. */
 function baseKey(path: Uint8Array): string {
   return String.fromCharCode(...path.subarray(path.lastIndexOf(SLASH) + 1));
 }
 
-/** A list taken from the front, skipping what another list took. */
 class Queue {
   readonly items: TreeChange[] = [];
   next = 0;
 
-  /** The first item not in `taken`; undefined when none is left. */
   peek(taken: ReadonlySet<TreeChange>): TreeChange | undefined {
     while (this.next < this.items.length && taken.has(this.items[this.next] as TreeChange))
       this.next++;

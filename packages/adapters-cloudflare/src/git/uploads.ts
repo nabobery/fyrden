@@ -64,7 +64,6 @@ type RawUpload = {
   expires_at: number;
 };
 
-/** Upload proposed default time to live: 24 hours (Proposed; tuned with the reaper). */
 export const UPLOAD_TTL_MS = 24 * 60 * 60 * 1000;
 
 /**

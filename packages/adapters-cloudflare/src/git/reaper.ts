@@ -201,24 +201,14 @@ class SliceBudget {
 }
 
 /**
- * The orphan reaper, as a job handler for the repository's job queue. One
- * pass has three phases, each resumable from the job cursor:
- *
- * 1. Uploads that did not commit before their expiry: abort the upload
- *    (pending commit rows, pack rows to `discarded`, leases), abort its
- *    multipart upload by the stored id, delete its scratch objects, then
- *    each pack's files followed by its row, and finally the upload row. An
- *    upload with more files than a slice allows takes several slices.
- * 2. Discarded packs, and pending packs with no upload, older than the TTL.
- * 3. Objects under the network's pack prefix that no registry row names,
- *    older than the TTL (only when `sweepNetwork` allows it).
- *
- * Every step is safe to redo: R2 work comes before the row deletes that
- * record it, R2 deletes and multipart aborts are idempotent, and a slice
- * cut short (eviction, or a reset that loses its writes) is redone from
- * the last saved cursor. An upload that is still in use (an unexpired
- * lease on it or its packs, or a queued or running index job) is never
- * touched; committed, superseded, garbage and condemned packs never are.
+ * Reaps expired, non-committed uploads with no unexpired lease on the upload
+ * or its packs, no queued or running index job, and no linked pack in a
+ * protected state (live, superseded, garbage or condemned). Separately reaps
+ * stale discarded or pending packs with no unexpired lease and no
+ * non-committed upload referenced by `upload_id`. With `sweepNetwork`, it
+ * also removes unregistered pack objects at or before the TTL cutoff. R2 work
+ * precedes the row deletes that record it, so a cut-short slice is safe to
+ * redo.
  */
 export function orphanReaperHandler(
   git: RepoGitStorage,

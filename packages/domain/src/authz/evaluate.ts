@@ -71,7 +71,6 @@ function holds(rights: Rights, def: PermissionDef): boolean {
   }
 }
 
-/** The checks that need no resource: the permission exists, the actor's type may hold it, the token's scopes allow it. */
 function tokenMayUse(
   permission: Permission,
   actorType: PrincipalType,

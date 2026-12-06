@@ -24,7 +24,8 @@ export function applyDoMigrations(
   const sql = storage.sql;
   // Read first: an object waking with nothing to migrate writes nothing. On Workers Free, once
   // the account's rows written for the day are spent, every statement that writes is refused,
-  // even one that would change nothing (`CREATE TABLE IF NOT EXISTS`), and reads must still work.
+  // even one that would change nothing (`CREATE TABLE IF NOT EXISTS`), and reads must still work
+  // (docs/operations/limits.md, "Free capacity"; the no-op DDL case is unverified).
   const known =
     sql
       .exec("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?", VERSION_TABLE)

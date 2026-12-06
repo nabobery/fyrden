@@ -166,7 +166,6 @@ export function swapPacks(git: RepoGitStorage, swap: PackSwap): PackSwapResult {
   return outcome.result;
 }
 
-/** The state of a borrowed pack's row; undefined when the pack is not a borrowed one. */
 function borrowedState(git: RepoGitStorage, packId: PackId): string | undefined {
   return first<{ state: string }>(
     git.context.storage,
@@ -203,7 +202,6 @@ export function replaceUploadDependencies(
   });
 }
 
-/** Replaces removed packs in the dependencies of uploads not yet committed. */
 function rewriteDependencies(git: RepoGitStorage, swap: PackSwap): number {
   if (swap.remove.length === 0) return 0;
   const removed = new Set<string>(swap.remove);
