@@ -26,7 +26,6 @@ export interface RawEntry {
   readonly data: Uint8Array;
 }
 
-/** Where the pack's entries end: the trailer follows. */
 function entriesEnd(pack: ViewPack): number {
   return pack.bytes - PACK_TRAILER_BYTES;
 }

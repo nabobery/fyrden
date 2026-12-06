@@ -227,10 +227,6 @@ const compare = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 const compareAgents = (a: string | null, b: string | null): number =>
   a === null ? (b === null ? 0 : -1) : b === null ? 1 : compare(a, b);
 
-/**
- * The usage-share rule: each resource's `costOf(resource)` split among
- * `holders` in proportion to their units of it.
- */
 function shareByUsage(
   holders: readonly Units[],
   costOf: (resource: CostResource) => Picodollars,

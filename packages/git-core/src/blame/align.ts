@@ -25,8 +25,8 @@ const MAX_SCORED_INDENT = 200;
 const TAB = 8;
 const INDENT_WEIGHT = 132;
 /**
- * A comparison this near zero isn't trusted: every known miss was within 16 under the
- * figures before these. The figures are a fit, from black-box choices only.
+ * A comparison this near zero isn't trusted. The figures are a fit, from black-box
+ * choices only.
  */
 const CLOSE_CALL = 17;
 

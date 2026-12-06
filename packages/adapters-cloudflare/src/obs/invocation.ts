@@ -73,7 +73,6 @@ export type D1Counting = "metrics" | "binding";
 
 const scope = new AsyncLocalStorage<Invocation>();
 
-/** Where a refused write is reported: Workers Logs, as the refusing dataset cannot take it. */
 const log = createLogger();
 
 /**
@@ -192,7 +191,6 @@ export class Invocation {
   #reportingDropped = false;
   /** Whether this is the platform invocation's own (not one measured inside another). */
   readonly #outermost: boolean;
-  /** Work to run once when the invocation ends, by key. */
   readonly #atEnd = new Map<string, () => void>();
 
   constructor(metrics: Metrics, options: InvocationOptions) {
@@ -402,11 +400,6 @@ export function d1StatementsRun(): number {
   return scope.getStore()?.tally.d1 ?? 0;
 }
 
-/**
- * Counts one D1 execution of `n` statements (a batch, or one statement) in
- * the current invocation (none: not counted): its statements, and, where
- * the bindings count (`binding`), its internal call.
- */
 /** Adds D1's reported rows of a result (`meta.rows_read`, `meta.rows_written`) to the tally. */
 export function countD1Rows(
   meta: { rows_read?: unknown; rows_written?: unknown } | undefined,
@@ -417,6 +410,11 @@ export function countD1Rows(
   if (typeof meta.rows_written === "number") invocation.tally.d1RowsWritten += meta.rows_written;
 }
 
+/**
+ * Counts one D1 execution of `n` statements (a batch, or one statement) in
+ * the current invocation (none: not counted): its statements, and, where
+ * the bindings count (`binding`), its internal call.
+ */
 export function countD1Statements(n = 1): void {
   const invocation = scope.getStore();
   if (!invocation) return;

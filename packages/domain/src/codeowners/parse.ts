@@ -112,7 +112,6 @@ interface Token {
   readonly column: number;
 }
 
-/** The bytes of a code point in UTF-8. */
 const utf8Bytes = (code: number) => (code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4);
 
 /**
@@ -199,7 +198,6 @@ export function codeOwnersTooLarge(size: number): CodeOwnersFile {
   };
 }
 
-/** An owner token as an owner, or why it is not one. */
 function ownerOf(
   token: string,
 ): { ok: true; owner: CodeOwner } | { ok: false; kind: CodeOwnersError["kind"]; message: string } {

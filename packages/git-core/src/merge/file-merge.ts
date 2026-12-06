@@ -88,13 +88,11 @@ export function mergeFiles(
 const LF = 0x0a;
 const CR = 0x0d;
 
-/** How a line ends: CRLF, LF, or unknown (no line, or no line feed). */
 function endingOf(line: Uint8Array | undefined): "crlf" | "lf" | undefined {
   if (!line || line[line.length - 1] !== LF) return undefined;
   return line.length >= 2 && line[line.length - 2] === CR ? "crlf" : "lf";
 }
 
-/** The first line of `bytes`, with its line feed. */
 function firstLine(bytes: Uint8Array): Uint8Array | undefined {
   if (bytes.length === 0) return undefined;
   const lf = bytes.indexOf(LF);

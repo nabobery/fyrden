@@ -120,8 +120,6 @@ export interface ExpressionProblem {
   readonly offset: number;
 }
 
-// --- Syntax tree ---------------------------------------------------------------------------
-
 type CompareOperator = "==" | "!=" | "<" | "<=" | ">" | ">=";
 
 /** A node and its semantic depth (`d`) and offset in the field's text (`at`). */
@@ -170,8 +168,6 @@ class Stop {
 const stop = (code: ExpressionProblemCode, message: string, offset: number): never => {
   throw new Stop({ code, message, offset });
 };
-
-// --- Lexer ---------------------------------------------------------------------------------
 
 type Punct = "(" | ")" | "[" | "]" | "," | "." | "*" | "!" | CompareOperator | "&&" | "||";
 type Token =
@@ -281,8 +277,6 @@ function tokenize(source: string, base: number): Token[] {
   tokens.push({ k: "end", at: at(), text: "" });
   return tokens;
 }
-
-// --- Parser --------------------------------------------------------------------------------
 
 function boundedNode<T extends ExprNode>(node: T): T {
   if (node.d > MAX_EXPRESSION_DEPTH) {
@@ -684,8 +678,6 @@ function callsStatusFunction(node: ExprNode): boolean {
       return false;
   }
 }
-
-// --- Evaluation ----------------------------------------------------------------------------
 
 /** The contexts Fyrden can provide; runner-only contexts have no field here on purpose. */
 export interface ExpressionScope {
@@ -1191,7 +1183,6 @@ class Evaluator {
   }
 }
 
-/** A projection as the array it stands for. */
 function plain(value: Val): ExprValue {
   if (value !== null && typeof value === "object" && value.kind === "filtered")
     return exprArray(value.items);

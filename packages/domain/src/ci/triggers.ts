@@ -79,7 +79,6 @@ function pathsFilter(trigger: Trigger, event: TriggerEvent): Filter | undefined 
   return trigger.paths;
 }
 
-/** The trigger of `event`'s kind when every filter but paths lets the event through. */
 function matchBeforePaths(triggers: readonly Trigger[], event: TriggerEvent): Trigger | null {
   // The parser refuses a repeated event key, so at most one trigger has this kind.
   const trigger = triggers.find((t) => t.event === event.kind);

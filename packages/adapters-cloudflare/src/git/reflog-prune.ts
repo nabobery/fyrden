@@ -1,13 +1,10 @@
 import type { JobHandler, JobQueue } from "./jobs.js";
 import { countRowsWritten, first, type GitStorageContext } from "./sql.js";
 
-/** Reflog entries are kept this long. Proposed default (90 days). */
 export const REFLOG_RETENTION_MS = 90 * 24 * 60 * 60 * 1000;
-/** Rows deleted per slice. Proposed default. */
 export const REFLOG_PRUNE_BATCH = 1_000;
 /** The repository's prune job: one per repository, keyed by this id. */
 export const REFLOG_PRUNE_JOB_ID = "reflog-prune";
-/** Least time from a commit to the prune pass it schedules, so passes stay rare. Proposed: one day. */
 export const REFLOG_PRUNE_MIN_DELAY_MS = 24 * 60 * 60 * 1000;
 
 function encodeCutoff(cutoff: number): Uint8Array {

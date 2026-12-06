@@ -225,7 +225,6 @@ function span(s: string, at: number, set: string): number {
   return n;
 }
 
-/** The first index at or after `at` holding a character of `set`, or the length. */
 function cspan(s: string, at: number, set: string): number {
   let i = at;
   while (i < s.length && !set.includes(s.charAt(i))) i++;

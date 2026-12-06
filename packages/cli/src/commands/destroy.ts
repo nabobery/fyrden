@@ -86,7 +86,7 @@ function emptyBucketHelp(bucket: string, uploads: string): string[] {
     uploads,
     "  Delete its objects, if it has any:",
     // Dashboard action: developers.cloudflare.com/changelog/post/2026-04-30-r2-empty-bucket-folder-delete/
-    // [U] whether "Empty Bucket" also aborts incomplete multipart uploads.
+    // Unverified whether "Empty Bucket" also aborts incomplete multipart uploads.
     `  - dashboard: R2 object storage > ${bucket} > Settings > Empty Bucket, or`,
     // Lifecycle rules delete in the background, not at once
     // (developers.cloudflare.com/r2/buckets/object-lifecycles/).
@@ -132,7 +132,7 @@ export async function destroy(deps: DestroyDeps): Promise<DestroyResult> {
   const workers = [webConfig.name, config.name];
 
   if (confirmed) {
-    // [M] Unverified whether Durable Object data outlives its Worker's
+    // Unverified whether Durable Object data outlives its Worker's
     // deletion; the warning assumes it does not, erring towards data loss.
     log(
       `WARNING: this permanently deletes Fyrden in account ${account.name} (${account.id}): both Workers and their Durable Object data, every repository's git data (R2), the D1 databases, the queues and the KV cache. It cannot be undone.`,
@@ -163,8 +163,6 @@ export async function destroy(deps: DestroyDeps): Promise<DestroyResult> {
     }
   };
 
-  // 1. Queue consumers held by Fyrden's Workers. A missing queue has none;
-  //    it is reported with the queues below.
   for (const queue of plan.queues) {
     const list = await call(runner, ["queues", "consumer", "list", queue, "--json"]);
     if (!list) continue;
@@ -186,9 +184,11 @@ export async function destroy(deps: DestroyDeps): Promise<DestroyResult> {
     }
   }
 
-  // 2. Workers. `--force` because each is a dependant of the other (Tail
-  //    Worker, service binding): without it wrangler asks, and outside a
-  //    terminal answers yes itself. The operator already confirmed with --yes.
+  // `--force` because each is a dependant of the other (Tail Worker, service
+  // binding): without it wrangler asks, and outside a terminal answers yes
+  // itself (verified in wrangler 4.156.1's confirm fallback:
+  // https://github.com/cloudflare/workers-sdk/blob/wrangler%404.156.1/packages/wrangler/src/dialogs.ts).
+  // The operator already confirmed with --yes.
   for (const worker of workers) {
     const key = `worker:${worker}`;
     if (await call(runner, ["secret", "list", "--name", worker, "--format", "json"]))
@@ -202,7 +202,6 @@ export async function destroy(deps: DestroyDeps): Promise<DestroyResult> {
     else missing(`queue:${queue}`);
   }
 
-  // 4. R2 buckets. R2 refuses to delete one that holds objects.
   for (const bucket of plan.r2) {
     const key = `r2:${bucket}`;
     const args = ["r2", "bucket", "delete", bucket];
@@ -250,7 +249,6 @@ export async function destroy(deps: DestroyDeps): Promise<DestroyResult> {
     else missing(`kv:${ns.title}`);
   }
 
-  // 7. Analytics Engine datasets: wrangler (4.149) has no command for them.
   const datasets = (config.analytics_engine_datasets ?? []) as { dataset: string }[];
   for (const { dataset } of datasets) {
     result.left.push(`analytics-engine:${dataset}`);
