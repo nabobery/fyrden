@@ -18,6 +18,13 @@
         "$TURBO_ROOT$/tools/ci/src/push-load.ts",
         "$TURBO_ROOT$/tools/ci/e2e/wrangler-dev.ts"
       ]
+    },
+    "test:coverage": {
+      "inputs": [
+        "$TURBO_EXTENDS$",
+        "$TURBO_ROOT$/tools/ci/src/push-load.ts",
+        "$TURBO_ROOT$/tools/ci/e2e/wrangler-dev.ts"
+      ]
     }
   }
 }
