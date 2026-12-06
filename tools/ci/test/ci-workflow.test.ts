@@ -86,7 +86,11 @@ describe("ci.yml", () => {
       expect(outputs[name], name).toBe(`\${{ steps.ci.outputs.${name} }}`);
     }
     const step = (job("detect").steps ?? []).find(({ id }) => id === "ci");
-    expect(step?.run).toBe("node tools/ci/src/select-ci.ts HEAD^1 HEAD");
+    expect(step?.run?.split(/\s+/).slice(-3)).toEqual([
+      "tools/ci/src/select-ci.ts",
+      "HEAD^1",
+      "HEAD",
+    ]);
     expect(step).not.toHaveProperty("continue-on-error");
   });
 
@@ -104,11 +108,11 @@ describe("ci.yml", () => {
     expect(run.strategy?.matrix?.shard).toBe(
       `\${{ fromJSON(needs.detect.outputs.shuffle-shards) }}`,
     );
-    const steps = run.steps ?? [];
-    expect(steps.find(({ name }) => name === "The API's suite, shuffled, this shard")?.if).toBe(
-      "needs.detect.outputs.shuffle-api == 'true'",
-    );
-    expect(steps.find(({ name }) => name === "The adapters' suite, shuffled")?.if).toBe(
+    const gateOf = (pkg: string) =>
+      (run.steps ?? []).find(({ run: command }) => command?.startsWith(`pnpm --filter ${pkg} `))
+        ?.if;
+    expect(gateOf("@fyrden/api")).toBe("needs.detect.outputs.shuffle-api == 'true'");
+    expect(gateOf("@fyrden/adapters-cloudflare")).toBe(
       "matrix.shard == 1 && needs.detect.outputs.shuffle-adapters == 'true'",
     );
   });

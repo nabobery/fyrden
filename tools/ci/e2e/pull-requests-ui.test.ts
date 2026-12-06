@@ -6,19 +6,24 @@
 // branch and squash-merges it, and resolves another one's conflict in the
 // web editor. Every page it visits is checked with axe for WCAG 2.x A and
 // AA. Needs `pnpm --filter @fyrden/web build` first (turbo does it).
-import { spawn } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { mentionsToken } from "@fyrden/domain";
-import { type Locator, type Page, expect as see } from "@playwright/test";
+import type { Locator, Page, Route } from "@playwright/test";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { FJORD, type Scheme } from "../../../apps/web/app/lib/fjord.js";
 import {
   accessible,
   accessibleInEveryTheme,
+  holdRoute,
+  route,
+  see,
   startWebStack,
+  statusOf,
+  unroute,
   visit,
   type WebStack,
+  withRoute,
 } from "./web-stack.js";
 
 let stack: WebStack;
@@ -29,62 +34,6 @@ let work = "";
 let remote = "";
 const HOSTILE_FILE = "<img src=x onerror=window.pwned=1>.md";
 
-/** Stock git with no user or system config, never prompting; fails with its output, the token redacted. */
-function git(args: string[], cwd: string): Promise<string> {
-  return new Promise((done, fail) => {
-    const child = spawn("git", args, {
-      cwd,
-      env: {
-        ...process.env,
-        HOME: join(stack.scratch, "home"),
-        GIT_CONFIG_NOSYSTEM: "1",
-        GIT_CONFIG_GLOBAL: join(stack.scratch, "home/.gitconfig"),
-        GIT_TERMINAL_PROMPT: "0",
-        GIT_AUTHOR_NAME: "Fyrden E2E",
-        GIT_AUTHOR_EMAIL: "e2e@fyrden.invalid",
-        GIT_COMMITTER_NAME: "Fyrden E2E",
-        GIT_COMMITTER_EMAIL: "e2e@fyrden.invalid",
-      },
-    });
-    let out = "";
-    child.stdout.on("data", (d: Buffer) => {
-      out += d;
-    });
-    child.stderr.on("data", (d: Buffer) => {
-      out += d;
-    });
-    child.on("error", fail);
-    child.on("close", (code) =>
-      code === 0
-        ? done(out)
-        : fail(new Error(`git ${args[0]}: ${out.replace(/\/\/[^/@\s]*@/g, "//***@")}`)),
-    );
-    child.stdin.end();
-  });
-}
-
-async function rest<T>(
-  method: string,
-  path: string,
-  body?: unknown,
-  token = stack.token,
-): Promise<T> {
-  const res = await fetch(`${stack.origin}/api${path}`, {
-    method,
-    headers: {
-      Authorization: `Bearer ${token}`,
-      ...(body !== undefined && {
-        "Content-Type": "application/json",
-        "Idempotency-Key": crypto.randomUUID(),
-      }),
-    },
-    ...(body !== undefined && { body: JSON.stringify(body) }),
-  });
-  const text = await res.text();
-  expect(res.ok, `${method} ${path}: ${text}`).toBe(true);
-  return JSON.parse(text) as T;
-}
-
 async function inert(): Promise<void> {
   expect(await page.evaluate(() => (globalThis as { pwned?: unknown }).pwned)).toBeUndefined();
 }
@@ -93,14 +42,14 @@ const lines = (n: number) => Array.from({ length: n }, (_, i) => `const line${i 
 
 /** Pushes `branch`, made from main's first commit with `files` written over it. */
 async function pushBranch(branch: string, files: Record<string, string>): Promise<void> {
-  await git(["checkout", "-q", "-B", branch, "main"], work);
+  await stack.git(["checkout", "-q", "-B", branch, "main"], work);
   for (const [path, content] of Object.entries(files)) {
     await mkdir(dirname(join(work, path)), { recursive: true });
     await writeFile(join(work, path), content);
   }
-  await git(["add", "-A"], work);
-  await git(["commit", "-q", "-m", branch], work);
-  await git(["push", "-q", remote, branch], work);
+  await stack.git(["add", "-A"], work);
+  await stack.git(["commit", "-q", "-m", branch], work);
+  await stack.git(["push", "-q", remote, branch], work);
 }
 
 let topics = 0;
@@ -122,7 +71,7 @@ async function openPull(
   title: string,
   { body, token }: { body?: string; token?: string } = {},
 ): Promise<number> {
-  const pull = await rest<{ number: number }>(
+  const pull = await stack.rest<{ number: number }>(
     "POST",
     `/repos/${handle}/${name}/pulls`,
     { title, head, base: "main", body },
@@ -133,7 +82,7 @@ async function openPull(
 
 /** Commits a new file to `branch` through the API: its pull request's head moves. */
 async function pushFile(branch: string, path: string): Promise<void> {
-  await rest("PUT", `/repos/${handle}/${name}/contents/${path}`, {
+  await stack.rest("PUT", `/repos/${handle}/${name}/contents/${path}`, {
     message: `Add ${path}`,
     branch,
     content: Buffer.from(`${path}\n`).toString("base64"),
@@ -141,7 +90,7 @@ async function pushFile(branch: string, path: string): Promise<void> {
 }
 
 async function headOf(number: number): Promise<string> {
-  const pull = await rest<{ head: { sha: string } }>(
+  const pull = await stack.rest<{ head: { sha: string } }>(
     "GET",
     `/repos/${handle}/${name}/pulls/${number}`,
   );
@@ -199,26 +148,6 @@ async function highlightedWith(
       { timeout: 30_000 },
     )
     .toBeGreaterThanOrEqual(3);
-}
-
-/** Holds the requests `pattern` matches until they are let through (`release`) or failed (`abort`). */
-async function hold(
-  target: Page,
-  pattern: RegExp,
-): Promise<{ release(): Promise<void>; abort(): Promise<void> }> {
-  let settle = (_: "continue" | "abort") => {};
-  const settled = new Promise<"continue" | "abort">((resolve) => {
-    settle = resolve;
-  });
-  await target.route(pattern, async (route) => {
-    const how = await settled;
-    await (how === "abort" ? route.abort() : route.continue()).catch(() => {});
-  });
-  const end = (how: "continue" | "abort") => async () => {
-    settle(how);
-    await target.unroute(pattern);
-  };
-  return { release: end("continue"), abort: end("abort") };
 }
 
 function rgb(hex: string): string {
@@ -290,17 +219,17 @@ async function openLineComment(file: Locator): Promise<void> {
 beforeAll(async () => {
   stack = await startWebStack(handle);
   page = stack.page;
-  await rest("POST", "/user/repos", { name });
-  const { token } = await rest<{ token: string }>("POST", "/user/git-tokens", {});
+  await stack.rest("POST", "/user/repos", { name });
+  const { token } = await stack.rest<{ token: string }>("POST", "/user/git-tokens", {});
   remote = `http://x-access-token:${token}@127.0.0.1:${stack.port}/${handle}/${name}.git`;
   work = join(stack.scratch, "work");
   await mkdir(join(work, "src"), { recursive: true });
-  await git(["init", "-q", "-b", "main", work], stack.scratch);
+  await stack.git(["init", "-q", "-b", "main", work], stack.scratch);
   await writeFile(join(work, "src/app.ts"), `${lines(12).join("\n")}\n`);
   await writeFile(join(work, "README.md"), "# PRs\n");
-  await git(["add", "-A"], work);
-  await git(["commit", "-q", "-m", "first"], work);
-  await git(["push", "-q", remote, "main"], work);
+  await stack.git(["add", "-A"], work);
+  await stack.git(["commit", "-q", "-m", "first"], work);
+  await stack.git(["push", "-q", remote, "main"], work);
 }, 240_000);
 
 afterAll(async () => {
@@ -316,7 +245,7 @@ afterAll(async () => {
 
 describe("pull requests in the web UI", () => {
   it("opens a pull request from a branch, with a hostile title and description", async () => {
-    await rest("POST", "/user/repos", { name: "no-pulls" });
+    await stack.rest("POST", "/user/repos", { name: "no-pulls" });
     await visit(page, `${stack.origin}/${handle}/no-pulls/pulls`);
     await see(page.getByText("No open pull requests.")).toBeVisible();
     await accessible(page, "empty pull request list");
@@ -345,7 +274,7 @@ describe("pull requests in the web UI", () => {
       .getByLabel("Comment (Markdown)")
       .fill("Looks **good** <img src=x onerror=window.pwned=7>");
     await page.getByRole("button", { name: "Comment", exact: true }).click();
-    await see(page.getByRole("status")).toHaveText("Comment added.");
+    await see(statusOf(page)).toHaveText("Comment added.");
     await see(page.locator(".timeline strong", { hasText: "good" })).toBeVisible();
     await page.getByRole("button", { name: "Convert to draft" }).click();
     await see(page.locator(".badge.status-draft")).toBeVisible();
@@ -361,12 +290,12 @@ describe("pull requests in the web UI", () => {
     await inert();
     await accessible(page, "pull request with a comment");
     await hooray.click();
-    await see(page.getByRole("status")).toHaveText("Reaction taken back.");
+    await see(statusOf(page)).toHaveText("Reaction taken back.");
     await see(reactions.getByRole("button", { name: /^Hooray \d/ })).toHaveCount(0);
     const sidebar = page.getByRole("complementary");
     await sidebar.getByLabel("Assign (a handle)").fill(handle);
     await sidebar.getByRole("button", { name: "Assign", exact: true }).click();
-    await see(page.getByRole("status")).toHaveText("Assigned.");
+    await see(statusOf(page)).toHaveText("Assigned.");
     await see(sidebar.getByRole("list", { name: "Its assignees" })).toContainText("you");
     await accessible(page, "pull request with an assignee");
     // A comment's time is its permalink: the page starts with it, marked (reaching it from
@@ -423,14 +352,16 @@ describe("pull requests in the web UI", () => {
     const files = `${stack.origin}/${handle}/${name}/pull/${number}/files`;
     const file = page.locator("section.file", { hasText: "src/app.ts" });
     const blocked = /\/assets\/default-[^/]+\.js$/;
-    await page.route(blocked, (route) => route.abort());
-    try {
-      await visit(page, files);
-      await highlightedWith(file, "shiki-js", "workers");
-      await accessible(page, "files drawn by Shiki");
-    } finally {
-      await page.unroute(blocked);
-    }
+    await withRoute(
+      page,
+      blocked,
+      (route) => route.abort(),
+      async () => {
+        await visit(page, files);
+        await highlightedWith(file, "shiki-js", "workers");
+        await accessible(page, "files drawn by Shiki");
+      },
+    );
     const other = await page.context().newPage();
     try {
       await other.addInitScript(() => {
@@ -448,7 +379,7 @@ describe("pull requests in the web UI", () => {
       await other.close();
     }
     // The highlighter's module that never arrives: Shiki once its 10 s are up.
-    const held = await hold(page, blocked);
+    const held = await holdRoute(page, blocked);
     try {
       await visit(page, files);
       await highlightedWith(file, "shiki-js", "workers");
@@ -501,23 +432,25 @@ describe("pull requests in the web UI", () => {
   it("steps down when the workers answer requests with errors", async () => {
     const number = await openPull(await pushTopic(), "Workers erring");
     const workers = /\/assets\/worker-[^/]+\.js$/;
-    await page.route(workers, async (route) => {
-      const response = await route.fetch();
-      const erring = `const fyrdenPost = self.postMessage.bind(self);
+    await withRoute(
+      page,
+      workers,
+      async (route) => {
+        const response = await route.fetch();
+        const erring = `const fyrdenPost = self.postMessage.bind(self);
 self.postMessage = (m, t) => fyrdenPost(m && m.requestType === "diff" ? { type: "error", id: m.id, error: "tokenizer failed" } : m, t);
 `;
-      await route.fulfill({ response, body: erring + (await response.text()) });
-    });
-    try {
-      await visit(page, `${stack.origin}/${handle}/${name}/pull/${number}/files`);
-      await highlightedWith(
-        page.locator("section.file", { hasText: "src/app.ts" }),
-        "shiki-js",
-        "none",
-      );
-    } finally {
-      await page.unroute(workers);
-    }
+        await route.fulfill({ response, body: erring + (await response.text()) });
+      },
+      async () => {
+        await visit(page, `${stack.origin}/${handle}/${name}/pull/${number}/files`);
+        await highlightedWith(
+          page.locator("section.file", { hasText: "src/app.ts" }),
+          "shiki-js",
+          "none",
+        );
+      },
+    );
   });
 
   it("draws the changes as text, threads kept, when nothing highlights", async () => {
@@ -525,28 +458,30 @@ self.postMessage = (m, t) => fyrdenPost(m && m.requestType === "diff" ? { type: 
     const files = `${stack.origin}/${handle}/${name}/pull/${number}/files`;
     const file = page.locator("section.file", { hasText: "src/app.ts" });
     const refused = /\/assets\/(worker|shiki)-[^/]+\.js$/;
-    await page.route(refused, (route) => route.abort());
-    try {
-      await visit(page, files);
-      const view = await drawnWith(file, "plain", "none");
-      await see(view.locator("pre.patch-text")).toContainText(
-        '+const html = "<script>window.pwned=2</script>";',
-      );
-      await inert();
-      await openLineComment(file);
-      await file.getByLabel("Line", { exact: true }).fill("3");
-      await file.getByLabel(/^Comment \(Markdown/).fill("Read as text.");
-      await file.getByRole("button", { name: "Add comment" }).click();
-      await see(view.locator(".thread").getByText("Read as text.")).toBeVisible();
-      await accessible(page, "files as text");
-    } finally {
-      await page.unroute(refused);
-    }
+    await withRoute(
+      page,
+      refused,
+      (route) => route.abort(),
+      async () => {
+        await visit(page, files);
+        const view = await drawnWith(file, "plain", "none");
+        await see(view.locator("pre.patch-text")).toContainText(
+          '+const html = "<script>window.pwned=2</script>";',
+        );
+        await inert();
+        await openLineComment(file);
+        await file.getByLabel("Line", { exact: true }).fill("3");
+        await file.getByLabel(/^Comment \(Markdown/).fill("Read as text.");
+        await file.getByRole("button", { name: "Add comment" }).click();
+        await see(view.locator(".thread").getByText("Read as text.")).toBeVisible();
+        await accessible(page, "files as text");
+      },
+    );
     // A teardown that never ends (the page's Highlights backend held while its workers
     // fail): plain once its 10 s are up, rather than drawing nothing.
     const workers = /\/assets\/worker-[^/]+\.js$/;
-    await page.route(workers, (route) => route.abort());
-    const held = await hold(page, /\/assets\/highlights-[^/]+\.js$/);
+    await route(page, workers, (route) => route.abort());
+    const held = await holdRoute(page, /\/assets\/highlights-[^/]+\.js$/);
     try {
       await visit(page, files);
       await drawnWith(file, "plain", "none");
@@ -554,13 +489,13 @@ self.postMessage = (m, t) => fyrdenPost(m && m.requestType === "diff" ? { type: 
       await held.release();
     }
     // Shiki on the page that never loads: plain once its 10 s are up, rather than nothing.
-    const shiki = await hold(page, /\/assets\/shiki-[^/]+\.js$/);
+    const shiki = await holdRoute(page, /\/assets\/shiki-[^/]+\.js$/);
     try {
       await visit(page, files);
       await drawnWith(file, "plain", "none");
     } finally {
       await shiki.release();
-      await page.unroute(workers);
+      await unroute(page, workers);
     }
   }, 120_000);
 
@@ -568,7 +503,7 @@ self.postMessage = (m, t) => fyrdenPost(m && m.requestType === "diff" ? { type: 
     const number = await openPull(await pushTopic(), "Themes held");
     const file = page.locator("section.file", { hasText: "src/app.ts" });
     // The pool waits on its themes before it starts any worker.
-    const themes = await hold(page, /\/assets\/fjord-themes-[^/]+\.js$/);
+    const themes = await holdRoute(page, /\/assets\/fjord-themes-[^/]+\.js$/);
     try {
       await visit(page, `${stack.origin}/${handle}/${name}/pull/${number}/files`);
       await drawnWith(file, "shiki-js", "workers");
@@ -584,9 +519,9 @@ self.postMessage = (m, t) => fyrdenPost(m && m.requestType === "diff" ? { type: 
     await pushBranch(branch, { "lib/notes.js": `${lines(3).join("\n")}\n` });
     await openPull(branch, "Only a script");
     const workers = /\/assets\/worker-[^/]+\.js$/;
-    await page.route(workers, (route) => route.abort());
+    await route(page, workers, (route) => route.abort());
     // The first page's TypeScript grammar, on the page's own thread, still loading.
-    const grammar = await hold(page, /\/assets\/typescript-[^/]+\.js$/);
+    const grammar = await holdRoute(page, /\/assets\/typescript-[^/]+\.js$/);
     try {
       await visit(page, `${stack.origin}/${handle}/${name}/pull/${first}/files`);
       await drawnWith(page.locator("section.file", { hasText: "src/app.ts" }), "shiki-js", "none");
@@ -610,7 +545,7 @@ self.postMessage = (m, t) => fyrdenPost(m && m.requestType === "diff" ? { type: 
       await highlightedWith(notes, "shiki-js", "none");
     } finally {
       await grammar.release();
-      await page.unroute(workers);
+      await unroute(page, workers);
     }
   });
 
@@ -620,7 +555,7 @@ self.postMessage = (m, t) => fyrdenPost(m && m.requestType === "diff" ? { type: 
     const file = page.locator("section.file", { hasText: "src/app.ts" });
     // Shiki on the page's own thread, which tokenizes as it draws.
     const workers = /\/assets\/worker-[^/]+\.js$/;
-    await page.route(workers, (route) => route.abort());
+    await route(page, workers, (route) => route.abort());
     try {
       await visit(page, files);
       await highlightedWith(file, "shiki-js", "none");
@@ -647,7 +582,7 @@ self.postMessage = (m, t) => fyrdenPost(m && m.requestType === "diff" ? { type: 
       await see(text.locator(".thread").getByText("Still reachable.")).toBeVisible();
       await accessible(page, "a file drawn as text");
     } finally {
-      await page.unroute(workers);
+      await unroute(page, workers);
     }
   });
 
@@ -656,23 +591,22 @@ self.postMessage = (m, t) => fyrdenPost(m && m.requestType === "diff" ? { type: 
     const files = `${stack.origin}/${handle}/${name}/pull/${number}/files`;
     const file = page.locator("section.file", { hasText: "src/app.ts" });
     const workers = /\/assets\/worker-[^/]+\.js$/;
-    await page.route(workers, (route) => route.abort());
-    try {
-      await visit(page, files);
-      await highlightedWith(file, "shiki-js", "none");
-    } finally {
-      await page.unroute(workers);
-    }
-    // A worker that loads and never answers: each pool gives up on its start (10 s).
-    await page.route(workers, (route) =>
-      route.fulfill({ contentType: "text/javascript", body: "// silent\n" }),
+    await withRoute(
+      page,
+      workers,
+      (route) => route.abort(),
+      async () => {
+        await visit(page, files);
+        await highlightedWith(file, "shiki-js", "none");
+      },
     );
-    try {
+    // A worker that loads and never answers: each pool gives up on its start (10 s).
+    const silent = (route: Route) =>
+      route.fulfill({ contentType: "text/javascript", body: "// silent\n" });
+    await withRoute(page, workers, silent, async () => {
       await visit(page, files);
       await highlightedWith(file, "shiki-js", "none");
-    } finally {
-      await page.unroute(workers);
-    }
+    });
   }, 120_000);
 
   it("comments on a line from the keyboard, replies and resolves", async () => {
@@ -681,7 +615,7 @@ self.postMessage = (m, t) => fyrdenPost(m && m.requestType === "diff" ? { type: 
     await file.getByLabel("Line", { exact: true }).fill("3");
     await file.getByLabel(/^Comment \(Markdown/).fill("Why *this* line?");
     await file.getByRole("button", { name: "Add comment" }).click();
-    await see(file.getByRole("status")).toHaveText("Comment added.");
+    await see(statusOf(file)).toHaveText("Comment added.");
     const thread = file.locator(".thread").first();
     await see(thread.getByText("Why this line?")).toBeVisible();
     await thread.getByLabel("Reply").fill("Because.");
@@ -700,12 +634,12 @@ self.postMessage = (m, t) => fyrdenPost(m && m.requestType === "diff" ? { type: 
     await file.getByRole("button", { name: "Add comment" }).click();
     await file.getByRole("button", { name: "Apply suggestion" }).click();
     await see(file.locator(".threads .badge", { hasText: "outdated" }).first()).toBeVisible();
-    await see(file.getByRole("status").filter({ hasText: "Suggestion applied." })).toBeVisible();
-    const pull = await rest<{ head: { sha: string } }>(
+    await see(statusOf(file).filter({ hasText: "Suggestion applied." })).toBeVisible();
+    const pull = await stack.rest<{ head: { sha: string } }>(
       "GET",
       `/repos/${handle}/${name}/pulls/${number}`,
     );
-    const commit = await rest<{ commit: { message: string } }>(
+    const commit = await stack.rest<{ commit: { message: string } }>(
       "GET",
       `/repos/${handle}/${name}/commits/${pull.head.sha}`,
     );
@@ -714,7 +648,7 @@ self.postMessage = (m, t) => fyrdenPost(m && m.requestType === "diff" ? { type: 
 
   it("reviews, brings the branch up to date and squashes it into the base", async () => {
     const number = await openPull(await pushTopic(), "Change things");
-    await rest("PUT", `/repos/${handle}/${name}/contents/docs/later.md`, {
+    await stack.rest("PUT", `/repos/${handle}/${name}/contents/docs/later.md`, {
       message: "Add docs",
       content: Buffer.from("later\n").toString("base64"),
     });
@@ -723,7 +657,7 @@ self.postMessage = (m, t) => fyrdenPost(m && m.requestType === "diff" ? { type: 
     await see(review.getByLabel("Approve")).toBeDisabled();
     await review.getByLabel(/^Review comment/).fill("Reviewed the change.");
     await review.getByRole("button", { name: "Submit review" }).click();
-    await see(review.getByRole("status")).toHaveText("Review submitted.");
+    await see(statusOf(review)).toHaveText("Review submitted.");
     await see(page.locator(".timeline").getByText("Reviewed the change.")).toBeVisible();
     const merge = page.locator("section.merge-box");
     await merge.getByRole("button", { name: "Update branch" }).click();
@@ -737,7 +671,7 @@ self.postMessage = (m, t) => fyrdenPost(m && m.requestType === "diff" ? { type: 
     await merge.getByRole("button", { name: "Merge pull request" }).click();
     await see(page.locator(".badge.status-merged")).toBeVisible({ timeout: 30_000 });
     await see(page.locator(".timeline-event")).toContainText("Merged");
-    const main = await rest<{ commit: { message: string } }>(
+    const main = await stack.rest<{ commit: { message: string } }>(
       "GET",
       `/repos/${handle}/${name}/commits/main`,
     );
@@ -748,7 +682,7 @@ self.postMessage = (m, t) => fyrdenPost(m && m.requestType === "diff" ? { type: 
   it("waits for the updated head to revalidate before allowing a merge", async () => {
     const number = await openPull(await pushTopic(), "Delayed branch update");
     await pushFile("main", `docs/update-${number}.md`);
-    await page.goto(`${stack.origin}/${handle}/${name}/pull/${number}`);
+    await visit(page, `${stack.origin}/${handle}/${name}/pull/${number}`);
     const merge = page.locator("section.merge-box");
     await see(merge.getByText("No conflicts with the base branch.")).toBeVisible({
       timeout: 60_000,
@@ -757,7 +691,7 @@ self.postMessage = (m, t) => fyrdenPost(m && m.requestType === "diff" ? { type: 
     const refreshHeld = Promise.withResolvers<void>();
     const releaseRefresh = Promise.withResolvers<void>();
     const dataUrl = `${stack.origin}/${handle}/${name}/pull/${number}.data*`;
-    await page.route(dataUrl, async (route) => {
+    await route(page, dataUrl, async (route) => {
       if (route.request().method() !== "GET") return route.continue();
       const response = await route.fetch();
       refreshHeld.resolve();
@@ -777,7 +711,7 @@ self.postMessage = (m, t) => fyrdenPost(m && m.requestType === "diff" ? { type: 
       await see(merge.locator('input[name="sha"]')).toHaveValue(previousHead);
     } finally {
       releaseRefresh.resolve();
-      await page.unrouteAll({ behavior: "wait" });
+      await unroute(page, dataUrl);
     }
     await see(updated).toBeVisible();
     await see(merge.locator('input[name="sha"]')).toHaveValue(updatedHead);
@@ -795,11 +729,11 @@ self.postMessage = (m, t) => fyrdenPost(m && m.requestType === "diff" ? { type: 
   it("resolves a conflict in the web editor, from the keyboard", async () => {
     await pushBranch("clash", { "README.md": "# Clash\n" });
     const number = await openPull("clash", "Clash");
-    const readme = await rest<{ sha: string }>(
+    const readme = await stack.rest<{ sha: string }>(
       "GET",
       `/repos/${handle}/${name}/contents/README.md`,
     );
-    await rest("PUT", `/repos/${handle}/${name}/contents/README.md`, {
+    await stack.rest("PUT", `/repos/${handle}/${name}/contents/README.md`, {
       message: "Retitle",
       sha: readme.sha,
       content: Buffer.from("# Main\n").toString("base64"),
@@ -817,8 +751,11 @@ self.postMessage = (m, t) => fyrdenPost(m && m.requestType === "diff" ? { type: 
     await see(page.getByText("No conflict markers left.", { exact: true })).toBeVisible();
     // The base moves again before the resolution is sent: it is refused, and the edit is
     // kept with the conflicts it was made against, never sent with a newer snapshot.
-    const again = await rest<{ sha: string }>("GET", `/repos/${handle}/${name}/contents/README.md`);
-    await rest("PUT", `/repos/${handle}/${name}/contents/README.md`, {
+    const again = await stack.rest<{ sha: string }>(
+      "GET",
+      `/repos/${handle}/${name}/contents/README.md`,
+    );
+    await stack.rest("PUT", `/repos/${handle}/${name}/contents/README.md`, {
       message: "Retitle again",
       sha: again.sha,
       content: Buffer.from("# Main 2\n").toString("base64"),
@@ -839,16 +776,16 @@ self.postMessage = (m, t) => fyrdenPost(m && m.requestType === "diff" ? { type: 
     await editor.focus();
     await page.getByRole("button", { name: "Keep both" }).click();
     await page.getByRole("button", { name: "Commit merge" }).click();
-    await see(page.getByRole("status").filter({ hasText: "Resolved" })).toBeVisible({
+    await see(statusOf(page).filter({ hasText: "Resolved" })).toBeVisible({
       timeout: 30_000,
     });
     await accessible(page, "conflicts resolved");
-    const head = await rest<{ parents: unknown[] }>(
+    const head = await stack.rest<{ parents: unknown[] }>(
       "GET",
       `/repos/${handle}/${name}/commits/clash`,
     );
     expect(head.parents).toHaveLength(2);
-    const merged = await rest<{ content: string }>(
+    const merged = await stack.rest<{ content: string }>(
       "GET",
       `/repos/${handle}/${name}/contents/README.md?ref=clash`,
     );
@@ -889,13 +826,17 @@ self.postMessage = (m, t) => fyrdenPost(m && m.requestType === "diff" ? { type: 
   });
 
   it("asks for the verdict again when the head moves under an unfinished review", async () => {
-    const author = await rest<{ id: string }>("POST", "/admin/users", { handle: "bo" });
-    const { token } = await rest<{ token: string }>("POST", `/admin/users/${author.id}/tokens`, {
-      type: "pat",
-      scopes: [],
-      expires_in_days: 1,
-    });
-    await rest("PUT", `/repos/${handle}/${name}/collaborators/bo`, { permission: "pull" });
+    const author = await stack.rest<{ id: string }>("POST", "/admin/users", { handle: "bo" });
+    const { token } = await stack.rest<{ token: string }>(
+      "POST",
+      `/admin/users/${author.id}/tokens`,
+      {
+        type: "pat",
+        scopes: [],
+        expires_in_days: 1,
+      },
+    );
+    await stack.rest("PUT", `/repos/${handle}/${name}/collaborators/bo`, { permission: "pull" });
     await pushBranch("verdict", { "verdict.txt": "first\n" });
     const number = await openPull("verdict", "Verdict", { token });
     const first = await headOf(number);
@@ -918,9 +859,9 @@ self.postMessage = (m, t) => fyrdenPost(m && m.requestType === "diff" ? { type: 
     await accessible(page, "review of a moved head");
     await review.getByLabel("Approve").check();
     await review.getByRole("button", { name: "Submit review" }).click();
-    await see(review.getByRole("status")).toHaveText("Review submitted.");
+    await see(statusOf(review)).toHaveText("Review submitted.");
     await see(review.getByRole("alert")).toHaveCount(0);
-    const { reviews } = await rest<{ reviews: { state: string; commit_id: string }[] }>(
+    const { reviews } = await stack.rest<{ reviews: { state: string; commit_id: string }[] }>(
       "GET",
       `/repos/${handle}/${name}/pulls/${number}/reviews`,
     );
@@ -933,7 +874,7 @@ self.postMessage = (m, t) => fyrdenPost(m && m.requestType === "diff" ? { type: 
     const first = await headOf(number);
     const pullApi = `/repos/${handle}/${name}/pulls/${number}`;
     const comment = (line: number, body: string) =>
-      rest("POST", `${pullApi}/comments`, {
+      stack.rest("POST", `${pullApi}/comments`, {
         body,
         commit_id: first,
         path: "drafts.txt",
@@ -947,6 +888,7 @@ self.postMessage = (m, t) => fyrdenPost(m && m.requestType === "diff" ? { type: 
     const review = page.locator("section", { has: page.getByRole("heading", { name: "Review" }) });
     await review.getByLabel(/^Review comment/).fill("A review meanwhile.");
     await review.getByRole("button", { name: "Submit review" }).click();
+    await see(statusOf(review)).toHaveText("Review submitted.");
     await see(page.locator(".timeline").getByText("A review meanwhile.")).toBeVisible();
     await see(page.getByLabel("Comment (Markdown)")).toHaveValue("An unsent comment.");
     await page.getByRole("link", { name: "Files changed" }).click();
@@ -964,11 +906,12 @@ self.postMessage = (m, t) => fyrdenPost(m && m.requestType === "diff" ? { type: 
     const remark = file.locator(".thread", { hasText: "A plain remark." });
     await remark.getByLabel("Reply").fill("An unsent reply.");
     await file.getByRole("button", { name: "Apply suggestion" }).click();
+    await see(statusOf(file).filter({ hasText: "Suggestion applied." })).toBeVisible();
     await see(file.locator(".threads .thread", { hasText: "A plain remark." })).toBeVisible();
-    await see(file.getByRole("status").filter({ hasText: "Suggestion applied." })).toBeVisible();
     await see(remark.getByLabel("Reply")).toHaveValue("An unsent reply.");
     await see(file.getByLabel(/^Comment \(Markdown/)).toHaveValue("An unsent line comment.");
     await remark.getByRole("button", { name: "Reply" }).click();
+    await see(statusOf(remark)).toHaveText("Reply added.");
     await see(remark.getByText("An unsent reply.")).toBeVisible();
     await see(remark.getByLabel("Reply")).toHaveValue("");
   });
@@ -988,7 +931,7 @@ self.postMessage = (m, t) => fyrdenPost(m && m.requestType === "diff" ? { type: 
     const review = page.locator("section", { has: page.getByRole("heading", { name: "Review" }) });
     await review.getByLabel(/^Review comment/).fill("A review meanwhile.");
     await review.getByRole("button", { name: "Submit review" }).click();
-    await see(review.getByRole("status")).toHaveText("Review submitted.");
+    await see(statusOf(review)).toHaveText("Review submitted.");
     await see(file.getByRole("alert")).toContainText(
       `The pull request moved to ${moved.slice(0, 7)}`,
     );
@@ -999,8 +942,8 @@ self.postMessage = (m, t) => fyrdenPost(m && m.requestType === "diff" ? { type: 
     await see(file.getByLabel("Line", { exact: true })).toHaveValue("4");
     await see(file.getByRole("alert")).toHaveCount(0);
     await file.getByRole("button", { name: "Add comment" }).click();
-    await see(file.getByRole("status").filter({ hasText: "Comment added." })).toBeVisible();
-    const { comments } = await rest<{ comments: { commit_id: string; line: number }[] }>(
+    await see(statusOf(file).filter({ hasText: "Comment added." })).toBeVisible();
+    const { comments } = await stack.rest<{ comments: { commit_id: string; line: number }[] }>(
       "GET",
       `/repos/${handle}/${name}/pulls/${number}/comments`,
     );
@@ -1067,20 +1010,20 @@ self.postMessage = (m, t) => fyrdenPost(m && m.requestType === "diff" ? { type: 
   });
 
   it("requests a review and withdraws it, shows code owners, and a CODEOWNERS file's errors", async () => {
-    const reviewer = await rest<{ id: string }>("POST", "/admin/users", { handle: "cy" });
+    const reviewer = await stack.rest<{ id: string }>("POST", "/admin/users", { handle: "cy" });
     expect(reviewer.id).toBeTruthy();
-    await rest("PUT", `/repos/${handle}/${name}/collaborators/cy`, { permission: "pull" });
+    await stack.rest("PUT", `/repos/${handle}/${name}/collaborators/cy`, { permission: "pull" });
     await visitTopicPull("Reviewed");
     await page.getByRole("link", { name: "Reviewers", exact: true }).click();
     await see(page.getByText("No review is requested.")).toBeVisible();
     await see(page.getByLabel(/^Teams of/)).toHaveCount(0);
     await page.getByLabel(/^Users or agents/).fill("@cy");
     await page.getByRole("button", { name: "Request", exact: true }).click();
-    await see(page.getByRole("status")).toHaveText("Review requested.");
+    await see(statusOf(page)).toHaveText("Review requested.");
     await see(page.getByRole("list", { name: "Requested reviewers" })).toContainText("cy");
     await accessible(page, "requested reviewers");
     await page.getByRole("button", { name: "Withdraw cy's request" }).click();
-    await see(page.getByRole("status")).toHaveText("Request withdrawn.");
+    await see(statusOf(page)).toHaveText("Request withdrawn.");
     await see(page.getByText("No review is requested.")).toBeVisible();
     // Its code owners: worked out in the background, so pending or done (the base branch has no
     // CODEOWNERS file); the page says which, and never refreshes itself.
@@ -1101,7 +1044,7 @@ self.postMessage = (m, t) => fyrdenPost(m && m.requestType === "diff" ? { type: 
     const number = await openPull("referring", "Referring", {
       body: Array.from({ length: 120 }, (_, i) => `Paragraph ${i + 1}.`).join("\n\n"),
     });
-    const comment = await rest<{ id: number }>(
+    const comment = await stack.rest<{ id: number }>(
       "POST",
       `/repos/${handle}/${name}/issues/${number}/comments`,
       { body: "see #1" },
@@ -1118,7 +1061,7 @@ self.postMessage = (m, t) => fyrdenPost(m && m.requestType === "diff" ? { type: 
 
   it("lists the required checks in the merge box, blocking and then passed, in every theme", async () => {
     await pushBranch("checked", { "checked.txt": "x\n" });
-    const ruleset = await rest<{ id: number }>("POST", `/repos/${handle}/${name}/rulesets`, {
+    const ruleset = await stack.rest<{ id: number }>("POST", `/repos/${handle}/${name}/rulesets`, {
       name: "main needs CI",
       enforcement: "active",
       target: "branch",
@@ -1137,12 +1080,16 @@ self.postMessage = (m, t) => fyrdenPost(m && m.requestType === "diff" ? { type: 
       ],
     });
     const number = await openPull("checked", "Checked");
-    const { head } = await rest<{ head: { sha: string } }>(
+    const { head } = await stack.rest<{ head: { sha: string } }>(
       "GET",
       `/repos/${handle}/${name}/pulls/${number}`,
     );
     const status = (context: string, state: string, target_url?: string) =>
-      rest("POST", `/repos/${handle}/${name}/statuses/${head.sha}`, { state, context, target_url });
+      stack.rest("POST", `/repos/${handle}/${name}/statuses/${head.sha}`, {
+        state,
+        context,
+        target_url,
+      });
     await status("ci/build", "success", "https://ci.example/runs/1");
     await status("lint", "failure");
 

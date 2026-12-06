@@ -23,6 +23,7 @@ import {
   startForge,
   storedRunState,
   storedRuns,
+  uniqueHandle,
 } from "./forge.js";
 
 const seam = join(dirname(fileURLToPath(import.meta.url)), "fixtures/run-seam/wrangler.jsonc");
@@ -139,9 +140,8 @@ beforeAll(async () => {
     vars: { FYRDEN_CI_RUNNERS: "on" },
   });
   owner = forge.admin;
-  const suffix = Date.now().toString(36);
-  writer = await forge.user(`writer${suffix}`);
-  reader = await forge.user(`reader${suffix}`);
+  writer = await forge.user(uniqueHandle("writer"));
+  reader = await forge.user(uniqueHandle("reader"));
   ownerGit = new Git(forge, owner);
   readerGit = new Git(forge, reader);
   ownerWork = await seededRepo(forge, owner, ownerGit, REPO, {

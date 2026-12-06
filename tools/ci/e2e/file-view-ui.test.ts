@@ -1,14 +1,13 @@
 // The file page in a real browser against both Workers, with and without JavaScript. Needs
 // `pnpm --filter @fyrden/web build` first (turbo does it).
 
-import { type Browser, type Locator, type Page, type Route, expect as see } from "@playwright/test";
+import type { Locator, Page, Route } from "@playwright/test";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { FJORD, type Scheme } from "../../../apps/web/app/lib/fjord.js";
-import { accessible, startWebStack, visit, type WebStack } from "./web-stack.js";
+import { accessible, see, startWebStack, visit, type WebStack, withRoute } from "./web-stack.js";
 
 let stack: WebStack;
 let page: Page;
-let browser: Browser;
 const REPO = "/ada/files";
 const blob = (path: string) => `${stack.origin}${REPO}/blob/main/${path}`;
 
@@ -58,18 +57,6 @@ async function put(path: string, bytes: string | Buffer): Promise<void> {
     }),
   });
   expect(res.status, `${path}: ${await res.clone().text()}`).toBeLessThan(300);
-}
-
-async function withoutScript<T>(use: (plain: Page) => Promise<T>): Promise<T> {
-  const context = await browser.newContext({
-    javaScriptEnabled: false,
-    storageState: await page.context().storageState(),
-  });
-  try {
-    return await use(await context.newPage());
-  } finally {
-    await context.close();
-  }
 }
 
 async function drawn(on: Page = page): Promise<Locator> {
@@ -129,9 +116,6 @@ async function coloured(view: Locator, scheme: Scheme): Promise<void> {
 beforeAll(async () => {
   stack = await startWebStack("ada");
   ({ page } = stack);
-  const context = page.context().browser();
-  if (!context) throw new Error("The stack's page has no browser.");
-  browser = context;
   const res = await fetch(`${stack.origin}/api/user/repos`, {
     method: "POST",
     headers: {
@@ -195,7 +179,7 @@ describe("a file's lines", () => {
       const view = await drawn();
       await see(view.locator("[data-line]"), `${path}, drawn`).toHaveCount(lines);
       await see(view.locator("[data-column-number]"), `${path}, its gutter`).toHaveCount(lines);
-      await withoutScript(async (plain) => {
+      await stack.withoutScript(async (plain) => {
         await plain.goto(blob(path));
         await see(plain.locator(".file-line"), `${path}, plain`).toHaveCount(lines);
         await see(plain.locator(`a#L${lines}`)).toHaveAttribute("href", `?line=${lines}#L${lines}`);
@@ -214,7 +198,7 @@ describe("a file's lines", () => {
       await see(page.locator("diffs-container")).toHaveCount(0);
       await see(page.getByRole("link", { name: "Raw" })).toBeVisible();
       await see(page.getByLabel("Go to line")).toHaveCount(0);
-      await withoutScript(async (plain) => {
+      await stack.withoutScript(async (plain) => {
         await plain.goto(blob(path));
         await see(plain.getByText(message)).toBeVisible();
         await see(plain.locator(".file-line")).toHaveCount(0);
@@ -232,7 +216,7 @@ describe("a file's lines", () => {
           ).getBoundingClientRect().top,
       );
     for (const path of ["lines.ts", "big.ts"]) {
-      const plainTop = await withoutScript(async (plain) => {
+      const plainTop = await stack.withoutScript(async (plain) => {
         await plain.goto(blob(path));
         return topOf(plain.locator(".file-line").nth(4));
       });
@@ -312,7 +296,7 @@ describe("line links", () => {
   });
 
   it("marks the same lines without JavaScript, and scrolls to the first", async () => {
-    await withoutScript(async (plain) => {
+    await stack.withoutScript(async (plain) => {
       await plain.goto(`${blob("lines.ts")}?line=150-152#L150`);
       await see(plain.locator("mark.file-line")).toHaveCount(3);
       await see(plain.locator("a#L150")).toBeInViewport();
@@ -346,7 +330,7 @@ describe("line links", () => {
     await arrives("?line=200#L200", () => page.keyboard.press("Enter"));
     await page.getByLabel("Go to line").fill("nonsense");
     await arrives("", () => page.keyboard.press("Enter"));
-    await withoutScript(async (plain) => {
+    await stack.withoutScript(async (plain) => {
       await plain.goto(blob("lines.ts"));
       await plain.getByLabel("Go to line").fill("150");
       await arrives("?line=150#L150", () => plain.keyboard.press("Enter"), plain);
@@ -427,28 +411,32 @@ describe("going back and forward", () => {
 
   it("keeps where the plain text was, when nothing highlights", async () => {
     const refused = /\/assets\/(worker|shiki)-[^/]+\.js$/;
-    await page.route(refused, (route) => route.abort());
-    try {
-      const plainText = () =>
-        see(page.locator(".file-view")).toHaveAttribute("data-drawn", "text", { timeout: 30_000 });
-      await openFresh(`${blob("lines.ts")}?line=150#L150`);
-      await plainText();
-      await see(page.locator("a#L150")).toBeInViewport();
-      const saved = await scrollAwayTo(SAVED);
-      await arrives("", () => follow(history()));
-      await page.goBack();
-      await plainText();
-      await see(page.locator("mark a#L150")).toBeAttached();
-      expect(await scrollY()).toBe(saved);
-      await page.goForward();
-      await see(page.locator(".file-view")).toHaveCount(0);
-      await page.goBack();
-      await plainText();
-      await see(page.locator("mark a#L150")).toBeAttached();
-      expect(await scrollY()).toBe(saved);
-    } finally {
-      await page.unroute(refused);
-    }
+    await withRoute(
+      page,
+      refused,
+      (route) => route.abort(),
+      async () => {
+        const plainText = () =>
+          see(page.locator(".file-view")).toHaveAttribute("data-drawn", "text", {
+            timeout: 30_000,
+          });
+        await openFresh(`${blob("lines.ts")}?line=150#L150`);
+        await plainText();
+        await see(page.locator("a#L150")).toBeInViewport();
+        const saved = await scrollAwayTo(SAVED);
+        await arrives("", () => follow(history()));
+        await page.goBack();
+        await plainText();
+        await see(page.locator("mark a#L150")).toBeAttached();
+        expect(await scrollY()).toBe(saved);
+        await page.goForward();
+        await see(page.locator(".file-view")).toHaveCount(0);
+        await page.goBack();
+        await plainText();
+        await see(page.locator("mark a#L150")).toBeAttached();
+        expect(await scrollY()).toBe(saved);
+      },
+    );
   });
 
   it("keeps a large file's place past the block it first draws", async () => {
@@ -466,7 +454,7 @@ describe("going back and forward", () => {
 
 describe("a file sent in blocks", () => {
   it("pages without JavaScript, keeping a range across blocks", async () => {
-    await withoutScript(async (plain) => {
+    await stack.withoutScript(async (plain) => {
       await plain.goto(`${blob("big.ts")}?line=1999-2002`);
       await see(plain.locator(".file-line")).toHaveCount(2_000);
       await see(plain.locator("mark.file-line")).toHaveCount(2);
@@ -490,7 +478,7 @@ describe("a file sent in blocks", () => {
   });
 
   it("goes to a line in another block without JavaScript", async () => {
-    await withoutScript(async (plain) => {
+    await stack.withoutScript(async (plain) => {
       await plain.goto(blob("big.ts"));
       await plain.getByLabel("Go to line").fill("4100");
       await arrives("?line=4100#L4100", () => plain.keyboard.press("Enter"), plain);
@@ -547,55 +535,61 @@ describe("when nothing highlights", () => {
   };
 
   it("leaves the plain text, its links and its paging", async () => {
-    await page.route(refused, (route) => route.abort());
-    try {
-      await visit(page, `${blob("big.ts")}?line=1999-2002`);
-      await plainAgain();
-      await see(page.locator(".file-line")).toHaveCount(2_000);
-      await see(page.locator("mark.file-line")).toHaveCount(2);
-      await accessible(page, "a file as plain text");
-      await arrives("?from=2001&line=1999-2002", () =>
-        page.getByRole("link", { name: "Next" }).first().click(),
-      );
-      await plainAgain();
-      await see(page.locator("a#L2001")).toBeAttached();
-      await see(page.locator("mark.file-line")).toHaveCount(2);
-      await see(page.getByRole("link", { name: "Previous" }).first()).toBeVisible();
-      await arrives("?line=2500#L2500", () => page.locator("a#L2500").click());
-      await plainAgain();
-      await see(page.locator("a#L2500")).toBeInViewport();
-    } finally {
-      await page.unroute(refused);
-    }
+    await withRoute(
+      page,
+      refused,
+      (route) => route.abort(),
+      async () => {
+        await visit(page, `${blob("big.ts")}?line=1999-2002`);
+        await plainAgain();
+        await see(page.locator(".file-line")).toHaveCount(2_000);
+        await see(page.locator("mark.file-line")).toHaveCount(2);
+        await accessible(page, "a file as plain text");
+        await arrives("?from=2001&line=1999-2002", () =>
+          page.getByRole("link", { name: "Next" }).first().click(),
+        );
+        await plainAgain();
+        await see(page.locator("a#L2001")).toBeAttached();
+        await see(page.locator("mark.file-line")).toHaveCount(2);
+        await see(page.getByRole("link", { name: "Previous" }).first()).toBeVisible();
+        await arrives("?line=2500#L2500", () => page.locator("a#L2500").click());
+        await plainAgain();
+        await see(page.locator("a#L2500")).toBeInViewport();
+      },
+    );
   });
 
   it("opens from alone, and a range's fragment, in the plain text too", async () => {
-    await page.route(refused, (route) => route.abort());
-    try {
-      await visit(page, `${blob("big.ts")}?from=4001`);
-      await plainAgain();
-      await see(page.locator("a#L4001")).toBeInViewport();
-      await see(page.locator("mark.file-line")).toHaveCount(0);
-      await visit(page, `${blob("lines.ts")}#L150-L152`);
-      await plainAgain();
-      await see(page.locator("mark.file-line")).toHaveCount(3);
-      await see(page.locator("a#L150")).toBeInViewport();
-      expect(search()).toBe("?line=150-152#L150");
-    } finally {
-      await page.unroute(refused);
-    }
+    await withRoute(
+      page,
+      refused,
+      (route) => route.abort(),
+      async () => {
+        await visit(page, `${blob("big.ts")}?from=4001`);
+        await plainAgain();
+        await see(page.locator("a#L4001")).toBeInViewport();
+        await see(page.locator("mark.file-line")).toHaveCount(0);
+        await visit(page, `${blob("lines.ts")}#L150-L152`);
+        await plainAgain();
+        await see(page.locator("mark.file-line")).toHaveCount(3);
+        await see(page.locator("a#L150")).toBeInViewport();
+        expect(search()).toBe("?line=150-152#L150");
+      },
+    );
   });
 
   it("asks the server for the block a fragment names", async () => {
-    await page.route(refused, (route) => route.abort());
-    try {
-      await visit(page, `${blob("big.ts")}#L4100`);
-      await see(page.locator("mark a#L4100")).toBeInViewport({ timeout: 30_000 });
-      expect(search()).toBe("?line=4100#L4100");
-      await plainAgain();
-    } finally {
-      await page.unroute(refused);
-    }
+    await withRoute(
+      page,
+      refused,
+      (route) => route.abort(),
+      async () => {
+        await visit(page, `${blob("big.ts")}#L4100`);
+        await see(page.locator("mark a#L4100")).toBeInViewport({ timeout: 30_000 });
+        expect(search()).toBe("?line=4100#L4100");
+        await plainAgain();
+      },
+    );
   });
 
   const raw = /\/ada\/files\/raw\/[0-9a-f]{40}\/big\.ts\/$/;
@@ -605,37 +599,36 @@ describe("when nothing highlights", () => {
     ["holds a NUL", (route) => route.fulfill({ body: Buffer.from([0x61, 0x00, 0x62]) })],
     ["is not UTF-8", (route) => route.fulfill({ body: Buffer.from([0xc3, 0x28]) })],
   ])("leaves the plain text when the whole file %s", async (_what, answer) => {
-    await page.route(raw, answer);
-    try {
+    await withRoute(page, raw, answer, async () => {
       await visit(page, blob("big.ts"));
       await plainAgain();
       await see(page.locator(".file-line")).toHaveCount(2_000);
       await see(page.getByRole("link", { name: "Next" }).first()).toBeVisible();
-    } finally {
-      await page.unroute(raw);
-    }
+    });
   });
 });
 
 describe("when highlighting fails in the renderer", () => {
   it("steps the session down, and the file is drawn by the next", async () => {
     const workers = /\/assets\/worker-[^/]+\.js$/;
-    await page.route(workers, async (route) => {
-      const response = await route.fetch();
-      const erring = `const fyrdenPost = self.postMessage.bind(self);
+    await withRoute(
+      page,
+      workers,
+      async (route) => {
+        const response = await route.fetch();
+        const erring = `const fyrdenPost = self.postMessage.bind(self);
 self.postMessage = (m, t) => fyrdenPost(m && m.requestType === "file" ? { type: "error", id: m.id, error: "tokenizer failed" } : m, t);
 `;
-      await route.fulfill({ response, body: erring + (await response.text()) });
-    });
-    try {
-      await visit(page, blob("lines.ts"));
-      const shown = page.locator(".file-view [data-highlighter]");
-      await see(shown).toHaveAttribute("data-highlighter", "shiki-js", { timeout: 30_000 });
-      await see(shown).toHaveAttribute("data-pool", "none", { timeout: 30_000 });
-      await coloured(await drawn(), FJORD.light);
-    } finally {
-      await page.unroute(workers);
-    }
+        await route.fulfill({ response, body: erring + (await response.text()) });
+      },
+      async () => {
+        await visit(page, blob("lines.ts"));
+        const shown = page.locator(".file-view [data-highlighter]");
+        await see(shown).toHaveAttribute("data-highlighter", "shiki-js", { timeout: 30_000 });
+        await see(shown).toHaveAttribute("data-pool", "none", { timeout: 30_000 });
+        await coloured(await drawn(), FJORD.light);
+      },
+    );
   });
 });
 
@@ -689,7 +682,7 @@ describe("the highlighting limits", () => {
 
 describe("a line over 64 KiB", () => {
   it("is cut and marked as plain text, and whole and scrolled sideways once drawn", async () => {
-    await withoutScript(async (plain) => {
+    await stack.withoutScript(async (plain) => {
       await plain.goto(`${blob("long-line.ts")}?line=2`);
       await see(plain.getByText("This line is cut at 64 KiB")).toBeVisible();
       await see(plain.locator(".file-line")).toHaveCount(1);
@@ -739,7 +732,7 @@ describe("a Markdown file", () => {
     await arrives("?plain=1&line=3#L3", () => numberCell(view, 3).click());
     await page.getByLabel("Go to line").fill("5");
     await arrives("?plain=1&line=5#L5", () => page.keyboard.press("Enter"));
-    await withoutScript(async (plain) => {
+    await stack.withoutScript(async (plain) => {
       await plain.goto(`${blob("README.md")}?plain=1`);
       await see(plain.locator("a#L3")).toHaveAttribute("href", "?plain=1&line=3#L3");
       await arrives("?plain=1&line=3#L3", () => plain.locator("a#L3").click(), plain);

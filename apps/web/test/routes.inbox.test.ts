@@ -2,7 +2,11 @@
 // thread: each reads what it shows in its few calls, links a thread to its
 // page, and does each intent with one call, saying what the API answered.
 
+import { createElement } from "react";
+import { renderToString } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import type { LiveStatus } from "../app/lib/live-hub.js";
+import { LiveNote } from "../app/lib/use-live.js";
 import { action as inboxAction, loader as inboxLoader } from "../app/routes/notifications.js";
 import {
   action as threadAction,
@@ -237,5 +241,26 @@ describe("a form drawn for another account", () => {
     });
     expect(result).toEqual({ error: expect.stringMatching(/another account/) });
     expect(paths(calls)).toEqual([]);
+  });
+});
+
+describe("the live note an inbox shows while live hints are not coming", () => {
+  const note = (status: LiveStatus) => renderToString(createElement(LiveNote, { status }));
+
+  it("says until when live updates are paused, and that the page can still be refreshed", () => {
+    const html = note({ kind: "paused", retryAt: Date.UTC(2026, 10, 2) });
+    expect(html).toMatch(/^<p class="muted" role="status">Live updates are paused until/);
+    expect(html).toContain('<time dateTime="2026-11-02T00:00:00.000Z">');
+    expect(html).toContain(". You can still refresh this page.</p>");
+  });
+
+  it("says live updates are retried when refused for now", () => {
+    expect(note({ kind: "temporary" })).toBe(
+      '<p class="muted" role="status">Live updates are temporarily unavailable. Retrying.</p>',
+    );
+  });
+
+  it("says nothing while live updates flow", () => {
+    expect(note({ kind: "live" })).toBe("");
   });
 });

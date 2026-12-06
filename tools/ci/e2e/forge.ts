@@ -17,6 +17,7 @@ import {
   type InputOf,
   type OutputOf,
 } from "@fyrden/sdk";
+import { uniqueId } from "@fyrden/testing";
 import { expect } from "vitest";
 import { auxiliaryApiConfig } from "./auxiliary-api-config.js";
 import { startWranglerDev, type WranglerDev } from "./wrangler-dev.js";
@@ -35,6 +36,18 @@ export const EFFECTS_CRON = "2-59/5 * * * *";
 
 const DEADLINE_MS = 30_000;
 const MCP_PROTOCOL = "2026-07-28";
+
+const RANDOM_HEX = 12;
+
+/**
+ * A fresh handle: an alphanumeric `prefix` and 12 random hex digits, short enough for a prefix
+ * of up to 23 characters to leave room for the `-bot` that agents' handles add.
+ */
+export function uniqueHandle(prefix: string): string {
+  return uniqueId(prefix)
+    .replaceAll("-", "")
+    .slice(0, prefix.length + RANDOM_HEX);
+}
 
 export interface Run {
   code: number | null;
@@ -148,7 +161,9 @@ export async function startForge(
     }
     const devConfig =
       options.primary || options.vars
-        ? await auxiliaryApiConfig(apiConfig, join(scratch, "api"), envFile, options.vars)
+        ? await auxiliaryApiConfig(apiConfig, join(scratch, "api"), envFile, {
+            ...(options.vars && { vars: options.vars }),
+          })
         : apiConfig;
     server = await startWranglerDev({
       args: [
@@ -175,7 +190,7 @@ export async function startForge(
         ...(dpop && { dpop }),
         fetch: (input, init) => fetch(input, { ...init, signal: AbortSignal.timeout(DEADLINE_MS) }),
       });
-    const handle = `${name.replaceAll(/[^a-z0-9]/g, "")}${Date.now().toString(36)}`;
+    const handle = uniqueHandle(name.replaceAll(/[^a-z0-9]/g, ""));
     const boot = await fetch(`${origin}/v0/admin/bootstrap`, {
       signal: AbortSignal.timeout(DEADLINE_MS),
       method: "POST",

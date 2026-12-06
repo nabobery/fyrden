@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { mentionsToken } from "@fyrden/domain";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { uniqueHandle } from "./forge.js";
 import { startWranglerDev, type WranglerDev } from "./wrangler-dev.js";
 
 const root = resolve(import.meta.dirname, "../../..");
@@ -174,7 +175,7 @@ beforeAll(async () => {
   port = server.port;
   origin = `http://127.0.0.1:${port}`;
 
-  handle = `e2epush${Date.now().toString(36)}`;
+  handle = uniqueHandle("e2epush");
   const boot = await fetch(`${origin}/v0/admin/bootstrap`, {
     method: "POST",
     headers: { "X-Fyrden-Bootstrap-Secret": bootstrapSecret, "Content-Type": "application/json" },
