@@ -118,10 +118,9 @@ overrides:
   # 11.0.0 to 11.0.6), GHSA-hqmv-qgp3-jx75 (the global pattern cache retains large expansions,
   # enabling memory exhaustion, 11.0.3 to 11.0.7) and GHSA-c859-jr93-m5j4 (escape() output
   # matching more or less than the literal input, up to 11.0.7); 11.0.9 is patched for all three
-  # and at least two weeks old. Reviewed 2026-12-06: 11.0.9 is inside GHSA-3924-r96c-gp9w (a
-  # __proto__ key in the options weighs the shared matcher cache wrongly, 11.0.6 to 11.0.9).
-  # 11.0.10 is patched, with provenance and the same dependencies; it changes only the options
-  # copy and the default options, which Stryker's calls do not depend on.
+  # and at least two weeks old. Reviewed 2026-12-06: 11.0.6 to 11.0.9 are inside
+  # GHSA-3924-r96c-gp9w (a __proto__ key in the options weighs the shared matcher cache
+  # wrongly); 11.0.10 is patched.
   "@stryker-mutator/core>minimatch": "11.0.10"
   # Reviewed 2026-10-16: the diff renderer asks for shiki "^3.0.0 || ^4.0.0";
   # pinned to a release at least two weeks old instead of the newest in range.
