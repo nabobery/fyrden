@@ -83,6 +83,14 @@ describe("isCpuLimitError", () => {
         errorType: "",
       }),
     ).toBe(true);
+    expect(
+      isCpuLimitError({
+        status: 503,
+        contentType: "text/html",
+        body: '<h1 class="cf-error-code">1102</h1>',
+        errorType: "",
+      }),
+    ).toBe(true);
   });
 
   it("takes 1102 under another 5xx status", () => {

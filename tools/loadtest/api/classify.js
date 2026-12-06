@@ -27,7 +27,7 @@ export function isCpuLimitError(answer) {
   if (/json/i.test(answer.contentType)) return structured1102(answer.body);
   return (
     /\berror(?: code)?(?::\s*|\s+)1102\b/i.test(answer.body) ||
-    /<[a-z]+\s[^>]*\bclass=["'](?:[^"']*\s)?cf-error-code(?:\s[^"']*)?["'][^>]*>\s*1102\s*</i.test(
+    /<[a-z][a-z0-9]*\s[^>]*\bclass=["'](?:[^"']*\s)?cf-error-code(?:\s[^"']*)?["'][^>]*>\s*1102\s*</i.test(
       answer.body,
     )
   );
