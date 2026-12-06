@@ -21,7 +21,7 @@
     "@noble/ciphers": "catalog:",
     "@noble/hashes": "catalog:",
     "@pierre/diffs": "1.6.2",
-    "@pierre/highlights": "0.3.0",
+    "@pierre/highlights": "0.6.0",
     "isbot": "5.2.4",
     "mermaid": "12.3.0",
     "micromark": "4.0.3",
