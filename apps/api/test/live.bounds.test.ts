@@ -11,7 +11,7 @@ import { LIVE_POLICY, LIVE_TICKET_PRUNE, Live } from "../src/do/user/live.js";
 import { LIVE_ADMISSION, reaping } from "../src/live/directory.js";
 import { LIVE_PRICES, type LiveManifestEntry } from "../src/live/manifest.js";
 import { api, json, user } from "./helpers/api.js";
-import { countingExec } from "./helpers/feed.js";
+import { withSqlStats } from "./helpers/sql-stats.js";
 
 /** A feed object's live state, with `fn` run against it. */
 const inLive = <T>(fn: (live: Live, sql: SqlStorage) => T) =>
@@ -165,9 +165,8 @@ describe("a feed's live state", () => {
       const rows = pages.dirty + pages.candidates + pages.tickets + pages.revoked;
       let calls = 0;
       for (let more = true; more; calls++) {
-        const counter = countingExec(sql);
-        more = live.prune(now);
-        const { read } = counter.stop();
+        const { value: pruned, read } = withSqlStats(sql, () => live.prune(now));
+        more = pruned;
         // Each kind's page through its index (SQLite counts about five rows read a row it
         // deletes: the lookup, the row and its index entries), and a few to find the progress.
         expect(read).toBeLessThanOrEqual(5 * rows + 16);
@@ -219,9 +218,8 @@ describe("a feed's live state", () => {
         LIVE_POLICY.window,
         now,
       );
-      const counter = countingExec(sql);
-      const due = live.nextDue(now, 60_000);
-      expect(counter.stop().read).toBeLessThan(50);
+      const { value: due, read } = withSqlStats(sql, () => live.nextDue(now, 60_000));
+      expect(read).toBeLessThan(50);
       expect(due).toBe(now + LIVE_POLICY.slowMs);
     });
   });
@@ -295,9 +293,10 @@ describe("the live check of who reads an organization's repository", () => {
     // each), and no membership probed.
     const readers = [alice.principalId, ...Array.from({ length: 15 }, (_, i) => `usr_none${i}`)];
     const reads = await runInDurableObject(stub, async (instance: OrgDO, state) => {
-      const counter = countingExec(state.storage.sql);
-      await instance.confirmReadersLive([repo.id], readers);
-      return counter.stop().read;
+      const counted = await withSqlStats(state.storage.sql, () =>
+        instance.confirmReadersLive([repo.id], readers),
+      );
+      return counted.read;
     });
     // A hundred grants and a sentinel through their index, and the account's few rows.
     expect(reads).toBeLessThan(101 * 2 + 64);
@@ -349,13 +348,11 @@ describe("the live check of who reads an organization's repository", () => {
     });
     // Its readers: the principal and, for an agent's credential, its owner.
     const counted = await runInDurableObject(stub, async (instance: OrgDO, state) => {
-      const counter = countingExec(state.storage.sql);
-      const answer = await instance.confirmReadersLive(repos, [
-        alice.principalId,
-        owner.principalId,
-      ]);
+      const { value: answer, ...rows } = await withSqlStats(state.storage.sql, () =>
+        instance.confirmReadersLive(repos, [alice.principalId, owner.principalId]),
+      );
       return {
-        rows: counter.stop(),
+        rows,
         role: answer.repos[repos[0] as string]?.roles[alice.principalId],
       };
     });
@@ -369,9 +366,10 @@ describe("the live check of who reads an organization's repository", () => {
       .run();
     await evictDurableObject(stub);
     const restored = await runInDurableObject(stub, async (instance: OrgDO, state) => {
-      const counter = countingExec(state.storage.sql);
-      await instance.confirmReadersLive(repos.slice(0, 1), [alice.principalId]);
-      return counter.stop();
+      const { read, written } = await withSqlStats(state.storage.sql, () =>
+        instance.confirmReadersLive(repos.slice(0, 1), [alice.principalId]),
+      );
+      return { read, written };
     });
     // Within what its grant was priced from (its fixture's most).
     const observed = Object.values((LIVE_PRICES.org_confirmation as LiveManifestEntry).observed);

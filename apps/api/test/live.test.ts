@@ -16,7 +16,7 @@ import { D1TokenStore } from "@fyrden/adapters-cloudflare/auth";
 import type { FeedEntry } from "@fyrden/domain";
 import { hashToken, secureRandomBytes } from "@fyrden/domain";
 import { uniqueId } from "@fyrden/testing";
-import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { createApp } from "../src/app.js";
 import type { OrgDO } from "../src/do/OrgDO.js";
 import type { RepoDO } from "../src/do/RepoDO.js";
@@ -60,11 +60,13 @@ import { SESSION_COOKIE } from "../src/oauth/session.js";
 import { newId } from "../src/services.js";
 import { agentFor } from "./helpers/agents.js";
 import { api, json, user, type Who } from "./helpers/api.js";
-import { countingExec, entry } from "./helpers/feed.js";
+import { entry } from "./helpers/feed.js";
 import { countD1Rows, DAY, expiredReceipts, pinLedgerClock, ZERO } from "./helpers/live-budget.js";
 import { everyOpeningHoldsATurn, handled, runTurns, say, until } from "./helpers/live-sockets.js";
 import { testSession } from "./helpers/oauth.js";
 import { scopedToken } from "./helpers/principals.js";
+import { countSql } from "./helpers/sql-stats.js";
+import { holdAlarms } from "./setup/hold-alarms.js";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -73,9 +75,15 @@ const RENEW_LATE = Math.ceil(LIVE_POLICY.renewMs * 0.6);
 
 everyOpeningHoldsATurn();
 
+let feedHooksAtStart = { ...feedHooks };
+beforeEach(() => {
+  feedHooksAtStart = { ...feedHooks };
+});
+
 afterEach(async () => {
   vi.useRealTimers();
-  delete feedHooks.beforeEpochRead;
+  for (const key of Object.keys(feedHooks) as (keyof typeof feedHooks)[]) delete feedHooks[key];
+  Object.assign(feedHooks, feedHooksAtStart);
   // Each test spends its own day's allowance, as if it ran alone: what this file's tests grant
   // together passes a day's (Proposed) allowance. What its grants leave owed, and its turns left
   // unused (holding the day's escrow places), maintenance clears in production.
@@ -355,9 +363,12 @@ describe("a live socket", () => {
       reached();
       throw new Error("directory unavailable");
     };
-    socket.ws?.send(JSON.stringify({ t: "ack", n: 1 }));
-    await tried;
-    delete feedHooks.beforeEpochRead;
+    try {
+      socket.ws?.send(JSON.stringify({ t: "ack", n: 1 }));
+      await tried;
+    } finally {
+      delete feedHooks.beforeEpochRead;
+    }
     const acked = await runInDurableObject(
       feedOf(owner),
       (_: UserDO, state) =>
@@ -1968,11 +1979,14 @@ describe("a feed's turn", () => {
     feedHooks.beforeEpochRead = async () => {
       throw new Error("directory unavailable");
     };
-    const gone = handled(owner, "close");
-    socket.ws?.close(1000, "done");
-    await socket.closed;
-    await gone();
-    delete feedHooks.beforeEpochRead;
+    try {
+      const gone = handled(owner, "close");
+      socket.ws?.close(1000, "done");
+      await socket.closed;
+      await gone();
+    } finally {
+      delete feedHooks.beforeEpochRead;
+    }
     const rows = () =>
       runInDurableObject(feedOf(owner), (_: UserDO, state) =>
         new Live(state.storage.sql)
@@ -2271,7 +2285,6 @@ describe("a feed's turn", () => {
   it("gives up on a turn's result 10 seconds on: nothing of it applies, its successor among it", async () => {
     const owner = await user();
     const socket = await open(owner.token);
-    vi.useFakeTimers({ toFake: ["Date"] });
     // Its work answered 11 seconds after it was dispatched (the ledger's clock moved with it).
     feedHooks.afterTurnWork = (_feed, state) => {
       vi.setSystemTime(Date.now() + 11_000);
@@ -2298,7 +2311,6 @@ describe("a feed's turn", () => {
   it("names no successor whose grant was answered past its turn's 10 seconds", async () => {
     const owner = await user();
     const socket = await open(owner.token);
-    vi.useFakeTimers({ toFake: ["Date"] });
     // The successor's grant answered 11 seconds after the turn was dispatched.
     feedHooks.afterSuccessorGrant = (state) => {
       vi.setSystemTime(Date.now() + 11_000);
@@ -2727,6 +2739,10 @@ describe("a feed's turn", () => {
       meanwhile?: (state: DurableObjectState) => void,
     ) => {
       vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+      onTestFinished(() => {
+        vi.useRealTimers();
+        holdAlarms();
+      });
       feedHooks.afterTurnWork = async (_feed, state) => {
         delete feedHooks.afterTurnWork;
         meanwhile?.(state);
@@ -3750,7 +3766,7 @@ describe("live work's rows in a feed's object", () => {
    */
   async function rows(who: Who, fn: () => Promise<unknown>): Promise<Rows> {
     const sql = await runInDurableObject(feedOf(who), (_: UserDO, state) => state.storage.sql);
-    const count = countingExec(sql);
+    const count = countSql(sql);
     const d1 = countD1Rows();
     let counted: { read: number; written: number } | undefined;
     let d1Counted: { d1Read: number; d1Written: number } | undefined;

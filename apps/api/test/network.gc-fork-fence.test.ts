@@ -60,7 +60,7 @@ async function pauseMark(networkId: string) {
     n.hooks = {
       onMarkMember: async () => {
         entered.open();
-        await release.wait(20_000);
+        await release.wait();
       },
       onFenceWait: () => {
         fenceWaits += 1;

@@ -35,7 +35,6 @@ import {
   retireLiveTarget,
 } from "../src/live/recovery.js";
 import { user } from "./helpers/api.js";
-import { countingExec } from "./helpers/feed.js";
 import {
   clockedD1,
   countD1Rows,
@@ -48,6 +47,7 @@ import {
   vector,
   ZERO,
 } from "./helpers/live-budget.js";
+import { withSqlStats } from "./helpers/sql-stats.js";
 
 // The ledger's validity is D1's clock, which the objects' clock must agree with here: the
 // isolate's held clock (a day ahead) is set back to real time for these tests.
@@ -332,9 +332,11 @@ describe("live credit in a feed's object", () => {
           JSON.stringify(vector({ do_requests: 2 })),
           last.operationId,
         );
-        const counting = countingExec(state.storage.sql);
-        expect(budget.spend("control", day, vector({ do_requests: 1 }), now)).toBe(true);
-        return counting.stop().read;
+        const spent = withSqlStats(state.storage.sql, () =>
+          budget.spend("control", day, vector({ do_requests: 1 }), now),
+        );
+        expect(spent.value).toBe(true);
+        return spent.read;
       });
       // Its fence and the one spendable block, not the 29 drained ones.
       expect(reads).toBeLessThanOrEqual(4);
