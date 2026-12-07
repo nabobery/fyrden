@@ -25,7 +25,7 @@ import {
   FAILED_POLICY,
   pruneFailedEvents,
 } from "../src/queues/events-dlq.js";
-import { REPLAY_PAYLOAD_MARGIN_MS } from "../src/queues/events-replay.js";
+import { REPLAY_CLAIM_LEASE_MS, REPLAY_PAYLOAD_MARGIN_MS } from "../src/queues/events-replay.js";
 import { pauseReadModel, resumeReadModel } from "../src/read-model/maintenance.js";
 import { clock } from "../src/services.js";
 import { api, json, user, type Who } from "./helpers/api.js";
@@ -93,6 +93,16 @@ const replay = (id: string, who: Who, key: string = crypto.randomUUID()) =>
       body: "{}",
     }),
   );
+
+const claimOf = (id: string) =>
+  db
+    .prepare("SELECT replay_claim, replay_claimed_at, requeued_at FROM events_failed WHERE id = ?")
+    .bind(id)
+    .first<{
+      replay_claim: string | null;
+      replay_claimed_at: number | null;
+      requeued_at: number | null;
+    }>();
 
 const record = (id: string) =>
   db
@@ -236,7 +246,9 @@ describe("replaying a failed account envelope", () => {
     const { id, accountId, feed } = await failedRevocation();
     const both = await Promise.all([replay(id, admin), replay(id, admin)]);
     expect(both.map((r) => r.status).sort()).toEqual([200, 409]);
-    expect(both.find((r) => r.status === 409)?.body.code).toBe("already_replayed");
+    expect(["already_replayed", "replay_pending"]).toContain(
+      both.find((r) => r.status === 409)?.body.code,
+    );
     expect(requeued).toHaveLength(1);
     await consumeRequeued();
     expect(await effectsOf(accountId)).toBe(1);
@@ -252,7 +264,11 @@ describe("replaying a failed account envelope", () => {
       status: 503,
       body: { code: "requeue_failed" },
     });
-    expect(await record(id)).toMatchObject({ requeued_at: null });
+    expect(await claimOf(id)).toEqual({
+      replay_claim: null,
+      replay_claimed_at: null,
+      requeued_at: null,
+    });
     // Nothing kept for the key: the same request runs again.
     expect((await replay(id, admin, key)).status).toBe(200);
     expect(requeued).toHaveLength(1);
@@ -372,4 +388,124 @@ describe("replaying a failed account envelope", () => {
     await consumeRequeued();
     expect(await shown(feed)).toEqual(["rep_elsewhere"]);
   });
+});
+
+describe("a replay interrupted between its claim and its record of the send", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.now());
+  });
+
+  async function pendingUntilLapsed(id: string, admin: Who, key?: string) {
+    const claimedAt = (await claimOf(id))?.replay_claimed_at;
+    if (claimedAt == null) throw new Error("the record is not claimed");
+    const lapse = claimedAt + REPLAY_CLAIM_LEASE_MS;
+    vi.setSystemTime(lapse - 1);
+    expect(await replay(id, admin, key)).toMatchObject({
+      status: 409,
+      body: { code: "replay_pending", retry_at: lapse },
+    });
+    vi.setSystemTime(lapse);
+  }
+
+  it("takes again a claim left by a replay that stopped before sending, once its lease passed", async () => {
+    const admin = await user(true);
+    const { id, envelope, feed } = await failedRevocation();
+    await db
+      .prepare("UPDATE events_failed SET replay_claim = ?, replay_claimed_at = ? WHERE id = ?")
+      .bind(uniqueId("claim"), clock(), id)
+      .run();
+    const key = crypto.randomUUID();
+    await pendingUntilLapsed(id, admin, key);
+    expect(requeued).toEqual([]);
+    const retried = await replay(id, admin, key);
+    expect(retried.status).toBe(200);
+    expect(requeued).toEqual([envelope]);
+    expect((await claimOf(id))?.requeued_at).toBe(retried.body.requeued_at);
+    await consumeRequeued();
+    expect(await shown(feed)).toEqual(["rep_elsewhere"]);
+    expect(await replay(id, admin)).toMatchObject({
+      status: 409,
+      body: { code: "already_replayed" },
+    });
+  });
+
+  it("answers requeue_failed and frees the key when the send and giving the claim back both fail", async () => {
+    const admin = await user(true);
+    const { id, envelope } = await failedRevocation();
+    vi.mocked(env.EVENTS.send).mockImplementationOnce(async () => {
+      await pauseReadModel(env, DEFAULT_ORG_SHARD);
+      throw new Error("queue down");
+    });
+    const key = crypto.randomUUID();
+    try {
+      expect(await replay(id, admin, key)).toMatchObject({
+        status: 503,
+        body: { code: "requeue_failed" },
+      });
+    } finally {
+      await resumeReadModel(env, DEFAULT_ORG_SHARD);
+    }
+    const left = await claimOf(id);
+    expect(left).toMatchObject({ requeued_at: null });
+    expect(left?.replay_claim).not.toBeNull();
+    await pendingUntilLapsed(id, admin, key);
+    expect((await replay(id, admin, key)).status).toBe(200);
+    expect(requeued).toEqual([envelope]);
+  });
+
+  it("sends again a claim whose send was taken but not recorded, applied once", async () => {
+    const admin = await user(true);
+    const { id, accountId, envelope, feed } = await failedRevocation();
+    vi.mocked(env.EVENTS.send).mockImplementationOnce(async (body: unknown) => {
+      requeued.push(body);
+      await pauseReadModel(env, DEFAULT_ORG_SHARD);
+      return {} as QueueSendResponse;
+    });
+    let first: Awaited<ReturnType<typeof replay>>;
+    try {
+      first = await replay(id, admin);
+    } finally {
+      await resumeReadModel(env, DEFAULT_ORG_SHARD);
+    }
+    expect(first).toMatchObject({ status: 200, body: { id, source_id: accountId } });
+    expect(await claimOf(id)).toMatchObject({ requeued_at: null });
+    await pendingUntilLapsed(id, admin);
+    expect((await replay(id, admin)).status).toBe(200);
+    expect(requeued).toEqual([envelope, envelope]);
+    expect((await claimOf(id))?.requeued_at).not.toBeNull();
+    await consumeRequeued();
+    expect(await effectsOf(accountId)).toBe(1);
+    expect(await shown(feed)).toEqual(["rep_elsewhere"]);
+  });
+
+  it.each([
+    ["fails", 503],
+    ["is taken", 200],
+  ] as const)(
+    "lets a superseded replay whose send %s neither give back nor record a later claim",
+    async (outcome, status) => {
+      const admin = await user(true);
+      const { id, envelope } = await failedRevocation();
+      let later = null as Awaited<ReturnType<typeof claimOf>>;
+      vi.mocked(env.EVENTS.send).mockImplementationOnce(async (body: unknown) => {
+        // A second request made while this one was held here never completed in this runtime,
+        // so a later replay's still-pending claim is written directly.
+        await db
+          .prepare("UPDATE events_failed SET replay_claim = ?, replay_claimed_at = ? WHERE id = ?")
+          .bind(uniqueId("claim"), clock(), id)
+          .run();
+        later = await claimOf(id);
+        if (outcome === "fails") throw new Error("queue down");
+        requeued.push(body);
+        return {} as QueueSendResponse;
+      });
+      expect((await replay(id, admin)).status).toBe(status);
+      expect(later).toMatchObject({ requeued_at: null });
+      expect(later?.replay_claim).not.toBeNull();
+      expect(await claimOf(id)).toEqual(later);
+      expect(requeued).toEqual(outcome === "fails" ? [] : [envelope]);
+      await pendingUntilLapsed(id, admin);
+    },
+  );
 });
