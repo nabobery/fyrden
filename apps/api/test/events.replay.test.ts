@@ -1,9 +1,11 @@
 // Replaying an account's failed envelope: an instance administrator puts the
-// envelope the dead-letter queue kept back on the events queue, once; the
-// events consumer then applies it as any envelope, its effects reaching the
+// envelope the dead-letter queue kept back on the events queue; the events
+// consumer then applies it as any envelope, its effects reaching the
 // account's members' feeds. A repository's (which asks for its own repair), a
-// malformed one, one whose envelope or stored payloads are gone, and a second
-// replay are refused; nothing is decided while the read model is not running.
+// malformed one, one whose envelope or stored payloads are gone, and a replay
+// of one whose send was recorded are refused; a replay interrupted before its
+// send was recorded can be taken again once its claim's lease lapses. Nothing
+// is decided while the read model is not running.
 import { runInDurableObject } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
 import {
