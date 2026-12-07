@@ -260,6 +260,14 @@ function crossPackageReads(source: ParsedSource, pkgDir: string): CrossPackageRe
         return;
       }
     }
+    if (isForOfStatement(node) || isForInStatement(node)) {
+      scopes.push({ paths: new Map(), hoistsVar: false });
+      visit(node.expression);
+      visit(node.initializer);
+      visit(node.statement);
+      scopes.pop();
+      return;
+    }
     const opens = FUNCTION_SCOPES.has(node.kind) || BLOCK_SCOPES.has(node.kind);
     if (opens) scopes.push({ paths: new Map(), hoistsVar: FUNCTION_SCOPES.has(node.kind) });
     node.forEachChild(visit);
@@ -505,12 +513,14 @@ describe("findCrossPackageReads", () => {
       'for (var root of [scratch]) readFileSync(join(root, "AGENTS.md"));',
       'var docs = resolve(import.meta.dirname, "../../../docs");',
       'for (var docs in table) readFileSync(join(docs, "testing.md"));',
+      'var base = resolve(import.meta.dirname, "../../..");',
+      'for (var base of [readFileSync(join(base, "SECURITY.md"))]) {}',
     ].join("\n");
     expect(
       findCrossPackageReads(snippet, "tools/ci/test/synthetic.test.ts", "tools/ci").map(
         ({ target }) => target,
       ),
-    ).toEqual(["docs"]);
+    ).toEqual(["docs", "SECURITY.md"]);
   });
 
   it("keeps a var binding through a redeclaration without an initializer", () => {

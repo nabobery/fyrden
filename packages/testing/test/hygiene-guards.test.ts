@@ -275,7 +275,7 @@ const rawSqlExecAssignment: Detector = ({ scan: { tokens } }) =>
   );
 
 const GENERATED_WRANGLER_CONFIG_IN_TREE =
-  /^(?:apps|packages)\/[^`\n]*wrangler\.[^`\n/]*\$\{\}[^`\n]*\.jsonc$/;
+  /^(?:apps|packages)\/[^`\n]*wrangler\.[^`\n/]*\$\{\}[^`\n/]*\.jsonc$/;
 
 const PATH_CALLS = new Set(["join", "resolve"]);
 
@@ -298,6 +298,16 @@ function calleeName(call: CallExpression): string | null {
   return isPropertyAccessExpression(callee) ? callee.name.text : null;
 }
 
+function isPathCallArgument(node: Node): boolean {
+  const parent = node.parent;
+  if (isParenthesizedExpression(parent)) return isPathCallArgument(parent);
+  return (
+    isCallExpression(parent) &&
+    PATH_CALLS.has(calleeName(parent) ?? "") &&
+    parent.arguments.some((arg) => arg === node)
+  );
+}
+
 function wranglerConfigOffsets({ ast, text, offset }: ParsedSource): number[] {
   if (!text.includes("wrangler.")) return [];
   const hits = new Set<number>();
@@ -305,6 +315,7 @@ function wranglerConfigOffsets({ ast, text, offset }: ParsedSource): number[] {
   const visit = (node: Node): void => {
     if (
       isTemplateExpression(node) &&
+      !isPathCallArgument(node) &&
       GENERATED_WRANGLER_CONFIG_IN_TREE.test(pathWithPlaceholders(node) ?? "")
     ) {
       hit(node);
@@ -313,7 +324,8 @@ function wranglerConfigOffsets({ ast, text, offset }: ParsedSource): number[] {
       let run: Node[] = [];
       const testRun = () => {
         const template = run.map(withoutParentheses).find(isTemplateExpression);
-        const path = posix.normalize(run.map((arg) => pathWithPlaceholders(arg)).join("/"));
+        const segments = run.map((arg) => pathWithPlaceholders(arg)).filter((part) => part !== "");
+        const path = posix.normalize(segments.join("/"));
         if (template && GENERATED_WRANGLER_CONFIG_IN_TREE.test(path)) hit(template);
         run = [];
       };
@@ -778,6 +790,11 @@ describe("hygiene detectors", () => {
       ['join(root, "packages", `apps/api/wrangler.%{id}.jsonc`);', 1],
       ['join(root, "apps/api", `wrangler.%{id}.jsonc`, "..", "fixtures", "config.json");', 0],
       ['join(root, "./apps/api", `wrangler.%{id}.jsonc`);', 1],
+      ['join(root, "apps/api", `wrangler.%{id}.jsonc`, "");', 1],
+      ['resolve(root, "apps/api", `wrangler.%{id}.jsonc`, "");', 1],
+      ['join(root, `apps/api/wrangler.%{id}.jsonc`, "..", "fixtures", "config.json");', 0],
+      ['join(root, (`apps/api/wrangler.%{id}.jsonc`), "..", "x.json");', 0],
+      ['join(root, `apps/api/wrangler.%{id}.jsonc`, "fixtures", "config.jsonc");', 0],
     ] as const) {
       expect(count(inTreeWranglerConfig, text), text).toBe(hits);
     }
