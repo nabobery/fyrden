@@ -159,7 +159,6 @@ const hasChecks = (body: Record<string, unknown>, names: readonly string[]) => {
  */
 function apiHealthBody(status: number, body: unknown): body is Record<string, unknown> {
   if (!isRecord(body) || "binding" in body) return false;
-  // Every report that names its version names its release too.
   if ("versionId" in body && !("release" in body)) return false;
   if (!isRecord(body.readModel) || !positiveInteger(body.readModel.protocol)) return false;
   if (status === 429) return body.ok === false && body.error === "rate_limited";
@@ -199,6 +198,13 @@ export async function servingVersion(fetcher: typeof fetch, origin: string): Pro
   if (cache !== undefined && FROM_CACHE.has(cache))
     throw new UpgradeRefused(
       `${url} was answered from a cache (cf-cache-status ${cache}): exclude /healthz from every cache rule, then rerun`,
+    );
+  // A cache in front of the origin, not only Cloudflare's, says it served a stored answer by
+  // sending its age (RFC 9111, section 5.1: https://www.rfc-editor.org/rfc/rfc9111.html#section-5.1).
+  const age = response.headers.get("age");
+  if (age !== null)
+    throw new UpgradeRefused(
+      `${url} was answered from a cache (Age ${age}): exclude /healthz from every cache in front of fyrden-api, then rerun`,
     );
   const notReport = `${url} answered ${response.status} without fyrden-api's health report: ${urlMeant}`;
   if (![200, 503, 429].includes(response.status)) throw new UpgradeRefused(notReport);
@@ -320,7 +326,7 @@ export async function upgrade(deps: UpgradeDeps): Promise<UpgradeOutcome> {
     );
   if (others.length > 0 || live.percentage !== 100)
     throw new UpgradeRefused(
-      `${versions.length} versions share ${config.name}'s traffic, so the release /healthz names is ambiguous: finish or roll back that deployment first`,
+      `${versions.length} versions are in ${config.name}'s deployment (one at 0% still answers requests that override to it), so the release /healthz names is ambiguous: finish or roll back that deployment first`,
     );
 
   const serving = await servingVersion(deps.fetch, deps.origin);

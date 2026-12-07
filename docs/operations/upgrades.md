@@ -124,9 +124,13 @@ recognizes, so `upgrade` refuses it. Bring it up to date with
 
 ### Traffic split
 
-When two versions share `fyrden-api`'s traffic (a gradual deployment or a
-version override), finish or roll back that deployment in the dashboard or
-with `wrangler versions deploy`, then rerun.
+`upgrade` refuses while `fyrden-api`'s deployment holds more than one
+version: a gradual deployment, or a second version kept at 0%, which still
+answers requests that override to it
+([Cloudflare](https://developers.cloudflare.com/workers/versions-and-deployments/version-overrides/)).
+Finish or roll back that deployment in the dashboard or with
+`wrangler versions deploy`, so one version has 100% and no other is listed,
+then rerun.
 
 ### Deployment still spreading
 
@@ -155,8 +159,10 @@ those writes, but changed no deployment.
 
 `/healthz` answers with `Cache-Control: no-store`. A cache rule on a custom
 domain can still cache it (unverified: depends on the rule's edge TTL
-setting). Exclude `/healthz` from every cache rule. `upgrade` refuses an
-answer marked as served from the cache.
+setting). Exclude `/healthz` from every cache rule, and from any other cache
+in front of the origin. `upgrade` refuses an answer Cloudflare marks as
+served from its cache, and any answer with an `Age` header, which a cache
+sends with a stored answer. A cache that sends neither is not detected.
 
 ## Not checked yet
 
@@ -171,9 +177,12 @@ answer marked as served from the cache.
   for. The event envelope carries no format version yet, so the drain check
   that would need one does not exist.
 - **A version that does not name itself.** An API from before `versionId`
-  was added reports only its release, so `upgrade` cannot tell whether a
-  stale edge answered. Right after a rollback to such a release, wait a few
-  minutes and rerun `--check` before upgrading.
+  was added reports only its release, so when such a version answers,
+  `upgrade` cannot tell whether a stale edge answered. That happens after a
+  rollback to such a release, and also right after the first deployment of
+  a version that names itself, while some locations still run the one
+  before. In both cases wait a few minutes and rerun `--check` before
+  upgrading.
 - **The id's form.** That the binding's version id and the `version_id`
   `wrangler deployments status` prints are the same string for the same
   version is unverified against a live account (both are documented as the

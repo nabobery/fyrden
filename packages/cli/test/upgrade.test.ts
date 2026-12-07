@@ -332,6 +332,13 @@ describe("fyrden upgrade", () => {
     ["release 0 named outright", 200, apiHealth(200, 0), {}],
     ["a cached answer", 200, apiHealth(200, 1), { "cf-cache-status": "HIT" }],
     ["a stale cached answer", 200, apiHealth(200, 1), { "cf-cache-status": "STALE" }],
+    ["an answer another cache stored", 200, apiHealth(200, 1), { age: "42" }],
+    [
+      "an answer another cache stored, even passed through Cloudflare's",
+      200,
+      apiHealth(200, 1),
+      { "cf-cache-status": "DYNAMIC", age: "0" },
+    ],
   ])("refuses %s", async (_, status, body, headers) => {
     const fake = await deployed();
     const { d, prepared } = upgradeDeps(fake, healthz(status, body, headers).fetcher);
@@ -454,6 +461,15 @@ describe("fyrden upgrade", () => {
     fake.state.deploymentsStatus = "split";
     const { d, prepared } = upgradeDeps(fake, healthz(200, apiHealth(200, 0)).fetcher);
     await expect(upgrade(d)).rejects.toThrow(/2 versions/);
+    expect(prepared()).toBe(0);
+  });
+
+  it("refuses while a second version stays in the deployment at 0%", async () => {
+    const fake = await deployed();
+    await deploy(deployDeps(fake.runner));
+    fake.state.deploymentsStatus = "idle";
+    const { d, prepared } = upgradeDeps(fake, healthz(200, apiHealth(200, 0)).fetcher);
+    await expect(upgrade(d)).rejects.toThrow(/2 versions are in fyrden-api's deployment/);
     expect(prepared()).toBe(0);
   });
 
