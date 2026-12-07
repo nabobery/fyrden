@@ -3,7 +3,7 @@ import { createLogger } from "@fyrden/adapters-cloudflare/obs";
 import type { RepoDO } from "../../src/do/RepoDO.js";
 import { maintenanceHandlers } from "../../src/git/maintenance/handlers.js";
 import { MAINTENANCE_DEFAULTS, type MaintenancePolicy } from "../../src/git/maintenance/policy.js";
-import { collectionBegins } from "../../src/network/pull-import.js";
+import { collectionCompletes } from "../../src/network/pull-import.js";
 import { inRepo } from "./repo-git.js";
 
 type Stub = DurableObjectStub<RepoDO>;
@@ -90,7 +90,7 @@ export async function runJob(
         gc: repo.gcHooks,
         roots: () => repo.gcRoots(),
         heldRoots: () => repo.gcRunRoots(),
-        collectionBegins: () => collectionBegins(git),
+        collectionCompletes: (beganAt) => collectionCompletes(git, beganAt),
       });
       const ran = await git.jobs.runJob(jobId, handlers[kind] as never, git.memory, 0);
       if (ran.state === "busy") return "busy";

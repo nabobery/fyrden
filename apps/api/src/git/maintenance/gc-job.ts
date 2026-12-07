@@ -84,6 +84,11 @@ interface Output {
 export interface GcCursor {
   readonly v: 1;
   readonly runId: string;
+  /**
+   * When the run read its source packs; absent from a run of a release
+   * that answered collection requests as a run began (see `MaintenanceWiring`).
+   */
+  readonly beganAt?: number;
   /** The network the run began in (see `deleteRunScratch`). */
   readonly networkId?: string;
   readonly phase: "mark-refs" | "mark-all" | "write-gc" | "write-garbage" | "swap";
@@ -150,15 +155,14 @@ export function gcHandler(
   roots: () => readonly Oid[] = () => [],
   /** Further roots walked with them only if a source pack holds them (CI runs' commits). */
   heldRoots: () => readonly Oid[] = () => [],
-  /** Called as a run begins, before it reads the packs (see `MaintenanceWiring`). */
-  begins: () => void = () => {},
+  completes: (beganAt: number) => void = () => {},
 ): JobHandler {
   return {
     runSlice: async (job) => {
       const saved = decodeJson<GcCursor | RestartCursor>(job.cursor);
       const cursor = saved && "v" in saved && saved.v === 1 ? saved : undefined;
       await hooks.onSlice?.(cursor);
-      return new GcSlice(git, policy(), log, blocks?.(), hooks, roots, heldRoots, begins).run(
+      return new GcSlice(git, policy(), log, blocks?.(), hooks, roots, heldRoots, completes).run(
         job,
         cursor,
         restartsOf(saved),
@@ -179,14 +183,14 @@ class GcSlice {
     readonly hooks: GcHooks = {},
     readonly roots: () => readonly Oid[] = () => [],
     readonly heldRoots: () => readonly Oid[] = () => [],
-    readonly begins: () => void = () => {},
+    readonly completes: (beganAt: number) => void = () => {},
   ) {
     this.deadline = git.context.now() + policy.sliceMs;
   }
 
   async run(job: Job, cursor: GcCursor | undefined, restarts: number): Promise<SliceResult> {
     try {
-      if (!cursor) return await this.#snapshot(restarts);
+      if (!cursor) return await this.#snapshot(job, restarts);
       // Swapped already (a reset before the run's end was saved): before anything that reads the
       // run's scratch objects, which the swap's slice deletes.
       if (cursor.swapped || (cursor.phase === "swap" && this.#swapped(cursor)))
@@ -235,7 +239,7 @@ class GcSlice {
         },
       );
       if (stop !== CLEARED) throw stop;
-      // The snapshot's own catch gave up what it wrote; it saved no checkpoint to lose.
+      // The snapshot's own catch gave up what it wrote; it saved no run to resume.
       if (!cursor) throw error;
       return this.#restarted(cursor);
     }
@@ -252,10 +256,12 @@ class GcSlice {
     };
   }
 
-  async #snapshot(restarts: number): Promise<SliceResult> {
+  async #snapshot(job: Job, restarts: number): Promise<SliceResult> {
     const { git, policy } = this;
     const { storage } = git.context;
-    this.begins();
+    const beganAt = git.context.now();
+    // Before the first await: a collection request made while this slice waits reads the cutoff.
+    git.jobs.checkpoint(job, encodeJson({ ...(restarts > 0 ? { restarts } : {}), beganAt }));
     const sources = storage.sql
       .exec<{ pack_id: string; state: string; object_count: number | null; origin: string }>(
         `SELECT pack_id, state, object_count, origin FROM packs
@@ -266,7 +272,10 @@ class GcSlice {
     // Nothing live and no CI run's commit to keep: nothing to collect. A run's commit only in
     // garbage is marked from it, and so rescued to a live pack, as fetch reads only live ones.
     const heldRoots = this.heldRoots();
-    if (!sources.some((s) => s.state === "live") && heldRoots.length === 0) return { done: true };
+    if (!sources.some((s) => s.state === "live") && heldRoots.length === 0) {
+      this.completes(beganAt);
+      return { done: true };
+    }
     const state = git.refStore.state();
     const reflog = reflogRoots(git, policy.reflogRetentionMs);
     const reflogSeq =
@@ -316,6 +325,7 @@ class GcSlice {
       const cursor: GcCursor = {
         v: 1,
         runId,
+        beganAt,
         networkId,
         phase: "mark-refs",
         version: state.version,
@@ -589,6 +599,7 @@ class GcSlice {
           result.bits,
         );
       case "done": {
+        this.#completed(cursor);
         git.leases.releaseHolder(GC_JOB_ID);
         await deleteRunScratch(git, cursor.runId, cursor.networkId);
         if (result.nextAt === undefined) return { done: true };
@@ -610,9 +621,14 @@ class GcSlice {
   }
 
   async #swappedAlready(cursor: GcCursor): Promise<SliceResult> {
+    this.#completed(cursor);
     this.git.leases.releaseHolder(GC_JOB_ID);
     await deleteRunScratch(this.git, cursor.runId, cursor.networkId);
     return { done: false, cursor: null, runAfterMs: this.policy.retryMs, progress: true };
+  }
+
+  #completed(cursor: GcCursor): void {
+    if (cursor.beganAt !== undefined) this.completes(cursor.beganAt);
   }
 
   #viewUnchanged(cursor: GcCursor): boolean {
@@ -670,6 +686,38 @@ class GcSlice {
 
   #next(cursor: GcCursor): SliceResult {
     return { done: false, cursor: encodeJson(cursor), runAfterMs: 0, progress: true };
+  }
+}
+
+/**
+ * Collection requests due by this time are the current run's to answer (see
+ * `MaintenanceWiring.collectionCompletes`): when the run under way began, or
+ * the run that failed for good began (when it failed, if it saved no start).
+ * Undefined when no run is under way or failed, or the run under way began in
+ * a release that answered requests as a run began.
+ */
+export function collectionCutoff(git: RepoGitStorage): number | undefined {
+  const row = git.context.storage.sql
+    .exec<{ state: string; cursor: ArrayBuffer | null; updated_at: number }>(
+      "SELECT state, cursor, updated_at FROM jobs WHERE job_id = ?",
+      GC_JOB_ID,
+    )
+    .toArray()[0];
+  if (!row) return undefined;
+  const saved = decodeJson<{ readonly v?: unknown; readonly beganAt?: unknown }>(
+    row.cursor && new Uint8Array(row.cursor),
+  );
+  const run = saved?.v === 1;
+  const beganAt = typeof saved?.beganAt === "number" ? saved.beganAt : undefined;
+  switch (row.state) {
+    case "running":
+      return beganAt ?? (run ? undefined : git.context.now());
+    case "queued":
+      return run ? beganAt : undefined;
+    case "failed":
+      return beganAt ?? row.updated_at;
+    default:
+      return undefined;
   }
 }
 

@@ -104,7 +104,7 @@ import {
   type DetachLimits,
 } from "../network/detach.js";
 import {
-  collectionBegins,
+  collectionCompletes,
   collectLater,
   IMPORT_POLICY,
   type ImportDeps,
@@ -4641,7 +4641,7 @@ export class RepoDO extends MigratingDO {
         gc: this.gcHooks,
         roots: () => this.gcRoots(),
         heldRoots: () => this.gcRunRoots(),
-        collectionBegins: () => collectionBegins(this.git),
+        collectionCompletes: (beganAt) => collectionCompletes(this.git, beganAt),
       }),
     } satisfies Partial<Record<JobKind, JobHandler>>;
   }

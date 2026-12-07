@@ -26,7 +26,7 @@ import {
 } from "../src/git/maintenance/schedule.js";
 import { scratchRun } from "../src/git/maintenance/storage.js";
 import { beginDetach } from "../src/network/detach.js";
-import { collectionBegins } from "../src/network/pull-import.js";
+import { collectionCompletes } from "../src/network/pull-import.js";
 import { loadFixture } from "./helpers/fetch-repo.js";
 import { DAY, gcRepo, inState, minus, moveRef, objectsOf } from "./helpers/gc.js";
 import { advance, packStates, runJob, setPolicy, testPolicy } from "./helpers/maintenance.js";
@@ -79,7 +79,7 @@ function slice(stub: Stub, jobId: JobId): Promise<Step> {
         gc: repo.gcHooks,
         roots: () => repo.gcRoots(),
         heldRoots: () => repo.gcRunRoots(),
-        collectionBegins: () => collectionBegins(git),
+        collectionCompletes: (beganAt) => collectionCompletes(git, beganAt),
       });
       await git.jobs.runJob(jobId, handlers[jobId] as never, git.memory, 0);
     } finally {
@@ -1148,7 +1148,8 @@ describe("a collection's snapshot while a detach begins", () => {
         },
       };
     });
-    expect(await slice(stub, "gc")).toMatchObject({ state: "queued", cursor: false });
+    expect(await slice(stub, "gc")).toMatchObject({ state: "queued" });
+    expect(await savedCursor(stub, "gc")).toEqual({ beganAt: expect.any(Number) });
     expect(await networkNow(stub)).toBe(movedTo);
     expect(await scratchUnder(stub, begunIn)).toBe(0);
   });
