@@ -41,6 +41,9 @@ export interface CommittedTransaction {
   readonly updates: readonly RefUpdate[];
 }
 
+const refLimitRefusal = (limit: number): string =>
+  `the repository has reached its limit of ${limit} refs; delete refs to make room`;
+
 /** Why a push is refused when the repository is at its pack-count cap and cannot make room now. */
 export const PACK_CAP_REFUSAL =
   "the repository has too many packs to take this push now; they are being compacted, try the push again later";
@@ -210,6 +213,8 @@ export function pushCommitter(
           };
         case "refused":
           return { ok: false, reason: "refused", message: result.message };
+        case "ref-limit":
+          return { ok: false, reason: "refused", message: refLimitRefusal(result.limit) };
         case "frozen":
           return {
             ok: false,

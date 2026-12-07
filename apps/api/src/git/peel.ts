@@ -1,3 +1,4 @@
+import { MAX_REFS } from "@fyrden/adapters-cloudflare/git";
 import { GitObjectError, type Oid, oidToHex, parseTag } from "@fyrden/git-core";
 
 export interface PeelReader {
@@ -10,6 +11,38 @@ export interface PeelReader {
  * cannot loop (each tag names its target by hash), so this only bounds work.
  */
 export const MAX_TAG_CHAIN = 64;
+
+/**
+ * Object reads (headers and objects) an ls-refs response may make to peel:
+ * two for each ref a repository at its ref limit holds (an annotated tag's
+ * header and body), and one deepest chain. Proposed.
+ */
+export const PEEL_READ_BUDGET = 2 * MAX_REFS + MAX_TAG_CHAIN + 1;
+
+export class PeelBudgetExceeded extends Error {
+  constructor(readonly budget: number) {
+    super(`peeling needs more than ${budget} object reads`);
+    this.name = "PeelBudgetExceeded";
+  }
+}
+
+function budgeted(reader: PeelReader, budget: number): PeelReader {
+  let reads = 0;
+  const spend = () => {
+    if (reads >= budget) throw new PeelBudgetExceeded(budget);
+    reads++;
+  };
+  return {
+    readHeader: (oid) => {
+      spend();
+      return reader.readHeader(oid);
+    },
+    readObject: (oid) => {
+      spend();
+      return reader.readObject(oid);
+    },
+  };
+}
 
 /**
  * What `oid` peels to, as git's `peel_object` (object.c) decides it: an
@@ -41,12 +74,14 @@ export async function peelOid(reader: PeelReader, oid: Oid): Promise<Oid | undef
  * Peeled values for `oids`, keyed by hex; only annotated tags appear.
  * `isCommit` answers from the commit graph, so refs at known commits (almost
  * all of them) never open the reader. `openReader` is called at most once,
- * and only when some oid is not a known commit.
+ * and only when some oid is not a known commit. Throws
+ * {@link PeelBudgetExceeded} rather than read more than `maxReads` objects.
  */
 export async function peelAll(
   oids: readonly Oid[],
   isCommit: (oids: readonly Oid[]) => boolean[],
   openReader: () => Promise<{ reader: PeelReader; close(): void } | undefined>,
+  maxReads: number,
 ): Promise<Map<string, Oid>> {
   const peeled = new Map<string, Oid>();
   const unique = [...new Map(oids.map((oid) => [oidToHex(oid), oid])).values()];
@@ -55,9 +90,10 @@ export async function peelAll(
   if (unknown.length === 0) return peeled;
   const opened = await openReader();
   if (!opened) return peeled;
+  const reader = budgeted(opened.reader, maxReads);
   try {
     for (const oid of unknown) {
-      const target = await peelOid(opened.reader, oid);
+      const target = await peelOid(reader, oid);
       if (target) peeled.set(oidToHex(oid), target);
     }
   } finally {

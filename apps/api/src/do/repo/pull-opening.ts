@@ -37,6 +37,7 @@ export type PullOpened =
         | "same_branches"
         | "no_commits"
         | "already_exists"
+        | "too_many_refs"
         | "busy";
       number?: number;
     };
@@ -53,6 +54,7 @@ export type ForkPullOpened =
         | "head_not_found"
         | "no_commits"
         | "already_exists"
+        | "too_many_refs"
         | "too_expensive"
         | "view_full"
         | "busy";

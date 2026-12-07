@@ -7,7 +7,14 @@ import {
   oidToHex,
 } from "@fyrden/git-core";
 import { describe, expect, it } from "vitest";
-import { MAX_TAG_CHAIN, type PeelReader, peelAll, peelOid } from "../src/git/peel.js";
+import {
+  MAX_TAG_CHAIN,
+  PEEL_READ_BUDGET,
+  PeelBudgetExceeded,
+  type PeelReader,
+  peelAll,
+  peelOid,
+} from "../src/git/peel.js";
 import { requestedProtocolVersion } from "../src/git/protocol.js";
 
 describe("requestedProtocolVersion", () => {
@@ -114,6 +121,7 @@ describe("peelAll", () => {
         opened++;
         return undefined;
       },
+      PEEL_READ_BUDGET,
     );
     expect(peeled.size).toBe(0);
     expect(opened).toBe(0);
@@ -130,7 +138,47 @@ describe("peelAll", () => {
         opened++;
         return { reader, close: () => closed++ };
       },
+      PEEL_READ_BUDGET,
     );
     expect([opened, closed, peeled.size]).toEqual([1, 1, 1]);
+  });
+});
+
+describe("peelAll read budget", () => {
+  async function counted(count: number) {
+    const target = new Uint8Array(20).fill(3) as Oid;
+    const { oids, reader } = await store(
+      Array.from({ length: count }, (_, i) => tagOf(target, "commit", `t${i}`)),
+    );
+    let reads = 0;
+    const counting: PeelReader = {
+      readHeader: (oid) => {
+        reads++;
+        return reader.readHeader(oid);
+      },
+      readObject: (oid) => {
+        reads++;
+        return reader.readObject(oid);
+      },
+    };
+    return { oids, open: async () => ({ reader: counting, close() {} }), reads: () => reads };
+  }
+
+  it("peels within the budget, two reads per annotated tag", async () => {
+    const { oids, open, reads } = await counted(3);
+    const peeled = await peelAll(oids, (list) => list.map(() => false), open, 6);
+    expect([peeled.size, reads()]).toEqual([3, 6]);
+  });
+
+  it("stops at the budget, never reading past it, and says so", async () => {
+    const { oids, open, reads } = await counted(4);
+    await expect(peelAll(oids, (list) => list.map(() => false), open, 7)).rejects.toBeInstanceOf(
+      PeelBudgetExceeded,
+    );
+    expect(reads()).toBe(7);
+  });
+
+  it("allows two reads for each ref a repository at its ref limit can hold, and one deepest chain", () => {
+    expect(PEEL_READ_BUDGET).toBe(2 * 20_000 + MAX_TAG_CHAIN + 1);
   });
 });

@@ -12,6 +12,15 @@ export const LS_REFS_VARIANTS = {
   headAndMa: ["symrefs", "ref-prefix HEAD", "ref-prefix refs/heads/ma"],
   unicode: ["peel", "ref-prefix refs/heads/x"],
   prefixesOverlap: ["ref-prefix refs/", "ref-prefix refs/heads/", "ref-prefix refs/tags/v1"],
+  pulls: ["peel", "ref-prefix refs/pull/"],
+  pullsAndHead: [
+    "symrefs",
+    "peel",
+    "ref-prefix refs/pull/1",
+    "ref-prefix HEAD",
+    "ref-prefix refs/pull/",
+  ],
+  headOnly: ["symrefs", "ref-prefix HEAD"],
   unbornOnly: ["unborn"],
 } as const satisfies Record<string, readonly string[]>;
 
@@ -31,7 +40,7 @@ export interface OracleRepo {
   }[];
   /** `git upload-pack --stateless-rpc` answers to each ls-refs request. */
   readonly lsRefs: Readonly<Record<LsRefsVariant, string>>;
-  /** `git receive-pack --advertise-refs`, protocol v0 and v1. */
+  /** `git receive-pack --advertise-refs` with `receive.hideRefs=refs/pull/`, protocol v0 and v1. */
   readonly receivePackV0: string;
   readonly receivePackV1: string;
 }
@@ -43,6 +52,8 @@ export interface GitOracle {
   readonly uploadPackV2: string;
   readonly full: OracleRepo;
   readonly empty: OracleRepo;
+  /** Only `refs/pull/1/head`, with HEAD unborn. */
+  readonly pullsOnly: OracleRepo;
 }
 
 declare module "vitest" {

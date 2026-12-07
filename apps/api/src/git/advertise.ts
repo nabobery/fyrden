@@ -2,14 +2,15 @@ import { DEFAULT_CACHE_API_CALLS } from "@fyrden/adapters-cloudflare";
 import type { RepoGitStorage } from "@fyrden/adapters-cloudflare/git";
 import {
   type BlockCache,
+  DEFAULT_PUSH_POLICY,
   encodeRefAdvertisement,
   type LsRefsArgs,
   type Oid,
 } from "@fyrden/git-core";
 import { openLiveReader } from "./live-reader.js";
-import { encodeLsRefs, peelCandidates, selectRefs } from "./ls-refs.js";
-import { peelAll } from "./peel.js";
-import { RECEIVE_PACK_CAPABILITIES } from "./protocol.js";
+import { encodeLsRefs, lsRefsScope, peelCandidates, selectRefs } from "./ls-refs.js";
+import { PEEL_READ_BUDGET, PeelBudgetExceeded, peelAll } from "./peel.js";
+import { errPacket, RECEIVE_PACK_CAPABILITIES } from "./protocol.js";
 
 const encoder = new TextEncoder();
 
@@ -23,7 +24,12 @@ export interface AdvertiseDeps {
   readonly git: RepoGitStorage;
   /** The Durable Object's long-lived in-memory block tier. */
   readonly memoryBlocks: BlockCache;
+  /** Most objects one response reads to peel tags; {@link PEEL_READ_BUDGET} by default. */
+  readonly peelReadBudget?: number;
 }
+
+export const PEEL_BUDGET_MESSAGE =
+  "too many annotated tags to peel in one ls-refs request; ask for fewer refs (ref-prefix) or without peel";
 
 async function peeledFor(deps: AdvertiseDeps, oids: readonly Oid[]): Promise<Map<string, Oid>> {
   const { git } = deps;
@@ -37,6 +43,7 @@ async function peeledFor(deps: AdvertiseDeps, oids: readonly Oid[]): Promise<Map
       });
       return reader && { reader, close: () => reader.release() };
     },
+    deps.peelReadBudget ?? PEEL_READ_BUDGET,
   );
 }
 
@@ -57,22 +64,30 @@ export async function lsRefsResponse(
   await lsRefsHooks.beforeSnapshot?.();
   // Security: checked with no await before the refs are read.
   if (granted && !granted()) return null;
-  const snapshot = deps.git.refStore.readRefsSync();
-  const peeled = await peeledFor(deps, peelCandidates(snapshot, args));
+  const { refStore } = deps.git;
+  const include = lsRefsScope(args.refPrefixes, refStore.head());
+  const snapshot = refStore.readRefsSync(include && { include });
+  let peeled: Map<string, Oid>;
+  try {
+    peeled = await peeledFor(deps, peelCandidates(snapshot, args));
+  } catch (error) {
+    if (error instanceof PeelBudgetExceeded) return errPacket(PEEL_BUDGET_MESSAGE);
+    throw error;
+  }
   return encodeLsRefs(snapshot, args, peeled);
 }
 
 /**
  * The receive-pack ref advertisement (v0, or v1 with its `version 1` line),
- * as `git receive-pack --advertise-refs` writes it: refs sorted by name, no
- * HEAD, no peeled lines, and `capabilities^{}` with the zero id when there
- * are no refs.
+ * as `git receive-pack --advertise-refs` writes it with `receive.hideRefs`
+ * set to the refs pushes may not update: refs sorted by name, no HEAD, no
+ * peeled lines, and `capabilities^{}` with the zero id when no ref is shown.
  */
 export function receivePackAdvertisement(
   git: RepoGitStorage,
   version: 0 | 1,
 ): Uint8Array<ArrayBuffer> {
-  const snapshot = git.refStore.readRefsSync();
+  const snapshot = git.refStore.readRefsSync({ exclude: DEFAULT_PUSH_POLICY.hiddenRefPrefixes });
   return encodeRefAdvertisement({
     version,
     capabilities: RECEIVE_PACK_CAPABILITIES,

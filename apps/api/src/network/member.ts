@@ -94,6 +94,7 @@ export async function exportForFork(
   const refs: ExportedRef[] = [...snapshot.refs]
     .filter(([name]) => FORKED_REF_PREFIXES.some((prefix) => name.startsWith(prefix)))
     .map(([name, oid]) => ({ name, oid: new Uint8Array(oid) }));
+  if (refs.length > git.refStore.maxRefs) throw new Error(forkTooManyRefs(git.refStore.maxRefs));
   let leaseId: string | null = null;
   if (packs.length > 0) {
     const grant = git.leases.grant(
@@ -125,6 +126,19 @@ export async function exportForFork(
   }
 }
 
+/**
+ * How the error message of an export refused for holding more branches and
+ * tags than a repository may begins: the network object recognizes it
+ * across RPC.
+ */
+export const FORK_TOO_MANY_REFS = "too_many_refs";
+
+export const isForkTooManyRefs = (message: string): boolean =>
+  message.startsWith(`${FORK_TOO_MANY_REFS}: `);
+
+const forkTooManyRefs = (limit: number): string =>
+  `${FORK_TOO_MANY_REFS}: the repository has more than ${limit} branches and tags, more than a fork may hold`;
+
 /** The commits `oids` name: commits as they are, annotated tags peeled; anything else is left out. */
 async function commitTips(
   git: RepoGitStorage,
@@ -133,24 +147,29 @@ async function commitTips(
 ): Promise<Oid[]> {
   const isCommit = (list: readonly Oid[]) =>
     git.commitGraph.readSync(list, "verified").map((row) => row !== undefined);
-  const peeled = await peelAll(oids, isCommit, async () => {
-    const view = liveView(git);
-    if (view.packs.length === 0) return undefined;
-    const reader = await ObjectReader.open({
-      view,
-      packStore: git.packStore,
-      zlib: createWorkersZlib(),
-      memory: git.memory,
-      blockCache: (
-        await openRequestBlockCache(memoryBlocks, {
-          scope: view.scope,
-          maxCalls: DEFAULT_CACHE_API_CALLS,
-        })
-      ).cache,
-      limits: { deltaBaseCacheBytes: PEEL_DELTA_CACHE_BYTES },
-    });
-    return { reader, close: () => reader.release() };
-  });
+  const peeled = await peelAll(
+    oids,
+    isCommit,
+    async () => {
+      const view = liveView(git);
+      if (view.packs.length === 0) return undefined;
+      const reader = await ObjectReader.open({
+        view,
+        packStore: git.packStore,
+        zlib: createWorkersZlib(),
+        memory: git.memory,
+        blockCache: (
+          await openRequestBlockCache(memoryBlocks, {
+            scope: view.scope,
+            maxCalls: DEFAULT_CACHE_API_CALLS,
+          })
+        ).cache,
+        limits: { deltaBaseCacheBytes: PEEL_DELTA_CACHE_BYTES },
+      });
+      return { reader, close: () => reader.release() };
+    },
+    Number.POSITIVE_INFINITY,
+  );
   const candidates = oids.map((oid) => peeled.get(oidToHex(oid)) ?? oid);
   const known = isCommit(candidates);
   const unique = new Map<string, Oid>();

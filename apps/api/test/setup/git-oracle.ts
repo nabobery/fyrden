@@ -87,7 +87,15 @@ function record(git: Git, dir: string): OracleRepo {
     toHex(
       git(
         dir,
-        ["-c", "receive.advertisePushOptions=true", "receive-pack", "--advertise-refs", "."],
+        [
+          "-c",
+          "receive.advertisePushOptions=true",
+          "-c",
+          "receive.hideRefs=refs/pull/",
+          "receive-pack",
+          "--advertise-refs",
+          ".",
+        ],
         {
           env: { GIT_PROTOCOL: `version=${version}` },
         },
@@ -131,8 +139,10 @@ export default function setup(project: TestProject): () => void {
   const git = gitIn(root);
   const full = join(root, "full");
   const empty = join(root, "empty");
+  const pullsOnly = join(root, "pulls-only");
   git(root, ["init", "-q", "-b", "main", "full"]);
   git(root, ["init", "-q", "-b", "main", "empty"]);
+  git(root, ["init", "-q", "-b", "main", "pulls-only"]);
 
   git(full, ["commit", "-q", "--allow-empty", "-m", "root"]);
   git(full, ["tag", "-a", "v1", "-m", "v1"]);
@@ -148,6 +158,12 @@ export default function setup(project: TestProject): () => void {
   git(full, ["branch", "x\u{FF01}"]);
   git(full, ["branch", "x_y"]);
   git(full, ["checkout", "-q", "main"]);
+  git(full, ["update-ref", "refs/pull/1/head", "feature"]);
+  git(full, ["update-ref", "refs/pull/2/head", "main"]);
+
+  git(pullsOnly, ["commit", "-q", "--allow-empty", "-m", "pull head"]);
+  git(pullsOnly, ["update-ref", "refs/pull/1/head", "HEAD"]);
+  git(pullsOnly, ["update-ref", "-d", "refs/heads/main"]);
 
   const uploadPackV2 = git(full, ["upload-pack", "--advertise-refs", "--stateless-rpc", "."], {
     env: { GIT_PROTOCOL: "version=2" },
@@ -158,6 +174,7 @@ export default function setup(project: TestProject): () => void {
     uploadPackV2: toHex(uploadPackV2),
     full: record(git, full),
     empty: record(git, empty),
+    pullsOnly: record(git, pullsOnly),
   };
   project.provide("gitOracle", oracle);
   return () => rmSync(root, { recursive: true, force: true });
