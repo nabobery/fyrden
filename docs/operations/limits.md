@@ -476,12 +476,14 @@ up to eight of the packs it read and the error. One error log line
 then stop for that repository: commits no longer schedule them, and one
 already queued ends without running. Retiring packs and pruning the reflog
 go on. A collection a pull import asked for is kept until a run of the
-collection begins: while stopped it waits, and a run queued for it that the
-stop ends before it begins leaves it in place, so it is queued again once
-the stop is cleared. A run that began takes the request: if a stop then ends
-that run, the request is gone, and the borrowed packs wait for the next
-collection. The stop lasts until that failed job is queued again
-(`JobQueue.restart`); no API does that in this version. A job queued before
+collection that began after the request fell due completes: while stopped it
+waits, and a run that the stop ends, before or after it began, leaves it in
+place, so it is queued again once the stop is cleared. A request made while
+a run is under way is kept for a later run. A collection that fails for good
+is queued again only for a request that fell due after its last run began;
+one due before then waits for the next collection, which a later request or
+a non-fast-forward commit queues. The stop lasts until that
+failed job is queued again (`JobQueue.restart`); no API does that in this version. A job queued before
 the stop gives up its saved run. A release from before the stop ignores it,
 and clears it when it requeues the failed job: a commit requeues a failed
 repack or reachability check, a non-fast-forward commit a failed collection.
