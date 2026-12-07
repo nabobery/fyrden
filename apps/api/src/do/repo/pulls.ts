@@ -623,7 +623,7 @@ export class RepoPulls {
     | { ok: false; code: "version-conflict" }
     | { ok: false; code: "frozen" }
     | { ok: false; code: "already_exists"; number: number }
-    | { ok: false; code: "access_lost" } {
+    | { ok: false; code: "access_lost" | "too_many_refs" } {
     const existing = this.openBetween(input.headRef, input.baseRef, input.headRepoId ?? null);
     if (existing !== undefined) return { ok: false, code: "already_exists", number: existing };
     const { storage } = this.deps.git.context;
@@ -682,6 +682,7 @@ export class RepoPulls {
     if (result.reason === "version-conflict") return { ok: false, code: "version-conflict" };
     if (result.reason === "frozen") return { ok: false, code: "frozen" };
     if (result.reason === "refused") return { ok: false, code: "access_lost" };
+    if (result.reason === "ref-limit") return { ok: false, code: "too_many_refs" };
     throw new Error(`opening pull request ${number} failed: ${result.reason}`);
   }
 
@@ -700,7 +701,10 @@ export class RepoPulls {
     | { ok: false; code: "version-conflict" }
     | { ok: false; code: "frozen" }
     | { ok: false; code: "already_exists"; number: number }
-    | { ok: false; code: Exclude<PullChangeFailure, "already_exists"> | "access_lost" } {
+    | {
+        ok: false;
+        code: Exclude<PullChangeFailure, "already_exists"> | "access_lost" | "too_many_refs";
+      } {
     const current = this.get(number);
     if (!current) return { ok: false, code: "not_found" };
     const actions = plannedActions(current, patch);
@@ -758,6 +762,7 @@ export class RepoPulls {
       // Nothing else can move the ref meanwhile: the read and the commit run without an await.
       if (!result.ok) {
         if (result.reason === "frozen") return { ok: false, code: "frozen" };
+        if (result.reason === "ref-limit") return { ok: false, code: "too_many_refs" };
         return result.reason === "refused"
           ? { ok: false, code: "access_lost" }
           : { ok: false, code: "version-conflict" };

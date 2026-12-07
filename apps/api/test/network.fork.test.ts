@@ -8,10 +8,11 @@ import { runInDurableObject } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
 import { uniqueId } from "@fyrden/testing";
 import { beforeAll, describe, expect, inject, it } from "vitest";
+import { forkRepository } from "../src/network/fork.js";
 import { resolveRepo } from "../src/repos/directory.js";
 import { loadFixture } from "./helpers/fetch-repo.js";
 import { createRepo, ORIGIN } from "./helpers/git-http.js";
-import { cloneObjects, fork, handleOf, inNetwork, type Owner } from "./helpers/network.js";
+import { cloneObjects, entryOf, fork, handleOf, inNetwork, type Owner } from "./helpers/network.js";
 import { principalWithToken, scopedToken } from "./helpers/principals.js";
 import { inRepo } from "./helpers/repo-git.js";
 
@@ -121,6 +122,80 @@ describe("fork creation", () => {
     expect(seen.every((id) => id === undefined)).toBe(true);
     const entry = await resolveRepo(env, handleOf(owner), name, { consistency: "primary" });
     expect(entry?.id).toBe(repo.id);
+  });
+
+  it("refuses a parent with more branches and tags than a repository may hold, before making the fork", async () => {
+    const parent = await createRepo(owner.principalId);
+    await loadFixture(parent.stub, fixtures.split);
+    const networkId = await inRepo(parent.stub, ({ git }) => git.networkId());
+    await inRepo(parent.stub, ({ git }) => {
+      git.refStore.maxRefs = fixtures.split.refs.length - 1;
+    });
+    const name = uniqueId("fork");
+    const result = await forkRepository(env, {
+      parent: await entryOf(owner, parent),
+      ownerId: owner.principalId,
+      ownerHandle: handleOf(owner),
+      name,
+      maxRepos: Number.MAX_SAFE_INTEGER,
+    });
+    expect(result).toMatchObject({ ok: false, status: 422, code: "too_many_refs" });
+    expect(
+      await resolveRepo(env, handleOf(owner), name, { consistency: "primary" }),
+    ).toBeUndefined();
+    const members = await inNetwork(networkId, (n) => n.registry.members().map((m) => m.repoId));
+    expect(members).toEqual([parent.id]);
+    const leased = await inRepo(
+      parent.stub,
+      ({ git }) => git.context.storage.sql.exec("SELECT count(*) AS n FROM leases").one().n,
+    );
+    expect(leased).toBe(0);
+  });
+
+  it("refuses, before making the fork, an export larger than the fork may hold", async () => {
+    const parent = await createRepo(owner.principalId);
+    await loadFixture(parent.stub, fixtures.split);
+    const networkId = await inRepo(parent.stub, ({ git }) => git.networkId());
+    const name = uniqueId("fork");
+    const result = await forkRepository(
+      env,
+      {
+        parent: await entryOf(owner, parent),
+        ownerId: owner.principalId,
+        ownerHandle: handleOf(owner),
+        name,
+        maxRepos: Number.MAX_SAFE_INTEGER,
+      },
+      { maxRefs: fixtures.split.refs.length - 1 },
+    );
+    expect(result).toMatchObject({ ok: false, status: 422, code: "too_many_refs" });
+    expect(
+      await resolveRepo(env, handleOf(owner), name, { consistency: "primary" }),
+    ).toBeUndefined();
+    const members = await inNetwork(networkId, (n) => n.registry.members().map((m) => m.repoId));
+    expect(members).toEqual([parent.id]);
+  });
+
+  it("answers 422 when a network object reports the parent's refusal as a failed export", async () => {
+    const parent = await createRepo(owner.principalId);
+    const network = {
+      beginFork: async () => ({
+        ok: false,
+        code: "export_failed",
+        error: "too_many_refs: the repository has more than 3 branches and tags",
+      }),
+    };
+    const result = await forkRepository(
+      { ...env, NETWORK: { getByName: () => network } } as unknown as Env,
+      {
+        parent: await entryOf(owner, parent),
+        ownerId: owner.principalId,
+        ownerHandle: handleOf(owner),
+        name: uniqueId("fork"),
+        maxRepos: Number.MAX_SAFE_INTEGER,
+      },
+    );
+    expect(result).toMatchObject({ ok: false, status: 422, code: "too_many_refs" });
   });
 
   // Each call to the fork's object copies pages from the parent within a

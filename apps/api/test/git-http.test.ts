@@ -1,7 +1,9 @@
 import { env } from "cloudflare:workers";
 import { gzipSync } from "node:zlib";
+import { createClockBlockCache } from "@fyrden/adapters-cloudflare";
 import { uniqueId } from "@fyrden/testing";
 import { beforeAll, describe, expect, inject, it } from "vitest";
+import { lsRefsResponse } from "../src/git/advertise.js";
 import { AGENT, V2_ONLY_MESSAGE } from "../src/git/protocol.js";
 import { basic, createRepo, gitFetch, loadOracleRepo, type TestRepo } from "./helpers/git-http.js";
 import {
@@ -13,6 +15,7 @@ import {
   toHex,
 } from "./helpers/git-oracle.js";
 import { principalWithToken } from "./helpers/principals.js";
+import { inRepo } from "./helpers/repo-git.js";
 
 const oracle = inject("gitOracle");
 
@@ -59,6 +62,7 @@ let owner: { principalId: string; token: string };
 let other: { principalId: string; token: string };
 let full: TestRepo;
 let empty: TestRepo;
+let pullsOnly: TestRepo;
 let path: (repo: TestRepo, suffix: string) => string;
 
 beforeAll(async () => {
@@ -68,7 +72,9 @@ beforeAll(async () => {
   path = (repo, suffix) => `/${handle}/${repo.name}.git${suffix}`;
   full = await createRepo(owner.principalId);
   empty = await createRepo(owner.principalId);
+  pullsOnly = await createRepo(owner.principalId);
   await loadOracleRepo(full.stub, oracle.full);
+  await loadOracleRepo(pullsOnly.stub, oracle.pullsOnly);
 });
 
 const auth = () => ({ Authorization: basic(owner.token) });
@@ -261,15 +267,19 @@ describe("info/refs", () => {
   it.each([
     ["empty", () => empty, () => oracle.empty],
     ["with refs", () => full, () => oracle.full],
-  ])("advertises receive-pack refs as git does (%s)", async (_, repo, git) => {
-    const v0 = withOurAgent(pktLines(fromHex(git().receivePackV0)));
-    const v1 = withOurAgent(pktLines(fromHex(git().receivePackV1)));
-    expect(v1[0]).toBe("version 1\n");
-    expect(await receive(repo())).toEqual([...preamble, ...v0]);
-    expect(await receive(repo(), "version=1")).toEqual([...preamble, ...v1]);
-    // Protocol v2 has no push: git falls back to v0, and so does Fyrden.
-    expect(await receive(repo(), "version=2")).toEqual([...preamble, ...v0]);
-  });
+    ["only pull request refs", () => pullsOnly, () => oracle.pullsOnly],
+  ])(
+    "advertises receive-pack refs as git does, pull request refs hidden (%s)",
+    async (_, repo, git) => {
+      const v0 = withOurAgent(pktLines(fromHex(git().receivePackV0)));
+      const v1 = withOurAgent(pktLines(fromHex(git().receivePackV1)));
+      expect(v1[0]).toBe("version 1\n");
+      expect(await receive(repo())).toEqual([...preamble, ...v0]);
+      expect(await receive(repo(), "version=1")).toEqual([...preamble, ...v1]);
+      // Protocol v2 has no push: git falls back to v0, and so does Fyrden.
+      expect(await receive(repo(), "version=2")).toEqual([...preamble, ...v0]);
+    },
+  );
 });
 
 describe("upload-pack ls-refs", () => {
@@ -277,6 +287,7 @@ describe("upload-pack ls-refs", () => {
   const repos: [string, () => TestRepo, () => OracleRepo][] = [
     ["with refs", () => full, () => oracle.full],
     ["empty", () => empty, () => oracle.empty],
+    ["only pull request refs", () => pullsOnly, () => oracle.pullsOnly],
   ];
 
   for (const [label, repo, git] of repos) {
@@ -295,6 +306,49 @@ describe("upload-pack ls-refs", () => {
     const lines = pktLines(await bytesOf(await lsRefs(full, ["peel", "ref-prefix refs/tags/"])));
     expect(lines.filter((l) => l.includes(" peeled:"))).toHaveLength(4);
     expect(lines.find((l) => l.includes("refs/tags/light"))).not.toContain("peeled:");
+  });
+
+  const listed = (
+    repo: TestRepo,
+    refPrefixes: Uint8Array[],
+    options: { peel?: boolean; peelReadBudget?: number } = {},
+  ) =>
+    inRepo(repo.stub, async ({ git }) =>
+      pktLines(
+        (await lsRefsResponse(
+          {
+            git,
+            memoryBlocks: createClockBlockCache(),
+            ...(options.peelReadBudget !== undefined && { peelReadBudget: options.peelReadBudget }),
+          },
+          { peel: options.peel ?? false, symrefs: false, unborn: false, refPrefixes },
+        )) as Uint8Array,
+      ),
+    );
+  const encode = (text: string) => new TextEncoder().encode(text);
+
+  it("answers an ERR instead of peeling past its read budget", async () => {
+    const lines = await listed(full, [encode("refs/tags/")], { peel: true, peelReadBudget: 3 });
+    expect(lines).toEqual([
+      "ERR too many annotated tags to peel in one ls-refs request; ask for fewer refs (ref-prefix) or without peel\n",
+    ]);
+    const plain = await listed(full, [encode("refs/tags/")], { peelReadBudget: 0 });
+    expect(plain.filter((l) => l.includes("refs/tags/"))).toHaveLength(5);
+  });
+
+  it("matches a prefix that ends inside a UTF-8 character by bytes, as git does", async () => {
+    const cut = encode("refs/heads/x\u{1F600}").subarray(0, "refs/heads/x".length + 1);
+    const lines = await listed(full, [cut]);
+    expect(lines).toEqual([
+      `${oracle.full.refs.find((r) => r.name === "refs/heads/x\u{1F600}")?.oid} refs/heads/x\u{1F600}\n`,
+      "0000",
+    ]);
+  });
+
+  it("lists every matching ref however many prefixes are sent", async () => {
+    const prefixes = Array.from({ length: 200 }, (_, i) => encode(`refs/heads/none${i}`));
+    const lines = await listed(full, [...prefixes, encode("refs/pull/")]);
+    expect(lines.filter((l) => l.includes(" refs/pull/"))).toHaveLength(2);
   });
 
   it("accepts a gzip-compressed request, as git sends above 1,024 bytes", async () => {

@@ -159,7 +159,9 @@ the network makes again for it.
   webhooks, the web UI) is JSON.
 - **A ref named twice** in one push is refused.
 - **Hidden refs:** `refs/pull/` is managed by Fyrden; pushes cannot create,
-  update or delete refs there.
+  update or delete refs there, and the push ref advertisement leaves them out
+  (as git's `receive.hideRefs` does). Fetches and `git ls-remote` still list
+  them.
 - **The default branch** cannot be deleted by a push.
 - **Branches** (`refs/heads/...`) must point to commits.
 - **Object checks** are git's `fsck` checks with git's own severities, on
@@ -191,6 +193,48 @@ the network makes again for it.
 - **Compare-and-swap:** a ref whose current value is not the one the client
   expected (for example `--force-with-lease`) fails with git's reason.
 
+### Ref limit
+
+A ref commit may not add refs past **20,000 refs** in the repository
+(Proposed; not measured on a deployment): branches, tags, pull request refs
+(`refs/pull/<n>/head`) and any other ref; HEAD is not counted. The limit
+checks growth only: every ref commit that adds more refs than it deletes
+checks it in the same transaction as the ref change, whoever makes it:
+
+- A push that would add refs past the limit gets
+  `ng <ref> the repository has reached its limit of 20000 refs; delete refs to make room`
+  for each ref it would add (all of them with `--atomic`); its other refs are
+  updated as usual. An import's refs count the same way.
+- Opening a pull request, which adds its ref, is refused with 422
+  `too_many_refs`.
+- Forking a repository with more branches and tags than the limit is refused
+  with 422 `too_many_refs` before the parent leases packs or peels tags for
+  it and before the fork is made.
+- Updating and deleting refs is never refused by the limit, nor is a commit
+  that adds no more refs than it deletes (a rename), so a repository already
+  over the limit (one from before it, or after a deployment lowers it) keeps
+  working, and the push advertisement lists every ref but the hidden ones, so
+  a client sees what it can delete. That holds while the advertisement fits
+  in one answer from the repository object (32 MiB serialized, a
+  [Workers RPC limit](https://developers.cloudflare.com/workers/runtime-apis/rpc/#limitations)):
+  a repository with a larger listing fails push discovery, and with no API
+  operation to delete refs, it cannot shed refs by push until that is fixed.
+
+Pull request refs are never deleted and cannot be pushed, so a repository's
+pull requests use up the limit over time; deleting branches and tags makes
+room only while pull request refs are fewer than the limit. A repository
+whose pull request refs alone reach it can open no more pull requests.
+
+Why this value: every advertisement and ls-refs response holds all the refs it
+lists in the repository object's memory and goes back to the Worker as one
+RPC result. A ref line is at most about 1,120 bytes (a 1,024-byte name, the id
+and a peeled value), so 20,000 refs is at most about 22 MB, inside Workers
+RPC's 32 MiB serialized limit
+([verified 2026-12-07](https://developers.cloudflare.com/workers/runtime-apis/rpc/#limitations))
+and the 128 MB an isolate may use
+([platform limit](https://developers.cloudflare.com/workers/platform/limits/#memory)).
+Typical names (about 30 bytes) make that about 1.5 MB.
+
 ## Fetch and clone
 
 - **Protocol v2 only** for fetch and clone (git 2.26 or later, the default
@@ -204,6 +248,13 @@ the network makes again for it.
   not served.
 - **Request size:** a fetch request (the wants and haves) may be at most
   16 MiB after decompression, with at most 100,000 wants and 100,000 haves.
+- **ls-refs** reads only the refs its `ref-prefix` arguments can list. It
+  reads every ref for more than 64 prefixes (Proposed), or a prefix that ends inside a
+  UTF-8 character (git matches prefixes as bytes). Peeling annotated tags (`peel`, which
+  `git fetch` and `git ls-remote` ask for) reads at most 40,065 objects a
+  request (Proposed: two for each of 20,000 annotated tags, and one deepest
+  chain of 64 tags); a request that needs more is answered with an `ERR`
+  asking for fewer refs or no `peel`.
 
 ### Free and Paid serving
 

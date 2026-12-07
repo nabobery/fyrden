@@ -1749,7 +1749,12 @@ export class RepoDO extends MigratingDO {
     | { ok: false; code: "already_exists"; number: number }
     | {
         ok: false;
-        code: Exclude<PullChangeFailure, "already_exists"> | PullChangeRefusal | "busy" | "stale";
+        code:
+          | Exclude<PullChangeFailure, "already_exists">
+          | PullChangeRefusal
+          | "busy"
+          | "stale"
+          | "too_many_refs";
       }
   > {
     return this.#pullChange(
@@ -3770,8 +3775,10 @@ export class RepoDO extends MigratingDO {
   }
 
   /** The receive-pack ref advertisement (protocol v0, or v1 with its version line). */
-  receivePackAdvertisement(version: 0 | 1): Uint8Array {
-    return receivePackAdvertisement(this.git, version);
+  receivePackAdvertisement(version: 0 | 1): Promise<Uint8Array> {
+    return this.#measured("receivePackAdvertisement", () =>
+      receivePackAdvertisement(this.git, version),
+    );
   }
 
   /**

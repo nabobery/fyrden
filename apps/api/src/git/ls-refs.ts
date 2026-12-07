@@ -9,6 +9,9 @@ import {
 import { concatBytes } from "./protocol.js";
 
 const encoder = new TextEncoder();
+const strictDecoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
+const MAX_SCOPED_PREFIXES = 64;
 
 function startsWith(name: Uint8Array, prefix: Uint8Array): boolean {
   if (prefix.length > name.length) return false;
@@ -52,6 +55,30 @@ export function selectRefs(snapshot: RefSnapshot, prefixes: readonly Uint8Array[
 export function headMatches(prefixes: readonly Uint8Array[]): boolean {
   const head = encoder.encode("HEAD");
   return prefixes.length === 0 || prefixes.some((p) => startsWith(head, p));
+}
+
+/**
+ * The names an ls-refs request can list, as prefixes for the ref store to
+ * read (HEAD's target among them when HEAD is asked for); undefined reads
+ * every ref. Narrowing is only a saving: the response still filters by the
+ * request's byte prefixes, so a prefix that is not whole UTF-8 (git
+ * compares bytes) or too many prefixes read everything.
+ */
+export function lsRefsScope(
+  prefixes: readonly Uint8Array[],
+  head: string | null,
+): string[] | undefined {
+  if (prefixes.length === 0 || prefixes.length > MAX_SCOPED_PREFIXES) return undefined;
+  const include: string[] = [];
+  for (const prefix of prefixes) {
+    try {
+      include.push(strictDecoder.decode(prefix));
+    } catch {
+      return undefined;
+    }
+  }
+  if (head !== null && headMatches(prefixes)) include.push(head);
+  return include;
 }
 
 /** Oids an ls-refs response needs peeled: every listed oid, when the client asked for `peel`. */

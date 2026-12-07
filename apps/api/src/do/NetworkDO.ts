@@ -9,6 +9,7 @@ import { createIdFactory, secureRandomBytes } from "@fyrden/domain";
 import { jobPolicy } from "../invocation-calls.js";
 import { deletionHandler } from "../network/deletion.js";
 import { fenced, joinExpiresAt, networkGcHandler, reapJoining, wakeGc } from "../network/gc.js";
+import { isForkTooManyRefs } from "../network/member.js";
 import { type GcState, type Member, NetworkRegistry } from "../network/registry.js";
 import {
   NETWORK_DEFAULTS,
@@ -159,10 +160,11 @@ export class NetworkDO extends MigratingDO {
       exported = await parent.exportForFork(`fork:${input.forkRepoId}`, FORK_EXPORT_LEASE_MS);
     } catch (error) {
       this.#abandon(input.forkRepoId);
+      const message = error instanceof Error ? error.message : String(error);
       return {
         ok: false,
-        code: "export_failed",
-        error: error instanceof Error ? error.message : String(error),
+        code: isForkTooManyRefs(message) ? "too_many_refs" : "export_failed",
+        error: message,
       };
     }
     await this.hooks.beforeForkShare?.(input.forkRepoId);

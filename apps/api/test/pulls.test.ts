@@ -8,7 +8,8 @@ import { uniqueId } from "@fyrden/testing";
 import { beforeEach, describe, expect, inject, it } from "vitest";
 import { createApp } from "../src/app.js";
 import { api, json, user, type Who } from "./helpers/api.js";
-import { basic, gitFetch } from "./helpers/git-http.js";
+import { fetchBody, packObjects, parseFetchResponse, throughWorker } from "./helpers/fetch-repo.js";
+import { basic, gitFetch, ORIGIN } from "./helpers/git-http.js";
 import { scopedToken } from "./helpers/principals.js";
 import { type PushTarget, postPush } from "./helpers/push.js";
 import { pushBody, ZERO } from "./helpers/push-fixtures.js";
@@ -146,6 +147,33 @@ describe("opening a pull request", () => {
     expect(await listedRefs.text()).toContain(`${fx.c2} refs/pull/1/head`);
     const pushed = await push([{ old: fx.c2, new: fx.c1, ref: "refs/pull/1/head" }], fx.packEmpty);
     expect(pushed.report.join("")).toMatch(/ng refs\/pull\/1\/head/);
+  });
+
+  it("serves a fetch of refs/pull/<n>/head after its head branch is deleted", async () => {
+    expect((await open(owner, { head: "feature", base: "main" })).status).toBe(201);
+    const deleted = await push(
+      [{ old: fx.c2, new: ZERO, ref: "refs/heads/feature" }],
+      fx.packEmpty,
+    );
+    expect(deleted.report).toContain("ok refs/heads/feature\n");
+    const request = new Request(`${ORIGIN}/${owner.handle}/${repo.name}.git/git-upload-pack`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/x-git-upload-pack-request",
+        "Git-Protocol": "version=2",
+        Authorization: basic(await scopedToken(owner.principalId, [], "git")),
+      },
+      body: fetchBody([`want ${fx.c2}`, "ofs-delta", "no-progress", "done"]),
+    });
+    let fetched: { error?: string; objects?: string[] } = {};
+    await throughWorker(request, { plan: undefined }, async (response) => {
+      const parsed = parseFetchResponse(new Uint8Array(await response.arrayBuffer()));
+      fetched = parsed.error
+        ? { error: parsed.error }
+        : { objects: parsed.pack ? (await packObjects(parsed.pack)).oids : [] };
+    });
+    expect(fetched.error).toBeUndefined();
+    expect(fetched.objects).toContain(fx.c2);
   });
 
   it("numbers pull requests in order and refuses a second one between the same branches", async () => {

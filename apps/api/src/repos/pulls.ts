@@ -107,6 +107,12 @@ export function failure(entry: RepoEntry, code: string, number?: number): Operat
         "view_full",
         "The base repository borrows as many packs from its fork network as it can hold, and they are too large to merge.",
       );
+    case "too_many_refs":
+      return new OperationError(
+        422,
+        "too_many_refs",
+        "The repository holds as many refs as it may; delete branches or tags to make room.",
+      );
     case "no_commits":
       return new OperationError(
         422,

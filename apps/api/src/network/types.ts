@@ -78,6 +78,7 @@ export type NetworkFailure = {
     | "export_failed"
     | "not_found"
     | "bad_state"
-    | "too_large";
+    | "too_large"
+    | "too_many_refs";
   readonly error: string;
 };
