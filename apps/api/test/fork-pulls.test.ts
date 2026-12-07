@@ -1145,6 +1145,30 @@ describe("the base's collection after imports", () => {
     expect(await gc()).toBe("queued");
   });
 
+  it("queues a collection again for a request due before an earlier release's run failed", async () => {
+    const stub = env.REPO.getByName(base.id);
+    await open(contributor, `${contributor.handle}:main`);
+    // That release's run saved no start: it took the requests due as it began, so any left
+    // were made after, and it answered none of them.
+    await inRepo(stub, (r: RepoDO) => {
+      const now = r.git.context.now();
+      r.git.context.storage.sql.exec(
+        `INSERT INTO jobs (job_id, kind, state, cursor, next_run_at, last_error, created_at,
+           updated_at)
+         VALUES ('gc', 'gc', 'failed', ?, ?, 'garbage collection gave up', ?, ?)
+         ON CONFLICT (job_id) DO UPDATE SET state = 'failed', cursor = excluded.cursor,
+           last_error = excluded.last_error, updated_at = excluded.updated_at`,
+        new TextEncoder().encode(JSON.stringify({ v: 1, runId: "earlier" })).buffer,
+        now,
+        now - 1,
+        now - 1,
+      );
+      r.git.context.storage.sql.exec("UPDATE collect_requests SET due_at = ?", now - 5);
+    });
+    await runImports(stub);
+    expect(await inRepo(stub, (r: RepoDO) => r.git.jobs.get("gc")?.state)).toBe("queued");
+  });
+
   it("is kept while the base's maintenance is stopped, and becomes a run once it is cleared", async () => {
     const stub = env.REPO.getByName(base.id);
     await open(contributor, `${contributor.handle}:main`);

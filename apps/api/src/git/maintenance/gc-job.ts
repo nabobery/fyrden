@@ -693,8 +693,8 @@ class GcSlice {
  * Collection requests due by this time are the current run's to answer (see
  * `MaintenanceWiring.collectionCompletes`): when the run under way began, or
  * the run that failed for good began (when it failed, if it saved no start).
- * Undefined when no run is under way or failed, or the run under way began in
- * a release that answered requests as a run began.
+ * Undefined when no run is under way or failed, or the run under way or failed
+ * began in a release that answered requests as a run began.
  */
 export function collectionCutoff(git: RepoGitStorage): number | undefined {
   const row = git.context.storage.sql
@@ -715,7 +715,7 @@ export function collectionCutoff(git: RepoGitStorage): number | undefined {
     case "queued":
       return run ? beganAt : undefined;
     case "failed":
-      return beganAt ?? row.updated_at;
+      return beganAt ?? (run ? undefined : row.updated_at);
     default:
       return undefined;
   }
