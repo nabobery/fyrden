@@ -37,6 +37,19 @@ export {
   startBlame,
 } from "./blame/walk.js";
 export {
+  type Bundle,
+  BundleError,
+  type BundleErrorCode,
+  type BundleHeader,
+  type BundlePrerequisite,
+  type BundleReference,
+  type BundleVersion,
+  encodeBundleHeader,
+  missingPrerequisites,
+  readBundle,
+  writeBundle,
+} from "./bundle/bundle.js";
+export {
   DEFAULT_FETCH_CLIENT_LIMITS,
   FetchClientError,
   type FetchClientErrorCode,
