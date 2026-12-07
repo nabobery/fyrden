@@ -50,8 +50,15 @@ function deployDeps(runner: WranglerRunner, overrides: Partial<DeployDeps> = {})
   };
 }
 
-function apiHealth(status: 200 | 503 | 429, release?: unknown): Record<string, unknown> {
-  const named = release === undefined ? {} : { release };
+function apiHealth(
+  status: 200 | 503 | 429,
+  release?: unknown,
+  versionId?: unknown,
+): Record<string, unknown> {
+  const named = {
+    ...(release !== undefined && { release }),
+    ...(versionId !== undefined && { versionId }),
+  };
   if (status === 429)
     return { ok: false, error: "rate_limited", ...named, readModel: { protocol: 2 } };
   const check = { ok: status === 200, ms: 3 };
@@ -322,8 +329,16 @@ describe("fyrden upgrade", () => {
     ["a fractional release", 200, apiHealth(200, 1.5), {}],
     ["a negative release", 200, apiHealth(200, -1), {}],
     ["a release as text", 200, apiHealth(200, "1"), {}],
+    ["release 0 named outright", 200, apiHealth(200, 0), {}],
     ["a cached answer", 200, apiHealth(200, 1), { "cf-cache-status": "HIT" }],
     ["a stale cached answer", 200, apiHealth(200, 1), { "cf-cache-status": "STALE" }],
+    ["an answer another cache stored", 200, apiHealth(200, 1), { age: "42" }],
+    [
+      "an answer another cache stored, even passed through Cloudflare's",
+      200,
+      apiHealth(200, 1),
+      { "cf-cache-status": "DYNAMIC", age: "0" },
+    ],
   ])("refuses %s", async (_, status, body, headers) => {
     const fake = await deployed();
     const { d, prepared } = upgradeDeps(fake, healthz(status, body, headers).fetcher);
@@ -339,12 +354,122 @@ describe("fyrden upgrade", () => {
     await expect(upgrade(d)).resolves.toMatchObject({ deployed: 1 });
   });
 
+  const liveId = (fake: ReturnType<typeof fakeWrangler>) => fake.state.apiVersions.at(-1)?.id;
+
+  it.each([false, true])(
+    "refuses while /healthz answers from another version than the live one (check %s)",
+    async (check) => {
+      await setRelease("export const FYRDEN_RELEASE = 3;\n");
+      const fake = await deployed();
+      const other = "11111111-2222-4333-8444-555555555555";
+      const { d, prepared } = upgradeDeps(fake, healthz(200, apiHealth(200, 2, other)).fetcher, {
+        check,
+      });
+      const refusal = upgrade(d);
+      await expect(refusal).rejects.toThrow(UpgradeRefused);
+      await expect(refusal).rejects.toThrow(
+        new RegExp(`${other}.*${liveId(fake)}.*every location.*wait.*rerun.*--url.*account`, "s"),
+      );
+      expect(prepared()).toBe(0);
+      expect(commands(fake)).toEqual(["whoami --json", "deployments status"]);
+      expect(fake.state.migrated).toEqual([]);
+    },
+  );
+
+  it("refuses a version mismatch before judging the release order", async () => {
+    await setRelease("export const FYRDEN_RELEASE = 5;\n");
+    const fake = await deployed();
+    const other = "11111111-2222-4333-8444-555555555555";
+    const { d } = upgradeDeps(fake, healthz(200, apiHealth(200, 3, other)).fetcher);
+    await expect(upgrade(d)).rejects.toThrow(/every location/);
+  });
+
+  it.each([200, 503, 429] as const)(
+    "upgrades when a %i answer names the live version",
+    async (status) => {
+      await setRelease("export const FYRDEN_RELEASE = 5;\n");
+      const fake = await deployed();
+      const health = healthz(status, apiHealth(status, 4, liveId(fake)));
+      const { d } = upgradeDeps(fake, health.fetcher);
+      await expect(upgrade(d)).resolves.toMatchObject({ deployed: 4, target: 5 });
+      expect(fake.state.migrated).toEqual(["fyrden-directory", "fyrden-org"]);
+    },
+  );
+
+  it("matches the live version written in capitals", async () => {
+    const fake = await deployed();
+    expect(liveId(fake)).toMatch(/[a-f]/);
+    const health = healthz(200, apiHealth(200, 1, liveId(fake)?.toUpperCase()));
+    const { d } = upgradeDeps(fake, health.fetcher, { check: true });
+    await expect(upgrade(d)).resolves.toMatchObject({ deployed: 1 });
+  });
+
+  it("accepts a report from before versions were named, without matching them", async () => {
+    await setRelease("export const FYRDEN_RELEASE = 5;\n");
+    const fake = await deployed();
+    const { d } = upgradeDeps(fake, healthz(200, apiHealth(200, 4)).fetcher);
+    await expect(upgrade(d)).resolves.toMatchObject({ deployed: 4, target: 5 });
+  });
+
+  it.each([200, 503, 429] as const)(
+    "refuses a %i answer naming its version but no release",
+    async (status) => {
+      const fake = await deployed();
+      const { release: _, ...body } = apiHealth(status, 1, liveId(fake));
+      const { d, prepared } = upgradeDeps(fake, healthz(status, body).fetcher, { check: true });
+      await expect(upgrade(d)).rejects.toThrow(/without fyrden-api's health report/);
+      expect(prepared()).toBe(0);
+    },
+  );
+
+  it("refuses a report naming its version and release 0, which only reports before releases mean", async () => {
+    const fake = await deployed();
+    const { d, prepared } = upgradeDeps(
+      fake,
+      healthz(200, apiHealth(200, 0, liveId(fake))).fetcher,
+    );
+    await expect(upgrade(d)).rejects.toThrow(/names release 0: not a release/);
+    expect(prepared()).toBe(0);
+  });
+
+  it("does not take a report naming its version but no release or read model for a legacy one", async () => {
+    const fake = await deployed();
+    const { release: _, readModel: __, ...body } = apiHealth(200, 1, liveId(fake));
+    const { d } = upgradeDeps(fake, healthz(200, body).fetcher);
+    const refusal = upgrade(d);
+    await expect(refusal).rejects.toThrow(/without fyrden-api's health report/);
+    await expect(refusal).rejects.not.toThrow(/before 2026-11-01/);
+  });
+
+  it.each([
+    ["null", null],
+    ["empty", ""],
+    ["a number", 42],
+    ["not a version id", "ver-1"],
+    ["a version id with spaces around it", " 00000000-0000-4000-8000-000000000001 "],
+  ])("refuses a version id that is %s, before preparing", async (_, versionId) => {
+    const fake = await deployed();
+    const { d, prepared } = upgradeDeps(fake, healthz(200, apiHealth(200, 1, versionId)).fetcher);
+    await expect(upgrade(d)).rejects.toThrow(/names version .*not a Worker version id/);
+    expect(prepared()).toBe(0);
+    expect(fake.state.migrated).toEqual([]);
+  });
+
   it("refuses while two versions share fyrden-api's traffic", async () => {
     const fake = await deployed();
     await deploy(deployDeps(fake.runner));
     fake.state.deploymentsStatus = "split";
     const { d, prepared } = upgradeDeps(fake, healthz(200, apiHealth(200, 0)).fetcher);
     await expect(upgrade(d)).rejects.toThrow(/2 versions/);
+    expect(prepared()).toBe(0);
+  });
+
+  it("refuses while a second version stays in the deployment at 0%", async () => {
+    const fake = await deployed();
+    await deploy(deployDeps(fake.runner));
+    fake.state.deploymentsStatus = "idle";
+    const { d, prepared } = upgradeDeps(fake, healthz(200, apiHealth(200, 0)).fetcher);
+    await expect(upgrade(d)).rejects.toThrow(/2 versions are in fyrden-api's deployment/);
     expect(prepared()).toBe(0);
   });
 

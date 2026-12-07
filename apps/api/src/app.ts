@@ -49,19 +49,21 @@ export function createApp() {
     // `fyrden upgrade` decides from this answer, so no cache may hand it an older one.
     c.header("Cache-Control", "no-store");
     // The versions served need no check: a deploy or upgrade reads them here even when the
-    // checks are limited. Not part of the RPC report, so fyrden-web never claims the API's release.
+    // checks are limited. Not part of the RPC report, so fyrden-web never claims the API's release
+    // or Worker version.
+    const served = { release: FYRDEN_RELEASE, versionId: c.env.CF_VERSION_METADATA.id };
     if (result.rateLimited)
       return c.json(
         {
           ok: false,
           error: "rate_limited",
-          release: FYRDEN_RELEASE,
+          ...served,
           readModel: { protocol: READ_MODEL_PROTOCOL },
         },
         429,
       );
     return c.json(
-      { ...result.report, release: FYRDEN_RELEASE, requestId: c.get("requestId") },
+      { ...result.report, ...served, requestId: c.get("requestId") },
       result.report.ok ? 200 : 503,
     );
   });

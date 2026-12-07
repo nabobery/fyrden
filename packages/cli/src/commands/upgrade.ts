@@ -16,6 +16,12 @@ const RELEASE_DECLARATION =
 const HEALTH_TIMEOUT_MS = 10_000;
 
 /*
+ * A Worker version id is a UUID (verified: "scriptVersion: { id: "<UUID>" … }",
+ * https://developers.cloudflare.com/workers/configuration/versions-and-deployments/gradual-deployments/#logpush).
+ */
+const VERSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/*
  * `cf-cache-status` values for an answer served from Cloudflare's cache rather than the Worker
  * (unverified: https://developers.cloudflare.com/cache/concepts/cache-responses/ not re-read).
  */
@@ -153,16 +159,24 @@ const hasChecks = (body: Record<string, unknown>, names: readonly string[]) => {
  */
 function apiHealthBody(status: number, body: unknown): body is Record<string, unknown> {
   if (!isRecord(body) || "binding" in body) return false;
+  if ("versionId" in body && !("release" in body)) return false;
   if (!isRecord(body.readModel) || !positiveInteger(body.readModel.protocol)) return false;
   if (status === 429) return body.ok === false && body.error === "rate_limited";
   return body.ok === (status === 200) && hasChecks(body, REPORT_CHECKS);
 }
 
+export interface Serving {
+  /** 0 when the report names none: it predates releases. */
+  release: number;
+  /** The Worker version that answered; absent from reports that predate it. */
+  versionId?: string;
+}
+
 /**
- * The release fyrden-api at `origin` reports on `/healthz` (0 when its report names none: it
- * predates releases). Refuses an answer that is not that report, or one a cache served.
+ * The release and Worker version fyrden-api at `origin` reports on `/healthz`. Refuses an answer
+ * that is not that report, one a cache served, or one naming a version that is not a version id.
  */
-export async function deployedRelease(fetcher: typeof fetch, origin: string): Promise<number> {
+export async function servingVersion(fetcher: typeof fetch, origin: string): Promise<Serving> {
   const url = new URL("/healthz", origin);
   const urlMeant = `--url must be fyrden-api's production origin (not fyrden-web, a preview URL or a redirect)`;
   const unreadable = (error: unknown) =>
@@ -185,6 +199,13 @@ export async function deployedRelease(fetcher: typeof fetch, origin: string): Pr
     throw new UpgradeRefused(
       `${url} was answered from a cache (cf-cache-status ${cache}): exclude /healthz from every cache rule, then rerun`,
     );
+  // A cache in front of the origin, not only Cloudflare's, says it served a stored answer by
+  // sending its age (RFC 9111, section 5.1: https://www.rfc-editor.org/rfc/rfc9111.html#section-5.1).
+  const age = response.headers.get("age");
+  if (age !== null)
+    throw new UpgradeRefused(
+      `${url} was answered from a cache (Age ${age}): exclude /healthz from every cache in front of fyrden-api, then rerun`,
+    );
   const notReport = `${url} answered ${response.status} without fyrden-api's health report: ${urlMeant}`;
   if (![200, 503, 429].includes(response.status)) throw new UpgradeRefused(notReport);
   try {
@@ -205,6 +226,7 @@ export async function deployedRelease(fetcher: typeof fetch, origin: string): Pr
       body.ok === (response.status === 200) &&
       !("readModel" in body) &&
       !("release" in body) &&
+      !("versionId" in body) &&
       !("binding" in body) &&
       hasChecks(body, STORAGE_CHECKS);
     throw new UpgradeRefused(
@@ -213,10 +235,18 @@ export async function deployedRelease(fetcher: typeof fetch, origin: string): Pr
         : notReport,
     );
   }
-  if (!("release" in body)) return 0;
-  if (!Number.isSafeInteger(body.release) || (body.release as number) < 0)
-    throw new UpgradeRefused(`${url} names release ${JSON.stringify(body.release)}: not a release`);
-  return body.release as number;
+  // Release 0 stands only for a report from before releases, which names none (releases start at 1).
+  if (!("release" in body)) return { release: 0 };
+  const { release } = body;
+  if (!Number.isSafeInteger(release) || (release as number) < 1)
+    throw new UpgradeRefused(`${url} names release ${JSON.stringify(release)}: not a release`);
+  if (!("versionId" in body)) return { release: release as number };
+  const { versionId } = body;
+  if (typeof versionId !== "string" || !VERSION_ID.test(versionId))
+    throw new UpgradeRefused(
+      `${url} names version ${JSON.stringify(versionId)}: not a Worker version id`,
+    );
+  return { release: release as number, versionId };
 }
 
 export interface UpgradeDeps {
@@ -296,10 +326,21 @@ export async function upgrade(deps: UpgradeDeps): Promise<UpgradeOutcome> {
     );
   if (others.length > 0 || live.percentage !== 100)
     throw new UpgradeRefused(
-      `${versions.length} versions share ${config.name}'s traffic, so the release /healthz names is ambiguous: finish or roll back that deployment first`,
+      `${versions.length} versions are in ${config.name}'s deployment (one at 0% still answers requests that override to it), so the release /healthz names is ambiguous: finish or roll back that deployment first`,
     );
 
-  const deployed = await deployedRelease(deps.fetch, deps.origin);
+  const serving = await servingVersion(deps.fetch, deps.origin);
+  // "Deployment changes take time to reach every location on Cloudflare's network. During this
+  // time, locations can use different versions." (verified:
+  // https://developers.cloudflare.com/workers/versions-and-deployments/#default-behavior)
+  if (
+    serving.versionId !== undefined &&
+    serving.versionId.toLowerCase() !== live.version_id.toLowerCase()
+  )
+    throw new UpgradeRefused(
+      `/healthz answered from version ${serving.versionId}, but ${config.name}'s deployment is version ${live.version_id}: after a recent deploy or rollback, the deployment may not have reached every location yet, so wait a few minutes and rerun; if it persists, check that --url is ${config.name}'s origin in account ${account.name} (${account.id})`,
+    );
+  const deployed = serving.release;
   log(`fyrden-api serves release ${deployed}; this checkout is release ${target}`);
   log("fyrden-web: release unknown (its /healthz relays the API's report)");
   const verdict = upgradeVerdict(deployed, target);

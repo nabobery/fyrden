@@ -32,7 +32,7 @@ export function fakeWrangler() {
      * `deployments status` fails, answers two versions sharing the traffic, or answers
      * `null`, an object without its list of versions, or an empty list.
      */
-    deploymentsStatus: "ok" as "ok" | "fail" | "split" | "null" | "unlisted" | "empty",
+    deploymentsStatus: "ok" as "ok" | "fail" | "split" | "idle" | "null" | "unlisted" | "empty",
     /** The read model protocol a deploy recorded as served (fyrden-directory). */
     executorVersion: 0,
     orgInUse: false,
@@ -257,15 +257,21 @@ export function fakeWrangler() {
         if (state.deploymentsStatus === "empty") return ok(JSON.stringify({ versions: [] }));
         const latest = state.apiVersions.at(-1);
         const before = state.apiVersions.at(-2);
-        if (state.deploymentsStatus === "split" && latest && before)
+        if (
+          (state.deploymentsStatus === "split" || state.deploymentsStatus === "idle") &&
+          latest &&
+          before
+        ) {
+          const split = state.deploymentsStatus === "split";
           return ok(
             JSON.stringify({
               versions: [
-                { version_id: latest.id, percentage: 50 },
-                { version_id: before.id, percentage: 50 },
+                { version_id: latest.id, percentage: split ? 50 : 100 },
+                { version_id: before.id, percentage: split ? 50 : 0 },
               ],
             }),
           );
+        }
         if (args[3] !== "fyrden-api" || !latest)
           // wrangler's UserError, printed by its logger to stderr (wrangler-dist/cli.js, deployments status).
           return fail(`✘ [ERROR] The Worker ${args[3]} has no deployments.\n\n`);
@@ -319,7 +325,10 @@ export function fakeWrangler() {
           state.tailAttached = (config.tail_consumers ?? []).length > 0;
           for (const { queue } of config.queues?.consumers ?? [])
             state.consumers.set(queue, new Set([...(state.consumers.get(queue) ?? []), worker]));
-          state.apiVersions.push({ id: `ver-${next++}`, vars: config.vars ?? {} });
+          state.apiVersions.push({
+            id: `fa4e0000-0000-4000-8000-${String(next++).padStart(12, "0")}`,
+            vars: config.vars ?? {},
+          });
         }
         state.deployed.push(worker);
         return ok(`Deployed ${worker}\n  https://${worker}.acct.workers.dev`);
