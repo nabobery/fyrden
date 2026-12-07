@@ -50,24 +50,69 @@ function budgeted(reader: PeelReader, budget: number): PeelReader {
  * as not a tag; anything else, a missing object, a broken chain or a tag
  * that does not parse, has no peeled value.
  */
-export async function peelOid(reader: PeelReader, oid: Oid): Promise<Oid | undefined> {
+export function peelOid(reader: PeelReader, oid: Oid): Promise<Oid | undefined> {
+  return peelThrough(reader, oid, new Map());
+}
+
+/** A tag's peeled value, and how many tags its chain reads from it (unpeelable: no target). */
+interface Peeled {
+  readonly target: Oid | undefined;
+  readonly tagsRead: number;
+}
+
+/**
+ * {@link peelOid}, reading each tag once across calls that share `known`:
+ * refs whose chains meet reuse the tail already read, and a reused tail
+ * still counts toward {@link MAX_TAG_CHAIN} from where it is reached.
+ */
+async function peelThrough(
+  reader: PeelReader,
+  oid: Oid,
+  known: Map<string, Peeled>,
+): Promise<Oid | undefined> {
+  const start = known.get(oidToHex(oid));
+  if (start) return start.target;
   const header = await reader.readHeader(oid);
   if (header?.type !== "tag") return undefined;
+  const chain: string[] = [];
   let current = oid;
+  let target: Oid | undefined;
+  let tagsRead = 0;
   for (let depth = 0; depth < MAX_TAG_CHAIN; depth++) {
+    const hex = oidToHex(current);
+    const tail = depth > 0 ? known.get(hex) : undefined;
+    if (tail) {
+      if (tail.target !== undefined && depth + tail.tagsRead <= MAX_TAG_CHAIN) {
+        target = tail.target;
+        tagsRead = tail.tagsRead;
+      }
+      break;
+    }
+    chain.push(hex);
     const object = await reader.readObject(current);
-    if (object?.type !== "tag") return undefined;
+    if (object?.type !== "tag") break;
     let tag: ReturnType<typeof parseTag>["value"];
     try {
       tag = parseTag(object.bytes).value;
     } catch (error) {
-      if (error instanceof GitObjectError) return undefined;
+      if (error instanceof GitObjectError) break;
       throw error;
     }
-    if (tag.type !== "tag") return tag.object;
+    if (tag.type !== "tag") {
+      target = tag.object;
+      break;
+    }
     current = tag.object;
   }
-  return undefined;
+  chain.forEach((hex, i) => {
+    known.set(
+      hex,
+      target === undefined
+        ? { target: undefined, tagsRead: 0 }
+        : { target, tagsRead: tagsRead + chain.length - i },
+    );
+  });
+  return target;
 }
 
 /**
@@ -92,8 +137,9 @@ export async function peelAll(
   if (!opened) return peeled;
   const reader = budgeted(opened.reader, maxReads);
   try {
+    const tags = new Map<string, Peeled>();
     for (const oid of unknown) {
-      const target = await peelOid(reader, oid);
+      const target = await peelThrough(reader, oid, tags);
       if (target) peeled.set(oidToHex(oid), target);
     }
   } finally {

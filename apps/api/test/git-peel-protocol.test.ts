@@ -178,6 +178,69 @@ describe("peelAll read budget", () => {
     expect(reads()).toBe(7);
   });
 
+  it("reads a tail shared by many tags' chains once", async () => {
+    let target = new Uint8Array(20).fill(5) as Oid;
+    let type: ObjectType = "commit";
+    const objects: Stored[] = [];
+    for (let i = 0; i < MAX_TAG_CHAIN - 1; i++) {
+      const tag = tagOf(target, type, `tail${i}`);
+      objects.push(tag);
+      target = await hashObject("tag", tag.bytes);
+      type = "tag";
+    }
+    const tailHead = target;
+    const refCount = 100;
+    for (let i = 0; i < refCount; i++) objects.push(tagOf(tailHead, "tag", `ref${i}`));
+    const { oids, reader } = await store(objects);
+    const refs = oids.slice(MAX_TAG_CHAIN - 1);
+    let reads = 0;
+    const counting: PeelReader = {
+      readHeader: (oid) => {
+        reads++;
+        return reader.readHeader(oid);
+      },
+      readObject: (oid) => {
+        reads++;
+        return reader.readObject(oid);
+      },
+    };
+    const peeled = await peelAll(
+      refs,
+      (list) => list.map(() => false),
+      async () => ({ reader: counting, close() {} }),
+      2 * refCount + MAX_TAG_CHAIN,
+    );
+    expect(peeled.size).toBe(refCount);
+    expect(new Set([...peeled.values()].map(oidToHex))).toEqual(
+      new Set([oidToHex(new Uint8Array(20).fill(5) as Oid)]),
+    );
+    expect(reads).toBe(2 * refCount + MAX_TAG_CHAIN - 1);
+  });
+
+  it("does not peel through a shared tail that the chain limit puts out of reach", async () => {
+    let target = new Uint8Array(20).fill(6) as Oid;
+    let type: ObjectType = "commit";
+    const objects: Stored[] = [];
+    for (let i = 0; i < MAX_TAG_CHAIN; i++) {
+      const tag = tagOf(target, type, `deep${i}`);
+      objects.push(tag);
+      target = await hashObject("tag", tag.bytes);
+      type = "tag";
+    }
+    objects.push(tagOf(target, "tag", "over"));
+    const { oids, reader } = await store(objects);
+    const atLimit = oids[MAX_TAG_CHAIN - 1] as Oid;
+    const overLimit = oids[MAX_TAG_CHAIN] as Oid;
+    const peeled = await peelAll(
+      [atLimit, overLimit],
+      (list) => list.map(() => false),
+      async () => ({ reader, close() {} }),
+      PEEL_READ_BUDGET,
+    );
+    expect(peeled.has(oidToHex(atLimit))).toBe(true);
+    expect(peeled.has(oidToHex(overLimit))).toBe(false);
+  });
+
   it("allows two reads for each ref a repository at its ref limit can hold, and one deepest chain", () => {
     expect(PEEL_READ_BUDGET).toBe(2 * 20_000 + MAX_TAG_CHAIN + 1);
   });
