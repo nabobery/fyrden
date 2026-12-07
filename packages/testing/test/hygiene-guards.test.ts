@@ -1,7 +1,19 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import {
+  type CallExpression,
+  isCallExpression,
+  isIdentifier,
+  isNoSubstitutionTemplateLiteral,
+  isParenthesizedExpression,
+  isPropertyAccessExpression,
+  isStringLiteral,
+  isTemplateExpression,
+  type Node,
+  skipTrivia,
+} from "typescript/unstable/ast";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   type CommentSpan,
   createSourceParser,
@@ -61,6 +73,9 @@ interface Guard {
   readonly detect: Detector;
   readonly fix: string;
 }
+
+const parser = createSourceParser();
+afterAll(() => parser.close());
 
 const isTestFile = (path: string) => TEST_FILE.some((pattern) => pattern.test(path));
 const anyFile = () => true;
@@ -258,66 +273,64 @@ const rawSqlExecAssignment: Detector = ({ scan: { tokens } }) =>
   );
 
 const GENERATED_WRANGLER_CONFIG_IN_TREE =
-  /^(?:apps|packages)\/[^`\n]*wrangler\.[^`\n/]*\$\{[^`\n]*\.jsonc$/;
+  /^(?:apps|packages)\/[^`\n]*wrangler\.[^`\n/]*\$\{\}[^`\n]*\.jsonc$/;
 
-function literalArgument(
-  text: string,
-  tokens: readonly JsToken[],
-  from: number,
-  to: number,
-): string | null {
-  const first = tokens[from];
-  if (first?.kind === "string" && to === from + 1) return first.value;
-  const last = tokens[to - 1];
-  if (!isPunct(first, "`") || !isPunct(last, "`") || to - from < 2) return null;
-  return text.slice((first?.start ?? 0) + 1, last?.start);
+const PATH_CALLS = new Set(["join", "resolve"]);
+
+function withoutParentheses(node: Node): Node {
+  return isParenthesizedExpression(node) ? withoutParentheses(node.expression) : node;
 }
 
-function literalPathRuns(text: string, tokens: readonly JsToken[]): Map<number, string> {
-  const runs = new Map<number, string>();
-  tokens.forEach((token, i) => {
-    if (!(isIdent(token, "join") || isIdent(token, "resolve")) || !isPunct(tokens[i + 1], "("))
-      return;
-    const run: { start: number; path: string }[] = [];
-    const flush = () => {
-      if (run.length > 0) runs.set(run[0]?.start ?? 0, run.map(({ path }) => path).join("/"));
-      run.length = 0;
-    };
-    let depth = 0;
-    let argStart = i + 2;
-    for (let j = i + 2; j < tokens.length; j++) {
-      const t = tokens[j];
-      const closes = depth === 0 && isPunct(t, ")");
-      if (closes || (depth === 0 && isPunct(t, ","))) {
-        const literal = literalArgument(text, tokens, argStart, j);
-        if (literal === null) flush();
-        else run.push({ start: tokens[argStart]?.start ?? 0, path: literal });
-        argStart = j + 1;
-        if (closes) break;
-      } else if (isPunct(t, "(") || isPunct(t, "[") || isPunct(t, "{")) depth++;
-      else if (isPunct(t, ")") || isPunct(t, "]") || isPunct(t, "}")) depth--;
-    }
-    flush();
-  });
-  return runs;
+function pathWithPlaceholders(node: Node): string | null {
+  const literal = withoutParentheses(node);
+  if (isStringLiteral(literal) || isNoSubstitutionTemplateLiteral(literal)) return literal.text;
+  if (!isTemplateExpression(literal)) return null;
+  return (
+    literal.head.text + literal.templateSpans.map((span) => `\${}${span.literal.text}`).join("")
+  );
 }
 
-const inTreeWranglerConfig: Detector = ({ text, scan: { tokens } }) => {
+function calleeName(call: CallExpression): string | null {
+  const callee = call.expression;
+  if (isIdentifier(callee)) return callee.text;
+  return isPropertyAccessExpression(callee) ? callee.name.text : null;
+}
+
+const inTreeWranglerConfig: Detector = ({ path, text }) => {
+  if (!text.includes("wrangler.")) return [];
+  const [source] = parser.parse([{ path, text }]);
+  if (source === undefined) return [];
   const hits = new Set<number>();
-  for (const [start, path] of literalPathRuns(text, tokens)) {
-    if (GENERATED_WRANGLER_CONFIG_IN_TREE.test(path)) hits.add(start);
-  }
-  tokens.forEach((token, i) => {
-    if (!isPunct(token, "`") || isPunct(tokens[i - 1], "}")) return;
-    let close = i + 1;
-    for (let depth = 0; close < tokens.length; close++) {
-      if (depth === 0 && isPunct(tokens[close], "`")) break;
-      if (isPunct(tokens[close], "{")) depth++;
-      else if (isPunct(tokens[close], "}")) depth--;
+  const hit = (node: Node) =>
+    hits.add(Math.max(0, skipTrivia(text, Math.max(0, node.pos - source.offset))));
+  const visit = (node: Node): void => {
+    if (
+      isTemplateExpression(node) &&
+      GENERATED_WRANGLER_CONFIG_IN_TREE.test(pathWithPlaceholders(node) ?? "")
+    ) {
+      hit(node);
     }
-    const literal = literalArgument(text, tokens, i, close + 1);
-    if (literal !== null && GENERATED_WRANGLER_CONFIG_IN_TREE.test(literal)) hits.add(token.start);
-  });
+    if (isCallExpression(node) && PATH_CALLS.has(calleeName(node) ?? "")) {
+      const run: string[] = [];
+      for (const arg of node.arguments) {
+        const segment = pathWithPlaceholders(arg);
+        if (segment === null) {
+          run.length = 0;
+          continue;
+        }
+        run.push(segment);
+        const template = withoutParentheses(arg);
+        if (
+          isTemplateExpression(template) &&
+          GENERATED_WRANGLER_CONFIG_IN_TREE.test(run.join("/"))
+        ) {
+          hit(template);
+        }
+      }
+    }
+    node.forEachChild(visit);
+  };
+  source.ast.forEachChild(visit);
   return [...hits].sort((a, b) => a - b);
 };
 
@@ -521,9 +534,6 @@ function lineOf(text: string, offset: number): number {
   return line;
 }
 
-const parser = createSourceParser();
-afterAll(() => parser.close());
-
 function repositorySources(): SourceFile[] {
   const listed = execFileSync(
     "git",
@@ -563,7 +573,10 @@ function fileOf(path: string, text: string): SourceFile {
 }
 
 describe("repository hygiene guards", () => {
-  const files = repositorySources();
+  let files: readonly SourceFile[] = [];
+  beforeAll(() => {
+    files = repositorySources();
+  }, 30_000);
 
   it("scans the source trees", () => {
     expect(files.some(({ path }) => path.startsWith("apps/web/app/"))).toBe(true);
@@ -749,20 +762,21 @@ describe("hygiene detectors", () => {
       ),
     ).toBe(5);
     expect(count(rawSqlExecAssignment, "sql.exec = spy; if (sql.exec === spy) {}")).toBe(1);
-    expect(
-      count(
-        inTreeWranglerConfig,
-        [
-          "join(root, `apps/api/wrangler.e2e-%{id}.jsonc`);",
-          "// `apps/api/wrangler.%{x}.jsonc`",
-          'const path = "apps/api/wrangler.deploy.jsonc";',
-          "join(tmp, `wrangler.%{id}.jsonc`);",
-          'join(root, "apps/api", `wrangler.e2e-%{id}.jsonc`);',
-          'path.resolve(root, "packages", "sdk", `wrangler.%{id}.jsonc`);',
-          'join(tmp, "wrangler", `config-%{id}.jsonc`);',
-        ].join("\n"),
-      ),
-    ).toBe(3);
+    for (const [text, hits] of [
+      ["join(root, `apps/api/wrangler.e2e-%{id}.jsonc`);", 1],
+      ["// `apps/api/wrangler.%{x}.jsonc`", 0],
+      ['const path = "apps/api/wrangler.deploy.jsonc";', 0],
+      ["join(tmp, `wrangler.%{id}.jsonc`);", 0],
+      ['join(root, "apps/api", `wrangler.e2e-%{id}.jsonc`);', 1],
+      ['path.resolve(root, "packages", "sdk", `wrangler.%{id}.jsonc`);', 1],
+      ['join(tmp, "wrangler", `config-%{id}.jsonc`);', 0],
+      ["if (ok) {}\n`apps/api/wrangler.%{id}.jsonc`;", 1],
+      ['join(root, ("apps/api"), (`wrangler.%{id}.jsonc`));', 1],
+      ["`apps/api/wrangler.%{`%{a}-%{b}`}.jsonc`;", 1],
+      ['join(root, "packages", `apps/api/wrangler.%{id}.jsonc`);', 1],
+    ] as const) {
+      expect(count(inTreeWranglerConfig, text), text).toBe(hits);
+    }
     expect(
       count(
         timers,

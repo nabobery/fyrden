@@ -154,6 +154,40 @@ describe("createSourceParser", () => {
     expect(commentsOf("#!/usr/bin/env node\n// a\nx;")).toEqual(["// a"]);
   });
 
+  it("parses numeric literals whose value is longer than the source before them", () => {
+    expect(tokensOf("const total = 1e20;")).toEqual([
+      "ident:const",
+      "ident:total",
+      "punct:=",
+      "number:1e20",
+      "punct:;",
+    ]);
+    expect(tokensOf(".5.toString();")).toEqual([
+      "number:.5",
+      "punct:.",
+      "ident:toString",
+      "punct:(",
+      "punct:)",
+      "punct:;",
+    ]);
+  });
+
+  it("recovers from unterminated templates and dropped strings", () => {
+    expect(tokensOf("`a%{b}tail")).toEqual(["punct:`", "punct:{", "ident:b", "punct:}"]);
+    expect(tokensOf('import { "name"')).toEqual(["ident:import", "punct:{", "string:name"]);
+  });
+
+  it("keeps sources whose paths differ only in case apart", () => {
+    const parsed = parser.parse([
+      { path: "a/p.ts", text: "// lower" },
+      { path: "a/P.ts", text: "// upper" },
+    ]);
+    expect(parsed.map((source) => scanSource(source).comments.map(({ text }) => text))).toEqual([
+      ["// lower"],
+      ["// upper"],
+    ]);
+  });
+
   it("parses many sources in one batch, each by its own extension", () => {
     const parsed = parser.parse([
       { path: "a/one.ts", text: "const x = <T>(y: T) => y; // ts" },

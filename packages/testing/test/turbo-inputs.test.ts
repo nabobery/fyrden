@@ -132,13 +132,6 @@ function bindingNames(name: BindingName | undefined): string[] {
   );
 }
 
-/**
- * Return existing repository paths outside `pkgDir` that a parsed file reads
- * via imports, `new URL(..., import.meta.url)`, or `resolve`/`join` calls
- * rooted at `import.meta.dirname`, `__dirname` or a name bound to such a path.
- * Names follow lexical scope: `let`/`const` bind in their block or loop head,
- * `var` in the enclosing function.
- */
 function crossPackageReads(source: ParsedSource, pkgDir: string): CrossPackageRead[] {
   const fileDir = dirname(resolve(root, source.path));
   const pkgPrefix = `${toPosix(pkgDir).replace(/\/+$/, "")}/`;
@@ -153,9 +146,21 @@ function crossPackageReads(source: ParsedSource, pkgDir: string): CrossPackageRe
     return null;
   };
 
-  const bind = (name: BindingName | undefined, path: string | null, hoisted: boolean) => {
+  const bind = (
+    name: BindingName | undefined,
+    path: string | null,
+    hoisted: boolean,
+    initialized: boolean,
+  ) => {
     const scope = hoisted ? scopes.findLast(({ hoistsVar }) => hoistsVar) : scopes.at(-1);
-    for (const bound of bindingNames(name)) scope?.paths.set(bound, path);
+    if (name === undefined || scope === undefined) return;
+    if (isIdentifier(name)) {
+      const redeclared = hoisted && !initialized && scope.paths.has(name.text);
+      if (!redeclared) scope.paths.set(name.text, path);
+      return;
+    }
+    name.forEachChild(visit);
+    for (const bound of bindingNames(name)) scope.paths.set(bound, null);
   };
 
   const record = (absTarget: string) => {
@@ -215,13 +220,13 @@ function crossPackageReads(source: ParsedSource, pkgDir: string): CrossPackageRe
         const path = declaration.initializer ? evalPath(declaration.initializer) : null;
         if (path !== null) record(path);
         else if (declaration.initializer) visit(declaration.initializer);
-        bind(declaration.name, path, hoisted);
+        bind(declaration.name, path, hoisted, declaration.initializer !== undefined);
       }
       return;
     }
     if (isParameterDeclaration(node) || isVariableDeclaration(node)) {
-      bind(node.name, null, false);
       if (node.initializer) visit(node.initializer);
+      bind(node.name, null, false, true);
       return;
     }
     if (isImportDeclaration(node) || isExportDeclaration(node)) {
@@ -445,6 +450,34 @@ describe("findCrossPackageReads", () => {
         ({ target }) => target,
       ),
     ).toEqual(["AGENTS.md", "docs", "docs/testing.md"]);
+  });
+
+  it("reads inside destructuring defaults and keys, without binding a pattern to the whole path", () => {
+    const snippet = [
+      'const { fixture = readFileSync(join(import.meta.dirname, "../../../AGENTS.md")) } = options;',
+      'const { [readFileSync(join(import.meta.dirname, "../../../SECURITY.md")).length]: k } = options;',
+      'function f({ docs = resolve(import.meta.dirname, "../../../docs") }) { return docs; }',
+      'const { length } = resolve(import.meta.dirname, "../../..");',
+      'const contributing = readFileSync(join(length, "CONTRIBUTING.md"));',
+    ].join("\n");
+    expect(
+      findCrossPackageReads(snippet, "tools/ci/test/synthetic.test.ts", "tools/ci").map(
+        ({ target }) => target,
+      ),
+    ).toEqual(["AGENTS.md", "docs", "SECURITY.md"]);
+  });
+
+  it("keeps a var binding through a redeclaration without an initializer", () => {
+    const snippet = [
+      'var root = resolve(import.meta.dirname, "../../..");',
+      "var root;",
+      'const agents = readFileSync(join(root, "AGENTS.md"));',
+    ].join("\n");
+    expect(
+      findCrossPackageReads(snippet, "tools/ci/test/synthetic.test.ts", "tools/ci").map(
+        ({ target }) => target,
+      ),
+    ).toEqual(["AGENTS.md"]);
   });
 
   it("ignores in-package reads, comments, and string-literal import examples inside writeFile", () => {

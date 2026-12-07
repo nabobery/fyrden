@@ -38,6 +38,8 @@ export interface SourceText {
 }
 
 export interface ParsedSource extends SourceText {
+  /** Positions in `ast` are `offset` code units past the same position in `text`. */
+  readonly offset: number;
   readonly ast: SourceFile;
 }
 
@@ -51,6 +53,20 @@ export interface SourceParser {
 }
 
 const VIRTUAL_ROOT = "/fyrden-source-parser";
+
+/**
+ * typescript 7.0.2's AST encoder panics when a literal's normalized value is
+ * longer than its end offset, as `1e20` or `.5` at the start of a file is
+ * (verified: internal/api/encoder/stringtable.go slices back from the end by
+ * the value's length). Leading spaces keep every end offset past any such value.
+ */
+const PARSE_OFFSET = 64;
+
+/** A shebang is only valid at offset 0, so it is blanked rather than shifted. */
+function parserText(text: string): string {
+  const shebang = getShebang(text)?.length ?? 0;
+  return " ".repeat(PARSE_OFFSET + shebang) + text.slice(shebang);
+}
 
 const COMPILER_OPTIONS = {
   allowJs: true,
@@ -82,8 +98,9 @@ export function createSourceParser(): SourceParser {
       if (sources.length === 0) return [];
       const dir = `${VIRTUAL_ROOT}/${batch++}`;
       const config = `${dir}/tsconfig.json`;
-      const names = sources.map(({ path }) => `${dir}/${path}`);
-      for (const [k, { text }] of sources.entries()) files.set(names[k] ?? "", text);
+      const relativeNames = sources.map(({ path }, k) => `${k}/${posix.basename(path)}`);
+      const names = relativeNames.map((name) => `${dir}/${name}`);
+      for (const [k, { text }] of sources.entries()) files.set(names[k] ?? "", parserText(text));
       for (const name of names) {
         for (let d = posix.dirname(name); !directories.has(d); d = posix.dirname(d)) {
           directories.add(d);
@@ -93,7 +110,7 @@ export function createSourceParser(): SourceParser {
         config,
         JSON.stringify({
           compilerOptions: COMPILER_OPTIONS,
-          files: sources.map(({ path }) => path),
+          files: relativeNames,
         }),
       );
       try {
@@ -102,7 +119,7 @@ export function createSourceParser(): SourceParser {
         return sources.map((source, k) => {
           const ast = program?.getSourceFile(names[k] ?? "");
           if (ast === undefined) throw new Error(`TypeScript did not parse ${source.path}`);
-          return { ...source, ast };
+          return { ...source, offset: PARSE_OFFSET, ast };
         });
       } finally {
         files.clear();
@@ -132,7 +149,6 @@ const TRIVIA_KINDS = new Set<SyntaxKind>([
   SyntaxKind.ConflictMarkerTrivia,
 ]);
 
-/** JSX text has no leading trivia: a `//` at its start is text, not a comment. */
 function startOf(node: Node, text: string): number {
   return node.kind === SyntaxKind.JsxText ? node.pos : skipTrivia(text, node.pos);
 }
@@ -154,19 +170,25 @@ function opaqueNodes(
   return found.sort((a, b) => a.start - b.start);
 }
 
+function isTerminatedTemplate(text: string, end: number): boolean {
+  let backslashes = 0;
+  while (text[end - 2 - backslashes] === "\\") backslashes++;
+  return text[end - 1] === "`" && backslashes % 2 === 0;
+}
+
 /**
- * Lists a parsed source's code tokens and comments. The AST supplies every
- * string, template, regex and JSX text span; TypeScript's scanner tokenizes
- * only the code between them, where no token depends on parser context.
- * Punctuation yields one token per character, so `=>` is "=" then ">" and `#x`
- * is "#" then ident "x". A template literal with substitutions yields "`" at
- * its start and end, and "{" and "}" around each substitution, instead of a
- * string token.
+ * Lists a parsed source's code tokens and comments, with offsets into its
+ * `text`. Punctuation yields one token per character, so `=>` is "=" then ">"
+ * and `#x` is "#" then ident "x". A template literal with substitutions yields
+ * "`" at its start and at its end if it has one, and "{" and "}" around each
+ * substitution, instead of a string token.
  */
-export function scanSource({ ast, text }: ParsedSource): JsScan {
+export function scanSource({ ast, path, text: sourceText, offset }: ParsedSource): JsScan {
+  const text = parserText(sourceText);
   const tokens: JsToken[] = [];
   const comments: CommentSpan[] = [];
   const scanner = createScanner(false, ast.languageVariant);
+  const pushToken = (token: JsToken) => tokens.push({ ...token, start: token.start - offset });
 
   const scanCode = (from: number, to: number): void => {
     scanner.setText(text, from, to - from);
@@ -179,49 +201,56 @@ export function scanSource({ ast, text }: ParsedSource): JsScan {
         kind === SyntaxKind.MultiLineCommentTrivia
       ) {
         const commentKind = kind === SyntaxKind.SingleLineCommentTrivia ? "line" : "block";
-        comments.push({ kind: commentKind, text: value, start, end: start + value.length });
+        comments.push({
+          kind: commentKind,
+          text: value,
+          start: start - offset,
+          end: start - offset + value.length,
+        });
       } else if (kind === SyntaxKind.PrivateIdentifier) {
-        tokens.push({ kind: "punct", value: "#", start });
-        tokens.push({ kind: "ident", value: value.slice(1), start: start + 1 });
+        pushToken({ kind: "punct", value: "#", start });
+        pushToken({ kind: "ident", value: value.slice(1), start: start + 1 });
       } else if (tokenIsIdentifierOrKeyword(kind)) {
-        tokens.push({ kind: "ident", value, start });
+        pushToken({ kind: "ident", value, start });
       } else if (kind === SyntaxKind.NumericLiteral || kind === SyntaxKind.BigIntLiteral) {
-        tokens.push({ kind: "number", value, start });
+        pushToken({ kind: "number", value, start });
+      } else if (kind === SyntaxKind.StringLiteral) {
+        pushToken({ kind: "string", value: scanner.getTokenValue(), start });
       } else if (OPAQUE_KINDS.has(kind)) {
-        throw new Error(
-          `${ast.fileName}:${start}: the scanner found a literal the parser did not report`,
-        );
+        throw new Error(`${path}:${start - offset}: a literal outside the parsed tree`);
       } else {
         for (let k = 0; k < value.length; k++) {
-          tokens.push({ kind: "punct", value: value[k] ?? "", start: start + k });
+          pushToken({ kind: "punct", value: value[k] ?? "", start: start + k });
         }
       }
     }
   };
 
-  let cursor = getShebang(text)?.length ?? 0;
+  let cursor = offset;
   for (const { node, start } of opaqueNodes(ast, text)) {
     scanCode(cursor, start);
     cursor = node.end;
     switch (node.kind) {
       case SyntaxKind.StringLiteral:
       case SyntaxKind.NoSubstitutionTemplateLiteral:
-        tokens.push({ kind: "string", value: (node as StringLiteralLikeNode).text, start });
+        pushToken({ kind: "string", value: (node as StringLiteralLikeNode).text, start });
         break;
       case SyntaxKind.RegularExpressionLiteral:
-        tokens.push({ kind: "regex", value: text.slice(start, node.end), start });
+        pushToken({ kind: "regex", value: text.slice(start, node.end), start });
         break;
       case SyntaxKind.TemplateHead:
-        tokens.push({ kind: "punct", value: "`", start });
-        tokens.push({ kind: "punct", value: "{", start: node.end - 1 });
+        pushToken({ kind: "punct", value: "`", start });
+        pushToken({ kind: "punct", value: "{", start: node.end - 1 });
         break;
       case SyntaxKind.TemplateMiddle:
-        tokens.push({ kind: "punct", value: "}", start });
-        tokens.push({ kind: "punct", value: "{", start: node.end - 1 });
+        pushToken({ kind: "punct", value: "}", start });
+        pushToken({ kind: "punct", value: "{", start: node.end - 1 });
         break;
       case SyntaxKind.TemplateTail:
-        tokens.push({ kind: "punct", value: "}", start });
-        tokens.push({ kind: "punct", value: "`", start: node.end - 1 });
+        pushToken({ kind: "punct", value: "}", start });
+        if (isTerminatedTemplate(text, node.end)) {
+          pushToken({ kind: "punct", value: "`", start: node.end - 1 });
+        }
         break;
     }
   }
