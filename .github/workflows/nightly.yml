@@ -49,6 +49,28 @@ jobs:
         env:
           SHUFFLE_RUNS: "1"
 
+  # Strict env mode would drop FYRDEN_FC_SEED (root turbo.json does not list
+  # it), so this run uses loose mode, and --force, since loose mode leaves the
+  # seed out of the cache key.
+  packages-seeded:
+    name: Package tests, random property seed
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - uses: ./.github/actions/pinned-git
+        with:
+          version: "2.53.0"
+      - name: Unit and workerd integration tests
+        run: |
+          FYRDEN_FC_SEED=$(( $(od -An -N4 -tu4 /dev/urandom) % 2147483647 ))
+          export FYRDEN_FC_SEED
+          echo "FYRDEN_FC_SEED=$FYRDEN_FC_SEED"
+          pnpm turbo run test --filter='!@fyrden/api' --env-mode=loose --force --continue=dependencies-successful
+
   # Every case of the git interoperability catalogue, on the pinned git
   # releases (built from checked tarballs, cached) and on the runner image's
   # own git (newest, unpinned: an early warning for new releases). JGit, the

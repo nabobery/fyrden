@@ -10,6 +10,7 @@ import { parseCommit } from "../../src/object/commit.js";
 import { type Oid, oidFromBytes, oidFromHex, oidToHex } from "../../src/object/oid.js";
 import { createMemoryCommitGraph } from "../../testing/fakes/memory-commit-graph.js";
 import { createGitSandbox, type GitSandbox } from "../../testing/git-cli.js";
+import { propertySeed } from "../setup/fast-check-seed.js";
 
 /*
  * Differential tests against git. Each case is a random history built for
@@ -21,7 +22,7 @@ import { createGitSandbox, type GitSandbox } from "../../testing/git-cli.js";
  * computation checks both against the definitions.
  */
 
-const SEED = 20261011;
+const SEED = propertySeed(20261011);
 
 interface Spec {
   /** Parents of commit i are indexes below i. */

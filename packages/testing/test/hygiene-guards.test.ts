@@ -1,0 +1,726 @@
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { describe, expect, it } from "vitest";
+import { type CommentSpan, type JsScan, type JsToken, scanJs } from "../src/js-scan.js";
+
+const root = resolve(import.meta.dirname, "../../..");
+const SCAN_ROOTS = ["apps", "packages", "tools"] as const;
+const SOURCE_FILE = /\.(?:[cm]?[jt]s|[jt]sx)$/;
+const JSX_FILE = /\.[jt]sx$/;
+const GENERATED_INPUT_EXCLUSIONS = [
+  "!$TURBO_ROOT$/**/node_modules/**",
+  "!$TURBO_ROOT$/**/.turbo/**",
+  "!$TURBO_ROOT$/**/.react-router/**",
+  "!$TURBO_ROOT$/**/.wrangler/**",
+  "!$TURBO_ROOT$/**/coverage/**",
+  "!$TURBO_ROOT$/**/dist/**",
+  "!$TURBO_ROOT$/**/build/**",
+  "!$TURBO_ROOT$/**/.vitest/**",
+  "!$TURBO_ROOT$/**/*.tsbuildinfo",
+  "!$TURBO_ROOT$/**/.stryker-tmp/**",
+  "!$TURBO_ROOT$/**/reports/mutation/**",
+  "!$TURBO_ROOT$/**/*.log",
+  "!$TURBO_ROOT$/**/.dev.vars",
+  "!$TURBO_ROOT$/**/.dev.vars.*",
+  "!$TURBO_ROOT$/**/.env",
+  "!$TURBO_ROOT$/**/.env.*",
+  "!$TURBO_ROOT$/**/wrangler.deploy.jsonc",
+  "!$TURBO_ROOT$/**/wrangler.e2e-*.jsonc",
+  "!$TURBO_ROOT$/**/wrangler.schemathesis-*.jsonc",
+];
+const GENERATED = [/(^|\/)worker-configuration\.d\.ts$/, /^packages\/sdk\/src\/generated\.ts$/];
+const TEST_FILE = [
+  /^(?:apps|packages)\/[^/]+\/(?:test|fuzz)\//,
+  /^tools\/ci\/(?:test|e2e|interop|conformance|schemathesis|runner|corpus)\//,
+  /^tools\/loadtest\/test\//,
+  /\.test\.[cm]?[jt]sx?$/,
+];
+
+interface SourceFile {
+  readonly path: string;
+  readonly text: string;
+  readonly scan: JsScan;
+}
+
+interface Hit {
+  readonly path: string;
+  readonly offset: number;
+}
+
+type Detector = (file: SourceFile) => readonly number[];
+
+interface Guard {
+  readonly id: string;
+  readonly applies: (path: string) => boolean;
+  readonly detect: Detector;
+  readonly fix: string;
+}
+
+const isTestFile = (path: string) => TEST_FILE.some((pattern) => pattern.test(path));
+const anyFile = () => true;
+
+function isIdent(token: JsToken | undefined, value: string): boolean {
+  return token?.kind === "ident" && token.value === value;
+}
+
+function isPunct(token: JsToken | undefined, value: string): boolean {
+  return token?.kind === "punct" && token.value === value;
+}
+
+function memberCalls(object: string | null, property: string): Detector {
+  return ({ scan: { tokens } }) =>
+    tokens.flatMap((token, i) =>
+      isIdent(token, property) &&
+      isPunct(tokens[i - 1], ".") &&
+      (object === null || isIdent(tokens[i - 2], object))
+        ? [token.start]
+        : [],
+    );
+}
+
+function commentsMatching(pattern: RegExp, kinds: readonly CommentSpan["kind"][]): Detector {
+  return ({ scan: { comments } }) =>
+    comments.flatMap((comment) =>
+      kinds.includes(comment.kind) && pattern.test(comment.text) ? [comment.start] : [],
+    );
+}
+
+function unite(...detectors: Detector[]): Detector {
+  return (file) => detectors.flatMap((detect) => detect(file)).sort((a, b) => a - b);
+}
+
+const todoMarkers = commentsMatching(/\b(?:TODO|FIXME|HACK|XXX)\b/, ["line", "block"]);
+
+const emptyDocblocks = commentsMatching(/^\/\*\*[\s*]*\*\/$/, ["block"]);
+
+const BIOME_DIRECTIVE = /^biome-ignore(?:-all|-start)?(?=\s|:|$)/;
+const BIOME_DIRECTIVE_WITH_REASON = /^biome-ignore(?:-all|-start)?\s+[^:\s][^:]*:\s*\S/;
+
+const biomeIgnoreWithoutReason: Detector = ({ scan: { comments } }) =>
+  comments.flatMap((comment) => {
+    const lines = comment.text
+      .replace(/^\/\/|^\/\*+|\*\/$/g, "")
+      .split(/\r\n|[\n\r\u2028\u2029]/)
+      .map((line) => line.replace(/^\s*\*?\s*/, "").trim());
+    return lines.some(
+      (line) => BIOME_DIRECTIVE.test(line) && !BIOME_DIRECTIVE_WITH_REASON.test(line),
+    )
+      ? [comment.start]
+      : [];
+  });
+
+const fixedFastCheckSeeds: Detector = ({ scan: { tokens } }) => {
+  if (!tokens.some((token) => token.kind === "string" && token.value === "fast-check")) return [];
+  const literalConstants = new Set(
+    tokens.flatMap((token, i) =>
+      isIdent(token, "const") &&
+      tokens[i + 1]?.kind === "ident" &&
+      isPunct(tokens[i + 2], "=") &&
+      tokens[i + 3]?.kind === "number" &&
+      isPunct(tokens[i + 4], ";")
+        ? [tokens[i + 1]?.value ?? ""]
+        : [],
+    ),
+  );
+  const insideFastCheckCall = (i: number): boolean => {
+    let depth = 0;
+    for (let j = i - 1; j >= 0; j--) {
+      if (isPunct(tokens[j], ")")) depth++;
+      else if (isPunct(tokens[j], "(") && depth-- === 0)
+        return isPunct(tokens[j - 2], ".") && isIdent(tokens[j - 3], "fc");
+    }
+    return false;
+  };
+  return tokens.flatMap((token, i) => {
+    const value = isPunct(tokens[i + 2], "-") ? tokens[i + 3] : tokens[i + 2];
+    return isIdent(token, "seed") &&
+      isPunct(tokens[i + 1], ":") &&
+      (value?.kind === "number" ||
+        (value?.kind === "ident" && literalConstants.has(value.value))) &&
+      insideFastCheckCall(i)
+      ? [token.start]
+      : [];
+  });
+};
+
+const dateNowElapsed: Detector = ({ scan: { tokens } }) =>
+  tokens.flatMap((token, i) =>
+    isIdent(token, "Date") &&
+    isPunct(tokens[i + 1], ".") &&
+    isIdent(tokens[i + 2], "now") &&
+    isPunct(tokens[i + 3], "(") &&
+    isPunct(tokens[i + 4], ")") &&
+    isPunct(tokens[i + 5], "-") &&
+    !isPunct(tokens[i + 6], "-")
+      ? [token.start]
+      : [],
+  );
+
+function firstArgumentIsText(tokens: readonly JsToken[], open: number): boolean {
+  let i = open + 1;
+  let parens = 0;
+  while (isPunct(tokens[i], "(")) {
+    parens++;
+    i++;
+  }
+  const arg = tokens[i];
+  if (arg?.kind === "string") i++;
+  else if (isPunct(arg, "`")) {
+    i++;
+    let depth = 0;
+    while (i < tokens.length && !(depth === 0 && isPunct(tokens[i], "`"))) {
+      if (isPunct(tokens[i], "{")) depth++;
+      else if (isPunct(tokens[i], "}")) depth--;
+      i++;
+    }
+    i++;
+  } else return false;
+  for (; parens > 0; parens--, i++) if (!isPunct(tokens[i], ")")) return false;
+  return isPunct(tokens[i], ",") || isPunct(tokens[i], ")");
+}
+
+const stringEvalSetTimeout: Detector = ({ scan: { tokens } }) =>
+  tokens.flatMap((token, i) =>
+    isIdent(token, "setTimeout") &&
+    isPunct(tokens[i + 1], "(") &&
+    firstArgumentIsText(tokens, i + 1)
+      ? [token.start]
+      : [],
+  );
+
+const playwrightExpectImports: Detector = ({ scan: { tokens } }) => {
+  const hits: number[] = [];
+  for (let i = 0; i < tokens.length; i++) {
+    if (!isIdent(tokens[i], "import")) continue;
+    let open = i + 1;
+    if (tokens[open]?.kind === "ident" && isPunct(tokens[open + 1], ",")) open += 2;
+    if (!isPunct(tokens[open], "{")) continue;
+    let close = open + 1;
+    while (close < tokens.length && !isPunct(tokens[close], "}")) close++;
+    const source = tokens[close + 2];
+    if (!isIdent(tokens[close + 1], "from") || source?.kind !== "string") continue;
+    if (source.value !== "@playwright/test") continue;
+    for (let j = open + 1; j < close; j++) {
+      const specifierStart = j === open + 1 || isPunct(tokens[j - 1], ",");
+      if (!specifierStart || isIdent(tokens[j], "type")) continue;
+      const imported = tokens[j];
+      if (imported && isIdent(imported, "expect")) hits.push(imported.start);
+    }
+  }
+  return hits;
+};
+
+const pageStatusRoleWithoutName: Detector = ({ scan: { tokens } }) =>
+  tokens.flatMap((token, i) => {
+    const role = tokens[i + 2];
+    if (!isIdent(token, "getByRole") || !isPunct(tokens[i + 1], "(")) return [];
+    if (!isPunct(tokens[i - 1], ".") || !isIdent(tokens[i - 2], "page")) return [];
+    if (role?.kind !== "string" || role.value !== "status") return [];
+    if (isPunct(tokens[i + 3], ",") && !isPunct(tokens[i + 4], "{") && !isPunct(tokens[i + 4], ")"))
+      return [];
+    let depth = 0;
+    for (let j = i + 1; j < tokens.length; j++) {
+      const t = tokens[j];
+      const memberStart =
+        depth === 2 && (isPunct(tokens[j - 1], "{") || isPunct(tokens[j - 1], ","));
+      const spread = isPunct(t, ".") && isPunct(tokens[j + 1], ".") && isPunct(tokens[j + 2], ".");
+      if (memberStart && (spread || isPunct(t, "["))) return [];
+      if (isPunct(t, "(") || isPunct(t, "{") || isPunct(t, "[")) depth++;
+      else if (isPunct(t, ")") || isPunct(t, "}") || isPunct(t, "]")) {
+        depth--;
+        if (depth === 0) break;
+      } else if (
+        depth === 2 &&
+        (isIdent(t, "name") || (t?.kind === "string" && t.value === "name")) &&
+        (isPunct(tokens[j - 1], "{") || isPunct(tokens[j - 1], ","))
+      ) {
+        return [];
+      }
+    }
+    return [token.start];
+  });
+
+const rawSqlExecAssignment: Detector = ({ scan: { tokens } }) =>
+  tokens.flatMap((token, i) =>
+    isIdent(token, "sql") &&
+    isPunct(tokens[i + 1], ".") &&
+    isIdent(tokens[i + 2], "exec") &&
+    isPunct(tokens[i + 3], "=") &&
+    !isPunct(tokens[i + 4], "=")
+      ? [token.start]
+      : [],
+  );
+
+const GENERATED_WRANGLER_CONFIG_IN_TREE =
+  /^`(?:apps|packages)\/[^`\n]*wrangler\.[^`\n/]*\$\{[^`\n]*\.jsonc`/;
+
+const inTreeWranglerConfig: Detector = ({ text, scan: { tokens } }) =>
+  tokens.flatMap((token) =>
+    isPunct(token, "`") &&
+    GENERATED_WRANGLER_CONFIG_IN_TREE.test(text.slice(token.start, token.start + 200))
+      ? [token.start]
+      : [],
+  );
+
+const TIMER_GLOBALS = ["setTimeout", "setInterval", "setImmediate"];
+const TIMER_MODULES = ["node:timers", "node:timers/promises", "timers", "timers/promises"];
+
+const GLOBAL_RECEIVERS = ["globalThis", "window", "self", "global"];
+
+const timers: Detector = ({ scan: { tokens } }) =>
+  tokens.flatMap((token, i) =>
+    (token.kind === "ident" &&
+      TIMER_GLOBALS.includes(token.value) &&
+      (!isPunct(tokens[i - 1], ".") ||
+        GLOBAL_RECEIVERS.some((receiver) => isIdent(tokens[i - 2], receiver))) &&
+      !isIdent(tokens[i - 1], "type")) ||
+    (token.kind === "string" &&
+      TIMER_MODULES.includes(token.value) &&
+      (isIdent(tokens[i - 1], "from") || isPunct(tokens[i - 1], "(")))
+      ? [token.start]
+      : [],
+  );
+
+const sectionBanners = commentsMatching(/^(?:\/\/|\/\*+)\s*(?:-{3,}|={3,})/, ["line", "block"]);
+
+const MEMBER_MODIFIERS = new Set([
+  "static",
+  "async",
+  "readonly",
+  "override",
+  "get",
+  "set",
+  "public",
+  "protected",
+]);
+
+function skipDecorators(tokens: readonly JsToken[], start: number): number {
+  let i = start;
+  while (isPunct(tokens[i], "@")) {
+    i++;
+    while (tokens[i]?.kind === "ident" && isPunct(tokens[i + 1], ".")) i += 2;
+    i++;
+    if (!isPunct(tokens[i], "(")) continue;
+    let depth = 0;
+    do {
+      if (isPunct(tokens[i], "(")) depth++;
+      else if (isPunct(tokens[i], ")")) depth--;
+      i++;
+    } while (i < tokens.length && depth > 0);
+  }
+  return i;
+}
+
+const privateMemberDocblocks: Detector = ({ scan: { tokens, comments } }) => {
+  const hits: number[] = [];
+  let cursor = 0;
+  for (const comment of comments) {
+    if (comment.kind !== "block" || !comment.text.startsWith("/**")) continue;
+    while (cursor < tokens.length && (tokens[cursor]?.start ?? 0) < comment.end) cursor++;
+    let i = skipDecorators(tokens, cursor);
+    while (tokens[i]?.kind === "ident" && MEMBER_MODIFIERS.has(tokens[i]?.value ?? "")) i++;
+    if (isPunct(tokens[i], "*")) i++;
+    const privateKeyword = isIdent(tokens[i], "private") && tokens[i + 1]?.kind === "ident";
+    if (isPunct(tokens[i], "#") || privateKeyword) hits.push(comment.start);
+  }
+  return hits;
+};
+
+const STRICT_ZERO: readonly Guard[] = [
+  {
+    id: "TODO/FIXME/HACK/XXX markers in comments",
+    applies: anyFile,
+    detect: todoMarkers,
+    fix: "Finish the work or open an issue; a marker in a comment is not tracked (AGENTS.md rule 11).",
+  },
+  {
+    id: "empty /** */ docblocks",
+    applies: anyFile,
+    detect: emptyDocblocks,
+    fix: "Delete the empty docblock (AGENTS.md rule 11).",
+  },
+  {
+    id: "biome-ignore without a reason in test files",
+    applies: isTestFile,
+    detect: biomeIgnoreWithoutReason,
+    fix: "Write `biome-ignore <rule>: <why the exception applies>` (AGENTS.md rule 7, docs/testing.md).",
+  },
+];
+
+const CEILINGS: readonly (Guard & { readonly ceiling: number })[] = [
+  {
+    id: "Math.random in tests",
+    applies: (path) => isTestFile(path) && path !== "packages/git-core/fuzz/run.fuzz.ts",
+    detect: memberCalls("Math", "random"),
+    ceiling: 1,
+    fix: "Draw values from uniqueId() or a seeded generator so a failure replays (docs/testing.md, Flake triage).",
+  },
+  {
+    id: "vi.waitFor / vi.waitUntil / expect.poll in tests",
+    applies: isTestFile,
+    detect: unite(
+      memberCalls("vi", "waitFor"),
+      memberCalls("vi", "waitUntil"),
+      memberCalls("expect", "poll"),
+    ),
+    ceiling: 2,
+    fix: "Wait on an explicit signal (a hook, a returned value, a round trip), not timed polling (AGENTS.md rule 7).",
+  },
+  {
+    id: "Date.now() - elapsed-time arithmetic in tests",
+    applies: isTestFile,
+    detect: dateNowElapsed,
+    ceiling: 60,
+    fix: "Assert the work done (rows, commits walked, steps), never elapsed time (AGENTS.md rule 7).",
+  },
+  {
+    id: "fixed fast-check seeds in tests",
+    applies: isTestFile,
+    detect: fixedFastCheckSeeds,
+    ceiling: 4,
+    fix: "Pass `seed: propertySeed(<fixed>)` from the package's test/setup/fast-check-seed.ts, so the nightly FYRDEN_FC_SEED reaches the property (docs/testing.md).",
+  },
+  {
+    id: "page.unroute in tools/ci/e2e",
+    applies: (path) => path.startsWith("tools/ci/e2e/"),
+    detect: memberCalls(null, "unroute"),
+    ceiling: 17,
+    fix: "Route through `route` in tools/ci/e2e/web-stack.ts, which keeps a pass-through route on the page, so taking a helper's route off never leaves a held request with none (#103, docs/testing.md).",
+  },
+  {
+    id: "string-eval setTimeout in tools/ci/e2e",
+    applies: (path) => path.startsWith("tools/ci/e2e/"),
+    detect: stringEvalSetTimeout,
+    ceiling: 0,
+    fix: "Pass a function, not a string; drive page timers with Playwright's clock (docs/testing.md).",
+  },
+  {
+    id: "expect imported from @playwright/test in tools/ci/e2e",
+    applies: (path) => path.startsWith("tools/ci/e2e/"),
+    detect: playwrightExpectImports,
+    ceiling: 1,
+    fix: "Assert on pages with `see` from tools/ci/e2e/web-stack.ts (20 s) instead of Playwright's expect and its 5 s default (docs/testing.md, Flake triage).",
+  },
+  {
+    id: 'page.getByRole("status") without a name in tools/ci/e2e',
+    applies: (path) => path.startsWith("tools/ci/e2e/"),
+    detect: pageStatusRoleWithoutName,
+    ceiling: 27,
+    fix: 'Scope the status to its form or region (form.getByRole("status")), or label the region and match it by name, so another live region on the page cannot answer.',
+  },
+  {
+    id: "raw sql.exec assignment in apps/api/test outside helpers",
+    applies: (path) =>
+      path.startsWith("apps/api/test/") && !path.startsWith("apps/api/test/helpers/"),
+    detect: rawSqlExecAssignment,
+    ceiling: 13,
+    fix: "Move the SQL interception into a helper under apps/api/test/helpers/ that restores it in a finally.",
+  },
+  {
+    id: "temporary wrangler.*.jsonc written under apps/ or packages/",
+    applies: anyFile,
+    detect: inTreeWranglerConfig,
+    ceiling: 0,
+    fix: "Write a generated Wrangler config to a temporary directory, not the source tree a parallel run reads.",
+  },
+  {
+    id: "timers in tools/loadtest/test",
+    applies: (path) => path.startsWith("tools/loadtest/test/"),
+    detect: timers,
+    ceiling: 0,
+    fix: "Wait on an explicit signal; tools/loadtest/test is outside Biome's timer rule, so this guard stands in (AGENTS.md rule 7).",
+  },
+  {
+    id: "dashed or ruled section banners in comments",
+    applies: anyFile,
+    detect: sectionBanners,
+    ceiling: 0,
+    fix: "Split the file or name the functions instead of drawing a banner (AGENTS.md rule 11).",
+  },
+  {
+    id: "docblocks on #private or private members",
+    applies: anyFile,
+    detect: privateMemberDocblocks,
+    ceiling: 652,
+    fix: "Name the private helper precisely and drop its docblock; keep only a contract other modules rely on (AGENTS.md rule 11).",
+  },
+];
+
+function globPattern(glob: string): RegExp {
+  const segments = glob.split("/").map((segment, index, all) => {
+    const last = index === all.length - 1;
+    if (segment === "**") return last ? ".*" : "(?:[^/]+/)*";
+    const literal = segment.replace(/[.+^${}()|[\]\\]/g, "\\$&").replaceAll("*", "[^/]*");
+    return last ? literal : `${literal}/`;
+  });
+  return new RegExp(`^${segments.join("")}$`);
+}
+
+function lineOf(text: string, offset: number): number {
+  let line = 1;
+  for (let i = text.indexOf("\n"); i !== -1 && i < offset; i = text.indexOf("\n", i + 1)) line++;
+  return line;
+}
+
+function repositorySources(): SourceFile[] {
+  const listed = execFileSync(
+    "git",
+    ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ...SCAN_ROOTS],
+    { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
+  );
+  return listed
+    .split("\0")
+    .filter((path) => SOURCE_FILE.test(path) && !GENERATED.some((pattern) => pattern.test(path)))
+    .filter((path) => existsSync(resolve(root, path)))
+    .sort()
+    .map((path) => {
+      const text = readFileSync(resolve(root, path), "utf8");
+      return { path, text, scan: scanJs(text, { jsx: JSX_FILE.test(path) }) };
+    });
+}
+
+function hitsOf(files: readonly SourceFile[], guard: Guard): Hit[] {
+  return files
+    .filter(({ path }) => guard.applies(path))
+    .flatMap((file) => guard.detect(file).map((offset) => ({ path: file.path, offset })));
+}
+
+function report(files: readonly SourceFile[], hits: readonly Hit[]): string[] {
+  const byPath = new Map(files.map((file) => [file.path, file.text]));
+  return hits.map(({ path, offset }) => `${path}:${lineOf(byPath.get(path) ?? "", offset)}`);
+}
+
+function fileOf(path: string, text: string): SourceFile {
+  return { path, text, scan: scanJs(text, { jsx: JSX_FILE.test(path) }) };
+}
+
+describe("repository hygiene guards", () => {
+  const files = repositorySources();
+
+  it("scans the source trees", () => {
+    expect(files.some(({ path }) => path.startsWith("apps/web/app/"))).toBe(true);
+    expect(files.some(({ path }) => path.startsWith("tools/ci/e2e/"))).toBe(true);
+    expect(files.some(({ path }) => path.startsWith("tools/loadtest/test/"))).toBe(true);
+    expect(files.some(({ path }) => path === "packages/git-core/fuzz/run.fuzz.ts")).toBe(true);
+  });
+
+  it.each(STRICT_ZERO.map((guard) => [guard.id, guard] as const))("has no %s", (_, guard) => {
+    const found = report(files, hitsOf(files, guard));
+    expect(found, `${guard.id}. ${guard.fix}`).toEqual([]);
+  });
+
+  it.each(CEILINGS.map((guard) => [guard.id, guard] as const))("adds no new %s", (_, guard) => {
+    const found = report(files, hitsOf(files, guard));
+    expect(
+      found.length,
+      found.length > guard.ceiling
+        ? `${guard.id}: ${found.length} found, at most ${guard.ceiling} allowed. ${guard.fix}\n${found.join("\n")}`
+        : `${guard.id}: ${found.length} found, below the ceiling of ${guard.ceiling}. Lower the ceiling to ${found.length} so the removed occurrence cannot come back.`,
+    ).toBe(guard.ceiling);
+  });
+
+  it("declares every scanned tree in the test and coverage Turbo inputs, excluding only generated output", () => {
+    const turbo = JSON.parse(
+      readFileSync(resolve(root, "packages/testing/turbo.json"), "utf8").replace(
+        /^\s*\/\/.*$/gm,
+        "",
+      ),
+    ) as { tasks: Record<string, { inputs?: string[] }> };
+    for (const task of ["test", "test:coverage"]) {
+      const inputs = turbo.tasks[task]?.inputs ?? [];
+      for (const tree of SCAN_ROOTS) {
+        expect(inputs, `${task} -> ${tree}`).toContain(`$TURBO_ROOT$/${tree}/**`);
+      }
+      const exclusions = inputs.filter((input) => input.startsWith("!")).sort();
+      expect(exclusions, task).toEqual([...GENERATED_INPUT_EXCLUSIONS].sort());
+    }
+    const excluded = GENERATED_INPUT_EXCLUSIONS.map((glob) =>
+      globPattern(glob.slice("!$TURBO_ROOT$/".length)),
+    );
+    expect(files.filter(({ path }) => excluded.some((pattern) => pattern.test(path)))).toEqual([]);
+  });
+
+  it("scans every file into ordered tokens and comments inside the source", () => {
+    const disordered = files.filter(({ text, scan: { tokens, comments } }) => {
+      const tokensOrdered = tokens.every(
+        (token, k) => k === 0 || (tokens[k - 1]?.start ?? 0) <= token.start,
+      );
+      const commentsOrdered = comments.every(
+        (comment, k) => k === 0 || (comments[k - 1]?.end ?? 0) <= comment.start,
+      );
+      const inside =
+        tokens.every(({ start }) => start >= 0 && start < text.length) &&
+        comments.every(({ start, end }) => start >= 0 && start < end && end <= text.length);
+      return !tokensOrdered || !commentsOrdered || !inside;
+    });
+    expect(disordered.map(({ path }) => path)).toEqual([]);
+  });
+});
+
+const withInterpolation = (text: string) => text.replaceAll("%{", "${");
+
+describe("hygiene detectors", () => {
+  const count = (detect: Detector, text: string, path = "probe.ts") =>
+    detect(fileOf(path, withInterpolation(text))).length;
+
+  it("reads comments, not strings, regex literals or JSX text", () => {
+    expect(count(todoMarkers, "// TODO: later\n/* FIXME */\nconst s = 'TODO';")).toBe(2);
+    expect(count(todoMarkers, "const r = /\\/\\/ TODO/;\nconst t = `// HACK %{x}`;")).toBe(0);
+    expect(count(todoMarkers, "if (ready) /[// TODO]/.test(value);")).toBe(0);
+    expect(count(todoMarkers, "const half = 8 / 2 /* TODO */;")).toBe(1);
+    expect(count(todoMarkers, "i++ / 2 // TODO")).toBe(1);
+    expect(count(todoMarkers, "const s = 'a\\\r\n// TODO';")).toBe(0);
+    expect(count(todoMarkers, "const page = <code>https://example.com/TODO</code>;", "p.tsx")).toBe(
+      0,
+    );
+    expect(count(todoMarkers, "const page = <main><a>Visit</a>{/* TODO */}</main>;", "p.tsx")).toBe(
+      1,
+    );
+    expect(count(todoMarkers, "const s = <p>Don't</p>;\n// TODO", "p.tsx")).toBe(1);
+    expect(count(todoMarkers, "const f = <T,>(x: T) => x; // TODO", "p.tsx")).toBe(1);
+    expect(count(todoMarkers, "type Fn = <T>(x: T) => T;\n// TODO", "p.tsx")).toBe(1);
+    expect(count(todoMarkers, 'const a = <Input<Value> label="x" />;\n// TODO', "p.tsx")).toBe(1);
+    expect(count(todoMarkers, "const f = <T /* one */ extends object>(x: T) => x;", "p.tsx")).toBe(
+      0,
+    );
+    expect(count(todoMarkers, "metrics.if() / 2 /* TODO */;")).toBe(1);
+    expect(count(todoMarkers, "for await (const x of xs) /[// TODO]/.test(x);")).toBe(0);
+    expect(count(todoMarkers, "const s = 'a\u2028// TODO';")).toBe(0);
+    expect(count(emptyDocblocks, "/** */\n/**\n *\n */\n/** Kept. */\n/**/")).toBe(2);
+    expect(count(sectionBanners, "// ---- Setup ----\n/* ==== */\n// -- not a banner")).toBe(2);
+  });
+
+  it("requires a reason on biome-ignore directives", () => {
+    const text = [
+      "// biome-ignore lint/style/noRestrictedGlobals: a test of the timeout itself",
+      "// biome-ignore lint/style/noRestrictedGlobals",
+      "// biome-ignore lint/style/noRestrictedGlobals:",
+      "/* biome-ignore-all lint/x: reason */",
+      "// biome-ignore lint/suspicious/noDebugger lint/correctness/noUnusedVariables: one reason",
+      "/*\n * biome-ignore lint/x\n */",
+      "/*\n * biome-ignore lint/x: reason\n */",
+      "/* biome-ignore lint/x\u2028reason: not on the directive line */",
+      "// see the biome-ignore above",
+    ].join("\n");
+    expect(count(biomeIgnoreWithoutReason, text)).toBe(4);
+  });
+
+  it("finds each flaky idiom in code", () => {
+    const random = memberCalls("Math", "random");
+    expect(count(random, "Math.random(); // Math.random()")).toBe(1);
+    expect(count(random, "`v%{Math}`.random();")).toBe(0);
+    expect(count(dateNowElapsed, "const ms = Date.now() - start; Date.now() --x;")).toBe(1);
+    const seeded = [
+      'import fc from "fast-check";',
+      "const SEED = 7;",
+      "const OWN = propertySeed(9);",
+      "fc.assert(p, { seed: 3 });",
+      "fc.assert(p, { seed: SEED });",
+      "fc.assert(p, { seed: OWN, numRuns: 5 });",
+      "fc.assert(p, { seed: propertySeed(4) });",
+    ].join("\n");
+    expect(count(fixedFastCheckSeeds, seeded)).toBe(2);
+    expect(count(fixedFastCheckSeeds, "buildRepo(repo, { seed: 3 });")).toBe(0);
+    expect(
+      count(
+        fixedFastCheckSeeds,
+        'import fc from "fast-check";\nfc.assert(p, { seed: -7 });\nfc.assert(p, { seed: propertySeed(-7) });',
+      ),
+    ).toBe(1);
+    expect(
+      count(fixedFastCheckSeeds, `${seeded}\nawait buildRepo(repo, { seed: SEED, files: f(1) });`),
+    ).toBe(2);
+    expect(
+      count(
+        stringEvalSetTimeout,
+        "setTimeout('x()', 1); setTimeout(`y`); window.setTimeout((\"z()\"), 0); setTimeout(f);",
+      ),
+    ).toBe(3);
+    expect(count(stringEvalSetTimeout, "setTimeout('a' === b ? f : g, 1);")).toBe(0);
+    expect(
+      count(
+        playwrightExpectImports,
+        'import {\n  type Page,\n  expect as see,\n} from "@playwright/test";\nimport { expect } from "vitest";',
+      ),
+    ).toBe(1);
+    expect(
+      count(
+        playwrightExpectImports,
+        'import { test as expect, type expect as E } from "@playwright/test";',
+      ),
+    ).toBe(0);
+    expect(
+      count(
+        playwrightExpectImports,
+        'import playwright, { expect as pw } from "@playwright/test";',
+      ),
+    ).toBe(1);
+    expect(
+      count(
+        pageStatusRoleWithoutName,
+        [
+          'page.getByRole("status");',
+          'page.getByRole("status",);',
+          'page.getByRole("status", {});',
+          'page.getByRole("status", { name: "Saved" });',
+          'page.getByRole("status", { exact: true, name });',
+          'page.getByRole("status", { "name": "Saved" });',
+          'page.getByRole("status", { "exact": true });',
+          'page.getByRole("status", statusOptions);',
+          'page.getByRole("status", (statusOptions));',
+          'page.getByRole("status", options.status);',
+          'page.getByRole("status", { ...statusOptions });',
+          'page.getByRole("status", { exact: true, [key]: "Saved" });',
+          'page.getByRole("status", { exact: opts.exact });',
+          'form.getByRole("status");',
+        ].join("\n"),
+      ),
+    ).toBe(5);
+    expect(count(rawSqlExecAssignment, "sql.exec = spy; if (sql.exec === spy) {}")).toBe(1);
+    expect(
+      count(
+        inTreeWranglerConfig,
+        [
+          "join(root, `apps/api/wrangler.e2e-%{id}.jsonc`);",
+          "// `apps/api/wrangler.%{x}.jsonc`",
+          'const path = "apps/api/wrangler.deploy.jsonc";',
+          "join(tmp, `wrangler.%{id}.jsonc`);",
+        ].join("\n"),
+      ),
+    ).toBe(1);
+    expect(
+      count(
+        timers,
+        'setInterval(f, 1); import { setTimeout } from "node:timers/promises"; globalThis.setTimeout(f, 0); clock.setTimeout(f);',
+      ),
+    ).toBe(4);
+  });
+
+  it("matches Turbo exclusion globs by path segment", () => {
+    expect(globPattern("**/.env.*").test("apps/api/.env.local")).toBe(true);
+    expect(globPattern("**/.env.*").test("apps/web/app/.env-check.ts")).toBe(false);
+    expect(globPattern("**/node_modules/**").test("apps/api/node_modules/.bin/tsc")).toBe(true);
+    expect(globPattern("**/*.log").test("tools/ci/run.log")).toBe(true);
+    expect(globPattern("**/dist/**").test("packages/sdk/src/distance.ts")).toBe(false);
+  });
+
+  it("finds docblocks on private members only", () => {
+    const text = [
+      "class A {",
+      "  /** Private. */",
+      "  #helper() {}",
+      "  /** Private too. */",
+      "  private static async other() {}",
+      "  /** Decorated. */",
+      "  @memo()",
+      "  private cached = 1;",
+      "  /** A public method named private. */",
+      "  private() {}",
+      "  /** Public contract. */",
+      "  run() {}",
+      "}",
+    ].join("\n");
+    expect(count(privateMemberDocblocks, text)).toBe(3);
+  });
+});

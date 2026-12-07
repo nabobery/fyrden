@@ -7,6 +7,7 @@ import { oidFromHex } from "../../src/object/oid.js";
 import { PUSH_FSCK_SEVERITY, PushFsck, type PushFsckId } from "../../src/receive-pack/fsck.js";
 import { checkGitmodules } from "../../src/receive-pack/gitmodules.js";
 import { createGitSandbox, type GitSandbox } from "../../testing/git-cli.js";
+import { propertySeed } from "../setup/fast-check-seed.js";
 
 /*
  * The push checks that git's object model did not have yet (`.gitmodules`
@@ -14,7 +15,7 @@ import { createGitSandbox, type GitSandbox } from "../../testing/git-cli.js";
  * runs the same fsck.c code as `receive-pack` with `receive.fsckObjects`.
  */
 
-const SEED = 20261011;
+const SEED = propertySeed(20261011);
 const latin1 = (text: string) => Uint8Array.from(text, (c) => c.charCodeAt(0));
 
 let sandbox: GitSandbox;

@@ -4,7 +4,9 @@
   // The import-boundary test walks every workspace package's dependencies
   // and lints probes against the root biome.json (a global dependency). The
   // corpus test checks that the tests it names as proofs exist. The turbo-inputs
-  // test scans every workspace package's test directory against Turbo's inputs.
+  // test scans every workspace package's test directory against Turbo's inputs,
+  // and the hygiene guards scan every Git-visible JS and TS file under apps,
+  // packages and tools, so those trees are inputs too.
   "tasks": {
     "test": {
       "inputs": [
@@ -19,15 +21,9 @@
         "$TURBO_ROOT$/docs/operations/d1-schema.md",
         "$TURBO_ROOT$/docs/operations/limits.md",
         "$TURBO_ROOT$/docs/operations/webhooks.md",
-        "$TURBO_ROOT$/apps/*/package.json",
-        "$TURBO_ROOT$/packages/*/package.json",
-        "$TURBO_ROOT$/tools/*/package.json",
-        "$TURBO_ROOT$/apps/*/turbo.json",
-        "$TURBO_ROOT$/packages/*/turbo.json",
-        "$TURBO_ROOT$/tools/*/turbo.json",
-        "$TURBO_ROOT$/apps/*/test/**",
-        "$TURBO_ROOT$/packages/*/test/**",
-        "$TURBO_ROOT$/tools/ci/test/**",
+        "$TURBO_ROOT$/apps/**",
+        "$TURBO_ROOT$/packages/**",
+        "$TURBO_ROOT$/tools/**",
         "$TURBO_ROOT$/apps/api/test/ci-pull-triggers.test.ts",
         "$TURBO_ROOT$/apps/api/test/ci-schedules.test.ts",
         "$TURBO_ROOT$/apps/api/test/ci-triggers.test.ts",
@@ -38,7 +34,26 @@
         "$TURBO_ROOT$/packages/domain/test/ci/dispatch-inputs.test.ts",
         "$TURBO_ROOT$/packages/domain/test/ci/run-state.test.ts",
         "$TURBO_ROOT$/packages/domain/test/ci/triggers.test.ts",
-        "$TURBO_ROOT$/tools/ci/e2e/ci-triggers.test.ts"
+        "$TURBO_ROOT$/tools/ci/e2e/ci-triggers.test.ts",
+        "!$TURBO_ROOT$/**/node_modules/**",
+        "!$TURBO_ROOT$/**/.turbo/**",
+        "!$TURBO_ROOT$/**/.react-router/**",
+        "!$TURBO_ROOT$/**/.wrangler/**",
+        "!$TURBO_ROOT$/**/coverage/**",
+        "!$TURBO_ROOT$/**/dist/**",
+        "!$TURBO_ROOT$/**/build/**",
+        "!$TURBO_ROOT$/**/.vitest/**",
+        "!$TURBO_ROOT$/**/*.tsbuildinfo",
+        "!$TURBO_ROOT$/**/.stryker-tmp/**",
+        "!$TURBO_ROOT$/**/reports/mutation/**",
+        "!$TURBO_ROOT$/**/*.log",
+        "!$TURBO_ROOT$/**/.dev.vars",
+        "!$TURBO_ROOT$/**/.dev.vars.*",
+        "!$TURBO_ROOT$/**/.env",
+        "!$TURBO_ROOT$/**/.env.*",
+        "!$TURBO_ROOT$/**/wrangler.deploy.jsonc",
+        "!$TURBO_ROOT$/**/wrangler.e2e-*.jsonc",
+        "!$TURBO_ROOT$/**/wrangler.schemathesis-*.jsonc"
       ]
     },
     "test:coverage": {
@@ -54,15 +69,9 @@
         "$TURBO_ROOT$/docs/operations/d1-schema.md",
         "$TURBO_ROOT$/docs/operations/limits.md",
         "$TURBO_ROOT$/docs/operations/webhooks.md",
-        "$TURBO_ROOT$/apps/*/package.json",
-        "$TURBO_ROOT$/packages/*/package.json",
-        "$TURBO_ROOT$/tools/*/package.json",
-        "$TURBO_ROOT$/apps/*/turbo.json",
-        "$TURBO_ROOT$/packages/*/turbo.json",
-        "$TURBO_ROOT$/tools/*/turbo.json",
-        "$TURBO_ROOT$/apps/*/test/**",
-        "$TURBO_ROOT$/packages/*/test/**",
-        "$TURBO_ROOT$/tools/ci/test/**",
+        "$TURBO_ROOT$/apps/**",
+        "$TURBO_ROOT$/packages/**",
+        "$TURBO_ROOT$/tools/**",
         "$TURBO_ROOT$/apps/api/test/ci-pull-triggers.test.ts",
         "$TURBO_ROOT$/apps/api/test/ci-schedules.test.ts",
         "$TURBO_ROOT$/apps/api/test/ci-triggers.test.ts",
@@ -73,7 +82,26 @@
         "$TURBO_ROOT$/packages/domain/test/ci/dispatch-inputs.test.ts",
         "$TURBO_ROOT$/packages/domain/test/ci/run-state.test.ts",
         "$TURBO_ROOT$/packages/domain/test/ci/triggers.test.ts",
-        "$TURBO_ROOT$/tools/ci/e2e/ci-triggers.test.ts"
+        "$TURBO_ROOT$/tools/ci/e2e/ci-triggers.test.ts",
+        "!$TURBO_ROOT$/**/node_modules/**",
+        "!$TURBO_ROOT$/**/.turbo/**",
+        "!$TURBO_ROOT$/**/.react-router/**",
+        "!$TURBO_ROOT$/**/.wrangler/**",
+        "!$TURBO_ROOT$/**/coverage/**",
+        "!$TURBO_ROOT$/**/dist/**",
+        "!$TURBO_ROOT$/**/build/**",
+        "!$TURBO_ROOT$/**/.vitest/**",
+        "!$TURBO_ROOT$/**/*.tsbuildinfo",
+        "!$TURBO_ROOT$/**/.stryker-tmp/**",
+        "!$TURBO_ROOT$/**/reports/mutation/**",
+        "!$TURBO_ROOT$/**/*.log",
+        "!$TURBO_ROOT$/**/.dev.vars",
+        "!$TURBO_ROOT$/**/.dev.vars.*",
+        "!$TURBO_ROOT$/**/.env",
+        "!$TURBO_ROOT$/**/.env.*",
+        "!$TURBO_ROOT$/**/wrangler.deploy.jsonc",
+        "!$TURBO_ROOT$/**/wrangler.e2e-*.jsonc",
+        "!$TURBO_ROOT$/**/wrangler.schemathesis-*.jsonc"
       ]
     }
   }
