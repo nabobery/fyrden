@@ -28,10 +28,12 @@ export { BundleError, type BundleErrorCode } from "./errors.js";
  * capability (sha256, `@filter`, anything unknown) is refused, as git
  * refuses capabilities it does not know.
  *
- * The reader accepts only what git writes, which is stricter than git's own
- * reader (measured with `git bundle list-heads`, git 2.50.1): git also takes
- * a tab after the id, trailing whitespace, a capability after an id line,
- * and ref names that are invalid, duplicated or outside `refs/`.
+ * The reader is stricter than git's own (measured with `git bundle
+ * list-heads`, git 2.50.1), which also takes a tab after the id, trailing
+ * whitespace, a capability after an id line, and ref names that are invalid,
+ * duplicated or outside `refs/`. Ref names must be UTF-8 and either `HEAD` or
+ * under `refs/`, so some bundles git writes are refused (`bad-refname`): one
+ * naming `ORIG_HEAD`, or a branch whose name is not UTF-8.
  */
 
 export type BundleVersion = 2 | 3;
@@ -152,19 +154,21 @@ function parseReference(line: Uint8Array, lineNumber: number): BundleReference {
   }
   const nameBytes = line.subarray(OID_HEX_LENGTH + 1);
   const name = refnameOf(nameBytes);
-  if (name === undefined) throw new BundleError("bad-refname", "invalid ref name", lineNumber);
+  if (typeof name !== "string") throw new BundleError("bad-refname", name.problem, lineNumber);
   return { oid, name };
 }
 
-function refnameOf(nameBytes: Uint8Array): string | undefined {
-  if (!isValidRefname(nameBytes, { allowOneLevel: true })) return undefined;
+function refnameOf(nameBytes: Uint8Array): string | { problem: string } {
+  if (!isValidRefname(nameBytes, { allowOneLevel: true })) return { problem: "invalid ref name" };
   let name: string;
   try {
     name = utf8.decode(nameBytes);
   } catch {
-    return undefined;
+    return { problem: "ref name is not UTF-8" };
   }
-  return name === "HEAD" || name.startsWith("refs/") ? name : undefined;
+  return name === "HEAD" || name.startsWith("refs/")
+    ? name
+    : { problem: "ref name is neither HEAD nor under refs/" };
 }
 
 /**
@@ -195,7 +199,13 @@ export function encodeBundleHeader(header: BundleHeader): Uint8Array {
   for (const { oid, name } of header.references) {
     if (!isObjectId(oid)) throw new BundleError("bad-reference", `bad object id for ${name}`);
     const nameBytes = new TextEncoder().encode(name);
-    if (refnameOf(nameBytes) !== name) throw new BundleError("bad-refname", "invalid ref name");
+    const checked = refnameOf(nameBytes);
+    if (checked !== name) {
+      throw new BundleError(
+        "bad-refname",
+        typeof checked === "string" ? "invalid ref name" : checked.problem,
+      );
+    }
     if (names.has(name)) throw new BundleError("duplicate-reference", name);
     names.add(name);
     parts.push(latin1Bytes(`${oidToHex(oid)} `), nameBytes, Uint8Array.of(LF));
@@ -230,7 +240,6 @@ function isLine(line: Uint8Array, expected: string): boolean {
   return line.length === expected.length && startsWithAscii(line, 0, expected);
 }
 
-/** At most 64 bytes of a line, for an error message. */
 function preview(line: Uint8Array): string {
   return line.length > 64 ? `${latin1(line.subarray(0, 64))}...` : latin1(line);
 }

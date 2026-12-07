@@ -167,7 +167,10 @@ describe("readBundle", () => {
   it("reports the header line at fault", () => {
     const input = header(["# v2 git bundle", `-${OID_A}`, `${OID_C} refs/heads/a`, `${OID_C} x`]);
     expect(() => readBundle(input)).toThrow(
-      expect.objectContaining({ line: 4, message: "bad-refname on line 4: invalid ref name" }),
+      expect.objectContaining({
+        line: 4,
+        message: "bad-refname on line 4: ref name is neither HEAD nor under refs/",
+      }),
     );
     expect(() => readBundle(header(["# v2 git bundle"]))).toThrow(
       expect.objectContaining({
@@ -242,7 +245,12 @@ describe("readBundle", () => {
       ...bytes("\n\n"),
       ...EMPTY_PACK,
     ]);
-    expect(codeOf(input)).toBe("bad-refname");
+    expect(() => readBundle(input)).toThrow(
+      expect.objectContaining({
+        code: "bad-refname",
+        message: "bad-refname on line 2: ref name is not UTF-8",
+      }),
+    );
   });
 
   it("refuses a header that ends before its blank line", () => {
