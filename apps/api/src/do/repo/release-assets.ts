@@ -441,7 +441,7 @@ export class RepoReleaseAssets {
       RELEASE_ASSET_POLICY.completeLockMs,
     );
     const current = this.#row(uploadId);
-    if (!current || current.principal !== caller.principal) {
+    if (!current || !holds(caller, current.principal, current.grant_id)) {
       if (lock) this.deps.git.locks.release(lock);
       return NO_UPLOAD;
     }

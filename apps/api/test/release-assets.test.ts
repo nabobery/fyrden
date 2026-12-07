@@ -6,6 +6,7 @@ import { env } from "cloudflare:workers";
 import { MAX_ASSET_UPLOADS } from "@fyrden/domain";
 import { beforeEach, describe, expect, inject, it } from "vitest";
 import type { RepoDO } from "../src/do/RepoDO.js";
+import { agentFor } from "./helpers/agents.js";
 import { api, json, user } from "./helpers/api.js";
 import { scopedToken } from "./helpers/principals.js";
 import { setStorageLimit } from "./helpers/quota.js";
@@ -186,14 +187,16 @@ describe("beginning an upload", () => {
 });
 
 describe("the Worker's calls to a session", () => {
-  it("name the caller by its principal alone this release", async () => {
+  it("name the caller with its grant", async () => {
+    const agent = await agentFor(r.owner, ["contents:write"]);
+    const holder = { principal: r.owner.principalId, grantId: agent.grantId };
     const recorder = recordingSessionCalls();
-    const begun = await begin(r, release, { name: "a", size: 4 });
+    const begun = await begin(r, release, { name: "a", size: 4 }, agent.delegated);
     const put = await fetchWith(
       recorder.env,
       "PUT",
       `${begun.body.parts_url}/1`,
-      r.owner.token,
+      agent.delegated,
       bytesOf(4),
     );
     expect(put.status).toBe(200);
@@ -201,7 +204,7 @@ describe("the Worker's calls to a session", () => {
       recorder.env,
       "DELETE",
       `/api${r.path}/releases/assets/uploads/${begun.body.id}`,
-      r.owner.token,
+      agent.delegated,
     );
     expect(ended.status).toBe(200);
     await setLimit(500);
@@ -209,18 +212,23 @@ describe("the Worker's calls to a session", () => {
       recorder.env,
       "POST",
       `/api${r.path}/releases/${release}/assets/uploads`,
-      r.owner.token,
+      agent.delegated,
       { name: "b", size: 501 },
     );
     expect(refused.body.code).toBe("quota_exceeded");
 
-    expect(recorder.calls.map((c) => c.method)).toEqual([
-      "releaseAssetPartTarget",
-      "abortReleaseAsset",
-      "abortReleaseAsset",
+    expect(recorder.calls.map(({ method, caller }) => ({ method, caller }))).toEqual([
+      { method: "releaseAssetPartTarget", caller: holder },
+      { method: "abortReleaseAsset", caller: holder },
+      { method: "abortReleaseAsset", caller: holder },
     ]);
-    for (const call of recorder.calls)
-      expect([call.method, call.caller]).toEqual([call.method, r.owner.principalId]);
+    expect(recorder.calls.map((call) => (call.answer as { ok: boolean }).ok)).toEqual([
+      true,
+      true,
+      true,
+    ]);
+    expect((await sessions(r.stub)).map((s) => s.state)).toEqual(["aborted", "aborted"]);
+    expect((await quota()).reserved_bytes).toBe(0);
   });
 });
 

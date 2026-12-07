@@ -1,6 +1,8 @@
 import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { createApp } from "../../src/app.js";
+import type { RepoDO } from "../../src/do/RepoDO.js";
+import type { SessionHolder } from "../../src/git/chunked/session.js";
 import { ORIGIN } from "./git-http.js";
 
 /** The repository object's upload-session methods whose second argument names the caller. */
@@ -16,12 +18,41 @@ const SESSION_METHODS = new Set([
   "abortReleaseAsset",
 ]);
 
+/**
+ * The caller as a Worker of the release before sends it: the principal id
+ * alone, which the object still reads during a deploy.
+ */
+export function priorWorkerCaller(principal: string): SessionHolder {
+  return principal as unknown as SessionHolder;
+}
+
+/** `completeChunked` as a Worker of the release before calls it: without the grant. */
+export function completeFromPriorWorker(
+  stub: DurableObjectStub<RepoDO>,
+  uploadId: string,
+  principal: string,
+  tokenId: string,
+  budgetMs: number,
+): Promise<{ ok: boolean; code?: string }> {
+  const prior = stub as unknown as {
+    completeChunked(
+      uploadId: string,
+      principal: string,
+      tokenId: string,
+      budgetMs: number,
+    ): Promise<{ ok: boolean; code?: string }>;
+  };
+  return prior.completeChunked(uploadId, principal, tokenId, budgetMs);
+}
+
 export interface SessionCall {
   readonly method: string;
   readonly caller: unknown;
+  readonly argsAfterCaller: readonly unknown[];
+  answer?: unknown;
 }
 
-/** `env` whose repository stubs record the caller each upload-session method is sent. */
+/** `env` whose repository stubs record each upload-session call: its caller, other arguments and answer. */
 export function recordingSessionCalls(): { env: Env; calls: SessionCall[] } {
   const calls: SessionCall[] = [];
   const stubs = new Proxy(env.REPO, {
@@ -36,9 +67,15 @@ export function recordingSessionCalls(): { env: Env; calls: SessionCall[] } {
           get(stub, method) {
             const value = Reflect.get(stub, method);
             if (typeof method !== "string" || !SESSION_METHODS.has(method)) return value;
-            return (uploadId: string, caller: unknown, ...rest: unknown[]) => {
-              calls.push({ method, caller });
-              return (value as (...args: unknown[]) => unknown)(uploadId, caller, ...rest);
+            return async (uploadId: string, caller: unknown, ...rest: unknown[]) => {
+              const call: SessionCall = { method, caller, argsAfterCaller: rest };
+              calls.push(call);
+              call.answer = await (value as (...args: unknown[]) => unknown)(
+                uploadId,
+                caller,
+                ...rest,
+              );
+              return call.answer;
             };
           },
         });

@@ -66,7 +66,7 @@ import {
   type ChunkedFailure,
   ChunkedUploads,
   type ChunkedView,
-  type SessionCaller,
+  type SessionHolder,
 } from "../git/chunked/session.js";
 import { workersPlan } from "../git/fetch/mode.js";
 import { answerFetchPlan, FETCH_LEASE_TTL_MS } from "../git/fetch/plan.js";
@@ -3219,7 +3219,7 @@ export class RepoDO extends MigratingDO {
   /** Where a part of a session goes, if it takes the part now: a read. */
   async releaseAssetPartTarget(
     uploadId: string,
-    caller: SessionCaller,
+    caller: SessionHolder,
     part: number,
     length: number,
   ) {
@@ -3229,7 +3229,7 @@ export class RepoDO extends MigratingDO {
     });
   }
 
-  async releaseAssetUpload(uploadId: string, caller: SessionCaller): Promise<UploadAnswer> {
+  async releaseAssetUpload(uploadId: string, caller: SessionHolder): Promise<UploadAnswer> {
     return this.#measured("releaseAssetUpload", async () => {
       await this.checkEpoch();
       return this.releaseAssets.view(uploadId, caller);
@@ -3271,7 +3271,7 @@ export class RepoDO extends MigratingDO {
     });
   }
 
-  abortReleaseAsset(uploadId: string, caller: SessionCaller): Promise<UploadAnswer> {
+  abortReleaseAsset(uploadId: string, caller: SessionHolder): Promise<UploadAnswer> {
     return this.#measured("abortReleaseAsset", async () => {
       await this.checkEpoch();
       return this.releaseAssets.abort(uploadId, caller);
@@ -4255,7 +4255,7 @@ export class RepoDO extends MigratingDO {
   /** Where part `part` of `bytes` bytes goes (key, multipart id, R2 part number), if the session takes it now, and the token reserving it. */
   chunkedPartTarget(
     uploadId: string,
-    caller: SessionCaller,
+    caller: SessionHolder,
     part: number,
     bytes: number,
   ):
@@ -4267,7 +4267,7 @@ export class RepoDO extends MigratingDO {
   /** Records a stored part's etag under its reservation `token`. */
   recordChunkedPart(
     uploadId: string,
-    caller: SessionCaller,
+    caller: SessionHolder,
     part: number,
     etag: string,
     token: string,
@@ -4276,7 +4276,7 @@ export class RepoDO extends MigratingDO {
   }
 
   /** Releases a part's reservation after its upload failed. */
-  releaseChunkedPart(uploadId: string, caller: SessionCaller, part: number, token: string): void {
+  releaseChunkedPart(uploadId: string, caller: SessionHolder, part: number, token: string): void {
     this.#chunked().releasePart(uploadId, caller, part, token);
   }
 
@@ -4286,22 +4286,23 @@ export class RepoDO extends MigratingDO {
     principal: string,
     tokenId: string,
     budgetMs: number,
+    grantId: string | null,
   ): Promise<{ ok: true; progress: PushProgress } | ChunkedFailure> {
     return this.#measured("completeChunked", () =>
-      this.#chunked().complete(uploadId, principal, tokenId, budgetMs),
+      this.#chunked().complete(uploadId, principal, tokenId, budgetMs, grantId),
     );
   }
 
   chunkedView(
     uploadId: string,
-    caller: SessionCaller,
+    caller: SessionHolder,
   ): Promise<{ ok: true; view: ChunkedView } | ChunkedFailure> {
     return this.#chunked().view(uploadId, caller);
   }
 
   abortChunked(
     uploadId: string,
-    caller: SessionCaller,
+    caller: SessionHolder,
   ): Promise<{ ok: true; view: ChunkedView } | ChunkedFailure> {
     return this.#chunked().abort(uploadId, caller);
   }

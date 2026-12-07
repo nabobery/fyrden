@@ -1,3 +1,4 @@
+import type { TokenRecord } from "@fyrden/adapters-cloudflare/auth";
 import type { RepoGitStorage, UploadRecord } from "@fyrden/adapters-cloudflare/git";
 import type { Logger, Metrics } from "@fyrden/adapters-cloudflare/obs";
 import { readRecord, type SplitBody } from "../push/record.js";
@@ -57,11 +58,15 @@ export interface SessionHolder {
   readonly grantId: string | null;
 }
 
+export function sessionHolder(auth: Pick<TokenRecord, "principalId" | "grantId">): SessionHolder {
+  return { principal: auth.principalId, grantId: auth.grantId };
+}
+
 /**
- * The caller of a session method. A bare principal id is checked by
- * principal alone: the Worker names the caller that way until every object
- * it may reach takes a holder, since a deploy can send a new Worker's call
- * to an object still running the earlier code
+ * The caller of a session method as it arrives. A bare principal id comes
+ * from a Worker of the release before, which named the caller that way, and
+ * is checked by principal alone: during a deploy, an object can take calls
+ * from Workers of both releases
  * (https://developers.cloudflare.com/durable-objects/platform/known-issues/#code-updates).
  */
 export type SessionCaller = SessionHolder | string;
@@ -353,15 +358,19 @@ export class ChunkedUploads {
    * Assembles the parts (once) and continues as a push: indexing runs for
    * up to `budgetMs` here, then in the alarm. Only the token that started
    * the session may complete it, since the commit re-authorizes that token.
+   * A caller under another grant (`grantId`) finds no session; a Worker of
+   * the release before sends none, and is checked by principal alone.
    */
   async complete(
     uploadId: string,
     principal: string,
     tokenId: string,
     budgetMs: number,
+    grantId?: string | null,
   ): Promise<{ ok: true; progress: PushProgress } | ChunkedFailure> {
     const upload = this.#chunkedUpload(uploadId);
     if (!upload || upload.principal !== principal) return notFound;
+    if (grantId !== undefined && upload.grantId !== grantId) return notFound;
     if (upload.tokenId !== tokenId)
       return fail(409, "wrong_token", "Complete the upload with the token that started it.");
     if (upload.state === "open") {

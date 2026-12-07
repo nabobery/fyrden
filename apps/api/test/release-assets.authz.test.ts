@@ -18,6 +18,7 @@ import {
   upload,
 } from "./helpers/release-assets.js";
 import { type ReleaseRepo, releaseRepo } from "./helpers/releases.js";
+import { priorWorkerCaller } from "./helpers/session-calls.js";
 
 const fx = inject("gcFixtures");
 
@@ -135,10 +136,10 @@ describe("a session's grant", () => {
     });
     expect(view.ok).toBe(true);
     const parts = [{ part_number: 1, etag: put.body.etag as string }];
-    for (const token of [sibling, r.owner.token]) {
-      const other = await complete(r, begun.body.id, parts, token);
-      expect([other.status, other.body.code]).toEqual([409, "wrong_token"]);
-    }
+    const bySibling = await complete(r, begun.body.id, parts, sibling);
+    expect([bySibling.status, bySibling.body.code]).toEqual([409, "wrong_token"]);
+    const byOwner = await complete(r, begun.body.id, parts, r.owner.token);
+    expect([byOwner.status, byOwner.body.code]).toEqual([404, "upload_not_found"]);
     const done = await complete(r, begun.body.id, parts, agent.delegated);
     expect([done.status, done.body.state]).toEqual([200, "completed"]);
   });
@@ -151,22 +152,90 @@ describe("a session's grant", () => {
     expect([ended.status, ended.body.state]).toEqual([200, "aborted"]);
   });
 
-  it("takes the principal alone, as this release's and the earlier Worker name it", async () => {
+  it("completes only with the token that began it, for another plain token of the user", async () => {
+    const begun = await begin(r, release, { name: "a", size: 4 });
+    const put = await putPart(begun.body.parts_url, 1, bytesOf(4), r.owner.token);
+    const parts = [{ part_number: 1, etag: put.body.etag as string }];
+    const writer = await scopedToken(r.owner.principalId, ["contents:write"]);
+    const other = await complete(r, begun.body.id, parts, writer);
+    expect([other.status, other.body.code]).toEqual([409, "wrong_token"]);
+    const done = await complete(r, begun.body.id, parts);
+    expect([done.status, done.body.state]).toEqual([200, "completed"]);
+  });
+
+  describe("over HTTP, for a token under another grant or none", () => {
+    const notFound = [404, "upload_not_found"];
+    const refused = { part: notFound, complete: notFound, abort: notFound };
+
+    async function reachAll(uploadId: string, partsUrl: string, token: string) {
+      const put = await putPart(partsUrl, 1, bytesOf(4), token);
+      const parts = [{ part_number: 1, etag: "etag" }];
+      const completed = await complete(r, uploadId, parts, token);
+      const ended = await abort(r, uploadId, token);
+      return {
+        part: [put.status, put.body.code ?? null],
+        complete: [completed.status, completed.body.code ?? null],
+        abort: [ended.status, ended.body.code ?? null],
+      };
+    }
+
+    async function completes(uploadId: string, partsUrl: string, token: string) {
+      const put = await putPart(partsUrl, 1, bytesOf(4), token);
+      expect(put.status).toBe(200);
+      const done = await complete(
+        r,
+        uploadId,
+        [{ part_number: 1, etag: put.body.etag as string }],
+        token,
+      );
+      expect([done.status, done.body.state]).toEqual([200, "completed"]);
+    }
+
+    it("keeps an agent acting for the user out of the user's own session", async () => {
+      const agent = await agentFor(r.owner, ["contents:write"]);
+      const begun = await begin(r, release, { name: "u", size: 4 });
+      expect(await reachAll(begun.body.id, begun.body.parts_url, agent.delegated)).toEqual(refused);
+      await completes(begun.body.id, begun.body.parts_url, r.owner.token);
+    });
+
+    it("keeps the user out of a session their agent began for them", async () => {
+      const agent = await agentFor(r.owner, ["contents:write"]);
+      const begun = await begin(r, release, { name: "g", size: 4 }, agent.delegated);
+      expect(await reachAll(begun.body.id, begun.body.parts_url, r.owner.token)).toEqual(refused);
+      await completes(begun.body.id, begun.body.parts_url, agent.delegated);
+    });
+
+    it("keeps two grants of the same agent apart", async () => {
+      const agent = await agentFor(r.owner, ["contents:write"]);
+      const second = await delegate(r.owner, agent.handle, agent.own, {
+        scopes: ["contents:write"],
+      });
+      const begun = await begin(r, release, { name: "g", size: 4 }, agent.delegated);
+      expect(await reachAll(begun.body.id, begun.body.parts_url, second.delegated)).toEqual(
+        refused,
+      );
+      await completes(begun.body.id, begun.body.parts_url, agent.delegated);
+    });
+  });
+
+  it("takes the principal alone from a Worker of the release before", async () => {
     const agent = await agentFor(r.owner, ["contents:write"]);
     const begun = await begin(r, release, { name: "g", size: 4 }, agent.delegated);
     const id: string = begun.body.id;
-    const { principalId } = r.owner;
-    expect(await r.stub.releaseAssetPartTarget(id, principalId, 1, 4)).toMatchObject({ ok: true });
-    expect(await r.stub.releaseAssetUpload(id, principalId)).toMatchObject({
+    const caller = priorWorkerCaller(r.owner.principalId);
+    expect(await r.stub.releaseAssetPartTarget(id, caller, 1, 4)).toMatchObject({ ok: true });
+    expect(await r.stub.releaseAssetUpload(id, caller)).toMatchObject({
       ok: true,
       view: { state: "receiving" },
     });
     const stranger = await user();
-    expect(await r.stub.releaseAssetUpload(id, stranger.principalId)).toMatchObject({
+    expect(
+      await r.stub.releaseAssetUpload(id, priorWorkerCaller(stranger.principalId)),
+    ).toMatchObject({
       ok: false,
       code: "upload_not_found",
     });
-    expect(await r.stub.abortReleaseAsset(id, principalId)).toMatchObject({
+    expect(await r.stub.abortReleaseAsset(id, caller)).toMatchObject({
       ok: true,
       view: { state: "aborted" },
     });
