@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { posix, resolve } from "node:path";
 import {
   type CallExpression,
   isCallExpression,
@@ -19,6 +19,7 @@ import {
   createSourceParser,
   type JsScan,
   type JsToken,
+  type ParsedSource,
   scanSource,
 } from "../src/js-scan.js";
 
@@ -58,6 +59,7 @@ interface SourceFile {
   readonly path: string;
   readonly text: string;
   readonly scan: JsScan;
+  readonly wranglerConfigs: readonly number[];
 }
 
 interface Hit {
@@ -296,13 +298,10 @@ function calleeName(call: CallExpression): string | null {
   return isPropertyAccessExpression(callee) ? callee.name.text : null;
 }
 
-const inTreeWranglerConfig: Detector = ({ path, text }) => {
+function wranglerConfigOffsets({ ast, text, offset }: ParsedSource): number[] {
   if (!text.includes("wrangler.")) return [];
-  const [source] = parser.parse([{ path, text }]);
-  if (source === undefined) return [];
   const hits = new Set<number>();
-  const hit = (node: Node) =>
-    hits.add(Math.max(0, skipTrivia(text, Math.max(0, node.pos - source.offset))));
+  const hit = (node: Node) => hits.add(skipTrivia(text, Math.max(0, node.pos - offset)));
   const visit = (node: Node): void => {
     if (
       isTemplateExpression(node) &&
@@ -311,28 +310,26 @@ const inTreeWranglerConfig: Detector = ({ path, text }) => {
       hit(node);
     }
     if (isCallExpression(node) && PATH_CALLS.has(calleeName(node) ?? "")) {
-      const run: string[] = [];
+      let run: Node[] = [];
+      const testRun = () => {
+        const template = run.map(withoutParentheses).find(isTemplateExpression);
+        const path = posix.normalize(run.map((arg) => pathWithPlaceholders(arg)).join("/"));
+        if (template && GENERATED_WRANGLER_CONFIG_IN_TREE.test(path)) hit(template);
+        run = [];
+      };
       for (const arg of node.arguments) {
-        const segment = pathWithPlaceholders(arg);
-        if (segment === null) {
-          run.length = 0;
-          continue;
-        }
-        run.push(segment);
-        const template = withoutParentheses(arg);
-        if (
-          isTemplateExpression(template) &&
-          GENERATED_WRANGLER_CONFIG_IN_TREE.test(run.join("/"))
-        ) {
-          hit(template);
-        }
+        if (pathWithPlaceholders(arg) === null) testRun();
+        else run.push(arg);
       }
+      testRun();
     }
     node.forEachChild(visit);
   };
-  source.ast.forEachChild(visit);
+  ast.forEachChild(visit);
   return [...hits].sort((a, b) => a - b);
-};
+}
+
+const inTreeWranglerConfig: Detector = ({ wranglerConfigs }) => wranglerConfigs;
 
 const TIMER_GLOBALS = ["setTimeout", "setInterval", "setImmediate"];
 const TIMER_MODULES = ["node:timers", "node:timers/promises", "timers", "timers/promises"];
@@ -548,11 +545,7 @@ function repositorySources(): SourceFile[] {
   const sources = parser.parse(
     paths.map((path) => ({ path, text: readFileSync(resolve(root, path), "utf8") })),
   );
-  return sources.map((source) => ({
-    path: source.path,
-    text: source.text,
-    scan: scanSource(source),
-  }));
+  return sources.map(sourceFile);
 }
 
 function hitsOf(files: readonly SourceFile[], guard: Guard): Hit[] {
@@ -566,10 +559,19 @@ function report(files: readonly SourceFile[], hits: readonly Hit[]): string[] {
   return hits.map(({ path, offset }) => `${path}:${lineOf(byPath.get(path) ?? "", offset)}`);
 }
 
+function sourceFile(source: ParsedSource): SourceFile {
+  return {
+    path: source.path,
+    text: source.text,
+    scan: scanSource(source),
+    wranglerConfigs: wranglerConfigOffsets(source),
+  };
+}
+
 function fileOf(path: string, text: string): SourceFile {
   const [parsed] = parser.parse([{ path, text }]);
   if (parsed === undefined) throw new Error(`no parse for ${path}`);
-  return { path, text, scan: scanSource(parsed) };
+  return sourceFile(parsed);
 }
 
 describe("repository hygiene guards", () => {
@@ -774,6 +776,8 @@ describe("hygiene detectors", () => {
       ['join(root, ("apps/api"), (`wrangler.%{id}.jsonc`));', 1],
       ["`apps/api/wrangler.%{`%{a}-%{b}`}.jsonc`;", 1],
       ['join(root, "packages", `apps/api/wrangler.%{id}.jsonc`);', 1],
+      ['join(root, "apps/api", `wrangler.%{id}.jsonc`, "..", "fixtures", "config.json");', 0],
+      ['join(root, "./apps/api", `wrangler.%{id}.jsonc`);', 1],
     ] as const) {
       expect(count(inTreeWranglerConfig, text), text).toBe(hits);
     }

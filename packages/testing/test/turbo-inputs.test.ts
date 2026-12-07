@@ -4,8 +4,11 @@ import { dirname, posix, relative, resolve } from "node:path";
 import { promisify } from "node:util";
 import {
   type BindingName,
+  type BindingPattern,
   isCallExpression,
   isExportDeclaration,
+  isForInStatement,
+  isForOfStatement,
   isIdentifier,
   isImportDeclaration,
   isMetaProperty,
@@ -146,21 +149,32 @@ function crossPackageReads(source: ParsedSource, pkgDir: string): CrossPackageRe
     return null;
   };
 
+  const bindPattern = (pattern: BindingPattern, scope: Scope) => {
+    for (const element of pattern.elements) {
+      if (isOmittedExpression(element)) continue;
+      if (element.propertyName) visit(element.propertyName);
+      if (element.initializer) visit(element.initializer);
+      if (element.name === undefined) continue;
+      if (isIdentifier(element.name)) scope.paths.set(element.name.text, null);
+      else bindPattern(element.name, scope);
+    }
+  };
+
   const bind = (
     name: BindingName | undefined,
     path: string | null,
     hoisted: boolean,
-    initialized: boolean,
+    assigned: boolean,
   ) => {
     const scope = hoisted ? scopes.findLast(({ hoistsVar }) => hoistsVar) : scopes.at(-1);
     if (name === undefined || scope === undefined) return;
     if (isIdentifier(name)) {
-      const redeclared = hoisted && !initialized && scope.paths.has(name.text);
+      const redeclared = hoisted && !assigned && scope.paths.has(name.text);
       if (!redeclared) scope.paths.set(name.text, path);
       return;
     }
-    name.forEachChild(visit);
-    for (const bound of bindingNames(name)) scope.paths.set(bound, null);
+    if (!hoisted) for (const bound of bindingNames(name)) scope.paths.set(bound, null);
+    bindPattern(name, scope);
   };
 
   const record = (absTarget: string) => {
@@ -220,7 +234,10 @@ function crossPackageReads(source: ParsedSource, pkgDir: string): CrossPackageRe
         const path = declaration.initializer ? evalPath(declaration.initializer) : null;
         if (path !== null) record(path);
         else if (declaration.initializer) visit(declaration.initializer);
-        bind(declaration.name, path, hoisted, declaration.initializer !== undefined);
+        const loopTarget =
+          (isForOfStatement(node.parent) || isForInStatement(node.parent)) &&
+          node.parent.initializer === node;
+        bind(declaration.name, path, hoisted, declaration.initializer !== undefined || loopTarget);
       }
       return;
     }
@@ -465,6 +482,35 @@ describe("findCrossPackageReads", () => {
         ({ target }) => target,
       ),
     ).toEqual(["AGENTS.md", "docs", "SECURITY.md"]);
+  });
+
+  it("reads a destructuring default with the pattern's own names already shadowing outer paths", () => {
+    const snippet = [
+      'const root = resolve(import.meta.dirname, "../../..");',
+      '{ const { root, data = readFileSync(join(root, "AGENTS.md")) } = options; }',
+      'function f({ root }, data = readFileSync(join(root, "SECURITY.md"))) {}',
+      'var { root: base, more = readFileSync(join(base, "CONTRIBUTING.md")) } = options;',
+      'const kept = readFileSync(join(root, "docs/testing.md"));',
+    ].join("\n");
+    expect(
+      findCrossPackageReads(snippet, "tools/ci/test/synthetic.test.ts", "tools/ci").map(
+        ({ target }) => target,
+      ),
+    ).toEqual(["docs/testing.md"]);
+  });
+
+  it("drops a var path a for-of or for-in loop reassigns", () => {
+    const snippet = [
+      'var root = resolve(import.meta.dirname, "../../..");',
+      'for (var root of [scratch]) readFileSync(join(root, "AGENTS.md"));',
+      'var docs = resolve(import.meta.dirname, "../../../docs");',
+      'for (var docs in table) readFileSync(join(docs, "testing.md"));',
+    ].join("\n");
+    expect(
+      findCrossPackageReads(snippet, "tools/ci/test/synthetic.test.ts", "tools/ci").map(
+        ({ target }) => target,
+      ),
+    ).toEqual(["docs"]);
   });
 
   it("keeps a var binding through a redeclaration without an initializer", () => {
