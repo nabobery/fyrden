@@ -2,9 +2,10 @@ import { problem } from "../../http/problem.js";
 import { authorizeGit, GIT_TOKEN_TYPES } from "../auth.js";
 import { type GitContext, repoParams } from "../http.js";
 import { BUCKET_NAME } from "../push/scratch.js";
+import { sessionHolder } from "./session.js";
 import { MAX_PARTS } from "./tuning.js";
 
-/** A part comes from the client that began the session: with git's tokens, or an API access token. */
+/** A part comes from the principal and grant that began the session: with git's tokens, or an API access token. */
 const PART_TOKEN_TYPES: ReadonlySet<string> = new Set([...GIT_TOKEN_TYPES, "oat"]);
 
 const UPLOAD_ID = /^[0-7][0-9A-HJKMNP-TV-Z]{25}$/;
@@ -56,9 +57,9 @@ export async function uploadPart(c: GitContext): Promise<Response> {
   if (length === undefined)
     return problem(c, 411, "length_required", "A part needs a Content-Length.");
 
-  const principal = access.auth.principalId;
+  const holder = sessionHolder(access.auth);
   const stub = c.env.REPO.getByName(access.repo.id);
-  const target = await stub.chunkedPartTarget(uploadId, principal, part, length);
+  const target = await stub.chunkedPartTarget(uploadId, holder, part, length);
   if (!target.ok) {
     if (target.code === "part_in_progress") c.header("Retry-After", String(BUSY_RETRY_S));
     return problem(c, target.status, target.code, target.error);
@@ -74,10 +75,10 @@ export async function uploadPart(c: GitContext): Promise<Response> {
     etag = stored.etag;
   } catch (error) {
     c.get("log").warn("chunked part not stored", { uploadId, part, error });
-    await stub.releaseChunkedPart(uploadId, principal, part, target.token).catch(() => {});
+    await stub.releaseChunkedPart(uploadId, holder, part, target.token).catch(() => {});
     return problem(c, 400, "part_not_stored", `Part ${part} was not stored; upload it again.`);
   }
-  const recorded = await stub.recordChunkedPart(uploadId, principal, part, etag, target.token);
+  const recorded = await stub.recordChunkedPart(uploadId, holder, part, etag, target.token);
   if (!recorded.ok) return problem(c, recorded.status, recorded.code, recorded.error);
   return c.json({
     part,

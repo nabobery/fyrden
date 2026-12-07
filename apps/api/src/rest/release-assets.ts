@@ -2,6 +2,7 @@ import { assetName } from "@fyrden/domain";
 import type { Context, Hono } from "hono";
 import { ASSETS_BUCKET, assetKey } from "../do/repo/release-assets.js";
 import { repoFor } from "../git/chunked/operations.js";
+import { sessionHolder } from "../git/chunked/session.js";
 import { contentDispositionFor } from "../http/content-disposition.js";
 import { problem } from "../http/problem.js";
 import { downloadPlan } from "../http/range.js";
@@ -29,7 +30,7 @@ function declaredLength(request: Request): number | undefined {
 
 /**
  * `PUT /api/repos/{owner}/{repo}/releases/assets/uploads/{id}/parts/{n}`:
- * part n of an upload session, from the principal that began it, with its
+ * part n of an upload session, from the principal and grant that began it, with its
  * exact length. One read of the session, then the body goes to R2 as it
  * arrives (streaming a request body into `uploadPart` cost no measurable
  * Worker CPU, measured on Workers Free, 2026-10-10). Answers the part's
@@ -75,7 +76,7 @@ async function uploadAssetPart(c: AppContext): Promise<Response> {
   ctx.metrics.count("do.request", { class: "RepoDO", method: "releaseAssetPartTarget" });
   const target = await c.env.REPO.getByName(entry.id).releaseAssetPartTarget(
     uploadId,
-    ctx.auth.principalId,
+    sessionHolder(ctx.auth),
     part,
     length,
   );
