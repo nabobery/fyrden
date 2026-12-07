@@ -454,7 +454,12 @@ send its parts, view it, abort it or complete it; others get 404
 `upload_not_found`. So an agent acting for a user and the user don't reach
 each other's sessions, nor do two grants of the same agent. Of those, only
 the token that started a session can complete it (409 `wrong_token`), and
-the push is re-authorized when it commits. A part can be uploaded again; the last upload
+the push is re-authorized when it commits. The grant rule holds once every
+Worker and repository object runs this release: while an earlier Worker or
+object still serves (the side-by-side window and traffic splits in
+[upgrading](upgrades.md)), its callers are checked by principal alone, and a
+cross-grant completion can still answer 409 `wrong_token`. A part can be
+uploaded again; the last upload
 wins. One request at a time uploads a given part: another upload of the same
 part meanwhile is refused with `part_in_progress` (HTTP 409, `Retry-After`),
 and `complete` waits (`parts_in_progress`) until no part is being uploaded. A
@@ -1149,7 +1154,7 @@ An asset is uploaded through a session of its own (`POST …/releases/{release_i
 |---|---|
 | Assets | At most 100 a release (Proposed), listed only with their release. Names: 1 to 255 UTF-8 bytes in NFC, no slash, backslash, control or bidirectional formatting character, not `.` or `..`; two names that differ only in case are the same name. The declared content type is metadata only |
 | Size | Exact: each part's length is checked as it arrives, and the assembled size at completion. At most 2 GiB (`RELEASE_ASSET_MAX_BYTES`, never more than 2,000 parts), so on a default account (1 GiB) the quota stops an upload first |
-| Sessions | 20 open a repository, each 24 hours (Proposed). Only the principal that began one, under the delegation grant it began under (or none), may use it (404 `upload_not_found`), so an agent acting for a user and the user's own tokens or site session don't reach each other's sessions; of those, only the token that began it may complete it (409 `wrong_token`). Parts are 16 MiB but the last (`GIT_UPLOAD_PART_BYTES`); sending a part again replaces it. A reload loses the etags, so the upload starts again. So does signing in again during an upload from the site, which makes a new session: completing answers 409 `wrong_token` |
+| Sessions | 20 open a repository, each 24 hours (Proposed). Only the principal that began one, under the delegation grant it began under (or none), may use it (404 `upload_not_found`), so an agent acting for a user and the user's own tokens or site session don't reach each other's sessions; of those, only the token that began it may complete it (409 `wrong_token`). Parts are 16 MiB but the last (`GIT_UPLOAD_PART_BYTES`); sending a part again replaces it. A reload loses the etags, so the upload starts again. So does signing in again during an upload from the site, which makes a new session: completing answers 409 `wrong_token`. The grant rule holds once every Worker and repository object runs this release; until then, callers of an earlier one are checked by principal alone (see [upgrading](upgrades.md)) |
 | Quota | Beginning reserves the whole size, held until the session ends or commits (its expiry plus an hour). Completing states the repository's total to the account and commits only if it fits: 403 `quota_exceeded` otherwise, and the object goes. `state: completing` means another request holds the completion or it is still being decided: complete it again. While the account can't be asked: 503 `quota_unavailable`, nothing decided |
 | Replacing and deleting | The old object is kept for 30 days and still counted, so replacing a 1 GiB asset needs 1 GiB free and holds 2 GiB for 30 days. Deleting a release keeps all its assets' objects the same way. After a restore, objects stay at least 30 days past it |
 | Early purge | A repository admin (`administration:write`, users only, no MCP tool) can purge what is retained (`POST …/releases/retained/purge`, 202). A restore can't bring those objects back: one to a state naming such an asset finds it missing (404 `asset_missing`), still counted until it's deleted and purged again. A download under way may fail when its object goes. `GET …/releases/retained` shows the count, the bytes and when the next one goes. A purge covers only what was retained before it: an asset replaced or deleted afterwards keeps its old object on the quota for 30 days again, until it is purged too |
