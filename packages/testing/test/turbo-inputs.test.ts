@@ -2,8 +2,27 @@ import { execFile } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, posix, relative, resolve } from "node:path";
 import { promisify } from "node:util";
-import { beforeAll, describe, expect, it } from "vitest";
-import { type JsToken, scanJs } from "../src/js-scan.js";
+import {
+  type BindingName,
+  isCallExpression,
+  isExportDeclaration,
+  isIdentifier,
+  isImportDeclaration,
+  isMetaProperty,
+  isNewExpression,
+  isNoSubstitutionTemplateLiteral,
+  isOmittedExpression,
+  isParameterDeclaration,
+  isPropertyAccessExpression,
+  isStringLiteral,
+  isVariableDeclaration,
+  isVariableDeclarationList,
+  type Node,
+  NodeFlags,
+  SyntaxKind,
+} from "typescript/unstable/ast";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createSourceParser, type ParsedSource } from "../src/js-scan.js";
 
 const run = promisify(execFile);
 const root = resolve(import.meta.dirname, "../../..");
@@ -61,180 +80,185 @@ function resolveExistingTarget(
   return null;
 }
 
-function isIdent(t: JsToken | undefined, value?: string): boolean {
-  return t?.kind === "ident" && (value === undefined || t.value === value);
+const PATH_CALLS = new Set(["resolve", "join"]);
+
+const FUNCTION_SCOPES = new Set<SyntaxKind>([
+  SyntaxKind.FunctionDeclaration,
+  SyntaxKind.FunctionExpression,
+  SyntaxKind.ArrowFunction,
+  SyntaxKind.MethodDeclaration,
+  SyntaxKind.Constructor,
+  SyntaxKind.GetAccessor,
+  SyntaxKind.SetAccessor,
+  SyntaxKind.ClassStaticBlockDeclaration,
+  SyntaxKind.ModuleBlock,
+]);
+
+const BLOCK_SCOPES = new Set<SyntaxKind>([
+  SyntaxKind.Block,
+  SyntaxKind.ForStatement,
+  SyntaxKind.ForInStatement,
+  SyntaxKind.ForOfStatement,
+  SyntaxKind.CatchClause,
+  SyntaxKind.CaseBlock,
+]);
+
+interface Scope {
+  readonly paths: Map<string, string | null>;
+  readonly hoistsVar: boolean;
 }
 
-function isPunct(t: JsToken | undefined, value: string): boolean {
-  return t?.kind === "punct" && t.value === value;
+function literalText(node: Node | undefined): string | null {
+  return node !== undefined && (isStringLiteral(node) || isNoSubstitutionTemplateLiteral(node))
+    ? node.text
+    : null;
 }
 
-function isImportMetaProp(tokens: readonly JsToken[], index: number, prop: string): number {
-  if (
-    isIdent(tokens[index], "import") &&
-    isPunct(tokens[index + 1], ".") &&
-    isIdent(tokens[index + 2], "meta") &&
-    isPunct(tokens[index + 3], ".") &&
-    isIdent(tokens[index + 4], prop)
-  ) {
-    return index + 5;
-  }
-  return -1;
+function isImportMeta(node: Node, property: string): boolean {
+  return (
+    isPropertyAccessExpression(node) &&
+    node.name.text === property &&
+    isMetaProperty(node.expression) &&
+    node.expression.keywordToken === SyntaxKind.ImportKeyword &&
+    node.expression.name.text === "meta"
+  );
+}
+
+function bindingNames(name: BindingName | undefined): string[] {
+  if (name === undefined) return [];
+  if (isIdentifier(name)) return [name.text];
+  return name.elements.flatMap((element) =>
+    isOmittedExpression(element) ? [] : bindingNames(element.name),
+  );
 }
 
 /**
- * Statically scan `content` and return existing repository paths outside
- * `pkgDir` referenced via imports, `new URL(..., import.meta.url)`, or
- * `resolve`/`join` calls rooted at `import.meta.dirname` or the repo root.
+ * Return existing repository paths outside `pkgDir` that a parsed file reads
+ * via imports, `new URL(..., import.meta.url)`, or `resolve`/`join` calls
+ * rooted at `import.meta.dirname`, `__dirname` or a name bound to such a path.
+ * Names follow lexical scope: `let`/`const` bind in their block or loop head,
+ * `var` in the enclosing function.
  */
-function findCrossPackageReads(
-  content: string,
-  fileRel: string,
-  pkgDir: string,
-): CrossPackageRead[] {
-  if (!content.includes("..")) return [];
-  const fileAbs = resolve(root, fileRel);
-  const fileDir = dirname(fileAbs);
+function crossPackageReads(source: ParsedSource, pkgDir: string): CrossPackageRead[] {
+  const fileDir = dirname(resolve(root, source.path));
   const pkgPrefix = `${toPosix(pkgDir).replace(/\/+$/, "")}/`;
-  const { tokens } = scanJs(content, { jsx: /\.[jt]sx$/.test(fileRel) });
-  const scopes: Map<string, string | null>[] = [new Map()];
+  const scopes: Scope[] = [{ paths: new Map(), hoistsVar: true }];
+  const found = new Map<string, CrossPackageRead>();
+
   const boundPath = (name: string): string | null => {
     for (let k = scopes.length - 1; k >= 0; k--) {
-      const path = scopes[k]?.get(name);
+      const path = scopes[k]?.paths.get(name);
       if (path !== undefined) return path;
     }
     return null;
   };
-  const found = new Map<string, CrossPackageRead>();
+
+  const bind = (name: BindingName | undefined, path: string | null, hoisted: boolean) => {
+    const scope = hoisted ? scopes.findLast(({ hoistsVar }) => hoistsVar) : scopes.at(-1);
+    for (const bound of bindingNames(name)) scope?.paths.set(bound, path);
+  };
 
   const record = (absTarget: string) => {
     const target = resolveExistingTarget(absTarget);
     if (!target) return;
     if (target.path === pkgDir || target.path.startsWith(pkgPrefix)) return;
     found.set(`${target.isDirectory ? "d:" : "f:"}${target.path}`, {
-      file: fileRel,
+      file: source.path,
       target: target.path,
       isDirectory: target.isDirectory,
     });
   };
 
-  const evalPathExpr = (start: number): { readonly path: string; readonly next: number } | null => {
-    const metaEnd = isImportMetaProp(tokens, start, "dirname");
-    if (metaEnd !== -1) return { path: fileDir, next: metaEnd };
-    const first = tokens[start];
-    if (isIdent(first, "__dirname")) return { path: fileDir, next: start + 1 };
-    const bound = first?.kind === "ident" ? boundPath(first.value) : null;
-    if (bound !== null) return { path: bound, next: start + 1 };
-    // new URL("...", import.meta.url)
-    if (
-      isIdent(first, "new") &&
-      isIdent(tokens[start + 1], "URL") &&
-      isPunct(tokens[start + 2], "(") &&
-      tokens[start + 3]?.kind === "string" &&
-      isPunct(tokens[start + 4], ",")
-    ) {
-      const urlEnd = isImportMetaProp(tokens, start + 5, "url");
-      if (urlEnd !== -1 && isPunct(tokens[urlEnd], ")")) {
-        const rel = tokens[start + 3]?.value ?? "";
-        return { path: resolve(fileDir, rel), next: urlEnd + 1 };
-      }
+  const evalPath = (node: Node): string | null => {
+    if (isImportMeta(node, "dirname")) return fileDir;
+    if (isIdentifier(node)) return node.text === "__dirname" ? fileDir : boundPath(node.text);
+    if (isNewExpression(node)) {
+      const [relative, base] = node.arguments ?? [];
+      const url = isIdentifier(node.expression) && node.expression.text === "URL";
+      const rel = literalText(relative);
+      return url && rel !== null && base !== undefined && isImportMeta(base, "url")
+        ? resolve(fileDir, rel)
+        : null;
     }
-    // fileURLToPath(<expr>)
-    if (isIdent(first, "fileURLToPath") && isPunct(tokens[start + 1], "(")) {
-      const inner = evalPathExpr(start + 2);
-      if (inner && isPunct(tokens[inner.next], ")")) {
-        return { path: inner.path, next: inner.next + 1 };
-      }
+    if (!isCallExpression(node)) return null;
+    const callee = node.expression;
+    const name = isIdentifier(callee)
+      ? callee.text
+      : isPropertyAccessExpression(callee)
+        ? callee.name.text
+        : null;
+    const [first, ...rest] = node.arguments;
+    if (name === "fileURLToPath" && isIdentifier(callee) && first !== undefined) {
+      return evalPath(first);
     }
-    // resolve(...) / join(...) or path.resolve(...) / path.join(...)
-    let fnIndex = start;
-    if (
-      first?.kind === "ident" &&
-      isPunct(tokens[start + 1], ".") &&
-      (isIdent(tokens[start + 2], "resolve") || isIdent(tokens[start + 2], "join"))
-    ) {
-      fnIndex = start + 2;
+    if (name === null || !PATH_CALLS.has(name) || first === undefined) return null;
+    const base = evalPath(first);
+    if (base === null) return null;
+    const segments: string[] = [];
+    for (const arg of rest) {
+      const segment = literalText(arg);
+      if (segment === null) break;
+      segments.push(segment);
     }
-    if (
-      (isIdent(tokens[fnIndex], "resolve") || isIdent(tokens[fnIndex], "join")) &&
-      isPunct(tokens[fnIndex + 1], "(")
-    ) {
-      const base = evalPathExpr(fnIndex + 2);
-      if (!base) return null;
-      let cursor = base.next;
-      const literals: string[] = [];
-      while (isPunct(tokens[cursor], ",")) {
-        cursor++;
-        if (isPunct(tokens[cursor], ")")) break;
-        const arg = tokens[cursor];
-        if (arg?.kind === "string") {
-          literals.push(arg.value);
-          cursor++;
-        } else {
-          // Skip to matching ')' so the outer loop continues cleanly.
-          let depth = 1;
-          while (cursor < tokens.length && depth > 0) {
-            if (isPunct(tokens[cursor], "(")) depth++;
-            else if (isPunct(tokens[cursor], ")")) depth--;
-            if (depth > 0) cursor++;
-          }
-          break;
-        }
-      }
-      if (literals.length === 0 || !isPunct(tokens[cursor], ")")) return null;
-      return { path: resolve(base.path, ...literals), next: cursor + 1 };
-    }
-    return null;
+    return segments.length === 0 ? null : resolve(base, ...segments);
   };
 
-  for (let i = 0; i < tokens.length; i++) {
-    const t = tokens[i];
-    if (isPunct(t, "{")) scopes.push(new Map());
-    else if (isPunct(t, "}") && scopes.length > 1) scopes.pop();
-    // Variable binding: const/let/var x = <pathExpr>
-    if (
-      (isIdent(t, "const") || isIdent(t, "let") || isIdent(t, "var")) &&
-      tokens[i + 1]?.kind === "ident" &&
-      isPunct(tokens[i + 2], "=")
-    ) {
-      const evaluated = evalPathExpr(i + 3);
-      scopes.at(-1)?.set(tokens[i + 1]?.value ?? "", evaluated?.path ?? null);
-      if (evaluated) {
-        record(evaluated.path);
-        i = evaluated.next - 1;
-        continue;
+  const recordRelativeModule = (specifier: Node | undefined) => {
+    const module = literalText(specifier);
+    if (module?.startsWith("..")) record(resolve(fileDir, module));
+  };
+
+  const visit = (node: Node): void => {
+    if (isVariableDeclarationList(node)) {
+      const hoisted = (node.flags & NodeFlags.BlockScoped) === 0;
+      for (const declaration of node.declarations) {
+        const path = declaration.initializer ? evalPath(declaration.initializer) : null;
+        if (path !== null) record(path);
+        else if (declaration.initializer) visit(declaration.initializer);
+        bind(declaration.name, path, hoisted);
+      }
+      return;
+    }
+    if (isParameterDeclaration(node) || isVariableDeclaration(node)) {
+      bind(node.name, null, false);
+      if (node.initializer) visit(node.initializer);
+      return;
+    }
+    if (isImportDeclaration(node) || isExportDeclaration(node)) {
+      recordRelativeModule(node.moduleSpecifier);
+      return;
+    }
+    if (isCallExpression(node) && node.expression.kind === SyntaxKind.ImportKeyword) {
+      recordRelativeModule(node.arguments[0]);
+    }
+    if (isCallExpression(node) || isNewExpression(node)) {
+      const path = evalPath(node);
+      if (path !== null) {
+        record(path);
+        return;
       }
     }
-    // Static ES import/export ... from ".."
-    if (
-      isIdent(t, "from") &&
-      tokens[i + 1]?.kind === "string" &&
-      (tokens[i + 1]?.value ?? "").startsWith("..")
-    ) {
-      record(resolve(fileDir, tokens[i + 1]?.value ?? ""));
-      i++;
-      continue;
-    }
-    // Dynamic import("..")
-    if (
-      isIdent(t, "import") &&
-      isPunct(tokens[i + 1], "(") &&
-      tokens[i + 2]?.kind === "string" &&
-      (tokens[i + 2]?.value ?? "").startsWith("..")
-    ) {
-      record(resolve(fileDir, tokens[i + 2]?.value ?? ""));
-      i += 2;
-      continue;
-    }
-    // Standalone resolve(...), join(...), new URL(..., import.meta.url)
-    const evaluated = evalPathExpr(i);
-    if (evaluated) {
-      record(evaluated.path);
-      i = evaluated.next - 1;
-    }
-  }
+    const opens = FUNCTION_SCOPES.has(node.kind) || BLOCK_SCOPES.has(node.kind);
+    if (opens) scopes.push({ paths: new Map(), hoistsVar: FUNCTION_SCOPES.has(node.kind) });
+    node.forEachChild(visit);
+    if (opens) scopes.pop();
+  };
 
+  source.ast.forEachChild(visit);
   return [...found.values()].sort((a, b) => a.target.localeCompare(b.target));
+}
+
+const parser = createSourceParser();
+afterAll(() => parser.close());
+
+function findCrossPackageReads(
+  content: string,
+  fileRel: string,
+  pkgDir: string,
+): CrossPackageRead[] {
+  const [source] = parser.parse([{ path: fileRel, text: content }]);
+  if (source === undefined) throw new Error(`no parse for ${fileRel}`);
+  return crossPackageReads(source, pkgDir);
 }
 
 function walkFiles(dir: string, out: string[] = []): string[] {
@@ -391,6 +415,38 @@ describe("findCrossPackageReads", () => {
     ).toEqual(["AGENTS.md"]);
   });
 
+  it("keeps a binding declared in a for-loop head inside the loop", () => {
+    const snippet = [
+      'const root = resolve(import.meta.dirname, "../../..");',
+      'for (let root = "."; root.length < 2; root += ".") {}',
+      'const agents = readFileSync(join(root, "AGENTS.md"));',
+    ].join("\n");
+    expect(
+      findCrossPackageReads(snippet, "tools/ci/test/synthetic.test.ts", "tools/ci").map(
+        ({ target }) => target,
+      ),
+    ).toEqual(["AGENTS.md"]);
+  });
+
+  it("keeps a var binding past the end of the block that declares it", () => {
+    const snippet = [
+      "if (ready) {",
+      '  var root = resolve(import.meta.dirname, "../../..");',
+      "}",
+      'const agents = readFileSync(join(root, "AGENTS.md"));',
+      "function local() {",
+      '  if (ready) { var docs = resolve(import.meta.dirname, "../../../docs"); }',
+      '  return readFileSync(join(docs, "testing.md"));',
+      "}",
+      'const contributing = readFileSync(join(docs, "../CONTRIBUTING.md"));',
+    ].join("\n");
+    expect(
+      findCrossPackageReads(snippet, "tools/ci/test/synthetic.test.ts", "tools/ci").map(
+        ({ target }) => target,
+      ),
+    ).toEqual(["AGENTS.md", "docs", "docs/testing.md"]);
+  });
+
   it("ignores in-package reads, comments, and string-literal import examples inside writeFile", () => {
     const snippet = [
       '// resolve(root, "apps/api/wrangler.jsonc")',
@@ -435,12 +491,12 @@ describe("Turbo task inputs cover every cross-package test read", () => {
     const undeclared: string[] = [];
     for (const [pkg, { directory, inputs }] of coverageInputs) {
       const testDir = resolve(root, directory, "test");
-      const files = walkFiles(testDir);
-      const reads = files.flatMap((file) => {
-        const rel = repoRelative(file);
-        if (!rel) return [];
-        return findCrossPackageReads(readFileSync(file, "utf8"), rel, directory);
+      const sources = walkFiles(testDir).flatMap((file) => {
+        const path = repoRelative(file);
+        const text = readFileSync(file, "utf8");
+        return path && text.includes("..") ? [{ path, text }] : [];
       });
+      const reads = parser.parse(sources).flatMap((source) => crossPackageReads(source, directory));
       for (const gap of missingInputs(reads, inputs)) {
         undeclared.push(`[${pkg}#test:coverage] ${gap}`);
       }

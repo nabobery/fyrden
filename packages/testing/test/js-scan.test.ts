@@ -1,13 +1,26 @@
-import { describe, expect, it } from "vitest";
-import { scanJs } from "../src/js-scan.js";
+import { afterAll, describe, expect, it } from "vitest";
+import { createSourceParser, type JsScan, scanSource } from "../src/js-scan.js";
 
 const withInterpolation = (text: string) => text.replaceAll("%{", "${");
 
-function commentsOf(text: string, jsx = false): string[] {
-  return scanJs(withInterpolation(text), { jsx }).comments.map(({ text: comment }) => comment);
+const parser = createSourceParser();
+afterAll(() => parser.close());
+
+function scan(text: string, path = "probe.ts"): JsScan {
+  const [parsed] = parser.parse([{ path, text: withInterpolation(text) }]);
+  if (parsed === undefined) throw new Error(`no parse for ${path}`);
+  return scanSource(parsed);
 }
 
-describe("scanJs", () => {
+function commentsOf(text: string, jsx = false): string[] {
+  return scan(text, jsx ? "probe.tsx" : "probe.ts").comments.map(({ text: comment }) => comment);
+}
+
+function tokensOf(text: string, path = "probe.ts"): string[] {
+  return scan(text, path).tokens.map(({ kind, value }) => `${kind}:${value}`);
+}
+
+describe("createSourceParser", () => {
   it("tells division from a regex literal", () => {
     expect(commentsOf("metrics. if() / 2 /* a */;")).toEqual(["/* a */"]);
     expect(commentsOf("metrics.return++ / 2 /* a */;")).toEqual(["/* a */"]);
@@ -56,7 +69,7 @@ describe("scanJs", () => {
     expect(commentsOf("function f() {}\n/[// a]/.test(s);")).toEqual([]);
   });
 
-  it("rolls a speculative JSX element back without repeating its comments", () => {
+  it("reads comments inside type arguments of a TSX element once", () => {
     expect(commentsOf("const f = <T /* one */ extends object>(x: T) => x;", true)).toEqual([
       "/* one */",
     ]);
@@ -70,15 +83,89 @@ describe("scanJs", () => {
 
   it("finishes a file of many generic signatures that are not elements", () => {
     const text = `${Array.from({ length: 5000 }, (_, k) => `type Fn${k} = <T>(x: T) => T;`).join("\n")}\n// end`;
-    expect(scanJs(text, { jsx: true }).comments.map(({ text: comment }) => comment)).toEqual([
-      "// end",
+    expect(commentsOf(text, true)).toEqual(["// end"]);
+  });
+
+  it("reads Unicode identifiers and JSX text after export default", () => {
+    expect(commentsOf("const café = 8; const half = café / 2 /* a */;")).toEqual(["/* a */"]);
+    expect(commentsOf("export default <span>https://example.com/a</span>;", true)).toEqual([]);
+    expect(commentsOf("export default <p> // a {/* b */}</p>;", true)).toEqual(["/* b */"]);
+  });
+
+  it("splits punctuation into characters and keeps literals whole", () => {
+    expect(tokensOf("a?.b => c === 'x\\n';")).toEqual([
+      "ident:a",
+      "punct:?",
+      "punct:.",
+      "ident:b",
+      "punct:=",
+      "punct:>",
+      "ident:c",
+      "punct:=",
+      "punct:=",
+      "punct:=",
+      "string:x\n",
+      "punct:;",
+    ]);
+    expect(tokensOf("class A { #b = /c/g; }")).toEqual([
+      "ident:class",
+      "ident:A",
+      "punct:{",
+      "punct:#",
+      "ident:b",
+      "punct:=",
+      "regex:/c/g",
+      "punct:;",
+      "punct:}",
+    ]);
+    expect(tokensOf("<a href='x'>y</a>", "probe.tsx")).toEqual([
+      "punct:<",
+      "ident:a",
+      "ident:href",
+      "punct:=",
+      "string:x",
+      "punct:>",
+      "punct:<",
+      "punct:/",
+      "ident:a",
+      "punct:>",
     ]);
   });
 
-  it("emits no closing token for a delimiter the source never closes", () => {
-    const template = scanJs(withInterpolation("`a%{b"));
-    expect(template.tokens.map(({ value }) => value)).toEqual(["`", "{", "b"]);
-    const element = scanJs("const a = <div>{x", { jsx: true });
-    expect(element.tokens.some(({ kind }) => kind === "jsx")).toBe(false);
+  it("marks template substitutions and emits no closing token the source never wrote", () => {
+    expect(tokensOf("`a%{b}c%{d}e`; `f`;")).toEqual([
+      "punct:`",
+      "punct:{",
+      "ident:b",
+      "punct:}",
+      "punct:{",
+      "ident:d",
+      "punct:}",
+      "punct:`",
+      "punct:;",
+      "string:f",
+      "punct:;",
+    ]);
+    expect(tokensOf("`a%{b")).toEqual(["punct:`", "punct:{", "ident:b"]);
+  });
+
+  it("skips a shebang line", () => {
+    expect(tokensOf("#!/usr/bin/env node\n// a\nx;", "probe.mjs")).toEqual(["ident:x", "punct:;"]);
+    expect(commentsOf("#!/usr/bin/env node\n// a\nx;")).toEqual(["// a"]);
+  });
+
+  it("parses many sources in one batch, each by its own extension", () => {
+    const parsed = parser.parse([
+      { path: "a/one.ts", text: "const x = <T>(y: T) => y; // ts" },
+      { path: "b/two.tsx", text: "const x = <p>// text</p>; // tsx" },
+      { path: "c/three.mjs", text: "export const x = 1 / 2 / 3; // mjs" },
+    ]);
+    expect(
+      parsed.map((source) => [source.path, scanSource(source).comments.map(({ text }) => text)]),
+    ).toEqual([
+      ["a/one.ts", ["// ts"]],
+      ["b/two.tsx", ["// tsx"]],
+      ["c/three.mjs", ["// mjs"]],
+    ]);
   });
 });
