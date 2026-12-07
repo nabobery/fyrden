@@ -214,7 +214,11 @@ checks it in the same transaction as the ref change, whoever makes it:
   that adds no more refs than it deletes (a rename), so a repository already
   over the limit (one from before it, or after a deployment lowers it) keeps
   working, and the push advertisement lists every ref but the hidden ones, so
-  a client sees what it can delete.
+  a client sees what it can delete. That holds while the advertisement fits
+  in one answer from the repository object (32 MiB serialized, a
+  [Workers RPC limit](https://developers.cloudflare.com/workers/runtime-apis/rpc/#limitations)):
+  a repository with a larger listing fails push discovery, and with no API
+  operation to delete refs, it cannot shed refs by push until that is fixed.
 
 Pull request refs are never deleted and cannot be pushed, so a repository's
 pull requests use up the limit over time; deleting branches and tags makes

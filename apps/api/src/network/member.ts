@@ -127,8 +127,8 @@ export async function exportForFork(
 }
 
 /**
- * How the error message of an export refused for holding more branches and
- * tags than a repository may begins: the network object recognizes it
+ * The start of the error message of an export refused for holding more
+ * branches and tags than a repository may: the network object recognizes it
  * across RPC.
  */
 export const FORK_TOO_MANY_REFS = "too_many_refs";

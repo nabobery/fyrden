@@ -673,7 +673,7 @@ export class SqliteRefStore implements RefStore {
   }
 }
 
-/** Refs `updates` create less refs they delete; their old values are the current ones. */
+/** How many more refs `updates` create than delete; each update's old value is checked as current. */
 function netAdded(updates: readonly RefUpdate[]): number {
   let added = 0;
   for (const { oldOid, newOid } of updates) {
