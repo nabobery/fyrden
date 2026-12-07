@@ -199,7 +199,8 @@ const RETRYABLE_STATUSES: ReadonlySet<number> = new Set([401, 403, 408, 429]);
 // `merge_in_progress`: a rebase going on in the background; sent again, the request answers its outcome.
 // `read_model_maintenance`: answered only when nothing was written (refused before it ran, or its
 // write refused whole by the read model's barrier).
-// `requeue_failed`: a failed envelope's replay whose send failed, answered once its claim is given back.
+// `requeue_failed`: a failed envelope's replay whose send failed; its claim given back, or lapsing.
+// `replay_pending`: a failed envelope's replay refused, nothing written, while another holds its claim.
 // `tag_moving`: a tag moved while it was being peeled, answered with nothing written; sent again, it peels afresh.
 // `quota_unavailable`, `release_asset_transferring`: a release asset's completion with nothing decided
 // (the account unreachable, the repository moving); sent again, it states its total again. A code
@@ -211,6 +212,7 @@ const RETRYABLE_CODES: ReadonlySet<string> = new Set([
   "merge_in_progress",
   "read_model_maintenance",
   "requeue_failed",
+  "replay_pending",
   "tag_moving",
   "quota_unavailable",
   "release_asset_transferring",
