@@ -80,6 +80,7 @@ async function setValue(target: Page, label: string, value: string): Promise<voi
 }
 
 async function close(target: Page): Promise<void> {
+  await target.context().unrouteAll({ behavior: "ignoreErrors" });
   await target.context().close();
 }
 
@@ -120,6 +121,7 @@ beforeAll(async () => {
 }, 180_000);
 
 afterAll(async () => {
+  await page?.context().unrouteAll({ behavior: "ignoreErrors" });
   const lines = stack?.workerLines() ?? [];
   await stack?.stop();
   // Read after the Workers stopped, so late output counts too.
