@@ -8,9 +8,10 @@ import { createMemoryBlockCache } from "../../testing/fakes/memory-block-cache.j
 import { createMemoryBudget } from "../../testing/fakes/memory-budget.js";
 import { createMemoryRepoStore } from "../../testing/fakes/memory-repo-store.js";
 import { createGitSandbox, type GitSandbox } from "../../testing/git-cli.js";
+import { MiB } from "../../testing/git-oracle.js";
 import { createNodeZlib } from "../../testing/node-zlib.js";
 import { prng } from "../pack/repo-fixture.js";
-import { loadPack, MiB, repackedPack, toOid } from "./support.js";
+import { loadPack, repackedPack, toOid } from "./support.js";
 
 /*
  * A delta whose program is larger than the large-object size (mostly new

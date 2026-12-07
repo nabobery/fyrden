@@ -1,6 +1,7 @@
 import { deflateSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { ENTRY_RECORD_BYTES } from "../../src/pack/index-state.js";
+import { MiB } from "../../testing/git-oracle.js";
 import {
   buildPack,
   entryHeader,
@@ -9,7 +10,7 @@ import {
   text,
   withTrailer,
 } from "./pack-builder.js";
-import { MiB, parseBytes, parseCode, trackingBudget } from "./parse-helpers.js";
+import { parseBytes, parseCode, trackingBudget } from "./parse-helpers.js";
 
 /*
  * Memory bound: indexing keeps flat per-entry records, not objects. The

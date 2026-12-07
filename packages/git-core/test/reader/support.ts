@@ -1,7 +1,6 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createSha1Hasher } from "../../src/hash/sha1.js";
-import { isObjectType, type ObjectType } from "../../src/object/object.js";
 import { type Oid, oidFromHex, oidToHex } from "../../src/object/oid.js";
 import { PackExistenceSummary } from "../../src/pack/existence-summary.js";
 import { PackIdx } from "../../src/pack/idx-read.js";
@@ -12,11 +11,9 @@ import type { PackId, PackStore } from "../../src/ports/pack-store.js";
 import type { ViewPack } from "../../src/reader/view.js";
 import { createMemoryBudget } from "../../testing/fakes/memory-budget.js";
 import type { GitSandbox } from "../../testing/git-cli.js";
+import { MiB } from "../../testing/git-oracle.js";
 import { createNodeZlib } from "../../testing/node-zlib.js";
 import { chunked } from "../pack/pack-builder.js";
-
-export const MiB = 1024 * 1024;
-export const hex = (bytes: Uint8Array): string => Buffer.from(bytes).toString("hex");
 
 export interface RangeCall {
   readonly packId: PackId;
@@ -92,33 +89,6 @@ export async function loadPack(
 /** Every oid of an in-memory idx, in oid order. */
 export function idxOids(idx: PackIdx): Oid[] {
   return [...idx.entries()].map((e) => e.oid);
-}
-
-export interface GitObject {
-  readonly type: ObjectType;
-  readonly bytes: Uint8Array;
-}
-
-/** `git cat-file --batch` for the given oids (or every object): the oracle's view of each object. */
-export async function catFileBatch(
-  sandbox: GitSandbox,
-  oids?: readonly string[],
-): Promise<Map<string, GitObject>> {
-  const out = oids
-    ? await sandbox.gitBytes(["cat-file", "--batch"], { input: `${oids.join("\n")}\n` })
-    : await sandbox.gitBytes(["cat-file", "--batch-all-objects", "--batch"]);
-  const objects = new Map<string, GitObject>();
-  let at = 0;
-  while (at < out.length) {
-    const nl = out.indexOf(10, at);
-    const [oid, type, size] = Buffer.from(out.subarray(at, nl)).toString("latin1").split(" ");
-    if (!oid || !type || !isObjectType(type)) throw new Error(`unexpected batch line at ${at}`);
-    const start = nl + 1;
-    const end = start + Number(size);
-    objects.set(oid, { type, bytes: out.slice(start, end) });
-    at = end + 1;
-  }
-  return objects;
 }
 
 /** The single pack `git repack -adf` leaves in the sandbox repo. */

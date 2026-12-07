@@ -3,10 +3,9 @@ import { type ParsedPack, type ParsePackOptions, parsePack } from "../../src/pac
 import type { MemoryBudget, MemoryReservation } from "../../src/ports/memory-budget.js";
 import type { Zlib } from "../../src/ports/zlib.js";
 import { createMemoryBudget } from "../../testing/fakes/memory-budget.js";
+import { MiB } from "../../testing/git-oracle.js";
 import { createNodeZlib } from "../../testing/node-zlib.js";
 import { chunked } from "./pack-builder.js";
-
-export const MiB = 1024 * 1024;
 
 /** A budget that records the most bytes held at once. */
 export function trackingBudget(

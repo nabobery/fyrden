@@ -8,19 +8,11 @@ import { writeIdx } from "../../src/pack/idx-write.js";
 import { Compaction, type CompactionSource, compactPacks } from "../../src/pack-write/compact.js";
 import { createMemoryRepoStore } from "../../testing/fakes/memory-repo-store.js";
 import { createGitSandbox, type GitSandbox } from "../../testing/git-cli.js";
+import { gitIndexPack, gitObjectSet, hex } from "../../testing/git-oracle.js";
 import { gitAccepts } from "../pack/git-oracle.js";
 import { parseBytes } from "../pack/parse-helpers.js";
 import { buildRepo, packObjects } from "../pack/repo-fixture.js";
-import {
-  budget,
-  gitIndexStrict,
-  gitObjectSet,
-  hex,
-  memorySink,
-  objectsOf,
-  type ParsedObjects,
-  zlib,
-} from "./support.js";
+import { budget, memorySink, objectsOf, type ParsedObjects, zlib } from "./support.js";
 
 /*
  * Compaction with a keep set per source: only the entries whose `.idx`
@@ -110,7 +102,7 @@ describe("compaction with keep sets", () => {
     );
     const bytes = sink.bytes();
     expect(done.objectCount).toBe(old.size);
-    expect(hex(done.idx.bytes)).toBe(hex(await gitIndexStrict(empty, bytes)));
+    expect(hex(done.idx.bytes)).toBe(hex(await gitIndexPack(empty, bytes, ["--strict"])));
     expect(new Set((await gitObjectSet(empty, bytes)).keys())).toEqual(old);
   });
 
@@ -175,7 +167,7 @@ describe("compaction with keep sets", () => {
       memory: budget(),
       resolveObject: stored.resolveObject,
     });
-    expect(hex(done.idx.bytes)).toBe(hex(await gitIndexStrict(empty, sink.bytes())));
+    expect(hex(done.idx.bytes)).toBe(hex(await gitIndexPack(empty, sink.bytes(), ["--strict"])));
     expect(old.size).toBeLessThan(all.size);
     expect(new Set((await gitObjectSet(empty, sink.bytes())).keys())).toEqual(
       await objectsReachable(repo, "main"),

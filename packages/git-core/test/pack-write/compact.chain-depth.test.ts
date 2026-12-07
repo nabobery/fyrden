@@ -19,9 +19,10 @@ import { WindowReader } from "../../src/pack-write/window-reader.js";
 import { ObjectReader } from "../../src/reader/object-reader.js";
 import { createMemoryRepoStore } from "../../testing/fakes/memory-repo-store.js";
 import { createGitSandbox, type GitSandbox } from "../../testing/git-cli.js";
+import { gitIndexPack, hex } from "../../testing/git-oracle.js";
 import { buildPack, gitOid, makeDelta, type PackEntrySpec, text } from "../pack/pack-builder.js";
 import { parseBytes } from "../pack/parse-helpers.js";
-import { budget, gitIndexStrict, hex, memorySink, zlib } from "./support.js";
+import { budget, memorySink, zlib } from "./support.js";
 
 /*
  * The reader refuses a delta chain longer than `maxDeltaDepth` (50), so a
@@ -256,7 +257,7 @@ describe("compaction never writes a delta chain longer than the reader takes", (
       const { bytes, idx } = await compact(packs, Number.POSITIVE_INFINITY, drop);
       await readEachCold(bytes, idx, expected);
       expect(deltaCount(bytes, idx)).toBe(MAX);
-      expect(hex(await gitIndexStrict(empty, bytes))).toBe(hex(idx));
+      expect(hex(await gitIndexPack(empty, bytes, ["--strict"]))).toBe(hex(idx));
     });
 
     it(`${name}: the same bytes across checkpoints, with the plan saved or recomputed`, async () => {

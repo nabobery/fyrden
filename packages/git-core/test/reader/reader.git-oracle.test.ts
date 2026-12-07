@@ -13,17 +13,14 @@ import { createMemoryBlockCache } from "../../testing/fakes/memory-block-cache.j
 import { createMemoryBudget } from "../../testing/fakes/memory-budget.js";
 import { createMemoryRepoStore } from "../../testing/fakes/memory-repo-store.js";
 import { createGitSandbox, type GitSandbox } from "../../testing/git-cli.js";
+import { catFileBatch, type GitObject, hex, MiB } from "../../testing/git-oracle.js";
 import { createNodeZlib } from "../../testing/node-zlib.js";
 import { buildRepo, prng } from "../pack/repo-fixture.js";
 import { randomOids } from "../pack-index/support.js";
 import {
-  catFileBatch,
   countingPackStore,
-  type GitObject,
-  hex,
   idxOids,
   loadPack,
-  MiB,
   type RangeCall,
   repackedPack,
   shuffled,
