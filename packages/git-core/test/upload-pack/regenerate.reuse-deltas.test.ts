@@ -5,14 +5,22 @@ import { gitIndexPack, gitObjectSet } from "../../testing/git-oracle.js";
 import { gitPackRows } from "../pack/git-oracle.js";
 import { buildPack, gitOid, makeDelta, type PackEntrySpec, text } from "../pack/pack-builder.js";
 import { parseBytes } from "../pack/parse-helpers.js";
-import { branchingTree, type Lookup, noise, regenerate, zlib } from "../pack-write/support.js";
+import {
+  branchingTree,
+  compactStored,
+  type Lookup,
+  noise,
+  regenerate,
+  storePacks,
+  zlib,
+} from "../pack-write/support.js";
 
 /*
  * A regenerated fetch pack reuses stored deltas: of an object's stored
  * copies it sends the smallest one it can (a delta whose base is also
  * sent, or for a thin pack held by the client), and cuts a chain at 50
- * where a whole copy allows. Packs are given newest first (view order)
- * and written oldest first. Stock `git index-pack --strict` and the
+ * where a shallower stored copy allows. Packs are given newest first
+ * (view order) and written oldest first. Stock `git index-pack --strict` and the
  * object set git reads judge each self-contained output.
  */
 
@@ -159,7 +167,7 @@ describe("regenerated packs reuse stored deltas", () => {
   });
 });
 
-describe("regenerated packs break loops and cut chains at 50 where a whole copy allows", () => {
+describe("regenerated packs break loops and cut chains at 50 where a shallower stored copy allows", () => {
   it("breaks a loop of deltas across packs with a whole copy (P1: X of Z, P2: Z of X)", async () => {
     const [Z, X] = versions(2) as [Uint8Array, Uint8Array];
     const objects = lookupOf([Z, X]);
@@ -310,6 +318,81 @@ describe("a regenerated pack imported by another Fyrden", () => {
     expect(run.result).toMatchObject({ copied: MAX + 2, rebuilt: 0 });
     await expect(parseBytes(run.bytes)).rejects.toMatchObject({ code: "delta-too-deep" });
   });
+});
+
+function coordinatedCopies(olderHasW = true) {
+  const prefix = noise(17, 2300);
+  const v = Array.from({ length: 52 }, (_, i) =>
+    text(`${prefix}\n${Array.from({ length: i + 1 }, (_, k) => `line ${k}`).join("\n")}\n`),
+  );
+  const w = text(`${prefix.slice(0, 2200)}&`);
+  const olderEntries = chain(v, 0, 50);
+  if (olderHasW) olderEntries.push(ofs(49, v[49] as Uint8Array, w));
+  const old = pack(olderEntries);
+  const newest = pack([
+    blob(w),
+    ofs(0, w, v[50] as Uint8Array),
+    ofs(1, v[50] as Uint8Array, v[51] as Uint8Array),
+  ]);
+  return { packs: [newest, old], v: [...v, w] };
+}
+
+function parallelBranches() {
+  const prefix = noise(19, 2300);
+  const root = text(prefix);
+  const branch = (seed: number, name: string, count: number) =>
+    Array.from({ length: count }, (_, i) =>
+      text(`${prefix}${noise(seed, 600)}${name}${"x".repeat(i)}`),
+    );
+  const x = branch(21, "a", 30);
+  const y = branch(23, "b", 30);
+  const a = x[29] as Uint8Array;
+  const b = y[29] as Uint8Array;
+  const bText = new TextDecoder().decode(b);
+  const c = Array.from({ length: 21 }, (_, i) => text(`${bText}${"c".repeat(i + 1)}`));
+  const oldBranch = (v: Uint8Array[], start: number) =>
+    v.map((data, i) =>
+      ofs(i === 0 ? 0 : start + i - 1, i === 0 ? root : (v[i - 1] as Uint8Array), data),
+    );
+  const old = pack([blob(root), ...oldBranch(x, 1), ...oldBranch(y, 31)]);
+  const newest = pack([
+    blob(root),
+    ofs(0, root, a),
+    ofs(1, a, b),
+    ...c.map((data, i) => ofs(i + 2, i === 0 ? b : (c[i - 1] as Uint8Array), data)),
+  ]);
+  return { packs: [newest, old], v: [root, ...x, ...y, ...c] };
+}
+
+for (const [name, layout] of [
+  ["coordinated copies", coordinatedCopies],
+  ["parallel branches", parallelBranches],
+] as const) {
+  it(`keeps the first-copy depth bound with ${name}`, async () => {
+    const { packs, v } = layout();
+    const objects = lookupOf(v);
+    const written = await regenerate(packs, objects, v.map(oidOf));
+    const shape = await judged(written.bytes, v);
+    expect(maxDepth(shape)).toBeLessThanOrEqual(MAX);
+    (await parseBytes(written.bytes)).pack.release();
+  });
+
+  it(`compacts ${name} within the reader depth bound`, async () => {
+    const { packs, v } = layout();
+    const stored = await storePacks(packs.reverse(), lookupOf(v));
+    const written = await compactStored(stored, { keepDeltas: true });
+    const shape = await judged(written.bytes, v);
+    expect(maxDepth(shape)).toBeLessThanOrEqual(MAX);
+    (await parseBytes(written.bytes)).pack.release();
+  });
+}
+
+it("keeps the first-copy depth bound when the newer delta's base is outside the fetch", async () => {
+  const { packs, v } = coordinatedCopies(false);
+  const send = v.slice(0, -1);
+  const written = await regenerate(packs, lookupOf(v), send.map(oidOf));
+  expect(maxDepth(await judged(written.bytes, send))).toBeLessThanOrEqual(MAX);
+  (await parseBytes(written.bytes)).pack.release();
 });
 
 describe("regenerated packs keep chains within 50 with the copies they have", () => {

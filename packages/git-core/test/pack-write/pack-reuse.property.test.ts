@@ -7,6 +7,7 @@ import { createGitSandbox, type GitSandbox } from "../../testing/git-cli.js";
 import { gitIndexPack, gitObjectSet, hex } from "../../testing/git-oracle.js";
 import { gitPackRows } from "../pack/git-oracle.js";
 import { buildPack, gitOid, makeDelta, type PackEntrySpec, text } from "../pack/pack-builder.js";
+import { parseBytes } from "../pack/parse-helpers.js";
 import {
   budget,
   compactStored,
@@ -331,6 +332,19 @@ describe("pack reuse over random layouts", () => {
         const send = all.filter((o) => !held.includes(o));
         if (send.length === 0) return;
         const fetch = await regenerate(packs, objects, send, { held, units });
+        const heldOids = new Set(held);
+        const payload = await parseBytes(fetch.bytes, {
+          externalBase: async (oid) => {
+            const id = hex(oid);
+            return heldOids.has(id) ? objects.get(id) : undefined;
+          },
+          limits: { maxDeltaDepth: 255 },
+        });
+        try {
+          expect([...payload.objects.keys()].sort()).toEqual(send);
+        } finally {
+          payload.pack.release();
+        }
         const client = await createGitSandbox();
         try {
           await client.git(["init", "-q"]);

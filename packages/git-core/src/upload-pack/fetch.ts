@@ -254,21 +254,22 @@ async function regenerate(
     let objectCount = 0;
     const info = await materialise(repo.materialised, key, async (writer) => {
       const framing = framed === undefined ? undefined : framingSink(writer, framed);
-      const written = await tooLargeIfPastBudget(
-        writeRegeneratedPack(objects, {
-          view: repo.view,
-          packStore: repo.packStore,
-          zlib: repo.zlib,
-          memory: repo.memory,
-          reader: context.reader,
-          stats: context.stats ?? context.reader.stats,
-          ofsDelta: args.ofsDelta,
-          // Thin only against what the client is proven to hold.
-          ...(args.thinPack ? { externalBases: held } : {}),
-          rangeBytes: limits.rangeBytes,
-          sink: framing?.sink ?? writer,
-        }),
-      );
+      const written = await writeRegeneratedPack(objects, {
+        view: repo.view,
+        packStore: repo.packStore,
+        zlib: repo.zlib,
+        memory: {
+          reserve: (bytes, signal) => reserveFetchMemory(repo.memory, bytes, signal),
+          tryReserve: (bytes) => repo.memory.tryReserve(bytes),
+        },
+        reader: context.reader,
+        stats: context.stats ?? context.reader.stats,
+        ofsDelta: args.ofsDelta,
+        // Thin only against what the client is proven to hold.
+        ...(args.thinPack ? { externalBases: held } : {}),
+        rangeBytes: limits.rangeBytes,
+        sink: framing?.sink ?? writer,
+      });
       await framing?.end();
       objectCount = written.objectCount;
     });
@@ -292,15 +293,14 @@ function packPart(
 }
 
 async function reserveTables(memory: MemoryBudget, bytes: number) {
-  return tooLargeIfPastBudget(memory.reserve(Math.max(1, bytes)));
+  return reserveFetchMemory(memory, Math.max(1, bytes));
 }
 
-/** A reservation past the whole budget (`RangeError`) refuses the fetch as too large. */
-async function tooLargeIfPastBudget<T>(work: Promise<T>): Promise<T> {
+async function reserveFetchMemory(memory: MemoryBudget, bytes: number, signal?: AbortSignal) {
   try {
-    return await work;
+    return await memory.reserve(bytes, signal);
   } catch (error) {
-    if (!(error instanceof RangeError)) throw error;
+    if (!(error instanceof RangeError) || !Number.isSafeInteger(bytes) || bytes <= 0) throw error;
     throw new UploadPackError(
       "too-large",
       "upload-pack: the fetch needs more memory than this server has; fetch less history",

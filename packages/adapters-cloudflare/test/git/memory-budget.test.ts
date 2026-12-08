@@ -173,6 +173,25 @@ describe("operations started with their share of the pool", () => {
     expect(budget.stats().reservedBytes).toBe(0);
   });
 
+  it("leaves room for the writer after falling back from speculative index loading", async () => {
+    const budget = createDoMemoryBudget(30);
+    const operation = await budget.begin(20, { consumer: "fetch_plan" });
+    const reader = await operation.reserve(12);
+    const tables = await operation.reserve(5);
+
+    const loaded = operation.tryReserveWithinShare(8);
+    tables.release();
+    const index = loaded ?? (await operation.reserve(8));
+    const writer = operation.tryReserve(9);
+
+    writer?.release();
+    index.release();
+    reader.release();
+    operation.release();
+    expect(writer?.bytes).toBe(9);
+    expect(budget.stats().reservedBytes).toBe(0);
+  });
+
   it("answers an operation's waiter from its own share once the operation frees some", async () => {
     const budget = createDoMemoryBudget(100);
     const operation = await budget.begin(60, OP);

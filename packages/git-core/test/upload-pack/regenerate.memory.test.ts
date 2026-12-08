@@ -124,10 +124,9 @@ describe("a regenerated pack's memory", () => {
     });
   }
 
-  it("sends first copies when a thin pack's held bases take the writer's memory", async () => {
-    // Newest first: O holds each B whole and X as its delta; H holds only
-    // B, the client's. Finding which deltas are against B reads H's index,
-    // which choosing copies (X's only copy is in O) does not.
+  it("finds held OFS_DELTA bases without loading indexes outside the selected packs", async () => {
+    // O holds each B whole and X as its delta. H has a duplicate of one B.
+    // Only O's offsets can be the base of its OFS_DELTAs.
     const H = buildPack(B.slice(0, 1).map(blob)).bytes;
     const packs = [twicePacks[1] as Uint8Array, H];
     const send = X.map(oidOf);
@@ -143,9 +142,95 @@ describe("a regenerated pack's memory", () => {
     expect(sent.result).toMatchObject({ objectCount: 200, rebuilt: 0 });
 
     const exact = strict(firstCopies.peak());
-    const run = await regenerate(packs, lookup, send, { memory: exact.budget, idxBytes, held });
+    const idxRead = new Set<number>();
+    const run = await regenerate(packs, lookup, send, {
+      memory: exact.budget,
+      idxBytes,
+      held,
+      idxRead,
+    });
+    expect([...idxRead]).toEqual([0]);
     expect(run.bytes).toEqual(sent.bytes);
     expect(exact.held()).toBe(0);
+  });
+
+  it("releases copy tables before the reader loads a completion index during writing", async () => {
+    const base = text("completion base");
+    const target = text("delta target");
+    const sent = [...unique.slice(0, 4095), target];
+    const packs = [
+      buildPack([
+        ...sent.slice(0, -1).map(blob),
+        { kind: "ref", baseOid: oidOf(base), delta: makeDelta(base, target) },
+      ]).bytes,
+      buildPack([blob(base)]).bytes,
+    ];
+    const first = strict(512 * 1024 * 1024, { tables: false });
+    const lookup = lookupOf([...sent, base]);
+    const options = { idxBytes: 2 * 1024 * 1024, shareReaderMemory: true };
+    const expected = await regenerate(packs, lookup, sent.map(oidOf), {
+      ...options,
+      memory: first.budget,
+    });
+    const exact = strict(first.peak());
+    const actual = await regenerate(packs, lookup, sent.map(oidOf), {
+      ...options,
+      memory: exact.budget,
+    });
+    expect(actual.result).toMatchObject({ rebuilt: 1, objectCount: sent.length });
+    expect(actual.bytes).toEqual(expected.bytes);
+    expect(exact.held()).toBe(0);
+  });
+
+  it("releases copy tables before the reader reserves a large delta program", async () => {
+    const base = text("base");
+    const target = text(`${"x".repeat(2 * 1024 * 1024)}target`);
+    const sent = [...unique, target];
+    const packs = [
+      buildPack([
+        blob(base),
+        ...unique.map(blob),
+        { kind: "ofs", base: 0, delta: makeDelta(base, target) },
+      ]).bytes,
+    ];
+    const lookup = lookupOf([...sent, base]);
+    const first = strict(512 * 1024 * 1024, { tables: false });
+    const expected = await regenerate(packs, lookup, sent.map(oidOf), {
+      memory: first.budget,
+      shareReaderMemory: true,
+    });
+    const exact = strict(first.peak());
+    const actual = await regenerate(packs, lookup, sent.map(oidOf), {
+      memory: exact.budget,
+      shareReaderMemory: true,
+    });
+    expect(actual.result).toMatchObject({ rebuilt: 1, objectCount: sent.length });
+    expect(actual.bytes).toEqual(expected.bytes);
+    expect(exact.held()).toBe(0);
+  });
+
+  it("falls back when its tables prevent loading a first-hit index", async () => {
+    const memory = strict(16 * 1024 * 1024);
+    const idxBytes = 2 * 1024 * 1024;
+    const budget: MemoryBudget = {
+      reserve(bytes, signal) {
+        if (bytes === idxBytes && memory.held() > 0 && memory.held() < idxBytes) {
+          throw new Error("the first index would wait behind the planning tables");
+        }
+        return memory.budget.reserve(bytes, signal);
+      },
+      tryReserve(bytes) {
+        if (bytes === idxBytes && memory.held() > 0 && memory.held() < idxBytes) return undefined;
+        return memory.budget.tryReserve(bytes);
+      },
+    };
+    const run = await regenerate(uniquePacks, lookupOf(unique), unique.map(oidOf), {
+      memory: budget,
+      idxBytes,
+      tryLoadIdx: true,
+    });
+    expect(run.result).toMatchObject({ copied: unique.length, rebuilt: 0 });
+    expect(memory.held()).toBe(0);
   });
 
   it("fits in any budget that first copies fit, when deltas are sent before their bases", async () => {

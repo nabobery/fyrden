@@ -210,6 +210,8 @@ export async function regenerate(
      * indexes.
      */
     idxBytes?: number;
+    tryLoadIdx?: boolean;
+    shareReaderMemory?: boolean;
   } = {},
 ): Promise<RegenerateRun> {
   const stored = await storePacks(packs, objects);
@@ -228,8 +230,16 @@ export async function regenerate(
   const idxHeld: MemoryReservation[] = [];
   const read = async (i: number) => {
     if (idxRead.has(i)) return;
-    idxRead.add(i);
     if (options.idxBytes) idxHeld.push(await memory.reserve(options.idxBytes));
+    idxRead.add(i);
+  };
+  const tryLoad = (i: number) => {
+    if (idxRead.has(i)) return true;
+    const reservation = options.idxBytes && memory.tryReserve(options.idxBytes);
+    if (!reservation) return false;
+    idxHeld.push(reservation);
+    idxRead.add(i);
+    return true;
   };
   const writerView =
     options.idxRead || options.idxBytes
@@ -238,6 +248,8 @@ export async function regenerate(
           packs: viewPacks.map((pack, i) => ({
             ...pack,
             idx: {
+              count: stored.sources[i]?.idx.count,
+              ...(options.tryLoadIdx ? { tryLoad: () => tryLoad(i) } : {}),
               lookup: async (oid: Uint8Array) => {
                 await read(i);
                 return stored.sources[i]?.idx.lookup(oid);
@@ -251,10 +263,10 @@ export async function regenerate(
         }
       : view;
   const reader = await ObjectReader.open({
-    view,
+    view: options.shareReaderMemory ? writerView : view,
     packStore: stored.repo.packStore,
     zlib,
-    memory: budget(),
+    memory: options.shareReaderMemory ? memory : budget(),
   });
   const table = new OidTable();
   for (const oid of send) table.add(oidFromHex(oid));

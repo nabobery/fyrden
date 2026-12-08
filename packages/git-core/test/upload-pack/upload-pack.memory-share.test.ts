@@ -72,6 +72,34 @@ describe("a fetch plan's share of memory", () => {
     expect(memory.peak() - fetchPlanMemoryBytes()).toBeLessThan(64 * 1024);
   });
 
+  it("propagates a RangeError from the regenerated pack's sink", async () => {
+    const source = await sourceRepo(scratch);
+    await commit(source, { "a.txt": "1\n" }, "one");
+    const first = await commit(source, { "a.txt": "2\n" }, "two");
+    const tip = await commit(source, { "a.txt": "3\n" }, "three");
+    const { repository } = await openUploadPackRepo(await serve(scratch, source));
+    const failure = new RangeError("sink rejected the pack bytes");
+    const materialised = {
+      ...repository.materialised,
+      begin(key: string) {
+        const writer = repository.materialised.begin(key);
+        return {
+          ...writer,
+          async write() {
+            throw failure;
+          },
+        };
+      },
+    };
+    await expect(
+      planFetch(
+        { ...repository, materialised },
+        fetchArgs({ wants: [hexOid(tip)], haves: [hexOid(first)] }),
+        { framing: "transport" },
+      ),
+    ).rejects.toBe(failure);
+  });
+
   it("refuses a fetch as too large when writing its pack needs more than the whole budget", async () => {
     const source = await sourceRepo(scratch);
     await commit(source, { "a.txt": "1\n" }, "one");

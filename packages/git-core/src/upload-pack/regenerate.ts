@@ -4,19 +4,21 @@ import { decodeEntryHeader, type EntryHeader, PACK_TRAILER_BYTES } from "../pack
 import { PackError } from "../pack/errors.js";
 import { inflateEntry, maxCompressedBytes, NeedMoreInput } from "../pack/inflate.js";
 import { DEFAULT_PACK_LIMITS } from "../pack/parse.js";
-import { entryTablePeakBytes, oidListPeakBytes } from "../pack-write/entry-table.js";
+import { entryTablePeakBytes } from "../pack-write/entry-table.js";
 import {
   DEFAULT_PACK_CHUNK_BYTES,
   GIT_MAX_DELTA_DEPTH,
   MAX_DELTA_DEPTH,
   PackBuilder,
   type PackSink,
+  packBuilderPeakBytes,
 } from "../pack-write/pack-builder.js";
 import type { MemoryBudget, MemoryReservation } from "../ports/memory-budget.js";
 import type { PackStore } from "../ports/pack-store.js";
 import type { Zlib } from "../ports/zlib.js";
 import { MissingObjectError } from "../reader/errors.js";
 import type { ObjectReader } from "../reader/object-reader.js";
+import { createPrepaidMemory } from "../reader/prepaid-memory.js";
 import { SequentialPackReader } from "../reader/range-planner.js";
 import type { ReadStats } from "../reader/stats.js";
 import type { RepoView, ViewPack } from "../reader/view.js";
@@ -30,11 +32,8 @@ import type { RepoView, ViewPack } from "../reader/view.js";
  * of objects older packs hold as deltas) is sent from its smallest usable
  * copy by the size in its entry header: a whole copy, a delta whose base
  * is also sent, or (thin, below) a delta against an object the client
- * holds. Any other delta is rebuilt by the object reader and written
- * whole: its base may be an object the client lacks and is not sent, or
- * one outside this repository's reachable closure (a pack shared with
- * other repositories), and a regenerated pack never deltas against such an
- * object.
+ * holds. If any object needs rebuilding, the first-copy writer handles
+ * the fetch without the copy planner's reservations.
  *
  * Each object is looked up in view order to the first pack holding it, as
  * the reader looks it up. Its other copies are looked for only in the
@@ -45,12 +44,9 @@ import type { RepoView, ViewPack } from "../reader/view.js";
  * packs oldest first. A delta whose base is written later is copied as a
  * REF_DELTA, which git resolves when the base arrives.
  *
- * When every pack was searched and no selected object is stored twice,
- * there is nothing to choose and no header pass: each entry's header is
- * read as it is written. The copies sent are then the stored objects
- * themselves, whose deltas the repository resolved as it indexed each
- * pack: they hold no loop, and their chains are as deep as stored (the
- * pack writer refuses one past git's limit).
+ * When every stored entry is selected and no object is stored twice,
+ * the stored delta bases are all selected. There is no header pass and
+ * the chains are as deep as stored (up to git's limit).
  *
  * Only git reads the pack, so chains may be as long as git's limit
  * (`GIT_MAX_DELTA_DEPTH`). A chain that would pass the object reader's
@@ -59,20 +55,17 @@ import type { RepoView, ViewPack } from "../reader/view.js";
  * may have been switched since its depth was recorded); otherwise the
  * nearest of its last `MAX_DELTA_DEPTH` objects with another copy that
  * keeps the chain within the limit (a whole copy, or a shallower delta) is
- * sent from its smallest such copy. Past git's limit the object is
- * rebuilt. A loop among the chosen deltas (copies from different packs) is
- * broken with a whole copy, else by rebuilding one of its objects.
+ * sent from its smallest such copy. If a chain still passes the reader's
+ * limit and the first copies stay within it, use the first copies. A loop
+ * among the chosen deltas is broken with a whole copy when possible.
  *
  * With `externalBases` (the client sent `thin-pack`), a delta whose base
  * is not sent but is one of those objects is copied as a REF_DELTA against
  * it (one delta deep): the pack is thin, and the client completes it from
  * its own objects. Without it the pack is self-contained.
  *
- * The tables for all this are reserved only when they fit beside the most
- * the pack writer reserves while entries are added, and are never waited
- * for; before writing, that most is checked again with the writer's list
- * of the REF_DELTAs it will write. When they do not fit, the pack is
- * written as `writeFirstCopies` writes it.
+ * The copy planner never waits for memory. The chosen-copy writer takes
+ * its full reservation before emitting bytes.
  */
 
 export interface RegenerateOptions {
@@ -109,43 +102,43 @@ export async function writeRegeneratedPack(
   objects: OidTable,
   options: RegenerateOptions,
 ): Promise<RegeneratedPack> {
-  const range = await options.memory.reserve(options.rangeBytes);
+  return (await tryWriteChosenCopies(objects, options)) ?? writeFirstCopies(objects, options);
+}
+
+async function tryWriteChosenCopies(
+  objects: OidTable,
+  options: RegenerateOptions,
+): Promise<RegeneratedPack | undefined> {
+  const range = tryReserve(options.memory, options.rangeBytes);
+  if (!range) return undefined;
   let copies: Copies | undefined;
-  try {
-    copies = await Copies.locate(objects, options);
-  } finally {
-    if (!copies) range.release();
-  }
-  if (!copies) return writeFirstCopies(objects, options);
-  const heldBase = options.externalBases
-    ? heldBaseFinder(options.externalBases, options.view)
-    : undefined;
+  let writer: MemoryReservation | undefined;
   let builder: PackBuilder | undefined;
   try {
+    copies = await Copies.locate(objects, options);
+    if (!copies) return undefined;
+    const heldBase = options.externalBases
+      ? heldBaseFinder(options.externalBases, options.view)
+      : undefined;
     if (!copies.complete) {
       await readHeaders(copies, objects, options, heldBase);
       copies.choose();
-      copies.settleChains();
+      if (!copies.settleChains()) return undefined;
     }
     copies.endPlanning();
-    if (!copies.writerFits(options.ofsDelta)) {
-      // The writer's REF_DELTA list, or memory taken since the tables were
-      // (the indexes a thin pack's held bases are looked up in, another
-      // request), leaves it too little beside them.
-      copies.release();
-      range.release();
-      return await writeFirstCopies(objects, options);
-    }
+    writer = copies.reserveWriter(options.ofsDelta);
+    if (!writer) return undefined;
     builder = await PackBuilder.start(objects.size, {
       sink: options.sink,
       zlib: options.zlib,
-      memory: options.memory,
+      memory: createPrepaidMemory(writer.bytes),
       ofsDelta: options.ofsDelta,
       maxDeltaDepth: GIT_MAX_DELTA_DEPTH,
       ...(options.externalBases ? { externalBases: options.externalBases } : {}),
     });
-    const counts = await emit(copies, objects, options, builder, heldBase);
+    const counts = await emit(copies, objects, options, builder);
     copies.release();
+    copies = undefined;
     range.release();
     const finished = await builder.finish();
     finished.release();
@@ -154,8 +147,18 @@ export async function writeRegeneratedPack(
     builder?.release();
     throw error;
   } finally {
-    copies.release();
+    copies?.release();
     range.release();
+    writer?.release();
+  }
+}
+
+function tryReserve(memory: MemoryBudget, bytes: number): MemoryReservation | undefined {
+  try {
+    return memory.tryReserve(bytes);
+  } catch (error) {
+    if (error instanceof RangeError && Number.isSafeInteger(bytes) && bytes > 0) return undefined;
+    throw error;
   }
 }
 
@@ -170,8 +173,6 @@ const LOST = 3;
 const KIND = 3;
 /** Kind bit: the copy sent. */
 const CHOSEN = 4;
-/** Kind bit of the copy sent: its object is rebuilt by the reader and written whole. */
-const REBUILT = 8;
 /** Object flag while settling: rebuilt by the reader and written whole. */
 const REBUILD = 1;
 const UNWALKED = 0xffff;
@@ -197,30 +198,29 @@ const FIRST_EXTRAS = 1024;
 class Tables {
   readonly #memory: MemoryBudget;
   readonly #writerBytes: number;
+  readonly #objectCount: number;
   readonly #held = new Set<MemoryReservation>();
   readonly #planning = new Set<MemoryReservation>();
 
   constructor(memory: MemoryBudget, objectCount: number) {
     this.#memory = memory;
+    this.#objectCount = objectCount;
     this.#writerBytes = entryTablePeakBytes(objectCount) + DEFAULT_PACK_CHUNK_BYTES;
   }
 
   /** `bytes` held until `release` (or `endPlanning` for `planning` ones), or undefined. */
   take(bytes: number, planning = false): MemoryReservation | undefined {
     const want = Math.max(1, bytes);
-    const room = this.#tryReserve(want + this.#writerBytes);
+    const room = tryReserve(this.#memory, want + this.#writerBytes);
     if (!room) return undefined;
     room.release();
-    const reservation = this.#tryReserve(want);
+    const reservation = tryReserve(this.#memory, want);
     if (reservation) (planning ? this.#planning : this.#held).add(reservation);
     return reservation;
   }
 
-  /** Whether the writer's most, with `refDeltas` REF_DELTAs listed, still fits beside what is held. */
-  writerFits(refDeltas: number): boolean {
-    const room = this.#tryReserve(this.#writerBytes + oidListPeakBytes(refDeltas));
-    room?.release();
-    return room !== undefined;
+  reserveWriter(refDeltas: number): MemoryReservation | undefined {
+    return tryReserve(this.#memory, packBuilderPeakBytes(this.#objectCount, refDeltas));
   }
 
   drop(reservation: MemoryReservation): void {
@@ -238,16 +238,6 @@ class Tables {
     this.endPlanning();
     for (const r of this.#held) r.release();
     this.#held.clear();
-  }
-
-  #tryReserve(bytes: number): MemoryReservation | undefined {
-    try {
-      return this.#memory.tryReserve(bytes);
-    } catch (error) {
-      // More than the whole budget.
-      if (error instanceof RangeError) return undefined;
-      throw error;
-    }
   }
 }
 
@@ -406,12 +396,17 @@ class Copies {
         written: new Uint32Array(n).fill(NONE),
       };
       const missing: Oid[] = [];
+      const searched = new Set<number>();
       let last = -1;
       for (let i = 0; i < n; i++) {
         const oid = objects.oidAt(i);
         let found = false;
         for (const [p, pack] of packs.entries()) {
           if (pack.summary && !pack.summary.mayContain(oid)) continue;
+          if (!searched.has(p)) {
+            if (pack.idx.tryLoad && !(await pack.idx.tryLoad())) return giveUp();
+            searched.add(p);
+          }
           const hit = await pack.idx.lookup(oid);
           if (!hit) continue;
           first.pack[i] = p;
@@ -428,6 +423,7 @@ class Copies {
       for (let i = 0; i < n; i++) {
         const oid = objects.oidAt(i);
         for (let p = (first.pack[i] as number) + 1; p <= last; p++) {
+          if (!searched.has(p)) continue;
           const pack = packs[p] as ViewPack;
           if (pack.summary && !pack.summary.mayContain(oid)) continue;
           const hit = await pack.idx.lookup(oid);
@@ -437,7 +433,10 @@ class Copies {
         }
       }
       const count = n + extras.count;
-      const complete = extras.count === 0 && last === packs.length - 1;
+      const complete =
+        extras.count === 0 &&
+        !options.externalBases?.size &&
+        n === packs.reduce((sum, pack) => sum + (pack.idx.count ?? Infinity), 0);
       if (!tables.take(count * ORDER_BYTES + 2 * (packs.length + 1) * 4)) return giveUp();
       if (!complete) {
         if (!tables.take(count * KIND_BYTES)) return giveUp();
@@ -466,13 +465,8 @@ class Copies {
     return (c < this.#objects ? this.#crc32[c] : this.#extras.crc32[c - this.#objects]) as number;
   }
 
-  /** Whether copy `c` is sent, and whether its object is rebuilt instead. */
   isSent(c: number): boolean {
     return this.complete || ((this.kind[c] as number) & CHOSEN) !== 0;
-  }
-
-  isRebuilt(c: number): boolean {
-    return !this.complete && ((this.kind[c] as number) & REBUILT) !== 0;
   }
 
   /** The selected object stored at `offset` of pack `p` (any of its copies), or -1. */
@@ -520,13 +514,14 @@ class Copies {
   }
 
   /**
-   * Gives every object its chain depth, breaking loops and cutting chains
-   * past `MAX_DELTA_DEPTH` where a whole copy allows (see the file comment),
-   * and rebuilding past `GIT_MAX_DELTA_DEPTH`.
+   * Breaks cycles and shortens chains where a shallower stored copy allows.
+   * Returns false if writing the chosen copies would require rebuilding an
+   * object or would lengthen a shallow first-copy graph beyond the limit.
    */
-  settleChains(): void {
+  settleChains(): boolean {
     const { depth, flags } = this.#plan();
     const path: number[] = [];
+    let deep = false;
     for (let start = 0; start < this.#objects; start++) {
       let at = start;
       for (;;) {
@@ -551,8 +546,32 @@ class Copies {
       for (let e = path.pop(); e !== undefined; e = path.pop()) {
         d = d + 1 > MAX_DELTA_DEPTH ? this.#shorten(e, d + 1) : d + 1;
         depth[e] = d;
+        deep ||= d > MAX_DELTA_DEPTH;
       }
     }
+    return !flags.some((flag) => flag & REBUILD) && (!deep || !this.#firstCopiesStayShallow(depth));
+  }
+
+  #firstCopiesStayShallow(depth: Uint16Array): boolean {
+    depth.fill(UNWALKED);
+    const path: number[] = [];
+    for (let start = 0; start < this.#objects; start++) {
+      if (depth[start] !== UNWALKED) continue;
+      let at = start;
+      while (depth[at] === UNWALKED && this.#kindOf(at) === DELTA) {
+        depth[at] = ON_WALK;
+        path.push(at);
+        at = this.base[at] as number;
+      }
+      if (depth[at] === ON_WALK) return false;
+      if (depth[at] === UNWALKED) depth[at] = this.#kindOf(at) === HELD ? 1 : 0;
+      let d = depth[at] as number;
+      for (let e = path.pop(); e !== undefined; e = path.pop()) {
+        if (++d > MAX_DELTA_DEPTH) return false;
+        depth[e] = d;
+      }
+    }
+    return true;
   }
 
   /** Marks the copies sent and frees what only planning needed. */
@@ -561,16 +580,14 @@ class Copies {
     if (!planning) return;
     for (let i = 0; i < this.#objects; i++) {
       const c = planning.chosen[i] as number;
-      const rebuilt = (planning.flags[i] as number) & REBUILD ? REBUILT : 0;
-      this.kind[c] = (this.kind[c] as number) | CHOSEN | rebuilt;
+      this.kind[c] = (this.kind[c] as number) | CHOSEN;
     }
     this.#planning = undefined;
     this.#tables.endPlanning();
   }
 
-  /** Whether the writer still fits beside the tables (see `Tables`). */
-  writerFits(ofsDelta: boolean): boolean {
-    return this.#tables.writerFits(this.#refDeltas(ofsDelta));
+  reserveWriter(ofsDelta: boolean): MemoryReservation | undefined {
+    return this.#tables.reserveWriter(this.#refDeltas(ofsDelta));
   }
 
   // The entries `emit` writes as REF_DELTA: a delta against a held object,
@@ -583,12 +600,10 @@ class Copies {
       for (let k = this.packStart[p] as number; k < (this.packStart[p + 1] as number); k++) {
         const c = this.order[k] as number;
         if (!this.isSent(c)) continue;
-        if (!this.isRebuilt(c)) {
-          const kind = (this.kind[c] as number) & KIND;
-          const base = this.base[c] as number;
-          if (kind === HELD || (kind === DELTA && (!ofsDelta || this.written[base] === NONE))) {
-            count++;
-          }
+        const kind = this.#kindOf(c);
+        const base = this.base[c] as number;
+        if (kind === HELD || (kind === DELTA && (!ofsDelta || this.written[base] === NONE))) {
+          count++;
         }
         this.written[this.objectOf(c)] = 0;
       }
@@ -728,14 +743,12 @@ class Copies {
   }
 }
 
-type HeldBase = (header: EntryHeader, packIndex: number) => Promise<Oid | undefined>;
+type HeldBase = (header: EntryHeader, packIndex: number) => Promise<number>;
 
 interface Classified {
   readonly kind: number;
-  /** The base object, for a `DELTA`; else `NONE`. */
+  /** Position in the selected table for `DELTA`, or in the client's table for `HELD`. */
   readonly base: number;
-  /** The held base, for a `HELD` delta. */
-  readonly held?: Oid;
 }
 
 /** A stored entry's kind and base, from its header. */
@@ -753,8 +766,8 @@ async function classify(
       ? copies.objectAt(p, header.baseOffset)
       : objects.indexOf(header.baseOid);
   if (base >= 0) return { kind: DELTA, base };
-  const held = await heldBase?.(header, p);
-  return held === undefined ? { kind: LOST, base: NONE } : { kind: HELD, base: NONE, held };
+  const held = (await heldBase?.(header, p)) ?? -1;
+  return held < 0 ? { kind: LOST, base: NONE } : { kind: HELD, base: held };
 }
 
 /** Reads every copy's header, pack by pack in offset order. */
@@ -788,10 +801,8 @@ async function emit(
   objects: OidTable,
   options: RegenerateOptions,
   builder: PackBuilder,
-  heldBase: HeldBase | undefined,
 ): Promise<{ copied: number; rebuilt: number; thin: number }> {
   let copied = 0;
-  let rebuilt = 0;
   let thin = 0;
   for (let p = options.view.packs.length - 1; p >= 0; p--) {
     const pack = options.view.packs[p] as ViewPack;
@@ -802,51 +813,40 @@ async function emit(
       const i = copies.objectOf(c);
       const oid = objects.oidAt(i);
       const offset = copies.offsetOf(c);
-      let raw: { header: EntryHeader; bytes: Uint8Array } | undefined;
-      let entry: Classified | undefined;
-      if (!copies.isRebuilt(c)) {
-        sequential ??= new SequentialPackReader(
-          options.packStore,
-          pack,
-          options.rangeBytes,
-          options.stats,
+      sequential ??= new SequentialPackReader(
+        options.packStore,
+        pack,
+        options.rangeBytes,
+        options.stats,
+      );
+      const raw = await readRawEntry(sequential, pack, offset, options.zlib);
+      const entry = copies.complete
+        ? await classify(copies, objects, p, raw.header, undefined)
+        : { kind: (copies.kind[c] as number) & KIND, base: copies.base[c] as number };
+      const copy = { oid, bytes: raw.bytes, offset, crc32: copies.crc32Of(c) };
+      if (entry.kind === WHOLE) {
+        await builder.copyEntry(copy);
+        copied++;
+      } else if (entry.kind === DELTA) {
+        const baseOid = objects.oidAt(entry.base);
+        const written = copies.written[entry.base] as number;
+        await builder.copyEntry(
+          copy,
+          written === NONE ? { oid: baseOid } : { oid: baseOid, offset: builder.offsetOf(written) },
         );
-        raw = await readRawEntry(sequential, pack, offset, options.zlib);
-        entry = copies.complete
-          ? await classify(copies, objects, p, raw.header, heldBase)
-          : { kind: (copies.kind[c] as number) & KIND, base: copies.base[c] as number };
-      }
-      if (raw === undefined || entry === undefined || entry.kind === LOST) {
-        const object = await options.reader.readObject(oid);
-        if (!object) throw new MissingObjectError([oid]);
-        await builder.addObject(object.type, object.bytes, oid);
-        rebuilt++;
+        copied++;
+      } else if (entry.kind === HELD) {
+        const held = options.externalBases?.oidAt(entry.base);
+        if (held === undefined) throw new Error("regenerated pack: a held base was lost");
+        await builder.copyEntry(copy, { oid: held });
+        thin++;
       } else {
-        const copy = { oid, bytes: raw.bytes, offset, crc32: copies.crc32Of(c) };
-        if (entry.kind === WHOLE) {
-          await builder.copyEntry(copy);
-          copied++;
-        } else if (entry.kind === DELTA) {
-          const baseOid = objects.oidAt(entry.base);
-          const written = copies.written[entry.base] as number;
-          await builder.copyEntry(
-            copy,
-            written === NONE
-              ? { oid: baseOid }
-              : { oid: baseOid, offset: builder.offsetOf(written) },
-          );
-          copied++;
-        } else {
-          const held = entry.held ?? (await heldBase?.(raw.header, p));
-          if (held === undefined) throw new Error("regenerated pack: a held base was lost");
-          await builder.copyEntry(copy, { oid: held });
-          thin++;
-        }
+        throw new PackError("missing-base", "a selected delta has no base in the fetch", offset);
       }
       copies.written[i] = builder.count - 1;
     }
   }
-  return { copied, rebuilt, thin };
+  return { copied, rebuilt: 0, thin };
 }
 
 /**
@@ -870,9 +870,8 @@ async function writeFirstCopies(
     ...(options.externalBases ? { externalBases: options.externalBases } : {}),
   });
   const written = new Float64Array(objects.size).fill(-1);
-  const heldBase = options.externalBases
-    ? heldBaseFinder(options.externalBases, options.view)
-    : undefined;
+  const externalBases = options.externalBases;
+  const heldBase = externalBases ? heldBaseFinder(externalBases, options.view) : undefined;
   let copied = 0;
   let rebuilt = 0;
   let thin = 0;
@@ -906,9 +905,10 @@ async function writeFirstCopies(
             });
             copied++;
           } else {
-            const held = base === undefined ? await heldBase?.(raw.header, packIndex) : undefined;
-            if (held !== undefined) {
-              at = await builder.copyEntry(copy, { oid: held });
+            const held =
+              base === undefined ? ((await heldBase?.(raw.header, packIndex)) ?? -1) : -1;
+            if (externalBases && held >= 0) {
+              at = await builder.copyEntry(copy, { oid: externalBases.oidAt(held) });
               thin++;
             } else {
               const object = await options.reader.readObject(oid);
@@ -994,33 +994,24 @@ async function readHeader(
   return header;
 }
 
-/**
- * The held object a stored delta's base is, if any. A REF_DELTA names its
- * base; an OFS_DELTA's base is found by where the held objects are stored,
- * located once (in memory, one lookup per held object and pack) on first
- * need.
- */
-function heldBaseFinder(held: OidTable, view: RepoView) {
-  let stored: Promise<Map<string, Oid>> | undefined;
-  const locateHeld = async () => {
-    const at = new Map<string, Oid>();
-    for (let i = 0; i < held.size; i++) {
-      const oid = held.oidAt(i);
-      for (const [p, pack] of view.packs.entries()) {
+function heldBaseFinder(held: OidTable, view: RepoView): HeldBase {
+  let stored: Map<number, number> | undefined;
+  let storedPack = -1;
+  return async (header, packIndex) => {
+    if (header.kind === "ref-delta") return held.indexOf(header.baseOid);
+    if (header.kind !== "ofs-delta") return -1;
+    if (stored === undefined || storedPack !== packIndex) {
+      const pack = view.packs[packIndex] as ViewPack;
+      stored = new Map<number, number>();
+      storedPack = packIndex;
+      for (let i = 0; i < held.size; i++) {
+        const oid = held.oidAt(i);
         if (pack.summary && !pack.summary.mayContain(oid)) continue;
         const hit = await pack.idx.lookup(oid);
-        if (hit) at.set(`${p}:${hit.offset}`, oid);
+        if (hit) stored.set(hit.offset, i);
       }
     }
-    return at;
-  };
-  return async (header: EntryHeader, packIndex: number): Promise<Oid | undefined> => {
-    if (header.kind === "ref-delta") {
-      return held.has(header.baseOid) ? header.baseOid : undefined;
-    }
-    if (header.kind !== "ofs-delta") return undefined;
-    stored ??= locateHeld();
-    return (await stored).get(`${packIndex}:${header.baseOffset}`);
+    return stored.get(header.baseOffset) ?? -1;
   };
 }
 

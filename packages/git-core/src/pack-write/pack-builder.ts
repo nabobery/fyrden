@@ -11,13 +11,27 @@ import {
   PACK_HEADER_BYTES,
 } from "../pack/entry-header.js";
 import { PackIdx } from "../pack/idx-read.js";
-import { type IdxWriteInput, type WrittenIdx, writeIdx } from "../pack/idx-write.js";
+import {
+  type IdxWriteInput,
+  idxWritePeakBytes,
+  type WrittenIdx,
+  writeIdx,
+} from "../pack/idx-write.js";
 import { DEFAULT_PACK_LIMITS } from "../pack/parse.js";
 import type { Hasher, HasherFactory, ResumableHasher } from "../ports/hasher.js";
 import type { MemoryBudget, MemoryReservation } from "../ports/memory-budget.js";
 import type { Zlib } from "../ports/zlib.js";
 import { decodeCheckpoint, encodeCheckpoint } from "./checkpoint.js";
-import { EntryTable, OidList, REF_DELTA_ENTRY, UNKNOWN_BASE, WHOLE_ENTRY } from "./entry-table.js";
+import {
+  ENTRY_TABLE_BYTES_PER_ENTRY,
+  EntryTable,
+  entryTablePeakBytes,
+  OidList,
+  oidListPeakBytes,
+  REF_DELTA_ENTRY,
+  UNKNOWN_BASE,
+  WHOLE_ENTRY,
+} from "./entry-table.js";
 import { PackWriteError } from "./errors.js";
 
 /*
@@ -150,6 +164,13 @@ const OUTSIDE_BASE = 0xfffffffd;
 /** `#checkChains` walk states besides a depth (at most `GIT_MAX_DELTA_DEPTH`). */
 const UNWALKED = 0xffff;
 const ON_WALK = 0xfffe;
+
+export function packBuilderPeakBytes(objectCount: number, refDeltas: number): number {
+  const adding = DEFAULT_PACK_CHUNK_BYTES + entryTablePeakBytes(objectCount);
+  // The index sort's reservation is larger than the subsequent chain check's.
+  const finishing = objectCount * ENTRY_TABLE_BYTES_PER_ENTRY + idxWritePeakBytes(objectCount);
+  return Math.max(adding, finishing) + oidListPeakBytes(refDeltas);
+}
 
 export class PackBuilder {
   readonly objectCount: number;
