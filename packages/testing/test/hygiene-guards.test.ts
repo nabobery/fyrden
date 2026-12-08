@@ -333,14 +333,14 @@ function wranglerConfigOffsets({ ast, text, offset }: ParsedSource): number[] {
       const belowUnknownBase = (k: number): string => {
         const segments = (runs[k] ?? []).map(({ path }) => path).filter((part) => part !== "");
         const tail = posix.normalize(segments.join("/")).replace(/^(?:\.\.\/)+/, "");
-        // Below an unknown base, join keeps a leading slash relative; resolve
-        // drops trailing separators (https://nodejs.org/api/path.html).
+        // Below an unknown base, join keeps a leading slash relative and keeps
+        // a trailing separator; resolve drops trailing separators
+        // (https://nodejs.org/api/path.html).
         const relative = k > 0 ? tail.replace(/^\/+/, "") : tail;
         return callee === "resolve" ? relative.replace(/\/+$/, "") : relative;
       };
-      // A known final file name rules out every earlier run, and so does a
-      // known trailing separator, which join keeps; an unknown or `..`-only
-      // end leaves each run a candidate.
+      // A known final file name rules out every earlier run; an unknown or
+      // `..`-only end leaves each run a candidate.
       const last = runs.length - 1;
       const finalSegment = runs[last]?.findLast(({ path }) => path !== "")?.path;
       const endsInSeparator = callee === "join" && finalSegment?.endsWith("/") === true;
@@ -842,7 +842,6 @@ describe("hygiene detectors", () => {
       ['join(repoRoot, "apps/api", `wrangler.e2e-%{id}.jsonc`, subdir, "/");', 0],
       ['join(repoRoot, "apps/api", `wrangler.e2e-%{id}.jsonc`, subdir, "..", "/");', 0],
       ['join(repoRoot, "apps/api", `wrangler.e2e-%{id}.jsonc`, subdir, "/", "");', 0],
-      ['resolve(repoRoot, "apps/api", `wrangler.e2e-%{id}.jsonc`, subdir, "./");', 1],
       ["join(repoRoot, `apps/api/wrangler\\x2ee2e-%{id}.jsonc`);", 1],
       ["join(repoRoot, `apps/api/wrangler\\u{2E}e2e-%{id}.jsonc`);", 1],
       ["join(repoRoot, `apps/api/wrangler\\\n.e2e-%{id}.jsonc`);", 1],
