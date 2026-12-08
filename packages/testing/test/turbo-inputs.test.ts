@@ -399,8 +399,8 @@ function crossPackageReads(source: ParsedSource, pkgDir: string): CrossPackageRe
       if (node.initializer) visit(node.initializer);
       keepingIncomingVarPaths(() => {
         if (node.condition) visit(node.condition);
-        if (node.incrementor) visit(node.incrementor);
         visit(node.statement);
+        if (node.incrementor) visit(node.incrementor);
       });
       scopes.pop();
       return;
@@ -830,6 +830,19 @@ describe("findCrossPackageReads", () => {
         ({ target }) => target,
       ),
     ).toEqual(["AGENTS.md", "CONTRIBUTING.md", "README.md", "SECURITY.md"]);
+  });
+
+  it("reads a for incrementor with the var paths its body binds", () => {
+    const snippet = [
+      'for (let i = 0; i < 1; i++, readFileSync(join(base, "AGENTS.md"))) {',
+      '  var base = resolve(import.meta.dirname, "../../..");',
+      "}",
+    ].join("\n");
+    expect(
+      findCrossPackageReads(snippet, "tools/ci/test/synthetic.test.ts", "tools/ci").map(
+        ({ target }) => target,
+      ),
+    ).toEqual(["AGENTS.md"]);
   });
 
   it("reads through type-only wrappers around a path or its parts", () => {
