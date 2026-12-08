@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { dirname, posix, relative, resolve } from "node:path";
+import { dirname, join, posix, relative, resolve } from "node:path";
 import { promisify } from "node:util";
 import {
   type BindingName,
@@ -241,7 +241,8 @@ function crossPackageReads(source: ParsedSource, pkgDir: string): CrossPackageRe
       if (segment === null) break;
       segments.push(segment);
     }
-    return segments.length === 0 ? null : resolve(base, ...segments);
+    if (segments.length === 0) return null;
+    return name === "join" ? join(base, ...segments) : resolve(base, ...segments);
   };
 
   const recordRelativeModule = (specifier: Node | undefined) => {
@@ -600,6 +601,19 @@ describe("findCrossPackageReads", () => {
         ({ target }) => target,
       ),
     ).toEqual(["AGENTS.md"]);
+  });
+
+  it("applies Node's join rule to join and its resolve rule to resolve", () => {
+    const snippet = [
+      'readFileSync(join(import.meta.dirname, "../../../", "/AGENTS.md"));',
+      'readFileSync(path.join(import.meta.dirname, "../../..", "/docs", "testing.md"));',
+      'readFileSync(resolve(import.meta.dirname, "../../..", "/SECURITY.md"));',
+    ].join("\n");
+    expect(
+      findCrossPackageReads(snippet, "tools/ci/test/synthetic.test.ts", "tools/ci").map(
+        ({ target }) => target,
+      ),
+    ).toEqual(["AGENTS.md", "docs/testing.md"]);
   });
 
   it("reads a path with a string suffix added by +", () => {
