@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { MemoryBudget, MemoryReservation } from "../../src/ports/memory-budget.js";
 import type { Zlib } from "../../src/ports/zlib.js";
 import { buildPack, gitOid, makeDelta, type PackEntrySpec, text } from "../pack/pack-builder.js";
+import { parseBytes } from "../pack/parse-helpers.js";
 import { type Lookup, noise, regenerate, zlib } from "../pack-write/support.js";
 
 /*
@@ -84,6 +85,17 @@ const layouts = [
   { name: "objects stored twice", packs: twicePacks, objects: twice },
 ];
 
+async function refDeltas(bytes: Uint8Array): Promise<number> {
+  const { pack } = await parseBytes(bytes);
+  try {
+    let count = 0;
+    for (let i = 0; i < pack.entries.count; i++) if (pack.entries.kind(i) === "ref-delta") count++;
+    return count;
+  } finally {
+    pack.release();
+  }
+}
+
 /** Inflates `ok` entries, then fails. */
 function failingZlib(ok: number): Zlib {
   let left = ok;
@@ -134,6 +146,30 @@ describe("a regenerated pack's memory", () => {
     const run = await regenerate(packs, lookup, send, { memory: exact.budget, idxBytes, held });
     expect(run.bytes).toEqual(sent.bytes);
     expect(exact.held()).toBe(0);
+  });
+
+  it("fits in any budget that first copies fit, when deltas are sent before their bases", async () => {
+    // Newest first: N holds each B whole; O holds B and X as its delta.
+    // X's only copy is O's delta, written first (oldest pack first) while
+    // its base's chosen copy, N's, comes later: a REF_DELTA, each listed by
+    // the writer, which first copies (rebuilding X) never write.
+    const N = buildPack(B.map(blob)).bytes;
+    const packs = [N, twicePacks[1] as Uint8Array];
+    const send = twice.map(oidOf);
+    const lookup = lookupOf(twice);
+    const chosen = await regenerate(packs, lookup, send);
+    expect(chosen.result).toMatchObject({ copied: 400, rebuilt: 0 });
+    expect(await refDeltas(chosen.bytes)).toBe(200);
+    const firstCopies = strict(512 * 1024 * 1024, { tables: false });
+    await regenerate(packs, lookup, send, { memory: firstCopies.budget });
+    const need = firstCopies.peak();
+
+    for (let extra = 0; extra <= 96 * 1024; extra += 512) {
+      const memory = strict(need + extra);
+      const run = await regenerate(packs, lookup, send, { memory: memory.budget });
+      expect(run.result.objectCount).toBe(400);
+      expect(memory.held()).toBe(0);
+    }
   });
 
   it("sends first copies when the tables for choosing do not fit", async () => {

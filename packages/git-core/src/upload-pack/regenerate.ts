@@ -70,8 +70,9 @@ import type { RepoView, ViewPack } from "../reader/view.js";
  *
  * The tables for all this are reserved only when they fit beside the most
  * the pack writer reserves while entries are added, and are never waited
- * for. When they do not fit, the pack is written as `writeFirstCopies`
- * writes it.
+ * for; before writing, that most is checked again with the writer's list
+ * of the REF_DELTAs it will write. When they do not fit, the pack is
+ * written as `writeFirstCopies` writes it.
  */
 
 export interface RegenerateOptions {
@@ -127,10 +128,10 @@ export async function writeRegeneratedPack(
       copies.settleChains();
     }
     copies.endPlanning();
-    if (!copies.writerFits()) {
-      // Memory taken since the tables were (the indexes a thin pack's held
-      // bases are looked up in, another request) leaves the writer too
-      // little beside them.
+    if (!copies.writerFits(options.ofsDelta)) {
+      // The writer's REF_DELTA list, or memory taken since the tables were
+      // (the indexes a thin pack's held bases are looked up in, another
+      // request), leaves it too little beside them.
       copies.release();
       range.release();
       return await writeFirstCopies(objects, options);
@@ -190,9 +191,8 @@ const FIRST_EXTRAS = 1024;
 
 /**
  * Reservations taken only when they and the most the pack writer reserves
- * while entries are added (its entry table and REF_DELTA list as they grow,
- * and its output chunk) fit now. Never waited for: the caller then does
- * without.
+ * while entries are added (its entry table as it grows, and its output
+ * chunk) fit now. Never waited for: the caller then does without.
  */
 class Tables {
   readonly #memory: MemoryBudget;
@@ -200,13 +200,9 @@ class Tables {
   readonly #held = new Set<MemoryReservation>();
   readonly #planning = new Set<MemoryReservation>();
 
-  /** `refDeltas`: whether the writer may write each object as a REF_DELTA. */
-  constructor(memory: MemoryBudget, objectCount: number, refDeltas: boolean) {
+  constructor(memory: MemoryBudget, objectCount: number) {
     this.#memory = memory;
-    this.#writerBytes =
-      entryTablePeakBytes(objectCount) +
-      (refDeltas ? oidListPeakBytes(objectCount) : 0) +
-      DEFAULT_PACK_CHUNK_BYTES;
+    this.#writerBytes = entryTablePeakBytes(objectCount) + DEFAULT_PACK_CHUNK_BYTES;
   }
 
   /** `bytes` held until `release` (or `endPlanning` for `planning` ones), or undefined. */
@@ -220,9 +216,9 @@ class Tables {
     return reservation;
   }
 
-  /** Whether the writer's most still fits beside what is held. */
-  writerFits(): boolean {
-    const room = this.#tryReserve(this.#writerBytes);
+  /** Whether the writer's most, with `refDeltas` REF_DELTAs listed, still fits beside what is held. */
+  writerFits(refDeltas: number): boolean {
+    const room = this.#tryReserve(this.#writerBytes + oidListPeakBytes(refDeltas));
     room?.release();
     return room !== undefined;
   }
@@ -396,8 +392,7 @@ class Copies {
   static async locate(objects: OidTable, options: RegenerateOptions): Promise<Copies | undefined> {
     const n = objects.size;
     const packs = options.view.packs;
-    const refDeltas = !options.ofsDelta || options.externalBases !== undefined;
-    const tables = new Tables(options.memory, n, refDeltas);
+    const tables = new Tables(options.memory, n);
     const giveUp = () => {
       tables.release();
       return undefined;
@@ -573,8 +568,33 @@ class Copies {
     this.#tables.endPlanning();
   }
 
-  writerFits(): boolean {
-    return this.#tables.writerFits();
+  /** Whether the writer still fits beside the tables (see `Tables`). */
+  writerFits(ofsDelta: boolean): boolean {
+    return this.#tables.writerFits(this.#refDeltas(ofsDelta));
+  }
+
+  // The entries `emit` writes as REF_DELTA: a delta against a held object,
+  // or whose base is written after it (or every delta without OFS_DELTA).
+  // Without the header pass the kinds are unknown, so every object counts.
+  #refDeltas(ofsDelta: boolean): number {
+    if (this.complete) return this.#objects;
+    let count = 0;
+    for (let p = this.packStart.length - 2; p >= 0; p--) {
+      for (let k = this.packStart[p] as number; k < (this.packStart[p + 1] as number); k++) {
+        const c = this.order[k] as number;
+        if (!this.isSent(c)) continue;
+        if (!this.isRebuilt(c)) {
+          const kind = (this.kind[c] as number) & KIND;
+          const base = this.base[c] as number;
+          if (kind === HELD || (kind === DELTA && (!ofsDelta || this.written[base] === NONE))) {
+            count++;
+          }
+        }
+        this.written[this.objectOf(c)] = 0;
+      }
+    }
+    this.written.fill(NONE);
+    return count;
   }
 
   release(): void {
