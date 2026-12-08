@@ -226,6 +226,17 @@ describe("regenerated packs break loops and cut chains at 50 where a shallower s
     expect(maxDepth(await judged(deep.bytes, v))).toBe(MAX + 1);
   });
 
+  it("copies a deep chain whose forward delta cannot be rebuilt by the reader", async () => {
+    const v = versions(MAX + 2);
+    const objects = lookupOf(v);
+    const A = pack(chain(v, 0, MAX));
+    const T = pack([ref(v[MAX] as Uint8Array, v[MAX + 1] as Uint8Array)]);
+    const C = pack([blob(v[0] as Uint8Array)]);
+    const run = await regenerate([C, T, A], objects, v.map(oidOf));
+    expect(run.result).toMatchObject({ copied: MAX + 2, rebuilt: 0 });
+    expect(maxDepth(await judged(run.bytes, v))).toBe(MAX + 1);
+  });
+
   it("counts a delta against an object the client holds as one deep", async () => {
     // A holds V0 whole and V1..V50 as a chain, T holds V51 against V50, and
     // another completion pack holds V1 whole. The client holds V0: V1 is a
@@ -363,6 +374,77 @@ function parallelBranches() {
   ]);
   return { packs: [newest, old], v: [root, ...x, ...y, ...c] };
 }
+
+it("rebuilds a forward REF_DELTA when the first copies stay within the parser depth limit", async () => {
+  const { packs, v } = coordinatedCopies();
+  const prefix = noise(33, 2300);
+  const u = Array.from({ length: 51 }, (_, i) =>
+    text(`${prefix}\n${Array.from({ length: i + 1 }, (_, k) => `line ${k}`).join("\n")}\n`),
+  );
+  const extra = text(`${prefix}d`);
+  const forward = pack([
+    ref(u[49] as Uint8Array, u[50] as Uint8Array),
+    ...chain(u, 0, 49).map(
+      (entry): PackEntrySpec => (entry.kind === "ofs" ? { ...entry, base: entry.base + 1 } : entry),
+    ),
+  ]);
+  const duplicate = pack([blob(extra), ofs(0, extra, u[0] as Uint8Array)]);
+  const send = [...v, ...u, extra];
+  const written = await regenerate(
+    [duplicate, packs[0] as Uint8Array, forward, packs[1] as Uint8Array],
+    lookupOf(send),
+    send.map(oidOf),
+  );
+  (await parseBytes(written.bytes)).pack.release();
+  expect(written.result.rebuilt).toBe(2);
+  expect(maxDepth(await judged(written.bytes, send))).toBe(49);
+});
+
+it("rebuilds an OFS_DELTA whose physical base is an omitted copy", async () => {
+  const { packs, v } = parallelBranches();
+  const revisions = Array.from({ length: 56 }, (_, i) =>
+    text(`${noise(37, 2300)}\nrevision ${i}\n`),
+  );
+  const send = [...v, ...revisions];
+  const written = await regenerate(
+    [pack(chain(revisions, 0, 30)), ...packs, pack(chain(revisions, 30, 55))],
+    lookupOf(send),
+    send.map(oidOf),
+  );
+  (await parseBytes(written.bytes)).pack.release();
+  expect(written.result.rebuilt).toBeGreaterThan(0);
+  expect(maxDepth(await judged(written.bytes, send))).toBe(30);
+});
+
+it("counts an omitted physical base held by the client when its oid is also sent", async () => {
+  const { packs, v } = parallelBranches();
+  const revisions = Array.from({ length: 56 }, (_, i) =>
+    text(`${noise(37, 2300)}\nrevision ${i}\n`),
+  );
+  const send = [...v, ...revisions];
+  const written = await regenerate(
+    [pack(chain(revisions, 0, 30)), ...packs, pack(chain(revisions, 30, 55))],
+    lookupOf(send),
+    send.map(oidOf),
+    { held: [oidOf(revisions[30] as Uint8Array)] },
+  );
+  expect(written.result).toMatchObject({ rebuilt: 0, thin: 0 });
+  expect(maxDepth(await judged(written.bytes, send))).toBe(MAX + 1);
+});
+
+it("ignores a cycle through an omitted physical OFS_DELTA base", async () => {
+  const { packs, v } = parallelBranches();
+  const [u, base] = versions(2) as [Uint8Array, Uint8Array];
+  const send = [...v, u, base];
+  const written = await regenerate(
+    [pack([ref(base, u)]), ...packs, pack([blob(u), ofs(0, u, base)])],
+    lookupOf(send),
+    send.map(oidOf),
+  );
+  (await parseBytes(written.bytes)).pack.release();
+  expect(written.result.rebuilt).toBeGreaterThan(0);
+  expect(maxDepth(await judged(written.bytes, send))).toBe(28);
+});
 
 for (const [name, layout] of [
   ["coordinated copies", coordinatedCopies],

@@ -1,6 +1,7 @@
 import fc from "fast-check";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { BitSet } from "../../src/graph/bitset.js";
+import { PackError } from "../../src/pack/errors.js";
 import { PackIdx } from "../../src/pack/idx-read.js";
 import { Compaction, type CompactionSource } from "../../src/pack-write/compact.js";
 import { createGitSandbox, type GitSandbox } from "../../testing/git-cli.js";
@@ -25,11 +26,10 @@ import {
  * in the pack, REF_DELTAs of versions in other packs, deltas of the next
  * version) and the completion pack holding whole copies of the bases it
  * lacks. Compacting the units, and regenerating a clone or a thin fetch
- * from them, always gives a pack git indexes with `--strict`, whose chains
- * are acyclic and at most 50 deltas deep, holding exactly the objects
- * expected. Compactions (chains of at most 50) also read back byte for
- * byte through the engine's reader; regenerated packs, which only git
- * reads, may hold longer chains.
+ * from them, always gives a pack git indexes with `--strict`, holding
+ * exactly the objects expected. Compactions stay within 50 deltas and
+ * read back byte for byte through the engine's reader. Regenerated clones
+ * that choose between copies stay within 50 when the first-copy writer can.
  */
 
 const sandboxes: GitSandbox[] = [];
@@ -79,27 +79,15 @@ const layout = fc.record({
   sendSeed: fc.nat(),
 });
 
-/** A stored entry: its version, its base version (none when whole), and the size in its header. */
-interface Stored {
-  readonly version: number;
-  readonly base: number | undefined;
-  readonly size: number;
-}
-
-/** Every unit's packs, oldest first, the unit of each pack, and each pack's entries. */
-function packsOf(
-  l: LayoutValue,
-  v: Uint8Array[],
-): { packs: Uint8Array[]; units: string[]; stored: Stored[][] } {
+/** The packs (oldest first) and their units. */
+function packsOf(l: LayoutValue, v: Uint8Array[]): { packs: Uint8Array[]; units: string[] } {
   const packs: Uint8Array[] = [];
   const units: string[] = [];
-  const stored: Stored[][] = [];
-  const add = (unit: { bytes: Uint8Array; stored: Stored[] }[]) => {
+  const add = (unit: Uint8Array[]) => {
     const id = `unit-${units.length}`;
     for (const pack of unit) {
-      packs.push(pack.bytes);
+      packs.push(pack);
       units.push(id);
-      stored.push(pack.stored);
     }
   };
   let at = 0;
@@ -109,7 +97,7 @@ function packsOf(
     at += push.length;
   }
   for (const u of l.extra) add(unitPacks(v, u.start, u.length, u.reps));
-  return { packs, units, stored };
+  return { packs, units };
 }
 
 type LayoutValue = typeof layout extends fc.Arbitrary<infer T> ? T : never;
@@ -130,16 +118,10 @@ function versionsOf(count: number): Uint8Array[] {
 }
 
 /** A pushed pack and its completion pack (whole copies of the bases it does not hold). */
-function unitPacks(
-  v: Uint8Array[],
-  start: number,
-  length: number,
-  reps: Rep[],
-): { bytes: Uint8Array; stored: Stored[] }[] {
+function unitPacks(v: Uint8Array[], start: number, length: number, reps: Rep[]): Uint8Array[] {
   const from = start % v.length;
   const to = Math.min(v.length - 1, from + length - 1);
   const entries: PackEntrySpec[] = [];
-  const stored: Stored[] = [];
   const outside = new Set<number>();
   for (let i = from; i <= to; i++) {
     const data = v[i] as Uint8Array;
@@ -152,62 +134,44 @@ function unitPacks(
     if (rep === "ref-next" && (i !== to || i + 1 >= v.length)) rep = i === from ? "whole" : "prev";
     if (rep === "whole") {
       entries.push({ kind: "blob", data });
-      stored.push({ version: i, base: undefined, size: data.length });
     } else if (rep === "prev" || rep === "prev2") {
       const b = rep === "prev" ? i - 1 : i - 2;
       const delta = makeDelta(v[b] as Uint8Array, data);
       entries.push({ kind: "ofs", base: b - from, delta });
-      stored.push({ version: i, base: b, size: delta.length });
     } else {
       const b = rep === "ref-prev" ? i - 1 : rep === "ref-back" ? i - BACK : i + 1;
       const base = v[b] as Uint8Array;
       const delta = makeDelta(base, data);
       entries.push({ kind: "ref", baseOid: gitOid("blob", base), delta });
-      stored.push({ version: i, base: b, size: delta.length });
       if (b < from || b > to) outside.add(b);
     }
   }
-  const packs = [{ bytes: buildPack(entries).bytes, stored }];
+  const packs = [buildPack(entries).bytes];
   if (outside.size > 0) {
-    packs.push({
-      bytes: buildPack([...outside].map((b) => ({ kind: "blob", data: v[b] as Uint8Array }))).bytes,
-      stored: [...outside].map((b) => ({
-        version: b,
-        base: undefined,
-        size: (v[b] as Uint8Array).length,
-      })),
-    });
+    packs.push(
+      buildPack([...outside].map((b) => ({ kind: "blob", data: v[b] as Uint8Array }))).bytes,
+    );
   }
   return packs;
 }
 
-/**
- * The deepest chain when every version is sent from the copy `pick`
- * chooses among its stored copies (newest pack first), each delta against
- * its stored base; Infinity when the chosen deltas loop.
- */
-function deepestWith(view: readonly Stored[][], pick: (copies: Stored[]) => Stored): number {
-  const copies = new Map<number, Stored[]>();
-  for (const pack of view) {
-    for (const entry of pack)
-      copies.set(entry.version, [...(copies.get(entry.version) ?? []), entry]);
+async function firstCopiesFit(
+  packs: Uint8Array[],
+  objects: Lookup,
+  send: string[],
+  units: string[],
+): Promise<boolean> {
+  try {
+    const first = await regenerate(packs, objects, send, {
+      units,
+      memory: { ...budget(), tryReserve: () => undefined },
+    });
+    (await parseBytes(first.bytes)).pack.release();
+    return true;
+  } catch (error) {
+    if (error instanceof PackError && error.code === "delta-too-deep") return false;
+    throw error;
   }
-  const chosen = new Map([...copies].map(([version, list]) => [version, pick(list)]));
-  const depth = new Map<number, number>();
-  let deepest = 0;
-  for (const version of chosen.keys()) {
-    const path: number[] = [];
-    let at: number | undefined = version;
-    while (at !== undefined && !depth.has(at)) {
-      if (path.includes(at)) return Number.POSITIVE_INFINITY;
-      path.push(at);
-      at = chosen.get(at)?.base;
-    }
-    let d = at === undefined ? -1 : (depth.get(at) as number);
-    for (const e of path.reverse()) depth.set(e, ++d);
-    deepest = Math.max(deepest, d);
-  }
-  return deepest;
 }
 
 function random(seed: number) {
@@ -310,21 +274,22 @@ describe("pack reuse over random layouts", () => {
           v.map((data) => [gitOid("blob", data), { type: "blob" as const, data }]),
         );
         // The view is newest first: the last unit pushed comes first.
-        const layout = packsOf(l, v);
-        const packs = layout.packs.reverse();
-        const units = layout.units.reverse();
-        const view = layout.stored.reverse();
+        const { packs, units } = packsOf(l, v);
+        packs.reverse();
+        units.reverse();
         const stored = new Set<string>();
-        for (const s of (await storePacks(packs, objects)).sources)
-          for (let p = 0; p < s.idx.count; p++) stored.add(hex(s.idx.oidAt(p)));
+        let entries = 0;
+        for (const { idx } of (await storePacks(packs, objects)).sources) {
+          entries += idx.count;
+          for (let p = 0; p < idx.count; p++) stored.add(hex(idx.oidAt(p)));
+        }
         const all = [...stored].sort();
         const clone = await regenerate(packs, objects, all, { units });
-        expect(clone.result.rebuilt).toBe(0);
         await gitIndexPack(empty, clone.bytes, ["--strict"]);
         expect([...(await gitObjectSet(empty, clone.bytes)).keys()].sort()).toEqual(all);
-        // Choosing smaller copies never chains past 50 where the first copies stay within it.
-        if (deepestWith(view, (copies) => copies[0] as Stored) <= 50) {
-          expect(await maxDepth(clone.bytes, all.length)).toBeLessThanOrEqual(50);
+        // The complete-copy path sends all stored entries without choosing between copies.
+        if (entries > all.length && (await maxDepth(clone.bytes, all.length)) > 50) {
+          expect(await firstCopiesFit(packs, objects, all, units)).toBe(false);
         }
         // A fetch: the client holds a random part, and is sent the rest.
         const next = random(l.sendSeed);

@@ -74,7 +74,7 @@ export interface RegenerateOptions {
   readonly zlib: Zlib;
   readonly memory: MemoryBudget;
   /** Rebuilds deltas that cannot be copied. */
-  readonly reader: Pick<ObjectReader, "readObject">;
+  readonly reader: Pick<ObjectReader, "checkDeltaDepth" | "readObject">;
   readonly stats: ReadStats;
   /** Write copied deltas as OFS_DELTA (the client sent `ofs-delta`). */
   readonly ofsDelta: boolean;
@@ -123,7 +123,8 @@ async function tryWriteChosenCopies(
     if (!copies.complete) {
       await readHeaders(copies, objects, options, heldBase);
       copies.choose();
-      if (!copies.settleChains()) return undefined;
+      if (!(await copies.settleChains((i) => options.reader.checkDeltaDepth(objects.oidAt(i)))))
+        return undefined;
     }
     copies.endPlanning();
     writer = copies.reserveWriter(options.ofsDelta);
@@ -173,6 +174,8 @@ const LOST = 3;
 const KIND = 3;
 /** Kind bit: the copy sent. */
 const CHOSEN = 4;
+/** Kind bit: the first-copy writer keeps this delta against an object it sends. */
+const FIRST_DELTA = 8;
 /** Object flag while settling: rebuilt by the reader and written whole. */
 const REBUILD = 1;
 const UNWALKED = 0xffff;
@@ -306,7 +309,7 @@ interface Planning {
  */
 class Copies {
   readonly count: number;
-  /** Every pack was searched and no object is stored twice: each copy is sent as stored. */
+  /** Every stored entry is selected, with no extra copies or external bases. */
   readonly complete: boolean;
   /** Copies in pack and offset order: pack `p`'s are `order[packStart[p]]` to `order[packStart[p + 1] - 1]`. */
   readonly order: Uint32Array;
@@ -484,11 +487,29 @@ class Copies {
     return -1;
   }
 
-  /** Records copy `c`'s header: its size, and its kind and base object as `classify` found them. */
-  record(c: number, size: number, entry: Classified): void {
-    this.#plan().size[c] = size;
+  record(
+    c: number,
+    header: EntryHeader,
+    entry: Classified,
+    objects: OidTable,
+    held: OidTable | undefined,
+  ): void {
+    this.#plan().size[c] = header.size;
     this.kind[c] = entry.kind;
     this.base[c] = entry.base;
+    if (entry.kind !== DELTA || c >= this.#objects) return;
+
+    const pack = this.packOf(c);
+    const basePack = this.packOf(entry.base);
+    const baseOffset = this.offsetOf(entry.base);
+    // An OFS base omitted by the first-copy writer can still be sent by
+    // oid as a held REF delta. PackBuilder resolves that oid in-pack first.
+    const keep =
+      header.kind === "ofs-delta"
+        ? (basePack === pack && baseOffset === header.baseOffset) ||
+          held?.has(objects.oidAt(entry.base))
+        : basePack < pack || (basePack === pack && baseOffset < this.offsetOf(c));
+    if (keep) this.kind[c] = DELTA | FIRST_DELTA;
   }
 
   /**
@@ -515,10 +536,11 @@ class Copies {
 
   /**
    * Breaks cycles and shortens chains where a shallower stored copy allows.
-   * Returns false if writing the chosen copies would require rebuilding an
-   * object or would lengthen a shallow first-copy graph beyond the limit.
+   * Returns false if the chosen copies require rebuilding, or if the
+   * first-copy writer can produce a pack within the reader's depth limit
+   * and the chosen copies cannot.
    */
-  settleChains(): boolean {
+  async settleChains(checkDepth: (object: number) => Promise<void>): Promise<boolean> {
     const { depth, flags } = this.#plan();
     const path: number[] = [];
     let deep = false;
@@ -549,7 +571,23 @@ class Copies {
         deep ||= d > MAX_DELTA_DEPTH;
       }
     }
-    return !flags.some((flag) => flag & REBUILD) && (!deep || !this.#firstCopiesStayShallow(depth));
+    if (flags.some((flag) => flag & REBUILD)) return false;
+    if (!deep || !this.#firstCopiesStayShallow(depth)) return true;
+
+    // Only switch to a shallower write if its rebuilds fit the reader's
+    // depth limit without relying on which bases happen to be cached.
+    try {
+      for (let k = this.order.length - 1; k >= 0; k--) {
+        const c = this.order[k] as number;
+        if (c >= this.#objects) continue;
+        const kind = this.kind[c] as number;
+        if (kind === DELTA || kind === LOST) await checkDepth(c);
+      }
+    } catch (error) {
+      if (error instanceof PackError && error.code === "delta-too-deep") return true;
+      throw error;
+    }
+    return false;
   }
 
   #firstCopiesStayShallow(depth: Uint16Array): boolean {
@@ -558,7 +596,7 @@ class Copies {
     for (let start = 0; start < this.#objects; start++) {
       if (depth[start] !== UNWALKED) continue;
       let at = start;
-      while (depth[at] === UNWALKED && this.#kindOf(at) === DELTA) {
+      while (depth[at] === UNWALKED && (this.kind[at] as number) & FIRST_DELTA) {
         depth[at] = ON_WALK;
         path.push(at);
         at = this.base[at] as number;
@@ -790,7 +828,8 @@ async function readHeaders(
         options.stats,
       );
       const header = await readHeader(sequential, pack, copies.offsetOf(c));
-      copies.record(c, header.size, await classify(copies, objects, p, header, heldBase));
+      const entry = await classify(copies, objects, p, header, heldBase);
+      copies.record(c, header, entry, objects, options.externalBases);
     }
   }
 }

@@ -249,6 +249,27 @@ export class ObjectReader {
     if (everyPack) for (const oid of pending) this.#located.set(oidHex(oid), undefined);
   }
 
+  /** Checks the stored chain against the depth limit without inflating objects or relying on cached bases. */
+  async checkDeltaDepth(oid: Uint8Array): Promise<void> {
+    this.#checkOpen();
+    this.#work?.charge("lookup", READER_LOOKUP_WORK);
+    const at = await this.#locate(oid);
+    if (!at) throw new MissingObjectError([oidFromBytes(oid)]);
+    const { maxDeltaDepth, maxObjectBytes } = this.#limits;
+    let current = at;
+    for (let depth = 0; ; depth++) {
+      const { header } = await readEntryHeader(
+        this.#blocks.read,
+        this.#pack(current),
+        current.offset,
+        maxObjectBytes,
+      );
+      if (isObjectType(header.kind)) return;
+      if (depth >= maxDeltaDepth) throw tooDeep(this.#limits, at.offset);
+      current = await this.#baseOf(current, header);
+    }
+  }
+
   /** The object, or undefined when no pack of the view holds it. Throws PackError for a bad pack. */
   async readObject(oid: Uint8Array): Promise<StoredObject | undefined> {
     this.#checkOpen();
