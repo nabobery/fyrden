@@ -20,6 +20,7 @@ import { createMemoryBudget } from "../../testing/fakes/memory-budget.js";
 import { createMemoryRepoStore } from "../../testing/fakes/memory-repo-store.js";
 import { hex, MiB } from "../../testing/git-oracle.js";
 import { createNodeZlib } from "../../testing/node-zlib.js";
+import { buildPack, gitOid, makeDelta, type PackEntrySpec, text } from "../pack/pack-builder.js";
 import { parseBytes } from "../pack/parse-helpers.js";
 
 export const zlib = createNodeZlib();
@@ -267,4 +268,57 @@ export async function regenerate(
   } finally {
     reader.release();
   }
+}
+
+/**
+ * A tree of deltas as a repository stores it. O holds R whole, A1..A29 a
+ * chain from R, X (A30), and two branches from X, B1..B20 and C1..C20
+ * (each 50 deep at its end); the thin pack T continues C with C21..C25 and
+ * holds D, a delta of B20. Until a copy below them changes, C21 is 51
+ * deep. Names are listed in that order.
+ */
+export function branchingTree() {
+  const prefix = noise(13, 2000);
+  const named = new Map<string, Uint8Array>();
+  const packs: PackEntrySpec[][] = [[], []];
+  const at = new Map<string, [number, number]>();
+  const add = (name: string, pack: number, parent?: string) => {
+    const data = text(`${prefix}\n${name}\n`);
+    named.set(name, data);
+    const entries = packs[pack] as PackEntrySpec[];
+    at.set(name, [pack, entries.length]);
+    if (parent === undefined) {
+      entries.push({ kind: "blob", data });
+      return;
+    }
+    const from = named.get(parent) as Uint8Array;
+    const delta = makeDelta(from, data);
+    const [p, k] = at.get(parent) as [number, number];
+    entries.push(
+      p === pack
+        ? { kind: "ofs", base: k, delta }
+        : { kind: "ref", baseOid: gitOid("blob", from), delta },
+    );
+  };
+  add("R", 0);
+  for (let k = 1; k <= 30; k++) add(k === 30 ? "X" : `A${k}`, 0, k === 1 ? "R" : `A${k - 1}`);
+  for (let k = 1; k <= 20; k++) add(`B${k}`, 0, k === 1 ? "X" : `B${k - 1}`);
+  for (let k = 1; k <= 25; k++) add(`C${k}`, k <= 20 ? 0 : 1, k === 1 ? "X" : `C${k - 1}`);
+  add("D", 1, "B20");
+  const data = (name: string) => named.get(name) as Uint8Array;
+  const objects: Lookup = new Map(
+    [...named.values()].map((d) => [gitOid("blob", d), { type: "blob" as const, data: d }]),
+  );
+  return {
+    O: buildPack(packs[0] as PackEntrySpec[]).bytes,
+    T: buildPack(packs[1] as PackEntrySpec[]).bytes,
+    /** Names in stored order. */
+    names: [...named.keys()],
+    data,
+    oid: (name: string) => gitOid("blob", data(name)),
+    objects,
+    /** A pack of whole copies of `names`. */
+    wholes: (names: readonly string[]) =>
+      buildPack(names.map((n) => ({ kind: "blob" as const, data: data(n) }))).bytes,
+  };
 }

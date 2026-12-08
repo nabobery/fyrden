@@ -49,14 +49,19 @@ import type { RepoView, ViewPack } from "../reader/view.js";
  * there is nothing to choose and no header pass: each entry's header is
  * read as it is written. The copies sent are then the stored objects
  * themselves, whose deltas the repository resolved as it indexed each
- * pack, so they hold no loop.
+ * pack: they hold no loop, and their chains are as deep as stored (the
+ * pack writer refuses one past git's limit).
  *
  * Only git reads the pack, so chains may be as long as git's limit
  * (`GIT_MAX_DELTA_DEPTH`). A chain that would pass the object reader's
- * limit (`MAX_DELTA_DEPTH`) is cut where that costs nothing but bytes: the
- * nearest of its last `MAX_DELTA_DEPTH` objects that has a whole copy is
- * sent from it. A loop among the chosen deltas (copies from different
- * packs) is broken the same way, else by rebuilding one of its objects.
+ * limit (`MAX_DELTA_DEPTH`) is cut where that costs nothing but bytes: a
+ * chain whose root is within the limit is measured from it (a copy below
+ * may have been switched since its depth was recorded); otherwise the
+ * nearest of its last `MAX_DELTA_DEPTH` objects with another copy that
+ * keeps the chain within the limit (a whole copy, or a shallower delta) is
+ * sent from its smallest such copy. Past git's limit the object is
+ * rebuilt. A loop among the chosen deltas (copies from different packs) is
+ * broken with a whole copy, else by rebuilding one of its objects.
  *
  * With `externalBases` (the client sent `thin-pack`), a delta whose base
  * is not sent but is one of those objects is copied as a REF_DELTA against
@@ -597,22 +602,89 @@ class Copies {
     return true;
   }
 
-  // Object `e` would end a chain `d` deep, past `MAX_DELTA_DEPTH`; every
-  // object below it has its depth. Returns `e`'s depth after the cut.
+  // Object `e` would end a chain `d` deep, past `MAX_DELTA_DEPTH`. Every
+  // object below it has a depth, which may be more than its chain's own
+  // since a copy below it was switched. Returns `e`'s depth.
   #shorten(e: number, d: number): number {
     const { depth, flags } = this.#plan();
     const chain = [e];
-    for (let x = this.#baseOf(e); x >= 0 && chain.length <= MAX_DELTA_DEPTH; x = this.#baseOf(x)) {
-      chain.push(x);
+    let x = this.#baseOf(e);
+    for (; x >= 0 && chain.length <= MAX_DELTA_DEPTH; x = this.#baseOf(x)) chain.push(x);
+    if (x < 0) {
+      // The chain's root is in reach: its own depth decides.
+      const top = chain.length - 1 + this.#ownDepth(chain[chain.length - 1] as number);
+      if (top <= MAX_DELTA_DEPTH) {
+        for (const [j, y] of chain.entries()) depth[y] = top - j;
+        return top;
+      }
     }
-    const k = chain.findIndex((x) => this.#switchToWhole(x));
-    if (k >= 0) {
-      for (let j = k; j > 0; j--) depth[chain[j] as number] = k - j;
-      return k;
+    for (const [k, y] of chain.entries()) {
+      const to = this.#switchShallower(y, MAX_DELTA_DEPTH - k);
+      if (to < 0) continue;
+      for (let j = k; j >= 0; j--) depth[chain[j] as number] = to + k - j;
+      return to + k;
     }
     if (d <= GIT_MAX_DELTA_DEPTH) return d;
     flags[e] = REBUILD;
     return 0;
+  }
+
+  /**
+   * Sends `i` from its smallest other usable copy that is at most `limit`
+   * deep (a whole copy, a delta against a held object, or a delta whose
+   * base's chain reaches its root within the limit without passing `i`).
+   * Returns `i`'s depth then, or -1 when no copy is.
+   */
+  #switchShallower(i: number, limit: number): number {
+    const { size, chosen, flags } = this.#plan();
+    let best = NONE;
+    let bestDepth = -1;
+    for (const c of this.#copiesOf(i)) {
+      if (c === chosen[i]) continue;
+      const to = this.#depthAs(c, i, limit);
+      if (to < 0) continue;
+      if (best === NONE || (size[c] as number) < (size[best] as number)) {
+        best = c;
+        bestDepth = to;
+      }
+    }
+    if (best === NONE) return -1;
+    chosen[i] = best;
+    flags[i] = (flags[i] as number) & ~REBUILD;
+    return bestDepth;
+  }
+
+  /** Object `i`'s depth when sent from copy `c`, if at most `limit`; else -1. */
+  #depthAs(c: number, i: number, limit: number): number {
+    switch (this.#kindOf(c)) {
+      case WHOLE:
+        return 0;
+      case HELD:
+        return limit >= 1 ? 1 : -1;
+      case DELTA: {
+        const below = this.#depthThrough(this.base[c] as number, i, limit - 1);
+        return below < 0 ? -1 : below + 1;
+      }
+      default:
+        return -1;
+    }
+  }
+
+  /**
+   * The depth of `b`'s chain as chosen now, when it reaches its root within
+   * `limit` deltas without passing `avoid`; else -1.
+   */
+  #depthThrough(b: number, avoid: number, limit: number): number {
+    let hops = 0;
+    for (let x = b; ; hops++) {
+      if (x === avoid || hops > limit) return -1;
+      const base = this.#baseOf(x);
+      if (base < 0) {
+        const total = hops + this.#ownDepth(x);
+        return total <= limit ? total : -1;
+      }
+      x = base;
+    }
   }
 }
 

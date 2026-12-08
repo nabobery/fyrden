@@ -42,10 +42,18 @@ beforeAll(async () => {
 
 const RUNS = Number(process.env.FYRDEN_PROPERTY_RUNS ?? 25);
 
-type Rep = "whole" | "prev" | "ref-prev" | "ref-next";
+/**
+ * `prev2`: a delta of the version two before, in the same pack (a branch).
+ * `ref-back`: a REF_DELTA of the version `BACK` before (larger, and
+ * usually shallower, than a delta of the version before).
+ */
+type Rep = "whole" | "prev" | "prev2" | "ref-prev" | "ref-next" | "ref-back";
+const BACK = 17;
 
 const rep = fc.oneof(
   { arbitrary: fc.constant<Rep>("prev"), weight: 40 },
+  { arbitrary: fc.constant<Rep>("prev2"), weight: 4 },
+  { arbitrary: fc.constant<Rep>("ref-back"), weight: 2 },
   { arbitrary: fc.constant<Rep>("whole"), weight: 1 },
   { arbitrary: fc.constant<Rep>("ref-prev"), weight: 2 },
   { arbitrary: fc.constant<Rep>("ref-next"), weight: 2 },
@@ -70,15 +78,27 @@ const layout = fc.record({
   sendSeed: fc.nat(),
 });
 
-/** Every unit's packs, oldest first, and the unit of each pack. */
-function packsOf(l: LayoutValue, v: Uint8Array[]): { packs: Uint8Array[]; units: string[] } {
+/** A stored entry: its version, its base version (none when whole), and the size in its header. */
+interface Stored {
+  readonly version: number;
+  readonly base: number | undefined;
+  readonly size: number;
+}
+
+/** Every unit's packs, oldest first, the unit of each pack, and each pack's entries. */
+function packsOf(
+  l: LayoutValue,
+  v: Uint8Array[],
+): { packs: Uint8Array[]; units: string[]; stored: Stored[][] } {
   const packs: Uint8Array[] = [];
   const units: string[] = [];
-  const add = (unit: Uint8Array[]) => {
+  const stored: Stored[][] = [];
+  const add = (unit: { bytes: Uint8Array; stored: Stored[] }[]) => {
     const id = `unit-${units.length}`;
-    for (const bytes of unit) {
-      packs.push(bytes);
+    for (const pack of unit) {
+      packs.push(pack.bytes);
       units.push(id);
+      stored.push(pack.stored);
     }
   };
   let at = 0;
@@ -88,7 +108,7 @@ function packsOf(l: LayoutValue, v: Uint8Array[]): { packs: Uint8Array[]; units:
     at += push.length;
   }
   for (const u of l.extra) add(unitPacks(v, u.start, u.length, u.reps));
-  return { packs, units };
+  return { packs, units, stored };
 }
 
 type LayoutValue = typeof layout extends fc.Arbitrary<infer T> ? T : never;
@@ -100,43 +120,93 @@ function versionsOf(count: number): Uint8Array[] {
     x = (x * 1103515245 + 12345) >>> 0;
     prefix += String.fromCharCode(97 + (x % 26));
   }
-  return Array.from({ length: count }, (_, i) => text(`${prefix}\nversion ${i}\n`));
+  // Each version adds a line: a delta of a version further back is larger.
+  let lines = "";
+  return Array.from({ length: count }, (_, i) => {
+    lines += `line ${i}\n`;
+    return text(`${prefix}\n${lines}`);
+  });
 }
 
 /** A pushed pack and its completion pack (whole copies of the bases it does not hold). */
-function unitPacks(v: Uint8Array[], start: number, length: number, reps: Rep[]): Uint8Array[] {
+function unitPacks(
+  v: Uint8Array[],
+  start: number,
+  length: number,
+  reps: Rep[],
+): { bytes: Uint8Array; stored: Stored[] }[] {
   const from = start % v.length;
   const to = Math.min(v.length - 1, from + length - 1);
   const entries: PackEntrySpec[] = [];
+  const stored: Stored[] = [];
   const outside = new Set<number>();
   for (let i = from; i <= to; i++) {
     const data = v[i] as Uint8Array;
     let rep = reps[i - from] as Rep;
+    if (rep === "prev2" && i - 2 < from) rep = "prev";
+    if (rep === "ref-back" && i < BACK) rep = "prev";
     if (rep === "prev" && i === from) rep = "ref-prev";
     if (rep === "ref-prev" && i === 0) rep = "whole";
     // A delta of the next version only when that version is outside this pack.
     if (rep === "ref-next" && (i !== to || i + 1 >= v.length)) rep = i === from ? "whole" : "prev";
-    if (rep === "whole") entries.push({ kind: "blob", data });
-    else if (rep === "prev") {
-      entries.push({
-        kind: "ofs",
-        base: i - from - 1,
-        delta: makeDelta(v[i - 1] as Uint8Array, data),
-      });
+    if (rep === "whole") {
+      entries.push({ kind: "blob", data });
+      stored.push({ version: i, base: undefined, size: data.length });
+    } else if (rep === "prev" || rep === "prev2") {
+      const b = rep === "prev" ? i - 1 : i - 2;
+      const delta = makeDelta(v[b] as Uint8Array, data);
+      entries.push({ kind: "ofs", base: b - from, delta });
+      stored.push({ version: i, base: b, size: delta.length });
     } else {
-      const b = rep === "ref-prev" ? i - 1 : i + 1;
+      const b = rep === "ref-prev" ? i - 1 : rep === "ref-back" ? i - BACK : i + 1;
       const base = v[b] as Uint8Array;
-      entries.push({ kind: "ref", baseOid: gitOid("blob", base), delta: makeDelta(base, data) });
+      const delta = makeDelta(base, data);
+      entries.push({ kind: "ref", baseOid: gitOid("blob", base), delta });
+      stored.push({ version: i, base: b, size: delta.length });
       if (b < from || b > to) outside.add(b);
     }
   }
-  const packs = [buildPack(entries).bytes];
+  const packs = [{ bytes: buildPack(entries).bytes, stored }];
   if (outside.size > 0) {
-    packs.push(
-      buildPack([...outside].map((b) => ({ kind: "blob", data: v[b] as Uint8Array }))).bytes,
-    );
+    packs.push({
+      bytes: buildPack([...outside].map((b) => ({ kind: "blob", data: v[b] as Uint8Array }))).bytes,
+      stored: [...outside].map((b) => ({
+        version: b,
+        base: undefined,
+        size: (v[b] as Uint8Array).length,
+      })),
+    });
   }
   return packs;
+}
+
+/**
+ * The deepest chain when every version is sent from the copy `pick`
+ * chooses among its stored copies (newest pack first), each delta against
+ * its stored base; Infinity when the chosen deltas loop.
+ */
+function deepestWith(view: readonly Stored[][], pick: (copies: Stored[]) => Stored): number {
+  const copies = new Map<number, Stored[]>();
+  for (const pack of view) {
+    for (const entry of pack)
+      copies.set(entry.version, [...(copies.get(entry.version) ?? []), entry]);
+  }
+  const chosen = new Map([...copies].map(([version, list]) => [version, pick(list)]));
+  const depth = new Map<number, number>();
+  let deepest = 0;
+  for (const version of chosen.keys()) {
+    const path: number[] = [];
+    let at: number | undefined = version;
+    while (at !== undefined && !depth.has(at)) {
+      if (path.includes(at)) return Number.POSITIVE_INFINITY;
+      path.push(at);
+      at = chosen.get(at)?.base;
+    }
+    let d = at === undefined ? -1 : (depth.get(at) as number);
+    for (const e of path.reverse()) depth.set(e, ++d);
+    deepest = Math.max(deepest, d);
+  }
+  return deepest;
 }
 
 function random(seed: number) {
@@ -242,6 +312,7 @@ describe("pack reuse over random layouts", () => {
         const layout = packsOf(l, v);
         const packs = layout.packs.reverse();
         const units = layout.units.reverse();
+        const view = layout.stored.reverse();
         const stored = new Set<string>();
         for (const s of (await storePacks(packs, objects)).sources)
           for (let p = 0; p < s.idx.count; p++) stored.add(hex(s.idx.oidAt(p)));
@@ -250,6 +321,10 @@ describe("pack reuse over random layouts", () => {
         expect(clone.result.rebuilt).toBe(0);
         await gitIndexPack(empty, clone.bytes, ["--strict"]);
         expect([...(await gitObjectSet(empty, clone.bytes)).keys()].sort()).toEqual(all);
+        // Choosing smaller copies never chains past 50 where the first copies stay within it.
+        if (deepestWith(view, (copies) => copies[0] as Stored) <= 50) {
+          expect(await maxDepth(clone.bytes, all.length)).toBeLessThanOrEqual(50);
+        }
         // A fetch: the client holds a random part, and is sent the rest.
         const next = random(l.sendSeed);
         const held = all.filter(() => next() < 0.5);

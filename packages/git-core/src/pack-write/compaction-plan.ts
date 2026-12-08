@@ -632,13 +632,18 @@ export class CompactionPlan {
     }
   }
 
-  // Delta `e` would end one past `MAX_DELTA_DEPTH`; every ancestor has its
-  // depth. Returns `e`'s depth after the cut.
+  // Delta `e` would end one past `MAX_DELTA_DEPTH`. Every ancestor has a
+  // depth, which may be more than its chain's own since an ancestor of it
+  // was switched to a whole copy. Returns `e`'s depth.
   #shorten(e: number, links: Uint32Array, depth: Uint8Array): number {
     const chain = [e];
-    for (let x = this.#keptBase(e, links); x >= 0 && chain.length <= MAX_DELTA_DEPTH; ) {
-      chain.push(x);
-      x = this.#keptBase(x, links);
+    let x = this.#keptBase(e, links);
+    for (; x >= 0 && chain.length <= MAX_DELTA_DEPTH; x = this.#keptBase(x, links)) chain.push(x);
+    if (x < 0) {
+      // The chain's root is in reach, at most `MAX_DELTA_DEPTH` deltas up.
+      const top = chain.length - 1;
+      for (const [j, y] of chain.entries()) depth[y] = top - j;
+      return top;
     }
     const k = chain.findIndex((x) => this.#switchToWhole(x));
     if (k < 0) {

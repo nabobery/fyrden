@@ -5,7 +5,7 @@ import { gitIndexPack, gitObjectSet } from "../../testing/git-oracle.js";
 import { gitPackRows } from "../pack/git-oracle.js";
 import { buildPack, gitOid, makeDelta, type PackEntrySpec, text } from "../pack/pack-builder.js";
 import { parseBytes } from "../pack/parse-helpers.js";
-import { type Lookup, noise, regenerate, zlib } from "../pack-write/support.js";
+import { branchingTree, type Lookup, noise, regenerate, zlib } from "../pack-write/support.js";
 
 /*
  * A regenerated fetch pack reuses stored deltas: of an object's stored
@@ -309,5 +309,50 @@ describe("a regenerated pack imported by another Fyrden", () => {
     const run = await regenerate([A, T], objects, v.map(oidOf));
     expect(run.result).toMatchObject({ copied: MAX + 2, rebuilt: 0 });
     await expect(parseBytes(run.bytes)).rejects.toMatchObject({ code: "delta-too-deep" });
+  });
+});
+
+describe("regenerated packs keep chains within 50 with the copies they have", () => {
+  it("sends a shallower stored delta over a smaller one that would chain past 50", async () => {
+    // Each version adds a line, so V50 is a small delta of V49 and a large one of V0.
+    // Newest first: N holds V0, V50 of V0, V51 of V50; O holds V0..V50 as a chain.
+    const prefix = noise(17, 2000);
+    const v = Array.from({ length: MAX + 2 }, (_, i) =>
+      text(`${prefix}\n${Array.from({ length: i + 1 }, (_, k) => `line ${k}`).join("\n")}\n`),
+    );
+    const N = pack([
+      blob(v[0] as Uint8Array),
+      ofs(0, v[0] as Uint8Array, v[MAX] as Uint8Array),
+      ofs(1, v[MAX] as Uint8Array, v[MAX + 1] as Uint8Array),
+    ]);
+    const O = pack(chain(v, 0, MAX));
+    const run = await regenerate([N, O], lookupOf(v), v.map(oidOf));
+    expect(run.result.rebuilt).toBe(0);
+    const shape = await judged(run.bytes, v);
+    expect(maxDepth(shape)).toBeLessThanOrEqual(MAX);
+    expect(shape.get(oidOf(v[MAX] as Uint8Array))).toEqual({
+      depth: 1,
+      base: oidOf(v[0] as Uint8Array),
+    });
+    // The engine's parser, at its default limit of 50, reads it.
+    const { pack: parsed } = await parseBytes(run.bytes);
+    parsed.release();
+  });
+
+  it("uses a branch's depth from its root once a copy below it is switched", async () => {
+    // X (30 deep) is switched to its whole copy for C21; B10's whole copy is
+    // then not needed to keep D (a delta of B20) within 50.
+    const tree = branchingTree();
+    const run = await regenerate(
+      [tree.wholes(["X", "B10"]), tree.T, tree.O],
+      tree.objects,
+      tree.names.map(tree.oid),
+    );
+    expect(run.result.rebuilt).toBe(0);
+    const kinds = new Map((await order(run.bytes)).map((e) => [e.oid, e.kind]));
+    expect(kinds.get(tree.oid("X"))).toBe("blob");
+    expect(kinds.get(tree.oid("B10"))).toBe("ofs-delta");
+    const shape = await judged(run.bytes, tree.names.map(tree.data));
+    expect(shape.get(tree.oid("D"))?.depth).toBe(21);
   });
 });

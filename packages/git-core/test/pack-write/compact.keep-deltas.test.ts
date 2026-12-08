@@ -8,6 +8,7 @@ import { gitIndexPack, hex } from "../../testing/git-oracle.js";
 import { gitPackRows } from "../pack/git-oracle.js";
 import { buildPack, gitOid, makeDelta, type PackEntrySpec, text } from "../pack/pack-builder.js";
 import {
+  branchingTree,
   budget,
   compactStored,
   type Lookup,
@@ -296,5 +297,17 @@ describe("compaction that keeps stored deltas bounds chains at 50 deltas", () =>
     expect(new Set(whole)).toEqual(
       new Set([0, MAX, top - 1].map((i) => oidOf(v[i] as Uint8Array))),
     );
+  });
+});
+
+describe("compaction that keeps stored deltas measures a branch from its root", () => {
+  it("keeps D, a delta of a branch whose base was switched to a whole copy", async () => {
+    // X (30 deep) is switched to C's whole copy for C21, which makes B20 20
+    // deep: D, its delta, is 21 deep and stays a delta.
+    const tree = branchingTree();
+    const { shape, resolved } = await judged([tree.O, tree.T, tree.wholes(["X"])], tree.objects);
+    expect(resolved).toEqual([]);
+    expect(shape.get(tree.oid("X"))?.depth).toBe(0);
+    expect(shape.get(tree.oid("D"))).toEqual({ depth: 21, base: tree.oid("B20") });
   });
 });
