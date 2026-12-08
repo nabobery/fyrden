@@ -20,6 +20,21 @@ export const REF_DELTA_ENTRY = 0xfffffffe;
 export const UNKNOWN_BASE = 0xfffffffc;
 const MIN_CAPACITY = 256;
 
+/**
+ * The most a table holds at once while it grows to `count` entries: the old
+ * and new arrays during its last doubling.
+ */
+export function entryTablePeakBytes(count: number): number {
+  let capacity = 0;
+  let peak = 0;
+  while (capacity < count) {
+    const next = Math.min(Math.max(capacity * 2, MIN_CAPACITY, capacity + 1), count);
+    peak = Math.max(peak, (capacity + next) * ENTRY_TABLE_BYTES_PER_ENTRY);
+    capacity = next;
+  }
+  return peak;
+}
+
 export class EntryTable {
   readonly #memory: MemoryBudget;
   readonly #maxCount: number;

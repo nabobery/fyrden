@@ -10,6 +10,7 @@ import {
   compactPacks,
 } from "../../src/pack-write/compact.js";
 import type { PackSink } from "../../src/pack-write/pack-builder.js";
+import type { MemoryBudget } from "../../src/ports/memory-budget.js";
 import type { Zlib } from "../../src/ports/zlib.js";
 import { ObjectReader } from "../../src/reader/object-reader.js";
 import { createReadStats, type ReadStats } from "../../src/reader/stats.js";
@@ -198,6 +199,10 @@ export async function regenerate(
     units?: readonly (string | undefined)[];
     /** The zlib the writer inflates stored entries with. */
     zlib?: Zlib;
+    /** Gets the view position of every pack whose index the writer reads. */
+    idxRead?: Set<number>;
+    /** The writer's memory (default: plenty). */
+    memory?: MemoryBudget;
   } = {},
 ): Promise<RegenerateRun> {
   const stored = await storePacks(packs, objects);
@@ -211,6 +216,25 @@ export async function regenerate(
     };
   });
   const view = { scope: "regenerate", packs: viewPacks };
+  const idxRead = options.idxRead;
+  const writerView = idxRead
+    ? {
+        scope: view.scope,
+        packs: viewPacks.map((pack, i) => ({
+          ...pack,
+          idx: {
+            lookup: (oid: Uint8Array) => {
+              idxRead.add(i);
+              return stored.sources[i]?.idx.lookup(oid);
+            },
+            crc32At: (position: number) => {
+              idxRead.add(i);
+              return stored.sources[i]?.idx.crc32At(position) as number;
+            },
+          },
+        })),
+      }
+    : view;
   const reader = await ObjectReader.open({
     view,
     packStore: stored.repo.packStore,
@@ -228,10 +252,10 @@ export async function regenerate(
   const stats = createReadStats();
   try {
     const result = await writeRegeneratedPack(table, {
-      view,
+      view: writerView,
       packStore: stored.repo.packStore,
       zlib: options.zlib ?? zlib,
-      memory: budget(),
+      memory: options.memory ?? budget(),
       reader,
       stats,
       ofsDelta: options.ofsDelta ?? true,

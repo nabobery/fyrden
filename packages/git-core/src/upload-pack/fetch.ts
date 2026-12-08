@@ -254,19 +254,21 @@ async function regenerate(
     let objectCount = 0;
     const info = await materialise(repo.materialised, key, async (writer) => {
       const framing = framed === undefined ? undefined : framingSink(writer, framed);
-      const written = await writeRegeneratedPack(objects, {
-        view: repo.view,
-        packStore: repo.packStore,
-        zlib: repo.zlib,
-        memory: repo.memory,
-        reader: context.reader,
-        stats: context.stats ?? context.reader.stats,
-        ofsDelta: args.ofsDelta,
-        // Thin only against what the client is proven to hold.
-        ...(args.thinPack ? { externalBases: held } : {}),
-        rangeBytes: limits.rangeBytes,
-        sink: framing?.sink ?? writer,
-      });
+      const written = await tooLargeIfPastBudget(
+        writeRegeneratedPack(objects, {
+          view: repo.view,
+          packStore: repo.packStore,
+          zlib: repo.zlib,
+          memory: repo.memory,
+          reader: context.reader,
+          stats: context.stats ?? context.reader.stats,
+          ofsDelta: args.ofsDelta,
+          // Thin only against what the client is proven to hold.
+          ...(args.thinPack ? { externalBases: held } : {}),
+          rangeBytes: limits.rangeBytes,
+          sink: framing?.sink ?? writer,
+        }),
+      );
       await framing?.end();
       objectCount = written.objectCount;
     });
@@ -290,8 +292,13 @@ function packPart(
 }
 
 async function reserveTables(memory: MemoryBudget, bytes: number) {
+  return tooLargeIfPastBudget(memory.reserve(Math.max(1, bytes)));
+}
+
+/** A reservation past the whole budget (`RangeError`) refuses the fetch as too large. */
+async function tooLargeIfPastBudget<T>(work: Promise<T>): Promise<T> {
   try {
-    return await memory.reserve(Math.max(1, bytes));
+    return await work;
   } catch (error) {
     if (!(error instanceof RangeError)) throw error;
     throw new UploadPackError(

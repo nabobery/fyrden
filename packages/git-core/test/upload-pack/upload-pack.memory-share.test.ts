@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { MemoryBudget, MemoryReservation } from "../../src/ports/memory-budget.js";
+import { UploadPackError } from "../../src/upload-pack/errors.js";
 import { fetchPlanMemoryBytes, planFetch } from "../../src/upload-pack/fetch.js";
 import {
   commit,
@@ -69,5 +70,36 @@ describe("a fetch plan's share of memory", () => {
     expect(plan.pack?.kind).toBe("regenerated");
     expect(memory.peak()).toBeGreaterThanOrEqual(fetchPlanMemoryBytes());
     expect(memory.peak() - fetchPlanMemoryBytes()).toBeLessThan(64 * 1024);
+  });
+
+  it("refuses a fetch as too large when writing its pack needs more than the whole budget", async () => {
+    const source = await sourceRepo(scratch);
+    await commit(source, { "a.txt": "1\n" }, "one");
+    const first = await commit(source, { "a.txt": "2\n" }, "two");
+    const tip = await commit(source, { "a.txt": "3\n" }, "three");
+    const loaded = await openUploadPackRepo(await serve(scratch, source));
+    const inner = loaded.repository.memory;
+    // A budget of 20 MiB, and a regenerated pack's read range past it.
+    const whole = 20 * MiB;
+    const tooBig = (bytes: number) => {
+      if (bytes > whole) throw new RangeError(`${bytes} bytes exceed the whole budget`);
+    };
+    const memory: MemoryBudget = {
+      reserve: async (bytes, signal) => {
+        tooBig(bytes);
+        return inner.reserve(bytes, signal);
+      },
+      tryReserve: (bytes) => {
+        tooBig(bytes);
+        return inner.tryReserve(bytes);
+      },
+    };
+    const plan = planFetch(
+      { ...loaded.repository, memory },
+      fetchArgs({ wants: [hexOid(tip)], haves: [hexOid(first)] }),
+      { framing: "transport", limits: { rangeBytes: 24 * MiB } },
+    );
+    await expect(plan).rejects.toThrow(UploadPackError);
+    await expect(plan).rejects.toMatchObject({ code: "too-large" });
   });
 });

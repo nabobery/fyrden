@@ -113,19 +113,49 @@ describe("regenerated packs reuse stored deltas", () => {
   });
 
   it("keeps a delta against an object the client holds only in a thin pack", async () => {
-    const thin = await regenerate([C, O], objects, [oidOf(X)], { held: [oidOf(B)] });
-    expect(await order(thin.bytes, lookupOf([B]))).toEqual([{ oid: oidOf(X), kind: "ref-delta" }]);
+    // W, first found in O, has O's other copies looked for (X's delta among them).
+    const W = text("only in O\n");
+    const withW = new Map([...objects, ...lookupOf([W])]);
+    const OW = pack([blob(B), ofs(0, B, X), blob(W)]);
+    const thin = await regenerate([C, OW], withW, [oidOf(X), oidOf(W)], { held: [oidOf(B)] });
+    expect(await order(thin.bytes, lookupOf([B]))).toEqual([
+      { oid: oidOf(X), kind: "ref-delta" },
+      { oid: oidOf(W), kind: "blob" },
+    ]);
     expect(thin.result).toMatchObject({ thin: 1, rebuilt: 0 });
     const holder = await createGitSandbox();
     sandboxes.push(holder);
     await holder.git(["init", "-q"]);
     await holder.git(["index-pack", "--stdin"], { input: pack([blob(B)]) });
     const fixed = await gitPackRows(holder, thin.bytes, { fixThin: true });
-    expect(new Set(fixed?.rows.map((r) => r.oid))).toEqual(new Set([oidOf(X), oidOf(B)]));
+    expect(new Set(fixed?.rows.map((r) => r.oid))).toEqual(new Set([X, B, W].map(oidOf)));
 
     const full = await regenerate([C, O], objects, [oidOf(X)]);
     expect(await order(full.bytes)).toEqual([{ oid: oidOf(X), kind: "blob" }]);
     expect(full.result).toMatchObject({ copied: 1, rebuilt: 0 });
+  });
+
+  it("looks for other copies only in packs the first copies' search reads", async () => {
+    // Twenty packs, newest first; the three objects sent are in the newest.
+    const sent = [0, 1, 2].map((i) => text(`sent ${i}\n`));
+    const older = Array.from({ length: 19 }, (_, i) => pack([blob(text(`older ${i}\n`)), blob(X)]));
+    const all = new Map([...objects, ...lookupOf(sent)]);
+    for (let i = 0; i < 19; i++)
+      all.set(oidOf(text(`older ${i}\n`)), { type: "blob", data: text(`older ${i}\n`) });
+    const idxRead = new Set<number>();
+    const run = await regenerate([pack(sent.map(blob)), ...older], all, sent.map(oidOf), {
+      idxRead,
+    });
+    expect(run.result).toMatchObject({ copied: 3, rebuilt: 0 });
+    expect([...idxRead]).toEqual([0]);
+
+    // X's first copy is in the second pack: the rest hold only other copies of it.
+    idxRead.clear();
+    const withX = await regenerate([pack(sent.map(blob)), ...older], all, [...sent, X].map(oidOf), {
+      idxRead,
+    });
+    expect(withX.result).toMatchObject({ copied: 4, rebuilt: 0 });
+    expect([...idxRead].sort((a, b) => a - b)).toEqual([0, 1]);
   });
 });
 
