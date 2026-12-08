@@ -38,7 +38,9 @@ import type { RepoView, ViewPack } from "../reader/view.js";
  * selected objects; the chosen copies' delta chains are then settled in
  * memory; a second sequential pass writes the chosen copies, packs oldest
  * first. A delta whose base is written later is copied as a REF_DELTA,
- * which git resolves when the base arrives.
+ * which git resolves when the base arrives. When no selected object is
+ * stored more than once there is nothing to choose and no loop, and each
+ * entry's header is read only as the entry is written.
  *
  * Only git reads the pack, so chains may be as long as git's limit
  * (`GIT_MAX_DELTA_DEPTH`). A chain that would pass the object reader's
@@ -95,9 +97,12 @@ export async function writeRegeneratedPack(
   let reservation: MemoryReservation | undefined;
   try {
     reservation = await options.memory.reserve(options.rangeBytes);
-    await readHeaders(copies, objects, options, heldBase);
-    copies.choose();
-    copies.settleChains();
+    const choosing = copies.count > objects.size;
+    if (choosing) {
+      await readHeaders(copies, objects, options, heldBase);
+      copies.choose();
+      copies.settleChains();
+    } else copies.takeOnlyCopies();
     builder = await PackBuilder.start(objects.size, {
       sink: options.sink,
       zlib: options.zlib,
@@ -106,7 +111,7 @@ export async function writeRegeneratedPack(
       maxDeltaDepth: GIT_MAX_DELTA_DEPTH,
       ...(options.externalBases ? { externalBases: options.externalBases } : {}),
     });
-    const counts = await emit(copies, objects, options, builder, heldBase);
+    const counts = await emit(copies, objects, options, builder, heldBase, !choosing);
     const finished = await builder.finish();
     finished.release();
     return { objectCount: objects.size, packLength: finished.packLength, ...counts };
@@ -244,6 +249,10 @@ class Copies {
       else hi = mid - 1;
     }
     return -1;
+  }
+
+  takeOnlyCopies(): void {
+    for (let c = 0; c < this.count; c++) this.chosen[this.object[c] as number] = c;
   }
 
   /**
@@ -426,32 +435,48 @@ async function readHeaders(
         options.stats,
       );
       const header = await readHeader(sequential, pack, copies.offset[c] as number);
-      copies.size[c] = header.size;
-      if (header.kind !== "ofs-delta" && header.kind !== "ref-delta") {
-        copies.kind[c] = WHOLE;
-        continue;
-      }
-      const base =
-        header.kind === "ofs-delta"
-          ? copies.objectAt(p, header.baseOffset)
-          : objects.indexOf(header.baseOid);
-      if (base >= 0) {
-        copies.kind[c] = DELTA;
-        copies.base[c] = base;
-      } else {
-        copies.kind[c] = (await heldBase?.(header, p)) === undefined ? LOST : HELD;
-      }
+      await classify(copies, objects, c, p, header, heldBase);
     }
   }
 }
 
-/** Writes every chosen copy, packs oldest first, each in offset order. */
+/** Records copy `c`'s size, kind and base object from its header. */
+async function classify(
+  copies: Copies,
+  objects: OidTable,
+  c: number,
+  p: number,
+  header: EntryHeader,
+  heldBase: HeldBase | undefined,
+): Promise<void> {
+  copies.size[c] = header.size;
+  if (header.kind !== "ofs-delta" && header.kind !== "ref-delta") {
+    copies.kind[c] = WHOLE;
+    return;
+  }
+  const base =
+    header.kind === "ofs-delta"
+      ? copies.objectAt(p, header.baseOffset)
+      : objects.indexOf(header.baseOid);
+  if (base >= 0) {
+    copies.kind[c] = DELTA;
+    copies.base[c] = base;
+  } else {
+    copies.kind[c] = (await heldBase?.(header, p)) === undefined ? LOST : HELD;
+  }
+}
+
+/**
+ * Writes every chosen copy, packs oldest first, each in offset order;
+ * classifies each from the header it reads when `headersUnread`.
+ */
 async function emit(
   copies: Copies,
   objects: OidTable,
   options: RegenerateOptions,
   builder: PackBuilder,
   heldBase: HeldBase | undefined,
+  headersUnread: boolean,
 ): Promise<{ copied: number; rebuilt: number; thin: number }> {
   let copied = 0;
   let rebuilt = 0;
@@ -463,23 +488,27 @@ async function emit(
       const i = copies.object[c] as number;
       if (copies.chosen[i] !== c) continue;
       const oid = objects.oidAt(i);
-      let at: number;
-      if ((copies.flags[i] as number) & REBUILD) {
-        const object = await options.reader.readObject(oid);
-        if (!object) throw new MissingObjectError([oid]);
-        at = await builder.addObject(object.type, object.bytes, oid);
-        rebuilt++;
-      } else {
+      const offset = copies.offset[c] as number;
+      let raw: { header: EntryHeader; bytes: Uint8Array } | undefined;
+      if (!((copies.flags[i] as number) & REBUILD)) {
         sequential ??= new SequentialPackReader(
           options.packStore,
           pack,
           options.rangeBytes,
           options.stats,
         );
-        const offset = copies.offset[c] as number;
-        const raw = await readRawEntry(sequential, pack, offset, options.zlib);
+        raw = await readRawEntry(sequential, pack, offset, options.zlib);
+        if (headersUnread) await classify(copies, objects, c, p, raw.header, heldBase);
+      }
+      const kind = copies.kind[c];
+      let at: number;
+      if (raw === undefined || kind === LOST) {
+        const object = await options.reader.readObject(oid);
+        if (!object) throw new MissingObjectError([oid]);
+        at = await builder.addObject(object.type, object.bytes, oid);
+        rebuilt++;
+      } else {
         const copy = { oid, bytes: raw.bytes, offset, crc32: copies.crc32[c] as number };
-        const kind = copies.kind[c];
         if (kind === WHOLE) {
           at = await builder.copyEntry(copy);
           copied++;

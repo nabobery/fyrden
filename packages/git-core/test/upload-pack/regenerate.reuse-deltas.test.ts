@@ -207,20 +207,28 @@ describe("regenerated packs break loops and cut chains at 50 where a whole copy 
     expect(maxDepth(shape)).toBe(MAX);
   });
 
-  it("copies a chain stored in reverse order once, reading each pack in at most two sweeps", async () => {
-    // Newest first: P1 holds V50 as a REF_DELTA of V49, ..., V1 of V0, then
-    // V0 whole; the older P2 holds V100 of V99, ..., V51 of V50. Written
-    // oldest first, every delta comes before its base, and the chain is 100
-    // deep with no whole copy to cut it at.
+  /**
+   * Newest first: P1 holds V50 as a REF_DELTA of V49, ..., V1 of V0, then
+   * V0 whole; the older P2 holds V100 of V99, ..., V51 of V50. Written
+   * oldest first, every delta comes before its base, and the chain is 100
+   * deep with no whole copy to cut it at.
+   */
+  function reversedChain() {
     const top = 2 * MAX;
     const v = versions(top + 1);
-    const objects = lookupOf(v);
     const reversed = (from: number, to: number) =>
       Array.from({ length: to - from }, (_, k) =>
         ref(v[to - k - 1] as Uint8Array, v[to - k] as Uint8Array),
       );
     const P1 = pack([...reversed(0, MAX), blob(v[0] as Uint8Array)]);
     const P2 = pack(reversed(MAX, top));
+    return { top, v, objects: lookupOf(v), P1, P2 };
+  }
+
+  const rangeBytes = 4096;
+  const sweep = (bytes: Uint8Array) => Math.ceil(bytes.length / rangeBytes) + 1;
+
+  async function copiedOnce(packs: Uint8Array[], layout: ReturnType<typeof reversedChain>) {
     let inflations = 0;
     const counting: Zlib = {
       ...zlib,
@@ -229,17 +237,30 @@ describe("regenerated packs break loops and cut chains at 50 where a whole copy 
         return zlib.inflate(input, options);
       },
     };
-    const rangeBytes = 4096;
-    const run = await regenerate([P1, P2], objects, v.map(oidOf), { rangeBytes, zlib: counting });
+    const { top, v, objects } = layout;
+    const run = await regenerate(packs, objects, v.map(oidOf), { rangeBytes, zlib: counting });
     expect(run.result).toMatchObject({ copied: top + 1, rebuilt: 0 });
     expect(inflations).toBeLessThanOrEqual(top + 1);
-    const sweep = (bytes: Uint8Array) => Math.ceil(bytes.length / rangeBytes) + 1;
-    expect(run.stats.storeReads).toBeLessThanOrEqual(2 * (sweep(P1) + sweep(P2)));
     expect((await order(run.bytes)).map((e) => e.kind)).toEqual([
       ...Array.from({ length: top }, () => "ref-delta"),
       "blob",
     ]);
     expect(maxDepth(await judged(run.bytes, v))).toBe(top);
+    return run.stats.storeReads;
+  }
+
+  it("copies a chain stored in reverse order once, reading each pack in at most two sweeps", async () => {
+    const layout = reversedChain();
+    // A newer completion pack also holds V0 whole: there is a copy to choose.
+    const C = pack([blob(layout.v[0] as Uint8Array)]);
+    const reads = await copiedOnce([C, layout.P1, layout.P2], layout);
+    expect(reads).toBeLessThanOrEqual(2 * (sweep(C) + sweep(layout.P1) + sweep(layout.P2)));
+  });
+
+  it("reads each pack in one sweep when no object is stored twice", async () => {
+    const layout = reversedChain();
+    const reads = await copiedOnce([layout.P1, layout.P2], layout);
+    expect(reads).toBeLessThanOrEqual(sweep(layout.P1) + sweep(layout.P2));
   });
 });
 
