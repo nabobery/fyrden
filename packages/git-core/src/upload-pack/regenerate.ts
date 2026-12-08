@@ -117,7 +117,7 @@ async function tryWriteChosenCopies(
       ? heldBaseFinder(options.externalBases, options.view)
       : undefined;
     if (!copies.skipHeaders) {
-      await readHeaders(copies, objects, options, heldBase);
+      if (!(await readHeaders(copies, objects, options, heldBase))) return undefined;
       copies.choose();
       if (!(await copies.settleChains((i) => options.reader.tryCheckDeltaDepth(objects.oidAt(i)))))
         return undefined;
@@ -188,6 +188,7 @@ const KIND_BYTES = 1 + 4;
 const SIZE_BYTES = 4;
 const PLANNING_BYTES = 4 + 2 + 1;
 const FIRST_EXTRAS = 1024;
+const MAX_EXTRA_COPY_LOOKUPS = 65_536;
 
 /**
  * Reservations taken only when they and the most the pack writer reserves
@@ -375,7 +376,7 @@ class Copies {
   /**
    * Finds each object's first copy as the reader looks it up, then its
    * copies in the later packs up to the last first copy. Undefined when
-   * the tables do not fit (see `Tables`).
+   * the tables do not fit (see `Tables`) or the extra-copy lookup budget runs out.
    */
   static async locate(objects: OidTable, options: RegenerateOptions): Promise<Copies | undefined> {
     const n = objects.size;
@@ -418,12 +419,15 @@ class Copies {
       }
       if (missing.length > 0) throw new MissingObjectError(missing);
       const extras = new Extras();
+      let lookupsLeft = MAX_EXTRA_COPY_LOOKUPS;
       for (let i = 0; i < n; i++) {
         const oid = objects.oidAt(i);
         for (let p = (first.pack[i] as number) + 1; p <= last; p++) {
           if (!searched.has(p)) continue;
           const pack = packs[p] as ViewPack;
           if (pack.summary && !pack.summary.mayContain(oid)) continue;
+          if (lookupsLeft === 0) return giveUp();
+          lookupsLeft--;
           const hit = await pack.idx.lookup(oid);
           if (!hit) continue;
           const crc32 = await pack.idx.crc32At(hit.position);
@@ -806,13 +810,12 @@ async function classify(
   return held < 0 ? { kind: LOST, base: NONE } : { kind: HELD, base: held };
 }
 
-/** Reads every copy's header, pack by pack in offset order. */
 async function readHeaders(
   copies: Copies,
   objects: OidTable,
   options: RegenerateOptions,
   heldBase: HeldBase | undefined,
-): Promise<void> {
+): Promise<boolean> {
   const view = options.view;
   for (let p = 0; p < view.packs.length; p++) {
     const pack = view.packs[p] as ViewPack;
@@ -825,11 +828,18 @@ async function readHeaders(
         options.rangeBytes,
         options.stats,
       );
-      const header = await readHeader(sequential, pack, copies.offsetOf(c));
+      let header: EntryHeader;
+      try {
+        header = await readHeader(sequential, pack, copies.offsetOf(c));
+      } catch (error) {
+        if (c < objects.size) throw error;
+        return false;
+      }
       const entry = await classify(copies, objects, p, header, heldBase);
       copies.record(c, header, entry, objects, options.externalBases);
     }
   }
+  return true;
 }
 
 /** Writes every copy sent, packs oldest first, each in offset order. */

@@ -202,6 +202,8 @@ export async function regenerate(
     zlib?: Zlib;
     /** Gets the view position of every pack whose index the writer reads. */
     idxRead?: Set<number>;
+    onIndexLookup?: (pack: number, oid: Uint8Array) => void;
+    onRangeRead?: (pack: number, offset: number) => void;
     /** The writer's memory (default: plenty). */
     memory?: MemoryBudget;
     /**
@@ -246,7 +248,7 @@ export async function regenerate(
     return true;
   };
   const writerView =
-    options.idxRead || options.idxBytes
+    options.idxRead || options.idxBytes || options.onIndexLookup
       ? {
           scope: view.scope,
           packs: viewPacks.map((pack, i) => ({
@@ -256,6 +258,7 @@ export async function regenerate(
               ...(options.tryLoadIdx ? { tryLoad: () => tryLoad(i) } : {}),
               lookup: async (oid: Uint8Array) => {
                 await read(i);
+                options.onIndexLookup?.(i, oid);
                 return stored.sources[i]?.idx.lookup(oid);
               },
               crc32At: async (position: number) => {
@@ -284,7 +287,15 @@ export async function regenerate(
   try {
     const result = await writeRegeneratedPack(table, {
       view: writerView,
-      packStore: stored.repo.packStore,
+      packStore: {
+        openRange(packId, offset, length) {
+          options.onRangeRead?.(
+            viewPacks.findIndex((pack) => pack.packId === packId),
+            offset,
+          );
+          return stored.read(packId, offset, length);
+        },
+      },
       zlib: options.zlib ?? zlib,
       memory,
       reader,

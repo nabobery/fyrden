@@ -1,8 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { PACK_HEADER_BYTES } from "../../src/pack/entry-header.js";
 import type { Zlib } from "../../src/ports/zlib.js";
 import { createMemoryBudget } from "../../testing/fakes/memory-budget.js";
 import { createGitSandbox, type GitSandbox } from "../../testing/git-cli.js";
-import { gitIndexPack, gitObjectSet } from "../../testing/git-oracle.js";
+import { gitIndexPack, gitObjectSet, hex } from "../../testing/git-oracle.js";
 import { gitPackRows } from "../pack/git-oracle.js";
 import { buildPack, gitOid, makeDelta, type PackEntrySpec, text } from "../pack/pack-builder.js";
 import { parseBytes } from "../pack/parse-helpers.js";
@@ -167,6 +168,50 @@ describe("regenerated packs reuse stored deltas", () => {
     expect(withX.result).toMatchObject({ copied: 4, rebuilt: 0 });
     expect([...idxRead].sort((a, b) => a - b)).toEqual([0, 1]);
   });
+
+  it("limits extra-copy index lookups when every speculative lookup misses", async () => {
+    const recent = Array.from({ length: 2048 }, (_, i) => text(`recent ${i}\n`));
+    const older = Array.from({ length: 33 }, (_, i) => text(`older ${i}\n`));
+    const oldest = older[older.length - 1] as Uint8Array;
+    const sent = [...recent, oldest].map(oidOf);
+    const oldestOid = oidOf(oldest);
+    let misses = 0;
+    const run = await regenerate(
+      [pack(recent.map(blob)), ...older.map((data) => pack([blob(data)]))],
+      lookupOf([...recent, ...older]),
+      sent,
+      {
+        onIndexLookup(p, oid) {
+          if (p > 0 && hex(oid) !== oldestOid) misses++;
+        },
+      },
+    );
+
+    expect(misses).toBe(65_536);
+    expect((await order(run.bytes)).map((entry) => entry.oid)).toEqual(sent);
+  });
+
+  it.each([
+    { copy: "extra", failedPack: 1 },
+    { copy: "first", failedPack: 0 },
+  ])("handles a failed range read on the $copy copy", async ({ failedPack }) => {
+    const Y = text("only in the older pack\n");
+    const sent = [X, Y].map(oidOf);
+    const error = new Error("injected range read failure");
+    const fetch = regenerate([C, pack([blob(X), blob(Y)])], lookupOf([X, Y]), sent, {
+      onRangeRead(p, offset) {
+        if (p === failedPack && offset === PACK_HEADER_BYTES) throw error;
+      },
+    });
+
+    if (failedPack === 0) {
+      await expect(fetch).rejects.toBe(error);
+    } else {
+      const { bytes, result } = await fetch;
+      expect(result).toMatchObject({ copied: 2, rebuilt: 0 });
+      expect((await order(bytes)).map((entry) => entry.oid)).toEqual(sent);
+    }
+  });
 });
 
 describe("regenerated packs break loops and cut chains at 50 where a shallower stored copy allows", () => {
@@ -327,6 +372,28 @@ describe("regenerated packs break loops and cut chains at 50 where a shallower s
 });
 
 describe("a regenerated pack imported by another Fyrden", () => {
+  it.each([
+    { count: MAX + 1, rebuilt: 0 },
+    { count: MAX + 2, rebuilt: 1 },
+  ])(
+    "imports a complete clone of $count objects with a forward REF_DELTA",
+    async ({ count, rebuilt }) => {
+      const v = versions(count);
+      const [V0, V1, V2] = v as [Uint8Array, Uint8Array, Uint8Array];
+      const newer = pack([ref(V0, V1), blob(V0)]);
+      const older = chain(v, 2, count - 1);
+      older[0] = ref(V1, V2);
+      const olderPack = pack(older);
+      const clone = await regenerate([newer, olderPack], lookupOf(v), v.map(oidOf), {
+        rangeBytes: Math.max(newer.length, olderPack.length),
+      });
+      expect(clone.result).toMatchObject({ copied: count - rebuilt, rebuilt });
+      if (rebuilt === 0) expect(clone.stats.storeReads).toBe(2);
+      expect(maxDepth(await judged(clone.bytes, v))).toBe(MAX);
+      (await parseBytes(clone.bytes)).pack.release();
+    },
+  );
+
   it("rebuilds a cross-pack base before a complete clone would exceed 50 deltas", async () => {
     const v = versions(56);
     const newer = chain(v, 30, 55);
