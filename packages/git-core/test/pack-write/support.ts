@@ -10,7 +10,7 @@ import {
   compactPacks,
 } from "../../src/pack-write/compact.js";
 import type { PackSink } from "../../src/pack-write/pack-builder.js";
-import type { MemoryBudget } from "../../src/ports/memory-budget.js";
+import type { MemoryBudget, MemoryReservation } from "../../src/ports/memory-budget.js";
 import type { Zlib } from "../../src/ports/zlib.js";
 import { ObjectReader } from "../../src/reader/object-reader.js";
 import { createReadStats, type ReadStats } from "../../src/reader/stats.js";
@@ -204,6 +204,12 @@ export async function regenerate(
     idxRead?: Set<number>;
     /** The writer's memory (default: plenty). */
     memory?: MemoryBudget;
+    /**
+     * Reserves this much of `memory` for each pack's index when the writer
+     * first reads it, held until the write ends, as a fetch's view loads
+     * indexes.
+     */
+    idxBytes?: number;
   } = {},
 ): Promise<RegenerateRun> {
   const stored = await storePacks(packs, objects);
@@ -217,25 +223,33 @@ export async function regenerate(
     };
   });
   const view = { scope: "regenerate", packs: viewPacks };
-  const idxRead = options.idxRead;
-  const writerView = idxRead
-    ? {
-        scope: view.scope,
-        packs: viewPacks.map((pack, i) => ({
-          ...pack,
-          idx: {
-            lookup: (oid: Uint8Array) => {
-              idxRead.add(i);
-              return stored.sources[i]?.idx.lookup(oid);
+  const memory = options.memory ?? budget();
+  const idxRead = options.idxRead ?? new Set<number>();
+  const idxHeld: MemoryReservation[] = [];
+  const read = async (i: number) => {
+    if (idxRead.has(i)) return;
+    idxRead.add(i);
+    if (options.idxBytes) idxHeld.push(await memory.reserve(options.idxBytes));
+  };
+  const writerView =
+    options.idxRead || options.idxBytes
+      ? {
+          scope: view.scope,
+          packs: viewPacks.map((pack, i) => ({
+            ...pack,
+            idx: {
+              lookup: async (oid: Uint8Array) => {
+                await read(i);
+                return stored.sources[i]?.idx.lookup(oid);
+              },
+              crc32At: async (position: number) => {
+                await read(i);
+                return stored.sources[i]?.idx.crc32At(position) as number;
+              },
             },
-            crc32At: (position: number) => {
-              idxRead.add(i);
-              return stored.sources[i]?.idx.crc32At(position) as number;
-            },
-          },
-        })),
-      }
-    : view;
+          })),
+        }
+      : view;
   const reader = await ObjectReader.open({
     view,
     packStore: stored.repo.packStore,
@@ -256,7 +270,7 @@ export async function regenerate(
       view: writerView,
       packStore: stored.repo.packStore,
       zlib: options.zlib ?? zlib,
-      memory: options.memory ?? budget(),
+      memory,
       reader,
       stats,
       ofsDelta: options.ofsDelta ?? true,
@@ -267,6 +281,7 @@ export async function regenerate(
     return { bytes: sink.bytes(), result, stats };
   } finally {
     reader.release();
+    for (const r of idxHeld) r.release();
   }
 }
 

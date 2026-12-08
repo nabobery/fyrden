@@ -4,7 +4,7 @@ import { decodeEntryHeader, type EntryHeader, PACK_TRAILER_BYTES } from "../pack
 import { PackError } from "../pack/errors.js";
 import { inflateEntry, maxCompressedBytes, NeedMoreInput } from "../pack/inflate.js";
 import { DEFAULT_PACK_LIMITS } from "../pack/parse.js";
-import { entryTablePeakBytes } from "../pack-write/entry-table.js";
+import { entryTablePeakBytes, oidListPeakBytes } from "../pack-write/entry-table.js";
 import {
   DEFAULT_PACK_CHUNK_BYTES,
   GIT_MAX_DELTA_DEPTH,
@@ -127,6 +127,14 @@ export async function writeRegeneratedPack(
       copies.settleChains();
     }
     copies.endPlanning();
+    if (!copies.writerFits()) {
+      // Memory taken since the tables were (the indexes a thin pack's held
+      // bases are looked up in, another request) leaves the writer too
+      // little beside them.
+      copies.release();
+      range.release();
+      return await writeFirstCopies(objects, options);
+    }
     builder = await PackBuilder.start(objects.size, {
       sink: options.sink,
       zlib: options.zlib,
@@ -182,8 +190,9 @@ const FIRST_EXTRAS = 1024;
 
 /**
  * Reservations taken only when they and the most the pack writer reserves
- * while entries are added (its entry table as it grows, and its output
- * chunk) fit now. Never waited for: the caller then does without.
+ * while entries are added (its entry table and REF_DELTA list as they grow,
+ * and its output chunk) fit now. Never waited for: the caller then does
+ * without.
  */
 class Tables {
   readonly #memory: MemoryBudget;
@@ -191,9 +200,13 @@ class Tables {
   readonly #held = new Set<MemoryReservation>();
   readonly #planning = new Set<MemoryReservation>();
 
-  constructor(memory: MemoryBudget, objectCount: number) {
+  /** `refDeltas`: whether the writer may write each object as a REF_DELTA. */
+  constructor(memory: MemoryBudget, objectCount: number, refDeltas: boolean) {
     this.#memory = memory;
-    this.#writerBytes = entryTablePeakBytes(objectCount) + DEFAULT_PACK_CHUNK_BYTES;
+    this.#writerBytes =
+      entryTablePeakBytes(objectCount) +
+      (refDeltas ? oidListPeakBytes(objectCount) : 0) +
+      DEFAULT_PACK_CHUNK_BYTES;
   }
 
   /** `bytes` held until `release` (or `endPlanning` for `planning` ones), or undefined. */
@@ -205,6 +218,13 @@ class Tables {
     const reservation = this.#tryReserve(want);
     if (reservation) (planning ? this.#planning : this.#held).add(reservation);
     return reservation;
+  }
+
+  /** Whether the writer's most still fits beside what is held. */
+  writerFits(): boolean {
+    const room = this.#tryReserve(this.#writerBytes);
+    room?.release();
+    return room !== undefined;
   }
 
   drop(reservation: MemoryReservation): void {
@@ -376,7 +396,8 @@ class Copies {
   static async locate(objects: OidTable, options: RegenerateOptions): Promise<Copies | undefined> {
     const n = objects.size;
     const packs = options.view.packs;
-    const tables = new Tables(options.memory, n);
+    const refDeltas = !options.ofsDelta || options.externalBases !== undefined;
+    const tables = new Tables(options.memory, n, refDeltas);
     const giveUp = () => {
       tables.release();
       return undefined;
@@ -550,6 +571,10 @@ class Copies {
     }
     this.#planning = undefined;
     this.#tables.endPlanning();
+  }
+
+  writerFits(): boolean {
+    return this.#tables.writerFits();
   }
 
   release(): void {

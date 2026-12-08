@@ -112,6 +112,30 @@ describe("a regenerated pack's memory", () => {
     });
   }
 
+  it("sends first copies when a thin pack's held bases take the writer's memory", async () => {
+    // Newest first: O holds each B whole and X as its delta; H holds only
+    // B, the client's. Finding which deltas are against B reads H's index,
+    // which choosing copies (X's only copy is in O) does not.
+    const H = buildPack(B.slice(0, 1).map(blob)).bytes;
+    const packs = [twicePacks[1] as Uint8Array, H];
+    const send = X.map(oidOf);
+    const held = B.map(oidOf);
+    const lookup = lookupOf(twice);
+    const idxBytes = 1024 * 1024;
+    const firstCopies = strict(512 * 1024 * 1024, { tables: false });
+    const sent = await regenerate(packs, lookup, send, {
+      memory: firstCopies.budget,
+      idxBytes,
+      held,
+    });
+    expect(sent.result).toMatchObject({ objectCount: 200, rebuilt: 0 });
+
+    const exact = strict(firstCopies.peak());
+    const run = await regenerate(packs, lookup, send, { memory: exact.budget, idxBytes, held });
+    expect(run.bytes).toEqual(sent.bytes);
+    expect(exact.held()).toBe(0);
+  });
+
   it("sends first copies when the tables for choosing do not fit", async () => {
     const lookup = lookupOf(twice);
     const send = twice.map(oidOf);
