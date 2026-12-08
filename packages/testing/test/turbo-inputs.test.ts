@@ -100,8 +100,6 @@ const FUNCTION_SCOPES = new Set<SyntaxKind>([
 const BLOCK_SCOPES = new Set<SyntaxKind>([
   SyntaxKind.Block,
   SyntaxKind.ForStatement,
-  SyntaxKind.ForInStatement,
-  SyntaxKind.ForOfStatement,
   SyntaxKind.CatchClause,
   SyntaxKind.CaseBlock,
 ]);
@@ -177,6 +175,21 @@ function crossPackageReads(source: ParsedSource, pkgDir: string): CrossPackageRe
     }
     if (!hoisted) for (const bound of bindingNames(name)) scope.paths.set(bound, null);
     bindPattern(name, scope);
+  };
+
+  /** A loop body may run zero times, so a `var` target keeps its earlier path after the loop. */
+  const keepingIncomingVarPaths = (target: Node, visitLoop: () => void) => {
+    const scope = scopes.findLast(({ hoistsVar }) => hoistsVar);
+    const names =
+      isVariableDeclarationList(target) && (target.flags & NodeFlags.BlockScoped) === 0
+        ? target.declarations.flatMap((declaration) => bindingNames(declaration.name))
+        : [];
+    const incoming = names.flatMap((name) => {
+      const path = scope?.paths.get(name);
+      return typeof path === "string" ? [[name, path] as const] : [];
+    });
+    visitLoop();
+    for (const [name, path] of incoming) scope?.paths.set(name, path);
   };
 
   const record = (absTarget: string) => {
@@ -264,11 +277,13 @@ function crossPackageReads(source: ParsedSource, pkgDir: string): CrossPackageRe
       }
     }
     if (isForOfStatement(node) || isForInStatement(node)) {
-      scopes.push({ paths: new Map(), hoistsVar: false });
-      visit(node.expression);
-      visit(node.initializer);
-      visit(node.statement);
-      scopes.pop();
+      keepingIncomingVarPaths(node.initializer, () => {
+        scopes.push({ paths: new Map(), hoistsVar: false });
+        visit(node.expression);
+        visit(node.initializer);
+        visit(node.statement);
+        scopes.pop();
+      });
       return;
     }
     const opens = FUNCTION_SCOPES.has(node.kind) || BLOCK_SCOPES.has(node.kind);
@@ -524,6 +539,29 @@ describe("findCrossPackageReads", () => {
         ({ target }) => target,
       ),
     ).toEqual(["docs", "SECURITY.md"]);
+  });
+
+  it("keeps a var path past a for-of or for-in loop that may run zero times", () => {
+    const snippet = [
+      'var root = resolve(import.meta.dirname, "../../..");',
+      "for (var root of []) {}",
+      'readFileSync(join(root, "SECURITY.md"));',
+      'var base = resolve(import.meta.dirname, "../../..");',
+      "for (var base in {}) {}",
+      'readFileSync(join(base, "AGENTS.md"));',
+      'var lib = resolve(import.meta.dirname, "../../..");',
+      "for (var [lib] of []) {}",
+      'readFileSync(join(lib, "CONTRIBUTING.md"));',
+      "function local() {",
+      "  for (var root of []) {}",
+      '  return readFileSync(join(root, "README.md"));',
+      "}",
+    ].join("\n");
+    expect(
+      findCrossPackageReads(snippet, "tools/ci/test/synthetic.test.ts", "tools/ci").map(
+        ({ target }) => target,
+      ),
+    ).toEqual(["AGENTS.md", "CONTRIBUTING.md", "SECURITY.md"]);
   });
 
   it("reads through type-only wrappers around a path or its parts", () => {
