@@ -1,6 +1,21 @@
+import { OidTable } from "../../src/graph/oid-table.js";
+import { createSha1Hasher } from "../../src/hash/sha1.js";
 import { concatBytes } from "../../src/object/bytes.js";
+import { oidFromHex } from "../../src/object/oid.js";
+import { PackIdx } from "../../src/pack/idx-read.js";
+import { writeIdx } from "../../src/pack/idx-write.js";
+import {
+  type CompactionSource,
+  type CompactionStartOptions,
+  compactPacks,
+} from "../../src/pack-write/compact.js";
 import type { PackSink } from "../../src/pack-write/pack-builder.js";
+import { ObjectReader } from "../../src/reader/object-reader.js";
+import { createReadStats, type ReadStats } from "../../src/reader/stats.js";
+import type { ViewPack } from "../../src/reader/view.js";
+import { type RegeneratedPack, writeRegeneratedPack } from "../../src/upload-pack/regenerate.js";
 import { createMemoryBudget } from "../../testing/fakes/memory-budget.js";
+import { createMemoryRepoStore } from "../../testing/fakes/memory-repo-store.js";
 import { hex, MiB } from "../../testing/git-oracle.js";
 import { createNodeZlib } from "../../testing/node-zlib.js";
 import { parseBytes } from "../pack/parse-helpers.js";
@@ -54,4 +69,165 @@ export async function objectsOf(
   parsed.release();
   const byOid = new Map(list.map((o) => [hex(o.oid), { type: o.type, data: o.data }]));
   return { objects: list, byOid };
+}
+
+export type Lookup = ParsedObjects["byOid"];
+
+/** Text that deflates poorly, so a whole copy is far larger than a delta of a near version. */
+export function noise(seed: number, bytes: number): string {
+  let x = seed * 2654435761;
+  let out = "";
+  for (let i = 0; i < bytes; i++) {
+    x = (x * 1103515245 + 12345) >>> 0;
+    out += String.fromCharCode(97 + (x % 26));
+  }
+  return out;
+}
+
+/**
+ * Stores packs in a memory store with an `.idx` from the engine's parser
+ * (thin packs included). `resolveObject` serves `objects` and counts the
+ * objects it was asked for in `resolved`.
+ */
+export async function storePacks(packs: readonly Uint8Array[], objects: Lookup) {
+  const repo = createMemoryRepoStore();
+  const sources: CompactionSource[] = [];
+  for (const bytes of packs) {
+    const { pack } = await parseBytes(bytes, {
+      externalBase: async (oid) => objects.get(hex(oid)),
+    });
+    const idx = await writeIdx(pack.entries, pack.checksum, {
+      createHasher: () => createSha1Hasher({ detectCollisions: false }),
+    });
+    pack.release();
+    const writer = repo.packStore.beginPack();
+    await writer.write(bytes);
+    const info = await writer.finish();
+    sources.push({ packId: info.packId, packLength: bytes.length, idx: PackIdx.parse(idx.bytes) });
+  }
+  const resolved: string[] = [];
+  return {
+    repo,
+    sources,
+    resolved,
+    read: repo.packStore.openRange.bind(repo.packStore),
+    resolveObject: async (oid: Uint8Array) => {
+      resolved.push(hex(oid));
+      return objects.get(hex(oid));
+    },
+  };
+}
+
+/** Compacts stored packs in one go into a memory sink. */
+export async function compactStored(
+  stored: Awaited<ReturnType<typeof storePacks>>,
+  options: Partial<CompactionStartOptions> & { sources?: readonly CompactionSource[] } = {},
+) {
+  const { sources = stored.sources, ...rest } = options;
+  const sink = memorySink();
+  const done = await compactPacks(sources, {
+    read: stored.read,
+    sink,
+    zlib,
+    memory: budget(),
+    resolveObject: stored.resolveObject,
+    ...rest,
+  });
+  return { bytes: sink.bytes(), idx: done.idx.bytes };
+}
+
+/**
+ * Reads every object of a self-contained pack through the engine's object
+ * reader with its default limits (chains of at most 50 deltas) and checks
+ * each against `expected`. Returns how many were read.
+ */
+export async function readerWalk(
+  pack: Uint8Array,
+  idxBytes: Uint8Array,
+  expected: Lookup,
+): Promise<number> {
+  const repo = createMemoryRepoStore();
+  const writer = repo.packStore.beginPack();
+  await writer.write(pack);
+  const info = await writer.finish();
+  const idx = PackIdx.parse(idxBytes);
+  const reader = await ObjectReader.open({
+    view: { scope: "walk", packs: [{ packId: info.packId, bytes: pack.length, idx }] },
+    packStore: repo.packStore,
+    zlib,
+    memory: budget(),
+  });
+  let n = 0;
+  try {
+    for (let p = 0; p < idx.count; p++) {
+      const oid = idx.oidAt(p);
+      const found = await reader.readObject(oid);
+      const want = expected.get(hex(oid));
+      if (!found || !want || found.type !== want.type || hex(found.bytes) !== hex(want.data)) {
+        throw new Error(`object ${hex(oid)} reads back wrong`);
+      }
+      n++;
+    }
+  } finally {
+    reader.release();
+  }
+  return n;
+}
+
+export interface RegenerateRun {
+  readonly bytes: Uint8Array;
+  readonly result: RegeneratedPack;
+  readonly stats: ReadStats;
+}
+
+/**
+ * Regenerates a fetch pack of `send` (hex oids) from stored packs given
+ * newest first (view order), thin against `held` when given. The view's
+ * reader rebuilds objects with its default limits, as the repository's does.
+ */
+export async function regenerate(
+  packs: readonly Uint8Array[],
+  objects: Lookup,
+  send: readonly string[],
+  options: { held?: readonly string[]; ofsDelta?: boolean; rangeBytes?: number } = {},
+): Promise<RegenerateRun> {
+  const stored = await storePacks(packs, objects);
+  const viewPacks: ViewPack[] = stored.sources.map((s) => ({
+    packId: s.packId,
+    bytes: s.packLength,
+    idx: s.idx,
+  }));
+  const view = { scope: "regenerate", packs: viewPacks };
+  const reader = await ObjectReader.open({
+    view,
+    packStore: stored.repo.packStore,
+    zlib,
+    memory: budget(),
+  });
+  const table = new OidTable();
+  for (const oid of send) table.add(oidFromHex(oid));
+  let externalBases: OidTable | undefined;
+  if (options.held) {
+    externalBases = new OidTable();
+    for (const oid of options.held) externalBases.add(oidFromHex(oid));
+  }
+  const sink = memorySink();
+  const stats = createReadStats();
+  try {
+    const result = await writeRegeneratedPack(table, {
+      view,
+      packStore: stored.repo.packStore,
+      zlib,
+      memory: budget(),
+      reader,
+      stats,
+      ofsDelta: options.ofsDelta ?? true,
+      ...(externalBases ? { externalBases } : {}),
+      rangeBytes: options.rangeBytes ?? 4096,
+      sink,
+    });
+    return { bytes: sink.bytes(), result, stats };
+  } finally {
+    reader.release();
+  }
 }
