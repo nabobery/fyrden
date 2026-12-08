@@ -3,6 +3,7 @@ import {
   createScanner,
   getShebang,
   isAsExpression,
+  isJsxAttribute,
   isNonNullExpression,
   isParenthesizedExpression,
   isSatisfiesExpression,
@@ -173,13 +174,16 @@ function opaqueNodes(
   text: string,
 ): { readonly node: Node; readonly start: number }[] {
   const found: { readonly node: Node; readonly start: number }[] = [];
-  const visit = (node: Node): void => {
-    if (!OPAQUE_KINDS.has(node.kind)) {
-      node.forEachChild(visit);
-      return;
-    }
+  const addOpaque = (node: Node): void => {
     const start = startOf(node, text);
     if (start < node.end) found.push({ node, start });
+  };
+  const visit = (node: Node): void => {
+    if (isJsxAttribute(node)) {
+      addOpaque(node.name);
+      if (node.initializer) visit(node.initializer);
+    } else if (OPAQUE_KINDS.has(node.kind)) addOpaque(node);
+    else node.forEachChild(visit);
   };
   visit(ast);
   return found.sort((a, b) => a.start - b.start);
@@ -196,7 +200,8 @@ function isTerminatedTemplate(text: string, end: number): boolean {
  * `text`. Punctuation yields one token per character, so `=>` is "=" then ">"
  * and `#x` is "#" then ident "x". A template literal with substitutions yields
  * "`" at its start and at its end if it has one, and "{" and "}" around each
- * substitution, instead of a string token.
+ * substitution, instead of a string token. A JSX attribute name yields no
+ * token; its value is scanned like any other code.
  */
 export function scanSource({ ast, path, text: sourceText, offset }: ParsedSource): JsScan {
   const text = parserText(sourceText);

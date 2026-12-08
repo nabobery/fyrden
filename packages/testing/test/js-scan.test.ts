@@ -127,13 +127,38 @@ describe("createSourceParser", () => {
     expect(tokensOf("<a href='x'>y</a>", "probe.tsx")).toEqual([
       "punct:<",
       "ident:a",
-      "ident:href",
       "punct:=",
       "string:x",
       "punct:>",
       "punct:<",
       "punct:/",
       "ident:a",
+      "punct:>",
+    ]);
+  });
+
+  it("emits no token for a JSX attribute name, but scans its value as code", () => {
+    expect(
+      tokensOf("<X setTimeout data-set-interval='a' xlink:href={go(1)} {...rest} />", "probe.tsx"),
+    ).toEqual([
+      "punct:<",
+      "ident:X",
+      "punct:=",
+      "string:a",
+      "punct:=",
+      "punct:{",
+      "ident:go",
+      "punct:(",
+      "number:1",
+      "punct:)",
+      "punct:}",
+      "punct:{",
+      "punct:.",
+      "punct:.",
+      "punct:.",
+      "ident:rest",
+      "punct:}",
+      "punct:/",
       "punct:>",
     ]);
   });

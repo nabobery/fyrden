@@ -844,6 +844,13 @@ describe("hygiene detectors", () => {
         'setInterval(f, 1); import { setTimeout } from "node:timers/promises"; globalThis.setTimeout(f, 0); clock.setTimeout(f);',
       ),
     ).toBe(4);
+    expect(
+      count(
+        timers,
+        '<X setTimeout="ready" data-setInterval={1} onClick={() => setImmediate(f)} />;',
+        "probe.tsx",
+      ),
+    ).toBe(1);
   });
 
   it("matches Turbo exclusion globs by path segment", () => {
