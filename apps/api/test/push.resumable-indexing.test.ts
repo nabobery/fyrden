@@ -152,6 +152,7 @@ describe("push: resumable indexing", () => {
         kind: "index",
         cursor: null,
         attempts: 0,
+        lastAttempt: false,
         claim: 0,
       };
       const cursors = new PushCursorStore(git, git.context.metrics);

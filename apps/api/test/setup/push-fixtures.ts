@@ -54,10 +54,17 @@ export default function setup(project: TestProject): () => void {
     return text(["rev-parse", "HEAD"]);
   };
   /** What `git push` sends for `revs` (`git pack-objects --revs`, thin when asked). */
-  const pack = (revs: string[], thin = false) =>
+  const pack = (revs: string[], thin = false, shallow = false) =>
     toHex(
       git(
-        ["pack-objects", "--stdout", "--revs", "-q", ...(thin ? ["--thin"] : [])],
+        [
+          "pack-objects",
+          "--stdout",
+          "--revs",
+          "-q",
+          ...(thin ? ["--thin"] : []),
+          ...(shallow ? ["--shallow"] : []),
+        ],
         `${revs.join("\n")}\n`,
       ),
     );
@@ -95,6 +102,43 @@ export default function setup(project: TestProject): () => void {
   ]);
   const childBlob = text(["rev-parse", `${childTree}:child.txt`]);
 
+  // `--shallow --thin` lets pack-objects delta `orphan`'s a.txt on c2's, though c2 is no ancestor.
+  const orphanBlob = text(["hash-object", "-w", "--stdin"], `${lines}rewritten\n`);
+  const orphanTree = text(["mktree"], `100644 blob ${orphanBlob}\ta.txt\n`);
+  const orphan = text(["commit-tree", orphanTree, "-m", "history rewritten"]);
+  const orphanChild = text([
+    "commit-tree",
+    text(
+      ["mktree"],
+      `100644 blob ${orphanBlob}\ta.txt\n100644 blob ${text(["hash-object", "-w", "--stdin"], "more\n")}\tmore.txt\n`,
+    ),
+    "-p",
+    orphan,
+    "-m",
+    "more",
+  ]);
+  // Two bases in one completion pack: `twoBases` changes a.txt and d.txt of `wide`, whose d.txt c2 lacks.
+  const detail = Array.from({ length: 300 }, (_, i) => `detail ${i}\n`).join("");
+  const wideDetail = text(["hash-object", "-w", "--stdin"], detail);
+  const aBlob = text(["rev-parse", `${c1}:a.txt`]);
+  const wide = text([
+    "commit-tree",
+    text(
+      ["mktree"],
+      `100644 blob ${aBlob}\ta.txt\n100644 blob ${text(["rev-parse", `${c2}:b.txt`])}\tb.txt\n100644 blob ${wideDetail}\td.txt\n`,
+    ),
+    "-p",
+    c2,
+    "-m",
+    "wide",
+  ]);
+  const twoBasesDetail = text(["hash-object", "-w", "--stdin"], `${detail}rewritten\n`);
+  const twoBasesTree = text(
+    ["mktree"],
+    `100644 blob ${orphanBlob}\ta.txt\n100644 blob ${twoBasesDetail}\td.txt\n`,
+  );
+  const twoBases = text(["commit-tree", twoBasesTree, "-m", "both files rewritten"]);
+
   const fixtures: PushFixtures = {
     c1,
     c2,
@@ -111,6 +155,20 @@ export default function setup(project: TestProject): () => void {
     packLoneWithTree: pack([lone, `^${c2}`]),
     packChildWithoutParent: objects([child, childTree, childBlob]),
     packEmpty: objects([]),
+    orphan,
+    orphanTree,
+    orphanBlob,
+    orphanChild,
+    packOrphanThinOnC2: pack([orphan, `^${c2}`], true, true),
+    packOrphanChildThinOnC2: pack([orphanChild, `^${c2}`], true, true),
+    aBlob,
+    wide,
+    wideDetail,
+    twoBases,
+    twoBasesTree,
+    twoBasesDetail,
+    packWideOnC2: pack([wide, `^${c2}`]),
+    packTwoBasesThinOnWide: pack([twoBases, `^${wide}`], true, true),
   };
   project.provide("pushFixtures", fixtures);
   return () => rmSync(root, { recursive: true, force: true });

@@ -8,9 +8,8 @@ import type {
 } from "@fyrden/api-contract";
 import type { WatchLevel, WatchRow } from "../do/repo/watching.js";
 import { repoFor } from "../git/chunked/operations.js";
-import { decodeBytesCursor, encodeBytesCursor, invalidCursor } from "../ops/cursor.js";
+import { invalidCursor, openCursor, sealCursor } from "../ops/cursor.js";
 import { type OpContext, OperationError } from "../ops/execute.js";
-import { secretKeys } from "../webhooks/secrets.js";
 import {
   allowedWithRole,
   defaultBranchOf,
@@ -37,12 +36,6 @@ import { repoOutput, starCounts, visibleParents } from "./output.js";
 
 /** Watched repositories one listing page reads at most (each confirmed with its repository). */
 const LISTING_SCAN = 100;
-
-/** How long a listing's continuation is good for. */
-const LISTING_CURSOR_MS = 60 * 60_000;
-
-const encoder = new TextEncoder();
-const decoder = new TextDecoder();
 
 type Subscription = Output<typeof getRepoSubscription>;
 
@@ -218,72 +211,10 @@ export async function copyPreference(
   }
 }
 
-/** A listing's continuation: sealed, bound to its listing, principal, credential and page size. */
-interface ListingPosition {
-  readonly after: string;
-  readonly expires: number;
-}
-
-const listingData = (ctx: OpContext, perPage: number, keyId: string) =>
-  encoder.encode(
-    `fyrden-subscriptions:v1:${ctx.auth.principalId}:${ctx.auth.id}:${perPage}:${keyId}`,
-  );
-
-async function sealPosition(
-  ctx: OpContext,
-  perPage: number,
-  position: ListingPosition,
-): Promise<string> {
-  const keys = await secretKeys(ctx.env);
-  const key = keys.current;
-  if (!key)
-    throw new OperationError(503, "keys_unavailable", "The deployment's sealing key is not set.");
-  const nonce = crypto.getRandomValues(new Uint8Array(12));
-  const sealed = new Uint8Array(
-    await crypto.subtle.encrypt(
-      { name: "AES-GCM", iv: nonce, additionalData: listingData(ctx, perPage, key.id) },
-      key.key,
-      encoder.encode(JSON.stringify(position)),
-    ),
-  );
-  const id = encoder.encode(key.id);
-  // Key id length, key id, nonce, sealed position.
-  const bytes = new Uint8Array(1 + id.length + nonce.length + sealed.length);
-  bytes.set([id.length], 0);
-  bytes.set(id, 1);
-  bytes.set(nonce, 1 + id.length);
-  bytes.set(sealed, 1 + id.length + nonce.length);
-  return encodeBytesCursor(bytes);
-}
-
-async function openPosition(
-  ctx: OpContext,
-  perPage: number,
-  cursor: string,
-): Promise<ListingPosition> {
-  const bytes = decodeBytesCursor(cursor);
-  const length = bytes?.[0];
-  if (!bytes || length === undefined || bytes.length < 1 + length + 12 + 16) throw invalidCursor();
-  const keyId = decoder.decode(bytes.subarray(1, 1 + length));
-  const key = (await secretKeys(ctx.env)).byId.get(keyId);
-  if (!key) throw invalidCursor();
-  let position: ListingPosition;
-  try {
-    const opened = await crypto.subtle.decrypt(
-      {
-        name: "AES-GCM",
-        iv: bytes.subarray(1 + length, 1 + length + 12),
-        additionalData: listingData(ctx, perPage, keyId),
-      },
-      key.key,
-      bytes.subarray(1 + length + 12),
-    );
-    position = JSON.parse(decoder.decode(opened)) as ListingPosition;
-  } catch {
-    throw invalidCursor();
-  }
-  if (typeof position.after !== "string" || !(position.expires > Date.now())) throw invalidCursor();
-  return position;
+async function openAfter(ctx: OpContext, perPage: number, cursor: string): Promise<string> {
+  const { after } = await openCursor(ctx, "subscriptions", perPage, cursor);
+  if (typeof after !== "string") throw invalidCursor();
+  return after;
 }
 
 /**
@@ -307,7 +238,7 @@ export async function listSubscriptionsOperation(
       "delegated_listing",
       "List watched repositories with the user's own credentials.",
     );
-  const after = input.cursor ? (await openPosition(ctx, input.per_page, input.cursor)).after : "";
+  const after = input.cursor ? await openAfter(ctx, input.per_page, input.cursor) : "";
   const scan = Math.min(LISTING_SCAN, Math.max(input.per_page, 1) * 4);
   metrics.count("d1.query", { db: "directory", op: "watch_list" });
   const { results } = await env.DIRECTORY.withSession("first-primary")
@@ -358,10 +289,7 @@ export async function listSubscriptionsOperation(
     ),
     next_cursor:
       more && last
-        ? await sealPosition(ctx, input.per_page, {
-            after: last.id,
-            expires: Date.now() + LISTING_CURSOR_MS,
-          })
+        ? await sealCursor(ctx, "subscriptions", input.per_page, { after: last.id })
         : null,
   };
 }

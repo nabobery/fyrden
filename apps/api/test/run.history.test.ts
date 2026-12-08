@@ -29,6 +29,7 @@ import {
   T0,
   workflow,
 } from "./helpers/runs.js";
+import { countSql } from "./helpers/sql-stats.js";
 
 const SOURCE = workflow(job("build"));
 const WEEK = 7 * 24 * 60 * 60_000;
@@ -43,23 +44,18 @@ const listed = async (f: Fixture, runId: string) => {
 
 const writesIn = async (f: Fixture, work: () => Promise<unknown>) => {
   const repo = repoOf(f);
+  const counters = new WeakMap<RepoDO, ReturnType<typeof countSql>>();
   await inRepo(repo, (r: RepoDO) => {
-    const { sql } = r.git.context.storage;
-    const exec = sql.exec.bind(sql);
-    const counted = { rows: 0 };
-    (r as unknown as { counted: typeof counted }).counted = counted;
-    sql.exec = ((query: string, ...bindings: unknown[]) => {
-      const cursor = exec(query, ...(bindings as []));
-      if (/\bci_runs\b/.test(query)) {
-        const rows = cursor.toArray();
-        counted.rows += cursor.rowsWritten;
-        return { toArray: () => rows, rowsWritten: cursor.rowsWritten, one: () => rows[0] };
-      }
-      return cursor;
-    }) as typeof sql.exec;
+    counters.set(r, countSql(r.git.context.storage.sql, /\bci_runs\b/));
   });
-  await work();
-  return inRepo(repo, (r: RepoDO) => (r as unknown as { counted: { rows: number } }).counted.rows);
+  let rows: number | undefined;
+  try {
+    await work();
+  } finally {
+    rows = await inRepo(repo, (r: RepoDO) => counters.get(r)?.stop().written);
+  }
+  if (rows === undefined) throw new Error("the repository object was replaced while counting");
+  return rows;
 };
 
 /** Starts a run with no job run yet: created, its first report still to send. */

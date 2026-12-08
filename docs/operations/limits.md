@@ -13,6 +13,10 @@ Every number on this page is one of three kinds:
   in later releases as they are tuned under load. Those with a variable can be
   set per deployment (see [Configuration variables](#configuration-variables)).
 
+A Fyrden value marked **Proposed** (a default, a product limit or a cost
+estimate) was set from the design or measured locally, and has not been
+measured on a deployment yet. It can change in any release.
+
 ## Push
 
 ### Request body limit
@@ -155,7 +159,9 @@ the network makes again for it.
   webhooks, the web UI) is JSON.
 - **A ref named twice** in one push is refused.
 - **Hidden refs:** `refs/pull/` is managed by Fyrden; pushes cannot create,
-  update or delete refs there.
+  update or delete refs there, and the push ref advertisement leaves them out
+  (as git's `receive.hideRefs` does). Fetches and `git ls-remote` still list
+  them.
 - **The default branch** cannot be deleted by a push.
 - **Branches** (`refs/heads/...`) must point to commits.
 - **Object checks** are git's `fsck` checks with git's own severities, on
@@ -187,6 +193,48 @@ the network makes again for it.
 - **Compare-and-swap:** a ref whose current value is not the one the client
   expected (for example `--force-with-lease`) fails with git's reason.
 
+### Ref limit
+
+A ref commit may not add refs past **20,000 refs** in the repository
+(Proposed; not measured on a deployment): branches, tags, pull request refs
+(`refs/pull/<n>/head`) and any other ref; HEAD is not counted. The limit
+checks growth only: every ref commit that adds more refs than it deletes
+checks it in the same transaction as the ref change, whoever makes it:
+
+- A push that would add refs past the limit gets
+  `ng <ref> the repository has reached its limit of 20000 refs; delete refs to make room`
+  for each ref it would add (all of them with `--atomic`); its other refs are
+  updated as usual. An import's refs count the same way.
+- Opening a pull request, which adds its ref, is refused with 422
+  `too_many_refs`.
+- Forking a repository with more branches and tags than the limit is refused
+  with 422 `too_many_refs` before the parent leases packs or peels tags for
+  it and before the fork is made.
+- Updating and deleting refs is never refused by the limit, nor is a commit
+  that adds no more refs than it deletes (a rename), so a repository already
+  over the limit (one from before it, or after a deployment lowers it) keeps
+  working, and the push advertisement lists every ref but the hidden ones, so
+  a client sees what it can delete. That holds while the advertisement fits
+  in one answer from the repository object (32 MiB serialized, a
+  [Workers RPC limit](https://developers.cloudflare.com/workers/runtime-apis/rpc/#limitations)):
+  a repository with a larger listing fails push discovery, and with no API
+  operation to delete refs, it cannot shed refs by push until that is fixed.
+
+Pull request refs are never deleted and cannot be pushed, so a repository's
+pull requests use up the limit over time; deleting branches and tags makes
+room only while pull request refs are fewer than the limit. A repository
+whose pull request refs alone reach it can open no more pull requests.
+
+Why this value: every advertisement and ls-refs response holds all the refs it
+lists in the repository object's memory and goes back to the Worker as one
+RPC result. A ref line is at most about 1,120 bytes (a 1,024-byte name, the id
+and a peeled value), so 20,000 refs is at most about 22 MB, inside Workers
+RPC's 32 MiB serialized limit
+([verified 2026-12-07](https://developers.cloudflare.com/workers/runtime-apis/rpc/#limitations))
+and the 128 MB an isolate may use
+([platform limit](https://developers.cloudflare.com/workers/platform/limits/#memory)).
+Typical names (about 30 bytes) make that about 1.5 MB.
+
 ## Fetch and clone
 
 - **Protocol v2 only** for fetch and clone (git 2.26 or later, the default
@@ -200,6 +248,13 @@ the network makes again for it.
   not served.
 - **Request size:** a fetch request (the wants and haves) may be at most
   16 MiB after decompression, with at most 100,000 wants and 100,000 haves.
+- **ls-refs** reads only the refs its `ref-prefix` arguments can list. It
+  reads every ref for more than 64 prefixes (Proposed), or a prefix that ends inside a
+  UTF-8 character (git matches prefixes as bytes). Peeling annotated tags (`peel`, which
+  `git fetch` and `git ls-remote` ask for) reads at most 40,065 objects a
+  request (Proposed: two for each of 20,000 annotated tags, and one deepest
+  chain of 64 tags); a request that needs more is answered with an `ERR`
+  asking for fewer refs or no `peel`.
 
 ### Free and Paid serving
 
@@ -326,18 +381,112 @@ wait for them to finish.
 
 Background work (indexing, repacks, collection, CI runs and the rest of the
 jobs each Durable Object runs from its alarm) is retried when a slice fails.
-The wait before a retry is 1 s, doubling with each failed attempt, plus a
-random part of up to half of it: 1 to 1.5 s after the first failure, 256 to
-384 s after the ninth. The tenth failed attempt marks the job failed. The
+A job counts its failed attempts in a row: a slice that throws, and a slice
+cut short with its object (a reset, the CPU limit), counted when another run
+takes the job over at the end of its lease (60 s). A slice that completes or
+records progress clears the count; one that only waits (busy, or polling
+other work) leaves it.
+
+The wait before a retry after a thrown slice is 1 s, doubling with each
+failed attempt in a row, plus a random part of up to half of it: 1 to 1.5 s
+after the first failure, 256 to 384 s after the ninth. The tenth thrown
+failure in a row marks the job failed. For ten thrown failures in a row the
 nine waits add up to at least 511 s and less than 766.5 s (about 8.5 to 13
-minutes). That is scheduled waiting only: the time slices take, alarms that
-run late and waits for memory or the call budget come on top, and a request
-that runs a job itself can bring a retry forward. The random part spreads
-the retries of objects whose jobs failed together (a D1 or R2 outage, say)
-instead of sending them all at once; each failure draws its own, so two jobs
-of one object may wake it twice. A delay a slice asks for, a wait for memory
-(5 s) and a job's scheduled time have no random part. These values are
-defaults and are not configurable in this version.
+minutes); slices cut short wait for their lease instead. That is scheduled
+waiting only: the time slices take, alarms that run late and waits for memory
+or the call budget come on top, and a request that runs a job itself can
+bring a retry forward. The random part spreads the retries of objects whose
+jobs failed together (a D1 or R2 outage, say) instead of sending them all at
+once; each failure draws its own, so two jobs of one object may wake it
+twice. A delay a slice asks for, a wait for memory (5 s) and a job's
+scheduled time have no random part.
+
+A job whose tenth failed attempt in a row is a slice cut short is not run
+again. An import is marked failed with its cleanup (or committed, if its refs
+already were), and a CI run records a fault that its sweep retries (a run's deadlines job
+also runs again at once, since a deadline may already be due). Other
+jobs are queued again after 512 to 768 s from where they were. Before each slice the job's claim is
+made durable (`ctx.storage.sync()`), so a reset during the slice still finds
+it; whether a synced write survives the CPU limit's reset has not been
+measured on a deployment. These values are defaults and are not configurable
+in this version.
+
+A repack, collection or reachability run that fails twice in a row from
+its saved place (thrown, or a checkpoint lost with a reset) starts again
+from nothing before a third slice opens it; a repack swap, a collection
+snapshot and a reachability check's first slice take the ordinary retries. That restart counts as a failed attempt,
+with the same backoff. A collection writing an output starts only that
+output again; the run's other state stands, so that restart does not count
+as a failed attempt. Either kind counts against the run: after 3 restarts, a
+run that fails twice again ends the job failed for good, even if a commit
+asked for it meanwhile, its `last_error` ending `gave up: the run failed
+again after 3 restarts (…)` with the last error recorded (for slices cut
+short, the count of failed attempts). If giving up the run's outputs and
+scratch objects fails at that point, the job still ends failed this way, the
+cleanup's error added; below the cap that failure is retried before a new
+run opens. The count lives in the job's cursor
+and is cleared once a run finishes, so a failure that recurs after each
+restart cannot cycle forever even though each restarted run makes progress
+(which clears the job's count of failed attempts). The cap bounds restarts
+that were recorded: a restart whose slice is cut short (a reset) every time
+records nothing, and at the tenth such attempt in a row the job is queued
+again from the same cursor with its attempts cleared, as these jobs have no
+terminal cleanup, so repeated resets can repeat that cycle. A restart because the
+plan changed (a source replaced, the flags cleared, a run saved by an
+earlier release) happens at once and is not counted, also when the plan
+changed while a reachability check at the cap gave up its state. A
+collection records that its swap committed in the swap's own transaction,
+so a slice that fails after the swap ends the run rather than starts it
+again, even when the swap wrote no pack. A collection that
+finds its packs' units no longer whole only after two failures counts that
+restart. Such a failed job is
+not a stop: a commit queues it again, as after spent attempts. A release
+from before the cap ignores the count; it reads repack and collection's
+between-runs cursor as no run. As for any job, a commit that asks for the
+job while it waits brings the retry forward, and one that asks while its
+last ordinary attempt runs queues it again with its attempts reset.
+
+Damaged stored data is not retried. Three signals end the job failed at
+once: a delta whose base no live pack holds (`missing-base`), a copied entry
+whose bytes fail their check (`corrupt-source`), and a reachable object no
+live pack holds. An object reported missing that a live pack does hold is
+an ordinary failure, since the run only read too few packs; checking that
+reads each live pack's `.idx` once, then lists the live packs again and
+reads any a push published meanwhile. Collection skips an id that only the
+reflog names when no source pack holds it, rather than stop: a reflog
+entry may name an object lost before. For a missing object (a missing
+base included), a repository with more than 500 live packs (far past the
+default cap of 16), or one whose indexes cannot be read for the check,
+takes the ordinary retries instead; a `corrupt-source` entry needs no
+check and stops the job at any pack count. Damage read from packs that
+were replaced during the run (a detach, say) starts the run again. Before
+it stops, the job gives up the run's state, then looks again: if the
+run's packs were replaced meanwhile, or a pack a push published holds the
+missing object, the run starts again from nothing at once, its count of
+failed restarts kept and this restart not counted (if giving up the state
+failed, the job retries instead). That second look reads
+only the indexes of packs that went live after the first, so the two
+together read at most 500 distinct packs; a second look that would need
+more than 500, or cannot read a new pack's index, also starts the run again. Other corruption, such as a corrupt zlib
+stream or an unreadable `.idx`, takes the ordinary retries. The failed
+job's `last_error` begins `storage damaged:` and names the job, the phase,
+up to eight of the packs it read and the error. One error log line
+(`maintenance stopped: storage is damaged`) and a `git.maintenance` point
+(`what`: `damaged`) report it. Repack, collection and the reachability check
+then stop for that repository: commits no longer schedule them, and one
+already queued ends without running. Retiring packs and pruning the reflog
+go on. A collection a pull import asked for is kept until a run of the
+collection that began after the request fell due completes: while stopped it
+waits, and a run that the stop ends, before or after it began, leaves it in
+place, so it is queued again once the stop is cleared. A request made while
+a run is under way is kept for a later run. A collection that fails for good
+is queued again only for a request that fell due after its last run began;
+one due before then waits for the next collection, which a later request or
+a non-fast-forward commit queues. The stop lasts until that
+failed job is queued again (`JobQueue.restart`); no API does that in this version. A job queued before
+the stop gives up its saved run. A release from before the stop ignores it,
+and clears it when it requeues the failed job: a commit requeues a failed
+repack or reachability check, a non-fast-forward commit a failed collection.
 
 ## Chunked upload sessions
 
@@ -352,8 +501,18 @@ The `uploads.*` operations (and `fyrden push --chunked`) take a pack in parts:
 | How long one `complete` call waits for indexing before answering `indexing` | 20 s (default); call again | `GIT_UPLOAD_COMPLETE_WAIT_MS` |
 | Session lifetime | An upload not committed within 24 hours (default) is removed with its parts | |
 
-Only the token that started a session can complete it, and the push is
-re-authorized when it commits. A part can be uploaded again; the last upload
+Only the principal that started a session, under the delegation grant it
+was started under (or none, for a user's own tokens and site session), can
+send its parts, view it, abort it or complete it; others get 404
+`upload_not_found`. So an agent acting for a user and the user don't reach
+each other's sessions, nor do two grants of the same agent. Of those, only
+the token that started a session can complete it (409 `wrong_token`), and
+the push is re-authorized when it commits. The grant rule holds once every
+Worker and repository object runs this release: while an earlier Worker or
+object still serves (the side-by-side window and traffic splits in
+[upgrading](upgrades.md)), its callers are checked by principal alone, and a
+cross-grant completion can still answer 409 `wrong_token`. A part can be
+uploaded again; the last upload
 wins. One request at a time uploads a given part: another upload of the same
 part meanwhile is refused with `part_in_progress` (HTTP 409, `Retry-After`),
 and `complete` waits (`parts_in_progress`) until no part is being uploaded. A
@@ -447,6 +606,24 @@ and removed. While a collection asks the members what they read, creating
 a fork, detaching, and a pull request from a fork wait for it up to 10
 seconds, then answer `network_busy` (retry later); a collection that fails
 for good stops holding them up and runs again a day later.
+
+A fork leaving its network (detach; nothing exposes it yet) copies its whole
+reachable history into packs of its own, in rounds. Until a detach copies
+only what moved since its last round, a repository over these limits is
+refused with `too_large` before the repository changes; its membership goes
+back to active (a fork of it requested meanwhile is refused as
+`parent_detaching`). Each value is Proposed, the same on every plan, and not
+measured:
+
+| Limit | Value |
+|---|---|
+| Bytes of the live packs the repository reads (its own and borrowed) | 256 MiB |
+| Objects in those packs | 250,000. A live pack without a recorded object count is refused too; the completion pack of a thin push has none (its unit's count is recorded on the pack received), so a repository is refused while such a pack is live, its own or borrowed, until a repack replaces it |
+| Commit-graph rows | 50,000 (the swap drops rows the new packs lack in one transaction) |
+
+Once started, a round whose write would read old-network packs of more than
+500,000 objects (garbage collection's limit, `maxRewriteObjects`) fails its
+attempt, and the detach job fails when its attempts run out.
 
 ## Repository deletion
 
@@ -732,7 +909,7 @@ acting, the current one first, and audit rows carry it.
 | A grant | Scopes (at least one), optionally repositories, an expiry of up to 365 days; never wider, nor longer-lived, than the token making it |
 | Passing down | An agent holding a user's grant may pass a narrower one (scopes, repositories, expiry) to another agent of its owner; one hop at most (depth 2) |
 | Delegated token | Type `oat`, up to 1 hour, and never past any grant of its chain or the agent's own token; scopes and repositories within the grant and the agent's token; for the REST API unless `resource` asks for the MCP server |
-| Revocation | Revoking a grant revokes the grants passed down from it; tokens under them, an agent's token its owner revokes (`DELETE /agents/{agent}/tokens/{token_id}`; `GET /agents/{agent}/tokens` lists them) with the delegated tokens exchanged for it and the git tokens minted from those, and an agent's tokens once it (or its owner) is disabled, stop at once for writes and within 30 seconds for reads |
+| Revocation | A grant is revoked (`DELETE /grants/{grant_id}`) by its user, the agent that passed it down, or the agent it was made to, with its own token. Once a request passes the operation's own checks (`grants:write`), a delegated token gets 403 `delegated_token`, and any other caller that may not revoke that grant gets 404 `grant_not_found`. Each revocation is audited once (`grant.revoke`), naming who revoked it. Revoking a grant revokes the grants passed down from it; tokens under them, an agent's token its owner revokes (`DELETE /agents/{agent}/tokens/{token_id}`; `GET /agents/{agent}/tokens` lists them) with the delegated tokens exchanged for it and the git tokens minted from those, and an agent's tokens once it (or its owner) is disabled, stop at once for writes and within 30 seconds for reads |
 | Suspension | `PUT /users/{username}/suspended` (an optional `reason`, at most 200 characters) and `DELETE` the same, as GitHub Enterprise's (204, no body); instance administrators only, never yourself, never the last active administrator (decided in the change's own statement, so two administrators suspending each other leave one). A suspended user cannot sign in; their sessions, OAuth access and refresh tokens, unanswered authorization requests and unused codes are revoked for good; their personal access tokens, git tokens and delegations, and those of the agents they own, stop (at once for writes, within 30 seconds for reads) and work again once unsuspended. A sign-in, a consent, a passkey registration, or the making of a token, agent, delegation grant or signing key that the user's own request began before the suspension grants nothing, even once the user is unsuspended (an agent's request made with its own token, which the suspension keeps, may land once its owner is unsuspended, as one made then could). No grant of the suspended user's is passed down while they are suspended. A suspended reviewer's approvals stay listed but stop counting toward a merge at once, and count again once unsuspended. Other work already authorized may finish (a push holds its authorization for up to a minute). Their repositories stay available to their collaborators. Each suspension and unsuspension is recorded with its generation (`principal_lifecycle`) and audited (`user.suspend`, `user.unsuspend`) |
 | Owner handoff | `PUT /admin/organizations/{org}/owners/{username}` (instance administrators; 204, no body), as GitHub Enterprise's `ghe-org-admin-promote`: makes a user an owner of an organization, a member or not, whatever its owners say (for one whose owners can no longer act). Making an owner an owner changes nothing. Never a user who is suspended or being deleted (refused 404 `user_not_found`); a deletion that begins after that check is refused again in the organization's object, a suspension is not. Audited `org.owner_handoff` |
 | User deletion | `DELETE /admin/users/{username}` (instance administrators; never yourself, nor the last active administrator; MCP `delete_user`), as GitHub Enterprise's, with the user's repositories: answered 202 with where the deletion is (`state`, `step`, `blocked`), where GitHub Enterprise answers 204 and works at once. Asked again it answers the same, by the released handle while it is held and by the user's id at any time (a deleted user's handle is their id). At once, in one transaction: the user and the agents they own can no longer authenticate or issue anything (writes refused at once, reads within the token cache's 30 seconds); every credential of theirs is revoked or removed (tokens of every type, sessions, OAuth refresh tokens, unanswered authorization requests and codes, passkeys, signing keys, grants from or to them); their handles are released and held for 90 days (no user, organization or agent takes one until then, whatever its case); an isolate that cached a resolution of their repositories may serve it for up to 30 seconds. Then a job (its state in the directory, advanced by a Durable Object's alarm a bounded slice at a time; Proposed shares: 50 repositories, 50 account calls of 100 principals and 500 rows each, 500 stars, 25 feeds a run): their repositories go to repository deletion (one being transferred away waits for its transfer); every account recorded before the deletion began removes their memberships, team memberships and collaborator grants (an organization they solely own blocks the job, `blocked: sole_owner:<organization id>`, until an administrator makes someone its owner with `PUT /admin/organizations/{org}/owners/{username}`, which, like any promotion to owner, sets it going again at once, unless a run already under way saves its wait after that: it then tries again within the hour); their stars go; their feeds are retired; and once no repository is theirs but those whose deletion is done (one reopened by a restore holds it back), they are `deleted` (`step: done`). What they made in others' repositories stays (comments, reviews, commits, review requests, assignments), shown as `ghost`; a review request of theirs gives up its place once a new request would pass the 15. A failed run backs off from a minute to an hour; a cron trigger of its own (`4-59/5 * * * *`) re-arms a due job whose alarm was lost, one a run, in turn. `GET /healthz` reports `checks.deletions` as not ok, without failing the health check, while a job is blocked, one's last run failed, or one has been due and not run for an hour (Proposed). Audited `user.delete` (with how many principals it retires: the user and their agents) and `user.deleted`. A user may own any number of agents: the deletion's own record names only the user's handle, each agent's being held by its own reservation |
@@ -867,6 +1044,11 @@ A star is one directory row per user and repository. Starring needs
 needs `starring:read`. A repository's `stargazers_count` counts stars of
 enabled users. Deleting a repository deletes its stars. A listing leaves out
 repositories the caller can no longer read, so a page can be short.
+
+| What | Value |
+|---|---|
+| Listing's cursor | `next_cursor` names the last star the page read, shown or not, so a page can be short, even empty, and the listing still moves on. It is sealed with the deployment's webhook key (`WEBHOOKS_KEY`, or `WEBHOOKS_KEY_NEXT` while one is set; with no usable sealing key, a page with more after it answers 503 `keys_unavailable`), bound to the principal, the credential and `per_page`, and good for an hour; any other answers 422 `invalid_cursor`, as does one sealed with a key no longer in the keyring (in a rotation, wait an hour after setting `WEBHOOKS_KEY_NEXT` before it replaces `WEBHOOKS_KEY`, or listings in progress start again). At most 175 characters (the input takes 200) |
+| Cursors issued before they were sealed | A base64url `<time>:<repository id>` cursor still continues from that position in this release; the next release refuses it (remove `parseSeekCursor`'s use in `stars.list`) |
 
 ## Commit signing
 
@@ -1019,13 +1201,13 @@ A release is a row in the repository object (`/repos/{owner}/{repo}/releases`, M
 
 ### Release assets
 
-An asset is uploaded through a session of its own (`POST …/releases/{release_id}/assets/uploads`, MCP `create_release_asset_upload`): its parts go straight to R2 with `PUT <parts_url>/<n>` and the token that began it, each answering an etag the client keeps, and `…/complete` takes the list. Bytes never pass through MCP; an agent sends the parts over HTTP with its token. Uploading, completing, aborting and deleting take `contents:write`; reading takes `contents:read`, a draft's assets only with `contents:write`. Downloads go through the API (`GET /api/repos/{owner}/{repo}/releases/download/{tag}/{name}`), signed in like every request. On the site, a release's page links each asset to `/{owner}/{repo}/releases/download/{tag}/{name}`, which answers the same way with the browser's session and sends a signed-out browser to sign in first.
+An asset is uploaded through a session of its own (`POST …/releases/{release_id}/assets/uploads`, MCP `create_release_asset_upload`): its parts go straight to R2 with `PUT <parts_url>/<n>` and a token for the REST API (not one issued for the MCP server) of the principal and grant that began it, each answering an etag the client keeps, and `…/complete` takes the list. Bytes never pass through MCP: an agent that began the session over MCP sends the parts over HTTP with a REST API token under the same grant, and completes with the token that began it (MCP `complete_release_asset_upload`). Uploading, completing, aborting and deleting take `contents:write`; reading takes `contents:read`, a draft's assets only with `contents:write`. Downloads go through the API (`GET /api/repos/{owner}/{repo}/releases/download/{tag}/{name}`), signed in like every request. On the site, a release's page links each asset to `/{owner}/{repo}/releases/download/{tag}/{name}`, which answers the same way with the browser's session and sends a signed-out browser to sign in first.
 
 | What | Value |
 |---|---|
 | Assets | At most 100 a release (Proposed), listed only with their release. Names: 1 to 255 UTF-8 bytes in NFC, no slash, backslash, control or bidirectional formatting character, not `.` or `..`; two names that differ only in case are the same name. The declared content type is metadata only |
 | Size | Exact: each part's length is checked as it arrives, and the assembled size at completion. At most 2 GiB (`RELEASE_ASSET_MAX_BYTES`, never more than 2,000 parts), so on a default account (1 GiB) the quota stops an upload first |
-| Sessions | 20 open a repository, each 24 hours (Proposed). Only the principal that began one may use it, and only the token that began it may complete it (409 `wrong_token`). Parts are 16 MiB but the last (`GIT_UPLOAD_PART_BYTES`); sending a part again replaces it. A reload loses the etags, so the upload starts again. So does signing in again during an upload from the site, which makes a new session: completing answers 409 `wrong_token` |
+| Sessions | 20 open a repository, each 24 hours (Proposed). Only the principal that began one, under the delegation grant it began under (or none), may use it (404 `upload_not_found`), so an agent acting for a user and the user's own tokens or site session don't reach each other's sessions; of those, only the token that began it may complete it (409 `wrong_token`). Parts are 16 MiB but the last (`GIT_UPLOAD_PART_BYTES`); sending a part again replaces it. A reload loses the etags, so the upload starts again. So does signing in again during an upload from the site, which makes a new session: completing answers 409 `wrong_token`. The grant rule holds once every Worker and repository object runs this release; until then, callers of an earlier one are checked by principal alone (see [upgrading](upgrades.md)) |
 | Quota | Beginning reserves the whole size, held until the session ends or commits (its expiry plus an hour). Completing states the repository's total to the account and commits only if it fits: 403 `quota_exceeded` otherwise, and the object goes. `state: completing` means another request holds the completion or it is still being decided: complete it again. While the account can't be asked: 503 `quota_unavailable`, nothing decided |
 | Replacing and deleting | The old object is kept for 30 days and still counted, so replacing a 1 GiB asset needs 1 GiB free and holds 2 GiB for 30 days. Deleting a release keeps all its assets' objects the same way. After a restore, objects stay at least 30 days past it |
 | Early purge | A repository admin (`administration:write`, users only, no MCP tool) can purge what is retained (`POST …/releases/retained/purge`, 202). A restore can't bring those objects back: one to a state naming such an asset finds it missing (404 `asset_missing`), still counted until it's deleted and purged again. A download under way may fail when its object goes. `GET …/releases/retained` shows the count, the bytes and when the next one goes. A purge covers only what was retained before it: an asset replaced or deleted afterwards keeps its old object on the quota for 30 days again, until it is purged too |
@@ -1211,7 +1393,7 @@ Search's projections of issues, pull requests, labels and milestones are kept in
 | Search page | The web's `/search` (the header's box, for a signed-in viewer): `q`, `type=issues|repositories`, a scope beside the query (`scope=repo|org|user`, `scope_value`, added to the query as one quoted qualifier; a scope already in the query stays, and the two intersect), `per_page` (1-100), `page`, and for issues `sort`, `order`. A search with no scope in either asks for one and calls nothing; sending the form starts again at page 1. One API call a page view (each counts toward the 10 searches a minute); a page too large (`page_too_large`) is asked again at half its size, down to 1. Only the first 1,000 results are paged; "results may be missing" shows whenever the API says they may be (indexing off, or a repository not yet known whole). Body excerpts are plain text, 200 characters at most. The page, its data, redirects and errors are `Cache-Control: private, no-store` |
 | Read model status | `GET /admin/search/status` (instance administrators): the write protocol (the executor version served, the one the last `fyrden deploy` verified as served and recorded, the oldest admitted; `enforced` once writes outside the executor are refused, `compatibility` before; the restore floor), the latest recovery (its id, generation and stage), the restore token (`uninitialized` until the first handshake, `matched`, `intent`, or `mismatch`: the read model restored or changed since the last handshake; `POST /admin/read-model/handshake`, `fyrden read-model handshake`, refuses to replace an unknown one), both barriers and whether they agree, the admission row (the `stray` count from before, and the write sequence), live and expired leases with the earliest deadline, whether a coherent export can be made (not until a restore floor is recorded: `no_restore_floor`), and search's day, its spending of its allowance and of the repository index's with their limits, the size observed and the growth reserved since, the documents and repositories its full-text indexes count, the next due reconciliation, the parked one whose wait ends first (with why), a repository not known whole, the recovery generation, a repository hidden since a recovery and the purge next, searches' reads today with their limit, and the indexing generation with a repository known whole only at an older one (each source is certified alone: none listed does not mean a backfill reached every repository). A few singleton rows, one row each through the due, retry, uncovered, hidden, purge and indexing-generation indexes, and the shard's leases (few: expired ones are reaped every five minutes). `/healthz` names the protocol served (`readModel.protocol`), even when its checks are rate limited; a deploy that cannot read it records nothing and says so |
 | Failed events | An envelope of events the consumer gives up on (after 10 tries) is stored from the events dead-letter queue before its dead letter is acknowledged: a repository's asks for its search projections to be reconciled (none for a deleted repository, whose record alone is kept); an account's waits for an operator to replay it (see Replaying failed events); one that cannot be read is kept with why. A malformed one keeps the source it names (fenced and purged as any other) and says what was wrong by kind only (never text from the envelope; its events are validated one at a time, stopping at the first invalid one, and more than 1,000, past what any envelope carries, not at all); one JSON cannot hold is recorded without its body, as is one over 1.9 MB as JSON, nested more than 64 levels deep, or taking more than 1.9 million reads to measure (a part shared many times over); one reading fails on in any other way is kept as unreadable, with no source. Envelopes are kept 14 days, the record of each failure after that (Proposed); a deleted repository's go with its cleanups. A dead letter that cannot be stored either (the org database refusing it through 10 more tries) is lost with no record: a repository's lost events are then found only by its next reconciliation; watch the `events.failed` metric and the queue's backlog, and reconcile the affected repositories |
-| Replaying failed events | An instance administrator replays an account's failed envelope with `POST /api/admin/events/failed/{id}/replay` (Fyrden's; `id` the record's, the dead letter's message id: those waiting are listed by `npx wrangler d1 execute fyrden-org --remote --command "SELECT id, source_id, types, at FROM events_failed WHERE kind = 'account' AND requeued_at IS NULL AND envelope IS NOT NULL"`, run in `apps/api`). The request does no more than one read-model batch under admission, reading the record and claiming it (`requeued_at`, org migration 0031) when it can be replayed, and one send putting the kept envelope back on the events queue as it was. The events consumer then applies it as any envelope, within its own budgets: members who lost access have those repositories purged from their feeds, up to when access was lost, so activity after a later re-grant stays. Its effects carry their events' ids, so applying it again journals nothing it journaled before, and a feed applies a purge once. A record is replayed once (409 `already_replayed` after, for a replay that raced it too); one that fails again goes to the dead-letter queue as any envelope does, a record of its own, replayed in turn. Refused: a repository's envelope, whose failure asked for its repository's search repair, and one that could not be read (409 `not_replayable`); one kept its 14 days, dropped or not (410 `envelope_expired`); one stored without its envelope (410 `envelope_not_kept`); one naming an event whose payload was stored apart (an event over 96 KiB) and is 6 days old or more (410 `payload_expired`: the account keeps a stored payload 7 days after sending its event, and the purge needs it; 1 day kept for the queue's wait and retries, Proposed); and, nothing decided, every replay while the read model is paused, recovering or under maintenance (503 `read_model_maintenance`), so no absence seen then is kept as the request's answer. A send the queue refuses gives the claim back (503 `requeue_failed`; the same request can be sent again); if giving it back fails too (the read model paused between), the record stays claimed with nothing sent and the request fails: once no replayed envelope of it arrived, clear it with `npx wrangler d1 execute fyrden-org --remote --command "UPDATE events_failed SET requeued_at = NULL WHERE id = '<id>'"` and replay it again |
+| Replaying failed events | An instance administrator replays an account's failed envelope with `POST /api/admin/events/failed/{id}/replay` (Fyrden's; `id` the record's, the dead letter's message id: those waiting are listed by `npx wrangler d1 execute fyrden-org --remote --command "SELECT id, source_id, types, at FROM events_failed WHERE kind = 'account' AND requeued_at IS NULL AND envelope IS NOT NULL"`, run in `apps/api`). The request does one read-model batch under admission, reading the record and claiming it (`replay_claim`, a token of the request's own, and `replay_claimed_at`, org migration 0032) when it can be replayed, one send putting the kept envelope back on the events queue as it was, and one write recording the send (`requeued_at`, org migration 0031) under its claim. The events consumer then applies it as any envelope, within its own budgets: members who lost access have those repositories purged from their feeds, up to when access was lost, so activity after a later re-grant stays. Its effects carry their events' ids, so applying it again journals nothing it journaled before while those are still journaled, and a feed applies a purge once. A record is replayed once its send is recorded (409 `already_replayed` after); while another replay holds its claim, a replay is refused (409 `replay_pending`, with `retry_at`; its Idempotency-Key kept free) for the claim's lease of 1 minute (Proposed) from when that replay began (before its claim was admitted, so a slow admission or send can see the claim taken again while it still runs), after which the claim is taken again: a replay that stopped between claiming and sending, or whose send the queue took but whose record failed, is replayed again then, sending the envelope once more each time (again if its record fails again); while its Idempotency-Key is kept (24 hours) the same key answers its first 200 again without sending, so a deliberate resend in that time uses a new key. A resend journals nothing more while the first send's effects are journaled (pruned from 7 days after delivery); once they are pruned it can journal and deliver them again, purging feeds up to when access was lost once more. A replay holding a claim taken over writes nothing back. one that fails again goes to the dead-letter queue as any envelope does, a record of its own, replayed in turn. Refused: a repository's envelope, whose failure asked for its repository's search repair, and one that could not be read (409 `not_replayable`); one kept its 14 days, dropped or not (410 `envelope_expired`); one stored without its envelope (410 `envelope_not_kept`); one naming an event whose payload was stored apart (an event over 96 KiB) and is 6 days old or more (410 `payload_expired`: the account keeps a stored payload 7 days after sending its event, and the purge needs it; 1 day kept for the queue's wait and retries, Proposed); and, nothing decided, every replay while the read model is paused, recovering or under maintenance (503 `read_model_maintenance`), so no absence seen then is kept as the request's answer. A send the queue refuses gives the claim back (503 `requeue_failed`; the same request can be sent again, refused with `replay_pending` until the claim lapses if giving it back failed too). A send the queue took is answered as replayed even if its record fails (the read model paused between): its claim lapses and a later replay sends it again. A request stopped outright keeps its Idempotency-Key running, then of unknown outcome (409 `idempotent_outcome_unknown`): replay with a new key once its claim lapsed. A record marked by a replay before org migration 0032 (`requeued_at` set, no `replay_claim`) stays replayed: it cannot be told from one whose send the queue took, and the read model refuses a write outside its executor's admission (`read_model_admission_required`), so it is not cleared by hand |
 
 ## GitHub CLI
 
@@ -1365,7 +1547,7 @@ Setting runners up, and what they may run, is in [self-hosted runners](../ci/run
 | Trigger events retried | A push, pull request, schedule or dispatch whose decision fails is tried again after 5 seconds, doubling to 15 minutes. A failure that repeats whatever is retried (a pack that cannot be decoded, say) gives the event up after 20 (`evaluation_failed`); any failure, a temporary one too (storage or a run object that cannot be reached), after 100 tries in all, about a day (`retries_exhausted`). An event that allocated a run whose start is not confirmed is never given up, since the run may exist: past 100 tries it is tried every 6 hours. A run whose start is first recorded only after nothing roots its commit any more (no ref names the object the trigger read it from, the commit or an annotated tag, and no reflog entry within the 90-day retention does) is dropped as `commit_unreachable`, never recorded or started, as garbage collection may be removing the commit; a dispatch answers 409 `commit_unreachable`. A run already recorded is never dropped so. A wait for the isolate's memory, or for an earlier schedule refresh, counts no try. A schedule refresh given up either way is applied by the next refresh first, with its own pusher as the actor of the files it changed, at most 8 a slice; one whose commit still cannot be read then is dropped (`ci.schedule_refresh_dropped`), and its files go to the next pusher who changes them. Until then it is kept past the 7 days decided events are kept (all Proposed) |
 | Upgrade from runs without origin metadata | RunDO v6 and directory migration 0053 fail closed: earlier runs have unknown origin (`trust=untrusted`, `fork=1`), and earlier pending jobs and offers have no repository binding. They are not backfilled or made eligible from repository visibility. Already delivered tasks can heartbeat and finish. Unclaimed jobs cancel at the existing 24-hour deadline for each queued job instance; an assigned task whose answer was lost normally fails after ten minutes without a heartbeat (or an earlier job timeout). Normal task-end and dispatch cleanup revoke tokens and withdraw pending rows. Later dependent jobs have their own queue deadlines, so this is not a 24-hour bound on the whole workflow. Rerunning an old run retains its unknown origin; create a fresh run through a validated event or manual dispatch to recover. Tested locally with migration defaults, pending-row withdrawal, delivered-task completion, dependent jobs and reruns; no deployed upgrade measurement |
 | Registration tokens | `POST /orgs/{org}/actions/runners/registration-token` (organization owners; `self_hosted_runners:write`), shown once. Each registers one runner and expires after an hour (Proposed; GitHub's tokens also last an hour but register any number of runners). A Register whose answer is lost spends its token: the runner it created never declares, shows in `GET /orgs/{org}/actions/runners` without a declared time, and an owner deletes it and mints another token. `DELETE` on the same path (owners; GitHub has none) cancels every unused token of the organization |
-| Which jobs a runner takes | By default every private and internal repository of the organization, no public repository and no fork pull request (`pull_request` or `pull_request_target` from another repository), as a GitHub runner group's default (verified: https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/manage-access). Owners change it per runner (an agent acting for one may only read runners, with `self_hosted_runners:read`), on the registration token or with `PATCH /orgs/{org}/actions/runners/{runner_id}/access`: `repository_access` (`all` or `selected`, 100 repositories at most, Proposed), `allows_public`, and `allows_forks`, which only an ephemeral runner may have (GitHub has no such switch). A fork of a public repository needs both. The server decides, at the claim and whenever it offers a job again; labels only narrow. A narrowing counts from the next claim or re-offer check: an assignment that passed it, or a running job, goes on (to end it, force-cancel its run or stop the machine). After a widening, a job that waited because no runner could take it is checked again within 5 minutes, and offered once it can be reserved (see CI capacity). A transferred repository leaves every runner's list and every unused token's. Changes are in the audit log |
+| Which jobs a runner takes | By default every private and internal repository of the organization, no public repository and no fork pull request (`pull_request` or `pull_request_target` from another repository), as a GitHub runner group's default (verified: https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/manage-access). Owners change it per runner (an agent acting for one may only read runners, with `self_hosted_runners:read`), on the registration token or with `PATCH /orgs/{org}/actions/runners/{runner_id}/access`: `repository_access` (`all` or `selected`, 100 repositories at most, Proposed), `allows_public`, and `allows_forks`, which only an ephemeral runner may have (GitHub has no such switch). A fork of a public repository needs both. The server decides, at the claim and whenever it offers a job again; labels only narrow. A narrowing counts from the next claim or re-offer check: an assignment that passed it, or a running job, goes on (to end it, force-cancel its run or stop the machine). A job that waited because no runner could take it is checked again when a runner that may take it registers or is given wider access: the registration or change wakes up to 8 of the account's waiting runs it may take (from the 64 that have waited longest, or, for repositories added to a runner's list, from the 8 of each that have waited longest, fork and other runs apart; all Proposed), and any other is checked within 5 minutes, at its run's dispatch resync, which stays the recovery for a wake that fails or a repository that moved. Either way it is offered once it can be reserved (see CI capacity). A waiting run is one row of the directory (`ci_waiting_runs`, migration 0063), written when it starts waiting and deleted when it stops: about 6 D1 rows written per wait, its two index entries included (estimated, unmeasured). Only a runner opted in to public or fork jobs wakes runs: registering any other reads nothing more. A transferred repository leaves every runner's list and every unused token's. Changes are in the audit log |
 | An ephemeral runner's one job | Counted when the directory records the assignment, whichever answers arrive: a runner whose recorded job is then refused or cancelled gets no other. It is one job for a registration, not for a machine, which the server cannot see: register a fresh machine each time |
 | An assignment that could not be recorded | When a run assigns a job and then fails before it learns whether the directory recorded it (the directory does not answer, say), the runner is told to ask again and the run settles the job 30 s (Proposed) after the first such failure, by what the directory then says: never recorded, the offer is given up, so no write still on its way can record it, and the job is queued again, keeping its queue deadline; recorded, the job, its token and an ephemeral runner's one job are left alone, and the job ends at its heartbeat deadline if no runner reports it. It never fails a job. A failed delivery of the same assignment is settled as one (see Delivery failures), with its own error. While the directory cannot be reached this is tried again as there, and is logged as there (`failed delivery`). An assignment that succeeds writes nothing for it. A call of the run that fails (its object was reset meanwhile, say) is reported to it once, unless the object is overloaded, and is settled the same way, at the cost of that one object request; a job whose failure the run neither stored itself nor was told of is left to its heartbeat deadline |
 | Runner credentials | Returned once to the runner at registration and kept only as a hash. `DELETE /orgs/{org}/actions/runners/{runner_id}` revokes one; the runner's next call answers `unauthenticated`, and an idle runner stops. A runner retries a running job's refused reports without stopping the job (verified by source inspection: https://gitea.com/gitea/runner/src/tag/v6.0.0/internal/pkg/report/reporter.go, the same at v5.4.1), so force-cancel its run and see that it stopped first, or stop the machine. Once reports cease, the server finalizes the job under its heartbeat, timeout or cancellation deadline; work on the machine may continue |
@@ -1444,7 +1626,7 @@ Every queued job reserves before its run offers it to runners, so a job that can
 
 | What | Value |
 |---|---|
-| CI minutes (both plans) | A job reserves its timeout in minutes from its repository's account, per UTC month: at most `QUOTA_CI_MINUTES` an account and `QUOTA_CI_AGENT_MINUTES` an agent in it (Free 2,000 and 500, Proposed; Paid uncapped, still recorded). A job is charged the minutes it ran, rounded up, once it ends; one never assigned is charged nothing. A job whose timeout is more than the account's or the agent's whole month fails at once with `ci_too_large`. The reservation stays with the account it was made for: a job not yet assigned whose repository moves is reserved again under the new owner |
+| CI minutes (both plans) | A job reserves its timeout in minutes from its repository's account, per UTC month: at most `QUOTA_CI_MINUTES` an account and `QUOTA_CI_AGENT_MINUTES` an agent in it (Free 2,000 and 500, Proposed; Paid uncapped, still recorded). An agent's share counts the jobs of the attempts it started, with its own token or for a user under a grant: a push (to a fork's pull request branch too), a pull request change or a `workflow_dispatch` it made, a re-run it asked for. Under a grant the run still acts as the user (`github.actor`), and `github.triggering_actor` names the agent. A re-run counts whoever asked for it, not the first attempt's agent. A schedule's runs count no agent. A first attempt that code from before this behaviour created under a grant counts none. A job is charged the minutes it ran, rounded up, once it ends; one never assigned is charged nothing. A job whose timeout is more than the account's or the agent's whole month fails at once with `ci_too_large`. The reservation stays with the account it was made for: a job not yet assigned whose repository moves is reserved again under the new owner |
 | Daily allowance (Free) | A directory ledger by UTC day (D1's clock), in Workers Free's daily resources plus Worker requests (100,000) and R2 Class B reads (a 31st of 10,000,000 a month). CI's share unless `FYRDEN_CI_DAILY` sets it: 15,000 Worker requests, 15,000 Durable Object requests, 20,312,500 ms of Durable Object duration, 10,000 Durable Object rows written, a tenth of Free's limit in the others (Proposed). Never more than Free's limit less the fleet's reservation (below), log pages' allowance (8,000 R2 Class B operations, and as many D1 rows read and written), artifacts' pools (see CI artifacts), live hints' and watched activity's, whatever is set; `fyrden deploy` refuses a `--ci-daily` above that, and a fleet that leaves less than nothing |
 | A job's price (Free) | Charged on every UTC day its timeout may span, before it is offered: per minute of its timeout 45 Worker requests, 45 Durable Object requests, 60,000 ms of duration, 10 rows written and 100 read; and once 4 Durable Object requests, 20 of their rows written, 90 D1 rows written and 300 read (Proposed). Once it ends, the per-minute part is refunded down to the minutes it ran in each day; the rest is kept. A 180-minute job costs 8,100 Worker requests, so CI's default share runs about one such job a day at its full timeout (most jobs end sooner and are refunded) |
 | Longest job (Free) | `min(timeout-minutes, FYRDEN_CI_MAX_JOB_MINUTES)`, 180 unless set (the runner's own default, Proposed). The runner receives the clamped timeout and the run enforces it. A job whose price is more than a day's allowance in any resource fails at once with `ci_too_large` |

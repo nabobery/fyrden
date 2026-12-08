@@ -2,9 +2,20 @@
 // Workers under one wrangler dev. Every page it visits is checked with axe
 // for WCAG 2.x A and AA. Needs `pnpm --filter @fyrden/web build` first
 // (turbo does it).
-import { type Page, type Route, expect as see } from "@playwright/test";
+import type { Page, Route } from "@playwright/test";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { accessible as axe, reload, startWebStack, visit, type WebStack } from "./web-stack.js";
+import {
+  accessible as axe,
+  holdRoute,
+  reload,
+  route,
+  see,
+  startWebStack,
+  statusOf,
+  unroute,
+  visit,
+  type WebStack,
+} from "./web-stack.js";
 
 let stack: WebStack;
 let page: Page;
@@ -14,27 +25,10 @@ const HOSTILE = "<img src=x onerror=window.pwned=1> crash";
 
 const accessible = (what: string) => axe(page, what);
 
-async function rest<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const res = await fetch(`${stack.origin}/api${path}`, {
-    method,
-    headers: {
-      Authorization: `Bearer ${stack.token}`,
-      ...(body !== undefined && {
-        "Content-Type": "application/json",
-        "Idempotency-Key": crypto.randomUUID(),
-      }),
-    },
-    ...(body !== undefined && { body: JSON.stringify(body) }),
-  });
-  const text = await res.text();
-  expect(res.ok, `${method} ${path}: ${text}`).toBe(true);
-  return (text ? JSON.parse(text) : undefined) as T;
-}
-
 beforeAll(async () => {
   stack = await startWebStack(handle);
   page = stack.page;
-  await rest("POST", "/user/repos", { name });
+  await stack.rest("POST", "/user/repos", { name });
 }, 180_000);
 
 afterAll(async () => {
@@ -61,14 +55,14 @@ describe("issues in the web UI", () => {
   it("comments, edits the description, and keeps an edit refused as stale", async () => {
     await page.getByLabel("Comment (Markdown)", { exact: true }).fill("First comment");
     await page.getByRole("button", { name: "Comment", exact: true }).click();
-    await see(page.getByRole("status")).toHaveText("Comment added.");
+    await see(statusOf(page)).toHaveText("Comment added.");
     await see(page.locator(".timeline .markdown").getByText("First comment")).toBeVisible();
     await page.getByText("Edit title and description").click();
-    await rest("PATCH", `/repos/${handle}/${name}/issues/1`, { body: "changed elsewhere" });
+    await stack.rest("PATCH", `/repos/${handle}/${name}/issues/1`, { body: "changed elsewhere" });
     await page.getByLabel("Description (Markdown)").fill("my edit");
     await page.locator("#comment-body").fill("Second comment");
     await page.getByRole("button", { name: "Comment", exact: true }).click();
-    await see(page.getByRole("status")).toHaveText("Comment added.");
+    await see(statusOf(page)).toHaveText("Comment added.");
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await see(page.getByRole("alert")).toContainText("Someone changed it");
     await see(page.getByLabel("Description (Markdown)")).toHaveValue("my edit");
@@ -78,27 +72,26 @@ describe("issues in the web UI", () => {
     await page.getByText("Edit title and description").click();
     await page.getByLabel("Description (Markdown)").fill("my edit");
     await page.getByRole("button", { name: "Save", exact: true }).click();
-    await see(page.getByRole("status")).toHaveText("Saved.");
+    await see(statusOf(page)).toHaveText("Saved.");
     await see(page.locator(".markdown").first()).toHaveText("my edit");
   });
 
   it("keeps each comment's editor to the version it opened at when another comment is saved", async () => {
-    const [first, second] = await rest<{ id: number }[]>(
-      "GET",
-      `/repos/${handle}/${name}/issues/1/comments`,
-    ).then((page) => (page as unknown as { comments: { id: number }[] }).comments);
+    const [first, second] = await stack
+      .rest<{ id: number }[]>("GET", `/repos/${handle}/${name}/issues/1/comments`)
+      .then((page) => (page as unknown as { comments: { id: number }[] }).comments);
     if (!first || !second) throw new Error("two comments expected");
     const secondItem = page.locator(`#comment-${second.id}`);
     await secondItem.getByText("Edit or delete").click();
     await secondItem.locator("textarea").fill("my edit of the second");
-    await rest("PATCH", `/repos/${handle}/${name}/issues/comments/${second.id}`, {
+    await stack.rest("PATCH", `/repos/${handle}/${name}/issues/comments/${second.id}`, {
       body: "second, changed elsewhere",
     });
     const firstItem = page.locator(`#comment-${first.id}`);
     await firstItem.getByText("Edit or delete").click();
     await firstItem.locator("textarea").fill("first, edited here");
     await firstItem.getByRole("button", { name: "Save comment" }).click();
-    await see(page.getByRole("status")).toHaveText("Comment saved.");
+    await see(statusOf(page)).toHaveText("Comment saved.");
     await secondItem.getByRole("button", { name: "Save comment" }).click();
     await see(page.getByRole("alert")).toContainText("Someone changed it");
   });
@@ -129,21 +122,23 @@ describe("issues in the web UI", () => {
     await accessible("closed issues");
     await page.getByRole("link", { name: /crash/ }).click();
     await page.getByRole("button", { name: "Reopen issue" }).click();
-    await see(page.getByRole("status")).toHaveText("Reopened.");
+    await see(statusOf(page)).toHaveText("Reopened.");
     // Reopening moved the issue's version: an edit started once the reopened issue is shown is
     // made from the new one.
     await see(page.getByRole("button", { name: "Close issue" })).toBeVisible();
     await page.getByText("Edit title and description").click();
     await page.getByLabel("Description (Markdown)").fill("edited after reopening");
     await page.getByRole("button", { name: "Save", exact: true }).click();
-    await see(page.getByRole("status")).toHaveText("Saved.");
+    await see(statusOf(page)).toHaveText("Saved.");
     expect(stack.refused).toEqual([]);
   });
 
   it("refuses an untouched editor sent twice against a changed issue, both times", async () => {
     await visit(page, `${stack.origin}/${handle}/${name}/issues/1`);
     await page.getByText("Edit title and description").click();
-    await rest("PATCH", `/repos/${handle}/${name}/issues/1`, { body: "changed elsewhere again" });
+    await stack.rest("PATCH", `/repos/${handle}/${name}/issues/1`, {
+      body: "changed elsewhere again",
+    });
     for (let i = 0; i < 2; i++) {
       // Each send answered before the next (the alert of the first must not stand for the second).
       await Promise.all([
@@ -162,29 +157,22 @@ describe("issues in the web UI", () => {
     await page.getByText("Edit title and description").click();
     await page.getByLabel("Description (Markdown)").fill("saved here");
     await page.getByRole("button", { name: "Save", exact: true }).click();
-    await see(page.getByRole("status")).toHaveText("Saved.");
+    await see(statusOf(page)).toHaveText("Saved.");
     await page.getByRole("button", { name: "Close issue" }).click();
-    await see(page.getByRole("status")).toHaveText("Closed.");
+    await see(statusOf(page)).toHaveText("Closed.");
     await page.getByRole("button", { name: "Reopen issue" }).click();
-    await see(page.getByRole("status")).toHaveText("Reopened.");
+    await see(statusOf(page)).toHaveText("Reopened.");
     // The answer can show while the page is still read again: written before the reopened issue
     // is shown, an edit is from the closed one's version (and refused). Written once it is.
     await see(page.getByRole("button", { name: "Close issue" })).toBeVisible();
     await page.getByLabel("Description (Markdown)").fill("edited after my own changes");
     await page.getByRole("button", { name: "Save", exact: true }).click();
-    await see(page.getByRole("status")).toHaveText("Saved.");
+    await see(statusOf(page)).toHaveText("Saved.");
   });
 
   /**
    * Sends a form post to `at` (what `send` does, once) and returns once the
    * browser is holding it; the function returned lets it go to the server.
-   *
-   * Its route stays on the page, passing everything else on. Taking off a
-   * page's last route turns the browser's interception off, and Chromium 153
-   * (Playwright 1.63.0's) drops a request it has intercepted but not reported
-   * yet when that happens: never sent, answered or failed (measured; `Detach`
-   * and `CompleteNotifyingClient` in its devtools_url_loader_interceptor.cc).
-   * That could be the post or, once it is let go, the page's reload after it.
    */
   async function holdPost(
     send: () => Promise<void>,
@@ -192,16 +180,17 @@ describe("issues in the web UI", () => {
     on: Page = page,
   ): Promise<() => Promise<void>> {
     const target = `/${handle}/${name}/${at}`;
-    let arrive = (_: Route) => {};
-    const arrived = new Promise<Route>((done) => {
-      arrive = done;
-    });
+    let post: Route | undefined;
+    const arrived = Promise.withResolvers<Route>();
     let taken = false;
-    await on.route(`**${target}*`, (route) => {
-      if (taken || route.request().method() !== "POST") return route.fallback();
+    const pattern = `**${target}*`;
+    const handler = (held: Route) => {
+      if (taken || held.request().method() !== "POST") return held.fallback();
       taken = true;
-      arrive(route);
-    });
+      post = held;
+      arrived.resolve(held);
+    };
+    await route(on, pattern, handler);
     try {
       // The browser's report of it: its timeout fails a post that is never sent.
       const sent = on.waitForRequest((r) => r.method() === "POST" && r.url().includes(target));
@@ -209,10 +198,18 @@ describe("issues in the web UI", () => {
     } catch (error) {
       // A later test's post is not this one's to hold.
       taken = true;
+      await unroute(on, pattern, handler);
+      await post?.abort().catch(() => undefined);
       throw error;
     }
-    const route = await arrived;
-    return () => route.continue();
+    const caught = await arrived.promise;
+    return async () => {
+      try {
+        await caught.continue();
+      } finally {
+        await unroute(on, pattern, handler);
+      }
+    };
   }
 
   it("keeps what is written while a save or a comment is answered", async () => {
@@ -224,7 +221,7 @@ describe("issues in the web UI", () => {
     );
     await page.getByLabel("Description (Markdown)").fill("sent text, and more written meanwhile");
     await release();
-    await see(page.getByRole("status")).toHaveText("Saved.");
+    await see(statusOf(page)).toHaveText("Saved.");
     await see(page.getByLabel("Description (Markdown)")).toHaveValue(
       "sent text, and more written meanwhile",
     );
@@ -234,7 +231,7 @@ describe("issues in the web UI", () => {
     );
     await page.locator("#comment-body").fill("the next comment, unsent");
     await release();
-    await see(page.getByRole("status")).toHaveText("Comment added.");
+    await see(statusOf(page)).toHaveText("Comment added.");
     await see(page.locator("#comment-body")).toHaveValue("the next comment, unsent");
   });
 
@@ -247,11 +244,11 @@ describe("issues in the web UI", () => {
     await reactions.getByText("Add a reaction").click();
     await accessible("reaction picker");
     await reactions.getByRole("button", { name: "Heart" }).click();
-    await see(page.getByRole("status")).toHaveText("Reaction added.");
+    await see(statusOf(page)).toHaveText("Reaction added.");
     const heart = reactions.getByRole("button", { name: "Heart 1" });
     await see(heart).toHaveAttribute("aria-pressed", "true");
     await heart.click();
-    await see(page.getByRole("status")).toHaveText("Reaction taken back.");
+    await see(statusOf(page)).toHaveText("Reaction taken back.");
     await see(reactions.getByRole("button", { name: /^Heart \d/ })).toHaveCount(0);
     const first = page.locator(".timeline li").first();
     await first.getByText("Add a reaction").click();
@@ -261,7 +258,7 @@ describe("issues in the web UI", () => {
       "true",
     );
     await see(reactions.getByRole("button", { name: /^Rocket \d/ })).toHaveCount(0);
-    const issue = await rest<{ reactions: { total_count: number } }>(
+    const issue = await stack.rest<{ reactions: { total_count: number } }>(
       "GET",
       `/repos/${handle}/${name}/issues/1`,
     );
@@ -281,18 +278,22 @@ describe("issues in the web UI", () => {
     const counted = reactions.getByRole("button", { name: "Thumbs up 1" });
     await see(counted).toBeFocused();
     await page.keyboard.press("Enter");
-    await see(page.getByRole("status")).toHaveText("Reaction taken back.");
+    await see(statusOf(page)).toHaveText("Reaction taken back.");
     await see(reactions.getByRole("button", { name: "Thumbs up", exact: true })).toBeFocused();
   });
 
   it("keeps an edit whose comment leaves the page, and resumes it when it comes back", async () => {
     const big = "€".repeat(65_536);
-    const { number } = await rest<{ number: number }>("POST", `/repos/${handle}/${name}/issues`, {
-      title: "Long conversation",
-    });
+    const { number } = await stack.rest<{ number: number }>(
+      "POST",
+      `/repos/${handle}/${name}/issues`,
+      {
+        title: "Long conversation",
+      },
+    );
     const path = `/repos/${handle}/${name}/issues`;
-    await rest("POST", `${path}/${number}/comments`, { body: big });
-    const second = await rest<{ id: number }>("POST", `${path}/${number}/comments`, {
+    await stack.rest("POST", `${path}/${number}/comments`, { body: big });
+    const second = await stack.rest<{ id: number }>("POST", `${path}/${number}/comments`, {
       body: "second",
     });
     await visit(page, `${stack.origin}/${handle}/${name}/issues/${number}`);
@@ -300,7 +301,7 @@ describe("issues in the web UI", () => {
     await item.getByText("Edit or delete").click();
     await item.getByLabel("Comment (Markdown)").fill("my unsent edit");
     // It grows past the page's budget elsewhere; a comment sent here reads the page again.
-    await rest("PATCH", `${path}/comments/${second.id}`, { body: big });
+    await stack.rest("PATCH", `${path}/comments/${second.id}`, { body: big });
     const comment = async (text: string) => {
       await page.locator("#comment-body").fill(text);
       await page.getByRole("button", { name: "Comment", exact: true }).click();
@@ -316,7 +317,7 @@ describe("issues in the web UI", () => {
       "my unsent edit",
     );
     // Back on the page, its editor resumes from it and from the version it was written at.
-    await rest("PATCH", `${path}/comments/${second.id}`, { body: "short again" });
+    await stack.rest("PATCH", `${path}/comments/${second.id}`, { body: "short again" });
     await comment("a third comment");
     await see(page.getByLabel("Your edit of a comment", { exact: true })).toHaveCount(0);
     await see(item.getByLabel("Comment (Markdown)")).toHaveValue("my unsent edit");
@@ -328,12 +329,14 @@ describe("issues in the web UI", () => {
   it("resumes text written during its own save from the version that save made", async () => {
     const big = "€".repeat(65_536);
     const path = `/repos/${handle}/${name}/issues`;
-    const { number } = await rest<{ number: number }>("POST", path, { title: "Saved meanwhile" });
-    await rest("POST", `${path}/${number}/comments`, { body: big });
-    const filler = await rest<{ id: number }>("POST", `${path}/${number}/comments`, {
+    const { number } = await stack.rest<{ number: number }>("POST", path, {
+      title: "Saved meanwhile",
+    });
+    await stack.rest("POST", `${path}/${number}/comments`, { body: big });
+    const filler = await stack.rest<{ id: number }>("POST", `${path}/${number}/comments`, {
       body: "filler",
     });
-    const mine = await rest<{ id: number }>("POST", `${path}/${number}/comments`, {
+    const mine = await stack.rest<{ id: number }>("POST", `${path}/${number}/comments`, {
       body: "mine",
     });
     await visit(page, `${stack.origin}/${handle}/${name}/issues/${number}`);
@@ -347,7 +350,7 @@ describe("issues in the web UI", () => {
     );
     await editor.fill("saved, and more written meanwhile");
     await release();
-    await see(page.getByRole("status")).toHaveText("Comment saved.");
+    await see(statusOf(page)).toHaveText("Comment saved.");
     const comment = async (text: string) => {
       await page.locator("#comment-body").fill(text);
       await page.getByRole("button", { name: "Comment", exact: true }).click();
@@ -355,19 +358,19 @@ describe("issues in the web UI", () => {
     };
     // An earlier comment grows past the page's budget and shrinks again: this one goes and
     // comes back, from the version its own save made (not refused as stale).
-    await rest("PATCH", `${path}/comments/${filler.id}`, { body: big });
+    await stack.rest("PATCH", `${path}/comments/${filler.id}`, { body: big });
     await comment("one");
     await see(page.getByLabel("Your edit of a comment", { exact: true })).toHaveValue(
       "saved, and more written meanwhile",
     );
-    await rest("PATCH", `${path}/comments/${filler.id}`, { body: "filler" });
+    await stack.rest("PATCH", `${path}/comments/${filler.id}`, { body: "filler" });
     await comment("two");
     await see(editor).toHaveValue("saved, and more written meanwhile");
     await item.getByRole("button", { name: "Save comment" }).click();
-    await see(page.getByRole("status")).toHaveText("Comment saved.");
+    await see(statusOf(page)).toHaveText("Comment saved.");
     await editor.fill("never sent");
     await item.getByRole("button", { name: "Delete comment" }).click();
-    await see(page.getByRole("status")).toHaveText("Comment deleted.");
+    await see(statusOf(page)).toHaveText("Comment deleted.");
     await see(item).toHaveCount(0);
     await see(page.getByRole("heading", { name: "Your unsent text" })).toHaveCount(0);
   });
@@ -375,12 +378,14 @@ describe("issues in the web UI", () => {
   it("keeps what was sent when the page is left before its answer", async () => {
     const big = "€".repeat(65_536);
     const path = `/repos/${handle}/${name}/issues`;
-    const { number } = await rest<{ number: number }>("POST", path, { title: "Left meanwhile" });
-    await rest("POST", `${path}/${number}/comments`, { body: big });
-    const mine = await rest<{ id: number }>("POST", `${path}/${number}/comments`, {
+    const { number } = await stack.rest<{ number: number }>("POST", path, {
+      title: "Left meanwhile",
+    });
+    await stack.rest("POST", `${path}/${number}/comments`, { body: big });
+    const mine = await stack.rest<{ id: number }>("POST", `${path}/${number}/comments`, {
       body: "mine",
     });
-    await rest("POST", `${path}/${number}/comments`, { body: big });
+    await stack.rest("POST", `${path}/${number}/comments`, { body: big });
     await visit(page, `${stack.origin}/${handle}/${name}/issues/${number}`);
     const item = page.locator(`#comment-${mine.id}`);
     await item.getByText("Edit or delete").click();
@@ -401,26 +406,24 @@ describe("issues in the web UI", () => {
   });
 
   it("keeps a reader's unsent text to copy once the conversation is locked", async () => {
-    const reader = await rest<{ id: string }>("POST", "/admin/users", { handle: "bo" });
-    const { token } = await rest<{ token: string }>("POST", `/admin/users/${reader.id}/tokens`, {
-      type: "pat",
-      scopes: [],
-      expires_in_days: 1,
-    });
-    await rest("PUT", `/repos/${handle}/${name}/collaborators/bo`, { permission: "pull" });
-    const browser = page.context().browser();
-    if (!browser) throw new Error("no browser");
-    const theirs = await (await browser.newContext()).newPage();
+    const reader = await stack.rest<{ id: string }>("POST", "/admin/users", { handle: "bo" });
+    const { token } = await stack.rest<{ token: string }>(
+      "POST",
+      `/admin/users/${reader.id}/tokens`,
+      {
+        type: "pat",
+        scopes: [],
+        expires_in_days: 1,
+      },
+    );
+    await stack.rest("PUT", `/repos/${handle}/${name}/collaborators/bo`, { permission: "pull" });
+    const { page: theirs, close } = await stack.signedIn(token);
     try {
-      await theirs.goto(`${stack.origin}/auth/sign-in?return_to=%2F`);
-      await theirs.getByLabel(/personal access token/i).fill(token);
-      await theirs.getByRole("button", { name: "Sign in with the token" }).click();
-      await theirs.getByRole("button", { name: "Not now" }).click();
       const issuePage = `${stack.origin}/${handle}/${name}/issues/1`;
       await visit(theirs, issuePage);
       await theirs.locator("#comment-body").fill("bo's comment");
       await theirs.getByRole("button", { name: "Comment", exact: true }).click();
-      await see(theirs.getByRole("status")).toHaveText("Comment added.");
+      await see(statusOf(theirs)).toHaveText("Comment added.");
       const mine = theirs.locator(".timeline li", { hasText: "bo's comment" });
       const unsent = (label: string) => theirs.getByLabel(label, { exact: true });
       // A new comment written, unsent; an edit sent and held, more written meanwhile, while ada
@@ -435,7 +438,7 @@ describe("issues in the web UI", () => {
         theirs,
       );
       await mine.getByLabel("Comment (Markdown)").fill("bo's edit, and more written meanwhile");
-      await rest("PUT", `/repos/${handle}/${name}/issues/1/lock`, {});
+      await stack.rest("PUT", `/repos/${handle}/${name}/issues/1/lock`, {});
       await release();
       await see(theirs.getByRole("alert")).toBeVisible();
       await see(theirs.getByRole("button", { name: "Comment", exact: true })).toHaveCount(0);
@@ -445,7 +448,7 @@ describe("issues in the web UI", () => {
       );
       // Unlocked, read afresh: an edit written, unsent; a new comment sent and held while ada
       // locks it again.
-      await rest("DELETE", `/repos/${handle}/${name}/issues/1/lock`);
+      await stack.rest("DELETE", `/repos/${handle}/${name}/issues/1/lock`);
       await visit(theirs, issuePage);
       await mine.getByText("Edit or delete").click();
       await mine.getByLabel("Comment (Markdown)").fill("bo's edit, unsent");
@@ -455,7 +458,7 @@ describe("issues in the web UI", () => {
         "issues/1",
         theirs,
       );
-      await rest("PUT", `/repos/${handle}/${name}/issues/1/lock`, {});
+      await stack.rest("PUT", `/repos/${handle}/${name}/issues/1/lock`, {});
       await release();
       await see(theirs.getByRole("alert")).toBeVisible();
       await see(theirs.getByRole("button", { name: "Comment", exact: true })).toHaveCount(0);
@@ -473,8 +476,8 @@ describe("issues in the web UI", () => {
         "bo's edit, unsent",
       );
     } finally {
-      await theirs.context().close();
-      await rest("DELETE", `/repos/${handle}/${name}/issues/1/lock`);
+      await close();
+      await stack.rest("DELETE", `/repos/${handle}/${name}/issues/1/lock`);
     }
   });
 
@@ -487,43 +490,47 @@ describe("issues in the web UI", () => {
     await page.getByRole("button", { name: "Search" }).click();
     await see(page).toHaveURL(/q=doc/);
     await page.getByRole("button", { name: "Add documentation" }).click();
-    await see(page.getByRole("status")).toHaveText("Label added.");
+    await see(statusOf(page)).toHaveText("Label added.");
     await see(page.getByRole("button", { name: "Remove documentation" })).toBeVisible();
     await accessible("labels of an issue");
     await page.getByRole("link", { name: /^Back to the issue/ }).click();
     await see(sidebar.locator(".label-chip", { hasText: "documentation" })).toBeVisible();
     await sidebar.getByRole("button", { name: "Remove the label documentation" }).click();
-    await see(page.getByRole("status")).toHaveText("Label removed.");
+    await see(statusOf(page)).toHaveText("Label removed.");
     await see(sidebar.locator(".label-chip", { hasText: "documentation" })).toHaveCount(0);
     await sidebar.getByLabel("Assign (a handle)").fill(handle);
     await sidebar.getByRole("button", { name: "Assign", exact: true }).click();
-    await see(page.getByRole("status")).toHaveText("Assigned.");
+    await see(statusOf(page)).toHaveText("Assigned.");
     await see(sidebar.getByRole("list", { name: "Its assignees" })).toContainText("you");
     await sidebar.getByRole("button", { name: "Remove you from its assignees" }).click();
-    await see(page.getByRole("status")).toHaveText("Unassigned.");
+    await see(statusOf(page)).toHaveText("Unassigned.");
     await see(sidebar.getByText("No one.")).toBeVisible();
-    const chosen = await rest<{ number: number }>("POST", `/repos/${handle}/${name}/milestones`, {
-      title: "Sidebar milestone",
-    });
+    const chosen = await stack.rest<{ number: number }>(
+      "POST",
+      `/repos/${handle}/${name}/milestones`,
+      {
+        title: "Sidebar milestone",
+      },
+    );
     await sidebar.getByRole("link", { name: "Choose a milestone" }).click();
     await page.getByRole("button", { name: "Set Sidebar milestone" }).click();
-    await see(page.getByRole("status")).toHaveText("Milestone set.");
+    await see(statusOf(page)).toHaveText("Milestone set.");
     await see(page.getByText("(its milestone)")).toBeVisible();
     await accessible("milestone of an issue");
     await page.getByRole("link", { name: /^Back to the issue/ }).click();
     await see(sidebar.getByText("Sidebar milestone")).toBeVisible();
     await sidebar.getByRole("button", { name: "Clear the milestone" }).click();
-    await see(page.getByRole("status")).toHaveText("Milestone cleared.");
+    await see(statusOf(page)).toHaveText("Milestone cleared.");
     await see(sidebar.getByText("None.", { exact: true })).toBeVisible();
-    await rest("DELETE", `/repos/${handle}/${name}/milestones/${chosen.number}`);
+    await stack.rest("DELETE", `/repos/${handle}/${name}/milestones/${chosen.number}`);
     await sidebar.getByLabel("Reason (optional)").selectOption("resolved");
     await sidebar.getByRole("button", { name: "Lock conversation" }).click();
-    await see(page.getByRole("status")).toHaveText("Conversation locked.");
+    await see(statusOf(page)).toHaveText("Conversation locked.");
     await see(sidebar.getByText(/Locked as Resolved/)).toBeVisible();
     await accessible("a locked issue's sidebar");
     await sidebar.getByRole("button", { name: "Unlock conversation" }).click();
-    await see(page.getByRole("status")).toHaveText("Conversation unlocked.");
-    const doomed = await rest<{ number: number }>("POST", `/repos/${handle}/${name}/issues`, {
+    await see(statusOf(page)).toHaveText("Conversation unlocked.");
+    const doomed = await stack.rest<{ number: number }>("POST", `/repos/${handle}/${name}/issues`, {
       title: "To be deleted",
     });
     await visit(page, `${stack.origin}/${handle}/${name}/issues/${doomed.number}`);
@@ -536,16 +543,16 @@ describe("issues in the web UI", () => {
   it("lists what refers to an issue, and opens a comment past the first page by its permalink", async () => {
     const path = `/repos/${handle}/${name}/issues`;
     // A long description: its comments start well below the fold, so reaching one is scrolling.
-    const { number } = await rest<{ number: number }>("POST", path, {
+    const { number } = await stack.rest<{ number: number }>("POST", path, {
       title: "Long thread",
       body: Array.from({ length: 120 }, (_, i) => `Paragraph ${i + 1}.`).join("\n\n"),
     });
     for (let i = 1; i <= 29; i++)
-      await rest("POST", `${path}/${number}/comments`, { body: `comment ${i}` });
-    const naming = await rest<{ id: number }>("POST", `${path}/${number}/comments`, {
+      await stack.rest("POST", `${path}/${number}/comments`, { body: `comment ${i}` });
+    const naming = await stack.rest<{ id: number }>("POST", `${path}/${number}/comments`, {
       body: "this is about #1",
     });
-    const listed = await rest<{ references: { source: { comment_id: number | null } }[] }>(
+    const listed = await stack.rest<{ references: { source: { comment_id: number | null } }[] }>(
       "GET",
       `${path}/1/references`,
     );
@@ -590,7 +597,7 @@ describe("issues in the web UI", () => {
   it("opens a comment by its permalink without scripts, past the page's bytes, scrolled to", async () => {
     const path = `/repos/${handle}/${name}/issues`;
     // A long description: its comments start well below the fold, so reaching one is scrolling.
-    const { number } = await rest<{ number: number }>("POST", path, {
+    const { number } = await stack.rest<{ number: number }>("POST", path, {
       title: "Long comments",
       body: Array.from({ length: 120 }, (_, i) => `Paragraph ${i + 1}.`).join("\n\n"),
     });
@@ -599,7 +606,7 @@ describe("issues in the web UI", () => {
     for (let i = 1; i <= 6; i++)
       ids.push(
         (
-          await rest<{ id: number }>("POST", `${path}/${number}/comments`, {
+          await stack.rest<{ id: number }>("POST", `${path}/${number}/comments`, {
             body: `long ${i} ${"€".repeat(65_520)}`,
           })
         ).id,
@@ -642,7 +649,7 @@ describe("issues in the web UI", () => {
     const loaded: string[] = [];
     page.on("request", (request) => loaded.push(request.url()));
     // Unknown fences only: the highlighter is never asked for.
-    const plain = await rest<{ number: number }>("POST", path, {
+    const plain = await stack.rest<{ number: number }>("POST", path, {
       title: "No known language",
       body: "```nope\nconst a = 1;\n```\n\nText.",
     });
@@ -651,7 +658,7 @@ describe("issues in the web UI", () => {
     expect(loaded.filter((url) => /highlight\.client-/.test(url))).toEqual([]);
     // A known one: its code as coloured spans, the same text; a hostile line stays text.
     const code = "const answer = 42;\n// <img src=x onerror=window.pwned=2>";
-    const known = await rest<{ number: number }>("POST", path, {
+    const known = await stack.rest<{ number: number }>("POST", path, {
       title: "TypeScript",
       body: `\`\`\`ts\n${code}\n\`\`\`\n\n\`\`\`nope\nplain = 1\n\`\`\``,
     });
@@ -668,7 +675,7 @@ describe("issues in the web UI", () => {
 
   it("highlights 200 blocks a page, each page shown its own budget, a return included", async () => {
     const path = `/repos/${handle}/${name}/issues`;
-    const many = await rest<{ number: number }>("POST", path, {
+    const many = await stack.rest<{ number: number }>("POST", path, {
       title: "Many blocks",
       body: Array.from({ length: 201 }, (_, i) => `\`\`\`ts\nconst n${i} = ${i};\n\`\`\``).join(
         "\n\n",
@@ -688,51 +695,37 @@ describe("issues in the web UI", () => {
     // A comment added on the page (a form sent to it) keeps its spent budget: its block is plain.
     await page.locator("#comment-body").fill("```ts\nconst more = 1;\n```");
     await page.getByRole("button", { name: "Comment", exact: true }).click();
-    await see(page.getByRole("status")).toHaveText("Comment added.");
+    await see(statusOf(page)).toHaveText("Comment added.");
     await see(page.locator(".timeline code.language-ts")).toHaveCount(1);
     await see(highlighted).toHaveCount(200);
     // A page left while the highlighter loads spends nothing of the next one's budget.
-    const one = await rest<{ number: number }>("POST", path, {
+    const one = await stack.rest<{ number: number }>("POST", path, {
       title: "One block",
       body: "```ts\nconst one = 1;\n```",
     });
-    let release = () => {};
-    const held = new Promise<void>((done) => {
-      release = done;
-    });
-    let start = () => {};
-    const started = new Promise<void>((done) => {
-      start = done;
-    });
-    const chunk = "**/highlight.client-*.js";
-    await page.route(chunk, async (route) => {
-      start();
-      await held;
-      return route.continue();
-    });
+    const chunk = await holdRoute(page, "**/highlight.client-*.js");
     try {
       // A fresh document: the highlighter's module is fetched (and held) for this page.
       await visit(page, issue);
-      await started;
+      await chunk.arrived;
       await page.getByRole("link", { name: "Issues", exact: true }).first().click();
       await page.getByRole("link", { name: "One block" }).click();
       await see(page).toHaveURL(new RegExp(`/issues/${one.number}$`));
-      release();
+      await chunk.release();
       await see(page.locator(".markdown pre.highlights")).toHaveCount(1);
     } finally {
-      release();
-      await page.unroute(chunk);
+      await chunk.release();
     }
     // Comments paged under a description it keeps: the description's 200 still count.
-    const paged = await rest<{ number: number }>("POST", path, {
+    const paged = await stack.rest<{ number: number }>("POST", path, {
       title: "Paged under blocks",
       body: Array.from({ length: 200 }, (_, i) => `\`\`\`ts\nconst p${i} = ${i};\n\`\`\``).join(
         "\n\n",
       ),
     });
     for (let i = 1; i <= 25; i++)
-      await rest("POST", `${path}/${paged.number}/comments`, { body: `plain ${i}` });
-    await rest("POST", `${path}/${paged.number}/comments`, {
+      await stack.rest("POST", `${path}/${paged.number}/comments`, { body: `plain ${i}` });
+    await stack.rest("POST", `${path}/${paged.number}/comments`, {
       body: "```ts\nconst later = 1;\n```",
     });
     await visit(page, `${stack.origin}/${handle}/${name}/issues/${paged.number}`);
@@ -756,7 +749,7 @@ describe("issues in the web UI", () => {
     await create.getByLabel("Colour").fill("#fbca04");
     await create.getByLabel("Description (optional)").fill(`about ${HOSTILE}`);
     await page.getByRole("button", { name: "Create label" }).click();
-    await see(page.getByRole("status")).toHaveText("Label created.");
+    await see(statusOf(page)).toHaveText("Label created.");
     await see(create.getByLabel("Name")).toHaveValue("");
     await see(create.getByLabel("Description (optional)")).toHaveValue("");
     await create.getByLabel("Name").fill("second");
@@ -774,7 +767,7 @@ describe("issues in the web UI", () => {
     await see(item.locator(".label-chip")).toHaveCSS("color", "rgb(0, 0, 0)");
     expect(await page.evaluate(() => (globalThis as { pwned?: unknown }).pwned)).toBeUndefined();
     await accessible("labels with a new one");
-    await rest("POST", `/repos/${handle}/${name}/issues/1/labels`, { labels: [HOSTILE] });
+    await stack.rest("POST", `/repos/${handle}/${name}/issues/1/labels`, { labels: [HOSTILE] });
     await item.getByRole("link", { name: /^Issues/ }).click();
     await see(page).toHaveURL(/\/issues\?labels=/);
     await see(
@@ -785,7 +778,7 @@ describe("issues in the web UI", () => {
     // An edit someone else's change overtook is refused, its text kept.
     await item.getByText("Edit", { exact: true }).click();
     await item.getByLabel("Name").fill("renamed here");
-    await rest("PATCH", `/repos/${handle}/${name}/labels/${encodeURIComponent(HOSTILE)}`, {
+    await stack.rest("PATCH", `/repos/${handle}/${name}/labels/${encodeURIComponent(HOSTILE)}`, {
       description: "changed elsewhere",
     });
     await item.getByRole("button", { name: "Save label" }).click();
@@ -798,13 +791,13 @@ describe("issues in the web UI", () => {
     await fresh.getByText("Edit", { exact: true }).click();
     await fresh.getByLabel("Name").fill("renamed here");
     await fresh.getByRole("button", { name: "Save label" }).click();
-    await see(page.getByRole("status")).toHaveText("Label saved.");
+    await see(statusOf(page)).toHaveText("Label saved.");
     const renamed = page.locator(".label-list li", {
       has: page.locator(".label-chip", { hasText: /^renamed here$/ }),
     });
     await renamed.getByText("Delete", { exact: true }).click();
     await renamed.getByRole("button", { name: "Delete label renamed here" }).click();
-    await see(page.getByRole("status")).toHaveText("Label deleted.");
+    await see(statusOf(page)).toHaveText("Label deleted.");
     await see(page.locator(".label-chip", { hasText: /^renamed here$/ })).toHaveCount(0);
   });
 
@@ -821,7 +814,7 @@ describe("issues in the web UI", () => {
     await create.getByLabel(/^Due date/).fill("2027-01-02");
     await create.getByLabel(/^Description/).fill(`about ${HOSTILE}`);
     await page.getByRole("button", { name: "Create milestone" }).click();
-    await see(page.getByRole("status")).toHaveText("Milestone created.");
+    await see(statusOf(page)).toHaveText("Milestone created.");
     await see(create.getByLabel("Title")).toHaveValue("");
     const item = page.locator(".label-list li", {
       has: page.getByRole("heading", { name: HOSTILE }),
@@ -830,9 +823,12 @@ describe("issues in the web UI", () => {
     expect(await page.evaluate(() => (globalThis as { pwned?: unknown }).pwned)).toBeUndefined();
     await accessible("a milestone");
     const { number } = (
-      await rest<{ milestones: { number: number }[] }>("GET", `/repos/${handle}/${name}/milestones`)
+      await stack.rest<{ milestones: { number: number }[] }>(
+        "GET",
+        `/repos/${handle}/${name}/milestones`,
+      )
     ).milestones[0] as { number: number };
-    await rest("PATCH", `/repos/${handle}/${name}/issues/1`, { milestone: number });
+    await stack.rest("PATCH", `/repos/${handle}/${name}/issues/1`, { milestone: number });
     await reload(page);
     await see(item.getByText(/0% complete · 1 open · 0 closed/)).toBeVisible();
     await item.getByRole("link", { name: /^Issues and pull requests/ }).click();
@@ -842,14 +838,14 @@ describe("issues in the web UI", () => {
     // An edit someone else's change overtook is refused, its text kept.
     await item.getByText("Edit", { exact: true }).click();
     await item.getByLabel("Title").fill("v1, mine");
-    await rest("PATCH", `/repos/${handle}/${name}/milestones/${number}`, {
+    await stack.rest("PATCH", `/repos/${handle}/${name}/milestones/${number}`, {
       description: "changed elsewhere",
     });
     await item.getByRole("button", { name: "Save milestone" }).click();
     await see(page.getByRole("alert")).toContainText("Someone changed it");
     await see(item.getByLabel("Title")).toHaveValue("v1, mine");
     await item.getByRole("button", { name: "Close milestone" }).click();
-    await see(page.getByRole("status")).toHaveText("Milestone closed.");
+    await see(statusOf(page)).toHaveText("Milestone closed.");
     await see(page.getByText("No open milestones.")).toBeVisible();
     await see(page.getByLabel("Your edit of a milestone", { exact: true })).toHaveValue("v1, mine");
     await page.getByRole("link", { name: "Closed", exact: true }).click();
@@ -857,12 +853,12 @@ describe("issues in the web UI", () => {
       has: page.getByRole("heading", { name: HOSTILE }),
     });
     await closed.getByRole("button", { name: "Reopen milestone" }).click();
-    await see(page.getByRole("status")).toHaveText("Milestone reopened.");
+    await see(statusOf(page)).toHaveText("Milestone reopened.");
     await page.getByRole("link", { name: "Open", exact: true }).click();
     await see(item.getByLabel("Title")).toHaveValue("v1, mine");
     await item.getByText("Delete", { exact: true }).click();
     await item.getByRole("button", { name: `Delete milestone ${HOSTILE}` }).click();
-    await see(page.getByRole("status")).toHaveText("Milestone deleted.");
+    await see(statusOf(page)).toHaveText("Milestone deleted.");
     await see(page.getByText("No open milestones.")).toBeVisible();
     await see(page.getByRole("heading", { name: "Your unsent text" })).toHaveCount(0);
   });

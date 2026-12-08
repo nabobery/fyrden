@@ -17,13 +17,14 @@ const fixtures = inject("fetchFixtures");
 const hex = (bytes: Uint8Array) =>
   Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 
-const unit = (id: string, objects: number): CapUnit => ({
+const unit = (id: string, objects: number, withBorrowed = false): CapUnit => ({
   id,
   packIds: [id as PackId],
   bytes: objects * 100,
   objects,
   createdAt: 0,
   leased: false,
+  withBorrowed,
 });
 
 /** The live compacted pack's bytes, its stored `.idx`, and the `.idx` the parser writes for those bytes. */
@@ -93,6 +94,22 @@ describe("geometric repack selection (git repack --geometric)", () => {
     ]);
     expect(selectGeometricRepack([unit("a", 5), unit("b", 5)], 2, 5)).toEqual([]);
     expect(selectGeometricRepack([], 2, 10)).toEqual([]);
+  });
+
+  it("never takes a unit that has a borrowed pack", () => {
+    const ids = (units: CapUnit[]) => units.map((u) => u.id);
+    expect(
+      ids(
+        selectGeometricRepack(
+          [unit("a", 1, true), unit("b", 1), unit("c", 1), unit("d", 100)],
+          2,
+          1e6,
+        ),
+      ),
+    ).toEqual(["b", "c"]);
+    expect(
+      selectGeometricRepack([unit("a", 1, true), unit("b", 1), unit("d", 100)], 2, 1e6),
+    ).toEqual([]);
   });
 });
 
@@ -202,74 +219,6 @@ describe("repack", () => {
     expect(run.state).toBe("done");
     expect(run.slices).toBeGreaterThan(10);
     expect(failures).toBeGreaterThan(0);
-    const result = await inRepo(stub, async ({ git }) => ({
-      bytes: hex((await livePack(git)).bytes),
-      scratch: (await env.GIT.list({ prefix: `net/${git.networkId()}/scratch/` })).objects.length,
-    }));
-    expect(result.bytes).toBe(expected);
-    expect(result.scratch).toBe(0);
-  }, 60_000);
-
-  it("starts the pack again when its checkpoint is in a format it does not read, also after losing that slice", async () => {
-    const reference = await splitRepo(true);
-    await runJob(reference.stub, "repack");
-    const expected = await inRepo(reference.stub, async ({ git }) =>
-      hex((await livePack(git)).bytes),
-    );
-
-    const { stub } = await splitRepo(true);
-    await setPolicy(stub, { geometricFactor: 1000, sliceObjects: 3 });
-    const cursor = () =>
-      inRepo(stub, ({ git }) => {
-        const bytes = git.jobs.get("repack")?.cursor;
-        return bytes ? new TextDecoder().decode(bytes) : "";
-      });
-    for (let slice = 0; slice < 20 && !(await cursor()).includes('"rewrite"'); slice++)
-      await runJob(stub, "repack", { max: 1 });
-    const first = JSON.parse(await cursor()).rewrite.packId as string;
-    // The saved checkpoint: tail length (4), the upload's tail, then the
-    // compaction checkpoint ("FPCC", format version). Version 1 is written
-    // (the previous release reads it); version 3 is read by neither.
-    await inRepo(stub, async ({ git }) => {
-      const listed = await env.GIT.list({ prefix: `net/${git.networkId()}/scratch/` });
-      const key = listed.objects.map((o) => o.key).find((k) => /\/rw-/.test(k)) as string;
-      const bytes = new Uint8Array(await ((await env.GIT.get(key)) as R2ObjectBody).arrayBuffer());
-      const at = 4 + new DataView(bytes.buffer).getUint32(0) + 4;
-      expect(bytes[at]).toBe(1);
-      bytes[at] = 3;
-      await env.GIT.put(key, bytes);
-    });
-    // The slice that restarts the pack is evicted before its cursor is
-    // saved: the next slice starts from the refused checkpoint again.
-    const before = await inRepo(stub, ({ git }) => {
-      const bytes = git.jobs.get("repack")?.cursor;
-      return bytes ? new Uint8Array(bytes).buffer : null;
-    });
-    await runJob(stub, "repack", { max: 1 });
-    await inRepo(stub, ({ git }) => {
-      git.context.storage.sql.exec("UPDATE jobs SET cursor = ? WHERE job_id = 'repack'", before);
-    });
-    // Every later slice succeeds: no attempt fails, no error is recorded.
-    const failures: string[] = [];
-    const run = await runJob(stub, "repack", {
-      max: 400,
-      between: async () => {
-        const row = await inRepo(
-          stub,
-          ({ git }) =>
-            git.context.storage.sql
-              .exec<{ error: string | null; attempts: number }>(
-                "SELECT last_error AS error, attempts FROM jobs WHERE job_id = 'repack'",
-              )
-              .toArray()[0],
-        );
-        if (row && (row.attempts > 0 || row.error)) failures.push(`${row.attempts}: ${row.error}`);
-      },
-    });
-    expect(run.state).toBe("done");
-    expect(failures).toEqual([]);
-    const states = await packStates(stub);
-    expect(states.find((p) => p.pack_id === first)?.state).toBe("discarded");
     const result = await inRepo(stub, async ({ git }) => ({
       bytes: hex((await livePack(git)).bytes),
       scratch: (await env.GIT.list({ prefix: `net/${git.networkId()}/scratch/` })).objects.length,

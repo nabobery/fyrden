@@ -32,7 +32,6 @@ import {
   reset,
   setSecret,
   UNSPENT,
-  unjittered,
 } from "./helpers/ci-recovery.js";
 import { putSecret, secretValue } from "./helpers/ci-secrets.js";
 import {
@@ -893,7 +892,8 @@ describe("a recovery that is cut or overlapped", () => {
       await first;
       expect(await jobA(p.runId)).toMatchObject({ status: "in_progress" });
       expect(await failuresOf(p.runId)).toHaveLength(1);
-      await advance(p.runId, 2 * S);
+      // The takeover and the successor's failure are two failed attempts in a row: 2 to 3 s.
+      await advance(p.runId, 3 * S);
       expect(calls).toBe(3);
       await expectQueued(p);
     } finally {
@@ -928,7 +928,6 @@ describe("a recovery that is cut or overlapped", () => {
 describe("a directory that does not answer a recovery", () => {
   it("is asked again with back-off until it does", async () => {
     const p = await notEnded();
-    await unjittered(p.runId);
     let calls = 0;
     await hooked(p.runId, {
       beforeDeliveryRecovery: () => {
@@ -949,7 +948,6 @@ describe("a directory that does not answer a recovery", () => {
 
   it("for too long leaves the job to its heartbeat deadline, and no fault or row once it answers", async () => {
     const p = await notEnded();
-    await unjittered(p.runId);
     await hooked(p.runId, { beforeDeliveryRecovery: down });
     await later(p.runId);
     // Ten attempts, waits doubling from a second: all before the deadline.
@@ -1141,7 +1139,8 @@ describe("deliveries with nothing to recover", () => {
       const storage = (r as unknown as { ctx: DurableObjectState }).ctx.storage;
       vi.spyOn(storage, "sync").mockImplementation(async () => void synced++);
       vi.spyOn(r.context.metrics, "count").mockImplementation((name, dims, n) => {
-        if (name === "d1.query") queries.push([String(dims?.op), n]);
+        if (name === "d1.query")
+          queries.push([String(dims?.op), typeof n === "number" ? n : undefined]);
       });
     });
     expect((await fetchTask(runner, 0)).task).toBeDefined();

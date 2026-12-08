@@ -37,6 +37,19 @@ export {
   startBlame,
 } from "./blame/walk.js";
 export {
+  type Bundle,
+  BundleError,
+  type BundleErrorCode,
+  type BundleHeader,
+  type BundlePrerequisite,
+  type BundleReference,
+  type BundleVersion,
+  encodeBundleHeader,
+  missingPrerequisites,
+  readBundle,
+  writeBundle,
+} from "./bundle/bundle.js";
+export {
   DEFAULT_FETCH_CLIENT_LIMITS,
   FetchClientError,
   type FetchClientErrorCode,
@@ -266,9 +279,11 @@ export { decodeDeltaSize, encodeDeltaSize } from "./pack/varint.js";
 export {
   Compaction,
   type CompactionOptions,
+  type CompactionResumeOptions,
   type CompactionSource,
   compactPacks,
   DEFAULT_COMPACTION_READ_BYTES,
+  RESOLVE_MAX_DELTA_DEPTH,
 } from "./pack-write/compact.js";
 export { PackWriteError, type PackWriteErrorCode } from "./pack-write/errors.js";
 export {

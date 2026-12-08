@@ -103,10 +103,12 @@ function pkt(line: string): string {
   return (encoder.encode(line).length + 4).toString(16).padStart(4, "0") + line;
 }
 
-/** Every point either dataset got stays within the budget: nothing was dropped. */
+/** Every point either dataset got stays within the budget: nothing was dropped or refused. */
 function expectNothingDropped(): void {
   expect(named(worker.points, "metrics.dropped")).toEqual([]);
   expect(named(repoObject.points, "metrics.dropped")).toEqual([]);
+  expect(worker.refused).toEqual([]);
+  expect(repoObject.refused).toEqual([]);
 }
 
 describe("the Analytics Engine point limit on real operations", () => {
@@ -126,11 +128,9 @@ describe("the Analytics Engine point limit on real operations", () => {
     );
     expect(stored).toHaveLength(30);
     expectNothingDropped();
-    // One commit per ref, but the storage gauges are written once per
-    // invocation: at most one point per group for the push's commits.
-    const gauges = named(repoObject.points, "git.repo.packs");
-    const groups = new Set(gauges.map((p) => p.blobs[1]));
-    expect(gauges.length).toBeLessThanOrEqual(groups.size * 2);
+    // One commit per ref, but the storage gauge is written once per
+    // invocation: at most one point for each of the push's invocations.
+    expect(named(repoObject.points, "git.repo.storage").length).toBeLessThanOrEqual(2);
   });
 
   it("lists and peels 400 annotated tags", async () => {

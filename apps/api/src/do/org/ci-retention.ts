@@ -80,7 +80,6 @@ export class AccountRetention {
     );
   }
 
-  /** What each level sets for a run of `repoId` (`org` null for a user's namespace). */
   #levels(repoId: string | null): RetentionLevels {
     const org = this.host.account()?.kind === "org" ? this.#stored(ORG_SCOPE) : null;
     return {
@@ -90,12 +89,7 @@ export class AccountRetention {
     };
   }
 
-  /**
-   * Why `scope` may not be read or written: the organization's of a user's
-   * namespace, or a repository the account does not hold, by its tombstones
-   * and the directory (an active repository of the account). The CI epoch
-   * read before the lookup goes with the answer, for the write's fence.
-   */
+  /** The CI epoch is read before the directory lookup and returned for the write's fence. */
   async #refusal(scope: string): Promise<CiFailure | { readonly epoch: number | null }> {
     const account = this.host.account();
     if (scope === ORG_SCOPE) return account?.kind === "org" ? { epoch: null } : NOT_AN_ORG;

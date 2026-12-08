@@ -33,9 +33,9 @@ import { checkBlockAddress } from "./block-key.js";
  * optional.
  */
 
-/** Proposed default call budget per invocation: under Free's 50, leaving room for other calls. */
+/** Under Workers Free's 50 Cache API calls per invocation (verified above), leaving room for others. */
 export const DEFAULT_CACHE_API_CALLS = 40;
-/** Blocks never change; this only bounds how long a colo keeps one. Proposed: 30 days. */
+/** Blocks never change; this only bounds how long a colo keeps one. */
 const MAX_AGE_SECONDS = 30 * 24 * 60 * 60;
 const KEY_ORIGIN = "https://pack-blocks.fyrden.invalid";
 

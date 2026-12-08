@@ -652,7 +652,11 @@ describe("search's allowance", () => {
 
   it("removes only what is still the deletion it saw, when its row id is reused meanwhile", async () => {
     const [a, b] = [uniqueId("rep"), uniqueId("rep")];
-    const docId = 9_000_000 + Math.floor(Math.random() * 1_000_000);
+    const unused = await db
+      .prepare("SELECT coalesce(max(doc_id), 0) + 1 AS id FROM search_docs")
+      .first<{ id: number }>();
+    if (!unused) throw new Error("no row id");
+    const docId = unused.id;
     await db.batch([
       db
         .prepare(

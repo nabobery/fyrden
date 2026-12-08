@@ -3,7 +3,7 @@ import { rows } from "./sql.js";
 
 /**
  * The groups the repository's packs are reported in. Every group is written
- * each time, zeros included, so the latest point of a group is its current
+ * each time, zeros included, so the latest point holds each group's current
  * value.
  *
  * - `live_own`: the packs fetches read and the pack-count cap limits.
@@ -57,13 +57,18 @@ export function repoStorage(git: RepoGitStorage): RepoStorageGroup[] {
 }
 
 /**
- * Writes the repository's pack count and storage bytes (`git.repo.packs`,
- * `git.repo.bytes`), one point per group.
+ * Writes the repository's pack count and storage bytes of every group as one
+ * `git.repo.storage` point.
  */
 export function recordRepoStorage(git: RepoGitStorage, repoId: string): void {
-  const { metrics } = git.context;
+  const values: Partial<Record<`${RepoStorageGroupName}_${"packs" | "bytes"}`, number>> = {};
   for (const { group, packs, bytes } of repoStorage(git)) {
-    metrics.count("git.repo.packs", { repo: repoId, group }, packs);
-    metrics.count("git.repo.bytes", { repo: repoId, group }, bytes);
+    values[`${group}_packs`] = packs;
+    values[`${group}_bytes`] = bytes;
   }
+  git.context.metrics.count(
+    "git.repo.storage",
+    { repo: repoId },
+    values as Required<typeof values>,
+  );
 }

@@ -66,6 +66,7 @@ import {
   type ChunkedFailure,
   ChunkedUploads,
   type ChunkedView,
+  type SessionHolder,
 } from "../git/chunked/session.js";
 import { workersPlan } from "../git/fetch/mode.js";
 import { answerFetchPlan, FETCH_LEASE_TTL_MS } from "../git/fetch/plan.js";
@@ -96,8 +97,14 @@ import {
 } from "../git/push/repo-push.js";
 import { internalCallLimit, jobPolicy } from "../invocation-calls.js";
 import { ClaimReleases } from "../network/claim-releases.js";
-import type { DetachHooks } from "../network/detach.js";
 import {
+  type BeginDetachResult,
+  DETACH_LIMITS,
+  type DetachHooks,
+  type DetachLimits,
+} from "../network/detach.js";
+import {
+  collectionCompletes,
   collectLater,
   IMPORT_POLICY,
   type ImportDeps,
@@ -114,6 +121,7 @@ import type {
   CondemnAnswer,
   ExportedRef,
   ForkExport,
+  ForkExportResult,
   MemberPack,
   ViewPack,
 } from "../network/types.js";
@@ -404,6 +412,7 @@ const DELETION_SLICE = {
   kind: "audit_archive",
   cursor: null,
   attempts: 0,
+  lastAttempt: false,
   claim: 0,
 } as const;
 
@@ -597,6 +606,7 @@ export class RepoDO extends MigratingDO {
       }),
       setAlarm: (at) => this.#arm(at),
       jobPolicy: jobPolicy(env),
+      durable: () => ctx.storage.sync(),
     });
     this.retireOptions = {
       network: new ClaimReleases({
@@ -1739,7 +1749,12 @@ export class RepoDO extends MigratingDO {
     | { ok: false; code: "already_exists"; number: number }
     | {
         ok: false;
-        code: Exclude<PullChangeFailure, "already_exists"> | PullChangeRefusal | "busy" | "stale";
+        code:
+          | Exclude<PullChangeFailure, "already_exists">
+          | PullChangeRefusal
+          | "busy"
+          | "stale"
+          | "too_many_refs";
       }
   > {
     return this.#pullChange(
@@ -1754,7 +1769,7 @@ export class RepoDO extends MigratingDO {
         // Nothing awaits between the read and the commit: a conflict means a
         // concurrent change no retry here could see past.
         if (changed.ok) return { ok: true as const, record: this.#viewed(changed.record) };
-        return changed.code === "version-conflict"
+        return changed.code === "version-conflict" || changed.code === "frozen"
           ? { ok: false as const, code: "busy" as const }
           : changed;
       },
@@ -2875,6 +2890,7 @@ export class RepoDO extends MigratingDO {
     readonly ref: string;
     readonly inputs: unknown;
     readonly actor: string;
+    readonly agent?: string;
     readonly key: string;
     readonly authorized: { readonly ownerId: string; readonly nameGen: number };
   }): Promise<DispatchAnswer> {
@@ -3206,18 +3222,22 @@ export class RepoDO extends MigratingDO {
   }
 
   /** Where a part of a session goes, if it takes the part now: a read. */
-  async releaseAssetPartTarget(uploadId: string, principal: string, part: number, length: number) {
+  async releaseAssetPartTarget(
+    uploadId: string,
+    caller: SessionHolder,
+    part: number,
+    length: number,
+  ) {
     return this.#measured("releaseAssetPartTarget", async () => {
       await this.checkEpoch();
-      return this.releaseAssets.partTarget(uploadId, principal, part, length);
+      return this.releaseAssets.partTarget(uploadId, caller, part, length);
     });
   }
 
-  /** An upload session, for its principal. */
-  async releaseAssetUpload(uploadId: string, principal: string): Promise<UploadAnswer> {
+  async releaseAssetUpload(uploadId: string, caller: SessionHolder): Promise<UploadAnswer> {
     return this.#measured("releaseAssetUpload", async () => {
       await this.checkEpoch();
-      return this.releaseAssets.view(uploadId, principal);
+      return this.releaseAssets.view(uploadId, caller);
     });
   }
 
@@ -3256,10 +3276,10 @@ export class RepoDO extends MigratingDO {
     });
   }
 
-  abortReleaseAsset(uploadId: string, principal: string): Promise<UploadAnswer> {
+  abortReleaseAsset(uploadId: string, caller: SessionHolder): Promise<UploadAnswer> {
     return this.#measured("abortReleaseAsset", async () => {
       await this.checkEpoch();
-      return this.releaseAssets.abort(uploadId, principal);
+      return this.releaseAssets.abort(uploadId, caller);
     });
   }
 
@@ -3755,8 +3775,10 @@ export class RepoDO extends MigratingDO {
   }
 
   /** The receive-pack ref advertisement (protocol v0, or v1 with its version line). */
-  receivePackAdvertisement(version: 0 | 1): Uint8Array {
-    return receivePackAdvertisement(this.git, version);
+  receivePackAdvertisement(version: 0 | 1): Promise<Uint8Array> {
+    return this.#measured("receivePackAdvertisement", () =>
+      receivePackAdvertisement(this.git, version),
+    );
   }
 
   /**
@@ -4240,29 +4262,29 @@ export class RepoDO extends MigratingDO {
   /** Where part `part` of `bytes` bytes goes (key, multipart id, R2 part number), if the session takes it now, and the token reserving it. */
   chunkedPartTarget(
     uploadId: string,
-    principal: string,
+    caller: SessionHolder,
     part: number,
     bytes: number,
   ):
     | { ok: true; key: string; multipartId: string; partNumber: number; token: string }
     | ChunkedFailure {
-    return this.#chunked().partTarget(uploadId, principal, part, bytes);
+    return this.#chunked().partTarget(uploadId, caller, part, bytes);
   }
 
   /** Records a stored part's etag under its reservation `token`. */
   recordChunkedPart(
     uploadId: string,
-    principal: string,
+    caller: SessionHolder,
     part: number,
     etag: string,
     token: string,
   ): { ok: true; view: ChunkedView } | ChunkedFailure {
-    return this.#chunked().recordPart(uploadId, principal, part, etag, token);
+    return this.#chunked().recordPart(uploadId, caller, part, etag, token);
   }
 
   /** Releases a part's reservation after its upload failed. */
-  releaseChunkedPart(uploadId: string, principal: string, part: number, token: string): void {
-    this.#chunked().releasePart(uploadId, principal, part, token);
+  releaseChunkedPart(uploadId: string, caller: SessionHolder, part: number, token: string): void {
+    this.#chunked().releasePart(uploadId, caller, part, token);
   }
 
   /** Assembles the parts and indexes for up to `budgetMs`; then as a push (`pushStatus`, `finalizePush`). */
@@ -4271,24 +4293,25 @@ export class RepoDO extends MigratingDO {
     principal: string,
     tokenId: string,
     budgetMs: number,
+    grantId: string | null,
   ): Promise<{ ok: true; progress: PushProgress } | ChunkedFailure> {
     return this.#measured("completeChunked", () =>
-      this.#chunked().complete(uploadId, principal, tokenId, budgetMs),
+      this.#chunked().complete(uploadId, principal, tokenId, budgetMs, grantId),
     );
   }
 
   chunkedView(
     uploadId: string,
-    principal: string,
+    caller: SessionHolder,
   ): Promise<{ ok: true; view: ChunkedView } | ChunkedFailure> {
-    return this.#chunked().view(uploadId, principal);
+    return this.#chunked().view(uploadId, caller);
   }
 
   abortChunked(
     uploadId: string,
-    principal: string,
+    caller: SessionHolder,
   ): Promise<{ ok: true; view: ChunkedView } | ChunkedFailure> {
-    return this.#chunked().abort(uploadId, principal);
+    return this.#chunked().abort(uploadId, caller);
   }
 
   /** How imports reach the network: the guarded fetch. Tests may replace it. */
@@ -4618,11 +4641,15 @@ export class RepoDO extends MigratingDO {
         gc: this.gcHooks,
         roots: () => this.gcRoots(),
         heldRoots: () => this.gcRunRoots(),
+        collectionCompletes: (beganAt) => collectionCompletes(this.git, beganAt),
       }),
     } satisfies Partial<Record<JobKind, JobHandler>>;
   }
 
   detachHooks: DetachHooks = {};
+
+  /** The largest repository a detach starts for. Tests may replace it. */
+  detachLimits: DetachLimits = DETACH_LIMITS;
 
   /** Hooks into a generation from a template. For tests. */
   generationHooks: { beforeWrite?: () => Promise<void> } = {};
@@ -4680,10 +4707,29 @@ export class RepoDO extends MigratingDO {
     return this.#networkOps;
   }
 
-  /** A parent's half of fork creation: branches, tags, tips and live packs, read-leased by `holder`. */
-  async exportForFork(holder: string, ttlMs: number): Promise<ForkExport> {
+  /**
+   * A parent's half of fork creation into `networkId`: branches, tags, tips
+   * and live packs, read-leased by `holder`. Refused while the repository
+   * is detaching or in another network.
+   */
+  async exportForForkIn(
+    networkId: string,
+    holder: string,
+    ttlMs: number,
+  ): Promise<ForkExportResult> {
     await this.#epochFirst();
     // Its packs are about to be erased: a fork must not borrow them.
+    if (this.events.isDeleted()) throw new Error(REPO_DELETED);
+    return this.#network().exportForForkIn(networkId, holder, ttlMs);
+  }
+
+  /**
+   * `exportForForkIn` without the network check: what the network object
+   * asks for until every repository object it may reach during a deploy
+   * serves `exportForForkIn`.
+   */
+  async exportForFork(holder: string, ttlMs: number): Promise<ForkExport> {
+    await this.#epochFirst();
     if (this.events.isDeleted()) throw new Error(REPO_DELETED);
     return this.#network().exportForFork(holder, ttlMs);
   }
@@ -5534,14 +5580,23 @@ export class RepoDO extends MigratingDO {
     return this.#network().registeredPacks(packIds);
   }
 
-  /** Starts a detach into `newNetworkId` (the network object calls this); it runs in the alarm. */
-  async beginDetach(newNetworkId: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  /**
+   * Starts a detach into `newNetworkId` (the network object calls this); it
+   * runs in the alarm. Refused (`too_large`) before anything changes when
+   * the repository is over `detachLimits`, or has more objects than a rewrite may scan.
+   */
+  async beginDetach(newNetworkId: string): Promise<BeginDetachResult> {
     // Refused, not thrown: the network undoes its own step for an answer.
     try {
       await this.#epochFirst();
     } catch {
       return { ok: false, error: "the repository's restore generation could not be read" };
     }
+    const tooLarge = this.#network().detachTooLarge({
+      ...this.detachLimits,
+      objects: Math.min(this.detachLimits.objects, this.maintenance.maxRewriteObjects),
+    });
+    if (tooLarge) return tooLarge;
     const now = this.git.context.now();
     // The one it leaves too (an object older than the history has no record of it).
     if (this.#hasGitStorage()) recordNetwork(this.ctx.storage, this.git.networkId(), now);

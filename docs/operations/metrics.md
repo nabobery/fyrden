@@ -15,6 +15,7 @@ A data point has this layout:
 | `index1` | The metric name, for example `git.push`. Never a value from a request, so Analytics Engine samples each metric on its own |
 | `blob1` … `blobN` | The metric's dimensions, in the order listed below (`blob1` is the first) |
 | `double1` | The value: 1 for a plain count, otherwise the amount (bytes, calls, milliseconds) |
+| `double1` … `doubleN` | For a metric with several values (`invocation`, `git.repo.storage`), each value in the order listed for it below |
 | `timestamp` | When the point was written |
 | `_sample_interval` | How many events the row stands for when Analytics Engine has sampled the data |
 
@@ -33,13 +34,71 @@ it ends:
 - **Counters** (most metrics): one point per metric and dimensions, whose
   `double1` is the sum. Count events with `SUM(_sample_interval * double1)`,
   not `SUM(_sample_interval)`.
-- **Gauges** (`git.repo.packs`, `git.repo.bytes`): one point per invocation
-  with the latest value.
-- **Samples** (`subrequests`, `do.active_ms`, `worker.cpu_ms`,
-  `worker.wall_ms`): one point each, as before, for quantiles.
+- **Gauges** (`git.repo.storage`): one point per invocation with the latest
+  values.
+- **Samples** (`invocation`, `worker.cpu_ms`, `worker.wall_ms`): one point
+  each, for quantiles.
 
-One invocation writes at most 200 points. Points past that are dropped and
-counted in `metrics.dropped`; a metrics write never fails the operation.
+Fyrden's budget is 200 points an invocation, the last of them kept for its
+`metrics.dropped` point. Points past that are dropped and counted in
+`metrics.dropped`; a metrics write never fails the operation. A Worker
+request's `http.request` point is written at once, as its response is ready,
+outside that budget: a request can write 201 points, all of them counted
+against the platform's 250.
+
+### Points a day on Free
+
+Workers Free includes 100,000 Analytics Engine points written a day
+([pricing](https://developers.cloudflare.com/analytics/analytics-engine/pricing/)).
+In the local runtime (`apps/api/test/metrics.points-per-request.test.ts`,
+which asserts the upper bounds), counting the Worker's and the repository
+object's points for a repository created through the API:
+
+| Request | Points |
+|---|---|
+| A REST read (repository, issues, pulls, commits, branches) | 7 to 9 (7.8 on average) |
+| A push of two commits: its ref discovery and the receive-pack request | 62 |
+| A repository alarm with no job and no event delivery due | 3 |
+
+A quiet day of 3,000 REST reads and 50 pushes comes to about 27,000 points,
+about a quarter of the allowance. Not counted there: the repository alarms
+that follow a push (3 each, plus the points of the jobs they run), the
+delivery of a push's events (the queue consumers' invocations), and scheduled
+work. A busy day of 30,000 reads and 300 pushes comes to about 250,000, past
+the allowance; what Analytics Engine does with writes past it is not
+documented, so the metrics of such a day may be incomplete.
+
+### Refused writes
+
+Analytics Engine can refuse a write (it throws): past its per-invocation
+limit, or for any other reason. Once it refuses one, the invocation tries no
+more writes, and a `metrics.dropped` point would go to the dataset that
+refused, so the invocation reports what it lost in Workers Logs instead, once,
+when it ends. What is signalled where:
+
+| What happened | Signal |
+|---|---|
+| Points over the 200 budget, every write accepted | One `metrics.dropped` point |
+| A write refused, in the invocation or outside any invocation since the last report, or the `metrics.dropped` point itself refused | One log line, and no `metrics.dropped` point |
+
+The log line is a `warn` JSON object with `msg` `metrics refused` and these
+fields, never a point's dimensions:
+
+| Field | Holds |
+|---|---|
+| `where`, `op` | The invocation, as for `invocation` |
+| `refused` | Writes Analytics Engine refused in the invocation |
+| `dropped` | The invocation's points not written: the refused ones, those not tried after a refusal, those over its budget, and a refused `metrics.dropped` point |
+| `outside` | Points written outside any invocation that Analytics Engine refused since the last invocation in the same isolate reported |
+
+To find refused writes, query the Workers Logs of `fyrden-api` and
+`fyrden-web` (both enable Workers Logs in their `wrangler.jsonc`) for
+`msg = "metrics refused"`, or follow `wrangler tail --format=json` for it. Any
+such line means the metrics of that period are incomplete, whatever the
+dashboards show. While Analytics Engine refuses writes, every invocation that
+counts anything writes one such line. Not reported: a refused write outside
+any invocation when no invocation ends after it in the same isolate, and a
+point written after its invocation ended (to the same budget) that is refused.
 
 ## Engine metrics
 
@@ -47,11 +106,30 @@ counted in `metrics.dropped`; a metrics write never fails the operation.
 
 | Metric | Dimensions (`blob1`, `blob2`, …) | Value |
 |---|---|---|
-| `subrequests` | `where` (`worker` or `do`), `budget` (`internal` or `external`), `op` | Calls one invocation made against one subrequest budget, written once when the invocation ends. `internal` is R2, D1 and Durable Object calls; `external` is outbound `fetch` and Cache API calls. For the Worker, `op` is the method and route pattern (`POST /:owner/:repo/git-receive-pack`) and the count includes calls made while a response streams; for a Durable Object it is the method (`runPush`, `planFetch`, `alarm`, …). A budget the invocation did not use writes no point |
-| `do.active_ms` | `class`, `method` | Wall time of one Durable Object invocation (an RPC method or the alarm), in milliseconds: a proxy for the object's billed active time. The runtime's clock advances only on I/O, so time spent computing after the last I/O is not included, and overlapping invocations of one object are each counted |
+| `invocation` | `where` (`worker` or `do`), `op`, `class` | One measured invocation, written once when it ends, with the values below. For the Worker, `op` is the method and route pattern (`POST /:owner/:repo/git-receive-pack`) and `class` is empty; for a Durable Object, `op` is the method (`runPush`, `planFetch`, `alarm`, …) and `class` its class (`RepoDO`). A Durable Object invocation is always written; a Worker invocation whose values are all zero is not |
 | `worker.cpu_ms` | `script`, `entrypoint`, `event`, `method`, `outcome` | CPU time of one invocation, in milliseconds, from the platform's Tail events. `entrypoint` is the Durable Object class (empty for the Worker itself); `event` is `fetch`, `rpc`, `alarm`, `queue`, `scheduled` or `other`; `method` is the RPC method name for `rpc`; `outcome` is the platform's (`ok`, `exceededCpu`, `exception`, …) |
 | `worker.wall_ms` | as `worker.cpu_ms` | Wall time of the same invocation |
-| `metrics.dropped` | `where`, `op` (as for `subrequests`; `op` is `tail` for a Tail batch) | Data points the invocation could not write: over its budget of 200, or refused by Analytics Engine. Any point other than zero means the metrics of that invocation are incomplete |
+| `metrics.dropped` | `where`, `op` (as for `invocation`; `op` is `tail` for a Tail batch) | Data points the invocation dropped over its budget of 200 while Analytics Engine accepted its writes. Any point other than zero means the metrics of that invocation are incomplete. A refused write is reported in Workers Logs instead (see Refused writes) |
+
+The values of `invocation`, zeros included:
+
+| Double | Value | Holds |
+|---|---|---|
+| `double1` | `internal` | Calls to R2, D1 and Durable Objects (the internal subrequest budget). For the Worker it includes calls made while a response streams |
+| `double2` | `external` | Outbound `fetch` and Cache API calls (the external subrequest budget) |
+| `double3` | `d1_statements` | D1 statements the platform invocation ran in all (every binding the repository object counts): how near it came to D1's 50 queries an invocation |
+| `double4` | `d1_rows_read` | D1's rows the platform invocation read in all, as D1 reported each result's: what live work's prices are measured by |
+| `double5` | `d1_rows_written` | D1's rows it wrote in all, likewise |
+| `double6` | `active_ms` | A Durable Object invocation's wall time, in milliseconds: a proxy for the object's billed active time. The runtime's clock advances only on I/O, so time spent computing after the last I/O is not included, and overlapping invocations of one object are each counted. 0 for the Worker |
+
+Every invocation point carries every value, so a quantile over `double1` or
+`double2` counts the invocations that made no such call as 0. Add
+`AND double2 > 0` (or `double1 > 0`) to take only the invocations that made
+one. A Worker invocation with no calls and no D1 work writes no point.
+
+The three D1 values belong to the platform invocation, so only its outermost
+measured invocation carries them; one measured inside another (the repository
+alarm inside `alarm.epoch`) has 0 there.
 
 Workers report CPU time in Tail events, not to the running code.
 `fyrden-web` is `fyrden-api`'s Tail consumer and writes `worker.cpu_ms` and
@@ -75,24 +153,23 @@ Maxima read from it are the maxima observed, not the true ones.
 
 | Metric | Dimensions | Value |
 |---|---|---|
-| `git.repo.packs` | `repo` (repository id), `group` | Number of packs in the group |
-| `git.repo.bytes` | `repo`, `group` | Bytes of those packs (`.pack` files; their indexes are not included) |
+| `git.repo.storage` | `repo` (repository id) | The number of packs of each group, then their bytes (`.pack` files; their indexes are not included) |
 
-Both are gauges: they are written once by each invocation that commits (push,
-import, upload session) and by every alarm run (where maintenance happens),
-for every group, zeros included, with the values when the invocation ends.
-The latest point of a group is its current value.
+It is a gauge: written once by each invocation that commits (push, import,
+upload session) and by every alarm run (where maintenance happens), with every
+group's values, zeros included, when the invocation ends. The latest point is
+the repository's current storage, a group that has emptied reading 0.
 
-| `group` | Packs |
-|---|---|
-| `live_own` | The repository's own live packs: the ones every fetch reads and the pack-count cap limits |
-| `live_borrowed` | Live packs shared from the repository's fork network |
-| `pending` | Pushes and uploads not committed yet |
-| `superseded` | Replaced by a repack, kept for the retention period |
-| `garbage` | Unreachable objects, kept until their time to live ends |
-| `condemned` | Waiting for deletion |
-| `discarded` | Failed or abandoned uploads, waiting for cleanup |
-| `fetch` | Stored fetch responses (regenerated or framed packs) |
+| Group | Packs | Bytes | Packs in it |
+|---|---|---|---|
+| `live_own` | `double1` | `double9` | The repository's own live packs: the ones every fetch reads and the pack-count cap limits |
+| `live_borrowed` | `double2` | `double10` | Live packs shared from the repository's fork network |
+| `pending` | `double3` | `double11` | Pushes and uploads not committed yet |
+| `superseded` | `double4` | `double12` | Replaced by a repack, kept for the retention period |
+| `garbage` | `double5` | `double13` | Unreachable objects, kept until their time to live ends |
+| `condemned` | `double6` | `double14` | Waiting for deletion |
+| `discarded` | `double7` | `double15` | Failed or abandoned uploads, waiting for cleanup |
+| `fetch` | `double8` | `double16` | Stored fetch responses (regenerated or framed packs) |
 
 ### Memory
 
@@ -131,7 +208,7 @@ Points are lost when an object is reset while it waits.
 | `git.fetch.bytes_out` | `mode` | Response bytes sent for one fetch |
 | `git.fetch.calls` | `where` (`worker`, `do`), `kind` (`r2`, `cache_api`) | R2 and Cache API calls one fetch made |
 | `git.fetch.blocks` | `tier` (`memory`, `cache_api`, `miss`) | Pack block reads of one fetch plan, by the cache tier that answered (`miss`: read from R2) |
-| `git.maintenance` | `job` (`repack`, `gc`, `reachability`, `retire`), `what` | Amounts per maintenance step (`bytes_in`, `bytes_out`, `objects`, `packs_in`, `packs_out`, `garbage_objects`, `garbage_bytes`, `condemned`, `deleted`, `deleted_bytes`, `expired_fetch`, `stale_output`, `all_reachable`, `slices`, `restarts`) |
+| `git.maintenance` | `job` (`repack`, `gc`, `reachability`, `retire`), `what` | Amounts per maintenance step (`bytes_in`, `bytes_out`, `objects`, `packs_in`, `packs_out`, `garbage_objects`, `garbage_bytes`, `condemned`, `deleted`, `deleted_bytes`, `expired_fetch`, `stale_output`, `all_reachable`, `slices`, `restarts`, `damaged`: a run that stopped on damaged stored data) |
 | `git.reaped` | `what` (`upload`, `pack`, `scratch`, `object`, `abort_failed`) | Items the cleanup of abandoned uploads removed |
 | `blame.run` | `event` (`lost`, `start_given_up`, `replaced`, `prune_failed`) | A blame run event, with an error log. `prune_failed`: their cleanup met an R2 failure and backs off, doubling up to an hour. `lost`: its slices kept dying at one point, so it answers `422 work_limit` until it expires. `start_given_up`: its start died three times. `replaced`: its checkpoint couldn't be read, so it started over |
 | `blame.refused` | `reason` (one of blame's unresolved reasons: `parent_too_large`, `too_many_parents`, `diff_budget`, `slide_unsettled`, `object_limit`, `work_limit`, `history_unreadable`, `history_missing`, `history_limit`, `state_limit`, `commit_info_too_large`, `rename_possible`, `step_lost`) | Lines a blame run settled as unresolved. Counted once, when the slice that settled them published its checkpoint and moved the run's row: delivering them again (pages, windows, a finished run read again), a retried request and a slice that lost its row count nothing. A new run of the same file and commit (after its run expired or was replaced, a restore, or a new blame engine) counts its lines again. Refusals answered over HTTP (`422`, `503 blame_busy`) aren't here: they show in `http.request`, and a lost run in `blame.run`. An invocation that ends abnormally after publishing may lose its points, so the count can be low, never high |
@@ -162,13 +239,12 @@ Points are lost when an object is reset while it waits.
 | `ci.artifact_cleanup_failed` | — | An artifact's R2 abort or delete that failed, left owed |
 | `ci.artifact_owed_taken` | `kind` | Owed artifact work a CreateArtifact finished: `sync`, `cleanup`, `dead_task` |
 | `ci.artifact_short_retention` | — | Artifacts created to expire before their run could retire, whose bytes stay counted until then |
+| `ci.runs_woken` | `outcome` | Runs asked to check their waiting jobs again because a runner that may take them registered or was given wider access (see limits.md, CI runners): the run's reply, `woken`, `idle` (nothing waited any more) or `gone` (no run: the wake then deletes its row from the account's waiting runs, unless the row was listed again since; that delete can fail), or `failed` (no reply, or the directory read or the delete failed; a run not woken is checked at its resync) |
 | `code_owners.request_skipped` | `reason` | Code owners not asked to review: `team_too_large` (a team with more members than one request asks; never asked), `reviewers` (more reviewers that can matter than one read covers; asked again once a review changes) |
-| `d1.invocation_statements` | `where`, `op` | D1 statements one platform invocation ran in all (every binding the repository object counts), one point an invocation: how near it came to D1's 50 queries an invocation |
 | `live.grant_refusal` | `unit`, `gate` | One live grant or owned run refused: `unit` is the ledger's kind, `gate` the check that refused it (`daily_total`, `debt:d1_rows_written`, `owner:capacity` and so on; `unknown` means no check did, such as an answer lost). A turn's or cleanup's are here only. Diagnostic: names may change |
 | `live.turn_no_successor` | `gate` | An attempt at a feed's turn that left it with open sockets and no turn that can still run, once a turn, whichever alarm finds it and whatever sockets open or close since (none counted when another turn took its place): its successor's grant refused (the check that refused it), its owner refused with no time left to retry (the owner's check), given up on (`given_up`), or failed (`unknown`). Its open sockets are told `paused` and reopen at that time; one that misses it closes `4401` at its next renewal, up to about two hours later. |
 | `live.refusal` | `unit`, `gate` | One live opening refused, whichever step refused it, including after its grants were paid for (`allowance`, `feed_cap`). `unit` is `ticket`, `listen` or `upgrade`. A request refused by a rate limit first is not counted |
 | `live.refused_rows` | `unit` | D1 rows the refused opening's Worker invocation had read by then, authentication included; a keyed ticket's idempotency answer comes after, its rows not counted. An upgrade's is funded by its ticket's transport, so read `ticket` and `listen` for what an unfunded refusal costs |
-| `d1.invocation_rows` | `where`, `op`, `kind` | D1's rows one platform invocation read and wrote in all (`kind` = read, written), as D1 reported each result's, one point each an invocation: what live work's prices are measured by |
 | `webhooks.stage_ms` | `stage` (`rows`, `body`, `claim`, `hooks`, `hook`, `body_read`, `post`, `record`) | Wall time of one stage of making webhook deliveries, in milliseconds, one point each. An event's effect writes `rows` (its deliveries' rows and which wait), `body` (storing it), `claim` (the tombstone and its first attempts' claims) and `hooks` (their hooks, in one call) once, then `post` (address lookup, request and the answer's excerpt) and `record` per first attempt; a queued attempt writes `claim`, `hook`, `body_read`, `post` and `record`. First attempts run side by side, so their stages overlap. The runtime's clock advances only on I/O. The effect also logs these times in one line (`webhooks.materialize`), with how long it took in all |
 | `feed.stage_ms` | `stage` (`pages`, `calls`) | Wall time of one stage of a batch of feed deliveries, in milliseconds, one point each: `pages` (reading its audience pages from their repositories, when it has any) and `calls` (the calls to recipients' feeds, up to 32 under way at once). The batch also logs these times in one line (`feed.deliver`), with its effects, pages and calls |
 
@@ -188,6 +264,8 @@ false.
 | `r2.class_b` | `bucket`, `op` | R2 Class B operations (reads) |
 | `do.request` | `class`, `method` | Calls to a Durable Object |
 | `do.rows_written` | `class`, `op` | Durable Object SQLite rows written (the billed unit) |
+| `jobs.exhausted` | `class`, `kind`, `outcome` (`cleaned`, `hook_failed`, `retry`) | A background job at its tenth failed attempt in a row, the last a slice cut short (its lease expired). `cleaned`: its cleanup ran and the job failed (or was queued again, if asked for meanwhile); `hook_failed`: the cleanup threw and runs again later; `retry`: the job has no cleanup and is queued again after the longest back-off (512 to 768 s) |
+| `jobs.claim_unsynced` | `class` | A job claim that could not be made durable before its slice; the slice did not run and the job is queued again, when the storage takes that write: 5 s later, or sooner if it was asked for sooner |
 | `d1.query` | `db`, `op` | D1 statements |
 | `queue.send` | `queue` | Queue messages sent (an outbox drain sends one per batch of events) |
 | `http.request` | `route`, `method`, `status` | One per HTTP request |
@@ -224,8 +302,8 @@ Aborts and deletes are free. Their directory calls count `d1.query` `op`
 
 Job logs are in the `fyrden-ci` bucket: `r2.class_a` `op` `put_log_chunk`, one per stored chunk. A chunk whose write lost to another flush of the same rows, or whose run was erased meanwhile, is deleted; R2 deletes are free, so that delete counts only against the invocation's `internal` budget, not as `r2.class_a`.
 
-`r2.*`, `do.request` and `d1.query` are also what the `internal` budget of
-`subrequests` counts. A D1 batch is counted once per statement here, while the
+`r2.*`, `do.request` and `d1.query` are also what the `internal` value of
+`invocation` counts. A D1 batch is counted once per statement here, while the
 platform counts it once, so the `internal` figure can be slightly higher than
 the platform's count.
 
@@ -245,6 +323,19 @@ The queries below use the [SQL reference](https://developers.cloudflare.com/anal
 functions (`toStartOfInterval`, `quantileExactWeighted`, `argMax`). Adjust the
 time windows to taste. Analytics Engine may take a minute or so to show new
 points.
+
+### Points written under retired names
+
+Releases before the `invocation` and `git.repo.storage` points wrote the same
+values under other names: `subrequests`, `do.active_ms`,
+`d1.invocation_statements` and `d1.invocation_rows` (now `invocation`), and
+`git.repo.packs` and `git.repo.bytes` (now `git.repo.storage`). Those points
+stay in the dataset until the three-month retention drops them. The queries
+on this page read only the new names, so for that time a dashboard built from
+them shows no invocation history from before the upgrade, and a repository
+that has written no `git.repo.storage` point yet has no storage row. To cover
+the window, query the retired names separately, with the layout their
+release documented; this page has no query that reads both.
 
 ### Push dashboard
 
@@ -279,15 +370,15 @@ and 1,000 internal on Free; 10,000 on Paid):
 
 ```sql
 SELECT
-  blob2 AS budget,
-  max(double1) AS max_calls,
-  quantileExactWeighted(0.99)(double1, _sample_interval) AS p99_calls,
+  max(double1) AS max_internal,
+  quantileExactWeighted(0.99)(double1, _sample_interval) AS p99_internal,
+  max(double2) AS max_external,
+  quantileExactWeighted(0.99)(double2, _sample_interval) AS p99_external,
   SUM(_sample_interval) AS invocations
 FROM fyrden_metrics
-WHERE index1 = 'subrequests' AND blob1 = 'worker'
-  AND blob3 = 'POST /:owner/:repo/git-receive-pack'
+WHERE index1 = 'invocation' AND blob1 = 'worker'
+  AND blob2 = 'POST /:owner/:repo/git-receive-pack'
   AND timestamp > NOW() - INTERVAL '1' DAY
-GROUP BY budget
 ```
 
 Durable Object time and calls per push step:
@@ -296,10 +387,10 @@ Durable Object time and calls per push step:
 SELECT
   blob2 AS method,
   SUM(_sample_interval) AS invocations,
-  SUM(_sample_interval * double1) AS total_ms,
-  quantileExactWeighted(0.95)(double1, _sample_interval) AS p95_ms
+  SUM(_sample_interval * double6) AS total_ms,
+  quantileExactWeighted(0.95)(double6, _sample_interval) AS p95_ms
 FROM fyrden_metrics
-WHERE index1 = 'do.active_ms' AND blob1 = 'RepoDO'
+WHERE index1 = 'invocation' AND blob1 = 'do' AND blob3 = 'RepoDO'
   AND blob2 IN ('runPush', 'pushStatus', 'finalizePush', 'completeChunked', 'alarm')
   AND timestamp > NOW() - INTERVAL '1' DAY
 GROUP BY method
@@ -308,15 +399,17 @@ ORDER BY total_ms DESC
 
 ```sql
 SELECT
-  blob3 AS method,
-  blob2 AS budget,
-  max(double1) AS max_calls,
-  SUM(_sample_interval * double1) AS total_calls
+  blob2 AS method,
+  max(double1) AS max_internal,
+  SUM(_sample_interval * double1) AS total_internal,
+  max(double2) AS max_external,
+  SUM(_sample_interval * double2) AS total_external
 FROM fyrden_metrics
-WHERE index1 = 'subrequests' AND blob1 = 'do'
+WHERE index1 = 'invocation' AND blob1 = 'do' AND blob3 = 'RepoDO'
+  AND blob2 IN ('runPush', 'pushStatus', 'finalizePush', 'completeChunked', 'alarm')
   AND timestamp > NOW() - INTERVAL '1' DAY
-GROUP BY method, budget
-ORDER BY max_calls DESC
+GROUP BY method
+ORDER BY max_internal DESC
 ```
 
 R2 operations by kind:
@@ -377,14 +470,15 @@ Subrequests per fetch request (Worker) and per fetch plan (Durable Object):
 ```sql
 SELECT
   blob1 AS side,
-  blob2 AS budget,
-  max(double1) AS max_calls,
-  quantileExactWeighted(0.99)(double1, _sample_interval) AS p99_calls
+  max(double1) AS max_internal,
+  quantileExactWeighted(0.99)(double1, _sample_interval) AS p99_internal,
+  max(double2) AS max_external,
+  quantileExactWeighted(0.99)(double2, _sample_interval) AS p99_external
 FROM fyrden_metrics
-WHERE index1 = 'subrequests'
-  AND blob3 IN ('POST /:owner/:repo/git-upload-pack', 'planFetch', 'lsRefs')
+WHERE index1 = 'invocation'
+  AND blob2 IN ('POST /:owner/:repo/git-upload-pack', 'planFetch', 'lsRefs')
   AND timestamp > NOW() - INTERVAL '1' DAY
-GROUP BY side, budget
+GROUP BY side
 ```
 
 Block cache effectiveness:
@@ -438,10 +532,10 @@ Current own live pack count and storage of the largest repositories:
 ```sql
 SELECT
   blob1 AS repo,
-  argMax(double1, timestamp) AS live_bytes,
+  argMax(double9, timestamp) AS live_bytes,
   max(timestamp) AS as_of
 FROM fyrden_metrics
-WHERE index1 = 'git.repo.bytes' AND blob2 = 'live_own'
+WHERE index1 = 'git.repo.storage'
   AND timestamp > NOW() - INTERVAL '30' DAY
 GROUP BY repo
 ORDER BY live_bytes DESC
@@ -453,7 +547,7 @@ SELECT
   blob1 AS repo,
   argMax(double1, timestamp) AS live_packs
 FROM fyrden_metrics
-WHERE index1 = 'git.repo.packs' AND blob2 = 'live_own'
+WHERE index1 = 'git.repo.storage'
   AND timestamp > NOW() - INTERVAL '30' DAY
 GROUP BY repo
 ORDER BY live_packs DESC
@@ -461,4 +555,4 @@ LIMIT 20
 ```
 
 A repository not written to in the window has no row; widen the window to
-find it. Sampled rows can hide the newest point of a rarely written group.
+find it. Sampled rows can hide the newest point of a rarely written repository.

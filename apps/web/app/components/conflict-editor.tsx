@@ -38,8 +38,6 @@ export function ConflictEditor({
 }) {
   const id = useId();
   const area = useRef<HTMLTextAreaElement>(null);
-  // Read once the page is hydrated, never on the server (a large file costs real CPU):
-  // until then, the buttons that need the markers are off.
   const [reading, setReading] = useState<ConflictReading | null>(null);
   const [said, setSaid] = useState("");
   const reread = () => {
@@ -47,7 +45,7 @@ export function ConflictEditor({
     setReading(next);
     return next;
   };
-  // biome-ignore lint/correctness/useExhaustiveDependencies: read once on mount; edits re-read on input.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the first reading needs the mounted textarea's value; input re-reads.
   useEffect(() => {
     reread();
   }, []);

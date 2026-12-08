@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { createLogger } from "./logger.js";
 import type { Metrics } from "./metrics.js";
 
 /**
@@ -29,15 +30,25 @@ export const METRIC_POINT_BUDGET = 200;
 /**
  * How the points of one metric with the same dimensions combine within an
  * invocation: `sum` adds the values (counters), `last` keeps the latest
- * value (gauges), `each` keeps every point (one sample per event).
+ * value (gauges), `each` keeps every point (one sample per event). `now`
+ * writes each point at once, outside the budget, as a write outside any
+ * invocation would be, while a refusal of it is still the invocation's to report.
  */
-export type MetricAggregation = "sum" | "last" | "each";
+export type MetricAggregation = "sum" | "last" | "each" | "now";
 
-/** A data point to write: its index (the metric name), dimensions and value. */
+/** A data point to write: its index (the metric name), dimensions and values (its doubles). */
 export interface PendingPoint {
   readonly name: string;
   readonly blobs: readonly string[];
-  value: number;
+  readonly doubles: readonly number[];
+}
+
+function writePoint(dataset: AnalyticsEngineDataset, point: PendingPoint): void {
+  dataset.writeDataPoint({
+    indexes: [point.name],
+    blobs: [...point.blobs],
+    doubles: [...point.doubles],
+  });
 }
 
 export interface InvocationOptions {
@@ -45,7 +56,7 @@ export interface InvocationOptions {
   readonly where: "worker" | "do";
   /** The route pattern or method name: a short name from code, never a value from a request. */
   op: string;
-  /** For a Durable Object: its class, to record the invocation's wall time as `do.active_ms`. */
+  /** For a Durable Object: its class, to record the invocation's wall time as `invocation`'s `active_ms`. */
   readonly doClass?: string;
   readonly now?: () => number;
   /**
@@ -62,6 +73,8 @@ export type D1Counting = "metrics" | "binding";
 
 const scope = new AsyncLocalStorage<Invocation>();
 
+const log = createLogger();
+
 /**
  * The data points one platform invocation may still write, shared by an
  * invocation and any invocation measured inside it.
@@ -71,6 +84,8 @@ export class PointBudget {
   dropped = 0;
   /** The platform refused a write: nothing more is tried in this invocation. */
   refused = false;
+  /** Writes the platform refused that are not reported yet. */
+  refusals = 0;
   /** Invocations using this budget that have not written their points yet. */
   open = 0;
 
@@ -81,18 +96,32 @@ export class PointBudget {
       return false;
     }
     try {
-      dataset.writeDataPoint({
-        indexes: [point.name],
-        blobs: [...point.blobs],
-        doubles: [point.value],
-      });
+      writePoint(dataset, point);
       this.written++;
       return true;
     } catch {
-      this.refused = true;
-      this.dropped++;
+      this.#refuse();
       return false;
     }
+  }
+
+  /** Writes one point at once, outside the budget; a refusal is counted, never thrown. */
+  writeNow(dataset: AnalyticsEngineDataset, point: PendingPoint): void {
+    if (this.refused) {
+      this.dropped++;
+      return;
+    }
+    try {
+      writePoint(dataset, point);
+    } catch {
+      this.#refuse();
+    }
+  }
+
+  #refuse(): void {
+    this.refused = true;
+    this.refusals++;
+    this.dropped++;
   }
 }
 
@@ -116,17 +145,13 @@ export class SubrequestTally {
   d1RowsWritten = 0;
 }
 
-/** Points written outside any invocation that the platform refused, reported by the next invocation. */
+/** Points written outside any invocation that the platform refused, reported by the next invocation to end. */
 let droppedOutside = 0;
 
 /** Writes one point outside any invocation, at once; a failure is counted, never thrown. */
 export function writeOutsideInvocation(dataset: AnalyticsEngineDataset, point: PendingPoint): void {
   try {
-    dataset.writeDataPoint({
-      indexes: [point.name],
-      blobs: [...point.blobs],
-      doubles: [point.value],
-    });
+    writePoint(dataset, point);
   } catch {
     droppedOutside++;
   }
@@ -134,11 +159,13 @@ export function writeOutsideInvocation(dataset: AnalyticsEngineDataset, point: P
 
 /**
  * One invocation's metrics. Subrequests are counted as they are made and
- * written as `subrequests` data points (one per budget used) when it ends.
- * Every other point counted inside it is held and combined by metric and
- * dimensions (see `MetricAggregation`), and written once at the end, within
- * `METRIC_POINT_BUDGET`; points over the budget are dropped and counted as
- * `metrics.dropped`. Nothing here ever throws into the caller.
+ * written, with its D1 totals and wall time, as one `invocation` point when it ends.
+ * Every other point counted inside it, except one aggregated `now`, is held
+ * and combined by metric and dimensions (see `MetricAggregation`), and
+ * written once at the end, within `METRIC_POINT_BUDGET`; points over the
+ * budget are dropped and counted as `metrics.dropped`. Once Analytics Engine refuses a write, the invocation
+ * reports what it dropped in a log line instead (see `#reportDropped`).
+ * Nothing here ever throws into the caller.
  *
  * Calls are attributed through async context, so concurrent invocations of
  * one Durable Object are counted apart. Background work that outlives the
@@ -164,7 +191,6 @@ export class Invocation {
   #reportingDropped = false;
   /** Whether this is the platform invocation's own (not one measured inside another). */
   readonly #outermost: boolean;
-  /** Work to run once when the invocation ends, by key. */
   readonly #atEnd = new Map<string, () => void>();
 
   constructor(metrics: Metrics, options: InvocationOptions) {
@@ -206,6 +232,10 @@ export class Invocation {
     point: PendingPoint,
     aggregation: MetricAggregation,
   ): void {
+    if (aggregation === "now") {
+      this.pointBudget.writeNow(dataset, point);
+      return;
+    }
     if (this.#holds === 0) {
       // The dropped count uses the slot the budget keeps for it.
       this.pointBudget.write(dataset, point, this.#reportingDropped ? 0 : 1);
@@ -222,7 +252,14 @@ export class Invocation {
         : `${point.name}\u0000${point.blobs.join("\u0000")}`;
     const existing = held.get(key);
     if (existing !== undefined) {
-      existing.value = aggregation === "sum" ? existing.value + point.value : point.value;
+      held.set(key, {
+        name: existing.name,
+        blobs: existing.blobs,
+        doubles:
+          aggregation === "sum"
+            ? point.doubles.map((d, i) => (existing.doubles[i] ?? 0) + d)
+            : point.doubles,
+      });
       return;
     }
     // Held points are bounded: past the budget they could never be written.
@@ -231,7 +268,7 @@ export class Invocation {
       return;
     }
     this.#heldCount++;
-    held.set(key, { name: point.name, blobs: point.blobs, value: point.value });
+    held.set(key, point);
   }
 
   /**
@@ -280,29 +317,18 @@ export class Invocation {
     const atEnd = [...this.#atEnd.values()];
     this.#atEnd.clear();
     for (const fn of atEnd) runIgnoringErrors(fn);
-    // The invocation's own points first: they are written at once now.
-    for (const budget of ["internal", "external"] as const) {
-      if (this[budget] > 0) this.#metrics.count("subrequests", { where, budget, op }, this[budget]);
-    }
-    // The platform invocation's D1 statements, all of them, once: how near it came to D1's limit.
-    if (this.#outermost && this.tally.d1 > 0)
-      this.#metrics.count("d1.invocation_statements", { where, op }, this.tally.d1);
-    // And the rows they read and wrote, as D1 reported them: what the invocation cost D1.
-    if (this.#outermost && this.tally.d1RowsRead > 0)
-      this.#metrics.count("d1.invocation_rows", { where, op, kind: "read" }, this.tally.d1RowsRead);
-    if (this.#outermost && this.tally.d1RowsWritten > 0)
-      this.#metrics.count(
-        "d1.invocation_rows",
-        { where, op, kind: "written" },
-        this.tally.d1RowsWritten,
-      );
-    if (doClass !== undefined) {
-      this.#metrics.count(
-        "do.active_ms",
-        { class: doClass, method: op },
-        Math.max(0, this.#now() - this.#startedAt),
-      );
-    }
+    // The invocation's own point first: it is written at once now. The D1
+    // totals are the platform invocation's, so only its outermost one carries them.
+    const values = {
+      internal: this.internal,
+      external: this.external,
+      d1_statements: this.#outermost ? this.tally.d1 : 0,
+      d1_rows_read: this.#outermost ? this.tally.d1RowsRead : 0,
+      d1_rows_written: this.#outermost ? this.tally.d1RowsWritten : 0,
+      active_ms: doClass === undefined ? 0 : Math.max(0, this.#now() - this.#startedAt),
+    };
+    if (doClass !== undefined || Object.values(values).some((v) => v > 0))
+      this.#metrics.count("invocation", { where, op, class: doClass ?? "" }, values);
     const budget = this.pointBudget;
     for (const [dataset, held] of this.#held) {
       for (const point of held.values()) budget.write(dataset, point);
@@ -311,16 +337,36 @@ export class Invocation {
     this.#heldCount = 0;
     // The last invocation of the budget to finish reports what was dropped.
     if (--budget.open > 0) return;
-    const dropped = budget.dropped + droppedOutside;
-    if (dropped === 0 || budget.refused) return;
+    this.#reportDropped(where, op);
+  }
+
+  /**
+   * Reports the points not written: as a `metrics.dropped` point while
+   * Analytics Engine accepts writes, or, once it has refused one (here, or
+   * outside any invocation since the last report), as one log line, since
+   * the dataset that refused would likely refuse the report too.
+   */
+  #reportDropped(where: InvocationOptions["where"], op: string): void {
+    const budget = this.pointBudget;
+    const report = { refused: budget.refusals, dropped: budget.dropped, outside: droppedOutside };
+    if (report.dropped + report.outside === 0) return;
     budget.dropped = 0;
+    budget.refusals = 0;
     droppedOutside = 0;
-    this.#reportingDropped = true;
-    try {
-      this.#metrics.count("metrics.dropped", { where, op }, dropped);
-    } finally {
-      this.#reportingDropped = false;
+    if (report.refused === 0 && report.outside === 0) {
+      this.#reportingDropped = true;
+      try {
+        this.#metrics.count("metrics.dropped", { where, op }, report.dropped);
+      } finally {
+        this.#reportingDropped = false;
+      }
+      if (budget.refusals === 0) return;
+      report.refused += budget.refusals;
+      report.dropped += budget.dropped;
+      budget.dropped = 0;
+      budget.refusals = 0;
     }
+    log.warn("metrics refused", { where, op, ...report });
   }
 }
 
@@ -354,11 +400,6 @@ export function d1StatementsRun(): number {
   return scope.getStore()?.tally.d1 ?? 0;
 }
 
-/**
- * Counts one D1 execution of `n` statements (a batch, or one statement) in
- * the current invocation (none: not counted): its statements, and, where
- * the bindings count (`binding`), its internal call.
- */
 /** Adds D1's reported rows of a result (`meta.rows_read`, `meta.rows_written`) to the tally. */
 export function countD1Rows(
   meta: { rows_read?: unknown; rows_written?: unknown } | undefined,
@@ -369,6 +410,11 @@ export function countD1Rows(
   if (typeof meta.rows_written === "number") invocation.tally.d1RowsWritten += meta.rows_written;
 }
 
+/**
+ * Counts one D1 execution of `n` statements (a batch, or one statement) in
+ * the current invocation (none: not counted): its statements, and, where
+ * the bindings count (`binding`), its internal call.
+ */
 export function countD1Statements(n = 1): void {
   const invocation = scope.getStore();
   if (!invocation) return;

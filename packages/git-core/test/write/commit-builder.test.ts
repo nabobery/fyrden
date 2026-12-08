@@ -6,6 +6,7 @@ import { type Oid, oidFromHex, oidToHex } from "../../src/object/oid.js";
 import { parseTree, type TreeEntry } from "../../src/object/tree.js";
 import { buildCommit, CommitBuildError, type FileChange } from "../../src/write/commit-builder.js";
 import { createGitSandbox, type GitSandbox } from "../../testing/git-cli.js";
+import { propertySeed } from "../setup/fast-check-seed.js";
 
 /*
  * Differential tests against git: a base tree built with git, random sets of
@@ -15,7 +16,7 @@ import { createGitSandbox, type GitSandbox } from "../../testing/git-cli.js";
  * same people, dates and message). A change git refuses must be refused.
  */
 
-const SEED = 20261014;
+const SEED = propertySeed(20261014);
 const createHasher = () => createSha1Hasher({ detectCollisions: false });
 const encoder = new TextEncoder();
 
@@ -94,9 +95,11 @@ type Change =
   | { path: string; content: string; mode?: "file" | "executable" }
   | { path: string; delete: true };
 
+let indexFiles = 0;
+
 /** What git makes of the changes in a fresh index over the base tree, or "refused". */
 async function gitTree(changes: readonly Change[]): Promise<string | "refused"> {
-  const env = { GIT_INDEX_FILE: join(sandbox.dir, `index-${Math.random()}`) };
+  const env = { GIT_INDEX_FILE: join(sandbox.dir, `index-${indexFiles++}`) };
   await sandbox.git(["read-tree", baseTree], { cwd: dir, env });
   const ls = (await sandbox.git(["ls-files", "-s"], { cwd: dir, env })).stdout;
   const modes = new Map(

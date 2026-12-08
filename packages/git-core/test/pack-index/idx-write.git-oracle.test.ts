@@ -5,10 +5,11 @@ import { type IdxEntry, PackIdx } from "../../src/pack/idx-read.js";
 import { writeIdx } from "../../src/pack/idx-write.js";
 import { createMemoryBudget } from "../../testing/fakes/memory-budget.js";
 import { createGitSandbox, type GitSandbox } from "../../testing/git-cli.js";
+import { gitIndexPack, gitVerifyPack, hex, MiB } from "../../testing/git-oracle.js";
 import { buildPack, type PackEntrySpec, text } from "../pack/pack-builder.js";
-import { MiB, parseBytes, trackingBudget } from "../pack/parse-helpers.js";
+import { parseBytes, trackingBudget } from "../pack/parse-helpers.js";
 import { buildRepo, packObjects } from "../pack/repo-fixture.js";
-import { gitIndexPack, gitVerifyPack, hex, idxHasher } from "./support.js";
+import { idxHasher } from "./support.js";
 
 /*
  * git is the oracle: for the same pack, the `.idx` we write from the
@@ -63,9 +64,8 @@ describe("idx v2 writer matches git index-pack byte for byte", () => {
             await buildRepo(repo, { seed, commits, files, binaryBytes: binary });
             const pack = await packObjects(repo, { depth, ofsDelta });
             const expected = await gitIndexPack(repo, pack);
-            expect(expected).toBeDefined();
             const ours = await ourIdx(pack);
-            expect(hex(ours)).toBe(hex(expected as Uint8Array));
+            expect(hex(ours)).toBe(hex(expected));
             await gitVerifyPack(repo, pack, ours);
           } finally {
             await repo.dispose();
@@ -83,7 +83,7 @@ describe("idx v2 writer matches git index-pack byte for byte", () => {
     const ours = await ourIdx(pack);
     const idx = PackIdx.parse(ours);
     expect(idx.count).toBeGreaterThan(600);
-    expect(hex(ours)).toBe(hex((await gitIndexPack(repo, pack)) as Uint8Array));
+    expect(hex(ours)).toBe(hex(await gitIndexPack(repo, pack)));
     const verified = await gitVerifyPack(repo, pack, ours);
     expect(verified).toContain(": ok");
   }, 60_000);
@@ -92,7 +92,7 @@ describe("idx v2 writer matches git index-pack byte for byte", () => {
     const pack = buildPack([]).bytes;
     const ours = await ourIdx(pack);
     expect(ours.length).toBe(8 + 1024 + 40);
-    expect(hex(ours)).toBe(hex((await gitIndexPack(oracle, pack)) as Uint8Array));
+    expect(hex(ours)).toBe(hex(await gitIndexPack(oracle, pack)));
   });
 
   it("for a pack with duplicate objects: same entries, copies in pack order", async () => {
@@ -106,7 +106,7 @@ describe("idx v2 writer matches git index-pack byte for byte", () => {
       entries.push({ kind: "blob", data: lo }, { kind: "blob", data: new Uint8Array(0) });
     }
     const pack = buildPack(entries).bytes;
-    const gitBytes = (await gitIndexPack(oracle, pack)) as Uint8Array;
+    const gitBytes = await gitIndexPack(oracle, pack);
     const expected = PackIdx.parse(gitBytes);
     const ours = await ourIdx(pack);
     const idx = PackIdx.parse(ours);
@@ -138,11 +138,11 @@ describe("idx v2 writer matches git index-pack byte for byte", () => {
       { kind: "blob", data: text("a") },
       { kind: "blob", data: text("a") },
     ]).bytes;
-    expect(await gitIndexPack(oracle, pack, ["--strict"])).toBeUndefined();
+    await expect(gitIndexPack(oracle, pack, ["--strict"])).rejects.toThrow(/index-pack/);
     await expect(ourIdx(pack, true)).rejects.toSatisfy(
       (e) => e instanceof IdxError && e.code === "duplicate-object",
     );
-    expect(await gitIndexPack(oracle, pack)).toBeDefined();
+    await gitIndexPack(oracle, pack);
     expect((await ourIdx(pack)).length).toBeGreaterThan(0);
   });
 });

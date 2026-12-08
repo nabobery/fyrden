@@ -33,3 +33,10 @@ CLI. Out of scope: Cloudflare's platform itself (report those to
 [Cloudflare](https://www.cloudflare.com/disclosure/)), findings that need an
 already compromised Cloudflare account or admin token, and denial of service
 by volume alone.
+
+## Threat model
+
+The trust boundaries and data flows are in
+[docs/security/threat-model.md](docs/security/threat-model.md). For each
+boundary it names the tests that cover its authorization, or marks it
+unfilled where none do yet.

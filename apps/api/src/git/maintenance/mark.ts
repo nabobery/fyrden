@@ -16,6 +16,7 @@ import {
   LoadedPacks,
   openReader,
   putScratch,
+  type ScratchRun,
 } from "./storage.js";
 
 /*
@@ -28,7 +29,7 @@ import {
 export interface MarkContext {
   readonly git: RepoGitStorage;
   readonly policy: MaintenancePolicy;
-  readonly runId: string;
+  readonly run: ScratchRun;
   readonly counter: CallCounter;
   readonly blocks?: BlockCache;
   readonly deadline: number;
@@ -77,6 +78,7 @@ export class MarkSession {
     const { git, counter } = context;
     const loaded = await LoadedPacks.load(git, sources, counter);
     let readerPacks: LoadedPacks | undefined;
+    let reader: ObjectReader | undefined;
     try {
       // Packs already loaded as sources are not loaded twice.
       const extra = (options.readerPacks ?? []).filter((id) => !sources.includes(id));
@@ -85,7 +87,7 @@ export class MarkSession {
         [...loaded.packs, ...(readerPacks?.packs ?? [])].map((p) => [p.packId, p]),
       );
       const viewPacks = (options.readerPacks ?? sources).map((id) => byId.get(id) as LoadedPack);
-      const reader = await openReader(git, viewPacks, counter, context.blocks);
+      reader = await openReader(git, viewPacks, counter, context.blocks);
       const markOptions = {
         sources: loaded.packs.map((p) => ({ packId: p.packId, idx: p.idx })),
         reader,
@@ -97,10 +99,11 @@ export class MarkSession {
           ? ObjectMark.start(markOptions)
           : ObjectMark.resume(
               markOptions,
-              await getScratch(git, context.runId, options.from, counter),
+              await getScratch(git, context.run, options.from, counter),
             );
       return new MarkSession(context, loaded, readerPacks, reader, mark);
     } catch (error) {
+      reader?.release();
       loaded.release();
       readerPacks?.release();
       throw error;
@@ -137,7 +140,7 @@ export class MarkSession {
   async save(name: string): Promise<void> {
     await putScratch(
       this.#context.git,
-      this.#context.runId,
+      this.#context.run,
       name,
       this.#mark.checkpoint(),
       this.#context.counter,
@@ -150,7 +153,7 @@ export class MarkSession {
    * cursor's own checkpoint, never further).
    */
   async dropCheckpoint(name: string | undefined): Promise<void> {
-    if (name !== undefined) await deleteScratch(this.#context.git, this.#context.runId, [name]);
+    if (name !== undefined) await deleteScratch(this.#context.git, this.#context.run, [name]);
   }
 
   release(): void {

@@ -1,4 +1,5 @@
 import {
+  DETACH_FREEZE_HOLDER,
   type Job,
   type JobHandler,
   LOCK_REF_COMMIT,
@@ -31,6 +32,7 @@ import {
   getScratch,
   LoadedPacks,
   putScratch,
+  type ScratchRun,
 } from "../git/maintenance/storage.js";
 
 /*
@@ -73,6 +75,58 @@ import {
  */
 
 export const DETACH_JOB_ID = "detach";
+
+const MiB = 1024 * 1024;
+
+/**
+ * The largest repository a detach starts for: each round marks the whole
+ * closure, and the swap drops commit-graph rows in one transaction. All
+ * Proposed, the same on every plan; not measured.
+ */
+export interface DetachLimits {
+  /** Bytes of the live packs it reads (own and borrowed). */
+  readonly packBytes: number;
+  /** Objects in those packs. */
+  readonly objects: number;
+  /** Commit-graph rows. */
+  readonly commits: number;
+}
+
+export const DETACH_LIMITS: DetachLimits = Object.freeze({
+  packBytes: 256 * MiB,
+  objects: 250_000,
+  commits: 50_000,
+});
+
+export type BeginDetachResult =
+  | { readonly ok: true }
+  | { readonly ok: false; readonly code?: "too_large"; readonly error: string };
+
+/** Why the repository is too large to detach, or undefined. Reads at most `limits.commits + 1` commit rows. */
+export function detachTooLarge(
+  git: RepoGitStorage,
+  limits: DetachLimits,
+): BeginDetachResult | undefined {
+  const { sql } = git.context.storage;
+  const packs = sql
+    .exec<{ bytes: number | null; objects: number | null; uncounted: number | null }>(
+      `SELECT sum(bytes) AS bytes, sum(object_count) AS objects,
+         sum(object_count IS NULL) AS uncounted
+       FROM packs WHERE state = 'live'`,
+    )
+    .one();
+  const refuse = (error: string) => ({ ok: false as const, code: "too_large" as const, error });
+  if ((packs.uncounted ?? 0) > 0)
+    return refuse("a live pack has no object count, so the repository's size is not known");
+  if ((packs.bytes ?? 0) > limits.packBytes)
+    return refuse(`live pack bytes ${packs.bytes} are over the limit of ${limits.packBytes}`);
+  if ((packs.objects ?? 0) > limits.objects)
+    return refuse(`objects ${packs.objects} are over the limit of ${limits.objects}`);
+  const overCommits =
+    sql.exec("SELECT 1 AS one FROM commits LIMIT 1 OFFSET ?", limits.commits).toArray().length > 0;
+  if (overCommits) return refuse(`commits are over the limit of ${limits.commits}`);
+  return undefined;
+}
 /** Rounds before the swap keeps the write freeze across a catch-up. Proposed. */
 const FREEZE_AFTER_ROUNDS = 3;
 /** How long the freeze (the commit lock) is held without renewal. Proposed. */
@@ -150,10 +204,7 @@ const PRUNE_PAGE = 1_000;
 const OID_BYTES = 20;
 
 /** Starts a detach into `newNetworkId`; new packs go there from now on. */
-export function beginDetach(
-  git: RepoGitStorage,
-  newNetworkId: string,
-): { ok: true } | { ok: false; error: string } {
+export function beginDetach(git: RepoGitStorage, newNetworkId: string): BeginDetachResult {
   const job = git.jobs.get(DETACH_JOB_ID);
   if (job && (job.state === "queued" || job.state === "running"))
     return { ok: false, error: "a detach is already running" };
@@ -203,11 +254,16 @@ class DetachSlice {
     this.deadline = git.context.now() + this.policy.sliceMs;
   }
 
+  /** A detach's scratch is under the repository's network (the new one: no other detach begins meanwhile). */
+  #run(runId: string): ScratchRun {
+    return { runId, networkId: this.git.networkId() };
+  }
+
   #context(runId: string) {
     return {
       git: this.git,
       policy: this.policy,
-      runId,
+      run: this.#run(runId),
       counter: this.counter,
       ...(this.blocks ? { blocks: this.blocks } : {}),
       deadline: this.deadline,
@@ -328,10 +384,23 @@ class DetachSlice {
       }
       const counts = session.sources.map((p) => p.idx.count);
       const sources = cursor.sources.map((s, i) => ({ ...s, count: counts[i] as number }));
-      await putScratch(git, cursor.runId, BITS, encodeBitSets(session.bits), this.counter);
       const keep = await this.#keep(sources, cursor.outputs, session.bits);
-      await putScratch(git, cursor.runId, KEEP, encodeBitSets(keep), this.counter);
       const kept = keep.reduce((n, b) => n + b.count(), 0);
+      // The rewrite plan scans every entry of the old sources' indexes (as garbage collection
+      // counts a pack it rewrites).
+      const rewritten = kept > 0 ? sources.reduce((n, s) => n + (s.old ? s.count : 0), 0) : 0;
+      if (rewritten > this.policy.maxRewriteObjects)
+        throw new Error(
+          `detach would rewrite packs of ${rewritten} objects, over the limit of ${this.policy.maxRewriteObjects}`,
+        );
+      await putScratch(
+        git,
+        this.#run(cursor.runId),
+        BITS,
+        encodeBitSets(session.bits),
+        this.counter,
+      );
+      await putScratch(git, this.#run(cursor.runId), KEEP, encodeBitSets(keep), this.counter);
       return this.#next({ ...next, sources, phase: kept > 0 ? "write" : "verify" });
     } finally {
       session.release();
@@ -377,7 +446,7 @@ class DetachSlice {
     if (!this.#readable(cursor)) return this.#restartRound(cursor);
     const old = cursor.sources.map((s, i) => ({ s, i })).filter(({ s }) => s.old);
     const keep = decodeBitSets(
-      await getScratch(git, cursor.runId, KEEP, this.counter),
+      await getScratch(git, this.#run(cursor.runId), KEEP, this.counter),
       cursor.sources.map((s) => s.count),
     );
     const outcome = await rewriteSlice(
@@ -429,7 +498,8 @@ class DetachSlice {
       const inSources = await this.#heldInSources(cursor);
       roots = [...own, ...inSources];
       held = inSources.length;
-      if (held > 0) await putScratch(git, cursor.runId, HELD, concatOids(inSources), this.counter);
+      if (held > 0)
+        await putScratch(git, this.#run(cursor.runId), HELD, concatOids(inSources), this.counter);
     }
     const prune: DetachCursor = { ...cursor, phase: "prune", after: undefined, drops: 0, held };
     if (check === 0 && roots.length === 0) return this.#next(prune);
@@ -501,7 +571,13 @@ class DetachSlice {
     let drops = cursor.drops ?? 0;
     if (drop.length > 0) {
       drops++;
-      await putScratch(git, cursor.runId, markName(DROP, drops), concatOids(drop), this.counter);
+      await putScratch(
+        git,
+        this.#run(cursor.runId),
+        markName(DROP, drops),
+        concatOids(drop),
+        this.counter,
+      );
     }
     return this.#next(
       done
@@ -513,7 +589,7 @@ class DetachSlice {
   async #swap(job: Job, cursor: DetachCursor): Promise<SliceResult> {
     const { git } = this;
     let lock = cursor.freeze ? git.locks.renew(cursor.freeze, FREEZE_MS) : undefined;
-    lock ??= git.locks.tryAcquire(LOCK_REF_COMMIT, DETACH_JOB_ID, SWAP_LOCK_MS);
+    lock ??= git.locks.tryAcquire(LOCK_REF_COMMIT, DETACH_FREEZE_HOLDER, SWAP_LOCK_MS);
     if (!lock) return { done: false, cursor: encodeJson(cursor), runAfterMs: BUSY_RETRY_MS };
     let keepLock = false;
     try {
@@ -528,7 +604,12 @@ class DetachSlice {
         return { done: false, cursor: encodeJson(cursor), runAfterMs: BUSY_RETRY_MS };
       const dropCommits: ArrayBuffer[] = [];
       for (let n = 1; n <= (cursor.drops ?? 0); n++) {
-        const bytes = await getScratch(git, cursor.runId, markName(DROP, n), this.counter);
+        const bytes = await getScratch(
+          git,
+          this.#run(cursor.runId),
+          markName(DROP, n),
+          this.counter,
+        );
         for (let at = 0; at + OID_BYTES <= bytes.length; at += OID_BYTES)
           dropCommits.push(bytes.slice(at, at + OID_BYTES).buffer);
       }
@@ -664,7 +745,7 @@ class DetachSlice {
     if (!roots) return { any: () => false, release: () => {} };
     const verified = new Set<string>();
     if (cursor.held) {
-      const bytes = await getScratch(git, cursor.runId, HELD, this.counter);
+      const bytes = await getScratch(git, this.#run(cursor.runId), HELD, this.counter);
       for (let at = 0; at + OID_BYTES <= bytes.length; at += OID_BYTES)
         verified.add(bytesHex(bytes.subarray(at, at + OID_BYTES)));
     }

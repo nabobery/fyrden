@@ -25,6 +25,7 @@ describe("command line", () => {
     [["--help"]],
     [["help"]],
     [["deploy", "help"]],
+    [["upgrade", "--url", "https://api.example", "--help"]],
   ])("answers %j with the usage and changes nothing", async (argv) => {
     const out = vi.spyOn(console, "log").mockImplementation(() => {});
     try {
@@ -52,11 +53,30 @@ describe("command line", () => {
     }
   });
 
+  it("hands upgrade its own arguments, answering a usage error with its usage", async () => {
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect(await main(["upgrade", "--check"])).toBe(2);
+      expect(String(err.mock.calls[0]?.[0])).toMatch(/--url must be.*usage: fyrden upgrade/s);
+    } finally {
+      err.mockRestore();
+    }
+  });
+
   it("leaves a remote or branch named help to push", () => {
     expect(asksForHelp(["push", "origin", "help"])).toBe(false);
     expect(asksForHelp(["push", "help", "main"])).toBe(false);
     expect(asksForHelp(["push", "--help"])).toBe(true);
     expect(asksForHelp(["deploy", "help"])).toBe(true);
+  });
+
+  it("reads upgrade's help flag only where a flag goes, not as a flag's value", () => {
+    expect(asksForHelp(["upgrade", "--help"])).toBe(true);
+    expect(asksForHelp(["upgrade", "--url", "https://a.example", "--help"])).toBe(true);
+    expect(asksForHelp(["upgrade", "--check", "-h"])).toBe(true);
+    expect(asksForHelp(["upgrade", "--plan", "free", "--help"])).toBe(true);
+    expect(asksForHelp(["upgrade", "--email-secrets-file", "--help"])).toBe(false);
+    expect(asksForHelp(["upgrade", "--url", "-h", "--check"])).toBe(false);
   });
 
   it("accepts exactly the deploy plans", () => {

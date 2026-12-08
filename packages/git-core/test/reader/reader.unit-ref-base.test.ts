@@ -7,11 +7,12 @@ import { ObjectReader } from "../../src/reader/object-reader.js";
 import type { ViewPack } from "../../src/reader/view.js";
 import { createMemoryBudget } from "../../testing/fakes/memory-budget.js";
 import { createMemoryRepoStore } from "../../testing/fakes/memory-repo-store.js";
+import { hex, MiB } from "../../testing/git-oracle.js";
 import { createNodeZlib } from "../../testing/node-zlib.js";
 import { buildPack, gitOid, makeDelta, type PackEntrySpec, text } from "../pack/pack-builder.js";
 import { parseBytes, rowsOf } from "../pack/parse-helpers.js";
 import { memorySink } from "../pack-write/support.js";
-import { countingPackStore, hex, idxOids, loadPack, MiB } from "./support.js";
+import { countingPackStore, idxOids, loadPack } from "./support.js";
 
 /*
  * A thin pack's REF_DELTA bases are in its completion pack: the two are one

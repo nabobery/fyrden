@@ -8,6 +8,7 @@ import { parseGitConfig } from "../../src/receive-pack/git-config.js";
 import { checkGitmodules, normalizeUrl } from "../../src/receive-pack/gitmodules.js";
 import { createGitSandbox, type GitSandbox } from "../../testing/git-cli.js";
 import { buildRepo, packObjects } from "../pack/repo-fixture.js";
+import { propertySeed } from "../setup/fast-check-seed.js";
 import {
   commitBody,
   type MemoryServer,
@@ -18,7 +19,7 @@ import {
   writeObject,
 } from "./support.js";
 
-const SEED = 20261011;
+const SEED = propertySeed(20261011);
 const oidArb = fc.uint8Array({ minLength: 20, maxLength: 20 }).map((b) => oidFromBytes(b));
 const packIdArb = fc.integer({ min: 1, max: 2 ** 40 }).map((n) => {
   const crockford = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";

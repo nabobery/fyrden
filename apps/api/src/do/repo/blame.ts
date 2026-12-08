@@ -12,7 +12,7 @@ import {
   newUlid,
   type RepoGitStorage,
 } from "@fyrden/adapters-cloudflare/git";
-import { currentInvocation } from "@fyrden/adapters-cloudflare/obs";
+import { createLogger, currentInvocation } from "@fyrden/adapters-cloudflare/obs";
 import {
   advanceBlame,
   BLAME_DECODING_WORK,
@@ -866,13 +866,9 @@ export class RepoBlame {
   /** A run event: a metric, and an error log for an operator. */
   #event(event: "lost" | "start_given_up" | "replaced", runId: string, detail?: string): void {
     this.deps.git.context.metrics.count("blame.run", { event });
-    console.error(
-      JSON.stringify({
-        message: event === "replaced" ? "blame run replaced" : "blame run lost",
-        event,
-        run: runId,
-        ...(detail && { detail }),
-      }),
+    createLogger({ op: "blame.run", do: "RepoDO", repoId: this.deps.repoId() }).error(
+      event === "replaced" ? "blame run replaced" : "blame run lost",
+      { event, run: runId, ...(detail && { detail }) },
     );
   }
 

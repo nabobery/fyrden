@@ -16,6 +16,10 @@ and their payloads' records, failed events). Two ways keep a copy of it:
   `fyrden-org` from migration 0019 on: it holds those indexes as virtual
   tables ([D1 docs](https://developers.cloudflare.com/d1/best-practices/import-export-data/#known-limitations)).
 
+This page covers only the read model. [Restoring Fyrden](restore.md)
+covers the rest of a deployment (the Durable Objects, the directory, R2
+and secrets) and says which recoveries are not built yet.
+
 ## The restore floor
 
 Writes to the read model are refused unless they go through its executor

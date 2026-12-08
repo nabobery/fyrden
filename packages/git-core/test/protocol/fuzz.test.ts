@@ -9,6 +9,7 @@ import { ProtocolError } from "../../src/protocol/errors.js";
 import { encodeReceivePackRequest } from "../../src/protocol/receive-pack-request.js";
 import { encodeSideband } from "../../src/protocol/sideband.js";
 import { encodeV2CommandRequest } from "../../src/protocol/v2-command.js";
+import { propertySeed } from "../setup/fast-check-seed.js";
 import { CORPUS, caseBytes } from "./corpus.js";
 import { bin, concat } from "./helpers.js";
 import { runTarget, TARGETS, type Target } from "./targets.js";
@@ -23,7 +24,7 @@ import { runTarget, TARGETS, type Target } from "./targets.js";
 
 const A = oidFromHex("a776c30ab4d5ecc43f0fd7746c73095827c929d6");
 const B = oidFromHex("cc1cd4c840ceffbb546d10d2db8a47b5c76d6e5a");
-const SEED = 20261011;
+const SEED = propertySeed(20261011);
 
 const VALID: Uint8Array[] = [
   encodeV2CommandRequest({

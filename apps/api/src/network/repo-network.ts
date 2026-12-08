@@ -3,7 +3,14 @@ import type { Logger } from "@fyrden/adapters-cloudflare/obs";
 import type { BlockCache, Oid } from "@fyrden/git-core";
 import type { MaintenancePolicy } from "../git/maintenance/policy.js";
 import type { RewriteOutcome } from "../git/maintenance/rewrite.js";
-import { beginDetach, type DetachHooks, detachHandler } from "./detach.js";
+import {
+  type BeginDetachResult,
+  beginDetach,
+  type DetachHooks,
+  type DetachLimits,
+  detachHandler,
+  detachTooLarge,
+} from "./detach.js";
 import {
   commitPage,
   condemnShared,
@@ -20,10 +27,16 @@ import type {
   CondemnAnswer,
   ExportedRef,
   ForkExport,
+  ForkExportResult,
   MemberPack,
   ViewPack,
 } from "./types.js";
-import { type CompactSliceInput, compactBorrowedSlice, swapCompactedView } from "./view-cap.js";
+import {
+  type CompactSliceInput,
+  compactBorrowedSlice,
+  isDetaching,
+  swapCompactedView,
+} from "./view-cap.js";
 
 export interface RepoNetworkWiring {
   readonly git: RepoGitStorage;
@@ -68,6 +81,26 @@ export class RepoNetwork {
 
   get #git(): RepoGitStorage {
     return this.wiring.git;
+  }
+
+  /**
+   * The export for a fork joining `networkId`, refused while the repository
+   * is detaching or in another network. Checked in the same synchronous
+   * block as the export reads its packs and refs.
+   */
+  async exportForForkIn(
+    networkId: string,
+    holder: string,
+    ttlMs: number,
+  ): Promise<ForkExportResult> {
+    const git = this.#git;
+    if (isDetaching(git) || git.networkId() !== networkId)
+      return {
+        ok: false,
+        code: "parent_detaching",
+        error: "The parent is leaving its fork network.",
+      };
+    return { ok: true, export: await exportForFork(git, this.wiring.blocks(), holder, ttlMs) };
   }
 
   exportForFork(holder: string, ttlMs: number): Promise<ForkExport> {
@@ -138,7 +171,11 @@ export class RepoNetwork {
     return registeredPacks(this.#git, packIds);
   }
 
-  beginDetach(newNetworkId: string): { ok: true } | { ok: false; error: string } {
+  detachTooLarge(limits: DetachLimits): BeginDetachResult | undefined {
+    return detachTooLarge(this.#git, limits);
+  }
+
+  beginDetach(newNetworkId: string): BeginDetachResult {
     return beginDetach(this.#git, newNetworkId);
   }
 

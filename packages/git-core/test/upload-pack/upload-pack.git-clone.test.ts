@@ -3,9 +3,9 @@ import { afterEach, describe, expect, it } from "vitest";
 import { uploadPackRemote } from "../../testing/ext-transport/upload-pack-remote.js";
 import { readRequestLog } from "../../testing/ext-transport/upload-pack-repo.js";
 import type { GitSandbox } from "../../testing/git-cli.js";
+import { fsck } from "../../testing/git-oracle.js";
 import {
   commit,
-  fsck,
   gitRemote,
   objectSet,
   oracle,

@@ -307,17 +307,13 @@ export const MAX_TEAM_FACTS_SLUGS = 16;
 /** Most team memberships one confirmation reads. Proposed. */
 export const MAX_CONFIRMED_PAIRS = 4_096;
 
-/** The role members of an organization get on its repositories (GitHub's default; not configurable yet). */
+/** The role members of an organization get on its repositories (GitHub's default; unverified). */
 export const BASE_ROLE: RepoRole = "read";
 
-/** Most entries one snapshot carries (an organization's members, for now). Proposed. */
+/** Most entries one snapshot carries. Proposed. */
 export const MAX_SNAPSHOT_ENTRIES = 10_000;
 
-/**
- * A transfer's room in its new account never lapses: it is held until the
- * transfer ends (adopted, or called off), which every transfer does, its
- * steps tried again until one or the other.
- */
+/** A transfer's room never lapses: it is held until the transfer is adopted or called off. */
 const HELD_UNTIL_ENDED = Number.MAX_SAFE_INTEGER;
 
 /** How long an ended arrival is remembered, so a late runner makes no room for it. Proposed. */
@@ -336,30 +332,25 @@ type Meta = {
   epoch_gen: number;
 };
 
-/** A page of a restored object's reconciliation, kept while its rows are being removed. */
 type ReconcilePage = {
-  /** Its principals being deleted or deleted. */
   readonly gone: readonly string[];
-  /** Its last principal id (where the next page starts), null for an empty page. */
   readonly last: string | null;
-  /** Whether it was a full page (more may follow). */
   readonly full: boolean;
 };
 
 /** Rows a restored object's reconciliation removes an alarm at most. Proposed. */
 const RECONCILE_ROWS = 500;
 
-/** Principals one directory query reads the lifecycle of (D1 binds at most 100 parameters). */
+/** Principals one directory query reads the lifecycle of (D1 binds at most 100 parameters; unverified). */
 const LIFECYCLE_BATCH = 90;
 
-/** Repositories one `access.revoked` event names at most (a removal can name thousands). */
 const REVOKED_REPOS = 100;
 
 const AUDIT_BATCH = 50;
 const DELIVERY_BATCHES = 20;
 const RECORD_OWED = "memberships.record_owed";
 /** Wait before the alarm retries a delivery that failed. Proposed. */
-const AUDIT_RETRY_MS = 60_000;
+export const AUDIT_RETRY_MS = 60_000;
 
 /**
  * One account (an organization, or a user's own namespace): the source of
@@ -393,11 +384,7 @@ export class OrgDO extends MigratingDO {
     return this.#outboxOf;
   }
 
-  /**
-   * In a change's transaction: `principals` no longer read `repos` of the
-   * account, as of ACL `version`. Events say so, for their activity feeds,
-   * each naming at most `REVOKED_REPOS` repositories.
-   */
+  /** In a change's transaction. */
   #revoked(
     actor: ChangeActor | null,
     principals: readonly string[],
@@ -594,7 +581,6 @@ export class OrgDO extends MigratingDO {
     repoIds: readonly string[],
     principals: readonly string[],
   ): Promise<LiveReaderConfirmation> {
-    // Its own invocation's work (the caller counts the call), its D1 counted by the bindings.
     return measureInvocation(
       createMetrics(this.env.METRICS),
       { where: "do", op: "confirmReadersLive", doClass: "OrgDO", d1Counting: "binding" },
@@ -707,7 +693,7 @@ export class OrgDO extends MigratingDO {
     const teams: Record<string, { teamId: string; role: RepoRole | null }> = {};
     for (const slug of new Set(slugs)) {
       const found = sql
-        // Slugs are stored lowercase: matched by the slug's own (binary) index.
+        // Slugs are stored lowercase.
         .exec<{ team_id: string }>("SELECT team_id FROM teams WHERE slug = ?", slug.toLowerCase())
         .toArray()[0];
       if (found)
@@ -840,11 +826,6 @@ export class OrgDO extends MigratingDO {
     return this.#meta() !== undefined;
   }
 
-  /**
-   * Each principal's strongest role on `repoId`: the account's owner (a
-   * user's) or its organization roles, its teams' grants, its collaborators.
-   * Throws past the snapshot's limit.
-   */
   #rolesFor(repoId: string, meta: Meta): Map<string, RepoRole> {
     const roles = new Map<string, RepoRole>();
     const grant = (principal: string, role: RepoRole | null) => {
@@ -886,7 +867,6 @@ export class OrgDO extends MigratingDO {
     return roles;
   }
 
-  /** `principalId`'s strongest role on `repoId`, as `#rolesFor` gives it, without listing the others. */
   #roleOn(repoId: string, principalId: string, meta: Meta): RepoRole | null {
     const team = this.ctx.storage.sql
       .exec<{ rank: number | null }>(
@@ -937,11 +917,6 @@ export class OrgDO extends MigratingDO {
     ]);
   }
 
-  /**
-   * The most principals with access to one repository of the account (to
-   * `repoId` alone if given): its owner or members, and collaborators (team
-   * members are members).
-   */
   #widestAccess(meta: Meta, repoId?: string): number {
     const base =
       meta.kind === "user"
@@ -962,7 +937,6 @@ export class OrgDO extends MigratingDO {
             meta.account_id,
           )
     ).one().n;
-    // A repository on its way in brings its collaborators who are not members (now).
     const arriving = this.ctx.storage.sql
       .exec<{ n: number | null }>(
         `SELECT MAX(n) AS n FROM (
@@ -1059,16 +1033,11 @@ export class OrgDO extends MigratingDO {
    * leave. Gone already, it bumps nothing. `held`: the repositories the
    * account holds, as the caller read them from the directory just before
    * (see `heldRepos`); the member's feed forgets them all but those it is a
-   * collaborator of, and those it released since (their release's own
-   * notice, which named the member, came first, with an earlier time). One
-   * transferred away after the release here is named all the same (the
-   * member lost it anyway). One that arrived between the read and the
-   * removal (created, or transferred in) is not named: the member's feed
-   * forgets it when next read, as it finds the member cannot read it; if
-   * the member can read it again by then, its older items stay, which
-   * shows the member nothing it may not read. The directory's record of the
-   * member goes before the membership does, so a list read after it ended
-   * never asks this object.
+   * collaborator of and those it released since. One that arrived after the
+   * read is not named: the member's feed forgets it when next read, unless the
+   * member can read it again by then. The directory's record of the member
+   * goes before the membership does, so a list read after it ended never asks
+   * this object.
    */
   async removeMember(
     actor: ChangeActor,
@@ -1085,10 +1054,9 @@ export class OrgDO extends MigratingDO {
   }
 
   /**
-   * Takes the member's record out of the directory, if the removal would go
-   * through as things are; a whole record is owed (durably, with an alarm)
-   * until the removal does, so one refused or cut short puts it back. True
-   * when this call is the one that owes it.
+   * A whole record is owed (durably, with an alarm) until the removal goes
+   * through, so one refused or cut short puts it back. True when this call
+   * owes it.
    */
   async #forgetBeforeRemoval(actor: ChangeActor, memberId: string): Promise<boolean> {
     await this.#checkEpoch();
@@ -1206,7 +1174,6 @@ export class OrgDO extends MigratingDO {
       const ids = JSON.stringify(input.ids);
       const theirs = "principal_id IN (SELECT value FROM json_each(?))";
       if (meta.kind === "org" && input.ownerCheck) {
-        // One of them owns it and no one else does (two short reads, however many owners).
         const sole = this.ctx.storage.sql
           .exec<{ sole: number }>(
             `SELECT EXISTS (SELECT 1 FROM members WHERE role = 'owner' AND ${theirs})
@@ -1222,7 +1189,7 @@ export class OrgDO extends MigratingDO {
       let removed = 0;
       for (const table of ["members", "team_members", "collaborators"] as const) {
         if (budget <= 0) break;
-        // Rows deleted, not rows written (index updates count there too).
+        // Rows deleted, not rows written (index updates count there too; unverified).
         const gone = this.ctx.storage.sql
           .exec(
             `DELETE FROM ${table} WHERE rowid IN (SELECT rowid FROM ${table} WHERE ${theirs} LIMIT ?)
@@ -1509,7 +1476,7 @@ export class OrgDO extends MigratingDO {
    * Never throws: whatever fails while the secrets are read is answered as
    * the stable refusal `secrets_read_failed`, so no exception carrying what
    * was being read leaves the object (an exception escaping an RPC is
-   * printed with its text by the runtime).
+   * printed with its text by the runtime; unverified).
    */
   async ciSecretsFor(
     repoId: string,
@@ -1818,11 +1785,7 @@ export class OrgDO extends MigratingDO {
     return { ...this.#handover(repoId), assetBytes: this.#quotas().assetBytes(repoId) };
   }
 
-  /**
-   * What a repository leaving this account hands over: its collaborators
-   * and the storage its uploads use. Team grants stay behind: they are this
-   * account's.
-   */
+  /** Team grants stay behind: they are this account's. */
   #handover(repoId: string): RepoHandover {
     const collaborators = this.ctx.storage.sql
       .exec<{ principal_id: string; handle: string; role: RepoRole }>(
@@ -1932,7 +1895,7 @@ export class OrgDO extends MigratingDO {
         this.#now(),
       );
       // Who read it here and does not go with it (its collaborators do) no longer reads it:
-      // their activity feeds forget it (one who reads it again where it lands hears anew).
+      // their activity feeds forget it.
       const moving = new Set(handedOver.collaborators.map((c) => c.principalId));
       let readers: string[] = [];
       try {
@@ -2088,7 +2051,7 @@ export class OrgDO extends MigratingDO {
     );
   }
 
-  /** In a transaction: forgets the arrival of `transferId` and the room it held. */
+  /** In a transaction. */
   #dropArrival(transferId: string): void {
     const sql = this.ctx.storage.sql;
     sql.exec("DELETE FROM transfer_arrivals WHERE transfer_id = ?", transferId);
@@ -2166,7 +2129,6 @@ export class OrgDO extends MigratingDO {
         name,
         this.#now(),
       );
-      // No access changed: no new version, but the creation is audited.
       this.#audit(actor, "org.team.create", { slug, name });
       return {
         ok: true,
@@ -2391,10 +2353,8 @@ export class OrgDO extends MigratingDO {
   }
 
   /**
-   * One access change: in one transaction, `actor`'s authority is checked
-   * (an owner of the organization, or an administrator of the repository),
-   * then `apply` runs; its audit row is delivered afterwards. A change that
-   * would take a snapshot past its limit is undone.
+   * In one transaction, `actor`'s authority is checked, then `apply` runs. A
+   * change that would take a snapshot past its limit is undone.
    */
   async #change(
     actor: ChangeActor,
@@ -2536,7 +2496,6 @@ export class OrgDO extends MigratingDO {
       const all = this.#recordAll || owed;
       if (rows.length === 0 && !all) return;
       this.#recordAll = false;
-      // The directory's own table, so its archiver keeps them with the other auth events.
       const db = this.env.DIRECTORY;
       const statements = rows.map((row) =>
         db
@@ -2603,6 +2562,7 @@ export class OrgDO extends MigratingDO {
       await this.#armBy(this.#now() + AUDIT_RETRY_MS);
     }
     // Events first (a failure backs off and never stops the audit delivery).
+    let outboxUnscheduled: { error: unknown } | undefined;
     try {
       const outbox = this.#outbox;
       const now = this.#now();
@@ -2623,6 +2583,11 @@ export class OrgDO extends MigratingDO {
       createLogger({ op: "org.outbox", doClass: "OrgDO" }).warn("draining the outbox failed", {
         error,
       });
+      try {
+        await this.#armBy(this.#now() + AUDIT_RETRY_MS);
+      } catch (armError) {
+        outboxUnscheduled = { error: armError };
+      }
     }
     try {
       await this.deliverAudit();
@@ -2632,13 +2597,12 @@ export class OrgDO extends MigratingDO {
       });
       await this.#armBy(this.#now() + AUDIT_RETRY_MS);
     }
+    if (outboxUnscheduled) throw outboxUnscheduled.error;
   }
 
   /**
-   * Whether this instance has taken the directory's restore generation. A
-   * restored object starts as a new instance with the generation it had;
-   * until it takes the directory's newer one, its ACL versions could repeat
-   * ones repositories have seen, and they would refuse its snapshots.
+   * Until this instance takes the directory's restore generation, a restored
+   * object's ACL versions could repeat ones repositories have seen.
    */
   #epochChecked = false;
   #epochCheck: Promise<void> | undefined;
@@ -2682,20 +2646,14 @@ export class OrgDO extends MigratingDO {
   }
 
   /**
-   * Principals retired here by a user deletion while this instance lives.
-   * Kept in memory only: an addition reads its principals' lifecycle from
-   * the directory (`#remaining`), then checks this set in its transaction,
-   * after its last await. A retirement that lands during that read is in
-   * this instance (the object's one live instance; a replaced one can no
-   * longer write this object's storage), so the set catches it; an
-   * addition whose read follows the deletion's start sees it there.
+   * Principals retired here while this instance lives. An addition checks
+   * this set in its transaction after its last await, so a retirement that
+   * lands during its lifecycle read is caught (this is the object's one live
+   * instance; a replaced one can no longer write its storage, unverified).
    */
   #retired = new Set<string>();
 
-  /**
-   * Of `ids`, those not being deleted (any lifecycle but `deleting` and
-   * `deleted`), read from the directory's primary.
-   */
+  /** Of `ids`, those not being deleted, read from the directory's primary. */
   async #remaining(ids: readonly string[]): Promise<Set<string>> {
     const remaining = new Set<string>();
     const db = this.env.DIRECTORY.withSession("first-primary");
@@ -2720,12 +2678,9 @@ export class OrgDO extends MigratingDO {
   }
 
   /**
-   * One page of a restored object's reconciliation: of the principals it
-   * holds (members, team members, collaborators), in id order from where it
-   * got to, those being deleted or deleted since its backup are forgotten
-   * as a retirement forgets them, an organization's last owners kept (it
-   * keeps an owner; an administrator hands it over). True while pages are
-   * left.
+   * One page of a restored object's reconciliation: principals being deleted
+   * or deleted since its backup are forgotten as a retirement forgets them,
+   * an organization's last owners kept. True while pages are left.
    */
   async #reconcileSlice(): Promise<boolean> {
     const state = this.ctx.storage.sql
@@ -2844,7 +2799,6 @@ export class OrgDO extends MigratingDO {
       .one().v;
   }
 
-  /** An audit row of the change; `actor` null for the object's own (a restore's reconciliation). */
   #audit(actor: ChangeActor | null, action: string, details: Record<string, unknown>): void {
     this.ctx.storage.sql.exec(
       `INSERT INTO pending_audit (at, actor_id, action, target_id, details, request_id)
@@ -2860,11 +2814,7 @@ export class OrgDO extends MigratingDO {
     );
   }
 
-  /**
-   * A change wrote an audit row: the alarm delivers it soon if the caller
-   * does not. An earlier alarm (a retry already due) is kept, so frequent
-   * changes cannot postpone delivery.
-   */
+  /** An earlier alarm (a retry already due) is kept, so frequent changes cannot postpone delivery. */
   #scheduleDelivery(change: AclChange): void {
     if (change.ok && change.changed) this.#scheduleAudit();
   }
@@ -2877,10 +2827,8 @@ export class OrgDO extends MigratingDO {
   }
 }
 
-/** SQL ranking a team grant's role (`tr.role`) as its index in `REPO_ROLES`. */
 const RANK = `CASE tr.role ${REPO_ROLES.map((r, i) => `WHEN '${r}' THEN ${i}`).join(" ")} END`;
 
-/** Thrown in a change's transaction to undo it: a snapshot would grow past its limit. */
 class TooMany extends Error {}
 
 type MemberRecord = { id: string; role: OrgRole; at: number };

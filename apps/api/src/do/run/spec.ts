@@ -18,6 +18,12 @@ export interface RunSpec {
   readonly event: string;
   /** The principal that triggered the run: the job token's principal, on every attempt. */
   readonly actor: string;
+  /**
+   * Who started the first attempt, when not `actor`: the agent acting for
+   * it under a grant, whose monthly CI minutes its jobs count against too.
+   * Absent: `actor` (and on a spec built before the field existed).
+   */
+  readonly triggeringActor?: string;
   readonly workflow: { readonly path: string; readonly source: string };
   /** Whether the run's code is trusted: untrusted for a pull request's head in another repository. */
   readonly trust: "trusted" | "untrusted";
@@ -108,6 +114,8 @@ export function validateRunSpec(spec: RunSpec): string {
     fail("event");
   // Told when its attempt fails, so it must be a principal (the check outbox passes it on).
   if (!isPrincipalId(spec.actor)) fail("actor must be a principal id");
+  if (spec.triggeringActor !== undefined && !isPrincipalId(spec.triggeringActor))
+    fail("triggeringActor must be a principal id");
   if (spec.trust !== "trusted" && spec.trust !== "untrusted") fail("trust");
   if (typeof spec.fork !== "boolean") fail("fork");
   if (spec.approval !== undefined) {
@@ -137,7 +145,11 @@ export function validateRunSpec(spec: RunSpec): string {
   return contexts;
 }
 
-/** A digest of everything in the spec, so a repeated create is told from a different one. */
+/**
+ * A digest of the spec, so a repeated create is told from a different one.
+ * `triggeringActor` is left out: the event fixes it with the run id, and a
+ * create retried across a code update that drops or adds the field is the same run.
+ */
 export async function specDigest(spec: RunSpec, contexts: string): Promise<string> {
   const canonical = JSON.stringify([
     spec.runId,

@@ -37,6 +37,7 @@ export type PullOpened =
         | "same_branches"
         | "no_commits"
         | "already_exists"
+        | "too_many_refs"
         | "busy";
       number?: number;
     };
@@ -53,6 +54,7 @@ export type ForkPullOpened =
         | "head_not_found"
         | "no_commits"
         | "already_exists"
+        | "too_many_refs"
         | "too_expensive"
         | "view_full"
         | "busy";
@@ -118,6 +120,8 @@ export class PullOpening {
         pulls.open({ ...input, baseSha, headSha }, version, { actor, root }),
       );
       if (!opened.ok && opened.code === "version-conflict") continue;
+      if (!opened.ok && opened.code === "frozen")
+        return { ok: false as const, code: "busy" as const };
       this.deps.committed();
       return opened.ok ? { ok: true as const, record: this.deps.viewed(opened.record) } : opened;
     }
@@ -216,6 +220,8 @@ export class PullOpening {
               },
             ),
           );
+          if (!opened.ok && opened.code === "frozen")
+            return { ok: false as const, code: "busy" as const };
           if (opened.ok || opened.code !== "version-conflict") return opened;
         }
         return { ok: false as const, code: "busy" as const };

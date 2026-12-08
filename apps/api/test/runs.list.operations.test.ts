@@ -22,6 +22,7 @@ import {
   started,
   workflow,
 } from "./helpers/runs.js";
+import { withSqlStats } from "./helpers/sql-stats.js";
 
 const CI = ".github/workflows/ci.yml";
 const HOUR = 3_600_000;
@@ -312,18 +313,10 @@ describe("listing runs", () => {
 
 describe("what a page reads", () => {
   const rowsRead = (f: Fixture, work: (r: RepoDO) => unknown) =>
-    inRepo(env.REPO.getByName(f.repo.id), (r: RepoDO) => {
-      const { sql } = r.git.context.storage;
-      const exec = sql.exec.bind(sql);
-      const cursors: { rowsRead: number }[] = [];
-      sql.exec = ((query: string, ...bindings: unknown[]) => {
-        const cursor = exec(query, ...(bindings as []));
-        cursors.push(cursor);
-        return cursor;
-      }) as typeof sql.exec;
-      work(r);
-      return cursors.reduce((sum, c) => sum + c.rowsRead, 0);
-    });
+    inRepo(
+      env.REPO.getByName(f.repo.id),
+      (r: RepoDO) => withSqlStats(r.git.context.storage.sql, () => work(r)).read,
+    );
 
   it("reads a page's rows and at most two more, whichever index serves it", async () => {
     const f = await repoWithCommit();

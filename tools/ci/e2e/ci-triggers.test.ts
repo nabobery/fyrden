@@ -23,6 +23,7 @@ import {
   startForge,
   storedRunState,
   storedRuns,
+  uniqueHandle,
 } from "./forge.js";
 
 const seam = join(dirname(fileURLToPath(import.meta.url)), "fixtures/run-seam/wrangler.jsonc");
@@ -104,6 +105,15 @@ async function runFor(path: string, event: string, sha: string): Promise<StoredR
   return found[0] as StoredRun;
 }
 
+async function runById(runId: string): Promise<StoredRun> {
+  return eventually(`run ${runId}`, async () =>
+    (await storedRuns(forge, repoId)).find((r) => r.runId === runId),
+  );
+}
+
+const dispatchCount = async () =>
+  (await storedRuns(forge, repoId)).filter((r) => r.event === "workflow_dispatch").length;
+
 /**
  * A run held for approval, as its run object keeps it: the attempt still
  * queued and no job made, so nothing can be offered to a runner.
@@ -139,9 +149,8 @@ beforeAll(async () => {
     vars: { FYRDEN_CI_RUNNERS: "on" },
   });
   owner = forge.admin;
-  const suffix = Date.now().toString(36);
-  writer = await forge.user(`writer${suffix}`);
-  reader = await forge.user(`reader${suffix}`);
+  writer = await forge.user(uniqueHandle("writer"));
+  reader = await forge.user(uniqueHandle("reader"));
   ownerGit = new Git(forge, owner);
   readerGit = new Git(forge, reader);
   ownerWork = await seededRepo(forge, owner, ownerGit, REPO, {
@@ -250,6 +259,7 @@ describe("CI runs started by triggers (wrangler dev)", () => {
   });
 
   it("dispatches a workflow with typed inputs, and refuses inputs it does not declare", async () => {
+    const before = await dispatchCount();
     const valid = await dispatch({
       ref: "main",
       inputs: { target: "staging", count: "3", debug: true },
@@ -262,8 +272,12 @@ describe("CI runs started by triggers (wrangler dev)", () => {
       run_url: `${forge.origin}/api/repos/${path}`,
       html_url: expect.stringMatching(new RegExp(`/${path}$`)),
     });
-    const run = await runFor(".github/workflows/manual.yml", "workflow_dispatch", seeded);
-    expect(run.runId).toBe(runId);
+    const run = await runById(runId);
+    expect(run).toMatchObject({
+      path: ".github/workflows/manual.yml",
+      event: "workflow_dispatch",
+      sha: seeded,
+    });
     // Typed in `inputs`, defaults applied; strings in the event's inputs.
     expect(run.inputs).toEqual({ target: "staging", count: 3, debug: true, level: "low" });
     expect(run.github).toMatchObject({
@@ -289,9 +303,7 @@ describe("CI runs started by triggers (wrangler dev)", () => {
     expect(errors.map((e) => e.input).sort()).toEqual(["count", "level", "target", "unknown"]);
     for (const error of errors) expect(error.message).not.toBe("");
     // Nothing ran for the refused dispatch.
-    expect(
-      (await storedRuns(forge, repoId)).filter((r) => r.event === "workflow_dispatch"),
-    ).toHaveLength(1);
+    expect(await dispatchCount()).toBe(before + 1);
   });
 
   it("makes one run for a dispatch sent twice with one Idempotency-Key", async () => {

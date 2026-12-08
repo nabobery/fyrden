@@ -574,6 +574,111 @@ describe("deadlines", () => {
   });
 });
 
+async function deadlinesAt(
+  runId: string,
+  t: number,
+): Promise<{ applied: [jobId: number, event: string][]; next: number | undefined }> {
+  await at(runId, t);
+  return inRun(runId, (r) => {
+    const spy = vi.spyOn(r.engine, "applyInstance");
+    try {
+      const { next } = r.context.storage.transactionSync(() => r.engine.applyDeadlines());
+      const applied = spy.mock.calls.flatMap(([row, event], i): [number, string][] =>
+        spy.mock.results[i]?.value === true
+          ? [[row.job_id, event.kind === "cancel" ? `cancel ${event.reason}` : event.kind]]
+          : [],
+      );
+      return { applied, next };
+    } finally {
+      spy.mockRestore();
+    }
+  });
+}
+
+const cancelReasonOf = (runId: string, jobId: number) =>
+  inRun(runId, (r) => r.engine.instance(jobId)?.cancel_reason);
+
+describe("deadlines due together with a fail-fast cancellation", () => {
+  const timedMatrix = (failFast: boolean) =>
+    workflow(
+      job("m", [
+        `name: m ${expr("matrix.n")}`,
+        "timeout-minutes: 5",
+        "strategy:",
+        `  fail-fast: ${failFast}`,
+        "  matrix:",
+        "    n: [1, 2]",
+      ]),
+    );
+
+  /** `m 1` started at T0 and `m 2` at T0+2min: at T0+7min `m 1`'s grace and `m 2`'s timeout fall due together. */
+  async function bothDue(failFast: boolean) {
+    const f = await repoWithCommit();
+    const runId = await started(f, timedMatrix(failFast));
+    const [first, second] = [await jobNamed(runId, "m 1"), await jobNamed(runId, "m 2")];
+    expect(first.jobId).toBeLessThan(second.jobId);
+    await assignNamed(runId, "m 1");
+    await advance(runId, 2 * MIN);
+    await assignNamed(runId, "m 2");
+    await advance(runId, 3 * MIN);
+    expect((await jobNamed(runId, "m 1")).status).toBe("cancelling");
+    const { applied, next } = await deadlinesAt(runId, T0 + 7 * MIN);
+    // `m 2` is cancelling either way: its grace is the next deadline.
+    expect(next).toBe(T0 + 9 * MIN);
+    return { f, runId, first: first.jobId, second: second.jobId, applied };
+  }
+
+  it("leaves a sibling that fail-fast cancelled cancelled, though its own timeout fell due in the same pass", async () => {
+    const { f, runId, first, second, applied } = await bothDue(true);
+    expect(applied).toEqual([
+      [first, "grace_expired"],
+      [second, "cancel fail_fast"],
+    ]);
+    expect(await cancelReasonOf(runId, second)).toBe("fail_fast");
+    await advance(runId, 2 * MIN);
+    expect((await jobsOf(runId)).map((j) => [j.name, j.conclusion])).toEqual([
+      ["m 1", "timed_out"],
+      ["m 2", "cancelled"],
+    ]);
+    await advance(runId, 2_000);
+    expect((await checksOf(f)).get("m 2")?.conclusion).toBe("cancelled");
+  });
+
+  it("times out both instances when the matrix does not fail fast", async () => {
+    const { runId, first, second, applied } = await bothDue(false);
+    expect(applied).toEqual([
+      [first, "grace_expired"],
+      [second, "cancel timeout"],
+    ]);
+    await advance(runId, 2 * MIN);
+    expect((await jobsOf(runId)).map((j) => [j.name, j.conclusion])).toEqual([
+      ["m 1", "timed_out"],
+      ["m 2", "timed_out"],
+    ]);
+  });
+
+  it("completes a queued sibling that fail-fast cancelled once, though its queue expiry fell due in the same pass", async () => {
+    const DAY = 24 * 60 * MIN;
+    const runId = await started(await repoWithCommit(), matrix(2));
+    const [first, second] = [await jobNamed(runId, "m 1"), await jobNamed(runId, "m 2")];
+    expect(first.jobId).toBeLessThan(second.jobId);
+    // `m 1`'s runner goes silent exactly when `m 2` has waited 24 hours for one.
+    await advance(runId, DAY - 10 * MIN);
+    await assignNamed(runId, "m 1");
+    const { applied, next } = await deadlinesAt(runId, T0 + DAY);
+    expect(next).toBeUndefined();
+    expect(applied).toEqual([
+      [first.jobId, "heartbeat_lost"],
+      [second.jobId, "cancel fail_fast"],
+    ]);
+    expect(await cancelReasonOf(runId, second.jobId)).toBe("fail_fast");
+    expect((await jobsOf(runId)).map((j) => [j.name, j.conclusion])).toEqual([
+      ["m 1", "failure"],
+      ["m 2", "cancelled"],
+    ]);
+  });
+});
+
 describe("re-runs", () => {
   it("starts a new attempt whose checks supersede; the old attempt's late result is refused twice", async () => {
     const f = await repoWithCommit();

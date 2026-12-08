@@ -364,7 +364,7 @@ function Notes({ run }: { run: Run }) {
       {run.errors.length > 0 && (
         <section className="panel" aria-labelledby="run-errors">
           <h3 id="run-errors">The workflow could not run</h3>
-          {/* biome-ignore lint/a11y/noRedundantRoles: without markers, WebKit reads a list as a group unless told. */}
+          {/* biome-ignore lint/a11y/noRedundantRoles: redundant while this list keeps its markers; kept so a marker reset cannot drop its semantics in Safari (verified: https://developer.mozilla.org/en-US/docs/Web/CSS/list-style#accessibility). */}
           <ul role="list">
             {run.errors.map((e) => (
               <li

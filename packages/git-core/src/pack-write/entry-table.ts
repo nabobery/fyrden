@@ -14,7 +14,7 @@ export const WHOLE_ENTRY = 0xffffffff;
 /** `bases` of a REF_DELTA: its base is found from the REF_DELTA list when the pack is finished. */
 export const REF_DELTA_ENTRY = 0xfffffffe;
 /**
- * `bases` of an entry restored from a checkpoint that does not save bases
+ * `bases` of an entry restored from a checkpoint, which does not save bases
  * (and the entry index of its REF_DELTA record): the chain check stops there.
  */
 export const UNKNOWN_BASE = 0xfffffffc;
@@ -29,7 +29,7 @@ export class EntryTable {
   oids = new Uint8Array(0);
   offsets = new Float64Array(0);
   crc32s = new Uint32Array(0);
-  /** Per entry: the index of its OFS_DELTA base entry, `WHOLE_ENTRY` or `REF_DELTA_ENTRY`. */
+  /** Per entry: the index of its delta base entry, `WHOLE_ENTRY`, `REF_DELTA_ENTRY` or `UNKNOWN_BASE`. */
   bases = new Uint32Array(0);
 
   /** The table never grows past `maxCount` entries (the pack's object count). */

@@ -2,9 +2,9 @@
 // Workers. Every page is checked with axe for WCAG 2.x A and AA. Needs
 // `pnpm --filter @fyrden/web build` first (turbo does it).
 import { uniqueId } from "@fyrden/testing";
-import { type APIResponse, type Browser, type Page, expect as see } from "@playwright/test";
+import type { APIResponse, Browser, Page } from "@playwright/test";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { accessible as axe, startWebStack, visit, type WebStack } from "./web-stack.js";
+import { accessible as axe, see, startWebStack, visit, type WebStack } from "./web-stack.js";
 
 let stack: WebStack;
 let page: Page;
@@ -80,6 +80,7 @@ async function setValue(target: Page, label: string, value: string): Promise<voi
 }
 
 async function close(target: Page): Promise<void> {
+  await target.context().unrouteAll({ behavior: "ignoreErrors" });
   await target.context().close();
 }
 
@@ -94,12 +95,7 @@ async function withoutScript(): Promise<Page> {
 }
 
 async function signedIn(token: string): Promise<Page> {
-  const theirs = await (await browser.newContext()).newPage();
-  await theirs.goto(`${stack.origin}/auth/sign-in?return_to=%2F`);
-  await theirs.getByLabel(/personal access token/i).fill(token);
-  await theirs.getByRole("button", { name: "Sign in with the token" }).click();
-  await theirs.getByRole("button", { name: "Not now" }).click();
-  await see(theirs).toHaveURL(`${stack.origin}/`);
+  const { page: theirs } = await stack.signedIn(token);
   await record(theirs);
   return theirs;
 }
@@ -125,6 +121,7 @@ beforeAll(async () => {
 }, 180_000);
 
 afterAll(async () => {
+  await page?.context().unrouteAll({ behavior: "ignoreErrors" });
   const lines = stack?.workerLines() ?? [];
   await stack?.stop();
   // Read after the Workers stopped, so late output counts too.

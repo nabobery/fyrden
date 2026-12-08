@@ -188,6 +188,15 @@ export type AccessRefusal =
   | "unknown_repository"
   | "too_many_repositories";
 
+/**
+ * A change made, and which jobs it let the runner take that it could not
+ * before: any repository's (`any`), only those of the repositories it added
+ * to its list, or none.
+ */
+export interface AccessChanged {
+  readonly widened: "any" | readonly string[];
+}
+
 export interface AccessChange {
   readonly repositoryAccess?: "all" | "selected" | undefined;
   /** Replaces the list. */
@@ -228,14 +237,14 @@ const bumpIf = (condition: string): string =>
 /**
  * Changes a serving runner's access, keeping the fields not given, in one
  * batch with its audit row (before and after) and, when it widens, the
- * account's version bump. Undefined when it changed, or why not.
+ * account's version bump. What changed, or why nothing did.
  */
 export async function changeAccess(
   db: D1Database,
   target: Target,
   change: AccessChange,
   metrics?: Metrics,
-): Promise<AccessRefusal | undefined> {
+): Promise<AccessRefusal | AccessChanged> {
   // ?1 the runner, ?2 its account, ?3 now, ?4 the access, ?5 the list (JSON), ?6 public, ?7 forks
   // (each null to keep it), ?8 the actor, ?9 the request.
   const flag = (value: boolean | undefined) => (value === undefined ? null : value ? 1 : 0);
@@ -262,13 +271,24 @@ export async function changeAccess(
     OR (r.allows_public = 0 AND ?6 = 1) OR (r.allows_forks = 0 AND ?7 = 1)
     OR (r.repository_access = 'selected' AND EXISTS (SELECT 1 FROM json_each(?5) v
       WHERE v.value NOT IN (SELECT repo_id FROM ci_runner_repos WHERE runner_id = r.id))))`;
-  metrics?.count("d1.query", { db: "directory", op: "runner_access_update" }, 7);
+  metrics?.count("d1.query", { db: "directory", op: "runner_access_update" }, 8);
   const results = await db.batch([
     run(PRUNE_LISTED, 2),
     run(
       `SELECT ${serves("r", "?3")} AS serves, r.ephemeral, r.allows_forks, ?7 AS forks,
          ${access} AS access, ?5 IS NOT NULL AS listing
        FROM ci_runners r WHERE r.id = ?1 AND r.account_id = ?2`,
+      7,
+    ),
+    // What it widens, read before the writes: any repository's jobs, or those of the repositories
+    // a selected runner's new list adds.
+    run(
+      `SELECT (r.repository_access = 'selected' AND ${access} = 'all')
+           OR (r.allows_public = 0 AND ?6 = 1) OR (r.allows_forks = 0 AND ?7 = 1) AS any_repo,
+         (SELECT json_group_array(v.value) FROM json_each(?5) v
+          WHERE r.repository_access = 'selected' AND ${access} = 'selected'
+            AND v.value NOT IN (SELECT repo_id FROM ci_runner_repos WHERE runner_id = r.id)) AS added
+       FROM ci_runners r WHERE ${allowed}`,
       7,
     ),
     run(
@@ -304,7 +324,11 @@ export async function changeAccess(
       7,
     ),
   ]);
-  if ((results.at(-1)?.meta.changes ?? 0) > 0) return undefined;
+  if ((results.at(-1)?.meta.changes ?? 0) > 0) {
+    const widens = results[2]?.results[0] as { any_repo: number; added: string } | undefined;
+    if (widens?.any_repo === 1) return { widened: "any" };
+    return { widened: widens ? (JSON.parse(widens.added) as string[]) : [] };
+  }
   const row = results[1]?.results[0] as
     | {
         serves: number;
@@ -325,8 +349,8 @@ export async function changeAccess(
 /**
  * Adds repository `repoId` to a selected serving runner's list, or takes it
  * out of it, with its audit row and, for an addition, the account's version
- * bump: nothing when the list has it so already. Undefined when the list is
- * as asked, or why not.
+ * bump: nothing when the list has it so already. What changed when the list
+ * is as asked, or why it is not.
  */
 export async function changeListed(
   db: D1Database,
@@ -334,7 +358,7 @@ export async function changeListed(
   repoId: string,
   change: "add" | "remove",
   metrics?: Metrics,
-): Promise<AccessRefusal | undefined> {
+): Promise<AccessRefusal | { readonly widened: readonly string[] }> {
   // ?1 the runner, ?2 its account, ?3 now, ?4 the repository, ?5 the actor, ?6 the request.
   const args = [
     target.id,
@@ -369,7 +393,7 @@ export async function changeListed(
     { db: "directory", op: "runner_repo_change" },
     change === "add" ? 5 : 4,
   );
-  const [, state] = await db.batch([
+  const [, state, , bumped] = await db.batch([
     run(PRUNE_LISTED, 2),
     run(
       `SELECT ${serves("r", "?3")} AS serves, r.repository_access AS access, ${has} AS has,
@@ -401,7 +425,8 @@ export async function changeListed(
   if (!row) return "runner_not_found";
   if (row.serves !== 1) return "runner_revoked";
   if (row.access !== "selected") return "access_not_selected";
-  if (change === "remove" || row.has === 1) return undefined;
+  if (change === "remove" || row.has === 1) return { widened: [] };
   if (row.owned !== 1) return "unknown_repository";
-  return row.listed >= MAX_RUNNER_REPOS ? "too_many_repositories" : undefined;
+  if (row.listed >= MAX_RUNNER_REPOS) return "too_many_repositories";
+  return { widened: (bumped?.meta.changes ?? 0) > 0 ? [repoId] : [] };
 }

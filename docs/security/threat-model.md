@@ -1,0 +1,167 @@
+# Threat model
+
+Status: skeleton. The scope, trust boundaries and data flows below are taken
+from the code at the commit that adds this file; the STRIDE sections under
+each boundary are headings still to be filled. Report vulnerabilities as
+[`SECURITY.md`](../../SECURITY.md) says, not here.
+
+Requirements are cited from the
+[OWASP Application Security Verification Standard 5.0.0](https://asvs.owasp.org/)
+(stable release, published 30 May 2025; verified on asvs.owasp.org), by
+versioned identifier as the standard asks: `v5.0.0-<chapter>.<section>.<requirement>`.
+
+## Scope
+
+In scope: the `fyrden-api` and `fyrden-web` Workers, their Durable Objects,
+D1, R2, KV and Queues bindings, the CLI that deploys them, and CI runners
+while they talk to the API. Out of scope, as in `SECURITY.md`: Cloudflare's
+platform itself, an already compromised Cloudflare account or admin token,
+and denial of service by volume alone.
+
+Assets: repository contents and refs, private repository metadata, tokens
+and sessions, CI secrets and variables, webhook secrets, the platform signing
+key, audit and event history.
+
+Actors: anonymous clients, signed-in users, organization members and owners,
+instance administrators, agents acting for a user, runners, CI jobs
+(including jobs from forks), webhook receivers and imported remotes, and the
+email provider.
+
+## Trust boundaries
+
+| Boundary | Enters through | Authenticates with | Authorization tested in |
+|---|---|---|---|
+| 1. Client to API operations | REST under `/api`, MCP at `/mcp` | A token (PAT, OAuth, delegated) with the `Bearer` scheme, or a DPoP-bound one with the `DPoP` scheme and a proof (required for agents whose owner requires DPoP), or the web session cookie with the `X-Fyrden-Session` header; checked by `requireAuth` (`apps/api/src/middleware/auth.ts`) | `apps/api/test/authz.*.test.ts`: every registry operation is in a class (`authz.partition.test.ts`) |
+| 2. Routes outside the registry | git smart HTTP, runner protocol, artifacts, OAuth, passkey sign-in, bootstrap, WebSockets, logs, downloads, unsubscribe, well-known | Per route; listed in `apps/api/test/authz.route-inventory.test.ts` | The file each entry names |
+| 3. Web Worker to API Worker | The `API` service binding and `ApiRpcContract` | The user's session, passed through | Unfilled |
+| 4. Agents and delegated `act` chains | OAuth token exchange (`apps/api/src/oauth/exchange.ts`), grants | The agent's own token and a grant id, exchanged for a delegated token carrying the acting agents | Unfilled |
+| 5. Runners and CI jobs | `/api/actions/*`, `/twirp/...`, `/api/ci/artifact-blobs/*` | Registration token, runner credentials, CI runtime token, signed artifact URLs | Unfilled |
+| 6. Outbound fetches | Webhooks, imports, OAuth client metadata | `guardedFetch` in `@fyrden/adapters-cloudflare/net` (the SSRF guard) | Unfilled |
+| 7. Instance administration | `/admin/*` operations, suspending and unsuspending under `/users/{username}/suspended`, `/v0/admin/bootstrap` | `instance:admin` / `instance:read`; the bootstrap secret | `authz.instance-operations.test.ts`, `bootstrap.test.ts` |
+
+## 1. Client to API operations
+
+```mermaid
+flowchart LR
+  client[CLI, SDK, MCP host] -->|Authorization: Bearer token| edge[fyrden-api: requireAuth]
+  bound[Client with a DPoP-bound token] -->|Authorization: DPoP token, and a DPoP proof| edge
+  web[fyrden-web server] -->|session cookie and X-Fyrden-Session| edge
+  edge --> exec[executeOperation: session-only, rate limit, re-verify, principal type, permission scopes]
+  exec --> handler[Operation handler: repository or account check]
+  handler --> store[(Durable Objects, D1, R2)]
+```
+
+### Spoofing
+### Tampering
+### Repudiation
+### Information disclosure
+### Denial of service
+### Elevation of privilege
+
+## 2. Routes outside the registry
+
+```mermaid
+flowchart LR
+  git[git client] -->|Basic or bearer token| smart[git smart HTTP]
+  browser[Browser] -->|passkey, session cookie| login[/auth, /oauth/]
+  ws[WebSocket client] -->|ticket, and the credential that took it| live[live notifications, live job logs: job logs recheck actions read]
+  mail[Mail client] -->|signed link| unsub[/unsubscribe/]
+  provider[Email provider] -->|webhook signature| events[/auth/email/events/]
+  operator[Operator] -->|bootstrap secret| boot[/v0/admin/bootstrap/]
+  smart --> store[(Repository Durable Objects, R2)]
+  login --> dir[(Directory D1)]
+  live --> store
+```
+
+### Spoofing
+### Tampering
+### Repudiation
+### Information disclosure
+### Denial of service
+### Elevation of privilege
+
+## 3. Web Worker to API Worker
+
+```mermaid
+flowchart LR
+  browser[Browser] -->|session cookie| web[fyrden-web SSR]
+  web -->|API service binding, ApiRpcContract| api[fyrden-api]
+  api --> store[(Durable Objects, D1)]
+```
+
+### Spoofing
+### Tampering
+### Repudiation
+### Information disclosure
+### Denial of service
+### Elevation of privilege
+
+## 4. Agents and delegated act chains
+
+```mermaid
+flowchart LR
+  user[User] -->|grants.create| grant[(Delegation grant)]
+  agent[Agent] -->|token exchange: its own token as subject, and the grant id| oauth[OAuth token endpoint]
+  oauth -->|delegated token, act chain| agent
+  agent -->|delegated token| exec[executeOperation: principal type is the agent's]
+  exec --> handler[Handler: the user's rights, within the grant]
+```
+
+### Spoofing
+### Tampering
+### Repudiation
+### Information disclosure
+### Denial of service
+### Elevation of privilege
+
+## 5. Runners and CI jobs
+
+```mermaid
+flowchart LR
+  runner[Runner] -->|registration token, then runner credentials| proto[Runner protocol /api/actions/*]
+  proto --> run[(Run Durable Object)]
+  job[CI job, including a fork's] -->|runtime token| twirp[Artifact service /twirp/...]
+  job -->|signed URL| blobs[/api/ci/artifact-blobs/*/]
+  run -->|secrets, masked; none to forks by default| runner
+  blobs --> r2[(R2)]
+```
+
+### Spoofing
+### Tampering
+### Repudiation
+### Information disclosure
+### Denial of service
+### Elevation of privilege
+
+## 6. Outbound fetches
+
+```mermaid
+flowchart LR
+  api[fyrden-api] -->|user-supplied URL| guard[guardedFetch: SSRF guard]
+  guard -->|public address only| remote[Webhook receiver, import remote, OAuth client metadata]
+  guard -.->|refused| private[Private, loopback and link-local addresses]
+```
+
+### Spoofing
+### Tampering
+### Repudiation
+### Information disclosure
+### Denial of service
+### Elevation of privilege
+
+## 7. Instance administration
+
+```mermaid
+flowchart LR
+  operator[Operator] -->|bootstrap secret, once| boot[/v0/admin/bootstrap/]
+  boot --> admin[First instance administrator]
+  admin -->|instance:admin token| ops[/admin/* and user suspension operations/]
+  ops --> dir[(Directory D1, Durable Objects)]
+```
+
+### Spoofing
+### Tampering
+### Repudiation
+### Information disclosure
+### Denial of service
+### Elevation of privilege

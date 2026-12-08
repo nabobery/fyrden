@@ -5,9 +5,10 @@ import {
   type SliceResult,
 } from "@fyrden/adapters-cloudflare/git";
 import type { RepoDO } from "../do/RepoDO.js";
-import type { NetworkRegistry } from "./registry.js";
+import type { Member, NetworkRegistry } from "./registry.js";
 import {
   NETWORK_GC_JOB_ID,
+  type NetworkPolicy,
   type NetworkRuntime,
   SliceCalls,
   scheduleDeletions,
@@ -245,7 +246,31 @@ async function gcSlice(
   context.metrics.count("git.maintenance", { job: "network-gc", what: "epochs" }, 1);
   if (registry.members(undefined, 2).length > 1)
     return { done: false, cursor: null, runAfterMs: policy.gcIntervalMs };
+  // A fork that began joining during this run: collected again when its join expires.
+  const [joining] = registry.members(["joining"], 1);
+  if (joining)
+    return {
+      done: false,
+      cursor: null,
+      runAfterMs: Math.max(0, joinExpiresAt(joining, policy) - context.now()),
+    };
   return { done: true };
+}
+
+export function joinExpiresAt(member: Member, policy: NetworkPolicy): number {
+  return member.joinedAt + policy.joiningTtlMs;
+}
+
+/**
+ * Removes a fork abandoned while joining, with its claims, condemning the
+ * packs nobody claims any more; inside the caller's transaction. Answers
+ * those packs (the caller schedules their deletion).
+ */
+export function reapJoining(runtime: NetworkRuntime, repoId: string): string[] {
+  const { registry, policy } = runtime;
+  const unclaimed = registry.removeJoining(repoId);
+  if (unclaimed.length > 0) registry.condemn(unclaimed, policy.retentionMs);
+  return unclaimed;
 }
 
 /**
@@ -256,18 +281,21 @@ async function gcSlice(
 function start(runtime: NetworkRuntime): GcCursor | { readonly waitUntil: number } {
   const { registry, context, policy } = runtime;
   const now = context.now();
-  return context.storage.transactionSync(() => {
+  let condemned = false;
+  const started = context.storage.transactionSync(() => {
     // In the order they joined: the first one still joining is the first to expire.
     for (const member of registry.members(["joining"])) {
-      const abandonedAt = member.joinedAt + policy.joiningTtlMs;
+      const abandonedAt = joinExpiresAt(member, policy);
       if (abandonedAt > now) return { waitUntil: abandonedAt };
-      const unclaimed = registry.removeJoining(member.repoId);
-      if (unclaimed.length > 0) registry.condemn(unclaimed, policy.retentionMs);
+      if (reapJoining(runtime, member.repoId).length > 0) condemned = true;
     }
     const epoch = registry.gcState().epoch + 1;
     registry.setGcState({ epoch, phase: "mark", fence: true });
     return { v: 2 as const, epoch, phase: "mark" as const, startedAt: now };
   });
+  // A pack only a reaped fork claimed is condemned here, not by the epoch: its deletion starts now.
+  if (condemned) scheduleDeletions(runtime);
+  return started;
 }
 
 /**

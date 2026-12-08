@@ -11,7 +11,8 @@ import {
   SCHEMA_RUNBOOK,
 } from "../d1-schema.ts";
 import { parseJsonc } from "../jsonc.ts";
-import { liveVersions, versionVars } from "../live-version.ts";
+import { isNoDeployments, liveVersions, versionVars } from "../live-version.ts";
+import { fetchWithoutRedirect } from "../no-redirect.ts";
 import { readApiConfig, resourcePlan } from "../resources.ts";
 import { commitLabel, type SourceState } from "../source.ts";
 import { WranglerError, type WranglerRunner, wrangler } from "../wrangler.ts";
@@ -408,7 +409,7 @@ export async function deploy(deps: DeployDeps): Promise<DeployResult> {
       // Reported the moment it is installed, before anything else can fail.
       if (generated) deps.onSecretGenerated(generated);
     } finally {
-      // Also after a failed pause: its answer may be what failed, the pause applied.
+      // Resume even if pausing threw: the pause may have taken effect before its response failed.
       await wrangler(runner, ["queues", "resume-delivery", EVENTS_QUEUE]);
     }
   } finally {
@@ -467,7 +468,7 @@ async function verifyReadModelProtocol(
   if (apiUrl === undefined) return unverified("fyrden-api has no workers.dev URL");
   let protocol: unknown;
   try {
-    const response = await (deps.fetch ?? fetch)(new URL("/healthz", apiUrl));
+    const response = await fetchWithoutRedirect(deps.fetch ?? fetch, new URL("/healthz", apiUrl));
     protocol = ((await response.json()) as { readModel?: { protocol?: unknown } }).readModel
       ?.protocol;
   } catch (error) {
@@ -627,9 +628,6 @@ function ciVariables(deps: DeployDeps): {
   return { vars, fleetCap, carrySince: on && settings.since === undefined };
 }
 
-// Wrangler's answer for a Worker that exists but was never deployed.
-const NO_DEPLOYMENTS = /no deployments/i;
-
 /**
  * Keeps the live version's `FYRDEN_CI_SINCE` while its runners are on, so a
  * redeploy never closes trigger events still pending from before it; else the
@@ -653,11 +651,11 @@ async function carriedCiSince(
   try {
     versions = await liveVersions(runner, worker);
   } catch (error) {
-    if (error instanceof WranglerError && NO_DEPLOYMENTS.test(error.message)) return switchedOn();
+    if (isNoDeployments(error, worker)) return switchedOn();
     throw cannot(error instanceof Error ? error.message : String(error));
   }
   const [live, ...others] = versions;
-  if (!live) return switchedOn();
+  if (!live) throw cannot("wrangler deployments status listed no version");
   if (others.length > 0 || live.percentage !== 100)
     throw cannot(`${versions.length} versions share its traffic`);
   let vars: Record<string, string>;

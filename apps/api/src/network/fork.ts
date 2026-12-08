@@ -1,3 +1,4 @@
+import { MAX_REFS } from "@fyrden/adapters-cloudflare/git";
 import { createLogger, type Metrics } from "@fyrden/adapters-cloudflare/obs";
 import type { RepoDO } from "../do/RepoDO.js";
 import { allocateEpoch } from "../events/epochs.js";
@@ -17,6 +18,7 @@ import {
 } from "../repos/directory.js";
 import { afterPublication } from "../search/published.js";
 import { clock, newId } from "../services.js";
+import { isForkTooManyRefs } from "./member.js";
 import type { ForkExport, NetworkFailure, ViewPack } from "./types.js";
 import { chooseBaseCompaction, VIEW_CAP } from "./view-cap.js";
 
@@ -87,6 +89,8 @@ export interface ForkOptions {
   readonly pageSize?: number;
   /** Pages one step of the graph copy may fetch. Default `COPY_CALLS` (Proposed 400). */
   readonly copyCalls?: number;
+  /** Refs the fork may hold. Default `MAX_REFS`. */
+  readonly maxRefs?: number;
   readonly hooks?: {
     readonly afterCopyStep?: (
       step: { readonly step: number; readonly pages: number; readonly copied: number },
@@ -109,7 +113,7 @@ export type ForkResult =
     }
   | {
       readonly ok: false;
-      readonly status: 409 | 404 | 403;
+      readonly status: 409 | 404 | 403 | 422;
       readonly code: string;
       readonly error: string;
     };
@@ -134,6 +138,15 @@ export async function forkRepository(
   let commitsCopied = 0;
   let packsCompacted = 0;
   try {
+    const maxRefs = options.maxRefs ?? MAX_REFS;
+    if (exported.refs.length > maxRefs) {
+      await network.abortFork({ networkId, forkRepoId: forkId });
+      return refusal({
+        ok: false,
+        code: "too_many_refs",
+        error: `The repository has more than ${maxRefs} branches and tags, more than a fork may hold.`,
+      });
+    }
     const epochGen = await allocateEpoch(env.DIRECTORY, forkId, request.metrics);
     // A fork starts with its account's default labels, as a new repository does.
     request.metrics?.count("do.request", { class: "OrgDO", method: "defaultLabels" });
@@ -176,7 +189,9 @@ export async function forkRepository(
         fork,
         chosen.map((p) => p.packId),
       );
-      await network.recordCompaction({ networkId, forkRepoId: forkId, output });
+      // A network object of the previous release answers nothing (undefined) when it records.
+      if ((await network.recordCompaction({ networkId, forkRepoId: forkId, output })) === false)
+        throw new Error("the fork is no longer joining its network");
       packsCompacted = chosen.length;
     }
 
@@ -350,7 +365,12 @@ function refusal(failure: NetworkFailure): ForkResult {
     case "not_member":
     case "not_found":
       return { ok: false, status: 404, code: "repo_not_found", error: failure.error };
+    case "too_many_refs":
+      return { ok: false, status: 422, code: failure.code, error: failure.error };
     case "export_failed":
+      // A network object from before the limit reports the parent's refusal as a failed export.
+      if (isForkTooManyRefs(failure.error))
+        return { ok: false, status: 422, code: "too_many_refs", error: failure.error };
       // The parent could not export (a server fault), not a conflict the caller can fix.
       throw new Error(`fork export failed: ${failure.error}`);
     default:

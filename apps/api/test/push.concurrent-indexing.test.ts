@@ -101,6 +101,16 @@ describe("push: concurrent indexing", () => {
     const { stub } = await newRepo();
     const outcome = await inRepo(stub, async (repo) => {
       const step = vi.spyOn(PushIndexer.prototype, "step");
+      const begin = repo.git.memory.begin.bind(repo.git.memory);
+      let queued: () => void = () => {};
+      const asked = new Promise<void>((resolve) => {
+        queued = resolve;
+      });
+      const beginning = vi.spyOn(repo.git.memory, "begin").mockImplementation((bytes, options) => {
+        const started = begin(bytes, options);
+        queued();
+        return started;
+      });
       try {
         const blocks = createClockBlockCache();
         const push = new RepoPush(
@@ -122,7 +132,8 @@ describe("push: concurrent indexing", () => {
           totalBytes - reservedBytes - pushIndexMemoryBytes() + 1,
         );
         const running = push.run(begun.uploadId, bytes.length, 10_000);
-        await vi.waitFor(() => expect(repo.git.memory.stats().waiting).toBe(1));
+        await asked;
+        expect(repo.git.memory.stats().waiting).toBe(1);
         // Meanwhile its lock lapses, and another runner takes it.
         setOffset(repo.git, 10 * 60 * 1000);
         const other = repo.git.locks.tryAcquire(
@@ -134,6 +145,7 @@ describe("push: concurrent indexing", () => {
         const progress = await running;
         return { state: progress.state, other: other !== undefined, steps: step.mock.calls.length };
       } finally {
+        beginning.mockRestore();
         step.mockRestore();
       }
     });

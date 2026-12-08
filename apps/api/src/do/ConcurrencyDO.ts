@@ -41,6 +41,9 @@ export class ConcurrencyDO extends MigratingDO {
         void ctx.storage.setAlarm(at);
       },
       jobPolicy(env),
+      undefined,
+      undefined,
+      () => ctx.storage.sync(),
     );
     this.concurrency = new RepoConcurrency({
       context: this.context,

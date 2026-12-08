@@ -29,8 +29,12 @@ export class GitStoreProbeDO extends DurableObject<Env> {
       ]);
     });
     const recorder: Metrics = {
-      count: (name, dimensions, value = 1) => {
-        this.metrics.push({ name, dimensions: dimensions as Record<string, string>, value });
+      count: (name, dimensions, value) => {
+        this.metrics.push({
+          name,
+          dimensions: dimensions as Record<string, string>,
+          value: typeof value === "number" ? value : 1,
+        });
       },
     };
     this.git = new RepoGitStorage({

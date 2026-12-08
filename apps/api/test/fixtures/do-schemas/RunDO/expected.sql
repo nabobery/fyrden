@@ -305,4 +305,5 @@ CREATE TABLE runs (
         updated_at INTEGER NOT NULL
       , trust TEXT NOT NULL DEFAULT 'untrusted'
         CHECK (trust IN ('trusted', 'untrusted')), fork INTEGER NOT NULL DEFAULT 1 CHECK (fork IN (0, 1)), owner_id TEXT, repo_epoch INTEGER, next_artifact INTEGER NOT NULL DEFAULT 1, retention_days INTEGER
-        CHECK (retention_days IS NULL OR retention_days BETWEEN 7 AND 400)) STRICT;
+        CHECK (retention_days IS NULL OR retention_days BETWEEN 7 AND 400), waiting_listed INTEGER NOT NULL DEFAULT 0
+        CHECK (waiting_listed IN (0, 1))) STRICT;

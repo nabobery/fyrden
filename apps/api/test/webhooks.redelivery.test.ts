@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { OpContext } from "../src/ops/execute.js";
 import { redeliverHookDeliveryOperation } from "../src/repos/hooks.js";
 import { ATTEMPT_POLICY, attemptDelivery, reconcileWebhooks } from "../src/webhooks/deliver.js";
+import { signature } from "../src/webhooks/secrets.js";
 import { api, json, user, type Who } from "./helpers/api.js";
 import { admitted } from "./helpers/read-model.js";
 import { webhookTest } from "./helpers/webhooks.js";
@@ -42,21 +43,35 @@ describe("redelivery", () => {
     const id = ((await t.deliveries())[0] as { delivery_id: string }).delivery_id;
     t.answer = () => new Response("no", { status });
     await attemptDelivery(t.deps(), id);
-    return { hook: hook.id, id };
+    return { hook: hook.id, id, secret: hook.secret as string };
   };
 
   it("sends a finished delivery once more: the same id and body, signed now", async () => {
-    const { hook, id } = await delivered(400);
+    const { hook, id, secret } = await delivered(400);
+    const first = t.received[0];
+    const firstAt = Number(first?.headers.get("webhook-timestamp"));
+    const firstSig = first?.headers.get("webhook-signature");
     expect((await t.deliveries())[0]).toMatchObject({ state: "failed", attempts: 1 });
     const again = await redeliver(hook, id);
     expect(queued).toEqual([id]);
     expect(again.status).toBe(202);
     expect(again.body).toMatchObject({ id, state: "pending" });
     t.answer = () => new Response("ok", { status: 200 });
-    await attemptDelivery(t.deps(Date.now() + 1_000), id);
+    const secondAt = Math.max(firstAt, Math.floor(Date.now() / 1_000)) + 5;
+    await attemptDelivery(t.deps(secondAt * 1_000), id);
     expect(t.received).toHaveLength(2);
-    expect(t.received[1]?.headers.get("webhook-id")).toBe(id);
-    expect(t.received[1]?.body).toBe(t.received[0]?.body);
+    const second = t.received[1];
+    expect(second?.headers.get("webhook-id")).toBe(id);
+    expect(second?.body).toBe(first?.body);
+    expect(Number(second?.headers.get("webhook-timestamp"))).toBe(secondAt);
+    expect(second?.headers.get("webhook-signature")).toBe(
+      await signature([secret], {
+        id,
+        timestamp: secondAt,
+        body: new TextEncoder().encode(second?.body ?? ""),
+      }),
+    );
+    expect(second?.headers.get("webhook-signature")).not.toBe(firstSig);
     expect((await t.deliveries())[0]).toMatchObject({ state: "done", attempts: 2 });
     const one = await json<{ attempts_made: { n: number; status_code: number }[] }>(
       api("GET", `${t.path}/hooks/${hook}/deliveries/${id}`, t.owner.token),

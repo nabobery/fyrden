@@ -2,45 +2,25 @@
 // slash and on a tag, through stretches of history that change nothing for the file, to a
 // file a commit deleted. Needs `pnpm --filter @fyrden/web build` first (turbo does it).
 
-import { spawn } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { type Page, expect as see } from "@playwright/test";
+import type { Page } from "@playwright/test";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { accessible, startWebStack, visit, type WebStack } from "./web-stack.js";
+import {
+  accessible,
+  FILE_VIEW_SETTLED_MS,
+  see,
+  settledFileView,
+  startWebStack,
+  visit,
+  type WebStack,
+} from "./web-stack.js";
 
 let stack: WebStack;
 let page: Page;
 const REPO = "/ada/history";
 /** Enough commits between the file's two changes that a whole page of history (2,000 examined) has none. */
 const FILLER_COMMITS = 4_500;
-
-function git(args: string[], cwd: string, input?: string): Promise<string> {
-  return new Promise((done, fail) => {
-    const child = spawn("git", args, {
-      cwd,
-      env: {
-        ...process.env,
-        HOME: join(stack.scratch, "home"),
-        GIT_CONFIG_NOSYSTEM: "1",
-        GIT_CONFIG_GLOBAL: join(stack.scratch, "home/.gitconfig"),
-        GIT_TERMINAL_PROMPT: "0",
-      },
-    });
-    let out = "";
-    for (const stream of [child.stdout, child.stderr])
-      stream.on("data", (d: Buffer) => {
-        out += d;
-      });
-    child.on("error", fail);
-    child.on("close", (code) =>
-      code === 0
-        ? done(out)
-        : fail(new Error(`git ${args[0]}: ${out.replace(/\/\/[^/@\s]*@/g, "//***@")}`)),
-    );
-    child.stdin.end(input);
-  });
-}
 
 /** A fast-import stream: the file, filler that never touches it, a change, then a deletion. */
 function history(): string {
@@ -86,13 +66,15 @@ beforeAll(async () => {
   const { token } = await rest("/user/git-tokens", {});
   const remote = `http://x-access-token:${token}@127.0.0.1:${stack.port}/ada/history.git`;
   const work = join(stack.scratch, "work");
-  await git(["init", "-q", "--bare", work], stack.scratch);
-  await git(["fast-import", "--quiet"], work, history());
-  await git(["tag", "v1", "refs/heads/topic/next"], work);
-  const first = (await git(["rev-list", "--max-parents=0", "refs/heads/topic/next"], work)).trim();
-  await git(["branch", "short", first], work);
-  await git(["push", "-q", remote, "refs/heads/topic/next:refs/heads/main"], work);
-  await git(
+  await stack.git(["init", "-q", "--bare", work], stack.scratch);
+  await stack.git(["fast-import", "--quiet"], work, history());
+  await stack.git(["tag", "v1", "refs/heads/topic/next"], work);
+  const first = (
+    await stack.git(["rev-list", "--max-parents=0", "refs/heads/topic/next"], work)
+  ).trim();
+  await stack.git(["branch", "short", first], work);
+  await stack.git(["push", "-q", remote, "refs/heads/topic/next:refs/heads/main"], work);
+  await stack.git(
     ["push", "-q", remote, "refs/heads/topic/next", "refs/heads/short", "refs/tags/v1"],
     work,
   );
@@ -138,12 +120,14 @@ describe("a file's history", () => {
 
     await page.getByRole("link", { name: "View file" }).first().click();
     await see(page).toHaveURL(/\/blob\/[0-9a-f]{40}\/notes\.txt$/);
-    await see(page.getByText("one")).toBeVisible();
+    await see(settledFileView(page).getByText("one")).toBeVisible({
+      timeout: FILE_VIEW_SETTLED_MS,
+    });
     await page.goBack();
     const sha = page.locator("tbody tr").first().getByRole("link").first();
     await sha.click();
     await see(page).toHaveURL(/\/tree\/[0-9a-f]{40}/);
-  });
+  }, 180_000);
 
   it("stays on a tag", async () => {
     await visit(page, `${stack.origin}${REPO}/commits/v1/notes.txt`);

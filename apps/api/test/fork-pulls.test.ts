@@ -7,8 +7,11 @@ import { env } from "cloudflare:workers";
 import { createClockBlockCache } from "@fyrden/adapters-cloudflare";
 import {
   DEFAULT_JOB_POLICY,
+  DETACH_FREEZE_HOLDER,
   type GitSqlStorage,
   JobQueue,
+  LOCK_REF_COMMIT,
+  type LockHandle,
   packRetireHandler,
   RETIRE_JOB_ID,
   type ReleaseDelivery,
@@ -24,6 +27,7 @@ import {
   recordRelease,
 } from "../src/network/claim-releases.js";
 import {
+  collectLater,
   IMPORT_POLICY,
   ImportBusy,
   type ImportDeps,
@@ -788,6 +792,99 @@ describe("a base frozen for a transfer", () => {
   });
 });
 
+describe("a base under a detach's write freeze", () => {
+  const freeze = (r: RepoDO): LockHandle => {
+    const handle = r.git.locks.tryAcquire(LOCK_REF_COMMIT, DETACH_FREEZE_HOLDER, 60 * 60_000);
+    if (!handle) throw new Error("the commit lock is taken");
+    return handle;
+  };
+
+  it("refuses an opening from a fork as busy, opening nothing, and opens once it ends", async () => {
+    const stub = env.REPO.getByName(base.id);
+    await inRepo(stub, (r: RepoDO) => {
+      r.forkPullHooks = {
+        beforePublish: async () => {
+          r.forkPullHooks = {};
+          freeze(r);
+        },
+      };
+    });
+    const refused = await open(contributor, `${contributor.handle}:main`);
+    expect(refused.status).toBe(409);
+    expect(refused.body.code).toBe("busy");
+    expect((await json(api("GET", `${base.path}/pulls/1`, owner.token))).status).toBe(404);
+
+    await inRepo(stub, (r: RepoDO) =>
+      r.git.context.storage.sql.exec("DELETE FROM locks WHERE name = ?", LOCK_REF_COMMIT),
+    );
+    const opened = await open(contributor, `${contributor.handle}:main`);
+    expect(opened.status).toBe(201);
+    expect(opened.body.head_repo_id).toBe(fork.id);
+  });
+
+  it("keeps a revision waiting, its attempts unspent, and takes it once the freeze ends", async () => {
+    await open(contributor, `${contributor.handle}:main`);
+    await runJobs(base.id);
+    const next = await commitOn(contributor, fork.path, "main", [
+      { path: "c.txt", content: "c\n" },
+    ]);
+    const stub = env.REPO.getByName(base.id);
+    await runJobs(fork.id);
+    const held = await inRepo(stub, freeze);
+    for (let i = 0; i < 4; i++) await runJobs(base.id);
+    const waiting = await inRepo(stub, (r: RepoDO) => ({
+      row: r.pullImports.get(1),
+      now: r.git.context.now(),
+    }));
+    // Waiting at publication, not retried at once nor imported again from an earlier step.
+    expect(waiting.row).toMatchObject({ sha: next, attempts: 0, step: "publish" });
+    expect(waiting.row?.requestedAt).toBeGreaterThan(waiting.now);
+    expect((await pull()).head.sha).not.toBe(next);
+
+    await inRepo(stub, (r: RepoDO) => {
+      r.git.locks.release(held);
+      // Its retry delay is on the object's clock: brought forward for the test.
+      const now = r.git.context.now();
+      r.git.context.storage.sql.exec("UPDATE revision_imports SET requested_at = ?", now);
+      r.git.context.storage.sql.exec(
+        "UPDATE jobs SET next_run_at = ? WHERE job_id = 'revision-import'",
+        now,
+      );
+    });
+    await runJobs(base.id);
+    expect((await pull()).head.sha).toBe(next);
+  });
+});
+
+const runImports = (stub: DurableObjectStub<RepoDO>) =>
+  inRepo(stub, (r: RepoDO) => {
+    r.git.context.storage.sql.exec(
+      "UPDATE jobs SET next_run_at = ? WHERE job_id = ?",
+      r.git.context.now(),
+      REVISION_IMPORT_JOB,
+    );
+    return r.git.jobs.runJob(REVISION_IMPORT_JOB, r.pullImports.handler(), r.git.memory, 0);
+  });
+const gcRunUnderWay = (stub: DurableObjectStub<RepoDO>) =>
+  inRepo(stub, (r: RepoDO) => {
+    const cursor = r.git.jobs.get("gc")?.cursor;
+    return cursor != null && JSON.parse(new TextDecoder().decode(cursor)).v === 1;
+  });
+function failOnDamage(r: RepoDO, job: "repack" | "reachability"): void {
+  const now = r.git.context.now();
+  r.git.context.storage.sql.exec(
+    `INSERT INTO jobs (job_id, kind, state, next_run_at, last_error, created_at, updated_at)
+     VALUES (?, ?, 'failed', ?, ?, ?, ?)
+     ON CONFLICT (job_id) DO UPDATE SET state = 'failed', last_error = excluded.last_error`,
+    job,
+    job,
+    now,
+    `storage damaged: ${job} write`,
+    now,
+    now,
+  );
+}
+
 describe("the base's collection after imports", () => {
   it("is asked for once no run is under way, even when one was when the packs were borrowed", async () => {
     const stub = env.REPO.getByName(base.id);
@@ -802,20 +899,317 @@ describe("the base's collection after imports", () => {
     // Due now, and a run of the collection under way: kept for later.
     await inRepo(stub, (r: RepoDO) => {
       r.git.context.storage.sql.exec("UPDATE collect_requests SET due_at = ?", r.git.context.now());
-      r.git.jobs.ensure("gc", "gc", { cursor: new TextEncoder().encode("{}") });
+      r.git.jobs.ensure("gc", "gc", { cursor: new TextEncoder().encode('{"v":1}') });
+      r.git.context.storage.sql.exec(
+        "UPDATE jobs SET next_run_at = ? WHERE job_id = 'gc'",
+        r.git.context.now() + DAY,
+      );
     });
-    await inRepo(stub, (r: RepoDO) =>
-      r.git.jobs.runJob("revision-import", r.pullImports.handler(), r.git.memory, 0),
-    );
+    const gcDueIn = () =>
+      inRepo(stub, (r: RepoDO) => {
+        const row = r.git.context.storage.sql
+          .exec<{ next_run_at: number }>("SELECT next_run_at FROM jobs WHERE job_id = 'gc'")
+          .one();
+        return row.next_run_at - r.git.context.now();
+      });
+    const importSlice = () =>
+      inRepo(stub, (r: RepoDO) =>
+        r.git.jobs.runJob("revision-import", r.pullImports.handler(), r.git.memory, 0),
+      );
+    await importSlice();
     expect(await requested()).toHaveLength(1);
+    expect(await gcDueIn()).toBeGreaterThan(0);
+    // Between runs (a restart's count only): no run under way, so it is brought forward.
+    await inRepo(stub, (r: RepoDO) =>
+      r.git.context.storage.sql.exec(
+        "UPDATE jobs SET cursor = ? WHERE job_id = 'gc'",
+        new TextEncoder().encode('{"restarts":1}'),
+      ),
+    );
+    await importSlice();
+    expect(await gcDueIn()).toBeLessThanOrEqual(0);
     // None under way: it becomes a run.
     await inRepo(stub, (r: RepoDO) =>
       r.git.context.storage.sql.exec("UPDATE jobs SET cursor = NULL WHERE job_id = 'gc'"),
     );
-    await inRepo(stub, (r: RepoDO) =>
-      r.git.jobs.runJob("revision-import", r.pullImports.handler(), r.git.memory, 0),
-    );
+    await importSlice();
+    expect(await inRepo(stub, (r: RepoDO) => r.git.jobs.get("gc")?.state)).toBe("queued");
+    // Kept until the run completes.
+    expect(await requested()).toHaveLength(1);
+    await runJobs(base.id);
     expect(await requested()).toEqual([]);
+  });
+
+  it("is kept when the stop ends the run it became before it began, and becomes a run once cleared", async () => {
+    const stub = env.REPO.getByName(base.id);
+    await open(contributor, `${contributor.handle}:main`);
+    const state = () =>
+      inRepo(stub, (r: RepoDO) => ({
+        requested: r.git.context.storage.sql.exec("SELECT 1 FROM collect_requests").toArray()
+          .length,
+        gc: r.git.jobs.get("gc")?.state,
+      }));
+    const runImports = () =>
+      inRepo(stub, (r: RepoDO) => {
+        r.git.context.storage.sql.exec(
+          "UPDATE jobs SET next_run_at = ? WHERE job_id = ?",
+          r.git.context.now(),
+          REVISION_IMPORT_JOB,
+        );
+        return r.git.jobs.runJob(REVISION_IMPORT_JOB, r.pullImports.handler(), r.git.memory, 0);
+      });
+    // Due now, and no run under way: it becomes a queued run.
+    await inRepo(stub, (r: RepoDO) => {
+      r.git.context.storage.sql.exec("UPDATE collect_requests SET due_at = ?", r.git.context.now());
+      r.git.context.storage.sql.exec("DELETE FROM jobs WHERE job_id = 'gc'");
+    });
+    await runImports();
+    expect(await state()).toEqual({ requested: 1, gc: "queued" });
+    // Repack failed on damaged storage before that run began: the run ends without collecting.
+    await inRepo(stub, (r: RepoDO) => {
+      const now = r.git.context.now();
+      r.git.context.storage.sql.exec(
+        `INSERT INTO jobs (job_id, kind, state, next_run_at, last_error, created_at, updated_at)
+         VALUES ('repack', 'repack', 'failed', ?, 'storage damaged: repack write', ?, ?)
+         ON CONFLICT (job_id) DO UPDATE SET state = 'failed', last_error = excluded.last_error`,
+        now,
+        now,
+        now,
+      );
+    });
+    await runJobs(base.id);
+    expect(await state()).toEqual({ requested: 1, gc: "done" });
+    // Cleared: the next look turns the request into a run again, and that run answers it.
+    await inRepo(stub, (r: RepoDO) => r.git.jobs.restart("repack", "repack"));
+    await runImports();
+    expect(await state()).toEqual({ requested: 1, gc: "queued" });
+    await runJobs(base.id);
+    expect((await state()).requested).toBe(0);
+  });
+
+  it.each([
+    { queuedBy: "the request", stop: "repack" },
+    { queuedBy: "a non-fast-forward commit", stop: "reachability" },
+  ] as const)(
+    "is kept when a $stop stop ends a run queued by $queuedBy after it began, and a run collects for it once cleared",
+    async ({ queuedBy, stop }) => {
+      const stub = env.REPO.getByName(base.id);
+      await open(contributor, `${contributor.handle}:main`);
+      const state = () =>
+        inRepo(stub, (r: RepoDO) => ({
+          requested: r.git.context.storage.sql.exec("SELECT 1 FROM collect_requests").toArray()
+            .length,
+          gc: r.git.jobs.get("gc")?.state,
+          imports: r.git.jobs.get(REVISION_IMPORT_JOB)?.state,
+        }));
+      // Due now, and slices of one object: the run pauses after its first slice.
+      const sliceObjects = await inRepo(stub, (r: RepoDO) => {
+        const now = r.git.context.now();
+        r.git.context.storage.sql.exec("UPDATE collect_requests SET due_at = ?", now);
+        r.git.context.storage.sql.exec("DELETE FROM jobs WHERE job_id = 'gc'");
+        if (queuedBy === "a non-fast-forward commit") r.git.jobs.ensure("gc", "gc", { runAt: now });
+        const was = r.maintenance.sliceObjects;
+        r.maintenance = { ...r.maintenance, sliceObjects: 1 };
+        return was;
+      });
+      if (queuedBy === "the request") await runImports(stub);
+      expect(await state()).toMatchObject({ requested: 1, gc: "queued" });
+      await runJob(stub, "gc", { max: 1 });
+      expect(await gcRunUnderWay(stub)).toBe(true);
+      expect((await state()).requested).toBe(1);
+      // Failed on damaged storage while the run was under way: the stop ends it.
+      await inRepo(stub, (r: RepoDO) => failOnDamage(r, stop));
+      await runJobs(base.id);
+      expect(await state()).toEqual({ requested: 1, gc: "done", imports: "queued" });
+      // Cleared: the import job's next look queues a run, which collects for the request.
+      await inRepo(stub, (r: RepoDO) => {
+        r.git.jobs.restart(stop, stop);
+        r.maintenance = { ...r.maintenance, sliceObjects };
+      });
+      await runImports(stub);
+      expect(await state()).toMatchObject({ requested: 1, gc: "queued" });
+      expect(await runJob(stub, "gc")).toMatchObject({ state: "done" });
+      expect((await state()).requested).toBe(0);
+    },
+  );
+
+  it("keeps a request made after a run began for a later run", async () => {
+    const stub = env.REPO.getByName(base.id);
+    await open(contributor, `${contributor.handle}:main`);
+    const began = await inRepo(stub, (r: RepoDO) => {
+      const now = r.git.context.now();
+      r.git.context.storage.sql.exec("UPDATE collect_requests SET due_at = ?", now);
+      r.git.context.storage.sql.exec("DELETE FROM jobs WHERE job_id = 'gc'");
+      // Made in the run's first slice, after it read the packs: it must outlive the run.
+      r.gcHooks = { afterSnapshot: () => collectLater(r.git) };
+      return now;
+    });
+    try {
+      expect(await runJob(stub, "gc")).toMatchObject({ state: "done" });
+    } finally {
+      await inRepo(stub, (r: RepoDO) => {
+        r.gcHooks = {};
+      });
+    }
+    const requested = await inRepo(stub, (r: RepoDO) =>
+      r.git.context.storage.sql
+        .exec<{ due_at: number }>("SELECT due_at FROM collect_requests")
+        .toArray(),
+    );
+    expect(requested).toHaveLength(1);
+    expect(requested[0]?.due_at).toBeGreaterThan(began);
+  });
+
+  it("keeps the deadline of a request a run does not answer when another is made in its first slice", async () => {
+    const stub = env.REPO.getByName(base.id);
+    await open(contributor, `${contributor.handle}:main`);
+    const due = await inRepo(stub, (r: RepoDO) => {
+      const context = r.git.context as { now: () => number };
+      const now = context.now;
+      const frozen = now();
+      context.now = () => frozen;
+      const due = frozen + 5_000;
+      r.git.context.storage.sql.exec("UPDATE collect_requests SET due_at = ?", due);
+      r.git.context.storage.sql.exec("DELETE FROM jobs WHERE job_id = 'gc'");
+      // Past that deadline while the first slice is under way, which began before it.
+      r.gcHooks = {
+        afterSnapshot: () => {
+          context.now = () => frozen + 60_000;
+          collectLater(r.git);
+        },
+      };
+      return { due, restore: () => (context.now = now) };
+    });
+    try {
+      expect(await runJob(stub, "gc")).toMatchObject({ state: "done" });
+    } finally {
+      await inRepo(stub, (r: RepoDO) => {
+        r.gcHooks = {};
+        due.restore();
+      });
+    }
+    expect(
+      await inRepo(stub, (r: RepoDO) =>
+        r.git.context.storage.sql
+          .exec<{ due_at: number }>("SELECT due_at FROM collect_requests")
+          .toArray(),
+      ),
+    ).toEqual([{ due_at: due.due }]);
+  });
+
+  it("queues a collection that failed for good again only for a request its run did not answer", async () => {
+    const stub = env.REPO.getByName(base.id);
+    await open(contributor, `${contributor.handle}:main`);
+    const gc = () => inRepo(stub, (r: RepoDO) => r.git.jobs.get("gc")?.state);
+    const requested = () =>
+      inRepo(
+        stub,
+        (r: RepoDO) =>
+          r.git.context.storage.sql
+            .exec<{ due_at: number }>("SELECT due_at FROM collect_requests")
+            .one().due_at,
+      );
+    const setDue = (at: number) =>
+      inRepo(stub, (r: RepoDO) => {
+        r.git.context.storage.sql.exec("UPDATE collect_requests SET due_at = ?", at);
+      });
+    // Its run began at `began`, and it failed (not on damaged storage) a while later.
+    const began = await inRepo(stub, (r: RepoDO) => {
+      const now = r.git.context.now();
+      const began = now - 10;
+      r.git.context.storage.sql.exec(
+        `INSERT INTO jobs (job_id, kind, state, cursor, next_run_at, last_error, created_at,
+           updated_at)
+         VALUES ('gc', 'gc', 'failed', ?, ?, 'garbage collection gave up', ?, ?)
+         ON CONFLICT (job_id) DO UPDATE SET state = 'failed', cursor = excluded.cursor,
+           last_error = excluded.last_error, updated_at = excluded.updated_at`,
+        new TextEncoder().encode(JSON.stringify({ v: 1, runId: "failed", beganAt: began })).buffer,
+        now,
+        now - 1,
+        now - 1,
+      );
+      return began;
+    });
+    await setDue(began);
+    await runImports(stub);
+    expect(await gc()).toBe("failed");
+    // A later import's request replaces the one the run answered.
+    await inRepo(stub, (r: RepoDO) => collectLater(r.git));
+    expect(await requested()).toBeGreaterThan(began);
+    // An earlier request the run did not answer stays first.
+    await setDue(began + 1);
+    await inRepo(stub, (r: RepoDO) => collectLater(r.git));
+    expect(await requested()).toBe(began + 1);
+    // Due after the run began, though before it failed: the collection is queued again.
+    await runImports(stub);
+    expect(await gc()).toBe("queued");
+  });
+
+  it("queues a collection again for a request due before an earlier release's run failed", async () => {
+    const stub = env.REPO.getByName(base.id);
+    await open(contributor, `${contributor.handle}:main`);
+    // That release's run saved no start: it took the requests due as it began, so any left
+    // were made after, and it answered none of them.
+    await inRepo(stub, (r: RepoDO) => {
+      const now = r.git.context.now();
+      r.git.context.storage.sql.exec(
+        `INSERT INTO jobs (job_id, kind, state, cursor, next_run_at, last_error, created_at,
+           updated_at)
+         VALUES ('gc', 'gc', 'failed', ?, ?, 'garbage collection gave up', ?, ?)
+         ON CONFLICT (job_id) DO UPDATE SET state = 'failed', cursor = excluded.cursor,
+           last_error = excluded.last_error, updated_at = excluded.updated_at`,
+        new TextEncoder().encode(JSON.stringify({ v: 1, runId: "earlier" })).buffer,
+        now,
+        now - 1,
+        now - 1,
+      );
+      r.git.context.storage.sql.exec("UPDATE collect_requests SET due_at = ?", now - 5);
+    });
+    await runImports(stub);
+    expect(await inRepo(stub, (r: RepoDO) => r.git.jobs.get("gc")?.state)).toBe("queued");
+  });
+
+  it("is kept while the base's maintenance is stopped, and becomes a run once it is cleared", async () => {
+    const stub = env.REPO.getByName(base.id);
+    await open(contributor, `${contributor.handle}:main`);
+    const state = () =>
+      inRepo(stub, (r: RepoDO) => ({
+        requested: r.git.context.storage.sql.exec("SELECT 1 FROM collect_requests").toArray()
+          .length,
+        gc: r.git.jobs.get("gc")?.state,
+        imports: r.git.jobs.get(REVISION_IMPORT_JOB)?.state,
+      }));
+    // Due now, and repack failed on damaged storage: maintenance is stopped.
+    await inRepo(stub, (r: RepoDO) => {
+      const now = r.git.context.now();
+      r.git.context.storage.sql.exec("UPDATE collect_requests SET due_at = ?", now);
+      r.git.context.storage.sql.exec("DELETE FROM jobs WHERE job_id = 'gc'");
+      r.git.context.storage.sql.exec(
+        `INSERT INTO jobs (job_id, kind, state, next_run_at, last_error, created_at, updated_at)
+         VALUES ('repack', 'repack', 'failed', ?, 'storage damaged: repack write', ?, ?)
+         ON CONFLICT (job_id) DO UPDATE SET state = 'failed', last_error = excluded.last_error`,
+        now,
+        now,
+        now,
+      );
+    });
+    const runImports = () =>
+      inRepo(stub, (r: RepoDO) =>
+        r.git.jobs.runJob(REVISION_IMPORT_JOB, r.pullImports.handler(), r.git.memory, 0),
+      );
+    await runImports();
+    expect(await state()).toEqual({ requested: 1, gc: undefined, imports: "queued" });
+    // Cleared: the next look turns the request into a run (which answers it as it completes).
+    await inRepo(stub, (r: RepoDO) => {
+      r.git.jobs.restart("repack", "repack");
+      r.git.context.storage.sql.exec(
+        "UPDATE jobs SET next_run_at = ? WHERE job_id = ?",
+        r.git.context.now(),
+        REVISION_IMPORT_JOB,
+      );
+    });
+    await runImports();
+    expect(await state()).toMatchObject({ requested: 1, gc: "queued" });
   });
 });
 
@@ -1412,6 +1806,7 @@ describe("the base's view", () => {
     kind: "retire_packs",
     cursor: null,
     attempts: 0,
+    lastAttempt: false,
     claim: 0,
   } as const;
   /**

@@ -23,8 +23,9 @@ import {
   exchangeCode,
   exchangeToken,
 } from "@fyrden/sdk";
+import { uniqueId } from "@fyrden/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { eventually } from "./forge.js";
+import { eventually, uniqueHandle } from "./forge.js";
 import { startWranglerDev, type WranglerDev } from "./wrangler-dev.js";
 
 const root = resolve(import.meta.dirname, "../../..");
@@ -293,7 +294,7 @@ beforeAll(async () => {
   });
   port = server.port;
   origin = `http://127.0.0.1:${port}`;
-  handle = `e2eagent${Date.now().toString(36)}`;
+  handle = uniqueHandle("e2eagent");
   const boot = await fetch(`${origin}/v0/admin/bootstrap`, {
     method: "POST",
     headers: { "X-Fyrden-Bootstrap-Secret": bootstrapSecret, "Content-Type": "application/json" },
@@ -321,7 +322,7 @@ describe("an agent's workflow through MCP, OAuth and stock git (wrangler dev)", 
     const tokens = await signIn(key);
     expect(tokens.token_type).toBe("DPoP");
     const mcp = mcpClient(tokens.access_token, key);
-    const name = `agent-${Date.now().toString(36)}`;
+    const name = uniqueId("agent");
     const at = { owner: handle, repo: name };
 
     await mcp.tool("create_repo", { name });
@@ -448,7 +449,7 @@ describe("an agent's workflow through MCP, OAuth and stock git (wrangler dev)", 
     expect(delegated.token_type).toBe("DPoP");
     const mcp = mcpClient(delegated.access_token, key);
 
-    const name = `scratch-${Date.now().toString(36)}`;
+    const name = uniqueId("scratch");
     const made = await mcp.tool<{ owner: string; expires_at: number | null }>("create_repo", {
       name,
     });

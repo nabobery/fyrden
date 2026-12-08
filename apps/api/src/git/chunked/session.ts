@@ -1,3 +1,4 @@
+import type { TokenRecord } from "@fyrden/adapters-cloudflare/auth";
 import type { RepoGitStorage, UploadRecord } from "@fyrden/adapters-cloudflare/git";
 import type { Logger, Metrics } from "@fyrden/adapters-cloudflare/obs";
 import { readRecord, type SplitBody } from "../push/record.js";
@@ -44,6 +45,39 @@ export interface ChunkedView {
   readonly expiresAt: number;
   readonly refs?: RefOutcome[];
   readonly error?: string;
+}
+
+/**
+ * Who may send a session's parts, view it and abort it: the principal that
+ * began it, under the same delegation grant (none for a user's own token or
+ * site session), so an agent acting for a user and the user don't reach
+ * each other's sessions. Completing also takes the exact token.
+ */
+export interface SessionHolder {
+  readonly principal: string;
+  readonly grantId: string | null;
+}
+
+export function sessionHolder(auth: Pick<TokenRecord, "principalId" | "grantId">): SessionHolder {
+  return { principal: auth.principalId, grantId: auth.grantId };
+}
+
+/**
+ * The caller of a session method as it arrives. A bare principal id comes
+ * from a Worker of the release before, which named the caller that way, and
+ * is checked by principal alone: during a deploy, an object can take calls
+ * from Workers of both releases
+ * (https://developers.cloudflare.com/durable-objects/platform/known-issues/#code-updates).
+ */
+export type SessionCaller = SessionHolder | string;
+
+function isHolder(caller: SessionCaller): caller is SessionHolder {
+  return typeof caller !== "string";
+}
+
+export function holds(caller: SessionCaller, principal: string, grantId: string | null): boolean {
+  if (!isHolder(caller)) return caller === principal;
+  return caller.principal === principal && caller.grantId === grantId;
 }
 
 export interface BeginChunked {
@@ -210,13 +244,13 @@ export class ChunkedUploads {
    */
   partTarget(
     uploadId: string,
-    principal: string,
+    caller: SessionCaller,
     part: number,
     bytes: number,
   ):
     | { ok: true; key: string; multipartId: string; partNumber: number; token: string }
     | ChunkedFailure {
-    const open = this.#open(uploadId, principal);
+    const open = this.#open(uploadId, caller);
     if (!open.ok) return open;
     const { body, session } = open.record;
     const layout = partLayout(body.packBytes, body.partBytes ?? body.packBytes);
@@ -271,12 +305,12 @@ export class ChunkedUploads {
    */
   recordPart(
     uploadId: string,
-    principal: string,
+    caller: SessionCaller,
     part: number,
     etag: string,
     token: string,
   ): { ok: true; view: ChunkedView } | ChunkedFailure {
-    const open = this.#open(uploadId, principal);
+    const open = this.#open(uploadId, caller);
     if (!open.ok) return open;
     const { session } = open.record;
     if (session.completing)
@@ -299,8 +333,8 @@ export class ChunkedUploads {
   }
 
   /** Ends a reservation whose upload failed (nothing was stored), so the part can be sent again at once. */
-  releasePart(uploadId: string, principal: string, part: number, token: string): void {
-    const open = this.#open(uploadId, principal);
+  releasePart(uploadId: string, caller: SessionCaller, part: number, token: string): void {
+    const open = this.#open(uploadId, caller);
     if (!open.ok) return;
     const { session } = open.record;
     const key = String(part);
@@ -324,15 +358,19 @@ export class ChunkedUploads {
    * Assembles the parts (once) and continues as a push: indexing runs for
    * up to `budgetMs` here, then in the alarm. Only the token that started
    * the session may complete it, since the commit re-authorizes that token.
+   * A caller under another grant (`grantId`) finds no session; a Worker of
+   * the release before sends none, and is checked by principal alone.
    */
   async complete(
     uploadId: string,
     principal: string,
     tokenId: string,
     budgetMs: number,
+    grantId?: string | null,
   ): Promise<{ ok: true; progress: PushProgress } | ChunkedFailure> {
-    const upload = this.#chunkedUpload(uploadId, principal);
-    if (!upload) return notFound;
+    const upload = this.#chunkedUpload(uploadId);
+    if (!upload || upload.principal !== principal) return notFound;
+    if (grantId !== undefined && upload.grantId !== grantId) return notFound;
     if (upload.tokenId !== tokenId)
       return fail(409, "wrong_token", "Complete the upload with the token that started it.");
     if (upload.state === "open") {
@@ -354,10 +392,10 @@ export class ChunkedUploads {
 
   async abort(
     uploadId: string,
-    principal: string,
+    caller: SessionCaller,
   ): Promise<{ ok: true; view: ChunkedView } | ChunkedFailure> {
-    const upload = this.#chunkedUpload(uploadId, principal);
-    if (!upload) return notFound;
+    const upload = this.#chunkedUpload(uploadId);
+    if (!upload || !holds(caller, upload.principal, upload.grantId)) return notFound;
     if (upload.state === "committed")
       return fail(409, "upload_committed", "The upload has already been committed.");
     await this.#abortMultipart(uploadId);
@@ -367,10 +405,10 @@ export class ChunkedUploads {
 
   async view(
     uploadId: string,
-    principal: string,
+    caller: SessionCaller,
   ): Promise<{ ok: true; view: ChunkedView } | ChunkedFailure> {
-    const upload = this.#chunkedUpload(uploadId, principal);
-    if (!upload) return notFound;
+    const upload = this.#chunkedUpload(uploadId);
+    if (!upload || !holds(caller, upload.principal, upload.grantId)) return notFound;
     let refs: RefOutcome[] | undefined;
     if (upload.state === "committed") {
       const progress = await this.push.status(uploadId, 0);
@@ -474,19 +512,19 @@ export class ChunkedUploads {
     }
   }
 
-  /** The upload if it is a chunked upload of `principal` (never a plain push's). */
-  #chunkedUpload(uploadId: string, principal: string): UploadRecord | undefined {
+  /** The upload if it is a chunked upload (never a plain push's). */
+  #chunkedUpload(uploadId: string): UploadRecord | undefined {
     const upload = this.git.uploads.get(uploadId);
-    if (!upload || upload.principal !== principal) return undefined;
+    if (!upload) return undefined;
     return readRecord(this.git, uploadId)?.body?.partBytes === undefined ? undefined : upload;
   }
 
   #open(
     uploadId: string,
-    principal: string,
+    caller: SessionCaller,
   ): { ok: true; upload: UploadRecord; record: SessionRecord } | ChunkedFailure {
     const upload = this.git.uploads.get(uploadId);
-    if (!upload || upload.principal !== principal) return notFound;
+    if (!upload || !holds(caller, upload.principal, upload.grantId)) return notFound;
     const record = sessionRecord(this.git, uploadId);
     if (!record) return notFound;
     if (upload.state !== "open")

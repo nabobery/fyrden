@@ -24,7 +24,9 @@ export interface Logger {
 
 export type LogSink = (level: LogLevel, line: string) => void;
 
-// Workers Logs parses a JSON object written with console.* into fields.
+// Workers Logs extracts fields from an object passed to console.* (verified:
+// https://developers.cloudflare.com/workers/observability/logs/workers-logs/); that it
+// does so for this sink's serialized JSON string is unverified.
 const consoleSink: LogSink = (level, line) => {
   if (level === "error") console.error(line);
   else if (level === "warn") console.warn(line);

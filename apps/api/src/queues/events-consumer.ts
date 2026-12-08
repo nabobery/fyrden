@@ -400,7 +400,6 @@ export async function applyEnvelope(
   if (calls.applied && applying > calls.left - calls.reserved) return "deferred";
   calls.left -= applying;
 
-  // An account's read model is the deployment's (one organization for now).
   let shard = DEFAULT_ORG_SHARD;
   let indexing = false;
   if (!account) {

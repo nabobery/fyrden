@@ -23,27 +23,57 @@ export async function agentFor(
   const own = await json<{ token: string }>(
     api("POST", `/agents/${agent.body.handle}/tokens`, owner.token, {}),
   );
+  const { grantId, delegated } = await delegate(owner, agent.body.handle, own.body.token, {
+    scopes,
+    ...(repositories !== undefined && { repositories }),
+    ...(resource !== undefined && { resource }),
+  });
+  return {
+    id: agent.body.id,
+    handle: agent.body.handle,
+    grantId,
+    own: own.body.token,
+    delegated,
+  };
+}
+
+/**
+ * A new grant of `scopes` from `owner` to the agent `handle` (its own token
+ * `own`), and a token delegated under it.
+ */
+export async function delegate(
+  owner: Who,
+  handle: string,
+  own: string,
+  {
+    scopes,
+    repositories,
+    resource,
+  }: { scopes: string[]; repositories?: string[]; resource?: string },
+) {
   const granted = await json<{ id: string }>(
-    api("POST", "/grants", owner.token, { agent: agent.body.handle, scopes, repositories }),
+    api("POST", "/grants", owner.token, { agent: handle, scopes, repositories }),
   );
   expect(granted.status).toBe(201);
+  return {
+    grantId: granted.body.id,
+    delegated: await exchange(own, granted.body.id, resource),
+  };
+}
+
+/** A token delegated under the grant `grantId`, for the agent whose own token is `own`. */
+export async function exchange(own: string, grantId: string, resource?: string): Promise<string> {
   const res = await exports.default.fetch(`${ORIGIN}/oauth/token`, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
       grant_type: TOKEN_EXCHANGE,
-      subject_token: own.body.token,
+      subject_token: own,
       subject_token_type: ACCESS_TOKEN_TYPE,
-      grant_id: granted.body.id,
+      grant_id: grantId,
       ...(resource !== undefined && { resource }),
     }).toString(),
   });
   expect(res.status).toBe(200);
-  return {
-    id: agent.body.id,
-    handle: agent.body.handle,
-    grantId: granted.body.id,
-    own: own.body.token,
-    delegated: (await res.json<{ access_token: string }>()).access_token,
-  };
+  return (await res.json<{ access_token: string }>()).access_token;
 }

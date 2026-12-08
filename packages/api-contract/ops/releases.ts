@@ -388,7 +388,7 @@ export const createAssetUpload = defineOperation({
     tool: "create_release_asset_upload",
     title: "Start uploading a release asset",
     description:
-      "Start an asset upload; send its parts over HTTP to parts_url with this token, then complete it.",
+      "Start an asset upload. Send its parts over HTTP to parts_url with a REST API token of the same principal and grant (not an MCP token), then complete it with the token that started it.",
     readOnly: false,
   },
 });
@@ -398,7 +398,7 @@ export const completeAssetUpload = defineOperation({
   method: "POST",
   path: "/repos/{owner}/{repo}/releases/assets/uploads/{upload_id}/complete",
   summary: "Complete a release asset upload",
-  description: `Assembles the parts in order and makes the asset, once the account's quota has room for it. Only the token that started the upload may complete it (409 \`wrong_token\`). The first completion's list is the one used; a retry's is ignored. \`state: completing\` means another request holds it or it is still being decided: complete it again. ${MANAGE}`,
+  description: `Assembles the parts in order and makes the asset, once the account's quota has room for it. Only the token that started the upload may complete it: another principal, or the same one under a different delegation grant (or with a grant where the upload had none, or none where it had one), gets 404 \`upload_not_found\`, and another token of the same principal and grant gets 409 \`wrong_token\`. The first completion's list is the one used; a retry's is ignored. \`state: completing\` means another request holds it or it is still being decided: complete it again. ${MANAGE}`,
   input: z.object({
     owner: RepoInput.owner,
     repo: RepoInput.repo,

@@ -1,18 +1,22 @@
 /*
- * CODEOWNERS patterns as GitHub matches them: gitignore-like, but not
- * gitignore. A leading `/` anchors a pattern at the repository's root; one
- * with no other `/` matches at any depth. `dir/` owns everything under a
- * directory `dir` (not `dir` itself). `**` matches any number of
- * directories (as the last segment, everything beneath). `*` matches within
- * one path segment (as a whole segment, one segment), `?` one character, and
- * `\` makes the next character literal. A pattern whose last segment is a
- * name also owns everything under a directory of that name, except a last
- * segment that is `*` alone: `docs/*` owns docs' files, not deeper ones.
- * Paths are case-sensitive. Negation (`!`) is not GitHub's: `compilePattern`
- * refuses it; brackets are literal characters (GitHub has no ranges).
- * Patterns of nothing but globstars and slashes (other than `**` and
- * `/**`, everything) are refused: their meaning differs between
- * implementations, so none is guessed. `**` twice in a row is one.
+ * CODEOWNERS patterns as GitHub documents them: gitignore-like, except that
+ * `\#` does not escape a leading `#`, `!` does not negate and `[ ]` does not
+ * define a range; paths are case-sensitive, and `docs/*` owns docs' files,
+ * not deeper ones (verified:
+ * https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners).
+ *
+ * Fyrden matches them as follows. A single segment matches at any depth,
+ * with or without a trailing `/`; a leading or interior `/` makes the pattern
+ * root-relative. `dir/` owns everything under a directory `dir` (not `dir`
+ * itself). A `**` segment matches zero or more path segments, or one or more
+ * as the last segment. `*` matches within one path segment (as a whole
+ * segment, one segment) and `?` one code point. A matching last segment also
+ * owns everything beneath it, unless it is `*` alone. `\` makes the next code
+ * point literal within a segment; an escaped `/`, a leading `\#` and an
+ * unescaped leading `!` are refused; brackets are literal characters. A
+ * pattern of nothing but globstars and slashes is refused when it has more
+ * than one globstar or ends in `/`, since its meaning differs between
+ * implementations. Adjacent globstar segments collapse into one.
  *
  * Matching walks segments and characters with no regular expressions; every
  * step is counted against a budget, so no pattern can take more work than
@@ -71,11 +75,6 @@ export const MAX_PATTERN_WILDCARDS = 64;
  */
 export const MAX_PATTERN_SEGMENTS = 64;
 
-/**
- * Why `pattern` cannot be used, if it cannot: read once, escapes
- * respected (an escaped character is literal, and a slash cannot be
- * escaped: it always separates).
- */
 function refusalOf(pattern: string): PatternRefusal | undefined {
   if (pattern.length === 0) return "empty";
   if (pattern.startsWith("!")) return "negation";

@@ -13,7 +13,8 @@ import {
   PackIdx,
 } from "../../src/pack/idx-read.js";
 import { type IdxWriteInput, writeIdx } from "../../src/pack/idx-write.js";
-import { countingReader, hex, idxHasher } from "./support.js";
+import { hex } from "../../testing/git-oracle.js";
+import { countingReader, idxHasher } from "./support.js";
 
 /*
  * Property: for any set of entries (duplicates included), both readers

@@ -42,8 +42,8 @@ function recording(): { metrics: Metrics; refused: () => Record<string, number> 
   const points: { name: string; dimensions: Record<string, string>; value: number }[] = [];
   return {
     metrics: {
-      count(name, dimensions, value = 1) {
-        points.push({ name, dimensions, value });
+      count(name, dimensions, value) {
+        points.push({ name, dimensions, value: typeof value === "number" ? value : 1 });
       },
     },
     refused: () => {

@@ -22,6 +22,7 @@ import { eraseRepository } from "../src/do/repo/erase.js";
 import { postPush, pushTarget } from "./helpers/push.js";
 import { pushBody, ZERO } from "./helpers/push-fixtures.js";
 import { inRepo } from "./helpers/repo-git.js";
+import { logs } from "./setup/log-capture.js";
 
 const fx = inject("blameFixtures");
 const HOUR = 60 * 60 * 1000;
@@ -49,6 +50,7 @@ const job = (cursor: Uint8Array | null = null) => ({
   kind: "blame_prune" as const,
   cursor,
   attempts: 0,
+  lastAttempt: false,
   claim: 1,
 });
 
@@ -244,6 +246,67 @@ describe("blame_prune", () => {
     expect(seen.delays[1]).toBe(2 * (seen.delays[0] as number));
     expect(seen.rest.at(-1)).toBe(true);
     expect(seen.keys).toEqual([]);
+  });
+
+  it("logs an R2 failure through the redacting logger, with the repository", async () => {
+    const { stub, repoId } = await pushed();
+    const leaked = `fyrden_pat_${"a".repeat(36)}`;
+    const result = await inRepo(stub, async (repo) => {
+      const bucket = new Proxy(repo.git.bucket, {
+        get(inner, property) {
+          const value = Reflect.get(inner, property);
+          if (property === "list") return () => Promise.reject(new Error(`R2 refused ${leaked}`));
+          return typeof value === "function" ? value.bind(inner) : value;
+        },
+      });
+      const git = new Proxy(repo.git, {
+        get: (inner, property) => (property === "bucket" ? bucket : Reflect.get(inner, property)),
+      });
+      return blamePruneHandler({ git, active: () => new Set(), repoId: () => repoId }).runSlice(
+        job(),
+      );
+    });
+    expect(result.done).toBe(false);
+    expect(logs.lines.some((line) => line.includes(leaked))).toBe(false);
+    const logged = logs.entries().find((e) => e.msg === "blame cleanup: R2 failed");
+    expect(logged).toMatchObject({
+      level: "error",
+      op: "blame.prune",
+      do: "RepoDO",
+      repoId,
+      error: { message: "R2 refused fyrden_pat_[REDACTED]" },
+    });
+  });
+
+  it("backs off when R2 rejects with a value that isn't an Error, and logs no token", async () => {
+    const { stub, repoId } = await pushed();
+    const leaked = `fyrden_pat_${"b".repeat(36)}`;
+    for (const rejection of [{ size: 1n }, { toJSON: () => `R2 refused ${leaked}` }]) {
+      const result = await inRepo(stub, async (repo) => {
+        const bucket = new Proxy(repo.git.bucket, {
+          get(inner, property) {
+            const value = Reflect.get(inner, property);
+            if (property === "list") return () => Promise.reject(rejection);
+            return typeof value === "function" ? value.bind(inner) : value;
+          },
+        });
+        const git = new Proxy(repo.git, {
+          get: (inner, property) => (property === "bucket" ? bucket : Reflect.get(inner, property)),
+        });
+        return blamePruneHandler({ git, active: () => new Set(), repoId: () => repoId }).runSlice(
+          job(),
+        );
+      });
+      expect(result).toMatchObject({ done: false, runAfterMs: expect.any(Number) });
+      expect(result.done ? 0 : result.runAfterMs).toBeGreaterThan(0);
+    }
+    expect(logs.lines.some((line) => line.includes(leaked))).toBe(false);
+    expect(
+      logs
+        .entries()
+        .filter((e) => e.msg === "blame cleanup: R2 failed")
+        .map((e) => e.error),
+    ).toEqual(["[object Object]", "[object Object]"]);
   });
 
   it("after a restore forgets every run, and queues the cleanup", async () => {

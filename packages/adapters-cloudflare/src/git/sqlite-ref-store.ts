@@ -13,6 +13,7 @@ import {
   type RefUpdate,
   refnameConflicts,
 } from "@fyrden/git-core";
+import { DETACH_FREEZE_HOLDER, LOCK_REF_COMMIT } from "./locks.js";
 import {
   FINISHED_STATES,
   type PackRegistry,
@@ -137,7 +138,11 @@ export interface RepoCommitRequest extends RefCommitRequest {
 
 export type RepoCommitResult =
   | RefCommitResult
+  /** The commit adds refs, net, past {@link SqliteRefStore.maxRefs}. */
+  | { readonly ok: false; readonly reason: "ref-limit"; readonly limit: number }
   | { readonly ok: false; readonly reason: "refused"; readonly message: string }
+  /** A detach holds the repository's write freeze: retry once it ends. */
+  | { readonly ok: false; readonly reason: "frozen" }
   | {
       readonly ok: false;
       readonly reason: "upload-not-ready";
@@ -163,6 +168,23 @@ type ReflogRow = {
 type UploadRow = { state: string; pack_id: string | null; deps: string };
 
 const textEncoder = new TextEncoder();
+
+/**
+ * Most direct refs a repository holds, pull request refs included (HEAD is
+ * not counted). Proposed; not measured on a deployment. A commit that adds
+ * refs past it is refused; deletions and updates are never refused by it.
+ */
+export const MAX_REFS = 20_000;
+
+/**
+ * Which refs a snapshot reads: names starting with one of `include` (every
+ * ref when absent) and with none of `exclude`. Prefixes are compared as
+ * UTF-8 bytes, as git compares ref names.
+ */
+export interface RefScope {
+  readonly include?: readonly string[];
+  readonly exclude?: readonly string[];
+}
 
 /**
  * Refs, the pack registry's live set and the reflog in Durable Object
@@ -214,6 +236,14 @@ export class SqliteRefStore implements RefStore {
    */
   onHeadChanged: ((target: string, actor?: RefActor) => void) | undefined;
 
+  /** Most direct refs a commit may leave when it adds refs. */
+  maxRefs = MAX_REFS;
+
+  // Data integrity: advanced only by a commit that started at its version and dropped
+  // otherwise, so a commit an enclosing transaction rolled back (leaving the stored version
+  // below it) is never trusted.
+  #refCount: { readonly version: number; readonly count: number } | undefined;
+
   constructor(
     private readonly context: GitStorageContext,
     private readonly registry: PackRegistry,
@@ -223,23 +253,35 @@ export class SqliteRefStore implements RefStore {
     return this.readRefsSync();
   }
 
-  readRefsSync(): RefSnapshot {
+  /**
+   * The refs in `scope` (every ref by default), HEAD's target and the
+   * version, as one consistent snapshot. Each range of names is an index
+   * range scan, so refs outside the scope are not read.
+   */
+  readRefsSync(scope: RefScope = {}): RefSnapshot {
     const { storage } = this.context;
+    const ranges = scopeRanges(scope);
     // One transaction, so the version and the refs are one consistent snapshot.
     return storage.transactionSync(() => {
       const refs = new Map<string, Oid>();
-      let head: string | null = null;
-      for (const row of rows<RefRow>(
-        storage,
-        "SELECT name, kind, oid, target FROM refs ORDER BY name",
-      )) {
-        if (row.kind === "symbolic") {
-          if (row.name === "HEAD") head = row.target;
-        } else if (row.oid) {
-          refs.set(row.name, oidFromBytes(bytesOf(row.oid)));
-        }
+      for (const { from, to } of ranges) {
+        const found =
+          to === null
+            ? rows<RefRow>(
+                storage,
+                "SELECT name, oid FROM refs WHERE name >= ? AND kind = 'direct' ORDER BY name",
+                from,
+              )
+            : rows<RefRow>(
+                storage,
+                `SELECT name, oid FROM refs WHERE name >= ? AND name < ? AND kind = 'direct'
+                 ORDER BY name`,
+                from,
+                to,
+              );
+        for (const row of found) if (row.oid) refs.set(row.name, oidFromBytes(bytesOf(row.oid)));
       }
-      return { version: this.#version(), refs, head };
+      return { version: this.#version(), refs, head: this.head() };
     });
   }
 
@@ -304,14 +346,14 @@ export class SqliteRefStore implements RefStore {
   }
 
   async commit(request: RefCommitRequest): Promise<RefCommitResult> {
-    // Without an upload or hooks, only the port's failure reasons can occur.
+    // Without an upload or hooks, only the port's failure reasons and a freeze can occur.
     const { addPacks, removePacks, refUpdates, expectedVersion } = request;
-    return this.commitSync({
-      addPacks,
-      removePacks,
-      refUpdates,
-      expectedVersion,
-    }) as RefCommitResult;
+    const result = this.commitSync({ addPacks, removePacks, refUpdates, expectedVersion });
+    if (!result.ok && result.reason === "frozen")
+      throw new Error("the repository's writes are frozen for a detach; try again shortly");
+    if (!result.ok && result.reason === "ref-limit")
+      throw new Error(`the repository has reached its limit of ${result.limit} refs`);
+    return result as RefCommitResult;
   }
 
   /**
@@ -322,6 +364,7 @@ export class SqliteRefStore implements RefStore {
     validate(request);
     const { storage } = this.context;
     const outcome = storage.transactionSync(() => {
+      if (this.#frozen()) return { result: { ok: false, reason: "frozen" } as const, written: 0 };
       const version = this.#version();
       if (request.expectedVersion !== version)
         return { result: { ok: false, reason: "version-conflict", version } as const, written: 0 };
@@ -358,6 +401,12 @@ export class SqliteRefStore implements RefStore {
           written: 0,
         };
       }
+      const added = netAdded(updates);
+      if (added > 0 && this.#refsHeld(version) + added > this.maxRefs)
+        return {
+          result: { ok: false, reason: "ref-limit", limit: this.maxRefs } as const,
+          written: 0,
+        };
 
       const adding: PackRow[] = [];
       /** The upload's unit, when it was compacted into an added pack. */
@@ -506,8 +555,21 @@ export class SqliteRefStore implements RefStore {
       );
       request.onCommitted?.(context);
       this.inCommit?.(context);
-      return { result: { ok: true, version: next } as const, written, nonFastForward };
+      return {
+        result: { ok: true, version: next } as const,
+        written,
+        nonFastForward,
+        startedAt: version,
+        added,
+      };
     });
+    if (outcome.result.ok && "added" in outcome) {
+      const held = this.#refCount;
+      this.#refCount =
+        held !== undefined && held.version === outcome.startedAt
+          ? { version: outcome.result.version, count: held.count + outcome.added }
+          : undefined;
+    }
     countRowsWritten(this.context, "refs.commit", outcome.written);
     if (outcome.result.ok)
       this.afterCommit?.({
@@ -582,9 +644,114 @@ export class SqliteRefStore implements RefStore {
     };
   }
 
+  #refsHeld(version: number): number {
+    if (this.#refCount?.version !== version) {
+      const count =
+        first<{ n: number }>(
+          this.context.storage,
+          "SELECT count(*) AS n FROM refs WHERE kind = 'direct'",
+        )?.n ?? 0;
+      this.#refCount = { version, count };
+    }
+    return this.#refCount.count;
+  }
+
   #version(): number {
     return this.state().version;
   }
+
+  #frozen(): boolean {
+    return (
+      first<{ one: number }>(
+        this.context.storage,
+        "SELECT 1 AS one FROM locks WHERE name = ? AND holder = ? AND expires_at > ?",
+        LOCK_REF_COMMIT,
+        DETACH_FREEZE_HOLDER,
+        this.context.now(),
+      ) !== undefined
+    );
+  }
+}
+
+/** How many more refs `updates` create than delete; each update's old value is checked as current. */
+function netAdded(updates: readonly RefUpdate[]): number {
+  let added = 0;
+  for (const { oldOid, newOid } of updates) {
+    if (oldOid === null && newOid !== null) added++;
+    else if (oldOid !== null && newOid === null) added--;
+  }
+  return added;
+}
+
+/** A half-open range of ref names, `[from, to)`; `to` null is unbounded. */
+interface NameRange {
+  readonly from: string;
+  readonly to: string | null;
+}
+
+const compareNames = (a: string, b: string): number => {
+  const x = textEncoder.encode(a);
+  const y = textEncoder.encode(b);
+  const n = Math.min(x.length, y.length);
+  for (let i = 0; i < n; i++) {
+    const d = (x[i] as number) - (y[i] as number);
+    if (d !== 0) return d;
+  }
+  return x.length - y.length;
+};
+
+const MAX_CODE_POINT = 0x10ffff;
+
+/**
+ * The least string of Unicode scalar values above every one that starts
+ * with `prefix`, in UTF-8 byte order (SQLite's for TEXT); null when there is
+ * none.
+ */
+function prefixEnd(prefix: string): string | null {
+  const points = [...prefix];
+  while (points.length > 0) {
+    const last = (points.pop() as string).codePointAt(0) as number;
+    if (last < MAX_CODE_POINT) {
+      // Surrogates are not scalar values: past U+D7FF comes U+E000.
+      const next = last === 0xd7ff ? 0xe000 : last + 1;
+      return points.join("") + String.fromCodePoint(next);
+    }
+  }
+  return null;
+}
+
+const below = (a: string | null, b: string | null): boolean =>
+  a !== null && (b === null || compareNames(a, b) < 0);
+
+function scopeRanges(scope: RefScope): NameRange[] {
+  const prefixRange = (prefix: string): NameRange => ({ from: prefix, to: prefixEnd(prefix) });
+  const sorted = (scope.include ?? [""])
+    .map(prefixRange)
+    .sort((a, b) => compareNames(a.from, b.from));
+  let ranges: NameRange[] = [];
+  for (const range of sorted) {
+    const last = ranges.at(-1);
+    if (last && !below(last.to, range.from)) {
+      if (below(last.to, range.to) || range.to === null)
+        ranges[ranges.length - 1] = { from: last.from, to: range.to };
+    } else {
+      ranges.push(range);
+    }
+  }
+  for (const cut of (scope.exclude ?? []).map(prefixRange)) {
+    ranges = ranges.flatMap((range) => {
+      const parts: NameRange[] = [];
+      if (compareNames(range.from, cut.from) < 0)
+        parts.push({ from: range.from, to: below(range.to, cut.from) ? range.to : cut.from });
+      if (cut.to !== null && below(cut.to, range.to))
+        parts.push({
+          from: compareNames(cut.to, range.from) > 0 ? cut.to : range.from,
+          to: range.to,
+        });
+      return parts;
+    });
+  }
+  return ranges;
 }
 
 function sameOid(a: Oid | null, b: Oid | null): boolean {

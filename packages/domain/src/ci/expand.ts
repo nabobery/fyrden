@@ -96,8 +96,6 @@ export interface ExpandOptions {
 const JOB = "jobs.<job_id>";
 const MATRIX = `${JOB}.strategy.matrix`;
 
-// The run's start ---------------------------------------------------------------------
-
 /** The check at the start of a run; its work is charged to `budget`. */
 export function planWorkflow(
   workflow: Workflow,
@@ -207,8 +205,6 @@ function checkText(workflow: Workflow, budget: WorkBudget, errors: ErrorList): b
   }
   return readable;
 }
-
-// A job when it is ready ---------------------------------------------------------------
 
 /** The job's instances, or every reason it has none (which fail the job). */
 export function expandJob(
@@ -513,7 +509,6 @@ function labels(
   return found.map((l) => l.value);
 }
 
-/** A literal text, or its interpolation when it holds an expression. */
 function interpolated(
   text: Text,
   path: string,
@@ -525,7 +520,6 @@ function interpolated(
   return value === undefined ? undefined : toExprString(value);
 }
 
-/** A field's literal value, or its expression's. */
 function valued<T extends ExprValue>(
   field:
     | { readonly kind: "literal"; readonly value: T }
@@ -585,14 +579,12 @@ function checkSpecText(spec: MatrixSpec, errors: ErrorList): void {
   }
 }
 
-/** Adds `units` to the step's budget; false once it is spent. */
 function charge(budget: WorkBudget, units: number): boolean {
   const state = budget as { spent: number; readonly limit: number };
   state.spent += units;
   return state.spent <= state.limit;
 }
 
-/** Units for text of `length` characters: one, and one more per 64. */
 const textUnits = (length: number) => 1 + Math.floor(length / 64);
 
 function outOfWork(errors: ErrorList, path: string, at: Position): ExpandedJobResult {
@@ -606,7 +598,6 @@ function outOfWork(errors: ErrorList, path: string, at: Position): ExpandedJobRe
   return { ok: false, errors: errors.list() };
 }
 
-/** A matrix expanded, its work charged to the step's budget. */
 function expand(spec: MatrixSpec, budget: WorkBudget) {
   const state = budget as { spent: number; readonly limit: number };
   const room = Math.max(0, Math.min(MAX_MATRIX_UNITS, state.limit - state.spent));

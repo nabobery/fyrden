@@ -2,18 +2,27 @@
 // test Worker in front of the API starts a run through the run seam and
 // plays the runner through the run object's calls; everything else goes
 // through the public operations (REST through the SDK).
+import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   type Account,
   eventually,
   type Forge,
   Git,
+  queryDirectory,
   refusal,
   seededRepo,
   startForge,
+  uniqueHandle,
 } from "./forge.js";
+
+vi.mock("node:child_process", async (original) => {
+  const actual = await original<typeof import("node:child_process")>();
+  return { ...actual, spawn: vi.fn(actual.spawn) };
+});
 
 const seam = join(dirname(fileURLToPath(import.meta.url)), "fixtures/run-seam/wrangler.jsonc");
 const REPO = "runs";
@@ -96,6 +105,35 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await forge?.stop();
+});
+
+describe("the run seam's directory database", () => {
+  it("reads and writes the live forge's D1 without starting another runtime", async () => {
+    vi.mocked(spawn).mockClear();
+    const admin = () =>
+      queryDirectory(forge, "SELECT id FROM principals WHERE id = ?", [forge.admin.id]);
+    expect((await admin()).results).toEqual([{ id: forge.admin.id }]);
+    const table = `fixture_${randomBytes(8).toString("hex")}`;
+    await queryDirectory(forge, `CREATE TABLE ${table} (value TEXT NOT NULL)`);
+    const value = "a 'quoted' value; DROP TABLE principals; --";
+    expect((await queryDirectory(forge, `INSERT INTO ${table} VALUES (?)`, [value])).changes).toBe(
+      1,
+    );
+    expect((await queryDirectory(forge, `SELECT value FROM ${table}`)).results).toEqual([
+      { value },
+    ]);
+    expect(
+      (await queryDirectory(forge, `UPDATE ${table} SET value = ?`, ["updated"])).changes,
+    ).toBe(1);
+    expect((await queryDirectory(forge, `SELECT value FROM ${table}`)).results).toEqual([
+      { value: "updated" },
+    ]);
+    expect((await admin()).results).toEqual([{ id: forge.admin.id }]);
+    await expect(queryDirectory(forge, `SELECT * FROM missing_${table}`)).rejects.toThrow(
+      "run-seam directory query status",
+    );
+    expect(vi.mocked(spawn).mock.calls.length).toBe(0);
+  });
 });
 
 describe("a CI run through the public operations", () => {
@@ -231,7 +269,7 @@ describe("a CI run through the public operations", () => {
         owner.api.call("actions.runs.get", { owner: owner.handle, repo: "other", run_id: runId }),
       ),
     ).toMatchObject({ status: 404, code: "run_not_found" });
-    const bot = await forge.user(`ro${Date.now().toString(36)}`);
+    const bot = await forge.user(uniqueHandle("ro"));
     await owner.api.call("repos.collaborators.set", {
       owner: owner.handle,
       repo: REPO,

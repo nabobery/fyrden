@@ -16,8 +16,9 @@ import { threadId } from "../src/do/user/inbox.js";
 import { notificationHooks } from "../src/notifications/operations.js";
 import { agentFor } from "./helpers/agents.js";
 import { api, json, user, type Who } from "./helpers/api.js";
-import { countingExec, entry, feedIn, inFeed } from "./helpers/feed.js";
+import { entry, feedIn, inFeed } from "./helpers/feed.js";
 import { scopedToken } from "./helpers/principals.js";
+import { withSqlStats } from "./helpers/sql-stats.js";
 
 type Thread = {
   id: string;
@@ -390,9 +391,9 @@ describe("the inbox's reads", () => {
       };
       // Budgets of at least two rows a stream (a list's: 1,000 for at most 200 streams).
       for (const budget of [1_000, 500]) {
-        const counting = countingExec(storage.sql);
-        const page = feed.inbox.page({ ...query, subjects: [...query.subjects] }, budget);
-        const { read } = counting.stop();
+        const { value: page, read } = withSqlStats(storage.sql, () =>
+          feed.inbox.page({ ...query, subjects: [...query.subjects] }, budget),
+        );
         expect(page.read).toBeLessThanOrEqual(budget);
         // Index entries visited beside the rows: about a row more a stream read.
         expect(read).toBeLessThan(budget + repos.length * 2 * 2);
@@ -417,31 +418,32 @@ describe("the inbox's reads", () => {
         "UPDATE inbox_threads SET dn_epoch = 1, dn_version = 1, dn_event = 'x', unread = 0 WHERE number % 3 = 0",
       );
       const budget = 1_000;
-      const counting = countingExec(storage.sql);
       let read = 0;
       let calls = 0;
       let after: { updatedAt: number; id: string } | null = null;
-      for (;;) {
-        calls++;
-        const page = feed.inbox.page(
-          {
-            unreadOnly: false,
-            subjects: ["issue", "pull"],
-            repoIds: repos,
-            since: null,
-            before: null,
-            after,
-            limit: 200,
-          },
-          budget - read,
-        );
-        read += page.read;
-        const last = page.threads.at(-1);
-        if (page.ended || !last || read >= budget) break;
-        after = { updatedAt: last.updatedAt, id: last.id };
-      }
+      const counted = withSqlStats(storage.sql, () => {
+        for (;;) {
+          calls++;
+          const page = feed.inbox.page(
+            {
+              unreadOnly: false,
+              subjects: ["issue", "pull"],
+              repoIds: repos,
+              since: null,
+              before: null,
+              after,
+              limit: 200,
+            },
+            budget - read,
+          );
+          read += page.read;
+          const last = page.threads.at(-1);
+          if (page.ended || !last || read >= budget) return;
+          after = { updatedAt: last.updatedAt, id: last.id };
+        }
+      });
       // What SQLite read, as the pages charged it (a last read may pass the budget by its chunk).
-      expect(counting.stop().read).toBeLessThanOrEqual(read);
+      expect(counted.read).toBeLessThanOrEqual(read);
       expect(read).toBeLessThan(budget + 200);
       expect(calls).toBeGreaterThan(1);
     });

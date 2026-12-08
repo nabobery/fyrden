@@ -3,12 +3,14 @@ export type { Oid, PackId, RefUpdate } from "@fyrden/git-core";
 export { FetchObjectStore } from "./fetch-objects.js";
 export {
   DEFAULT_JOB_POLICY,
+  FinalJobError,
   type Job,
   type JobHandler,
   type JobKind,
   type JobPolicy,
   JobQueue,
   type RunJobState,
+  SliceLostError,
   type SliceResult,
 } from "./jobs.js";
 export {
@@ -30,6 +32,7 @@ export {
 export { type LeaseGrant, type LeaseKind, PackLeases } from "./leases.js";
 export {
   type AcquireOptions,
+  DETACH_FREEZE_HOLDER,
   LOCK_MAINTENANCE,
   LOCK_REF_COMMIT,
   type LockHandle,
@@ -101,8 +104,10 @@ export {
   type CommitContext,
   DERIVED_REF_PREFIX,
   type DerivedRefUpdate,
+  MAX_REFS,
   type MaintainerFor,
   type RefActor,
+  type RefScope,
   type RepoCommitRequest,
   type RepoCommitResult,
   SqliteRefStore,

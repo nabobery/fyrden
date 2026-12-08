@@ -70,13 +70,11 @@ export function parseSuggestion(body: string): string[] | undefined {
   return found;
 }
 
-/** Whether a fence's info string's language (its first word) may be shown as a suggestion. */
 function mayReadAsSuggestion(info: string): boolean {
   const word = info.replace(/^[ \t]+/, "").split(/[ \t]/)[0] ?? "";
   return /suggestion/i.test(word) || /[^\x21-\x7e]|[&\\]/.test(word);
 }
 
-/** The line closing a block opened by `fence`, from `from`; undefined when none does. */
 function closingLine(lines: readonly string[], from: number, fence: string): number | undefined {
   for (let j = from; j < lines.length; j++) {
     const run = /^ {0,3}(`+|~+)[ \t]*$/.exec(lines[j] as string)?.[1];
@@ -141,7 +139,6 @@ export function applySuggestions(
   return out;
 }
 
-/** The suggested lines, each ending as the last replaced line ends. */
 function replacementBytes(
   file: Uint8Array,
   last: { start: number; end: number },

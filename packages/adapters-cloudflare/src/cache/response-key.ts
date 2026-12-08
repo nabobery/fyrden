@@ -13,7 +13,6 @@ import { isId } from "@fyrden/domain";
 
 const KEY_ORIGIN = "https://responses.fyrden.invalid";
 const OID = /^[0-9a-f]{40}$/;
-/** A rendering of the object: `raw`, `json`, `html-v1`, `tar.gz`. */
 const VARIANT = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 
 export type ResponseObject =

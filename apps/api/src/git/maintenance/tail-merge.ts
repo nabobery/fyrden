@@ -8,9 +8,11 @@ import {
   type PackId,
   PackIdx,
   type PackWriter,
+  RESOLVE_MAX_DELTA_DEPTH,
   type ViewPack,
 } from "@fyrden/git-core";
 import { BUCKET_NAME } from "../push/scratch.js";
+import { unitsWithBorrowedPacks } from "./gc-units.js";
 import { type CapUnit, type PackCapPolicy, selectTailMerge } from "./tail-merge-plan.js";
 
 /*
@@ -52,10 +54,14 @@ export interface TailMergeRequest {
   readonly target?: number;
 }
 
-/** The repository's own live packs as cap units (a pack unit together), with their leases. */
+/**
+ * The repository's own live packs as cap units (a pack unit together), with
+ * their leases and whether the unit also has a borrowed pack.
+ */
 export function liveCapUnits(git: RepoGitStorage): CapUnit[] {
   const live = git.registry.liveOwn();
   const leased = git.leases.leased(live.map((p) => p.packId));
+  const withBorrowed = unitsWithBorrowedPacks(git);
   const units = new Map<string, (typeof live)[number][]>();
   for (const pack of live) {
     const key = pack.unitId ?? pack.packId;
@@ -68,6 +74,7 @@ export function liveCapUnits(git: RepoGitStorage): CapUnit[] {
     objects: packs.reduce((n, p) => n + (p.objectCount ?? 0), 0),
     createdAt: Math.max(...packs.map((p) => p.createdAt)),
     leased: packs.some((p) => leased.has(p.packId)),
+    withBorrowed: withBorrowed.has(id),
   }));
 }
 
@@ -91,6 +98,7 @@ function incomingUnit(
       objects: rows.reduce((n, p) => n + (objectCountOf(git, p.packId) ?? 0), 0),
       createdAt: Number.MAX_SAFE_INTEGER,
       leased: false,
+      withBorrowed: false,
     },
   };
 }
@@ -242,6 +250,7 @@ function lazyResolver(
         packStore: git.packStore,
         zlib,
         memory: git.memory,
+        limits: { maxDeltaDepth: RESOLVE_MAX_DELTA_DEPTH },
       });
       const found = await (await opened).readObject(oid);
       return found && { type: found.type, data: found.bytes };

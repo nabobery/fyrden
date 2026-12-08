@@ -7,9 +7,12 @@ import { generate } from "../scripts/generate.js";
 
 const target = fileURLToPath(new URL("../src/generated.ts", import.meta.url));
 
-it("src/generated.ts is what the API contract generates (pnpm generate)", () => {
+it("src/generated.ts is what the API contract generates (pnpm generate)", (context) => {
   const expected = generate();
-  if (process.env.UPDATE_SDK) writeFileSync(target, expected);
+  if (process.env.UPDATE_SDK) {
+    writeFileSync(target, expected);
+    context.skip("UPDATE_SDK wrote src/generated.ts");
+  }
   expect(readFileSync(target, "utf8")).toBe(expected);
 });
 

@@ -27,6 +27,7 @@ import {
   revokeRunner,
 } from "./registry.js";
 import { runnersOn } from "./service.js";
+import { wakeWaitingRuns } from "./wake.js";
 
 /** How long a registration token registers a runner: GitHub's lifetime for its own. */
 const REGISTRATION_TTL_MS = 60 * 60 * 1000;
@@ -224,14 +225,23 @@ export async function updateRunnerAccessOperation(
   };
   if (Object.values(change).every((value) => value === undefined))
     throw new OperationError(422, "invalid_input", "There is nothing to change.");
-  const refused = await changeAccess(
-    ctx.env.DIRECTORY,
-    targetOf(ctx, org, input.runner_id),
-    change,
-    ctx.metrics,
-  );
-  if (refused) throw refusal(refused, org, input.runner_id);
+  const target = targetOf(ctx, org, input.runner_id);
+  const changed = await changeAccess(ctx.env.DIRECTORY, target, change, ctx.metrics);
+  if (typeof changed === "string") throw refusal(changed, org, input.runner_id);
   ctx.log.info("runner access changed", { runnerId: input.runner_id, accountId: org.id });
+  const { widened } = changed;
+  if (widened === "any" || widened.length > 0)
+    await wakeWaitingRuns(
+      ctx.env,
+      {
+        accountId: org.id,
+        runnerId: input.runner_id,
+        now: target.now,
+        ...(widened !== "any" && { repoIds: widened }),
+      },
+      ctx.metrics,
+      ctx.log,
+    );
   return runnerDetail(ctx, org, input.runner_id);
 }
 
@@ -241,15 +251,28 @@ async function changeRepo(
   change: "add" | "remove",
 ): Promise<null> {
   const org = await orgFor(ctx, input.org, "self_hosted_runners:write");
-  const refused = await changeListed(
+  const target = targetOf(ctx, org, input.runner_id);
+  const changed = await changeListed(
     ctx.env.DIRECTORY,
-    targetOf(ctx, org, input.runner_id),
+    target,
     input.repository_id,
     change,
     ctx.metrics,
   );
-  if (refused) throw refusal(refused, org, input.runner_id);
+  if (typeof changed === "string") throw refusal(changed, org, input.runner_id);
   ctx.log.info("runner access changed", { runnerId: input.runner_id, accountId: org.id });
+  if (changed.widened.includes(input.repository_id))
+    await wakeWaitingRuns(
+      ctx.env,
+      {
+        accountId: org.id,
+        runnerId: input.runner_id,
+        now: target.now,
+        repoIds: [input.repository_id],
+      },
+      ctx.metrics,
+      ctx.log,
+    );
   return null;
 }
 

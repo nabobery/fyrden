@@ -12,6 +12,8 @@
  * session indexes, checks and commits it as a push.
  */
 
+import { fetchWithoutRedirect, RedirectRefused } from "../no-redirect.ts";
+
 /** The request body limit on Cloudflare Free and Pro (measured on Workers Free, 2026-10-10). */
 export const DEFAULT_BODY_LIMIT = 104_857_600;
 
@@ -119,7 +121,7 @@ export async function push(args: PushArgs, deps: PushDeps): Promise<number> {
   try {
     return await run(args, deps);
   } catch (error) {
-    if (!(error instanceof PushError)) throw error;
+    if (!(error instanceof PushError || error instanceof RedirectRefused)) throw error;
     deps.error(`fyrden: ${error.message}`);
     return 1;
   }
@@ -354,15 +356,20 @@ async function uploadChunked(
   const repo = repoGit.replace(/\.git$/, "");
   const api = `${url.origin}/api/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/uploads`;
   const call = async (method: string, target: string, body?: unknown): Promise<Session> => {
-    const response = await deps.fetch(target, {
-      method,
-      headers: {
-        Authorization: `Bearer ${token}`,
-        "Content-Type": "application/json",
-        ...(method === "GET" ? {} : { "Idempotency-Key": deps.randomId() }),
+    const response = await fetchWithoutRedirect(
+      deps.fetch,
+      target,
+      {
+        method,
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+          ...(method === "GET" ? {} : { "Idempotency-Key": deps.randomId() }),
+        },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    });
+      [token],
+    );
     const json = (await response.json().catch(() => ({}))) as Session & { detail?: string };
     if (!response.ok)
       throw new PushError(
@@ -376,14 +383,13 @@ async function uploadChunked(
     ref_updates: updates.map((u) => ({ ref: u.ref, old: u.old, new: u.new })),
   });
   deps.error(`Uploading ${size} bytes in ${session.part_count} parts (upload ${session.id})`);
-  const basic = `Basic ${btoa(`fyrden:${token}`)}`;
   const received = new Set(session.parts_received);
   for (let n = 1; n <= session.part_count; n++) {
     if (received.has(n)) continue;
     const offset = (n - 1) * session.part_size;
     const bytes = await deps.files.read(path, offset, Math.min(session.part_size, size - offset));
     for (let attempt = 1; ; attempt++) {
-      const failure = await putPart(deps, `${url.origin}${session.parts_url}/${n}`, basic, bytes);
+      const failure = await putPart(deps, `${url.origin}${session.parts_url}/${n}`, token, bytes);
       if (failure === undefined) break;
       if (!failure.retry || attempt >= PART_ATTEMPTS)
         throw new PushError(`part ${n} could not be uploaded: ${failure.message}`);
@@ -409,17 +415,24 @@ async function uploadChunked(
 async function putPart(
   deps: PushDeps,
   target: string,
-  auth: string,
+  token: string,
   bytes: Uint8Array,
 ): Promise<{ retry: boolean; message: string; retryAfterMs?: number } | undefined> {
+  const basic = btoa(`fyrden:${token}`);
   let response: Response;
   try {
-    response = await deps.fetch(target, {
-      method: "PUT",
-      headers: { Authorization: auth, "Content-Length": String(bytes.length) },
-      body: bytes,
-    });
+    response = await fetchWithoutRedirect(
+      deps.fetch,
+      target,
+      {
+        method: "PUT",
+        headers: { Authorization: `Basic ${basic}`, "Content-Length": String(bytes.length) },
+        body: bytes,
+      },
+      [token, basic],
+    );
   } catch (error) {
+    if (error instanceof RedirectRefused) throw error;
     return { retry: true, message: error instanceof Error ? error.message : String(error) };
   }
   if (response.ok) {

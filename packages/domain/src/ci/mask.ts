@@ -1,8 +1,3 @@
-// Masking secrets in a task's log rows before they are stored or sent: the
-// forms a value is covered in, `::add-mask::` registration, and a streaming
-// matcher over the rows joined with no separator, which carries a partial
-// match between requests as a reference into the mask set (never as text).
-//
 // The masked text of a row depends only on the masks in effect at that row,
 // the carry at the boundary before it and the rows themselves, never on how
 // requests batched the rows: a row a viewer saw live is the row stored later,

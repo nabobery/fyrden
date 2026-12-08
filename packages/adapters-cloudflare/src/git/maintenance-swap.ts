@@ -49,6 +49,12 @@ export interface PackSwap {
    * lock that expired during an await let a push move the refs since.
    */
   readonly fence?: { readonly lock: LockHandle; readonly refsVersion: number };
+  /**
+   * What records the swap with it, written in its transaction once every
+   * check passed (a job's `checkpoint`): false refuses the swap
+   * (`taken-over`) before anything is written.
+   */
+  readonly record?: () => boolean;
 }
 
 export type PackSwapResult =
@@ -57,9 +63,10 @@ export type PackSwapResult =
       readonly ok: false;
       /**
        * `packs-changed`: a removed pack is no longer live, or an output is
-       * not finished; `refs-moved`: the `fence` no longer holds.
+       * not finished; `refs-moved`: the `fence` no longer holds;
+       * `taken-over`: `record` refused.
        */
-      readonly reason: "leased" | "indexing" | "packs-changed" | "refs-moved";
+      readonly reason: "leased" | "indexing" | "packs-changed" | "refs-moved" | "taken-over";
     };
 
 /**
@@ -71,7 +78,9 @@ export function swapPacks(git: RepoGitStorage, swap: PackSwap): PackSwapResult {
   const { storage } = git.context;
   const now = git.context.now();
   const outcome = storage.transactionSync((): { result: PackSwapResult; written: number } => {
-    const refuse = (reason: "leased" | "indexing" | "packs-changed" | "refs-moved") => ({
+    const refuse = (
+      reason: "leased" | "indexing" | "packs-changed" | "refs-moved" | "taken-over",
+    ) => ({
       result: { ok: false as const, reason },
       written: 0,
     });
@@ -99,6 +108,7 @@ export function swapPacks(git: RepoGitStorage, swap: PackSwap): PackSwapResult {
       first(storage, "SELECT 1 AS one FROM uploads WHERE state = 'indexing' LIMIT 1")
     )
       return refuse("indexing");
+    if (swap.record && !swap.record()) return refuse("taken-over");
 
     const inherit =
       swap.inheritAllReachable === true &&
@@ -156,7 +166,6 @@ export function swapPacks(git: RepoGitStorage, swap: PackSwap): PackSwapResult {
   return outcome.result;
 }
 
-/** The state of a borrowed pack's row; undefined when the pack is not a borrowed one. */
 function borrowedState(git: RepoGitStorage, packId: PackId): string | undefined {
   return first<{ state: string }>(
     git.context.storage,
@@ -193,7 +202,6 @@ export function replaceUploadDependencies(
   });
 }
 
-/** Replaces removed packs in the dependencies of uploads not yet committed. */
 function rewriteDependencies(git: RepoGitStorage, swap: PackSwap): number {
   if (swap.remove.length === 0) return 0;
   const removed = new Set<string>(swap.remove);

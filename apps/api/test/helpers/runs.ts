@@ -6,6 +6,7 @@ import { expect } from "vitest";
 import { type StartRunAnswer, startRun } from "../../src/ci/runs.js";
 import type { RepoDO } from "../../src/do/RepoDO.js";
 import type { AssignAnswer, RunDO } from "../../src/do/RunDO.js";
+import { RUN_JOB } from "../../src/do/run/engine.js";
 import type { RunSpec } from "../../src/do/run/spec.js";
 import { api, json, user, type Who } from "./api.js";
 import { inRepo } from "./repo-git.js";
@@ -81,13 +82,27 @@ export async function inRun<R>(runId: string, fn: (run: RunDO) => R | Promise<R>
 }
 
 const clocks = new Map<string, number>();
+const jitters = new Map<string, () => number>();
+const NO_JITTER = () => 0;
 
-/** Sets the run object's clock to `t` (kept across evictions by `drain` and `at`). */
+function steer(run: RunDO, runId: string): void {
+  if (clocks.has(runId))
+    (run.context as { now: () => number }).now = () => clocks.get(runId) ?? Date.now();
+  run.jitter = jitters.get(runId) ?? NO_JITTER;
+}
+
+/**
+ * Sets the run object's clock to `t`. The clock and the retry jitter (none
+ * unless `withJitter` gave one) are kept across evictions by `drain` and `at`.
+ */
 export async function at(runId: string, t: number): Promise<void> {
   clocks.set(runId, t);
-  await inRun(runId, (run) => {
-    (run.context as { now: () => number }).now = () => clocks.get(runId) ?? Date.now();
-  });
+  await inRun(runId, (run) => steer(run, runId));
+}
+
+export async function withJitter(runId: string, random: () => number = Math.random): Promise<void> {
+  jitters.set(runId, random);
+  await inRun(runId, (run) => steer(run, runId));
 }
 
 export const now = (runId: string): number => clocks.get(runId) ?? 0;
@@ -97,8 +112,7 @@ export async function drain(runId: string, rounds = 100): Promise<number> {
   let ran = 0;
   for (let i = 0; i < rounds; i++) {
     const due = await inRun(runId, async (run) => {
-      if (clocks.has(runId))
-        (run.context as { now: () => number }).now = () => clocks.get(runId) ?? Date.now();
+      steer(run, runId);
       const next = run.jobs.nextAt();
       if (next === null || next > run.context.now()) return false;
       await run.alarm();
@@ -115,6 +129,43 @@ export async function advance(runId: string, ms: number): Promise<void> {
   await at(runId, now(runId) + ms);
   await drain(runId);
 }
+
+/**
+ * Runs what is due, then moves the clock to the next due job, up to
+ * `horizonMs` past where it stood, until `settled` holds; fails if it does
+ * not once nothing more is due within the horizon.
+ */
+export async function advanceUntil(
+  runId: string,
+  settled: () => Promise<boolean>,
+  what: string,
+  horizonMs = 60_000,
+): Promise<void> {
+  const until = (await inRun(runId, (run) => run.context.now())) + horizonMs;
+  for (let round = 0; ; round++) {
+    await drain(runId);
+    if (await settled()) return;
+    if (round === 100) break;
+    const next = await inRun(runId, (run) => run.jobs.nextAt());
+    if (next === null || next > until) break;
+    await at(runId, Math.max(now(runId), next));
+  }
+  throw new Error(`never ${what} within ${horizonMs} ms of run ${runId}'s clock`);
+}
+
+/** Whether run `runId`'s job `jobId` has nothing left to do: done, or never queued. */
+export const jobDone = (runId: string, jobId: string): Promise<boolean> =>
+  inRun(runId, (run) => {
+    const state = run.jobs.get(jobId)?.state;
+    return state === undefined || state === "done";
+  });
+
+/** Whether run `runId` has no check or report left to send. */
+export const checksSent = (runId: string): Promise<boolean> => jobDone(runId, RUN_JOB.checks);
+
+/** Whether run `runId` was erased: retired, or erased with its repository. */
+export const erased = (runId: string): Promise<boolean> =>
+  inRun(runId, (run) => run.engine.rows("SELECT 1 FROM run_erasure WHERE id = 1").length > 0);
 
 /** The account that owns repository `repoId` now, as the directory has it. */
 export async function ownerOf(repoId: string): Promise<string> {

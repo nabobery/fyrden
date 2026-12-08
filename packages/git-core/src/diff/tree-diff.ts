@@ -104,7 +104,6 @@ export async function diffTrees(
     return readTree(oid);
   };
 
-  /** The full path of `name` in the directory being walked, with `tail` after it. */
   const pathOf = (name: Uint8Array, tail?: number): Uint8Array => {
     const out = new Uint8Array(dirBytes + name.length + (tail === undefined ? 0 : 1));
     let at = 0;

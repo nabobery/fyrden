@@ -3,6 +3,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, posix, relative, resolve } from "node:path";
 import { promisify } from "node:util";
 import { beforeAll, describe, expect, it } from "vitest";
+import { type JsToken, scanJs } from "../src/js-scan.js";
 
 const run = promisify(execFile);
 const root = resolve(import.meta.dirname, "../../..");
@@ -23,16 +24,11 @@ interface DryRunOutput {
   readonly tasks: readonly DryRunTask[];
 }
 
-export interface CrossPackageRead {
+interface CrossPackageRead {
   readonly file: string;
   readonly target: string;
   readonly isDirectory: boolean;
 }
-
-type Token =
-  | { readonly kind: "ident"; readonly value: string }
-  | { readonly kind: "string"; readonly value: string }
-  | { readonly kind: "punct"; readonly value: string };
 
 const SOURCE_EXTENSIONS = /\.(?:[cm]?[jt]s|tsx)$/;
 
@@ -65,115 +61,15 @@ function resolveExistingTarget(
   return null;
 }
 
-function isIdentStart(code: number): boolean {
-  return (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || code === 95 || code === 36;
-}
-
-function isIdentContinue(code: number): boolean {
-  return isIdentStart(code) || (code >= 48 && code <= 57);
-}
-
-/**
- * Tokenize JS/TS code into identifiers, string literals, and punctuation while
- * stripping comments and keeping string interiors opaque so code embedded in
- * string literals is never mistaken for real imports or filesystem reads.
- */
-function tokenize(source: string): Token[] {
-  const tokens: Token[] = [];
-  let i = 0;
-  const n = source.length;
-  while (i < n) {
-    const code = source.charCodeAt(i);
-    if (code <= 32) {
-      i++;
-      continue;
-    }
-    if (code === 47) {
-      const next = source.charCodeAt(i + 1);
-      if (next === 47) {
-        const nl = source.indexOf("\n", i + 2);
-        i = nl === -1 ? n : nl + 1;
-        continue;
-      }
-      if (next === 42) {
-        const end = source.indexOf("*/", i + 2);
-        i = end === -1 ? n : end + 2;
-        continue;
-      }
-    }
-    if (code === 34 || code === 39) {
-      const quote = code;
-      let value = "";
-      let start = i + 1;
-      i = start;
-      while (i < n && source.charCodeAt(i) !== quote) {
-        if (source.charCodeAt(i) === 92 && i + 1 < n) {
-          value += source.slice(start, i) + (source[i + 1] ?? "");
-          i += 2;
-          start = i;
-        } else {
-          i++;
-        }
-      }
-      value += source.slice(start, i);
-      i++;
-      tokens.push({ kind: "string", value });
-      continue;
-    }
-    if (code === 96) {
-      let value = "";
-      let start = i + 1;
-      let hasExpr = false;
-      i = start;
-      while (i < n && source.charCodeAt(i) !== 96) {
-        const c = source.charCodeAt(i);
-        if (c === 92 && i + 1 < n) {
-          value += source.slice(start, i) + (source[i + 1] ?? "");
-          i += 2;
-          start = i;
-        } else if (c === 36 && source.charCodeAt(i + 1) === 123) {
-          hasExpr = true;
-          i += 2;
-          let depth = 1;
-          while (i < n && depth > 0) {
-            const inner = source.charCodeAt(i);
-            if (inner === 123) depth++;
-            else if (inner === 125) depth--;
-            i++;
-          }
-          start = i;
-        } else {
-          i++;
-        }
-      }
-      if (!hasExpr) value += source.slice(start, i);
-      i++;
-      if (!hasExpr) tokens.push({ kind: "string", value });
-      else tokens.push({ kind: "punct", value: "`" });
-      continue;
-    }
-    if (isIdentStart(code)) {
-      let end = i + 1;
-      while (end < n && isIdentContinue(source.charCodeAt(end))) end++;
-      tokens.push({ kind: "ident", value: source.slice(i, end) });
-      i = end;
-      continue;
-    }
-    tokens.push({ kind: "punct", value: source[i] ?? "" });
-    i++;
-  }
-  return tokens;
-}
-
-function isIdent(t: Token | undefined, value?: string): boolean {
+function isIdent(t: JsToken | undefined, value?: string): boolean {
   return t?.kind === "ident" && (value === undefined || t.value === value);
 }
 
-function isPunct(t: Token | undefined, value: string): boolean {
+function isPunct(t: JsToken | undefined, value: string): boolean {
   return t?.kind === "punct" && t.value === value;
 }
 
-function isImportMetaProp(tokens: readonly Token[], index: number, prop: string): number {
+function isImportMetaProp(tokens: readonly JsToken[], index: number, prop: string): number {
   if (
     isIdent(tokens[index], "import") &&
     isPunct(tokens[index + 1], ".") &&
@@ -191,7 +87,7 @@ function isImportMetaProp(tokens: readonly Token[], index: number, prop: string)
  * `pkgDir` referenced via imports, `new URL(..., import.meta.url)`, or
  * `resolve`/`join` calls rooted at `import.meta.dirname` or the repo root.
  */
-export function findCrossPackageReads(
+function findCrossPackageReads(
   content: string,
   fileRel: string,
   pkgDir: string,
@@ -200,8 +96,15 @@ export function findCrossPackageReads(
   const fileAbs = resolve(root, fileRel);
   const fileDir = dirname(fileAbs);
   const pkgPrefix = `${toPosix(pkgDir).replace(/\/+$/, "")}/`;
-  const tokens = tokenize(content);
-  const bindings = new Map<string, string>();
+  const { tokens } = scanJs(content, { jsx: /\.[jt]sx$/.test(fileRel) });
+  const scopes: Map<string, string | null>[] = [new Map()];
+  const boundPath = (name: string): string | null => {
+    for (let k = scopes.length - 1; k >= 0; k--) {
+      const path = scopes[k]?.get(name);
+      if (path !== undefined) return path;
+    }
+    return null;
+  };
   const found = new Map<string, CrossPackageRead>();
 
   const record = (absTarget: string) => {
@@ -220,10 +123,8 @@ export function findCrossPackageReads(
     if (metaEnd !== -1) return { path: fileDir, next: metaEnd };
     const first = tokens[start];
     if (isIdent(first, "__dirname")) return { path: fileDir, next: start + 1 };
-    if (first?.kind === "ident" && bindings.has(first.value)) {
-      const bound = bindings.get(first.value);
-      if (bound) return { path: bound, next: start + 1 };
-    }
+    const bound = first?.kind === "ident" ? boundPath(first.value) : null;
+    if (bound !== null) return { path: bound, next: start + 1 };
     // new URL("...", import.meta.url)
     if (
       isIdent(first, "new") &&
@@ -288,6 +189,8 @@ export function findCrossPackageReads(
 
   for (let i = 0; i < tokens.length; i++) {
     const t = tokens[i];
+    if (isPunct(t, "{")) scopes.push(new Map());
+    else if (isPunct(t, "}") && scopes.length > 1) scopes.pop();
     // Variable binding: const/let/var x = <pathExpr>
     if (
       (isIdent(t, "const") || isIdent(t, "let") || isIdent(t, "var")) &&
@@ -295,8 +198,8 @@ export function findCrossPackageReads(
       isPunct(tokens[i + 2], "=")
     ) {
       const evaluated = evalPathExpr(i + 3);
+      scopes.at(-1)?.set(tokens[i + 1]?.value ?? "", evaluated?.path ?? null);
       if (evaluated) {
-        bindings.set(tokens[i + 1]?.value ?? "", evaluated.path);
         record(evaluated.path);
         i = evaluated.next - 1;
         continue;
@@ -444,6 +347,48 @@ describe("findCrossPackageReads", () => {
       "tools/ci/test/synthetic.test.ts -> apps/api/wrangler.jsonc",
       "tools/ci/test/synthetic.test.ts -> packages/cli/src/ci-capacity.ts",
     ]);
+  });
+
+  it("reads past division and template expressions without mistaking them for regex literals", () => {
+    const snippet = [
+      'const n = 8 / readFileSync(join(import.meta.dirname, "../../../CONTRIBUTING.md")).length / 2;',
+      'const m = metrics.if() / readFileSync(join(import.meta.dirname, "../../../SECURITY.md")).length;',
+      'const o = { a: 1 } / readFileSync(join(import.meta.dirname, "../../../AGENTS.md")).length;',
+    ].join("\n");
+    expect(
+      findCrossPackageReads(snippet, "tools/ci/test/synthetic.test.ts", "tools/ci").map(
+        ({ target }) => target,
+      ),
+    ).toEqual(["AGENTS.md", "CONTRIBUTING.md", "SECURITY.md"]);
+  });
+
+  it("reads past a TSX generic signature that is not an element", () => {
+    const snippet = [
+      "type Fn = <T>(x: T) => T;",
+      'const c = readFileSync(join(import.meta.dirname, "../../../CONTRIBUTING.md"));',
+    ].join("\n");
+    expect(
+      findCrossPackageReads(snippet, "tools/ci/test/synthetic.test.tsx", "tools/ci").map(
+        ({ target }) => target,
+      ),
+    ).toEqual(["CONTRIBUTING.md"]);
+  });
+
+  it("resolves a name to the declaration in scope where it is read", () => {
+    const snippet = [
+      'const root = resolve(import.meta.dirname, "../../..");',
+      'function local() { const root = resolve(import.meta.dirname, ".."); return root; }',
+      'const label = `%{(() => { const root = resolve(import.meta.dirname, "."); return root; })()}`;',
+      'if (label) { const root = label; const shadowed = resolve(root, "SECURITY.md"); }',
+      'const agents = resolve(root, "AGENTS.md");',
+    ]
+      .join("\n")
+      .replaceAll("%{", "${");
+    expect(
+      findCrossPackageReads(snippet, "tools/ci/test/synthetic.test.ts", "tools/ci").map(
+        ({ target }) => target,
+      ),
+    ).toEqual(["AGENTS.md"]);
   });
 
   it("ignores in-package reads, comments, and string-literal import examples inside writeFile", () => {

@@ -46,7 +46,7 @@ it("loads generated auxiliary secrets despite a conflicting developer file and p
     const envFile = join(scratch, "test.env");
     await writeFile(envFile, "BOOTSTRAP_SECRET=generated-test-value\n");
     const path = await auxiliaryApiConfig(source, join(scratch, "isolated"), envFile, {
-      FYRDEN_CI_RUNNERS: "on",
+      vars: { FYRDEN_CI_RUNNERS: "on" },
     });
     const config = unstable_readConfig({ config: path }, { hideWarnings: true });
     const bindings = unstable_getVarsForDev(
@@ -71,6 +71,38 @@ it("loads generated auxiliary secrets despite a conflicting developer file and p
     expect(await readFile(join(sourceDirectory, ".dev.vars"), "utf8")).toBe(
       "BOOTSTRAP_SECRET=developer-value\n",
     );
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
+});
+
+it("raises every rate limit binding to the limit asked for, keeping its period", async () => {
+  const scratch = await mkdtemp(join(tmpdir(), "fyrden-aux-config-"));
+  try {
+    const source = join(scratch, "wrangler.jsonc");
+    await writeFile(
+      source,
+      JSON.stringify({
+        name: "auxiliary-api",
+        main: "worker.ts",
+        ratelimits: [
+          { name: "READ", namespace_id: "1", simple: { limit: 600, period: 60 } },
+          { name: "AUTH", namespace_id: "2", simple: { limit: 6, period: 10 } },
+        ],
+      }),
+    );
+    const envFile = join(scratch, "test.env");
+    await writeFile(envFile, "");
+    const path = await auxiliaryApiConfig(source, join(scratch, "raised"), envFile, {
+      rateLimit: 1_000_000,
+    });
+    const written = JSON.parse(await readFile(path, "utf8")) as {
+      ratelimits: { name: string; simple: { limit: number; period: number } }[];
+    };
+    expect(written.ratelimits).toEqual([
+      { name: "READ", namespace_id: "1", simple: { limit: 1_000_000, period: 60 } },
+      { name: "AUTH", namespace_id: "2", simple: { limit: 1_000_000, period: 10 } },
+    ]);
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }

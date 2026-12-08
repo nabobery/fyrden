@@ -166,11 +166,12 @@ describe("glob matching", () => {
   });
 
   it("never backtracks: a pattern built to explode answers at once", async () => {
-    const { globMatches } = await import("../../src/rulesets/ruleset.js");
+    const { globMatches, globWalk } = await import("../../src/rulesets/ruleset.js");
     const pattern = `refs/heads/${"*a".repeat(12)}b`;
-    const started = Date.now();
-    expect(globMatches(pattern, `refs/heads/${"a".repeat(200)}`)).toBe(false);
-    expect(Date.now() - started).toBeLessThan(100);
+    const ref = `refs/heads/${"a".repeat(200)}`;
+    const walked = globWalk(pattern, ref);
+    expect(walked.matched).toBe(false);
+    expect(walked.steps).toBeLessThanOrEqual(pattern.length * (ref.length + 1));
     expect(globMatches("refs/heads/*", "refs/heads/")).toBe(true);
     expect(globMatches("refs/heads/**/x", "refs/heads/a/b/x")).toBe(true);
     expect(globMatches("refs/heads/**/x", "refs/heads/x")).toBe(false);

@@ -521,7 +521,6 @@ export class D1TokenStore {
     return this.touch(hash, record, answeredAt);
   }
 
-  /** A grant and its parent (a delegated token's chain), with their agents and owners. */
   private grantLinks(
     source: D1Database | D1DatabaseSession,
     grantId: string,

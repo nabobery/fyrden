@@ -2,7 +2,6 @@ import { HANDLE_SHAPE, MAX_HANDLE_LENGTH, SCOPE_NAMES } from "@fyrden/domain";
 import { z } from "zod";
 import { defineOperation } from "../src/op.js";
 
-/** Longest a delegation grant lasts. Proposed. */
 export const MAX_GRANT_DAYS = 365;
 
 const GrantId = z
@@ -115,7 +114,7 @@ export const revokeGrant = defineOperation({
   path: "/grants/{grant_id}",
   summary: "Revoke a delegation grant",
   description:
-    "Revokes a grant and the grants passed down from it: every token issued under them stops working at once for writes (within 30 seconds for reads). Its user, or the agent that passed it down, may revoke it.",
+    "Revokes a grant and the grants passed down from it: every token issued under them stops working at once for writes (within 30 seconds for reads). Its user, the agent that passed it down, or the agent it was made to (with its own token, not a delegated one) may revoke it.",
   input: z.object({ grant_id: GrantId }),
   output: Grant,
   permission: "grants:write",

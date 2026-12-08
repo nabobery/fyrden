@@ -26,7 +26,8 @@ async function quotaOutput(
     env.ORG.getByName(account.id).quotaStatus(),
     env.DIRECTORY.withSession("first-primary")
       .prepare(
-        // `state <> 'deleted'` lets the partial (owner_id, name) index serve it.
+        // `state <> 'deleted'` lets the partial (owner_id, name) index serve it: SQLite does not
+        // infer it from `state = 'active'` (verified: https://www.sqlite.org/partialindex.html#queries_using_partial_indexes).
         "SELECT count(*) AS n FROM repos WHERE owner_id = ? AND state <> 'deleted' AND state = 'active'",
       )
       .bind(account.id)

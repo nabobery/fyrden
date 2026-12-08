@@ -1,4 +1,5 @@
 import { createLogger, requestMeta } from "@fyrden/adapters-cloudflare/obs";
+import { FYRDEN_RELEASE } from "@fyrden/api-contract";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { requestId } from "hono/request-id";
@@ -45,14 +46,24 @@ export function createApp() {
 
   app.get("/healthz", async (c) => {
     const result = await deepHealth(c.env, requestMeta(c.get("log")), c.get("metrics"));
-    // The version served needs no check: a deploy reads it here even when the checks are limited.
+    // `fyrden upgrade` decides from this answer, so no cache may hand it an older one.
+    c.header("Cache-Control", "no-store");
+    // The versions served need no check: a deploy or upgrade reads them here even when the
+    // checks are limited. Not part of the RPC report, so fyrden-web never claims the API's release
+    // or Worker version.
+    const served = { release: FYRDEN_RELEASE, versionId: c.env.CF_VERSION_METADATA.id };
     if (result.rateLimited)
       return c.json(
-        { ok: false, error: "rate_limited", readModel: { protocol: READ_MODEL_PROTOCOL } },
+        {
+          ok: false,
+          error: "rate_limited",
+          ...served,
+          readModel: { protocol: READ_MODEL_PROTOCOL },
+        },
         429,
       );
     return c.json(
-      { ...result.report, requestId: c.get("requestId") },
+      { ...result.report, ...served, requestId: c.get("requestId") },
       result.report.ok ? 200 : 503,
     );
   });

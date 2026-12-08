@@ -709,7 +709,6 @@ async function connectPhase(
         );
       }
     }
-    // The packs of the commits relied on.
     for (const pack of await step.locateMany(verified)) noteDep(result, pack ?? undefined);
 
     state.deps = result.deps;

@@ -3,26 +3,36 @@ import type { Logger } from "@fyrden/adapters-cloudflare/obs";
 import {
   type BitSet,
   type BlockCache,
-  MissingObjectError,
   type Oid,
   oidFromBytes,
   type PackId,
 } from "@fyrden/git-core";
+import { CLEARED, type DamageProbe, damageFound, looksLikeDamage, stopOnDamage } from "./damage.js";
 import { type GcSwapPlan, gcSwap } from "./gc-swap.js";
+import { sourceUnits, splitsUnitsWhole } from "./gc-units.js";
 import { newRunId } from "./ids.js";
 import { decodeBitSets, encodeBitSets, MarkSession, markName } from "./mark.js";
 import type { MaintenancePolicy } from "./policy.js";
 import { reflogRoots } from "./reflog-roots.js";
-import { type RewriteState, releaseOutputLease, rewriteSlice } from "./rewrite.js";
+import {
+  MAX_FAILED_RESTARTS,
+  type RestartCursor,
+  repeatedFailure,
+  restartAfterFailures,
+  restartsOf,
+} from "./restarts.js";
+import { discardRewrite, type RewriteState, releaseOutputLease, rewriteSlice } from "./rewrite.js";
 import { GC_JOB_ID } from "./schedule.js";
 import {
+  attemptEach,
   type CallCounter,
   decodeJson,
-  deleteRun,
+  deleteRunScratch,
   discardOutput,
   encodeJson,
   getScratch,
   putScratch,
+  scratchRun,
   swapped,
 } from "./storage.js";
 
@@ -40,15 +50,21 @@ import {
  * 3. Decide: a live pack fully marked is left alone; one with unmarked
  *    objects is split into its reachable objects (into one new `gc` pack)
  *    and its unreachable ones (into one `garbage` pack per run, so a
- *    rescued object's closure is in that pack or in live packs). Objects of
+ *    rescued object's closure is in that pack or in live packs). A pack unit
+ *    (a thin pack and its completion pack) is split whole, as its deltas name
+ *    bases only the unit may hold. A unit with a borrowed pack is not split:
+ *    a pull import can take one retained pack of a unit back as its own and
+ *    borrow another (pull-import.ts), and such a unit stays in the view whole
+ *    while it has an own pack. Objects of
  *    garbage packs found reachable again are copied into the `gc` pack and
  *    the garbage pack is touched. Borrowed packs are marked (so objects of
  *    own packs reached only through them are found) but never rewritten:
- *    their bytes are the network's. A borrowed pack nothing reaches leaves
- *    the view as garbage, comes back if something reaches it again, and is
- *    condemned after the garbage time to live (its claim is then released
- *    to the network, see pack-retire.ts).
- * 4. Write the outputs (resumable, see rewrite.ts).
+ *    their bytes are the network's. A borrowed pack nothing in its unit
+ *    reaches leaves the view as garbage, comes back if something reaches it
+ *    again, and is condemned after the garbage time to live (its claim is
+ *    then released to the network, see pack-retire.ts).
+ * 4. Write the outputs (resumable, see rewrite.ts). A plan that splits a
+ *    unit in part (one decided by an earlier release) starts the run again.
  * 5. Swap, under the commit lock, after a final walk from refs that moved
  *    during the run (which restarts the decision if it finds an object the
  *    run was about to treat as garbage): the outputs go in, the split packs
@@ -68,6 +84,13 @@ interface Output {
 export interface GcCursor {
   readonly v: 1;
   readonly runId: string;
+  /**
+   * When the run read its source packs; absent from a run of a release
+   * that answered collection requests as a run began (see `MaintenanceWiring`).
+   */
+  readonly beganAt?: number;
+  /** The network the run began in (see `deleteRunScratch`). */
+  readonly networkId?: string;
   readonly phase: "mark-refs" | "mark-all" | "write-gc" | "write-garbage" | "swap";
   readonly version: number;
   readonly nonff: number;
@@ -82,7 +105,10 @@ export interface GcCursor {
   }[];
   /** The mark checkpoint (`mark-<seq>`); 0 before the first save. */
   readonly seq: number;
-  /** Roots marked after the refs: the reflog's and the further ones the repository names. */
+  /**
+   * Roots marked after the refs: the reflog's (only those a source pack
+   * holds) and the further ones the repository names.
+   */
   readonly reflogRoots: number;
   /**
    * Roots marked with them only if a source pack holds them. Absent from a
@@ -98,6 +124,10 @@ export interface GcCursor {
   readonly garbageRewrite?: RewriteState | undefined;
   readonly garbageOutput?: Output | undefined;
   readonly waitingSince?: number;
+  /** Failed restarts before this run, and of its outputs (see `restarts.ts`); absent: none. */
+  readonly restarts?: number;
+  /** Saved in the swap's transaction: the swap committed, and the run is over. */
+  readonly swapped?: true;
 }
 
 const ALL_BITS = "bits";
@@ -125,14 +155,17 @@ export function gcHandler(
   roots: () => readonly Oid[] = () => [],
   /** Further roots walked with them only if a source pack holds them (CI runs' commits). */
   heldRoots: () => readonly Oid[] = () => [],
+  completes: (beganAt: number) => void = () => {},
 ): JobHandler {
   return {
     runSlice: async (job) => {
-      const cursor = decodeJson<GcCursor>(job.cursor);
-      await hooks.onSlice?.(cursor?.v === 1 ? cursor : undefined);
-      return new GcSlice(git, policy(), log, blocks?.(), hooks, roots, heldRoots).run(
+      const saved = decodeJson<GcCursor | RestartCursor>(job.cursor);
+      const cursor = saved && "v" in saved && saved.v === 1 ? saved : undefined;
+      await hooks.onSlice?.(cursor);
+      return new GcSlice(git, policy(), log, blocks?.(), hooks, roots, heldRoots, completes).run(
         job,
-        cursor?.v === 1 ? cursor : undefined,
+        cursor,
+        restartsOf(saved),
       );
     },
   };
@@ -150,56 +183,85 @@ class GcSlice {
     readonly hooks: GcHooks = {},
     readonly roots: () => readonly Oid[] = () => [],
     readonly heldRoots: () => readonly Oid[] = () => [],
+    readonly completes: (beganAt: number) => void = () => {},
   ) {
     this.deadline = git.context.now() + policy.sliceMs;
   }
 
-  async run(job: Job, cursor: GcCursor | undefined): Promise<SliceResult> {
+  async run(job: Job, cursor: GcCursor | undefined, restarts: number): Promise<SliceResult> {
     try {
-      if (!cursor) return await this.#snapshot();
-      // Snapshotted before CI runs' commits were roots: it may condemn one a run names.
-      if (cursor.heldRoots === undefined) return await this.#restart(cursor);
+      if (!cursor) return await this.#snapshot(job, restarts);
+      // Swapped already (a reset before the run's end was saved): before anything that reads the
+      // run's scratch objects, which the swap's slice deletes.
+      if (cursor.swapped || (cursor.phase === "swap" && this.#swapped(cursor)))
+        return await this.#swappedAlready(cursor);
+      // Snapshotted before CI runs' commits were roots (it may condemn one a run names), or by a
+      // release that recorded no network (its mark may hold reflog ids no pack holds).
+      if (
+        cursor.heldRoots === undefined ||
+        cursor.networkId === undefined ||
+        !this.#sourcesReadable(cursor)
+      )
+        return await this.#restart(cursor);
+      // Two failed attempts in a row from this checkpoint (thrown, or lost
+      // with a reset): drop it rather than open it a third time.
+      if (job.attempts >= 2) return await this.#afterFailures(job, cursor);
       switch (cursor.phase) {
         case "mark-refs":
         case "mark-all":
           return await this.#mark(cursor);
         case "write-gc":
         case "write-garbage":
-          return await this.#write(job, cursor);
+          return await this.#write(cursor);
         case "swap":
-          return await this.#swap(cursor);
+          return await this.#swap(job, cursor);
       }
     } catch (error) {
-      if (error instanceof MissingObjectError) {
-        // An incomplete mark must never decide what is garbage: stop here.
-        this.log.error("garbage collection stopped: a reachable object is missing", { error });
-        if (cursor) await this.#cleanup(cursor);
-        return { done: true };
-      }
-      // A step that keeps failing from its saved state (a checkpoint lost
-      // with a reset): start the run again rather than fail the job.
-      if (cursor && job.attempts >= 2) {
-        this.log.warn("garbage collection restarted after repeated failures", { error });
+      // Packs replaced under the run (a detach, say): what it read is no longer the view.
+      if (cursor && looksLikeDamage(error) && !this.#viewUnchanged(cursor))
         return this.#restart(cursor);
-      }
-      throw error;
+      // A reachable object missing included: an incomplete mark must never decide what is garbage.
+      const probe: DamageProbe = new Set();
+      if (!(await damageFound(this.git, error, probe))) throw error;
+      const stop = await stopOnDamage(
+        this.git,
+        this.log,
+        {
+          job: "gc",
+          phase: cursor?.phase ?? "snapshot",
+          packs: cursor?.sources.map((s) => s.id) ?? [],
+          unchanged: () => !cursor || this.#viewUnchanged(cursor),
+        },
+        error,
+        probe,
+        async () => {
+          if (cursor) await this.#cleanup(cursor);
+        },
+      );
+      if (stop !== CLEARED) throw stop;
+      // The snapshot's own catch gave up what it wrote; it saved no run to resume.
+      if (!cursor) throw error;
+      return this.#restarted(cursor);
     }
   }
 
-  #context(runId: string) {
+  #context(cursor: GcCursor) {
     return {
       git: this.git,
       policy: this.policy,
-      runId,
+      run: scratchRun(this.git, cursor),
       counter: this.counter,
       ...(this.blocks ? { blocks: this.blocks } : {}),
       deadline: this.deadline,
     };
   }
 
-  async #snapshot(): Promise<SliceResult> {
+  async #snapshot(job: Job, restarts: number): Promise<SliceResult> {
     const { git, policy } = this;
     const { storage } = git.context;
+    const beganAt = git.context.now();
+    // Before the first await: a collection request made while this slice waits reads the cutoff.
+    git.jobs.checkpoint(job, encodeJson({ ...(restarts > 0 ? { restarts } : {}), beganAt }));
     const sources = storage.sql
       .exec<{ pack_id: string; state: string; object_count: number | null; origin: string }>(
         `SELECT pack_id, state, object_count, origin FROM packs
@@ -210,7 +272,10 @@ class GcSlice {
     // Nothing live and no CI run's commit to keep: nothing to collect. A run's commit only in
     // garbage is marked from it, and so rescued to a live pack, as fetch reads only live ones.
     const heldRoots = this.heldRoots();
-    if (!sources.some((s) => s.state === "live") && heldRoots.length === 0) return { done: true };
+    if (!sources.some((s) => s.state === "live") && heldRoots.length === 0) {
+      this.completes(beganAt);
+      return { done: true };
+    }
     const state = git.refStore.state();
     const reflog = reflogRoots(git, policy.reflogRetentionMs);
     const reflogSeq =
@@ -218,6 +283,8 @@ class GcSlice {
         | number
         | null) ?? 0;
     const runId = newRunId(git);
+    // Before any write: every scratch object of the run goes under the network it began in.
+    const networkId = git.networkId();
     const roots = new Map<string, Uint8Array>();
     for (const oid of reflog) roots.set(Array.from(oid).join(","), oid);
     // Further roots the repository keeps (pull requests' recorded bases) go with the reflog's.
@@ -242,43 +309,53 @@ class GcSlice {
       packed.set(oid, at);
       at += 20;
     }
-    if (roots.size > 0) await putScratch(git, runId, REFLOG_ROOTS, packed, this.counter);
-    if (held.size > 0) {
-      const heldPacked = new Uint8Array(held.size * 20);
-      let h = 0;
-      for (const oid of held.values()) {
-        heldPacked.set(oid, h);
-        h += 20;
+    try {
+      if (roots.size > 0)
+        await putScratch(git, { runId, networkId }, REFLOG_ROOTS, packed, this.counter);
+      if (held.size > 0) {
+        const heldPacked = new Uint8Array(held.size * 20);
+        let h = 0;
+        for (const oid of held.values()) {
+          heldPacked.set(oid, h);
+          h += 20;
+        }
+        await putScratch(git, { runId, networkId }, HELD_ROOTS, heldPacked, this.counter);
       }
-      await putScratch(git, runId, HELD_ROOTS, heldPacked, this.counter);
+      // Sources: live packs ('live' > 'garbage', so first), then garbage packs, each oldest first.
+      const cursor: GcCursor = {
+        v: 1,
+        runId,
+        beganAt,
+        networkId,
+        phase: "mark-refs",
+        version: state.version,
+        nonff: state.nonffVersion,
+        reflogSeq,
+        sources: sources.map((s) => ({
+          id: s.pack_id as PackId,
+          garbage: s.state === "garbage",
+          count: s.object_count ?? -1,
+          ...(s.origin === "borrowed" ? { borrowed: true } : {}),
+        })),
+        seq: 0,
+        reflogRoots: roots.size,
+        heldRoots: held.size,
+        ...(restarts > 0 ? { restarts } : {}),
+      };
+      await this.hooks.afterSnapshot?.();
+      return await this.#mark(cursor, refRoots);
+    } catch (error) {
+      // No cursor names this run yet: nothing else would find its scratch objects.
+      await deleteRunScratch(git, runId, networkId).catch(() => {});
+      throw error;
     }
-    // Sources: live packs ('live' > 'garbage', so first), then garbage packs, each oldest first.
-    const cursor: GcCursor = {
-      v: 1,
-      runId,
-      phase: "mark-refs",
-      version: state.version,
-      nonff: state.nonffVersion,
-      reflogSeq,
-      sources: sources.map((s) => ({
-        id: s.pack_id as PackId,
-        garbage: s.state === "garbage",
-        count: s.object_count ?? -1,
-        ...(s.origin === "borrowed" ? { borrowed: true } : {}),
-      })),
-      seq: 0,
-      reflogRoots: roots.size,
-      heldRoots: held.size,
-    };
-    await this.hooks.afterSnapshot?.();
-    return this.#mark(cursor, refRoots);
   }
 
   async #mark(cursor: GcCursor, refRoots?: readonly Oid[]): Promise<SliceResult> {
     const { git } = this;
     if (!this.#sourcesReadable(cursor)) return this.#restart(cursor);
     const session = await MarkSession.open(
-      this.#context(cursor.runId),
+      this.#context(cursor),
       cursor.sources.map((s) => s.id),
       { outside: "error", ...(cursor.seq > 0 ? { from: markName(MARK, cursor.seq) } : {}) },
     );
@@ -293,16 +370,28 @@ class GcSlice {
           return this.#next(next);
         }
         if (phase === "mark-all") break;
-        await putScratch(git, cursor.runId, REFS_BITS, encodeBitSets(session.bits), this.counter);
+        await putScratch(
+          git,
+          scratchRun(git, cursor),
+          REFS_BITS,
+          encodeBitSets(session.bits),
+          this.counter,
+        );
         phase = "mark-all";
         if (cursor.reflogRoots > 0) {
-          const packed = await getScratch(git, cursor.runId, REFLOG_ROOTS, this.counter);
+          const packed = await getScratch(git, scratchRun(git, cursor), REFLOG_ROOTS, this.counter);
+          const named = new Set(this.roots().map((oid) => oid.join(",")));
           const oids: Oid[] = [];
-          for (let at = 0; at < packed.length; at += 20) oids.push(oidFromBytes(packed, at));
+          for (let at = 0; at < packed.length; at += 20) {
+            const oid = oidFromBytes(packed, at);
+            // A reflog id may name an object lost before (see `reflogRoots`): marked only if held.
+            if (named.has(oid.join(",")) || session.sources.some((pack) => pack.idx.find(oid) >= 0))
+              oids.push(oid);
+          }
           session.mark.push(oids);
         }
         if ((cursor.heldRoots ?? 0) > 0) {
-          const packed = await getScratch(git, cursor.runId, HELD_ROOTS, this.counter);
+          const packed = await getScratch(git, scratchRun(git, cursor), HELD_ROOTS, this.counter);
           const oids: Oid[] = [];
           for (let at = 0; at < packed.length; at += 20) {
             const oid = oidFromBytes(packed, at);
@@ -313,7 +402,13 @@ class GcSlice {
           session.mark.push(oids);
         }
       }
-      await putScratch(git, cursor.runId, ALL_BITS, encodeBitSets(session.bits), this.counter);
+      await putScratch(
+        git,
+        scratchRun(git, cursor),
+        ALL_BITS,
+        encodeBitSets(session.bits),
+        this.counter,
+      );
       // The final mark is kept too: the swap's catch-up walk continues it.
       const next: GcCursor = { ...cursor, phase: "mark-all", seq: cursor.seq + 1 };
       await session.save(markName(MARK, next.seq));
@@ -329,20 +424,26 @@ class GcSlice {
   }
 
   #decide(cursor: GcCursor, bits: readonly BitSet[]): SliceResult {
-    const gcSources: number[] = [];
+    const marked = bits.map((b) => b.count());
+    const units = sourceUnits(this.git, cursor.sources);
+    const split = new Set<number>();
+    cursor.sources.forEach((source, i) => {
+      // Borrowed packs are never rewritten; the swap decides whether they stay in the view.
+      if (source.borrowed || source.garbage) return;
+      const unit = units.get(i) ?? [i];
+      if (unit.some((j) => cursor.sources[j]?.borrowed)) return;
+      if ((marked[i] as number) < source.count)
+        for (const j of unit) if (!cursor.sources[j]?.garbage) split.add(j);
+    });
     const splitSources: number[] = [];
+    const gcSources: number[] = [];
     let rewriteObjects = 0;
     cursor.sources.forEach((source, i) => {
-      const marked = (bits[i] as BitSet).count();
-      // Borrowed packs are never rewritten; the swap decides whether they stay in the view.
-      if (source.borrowed) return;
-      if (source.garbage) {
-        if (marked > 0) gcSources.push(i);
-      } else if (marked < source.count) {
-        gcSources.push(i);
-        splitSources.push(i);
-      }
-      if (gcSources.includes(i)) rewriteObjects += source.count;
+      const rescued = source.garbage && !source.borrowed && (marked[i] as number) > 0;
+      if (!split.has(i) && !rescued) return;
+      if (split.has(i)) splitSources.push(i);
+      gcSources.push(i);
+      rewriteObjects += source.count;
     });
     if (rewriteObjects > this.policy.maxRewriteObjects) {
       // Over the budget for one run: leave the packs as they are rather than
@@ -358,8 +459,11 @@ class GcSlice {
         waitingSince: this.git.context.now(),
       });
     }
-    // A live pack nothing reaches is split into garbage alone.
-    const kept = gcSources.filter((i) => (bits[i] as BitSet).count() > 0);
+    // A live pack nothing reaches is split into garbage alone, unless its unit keeps
+    // objects: it stays a source then, for the bases of their deltas.
+    const kept = gcSources.filter((i) =>
+      (units.get(i) ?? [i]).some((j) => (marked[j] as number) > 0),
+    );
     const phase = kept.length > 0 ? "write-gc" : splitSources.length > 0 ? "write-garbage" : "swap";
     return this.#next({
       ...cursor,
@@ -370,35 +474,62 @@ class GcSlice {
     });
   }
 
-  async #write(job: Job, cursor: GcCursor): Promise<SliceResult> {
+  /**
+   * After two failed attempts in a row: a rewrite in progress loses its
+   * output and starts again; any other step starts the run again.
+   */
+  async #afterFailures(job: Job, cursor: GcCursor): Promise<SliceResult> {
+    const garbage = cursor.phase === "write-garbage";
+    const rewrite = garbage ? cursor.garbageRewrite : cursor.gcRewrite;
+    const failure = repeatedFailure(this.git, job);
+    const restarts = restartsOf(cursor);
+    if ((cursor.phase === "write-gc" || garbage) && rewrite && restarts < MAX_FAILED_RESTARTS) {
+      // The run's state stands: a fresh output is progress, counted against the run only.
+      this.log.warn("garbage collection output restarted after repeated failures", {
+        restarts,
+        error: failure,
+      });
+      await discardRewrite(this.git, rewrite);
+      const next = restarts + 1;
+      return this.#next(
+        garbage
+          ? { ...cursor, garbageRewrite: undefined, restarts: next }
+          : { ...cursor, gcRewrite: undefined, restarts: next },
+      );
+    }
+    this.log.warn("garbage collection restarted after repeated failures", {
+      restarts,
+      error: failure,
+    });
+    this.git.context.metrics.count("git.maintenance", { job: "gc", what: "restarts" }, 1);
+    return restartAfterFailures("garbage collection", restarts, failure, () =>
+      this.#cleanup(cursor),
+    );
+  }
+
+  async #write(cursor: GcCursor): Promise<SliceResult> {
     const { git } = this;
     if (!this.#sourcesReadable(cursor)) return this.#restart(cursor);
     const sizes = cursor.sources.map((s) => s.count);
-    const bits = decodeBitSets(await getScratch(git, cursor.runId, ALL_BITS, this.counter), sizes);
+    const bits = decodeBitSets(
+      await getScratch(git, scratchRun(git, cursor), ALL_BITS, this.counter),
+      sizes,
+    );
+    if (!this.#keepsUnitsWhole(cursor, bits)) return this.#restart(cursor);
     const garbage = cursor.phase === "write-garbage";
     const indexes = (garbage ? cursor.splitSources : cursor.gcSources) ?? [];
     const state = garbage ? cursor.garbageRewrite : cursor.gcRewrite;
-    let outcome: Awaited<ReturnType<typeof rewriteSlice>>;
-    try {
-      outcome = await rewriteSlice(
-        { ...this.#context(cursor.runId), holder: GC_JOB_ID },
-        {
-          kind: garbage ? "garbage" : "gc",
-          sources: indexes.map((i) => (cursor.sources[i] as GcCursor["sources"][number]).id),
-          keep: indexes.map((i) =>
-            garbage ? (bits[i] as BitSet).complement() : (bits[i] as BitSet),
-          ),
-        },
-        state,
-      );
-    } catch (error) {
-      if (job.attempts < 2) throw error;
-      this.log.warn("garbage collection output restarted", { error });
-      if (state) await discardOutput(git, state.packId);
-      return this.#next(
-        garbage ? { ...cursor, garbageRewrite: undefined } : { ...cursor, gcRewrite: undefined },
-      );
-    }
+    const outcome = await rewriteSlice(
+      { ...this.#context(cursor), holder: GC_JOB_ID },
+      {
+        kind: garbage ? "garbage" : "gc",
+        sources: indexes.map((i) => (cursor.sources[i] as GcCursor["sources"][number]).id),
+        keep: indexes.map((i) =>
+          garbage ? (bits[i] as BitSet).complement() : (bits[i] as BitSet),
+        ),
+      },
+      state,
+    );
     if (!outcome.done)
       return this.#next(
         garbage
@@ -426,27 +557,32 @@ class GcSlice {
     });
   }
 
-  async #swap(cursor: GcCursor): Promise<SliceResult> {
+  async #swap(job: Job, cursor: GcCursor): Promise<SliceResult> {
     const { git } = this;
+    if ((cursor.splitSources ?? []).length > 0) {
+      const sizes = cursor.sources.map((s) => s.count);
+      const bits = decodeBitSets(
+        await getScratch(git, scratchRun(git, cursor), ALL_BITS, this.counter),
+        sizes,
+      );
+      if (!this.#keepsUnitsWhole(cursor, bits)) return this.#restart(cursor);
+    }
     const plan: GcSwapPlan = {
       cursor,
       allBits: ALL_BITS,
       refsBits: REFS_BITS,
       mark: markName(MARK, cursor.seq),
       nextMark: markName(MARK, cursor.seq + 1),
+      record: () => git.jobs.checkpoint(job, encodeJson({ ...cursor, swapped: true })),
     };
-    const result = await gcSwap(this.#context(cursor.runId), plan, this.log, this.hooks);
+    const result = await gcSwap(this.#context(cursor), plan, this.log, this.hooks);
     switch (result.kind) {
       case "busy":
       case "waiting":
         return { done: false, cursor: encodeJson(cursor), runAfterMs: result.retryMs };
       case "packs-changed":
         // Swapped already (the cursor saying so was lost): the run is over.
-        if (swapped(git, cursor.gcOutput?.packId) || swapped(git, cursor.garbageOutput?.packId)) {
-          git.leases.releaseHolder(GC_JOB_ID);
-          await deleteRun(git, cursor.runId);
-          return { done: false, cursor: null, runAfterMs: this.policy.retryMs };
-        }
+        if (this.#swapped(cursor)) return this.#swappedAlready(cursor);
         return this.#restart(cursor);
       case "remark":
         // Refs moved to objects this run treated as garbage: decide again from the new marks.
@@ -463,17 +599,42 @@ class GcSlice {
           result.bits,
         );
       case "done": {
+        this.#completed(cursor);
         git.leases.releaseHolder(GC_JOB_ID);
-        await deleteRun(git, cursor.runId);
+        await deleteRunScratch(git, cursor.runId, cursor.networkId);
         if (result.nextAt === undefined) return { done: true };
         // The job reschedules itself: scheduling it from inside its own slice would not.
         return {
           done: false,
           cursor: null,
           runAfterMs: Math.max(0, result.nextAt - git.context.now()),
+          progress: true,
         };
       }
     }
+  }
+
+  #swapped(cursor: GcCursor): boolean {
+    return (
+      swapped(this.git, cursor.gcOutput?.packId) || swapped(this.git, cursor.garbageOutput?.packId)
+    );
+  }
+
+  async #swappedAlready(cursor: GcCursor): Promise<SliceResult> {
+    this.#completed(cursor);
+    this.git.leases.releaseHolder(GC_JOB_ID);
+    await deleteRunScratch(this.git, cursor.runId, cursor.networkId);
+    return { done: false, cursor: null, runAfterMs: this.policy.retryMs, progress: true };
+  }
+
+  #completed(cursor: GcCursor): void {
+    if (cursor.beganAt !== undefined) this.completes(cursor.beganAt);
+  }
+
+  #viewUnchanged(cursor: GcCursor): boolean {
+    return cursor.sources.every(
+      (s) => this.git.registry.get(s.id)?.state === (s.garbage ? "garbage" : "live"),
+    );
   }
 
   /** Whether every source can still be read (a source deleted under the run would make it fail). */
@@ -487,29 +648,94 @@ class GcSlice {
   }
 
   async #discardOutputs(cursor: GcCursor): Promise<void> {
-    for (const packId of [
-      cursor.gcOutput?.packId ?? cursor.gcRewrite?.packId,
-      cursor.garbageOutput?.packId ?? cursor.garbageRewrite?.packId,
-    ]) {
-      if (packId) await discardOutput(this.git, packId);
+    for (const [output, rewrite] of [
+      [cursor.gcOutput, cursor.gcRewrite],
+      [cursor.garbageOutput, cursor.garbageRewrite],
+    ] as const) {
+      if (output) await discardOutput(this.git, output.packId);
+      else if (rewrite) await discardRewrite(this.git, rewrite);
     }
   }
 
-  async #cleanup(cursor: GcCursor): Promise<void> {
-    releaseOutputLease(this.git, cursor.gcRewrite);
-    releaseOutputLease(this.git, cursor.garbageRewrite);
-    this.git.leases.releaseHolder(GC_JOB_ID);
-    await this.#discardOutputs(cursor);
-    await deleteRun(this.git, cursor.runId);
+  #cleanup(cursor: GcCursor): Promise<void> {
+    return discardGcRun(this.git, cursor);
   }
 
+  #keepsUnitsWhole(cursor: GcCursor, bits: readonly BitSet[]): boolean {
+    return splitsUnitsWhole(
+      sourceUnits(this.git, cursor.sources),
+      cursor.sources,
+      bits,
+      cursor.splitSources ?? [],
+      cursor.gcSources ?? [],
+    );
+  }
+
+  /** Starts the run again at once after a changed plan, keeping its count of failed restarts. */
   async #restart(cursor: GcCursor): Promise<SliceResult> {
-    this.git.context.metrics.count("git.maintenance", { job: "gc", what: "restarts" }, 1);
     await this.#cleanup(cursor);
-    return { done: false, cursor: null, runAfterMs: 0 };
+    return this.#restarted(cursor);
+  }
+
+  #restarted(cursor: GcCursor): SliceResult {
+    this.git.context.metrics.count("git.maintenance", { job: "gc", what: "restarts" }, 1);
+    const restarts = restartsOf(cursor);
+    const next: RestartCursor | null = restarts > 0 ? { restarts } : null;
+    return { done: false, cursor: next && encodeJson(next), runAfterMs: 0 };
   }
 
   #next(cursor: GcCursor): SliceResult {
-    return { done: false, cursor: encodeJson(cursor), runAfterMs: 0 };
+    return { done: false, cursor: encodeJson(cursor), runAfterMs: 0, progress: true };
   }
+}
+
+/**
+ * Collection requests due by this time are the current run's to answer (see
+ * `MaintenanceWiring.collectionCompletes`): when the run under way began, or
+ * the run that failed for good began (when it failed, if it saved no start).
+ * Undefined when no run is under way or failed, or the run under way or failed
+ * began in a release that answered requests as a run began.
+ */
+export function collectionCutoff(git: RepoGitStorage): number | undefined {
+  const row = git.context.storage.sql
+    .exec<{ state: string; cursor: ArrayBuffer | null; updated_at: number }>(
+      "SELECT state, cursor, updated_at FROM jobs WHERE job_id = ?",
+      GC_JOB_ID,
+    )
+    .toArray()[0];
+  if (!row) return undefined;
+  const saved = decodeJson<{ readonly v?: unknown; readonly beganAt?: unknown }>(
+    row.cursor && new Uint8Array(row.cursor),
+  );
+  const run = saved?.v === 1;
+  const beganAt = typeof saved?.beganAt === "number" ? saved.beganAt : undefined;
+  switch (row.state) {
+    case "running":
+      return beganAt ?? (run ? undefined : git.context.now());
+    case "queued":
+      return run ? beganAt : undefined;
+    case "failed":
+      return beganAt ?? (run ? undefined : row.updated_at);
+    default:
+      return undefined;
+  }
+}
+
+/** Gives up what a run holds: its outputs' leases, its outputs, its scratch objects. */
+export function discardGcRun(git: RepoGitStorage, cursor: GcCursor): Promise<void> {
+  releaseOutputLease(git, cursor.gcRewrite);
+  releaseOutputLease(git, cursor.garbageRewrite);
+  git.leases.releaseHolder(GC_JOB_ID);
+  return attemptEach([
+    ...(
+      [
+        [cursor.gcOutput, cursor.gcRewrite],
+        [cursor.garbageOutput, cursor.garbageRewrite],
+      ] as const
+    ).map(([output, rewrite]) => async () => {
+      if (output) await discardOutput(git, output.packId);
+      else if (rewrite) await discardRewrite(git, rewrite);
+    }),
+    () => deleteRunScratch(git, cursor.runId, cursor.networkId),
+  ]);
 }

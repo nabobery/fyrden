@@ -49,7 +49,7 @@ describe("compaction: planning failure", () => {
     const failing: PackRangeRead = async () => {
       throw new Error("R2 unavailable");
     };
-    const options = { sink: memorySink(), zlib, memory: pool, readBytes: 4096, resumable: true };
+    const options = { sink: memorySink(), zlib, memory: pool, readBytes: 4096 };
 
     await expect(Compaction.start(sources, { ...options, read: failing })).rejects.toThrow(
       "R2 unavailable",
@@ -71,6 +71,22 @@ describe("compaction: planning failure", () => {
     const done = await retried.finish();
     expect(done.objectCount).toBe(3);
     done.release();
+    expect(pool.held()).toBe(0);
+  });
+
+  it("returns the plan's memory when a later planning reservation is refused", async () => {
+    const { sources, read } = await overlappingSources();
+    const pool = trackingBudget(64 * 1024 * 1024);
+    let reservations = 0;
+    // The plan's own arrays are reserved first; refuse the next reservation.
+    const refusing = {
+      reserve: (bytes: number, signal?: AbortSignal) =>
+        ++reservations === 2 ? Promise.reject(new Error("no memory")) : pool.reserve(bytes, signal),
+      tryReserve: (bytes: number) => pool.tryReserve(bytes),
+    };
+    await expect(
+      Compaction.start(sources, { sink: memorySink(), zlib, memory: refusing, read }),
+    ).rejects.toThrow("no memory");
     expect(pool.held()).toBe(0);
   });
 });

@@ -11,8 +11,9 @@ import { type Oid, oidFromBytes, oidToHex } from "../../src/object/oid.js";
 import { ProtocolError } from "../../src/protocol/errors.js";
 import { encodePktLine, flushPkt } from "../../src/protocol/pktline.js";
 import { encodeSideband } from "../../src/protocol/sideband.js";
+import { propertySeed } from "../setup/fast-check-seed.js";
 
-const SEED = 20261011;
+const SEED = propertySeed(20261011);
 const enc = new TextEncoder();
 
 const oidArb = fc.uint8Array({ minLength: 20, maxLength: 20 }).map((b) => oidFromBytes(b));

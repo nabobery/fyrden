@@ -74,7 +74,8 @@ pnpm hooks                      # opt in: lint and typecheck before every push
    helper are lint errors in tests; a deliberate exception carries a
    `biome-ignore` with its reason. End-to-end tests start `wrangler dev` only through
    `tools/ci/e2e/wrangler-dev.ts`. A change touching alarms, the outbox or jobs
-   runs `pnpm turbo run test:shuffle` before review.
+   runs `pnpm turbo run test:shuffle` before review. Before skipping or
+   deleting a flaky test, work through "Flake triage" in `docs/testing.md`.
 8. **Dependencies are pinned and reviewed.** Shared tools go in the
    `catalog:` of `pnpm-workspace.yaml` as exact versions; never add a range.
    The supply-chain settings there (release age, trust policy, reviewed
@@ -83,7 +84,8 @@ pnpm hooks                      # opt in: lint and typecheck before every push
    (see `trustPolicyExclude`) instead of loosening the setting. Upgrade
    pinned versions in a dedicated change.
 9. **Facts need a source.** In docs and comments, mark platform facts as
-   measured, verified (with a link) or unverified.
+   measured, verified (with a link) or unverified. Mark a Fyrden value not
+   yet measured on a deployment as Proposed (see `docs/operations/limits.md`).
 10. **Sign off every commit**, merges included (`git commit -s`, see `CONTRIBUTING.md`). The person
    who submits a change signs off on it and is responsible for it, whoever or
    whatever wrote it.

@@ -74,7 +74,7 @@ export const RUN_JOB = {
 } as const;
 
 export interface RunPolicy {
-  /** A job that no runner took is cancelled after this. GitHub: 24 hours. */
+  /** A job that no runner took is cancelled after this. GitHub: 24 hours (unverified). */
   readonly queueTimeoutMs: number;
   /** A cancelling instance whose runner does not answer is completed after this. Proposed: 2 min. */
   readonly cancelGraceMs: number;
@@ -89,23 +89,22 @@ export interface RunPolicy {
   /**
    * How often a run writes its record into its repository again, finished or not, so that a
    * restore of the repository that dropped the record cannot hide the run from the
-   * repository's erasure. Under healthy service it bounds how long a run outlives such an
-   * erasure; an outage delays that, the check retrying every `sweepMs`. Proposed: 7 days.
+   * repository's erasure. Proposed: 7 days.
    */
   readonly reconcileMs: number;
   /**
    * How long a run is kept after its latest attempt completed: then it is
    * expired (answered as no run) and retired. The deployment's
-   * `FYRDEN_CI_RUN_RETENTION_DAYS`; 90 days by default, as on GitHub.
+   * `FYRDEN_CI_RUN_RETENTION_DAYS`; 90 days by default, as on GitHub (unverified).
    */
   readonly retentionMs: number;
   /** Nodes one scheduling step decides at most, before it ends its invocation. Proposed. */
   readonly nodesPerStep: number;
   /** Expression work one step spends at most before it ends its invocation: four full budgets. */
   readonly stepWork: number;
-  /** Outputs of one instance, as UTF-8 bytes of their JSON. Proposed: GitHub's 1 MB per job. */
+  /** Outputs of one instance, as UTF-8 bytes of their JSON. Proposed: GitHub's 1 MB per job (unverified). */
   readonly maxInstanceOutputBytes: number;
-  /** Outputs of one attempt. Proposed (GitHub: 50 MB a run; a needs context is built in one isolate). */
+  /** Outputs of one attempt. Proposed (GitHub: 50 MB a run, unverified; a needs context is built in one isolate). */
   readonly maxAttemptOutputBytes: number;
 }
 
@@ -142,12 +141,10 @@ export const RUN_DEFAULTS: RunPolicy = {
 /** Grace added to an owner's hold before a cancelled owner is evicted. Proposed (5 minutes). */
 export const HOLD_GRACE_MS = 5 * 60_000;
 
-/** The scope key of an attempt's workflow group. */
 export function workflowScope(attempt: number): string {
   return `a${attempt}`;
 }
 
-/** The scope key of one instance's job group. */
 export function jobScope(attempt: number, jobId: number): string {
   return `a${attempt}/j${jobId}`;
 }
@@ -165,11 +162,11 @@ export interface OwnerRow {
   hold_ms: number | null;
 }
 
-/** GitHub's default `timeout-minutes`. */
+/** GitHub's default `timeout-minutes` (unverified). */
 export const DEFAULT_TIMEOUT_MINUTES = 360;
-/** The longest a job may run: GitHub's self-hosted limit of 5 days. */
+/** The longest a job may run: GitHub's self-hosted limit of 5 days (unverified). */
 export const MAX_TIMEOUT_MINUTES = 7_200;
-/** Attempts of one run: the first and 50 re-runs (GitHub's limit). */
+/** Attempts of one run: the first and 50 re-runs (GitHub's limit, unverified). */
 export const MAX_RUN_ATTEMPTS = 51;
 
 export interface RunRow {
@@ -200,6 +197,8 @@ export interface RunRow {
   next_artifact: number;
   /** The days the run is kept, as its spec gave them; null for a run from before runs kept one. */
   retention_days: number | null;
+  /** 1 while the directory may list the run in `ci_waiting_runs`. */
+  waiting_listed: number;
 }
 
 export interface AttemptRow {
@@ -270,7 +269,6 @@ export interface InstanceRow {
   dedicated_until: number | null;
 }
 
-/** What the engine needs from its object. */
 export interface EngineHost {
   readonly storage: DurableObjectStorage;
   readonly jobs: JobQueue;
@@ -310,8 +308,6 @@ const utf8 = new TextEncoder();
 
 export class RunEngine {
   constructor(private readonly host: EngineHost) {}
-
-  // ---------------------------------------------------------------- rows
 
   rows<T>(query: string, ...bindings: Bindable[]): T[] {
     return this.host.storage.sql.exec(query, ...bindings).toArray() as T[];
@@ -385,8 +381,6 @@ export class RunEngine {
     this.#ensure("run_advance", RUN_JOB.advance);
   }
 
-  // ---------------------------------------------------------------- attempts
-
   /** Applies `event` to the current attempt; false when refused. */
   advanceAttempt(attempt: AttemptRow, event: AttemptEvent): boolean {
     const step = advanceAttempt(attempt, event);
@@ -415,7 +409,6 @@ export class RunEngine {
     this.#tellRepository();
   }
 
-  /** Queues the slice that sends the repository the run's checks and state. */
   #tellRepository(): void {
     this.#ensure("run_checks", RUN_JOB.checks, this.host.policy.checkFlushMs);
   }
@@ -464,8 +457,6 @@ export class RunEngine {
       );
     });
   }
-
-  // ---------------------------------------------------------------- instances
 
   #stateOf(row: InstanceRow): InstanceState {
     return {
@@ -587,7 +578,6 @@ export class RunEngine {
     }
   }
 
-  /** Inserts an instance row and returns it. */
   insertInstance(input: {
     attempt: number;
     jobKey: string;
@@ -625,8 +615,6 @@ export class RunEngine {
     );
     return this.instance(jobId) as InstanceRow;
   }
-
-  // ---------------------------------------------------------------- checks
 
   /**
    * Records the check `row` should show now. One check per name per
@@ -725,13 +713,10 @@ export class RunEngine {
     if (added) this.#tellRepository();
   }
 
-  // ---------------------------------------------------------------- scheduling
-
   #contexts(): { github: unknown; inputs: unknown; vars: unknown } {
     return JSON.parse((this.run() as RunRow).contexts);
   }
 
-  /** The `needs` context of job `jobKey`: each direct need's result and its merged outputs. */
   #needsContext(attempt: number, jobKey: string): ExprValue {
     const model = this.host.model();
     const entries: [string, ReturnType<typeof exprObject>][] = [];
@@ -797,7 +782,6 @@ export class RunEngine {
     return { ok: true, holds: result.value };
   }
 
-  /** A node decided without running: one completed instance carries its check. */
   #concludeNode(
     attempt: number,
     jobKey: string,
@@ -859,8 +843,6 @@ export class RunEngine {
     const statusOf = (id: string) => (this.node(n, id) as NodeRow).status;
     let nodesLeft = this.host.policy.nodesPerStep;
     let work = 0;
-    // A decision can make more nodes ready (a skipped job's dependents), so decide until none
-    // is, or the step's node count or expression work is spent (then it ends its invocation).
     for (;;) {
       this.#completeNodes(n);
       const ready = readyNodes(order, (id) => model.plan.graph.job(id)?.needs ?? [], statusOf);
@@ -877,7 +859,6 @@ export class RunEngine {
     return { more: false };
   }
 
-  /** Decides one ready node with one expression budget for its `if:` and expansion; returns the work spent. */
   #decide(attempt: AttemptRow, jobKey: string): number {
     const budget = newWorkBudget();
     this.#decideWithin(attempt, jobKey, budget);
@@ -963,7 +944,6 @@ export class RunEngine {
       const inserted = rows[i] as InstanceRow;
       const row = this.instance(inserted.job_id) as InstanceRow;
       if (row.status === "completed") return; // cancelled by a sibling's failure
-      // Job-level groups read matrix and strategy, so each instance has its own.
       const instanceScope: ExpressionScope = {
         ...scope,
         matrix: exprObject([...(instance.matrix ?? new Map())]),
@@ -1007,7 +987,6 @@ export class RunEngine {
     });
   }
 
-  /** Queues the node's blocked instances that max-parallel allows (a cancelling one keeps its slot). */
   #promote(node: NodeRow): void {
     // Only instances whose groups are held compete for slots; live ones still count against them.
     const candidates = this.instances(node.attempt, node.job_key).filter(
@@ -1059,8 +1038,6 @@ export class RunEngine {
     this.#ensure("run_reconcile", RUN_JOB.reconcile, keptRetentionMs(this.run(), this.host.policy));
   }
 
-  // ---------------------------------------------------------------- cancellation
-
   /** Cancels the current attempt; false when it already completed. */
   cancel(by: string, mode: "graceful" | "force"): boolean {
     const current = this.current();
@@ -1081,7 +1058,7 @@ export class RunEngine {
       for (const node of this.nodes(n))
         if (node.status === "waiting") this.#concludeNode(n, node.job_key, "cancelled", null);
     } else {
-      // GitHub's algorithm: running jobs whose `if:` still holds with cancelled() keep running.
+      // GitHub's algorithm (unverified): running jobs whose `if:` still holds with cancelled() keep running.
       for (const node of this.nodes(n)) {
         if (node.status !== "running") continue;
         let holds = false;
@@ -1100,8 +1077,6 @@ export class RunEngine {
     this.wake();
     return true;
   }
-
-  // ---------------------------------------------------------------- concurrency scopes
 
   owner(key: string): OwnerRow | undefined {
     return this.rows<OwnerRow>("SELECT * FROM run_owners WHERE owner_key = ?", key)[0];
@@ -1243,8 +1218,6 @@ export class RunEngine {
     this.addScope(workflowScope(attempt.attempt), group.name, group.cancel);
   }
 
-  // ---------------------------------------------------------------- deadlines
-
   /** When `row` next has a deadline, and the event it brings. */
   deadlineOf(row: InstanceRow): { at: number; event: InstanceEvent } | undefined {
     const p = this.host.policy;
@@ -1275,11 +1248,12 @@ export class RunEngine {
    * now stands; called after every write that may set or move it. While the
    * job has not failed, its time already falls no later than every other live
    * instance's deadline (it only moves earlier), so only `row`'s is added.
-   * After a failed slice its time is the retry's, so every live instance is read.
+   * After a thrown slice its time is the retry's, so every live instance is read.
    */
   ensureDeadline(row: InstanceRow): void {
     const job = this.host.jobs.get(RUN_JOB.deadlines);
-    const retrying = job?.state === "failed" || (job?.state === "queued" && job.attempts > 0);
+    // Only a thrown slice sets `lastError`: a slice lost with its lease reschedules nothing.
+    const retrying = job?.state === "failed" || (job?.state === "queued" && job.lastError !== null);
     const at = retrying ? this.#earliestDeadline() : this.deadlineOf(row)?.at;
     if (at !== undefined) this.host.jobs.ensure("run_deadlines", RUN_JOB.deadlines, { runAt: at });
   }
@@ -1293,17 +1267,21 @@ export class RunEngine {
     return earliest;
   }
 
-  /** Applies every deadline due now; returns when the next one falls, if any. */
-  applyDeadlines(): number | undefined {
+  /** Applies every deadline due now: how many, and when the next one falls, if any. */
+  applyDeadlines(): { applied: number; next: number | undefined } {
     const now = this.host.now();
-    for (const row of this.liveInstances()) {
+    let applied = 0;
+    for (const { job_id } of this.liveInstances()) {
+      // Re-read: an earlier deadline in this pass may have moved it (fail-fast cancels siblings).
+      const row = this.instance(job_id) as InstanceRow;
       const due = this.deadlineOf(row);
-      if (due && due.at <= now) this.applyInstance(row, due.event);
+      if (due && due.at <= now) {
+        this.applyInstance(row, due.event);
+        applied++;
+      }
     }
-    return this.#earliestDeadline();
+    return { applied, next: this.#earliestDeadline() };
   }
-
-  // ---------------------------------------------------------------- outputs
 
   /** The outputs to store for a completed task, or why they are refused. */
   acceptOutputs(
@@ -1332,8 +1310,6 @@ export class RunEngine {
       };
     return { ok: true, text, bytes };
   }
-
-  // ---------------------------------------------------------------- reads used by tasks
 
   stateOf(row: InstanceRow): InstanceState {
     return this.#stateOf(row);

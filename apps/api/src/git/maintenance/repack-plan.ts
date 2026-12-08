@@ -11,7 +11,8 @@ import type { CapUnit } from "./tail-merge-plan.js";
  * rewriting, as with reftable's auto-compaction.
  *
  * A pack unit (a thin pack and its completion pack) moves as one. Leased
- * units are chosen like any other: the swap waits for their leases.
+ * units are chosen like any other: the swap waits for their leases. A unit
+ * with a borrowed pack is never chosen.
  */
 
 /** Units to combine, smallest first; empty when the packs already form a progression. */
@@ -22,9 +23,9 @@ export function selectGeometricRepack(
 ): CapUnit[] {
   if (!(factor > 1)) throw new RangeError(`geometric factor must be above 1, not ${factor}`);
   const weight = (u: CapUnit) => Math.max(1, u.objects);
-  const sorted = [...units].sort(
-    (a, b) => weight(a) - weight(b) || a.createdAt - b.createdAt || (a.id < b.id ? -1 : 1),
-  );
+  const sorted = units
+    .filter((u) => !u.withBorrowed)
+    .sort((a, b) => weight(a) - weight(b) || a.createdAt - b.createdAt || (a.id < b.id ? -1 : 1));
   let i = sorted.length - 1;
   for (; i > 0; i--) {
     if (weight(sorted[i] as CapUnit) < factor * weight(sorted[i - 1] as CapUnit)) break;

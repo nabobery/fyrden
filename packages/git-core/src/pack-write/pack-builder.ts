@@ -37,10 +37,10 @@ import { PackWriteError } from "./errors.js";
  * Packs written here are self-contained (`finish` checks that every
  * REF_DELTA base is in the pack) and hold each object once, so
  * `git index-pack --strict` accepts them. Their delta chains are acyclic
- * and at most `MAX_DELTA_DEPTH` deltas long, so the reader can read every
- * object: `finish` checks that too, whichever writer chose the deltas (a
- * writer resumed from a version 1 checkpoint, which does not save delta
- * bases, checks the chains through the entries written since). The one exception is opt-in:
+ * and at most `maxDeltaDepth` deltas long, so the reader can read every
+ * object: `finish` checks that too, whichever caller chose the deltas (a
+ * resumed writer, whose checkpoint does not save delta bases, checks the
+ * chains through the entries written since). The one exception is opt-in:
  * with `externalBases`, a REF_DELTA may name a base outside the pack that
  * the receiver is known to hold (a thin pack, for a fetch client that sent
  * `thin-pack`; gitformat-pack). No delta search is done: deltas appear only
@@ -50,8 +50,11 @@ import { PackWriteError } from "./errors.js";
 /** Proposed default; tuned under load. */
 export const DEFAULT_PACK_CHUNK_BYTES = 1024 * 1024;
 
-/** Most deltas in one chain of a written pack: the reader's limit. */
+/** Most deltas in one chain of a written pack, by default: the object reader's limit. */
 export const MAX_DELTA_DEPTH = DEFAULT_PACK_LIMITS.maxDeltaDepth;
+
+/** git's limit on `pack.depth` (Documentation/config/pack.adoc), for a pack only git reads. */
+export const GIT_MAX_DELTA_DEPTH = 4095;
 
 /** Where pack bytes go. `PackWriter` fits. */
 export interface PackSink {
@@ -84,6 +87,11 @@ export interface PackBuilderResumeOptions {
    * `resume` again.
    */
   readonly externalBases?: { has(oid: Uint8Array): boolean };
+  /**
+   * Most deltas in one chain; `finish` refuses a longer one. Default
+   * `MAX_DELTA_DEPTH`, the object reader's limit. Not saved by `checkpoint`.
+   */
+  readonly maxDeltaDepth?: number;
 }
 
 export interface PackBuilderOptions extends PackBuilderResumeOptions {
@@ -139,9 +147,9 @@ export interface FinishedPack {
 const MAX_OBJECT_COUNT = 0xffffffff;
 /** The table's base of a REF_DELTA against an object outside a thin pack. */
 const OUTSIDE_BASE = 0xfffffffd;
-/** `#checkChains` walk states besides a depth (at most `MAX_DELTA_DEPTH`). */
-const UNWALKED = 255;
-const ON_WALK = 254;
+/** `#checkChains` walk states besides a depth (at most `GIT_MAX_DELTA_DEPTH`). */
+const UNWALKED = 0xffff;
+const ON_WALK = 0xfffe;
 
 export class PackBuilder {
   readonly objectCount: number;
@@ -154,6 +162,7 @@ export class PackBuilder {
   readonly #level: number | undefined;
   readonly #createIdxHasher: HasherFactory;
   readonly #externalBases: { has(oid: Uint8Array): boolean } | undefined;
+  readonly #maxDeltaDepth: number;
   readonly #entries: EntryTable;
   readonly #refBases: OidList;
   readonly #chunk: Uint8Array;
@@ -184,6 +193,7 @@ export class PackBuilder {
     this.#createIdxHasher =
       options.createIdxHasher ?? (() => createSha1Hasher({ detectCollisions: false }));
     this.#externalBases = options.externalBases;
+    this.#maxDeltaDepth = options.maxDeltaDepth ?? MAX_DELTA_DEPTH;
     this.#entries = new EntryTable(options.memory, init.objectCount);
     this.#refBases = new OidList(options.memory);
     this.#chunk = new Uint8Array(init.chunkBytes);
@@ -199,6 +209,7 @@ export class PackBuilder {
       );
     }
     const chunkBytes = checkChunkBytes(options.chunkBytes);
+    checkMaxDeltaDepth(options.maxDeltaDepth);
     const builder = new PackBuilder({
       objectCount,
       options,
@@ -229,6 +240,7 @@ export class PackBuilder {
   ): Promise<PackBuilder> {
     const saved = decodeCheckpoint(checkpoint);
     const chunkBytes = checkChunkBytes(options.chunkBytes);
+    checkMaxDeltaDepth(options.maxDeltaDepth);
     let hasher: ResumableHasher;
     try {
       hasher = createSha1Hasher(saved.hasherState);
@@ -251,11 +263,11 @@ export class PackBuilder {
       table.oids.set(saved.oids);
       table.offsets.set(saved.offsets);
       table.crc32s.set(saved.crc32s);
-      table.bases.set(saved.bases);
+      table.bases.fill(UNKNOWN_BASE, 0, saved.count);
       table.count = saved.count;
       await builder.#refBases.ensure(saved.refBaseCount);
       builder.#refBases.bytes.set(saved.refBases);
-      builder.#refBases.entries.set(saved.refEntries);
+      builder.#refBases.entries.fill(UNKNOWN_BASE, 0, saved.refBaseCount);
       builder.#refBases.count = saved.refBaseCount;
     } catch (error) {
       builder.release();
@@ -356,9 +368,8 @@ export class PackBuilder {
       return { ...verbatim, baseEntry: WHOLE_ENTRY, refBase: undefined };
     }
     if (base === undefined) throw new RangeError("a copied delta needs its base");
-    let fields: EntryHeaderFields;
     let baseEntry = REF_DELTA_ENTRY;
-    if (base.offset !== undefined && this.#ofsDelta) {
+    if (base.offset !== undefined) {
       baseEntry = this.#entries.indexAt(base.offset);
       if (
         !Number.isSafeInteger(base.offset) ||
@@ -366,14 +377,13 @@ export class PackBuilder {
         base.offset >= offset ||
         baseEntry < 0
       ) {
-        throw new RangeError(
-          `OFS_DELTA base offset ${base.offset} is not an entry before ${offset}`,
-        );
+        throw new RangeError(`delta base offset ${base.offset} is not an entry before ${offset}`);
       }
-      fields = { kind: "ofs-delta", size: header.size, baseOffset: base.offset };
-    } else {
-      fields = { kind: "ref-delta", size: header.size, baseOid: oidFromBytes(base.oid) };
     }
+    const fields: EntryHeaderFields =
+      base.offset !== undefined && this.#ofsDelta
+        ? { kind: "ofs-delta", size: header.size, baseOffset: base.offset }
+        : { kind: "ref-delta", size: header.size, baseOid: oidFromBytes(base.oid) };
     const refBase = fields.kind === "ref-delta" ? base.oid : undefined;
     const newHeader = encodeEntryHeader(fields, offset);
     if (sameBytes(newHeader, bytes.subarray(0, header.length))) {
@@ -405,16 +415,14 @@ export class PackBuilder {
       oids: table.oids.subarray(0, table.count * OID_BYTES),
       offsets: table.offsets.subarray(0, table.count),
       crc32s: table.crc32s.subarray(0, table.count),
-      bases: table.bases.subarray(0, table.count),
       refBaseCount: this.#refBases.count,
       refBases: this.#refBases.bytes.subarray(0, this.#refBases.count * OID_BYTES),
-      refEntries: this.#refBases.entries.subarray(0, this.#refBases.count),
     });
   }
 
   /**
    * Checks the pack (object count, no duplicate objects, every REF_DELTA
-   * base present, delta chains acyclic and at most `MAX_DELTA_DEPTH` long),
+   * base present, delta chains acyclic and at most `maxDeltaDepth` long),
    * writes the `.idx`, then the trailer. Nothing more is
    * written to the sink when a check fails: abort the upload.
    */
@@ -510,7 +518,7 @@ export class PackBuilder {
   }
 
   /**
-   * Throws for a delta chain that loops or holds more than `MAX_DELTA_DEPTH`
+   * Throws for a delta chain that loops or holds more than `maxDeltaDepth`
    * deltas (a REF_DELTA against an object outside a thin pack counts one).
    * Walks each chain once: depths are kept per entry, and a walk marks the
    * entries on its path to find a loop.
@@ -519,9 +527,9 @@ export class PackBuilder {
     const table = this.#entries;
     const count = table.count;
     if (count === 0) return;
-    const reservation = await this.#memory.reserve(count);
+    const reservation = await this.#memory.reserve(count * 2);
     try {
-      const depth = new Uint8Array(count).fill(UNWALKED);
+      const depth = new Uint16Array(count).fill(UNWALKED);
       for (let start = 0; start < count; start++) {
         if (depth[start] !== UNWALKED) continue;
         // Walk to a whole entry, a delta against an outside object, or a walked entry.
@@ -551,10 +559,10 @@ export class PackBuilder {
           if (next === REF_DELTA_ENTRY) throw new Error("a REF_DELTA base was not resolved");
           at = next;
         }
-        if (top > MAX_DELTA_DEPTH) {
+        if (top > this.#maxDeltaDepth) {
           throw new PackWriteError(
             "delta-chain",
-            `the entry at ${table.offsets[start]} ends a chain of ${top} deltas, more than ${MAX_DELTA_DEPTH}`,
+            `the entry at ${table.offsets[start]} ends a chain of ${top} deltas, more than ${this.#maxDeltaDepth}`,
           );
         }
         for (let x = start, d = top; steps > 0; steps--, d--) {
@@ -643,6 +651,14 @@ function checkChunkBytes(chunkBytes = DEFAULT_PACK_CHUNK_BYTES): number {
     throw new RangeError(`chunkBytes must be a positive integer, not ${chunkBytes}`);
   }
   return chunkBytes;
+}
+
+function checkMaxDeltaDepth(depth = MAX_DELTA_DEPTH): void {
+  if (!Number.isInteger(depth) || depth < 1 || depth > GIT_MAX_DELTA_DEPTH) {
+    throw new RangeError(
+      `maxDeltaDepth must be an integer from 1 to ${GIT_MAX_DELTA_DEPTH}, not ${depth}`,
+    );
+  }
 }
 
 function sameBytes(a: Uint8Array, b: Uint8Array): boolean {

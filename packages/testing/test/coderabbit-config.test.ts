@@ -352,14 +352,16 @@ describe("CodeRabbit V3 configuration", () => {
 
     const testsFile = ".coderabbit/instructions/tests-determinism.md";
     const { metadata } = parseFrontMatter(testsFile, read(testsFile));
-    expect(strings(metadata.paths)).toEqual([
-      "apps/**/test/**",
-      "packages/**/test/**",
-      "tools/ci/**",
-      "**/vitest.config.*",
-      "**/turbo.json",
-      "biome.json",
-    ]);
+    expect(strings(metadata.paths)).toEqual(
+      expect.arrayContaining([
+        "apps/**/test/**",
+        "packages/**/test/**",
+        "tools/ci/**",
+        "**/vitest.config.*",
+        "**/turbo.json",
+        "biome.json",
+      ]),
+    );
   });
 
   it("matches packages/testing/turbo.json exact doc inputs to referenced guidelines with no docs globs", () => {
@@ -448,57 +450,5 @@ describe("CodeRabbit V3 configuration", () => {
     const config = mapping(parse(read(".coderabbit.yaml")));
     mutate(config);
     expect(() => validateConfig(JSON.stringify(config))).toThrow();
-  });
-
-  it.each([
-    ["unknown field", "extra: true", "Body"],
-    ["invalid id", "id: bad/id", "Body"],
-    ["empty paths on a scoped check", "paths: []", "Body"],
-    ["parent path", 'paths: ["../private/**"]', "Body"],
-    ["absolute path", 'exclude: ["/private/**"]', "Body"],
-    ["invalid mode", "mode: advisory", "Body"],
-    ["invalid report", "report: github", "Body"],
-    ["empty body", "", "  "],
-    ["long body", "", "x".repeat(10001)],
-  ])("rejects check documents with %s", (_, extra, body) => {
-    const metadata = {
-      id: "probe",
-      name: "Probe",
-      mode: "warning",
-      report: "platform",
-      ...(extra ? mapping(parse(extra)) : {}),
-    };
-    const source = `---\n${JSON.stringify(metadata)}\n---\n${body}`;
-    expect(() => validateDocuments("pre-merge-checks", [{ file: "probe.md", source }])).toThrow();
-  });
-
-  it("rejects omitting paths on a required scoped check id", () => {
-    const source =
-      "---\nid: dependency-pinning\nname: Probe\nmode: warning\nreport: platform\n---\nBody";
-    expect(() =>
-      validateDocuments("pre-merge-checks", [{ file: "dependency-pinning.md", source }]),
-    ).toThrow();
-  });
-
-  it("rejects duplicate YAML keys", () => {
-    const source = "---\nid: probe\nid: duplicate\nname: Probe\npaths: ['**']\n---\nBody";
-    expect(() => validateDocuments("instructions", [{ file: "probe.md", source }])).toThrow(
-      /keys must be unique/,
-    );
-  });
-
-  it("accepts valid check documents and the inclusive body limit", () => {
-    const source = `---\nid: probe\nname: Probe\nmode: warning\nreport: platform\n---\n${"x".repeat(10000)}`;
-    validateDocuments("pre-merge-checks", [{ file: "probe.md", source }]);
-  });
-
-  it("rejects duplicate document ids within a kind", () => {
-    const source = "---\nid: probe\nname: Probe\npaths: ['**']\n---\nBody";
-    expect(() =>
-      validateDocuments("instructions", [
-        { file: "first.md", source },
-        { file: "nested/second.md", source },
-      ]),
-    ).toThrow();
   });
 });

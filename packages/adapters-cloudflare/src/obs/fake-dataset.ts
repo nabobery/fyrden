@@ -3,7 +3,9 @@ import { ANALYTICS_ENGINE_POINTS_PER_INVOCATION, currentInvocation } from "./inv
 export interface RecordedPoint {
   readonly name: string;
   readonly blobs: string[];
+  /** The first double: the point's value, or the first of a metric's several. */
   readonly value: number;
+  readonly doubles: number[];
 }
 
 /** The error the platform throws past its per-invocation limit (measured on a deployment, 2026-10-11). */
@@ -23,8 +25,11 @@ export const WRITE_LIMIT_MESSAGE = "Analytics Engine write limit exceeded.";
 export function createFakeDataset(): {
   dataset: AnalyticsEngineDataset;
   points: RecordedPoint[];
+  /** The metric names of the writes it refused. */
+  refused: string[];
 } {
   const points: RecordedPoint[] = [];
+  const refused: string[] = [];
   const perInvocation = new WeakMap<object, number>();
   let outside = 0;
   let resetScheduled = false;
@@ -32,7 +37,10 @@ export function createFakeDataset(): {
     writeDataPoint(point) {
       const key = currentInvocation()?.pointBudget;
       const used = key === undefined ? outside : (perInvocation.get(key) ?? 0);
-      if (used >= ANALYTICS_ENGINE_POINTS_PER_INVOCATION) throw new Error(WRITE_LIMIT_MESSAGE);
+      if (used >= ANALYTICS_ENGINE_POINTS_PER_INVOCATION) {
+        refused.push(String(point?.indexes?.[0] ?? ""));
+        throw new Error(WRITE_LIMIT_MESSAGE);
+      }
       if (key === undefined) {
         outside = used + 1;
         if (!resetScheduled) {
@@ -45,12 +53,14 @@ export function createFakeDataset(): {
       } else {
         perInvocation.set(key, used + 1);
       }
+      const doubles = (point?.doubles ?? []).map(Number);
       points.push({
         name: String(point?.indexes?.[0] ?? ""),
         blobs: (point?.blobs ?? []).map(String),
-        value: Number(point?.doubles?.[0] ?? 0),
+        value: doubles[0] ?? 0,
+        doubles,
       });
     },
   };
-  return { dataset, points };
+  return { dataset, points, refused };
 }

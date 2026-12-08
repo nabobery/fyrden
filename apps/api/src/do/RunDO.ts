@@ -5,6 +5,7 @@ import {
   type JobHandler,
   type JobKind,
   JobQueue,
+  SliceLostError,
   type SliceResult,
 } from "@fyrden/adapters-cloudflare/git";
 import {
@@ -124,13 +125,14 @@ import {
   RunReservations,
   runCiPolicy,
   type WaitingFor,
+  type WakeOutcome,
 } from "./run/reservations.js";
 import { runRetentionMs } from "./run/retention.js";
 import { type JobStep, jobSteps } from "./run/steps.js";
 import { StoredLogs } from "./run/stored-logs.js";
 import { LogViewers, type StoreTicketAnswer } from "./run/viewers.js";
 
-/** A scope's grant is trusted until this long before the repository said it ends. Proposed. */
+/** A scope's grant is trusted only until this long before the repository said it ends. Proposed. */
 const LEASE_MARGIN_MS = 60_000;
 /** How often an owner renews its grant and a pending scope reads its receipt. Proposed. */
 const RENEW_EVERY_MS = 3 * 60_000;
@@ -140,7 +142,6 @@ function parseJsonList(json: string | null): string[] {
   return Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : [];
 }
 
-/** A stored variables snapshot as a task's map of strings (a value of another type, never stored, as its JSON). */
 function stringValues(vars: unknown): Record<string, string> {
   if (vars === null || typeof vars !== "object" || Array.isArray(vars)) return {};
   return Object.fromEntries(
@@ -164,10 +165,8 @@ import {
 } from "./run/spec.js";
 import { runSchema } from "./schema/run.js";
 
-/** The secret names a task's job token fills, as references fold them. */
 const JOB_TOKEN_NAMES: ReadonlySet<string> = new Set(["GITHUB_TOKEN", "GITEA_TOKEN"]);
 
-/** How long one alarm runs job slices. */
 const ALARM_BUDGET_MS = 5_000;
 
 /** A task as the runner protocol names it: the instance and its task number in this run. */
@@ -191,7 +190,6 @@ export interface RunView extends RunFacts {
   readonly cancel: AttemptRow["cancel"];
   /** Who started the current attempt. */
   readonly triggeringActor: string;
-  /** Whether the run's code is trusted (from its trigger). */
   readonly trust: "trusted" | "untrusted";
   /** Whether the run is a fork job (its pull request's head is in another repository). */
   readonly fork: boolean;
@@ -211,7 +209,6 @@ export interface RunView extends RunFacts {
   readonly faults: readonly { kind: string; error: string; since: number; count: number }[];
 }
 
-/** A held run's approval (`run_approval`). */
 interface ApprovalRow {
   binding: string;
   state: "waiting" | "approved" | "cancelled" | "superseded" | "expired";
@@ -225,7 +222,6 @@ export type ApproveAnswer =
   | { readonly ok: true }
   | { readonly ok: false; readonly code: "not_waiting" | "approval_stale" | "run_not_found" };
 
-/** One error of a workflow that could not run, as the parser and planner name it. */
 export interface RunError {
   readonly code: string;
   readonly feature: string;
@@ -235,7 +231,6 @@ export interface RunError {
   readonly message: string;
 }
 
-/** Stored errors: objects, or (rows written before they were) messages alone. */
 function storedErrors(text: string | null): RunError[] {
   if (!text) return [];
   return (JSON.parse(text) as (RunError | string)[]).map((e) =>
@@ -266,7 +261,6 @@ type JobRow = InstanceRow & {
   waiting_for: WaitingFor | null;
 };
 
-/** A job of the workflow in an attempt's graph. */
 export interface GraphJob {
   readonly key: string;
   readonly name: string;
@@ -353,37 +347,21 @@ export const LOG_PURGE_CALLS = 20;
 
 const REPORTS_OWED = new Uint8Array([1]);
 
-/**
- * What the repository answers once it is deleted: a refused change, or any call at all while
- * it erases itself (a deletion is never undone, so neither answer is transient).
- */
+/** A deleted repository's answer; never transient, as a deletion is never undone. */
 const repoGone = (message: string): boolean =>
   /^repo_not_found\b/.test(message) || message === REPO_DELETED;
 
-/**
- * One CI run: its attempts, job graph, job instances and their checks,
- * driven by alarms through the job queue. Keyed by the run id. The trigger
- * creates it through `startRun`; the runner protocol assigns and reports
- * tasks; the repository's operations read, cancel and re-run it.
- */
+/** One CI run, keyed by the run id. */
 export class RunDO extends MigratingDO {
   static readonly schema = runSchema;
 
-  /** Timings and budgets. Tests may replace them. */
   policy: RunPolicy = RUN_DEFAULTS;
-  /** Pause points for tests. */
   hooks: RunHooks = {};
-  /** Values to mask in job logs that are fetched rather than stored (none yet). */
   maskSource: MaskSource = NO_MASK_SOURCE;
-  /** R2 calls one log-purge slice makes at most. Tests may lower it. */
   logPurgeCalls = LOG_PURGE_CALLS;
-  /** The most the tasks' kept log-mask matchers may hold. Tests may lower it. */
   maskCacheBytes = MASK_CACHE_BYTES;
-  /** The job queue's random source for retry delays. Tests may replace it. */
   jitter: () => number = Math.random;
-  /** The `fyrden-ci` bucket as artifacts and the erased run's purge reach it. Tests may wrap it. */
   ciBucket: R2Bucket;
-  /** The directory, as artifact credit and storage counts reach it. Tests may wrap it. */
   artifactDb: D1Database;
 
   readonly context: GitStorageContext;
@@ -396,18 +374,12 @@ export class RunDO extends MigratingDO {
   readonly storedLogs: StoredLogs;
   readonly #logPages: LogPages;
   readonly #steps = new Map<number, string>();
-  /** The job logs' live sockets. */
   readonly viewers: LogViewers;
-  /**
-   * The object's memory pool (NetworkDO's size and a full-size log request's mask headroom,
-   * proposed): job slices and log requests reserve from it.
-   */
   readonly memory = createDoMemoryBudget(17 * 1024 * 1024);
   readonly #log = createLogger({ do: "RunDO" });
   #model: { source: string; model: RunModel } | undefined;
-  /** The run's facts, read from its contexts once a wake-up. */
   #facts: { readonly runId: string; readonly facts: RunFacts } | undefined;
-  /** The state the repository last took (`runStateSeq`); lost with the instance, which reports again. */
+  /** In memory only: a new instance reports its state again. */
   #reported = 0;
   #jobsReported: JobsTold = { done: 0, live: {} };
 
@@ -429,6 +401,7 @@ export class RunDO extends MigratingDO {
       jobPolicy(env),
       undefined,
       () => this.jitter(),
+      () => ctx.storage.sync(),
     );
     this.policy = {
       ...RUN_DEFAULTS,
@@ -585,7 +558,8 @@ export class RunDO extends MigratingDO {
       retentionMs: () => host.#retentionMs(),
       tx: (fn) => host.#tx(fn),
     });
-    // A viewer's keepalive, answered by the runtime without a message for the object to handle.
+    // A viewer's keepalive, answered without waking a hibernated object (verified:
+    // https://developers.cloudflare.com/durable-objects/api/state/#setwebsocketautoresponse).
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
     this.#logs = new RunLogs({
       env,
@@ -628,7 +602,6 @@ export class RunDO extends MigratingDO {
     return this.#loadModel().workflow.jobs.find((j) => j.id.value === jobKey)?.steps ?? [];
   }
 
-  /** The estimates of the tasks' kept log-mask matchers, in bytes (for tests). */
   maskCacheBytesHeld(): number {
     return this.#logs.maskCacheBytes();
   }
@@ -641,11 +614,6 @@ export class RunDO extends MigratingDO {
     return keptRetentionMs(this.engine.run(), this.policy);
   }
 
-  /**
-   * When the run's retention ends: its retention after its latest attempt
-   * completed; undefined while that attempt has not. Derived, never stored,
-   * so a re-run restarts it and a lower deployment value shortens it.
-   */
   #expiresAt(): number | undefined {
     const [latest] = this.engine.rows<{ status: string; completed_at: number | null }>(
       "SELECT status, completed_at FROM run_attempts ORDER BY attempt DESC LIMIT 1",
@@ -655,9 +623,8 @@ export class RunDO extends MigratingDO {
   }
 
   /**
-   * Whether the run's retention ended. Once its retirement began, it stays
-   * ended whatever the retention becomes: the repository may have forgotten
-   * the run already, so it must not run again.
+   * Once retirement began, the run stays expired whatever the retention becomes: the repository
+   * may have forgotten it already, so it must not run again.
    */
   #expired(): boolean {
     if (this.#retiring()) return true;
@@ -665,7 +632,6 @@ export class RunDO extends MigratingDO {
     return at !== undefined && at <= this.context.now();
   }
 
-  /** Whether the run's retirement began (its job is queued) and has not ended. */
   #retiring(): boolean {
     return (
       this.engine.rows(
@@ -675,7 +641,6 @@ export class RunDO extends MigratingDO {
     );
   }
 
-  /** Whether the run is answered as no run: erased, or expired and about to be. */
   #hidden(): boolean {
     return this.#erased() || this.#expired();
   }
@@ -687,8 +652,6 @@ export class RunDO extends MigratingDO {
   #tx<T>(fn: () => T): T {
     return this.ctx.storage.transactionSync(fn);
   }
-
-  // ------------------------------------------------------------------ creation
 
   #reserve(spec: RunSpec, digest: string): ReserveAnswer {
     if (this.#erased()) return { ok: false, code: "run_erased" };
@@ -726,7 +689,7 @@ export class RunDO extends MigratingDO {
    * delivered to its jobs. A run created without one is given no secrets.
    * `repoEpoch`, the repository's restore generation when it recorded the run, is kept with a new
    * run, so a restore before its first report is seen as one; without it, the run's first report
-   * sends its checks again, as a run from before restore generations were kept does.
+   * sends its checks again.
    */
   async create(spec: RunSpec, ownerId?: string, repoEpoch?: number): Promise<CreateAnswer> {
     if (ownerId !== undefined && !isPrincipalId(ownerId)) throw new TypeError("invalid run owner");
@@ -769,7 +732,6 @@ export class RunDO extends MigratingDO {
         spec.retentionDays ?? null,
       );
       const loaded = loadModel(spec.workflow.path, spec.workflow.source);
-      // Variables too large for the contexts fail the run as a workflow that does not plan does.
       const errors: readonly RunError[] | undefined = !loaded.ok
         ? loaded.errors.map(({ code, feature, path, line, column, message }) => ({
             code,
@@ -791,7 +753,6 @@ export class RunDO extends MigratingDO {
               },
             ]
           : undefined;
-      // A workflow that fails to plan runs nothing: it needs no approval, and fails at once.
       if (binding !== null && !errors) {
         // Held: no attempt is admitted (no concurrency group, no job, no check) until approved.
         const expires = now + APPROVAL_EXPIRY_MS;
@@ -802,7 +763,11 @@ export class RunDO extends MigratingDO {
         );
         this.jobs.ensure("run_deadlines", RUN_JOB.deadlines, { runAt: expires });
       }
-      this.engine.insertAttempt(1, spec.actor, loaded.ok && !errors ? loaded.model : undefined);
+      this.engine.insertAttempt(
+        1,
+        spec.triggeringActor ?? spec.actor,
+        loaded.ok && !errors ? loaded.model : undefined,
+      );
       const attempt = this.engine.attempt(1) as AttemptRow;
       if (errors) {
         this.engine.exec(
@@ -819,10 +784,6 @@ export class RunDO extends MigratingDO {
     });
   }
 
-  /**
-   * Queues the failed plan's one check in the outbox (it has no job: id 0),
-   * so the commit shows the workflow file that could not run.
-   */
   #publishPlanFailure(runId: string, name: string): void {
     this.engine.exec(
       `INSERT INTO run_checks (attempt, name_key, name, start_key, job_id, desired, rev)
@@ -837,10 +798,8 @@ export class RunDO extends MigratingDO {
   }
 
   /**
-   * Lets an attempt start, at once or once it owns its workflow's
-   * concurrency group: every admission (the first attempt, a re-run, an
-   * approval) passes here, and a run waiting for approval, or whose
-   * approval ended without one, admits nothing.
+   * Every admission (the first attempt, a re-run, an approval) passes here: a run waiting for
+   * approval, or whose approval ended without one, admits nothing.
    */
   #admit(attempt: AttemptRow): void {
     const approval = this.#approvalRow();
@@ -903,7 +862,6 @@ export class RunDO extends MigratingDO {
     });
   }
 
-  /** In a change's transaction: a waiting approval ended here, which the repository must hear of. */
   #endApproval(state: "cancelled" | "expired"): void {
     const approval = this.#approvalRow();
     if (approval?.state !== "waiting") return;
@@ -915,7 +873,6 @@ export class RunDO extends MigratingDO {
     this.jobs.ensure("run_approval", RUN_JOB.approval);
   }
 
-  /** A waiting approval past its expiry: the run fails, named; when the next expiry falls otherwise. */
   #expireApproval(): number | undefined {
     const approval = this.#approvalRow();
     if (approval?.state !== "waiting") return undefined;
@@ -942,11 +899,7 @@ export class RunDO extends MigratingDO {
     return undefined;
   }
 
-  /**
-   * Tells the repository of an approval this object ended (a user's cancel,
-   * the expiry), until it answers: never exhausts, as the repository's item
-   * must not stay open.
-   */
+  /** Never exhausts: the repository's approval item must not stay open. */
   async #notifyApproval(): Promise<
     { done: true } | { done: false; cursor: null; runAfterMs: number }
   > {
@@ -972,8 +925,6 @@ export class RunDO extends MigratingDO {
     this.#tx(() => this.engine.exec("UPDATE run_approval SET notified = 1 WHERE id = 1"));
     return { done: true };
   }
-
-  // ------------------------------------------------------------------ reads
 
   #view(): RunView | undefined {
     const current = this.engine.current();
@@ -1071,7 +1022,6 @@ export class RunDO extends MigratingDO {
     };
   }
 
-  /** Forgets which state the repository last took, as a new instance has (for tests). */
   forgetReported(): void {
     this.#reported = 0;
     this.#jobsReported = { done: 0, live: {} };
@@ -1234,7 +1184,6 @@ export class RunDO extends MigratingDO {
     const n = attempt ?? run.attempt;
     if (!this.engine.attempt(n)) return { ok: false, code: "attempt_not_found" };
     const nodes = this.engine.nodes(n);
-    // A workflow that could not run has no jobs, and does not plan.
     const graph = nodes.length > 0 ? this.#loadModel().plan.graph : undefined;
     const instances = Map.groupBy(this.#graphInstances(n, prefixes), (row) => row.job_key);
     return {
@@ -1285,8 +1234,6 @@ export class RunDO extends MigratingDO {
       attempt,
     );
   }
-
-  // ------------------------------------------------------------------ cancel and re-run
 
   cancel(
     by: string,
@@ -1344,8 +1291,6 @@ export class RunDO extends MigratingDO {
       return { ok: true, attempt: n };
     });
   }
-
-  // ------------------------------------------------------------------ the runner's calls
 
   /**
    * Instances waiting for a runner, oldest first: those whose CI minutes are
@@ -1488,8 +1433,7 @@ export class RunDO extends MigratingDO {
   }
 
   /**
-   * What of `resolved` can be delivered: a forge pair the job's reservation did not price
-   * (`priced_action_refs`, every ref the job names), or whose rewrite makes the payload too large
+   * A forge pair the job's reservation did not price, or whose rewrite makes the payload too large
    * for the runner, is stored as unavailable, so every offer of the task reads a payload that
    * builds.
    */
@@ -1767,7 +1711,6 @@ export class RunDO extends MigratingDO {
       if (row.status === "completed") return { ok: false, code: "task_finished" };
       const now = this.context.now();
       if (steps) this.#steps.set(ref.task, steps);
-      // Heartbeats come every few seconds; writing each would cost a row each.
       if ((row.heartbeat_at ?? 0) + this.policy.heartbeatWriteMs <= now) {
         this.engine.exec(
           "UPDATE run_instances SET heartbeat_at = ?, steps = COALESCE(?, steps) WHERE job_id = ?",
@@ -1905,8 +1848,6 @@ export class RunDO extends MigratingDO {
     return this.#logs.addSecretMasks(task, secrets);
   }
 
-  // ------------------------------------------------------------------ live log sockets
-
   /**
    * Stores a live log ticket's hash for job `jobId` (its credential and
    * principal, redeemable through repository `repoId` only); refused for an
@@ -1949,8 +1890,6 @@ export class RunDO extends MigratingDO {
     this.viewers.gone(ws);
   }
 
-  // ------------------------------------------------------------------ concurrency
-
   /**
    * A hint from the repository that a scope's receipt changed. It only wakes
    * the concurrency slice, which acts through fenced calls.
@@ -1972,11 +1911,7 @@ export class RunDO extends MigratingDO {
     });
   }
 
-  /**
-   * One concurrency step: request new scopes, read pending ones, renew owned
-   * ones and give finished ones back, each kind in one repository call, and
-   * record every answer (for a scope no longer wanted too, then released).
-   */
+  /** Records every answer, for a scope no longer wanted too, so its grant is then released. */
   async #concurrencySlice(
     job: Job,
   ): Promise<{ done: true } | { done: false; cursor: null; runAfterMs: number }> {
@@ -2102,7 +2037,6 @@ export class RunDO extends MigratingDO {
     return { done: false, cursor: null, runAfterMs: Math.max(0, next - this.context.now()) };
   }
 
-  /** A job scope may be requested only while its attempt's workflow grant (if any) is valid. */
   #mayRequest(key: string): boolean {
     const [, attemptText, jobText] = /^a(\d+)(?:\/j(\d+))?$/.exec(key) ?? [];
     if (!jobText) return true;
@@ -2110,7 +2044,6 @@ export class RunDO extends MigratingDO {
     return !attempt?.group_key || this.engine.scopeValid(`a${attemptText}`);
   }
 
-  /** Records a scope's receipt and what follows from it. */
   #receive(
     key: string,
     receipt: {
@@ -2194,11 +2127,6 @@ export class RunDO extends MigratingDO {
     }
   }
 
-  /**
-   * Cancels what a scope covers: a workflow scope its attempt (graceful on a
-   * cancel request; an attempt that never started ends; an evicted one is
-   * forced), a job scope its instance.
-   */
   #cancelScope(key: string, reason: "cancel" | "displaced" | "evicted"): void {
     const [, attemptText, jobText] = /^a(\d+)(?:\/j(\d+))?$/.exec(key) ?? [];
     if (jobText) {
@@ -2216,6 +2144,17 @@ export class RunDO extends MigratingDO {
       this.engine.advanceAttempt(attempt, { kind: "displaced" });
     else if (attempt.attempt === this.engine.run()?.attempt)
       this.engine.cancel("concurrency", reason === "evicted" ? "force" : "graceful");
+  }
+
+  /**
+   * A runner of the account that may take the run's jobs found ineligible
+   * registered or was given access: they are checked again now. Writes
+   * nothing to a run that is gone.
+   */
+  wakeWaiting(): WakeOutcome {
+    return this.#tx(() =>
+      this.#hidden() || !this.engine.run() ? "gone" : this.#reservations.wake(),
+    );
   }
 
   /**
@@ -2237,8 +2176,6 @@ export class RunDO extends MigratingDO {
       );
     return this.#reservations.views();
   }
-
-  // ------------------------------------------------------------------ artifacts
 
   /**
    * CreateArtifact for the caller's live task, in its attempt. Its row is
@@ -2344,8 +2281,6 @@ export class RunDO extends MigratingDO {
       : this.#artifacts.deleteByName(who.caller, { name: who.name, jobId: who.jobId });
   }
 
-  // ------------------------------------------------------------------ erasure
-
   /**
    * Erases the reserved repository's run, retaining its identity and a tombstone,
    * and leaves two jobs: the purge of its log chunks from R2, once a write that
@@ -2439,10 +2374,8 @@ export class RunDO extends MigratingDO {
   }
 
   /**
-   * One page of the erased run's directory prune, its offers kept until the
-   * late window after the erasure has passed (none with `late: false`). A
-   * failure is retried at the sweep's interval from where it stood and never
-   * ends the job: an erased run has no sweep to restart it.
+   * Offers are kept until the late window after the erasure has passed (none with `late: false`).
+   * A failure never ends the job: an erased run has no sweep to restart it.
    */
   async #pruneSlice(job: Job, late = true): Promise<SliceResult> {
     const runId = this.ctx.id.name;
@@ -2472,14 +2405,9 @@ export class RunDO extends MigratingDO {
   }
 
   /**
-   * One slice of the erased run's purge, at most `logPurgeCalls` calls: the
-   * artifact uploads the erasure left open are aborted first, then
-   * `runs/<run id>/` is listed and what it lists deleted, until nothing is
-   * left, then its artifact storage tombstone is sent to the directory. The
-   * job ends only once the prefix lists empty and the directory has
-   * acknowledged the tombstone. The prefix also finds chunks no index named
-   * (a write whose request failed). A failure is retried at the sweep's
-   * interval and never ends the job: an erased run has no sweep to restart it.
+   * The job ends only once `runs/<run id>/` lists empty and the directory has acknowledged the
+   * artifact storage tombstone; listing the prefix also finds chunks no index named (a write whose
+   * request failed). A failure never ends the job: an erased run has no sweep to restart it.
    */
   async #purgeSlice(): Promise<SliceResult> {
     const runId = this.ctx.id.name;
@@ -2523,11 +2451,6 @@ export class RunDO extends MigratingDO {
     }
   }
 
-  /**
-   * An erased run's alarm: its log purge and directory prune, then, with
-   * neither pending, the finished job rows and the alarm go too, so the object
-   * holds only its identity and tombstone.
-   */
   async #erasedAlarm(): Promise<void> {
     // Any other job queued since the erasure has nothing to act on, and one due with no handler
     // here would re-arm the alarm at once, again and again, until the purge ends.
@@ -2547,7 +2470,6 @@ export class RunDO extends MigratingDO {
     await this.#settleErased();
   }
 
-  /** On an erased object with neither its purge nor its prune pending: deletes the finished job rows and the alarm. */
   async #settleErased(): Promise<void> {
     const settled = this.#tx(() => {
       if (this.#pending(RUN_JOB.logPurge) || this.#pending(RUN_JOB.directoryPrune)) return false;
@@ -2556,8 +2478,6 @@ export class RunDO extends MigratingDO {
     });
     if (settled) await this.ctx.storage.deleteAlarm();
   }
-
-  // ------------------------------------------------------------------ background work
 
   async #repoCall<T>(
     op: string,
@@ -2571,18 +2491,34 @@ export class RunDO extends MigratingDO {
     return result;
   }
 
-  /**
-   * The repository is gone for good: the run is erased (its tasks then answer
-   * `run_not_found`), needing nothing else to succeed first.
-   */
   async #repositoryGone(): Promise<void> {
     const run = this.engine.run();
     if (run) await this.erase(run.repo_id);
   }
 
-  /** Records a fault on the attempt that exhausts a job, and clears its faults when it succeeds. */
   #marked(kind: JobKind, handler: JobHandler): JobHandler {
+    const fault = (job: Job, message: string) =>
+      this.#current(job, () => {
+        const now = this.context.now();
+        this.engine.exec(
+          `INSERT INTO run_faults (kind, job_id, error, first_at, last_at, count)
+           VALUES (?, ?, ?, ?, ?, 1)
+           ON CONFLICT (kind, job_id) DO UPDATE SET error = excluded.error,
+             last_at = excluded.last_at, count = count + 1, resolved_at = NULL`,
+          kind,
+          job.jobId,
+          message.slice(0, 1000),
+          now,
+          now,
+        );
+        this.jobs.ensure("run_sweep", RUN_JOB.sweep, { runAt: now + this.policy.sweepMs });
+        this.#log.warn("run job exhausted its attempts", { kind, error: message });
+      });
     return {
+      exhausted: async (job: Job) => {
+        fault(job, new SliceLostError(job.attempts).message);
+        await handler.exhausted?.(job);
+      },
       runSlice: async (job: Job) => {
         try {
           const result = await handler.runSlice(job);
@@ -2601,34 +2537,14 @@ export class RunDO extends MigratingDO {
             await this.#repositoryGone();
             return { done: true };
           }
-          if (job.attempts + 1 >= jobPolicy(this.env).maxAttempts)
-            this.#current(job, () => {
-              const now = this.context.now();
-              this.engine.exec(
-                `INSERT INTO run_faults (kind, job_id, error, first_at, last_at, count)
-                 VALUES (?, ?, ?, ?, ?, 1)
-                 ON CONFLICT (kind, job_id) DO UPDATE SET error = excluded.error,
-                   last_at = excluded.last_at, count = count + 1, resolved_at = NULL`,
-                kind,
-                job.jobId,
-                message.slice(0, 1000),
-                now,
-                now,
-              );
-              this.jobs.ensure("run_sweep", RUN_JOB.sweep, { runAt: now + this.policy.sweepMs });
-              this.#log.warn("run job exhausted its attempts", { kind, error: message });
-            });
+          if (job.lastAttempt) fault(job, message);
           throw error;
         }
       },
     };
   }
 
-  /**
-   * Writes `fn` only while the run exists and `job`'s slice still holds its
-   * claim: a slice that was taken over, or whose run was erased while it
-   * awaited, writes nothing.
-   */
+  /** A slice that was taken over, or whose run was erased while it awaited, writes nothing. */
   #current(job: Job, fn: () => void): void {
     this.#tx(() => {
       if (!this.#erased() && this.jobs.checkpoint(job, job.cursor ?? new Uint8Array())) fn();
@@ -2640,19 +2556,33 @@ export class RunDO extends MigratingDO {
       run_advance: {
         runSlice: async () => {
           const { more } = this.#tx(() => this.engine.step());
-          return more ? { done: false, cursor: null, endInvocation: true } : { done: true };
+          return more
+            ? { done: false, cursor: null, endInvocation: true, progress: true }
+            : { done: true };
         },
       },
       run_deadlines: {
         runSlice: async () => {
-          const next = this.#tx(() => {
+          const { next, applied } = this.#tx(() => {
             const expiry = this.#expireApproval();
             const due = this.engine.applyDeadlines();
-            return expiry === undefined || (due !== undefined && due < expiry) ? due : expiry;
+            const next =
+              expiry === undefined || (due.next !== undefined && due.next < expiry)
+                ? due.next
+                : expiry;
+            return { next, applied: due.applied };
           });
           return next === undefined
             ? { done: true }
-            : { done: false, cursor: null, runAfterMs: Math.max(0, next - this.context.now()) };
+            : {
+                done: false,
+                cursor: null,
+                runAfterMs: Math.max(0, next - this.context.now()),
+                progress: applied > 0,
+              };
+        },
+        exhausted: async () => {
+          this.jobs.ensure("run_deadlines", RUN_JOB.deadlines, { runAt: this.context.now() });
         },
       },
       run_checks: { runSlice: (job) => this.#tellRepository(job) },
@@ -2675,9 +2605,8 @@ export class RunDO extends MigratingDO {
   }
 
   /**
-   * Sends the repository the run's checks, then its state when that moved
-   * since it was last sent. Done once neither has anything left, looked at
-   * after the calls: what moves during them is sent by the next slice.
+   * Done once neither checks nor state has anything left, looked at after the calls: what moves
+   * during them is sent by the next slice.
    */
   async #tellRepository(
     job: Job,
@@ -2690,7 +2619,6 @@ export class RunDO extends MigratingDO {
       : { done: true };
   }
 
-  /** The run's report, when the repository has not taken its state from this instance. */
   #stateOwed(): RunReport | undefined {
     const report = this.runReport();
     return report && runStateSeq(report.attempt, report.phase, report.admitted) > this.#reported
@@ -2782,7 +2710,6 @@ export class RunDO extends MigratingDO {
         // The RPC stub's type of a union answer is not assignable to the union; it is the union.
         repo.reportRun(report, { earlier, jobs }) as unknown as ReturnType<RepoDO["reportRun"]>,
     );
-    // Retried: a transfer ends, and a deleted repository erases the run (`#marked`).
     if (!answer.ok) throw new Error(answer.code);
     // By the greatest: a slice taken over may be answered after the one that took over.
     this.#reported = Math.max(
@@ -2793,10 +2720,7 @@ export class RunDO extends MigratingDO {
     this.#takeRepository(answer);
   }
 
-  /**
-   * Sends the check outbox to the repository: at most one batch of starts
-   * and one of updates, each acknowledged only up to the revision it sent.
-   */
+  /** Each batch is acknowledged only up to the revision it sent. */
   async #flushChecks(
     job: Job,
   ): Promise<{ done: true } | { done: false; cursor: null; runAfterMs: number }> {
@@ -2942,15 +2866,13 @@ export class RunDO extends MigratingDO {
   }
 
   /**
-   * Writes the run's record into its repository again. Erasing the repository finds runs only
-   * by that record, and a restore of the repository from before the run started drops it, so
-   * every run checks weekly for as long as it exists. A deleted repository erases the run; any
-   * other refusal or failure is retried at the sweep's interval and never ends the job.
+   * Erasing the repository finds runs only by their record, and a restore from before the run
+   * started drops it, so the record is written again weekly while the run exists. A deleted
+   * repository erases the run; any other refusal or failure is retried and never ends the job.
    */
   async #reconcile(): Promise<{ done: true } | { done: false; cursor: null; runAfterMs: number }> {
     if (!this.engine.run()) return { done: true };
     if (this.#expired()) {
-      // Its retention ended: retired from here on, by a job of its own that never gives up.
       this.jobs.ensure("run_retire", RUN_JOB.retire);
       return { done: true };
     }
@@ -2960,22 +2882,18 @@ export class RunDO extends MigratingDO {
       return { done: true };
     }
     if (outcome !== "ok") return { done: false, cursor: null, runAfterMs: this.policy.sweepMs };
-    // Checked again at its expiry, when that comes before the next week's check.
     const expiresAt = this.#expiresAt();
     const untilExpiry = expiresAt === undefined ? Infinity : expiresAt - this.context.now();
     return {
       done: false,
       cursor: null,
-      // Past it already (the registration's await crossed it): at once, so the check retires it.
       runAfterMs: Math.max(0, Math.min(this.policy.reconcileMs, untilExpiry)),
     };
   }
 
   /**
-   * Writes the run's record and state into its repository, which also answers whether the
-   * repository is deleted: `gone` only then. Other calls refuse a repository still being generated
-   * from its template as not found too, so a run asks here before erasing itself over such a
-   * refusal.
+   * `gone` only for a deleted repository: other calls refuse one still being generated from its
+   * template as not found too, so a run asks here before erasing itself.
    */
   async #register(): Promise<"ok" | "gone" | "retry"> {
     const run = this.engine.run();
@@ -3006,13 +2924,12 @@ export class RunDO extends MigratingDO {
   }
 
   /**
-   * Retires the expired run: sends its check outbox (again when its report shows a restore of the
-   * repository), over as many slices as the repository answers, and reports its state once (best
-   * effort), so a required check is not left pending; asks the repository to forget it;
-   * then erases it. A failure is retried at the sweep's interval, the run
-   * kept and answered as no run, and never ends the job: once begun, the
-   * retirement holds whatever the retention becomes. Work still owed then
-   * is dropped, with a warning naming it.
+   * Sends the check outbox, best effort, before asking the repository to forget the run: only a
+   * flush after the state report that succeeds, changes what is owed and leaves checks owed earns
+   * another slice; otherwise the erasure discards the rest and warns which kinds of work were owed.
+   * A deleted repository lets the erasure go ahead; any other forget failure, and a failed erasure,
+   * is retried at the sweep's interval and never ends the job: once begun, the retirement holds
+   * whatever the retention becomes.
    */
   async #retire(
     job: Job,
@@ -3096,7 +3013,6 @@ export class RunDO extends MigratingDO {
       const owed = this.#owedNames();
       if (reportsOwed) owed.push("reports");
       await this.erase(run.repo_id);
-      // Counted once, when the run is gone: a retry before then may still deliver the work.
       if (owed.length > 0) {
         this.#log.warn("a run retired with work still owed", { owed });
         for (const kind of owed) this.context.metrics.count("ci.run_retired_owed", { owed: kind });
@@ -3111,7 +3027,6 @@ export class RunDO extends MigratingDO {
     return { done: true };
   }
 
-  /** Retries exhausted jobs while anything is owed; ends when nothing is. */
   #sweep(): { done: true } | { done: false; cursor: null; runAfterMs: number } {
     const faults = this.engine.rows<{ kind: JobKind; job_id: string }>(
       "SELECT kind, job_id FROM run_faults WHERE resolved_at IS NULL",
@@ -3122,7 +3037,6 @@ export class RunDO extends MigratingDO {
     return { done: true };
   }
 
-  /** Whether the run still owes work outside the object: checks unsent, scopes to give back, hooks behind. */
   #owed(): boolean {
     const run = this.engine.run();
     if (!run) return false;
@@ -3152,7 +3066,6 @@ export class RunDO extends MigratingDO {
     return this.#reservations.owed();
   }
 
-  /** What the run still owes outside the object, by name; nothing scheduled (unlike `#owed`). */
   #owedNames(): string[] {
     const run = this.engine.run();
     if (!run) return [];
@@ -3165,7 +3078,6 @@ export class RunDO extends MigratingDO {
     )
       owed.push("concurrency");
     if (run.task_end_acked < run.task_end_seq) owed.push("task_end");
-    // Any not settled, due now or later (`RunReservations.owed` counts only the due, and schedules).
     if (
       this.engine.rows("SELECT 1 FROM ci_reservations WHERE state <> 'settled' LIMIT 1").length > 0
     )
@@ -3187,10 +3099,8 @@ export class RunDO extends MigratingDO {
   }
 
   /**
-   * The handlers an alarm runs. Once the run retires, only its retirement
-   * acts: any other job's slice ends it at once (the erasure deletes it
-   * anyway), so none acts for a run its repository may have forgotten, such
-   * as a concurrency request replayed after the coordinator forgot the run.
+   * Once the run retires only its retirement acts: any other job ends at its next slice, so none
+   * acts for a run its repository may have forgotten.
    */
   #due(): Partial<Record<JobKind, JobHandler>> {
     const handlers = this.#handlers();
@@ -3228,7 +3138,6 @@ export class RunDO extends MigratingDO {
         if (handler && !this.#erased())
           await this.jobs.runJob(jobId, handler, this.memory, real() + ALARM_BUDGET_MS);
       }
-      // Erased: its log purge and prune now rather than once a late write would have landed.
       if (this.#erased()) {
         await this.jobs.runJob(
           RUN_JOB.logPurge,
@@ -3236,8 +3145,6 @@ export class RunDO extends MigratingDO {
           this.memory,
           real() + ALARM_BUDGET_MS,
         );
-        // One page a call: the clock moved ahead puts the deadline behind it after one slice.
-        // A failed page waits for the alarm, at the sweep's interval.
         for (let page = 0; page < 1000 && (page === 0 || this.#prunePageDue()); page++)
           await this.jobs.runJob(
             RUN_JOB.directoryPrune,

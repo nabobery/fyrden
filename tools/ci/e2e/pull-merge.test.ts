@@ -15,6 +15,7 @@ import {
   mcpClient,
   seededRepo,
   startForge,
+  uniqueHandle,
 } from "./forge.js";
 
 type Method = "merge" | "squash" | "rebase";
@@ -31,7 +32,7 @@ let baseWork = "";
 beforeAll(async () => {
   forge = await startForge("merge");
   maintainer = forge.admin;
-  contributor = await forge.user(`contrib${Date.now().toString(36)}`);
+  contributor = await forge.user(uniqueHandle("contrib"));
   maintainerGit = new Git(forge, maintainer);
   contributorGit = new Git(forge, contributor);
   baseWork = await seededRepo(forge, maintainer, maintainerGit, REPO, { "README.md": "base\n" });

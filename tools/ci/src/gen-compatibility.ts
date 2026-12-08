@@ -41,6 +41,10 @@ const GITHUB_SHARING =
   "https://docs.github.com/en/actions/how-tos/reuse-automations/share-across-private-repositories";
 const SAME_REPOSITORY_ACTION =
   "https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/find-and-customize-actions#adding-an-action-from-the-same-repository";
+const DOWNLOAD_ARTIFACT_V4_RUN_ID =
+  "https://github.com/actions/download-artifact/blob/d3f86a106a0bac45b974a628896c90dbdf5c8093/src/download-artifact.ts#L24";
+const DOWNLOAD_ARTIFACT_V8_RUN_ID =
+  "https://github.com/actions/download-artifact/blob/9000827ccba6bdab643e8b6fd33ac0654aef8333/src/download-artifact.ts#L24";
 
 const AREAS: readonly { readonly area: FeatureArea; readonly title: string }[] = [
   { area: "yaml", title: "YAML" },
@@ -161,7 +165,11 @@ export function generate(input: CompatibilityInput = DEFAULT_INPUT): string {
     "- The refusal covers references written in the workflow, not references inside the composite actions it uses: the runner reads those, and accepts its own forms there.",
     "- **Deployment environments** take a literal name only (an expression is refused when the workflow is read) and are bound per job, each matrix instance on its own. A job's environment is checked against its deployment branch and tag policy when a runner is to be given the job, whatever the job reads; a ref the policy does not allow fails the job before any runner sees it. A job never makes a deployment record, with or without `deployment: false`, and its `url` is shown nowhere. A pull request's job is checked as `refs/pull/<n>/head`, where GitHub checks the merge ref, which Fyrden does not have: it passes only a policy that lets every ref deploy. The environment's variables reach the job's steps over the repository's and the organization's, never the job's `if`, `runs-on`, matrix or concurrency, which are planned with the run's variables; the corpus case `environment` shows a name both have. Limits and the rest are in `docs/operations/limits.md`.",
     "- **The Actions cache** lives on each runner, in the runner's own cache server; there is no cache shared between runners yet. The corpus checks save and restore with `actions/cache` v6.1.0 and v4.3.0 on a runner with its cache on, and that a restore with the cache off restores nothing and does not fail (measured with both pinned runner versions, 2026-11-28). Operators turn the cache off on runners that take public or fork jobs (`docs/ci/runners.md`).",
-    "- **Artifacts** are not served yet: nothing in the forge answers `actions/upload-artifact` or `actions/download-artifact`.",
+    "- **Artifacts** are served to the stock `actions/upload-artifact` and `actions/download-artifact` on both pinned runner versions, with the runner's default `patch_actions`. Upload v4.6.2 with download v4.3.0, and upload v7.0.2 with download v8.0.2, each pinned by commit, carry a small file and 45 MiB of random bytes unchanged over `http` (measured: `tools/ci/runner/runner.test.ts`); other versions, and an `https` instance through the runner's proxy, are unverified. A job's actions see only its own run attempt's artifacts, through the job's runtime token: a re-run's jobs do not see the earlier attempt's (tested: `apps/api/test/ci.artifacts.access.test.ts`). Downloading another run's artifacts (`run-id` with `github-token`) does not work: both pinned download actions read `run-id` as a number ([v4.3.0](" +
+      DOWNLOAD_ARTIFACT_V4_RUN_ID +
+      "), [v8.0.2](" +
+      DOWNLOAD_ARTIFACT_V8_RUN_ID +
+      "), verified 2026-12-03), and a Fyrden run id is a 26-character string. With `patch_actions: false` on the runner, the v7.0.2 upload fails with `GHESNotSupportedError` (measured, same test). On Workers Free, uploads are refused until the operator sets `FYRDEN_CI_ARTIFACTS_ON_FREE` to `1`. `docs/ci/runners.md` (Artifacts) covers the runner setup and raw (`archive: false`) uploads; sizes, retention and Free's pools and storage are in `docs/operations/limits.md` (CI artifacts).",
     "",
   );
   return lines.join("\n");

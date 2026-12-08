@@ -5,7 +5,8 @@ import {
   extRemote,
   type ServerRepo,
 } from "../../testing/ext-transport/harness.js";
-import { commit, fsck, objectSet, Scratch, sourceRepo } from "./support.js";
+import { fsck } from "../../testing/git-oracle.js";
+import { commit, objectSet, Scratch, sourceRepo } from "./support.js";
 
 /*
  * The shared `ext::` test transport end to end: stock git pushes through

@@ -90,6 +90,86 @@ describe("fyrden push --chunked", () => {
     );
   });
 
+  const UPLOADS = "/api/repos/alice/proj/uploads";
+  it.each([
+    ["the session request", "POST", 307, "empty", [`POST ${UPLOADS}`]],
+    ["the session request", "POST", 301, "empty", [`POST ${UPLOADS}`]],
+    [
+      "a part's upload",
+      "PUT",
+      308,
+      "empty",
+      [`POST ${UPLOADS}`, "PUT /alice/proj.git/uploads/01JABCDEFGHJKMNPQRSTVWXYZ0/parts/1"],
+    ],
+    [
+      "a part's upload",
+      "PUT",
+      308,
+      "errored",
+      [`POST ${UPLOADS}`, "PUT /alice/proj.git/uploads/01JABCDEFGHJKMNPQRSTVWXYZ0/parts/1"],
+    ],
+  ] as const)(
+    "refuses a redirect of %s (%s %i, %s body) and sends nothing after it",
+    async (_, method, status, body, expected) => {
+      const { srv, d } = setup();
+      const sent: string[] = [];
+      let redirected = false;
+      const fetcher = (async (input: string | URL | Request, init?: RequestInit) => {
+        const request = new Request(input, init);
+        expect(init?.redirect).toBe("manual");
+        sent.push(`${request.method} ${new URL(request.url).pathname}`);
+        if (!redirected && request.method === method) {
+          redirected = true;
+          const stream =
+            body === "errored"
+              ? new ReadableStream({ start: (c) => c.error(new TypeError("terminated")) })
+              : null;
+          return new Response(stream, {
+            status,
+            headers: { Location: "https://elsewhere.test/take?token=tok" },
+          });
+        }
+        return srv.fetch(input, init);
+      }) as typeof fetch;
+      expect(await push(args(), { ...d, fetch: fetcher })).toBe(1);
+      expect(d.err.join("\n")).toMatch(
+        new RegExp(`https://fyrden\\.example answered ${status}.*https://elsewhere\\.test`),
+      );
+      expect(d.err.join("\n")).not.toContain("take");
+      expect(sent).toEqual(expected);
+    },
+  );
+
+  it("does not print the part upload's Basic credential from a redirect", async () => {
+    const { srv, d } = setup();
+    const basic = btoa("fyrden:tok");
+    const fetcher = (async (input: string | URL | Request, init?: RequestInit) =>
+      new Request(input, init).method === "PUT"
+        ? new Response(null, {
+            status: 308,
+            headers: { Location: `https://${basic}.elsewhere.test/` },
+          })
+        : srv.fetch(input, init)) as typeof fetch;
+    expect(await push(args(), { ...d, fetch: fetcher })).toBe(1);
+    expect(d.err.join("\n")).toMatch(/answered 308/);
+    expect(d.err.join("\n").toLowerCase()).not.toContain(basic.toLowerCase());
+  });
+
+  it("leaves out a Location that repeats the Basic credential when the token is part of it", async () => {
+    // The token "zg" is inside its own Basic payload, ZnlyZGVuOnpn, in any letter case.
+    const { srv, d } = setup({ password: "zg" });
+    const fetcher = (async (input: string | URL | Request, init?: RequestInit) =>
+      new Request(input, init).method === "PUT"
+        ? new Response(null, {
+            status: 308,
+            headers: { Location: `https://${btoa("fyrden:zg")}.elsewhere.test/` },
+          })
+        : srv.fetch(input, init)) as typeof fetch;
+    expect(await push(args(), { ...d, fetch: fetcher })).toBe(1);
+    expect(d.err.join("\n")).toMatch(/answered 308 redirecting to a Location/);
+    expect(d.err.join("\n")).not.toMatch(/vuonpn|elsewhere/i);
+  });
+
   it("takes the token from FYRDEN_TOKEN, the remote URL, or git's credential helper", async () => {
     const helper = setup({ password: "from-helper" });
     await push(args(), helper.d);
