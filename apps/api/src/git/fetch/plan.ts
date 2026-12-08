@@ -284,26 +284,42 @@ async function loadIdx(
   reservations: MemoryReservation[],
   tryOnly: boolean,
 ): Promise<PackIdx | undefined> {
+  const bound = idxBytesAtMost(row.objectCount, row.bytes ?? 0);
+  let reservation: MemoryReservation | undefined;
+  if (bound !== undefined) {
+    reservation = await reserveIndex(memory, bound, tryOnly);
+    if (!reservation) return undefined;
+    reservations.push(reservation);
+  }
+
   calls.r2++;
   git.context.metrics.count("r2.class_b", { bucket: "fyrden-git", op: "get_idx" });
   const object = await git.bucket.get(packObjectKey(row.networkId, row.packId, "idx"));
   if (!object) throw new Error(`the index of pack ${row.packId} is missing`);
-  const bytes = Math.max(1, object.size);
-  let reservation: MemoryReservation | undefined;
-  if (tryOnly) {
-    try {
-      // A speculative load stays charged through fallback. Keep it in the
-      // fetch's share so releasing its planning tables restores the pool.
-      reservation = memory.tryReserveWithinShare(bytes);
-    } catch (error) {
-      if (!(error instanceof RangeError)) throw error;
+  try {
+    if (!reservation) {
+      reservation = await reserveIndex(memory, Math.max(1, object.size), tryOnly);
+      if (!reservation) return undefined;
+      reservations.push(reservation);
     }
-    if (!reservation) return undefined;
-  } else {
-    reservation = await memory.reserve(bytes);
+    if (object.size > reservation.bytes)
+      throw new Error(`the index of pack ${row.packId} exceeds its recorded size bound`);
+    return PackIdx.parse(new Uint8Array(await object.arrayBuffer()));
+  } finally {
+    if (!object.bodyUsed) await object.body.cancel().catch(() => {});
   }
-  reservations.push(reservation);
-  return PackIdx.parse(new Uint8Array(await object.arrayBuffer()));
+}
+
+async function reserveIndex(memory: OperationMemory, bytes: number, tryOnly: boolean) {
+  if (!tryOnly) return memory.reserve(bytes);
+  try {
+    // A speculative load stays charged through fallback. Keep it in the
+    // fetch's share so releasing its planning tables restores the pool.
+    return memory.tryReserveWithinShare(bytes);
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error;
+    return undefined;
+  }
 }
 
 function countingStore(store: PackStore, calls: Counters): Pick<PackStore, "openRange"> {

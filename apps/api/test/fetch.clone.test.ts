@@ -4,9 +4,11 @@
 // R2 calls each request makes, on both plan modes.
 
 import { env } from "cloudflare:workers";
+import { createClockBlockCache } from "@fyrden/adapters-cloudflare";
 import { packObjectKey } from "@fyrden/adapters-cloudflare/git";
-import { fetchPlanMemoryBytes, parseFetchArgs } from "@fyrden/git-core";
+import { fetchPlanMemoryBytes, oidToHex, parseFetchArgs } from "@fyrden/git-core";
 import { beforeAll, describe, expect, inject, it } from "vitest";
+import { planFetchInRepo } from "../src/git/fetch/plan.js";
 import type { FetchFixtureRepo } from "./helpers/fetch-fixtures.js";
 import {
   countingBucket,
@@ -20,6 +22,7 @@ import {
 } from "./helpers/fetch-repo.js";
 import { basic, createRepo, ORIGIN, type TestRepo } from "./helpers/git-http.js";
 import { fromHex } from "./helpers/git-oracle.js";
+import { commit, object, packOf } from "./helpers/pack-build.js";
 import { principalWithToken } from "./helpers/principals.js";
 import { inRepo } from "./helpers/repo-git.js";
 
@@ -357,6 +360,121 @@ describe("fetch plans at once", () => {
     expect(new Set(shares.map((p) => p.value)).size).toBe(1);
     expect(shares.length).toBe(3);
     expect(shares[0]?.value).toBeGreaterThanOrEqual(fetchPlanMemoryBytes());
+  });
+
+  it.each(["declined", "oversized"] as const)(
+    "opens the speculative index only when fallback requires it (%s)",
+    async (admission) => {
+      const encoder = new TextEncoder();
+      const tree = await object("tree", new Uint8Array());
+      const root = await commit(tree.oid, [], 1, "root");
+      const fixture: FetchFixtureRepo = {
+        packs: await Promise.all(
+          [[root], [tree]].map(async (objects) =>
+            Buffer.from(await packOf(objects)).toString("hex"),
+          ),
+        ),
+        commits: [{ oid: oidToHex(root.oid), tree: oidToHex(tree.oid), parents: [], time: 1 }],
+        refs: [{ name: "refs/heads/main", oid: oidToHex(root.oid) }],
+        head: "refs/heads/main",
+        objects: [oidToHex(root.oid), oidToHex(tree.oid)].sort(),
+      };
+      const { repo, packIds } = await repoWith(fixture, { allReachable: false });
+      const args = parseFetchArgs(cloneArgs(fixture).map((line) => encoder.encode(line)));
+      const result = await inRepo(repo.stub, async (r) => {
+        const { git } = r;
+        const [packId] = packIds;
+        if (!packId) throw new Error("missing fixture pack");
+        const key = packObjectKey(git.networkId(), packId, "idx");
+        const bucket = git.bucket;
+        let opened = 0;
+        (git as { bucket: R2Bucket }).bucket = new Proxy(bucket, {
+          get(target, member) {
+            if (member === "get")
+              return (name: string) => {
+                if (name === key) opened++;
+                return target.get(name);
+              };
+            const value = Reflect.get(target, member);
+            return typeof value === "function" ? value.bind(target) : value;
+          },
+        });
+        const begin = git.memory.begin;
+        let attempts = 0;
+        git.memory.begin = async (bytes, options) => {
+          const memory = await begin(bytes, options);
+          memory.tryReserveWithinShare = () => {
+            attempts++;
+            if (admission === "oversized") throw new RangeError("index exceeds the pool");
+            return undefined;
+          };
+          return memory;
+        };
+        try {
+          const reply = await r.planFetch({
+            repoId: repo.id,
+            args,
+            plan: "paid",
+            holder: "plan",
+          });
+          return { pack: reply.ok && reply.pack, opened, attempts };
+        } finally {
+          git.memory.begin = begin;
+          (git as { bucket: R2Bucket }).bucket = bucket;
+        }
+      });
+      expect(result).toEqual({ pack: "regenerated", opened: 1, attempts: 1 });
+    },
+  );
+
+  it("cancels a required index with no recorded size when its memory reservation throws", async () => {
+    const { repo, packIds } = await repoWith(fixtures.single, { allReachable: false });
+    const encoder = new TextEncoder();
+    const args = parseFetchArgs(cloneArgs(fixtures.single).map((line) => encoder.encode(line)));
+    const result = await inRepo(repo.stub, async ({ git }) => {
+      const [packId] = packIds;
+      if (!packId) throw new Error("missing fixture pack");
+      git.context.storage.sql.exec(
+        "UPDATE packs SET object_count = NULL WHERE pack_id = ?",
+        packId,
+      );
+      const key = packObjectKey(git.networkId(), packId, "idx");
+      const bucket = git.bucket;
+      let index: R2ObjectBody | undefined;
+      (git as { bucket: R2Bucket }).bucket = new Proxy(bucket, {
+        get(target, member) {
+          if (member === "get")
+            return async (name: string) => {
+              const opened = await target.get(name);
+              if (opened && name === key) index = opened;
+              return opened;
+            };
+          const value = Reflect.get(target, member);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
+      const begin = git.memory.begin;
+      git.memory.begin = async (bytes, options) => {
+        const memory = await begin(bytes, options);
+        memory.reserve = async () => {
+          throw new RangeError("index exceeds the pool");
+        };
+        return memory;
+      };
+      try {
+        await expect(
+          planFetchInRepo(
+            { git, memoryBlocks: createClockBlockCache(), ownedAsGranted: () => true },
+            { repoId: repo.id, args, plan: "paid", holder: "plan" },
+          ),
+        ).rejects.toThrow("index exceeds the pool");
+        return index?.bodyUsed;
+      } finally {
+        git.memory.begin = begin;
+        (git as { bucket: R2Bucket }).bucket = bucket;
+      }
+    });
+    expect(result).toBe(true);
   });
 
   it("reserve a share that covers the live packs' indexes, which they read whole", async () => {
