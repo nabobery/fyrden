@@ -385,10 +385,10 @@ class Copies {
 
   /**
    * Finds each object's first copy as the reader looks it up, then its
-   * copies in the later packs up to the last first copy. Undefined when
-   * the tables do not fit (see `Tables`) or the extra-copy lookup budget runs out.
-   * Returns only the first locations if a complete selection needs more than
-   * one range of memory to retain its headers.
+   * copies in the later packs up to the last first copy. Returns undefined
+   * if the first-copy search cannot reserve memory for its table or indexes.
+   * Returns only the first locations if optional lookup or table reservations
+   * run out, or a complete selection needs more than one range of memory.
    */
   static async locate(
     objects: OidTable,
@@ -433,13 +433,7 @@ class Copies {
         if (!found) missing.push(oid);
       }
       if (missing.length > 0) throw new MissingObjectError(missing);
-      const complete = n === packs.reduce((sum, pack) => sum + (pack.idx.count ?? Infinity), 0);
-      const skipHeaders = complete && n <= MAX_DELTA_DEPTH + 1 && !options.externalBases?.size;
-      if (
-        complete &&
-        !skipHeaders &&
-        packs.reduce((sum, pack) => sum + pack.bytes, 0) > options.rangeBytes
-      ) {
+      const onlyFirstCopies = () => {
         tables.release();
         const byPack: Located[][] = packs.map(() => []);
         for (let i = 0; i < n; i++) {
@@ -450,6 +444,15 @@ class Copies {
           });
         }
         return byPack;
+      };
+      const complete = n === packs.reduce((sum, pack) => sum + (pack.idx.count ?? Infinity), 0);
+      const skipHeaders = complete && n <= MAX_DELTA_DEPTH + 1 && !options.externalBases?.size;
+      if (
+        complete &&
+        !skipHeaders &&
+        packs.reduce((sum, pack) => sum + pack.bytes, 0) > options.rangeBytes
+      ) {
+        return onlyFirstCopies();
       }
       const extras = new Extras();
       if (!complete) {
@@ -460,20 +463,20 @@ class Copies {
             if (!searched.has(p)) continue;
             const pack = packs[p] as ViewPack;
             if (pack.summary && !pack.summary.mayContain(oid)) continue;
-            if (lookupsLeft === 0) return giveUp();
+            if (lookupsLeft === 0) return onlyFirstCopies();
             lookupsLeft--;
             const hit = await pack.idx.lookup(oid);
             if (!hit) continue;
             const crc32 = await pack.idx.crc32At(hit.position);
-            if (!extras.push(tables, i, p, hit.offset, crc32)) return giveUp();
+            if (!extras.push(tables, i, p, hit.offset, crc32)) return onlyFirstCopies();
           }
         }
       }
       const count = n + extras.count;
-      if (!tables.take(count * ORDER_BYTES + 2 * (packs.length + 1) * 4)) return giveUp();
+      if (!tables.take(count * ORDER_BYTES + 2 * (packs.length + 1) * 4)) return onlyFirstCopies();
       if (!skipHeaders) {
-        if (!tables.take(count * KIND_BYTES)) return giveUp();
-        if (!tables.take(count * SIZE_BYTES + n * PLANNING_BYTES, true)) return giveUp();
+        if (!tables.take(count * KIND_BYTES)) return onlyFirstCopies();
+        if (!tables.take(count * SIZE_BYTES + n * PLANNING_BYTES, true)) return onlyFirstCopies();
       }
       return new Copies(first, extras, packs.length, complete, skipHeaders, tables);
     } catch (error) {

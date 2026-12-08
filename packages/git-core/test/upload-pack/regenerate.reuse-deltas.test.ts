@@ -3,7 +3,7 @@ import { PACK_HEADER_BYTES } from "../../src/pack/entry-header.js";
 import type { Zlib } from "../../src/ports/zlib.js";
 import { createMemoryBudget } from "../../testing/fakes/memory-budget.js";
 import { createGitSandbox, type GitSandbox } from "../../testing/git-cli.js";
-import { gitIndexPack, gitObjectSet, hex } from "../../testing/git-oracle.js";
+import { gitIndexPack, gitObjectSet } from "../../testing/git-oracle.js";
 import { gitPackRows } from "../pack/git-oracle.js";
 import { buildPack, gitOid, makeDelta, type PackEntrySpec, text } from "../pack/pack-builder.js";
 import { parseBytes } from "../pack/parse-helpers.js";
@@ -169,25 +169,25 @@ describe("regenerated packs reuse stored deltas", () => {
     expect([...idxRead].sort((a, b) => a - b)).toEqual([0, 1]);
   });
 
-  it("limits extra-copy index lookups when every speculative lookup misses", async () => {
+  it("reuses first-copy locations after the extra-copy lookup cap", async () => {
     const recent = Array.from({ length: 2048 }, (_, i) => text(`recent ${i}\n`));
-    const older = Array.from({ length: 33 }, (_, i) => text(`older ${i}\n`));
-    const oldest = older[older.length - 1] as Uint8Array;
-    const sent = [...recent, oldest].map(oidOf);
-    const oldestOid = oidOf(oldest);
-    let misses = 0;
-    const run = await regenerate(
-      [pack(recent.map(blob)), ...older.map((data) => pack([blob(data)]))],
-      lookupOf([...recent, ...older]),
-      sent,
-      {
-        onIndexLookup(p, oid) {
-          if (p > 0 && hex(oid) !== oldestOid) misses++;
-        },
+    const middle = Array.from({ length: 69 }, (_, i) => text(`unselected ${i}\n`));
+    const oldest = Array.from({ length: 1000 }, (_, i) => text(`oldest ${i}\n`));
+    const sent = [...recent, ...oldest].map(oidOf);
+    const packs = [
+      pack(recent.map(blob)),
+      ...middle.map((data) => pack([blob(data)])),
+      pack(oldest.map(blob)),
+    ];
+    let lookups = 0;
+    const run = await regenerate(packs, lookupOf([...recent, ...middle, ...oldest]), sent, {
+      onIndexLookup() {
+        lookups++;
       },
-    );
+    });
 
-    expect(misses).toBe(65_536);
+    const firstCopyLookups = recent.length + oldest.length * packs.length;
+    expect(lookups).toBe(firstCopyLookups + 65_536);
     expect((await order(run.bytes)).map((entry) => entry.oid)).toEqual(sent);
   });
 

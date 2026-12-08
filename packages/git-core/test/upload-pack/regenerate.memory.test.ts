@@ -270,6 +270,41 @@ describe("a regenerated pack's memory", () => {
     expect(refused.held()).toBe(0);
   });
 
+  it.each([
+    { stage: "collecting extra copies", duplicate: true },
+    { stage: "allocating planning tables", duplicate: false },
+  ])("reuses first-copy locations when memory runs out while $stage", async ({ duplicate }) => {
+    const recent = text("recent");
+    const older = text("older");
+    const extra = duplicate ? recent : text("unselected");
+    const packs = [buildPack([blob(recent)]).bytes, buildPack([blob(older), blob(extra)]).bytes];
+    const lookup = lookupOf([recent, older, extra]);
+    const send = [recent, older].map(oidOf);
+    const limit = 4 * 1024 * 1024;
+    const first = await regenerate(packs, lookup, send, {
+      memory: strict(limit, { tables: false }).budget,
+    });
+    const memory = strict(limit);
+    const firstCopyLookups = 3;
+    let lookups = 0;
+    const run = await regenerate(packs, lookup, send, {
+      memory: {
+        ...memory.budget,
+        tryReserve(bytes) {
+          if (lookups > firstCopyLookups) return undefined;
+          return memory.budget.tryReserve(bytes);
+        },
+      },
+      onIndexLookup() {
+        lookups++;
+      },
+    });
+
+    expect(lookups).toBe(firstCopyLookups + 1);
+    expect(run.bytes).toEqual(first.bytes);
+    expect(memory.held()).toBe(0);
+  });
+
   for (const tables of [true, false]) {
     it(`returns every reservation when writing fails (${tables ? "copies chosen" : "first copies"})`, async () => {
       const memory = strict(512 * 1024 * 1024, { tables });
