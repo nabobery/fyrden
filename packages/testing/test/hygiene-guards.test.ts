@@ -305,7 +305,8 @@ function isPathCallArgument(node: Node): boolean {
 }
 
 function wranglerConfigOffsets({ ast, text, offset }: ParsedSource): number[] {
-  if (!text.includes("wrangler.")) return [];
+  // Not "wrangler.": a template may escape the dot as \x2e or \u{2e}.
+  if (!text.includes("wrangler")) return [];
   const hits = new Set<number>();
   const hit = (node: Node) => hits.add(skipTrivia(text, Math.max(0, node.pos - offset)));
   const visit = (node: Node): void => {
@@ -835,6 +836,9 @@ describe("hygiene detectors", () => {
       ['join(repoRoot, "apps/api", `wrangler.e2e-%{id}.jsonc`, subdir, "");', 1],
       ['join(repoRoot, "apps/api", `wrangler.e2e-%{id}.jsonc`, subdir, "..");', 1],
       ['join(repoRoot, "apps/api", `wrangler.e2e-%{id}.jsonc`, subdir, "/");', 1],
+      ["join(repoRoot, `apps/api/wrangler\\x2ee2e-%{id}.jsonc`);", 1],
+      ["join(repoRoot, `apps/api/wrangler\\u{2E}e2e-%{id}.jsonc`);", 1],
+      ["join(repoRoot, `apps/api/wrangler\\\n.e2e-%{id}.jsonc`);", 1],
     ] as const) {
       expect(count(inTreeWranglerConfig, text), text).toBe(hits);
     }

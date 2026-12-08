@@ -303,6 +303,13 @@ function crossPackageReads(source: ParsedSource, pkgDir: string): CrossPackageRe
   return [...found.values()].sort((a, b) => a.target.localeCompare(b.target));
 }
 
+/** Each dot of `..` raw or escaped as `literalText` decodes it, possibly split by a line continuation. */
+const PARENT_DIRECTORY_SPELLING = /\.\.|\\(?:\.|x2[eE]|u002[eE]|u\{0*2[eE]\}|\r|\n|\u2028|\u2029)/;
+
+function mayNameParentDirectory(text: string): boolean {
+  return PARENT_DIRECTORY_SPELLING.test(text);
+}
+
 const parser = createSourceParser();
 afterAll(() => parser.close());
 
@@ -631,6 +638,28 @@ describe("findCrossPackageReads", () => {
     ).toEqual(["AGENTS.md", "docs/testing.md", "SECURITY.md"]);
   });
 
+  it("admits every spelling of .. that the evaluator decodes to the repository scan", () => {
+    for (const text of [
+      "../x",
+      "\\x2e\\x2E/",
+      "\\u002e\\u002E/",
+      "\\u{2e}\\u{002E}/",
+      "\\.\\./",
+      ".\\\n./",
+      ".\\\r\n./",
+    ]) {
+      expect(mayNameParentDirectory(text), text).toBe(true);
+    }
+    expect(mayNameParentDirectory('import { x } from "./x.js";\nconst y = 1.5;')).toBe(false);
+    expect(
+      findCrossPackageReads(
+        "new URL(`\\x2e\\x2e/\\u002e\\u{2E}/\\.\\./AGENTS.md`, import.meta.url);",
+        "tools/ci/test/synthetic.test.ts",
+        "tools/ci",
+      ).map(({ target }) => target),
+    ).toEqual(["AGENTS.md"]);
+  });
+
   it("ignores in-package reads, comments, and string-literal import examples inside writeFile", () => {
     const snippet = [
       '// resolve(root, "apps/api/wrangler.jsonc")',
@@ -679,7 +708,7 @@ describe("Turbo task inputs cover every cross-package test read", () => {
       const sources = walkFiles(testDir).flatMap((file) => {
         const path = repoRelative(file);
         const text = readFileSync(file, "utf8");
-        return path && text.includes("..") ? [{ path, text }] : [];
+        return path && mayNameParentDirectory(text) ? [{ path, text }] : [];
       });
       const reads = parser.parse(sources).flatMap((source) => crossPackageReads(source, directory));
       for (const gap of missingInputs(reads, inputs)) {
