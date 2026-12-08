@@ -324,28 +324,29 @@ function wranglerConfigOffsets({ ast, text, offset }: ParsedSource): number[] {
       }));
       const lastAbsolute =
         callee === "resolve" ? args.findLastIndex(({ path }) => path?.startsWith("/")) : -1;
-      let run: { readonly expression: Node; readonly path: string }[] = [];
-      let afterUnknown = false;
-      const testRun = () => {
-        const template = run.find(({ expression }) => isTemplateExpression(expression));
-        if (template) {
-          const segments = run.map(({ path }) => path).filter((part) => part !== "");
-          let belowUnknownBase = posix.normalize(segments.join("/")).replace(/^(?:\.\.\/)+/, "");
-          // Below an unknown base, join keeps a leading slash relative; resolve
-          // drops trailing separators (https://nodejs.org/api/path.html).
-          if (afterUnknown) belowUnknownBase = belowUnknownBase.replace(/^\/+/, "");
-          if (callee === "resolve") belowUnknownBase = belowUnknownBase.replace(/\/+$/, "");
-          if (GENERATED_WRANGLER_CONFIG_IN_TREE.test(belowUnknownBase)) hit(template.expression);
-        }
-        run = [];
-      };
+      const runs: { readonly expression: Node; readonly path: string }[][] = [[]];
       for (const { expression, path } of args.slice(Math.max(0, lastAbsolute))) {
-        if (path === null) {
-          testRun();
-          afterUnknown = true;
-        } else run.push({ expression, path });
+        if (path === null) runs.push([]);
+        else runs.at(-1)?.push({ expression, path });
       }
-      testRun();
+      const belowUnknownBase = (k: number): string => {
+        const segments = (runs[k] ?? []).map(({ path }) => path).filter((part) => part !== "");
+        const tail = posix.normalize(segments.join("/")).replace(/^(?:\.\.\/)+/, "");
+        // Below an unknown base, join keeps a leading slash relative; resolve
+        // drops trailing separators (https://nodejs.org/api/path.html).
+        const relative = k > 0 ? tail.replace(/^\/+/, "") : tail;
+        return callee === "resolve" ? relative.replace(/\/+$/, "") : relative;
+      };
+      // A known final file name rules out every earlier run; an unknown or
+      // `..`-only end leaves each run a candidate.
+      const last = runs.length - 1;
+      const named = !["", ".", ".."].includes(posix.basename(belowUnknownBase(last)));
+      for (const k of named ? [last] : runs.keys()) {
+        const template = runs[k]?.find(({ expression }) => isTemplateExpression(expression));
+        if (template && GENERATED_WRANGLER_CONFIG_IN_TREE.test(belowUnknownBase(k))) {
+          hit(template.expression);
+        }
+      }
     }
     node.forEachChild(visit);
   };
@@ -828,6 +829,12 @@ describe("hygiene detectors", () => {
       ["join(repoRoot, `/apps/api/wrangler.e2e-%{id}.jsonc`);", 1],
       ['join("/apps/api", `wrangler.e2e-%{id}.jsonc`);', 0],
       ['resolve(repoRoot, "/apps/api", `wrangler.e2e-%{id}.jsonc`);', 0],
+      ['join(repoRoot, "apps/api", `wrangler.e2e-%{id}.jsonc`, subdir, "config.json");', 0],
+      ['resolve(repoRoot, "apps/api", `wrangler.e2e-%{id}.jsonc`, subdir, "config.json");', 0],
+      ['join(repoRoot, "apps/api", `wrangler.e2e-%{id}.jsonc`, subdir);', 1],
+      ['join(repoRoot, "apps/api", `wrangler.e2e-%{id}.jsonc`, subdir, "");', 1],
+      ['join(repoRoot, "apps/api", `wrangler.e2e-%{id}.jsonc`, subdir, "..");', 1],
+      ['join(repoRoot, "apps/api", `wrangler.e2e-%{id}.jsonc`, subdir, "/");', 1],
     ] as const) {
       expect(count(inTreeWranglerConfig, text), text).toBe(hits);
     }
