@@ -8,25 +8,29 @@ let counter = 0;
 /**
  * What git says about a pack: `git index-pack` indexes it (with
  * `--fix-thin` when `fixThin`, inside the sandbox repo that holds the
- * bases), then `git verify-pack -v` and `git show-index` describe each entry.
+ * bases, and `--strict` when `strict`), then `git verify-pack -v` and `git show-index` describe each entry.
  * Returns undefined when index-pack rejects the pack.
  */
 export async function gitPackRows(
   sandbox: GitSandbox,
   pack: Uint8Array,
-  options: { fixThin?: boolean } = {},
+  options: { fixThin?: boolean; strict?: boolean } = {},
 ): Promise<{ rows: EntryRow[]; packBytes: Uint8Array } | undefined> {
   const name = join(sandbox.dir, `.git/oracle-${process.pid}-${counter++}`);
   const packPath = `${name}.pack`;
   const idxPath = `${name}.idx`;
+  const flags = options.strict ? ["--strict"] : [];
   try {
     if (options.fixThin) {
-      await sandbox.git(["index-pack", "--stdin", "--fix-thin", "-o", idxPath, packPath], {
-        input: pack,
-      });
+      await sandbox.git(
+        ["index-pack", ...flags, "--stdin", "--fix-thin", "-o", idxPath, packPath],
+        {
+          input: pack,
+        },
+      );
     } else {
       await writeFile(packPath, pack);
-      await sandbox.git(["index-pack", "-o", idxPath, packPath]);
+      await sandbox.git(["index-pack", ...flags, "-o", idxPath, packPath]);
     }
   } catch {
     return undefined;

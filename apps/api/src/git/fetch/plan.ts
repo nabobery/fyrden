@@ -317,8 +317,8 @@ async function reserveIndex(memory: OperationMemory, bytes: number, tryOnly: boo
     // fetch's share so releasing its planning tables restores the pool.
     return memory.tryReserveWithinShare(bytes);
   } catch (error) {
-    if (!(error instanceof RangeError)) throw error;
-    return undefined;
+    if (error instanceof RangeError && Number.isSafeInteger(bytes) && bytes > 0) return undefined;
+    throw error;
   }
 }
 

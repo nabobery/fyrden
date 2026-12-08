@@ -44,20 +44,16 @@ import type { RepoView, ViewPack } from "../reader/view.js";
  * packs oldest first. A delta whose base is written later is copied as a
  * REF_DELTA, which git resolves when the base arrives.
  *
- * When every stored entry is selected and no object is stored twice,
- * the stored delta bases are all selected. There is no header pass and
- * the chains are as deep as stored (up to git's limit).
+ * A complete clone can skip the header pass when its object count bounds
+ * every chain within the reader's limit. Larger clones check their chains
+ * before writing so they can fall back to the first copies when those fit.
  *
- * Only git reads the pack, so chains may be as long as git's limit
- * (`GIT_MAX_DELTA_DEPTH`). A chain that would pass the object reader's
- * limit (`MAX_DELTA_DEPTH`) is cut where that costs nothing but bytes: a
- * chain whose root is within the limit is measured from it (a copy below
- * may have been switched since its depth was recorded); otherwise the
- * nearest of its last `MAX_DELTA_DEPTH` objects with another copy that
- * keeps the chain within the limit (a whole copy, or a shallower delta) is
- * sent from its smallest such copy. If a chain still passes the reader's
- * limit and the first copies stay within it, use the first copies. A loop
- * among the chosen deltas is broken with a whole copy when possible.
+ * Git accepts chains up to `GIT_MAX_DELTA_DEPTH`. Fyrden's reader and
+ * import parser use `MAX_DELTA_DEPTH`. To stay within that limit, the
+ * planner can switch an object in the chain to a whole copy or to a
+ * shallower delta. If a chain still exceeds the limit and the first copies
+ * fit, the planner uses those. A loop among chosen deltas is broken with
+ * a whole copy when possible.
  *
  * With `externalBases` (the client sent `thin-pack`), a delta whose base
  * is not sent but is one of those objects is copied as a REF_DELTA against
@@ -74,7 +70,7 @@ export interface RegenerateOptions {
   readonly zlib: Zlib;
   readonly memory: MemoryBudget;
   /** Rebuilds deltas that cannot be copied. */
-  readonly reader: Pick<ObjectReader, "checkDeltaDepth" | "readObject">;
+  readonly reader: Pick<ObjectReader, "tryCheckDeltaDepth" | "readObject">;
   readonly stats: ReadStats;
   /** Write copied deltas as OFS_DELTA (the client sent `ofs-delta`). */
   readonly ofsDelta: boolean;
@@ -120,10 +116,10 @@ async function tryWriteChosenCopies(
     const heldBase = options.externalBases
       ? heldBaseFinder(options.externalBases, options.view)
       : undefined;
-    if (!copies.complete) {
+    if (!copies.skipHeaders) {
       await readHeaders(copies, objects, options, heldBase);
       copies.choose();
-      if (!(await copies.settleChains((i) => options.reader.checkDeltaDepth(objects.oidAt(i)))))
+      if (!(await copies.settleChains((i) => options.reader.tryCheckDeltaDepth(objects.oidAt(i)))))
         return undefined;
     }
     copies.endPlanning();
@@ -309,14 +305,13 @@ interface Planning {
  */
 class Copies {
   readonly count: number;
-  /** Every stored entry is selected, with no extra copies or external bases. */
-  readonly complete: boolean;
+  readonly skipHeaders: boolean;
   /** Copies in pack and offset order: pack `p`'s are `order[packStart[p]]` to `order[packStart[p + 1] - 1]`. */
   readonly order: Uint32Array;
   readonly packStart: Uint32Array;
   /** Per object: its entry in the pack written, or `NONE`. */
   readonly written: Uint32Array;
-  /** Per copy, unless `complete`: kind (and the bits above) and base object. */
+  /** Per copy, unless `skipHeaders`: kind (and the bits above) and base object. */
   readonly kind: Uint8Array;
   readonly base: Uint32Array;
   readonly #objects: number;
@@ -331,7 +326,7 @@ class Copies {
     first: { pack: Uint32Array; offset: Float64Array; crc32: Uint32Array; written: Uint32Array },
     extras: Extras,
     packs: number,
-    complete: boolean,
+    skipHeaders: boolean,
     tables: Tables,
   ) {
     this.#objects = first.pack.length;
@@ -342,7 +337,7 @@ class Copies {
     this.#tables = tables;
     this.written = first.written;
     this.count = this.#objects + extras.count;
-    this.complete = complete;
+    this.skipHeaders = skipHeaders;
     const count = this.count;
     this.packStart = new Uint32Array(packs + 1);
     for (let c = 0; c < count; c++) {
@@ -364,9 +359,9 @@ class Copies {
         .subarray(this.packStart[p], this.packStart[p + 1])
         .sort((a, b) => this.offsetOf(a) - this.offsetOf(b));
     }
-    this.kind = new Uint8Array(complete ? 0 : count);
-    this.base = new Uint32Array(complete ? 0 : count).fill(NONE);
-    if (!complete) {
+    this.kind = new Uint8Array(skipHeaders ? 0 : count);
+    this.base = new Uint32Array(skipHeaders ? 0 : count).fill(NONE);
+    if (!skipHeaders) {
       const objects = this.#objects;
       this.#planning = {
         size: new Uint32Array(count),
@@ -436,16 +431,17 @@ class Copies {
         }
       }
       const count = n + extras.count;
-      const complete =
+      const skipHeaders =
+        n <= MAX_DELTA_DEPTH + 1 &&
         extras.count === 0 &&
         !options.externalBases?.size &&
         n === packs.reduce((sum, pack) => sum + (pack.idx.count ?? Infinity), 0);
       if (!tables.take(count * ORDER_BYTES + 2 * (packs.length + 1) * 4)) return giveUp();
-      if (!complete) {
+      if (!skipHeaders) {
         if (!tables.take(count * KIND_BYTES)) return giveUp();
         if (!tables.take(count * SIZE_BYTES + n * PLANNING_BYTES, true)) return giveUp();
       }
-      return new Copies(first, extras, packs.length, complete, tables);
+      return new Copies(first, extras, packs.length, skipHeaders, tables);
     } catch (error) {
       tables.release();
       throw error;
@@ -469,7 +465,7 @@ class Copies {
   }
 
   isSent(c: number): boolean {
-    return this.complete || ((this.kind[c] as number) & CHOSEN) !== 0;
+    return this.skipHeaders || ((this.kind[c] as number) & CHOSEN) !== 0;
   }
 
   /** The selected object stored at `offset` of pack `p` (any of its copies), or -1. */
@@ -536,11 +532,12 @@ class Copies {
 
   /**
    * Breaks cycles and shortens chains where a shallower stored copy allows.
-   * Returns false if the chosen copies require rebuilding, or if the
-   * first-copy writer can produce a pack within the reader's depth limit
-   * and the chosen copies cannot.
+   * Declines plans that require rebuilding. If only the chosen copies exceed
+   * the depth limit, the planner keeps them when a first-copy rebuild would
+   * also exceed the limit. An unavailable index leaves that check inconclusive
+   * and the first-copy writer retries with the planner's reservations released.
    */
-  async settleChains(checkDepth: (object: number) => Promise<void>): Promise<boolean> {
+  async settleChains(checkDepth: (object: number) => Promise<boolean>): Promise<boolean> {
     const { depth, flags } = this.#plan();
     const path: number[] = [];
     let deep = false;
@@ -581,7 +578,7 @@ class Copies {
         const c = this.order[k] as number;
         if (c >= this.#objects) continue;
         const kind = this.kind[c] as number;
-        if (kind === DELTA || kind === LOST) await checkDepth(c);
+        if ((kind === DELTA || kind === LOST) && !(await checkDepth(c))) return false;
       }
     } catch (error) {
       if (error instanceof PackError && error.code === "delta-too-deep") return true;
@@ -632,7 +629,7 @@ class Copies {
   // or whose base is written after it (or every delta without OFS_DELTA).
   // Without the header pass the kinds are unknown, so every object counts.
   #refDeltas(ofsDelta: boolean): number {
-    if (this.complete) return this.#objects;
+    if (this.skipHeaders) return this.#objects;
     let count = 0;
     for (let p = this.packStart.length - 2; p >= 0; p--) {
       for (let k = this.packStart[p] as number; k < (this.packStart[p + 1] as number); k++) {
@@ -703,6 +700,7 @@ class Copies {
   // object below it has a depth, which may be more than its chain's own
   // since a copy below it was switched. Returns `e`'s depth.
   #shorten(e: number, d: number): number {
+    if (this.#extras.count === 0 && d <= GIT_MAX_DELTA_DEPTH) return d;
     const { depth, flags } = this.#plan();
     const chain = [e];
     let x = this.#baseOf(e);
@@ -859,7 +857,7 @@ async function emit(
         options.stats,
       );
       const raw = await readRawEntry(sequential, pack, offset, options.zlib);
-      const entry = copies.complete
+      const entry = copies.skipHeaders
         ? await classify(copies, objects, p, raw.header, undefined)
         : { kind: (copies.kind[c] as number) & KIND, base: copies.base[c] as number };
       const copy = { oid, bytes: raw.bytes, offset, crc32: copies.crc32Of(c) };

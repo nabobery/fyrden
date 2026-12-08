@@ -39,6 +39,7 @@ const CHAIN_READ_BYTES = 256 * 1024;
  * together to share one lookup, without growing with a long walk.
  */
 const RECENT_LOCATIONS = 4096;
+const INDEX_UNAVAILABLE = Symbol("index unavailable");
 
 export interface ReaderLimits {
   /** Largest object or delta result, as the parser caps it (32 MiB). */
@@ -249,24 +250,32 @@ export class ObjectReader {
     if (everyPack) for (const oid of pending) this.#located.set(oidHex(oid), undefined);
   }
 
-  /** Checks the stored chain against the depth limit without inflating objects or relying on cached bases. */
-  async checkDeltaDepth(oid: Uint8Array): Promise<void> {
+  /**
+   * Checks the stored chain without inflating objects or relying on cached bases.
+   * Returns false when an index cannot be loaded without waiting for memory.
+   */
+  async tryCheckDeltaDepth(oid: Uint8Array): Promise<boolean> {
     this.#checkOpen();
     this.#work?.charge("lookup", READER_LOOKUP_WORK);
-    const at = await this.#locate(oid);
-    if (!at) throw new MissingObjectError([oidFromBytes(oid)]);
     const { maxDeltaDepth, maxObjectBytes } = this.#limits;
-    let current = at;
-    for (let depth = 0; ; depth++) {
-      const { header } = await readEntryHeader(
-        this.#blocks.read,
-        this.#pack(current),
-        current.offset,
-        maxObjectBytes,
-      );
-      if (isObjectType(header.kind)) return;
-      if (depth >= maxDeltaDepth) throw tooDeep(this.#limits, at.offset);
-      current = await this.#baseOf(current, header);
+    try {
+      const at = await this.#locate(oid, undefined, true);
+      if (!at) throw new MissingObjectError([oidFromBytes(oid)]);
+      let current = at;
+      for (let depth = 0; ; depth++) {
+        const { header } = await readEntryHeader(
+          this.#blocks.read,
+          this.#pack(current),
+          current.offset,
+          maxObjectBytes,
+        );
+        if (isObjectType(header.kind)) return true;
+        if (depth >= maxDeltaDepth) throw tooDeep(this.#limits, at.offset);
+        current = await this.#baseOf(current, header, true);
+      }
+    } catch (error) {
+      if (error === INDEX_UNAVAILABLE) return false;
+      throw error;
     }
   }
 
@@ -510,10 +519,10 @@ export class ObjectReader {
   }
 
   /** Where a delta's base is: in the same pack (OFS), or by oid (REF, see `#locate`). */
-  async #baseOf(at: Location, header: EntryHeader): Promise<Location> {
+  async #baseOf(at: Location, header: EntryHeader, tryOnly = false): Promise<Location> {
     if (header.kind === "ofs-delta") return { pack: at.pack, offset: header.baseOffset };
     if (header.kind !== "ref-delta") throw new Error("not a delta");
-    const found = await this.#locate(header.baseOid, at.pack);
+    const found = await this.#locate(header.baseOid, at.pack, tryOnly);
     if (found === undefined) {
       throw new PackError(
         "missing-base",
@@ -530,7 +539,7 @@ export class ObjectReader {
    * looked for in the delta's own pack unit. Remembered for the reader's
    * later lookups of the same oid.
    */
-  async #locate(oid: Uint8Array, prefer?: number): Promise<Location | undefined> {
+  async #locate(oid: Uint8Array, prefer?: number, tryOnly = false): Promise<Location | undefined> {
     if (oid.length !== OID_BYTES) throw new RangeError(`an oid has ${OID_BYTES} bytes`);
     const { packs } = this.#view;
     const hex = oidHex(oid);
@@ -543,7 +552,7 @@ export class ObjectReader {
       if (this.#recentInUnit.has(key)) found = this.#recentInUnit.get(key);
       else {
         for (let k = 0; k < unit.length && !found; k++) {
-          found = await this.#lookupIn(unit[k] as number, oid);
+          found = await this.#lookupIn(unit[k] as number, oid, tryOnly);
         }
         remember(this.#recentInUnit, key, found);
       }
@@ -553,16 +562,17 @@ export class ObjectReader {
     if (this.#recent.has(hex)) return this.#recent.get(hex);
     let found: Location | undefined;
     for (let index = 0; index < packs.length && !found; index++) {
-      if (!unit.includes(index)) found = await this.#lookupIn(index, oid);
+      if (!unit.includes(index)) found = await this.#lookupIn(index, oid, tryOnly);
     }
     // A header read then a body read (or `has` then a read) look the object up once.
     remember(this.#recent, hex, found);
     return found;
   }
 
-  async #lookupIn(index: number, oid: Uint8Array): Promise<Location | undefined> {
+  async #lookupIn(index: number, oid: Uint8Array, tryOnly: boolean): Promise<Location | undefined> {
     const pack = this.#view.packs[index];
     if (pack === undefined || (pack.summary && !pack.summary.mayContain(oid))) return undefined;
+    if (tryOnly && pack.idx.tryLoad && !(await pack.idx.tryLoad())) throw INDEX_UNAVAILABLE;
     const found = await pack.idx.lookup(oid);
     return found && { pack: index, offset: found.offset };
   }

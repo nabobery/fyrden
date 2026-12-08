@@ -55,6 +55,20 @@ async function repoWith(fixture: FetchFixtureRepo, options?: { allReachable?: bo
   return { repo, packIds };
 }
 
+async function separateCommitAndTree(): Promise<FetchFixtureRepo> {
+  const tree = await object("tree", new Uint8Array());
+  const root = await commit(tree.oid, [], 1, "root");
+  return {
+    packs: await Promise.all(
+      [[root], [tree]].map(async (objects) => Buffer.from(await packOf(objects)).toString("hex")),
+    ),
+    commits: [{ oid: oidToHex(root.oid), tree: oidToHex(tree.oid), parents: [], time: 1 }],
+    refs: [{ name: "refs/heads/main", oid: oidToHex(root.oid) }],
+    head: "refs/heads/main",
+    objects: [oidToHex(root.oid), oidToHex(tree.oid)].sort(),
+  };
+}
+
 function uploadPackRequest(repo: TestRepo, args: readonly string[]): Request {
   return new Request(`${ORIGIN}/${handle}/${repo.name}.git/${UPLOAD}`, {
     method: "POST",
@@ -366,19 +380,7 @@ describe("fetch plans at once", () => {
     "opens the speculative index only when fallback requires it (%s)",
     async (admission) => {
       const encoder = new TextEncoder();
-      const tree = await object("tree", new Uint8Array());
-      const root = await commit(tree.oid, [], 1, "root");
-      const fixture: FetchFixtureRepo = {
-        packs: await Promise.all(
-          [[root], [tree]].map(async (objects) =>
-            Buffer.from(await packOf(objects)).toString("hex"),
-          ),
-        ),
-        commits: [{ oid: oidToHex(root.oid), tree: oidToHex(tree.oid), parents: [], time: 1 }],
-        refs: [{ name: "refs/heads/main", oid: oidToHex(root.oid) }],
-        head: "refs/heads/main",
-        objects: [oidToHex(root.oid), oidToHex(tree.oid)].sort(),
-      };
+      const fixture = await separateCommitAndTree();
       const { repo, packIds } = await repoWith(fixture, { allReachable: false });
       const args = parseFetchArgs(cloneArgs(fixture).map((line) => encoder.encode(line)));
       const result = await inRepo(repo.stub, async (r) => {
@@ -426,6 +428,50 @@ describe("fetch plans at once", () => {
       expect(result).toEqual({ pack: "regenerated", opened: 1, attempts: 1 });
     },
   );
+
+  it("propagates an invalid speculative index size before trying a blocking reservation", async () => {
+    const fixture = await separateCommitAndTree();
+    const { repo, packIds } = await repoWith(fixture, { allReachable: false });
+    const encoder = new TextEncoder();
+    const args = parseFetchArgs(cloneArgs(fixture).map((line) => encoder.encode(line)));
+    await inRepo(repo.stub, async ({ git }) => {
+      const [packId] = packIds;
+      if (!packId) throw new Error("missing fixture pack");
+      git.context.storage.sql.exec(
+        "UPDATE packs SET object_count = -100 WHERE pack_id = ?",
+        packId,
+      );
+      const begin = git.memory.begin;
+      let invalidSpeculativeReservations = 0;
+      let invalidBlockingReservations = 0;
+      git.memory.begin = async (bytes, options) => {
+        const memory = await begin(bytes, options);
+        const tryReserve = memory.tryReserveWithinShare;
+        memory.tryReserveWithinShare = (bytes) => {
+          if (bytes <= 0) invalidSpeculativeReservations++;
+          return tryReserve(bytes);
+        };
+        const reserve = memory.reserve;
+        memory.reserve = (bytes, signal) => {
+          if (bytes <= 0) invalidBlockingReservations++;
+          return reserve(bytes, signal);
+        };
+        return memory;
+      };
+      try {
+        await expect(
+          planFetchInRepo(
+            { git, memoryBlocks: createClockBlockCache(), ownedAsGranted: () => true },
+            { repoId: repo.id, args, plan: "paid", holder: "plan" },
+          ),
+        ).rejects.toThrow("bad reservation size");
+        expect(invalidSpeculativeReservations).toBe(1);
+        expect(invalidBlockingReservations).toBe(0);
+      } finally {
+        git.memory.begin = begin;
+      }
+    });
+  });
 
   it("cancels a required index with no recorded size when its memory reservation throws", async () => {
     const { repo, packIds } = await repoWith(fixtures.single, { allReachable: false });

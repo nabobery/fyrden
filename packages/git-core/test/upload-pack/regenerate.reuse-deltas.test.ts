@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Zlib } from "../../src/ports/zlib.js";
+import { createMemoryBudget } from "../../testing/fakes/memory-budget.js";
 import { createGitSandbox, type GitSandbox } from "../../testing/git-cli.js";
 import { gitIndexPack, gitObjectSet } from "../../testing/git-oracle.js";
 import { gitPackRows } from "../pack/git-oracle.js";
@@ -7,6 +8,7 @@ import { buildPack, gitOid, makeDelta, type PackEntrySpec, text } from "../pack/
 import { parseBytes } from "../pack/parse-helpers.js";
 import {
   branchingTree,
+  budget,
   compactStored,
   type Lookup,
   noise,
@@ -306,14 +308,43 @@ describe("regenerated packs break loops and cut chains at 50 where a shallower s
     expect(reads).toBeLessThanOrEqual(2 * (sweep(C) + sweep(layout.P1) + sweep(layout.P2)));
   });
 
-  it("reads each pack in one sweep when no object is stored twice", async () => {
+  it("reads a complete clone with a potentially deep chain in at most two sweeps", async () => {
     const layout = reversedChain();
     const reads = await copiedOnce([layout.P1, layout.P2], layout);
-    expect(reads).toBeLessThanOrEqual(sweep(layout.P1) + sweep(layout.P2));
+    expect(reads).toBeLessThanOrEqual(2 * (sweep(layout.P1) + sweep(layout.P2)));
+  });
+
+  it("reads a complete clone in one sweep when the object count bounds its depth", async () => {
+    const v = versions(MAX + 1);
+    const stored = pack(chain(v, 0, MAX));
+    const run = await regenerate([stored], lookupOf(v), v.map(oidOf), {
+      rangeBytes: stored.length,
+    });
+    expect(run.result).toMatchObject({ copied: v.length, rebuilt: 0 });
+    expect(run.stats.storeReads).toBe(1);
+    expect(maxDepth(await judged(run.bytes, v))).toBe(MAX);
   });
 });
 
 describe("a regenerated pack imported by another Fyrden", () => {
+  it("rebuilds a cross-pack base before a complete clone would exceed 50 deltas", async () => {
+    const v = versions(56);
+    const newer = chain(v, 30, 55);
+    newer[0] = ref(v[29] as Uint8Array, v[30] as Uint8Array);
+    const packs = [pack(newer), pack(chain(v, 0, 29))];
+    const objects = lookupOf(v);
+    const send = v.map(oidOf);
+    const first = await regenerate(packs, objects, send, {
+      memory: { ...budget(), tryReserve: () => undefined },
+    });
+    expect(maxDepth(await judged(first.bytes, v))).toBe(29);
+
+    const clone = await regenerate(packs, objects, send);
+    expect(maxDepth(await judged(clone.bytes, v))).toBe(29);
+    expect(clone.result).toMatchObject({ copied: 55, rebuilt: 1 });
+    (await parseBytes(clone.bytes)).pack.release();
+  });
+
   it("is refused when a chain passes 50 and no whole copy cuts it (known gap)", async () => {
     // A Fyrden importing from another reads the fetched pack with the push
     // indexer, whose parser refuses chains past the reader's limit of 50
@@ -347,6 +378,50 @@ function coordinatedCopies(olderHasW = true) {
   ]);
   return { packs: [newest, old], v: [...v, w] };
 }
+
+it("leaves a cold index that does not fit during planning for the first-copy rebuild", async () => {
+  const { packs, v } = coordinatedCopies();
+  const base = text("unselected base in a cold index");
+  const target = text("selected delta with a base outside the fetch");
+  const filler = Array.from({ length: 3200 }, (_, i) => text(`filler ${i}`));
+  const stored = [
+    pack([ref(base, target)]),
+    packs[0] as Uint8Array,
+    ...Array.from({ length: 19 }, (_, i) =>
+      pack([...filler.map(blob), blob(text(`unselected tag ${i}`))]),
+    ),
+    pack([...chain(v, 0, MAX), ofs(49, v[49] as Uint8Array, v[52] as Uint8Array), blob(target)]),
+    pack([blob(base)]),
+  ];
+  const cold = stored.length - 1;
+  const objects = lookupOf([...v, ...filler, target, base]);
+  const send = [...v, ...filler, target].map(oidOf);
+  const options = {
+    units: stored.map((_, i) => (i === 0 || i === cold ? "thin" : undefined)),
+    idxBytes: (i: number) => (i === cold ? 8 * 1024 * 1024 : 100 * 1024),
+    tryLoadIdx: true,
+    shareReaderMemory: true,
+  };
+  const first = await regenerate(stored, objects, send, {
+    ...options,
+    memory: { ...budget(), tryReserve: () => undefined },
+  });
+
+  const total = 28 * 1024 * 1024;
+  const pool = createMemoryBudget(total);
+  const memory = {
+    ...pool,
+    async reserve(bytes: number) {
+      const reservation = pool.tryReserve(bytes);
+      if (!reservation) throw new Error(`${bytes} bytes would wait`);
+      return reservation;
+    },
+  };
+  const clone = await regenerate(stored, objects, send, { ...options, memory });
+  expect(clone.result).toMatchObject({ objectCount: send.length, rebuilt: 1 });
+  expect(clone.bytes).toEqual(first.bytes);
+  (await parseBytes(clone.bytes)).pack.release();
+});
 
 function parallelBranches() {
   const prefix = noise(19, 2300);

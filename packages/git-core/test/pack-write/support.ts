@@ -209,7 +209,7 @@ export async function regenerate(
      * first reads it, held until the write ends, as a fetch's view loads
      * indexes.
      */
-    idxBytes?: number;
+    idxBytes?: number | ((pack: number) => number);
     tryLoadIdx?: boolean;
     shareReaderMemory?: boolean;
   } = {},
@@ -228,14 +228,18 @@ export async function regenerate(
   const memory = options.memory ?? budget();
   const idxRead = options.idxRead ?? new Set<number>();
   const idxHeld: MemoryReservation[] = [];
+  const indexBytes = (i: number) =>
+    typeof options.idxBytes === "function" ? options.idxBytes(i) : (options.idxBytes ?? 0);
   const read = async (i: number) => {
     if (idxRead.has(i)) return;
-    if (options.idxBytes) idxHeld.push(await memory.reserve(options.idxBytes));
+    const bytes = indexBytes(i);
+    if (bytes) idxHeld.push(await memory.reserve(bytes));
     idxRead.add(i);
   };
   const tryLoad = (i: number) => {
     if (idxRead.has(i)) return true;
-    const reservation = options.idxBytes && memory.tryReserve(options.idxBytes);
+    const bytes = indexBytes(i);
+    const reservation = bytes && memory.tryReserve(bytes);
     if (!reservation) return false;
     idxHeld.push(reservation);
     idxRead.add(i);

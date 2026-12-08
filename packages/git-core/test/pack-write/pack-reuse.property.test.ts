@@ -5,7 +5,7 @@ import { PackError } from "../../src/pack/errors.js";
 import { PackIdx } from "../../src/pack/idx-read.js";
 import { Compaction, type CompactionSource } from "../../src/pack-write/compact.js";
 import { createGitSandbox, type GitSandbox } from "../../testing/git-cli.js";
-import { gitIndexPack, gitObjectSet, hex } from "../../testing/git-oracle.js";
+import { gitIndexPack, hex } from "../../testing/git-oracle.js";
 import { gitPackRows } from "../pack/git-oracle.js";
 import { buildPack, gitOid, makeDelta, type PackEntrySpec, text } from "../pack/pack-builder.js";
 import { parseBytes } from "../pack/parse-helpers.js";
@@ -28,8 +28,8 @@ import {
  * lacks. Compacting the units, and regenerating a clone or a thin fetch
  * from them, always gives a pack git indexes with `--strict`, holding
  * exactly the objects expected. Compactions stay within 50 deltas and
- * read back byte for byte through the engine's reader. Regenerated clones
- * that choose between copies stay within 50 when the first-copy writer can.
+ * read back byte for byte through the engine's reader. Regenerated clones and
+ * thin fetches stay within 50 when the first-copy writer can.
  */
 
 const sandboxes: GitSandbox[] = [];
@@ -160,13 +160,20 @@ async function firstCopiesFit(
   objects: Lookup,
   send: string[],
   units: string[],
+  held?: string[],
 ): Promise<boolean> {
   try {
     const first = await regenerate(packs, objects, send, {
       units,
+      ...(held ? { held } : {}),
       memory: { ...budget(), tryReserve: () => undefined },
     });
-    (await parseBytes(first.bytes)).pack.release();
+    const heldOids = new Set(held);
+    const externalBase = async (oid: Uint8Array) => {
+      const id = hex(oid);
+      return heldOids.has(id) ? objects.get(id) : undefined;
+    };
+    (await parseBytes(first.bytes, { externalBase })).pack.release();
     return true;
   } catch (error) {
     if (error instanceof PackError && error.code === "delta-too-deep") return false;
@@ -278,17 +285,14 @@ describe("pack reuse over random layouts", () => {
         packs.reverse();
         units.reverse();
         const stored = new Set<string>();
-        let entries = 0;
         for (const { idx } of (await storePacks(packs, objects)).sources) {
-          entries += idx.count;
           for (let p = 0; p < idx.count; p++) stored.add(hex(idx.oidAt(p)));
         }
         const all = [...stored].sort();
         const clone = await regenerate(packs, objects, all, { units });
-        await gitIndexPack(empty, clone.bytes, ["--strict"]);
-        expect([...(await gitObjectSet(empty, clone.bytes)).keys()].sort()).toEqual(all);
-        // The complete-copy path sends all stored entries without choosing between copies.
-        if (entries > all.length && (await maxDepth(clone.bytes, all.length)) > 50) {
+        const cloneRows = (await gitPackRows(empty, clone.bytes, { strict: true }))?.rows;
+        expect(cloneRows?.map((row) => row.oid).sort()).toEqual(all);
+        if (cloneRows?.some((row) => row.depth > 50)) {
           expect(await firstCopiesFit(packs, objects, all, units)).toBe(false);
         }
         // A fetch: the client holds a random part, and is sent the rest.
@@ -318,7 +322,11 @@ describe("pack reuse over random layouts", () => {
           ).bytes;
           await client.git(["index-pack", "--stdin"], { input: heldPack });
           const fixed = await gitPackRows(client, fetch.bytes, { fixThin: true });
-          const got = new Set(fixed?.rows.map((r) => r.oid));
+          const rows = fixed?.rows ?? [];
+          if (rows.some((row) => row.depth > 50)) {
+            expect(await firstCopiesFit(packs, objects, send, units, held)).toBe(false);
+          }
+          const got = new Set(rows.map((r) => r.oid));
           for (const o of send) expect(got.has(o)).toBe(true);
           for (const o of got) expect(send.includes(o) || held.includes(o)).toBe(true);
         } finally {
