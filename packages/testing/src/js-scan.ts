@@ -88,14 +88,11 @@ const COMPILER_OPTIONS = {
 
 export function createSourceParser(): SourceParser {
   const files = new Map<string, string>();
-  const directories = new Set<string>();
-  const fs: FileSystem = {
-    readFile: (name) => files.get(name) ?? null,
-    fileExists: (name) => files.has(name),
-    directoryExists: (name) => directories.has(name),
-    getAccessibleEntries: () => ({ files: [], directories: [] }),
-    realpath: (name) => name,
-  };
+  // Every callback is a synchronous round trip to tsgo, which probes file and
+  // directory existence about 14 times per parsed file even under noResolve.
+  // Those probes stay on the real filesystem, where VIRTUAL_ROOT does not
+  // exist; only reads come here, and null keeps every real file out.
+  const fs: FileSystem = { readFile: (name) => files.get(name) ?? null };
   const api = new API({ cwd: VIRTUAL_ROOT, fs });
   let batch = 0;
 
@@ -107,11 +104,6 @@ export function createSourceParser(): SourceParser {
       const relativeNames = sources.map(({ path }, k) => `${k}/${posix.basename(path)}`);
       const names = relativeNames.map((name) => `${dir}/${name}`);
       for (const [k, { text }] of sources.entries()) files.set(names[k] ?? "", parserText(text));
-      for (const name of names) {
-        for (let d = posix.dirname(name); !directories.has(d); d = posix.dirname(d)) {
-          directories.add(d);
-        }
-      }
       files.set(
         config,
         JSON.stringify({
@@ -129,7 +121,6 @@ export function createSourceParser(): SourceParser {
         });
       } finally {
         files.clear();
-        directories.clear();
         api.updateSnapshot({ closeProjects: [config] }).dispose();
       }
     },

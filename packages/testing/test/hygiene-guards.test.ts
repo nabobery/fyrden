@@ -593,9 +593,11 @@ function fileOf(path: string, text: string): SourceFile {
 
 describe("repository hygiene guards", () => {
   let files: readonly SourceFile[] = [];
+  // Parsing every source tree takes a few seconds alone and several times
+  // that while every package's tests share CI's runner.
   beforeAll(() => {
     files = repositorySources();
-  }, 30_000);
+  }, 120_000);
 
   it("scans the source trees", () => {
     expect(files.some(({ path }) => path.startsWith("apps/web/app/"))).toBe(true);

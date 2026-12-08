@@ -634,8 +634,9 @@ describe("Turbo task inputs cover every cross-package test read", () => {
     );
   }, 30_000);
 
+  // The test parses every test tree; see the hygiene guards' setup limit.
   it("declares every cross-package read in both test and test:coverage inputs", {
-    timeout: 30_000,
+    timeout: 120_000,
   }, () => {
     const undeclared: string[] = [];
     for (const [pkg, { directory, inputs }] of coverageInputs) {
