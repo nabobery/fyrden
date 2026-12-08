@@ -1,0 +1,262 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { Zlib } from "../../src/ports/zlib.js";
+import { createGitSandbox, type GitSandbox } from "../../testing/git-cli.js";
+import { gitIndexPack, gitObjectSet } from "../../testing/git-oracle.js";
+import { gitPackRows } from "../pack/git-oracle.js";
+import { buildPack, gitOid, makeDelta, type PackEntrySpec, text } from "../pack/pack-builder.js";
+import { parseBytes } from "../pack/parse-helpers.js";
+import { type Lookup, noise, regenerate, zlib } from "../pack-write/support.js";
+
+/*
+ * A regenerated fetch pack reuses stored deltas: of an object's stored
+ * copies it sends the smallest one it can (a delta whose base is also
+ * sent, or for a thin pack held by the client), and cuts a chain at 50
+ * where a whole copy allows. Packs are given newest first (view order)
+ * and written oldest first. Stock `git index-pack --strict` and the
+ * object set git reads judge each self-contained output.
+ */
+
+const MAX = 50;
+
+const sandboxes: GitSandbox[] = [];
+afterAll(() => Promise.all(sandboxes.map((s) => s.dispose())));
+let empty: GitSandbox;
+beforeAll(async () => {
+  empty = await createGitSandbox();
+  sandboxes.push(empty);
+  await empty.git(["init", "-q"]);
+});
+
+function versions(count: number): Uint8Array[] {
+  const prefix = noise(11, 3000);
+  return Array.from({ length: count }, (_, i) => text(`${prefix}\nversion ${i}\n`));
+}
+
+const blob = (data: Uint8Array) => ({ kind: "blob" as const, data });
+const ofs = (base: number, from: Uint8Array, to: Uint8Array): PackEntrySpec => ({
+  kind: "ofs",
+  base,
+  delta: makeDelta(from, to),
+});
+const ref = (from: Uint8Array, to: Uint8Array): PackEntrySpec => ({
+  kind: "ref",
+  baseOid: gitOid("blob", from),
+  delta: makeDelta(from, to),
+});
+const pack = (entries: PackEntrySpec[]) => buildPack(entries).bytes;
+const oidOf = (data: Uint8Array) => gitOid("blob", data);
+const lookupOf = (list: Uint8Array[]): Lookup =>
+  new Map(list.map((data) => [oidOf(data), { type: "blob" as const, data }]));
+
+/** V(from) whole, then V(from+1)..V(to) each an OFS_DELTA of the one before. */
+function chain(v: Uint8Array[], from: number, to: number): PackEntrySpec[] {
+  return [
+    blob(v[from] as Uint8Array),
+    ...Array.from({ length: to - from }, (_, k) =>
+      ofs(k, v[from + k] as Uint8Array, v[from + k + 1] as Uint8Array),
+    ),
+  ];
+}
+
+/** git's view of a self-contained pack: it must hold exactly `sent`; per object, depth and base. */
+async function judged(bytes: Uint8Array, sent: readonly Uint8Array[]) {
+  await gitIndexPack(empty, bytes, ["--strict"]);
+  expect(new Set((await gitObjectSet(empty, bytes)).keys())).toEqual(new Set(sent.map(oidOf)));
+  const rows = (await gitPackRows(empty, bytes))?.rows ?? [];
+  return new Map(rows.map((r) => [r.oid, { depth: r.depth, base: r.baseOid }]));
+}
+
+/** Entry kinds in pack order, with the bases the client holds. */
+async function order(bytes: Uint8Array, held: Lookup = new Map()) {
+  const { pack: parsed } = await parseBytes(bytes, {
+    externalBase: async (oid) => held.get(Buffer.from(oid).toString("hex")),
+    limits: { maxDeltaDepth: 255 },
+  });
+  try {
+    return Array.from({ length: parsed.entries.count }, (_, i) => ({
+      oid: Buffer.from(parsed.entries.oid(i)).toString("hex"),
+      kind: parsed.entries.kind(i),
+    }));
+  } finally {
+    parsed.release();
+  }
+}
+
+const maxDepth = (shape: Map<string, { depth: number }>) =>
+  Math.max(...[...shape.values()].map((r) => r.depth));
+
+describe("regenerated packs reuse stored deltas", () => {
+  const [B, X] = versions(2) as [Uint8Array, Uint8Array];
+  const objects = lookupOf([B, X]);
+  // Newest first: C (a completion pack) holds X whole; O holds X as a delta of B.
+  const C = pack([blob(X)]);
+  const O = pack([blob(B), ofs(0, B, X)]);
+
+  it("sends the stored delta, not the newer whole copy", async () => {
+    const run = await regenerate([C, O], objects, [B, X].map(oidOf));
+    expect(await order(run.bytes)).toEqual([
+      { oid: oidOf(B), kind: "blob" },
+      { oid: oidOf(X), kind: "ofs-delta" },
+    ]);
+    expect(run.result).toMatchObject({ copied: 2, rebuilt: 0, thin: 0 });
+    expect((await judged(run.bytes, [B, X])).get(oidOf(X))).toEqual({ depth: 1, base: oidOf(B) });
+  });
+
+  it("copies a delta whose base is written after it as a REF_DELTA", async () => {
+    // Newest first: N holds B; the older O2 holds X as a REF_DELTA of B.
+    const N = pack([blob(B)]);
+    const O2 = pack([ref(B, X)]);
+    const run = await regenerate([N, O2], objects, [B, X].map(oidOf));
+    expect((await order(run.bytes)).map((e) => e.kind)).toEqual(["ref-delta", "blob"]);
+    expect(run.result).toMatchObject({ copied: 2, rebuilt: 0 });
+    expect((await judged(run.bytes, [B, X])).get(oidOf(X))).toEqual({ depth: 1, base: oidOf(B) });
+  });
+
+  it("keeps a delta against an object the client holds only in a thin pack", async () => {
+    const thin = await regenerate([C, O], objects, [oidOf(X)], { held: [oidOf(B)] });
+    expect(await order(thin.bytes, lookupOf([B]))).toEqual([{ oid: oidOf(X), kind: "ref-delta" }]);
+    expect(thin.result).toMatchObject({ thin: 1, rebuilt: 0 });
+    const holder = await createGitSandbox();
+    sandboxes.push(holder);
+    await holder.git(["init", "-q"]);
+    await holder.git(["index-pack", "--stdin"], { input: pack([blob(B)]) });
+    const fixed = await gitPackRows(holder, thin.bytes, { fixThin: true });
+    expect(new Set(fixed?.rows.map((r) => r.oid))).toEqual(new Set([oidOf(X), oidOf(B)]));
+
+    const full = await regenerate([C, O], objects, [oidOf(X)]);
+    expect(await order(full.bytes)).toEqual([{ oid: oidOf(X), kind: "blob" }]);
+    expect(full.result).toMatchObject({ copied: 1, rebuilt: 0 });
+  });
+});
+
+describe("regenerated packs break loops and cut chains at 50 where a whole copy allows", () => {
+  it("breaks a loop of deltas across packs with a whole copy (P1: X of Z, P2: Z of X)", async () => {
+    const [Z, X] = versions(2) as [Uint8Array, Uint8Array];
+    const objects = lookupOf([Z, X]);
+    const P1 = pack([blob(Z), ofs(0, Z, X)]);
+    const P2 = pack([blob(X), ofs(0, X, Z)]);
+    for (const packs of [
+      [P1, P2],
+      [P2, P1],
+    ]) {
+      const run = await regenerate(packs, objects, [Z, X].map(oidOf));
+      expect(run.result).toMatchObject({ copied: 2, rebuilt: 0 });
+      const shape = await judged(run.bytes, [Z, X]);
+      expect([...shape.values()].map((r) => r.depth).sort()).toEqual([0, 1]);
+    }
+  });
+
+  it("breaks a loop of thin pushes' deltas with a completion pack's whole copy", async () => {
+    // T1 holds X as a REF_DELTA of Z (its completion C1 holds Z whole); T2
+    // holds Z as a REF_DELTA of X (C2 holds X whole). The deltas are the
+    // smallest copies, and loop.
+    const [Z, X] = versions(2) as [Uint8Array, Uint8Array];
+    const objects = lookupOf([Z, X]);
+    const run = await regenerate(
+      [pack([ref(X, Z)]), pack([blob(X)]), pack([ref(Z, X)]), pack([blob(Z)])],
+      objects,
+      [Z, X].map(oidOf),
+      { units: ["u2", "u2", "u1", "u1"] },
+    );
+    expect(run.result).toMatchObject({ copied: 2, rebuilt: 0 });
+    const shape = await judged(run.bytes, [Z, X]);
+    expect([...shape.values()].map((r) => r.depth).sort()).toEqual([0, 1]);
+  });
+
+  it("sends V50 from the completion pack's whole copy when a thin V51 would be 51 deep", async () => {
+    // A holds V0..V50; the thin T holds V51 against V50, and T's completion
+    // pack C holds V50 whole. Newest first: C, T, A.
+    const v = versions(MAX + 2);
+    const objects = lookupOf(v);
+    const A = pack(chain(v, 0, MAX));
+    const T = pack([ref(v[MAX] as Uint8Array, v[MAX + 1] as Uint8Array)]);
+    const C = pack([blob(v[MAX] as Uint8Array)]);
+    const cut = await regenerate([C, T, A], objects, v.map(oidOf), {
+      units: ["t", "t", undefined],
+    });
+    expect(cut.result).toMatchObject({ copied: MAX + 2, rebuilt: 0 });
+    const shape = await judged(cut.bytes, v);
+    expect(shape.get(oidOf(v[MAX] as Uint8Array))?.depth).toBe(0);
+    expect(shape.get(oidOf(v[MAX + 1] as Uint8Array))).toEqual({
+      depth: 1,
+      base: oidOf(v[MAX] as Uint8Array),
+    });
+    expect(maxDepth(shape)).toBe(MAX - 1);
+    // Without C no copy of the chain is whole but V0: V51 is copied 51 deep.
+    const deep = await regenerate([T, A], objects, v.map(oidOf));
+    expect(deep.result).toMatchObject({ copied: MAX + 2, rebuilt: 0 });
+    expect(maxDepth(await judged(deep.bytes, v))).toBe(MAX + 1);
+  });
+
+  it("counts a delta against an object the client holds as one deep", async () => {
+    // A holds V0 whole and V1..V50 as a chain, T holds V51 against V50, and
+    // another completion pack holds V1 whole. The client holds V0: V1 is a
+    // delta one deep, V51 would be 51 deep, and V1's whole copy cuts it.
+    const v = versions(MAX + 2);
+    const objects = lookupOf(v);
+    const A = pack(chain(v, 0, MAX));
+    const T = pack([ref(v[MAX] as Uint8Array, v[MAX + 1] as Uint8Array)]);
+    const C = pack([blob(v[1] as Uint8Array)]);
+    const sent = v.slice(1);
+    const run = await regenerate([C, T, A], objects, sent.map(oidOf), {
+      held: [oidOf(v[0] as Uint8Array)],
+    });
+    expect(run.result).toMatchObject({ copied: MAX + 1, rebuilt: 0, thin: 0 });
+    const shape = await judged(run.bytes, sent);
+    expect(shape.get(oidOf(v[1] as Uint8Array))?.depth).toBe(0);
+    expect(maxDepth(shape)).toBe(MAX);
+  });
+
+  it("copies a chain stored in reverse order once, reading each pack in at most two sweeps", async () => {
+    // Newest first: P1 holds V50 as a REF_DELTA of V49, ..., V1 of V0, then
+    // V0 whole; the older P2 holds V100 of V99, ..., V51 of V50. Written
+    // oldest first, every delta comes before its base, and the chain is 100
+    // deep with no whole copy to cut it at.
+    const top = 2 * MAX;
+    const v = versions(top + 1);
+    const objects = lookupOf(v);
+    const reversed = (from: number, to: number) =>
+      Array.from({ length: to - from }, (_, k) =>
+        ref(v[to - k - 1] as Uint8Array, v[to - k] as Uint8Array),
+      );
+    const P1 = pack([...reversed(0, MAX), blob(v[0] as Uint8Array)]);
+    const P2 = pack(reversed(MAX, top));
+    let inflations = 0;
+    const counting: Zlib = {
+      ...zlib,
+      inflate(input, options) {
+        inflations++;
+        return zlib.inflate(input, options);
+      },
+    };
+    const rangeBytes = 4096;
+    const run = await regenerate([P1, P2], objects, v.map(oidOf), { rangeBytes, zlib: counting });
+    expect(run.result).toMatchObject({ copied: top + 1, rebuilt: 0 });
+    expect(inflations).toBeLessThanOrEqual(top + 1);
+    const sweep = (bytes: Uint8Array) => Math.ceil(bytes.length / rangeBytes) + 1;
+    expect(run.stats.storeReads).toBeLessThanOrEqual(2 * (sweep(P1) + sweep(P2)));
+    expect((await order(run.bytes)).map((e) => e.kind)).toEqual([
+      ...Array.from({ length: top }, () => "ref-delta"),
+      "blob",
+    ]);
+    expect(maxDepth(await judged(run.bytes, v))).toBe(top);
+  });
+});
+
+describe("a regenerated pack imported by another Fyrden", () => {
+  it("is refused when a chain passes 50 and no whole copy cuts it (known gap)", async () => {
+    // A Fyrden importing from another reads the fetched pack with the push
+    // indexer, whose parser refuses chains past the reader's limit of 50
+    // (resolve.ts). A regenerated pack may copy deeper chains (git reads up
+    // to 4095), and rebuilding the deep object instead would need a reader
+    // past that limit. The previous release writes this pack too, from
+    // the packs in this order.
+    const v = versions(MAX + 2);
+    const objects = lookupOf(v);
+    const A = pack(chain(v, 0, MAX));
+    const T = pack([ref(v[MAX] as Uint8Array, v[MAX + 1] as Uint8Array)]);
+    const run = await regenerate([A, T], objects, v.map(oidOf));
+    expect(run.result).toMatchObject({ copied: MAX + 2, rebuilt: 0 });
+    await expect(parseBytes(run.bytes)).rejects.toMatchObject({ code: "delta-too-deep" });
+  });
+});

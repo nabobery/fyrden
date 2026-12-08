@@ -10,6 +10,7 @@ import {
   compactPacks,
 } from "../../src/pack-write/compact.js";
 import type { PackSink } from "../../src/pack-write/pack-builder.js";
+import type { Zlib } from "../../src/ports/zlib.js";
 import { ObjectReader } from "../../src/reader/object-reader.js";
 import { createReadStats, type ReadStats } from "../../src/reader/stats.js";
 import type { ViewPack } from "../../src/reader/view.js";
@@ -189,14 +190,26 @@ export async function regenerate(
   packs: readonly Uint8Array[],
   objects: Lookup,
   send: readonly string[],
-  options: { held?: readonly string[]; ofsDelta?: boolean; rangeBytes?: number } = {},
+  options: {
+    held?: readonly string[];
+    ofsDelta?: boolean;
+    rangeBytes?: number;
+    /** Each pack's unit, in the order of `packs`. */
+    units?: readonly (string | undefined)[];
+    /** The zlib the writer inflates stored entries with. */
+    zlib?: Zlib;
+  } = {},
 ): Promise<RegenerateRun> {
   const stored = await storePacks(packs, objects);
-  const viewPacks: ViewPack[] = stored.sources.map((s) => ({
-    packId: s.packId,
-    bytes: s.packLength,
-    idx: s.idx,
-  }));
+  const viewPacks: ViewPack[] = stored.sources.map((s, i) => {
+    const unitId = options.units?.[i];
+    return {
+      packId: s.packId,
+      bytes: s.packLength,
+      idx: s.idx,
+      ...(unitId === undefined ? {} : { unitId }),
+    };
+  });
   const view = { scope: "regenerate", packs: viewPacks };
   const reader = await ObjectReader.open({
     view,
@@ -217,7 +230,7 @@ export async function regenerate(
     const result = await writeRegeneratedPack(table, {
       view,
       packStore: stored.repo.packStore,
-      zlib,
+      zlib: options.zlib ?? zlib,
       memory: budget(),
       reader,
       stats,
