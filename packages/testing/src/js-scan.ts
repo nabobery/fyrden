@@ -50,8 +50,12 @@ export interface ParsedSource extends SourceText {
 }
 
 /**
- * Parses JS/TS sources with TypeScript's own parser, as ES modules. One parser
- * holds one tsgo process; close it when done.
+ * Parses JS/TS sources with TypeScript's own parser, as ES modules. Each parser
+ * runs its own tsgo process until `close` kills it. In typescript 7.0.2 the
+ * sync `API` builds a `Client`, whose `SyncRpcChannel` spawns the process:
+ * https://github.com/microsoft/typescript-go/blob/2bd066d87f5bafd315be9f40889d0a60b9e58e0b/_packages/native-preview/src/api/sync/api.ts#L139
+ * https://github.com/microsoft/typescript-go/blob/2bd066d87f5bafd315be9f40889d0a60b9e58e0b/_packages/native-preview/src/api/sync/client.ts#L56
+ * https://github.com/microsoft/typescript-go/blob/2bd066d87f5bafd315be9f40889d0a60b9e58e0b/_packages/native-preview/src/api/syncChannel.ts#L181
  */
 export interface SourceParser {
   parse(sources: readonly SourceText[]): ParsedSource[];
@@ -69,7 +73,11 @@ const VIRTUAL_ROOT = "/fyrden-source-parser";
  */
 const PARSE_OFFSET = 64;
 
-/** A shebang is only valid at offset 0, so it is blanked rather than shifted. */
+/**
+ * tsgo's scanner skips a shebang only at offset 0 and reports one anywhere else
+ * as an error, so the shebang is blanked rather than shifted:
+ * https://github.com/microsoft/typescript-go/blob/2bd066d87f5bafd315be9f40889d0a60b9e58e0b/internal/scanner/scanner.go#L897-L909
+ */
 function parserText(text: string): string {
   const shebang = getShebang(text)?.length ?? 0;
   return " ".repeat(PARSE_OFFSET + shebang) + text.slice(shebang);
