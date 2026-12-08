@@ -205,10 +205,6 @@ function crossPackageReads(source: ParsedSource, pkgDir: string): CrossPackageRe
     bindPattern(name, scope);
   };
 
-  /**
-   * A loop body may run zero times, so a `var` its target or body binds keeps
-   * the path it held before the loop.
-   */
   const keepingIncomingVarPaths = (visitLoop: () => void) => {
     const scope = varScope();
     const incoming = [...scope.paths].filter(
@@ -226,11 +222,6 @@ function crossPackageReads(source: ParsedSource, pkgDir: string): CrossPackageRe
     for (const [name, path] of paths) scope.paths.set(name, path);
   };
 
-  /**
-   * The var paths after any of `exits`. A path any exit may leave counts, so a
-   * var keeps a path when some exit leaves it. When exits leave different
-   * paths, `onConflict` keeps the latest exit's path or none.
-   */
   const mergeVarPaths = (
     exits: readonly VarPaths[],
     onConflict: "latest" | "unknown",
@@ -253,7 +244,6 @@ function crossPackageReads(source: ParsedSource, pkgDir: string): CrossPackageRe
     return new Map(varScope().paths);
   };
 
-  /** Visits each branch from the var paths that reach the branching statement. */
   const visitExclusiveBranches = (branches: readonly (Node | undefined)[]) => {
     const incoming = new Map(varScope().paths);
     setVarPaths(
@@ -264,12 +254,6 @@ function crossPackageReads(source: ParsedSource, pkgDir: string): CrossPackageRe
     );
   };
 
-  /**
-   * A switch enters a clause directly or by falling through the clause before
-   * it, unless that clause ends in break, continue, return or throw, and skips
-   * every clause when none matches and there is no default.
-   * Different paths resolve to the one the later code binds.
-   */
   const visitSwitch = (node: SwitchStatement) => {
     visit(node.expression);
     const incoming = new Map(varScope().paths);
@@ -286,12 +270,6 @@ function crossPackageReads(source: ParsedSource, pkgDir: string): CrossPackageRe
     setVarPaths(mergeVarPaths(matchesEveryValue ? exits : [incoming, ...exits], "latest"));
   };
 
-  /**
-   * A try block may throw before any statement, so its catch starts from the
-   * paths before or after it. Code after a try without a catch runs only when
-   * the try block completes. Different paths resolve to the one the later code
-   * binds.
-   */
   const visitTry = (node: TryStatement) => {
     const incoming = new Map(varScope().paths);
     const tried = visitFrom(incoming, node.tryBlock);
@@ -441,7 +419,6 @@ function crossPackageReads(source: ParsedSource, pkgDir: string): CrossPackageRe
   return [...found.values()].sort((a, b) => a.target.localeCompare(b.target));
 }
 
-/** Each dot of `..` raw or escaped as `literalText` decodes it, possibly split by a line continuation. */
 const PARENT_DIRECTORY_SPELLING = /\.\.|\\(?:\.|x2[eE]|u002[eE]|u\{0*2[eE]\}|\r|\n|\u2028|\u2029)/;
 
 function mayNameParentDirectory(text: string): boolean {
