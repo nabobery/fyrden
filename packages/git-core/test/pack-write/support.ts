@@ -241,9 +241,11 @@ export async function regenerate(
   const tryLoad = (i: number) => {
     if (idxRead.has(i)) return true;
     const bytes = indexBytes(i);
-    const reservation = bytes && memory.tryReserve(bytes);
-    if (!reservation) return false;
-    idxHeld.push(reservation);
+    if (bytes) {
+      const reservation = memory.tryReserve(bytes);
+      if (!reservation) return false;
+      idxHeld.push(reservation);
+    }
     idxRead.add(i);
     return true;
   };

@@ -279,7 +279,13 @@ describe("regenerated packs break loops and cut chains at 50 where a shallower s
     const A = pack(chain(v, 0, MAX));
     const T = pack([ref(v[MAX] as Uint8Array, v[MAX + 1] as Uint8Array)]);
     const C = pack([blob(v[0] as Uint8Array)]);
-    const run = await regenerate([C, T, A], objects, v.map(oidOf));
+    const send = v.map(oidOf);
+    await expect(
+      regenerate([C, T, A], objects, send, {
+        memory: { ...budget(), tryReserve: () => undefined },
+      }),
+    ).rejects.toMatchObject({ code: "delta-too-deep" });
+    const run = await regenerate([C, T, A], objects, send);
     expect(run.result).toMatchObject({ copied: MAX + 2, rebuilt: 0 });
     expect(maxDepth(await judged(run.bytes, v))).toBe(MAX + 1);
   });
@@ -304,10 +310,9 @@ describe("regenerated packs break loops and cut chains at 50 where a shallower s
   });
 
   /**
-   * Newest first: P1 holds V50 as a REF_DELTA of V49, ..., V1 of V0, then
-   * V0 whole; the older P2 holds V100 of V99, ..., V51 of V50. Written
-   * oldest first, every delta comes before its base, and the chain is 100
-   * deep with no whole copy to cut it at.
+   * P1 starts with V100 against V99, then holds V50 of V49, ..., V1 of
+   * V0, then V0 whole. The older P2 holds V99 of V98, ..., V51 of V50.
+   * The first rebuild would be V100 before any base is cached.
    */
   function reversedChain() {
     const top = 2 * MAX;
@@ -316,15 +321,23 @@ describe("regenerated packs break loops and cut chains at 50 where a shallower s
       Array.from({ length: to - from }, (_, k) =>
         ref(v[to - k - 1] as Uint8Array, v[to - k] as Uint8Array),
       );
-    const P1 = pack([...reversed(0, MAX), blob(v[0] as Uint8Array)]);
-    const P2 = pack(reversed(MAX, top));
+    const P1 = pack([
+      ref(v[top - 1] as Uint8Array, v[top] as Uint8Array),
+      ...reversed(0, MAX),
+      blob(v[0] as Uint8Array),
+    ]);
+    const P2 = pack(reversed(MAX, top - 1));
     return { top, v, objects: lookupOf(v), P1, P2 };
   }
 
   const rangeBytes = 4096;
   const sweep = (bytes: Uint8Array) => Math.ceil(bytes.length / rangeBytes) + 1;
 
-  async function copiedOnce(packs: Uint8Array[], layout: ReturnType<typeof reversedChain>) {
+  async function copiedOnce(
+    packs: Uint8Array[],
+    layout: ReturnType<typeof reversedChain>,
+    readBytes = rangeBytes,
+  ) {
     let inflations = 0;
     const counting: Zlib = {
       ...zlib,
@@ -334,11 +347,16 @@ describe("regenerated packs break loops and cut chains at 50 where a shallower s
       },
     };
     const { top, v, objects } = layout;
-    const run = await regenerate(packs, objects, v.map(oidOf), { rangeBytes, zlib: counting });
+    const run = await regenerate(packs, objects, v.map(oidOf), {
+      rangeBytes: readBytes,
+      zlib: counting,
+    });
     expect(run.result).toMatchObject({ copied: top + 1, rebuilt: 0 });
     expect(inflations).toBeLessThanOrEqual(top + 1);
     expect((await order(run.bytes)).map((e) => e.kind)).toEqual([
-      ...Array.from({ length: top }, () => "ref-delta"),
+      ...Array.from({ length: MAX - 1 }, () => "ref-delta"),
+      "ofs-delta",
+      ...Array.from({ length: MAX }, () => "ref-delta"),
       "blob",
     ]);
     expect(maxDepth(await judged(run.bytes, v))).toBe(top);
@@ -353,10 +371,14 @@ describe("regenerated packs break loops and cut chains at 50 where a shallower s
     expect(reads).toBeLessThanOrEqual(2 * (sweep(C) + sweep(layout.P1) + sweep(layout.P2)));
   });
 
-  it("reads a complete clone with a potentially deep chain in at most two sweeps", async () => {
+  it("reads a complete clone with a deep chain in one sweep when the ranges fit", async () => {
     const layout = reversedChain();
-    const reads = await copiedOnce([layout.P1, layout.P2], layout);
-    expect(reads).toBeLessThanOrEqual(2 * (sweep(layout.P1) + sweep(layout.P2)));
+    const reads = await copiedOnce(
+      [layout.P1, layout.P2],
+      layout,
+      layout.P1.length + layout.P2.length,
+    );
+    expect(reads).toBe(2);
   });
 
   it("reads a complete clone in one sweep when the object count bounds its depth", async () => {
@@ -411,6 +433,73 @@ describe("a regenerated pack imported by another Fyrden", () => {
     expect(clone.result).toMatchObject({ copied: 55, rebuilt: 1 });
     (await parseBytes(clone.bytes)).pack.release();
   });
+
+  it("rebuilds a forward delta through a base cached by an earlier rebuild", async () => {
+    const v = versions(57);
+    const newer = [
+      ref(v[29] as Uint8Array, v[30] as Uint8Array),
+      ref(v[55] as Uint8Array, v[56] as Uint8Array),
+      ...v.slice(31, 56).map((data, i) => ofs(i === 0 ? 0 : i + 1, v[30 + i] as Uint8Array, data)),
+    ];
+    const packs = [pack(newer), pack(chain(v, 0, 29))];
+    const objects = lookupOf(v);
+    const send = v.map(oidOf);
+    const first = await regenerate(packs, objects, send, {
+      memory: { ...budget(), tryReserve: () => undefined },
+    });
+    expect(first.result).toMatchObject({ copied: 55, rebuilt: 2 });
+    expect(maxDepth(await judged(first.bytes, v))).toBe(29);
+
+    const clone = await regenerate(packs, objects, send);
+    expect(maxDepth(await judged(clone.bytes, v))).toBe(29);
+    expect(clone.result).toMatchObject({ copied: 55, rebuilt: 2 });
+    (await parseBytes(clone.bytes)).pack.release();
+  });
+
+  it.each([
+    {
+      rangeBytes: 8 * 1024 * 1024,
+      packCount: 1,
+      objectCount: 52,
+      lookups: 52,
+      reads: 1,
+      bytes: 78_252,
+    },
+    { rangeBytes: 64 * 1024, packCount: 1, objectCount: 52, lookups: 52, reads: 2, bytes: 78_252 },
+    {
+      rangeBytes: 8 * 1024 * 1024,
+      packCount: 33,
+      objectCount: 1032,
+      lookups: 1560,
+      reads: 33,
+      bytes: 1_556_076,
+    },
+  ])(
+    "reads $packCount complete packs in $reads ranges with $lookups first-hit lookups",
+    async ({ rangeBytes, packCount, objectCount, lookups, reads, bytes }) => {
+      const v = versions(objectCount);
+      const whole = v.slice(0, objectCount - packCount + 1).map(blob);
+      const packs = [pack(whole), ...v.slice(whole.length).map((data) => pack([blob(data)]))];
+      let indexLookups = 0;
+      const clone = await regenerate(packs, lookupOf(v), v.map(oidOf), {
+        rangeBytes,
+        onIndexLookup: () => {
+          indexLookups++;
+        },
+      });
+      expect(clone.result).toMatchObject({ copied: objectCount, rebuilt: 0 });
+      expect({
+        indexLookups,
+        reads: clone.stats.storeReads,
+        storeBytes: clone.stats.storeBytes,
+      }).toEqual({
+        indexLookups: lookups,
+        reads,
+        storeBytes: bytes,
+      });
+      await judged(clone.bytes, v);
+    },
+  );
 
   it("is refused when a chain passes 50 and no whole copy cuts it (known gap)", async () => {
     // A Fyrden importing from another reads the fetched pack with the push

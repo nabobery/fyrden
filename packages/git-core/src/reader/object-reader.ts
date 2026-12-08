@@ -251,10 +251,11 @@ export class ObjectReader {
   }
 
   /**
-   * Checks the stored chain without inflating objects or relying on cached bases.
-   * Returns false when an index cannot be loaded without waiting for memory.
+   * True if resolving the object would exceed the depth limit before finding
+   * a whole or currently cached base. False if the chain fits or an index
+   * cannot be loaded without waiting for memory. Leaves the base cache alone.
    */
-  async tryCheckDeltaDepth(oid: Uint8Array): Promise<boolean> {
+  async tryExceedsDeltaDepth(oid: Uint8Array): Promise<boolean> {
     this.#checkOpen();
     this.#work?.charge("lookup", READER_LOOKUP_WORK);
     const { maxDeltaDepth, maxObjectBytes } = this.#limits;
@@ -263,14 +264,15 @@ export class ObjectReader {
       if (!at) throw new MissingObjectError([oidFromBytes(oid)]);
       let current = at;
       for (let depth = 0; ; depth++) {
+        if (this.#cache.peek(current.pack, current.offset)) return false;
         const { header } = await readEntryHeader(
           this.#blocks.read,
           this.#pack(current),
           current.offset,
           maxObjectBytes,
         );
-        if (isObjectType(header.kind)) return true;
-        if (depth >= maxDeltaDepth) throw tooDeep(this.#limits, at.offset);
+        if (isObjectType(header.kind)) return false;
+        if (depth >= maxDeltaDepth) return true;
         current = await this.#baseOf(current, header, true);
       }
     } catch (error) {

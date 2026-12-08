@@ -44,9 +44,10 @@ import type { RepoView, ViewPack } from "../reader/view.js";
  * packs oldest first. A delta whose base is written later is copied as a
  * REF_DELTA, which git resolves when the base arrives.
  *
- * A complete clone can skip the header pass when its object count bounds
- * every chain within the reader's limit. Larger clones check their chains
- * before writing so they can fall back to the first copies when those fit.
+ * When the first hits account for every index entry, there are no extra
+ * copies to find. The object count alone can bound every chain within the
+ * reader's limit. Otherwise, the header pass keeps the source ranges
+ * within the range reservation, or the first-copy writer handles the fetch.
  *
  * Git accepts chains up to `GIT_MAX_DELTA_DEPTH`. Fyrden's reader and
  * import parser use `MAX_DELTA_DEPTH`. To stay within that limit, the
@@ -70,7 +71,7 @@ export interface RegenerateOptions {
   readonly zlib: Zlib;
   readonly memory: MemoryBudget;
   /** Rebuilds deltas that cannot be copied. */
-  readonly reader: Pick<ObjectReader, "tryCheckDeltaDepth" | "readObject">;
+  readonly reader: Pick<ObjectReader, "tryExceedsDeltaDepth" | "readObject">;
   readonly stats: ReadStats;
   /** Write copied deltas as OFS_DELTA (the client sent `ofs-delta`). */
   readonly ofsDelta: boolean;
@@ -98,28 +99,34 @@ export async function writeRegeneratedPack(
   objects: OidTable,
   options: RegenerateOptions,
 ): Promise<RegeneratedPack> {
-  return (await tryWriteChosenCopies(objects, options)) ?? writeFirstCopies(objects, options);
+  const chosen = await tryWriteChosenCopies(objects, options);
+  if (chosen && !Array.isArray(chosen)) return chosen;
+  return writeFirstCopies(objects, options, chosen);
 }
 
 async function tryWriteChosenCopies(
   objects: OidTable,
   options: RegenerateOptions,
-): Promise<RegeneratedPack | undefined> {
+): Promise<RegeneratedPack | Located[][] | undefined> {
   const range = tryReserve(options.memory, options.rangeBytes);
   if (!range) return undefined;
   let copies: Copies | undefined;
   let writer: MemoryReservation | undefined;
   let builder: PackBuilder | undefined;
   try {
-    copies = await Copies.locate(objects, options);
-    if (!copies) return undefined;
+    const located = await Copies.locate(objects, options);
+    if (!located || Array.isArray(located)) return located;
+    copies = located;
     const heldBase = options.externalBases
       ? heldBaseFinder(options.externalBases, options.view)
       : undefined;
+    const retained = new Map<number, SequentialPackReader>();
     if (!copies.skipHeaders) {
-      if (!(await readHeaders(copies, objects, options, heldBase))) return undefined;
+      if (!(await readHeaders(copies, objects, options, heldBase, retained))) return undefined;
       copies.choose();
-      if (!(await copies.settleChains((i) => options.reader.tryCheckDeltaDepth(objects.oidAt(i)))))
+      if (
+        !(await copies.settleChains((i) => options.reader.tryExceedsDeltaDepth(objects.oidAt(i))))
+      )
         return undefined;
     }
     copies.endPlanning();
@@ -133,7 +140,7 @@ async function tryWriteChosenCopies(
       maxDeltaDepth: GIT_MAX_DELTA_DEPTH,
       ...(options.externalBases ? { externalBases: options.externalBases } : {}),
     });
-    const counts = await emit(copies, objects, options, builder);
+    const counts = await emit(copies, objects, options, builder, retained);
     copies.release();
     copies = undefined;
     range.release();
@@ -306,6 +313,7 @@ interface Planning {
  */
 class Copies {
   readonly count: number;
+  readonly complete: boolean;
   readonly skipHeaders: boolean;
   /** Copies in pack and offset order: pack `p`'s are `order[packStart[p]]` to `order[packStart[p + 1] - 1]`. */
   readonly order: Uint32Array;
@@ -327,6 +335,7 @@ class Copies {
     first: { pack: Uint32Array; offset: Float64Array; crc32: Uint32Array; written: Uint32Array },
     extras: Extras,
     packs: number,
+    complete: boolean,
     skipHeaders: boolean,
     tables: Tables,
   ) {
@@ -338,6 +347,7 @@ class Copies {
     this.#tables = tables;
     this.written = first.written;
     this.count = this.#objects + extras.count;
+    this.complete = complete;
     this.skipHeaders = skipHeaders;
     const count = this.count;
     this.packStart = new Uint32Array(packs + 1);
@@ -377,8 +387,13 @@ class Copies {
    * Finds each object's first copy as the reader looks it up, then its
    * copies in the later packs up to the last first copy. Undefined when
    * the tables do not fit (see `Tables`) or the extra-copy lookup budget runs out.
+   * Returns only the first locations if a complete selection needs more than
+   * one range of memory to retain its headers.
    */
-  static async locate(objects: OidTable, options: RegenerateOptions): Promise<Copies | undefined> {
+  static async locate(
+    objects: OidTable,
+    options: RegenerateOptions,
+  ): Promise<Copies | Located[][] | undefined> {
     const n = objects.size;
     const packs = options.view.packs;
     const tables = new Tables(options.memory, n);
@@ -418,34 +433,49 @@ class Copies {
         if (!found) missing.push(oid);
       }
       if (missing.length > 0) throw new MissingObjectError(missing);
+      const complete = n === packs.reduce((sum, pack) => sum + (pack.idx.count ?? Infinity), 0);
+      const skipHeaders = complete && n <= MAX_DELTA_DEPTH + 1 && !options.externalBases?.size;
+      if (
+        complete &&
+        !skipHeaders &&
+        packs.reduce((sum, pack) => sum + pack.bytes, 0) > options.rangeBytes
+      ) {
+        tables.release();
+        const byPack: Located[][] = packs.map(() => []);
+        for (let i = 0; i < n; i++) {
+          byPack[first.pack[i] as number]?.push({
+            index: i,
+            offset: first.offset[i] as number,
+            crc32: first.crc32[i] as number,
+          });
+        }
+        return byPack;
+      }
       const extras = new Extras();
-      let lookupsLeft = MAX_EXTRA_COPY_LOOKUPS;
-      for (let i = 0; i < n; i++) {
-        const oid = objects.oidAt(i);
-        for (let p = (first.pack[i] as number) + 1; p <= last; p++) {
-          if (!searched.has(p)) continue;
-          const pack = packs[p] as ViewPack;
-          if (pack.summary && !pack.summary.mayContain(oid)) continue;
-          if (lookupsLeft === 0) return giveUp();
-          lookupsLeft--;
-          const hit = await pack.idx.lookup(oid);
-          if (!hit) continue;
-          const crc32 = await pack.idx.crc32At(hit.position);
-          if (!extras.push(tables, i, p, hit.offset, crc32)) return giveUp();
+      if (!complete) {
+        let lookupsLeft = MAX_EXTRA_COPY_LOOKUPS;
+        for (let i = 0; i < n; i++) {
+          const oid = objects.oidAt(i);
+          for (let p = (first.pack[i] as number) + 1; p <= last; p++) {
+            if (!searched.has(p)) continue;
+            const pack = packs[p] as ViewPack;
+            if (pack.summary && !pack.summary.mayContain(oid)) continue;
+            if (lookupsLeft === 0) return giveUp();
+            lookupsLeft--;
+            const hit = await pack.idx.lookup(oid);
+            if (!hit) continue;
+            const crc32 = await pack.idx.crc32At(hit.position);
+            if (!extras.push(tables, i, p, hit.offset, crc32)) return giveUp();
+          }
         }
       }
       const count = n + extras.count;
-      const skipHeaders =
-        n <= MAX_DELTA_DEPTH + 1 &&
-        extras.count === 0 &&
-        !options.externalBases?.size &&
-        n === packs.reduce((sum, pack) => sum + (pack.idx.count ?? Infinity), 0);
       if (!tables.take(count * ORDER_BYTES + 2 * (packs.length + 1) * 4)) return giveUp();
       if (!skipHeaders) {
         if (!tables.take(count * KIND_BYTES)) return giveUp();
         if (!tables.take(count * SIZE_BYTES + n * PLANNING_BYTES, true)) return giveUp();
       }
-      return new Copies(first, extras, packs.length, skipHeaders, tables);
+      return new Copies(first, extras, packs.length, complete, skipHeaders, tables);
     } catch (error) {
       tables.release();
       throw error;
@@ -537,11 +567,10 @@ class Copies {
   /**
    * Breaks cycles and shortens chains where a shallower stored copy allows.
    * Declines plans that require rebuilding. If only the chosen copies exceed
-   * the depth limit, the planner keeps them when a first-copy rebuild would
-   * also exceed the limit. An unavailable index leaves that check inconclusive
-   * and the first-copy writer retries with the planner's reservations released.
+   * the depth limit, the planner keeps them if the first-copy pack is
+   * already too deep or the first rebuild exceeds the reader's depth limit.
    */
-  async settleChains(checkDepth: (object: number) => Promise<boolean>): Promise<boolean> {
+  async settleChains(exceedsReaderDepth: (object: number) => Promise<boolean>): Promise<boolean> {
     const { depth, flags } = this.#plan();
     const path: number[] = [];
     let deep = false;
@@ -575,20 +604,12 @@ class Copies {
     if (flags.some((flag) => flag & REBUILD)) return false;
     if (!deep || !this.#firstCopiesStayShallow(depth)) return true;
 
-    // Only switch to a shallower write if its rebuilds fit the reader's
-    // depth limit without relying on which bases happen to be cached.
-    try {
-      for (let k = this.order.length - 1; k >= 0; k--) {
-        const c = this.order[k] as number;
-        if (c >= this.#objects) continue;
-        const kind = this.kind[c] as number;
-        if ((kind === DELTA || kind === LOST) && !(await checkDepth(c))) return false;
-      }
-    } catch (error) {
-      if (error instanceof PackError && error.code === "delta-too-deep") return true;
-      throw error;
-    }
-    return false;
+    // Only the first rebuild runs with the current cache. Later rebuilds
+    // may reach a base cached by an earlier one.
+    const firstRebuild = this.order.find(
+      (c) => c < this.#objects && (this.kind[c] === DELTA || this.kind[c] === LOST),
+    );
+    return firstRebuild !== undefined && exceedsReaderDepth(firstRebuild);
   }
 
   #firstCopiesStayShallow(depth: Uint16Array): boolean {
@@ -815,6 +836,7 @@ async function readHeaders(
   objects: OidTable,
   options: RegenerateOptions,
   heldBase: HeldBase | undefined,
+  retained: Map<number, SequentialPackReader>,
 ): Promise<boolean> {
   const view = options.view;
   for (let p = 0; p < view.packs.length; p++) {
@@ -822,12 +844,15 @@ async function readHeaders(
     let sequential: SequentialPackReader | undefined;
     for (let k = copies.packStart[p] as number; k < (copies.packStart[p + 1] as number); k++) {
       const c = copies.order[k] as number;
-      sequential ??= new SequentialPackReader(
-        options.packStore,
-        pack,
-        options.rangeBytes,
-        options.stats,
-      );
+      if (!sequential) {
+        sequential = new SequentialPackReader(
+          options.packStore,
+          pack,
+          options.rangeBytes,
+          options.stats,
+        );
+        if (copies.complete) retained.set(p, sequential);
+      }
       let header: EntryHeader;
       try {
         header = await readHeader(sequential, pack, copies.offsetOf(c));
@@ -848,12 +873,14 @@ async function emit(
   objects: OidTable,
   options: RegenerateOptions,
   builder: PackBuilder,
+  retained: Map<number, SequentialPackReader>,
 ): Promise<{ copied: number; rebuilt: number; thin: number }> {
   let copied = 0;
   let thin = 0;
   for (let p = options.view.packs.length - 1; p >= 0; p--) {
     const pack = options.view.packs[p] as ViewPack;
-    let sequential: SequentialPackReader | undefined;
+    let sequential = retained.get(p);
+    retained.delete(p);
     for (let k = copies.packStart[p] as number; k < (copies.packStart[p + 1] as number); k++) {
       const c = copies.order[k] as number;
       if (!copies.isSent(c)) continue;
@@ -906,8 +933,9 @@ async function emit(
 async function writeFirstCopies(
   objects: OidTable,
   options: RegenerateOptions,
+  located?: Located[][],
 ): Promise<RegeneratedPack> {
-  const byPack = await locateFirst(objects, options.view);
+  const byPack = located ?? (await locateFirst(objects, options.view));
   const builder = await PackBuilder.start(objects.size, {
     sink: options.sink,
     zlib: options.zlib,
