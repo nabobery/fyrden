@@ -27,8 +27,7 @@ import type { RepoView, ViewPack } from "../reader/view.js";
  * Writes a regenerated fetch pack: exactly the selected objects, each
  * once, read pack by pack in offset order with large sequential ranges.
  *
- * Stored representations are reused (JGit and git do the same). An object
- * stored more than once (a thin push's completion pack holds whole copies
+ * Stored representations are reused. An object stored more than once (a thin push's completion pack holds whole copies
  * of objects older packs hold as deltas) is sent from its smallest usable
  * copy by the size in its entry header: a whole copy, a delta whose base
  * is also sent, or (thin, below) a delta against an object the client
@@ -49,8 +48,8 @@ import type { RepoView, ViewPack } from "../reader/view.js";
  * reader's limit. Otherwise, the header pass keeps the source ranges
  * within the range reservation, or the first-copy writer handles the fetch.
  *
- * Git accepts chains up to `GIT_MAX_DELTA_DEPTH`. Fyrden's reader and
- * import parser use `MAX_DELTA_DEPTH`. To stay within that limit, the
+ * The writer caps copied chains at `GIT_MAX_DELTA_DEPTH`. Fyrden's reader
+ * and import parser use `MAX_DELTA_DEPTH`. To stay within that limit, the
  * planner can switch an object in the chain to a whole copy or to a
  * shallower delta. If a chain still exceeds the limit and the first copies
  * fit, the planner uses those. A loop among chosen deltas is broken with
@@ -329,6 +328,8 @@ class Copies {
   readonly #crc32: Uint32Array;
   readonly #extras: Extras;
   readonly #tables: Tables;
+  /** Index lookups left for finding extra copies and the held bases of their deltas. */
+  readonly lookups: LookupBudget;
   #planning: Planning | undefined;
 
   private constructor(
@@ -338,6 +339,7 @@ class Copies {
     complete: boolean,
     skipHeaders: boolean,
     tables: Tables,
+    lookups: LookupBudget,
   ) {
     this.#objects = first.pack.length;
     this.#pack = first.pack;
@@ -345,6 +347,7 @@ class Copies {
     this.#crc32 = first.crc32;
     this.#extras = extras;
     this.#tables = tables;
+    this.lookups = lookups;
     this.written = first.written;
     this.count = this.#objects + extras.count;
     this.complete = complete;
@@ -455,16 +458,16 @@ class Copies {
         return onlyFirstCopies();
       }
       const extras = new Extras();
+      const lookups = { left: MAX_EXTRA_COPY_LOOKUPS };
       if (!complete) {
-        let lookupsLeft = MAX_EXTRA_COPY_LOOKUPS;
         for (let i = 0; i < n; i++) {
           const oid = objects.oidAt(i);
           for (let p = (first.pack[i] as number) + 1; p <= last; p++) {
             if (!searched.has(p)) continue;
             const pack = packs[p] as ViewPack;
             if (pack.summary && !pack.summary.mayContain(oid)) continue;
-            if (lookupsLeft === 0) return onlyFirstCopies();
-            lookupsLeft--;
+            if (lookups.left === 0) return onlyFirstCopies();
+            lookups.left--;
             const hit = await pack.idx.lookup(oid);
             if (!hit) continue;
             const crc32 = await pack.idx.crc32At(hit.position);
@@ -478,7 +481,7 @@ class Copies {
         if (!tables.take(count * KIND_BYTES)) return onlyFirstCopies();
         if (!tables.take(count * SIZE_BYTES + n * PLANNING_BYTES, true)) return onlyFirstCopies();
       }
-      return new Copies(first, extras, packs.length, complete, skipHeaders, tables);
+      return new Copies(first, extras, packs.length, complete, skipHeaders, tables, lookups);
     } catch (error) {
       tables.release();
       throw error;
@@ -807,7 +810,14 @@ class Copies {
   }
 }
 
-type HeldBase = (header: EntryHeader, packIndex: number) => Promise<number>;
+interface LookupBudget {
+  left: number;
+}
+
+/** A held-base search for an extra copy that would exceed its lookup budget. */
+const OVER_BUDGET = -2;
+
+type HeldBase = (header: EntryHeader, packIndex: number, budget?: LookupBudget) => Promise<number>;
 
 interface Classified {
   readonly kind: number;
@@ -815,7 +825,6 @@ interface Classified {
   readonly base: number;
 }
 
-/** A stored entry's kind and base, from its header. */
 async function classify(
   copies: Copies,
   objects: OidTable,
@@ -842,6 +851,14 @@ async function readHeaders(
   retained: Map<number, SequentialPackReader>,
 ): Promise<boolean> {
   const view = options.view;
+  let overBudget = false;
+  const extraHeldBase: HeldBase | undefined =
+    heldBase &&
+    (async (header, p) => {
+      const held = await heldBase(header, p, copies.lookups);
+      overBudget ||= held === OVER_BUDGET;
+      return held;
+    });
   for (let p = 0; p < view.packs.length; p++) {
     const pack = view.packs[p] as ViewPack;
     let sequential: SequentialPackReader | undefined;
@@ -863,7 +880,14 @@ async function readHeaders(
         if (c < objects.size) throw error;
         return false;
       }
-      const entry = await classify(copies, objects, p, header, heldBase);
+      const entry = await classify(
+        copies,
+        objects,
+        p,
+        header,
+        c < objects.size ? heldBase : extraHeldBase,
+      );
+      if (overBudget) return false;
       copies.record(c, header, entry, objects, options.externalBases);
     }
   }
@@ -930,8 +954,7 @@ async function emit(
  * Writes the pack from each object's first copy, packs in view order: a
  * stored delta is copied only once its base is written (so no chain can
  * loop), else kept against a base the client holds (thin), else rebuilt
- * whole. This is how fetch packs were written before copies were chosen,
- * and its per-object lists are held unreserved, as they were then.
+ * whole. Its per-object lists are held unreserved.
  */
 async function writeFirstCopies(
   objects: OidTable,
@@ -1075,19 +1098,24 @@ async function readHeader(
 function heldBaseFinder(held: OidTable, view: RepoView): HeldBase {
   let stored: Map<number, number> | undefined;
   let storedPack = -1;
-  return async (header, packIndex) => {
+  return async (header, packIndex, budget) => {
     if (header.kind === "ref-delta") return held.indexOf(header.baseOid);
     if (header.kind !== "ofs-delta") return -1;
     if (stored === undefined || storedPack !== packIndex) {
       const pack = view.packs[packIndex] as ViewPack;
-      stored = new Map<number, number>();
-      storedPack = packIndex;
+      const found = new Map<number, number>();
       for (let i = 0; i < held.size; i++) {
         const oid = held.oidAt(i);
         if (pack.summary && !pack.summary.mayContain(oid)) continue;
+        if (budget) {
+          if (budget.left === 0) return OVER_BUDGET;
+          budget.left--;
+        }
         const hit = await pack.idx.lookup(oid);
-        if (hit) stored.set(hit.offset, i);
+        if (hit) found.set(hit.offset, i);
       }
+      stored = found;
+      storedPack = packIndex;
     }
     return stored.get(header.baseOffset) ?? -1;
   };

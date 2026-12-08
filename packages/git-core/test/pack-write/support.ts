@@ -121,7 +121,6 @@ export async function storePacks(packs: readonly Uint8Array[], objects: Lookup) 
   };
 }
 
-/** Compacts stored packs in one go into a memory sink. */
 export async function compactStored(
   stored: Awaited<ReturnType<typeof storePacks>>,
   options: Partial<CompactionStartOptions> & { sources?: readonly CompactionSource[] } = {},
@@ -356,12 +355,10 @@ export function branchingTree() {
   return {
     O: buildPack(packs[0] as PackEntrySpec[]).bytes,
     T: buildPack(packs[1] as PackEntrySpec[]).bytes,
-    /** Names in stored order. */
     names: [...named.keys()],
     data,
     oid: (name: string) => gitOid("blob", data(name)),
     objects,
-    /** A pack of whole copies of `names`. */
     wholes: (names: readonly string[]) =>
       buildPack(names.map((n) => ({ kind: "blob" as const, data: data(n) }))).bytes,
   };

@@ -18,15 +18,6 @@ import {
   zlib,
 } from "../pack-write/support.js";
 
-/*
- * A regenerated fetch pack reuses stored deltas: of an object's stored
- * copies it sends the smallest one it can (a delta whose base is also
- * sent, or for a thin pack held by the client), and cuts a chain at 50
- * where a shallower stored copy allows. Packs are given newest first
- * (view order) and written oldest first. Stock `git index-pack --strict` and the
- * object set git reads judge each self-contained output.
- */
-
 const MAX = 50;
 
 const sandboxes: GitSandbox[] = [];
@@ -77,7 +68,6 @@ async function judged(bytes: Uint8Array, sent: readonly Uint8Array[]) {
   return new Map(rows.map((r) => [r.oid, { depth: r.depth, base: r.baseOid }]));
 }
 
-/** Entry kinds in pack order, with the bases the client holds. */
 async function order(bytes: Uint8Array, held: Lookup = new Map()) {
   const { pack: parsed } = await parseBytes(bytes, {
     externalBase: async (oid) => held.get(Buffer.from(oid).toString("hex")),
@@ -144,6 +134,29 @@ describe("regenerated packs reuse stored deltas", () => {
     const full = await regenerate([C, O], objects, [oidOf(X)]);
     expect(await order(full.bytes)).toEqual([{ oid: oidOf(X), kind: "blob" }]);
     expect(full.result).toMatchObject({ copied: 1, rebuilt: 0 });
+  });
+
+  it("sends first copies when an extra copy's held base needs too many lookups", async () => {
+    const W = text("only in O\n");
+    const withW = new Map([...objects, ...lookupOf([W])]);
+    const OW = pack([blob(B), ofs(0, B, X), blob(W)]);
+    const held = [
+      ...Array.from({ length: 65_536 }, (_, i) => oidOf(text(`held elsewhere ${i}\n`))),
+      oidOf(B),
+    ];
+    let lookups = 0;
+    const run = await regenerate([C, OW], withW, [oidOf(X), oidOf(W)], {
+      held,
+      onIndexLookup() {
+        lookups++;
+      },
+    });
+    expect(await order(run.bytes)).toEqual([
+      { oid: oidOf(X), kind: "blob" },
+      { oid: oidOf(W), kind: "blob" },
+    ]);
+    expect(run.result).toMatchObject({ copied: 2, rebuilt: 0, thin: 0 });
+    expect(lookups).toBeLessThanOrEqual(65_536 + 6);
   });
 
   it("looks for other copies only in packs the first copies' search reads", async () => {
@@ -504,10 +517,9 @@ describe("a regenerated pack imported by another Fyrden", () => {
   it("is refused when a chain passes 50 and no whole copy cuts it (known gap)", async () => {
     // A Fyrden importing from another reads the fetched pack with the push
     // indexer, whose parser refuses chains past the reader's limit of 50
-    // (resolve.ts). A regenerated pack may copy deeper chains (git reads up
-    // to 4095), and rebuilding the deep object instead would need a reader
-    // past that limit. The previous release writes this pack too, from
-    // the packs in this order.
+    // (resolve.ts). A regenerated pack may copy deeper chains, and
+    // rebuilding the deep object instead would need a reader past that
+    // limit. The first-copy writer writes the same pack from these packs.
     const v = versions(MAX + 2);
     const objects = lookupOf(v);
     const A = pack(chain(v, 0, MAX));
@@ -730,7 +742,6 @@ describe("regenerated packs keep chains within 50 with the copies they have", ()
       depth: 1,
       base: oidOf(v[0] as Uint8Array),
     });
-    // The engine's parser, at its default limit of 50, reads it.
     const { pack: parsed } = await parseBytes(run.bytes);
     parsed.release();
   });

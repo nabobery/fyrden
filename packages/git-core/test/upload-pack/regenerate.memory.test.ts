@@ -5,18 +5,9 @@ import { buildPack, gitOid, makeDelta, type PackEntrySpec, text } from "../pack/
 import { parseBytes } from "../pack/parse-helpers.js";
 import { type Lookup, noise, regenerate, zlib } from "../pack-write/support.js";
 
-/*
- * A regenerated pack's tables for choosing copies are taken only when they
- * fit beside the most the pack writer reserves, and never waited for:
- * otherwise each object is sent from its first copy, as before copies were
- * chosen, within the memory that writer needs. Every reservation is
- * returned however the write ends.
- */
-
 /**
  * A budget of `total` bytes that never waits: a reservation that would
- * wait fails at once (in a Durable Object it waits until the pool's limit,
- * behind the very operation that holds the bytes). `tables: false` refuses
+ * wait fails at once. `tables: false` refuses
  * every reservation that may be refused.
  */
 function strict(total: number, { tables = true } = {}) {
@@ -58,7 +49,6 @@ const oidOf = (data: Uint8Array) => gitOid("blob", data);
 const lookupOf = (list: readonly Uint8Array[]): Lookup =>
   new Map(list.map((data) => [oidOf(data), { type: "blob" as const, data }]));
 
-// Unique objects in two packs, as the review's clone of 280,000 (scaled).
 const unique = Array.from({ length: 4000 }, (_, i) => text(`object ${i}\n`));
 const uniquePacks = [
   buildPack(unique.slice(0, 2000).map(blob)).bytes,
