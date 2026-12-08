@@ -59,7 +59,11 @@ async function storeLayout(git: RepoGitStorage): Promise<PackId[]> {
 }
 
 /** Every object of the output, each read by a new reader over the output alone. */
-async function readCold(git: RepoGitStorage, packId: PackId): Promise<string[]> {
+async function readCold(
+  git: RepoGitStorage,
+  packId: PackId,
+  expected: ReadonlyMap<string, Uint8Array> = objects,
+): Promise<string[]> {
   const idxObject = await git.bucket.get(packObjectKey(git.networkId(), packId, "idx"));
   const idx = PackIdx.parse(new Uint8Array(await (idxObject as R2ObjectBody).arrayBuffer()));
   const bytes = git.registry.get(packId)?.bytes as number;
@@ -74,7 +78,7 @@ async function readCold(git: RepoGitStorage, packId: PackId): Promise<string[]> 
     try {
       const oid = hex(idx.oidAt(p));
       const object = await reader.readObject(oidFromHex(oid));
-      if (hex(object?.bytes ?? new Uint8Array()) !== hex(objects.get(oid) ?? new Uint8Array()))
+      if (hex(object?.bytes ?? new Uint8Array()) !== hex(expected.get(oid) ?? new Uint8Array()))
         throw new Error(`${oid} read back with other contents`);
       read.push(oid);
     } finally {
@@ -364,5 +368,57 @@ describe("a rewrite whose sources fit one slice", () => {
       aborted: 1,
       leased: 0,
     });
+  });
+});
+
+describe("a rewrite of thin packs without their completion packs", () => {
+  it("writes an object it cut from a delta cycle whole, read through the sources", async () => {
+    // P0: C as a REF_DELTA of X. P1: B as a REF_DELTA of C, X as an
+    // OFS_DELTA of that B. P2: C whole, B as a REF_DELTA of X (smaller
+    // than P1's B). Each has a completion pack with its bases whole. The
+    // kept copies (whole C, P2's B, P1's X) loop X -> B -> X, so X is
+    // written whole.
+    const base = noise(11, 3000);
+    const x = encoder.encode(`${base}\nx\n`);
+    const b = encoder.encode(`${base}\nb\n`);
+    const c = encoder.encode(noise(12, 3000));
+    const loop = new Map([x, b, c].map((data) => [blobOid(data), data] as const));
+    const oid = { x: blobOid(x), b: blobOid(b), c: blobOid(c) };
+    const { stub } = await newRepo();
+    const result = await inRepo(stub, async ({ git }) => {
+      const store = (entries: Entry[], unit: string) =>
+        storePack(git, buildPack(entries), unit, loop);
+      const sources = [
+        await store([{ kind: "ref", baseOid: oid.x, delta: makeDelta(x, c) }], "u0"),
+        await store(
+          [
+            { kind: "ref", baseOid: oid.c, delta: makeDelta(c, b) },
+            { kind: "ofs", base: 0, delta: makeDelta(b, x) },
+          ],
+          "u1",
+        ),
+        await store(
+          [
+            { kind: "blob", data: c },
+            { kind: "ref", baseOid: oid.x, delta: makeDelta(x, b) },
+          ],
+          "u2",
+        ),
+      ];
+      const completions = [
+        await store([{ kind: "blob", data: x }], "u0"),
+        await store([{ kind: "blob", data: c }], "u1"),
+        await store([{ kind: "blob", data: x }], "u2"),
+      ];
+      commitLive(git, [...sources, ...completions]);
+      const outcome = await rewriteSlice(
+        contextOf(git, newRunId(git)),
+        { kind: "gc", sources },
+        undefined,
+      );
+      if (!outcome.done) throw new Error("the rewrite did not finish in one slice");
+      return readCold(git, outcome.packId, loop);
+    });
+    expect(result).toEqual([oid.x, oid.b, oid.c].sort());
   });
 });

@@ -30,6 +30,7 @@ import {
   openReader,
   putScratch,
   type ScratchRun,
+  unitSiblings,
 } from "./storage.js";
 
 /*
@@ -125,16 +126,23 @@ export async function rewriteSlice(
   });
   const zlib = createWorkersZlib();
   let reader: Promise<ObjectReader> | undefined;
+  let siblings: Promise<LoadedPacks> | undefined;
   const options = (sink: ResumablePackUpload): CompactionOptions => ({
     read: countingStore(git, counter).openRange,
     sink,
     zlib,
     memory: git.memory,
-    // Whole objects for deltas the output cannot keep, read from the sources.
+    // Whole objects for deltas the output cannot keep, read from the sources
+    // and the other live packs of their pack units: a thin pack's deltas
+    // resolve within its unit, which the sources alone may not hold.
     resolveObject: async (oid) => {
-      reader ??= openReader(git, loaded.packs, counter, context.blocks, {
-        maxDeltaDepth: RESOLVE_MAX_DELTA_DEPTH,
-      });
+      reader ??= (async () => {
+        siblings = LoadedPacks.load(git, unitSiblings(git, loaded.packs), counter);
+        const extra = (await siblings).packs;
+        return openReader(git, [...loaded.packs, ...extra], counter, context.blocks, {
+          maxDeltaDepth: RESOLVE_MAX_DELTA_DEPTH,
+        });
+      })();
       const found = await (await reader).readObject(oid);
       return found && { type: found.type, data: found.bytes };
     },
@@ -308,6 +316,7 @@ export async function rewriteSlice(
     compaction?.release();
     partReservation.release();
     if (reader) void reader.then((r) => r.release()).catch(() => {});
+    if (siblings) void siblings.then((s) => s.release()).catch(() => {});
     loaded.release();
   }
 }
