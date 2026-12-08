@@ -11,6 +11,7 @@ import {
   isForInStatement,
   isForOfStatement,
   isIdentifier,
+  isIfStatement,
   isImportDeclaration,
   isMetaProperty,
   isNewExpression,
@@ -193,6 +194,28 @@ function crossPackageReads(source: ParsedSource, pkgDir: string): CrossPackageRe
     for (const [name, path] of incoming) scope?.paths.set(name, path);
   };
 
+  /**
+   * Visits each branch from the var paths that reach the branching statement.
+   * Afterwards a var keeps a path only if every branch that binds it leaves the
+   * same one.
+   */
+  const visitExclusiveBranches = (branches: readonly (Node | undefined)[]) => {
+    const scope = scopes.findLast(({ hoistsVar }) => hoistsVar);
+    if (scope === undefined) return;
+    const incoming = new Map(scope.paths);
+    const exits = branches.map((branch) => {
+      scope.paths.clear();
+      for (const [name, path] of incoming) scope.paths.set(name, path);
+      if (branch) visit(branch);
+      return new Map(scope.paths);
+    });
+    scope.paths.clear();
+    for (const name of new Set(exits.flatMap((exit) => [...exit.keys()]))) {
+      const paths = new Set(exits.flatMap((exit) => (exit.has(name) ? [exit.get(name)] : [])));
+      scope.paths.set(name, paths.size === 1 ? ([...paths][0] ?? null) : null);
+    }
+  };
+
   const record = (absTarget: string) => {
     const target = resolveExistingTarget(absTarget);
     if (!target) return;
@@ -282,6 +305,11 @@ function crossPackageReads(source: ParsedSource, pkgDir: string): CrossPackageRe
         record(path);
         return;
       }
+    }
+    if (isIfStatement(node)) {
+      visit(node.expression);
+      visitExclusiveBranches([node.thenStatement, node.elseStatement]);
+      return;
     }
     if (isForOfStatement(node) || isForInStatement(node)) {
       keepingIncomingVarPaths(node.initializer, () => {
@@ -537,6 +565,24 @@ describe("findCrossPackageReads", () => {
         ({ target }) => target,
       ),
     ).toEqual(["docs/testing.md"]);
+  });
+
+  it("reads each if branch with the bindings that reach it, and keeps a var path only where the branches agree", () => {
+    const snippet = [
+      'var root = resolve(import.meta.dirname, "../../..");',
+      'if (flag) { var root = scratch; } else { readFileSync(join(root, "AGENTS.md")); }',
+      'readFileSync(join(root, "SECURITY.md"));',
+      'if (flag) { var root = resolve(import.meta.dirname, "../../.."); }',
+      'else { var root = resolve(import.meta.dirname, "../../.."); }',
+      'readFileSync(join(root, "CONTRIBUTING.md"));',
+      'if (a) {} else if (b) { var root = scratch; } else { readFileSync(join(root, "README.md")); }',
+      'readFileSync(join(root, "docs/testing.md"));',
+    ].join("\n");
+    expect(
+      findCrossPackageReads(snippet, "tools/ci/test/synthetic.test.ts", "tools/ci").map(
+        ({ target }) => target,
+      ),
+    ).toEqual(["AGENTS.md", "CONTRIBUTING.md", "README.md"]);
   });
 
   it("drops a var path a for-of or for-in loop reassigns", () => {
