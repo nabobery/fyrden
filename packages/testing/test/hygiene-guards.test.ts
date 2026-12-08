@@ -1,13 +1,31 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
-import { describe, expect, it } from "vitest";
-import { type CommentSpan, type JsScan, type JsToken, scanJs } from "../src/js-scan.js";
+import { posix, resolve } from "node:path";
+import {
+  type CallExpression,
+  isCallExpression,
+  isIdentifier,
+  isNoSubstitutionTemplateLiteral,
+  isPropertyAccessExpression,
+  isStringLiteral,
+  isTemplateExpression,
+  type Node,
+  skipTrivia,
+} from "typescript/unstable/ast";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import {
+  type CommentSpan,
+  createSourceParser,
+  type JsScan,
+  type JsToken,
+  type ParsedSource,
+  scanSource,
+  withoutTypeWrappers,
+} from "../src/js-scan.js";
 
 const root = resolve(import.meta.dirname, "../../..");
 const SCAN_ROOTS = ["apps", "packages", "tools"] as const;
 const SOURCE_FILE = /\.(?:[cm]?[jt]s|[jt]sx)$/;
-const JSX_FILE = /\.[jt]sx$/;
 const GENERATED_INPUT_EXCLUSIONS = [
   "!$TURBO_ROOT$/**/node_modules/**",
   "!$TURBO_ROOT$/**/.turbo/**",
@@ -41,6 +59,7 @@ interface SourceFile {
   readonly path: string;
   readonly text: string;
   readonly scan: JsScan;
+  readonly wranglerConfigs: readonly number[];
 }
 
 interface Hit {
@@ -56,6 +75,9 @@ interface Guard {
   readonly detect: Detector;
   readonly fix: string;
 }
+
+const parser = createSourceParser();
+afterAll(() => parser.close());
 
 const isTestFile = (path: string) => TEST_FILE.some((pattern) => pattern.test(path));
 const anyFile = () => true;
@@ -253,15 +275,91 @@ const rawSqlExecAssignment: Detector = ({ scan: { tokens } }) =>
   );
 
 const GENERATED_WRANGLER_CONFIG_IN_TREE =
-  /^`(?:apps|packages)\/[^`\n]*wrangler\.[^`\n/]*\$\{[^`\n]*\.jsonc`/;
+  /^(?:apps|packages)\/[^`\n]*wrangler\.[^`\n/]*\$\{\}[^`\n/]*\.jsonc$/;
 
-const inTreeWranglerConfig: Detector = ({ text, scan: { tokens } }) =>
-  tokens.flatMap((token) =>
-    isPunct(token, "`") &&
-    GENERATED_WRANGLER_CONFIG_IN_TREE.test(text.slice(token.start, token.start + 200))
-      ? [token.start]
-      : [],
+const PATH_CALLS = new Set(["join", "resolve"]);
+
+function pathWithPlaceholders(node: Node): string | null {
+  const literal = withoutTypeWrappers(node);
+  if (isStringLiteral(literal) || isNoSubstitutionTemplateLiteral(literal)) return literal.text;
+  if (!isTemplateExpression(literal)) return null;
+  return (
+    literal.head.text + literal.templateSpans.map((span) => `\${}${span.literal.text}`).join("")
   );
+}
+
+function calleeName(call: CallExpression): string | null {
+  const callee = call.expression;
+  if (isIdentifier(callee)) return callee.text;
+  return isPropertyAccessExpression(callee) ? callee.name.text : null;
+}
+
+function isPathCallArgument(node: Node): boolean {
+  const parent = node.parent;
+  if (withoutTypeWrappers(parent) !== parent) return isPathCallArgument(parent);
+  return (
+    isCallExpression(parent) &&
+    PATH_CALLS.has(calleeName(parent) ?? "") &&
+    parent.arguments.some((arg) => arg === node)
+  );
+}
+
+function wranglerConfigOffsets({ ast, text, offset }: ParsedSource): number[] {
+  // Not "wrangler.": a template may escape the dot as \x2e or \u{2e}.
+  if (!text.includes("wrangler")) return [];
+  const hits = new Set<number>();
+  const hit = (node: Node) => hits.add(skipTrivia(text, Math.max(0, node.pos - offset)));
+  const visit = (node: Node): void => {
+    if (
+      isTemplateExpression(node) &&
+      !isPathCallArgument(node) &&
+      GENERATED_WRANGLER_CONFIG_IN_TREE.test(pathWithPlaceholders(node) ?? "")
+    ) {
+      hit(node);
+    }
+    const callee = isCallExpression(node) ? calleeName(node) : null;
+    if (isCallExpression(node) && PATH_CALLS.has(callee ?? "")) {
+      const args = node.arguments.map((arg) => ({
+        expression: withoutTypeWrappers(arg),
+        path: pathWithPlaceholders(arg),
+      }));
+      const lastAbsolute =
+        callee === "resolve" ? args.findLastIndex(({ path }) => path?.startsWith("/")) : -1;
+      const runs: { readonly expression: Node; readonly path: string }[][] = [[]];
+      for (const { expression, path } of args.slice(Math.max(0, lastAbsolute))) {
+        if (path === null) runs.push([]);
+        else runs.at(-1)?.push({ expression, path });
+      }
+      const belowUnknownBase = (k: number): string => {
+        const segments = (runs[k] ?? []).map(({ path }) => path).filter((part) => part !== "");
+        const tail = posix.normalize(segments.join("/")).replace(/^(?:\.\.\/)+/, "");
+        // Below an unknown base, join keeps a leading slash relative and keeps
+        // a trailing separator; resolve drops trailing separators
+        // (https://nodejs.org/api/path.html).
+        const relative = k > 0 ? tail.replace(/^\/+/, "") : tail;
+        return callee === "resolve" ? relative.replace(/\/+$/, "") : relative;
+      };
+      // A known final file name rules out every earlier run; an unknown or
+      // `..`-only end leaves each run a candidate.
+      const last = runs.length - 1;
+      const finalSegment = runs[last]?.findLast(({ path }) => path !== "")?.path;
+      const endsInSeparator = callee === "join" && finalSegment?.endsWith("/") === true;
+      const named = !["", ".", ".."].includes(posix.basename(belowUnknownBase(last)));
+      const candidates = endsInSeparator ? [] : named ? [last] : [...runs.keys()];
+      for (const k of candidates) {
+        const template = runs[k]?.find(({ expression }) => isTemplateExpression(expression));
+        if (template && GENERATED_WRANGLER_CONFIG_IN_TREE.test(belowUnknownBase(k))) {
+          hit(template.expression);
+        }
+      }
+    }
+    node.forEachChild(visit);
+  };
+  ast.forEachChild(visit);
+  return [...hits].sort((a, b) => a - b);
+}
+
+const inTreeWranglerConfig: Detector = ({ wranglerConfigs }) => wranglerConfigs;
 
 const TIMER_GLOBALS = ["setTimeout", "setInterval", "setImmediate"];
 const TIMER_MODULES = ["node:timers", "node:timers/promises", "timers", "timers/promises"];
@@ -469,15 +567,15 @@ function repositorySources(): SourceFile[] {
     ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ...SCAN_ROOTS],
     { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
   );
-  return listed
+  const paths = listed
     .split("\0")
     .filter((path) => SOURCE_FILE.test(path) && !GENERATED.some((pattern) => pattern.test(path)))
     .filter((path) => existsSync(resolve(root, path)))
-    .sort()
-    .map((path) => {
-      const text = readFileSync(resolve(root, path), "utf8");
-      return { path, text, scan: scanJs(text, { jsx: JSX_FILE.test(path) }) };
-    });
+    .sort();
+  const sources = parser.parse(
+    paths.map((path) => ({ path, text: readFileSync(resolve(root, path), "utf8") })),
+  );
+  return sources.map(sourceFile);
 }
 
 function hitsOf(files: readonly SourceFile[], guard: Guard): Hit[] {
@@ -491,12 +589,28 @@ function report(files: readonly SourceFile[], hits: readonly Hit[]): string[] {
   return hits.map(({ path, offset }) => `${path}:${lineOf(byPath.get(path) ?? "", offset)}`);
 }
 
+function sourceFile(source: ParsedSource): SourceFile {
+  return {
+    path: source.path,
+    text: source.text,
+    scan: scanSource(source),
+    wranglerConfigs: wranglerConfigOffsets(source),
+  };
+}
+
 function fileOf(path: string, text: string): SourceFile {
-  return { path, text, scan: scanJs(text, { jsx: JSX_FILE.test(path) }) };
+  const [parsed] = parser.parse([{ path, text }]);
+  if (parsed === undefined) throw new Error(`no parse for ${path}`);
+  return sourceFile(parsed);
 }
 
 describe("repository hygiene guards", () => {
-  const files = repositorySources();
+  let files: readonly SourceFile[] = [];
+  // Parsing every source tree takes a few seconds alone and several times
+  // that while every package's tests share CI's runner.
+  beforeAll(() => {
+    files = repositorySources();
+  }, 120_000);
 
   it("scans the source trees", () => {
     expect(files.some(({ path }) => path.startsWith("apps/web/app/"))).toBe(true);
@@ -587,6 +701,10 @@ describe("hygiene detectors", () => {
     expect(count(todoMarkers, "metrics.if() / 2 /* TODO */;")).toBe(1);
     expect(count(todoMarkers, "for await (const x of xs) /[// TODO]/.test(x);")).toBe(0);
     expect(count(todoMarkers, "const s = 'a\u2028// TODO';")).toBe(0);
+    expect(count(todoMarkers, "const café = 8; const half = café / 2 /* TODO */;")).toBe(1);
+    expect(
+      count(todoMarkers, "export default <span>https://example.com/TODO</span>;", "p.tsx"),
+    ).toBe(0);
     expect(count(emptyDocblocks, "/** */\n/**\n *\n */\n/** Kept. */\n/**/")).toBe(2);
     expect(count(sectionBanners, "// ---- Setup ----\n/* ==== */\n// -- not a banner")).toBe(2);
   });
@@ -678,23 +796,78 @@ describe("hygiene detectors", () => {
       ),
     ).toBe(5);
     expect(count(rawSqlExecAssignment, "sql.exec = spy; if (sql.exec === spy) {}")).toBe(1);
-    expect(
-      count(
-        inTreeWranglerConfig,
-        [
-          "join(root, `apps/api/wrangler.e2e-%{id}.jsonc`);",
-          "// `apps/api/wrangler.%{x}.jsonc`",
-          'const path = "apps/api/wrangler.deploy.jsonc";',
-          "join(tmp, `wrangler.%{id}.jsonc`);",
-        ].join("\n"),
-      ),
-    ).toBe(1);
+    for (const [text, hits] of [
+      ["join(root, `apps/api/wrangler.e2e-%{id}.jsonc`);", 1],
+      ["// `apps/api/wrangler.%{x}.jsonc`", 0],
+      ['const path = "apps/api/wrangler.deploy.jsonc";', 0],
+      ["join(tmp, `wrangler.%{id}.jsonc`);", 0],
+      ['join(root, "apps/api", `wrangler.e2e-%{id}.jsonc`);', 1],
+      ['path.resolve(root, "packages", "sdk", `wrangler.%{id}.jsonc`);', 1],
+      ['join(tmp, "wrangler", `config-%{id}.jsonc`);', 0],
+      ["if (ok) {}\n`apps/api/wrangler.%{id}.jsonc`;", 1],
+      ['join(root, ("apps/api"), (`wrangler.%{id}.jsonc`));', 1],
+      ["`apps/api/wrangler.%{`%{a}-%{b}`}.jsonc`;", 1],
+      ['join(root, "packages", `apps/api/wrangler.%{id}.jsonc`);', 1],
+      ['join(root, "apps/api", `wrangler.%{id}.jsonc`, "..", "fixtures", "config.json");', 0],
+      ['join(root, "./apps/api", `wrangler.%{id}.jsonc`);', 1],
+      ['join(root, "apps/api", `wrangler.%{id}.jsonc`, "");', 1],
+      ['resolve(root, "apps/api", `wrangler.%{id}.jsonc`, "");', 1],
+      ['join(root, `apps/api/wrangler.%{id}.jsonc`, "..", "fixtures", "config.json");', 0],
+      ['join(root, (`apps/api/wrangler.%{id}.jsonc`), "..", "x.json");', 0],
+      ['join(root, `apps/api/wrangler.%{id}.jsonc`, "fixtures", "config.jsonc");', 0],
+      ['join(repoToolsDirectory, "..", `apps/api/wrangler.e2e-%{id}.jsonc`);', 1],
+      ['join(repoToolsDirectory, "../..", `apps/api/wrangler.e2e-%{id}.jsonc`);', 1],
+      ['join(repoToolsDirectory, "..", "apps/api", `wrangler.e2e-%{id}.jsonc`);', 1],
+      [
+        'join(repoToolsDirectory, "..", `apps/api/wrangler.%{id}.jsonc`, "..", "fixtures", "config.json");',
+        0,
+      ],
+      ['resolve(repoRoot, "apps/api", `/tmp/wrangler.e2e-%{id}.jsonc`);', 0],
+      ['resolve(repoRoot, "apps/api", "/tmp", `wrangler.e2e-%{id}.jsonc`);', 0],
+      ['join(repoRoot, "apps/api", `/tmp/wrangler.e2e-%{id}.jsonc`);', 1],
+      ['resolve("/tmp", repoRoot, "apps/api", `wrangler.e2e-%{id}.jsonc`);', 1],
+      ['join(root, "apps/api" as const, `wrangler.%{id}.jsonc` satisfies string);', 1],
+      ['resolve(repoRoot, `apps/api/wrangler.e2e-%{id}.jsonc`, "./");', 1],
+      ['resolve(repoRoot, "apps/api", `wrangler.e2e-%{id}.jsonc`, ".//");', 1],
+      ['join(repoRoot, `apps/api/wrangler.e2e-%{id}.jsonc`, "./");', 0],
+      ['join(repoRoot, "/apps/api", `wrangler.e2e-%{id}.jsonc`);', 1],
+      ["join(repoRoot, `/apps/api/wrangler.e2e-%{id}.jsonc`);", 1],
+      ['join("/apps/api", `wrangler.e2e-%{id}.jsonc`);', 0],
+      ['resolve(repoRoot, "/apps/api", `wrangler.e2e-%{id}.jsonc`);', 0],
+      ['join(repoRoot, "apps/api", `wrangler.e2e-%{id}.jsonc`, subdir, "config.json");', 0],
+      ['resolve(repoRoot, "apps/api", `wrangler.e2e-%{id}.jsonc`, subdir, "config.json");', 0],
+      ['join(repoRoot, "apps/api", `wrangler.e2e-%{id}.jsonc`, subdir);', 1],
+      ['join(repoRoot, "apps/api", `wrangler.e2e-%{id}.jsonc`, subdir, "");', 1],
+      ['join(repoRoot, "apps/api", `wrangler.e2e-%{id}.jsonc`, subdir, "..");', 1],
+      ['join(repoRoot, "apps/api", `wrangler.e2e-%{id}.jsonc`, subdir, "/");', 0],
+      ['join(repoRoot, "apps/api", `wrangler.e2e-%{id}.jsonc`, subdir, "..", "/");', 0],
+      ['join(repoRoot, "apps/api", `wrangler.e2e-%{id}.jsonc`, subdir, "/", "");', 0],
+      ["join(repoRoot, `apps/api/wrangler\\x2ee2e-%{id}.jsonc`);", 1],
+      ["join(repoRoot, `apps/api/wrangler\\u{2E}e2e-%{id}.jsonc`);", 1],
+      ["join(repoRoot, `apps/api/wrangler\\\n.e2e-%{id}.jsonc`);", 1],
+    ] as const) {
+      expect(count(inTreeWranglerConfig, text), text).toBe(hits);
+    }
     expect(
       count(
         timers,
         'setInterval(f, 1); import { setTimeout } from "node:timers/promises"; globalThis.setTimeout(f, 0); clock.setTimeout(f);',
       ),
     ).toBe(4);
+    expect(
+      count(
+        timers,
+        '<X setTimeout="ready" data-setInterval={1} onClick={() => setImmediate(f)} />;',
+        "probe.tsx",
+      ),
+    ).toBe(1);
+    expect(
+      count(
+        timers,
+        "<setTimeout>ready</setTimeout>; <setInterval />; <div>{setImmediate(f)}</div>;",
+        "probe.tsx",
+      ),
+    ).toBe(1);
   });
 
   it("matches Turbo exclusion globs by path segment", () => {

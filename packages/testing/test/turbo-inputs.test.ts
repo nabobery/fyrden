@@ -1,9 +1,45 @@
 import { execFile } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { dirname, posix, relative, resolve } from "node:path";
+import { dirname, join, posix, relative, resolve } from "node:path";
 import { promisify } from "node:util";
-import { beforeAll, describe, expect, it } from "vitest";
-import { type JsToken, scanJs } from "../src/js-scan.js";
+import {
+  type BindingName,
+  type BindingPattern,
+  isBinaryExpression,
+  isBlock,
+  isBreakStatement,
+  isCallExpression,
+  isContinueStatement,
+  isDefaultClause,
+  isExportDeclaration,
+  isForInStatement,
+  isForOfStatement,
+  isForStatement,
+  isIdentifier,
+  isIfStatement,
+  isImportDeclaration,
+  isMetaProperty,
+  isNewExpression,
+  isNoSubstitutionTemplateLiteral,
+  isOmittedExpression,
+  isParameterDeclaration,
+  isPropertyAccessExpression,
+  isReturnStatement,
+  isStringLiteral,
+  isSwitchStatement,
+  isThrowStatement,
+  isTryStatement,
+  isVariableDeclaration,
+  isVariableDeclarationList,
+  isWhileStatement,
+  type Node,
+  NodeFlags,
+  type SwitchStatement,
+  SyntaxKind,
+  type TryStatement,
+} from "typescript/unstable/ast";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createSourceParser, type ParsedSource, withoutTypeWrappers } from "../src/js-scan.js";
 
 const run = promisify(execFile);
 const root = resolve(import.meta.dirname, "../../..");
@@ -61,180 +97,345 @@ function resolveExistingTarget(
   return null;
 }
 
-function isIdent(t: JsToken | undefined, value?: string): boolean {
-  return t?.kind === "ident" && (value === undefined || t.value === value);
+const PATH_CALLS = new Set(["resolve", "join"]);
+
+const FUNCTION_SCOPES = new Set<SyntaxKind>([
+  SyntaxKind.FunctionDeclaration,
+  SyntaxKind.FunctionExpression,
+  SyntaxKind.ArrowFunction,
+  SyntaxKind.MethodDeclaration,
+  SyntaxKind.Constructor,
+  SyntaxKind.GetAccessor,
+  SyntaxKind.SetAccessor,
+  SyntaxKind.ClassStaticBlockDeclaration,
+  SyntaxKind.ModuleBlock,
+]);
+
+const BLOCK_SCOPES = new Set<SyntaxKind>([
+  SyntaxKind.Block,
+  SyntaxKind.CatchClause,
+  SyntaxKind.CaseBlock,
+]);
+
+interface Scope {
+  readonly paths: Map<string, string | null>;
+  readonly hoistsVar: boolean;
 }
 
-function isPunct(t: JsToken | undefined, value: string): boolean {
-  return t?.kind === "punct" && t.value === value;
+type VarPaths = ReadonlyMap<string, string | null>;
+
+function literalText(node: Node | undefined): string | null {
+  const literal = node === undefined ? undefined : withoutTypeWrappers(node);
+  return literal !== undefined &&
+    (isStringLiteral(literal) || isNoSubstitutionTemplateLiteral(literal))
+    ? literal.text
+    : null;
 }
 
-function isImportMetaProp(tokens: readonly JsToken[], index: number, prop: string): number {
-  if (
-    isIdent(tokens[index], "import") &&
-    isPunct(tokens[index + 1], ".") &&
-    isIdent(tokens[index + 2], "meta") &&
-    isPunct(tokens[index + 3], ".") &&
-    isIdent(tokens[index + 4], prop)
-  ) {
-    return index + 5;
-  }
-  return -1;
+function isImportMeta(node: Node, property: string): boolean {
+  return (
+    isPropertyAccessExpression(node) &&
+    node.name.text === property &&
+    isMetaProperty(node.expression) &&
+    node.expression.keywordToken === SyntaxKind.ImportKeyword &&
+    node.expression.name.text === "meta"
+  );
 }
 
-/**
- * Statically scan `content` and return existing repository paths outside
- * `pkgDir` referenced via imports, `new URL(..., import.meta.url)`, or
- * `resolve`/`join` calls rooted at `import.meta.dirname` or the repo root.
- */
-function findCrossPackageReads(
-  content: string,
-  fileRel: string,
-  pkgDir: string,
-): CrossPackageRead[] {
-  if (!content.includes("..")) return [];
-  const fileAbs = resolve(root, fileRel);
-  const fileDir = dirname(fileAbs);
+function endsAbruptly(statements: readonly Node[]): boolean {
+  const last = statements.at(-1);
+  if (last === undefined) return false;
+  if (isBlock(last)) return endsAbruptly(last.statements);
+  return (
+    isBreakStatement(last) ||
+    isContinueStatement(last) ||
+    isReturnStatement(last) ||
+    isThrowStatement(last)
+  );
+}
+
+function bindingNames(name: BindingName | undefined): string[] {
+  if (name === undefined) return [];
+  if (isIdentifier(name)) return [name.text];
+  return name.elements.flatMap((element) =>
+    isOmittedExpression(element) ? [] : bindingNames(element.name),
+  );
+}
+
+function crossPackageReads(source: ParsedSource, pkgDir: string): CrossPackageRead[] {
+  const fileDir = dirname(resolve(root, source.path));
   const pkgPrefix = `${toPosix(pkgDir).replace(/\/+$/, "")}/`;
-  const { tokens } = scanJs(content, { jsx: /\.[jt]sx$/.test(fileRel) });
-  const scopes: Map<string, string | null>[] = [new Map()];
+  const moduleScope: Scope = { paths: new Map(), hoistsVar: true };
+  const scopes: Scope[] = [moduleScope];
+  const found = new Map<string, CrossPackageRead>();
+
   const boundPath = (name: string): string | null => {
     for (let k = scopes.length - 1; k >= 0; k--) {
-      const path = scopes[k]?.get(name);
+      const path = scopes[k]?.paths.get(name);
       if (path !== undefined) return path;
     }
     return null;
   };
-  const found = new Map<string, CrossPackageRead>();
+
+  const bindPattern = (pattern: BindingPattern, scope: Scope) => {
+    for (const element of pattern.elements) {
+      if (isOmittedExpression(element)) continue;
+      if (element.propertyName) visit(element.propertyName);
+      if (element.initializer) visit(element.initializer);
+      if (element.name === undefined) continue;
+      if (isIdentifier(element.name)) scope.paths.set(element.name.text, null);
+      else bindPattern(element.name, scope);
+    }
+  };
+
+  const bind = (
+    name: BindingName | undefined,
+    path: string | null,
+    hoisted: boolean,
+    assigned: boolean,
+  ) => {
+    const scope = hoisted ? scopes.findLast(({ hoistsVar }) => hoistsVar) : scopes.at(-1);
+    if (name === undefined || scope === undefined) return;
+    if (isIdentifier(name)) {
+      const redeclared = hoisted && !assigned && scope.paths.has(name.text);
+      if (!redeclared) scope.paths.set(name.text, path);
+      return;
+    }
+    if (!hoisted) for (const bound of bindingNames(name)) scope.paths.set(bound, null);
+    bindPattern(name, scope);
+  };
+
+  const keepingIncomingVarPaths = (visitLoop: () => void) => {
+    const scope = varScope();
+    const incoming = [...scope.paths].filter(
+      (entry): entry is [string, string] => typeof entry[1] === "string",
+    );
+    visitLoop();
+    for (const [name, path] of incoming) scope.paths.set(name, path);
+  };
+
+  const varScope = (): Scope => scopes.findLast(({ hoistsVar }) => hoistsVar) ?? moduleScope;
+
+  const setVarPaths = (paths: VarPaths) => {
+    const scope = varScope();
+    scope.paths.clear();
+    for (const [name, path] of paths) scope.paths.set(name, path);
+  };
+
+  const mergeVarPaths = (
+    exits: readonly VarPaths[],
+    onConflict: "latest" | "unknown",
+  ): VarPaths => {
+    const merged = new Map<string, string | null>();
+    for (const name of new Set(exits.flatMap((exit) => [...exit.keys()]))) {
+      const paths = exits.flatMap((exit) => {
+        const path = exit.get(name);
+        return typeof path === "string" ? [path] : [];
+      });
+      const agreed = new Set(paths).size === 1;
+      merged.set(name, agreed || onConflict === "latest" ? (paths.at(-1) ?? null) : null);
+    }
+    return merged;
+  };
+
+  const visitFrom = (entry: VarPaths, node: Node | undefined): VarPaths => {
+    setVarPaths(entry);
+    if (node) visit(node);
+    return new Map(varScope().paths);
+  };
+
+  const visitExclusiveBranches = (branches: readonly (Node | undefined)[]) => {
+    const incoming = new Map(varScope().paths);
+    setVarPaths(
+      mergeVarPaths(
+        branches.map((branch) => visitFrom(incoming, branch)),
+        "unknown",
+      ),
+    );
+  };
+
+  const visitSwitch = (node: SwitchStatement) => {
+    visit(node.expression);
+    const incoming = new Map(varScope().paths);
+    const exits: VarPaths[] = [];
+    scopes.push({ paths: new Map(), hoistsVar: false });
+    let fallsThrough = false;
+    for (const clause of node.caseBlock.clauses) {
+      const entries = fallsThrough ? [incoming, ...exits.slice(-1)] : [incoming];
+      exits.push(visitFrom(mergeVarPaths(entries, "latest"), clause));
+      fallsThrough = !endsAbruptly(clause.statements);
+    }
+    scopes.pop();
+    const matchesEveryValue = node.caseBlock.clauses.some(isDefaultClause);
+    setVarPaths(mergeVarPaths(matchesEveryValue ? exits : [incoming, ...exits], "latest"));
+  };
+
+  const visitTry = (node: TryStatement) => {
+    const incoming = new Map(varScope().paths);
+    const tried = visitFrom(incoming, node.tryBlock);
+    if (node.catchClause) {
+      const caught = visitFrom(mergeVarPaths([incoming, tried], "latest"), node.catchClause);
+      setVarPaths(mergeVarPaths([tried, caught], "latest"));
+    }
+    if (node.finallyBlock) visit(node.finallyBlock);
+  };
 
   const record = (absTarget: string) => {
     const target = resolveExistingTarget(absTarget);
     if (!target) return;
     if (target.path === pkgDir || target.path.startsWith(pkgPrefix)) return;
     found.set(`${target.isDirectory ? "d:" : "f:"}${target.path}`, {
-      file: fileRel,
+      file: source.path,
       target: target.path,
       isDirectory: target.isDirectory,
     });
   };
 
-  const evalPathExpr = (start: number): { readonly path: string; readonly next: number } | null => {
-    const metaEnd = isImportMetaProp(tokens, start, "dirname");
-    if (metaEnd !== -1) return { path: fileDir, next: metaEnd };
-    const first = tokens[start];
-    if (isIdent(first, "__dirname")) return { path: fileDir, next: start + 1 };
-    const bound = first?.kind === "ident" ? boundPath(first.value) : null;
-    if (bound !== null) return { path: bound, next: start + 1 };
-    // new URL("...", import.meta.url)
-    if (
-      isIdent(first, "new") &&
-      isIdent(tokens[start + 1], "URL") &&
-      isPunct(tokens[start + 2], "(") &&
-      tokens[start + 3]?.kind === "string" &&
-      isPunct(tokens[start + 4], ",")
-    ) {
-      const urlEnd = isImportMetaProp(tokens, start + 5, "url");
-      if (urlEnd !== -1 && isPunct(tokens[urlEnd], ")")) {
-        const rel = tokens[start + 3]?.value ?? "";
-        return { path: resolve(fileDir, rel), next: urlEnd + 1 };
-      }
+  const evalPath = (expression: Node): string | null => {
+    const node = withoutTypeWrappers(expression);
+    if (isImportMeta(node, "dirname")) return fileDir;
+    if (isIdentifier(node)) return node.text === "__dirname" ? fileDir : boundPath(node.text);
+    if (isNewExpression(node)) {
+      const [relative, base] = node.arguments ?? [];
+      const url = isIdentifier(node.expression) && node.expression.text === "URL";
+      const rel = literalText(relative);
+      return url && rel !== null && base !== undefined && isImportMeta(base, "url")
+        ? resolve(fileDir, rel)
+        : null;
     }
-    // fileURLToPath(<expr>)
-    if (isIdent(first, "fileURLToPath") && isPunct(tokens[start + 1], "(")) {
-      const inner = evalPathExpr(start + 2);
-      if (inner && isPunct(tokens[inner.next], ")")) {
-        return { path: inner.path, next: inner.next + 1 };
-      }
+    if (isBinaryExpression(node) && node.operatorToken.kind === SyntaxKind.PlusToken) {
+      const path = evalPath(node.left);
+      const suffix = literalText(node.right);
+      return path === null || suffix === null ? null : path + suffix;
     }
-    // resolve(...) / join(...) or path.resolve(...) / path.join(...)
-    let fnIndex = start;
-    if (
-      first?.kind === "ident" &&
-      isPunct(tokens[start + 1], ".") &&
-      (isIdent(tokens[start + 2], "resolve") || isIdent(tokens[start + 2], "join"))
-    ) {
-      fnIndex = start + 2;
+    if (!isCallExpression(node)) return null;
+    const callee = node.expression;
+    const name = isIdentifier(callee)
+      ? callee.text
+      : isPropertyAccessExpression(callee)
+        ? callee.name.text
+        : null;
+    const [first, ...rest] = node.arguments;
+    if (name === "fileURLToPath" && isIdentifier(callee) && first !== undefined) {
+      return evalPath(first);
     }
-    if (
-      (isIdent(tokens[fnIndex], "resolve") || isIdent(tokens[fnIndex], "join")) &&
-      isPunct(tokens[fnIndex + 1], "(")
-    ) {
-      const base = evalPathExpr(fnIndex + 2);
-      if (!base) return null;
-      let cursor = base.next;
-      const literals: string[] = [];
-      while (isPunct(tokens[cursor], ",")) {
-        cursor++;
-        if (isPunct(tokens[cursor], ")")) break;
-        const arg = tokens[cursor];
-        if (arg?.kind === "string") {
-          literals.push(arg.value);
-          cursor++;
-        } else {
-          // Skip to matching ')' so the outer loop continues cleanly.
-          let depth = 1;
-          while (cursor < tokens.length && depth > 0) {
-            if (isPunct(tokens[cursor], "(")) depth++;
-            else if (isPunct(tokens[cursor], ")")) depth--;
-            if (depth > 0) cursor++;
-          }
-          break;
-        }
-      }
-      if (literals.length === 0 || !isPunct(tokens[cursor], ")")) return null;
-      return { path: resolve(base.path, ...literals), next: cursor + 1 };
+    if (name === null || !PATH_CALLS.has(name) || first === undefined) return null;
+    const base = evalPath(first);
+    if (base === null) return null;
+    const segments: string[] = [];
+    for (const arg of rest) {
+      const segment = literalText(arg);
+      if (segment === null) break;
+      segments.push(segment);
     }
-    return null;
+    if (segments.length === 0) return null;
+    return name === "join" ? join(base, ...segments) : resolve(base, ...segments);
   };
 
-  for (let i = 0; i < tokens.length; i++) {
-    const t = tokens[i];
-    if (isPunct(t, "{")) scopes.push(new Map());
-    else if (isPunct(t, "}") && scopes.length > 1) scopes.pop();
-    // Variable binding: const/let/var x = <pathExpr>
-    if (
-      (isIdent(t, "const") || isIdent(t, "let") || isIdent(t, "var")) &&
-      tokens[i + 1]?.kind === "ident" &&
-      isPunct(tokens[i + 2], "=")
-    ) {
-      const evaluated = evalPathExpr(i + 3);
-      scopes.at(-1)?.set(tokens[i + 1]?.value ?? "", evaluated?.path ?? null);
-      if (evaluated) {
-        record(evaluated.path);
-        i = evaluated.next - 1;
-        continue;
+  const recordRelativeModule = (specifier: Node | undefined) => {
+    const module = literalText(specifier);
+    if (module?.startsWith("..")) record(resolve(fileDir, module));
+  };
+
+  const visit = (node: Node): void => {
+    if (isVariableDeclarationList(node)) {
+      const hoisted = (node.flags & NodeFlags.BlockScoped) === 0;
+      for (const declaration of node.declarations) {
+        const path = declaration.initializer ? evalPath(declaration.initializer) : null;
+        if (path !== null) record(path);
+        else if (declaration.initializer) visit(declaration.initializer);
+        const loopTarget =
+          (isForOfStatement(node.parent) || isForInStatement(node.parent)) &&
+          node.parent.initializer === node;
+        bind(declaration.name, path, hoisted, declaration.initializer !== undefined || loopTarget);
+      }
+      return;
+    }
+    if (isParameterDeclaration(node) || isVariableDeclaration(node)) {
+      if (node.initializer) visit(node.initializer);
+      bind(node.name, null, false, true);
+      return;
+    }
+    if (isImportDeclaration(node) || isExportDeclaration(node)) {
+      recordRelativeModule(node.moduleSpecifier);
+      return;
+    }
+    if (isCallExpression(node) && node.expression.kind === SyntaxKind.ImportKeyword) {
+      recordRelativeModule(node.arguments[0]);
+    }
+    if (isCallExpression(node) || isNewExpression(node) || isBinaryExpression(node)) {
+      const path = evalPath(node);
+      if (path !== null) {
+        record(path);
+        return;
       }
     }
-    // Static ES import/export ... from ".."
-    if (
-      isIdent(t, "from") &&
-      tokens[i + 1]?.kind === "string" &&
-      (tokens[i + 1]?.value ?? "").startsWith("..")
-    ) {
-      record(resolve(fileDir, tokens[i + 1]?.value ?? ""));
-      i++;
-      continue;
+    if (isIfStatement(node)) {
+      visit(node.expression);
+      visitExclusiveBranches([node.thenStatement, node.elseStatement]);
+      return;
     }
-    // Dynamic import("..")
-    if (
-      isIdent(t, "import") &&
-      isPunct(tokens[i + 1], "(") &&
-      tokens[i + 2]?.kind === "string" &&
-      (tokens[i + 2]?.value ?? "").startsWith("..")
-    ) {
-      record(resolve(fileDir, tokens[i + 2]?.value ?? ""));
-      i += 2;
-      continue;
+    if (isSwitchStatement(node)) {
+      visitSwitch(node);
+      return;
     }
-    // Standalone resolve(...), join(...), new URL(..., import.meta.url)
-    const evaluated = evalPathExpr(i);
-    if (evaluated) {
-      record(evaluated.path);
-      i = evaluated.next - 1;
+    if (isTryStatement(node)) {
+      visitTry(node);
+      return;
     }
-  }
+    if (isForOfStatement(node) || isForInStatement(node)) {
+      keepingIncomingVarPaths(() => {
+        scopes.push({ paths: new Map(), hoistsVar: false });
+        visit(node.expression);
+        visit(node.initializer);
+        visit(node.statement);
+        scopes.pop();
+      });
+      return;
+    }
+    if (isForStatement(node)) {
+      scopes.push({ paths: new Map(), hoistsVar: false });
+      if (node.initializer) visit(node.initializer);
+      keepingIncomingVarPaths(() => {
+        if (node.condition) visit(node.condition);
+        visit(node.statement);
+        if (node.incrementor) visit(node.incrementor);
+      });
+      scopes.pop();
+      return;
+    }
+    if (isWhileStatement(node)) {
+      visit(node.expression);
+      keepingIncomingVarPaths(() => visit(node.statement));
+      return;
+    }
+    const opens = FUNCTION_SCOPES.has(node.kind) || BLOCK_SCOPES.has(node.kind);
+    if (opens) scopes.push({ paths: new Map(), hoistsVar: FUNCTION_SCOPES.has(node.kind) });
+    node.forEachChild(visit);
+    if (opens) scopes.pop();
+  };
 
+  source.ast.forEachChild(visit);
   return [...found.values()].sort((a, b) => a.target.localeCompare(b.target));
+}
+
+const PARENT_DIRECTORY_SPELLING = /\.\.|\\(?:\.|x2[eE]|u002[eE]|u\{0*2[eE]\}|\r|\n|\u2028|\u2029)/;
+
+function mayNameParentDirectory(text: string): boolean {
+  return PARENT_DIRECTORY_SPELLING.test(text);
+}
+
+const parser = createSourceParser();
+afterAll(() => parser.close());
+
+function findCrossPackageReads(
+  content: string,
+  fileRel: string,
+  pkgDir: string,
+): CrossPackageRead[] {
+  const [source] = parser.parse([{ path: fileRel, text: content }]);
+  if (source === undefined) throw new Error(`no parse for ${fileRel}`);
+  return crossPackageReads(source, pkgDir);
 }
 
 function walkFiles(dir: string, out: string[] = []): string[] {
@@ -391,6 +592,379 @@ describe("findCrossPackageReads", () => {
     ).toEqual(["AGENTS.md"]);
   });
 
+  it("keeps a binding declared in a for-loop head inside the loop", () => {
+    const snippet = [
+      'const root = resolve(import.meta.dirname, "../../..");',
+      'for (let root = "."; root.length < 2; root += ".") {}',
+      'const agents = readFileSync(join(root, "AGENTS.md"));',
+    ].join("\n");
+    expect(
+      findCrossPackageReads(snippet, "tools/ci/test/synthetic.test.ts", "tools/ci").map(
+        ({ target }) => target,
+      ),
+    ).toEqual(["AGENTS.md"]);
+  });
+
+  it("keeps a var binding past the end of the block that declares it", () => {
+    const snippet = [
+      "if (ready) {",
+      '  var root = resolve(import.meta.dirname, "../../..");',
+      "}",
+      'const agents = readFileSync(join(root, "AGENTS.md"));',
+      "function local() {",
+      '  if (ready) { var docs = resolve(import.meta.dirname, "../../../docs"); }',
+      '  return readFileSync(join(docs, "testing.md"));',
+      "}",
+      'const contributing = readFileSync(join(docs, "../CONTRIBUTING.md"));',
+    ].join("\n");
+    expect(
+      findCrossPackageReads(snippet, "tools/ci/test/synthetic.test.ts", "tools/ci").map(
+        ({ target }) => target,
+      ),
+    ).toEqual(["AGENTS.md", "docs", "docs/testing.md"]);
+  });
+
+  it("reads inside destructuring defaults and keys, without binding a pattern to the whole path", () => {
+    const snippet = [
+      'const { fixture = readFileSync(join(import.meta.dirname, "../../../AGENTS.md")) } = options;',
+      'const { [readFileSync(join(import.meta.dirname, "../../../SECURITY.md")).length]: k } = options;',
+      'function f({ docs = resolve(import.meta.dirname, "../../../docs") }) { return docs; }',
+      'const { length } = resolve(import.meta.dirname, "../../..");',
+      'const contributing = readFileSync(join(length, "CONTRIBUTING.md"));',
+    ].join("\n");
+    expect(
+      findCrossPackageReads(snippet, "tools/ci/test/synthetic.test.ts", "tools/ci").map(
+        ({ target }) => target,
+      ),
+    ).toEqual(["AGENTS.md", "docs", "SECURITY.md"]);
+  });
+
+  it("reads a destructuring default with the pattern's own names already shadowing outer paths", () => {
+    const snippet = [
+      'const root = resolve(import.meta.dirname, "../../..");',
+      '{ const { root, data = readFileSync(join(root, "AGENTS.md")) } = options; }',
+      'function f({ root }, data = readFileSync(join(root, "SECURITY.md"))) {}',
+      'var { root: base, more = readFileSync(join(base, "CONTRIBUTING.md")) } = options;',
+      'const kept = readFileSync(join(root, "docs/testing.md"));',
+    ].join("\n");
+    expect(
+      findCrossPackageReads(snippet, "tools/ci/test/synthetic.test.ts", "tools/ci").map(
+        ({ target }) => target,
+      ),
+    ).toEqual(["docs/testing.md"]);
+  });
+
+  it("reads each if branch with the bindings that reach it, and keeps a var path a branch may leave", () => {
+    const snippet = [
+      'var root = resolve(import.meta.dirname, "../../..");',
+      'if (flag) { var root = scratch; } else { readFileSync(join(root, "AGENTS.md")); }',
+      'readFileSync(join(root, "SECURITY.md"));',
+      'if (flag) { var root = resolve(import.meta.dirname, "../../.."); }',
+      'else { var root = resolve(import.meta.dirname, "../../.."); }',
+      'readFileSync(join(root, "CONTRIBUTING.md"));',
+      'if (a) {} else if (b) { var root = scratch; } else { readFileSync(join(root, "README.md")); }',
+      'readFileSync(join(root, "docs/testing.md"));',
+    ].join("\n");
+    expect(
+      findCrossPackageReads(snippet, "tools/ci/test/synthetic.test.ts", "tools/ci").map(
+        ({ target }) => target,
+      ),
+    ).toEqual(["AGENTS.md", "CONTRIBUTING.md", "docs/testing.md", "README.md", "SECURITY.md"]);
+  });
+
+  it("keeps a var path past an if without an else, or with an unknown value in one branch", () => {
+    const snippet = [
+      'var root = resolve(import.meta.dirname, "../../..");',
+      "if (flag) { var root = scratch; }",
+      'readFileSync(join(root, "AGENTS.md"));',
+      'var base = resolve(import.meta.dirname, "../../..");',
+      'if (flag) { var base = resolve(import.meta.dirname, "../../.."); } else { var base = scratch; }',
+      'readFileSync(join(base, "SECURITY.md"));',
+      "var lib = scratch;",
+      'if (flag) var lib = resolve(import.meta.dirname, "../../..");',
+      'readFileSync(join(lib, "CONTRIBUTING.md"));',
+    ].join("\n");
+    expect(
+      findCrossPackageReads(snippet, "tools/ci/test/synthetic.test.ts", "tools/ci").map(
+        ({ target }) => target,
+      ),
+    ).toEqual(["AGENTS.md", "CONTRIBUTING.md", "SECURITY.md"]);
+  });
+
+  it("drops a var path past an if whose branches leave no path or two different paths", () => {
+    const snippet = [
+      'var root = resolve(import.meta.dirname, "../../..");',
+      "if (flag) { var root = scratch; } else { var root = other; }",
+      'readFileSync(join(root, "AGENTS.md"));',
+      'var lib = resolve(import.meta.dirname, "../../..");',
+      'if (flag) { var lib = resolve(import.meta.dirname, "../../../packages/cli"); }',
+      'readFileSync(join(lib, "package.json"));',
+      'const outer = resolve(import.meta.dirname, "../../..");',
+      "function local() {",
+      "  if (flag) { var outer = scratch; }",
+      '  return readFileSync(join(outer, "SECURITY.md"));',
+      "}",
+    ].join("\n");
+    expect(
+      findCrossPackageReads(snippet, "tools/ci/test/synthetic.test.ts", "tools/ci").map(
+        ({ target }) => target,
+      ),
+    ).toEqual(["packages/cli"]);
+  });
+
+  it("keeps a var path past a switch case or try block that may not run, but not past a default or a try without a catch", () => {
+    const snippet = [
+      'var root = resolve(import.meta.dirname, "../../..");',
+      "switch (k) {",
+      "  case 1: var root = scratch; break;",
+      '  case 2: readFileSync(join(root, "SECURITY.md"));',
+      "}",
+      'readFileSync(join(root, "AGENTS.md"));',
+      'var base = resolve(import.meta.dirname, "../../..");',
+      'try { var base = scratch; } catch { readFileSync(join(base, "CONTRIBUTING.md")); }',
+      'readFileSync(join(base, "README.md"));',
+      'var lib = resolve(import.meta.dirname, "../../..");',
+      "switch (k) { default: var lib = scratch; }",
+      'readFileSync(join(lib, "LICENSE"));',
+      'var once = resolve(import.meta.dirname, "../../..");',
+      "try { var once = scratch; } finally {}",
+      'readFileSync(join(once, "CODE_OF_CONDUCT.md"));',
+    ].join("\n");
+    expect(
+      findCrossPackageReads(snippet, "tools/ci/test/synthetic.test.ts", "tools/ci").map(
+        ({ target }) => target,
+      ),
+    ).toEqual(["AGENTS.md", "CONTRIBUTING.md", "README.md", "SECURITY.md"]);
+  });
+
+  it("keeps the later of two var paths past a switch case or try block", () => {
+    const snippet = [
+      'var root = resolve(import.meta.dirname, "../../..");',
+      'switch (k) { case 1: var root = resolve(import.meta.dirname, "../../../packages/cli"); }',
+      'readFileSync(join(root, "package.json"));',
+      'var base = resolve(import.meta.dirname, "../../..");',
+      "switch (k) {",
+      '  case 1: var base = resolve(import.meta.dirname, "../../../packages/cli");',
+      '  case 2: readFileSync(join(base, "tsconfig.json"));',
+      "}",
+      'var lib = resolve(import.meta.dirname, "../../..");',
+      'try { var lib = resolve(import.meta.dirname, "../../../packages/cli"); }',
+      'catch { readFileSync(join(lib, "vitest.config.ts")); }',
+    ].join("\n");
+    expect(
+      findCrossPackageReads(snippet, "tools/ci/test/synthetic.test.ts", "tools/ci").map(
+        ({ target }) => target,
+      ),
+    ).toEqual([
+      "packages/cli",
+      "packages/cli/package.json",
+      "packages/cli/tsconfig.json",
+      "packages/cli/vitest.config.ts",
+    ]);
+  });
+
+  it("enters a switch clause directly after a clause that ends in break, continue, return or throw", () => {
+    const snippet = [
+      'var base = resolve(import.meta.dirname, "../../..");',
+      "switch (k) {",
+      '  case 1: var base = resolve(import.meta.dirname, "../../../packages/cli"); break;',
+      '  case 2: readFileSync(join(base, "package.json"));',
+      "}",
+      'var lib = resolve(import.meta.dirname, "../../..");',
+      "for (const k of ks) {",
+      "  switch (k) {",
+      '    case 1: { var lib = resolve(import.meta.dirname, "../../../packages/sdk"); continue; }',
+      '    case 2: readFileSync(join(lib, "package.json"));',
+      "  }",
+      "}",
+      "function local(k) {",
+      '  var own = resolve(import.meta.dirname, "../../..");',
+      "  switch (k) {",
+      '    case 1: var own = resolve(import.meta.dirname, "../../../packages/domain"); return;',
+      '    case 2: readFileSync(join(own, "package.json"));',
+      "  }",
+      "}",
+      'var docs = resolve(import.meta.dirname, "../../..");',
+      "switch (k) {",
+      '  case 1: var docs = resolve(import.meta.dirname, "../../../packages/git-core"); throw k;',
+      '  default: readFileSync(join(docs, "package.json"));',
+      "}",
+    ].join("\n");
+    expect(
+      findCrossPackageReads(snippet, "tools/ci/test/synthetic.test.ts", "tools/ci").map(
+        ({ target }) => target,
+      ),
+    ).toEqual([
+      "package.json",
+      "packages/cli",
+      "packages/domain",
+      "packages/git-core",
+      "packages/sdk",
+    ]);
+  });
+
+  it("drops a var path a for-of or for-in loop reassigns", () => {
+    const snippet = [
+      'var root = resolve(import.meta.dirname, "../../..");',
+      'for (var root of [scratch]) readFileSync(join(root, "AGENTS.md"));',
+      'var docs = resolve(import.meta.dirname, "../../../docs");',
+      'for (var docs in table) readFileSync(join(docs, "testing.md"));',
+      'var base = resolve(import.meta.dirname, "../../..");',
+      'for (var base of [readFileSync(join(base, "SECURITY.md"))]) {}',
+    ].join("\n");
+    expect(
+      findCrossPackageReads(snippet, "tools/ci/test/synthetic.test.ts", "tools/ci").map(
+        ({ target }) => target,
+      ),
+    ).toEqual(["docs", "SECURITY.md"]);
+  });
+
+  it("keeps a var path past a for-of or for-in loop that may run zero times", () => {
+    const snippet = [
+      'var root = resolve(import.meta.dirname, "../../..");',
+      "for (var root of []) {}",
+      'readFileSync(join(root, "SECURITY.md"));',
+      'var base = resolve(import.meta.dirname, "../../..");',
+      "for (var base in {}) {}",
+      'readFileSync(join(base, "AGENTS.md"));',
+      'var lib = resolve(import.meta.dirname, "../../..");',
+      "for (var [lib] of []) {}",
+      'readFileSync(join(lib, "CONTRIBUTING.md"));',
+      "function local() {",
+      "  for (var root of []) {}",
+      '  return readFileSync(join(root, "README.md"));',
+      "}",
+    ].join("\n");
+    expect(
+      findCrossPackageReads(snippet, "tools/ci/test/synthetic.test.ts", "tools/ci").map(
+        ({ target }) => target,
+      ),
+    ).toEqual(["AGENTS.md", "CONTRIBUTING.md", "SECURITY.md"]);
+  });
+
+  it("keeps a var path past a loop body that may not run, but not past a do-while body or a for initializer", () => {
+    const snippet = [
+      'var root = resolve(import.meta.dirname, "../../..");',
+      "for (const item of []) { var root = scratch; }",
+      'readFileSync(join(root, "AGENTS.md"));',
+      'var base = resolve(import.meta.dirname, "../../..");',
+      "for (const key in {}) { var base = scratch; }",
+      'readFileSync(join(base, "SECURITY.md"));',
+      'var lib = resolve(import.meta.dirname, "../../..");',
+      "for (let i = 0; i < 0; i++) { var lib = scratch; }",
+      'readFileSync(join(lib, "CONTRIBUTING.md"));',
+      'var docs = resolve(import.meta.dirname, "../../..");',
+      "while (flag) { var docs = scratch; }",
+      'readFileSync(join(docs, "README.md"));',
+      'var once = resolve(import.meta.dirname, "../../..");',
+      "do { var once = scratch; } while (flag);",
+      'readFileSync(join(once, "LICENSE"));',
+      'var head = resolve(import.meta.dirname, "../../..");',
+      "for (var head = scratch; flag; ) {}",
+      'readFileSync(join(head, "CODE_OF_CONDUCT.md"));',
+    ].join("\n");
+    expect(
+      findCrossPackageReads(snippet, "tools/ci/test/synthetic.test.ts", "tools/ci").map(
+        ({ target }) => target,
+      ),
+    ).toEqual(["AGENTS.md", "CONTRIBUTING.md", "README.md", "SECURITY.md"]);
+  });
+
+  it("reads a for incrementor with the var paths its body binds", () => {
+    const snippet = [
+      'for (let i = 0; i < 1; i++, readFileSync(join(base, "AGENTS.md"))) {',
+      '  var base = resolve(import.meta.dirname, "../../..");',
+      "}",
+    ].join("\n");
+    expect(
+      findCrossPackageReads(snippet, "tools/ci/test/synthetic.test.ts", "tools/ci").map(
+        ({ target }) => target,
+      ),
+    ).toEqual(["AGENTS.md"]);
+  });
+
+  it("reads through type-only wrappers around a path or its parts", () => {
+    const snippet = [
+      'const a = resolve(import.meta.dirname, "../../..") satisfies string;',
+      'readFileSync(join(a, "SECURITY.md"));',
+      'const b = resolve(import.meta.dirname, "../../..") as string;',
+      'readFileSync(join(b, "AGENTS.md"));',
+      'const c = <string>resolve(import.meta.dirname, "../../..");',
+      'readFileSync(join(c, "CONTRIBUTING.md"));',
+      'const d = (resolve(import.meta.dirname, "../../..")) as unknown as string;',
+      'readFileSync(join(d!, "README.md"));',
+      'readFileSync(join(import.meta.dirname!, "../../../docs/testing.md" as const));',
+    ].join("\n");
+    expect(
+      findCrossPackageReads(snippet, "tools/ci/test/synthetic.test.ts", "tools/ci").map(
+        ({ target }) => target,
+      ),
+    ).toEqual(["AGENTS.md", "CONTRIBUTING.md", "docs/testing.md", "README.md", "SECURITY.md"]);
+  });
+
+  it("keeps a var binding through a redeclaration without an initializer", () => {
+    const snippet = [
+      'var root = resolve(import.meta.dirname, "../../..");',
+      "var root;",
+      'const agents = readFileSync(join(root, "AGENTS.md"));',
+    ].join("\n");
+    expect(
+      findCrossPackageReads(snippet, "tools/ci/test/synthetic.test.ts", "tools/ci").map(
+        ({ target }) => target,
+      ),
+    ).toEqual(["AGENTS.md"]);
+  });
+
+  it("applies Node's join rule to join and its resolve rule to resolve", () => {
+    const snippet = [
+      'readFileSync(join(import.meta.dirname, "../../../", "/AGENTS.md"));',
+      'readFileSync(path.join(import.meta.dirname, "../../..", "/docs", "testing.md"));',
+      'readFileSync(resolve(import.meta.dirname, "../../..", "/SECURITY.md"));',
+    ].join("\n");
+    expect(
+      findCrossPackageReads(snippet, "tools/ci/test/synthetic.test.ts", "tools/ci").map(
+        ({ target }) => target,
+      ),
+    ).toEqual(["AGENTS.md", "docs/testing.md"]);
+  });
+
+  it("reads a path with a string suffix added by +", () => {
+    const snippet = [
+      'const base = resolve(import.meta.dirname, "../../..") + "/";',
+      'readFileSync(join(base, "AGENTS.md"));',
+      'readFileSync(resolve(import.meta.dirname, "../../..") + "/SECURITY.md");',
+      'const docs = (resolve(import.meta.dirname, "../../../docs") + "/") + "testing.md";',
+      'readFileSync(join(import.meta.dirname, "../../..") + suffix);',
+    ].join("\n");
+    expect(
+      findCrossPackageReads(snippet, "tools/ci/test/synthetic.test.ts", "tools/ci").map(
+        ({ target }) => target,
+      ),
+    ).toEqual(["AGENTS.md", "docs/testing.md", "SECURITY.md"]);
+  });
+
+  it("admits every spelling of .. that the evaluator decodes to the repository scan", () => {
+    for (const text of [
+      "../x",
+      "\\x2e\\x2E/",
+      "\\u002e\\u002E/",
+      "\\u{2e}\\u{002E}/",
+      "\\.\\./",
+      ".\\\n./",
+      ".\\\r\n./",
+    ]) {
+      expect(mayNameParentDirectory(text), text).toBe(true);
+    }
+    expect(mayNameParentDirectory('import { x } from "./x.js";\nconst y = 1.5;')).toBe(false);
+    expect(
+      findCrossPackageReads(
+        "new URL(`\\x2e\\x2e/\\u002e\\u{2E}/\\.\\./AGENTS.md`, import.meta.url);",
+        "tools/ci/test/synthetic.test.ts",
+        "tools/ci",
+      ).map(({ target }) => target),
+    ).toEqual(["AGENTS.md"]);
+  });
+
   it("ignores in-package reads, comments, and string-literal import examples inside writeFile", () => {
     const snippet = [
       '// resolve(root, "apps/api/wrangler.jsonc")',
@@ -429,18 +1003,19 @@ describe("Turbo task inputs cover every cross-package test read", () => {
     );
   }, 30_000);
 
+  // The test parses every test tree; see the hygiene guards' setup limit.
   it("declares every cross-package read in both test and test:coverage inputs", {
-    timeout: 30_000,
+    timeout: 120_000,
   }, () => {
     const undeclared: string[] = [];
     for (const [pkg, { directory, inputs }] of coverageInputs) {
       const testDir = resolve(root, directory, "test");
-      const files = walkFiles(testDir);
-      const reads = files.flatMap((file) => {
-        const rel = repoRelative(file);
-        if (!rel) return [];
-        return findCrossPackageReads(readFileSync(file, "utf8"), rel, directory);
+      const sources = walkFiles(testDir).flatMap((file) => {
+        const path = repoRelative(file);
+        const text = readFileSync(file, "utf8");
+        return path && mayNameParentDirectory(text) ? [{ path, text }] : [];
       });
+      const reads = parser.parse(sources).flatMap((source) => crossPackageReads(source, directory));
       for (const gap of missingInputs(reads, inputs)) {
         undeclared.push(`[${pkg}#test:coverage] ${gap}`);
       }
