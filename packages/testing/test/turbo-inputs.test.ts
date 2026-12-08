@@ -5,6 +5,7 @@ import { promisify } from "node:util";
 import {
   type BindingName,
   type BindingPattern,
+  isBinaryExpression,
   isCallExpression,
   isExportDeclaration,
   isForInStatement,
@@ -215,6 +216,11 @@ function crossPackageReads(source: ParsedSource, pkgDir: string): CrossPackageRe
         ? resolve(fileDir, rel)
         : null;
     }
+    if (isBinaryExpression(node) && node.operatorToken.kind === SyntaxKind.PlusToken) {
+      const path = evalPath(node.left);
+      const suffix = literalText(node.right);
+      return path === null || suffix === null ? null : path + suffix;
+    }
     if (!isCallExpression(node)) return null;
     const callee = node.expression;
     const name = isIdentifier(callee)
@@ -269,7 +275,7 @@ function crossPackageReads(source: ParsedSource, pkgDir: string): CrossPackageRe
     if (isCallExpression(node) && node.expression.kind === SyntaxKind.ImportKeyword) {
       recordRelativeModule(node.arguments[0]);
     }
-    if (isCallExpression(node) || isNewExpression(node)) {
+    if (isCallExpression(node) || isNewExpression(node) || isBinaryExpression(node)) {
       const path = evalPath(node);
       if (path !== null) {
         record(path);
@@ -594,6 +600,21 @@ describe("findCrossPackageReads", () => {
         ({ target }) => target,
       ),
     ).toEqual(["AGENTS.md"]);
+  });
+
+  it("reads a path with a string suffix added by +", () => {
+    const snippet = [
+      'const base = resolve(import.meta.dirname, "../../..") + "/";',
+      'readFileSync(join(base, "AGENTS.md"));',
+      'readFileSync(resolve(import.meta.dirname, "../../..") + "/SECURITY.md");',
+      'const docs = (resolve(import.meta.dirname, "../../../docs") + "/") + "testing.md";',
+      'readFileSync(join(import.meta.dirname, "../../..") + suffix);',
+    ].join("\n");
+    expect(
+      findCrossPackageReads(snippet, "tools/ci/test/synthetic.test.ts", "tools/ci").map(
+        ({ target }) => target,
+      ),
+    ).toEqual(["AGENTS.md", "docs/testing.md", "SECURITY.md"]);
   });
 
   it("ignores in-package reads, comments, and string-literal import examples inside writeFile", () => {
