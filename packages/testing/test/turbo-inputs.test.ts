@@ -6,7 +6,10 @@ import {
   type BindingName,
   type BindingPattern,
   isBinaryExpression,
+  isBlock,
+  isBreakStatement,
   isCallExpression,
+  isContinueStatement,
   isDefaultClause,
   isExportDeclaration,
   isForInStatement,
@@ -21,8 +24,10 @@ import {
   isOmittedExpression,
   isParameterDeclaration,
   isPropertyAccessExpression,
+  isReturnStatement,
   isStringLiteral,
   isSwitchStatement,
+  isThrowStatement,
   isTryStatement,
   isVariableDeclaration,
   isVariableDeclarationList,
@@ -134,6 +139,18 @@ function isImportMeta(node: Node, property: string): boolean {
     isMetaProperty(node.expression) &&
     node.expression.keywordToken === SyntaxKind.ImportKeyword &&
     node.expression.name.text === "meta"
+  );
+}
+
+function endsAbruptly(statements: readonly Node[]): boolean {
+  const last = statements.at(-1);
+  if (last === undefined) return false;
+  if (isBlock(last)) return endsAbruptly(last.statements);
+  return (
+    isBreakStatement(last) ||
+    isContinueStatement(last) ||
+    isReturnStatement(last) ||
+    isThrowStatement(last)
   );
 }
 
@@ -249,7 +266,8 @@ function crossPackageReads(source: ParsedSource, pkgDir: string): CrossPackageRe
 
   /**
    * A switch enters a clause directly or by falling through the clause before
-   * it, and skips every clause when none matches and there is no default.
+   * it, unless that clause ends in break, continue, return or throw, and skips
+   * every clause when none matches and there is no default.
    * Different paths resolve to the one the later code binds.
    */
   const visitSwitch = (node: SwitchStatement) => {
@@ -257,8 +275,11 @@ function crossPackageReads(source: ParsedSource, pkgDir: string): CrossPackageRe
     const incoming = new Map(varScope().paths);
     const exits: VarPaths[] = [];
     scopes.push({ paths: new Map(), hoistsVar: false });
+    let fallsThrough = false;
     for (const clause of node.caseBlock.clauses) {
-      exits.push(visitFrom(mergeVarPaths([incoming, ...exits.slice(-1)], "latest"), clause));
+      const entries = fallsThrough ? [incoming, ...exits.slice(-1)] : [incoming];
+      exits.push(visitFrom(mergeVarPaths(entries, "latest"), clause));
+      fallsThrough = !endsAbruptly(clause.statements);
     }
     scopes.pop();
     const matchesEveryValue = node.caseBlock.clauses.some(isDefaultClause);
@@ -746,7 +767,7 @@ describe("findCrossPackageReads", () => {
       'readFileSync(join(root, "package.json"));',
       'var base = resolve(import.meta.dirname, "../../..");',
       "switch (k) {",
-      '  case 1: var base = resolve(import.meta.dirname, "../../../packages/cli"); break;',
+      '  case 1: var base = resolve(import.meta.dirname, "../../../packages/cli");',
       '  case 2: readFileSync(join(base, "tsconfig.json"));',
       "}",
       'var lib = resolve(import.meta.dirname, "../../..");',
@@ -762,6 +783,48 @@ describe("findCrossPackageReads", () => {
       "packages/cli/package.json",
       "packages/cli/tsconfig.json",
       "packages/cli/vitest.config.ts",
+    ]);
+  });
+
+  it("enters a switch clause directly after a clause that ends in break, continue, return or throw", () => {
+    const snippet = [
+      'var base = resolve(import.meta.dirname, "../../..");',
+      "switch (k) {",
+      '  case 1: var base = resolve(import.meta.dirname, "../../../packages/cli"); break;',
+      '  case 2: readFileSync(join(base, "package.json"));',
+      "}",
+      'var lib = resolve(import.meta.dirname, "../../..");',
+      "for (const k of ks) {",
+      "  switch (k) {",
+      '    case 1: { var lib = resolve(import.meta.dirname, "../../../packages/sdk"); continue; }',
+      '    case 2: readFileSync(join(lib, "package.json"));',
+      "  }",
+      "}",
+      "function local(k) {",
+      '  var own = resolve(import.meta.dirname, "../../..");',
+      "  switch (k) {",
+      '    case 1: var own = resolve(import.meta.dirname, "../../../packages/domain"); return;',
+      '    case 2: var own = resolve(import.meta.dirname, "../../../packages/git-core"); throw k;',
+      '    default: readFileSync(join(own, "package.json"));',
+      "  }",
+      "}",
+      'var docs = resolve(import.meta.dirname, "../../..");',
+      "switch (k) {",
+      '  case 1: var docs = resolve(import.meta.dirname, "../../../packages/cli");',
+      '  case 2: readFileSync(join(docs, "turbo.json"));',
+      "}",
+    ].join("\n");
+    expect(
+      findCrossPackageReads(snippet, "tools/ci/test/synthetic.test.ts", "tools/ci").map(
+        ({ target }) => target,
+      ),
+    ).toEqual([
+      "package.json",
+      "packages/cli",
+      "packages/cli/turbo.json",
+      "packages/domain",
+      "packages/git-core",
+      "packages/sdk",
     ]);
   });
 
