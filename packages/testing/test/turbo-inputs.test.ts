@@ -10,6 +10,7 @@ import {
   isExportDeclaration,
   isForInStatement,
   isForOfStatement,
+  isForStatement,
   isIdentifier,
   isIfStatement,
   isImportDeclaration,
@@ -22,6 +23,7 @@ import {
   isStringLiteral,
   isVariableDeclaration,
   isVariableDeclarationList,
+  isWhileStatement,
   type Node,
   NodeFlags,
   SyntaxKind,
@@ -101,7 +103,6 @@ const FUNCTION_SCOPES = new Set<SyntaxKind>([
 
 const BLOCK_SCOPES = new Set<SyntaxKind>([
   SyntaxKind.Block,
-  SyntaxKind.ForStatement,
   SyntaxKind.CatchClause,
   SyntaxKind.CaseBlock,
 ]);
@@ -179,17 +180,15 @@ function crossPackageReads(source: ParsedSource, pkgDir: string): CrossPackageRe
     bindPattern(name, scope);
   };
 
-  /** A loop body may run zero times, so a `var` target keeps its earlier path after the loop. */
-  const keepingIncomingVarPaths = (target: Node, visitLoop: () => void) => {
+  /**
+   * A loop body may run zero times, so a `var` its target or body binds keeps
+   * the path it held before the loop.
+   */
+  const keepingIncomingVarPaths = (visitLoop: () => void) => {
     const scope = scopes.findLast(({ hoistsVar }) => hoistsVar);
-    const names =
-      isVariableDeclarationList(target) && (target.flags & NodeFlags.BlockScoped) === 0
-        ? target.declarations.flatMap((declaration) => bindingNames(declaration.name))
-        : [];
-    const incoming = names.flatMap((name) => {
-      const path = scope?.paths.get(name);
-      return typeof path === "string" ? [[name, path] as const] : [];
-    });
+    const incoming = [...(scope?.paths ?? [])].filter(
+      (entry): entry is [string, string] => typeof entry[1] === "string",
+    );
     visitLoop();
     for (const [name, path] of incoming) scope?.paths.set(name, path);
   };
@@ -312,13 +311,29 @@ function crossPackageReads(source: ParsedSource, pkgDir: string): CrossPackageRe
       return;
     }
     if (isForOfStatement(node) || isForInStatement(node)) {
-      keepingIncomingVarPaths(node.initializer, () => {
+      keepingIncomingVarPaths(() => {
         scopes.push({ paths: new Map(), hoistsVar: false });
         visit(node.expression);
         visit(node.initializer);
         visit(node.statement);
         scopes.pop();
       });
+      return;
+    }
+    if (isForStatement(node)) {
+      scopes.push({ paths: new Map(), hoistsVar: false });
+      if (node.initializer) visit(node.initializer);
+      keepingIncomingVarPaths(() => {
+        if (node.condition) visit(node.condition);
+        if (node.incrementor) visit(node.incrementor);
+        visit(node.statement);
+      });
+      scopes.pop();
+      return;
+    }
+    if (isWhileStatement(node)) {
+      visit(node.expression);
+      keepingIncomingVarPaths(() => visit(node.statement));
       return;
     }
     const opens = FUNCTION_SCOPES.has(node.kind) || BLOCK_SCOPES.has(node.kind);
@@ -622,6 +637,34 @@ describe("findCrossPackageReads", () => {
         ({ target }) => target,
       ),
     ).toEqual(["AGENTS.md", "CONTRIBUTING.md", "SECURITY.md"]);
+  });
+
+  it("keeps a var path past a loop body that may not run, but not past a do-while body or a for initializer", () => {
+    const snippet = [
+      'var root = resolve(import.meta.dirname, "../../..");',
+      "for (const item of []) { var root = scratch; }",
+      'readFileSync(join(root, "AGENTS.md"));',
+      'var base = resolve(import.meta.dirname, "../../..");',
+      "for (const key in {}) { var base = scratch; }",
+      'readFileSync(join(base, "SECURITY.md"));',
+      'var lib = resolve(import.meta.dirname, "../../..");',
+      "for (let i = 0; i < 0; i++) { var lib = scratch; }",
+      'readFileSync(join(lib, "CONTRIBUTING.md"));',
+      'var docs = resolve(import.meta.dirname, "../../..");',
+      "while (flag) { var docs = scratch; }",
+      'readFileSync(join(docs, "README.md"));',
+      'var once = resolve(import.meta.dirname, "../../..");',
+      "do { var once = scratch; } while (flag);",
+      'readFileSync(join(once, "LICENSE"));',
+      'var head = resolve(import.meta.dirname, "../../..");',
+      "for (var head = scratch; flag; ) {}",
+      'readFileSync(join(head, "CODE_OF_CONDUCT.md"));',
+    ].join("\n");
+    expect(
+      findCrossPackageReads(snippet, "tools/ci/test/synthetic.test.ts", "tools/ci").map(
+        ({ target }) => target,
+      ),
+    ).toEqual(["AGENTS.md", "CONTRIBUTING.md", "README.md", "SECURITY.md"]);
   });
 
   it("reads through type-only wrappers around a path or its parts", () => {
