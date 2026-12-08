@@ -329,10 +329,8 @@ function wranglerConfigOffsets({ ast, text, offset }: ParsedSource): number[] {
         const template = run.find(({ expression }) => isTemplateExpression(expression));
         if (template) {
           const segments = run.map(({ path }) => path).filter((part) => part !== "");
-          const path = posix.normalize(segments.join("/"));
-          const climbsIntoUnknownBase = path === ".." || path.startsWith("../");
-          const candidate = climbsIntoUnknownBase ? template.path : path;
-          if (GENERATED_WRANGLER_CONFIG_IN_TREE.test(candidate)) hit(template.expression);
+          const belowUnknownBase = posix.normalize(segments.join("/")).replace(/^(?:\.\.\/)+/, "");
+          if (GENERATED_WRANGLER_CONFIG_IN_TREE.test(belowUnknownBase)) hit(template.expression);
         }
         run = [];
       };
@@ -804,6 +802,11 @@ describe("hygiene detectors", () => {
       ['join(root, `apps/api/wrangler.%{id}.jsonc`, "fixtures", "config.jsonc");', 0],
       ['join(repoToolsDirectory, "..", `apps/api/wrangler.e2e-%{id}.jsonc`);', 1],
       ['join(repoToolsDirectory, "../..", `apps/api/wrangler.e2e-%{id}.jsonc`);', 1],
+      ['join(repoToolsDirectory, "..", "apps/api", `wrangler.e2e-%{id}.jsonc`);', 1],
+      [
+        'join(repoToolsDirectory, "..", `apps/api/wrangler.%{id}.jsonc`, "..", "fixtures", "config.json");',
+        0,
+      ],
       ['resolve(repoRoot, "apps/api", `/tmp/wrangler.e2e-%{id}.jsonc`);', 0],
       ['resolve(repoRoot, "apps/api", "/tmp", `wrangler.e2e-%{id}.jsonc`);', 0],
       ['join(repoRoot, "apps/api", `/tmp/wrangler.e2e-%{id}.jsonc`);', 1],
