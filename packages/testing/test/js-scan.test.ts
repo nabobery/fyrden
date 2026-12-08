@@ -126,13 +126,54 @@ describe("createSourceParser", () => {
     ]);
     expect(tokensOf("<a href='x'>y</a>", "probe.tsx")).toEqual([
       "punct:<",
-      "ident:a",
       "punct:=",
       "string:x",
       "punct:>",
       "punct:<",
       "punct:/",
-      "ident:a",
+      "punct:>",
+    ]);
+  });
+
+  it("emits no token for an intrinsic JSX tag name, but keeps a component or member tag as code", () => {
+    expect(
+      tokensOf(
+        "<setTimeout><my-timer /><svg:setInterval /></setTimeout>; <Timer.Wait>{setImmediate}</Timer.Wait>; <timers.wait />",
+        "probe.tsx",
+      ),
+    ).toEqual([
+      "punct:<",
+      "punct:>",
+      "punct:<",
+      "punct:/",
+      "punct:>",
+      "punct:<",
+      "punct:/",
+      "punct:>",
+      "punct:<",
+      "punct:/",
+      "punct:>",
+      "punct:;",
+      "punct:<",
+      "ident:Timer",
+      "punct:.",
+      "ident:Wait",
+      "punct:>",
+      "punct:{",
+      "ident:setImmediate",
+      "punct:}",
+      "punct:<",
+      "punct:/",
+      "ident:Timer",
+      "punct:.",
+      "ident:Wait",
+      "punct:>",
+      "punct:;",
+      "punct:<",
+      "ident:timers",
+      "punct:.",
+      "ident:wait",
+      "punct:/",
       "punct:>",
     ]);
   });

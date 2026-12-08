@@ -3,7 +3,12 @@ import {
   createScanner,
   getShebang,
   isAsExpression,
+  isIdentifier,
   isJsxAttribute,
+  isJsxClosingElement,
+  isJsxNamespacedName,
+  isJsxOpeningElement,
+  isJsxSelfClosingElement,
   isNonNullExpression,
   isParenthesizedExpression,
   isSatisfiesExpression,
@@ -173,6 +178,19 @@ const TRIVIA_KINDS = new Set<SyntaxKind>([
   SyntaxKind.ConflictMarkerTrivia,
 ]);
 
+function isIntrinsicJsxTagName(node: Node): boolean {
+  if (!isJsxNamespacedName(node) && !(isIdentifier(node) && /^[a-z]|-/.test(node.text))) {
+    return false;
+  }
+  const element = node.parent;
+  return (
+    (isJsxOpeningElement(element) ||
+      isJsxSelfClosingElement(element) ||
+      isJsxClosingElement(element)) &&
+    element.tagName === node
+  );
+}
+
 function startOf(node: Node, text: string): number {
   return node.kind === SyntaxKind.JsxText ? node.pos : skipTrivia(text, node.pos);
 }
@@ -190,7 +208,7 @@ function opaqueNodes(
     if (isJsxAttribute(node)) {
       addOpaque(node.name);
       if (node.initializer) visit(node.initializer);
-    } else if (OPAQUE_KINDS.has(node.kind)) addOpaque(node);
+    } else if (OPAQUE_KINDS.has(node.kind) || isIntrinsicJsxTagName(node)) addOpaque(node);
     else node.forEachChild(visit);
   };
   visit(ast);
@@ -208,8 +226,10 @@ function isTerminatedTemplate(text: string, end: number): boolean {
  * `text`. Punctuation yields one token per character, so `=>` is "=" then ">"
  * and `#x` is "#" then ident "x". A template literal with substitutions yields
  * "`" at its start and at its end if it has one, and "{" and "}" around each
- * substitution, instead of a string token. A JSX attribute name yields no
- * token; its value is scanned like any other code.
+ * substitution, instead of a string token. A JSX attribute name and an
+ * intrinsic JSX tag name, such as `div`, `my-element` or `svg:rect`, yield no
+ * token. A component or member tag name, such as `Panel` or `ui.panel`, and
+ * every attribute value and expression container are scanned as code.
  */
 export function scanSource({ ast, path, text: sourceText, offset }: ParsedSource): JsScan {
   const text = parserText(sourceText);

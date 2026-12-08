@@ -855,6 +855,13 @@ describe("hygiene detectors", () => {
         "probe.tsx",
       ),
     ).toBe(1);
+    expect(
+      count(
+        timers,
+        "<setTimeout>ready</setTimeout>; <setInterval />; <div>{setImmediate(f)}</div>;",
+        "probe.tsx",
+      ),
+    ).toBe(1);
   });
 
   it("matches Turbo exclusion globs by path segment", () => {
