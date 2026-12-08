@@ -585,7 +585,6 @@ class Copies {
     return this.#kindOf(chosen[i] as number) === HELD ? 1 : 0;
   }
 
-  /** Sends `i` from its smallest whole copy when that is not its copy already. */
   #switchToWhole(i: number): boolean {
     const { size, chosen, flags } = this.#plan();
     let whole = NONE;
@@ -629,12 +628,10 @@ class Copies {
     return 0;
   }
 
-  /**
-   * Sends `i` from its smallest other usable copy that is at most `limit`
-   * deep (a whole copy, a delta against a held object, or a delta whose
-   * base's chain reaches its root within the limit without passing `i`).
-   * Returns `i`'s depth then, or -1 when no copy is.
-   */
+  // Sends `i` from its smallest other usable copy that is at most `limit`
+  // deep (a whole copy, a delta against a held object, or a delta whose
+  // base's chain reaches its root within the limit without passing `i`).
+  // Returns `i`'s depth then, or -1 when no copy is.
   #switchShallower(i: number, limit: number): number {
     const { size, chosen, flags } = this.#plan();
     let best = NONE;
@@ -654,7 +651,7 @@ class Copies {
     return bestDepth;
   }
 
-  /** Object `i`'s depth when sent from copy `c`, if at most `limit`; else -1. */
+  // Object `i`'s depth when sent from copy `c`, if at most `limit`; else -1.
   #depthAs(c: number, i: number, limit: number): number {
     switch (this.#kindOf(c)) {
       case WHOLE:
@@ -670,10 +667,8 @@ class Copies {
     }
   }
 
-  /**
-   * The depth of `b`'s chain as chosen now, when it reaches its root within
-   * `limit` deltas without passing `avoid`; else -1.
-   */
+  // The depth of `b`'s chain as chosen now, when it reaches its root
+  // within `limit` deltas without passing `avoid`; else -1.
   #depthThrough(b: number, avoid: number, limit: number): number {
     let hops = 0;
     for (let x = b; ; hops++) {
