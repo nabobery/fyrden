@@ -57,6 +57,12 @@ export interface WrittenIdx {
   release(): void;
 }
 
+const idxSortBytes = (count: number) => count * 8;
+
+export function idxWritePeakBytes(count: number): number {
+  return idxSortBytes(count) + idxLayout(count, Math.max(0, count - 1)).byteLength;
+}
+
 /**
  * Writes a version 2 `.idx` byte-identical to what `git index-pack` writes
  * for the same pack (pack-write.c `write_idx_file`, git v2.53.0, verified).
@@ -75,7 +81,7 @@ export async function writeIdx(
   const { count, oids, offsets, crc32s } = entries;
   checkInput(entries, packChecksum);
 
-  const scratchBytes = count * 8;
+  const scratchBytes = idxSortBytes(count);
   const scratch = await reserve(options.memory, scratchBytes);
   let output: MemoryReservation | undefined;
   try {

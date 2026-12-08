@@ -81,6 +81,8 @@ export interface BeginOptions {
 
 /** A started operation's memory (`DoMemoryBudget.begin`). */
 export interface OperationMemory extends MemoryBudget {
+  /** Reserves immediately from this operation's share without drawing on the pool. */
+  tryReserveWithinShare(bytes: number): MemoryReservation | undefined;
   /**
    * Ends the operation: its share goes back to the pool, its waiters fail,
    * and it reserves nothing more. Reservations it made past its share stay
@@ -350,6 +352,12 @@ export function createDoMemoryBudget(
         if (waitsFor(share)) return undefined;
         if (fitsShare(share, bytes)) return grantShared(share, bytes);
         return fitsNow(bytes) ? grantNow(bytes) : undefined;
+      },
+      tryReserveWithinShare(bytes) {
+        check(bytes);
+        open();
+        if (waitsFor(share) || !fitsShare(share, bytes)) return undefined;
+        return grantShared(share, bytes);
       },
       release() {
         if (share.ended) return;

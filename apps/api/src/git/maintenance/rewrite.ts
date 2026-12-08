@@ -30,6 +30,7 @@ import {
   openReader,
   putScratch,
   type ScratchRun,
+  unitSiblings,
 } from "./storage.js";
 
 /*
@@ -50,6 +51,12 @@ import {
  * sources large enough, planning alone passes the slice's R2 call budget.
  * A checkpoint saved before plans were saved has none; its slices plan
  * again, as before.
+ *
+ * A new output whose sources fit one slice (by entries and by bytes) is
+ * first written keeping stored deltas, which has no checkpoint. If it
+ * still runs out of slice, it is given up (its row discarded) and the
+ * cursor names it with no checkpoint: the next slice writes the output
+ * again, resumable, as after a refused checkpoint.
  *
  * The pack is leased (kind `maintenance`) while it is written, so the
  * reapers leave it alone until its run is over or has been dead a while.
@@ -119,39 +126,51 @@ export async function rewriteSlice(
   });
   const zlib = createWorkersZlib();
   let reader: Promise<ObjectReader> | undefined;
+  let siblings: Promise<LoadedPacks> | undefined;
   const options = (sink: ResumablePackUpload): CompactionOptions => ({
     read: countingStore(git, counter).openRange,
     sink,
     zlib,
     memory: git.memory,
-    // Whole objects for deltas the output cannot keep, read from the sources.
+    // Whole objects for deltas the output cannot keep, read from the sources
+    // and the other live packs of their pack units: a thin pack's deltas
+    // resolve within its unit, which the sources alone may not hold.
     resolveObject: async (oid) => {
-      reader ??= openReader(git, loaded.packs, counter, context.blocks, {
-        maxDeltaDepth: RESOLVE_MAX_DELTA_DEPTH,
-      });
+      reader ??= (async () => {
+        siblings = LoadedPacks.load(git, unitSiblings(git, loaded.packs), counter);
+        const extra = (await siblings).packs;
+        return openReader(git, [...loaded.packs, ...extra], counter, context.blocks, {
+          maxDeltaDepth: RESOLVE_MAX_DELTA_DEPTH,
+        });
+      })();
       const found = await (await reader).readObject(oid);
       return found && { type: found.type, data: found.bytes };
     },
   });
   let compaction: Compaction | undefined;
   // An output begun in this slice: no cursor names it until the slice returns.
-  let begun: PackId | undefined;
+  let begun: ResumablePackUpload | undefined;
   try {
     let upload: ResumablePackUpload;
     let seq: number;
     let leaseId = state?.leaseId ?? null;
     let started = true;
-    const begin = async () => {
+    const begin = async (keepDeltas = false) => {
       const output = ResumablePackUpload.begin(git, spec.kind, { partBytes: policy.partBytes });
-      begun = output.packId;
-      return { upload: output, compaction: await Compaction.start(sources, options(output)) };
+      begun = output;
+      return {
+        upload: output,
+        compaction: await Compaction.start(sources, { ...options(output), keepDeltas }),
+      };
     };
+    const row = state === undefined ? undefined : git.registry.get(state.packId);
     if (state === undefined) {
-      ({ upload, compaction } = await begin());
+      ({ upload, compaction } = await begin(fitsOneSlice(loaded, policy)));
       seq = 0;
-    } else if (git.registry.get(state.packId)?.state === "discarded") {
-      // A restart (below) whose slice was lost before its cursor was saved:
-      // its multipart abort may not have reached R2.
+    } else if (!row || row.state === "discarded") {
+      // An output given up (below), or a restart whose slice was lost before
+      // its cursor was saved; the reaper may have deleted its row since. Its
+      // multipart abort may not have reached R2.
       await abortUpload(git, state);
       releaseOutputLease(git, state);
       await deleteScratch(git, context.run, [planName(state.packId)]);
@@ -210,6 +229,26 @@ export async function rewriteSlice(
       )
         break;
     }
+    if (!done && !compaction.resumable) {
+      compaction.release();
+      compaction = undefined;
+      const given = upload.save().state;
+      const aborted = await upload.abort().then(
+        () => true,
+        () => false,
+      );
+      releaseOutputLease(git, { leaseId });
+      begun = undefined;
+      return {
+        done: false,
+        state: {
+          packId: upload.packId,
+          upload: aborted ? { ...given, multipartId: null } : given,
+          seq: 0,
+          leaseId: null,
+        },
+      };
+    }
     if (!done) {
       const checkpoint = await compaction.checkpoint();
       if (started)
@@ -267,14 +306,29 @@ export async function rewriteSlice(
       finished.release();
     }
   } catch (error) {
-    if (begun !== undefined) await discardOutput(git, begun).catch(() => {});
+    if (begun !== undefined) {
+      const output = begun;
+      await output.abort().catch(() => {});
+      await discardOutput(git, output.packId).catch(() => {});
+    }
     throw error;
   } finally {
     compaction?.release();
     partReservation.release();
     if (reader) void reader.then((r) => r.release()).catch(() => {});
+    if (siblings) void siblings.then((s) => s.release()).catch(() => {});
     loaded.release();
   }
+}
+
+function fitsOneSlice(loaded: LoadedPacks, policy: MaintenancePolicy): boolean {
+  let entries = 0;
+  let bytes = 0;
+  for (const pack of loaded.packs) {
+    entries += pack.idx.count;
+    bytes += pack.bytes;
+  }
+  return entries <= policy.sliceObjects && bytes <= policy.sliceBytes;
 }
 
 /**

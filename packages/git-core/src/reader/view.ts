@@ -10,6 +10,10 @@ import { isPackId, type PackId } from "../ports/pack-store.js";
  * included), so callers can count their store calls.
  */
 export interface PackIdxSource {
+  /** Number of entries, when known without opening the index. */
+  readonly count?: number | undefined;
+  /** Opens a lazy index only if its memory is available now. False leaves it unopened. */
+  tryLoad?(): boolean | Promise<boolean>;
   /** Where the oid's entry is; its CRC32 is not read (`crc32At` reads it). */
   lookup(
     oid: Uint8Array,

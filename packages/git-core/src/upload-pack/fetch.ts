@@ -258,7 +258,10 @@ async function regenerate(
         view: repo.view,
         packStore: repo.packStore,
         zlib: repo.zlib,
-        memory: repo.memory,
+        memory: {
+          reserve: (bytes, signal) => reserveFetchMemory(repo.memory, bytes, signal),
+          tryReserve: (bytes) => repo.memory.tryReserve(bytes),
+        },
         reader: context.reader,
         stats: context.stats ?? context.reader.stats,
         ofsDelta: args.ofsDelta,
@@ -290,10 +293,14 @@ function packPart(
 }
 
 async function reserveTables(memory: MemoryBudget, bytes: number) {
+  return reserveFetchMemory(memory, Math.max(1, bytes));
+}
+
+async function reserveFetchMemory(memory: MemoryBudget, bytes: number, signal?: AbortSignal) {
   try {
-    return await memory.reserve(Math.max(1, bytes));
+    return await memory.reserve(bytes, signal);
   } catch (error) {
-    if (!(error instanceof RangeError)) throw error;
+    if (!(error instanceof RangeError) || !Number.isSafeInteger(bytes) || bytes <= 0) throw error;
     throw new UploadPackError(
       "too-large",
       "upload-pack: the fetch needs more memory than this server has; fetch less history",

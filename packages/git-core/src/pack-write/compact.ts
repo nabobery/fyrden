@@ -1,7 +1,7 @@
 import { Sha1 } from "../hash/sha1.js";
 import { encodeObjectHeader } from "../object/object.js";
 import { type Oid, oidEquals, oidFromBytes, oidToHex } from "../object/oid.js";
-import { decodeEntryHeader, PACK_TRAILER_BYTES } from "../pack/entry-header.js";
+import { decodeEntryHeader, type EntryHeader, PACK_TRAILER_BYTES } from "../pack/entry-header.js";
 import type { ExternalBaseLookup } from "../pack/parse.js";
 import type { MemoryBudget } from "../ports/memory-budget.js";
 import type { Zlib } from "../ports/zlib.js";
@@ -38,6 +38,12 @@ export type { CompactionSource } from "./compaction-plan.js";
  * - it is a delta that would end more than `MAX_DELTA_DEPTH` deltas deep in
  *   the output (see compaction-plan.ts): written whole.
  * Whole objects come from `resolveObject` (the repository's object reader).
+ *
+ * Started with `keepDeltas`, a compaction keeps each duplicated object's
+ * smallest usable copy and copies every delta against its base object's
+ * kept copy, as an OFS_DELTA when that copy is already written, else as a
+ * REF_DELTA (see compaction-plan.ts for the chains). Such a compaction is
+ * written in one go: it has no checkpoint and no saved plan.
  *
  * The work is resumable: `run` copies a bounded number of entries,
  * `checkpoint` saves the writer, and `Compaction.resume` continues on the
@@ -82,6 +88,15 @@ export interface CompactionOptions {
   readonly readBytes?: number;
   /** Bytes per sink write. Default: the pack builder's. */
   readonly chunkBytes?: number;
+}
+
+export interface CompactionStartOptions extends CompactionOptions {
+  /**
+   * Keep each duplicated object's smallest usable copy, a stored delta
+   * included, instead of its first whole copy. The compaction cannot then
+   * be checkpointed. Default false.
+   */
+  readonly keepDeltas?: boolean;
 }
 
 export interface CompactionResumeOptions extends CompactionOptions {
@@ -132,14 +147,14 @@ export class Compaction {
 
   static async start(
     sources: readonly CompactionSource[],
-    options: CompactionOptions,
+    options: CompactionStartOptions,
   ): Promise<Compaction> {
     const reader = newReader(options);
     let plan: CompactionPlan | undefined;
     // Planning reads through the window, so it is inside the guard: a caller
     // that gets no compaction cannot release it.
     try {
-      plan = await CompactionPlan.build(sources, reader, options.memory);
+      plan = await CompactionPlan.build(sources, reader, options.memory, options.keepDeltas);
       const builder = await PackBuilder.start(plan.objectCount, {
         sink: options.sink,
         zlib: options.zlib,
@@ -198,6 +213,11 @@ export class Compaction {
     return this.#plan.objectCount;
   }
 
+  /** Whether `checkpoint` and `savePlan` may be called: false when it keeps stored deltas. */
+  get resumable(): boolean {
+    return !this.#plan.keepsDeltas;
+  }
+
   /** The plan, to save with the checkpoints and pass to `resume` as `plan`. */
   savePlan(): Uint8Array {
     return this.#plan.serialize();
@@ -216,6 +236,7 @@ export class Compaction {
 
   /** The state to persist and pass to `resume`, after the sink has the bytes written so far. */
   async checkpoint(): Promise<Uint8Array> {
+    if (!this.resumable) throw new Error("a compaction that keeps stored deltas has no checkpoint");
     const writer = await this.#builder.checkpoint();
     const sources = this.#plan.sources;
     const out = new Uint8Array(SOURCES_AT + sources.length * SOURCE_BYTES + writer.length);
@@ -321,11 +342,12 @@ export class Compaction {
       await this.#builder.copyEntry(entry);
       return;
     }
-    const base = this.#plan.isCut(g)
-      ? undefined
-      : header.kind === "ofs-delta"
-        ? this.#ofsBase(s, header.baseOffset)
-        : this.#refBase(header.baseOid);
+    const plan = this.#plan;
+    let base: DeltaBase | undefined;
+    if (plan.isCut(g)) base = undefined;
+    else if (plan.keepsDeltas) base = this.#keptBase(s, header);
+    else if (header.kind === "ofs-delta") base = this.#ofsBase(s, header.baseOffset);
+    else base = this.#refBase(header.baseOid);
     if (base === undefined) await this.#writeWhole(oid);
     else await this.#builder.copyEntry(entry, base);
   }
@@ -347,6 +369,29 @@ export class Compaction {
     const oid = source.idx.oidAt(g - (plan.firsts[s] as number));
     const out = plan.outIndex[kept] as number;
     return { oid, offset: out < before ? this.#builder.offsetOf(out) : undefined };
+  }
+
+  #keptBase(s: number, header: EntryHeader): DeltaBase | undefined {
+    const plan = this.#plan;
+    let kept: number;
+    if (header.kind === "ofs-delta") {
+      const b = plan.entryAt(s, header.baseOffset);
+      if (b < 0) {
+        throw new PackWriteError(
+          "corrupt-source",
+          `OFS_DELTA base at ${header.baseOffset} is not an entry`,
+        );
+      }
+      kept = plan.isExcluded(b) ? -1 : (plan.canonical[b] as number);
+    } else if (header.kind === "ref-delta") kept = plan.findKept(header.baseOid);
+    else throw new RangeError("not a delta");
+    if (kept < 0) return undefined;
+    const ks = plan.sourceOf(kept);
+    const oid = (plan.sources[ks] as CompactionSource).idx.oidAt(
+      kept - (plan.firsts[ks] as number),
+    );
+    const out = plan.outIndex[kept] as number;
+    return { oid, offset: out < this.#builder.count ? this.#builder.offsetOf(out) : undefined };
   }
 
   /** A REF_DELTA's base, kept as a REF_DELTA, or undefined to write the entry whole. */
@@ -376,7 +421,7 @@ export class Compaction {
 
 export async function compactPacks(
   sources: readonly CompactionSource[],
-  options: CompactionOptions,
+  options: CompactionStartOptions,
 ): Promise<FinishedPack> {
   const job = await Compaction.start(sources, options);
   try {

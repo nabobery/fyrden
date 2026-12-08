@@ -281,6 +281,7 @@ export {
   type CompactionOptions,
   type CompactionResumeOptions,
   type CompactionSource,
+  type CompactionStartOptions,
   compactPacks,
   DEFAULT_COMPACTION_READ_BYTES,
   RESOLVE_MAX_DELTA_DEPTH,

@@ -20,6 +20,21 @@ export const REF_DELTA_ENTRY = 0xfffffffe;
 export const UNKNOWN_BASE = 0xfffffffc;
 const MIN_CAPACITY = 256;
 
+/**
+ * The most a table holds at once while it grows to `count` entries: the old
+ * and new arrays during its last doubling.
+ */
+export function entryTablePeakBytes(count: number): number {
+  let capacity = 0;
+  let peak = 0;
+  while (capacity < count) {
+    const next = Math.min(Math.max(capacity * 2, MIN_CAPACITY, capacity + 1), count);
+    peak = Math.max(peak, (capacity + next) * ENTRY_TABLE_BYTES_PER_ENTRY);
+    capacity = next;
+  }
+  return peak;
+}
+
 export class EntryTable {
   readonly #memory: MemoryBudget;
   readonly #maxCount: number;
@@ -95,6 +110,20 @@ export class EntryTable {
   }
 }
 
+const OID_LIST_BYTES_PER_ENTRY = OID_BYTES + 4;
+
+/** The most an `OidList` holds at once while it grows to `count` entries. */
+export function oidListPeakBytes(count: number): number {
+  let slots = 0;
+  let peak = 0;
+  while (slots < count) {
+    const next = Math.max(slots + 1, slots * 2, MIN_CAPACITY);
+    peak = Math.max(peak, (slots + next) * OID_LIST_BYTES_PER_ENTRY);
+    slots = next;
+  }
+  return peak;
+}
+
 /** The REF_DELTA entries written: each one's base oid (20 bytes) and entry index (4 bytes). */
 export class OidList {
   readonly #memory: MemoryBudget;
@@ -117,7 +146,7 @@ export class OidList {
   async ensure(count: number): Promise<void> {
     if (count <= this.entries.length) return;
     const slots = Math.max(count, this.count * 2, MIN_CAPACITY);
-    const reservation = await this.#memory.reserve(slots * (OID_BYTES + 4));
+    const reservation = await this.#memory.reserve(slots * OID_LIST_BYTES_PER_ENTRY);
     const next = new Uint8Array(slots * OID_BYTES);
     next.set(this.bytes);
     const entries = new Uint32Array(slots);

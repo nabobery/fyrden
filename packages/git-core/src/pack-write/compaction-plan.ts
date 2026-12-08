@@ -36,6 +36,16 @@ import type { WindowReader } from "./window-reader.js";
  * A source may carry a keep set: then only its entries whose `.idx`
  * position is set are written, and the others count as absent (they are
  * never a kept copy of a duplicated object).
+ *
+ * A plan built with `keepDeltas` keeps instead each duplicated object's
+ * smallest usable copy (a whole one, or a delta whose base the output
+ * holds), and copies every delta against its base object's kept copy,
+ * whichever copy that is. Kept deltas can then form a cycle across sources,
+ * and chains longer than any source's. A cycle is broken at a member that
+ * has a whole copy (that copy is kept instead), else by writing one member
+ * whole. A delta that would end `MAX_DELTA_DEPTH + 1` deep switches its
+ * nearest ancestor within `MAX_DELTA_DEPTH` deltas that has a whole copy to
+ * that copy, else is written whole itself. Such a plan cannot be saved.
  */
 
 /** Not written: another copy of the same object is. */
@@ -103,13 +113,17 @@ export class CompactionPlan {
   readonly outIndex: Uint32Array;
   readonly #flags: Uint8Array;
   readonly #reservation: MemoryReservation;
+  /** Whether each duplicated object keeps its smallest usable copy (see the file comment). */
+  readonly keepsDeltas: boolean;
   objectCount = 0;
 
   private constructor(
     sources: readonly CompactionSource[],
     reservation: MemoryReservation | undefined,
+    keepDeltas: boolean,
   ) {
     this.sources = sources;
+    this.keepsDeltas = keepDeltas;
     const firsts = [0];
     for (const s of sources) firsts.push((firsts.at(-1) as number) + s.idx.count);
     this.firsts = firsts;
@@ -126,8 +140,9 @@ export class CompactionPlan {
     sources: readonly CompactionSource[],
     reader: WindowReader,
     memory: MemoryBudget,
+    keepDeltas = false,
   ): Promise<CompactionPlan> {
-    const plan = await CompactionPlan.#allocate(sources, memory);
+    const plan = await CompactionPlan.#allocate(sources, memory, keepDeltas);
     const total = plan.total;
     let chains: MemoryReservation | undefined;
     try {
@@ -137,6 +152,16 @@ export class CompactionPlan {
       const groups = plan.#findDuplicates();
       const links = new Uint32Array(total).fill(NO_BASE);
       await plan.#readHeaders(reader, links);
+      if (keepDeltas) {
+        plan.outIndex.fill(DROPPED);
+        for (const group of groups) plan.#keepSmallest(group, links);
+        plan.#settleChains(links);
+        for (let g = 0; g < total; g++) {
+          plan.canonical[g] = plan.canonical[plan.canonical[g] as number] as number;
+        }
+        plan.#numberOutput();
+        return plan;
+      }
       for (const group of groups) plan.#keepOne(group);
       plan.#numberOutput();
       plan.#cut(links);
@@ -163,7 +188,7 @@ export class CompactionPlan {
     let plan: CompactionPlan | undefined;
     try {
       const sets = readSavedPlan(saved, sources);
-      plan = await CompactionPlan.#allocate(sources, memory);
+      plan = await CompactionPlan.#allocate(sources, memory, false);
       plan.#sortByOffset();
       plan.#exclude();
       const groups = plan.#findDuplicates();
@@ -180,8 +205,9 @@ export class CompactionPlan {
     }
   }
 
-  /** The header pass's results, for `restore`. */
+  /** The header pass's results, for `restore`. Throws for a plan that keeps deltas. */
   serialize(): Uint8Array {
+    if (this.keepsDeltas) throw new Error("a compaction plan that keeps deltas cannot be saved");
     const total = this.total;
     const excluded = new BitSet(total);
     const delta = new BitSet(total);
@@ -215,6 +241,7 @@ export class CompactionPlan {
   static async #allocate(
     sources: readonly CompactionSource[],
     memory: MemoryBudget,
+    keepDeltas: boolean,
   ): Promise<CompactionPlan> {
     if (sources.length > 0xffff) throw new RangeError(`${sources.length} sources are too many`);
     for (const source of sources) {
@@ -227,7 +254,7 @@ export class CompactionPlan {
     const total = sources.reduce((n, s) => n + s.idx.count, 0);
     if (total >= DROPPED) throw new RangeError(`${total} entries are too many to compact at once`);
     const reservation = total > 0 ? await memory.reserve(total * PLAN_BYTES_PER_ENTRY) : undefined;
-    return new CompactionPlan(sources, reservation);
+    return new CompactionPlan(sources, reservation, keepDeltas);
   }
 
   sourceOf(g: number): number {
@@ -511,6 +538,121 @@ export class CompactionPlan {
       }
     }
     for (const g of group) this.canonical[g] = kept;
+  }
+
+  #storedBytes(g: number): number {
+    return this.endOf(g) - this.offsetOf(g);
+  }
+
+  #hasUsableBase(g: number, links: Uint32Array): boolean {
+    const link = links[g] as number;
+    if ((this.#flags[g] as number) & FLAG_REF) return link !== NO_BASE;
+    return !this.isExcluded(link);
+  }
+
+  // Until the plan is built, `outIndex` of a kept delta holds its object's
+  // smallest whole copy, or `DROPPED` when it has none.
+  #keepSmallest(group: readonly number[], links: Uint32Array): void {
+    let kept = -1;
+    let whole = -1;
+    const smaller = (g: number, than: number) => {
+      if (than < 0) return true;
+      const a = this.#storedBytes(g);
+      const b = this.#storedBytes(than);
+      return a < b || (a === b && (this.rank[g] as number) < (this.rank[than] as number));
+    };
+    for (const g of group) {
+      const delta = this.isKnownDelta(g);
+      if (!delta && smaller(g, whole)) whole = g;
+      if ((!delta || this.#hasUsableBase(g, links)) && smaller(g, kept)) kept = g;
+    }
+    if (kept < 0) {
+      for (const g of group) {
+        if (kept < 0 || (this.rank[g] as number) < (this.rank[kept] as number)) kept = g;
+      }
+    }
+    for (const g of group) this.canonical[g] = kept;
+    if (whole >= 0 && this.isKnownDelta(kept)) this.outIndex[kept] = whole;
+  }
+
+  #keptOf(g: number): number {
+    return this.canonical[this.canonical[g] as number] as number;
+  }
+
+  #isKept(g: number): boolean {
+    return !this.isExcluded(g) && this.#keptOf(g) === g;
+  }
+
+  #keptBase(g: number, links: Uint32Array): number {
+    if (!this.isKnownDelta(g) || this.isCut(g) || !this.#hasUsableBase(g, links)) return -1;
+    return this.#keptOf(links[g] as number);
+  }
+
+  #switchToWhole(g: number): boolean {
+    const whole = this.outIndex[g] as number;
+    if (whole === DROPPED || !this.#isKept(g)) return false;
+    this.canonical[g] = whole;
+    this.canonical[whole] = whole;
+    this.outIndex[g] = DROPPED;
+    return true;
+  }
+
+  #settleChains(links: Uint32Array): void {
+    const depth = new Uint8Array(this.total).fill(UNWALKED);
+    const path: number[] = [];
+    for (let r = 0; r < this.total; r++) {
+      const start = this.order[r] as number;
+      let at = start;
+      while (this.#isKept(start)) {
+        while (depth[at] === UNWALKED) {
+          const base = this.#keptBase(at, links);
+          if (base < 0) {
+            depth[at] = 0;
+            break;
+          }
+          depth[at] = ON_WALK;
+          path.push(at);
+          at = base;
+        }
+        if (depth[at] !== ON_WALK) break;
+        const cycle = path.slice(path.indexOf(at));
+        if (!cycle.some((e) => this.#switchToWhole(e))) {
+          this.#flags[at] = (this.#flags[at] as number) | FLAG_CUT;
+        }
+        for (const e of path) depth[e] = UNWALKED;
+        path.length = 0;
+        at = start;
+      }
+      if (!this.#isKept(start)) continue;
+      let d = depth[at] as number;
+      for (let e = path.pop(); e !== undefined; e = path.pop()) {
+        d = d + 1 > MAX_DELTA_DEPTH ? this.#shorten(e, links, depth) : d + 1;
+        depth[e] = d;
+      }
+    }
+  }
+
+  // Delta `e` would end one past `MAX_DELTA_DEPTH`. Every ancestor has a
+  // depth, which may be more than its chain's own since an ancestor of it
+  // was switched to a whole copy. Returns `e`'s depth.
+  #shorten(e: number, links: Uint32Array, depth: Uint8Array): number {
+    const chain = [e];
+    let x = this.#keptBase(e, links);
+    for (; x >= 0 && chain.length <= MAX_DELTA_DEPTH; x = this.#keptBase(x, links)) chain.push(x);
+    if (x < 0) {
+      // The chain's root is in reach, at most `MAX_DELTA_DEPTH` deltas up.
+      const top = chain.length - 1;
+      for (const [j, y] of chain.entries()) depth[y] = top - j;
+      return top;
+    }
+    const k = chain.findIndex((x) => this.#switchToWhole(x));
+    if (k < 0) {
+      this.#flags[e] = (this.#flags[e] as number) | FLAG_CUT;
+      return 0;
+    }
+    depth[this.canonical[chain[k] as number] as number] = 0;
+    for (let j = k - 1; j > 0; j--) depth[chain[j] as number] = k - j;
+    return k;
   }
 
   #numberOutput(): void {

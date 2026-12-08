@@ -2,6 +2,7 @@ import { createWorkersZlib } from "@fyrden/adapters-cloudflare";
 import {
   DEFAULT_PART_BYTES,
   MemoryWaitTimeoutError,
+  type OperationMemory,
   type PackRow,
   packObjectKey,
   type RepoGitStorage,
@@ -14,7 +15,6 @@ import {
   type FetchResponsePart,
   fetchPlanMemoryBytes,
   type MaterialisedPackStore,
-  type MemoryBudget,
   type MemoryReservation,
   oidFromHex,
   type PackId,
@@ -96,7 +96,7 @@ export async function planFetchInRepo(
 async function plan(
   deps: FetchPlanDeps,
   request: FetchPlanRequest,
-  memory: MemoryBudget,
+  memory: OperationMemory,
 ): Promise<FetchPlanReply> {
   const { git } = deps;
   const calls: Counters = { r2: 0, cacheApi: 0 };
@@ -228,22 +228,39 @@ async function fetchView(
   git: RepoGitStorage,
   live: readonly (PackRow & { allReachable: boolean })[],
   calls: Counters,
-  memory: MemoryBudget,
+  memory: OperationMemory,
   reservations: MemoryReservation[],
 ): Promise<{ view: ViewPack[]; candidates: VerbatimCandidate[] }> {
   const view: ViewPack[] = [];
   const candidates: VerbatimCandidate[] = [];
   for (const row of live) {
     if (row.bytes === null) throw new Error(`live pack ${row.packId} has no length`);
-    let loading: Promise<PackIdx> | undefined;
-    const idx = () => {
-      loading ??= loadIdx(git, row, calls, memory, reservations);
-      return loading;
+    let loading: Promise<PackIdx | undefined> | undefined;
+    let index: PackIdx | undefined;
+    const load = async (tryOnly: boolean) => {
+      loading ??= loadIdx(git, row, calls, memory, reservations, tryOnly);
+      const pending = loading;
+      const found = await pending;
+      if (found) index = found;
+      else if (loading === pending) loading = undefined;
+      return found;
     };
+    const loadRequired = async (): Promise<PackIdx> => {
+      for (;;) {
+        const found = await load(false);
+        if (found) return found;
+      }
+    };
+    const idx = () => index ?? loadRequired();
+    const objectCount = row.objectCount ?? (await idx()).count;
     view.push({
       packId: row.packId,
       bytes: row.bytes,
       idx: {
+        get count() {
+          return index?.count;
+        },
+        tryLoad: () => (index ? true : load(true).then((found) => found !== undefined)),
         lookup: async (oid, at) => (await idx()).lookup(oid, at),
         crc32At: async (position) => (await idx()).crc32At(position),
       },
@@ -251,7 +268,7 @@ async function fetchView(
     });
     candidates.push({
       packId: row.packId,
-      objectCount: row.objectCount ?? (await idx()).count,
+      objectCount,
       allReachable: row.allReachable,
       oidTable: async () => (await idx()).oidTable(),
     });
@@ -263,15 +280,46 @@ async function loadIdx(
   git: RepoGitStorage,
   row: PackRow,
   calls: Counters,
-  memory: MemoryBudget,
+  memory: OperationMemory,
   reservations: MemoryReservation[],
-): Promise<PackIdx> {
+  tryOnly: boolean,
+): Promise<PackIdx | undefined> {
+  const bound = idxBytesAtMost(row.objectCount, row.bytes ?? 0);
+  let reservation: MemoryReservation | undefined;
+  if (bound !== undefined) {
+    reservation = await reserveIndex(memory, bound, tryOnly);
+    if (!reservation) return undefined;
+    reservations.push(reservation);
+  }
+
   calls.r2++;
   git.context.metrics.count("r2.class_b", { bucket: "fyrden-git", op: "get_idx" });
   const object = await git.bucket.get(packObjectKey(row.networkId, row.packId, "idx"));
   if (!object) throw new Error(`the index of pack ${row.packId} is missing`);
-  reservations.push(await memory.reserve(Math.max(1, object.size)));
-  return PackIdx.parse(new Uint8Array(await object.arrayBuffer()));
+  try {
+    if (!reservation) {
+      reservation = await reserveIndex(memory, Math.max(1, object.size), tryOnly);
+      if (!reservation) return undefined;
+      reservations.push(reservation);
+    }
+    if (object.size > reservation.bytes)
+      throw new Error(`the index of pack ${row.packId} exceeds its recorded size bound`);
+    return PackIdx.parse(new Uint8Array(await object.arrayBuffer()));
+  } finally {
+    if (!object.bodyUsed) await object.body.cancel().catch(() => {});
+  }
+}
+
+async function reserveIndex(memory: OperationMemory, bytes: number, tryOnly: boolean) {
+  if (!tryOnly) return memory.reserve(bytes);
+  try {
+    // A speculative load stays charged through fallback. Keep it in the
+    // fetch's share so releasing its planning tables restores the pool.
+    return memory.tryReserveWithinShare(bytes);
+  } catch (error) {
+    if (error instanceof RangeError && Number.isSafeInteger(bytes) && bytes > 0) return undefined;
+    throw error;
+  }
 }
 
 function countingStore(store: PackStore, calls: Counters): Pick<PackStore, "openRange"> {
