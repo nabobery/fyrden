@@ -6,7 +6,6 @@ import {
   isCallExpression,
   isIdentifier,
   isNoSubstitutionTemplateLiteral,
-  isParenthesizedExpression,
   isPropertyAccessExpression,
   isStringLiteral,
   isTemplateExpression,
@@ -21,6 +20,7 @@ import {
   type JsToken,
   type ParsedSource,
   scanSource,
+  withoutTypeWrappers,
 } from "../src/js-scan.js";
 
 const root = resolve(import.meta.dirname, "../../..");
@@ -279,12 +279,8 @@ const GENERATED_WRANGLER_CONFIG_IN_TREE =
 
 const PATH_CALLS = new Set(["join", "resolve"]);
 
-function withoutParentheses(node: Node): Node {
-  return isParenthesizedExpression(node) ? withoutParentheses(node.expression) : node;
-}
-
 function pathWithPlaceholders(node: Node): string | null {
-  const literal = withoutParentheses(node);
+  const literal = withoutTypeWrappers(node);
   if (isStringLiteral(literal) || isNoSubstitutionTemplateLiteral(literal)) return literal.text;
   if (!isTemplateExpression(literal)) return null;
   return (
@@ -300,7 +296,7 @@ function calleeName(call: CallExpression): string | null {
 
 function isPathCallArgument(node: Node): boolean {
   const parent = node.parent;
-  if (isParenthesizedExpression(parent)) return isPathCallArgument(parent);
+  if (withoutTypeWrappers(parent) !== parent) return isPathCallArgument(parent);
   return (
     isCallExpression(parent) &&
     PATH_CALLS.has(calleeName(parent) ?? "") &&
@@ -320,18 +316,29 @@ function wranglerConfigOffsets({ ast, text, offset }: ParsedSource): number[] {
     ) {
       hit(node);
     }
-    if (isCallExpression(node) && PATH_CALLS.has(calleeName(node) ?? "")) {
-      let run: Node[] = [];
+    const callee = isCallExpression(node) ? calleeName(node) : null;
+    if (isCallExpression(node) && PATH_CALLS.has(callee ?? "")) {
+      const args = node.arguments.map((arg) => ({
+        expression: withoutTypeWrappers(arg),
+        path: pathWithPlaceholders(arg),
+      }));
+      const lastAbsolute =
+        callee === "resolve" ? args.findLastIndex(({ path }) => path?.startsWith("/")) : -1;
+      let run: { readonly expression: Node; readonly path: string }[] = [];
       const testRun = () => {
-        const template = run.map(withoutParentheses).find(isTemplateExpression);
-        const segments = run.map((arg) => pathWithPlaceholders(arg)).filter((part) => part !== "");
-        const path = posix.normalize(segments.join("/"));
-        if (template && GENERATED_WRANGLER_CONFIG_IN_TREE.test(path)) hit(template);
+        const template = run.find(({ expression }) => isTemplateExpression(expression));
+        if (template) {
+          const segments = run.map(({ path }) => path).filter((part) => part !== "");
+          const path = posix.normalize(segments.join("/"));
+          const climbsIntoUnknownBase = path === ".." || path.startsWith("../");
+          const candidate = climbsIntoUnknownBase ? template.path : path;
+          if (GENERATED_WRANGLER_CONFIG_IN_TREE.test(candidate)) hit(template.expression);
+        }
         run = [];
       };
-      for (const arg of node.arguments) {
-        if (pathWithPlaceholders(arg) === null) testRun();
-        else run.push(arg);
+      for (const { expression, path } of args.slice(Math.max(0, lastAbsolute))) {
+        if (path === null) testRun();
+        else run.push({ expression, path });
       }
       testRun();
     }
@@ -795,6 +802,13 @@ describe("hygiene detectors", () => {
       ['join(root, `apps/api/wrangler.%{id}.jsonc`, "..", "fixtures", "config.json");', 0],
       ['join(root, (`apps/api/wrangler.%{id}.jsonc`), "..", "x.json");', 0],
       ['join(root, `apps/api/wrangler.%{id}.jsonc`, "fixtures", "config.jsonc");', 0],
+      ['join(repoToolsDirectory, "..", `apps/api/wrangler.e2e-%{id}.jsonc`);', 1],
+      ['join(repoToolsDirectory, "../..", `apps/api/wrangler.e2e-%{id}.jsonc`);', 1],
+      ['resolve(repoRoot, "apps/api", `/tmp/wrangler.e2e-%{id}.jsonc`);', 0],
+      ['resolve(repoRoot, "apps/api", "/tmp", `wrangler.e2e-%{id}.jsonc`);', 0],
+      ['join(repoRoot, "apps/api", `/tmp/wrangler.e2e-%{id}.jsonc`);', 1],
+      ['resolve("/tmp", repoRoot, "apps/api", `wrangler.e2e-%{id}.jsonc`);', 1],
+      ['join(root, "apps/api" as const, `wrangler.%{id}.jsonc` satisfies string);', 1],
     ] as const) {
       expect(count(inTreeWranglerConfig, text), text).toBe(hits);
     }
