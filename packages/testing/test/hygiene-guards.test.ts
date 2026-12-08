@@ -338,11 +338,15 @@ function wranglerConfigOffsets({ ast, text, offset }: ParsedSource): number[] {
         const relative = k > 0 ? tail.replace(/^\/+/, "") : tail;
         return callee === "resolve" ? relative.replace(/\/+$/, "") : relative;
       };
-      // A known final file name rules out every earlier run; an unknown or
-      // `..`-only end leaves each run a candidate.
+      // A known final file name rules out every earlier run, and so does a
+      // known trailing separator, which join keeps; an unknown or `..`-only
+      // end leaves each run a candidate.
       const last = runs.length - 1;
+      const finalSegment = runs[last]?.findLast(({ path }) => path !== "")?.path;
+      const endsInSeparator = callee === "join" && finalSegment?.endsWith("/") === true;
       const named = !["", ".", ".."].includes(posix.basename(belowUnknownBase(last)));
-      for (const k of named ? [last] : runs.keys()) {
+      const candidates = endsInSeparator ? [] : named ? [last] : [...runs.keys()];
+      for (const k of candidates) {
         const template = runs[k]?.find(({ expression }) => isTemplateExpression(expression));
         if (template && GENERATED_WRANGLER_CONFIG_IN_TREE.test(belowUnknownBase(k))) {
           hit(template.expression);
@@ -835,7 +839,10 @@ describe("hygiene detectors", () => {
       ['join(repoRoot, "apps/api", `wrangler.e2e-%{id}.jsonc`, subdir);', 1],
       ['join(repoRoot, "apps/api", `wrangler.e2e-%{id}.jsonc`, subdir, "");', 1],
       ['join(repoRoot, "apps/api", `wrangler.e2e-%{id}.jsonc`, subdir, "..");', 1],
-      ['join(repoRoot, "apps/api", `wrangler.e2e-%{id}.jsonc`, subdir, "/");', 1],
+      ['join(repoRoot, "apps/api", `wrangler.e2e-%{id}.jsonc`, subdir, "/");', 0],
+      ['join(repoRoot, "apps/api", `wrangler.e2e-%{id}.jsonc`, subdir, "..", "/");', 0],
+      ['join(repoRoot, "apps/api", `wrangler.e2e-%{id}.jsonc`, subdir, "/", "");', 0],
+      ['resolve(repoRoot, "apps/api", `wrangler.e2e-%{id}.jsonc`, subdir, "./");', 1],
       ["join(repoRoot, `apps/api/wrangler\\x2ee2e-%{id}.jsonc`);", 1],
       ["join(repoRoot, `apps/api/wrangler\\u{2E}e2e-%{id}.jsonc`);", 1],
       ["join(repoRoot, `apps/api/wrangler\\\n.e2e-%{id}.jsonc`);", 1],
