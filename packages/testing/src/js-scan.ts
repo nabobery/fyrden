@@ -61,9 +61,10 @@ const VIRTUAL_ROOT = "/fyrden-source-parser";
 
 /**
  * typescript 7.0.2's AST encoder panics when a literal's normalized value is
- * longer than its end offset, as `1e20` or `.5` at the start of a file is
- * (verified: internal/api/encoder/stringtable.go slices back from the end by
- * the value's length). Leading spaces keep every end offset past any such value.
+ * longer than its end offset, as `1e20` or `.5` at the start of a file is: the
+ * string table slices back from the end by the value's length,
+ * https://github.com/microsoft/typescript-go/blob/2bd066d87f5bafd315be9f40889d0a60b9e58e0b/internal/api/encoder/stringtable.go#L40-L41
+ * (the 7.0.2 release commit). Leading spaces keep every end offset past any such value.
  */
 const PARSE_OFFSET = 64;
 
