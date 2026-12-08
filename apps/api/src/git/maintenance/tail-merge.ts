@@ -200,6 +200,7 @@ async function writeCompacted(
       zlib,
       memory: git.memory,
       resolveObject: resolver.lookup,
+      keepDeltas: true,
     });
   } catch (error) {
     await writer.abort().catch(() => {});
