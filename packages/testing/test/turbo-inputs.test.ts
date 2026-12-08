@@ -781,14 +781,13 @@ describe("findCrossPackageReads", () => {
       '  var own = resolve(import.meta.dirname, "../../..");',
       "  switch (k) {",
       '    case 1: var own = resolve(import.meta.dirname, "../../../packages/domain"); return;',
-      '    case 2: var own = resolve(import.meta.dirname, "../../../packages/git-core"); throw k;',
-      '    default: readFileSync(join(own, "package.json"));',
+      '    case 2: readFileSync(join(own, "package.json"));',
       "  }",
       "}",
       'var docs = resolve(import.meta.dirname, "../../..");',
       "switch (k) {",
-      '  case 1: var docs = resolve(import.meta.dirname, "../../../packages/cli");',
-      '  case 2: readFileSync(join(docs, "turbo.json"));',
+      '  case 1: var docs = resolve(import.meta.dirname, "../../../packages/git-core"); throw k;',
+      '  default: readFileSync(join(docs, "package.json"));',
       "}",
     ].join("\n");
     expect(
@@ -798,7 +797,6 @@ describe("findCrossPackageReads", () => {
     ).toEqual([
       "package.json",
       "packages/cli",
-      "packages/cli/turbo.json",
       "packages/domain",
       "packages/git-core",
       "packages/sdk",
