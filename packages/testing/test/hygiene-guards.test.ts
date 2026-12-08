@@ -325,18 +325,25 @@ function wranglerConfigOffsets({ ast, text, offset }: ParsedSource): number[] {
       const lastAbsolute =
         callee === "resolve" ? args.findLastIndex(({ path }) => path?.startsWith("/")) : -1;
       let run: { readonly expression: Node; readonly path: string }[] = [];
+      let afterUnknown = false;
       const testRun = () => {
         const template = run.find(({ expression }) => isTemplateExpression(expression));
         if (template) {
           const segments = run.map(({ path }) => path).filter((part) => part !== "");
-          const belowUnknownBase = posix.normalize(segments.join("/")).replace(/^(?:\.\.\/)+/, "");
+          let belowUnknownBase = posix.normalize(segments.join("/")).replace(/^(?:\.\.\/)+/, "");
+          // Below an unknown base, join keeps a leading slash relative; resolve
+          // drops trailing separators (https://nodejs.org/api/path.html).
+          if (afterUnknown) belowUnknownBase = belowUnknownBase.replace(/^\/+/, "");
+          if (callee === "resolve") belowUnknownBase = belowUnknownBase.replace(/\/+$/, "");
           if (GENERATED_WRANGLER_CONFIG_IN_TREE.test(belowUnknownBase)) hit(template.expression);
         }
         run = [];
       };
       for (const { expression, path } of args.slice(Math.max(0, lastAbsolute))) {
-        if (path === null) testRun();
-        else run.push({ expression, path });
+        if (path === null) {
+          testRun();
+          afterUnknown = true;
+        } else run.push({ expression, path });
       }
       testRun();
     }
@@ -814,6 +821,13 @@ describe("hygiene detectors", () => {
       ['join(repoRoot, "apps/api", `/tmp/wrangler.e2e-%{id}.jsonc`);', 1],
       ['resolve("/tmp", repoRoot, "apps/api", `wrangler.e2e-%{id}.jsonc`);', 1],
       ['join(root, "apps/api" as const, `wrangler.%{id}.jsonc` satisfies string);', 1],
+      ['resolve(repoRoot, `apps/api/wrangler.e2e-%{id}.jsonc`, "./");', 1],
+      ['resolve(repoRoot, "apps/api", `wrangler.e2e-%{id}.jsonc`, ".//");', 1],
+      ['join(repoRoot, `apps/api/wrangler.e2e-%{id}.jsonc`, "./");', 0],
+      ['join(repoRoot, "/apps/api", `wrangler.e2e-%{id}.jsonc`);', 1],
+      ["join(repoRoot, `/apps/api/wrangler.e2e-%{id}.jsonc`);", 1],
+      ['join("/apps/api", `wrangler.e2e-%{id}.jsonc`);', 0],
+      ['resolve(repoRoot, "/apps/api", `wrangler.e2e-%{id}.jsonc`);', 0],
     ] as const) {
       expect(count(inTreeWranglerConfig, text), text).toBe(hits);
     }
