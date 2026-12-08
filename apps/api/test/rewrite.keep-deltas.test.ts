@@ -177,6 +177,33 @@ describe("a rewrite whose sources fit one slice", () => {
     expect(result.saved).toBeGreaterThan(deflateSync(X).length - 64);
   });
 
+  it("writes resumable when the sources' bytes pass one slice, however few their entries", async () => {
+    const { stub } = await newRepo();
+    const result = await inRepo(stub, async ({ git }) => {
+      const sources = await storeLayout(git);
+      const once = await finish(git, newRunId(git), sources, undefined);
+      const sourceBytes = sources.reduce((n, id) => n + (git.registry.get(id)?.bytes ?? 0), 0);
+      const policy = { sliceBytes: sourceBytes - 1 };
+      const runId = newRunId(git);
+      let outcome = await rewriteSlice(
+        contextOf(git, runId, { policy }),
+        { kind: "gc", sources },
+        undefined,
+      );
+      for (let slice = 0; !outcome.done; slice++) {
+        if (slice > 50) throw new Error("the rewrite did not finish");
+        outcome = await rewriteSlice(
+          contextOf(git, runId, { policy }),
+          { kind: "gc", sources },
+          outcome.state,
+        );
+      }
+      return { saved: outcome.bytes - once.bytes, read: await readCold(git, outcome.packId) };
+    });
+    expect(result.read).toEqual(allOids);
+    expect(result.saved).toBeGreaterThan(deflateSync(X).length - 64);
+  });
+
   it("gives up the output when it runs out of slice, and the next slice writes it resumable", async () => {
     const { stub } = await newRepo();
     const result = await inRepo(stub, async ({ git }) => {
