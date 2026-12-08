@@ -2,6 +2,11 @@ import { posix } from "node:path";
 import {
   createScanner,
   getShebang,
+  isAsExpression,
+  isNonNullExpression,
+  isParenthesizedExpression,
+  isSatisfiesExpression,
+  isTypeAssertion,
   type Node,
   type SourceFile,
   type StringLiteralLikeNode,
@@ -131,6 +136,24 @@ export function createSourceParser(): SourceParser {
       api.close();
     },
   };
+}
+
+/**
+ * Strips parentheses and the type-only wrappers `as`, `satisfies`, `!` and
+ * `<T>`, none of which change the wrapped expression's runtime value.
+ */
+export function withoutTypeWrappers(node: Node): Node {
+  let inner = node;
+  while (
+    isParenthesizedExpression(inner) ||
+    isAsExpression(inner) ||
+    isSatisfiesExpression(inner) ||
+    isNonNullExpression(inner) ||
+    isTypeAssertion(inner)
+  ) {
+    inner = inner.expression;
+  }
+  return inner;
 }
 
 const OPAQUE_KINDS = new Set<SyntaxKind>([

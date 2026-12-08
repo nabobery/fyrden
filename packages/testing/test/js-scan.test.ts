@@ -1,5 +1,11 @@
+import { isExpressionStatement, SyntaxKind } from "typescript/unstable/ast";
 import { afterAll, describe, expect, it } from "vitest";
-import { createSourceParser, type JsScan, scanSource } from "../src/js-scan.js";
+import {
+  createSourceParser,
+  type JsScan,
+  scanSource,
+  withoutTypeWrappers,
+} from "../src/js-scan.js";
 
 const withInterpolation = (text: string) => text.replaceAll("%{", "${");
 
@@ -200,6 +206,22 @@ describe("createSourceParser", () => {
       ["a/one.ts", ["// ts"]],
       ["b/two.tsx", ["// tsx"]],
       ["c/three.mjs", ["// mjs"]],
+    ]);
+  });
+});
+
+describe("withoutTypeWrappers", () => {
+  it("strips parentheses and type-only wrappers, but not a wrapper inside the expression", () => {
+    const [parsed] = parser.parse([
+      { path: "probe.ts", text: "((<T>value as U) satisfies V)!;\n(value);\nvalue!.x;\n" },
+    ]);
+    const kinds = parsed?.ast.statements.map((statement) =>
+      isExpressionStatement(statement) ? withoutTypeWrappers(statement.expression).kind : null,
+    );
+    expect(kinds).toEqual([
+      SyntaxKind.Identifier,
+      SyntaxKind.Identifier,
+      SyntaxKind.PropertyAccessExpression,
     ]);
   });
 });

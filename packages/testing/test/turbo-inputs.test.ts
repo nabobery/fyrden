@@ -25,7 +25,7 @@ import {
   SyntaxKind,
 } from "typescript/unstable/ast";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createSourceParser, type ParsedSource } from "../src/js-scan.js";
+import { createSourceParser, type ParsedSource, withoutTypeWrappers } from "../src/js-scan.js";
 
 const run = promisify(execFile);
 const root = resolve(import.meta.dirname, "../../..");
@@ -112,8 +112,10 @@ interface Scope {
 }
 
 function literalText(node: Node | undefined): string | null {
-  return node !== undefined && (isStringLiteral(node) || isNoSubstitutionTemplateLiteral(node))
-    ? node.text
+  const literal = node === undefined ? undefined : withoutTypeWrappers(node);
+  return literal !== undefined &&
+    (isStringLiteral(literal) || isNoSubstitutionTemplateLiteral(literal))
+    ? literal.text
     : null;
 }
 
@@ -188,7 +190,8 @@ function crossPackageReads(source: ParsedSource, pkgDir: string): CrossPackageRe
     });
   };
 
-  const evalPath = (node: Node): string | null => {
+  const evalPath = (expression: Node): string | null => {
+    const node = withoutTypeWrappers(expression);
     if (isImportMeta(node, "dirname")) return fileDir;
     if (isIdentifier(node)) return node.text === "__dirname" ? fileDir : boundPath(node.text);
     if (isNewExpression(node)) {
@@ -521,6 +524,25 @@ describe("findCrossPackageReads", () => {
         ({ target }) => target,
       ),
     ).toEqual(["docs", "SECURITY.md"]);
+  });
+
+  it("reads through type-only wrappers around a path or its parts", () => {
+    const snippet = [
+      'const a = resolve(import.meta.dirname, "../../..") satisfies string;',
+      'readFileSync(join(a, "SECURITY.md"));',
+      'const b = resolve(import.meta.dirname, "../../..") as string;',
+      'readFileSync(join(b, "AGENTS.md"));',
+      'const c = <string>resolve(import.meta.dirname, "../../..");',
+      'readFileSync(join(c, "CONTRIBUTING.md"));',
+      'const d = (resolve(import.meta.dirname, "../../..")) as unknown as string;',
+      'readFileSync(join(d!, "README.md"));',
+      'readFileSync(join(import.meta.dirname!, "../../../docs/testing.md" as const));',
+    ].join("\n");
+    expect(
+      findCrossPackageReads(snippet, "tools/ci/test/synthetic.test.ts", "tools/ci").map(
+        ({ target }) => target,
+      ),
+    ).toEqual(["AGENTS.md", "CONTRIBUTING.md", "docs/testing.md", "README.md", "SECURITY.md"]);
   });
 
   it("keeps a var binding through a redeclaration without an initializer", () => {
