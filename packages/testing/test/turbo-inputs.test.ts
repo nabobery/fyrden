@@ -7,6 +7,7 @@ import {
   type BindingPattern,
   isBinaryExpression,
   isCallExpression,
+  isDefaultClause,
   isExportDeclaration,
   isForInStatement,
   isForOfStatement,
@@ -21,12 +22,16 @@ import {
   isParameterDeclaration,
   isPropertyAccessExpression,
   isStringLiteral,
+  isSwitchStatement,
+  isTryStatement,
   isVariableDeclaration,
   isVariableDeclarationList,
   isWhileStatement,
   type Node,
   NodeFlags,
+  type SwitchStatement,
   SyntaxKind,
+  type TryStatement,
 } from "typescript/unstable/ast";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createSourceParser, type ParsedSource, withoutTypeWrappers } from "../src/js-scan.js";
@@ -112,6 +117,8 @@ interface Scope {
   readonly hoistsVar: boolean;
 }
 
+type VarPaths = ReadonlyMap<string, string | null>;
+
 function literalText(node: Node | undefined): string | null {
   const literal = node === undefined ? undefined : withoutTypeWrappers(node);
   return literal !== undefined &&
@@ -141,7 +148,8 @@ function bindingNames(name: BindingName | undefined): string[] {
 function crossPackageReads(source: ParsedSource, pkgDir: string): CrossPackageRead[] {
   const fileDir = dirname(resolve(root, source.path));
   const pkgPrefix = `${toPosix(pkgDir).replace(/\/+$/, "")}/`;
-  const scopes: Scope[] = [{ paths: new Map(), hoistsVar: true }];
+  const moduleScope: Scope = { paths: new Map(), hoistsVar: true };
+  const scopes: Scope[] = [moduleScope];
   const found = new Map<string, CrossPackageRead>();
 
   const boundPath = (name: string): string | null => {
@@ -185,34 +193,92 @@ function crossPackageReads(source: ParsedSource, pkgDir: string): CrossPackageRe
    * the path it held before the loop.
    */
   const keepingIncomingVarPaths = (visitLoop: () => void) => {
-    const scope = scopes.findLast(({ hoistsVar }) => hoistsVar);
-    const incoming = [...(scope?.paths ?? [])].filter(
+    const scope = varScope();
+    const incoming = [...scope.paths].filter(
       (entry): entry is [string, string] => typeof entry[1] === "string",
     );
     visitLoop();
-    for (const [name, path] of incoming) scope?.paths.set(name, path);
+    for (const [name, path] of incoming) scope.paths.set(name, path);
+  };
+
+  const varScope = (): Scope => scopes.findLast(({ hoistsVar }) => hoistsVar) ?? moduleScope;
+
+  const setVarPaths = (paths: VarPaths) => {
+    const scope = varScope();
+    scope.paths.clear();
+    for (const [name, path] of paths) scope.paths.set(name, path);
   };
 
   /**
-   * Visits each branch from the var paths that reach the branching statement.
-   * Afterwards a var keeps a path only if every branch that binds it leaves the
-   * same one.
+   * The var paths after any of `exits`. A path any exit may leave counts, so a
+   * var keeps a path when some exit leaves it. When exits leave different
+   * paths, `onConflict` keeps the latest exit's path or none.
    */
-  const visitExclusiveBranches = (branches: readonly (Node | undefined)[]) => {
-    const scope = scopes.findLast(({ hoistsVar }) => hoistsVar);
-    if (scope === undefined) return;
-    const incoming = new Map(scope.paths);
-    const exits = branches.map((branch) => {
-      scope.paths.clear();
-      for (const [name, path] of incoming) scope.paths.set(name, path);
-      if (branch) visit(branch);
-      return new Map(scope.paths);
-    });
-    scope.paths.clear();
+  const mergeVarPaths = (
+    exits: readonly VarPaths[],
+    onConflict: "latest" | "unknown",
+  ): VarPaths => {
+    const merged = new Map<string, string | null>();
     for (const name of new Set(exits.flatMap((exit) => [...exit.keys()]))) {
-      const paths = new Set(exits.flatMap((exit) => (exit.has(name) ? [exit.get(name)] : [])));
-      scope.paths.set(name, paths.size === 1 ? ([...paths][0] ?? null) : null);
+      const paths = exits.flatMap((exit) => {
+        const path = exit.get(name);
+        return typeof path === "string" ? [path] : [];
+      });
+      const agreed = new Set(paths).size === 1;
+      merged.set(name, agreed || onConflict === "latest" ? (paths.at(-1) ?? null) : null);
     }
+    return merged;
+  };
+
+  const visitFrom = (entry: VarPaths, node: Node | undefined): VarPaths => {
+    setVarPaths(entry);
+    if (node) visit(node);
+    return new Map(varScope().paths);
+  };
+
+  /** Visits each branch from the var paths that reach the branching statement. */
+  const visitExclusiveBranches = (branches: readonly (Node | undefined)[]) => {
+    const incoming = new Map(varScope().paths);
+    setVarPaths(
+      mergeVarPaths(
+        branches.map((branch) => visitFrom(incoming, branch)),
+        "unknown",
+      ),
+    );
+  };
+
+  /**
+   * A switch enters a clause directly or by falling through the clause before
+   * it, and skips every clause when none matches and there is no default.
+   * Different paths resolve to the one the later code binds.
+   */
+  const visitSwitch = (node: SwitchStatement) => {
+    visit(node.expression);
+    const incoming = new Map(varScope().paths);
+    const exits: VarPaths[] = [];
+    scopes.push({ paths: new Map(), hoistsVar: false });
+    for (const clause of node.caseBlock.clauses) {
+      exits.push(visitFrom(mergeVarPaths([incoming, ...exits.slice(-1)], "latest"), clause));
+    }
+    scopes.pop();
+    const matchesEveryValue = node.caseBlock.clauses.some(isDefaultClause);
+    setVarPaths(mergeVarPaths(matchesEveryValue ? exits : [incoming, ...exits], "latest"));
+  };
+
+  /**
+   * A try block may throw before any statement, so its catch starts from the
+   * paths before or after it. Code after a try without a catch runs only when
+   * the try block completes. Different paths resolve to the one the later code
+   * binds.
+   */
+  const visitTry = (node: TryStatement) => {
+    const incoming = new Map(varScope().paths);
+    const tried = visitFrom(incoming, node.tryBlock);
+    if (node.catchClause) {
+      const caught = visitFrom(mergeVarPaths([incoming, tried], "latest"), node.catchClause);
+      setVarPaths(mergeVarPaths([tried, caught], "latest"));
+    }
+    if (node.finallyBlock) visit(node.finallyBlock);
   };
 
   const record = (absTarget: string) => {
@@ -308,6 +374,14 @@ function crossPackageReads(source: ParsedSource, pkgDir: string): CrossPackageRe
     if (isIfStatement(node)) {
       visit(node.expression);
       visitExclusiveBranches([node.thenStatement, node.elseStatement]);
+      return;
+    }
+    if (isSwitchStatement(node)) {
+      visitSwitch(node);
+      return;
+    }
+    if (isTryStatement(node)) {
+      visitTry(node);
       return;
     }
     if (isForOfStatement(node) || isForInStatement(node)) {
@@ -582,7 +656,7 @@ describe("findCrossPackageReads", () => {
     ).toEqual(["docs/testing.md"]);
   });
 
-  it("reads each if branch with the bindings that reach it, and keeps a var path only where the branches agree", () => {
+  it("reads each if branch with the bindings that reach it, and keeps a var path a branch may leave", () => {
     const snippet = [
       'var root = resolve(import.meta.dirname, "../../..");',
       'if (flag) { var root = scratch; } else { readFileSync(join(root, "AGENTS.md")); }',
@@ -597,7 +671,98 @@ describe("findCrossPackageReads", () => {
       findCrossPackageReads(snippet, "tools/ci/test/synthetic.test.ts", "tools/ci").map(
         ({ target }) => target,
       ),
-    ).toEqual(["AGENTS.md", "CONTRIBUTING.md", "README.md"]);
+    ).toEqual(["AGENTS.md", "CONTRIBUTING.md", "docs/testing.md", "README.md", "SECURITY.md"]);
+  });
+
+  it("keeps a var path past an if without an else, or with an unknown value in one branch", () => {
+    const snippet = [
+      'var root = resolve(import.meta.dirname, "../../..");',
+      "if (flag) { var root = scratch; }",
+      'readFileSync(join(root, "AGENTS.md"));',
+      'var base = resolve(import.meta.dirname, "../../..");',
+      'if (flag) { var base = resolve(import.meta.dirname, "../../.."); } else { var base = scratch; }',
+      'readFileSync(join(base, "SECURITY.md"));',
+      "var lib = scratch;",
+      'if (flag) var lib = resolve(import.meta.dirname, "../../..");',
+      'readFileSync(join(lib, "CONTRIBUTING.md"));',
+    ].join("\n");
+    expect(
+      findCrossPackageReads(snippet, "tools/ci/test/synthetic.test.ts", "tools/ci").map(
+        ({ target }) => target,
+      ),
+    ).toEqual(["AGENTS.md", "CONTRIBUTING.md", "SECURITY.md"]);
+  });
+
+  it("drops a var path past an if whose branches leave no path or two different paths", () => {
+    const snippet = [
+      'var root = resolve(import.meta.dirname, "../../..");',
+      "if (flag) { var root = scratch; } else { var root = other; }",
+      'readFileSync(join(root, "AGENTS.md"));',
+      'var lib = resolve(import.meta.dirname, "../../..");',
+      'if (flag) { var lib = resolve(import.meta.dirname, "../../../packages/cli"); }',
+      'readFileSync(join(lib, "package.json"));',
+      'const outer = resolve(import.meta.dirname, "../../..");',
+      "function local() {",
+      "  if (flag) { var outer = scratch; }",
+      '  return readFileSync(join(outer, "SECURITY.md"));',
+      "}",
+    ].join("\n");
+    expect(
+      findCrossPackageReads(snippet, "tools/ci/test/synthetic.test.ts", "tools/ci").map(
+        ({ target }) => target,
+      ),
+    ).toEqual(["packages/cli"]);
+  });
+
+  it("keeps a var path past a switch case or try block that may not run, but not past a default or a try without a catch", () => {
+    const snippet = [
+      'var root = resolve(import.meta.dirname, "../../..");',
+      "switch (k) {",
+      "  case 1: var root = scratch; break;",
+      '  case 2: readFileSync(join(root, "SECURITY.md"));',
+      "}",
+      'readFileSync(join(root, "AGENTS.md"));',
+      'var base = resolve(import.meta.dirname, "../../..");',
+      'try { var base = scratch; } catch { readFileSync(join(base, "CONTRIBUTING.md")); }',
+      'readFileSync(join(base, "README.md"));',
+      'var lib = resolve(import.meta.dirname, "../../..");',
+      "switch (k) { default: var lib = scratch; }",
+      'readFileSync(join(lib, "LICENSE"));',
+      'var once = resolve(import.meta.dirname, "../../..");',
+      "try { var once = scratch; } finally {}",
+      'readFileSync(join(once, "CODE_OF_CONDUCT.md"));',
+    ].join("\n");
+    expect(
+      findCrossPackageReads(snippet, "tools/ci/test/synthetic.test.ts", "tools/ci").map(
+        ({ target }) => target,
+      ),
+    ).toEqual(["AGENTS.md", "CONTRIBUTING.md", "README.md", "SECURITY.md"]);
+  });
+
+  it("keeps the later of two var paths past a switch case or try block", () => {
+    const snippet = [
+      'var root = resolve(import.meta.dirname, "../../..");',
+      'switch (k) { case 1: var root = resolve(import.meta.dirname, "../../../packages/cli"); }',
+      'readFileSync(join(root, "package.json"));',
+      'var base = resolve(import.meta.dirname, "../../..");',
+      "switch (k) {",
+      '  case 1: var base = resolve(import.meta.dirname, "../../../packages/cli"); break;',
+      '  case 2: readFileSync(join(base, "tsconfig.json"));',
+      "}",
+      'var lib = resolve(import.meta.dirname, "../../..");',
+      'try { var lib = resolve(import.meta.dirname, "../../../packages/cli"); }',
+      'catch { readFileSync(join(lib, "vitest.config.ts")); }',
+    ].join("\n");
+    expect(
+      findCrossPackageReads(snippet, "tools/ci/test/synthetic.test.ts", "tools/ci").map(
+        ({ target }) => target,
+      ),
+    ).toEqual([
+      "packages/cli",
+      "packages/cli/package.json",
+      "packages/cli/tsconfig.json",
+      "packages/cli/vitest.config.ts",
+    ]);
   });
 
   it("drops a var path a for-of or for-in loop reassigns", () => {
