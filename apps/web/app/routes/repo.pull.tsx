@@ -10,7 +10,14 @@ import { inOrder, Timeline, type TimelineItem } from "../components/pull-timelin
 import { Reactions } from "../components/reactions.js";
 import { ReviewForm } from "../components/review-form.js";
 import { SubjectSidebar } from "../components/subject-sidebar.js";
-import { apiCall, assertSameOrigin, bodyOf, readForm } from "../lib/api.server.js";
+import {
+  apiCall,
+  apiGet,
+  assertSameOrigin,
+  bodyOf,
+  checkSession,
+  readForm,
+} from "../lib/api.server.js";
 import type { CheckRunsPage, CombinedStatus } from "../lib/checks.js";
 import { optionalRead } from "../lib/checks.server.js";
 import {
@@ -36,14 +43,7 @@ import {
   rawField,
   repoApiPath,
 } from "../lib/pulls.js";
-import {
-  loadPull,
-  type MergeResult,
-  mergePull,
-  pullApiOf,
-  send,
-  submitReview,
-} from "../lib/pulls.server.js";
+import { type MergeResult, mergePull, pullApiOf, send, submitReview } from "../lib/pulls.server.js";
 import { reactionCall } from "../lib/reactions.js";
 import { isMetaIntent, META_DONE } from "../lib/subject-meta.js";
 import { metaCall } from "../lib/subject-meta.server.js";
@@ -93,8 +93,9 @@ function withoutPermalink(url: URL): URL {
 export async function loader({ request, context, params }: Route.LoaderArgs) {
   const url = new URL(request.url);
   const number = pullNumber(params.number);
-  const loaded = loadPull(context, request, params);
   const api = pullApiOf(params);
+  const pulling = apiGet<PullRequest>(context, request, api);
+  const checkingSession = checkSession(context, request);
   const repoApi = repoApiPath(params.owner, params.repo);
   const commentsAt = readContinuation(url.searchParams.get("comments"));
   // A comment's permalink (when no page of comments is named): the page that starts with it.
@@ -114,9 +115,27 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
     commentsAt.after ?? (linked !== null && linked > 1 ? linked - 1 : null),
   );
   const reviewsAt = readContinuation(url.searchParams.get("reviews"));
-  const headReads = loaded.then(({ pull }) => {
-    const head = encodeURIComponent(pull.head.sha);
-    return Promise.all([
+  const independent = Promise.all([
+    apiCall<IssueCommentsPage>(
+      context,
+      request,
+      "GET",
+      `${repoApi}/issues/${number}/comments?${commentsQuery}`,
+    ),
+    apiCall<ReviewsPage>(context, request, "GET", `${api}/reviews?${page(reviewsAt)}`),
+    apiCall<Repo>(context, request, "GET", repoApi),
+  ]);
+  // Observe failures now; the pull's redirect or refusal takes precedence.
+  void independent.catch(() => undefined);
+  const pull = await pulling;
+  const open = pull.state === "open";
+  const head = encodeURIComponent(pull.head.sha);
+  const [session, [comments, reviews, repo], rulesets, requiredChecks, checkRuns, statuses] =
+    await Promise.all([
+      checkingSession,
+      independent,
+      open ? apiCall<RulesetsPage>(context, request, "GET", `${repoApi}/rulesets`) : null,
+      open ? apiCall<RequiredChecks>(context, request, "GET", `${api}/required-checks`) : null,
       optionalRead(() =>
         apiCall<CheckRunsPage>(
           context,
@@ -134,41 +153,6 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
         ),
       ),
     ]);
-  });
-  const [
-    { pull, viewer, viewerKnown },
-    comments,
-    reviews,
-    repo,
-    rulesets,
-    requiredChecks,
-    [checkRuns, statuses],
-  ] = await Promise.all([
-    loaded,
-    apiCall<IssueCommentsPage>(
-      context,
-      request,
-      "GET",
-      `${repoApi}/issues/${number}/comments?${commentsQuery}`,
-    ),
-    apiCall<ReviewsPage>(context, request, "GET", `${api}/reviews?${page(reviewsAt)}`),
-    // The viewer's role (what the sidebar offers, whether a locked conversation takes their
-    // reactions) and, for the merge box, the default branch.
-    apiCall<Repo>(context, request, "GET", repoApi),
-    // For the merge box only: what the base branch's rulesets ask of a merge.
-    loaded.then(({ pull }) =>
-      pull.state === "open"
-        ? apiCall<RulesetsPage>(context, request, "GET", `${repoApi}/rulesets`)
-        : null,
-    ),
-    // For the merge box only: where the required checks stand on the head.
-    loaded.then(({ pull }) =>
-      pull.state === "open"
-        ? apiCall<RequiredChecks>(context, request, "GET", `${api}/required-checks`)
-        : null,
-    ),
-    headReads,
-  ]);
   const rules =
     repo.status === 200 && rulesets?.status === 200
       ? mergeRules(rulesets.body.rulesets, pull.base.ref, repo.body.default_branch)
@@ -229,8 +213,8 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
     owner: params.owner,
     repo: params.repo,
     pull,
-    viewer,
-    viewerKnown,
+    viewer: session.state === "signed-in" ? session.user.id : null,
+    viewerKnown: session.state !== "unknown",
     body: pull.body,
     timeline: inOrder(items),
     commentPages: fromPermalink(
