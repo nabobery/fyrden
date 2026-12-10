@@ -6,6 +6,7 @@ import {
   type Metrics,
 } from "@fyrden/adapters-cloudflare/obs";
 import { createMiddleware } from "hono/factory";
+import { startRequest } from "../costs/payer.js";
 
 export type ObsVariables = {
   requestId: string;
@@ -30,6 +31,7 @@ export const obs = createMiddleware<{ Bindings: Env; Variables: ObsVariables }>(
   c.set("log", log);
   c.set("metrics", metrics);
   const invocation = new Invocation(metrics, { where: "worker", op: "unmatched" });
+  startRequest(invocation);
   try {
     await invocation.run(next);
   } finally {

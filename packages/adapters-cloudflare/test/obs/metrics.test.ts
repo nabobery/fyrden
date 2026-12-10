@@ -7,7 +7,11 @@ import {
 } from "../../src/obs/fake-dataset.js";
 import {
   ANALYTICS_ENGINE_POINTS_PER_INVOCATION,
+  ATTRIBUTED_METRICS,
   atInvocationEnd,
+  COST_PAYER_DIMENSIONS,
+  type CostPayer,
+  chargeInvocation,
   createMetrics,
   currentInvocation,
   Invocation,
@@ -18,10 +22,12 @@ import {
   measureInvocation,
   recordTailMetrics,
   SUBREQUEST_BUDGETS,
+  settleInvocationPayer,
 } from "../../src/obs/index.js";
 import { logs } from "../setup/log-capture.js";
 
 type Point = RecordedPoint;
+const UNKNOWN = ["unknown", "", ""];
 
 /**
  * The 250-point limit is verified
@@ -173,7 +179,7 @@ describe("invocations", () => {
     );
     expect(invocations(points)).toEqual([
       {
-        blobs: ["do", "planFetch", "RepoDO"],
+        blobs: ["do", "planFetch", "RepoDO", ...UNKNOWN],
         values: {
           internal: 3,
           external: 4,
@@ -215,7 +221,7 @@ describe("invocations", () => {
     await measureInvocation(metrics, { where: "do", op: "alarm", doClass: "RepoDO" }, () => 1);
     await measureInvocation(metrics, { where: "worker", op: "GET /x" }, () => 1);
     expect(invocations(points).map((p) => [p.blobs, p.values.internal])).toEqual([
-      [["do", "alarm", "RepoDO"], 0],
+      [["do", "alarm", "RepoDO", ...UNKNOWN], 0],
     ]);
   });
 
@@ -235,7 +241,7 @@ describe("invocations", () => {
     release();
     invocation.end();
     expect(invocations(points).map((p) => [p.blobs, p.values.internal])).toEqual([
-      [["worker", "/:owner/:repo/git-upload-pack", ""], 3],
+      [["worker", "/:owner/:repo/git-upload-pack", "", ...UNKNOWN], 3],
     ]);
     invocation.run(() => metrics.count("r2.class_b", { bucket: "b", op: "get" }));
     expect(named(points, "invocation")).toHaveLength(1);
@@ -294,8 +300,8 @@ describe("the per-invocation data point limit", () => {
       expect(named(points, "r2.class_b")).toEqual([]);
     });
     expect(named(points, "r2.class_b").map((p) => [p.blobs, p.value])).toEqual([
-      [["fyrden-git", "get"], 1_000],
-      [["fyrden-git", "head"], 2],
+      [["fyrden-git", "get", ...UNKNOWN], 1_000],
+      [["fyrden-git", "head", ...UNKNOWN], 2],
     ]);
     expect(invocations(points).map((p) => p.values.internal)).toEqual([1_002]);
   });
@@ -429,6 +435,166 @@ describe("the per-invocation data point limit", () => {
       invocation.run(() => metrics.count("git.reaped", { what: `late_${i}` }));
     }
     expect(points.length).toBeLessThan(ANALYTICS_ENGINE_POINTS_PER_INVOCATION);
+  });
+});
+
+describe("cost attribution", () => {
+  const payerOf = (p: Point | undefined) => p?.blobs.slice(-COST_PAYER_DIMENSIONS.length);
+
+  it("names the billed metrics, whose dimensions do not already use the payer's names", () => {
+    expect([...ATTRIBUTED_METRICS].sort()).toEqual([
+      "d1.query",
+      "do.request",
+      "do.rows_written",
+      "http.request",
+      "invocation",
+      "queue.send",
+      "r2.class_a",
+      "r2.class_b",
+    ]);
+    expect(COST_PAYER_DIMENSIONS).toEqual(["payer_kind", "payer", "agent"]);
+    for (const name of ATTRIBUTED_METRICS) {
+      for (const dim of COST_PAYER_DIMENSIONS)
+        expect(METRICS[name] as readonly string[]).not.toContain(dim);
+    }
+  });
+
+  it("writes a billed point's payer after its own dimensions, unknown when none is set", () => {
+    const { metrics, points } = recording();
+    metrics.count("do.request", { class: "RepoDO", method: "planFetch" });
+    metrics.count("git.reaped", { what: "pack" });
+    expect(points[0]?.blobs).toEqual(["RepoDO", "planFetch", "unknown", "", ""]);
+    expect(points[1]?.blobs).toEqual(["pack"]);
+  });
+
+  it("charges points outside any invocation to the metrics' own payer", () => {
+    const { dataset, points } = createFakeDataset();
+    const metrics = createMetrics(dataset, {
+      payer: () => ({ kind: "borrowed_pack", network: "net_1" }),
+    });
+    metrics.count("r2.class_a", { bucket: "git", op: "put" });
+    expect(payerOf(points[0])).toEqual(["borrowed_pack", "net_1", ""]);
+  });
+
+  it("charges an invocation's points to the payer it settles on, in one point per metric and dimensions", async () => {
+    const { metrics, points } = recording();
+    const invocation = new Invocation(metrics, { where: "worker", op: "GET /x" });
+    invocation.run(() => {
+      chargeInvocation({ kind: "deployment" });
+      metrics.count("d1.query", { db: "directory", op: "token" });
+      chargeInvocation({ kind: "account", account: "usr_1", agent: "agt_1" });
+      metrics.count("d1.query", { db: "directory", op: "token" });
+      metrics.count("http.request", { route: "/x", method: "GET", status: "200" });
+    });
+    invocation.end();
+    const queries = named(points, "d1.query");
+    expect(queries).toHaveLength(1);
+    expect(queries[0]?.value).toBe(2);
+    expect(payerOf(queries[0])).toEqual(["account", "usr_1", "agt_1"]);
+    expect(payerOf(named(points, "http.request")[0])).toEqual(["account", "usr_1", "agt_1"]);
+    expect(payerOf(named(points, "invocation")[0])).toEqual(["account", "usr_1", "agt_1"]);
+  });
+
+  it("prefers a payer charged to the invocation, then an outer one's, then its metrics' own", async () => {
+    const { dataset, points } = createFakeDataset();
+    const metrics = createMetrics(dataset, {
+      payer: () => ({ kind: "account", account: "org_1", agent: null }),
+    });
+    await measureInvocation(metrics, { where: "do", op: "outer", doClass: "RepoDO" }, async () => {
+      metrics.count("do.rows_written", { class: "RepoDO", op: "own" });
+      await measureInvocation(metrics, { where: "do", op: "inner", doClass: "RepoDO" }, () => {
+        chargeInvocation({ kind: "deployment" });
+        metrics.count("do.rows_written", { class: "RepoDO", op: "inner" });
+      });
+    });
+    const byOp = Object.fromEntries(
+      named(points, "do.rows_written").map((p) => [p.blobs[1], payerOf(p)]),
+    );
+    expect(byOp).toEqual({
+      own: ["account", "org_1", ""],
+      inner: ["deployment", "", ""],
+    });
+    const outer = createFakeDataset();
+    const plain = createMetrics(outer.dataset);
+    const invocation = new Invocation(plain, { where: "worker", op: "outer" });
+    invocation.run(() => chargeInvocation({ kind: "account", account: "usr_2", agent: null }));
+    await invocation.run(() =>
+      measureInvocation(plain, { where: "do", op: "nested", doClass: "RepoDO" }, () => {
+        plain.count("do.request", { class: "RepoDO", method: "nested" });
+      }),
+    );
+    invocation.end();
+    expect(payerOf(named(outer.points, "do.request")[0])).toEqual(["account", "usr_2", ""]);
+  });
+
+  it("keeps the payer an invocation settled on, unknown included, when its metrics' payer changes", async () => {
+    const { dataset, points } = createFakeDataset();
+    let payer: CostPayer | undefined;
+    const metrics = createMetrics(dataset, { payer: () => payer });
+    let erase: () => void = () => {};
+    const erased = new Promise<void>((resolve) => {
+      erase = resolve;
+    });
+    const alarm = measureInvocation(
+      metrics,
+      { where: "do", op: "alarm", doClass: "RunDO" },
+      async () => {
+        settleInvocationPayer();
+        await erased;
+        metrics.count("do.rows_written", { class: "RunDO", op: "alarm" });
+      },
+    );
+    payer = { kind: "deployment" };
+    erase();
+    await alarm;
+    metrics.count("do.rows_written", { class: "RunDO", op: "erase" });
+    const byOp = Object.fromEntries(
+      named(points, "do.rows_written").map((p) => [p.blobs[1], payerOf(p)]),
+    );
+    expect(byOp).toEqual({ alarm: ["unknown", "", ""], erase: ["deployment", "", ""] });
+  });
+
+  it("writes unknown when the metrics' payer throws, and still writes the point", async () => {
+    const { dataset, points } = createFakeDataset();
+    const metrics = createMetrics(dataset, {
+      payer: () => {
+        throw new Error("no such table: repo_meta");
+      },
+    });
+    await measureInvocation(metrics, { where: "do", op: "erase", doClass: "RepoDO" }, () => {
+      metrics.count("do.request", { class: "RepoDO", method: "erase" });
+    });
+    metrics.count("queue.send", { queue: "events" });
+    expect(points.map(payerOf)).toEqual([
+      ["unknown", "", ""],
+      ["unknown", "", ""],
+      ["unknown", "", ""],
+    ]);
+  });
+
+  it("writes as many points at the budget whether or not the payer changes, each with the last one charged", async () => {
+    const run = async (changePayer: boolean) => {
+      const { metrics, points } = recording();
+      await measureInvocation(metrics, { where: "worker", op: "GET /many" }, () => {
+        for (let i = 0; i < METRIC_POINT_BUDGET + 10; i++) {
+          if (changePayer)
+            chargeInvocation({ kind: "account", account: `usr_${i % 3}`, agent: null });
+          metrics.count("d1.query", { db: "directory", op: `q${i}` });
+          metrics.count("d1.query", { db: "directory", op: `q${i}` });
+        }
+      });
+      return {
+        queries: named(points, "d1.query").length,
+        dropped: named(points, "metrics.dropped")[0]?.value,
+        payers: new Set(named(points, "d1.query").map((p) => payerOf(p)?.join("|"))),
+      };
+    };
+    const steady = await run(false);
+    const changing = await run(true);
+    expect(changing.queries).toBe(steady.queries);
+    expect(changing.dropped).toBe(steady.dropped);
+    expect(steady.queries).toBe(METRIC_POINT_BUDGET - 2);
+    expect([...changing.payers]).toEqual([`account|usr_${(METRIC_POINT_BUDGET + 9) % 3}|`]);
   });
 });
 

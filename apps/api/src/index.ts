@@ -1,6 +1,7 @@
 import { createMetrics, measureInvocation } from "@fyrden/adapters-cloudflare/obs";
 import { rearmDeletions } from "./accounts/deletion-runner.js";
 import { app } from "./app-instance.js";
+import { DEPLOYMENT } from "./costs/payer.js";
 import { countedEnv } from "./counted-env.js";
 import { runEffectsCron } from "./cron/effects.js";
 import { MAINTENANCE_OBJECT } from "./cron/maintenance.js";
@@ -72,7 +73,7 @@ export default {
     batch.retryAll();
   },
   async scheduled(controller, env) {
-    const metrics = createMetrics(env.METRICS);
+    const metrics = createMetrics(env.METRICS, { payer: () => DEPLOYMENT });
     // Each cron an invocation of its own, its D1 queries its budget.
     if (controller.cron === DELETIONS_CRON)
       return measureInvocation(metrics, { where: "worker", op: "cron deletions" }, () =>

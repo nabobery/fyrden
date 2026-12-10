@@ -1,5 +1,6 @@
 import type { TokenRecord } from "@fyrden/adapters-cloudflare/auth";
 import { type ActionGrant, asciiFold } from "@fyrden/domain/ci";
+import { chargeRepositoryOwner } from "../costs/payer.js";
 import { authenticate } from "../middleware/auth.js";
 import { audienceAllows } from "../oauth/resources.js";
 import { rateLimitKey } from "../ops/execute.js";
@@ -121,6 +122,7 @@ export async function authorizeGit(
     // repository that changed is not read under another authority (an own repository's too).
     repo = await grantedRepo(c.env, granted, owner, name, c.get("metrics"));
     if (!repo) return fail(gitText(c, 404, REPO_NOT_FOUND));
+    chargeRepositoryOwner(repo.ownerId);
   } else {
     repo = await resolveRepo(c.env, owner, name, {
       consistency: access === "write" ? "primary" : "cached",

@@ -9,10 +9,12 @@ import {
   type SliceResult,
 } from "@fyrden/adapters-cloudflare/git";
 import {
+  type CostPayer,
   countSubrequests,
   createLogger,
   createMetrics,
   measureInvocation,
+  settleInvocationPayer,
 } from "@fyrden/adapters-cloudflare/obs";
 import { checkNameKey, MAX_CHECK_BATCH } from "@fyrden/domain";
 import {
@@ -53,6 +55,7 @@ import {
   toPayloadInstance,
   withoutLocal,
 } from "@fyrden/domain/ci";
+import { DEPLOYMENT } from "../costs/payer.js";
 import { jobPolicy } from "../invocation-calls.js";
 import { DEDICATED_RUNNER_HOLD_MS } from "../runner/registry.js";
 import { MigratingDO } from "./base/MigratingDO.js";
@@ -390,7 +393,7 @@ export class RunDO extends MigratingDO {
     this.context = {
       storage: ctx.storage,
       now: () => Date.now(),
-      metrics: createMetrics(env.METRICS),
+      metrics: createMetrics(env.METRICS, { payer: () => this.#payer() }),
       doClass: "RunDO",
     };
     this.jobs = new JobQueue(
@@ -604,6 +607,22 @@ export class RunDO extends MigratingDO {
 
   maskCacheBytesHeld(): number {
     return this.#logs.maskCacheBytes();
+  }
+
+  #owner: { readonly payer: CostPayer | undefined } | undefined;
+
+  #payer(): CostPayer | undefined {
+    if (this.#owner === undefined) {
+      const [row] = this.engine.rows<{ owner_id: string | null }>(
+        "SELECT owner_id FROM runs WHERE id = 1",
+      );
+      if (row)
+        this.#owner = {
+          payer: row.owner_id ? { kind: "account", account: row.owner_id, agent: null } : undefined,
+        };
+      else if (this.#erased()) this.#owner = { payer: DEPLOYMENT };
+    }
+    return this.#owner?.payer;
   }
 
   #erased(): boolean {
@@ -2289,6 +2308,17 @@ export class RunDO extends MigratingDO {
    * succeeds, and purges and prunes again where none is pending.
    */
   async erase(repoId: string): Promise<boolean> {
+    this.#owner = { payer: DEPLOYMENT };
+    let erased = false;
+    try {
+      erased = await this.#eraseRun(repoId);
+      return erased;
+    } finally {
+      if (!erased) this.#owner = undefined;
+    }
+  }
+
+  async #eraseRun(repoId: string): Promise<boolean> {
     const erased = this.#tx(() => {
       const identity = this.engine.rows<{ repo_id: string }>(
         "SELECT repo_id FROM run_identity WHERE id = 1",
@@ -3092,6 +3122,8 @@ export class RunDO extends MigratingDO {
       this.context.metrics,
       { where: "do", op: "alarm", doClass: "RunDO" },
       async () => {
+        // Settled now: an erasure while the alarm awaits must not move what it already spent.
+        settleInvocationPayer();
         if (this.#erased()) await this.#erasedAlarm();
         else await this.jobs.runDue(this.#due(), this.memory, this.context.now() + ALARM_BUDGET_MS);
       },

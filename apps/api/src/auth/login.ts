@@ -2,6 +2,7 @@ import { hashToken, parseToken } from "@fyrden/domain";
 import type { Context } from "hono";
 import { Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
+import { chargeCredential } from "../costs/payer.js";
 import { readBoundedBody } from "../http/body.js";
 import { NO_STORE } from "../http/cache.js";
 import type { AuthVariables } from "../middleware/auth.js";
@@ -152,6 +153,7 @@ authRouter.post("/token", async (c) => {
       "invalid_token",
       "Use a valid personal access token of yours with no scopes or repository limits.",
     );
+  chargeCredential(record);
   const session = await startSession(c.env, record.principalId, record.lifecycleGen, {
     via: "token",
     token: record,
@@ -390,6 +392,7 @@ authRouter.post("/passkeys/sign-in", async (c) => {
     .bind(signCount, clock(), stored.id)
     .run();
   if ((moved.meta.changes ?? 0) === 0) return fail();
+  chargeCredential({ principalId: stored.user_id, principalType: "user", ceilingIds: [] });
   const session = await startSession(c.env, stored.user_id, stored.lifecycle_gen, {
     via: "passkey",
     ...(c.get("requestId") !== undefined && { requestId: c.get("requestId") }),

@@ -1,5 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { countedD1, createMetrics, measureInvocation } from "@fyrden/adapters-cloudflare/obs";
+import { DEPLOYMENT } from "../costs/payer.js";
 import { runMaintenance } from "../cron/maintenance.js";
 import { recheckSuppressions } from "../email/suppressions.js";
 import { DEFAULT_ORG_SHARD } from "../events/read-model.js";
@@ -49,7 +50,7 @@ export class MaintenanceDO extends DurableObject<Env> {
   repairSearch(): Promise<void> {
     if (this.#repairing) return this.#repairing;
     if (readModelMaintenance(this.env)) return Promise.resolve();
-    const metrics = createMetrics(this.env.METRICS);
+    const metrics = createMetrics(this.env.METRICS, { payer: () => DEPLOYMENT });
     this.#repairing = measureInvocation(
       metrics,
       { where: "do", op: "repairSearch", doClass: "MaintenanceDO" },
@@ -75,7 +76,7 @@ export class MaintenanceDO extends DurableObject<Env> {
    */
   recheckSuppressions(): Promise<void> {
     if (this.#rechecking) return this.#rechecking;
-    const metrics = createMetrics(this.env.METRICS);
+    const metrics = createMetrics(this.env.METRICS, { payer: () => DEPLOYMENT });
     this.#rechecking = measureInvocation(
       metrics,
       { where: "do", op: "recheckSuppressions", doClass: "MaintenanceDO" },
@@ -93,7 +94,7 @@ export class MaintenanceDO extends DurableObject<Env> {
    */
   liveMaintenance(): Promise<void> {
     if (this.#sweeping) return this.#sweeping;
-    const metrics = createMetrics(this.env.METRICS);
+    const metrics = createMetrics(this.env.METRICS, { payer: () => DEPLOYMENT });
     this.#sweeping = measureInvocation(
       metrics,
       { where: "do", op: "liveMaintenance", doClass: "MaintenanceDO" },
@@ -108,7 +109,7 @@ export class MaintenanceDO extends DurableObject<Env> {
 
   run(): Promise<void> {
     if (this.#running) return this.#running;
-    const metrics = createMetrics(this.env.METRICS);
+    const metrics = createMetrics(this.env.METRICS, { payer: () => DEPLOYMENT });
     this.#running = measureInvocation(
       metrics,
       { where: "do", op: "run", doClass: "MaintenanceDO" },

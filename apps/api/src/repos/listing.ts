@@ -2,6 +2,7 @@ import type { TokenRecord } from "@fyrden/adapters-cloudflare/auth";
 import type { Metrics } from "@fyrden/adapters-cloudflare/obs";
 import type { listRepos, Output } from "@fyrden/api-contract";
 import type { RepoRole } from "@fyrden/domain";
+import { keepCallerPayer } from "../costs/payer.js";
 import { DEFAULT_ORG_SHARD, readModelFor } from "../events/read-model.js";
 import { decodeCursor, encodeCursor } from "../ops/cursor.js";
 import { allowedWithRole, defaultBranchOf, isValidRepoName, listOwnedRepos } from "./directory.js";
@@ -44,6 +45,7 @@ export async function listAccountRepos(
   metrics: Metrics,
   onlyIds: readonly string[] | null = auth.repoIds,
 ): Promise<Output<typeof listRepos>> {
+  keepCallerPayer();
   const after = decodeCursor(page.cursor, isValidRepoName);
   const scanned = await listOwnedRepos(
     env,

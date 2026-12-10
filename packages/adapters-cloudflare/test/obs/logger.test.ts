@@ -48,11 +48,16 @@ describe("createLogger", () => {
 });
 
 describe("createMetrics", () => {
-  it("writes the name as the index and dimensions in their declared order", () => {
+  it("writes the name as the index and dimensions in their declared order, a billed one's payer last", () => {
     const { dataset, points } = createFakeDataset();
     createMetrics(dataset).count("r2.class_a", { op: "put", bucket: "fyrden-git" }, 2);
     expect(points).toEqual([
-      { name: "r2.class_a", blobs: ["fyrden-git", "put"], value: 2, doubles: [2] },
+      {
+        name: "r2.class_a",
+        blobs: ["fyrden-git", "put", "unknown", "", ""],
+        value: 2,
+        doubles: [2],
+      },
     ]);
   });
 });
