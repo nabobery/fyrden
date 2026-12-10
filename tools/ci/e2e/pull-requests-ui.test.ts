@@ -625,7 +625,7 @@ self.postMessage = (m, t) => fyrdenPost(m && m.requestType === "diff" ? { type: 
     await see(thread.getByText("Why this line?")).toBeVisible();
     await thread.getByLabel("Reply").fill("Because.");
     await thread.getByRole("button", { name: "Reply" }).click();
-    await see(thread.getByText("Because.")).toBeVisible();
+    await see(thread.locator(".thread-comments").getByText("Because.")).toBeVisible();
     await thread.getByRole("button", { name: "Resolve conversation" }).click();
     await see(thread.getByRole("button", { name: "Unresolve conversation" })).toBeVisible();
     await accessible(page, "files with a thread");
@@ -917,7 +917,7 @@ self.postMessage = (m, t) => fyrdenPost(m && m.requestType === "diff" ? { type: 
     await see(file.getByLabel(/^Comment \(Markdown/)).toHaveValue("An unsent line comment.");
     await remark.getByRole("button", { name: "Reply" }).click();
     await see(statusOf(remark)).toHaveText("Reply added.");
-    await see(remark.getByText("An unsent reply.")).toBeVisible();
+    await see(remark.locator(".thread-comments").getByText("An unsent reply.")).toBeVisible();
     await see(remark.getByLabel("Reply")).toHaveValue("");
   });
 
