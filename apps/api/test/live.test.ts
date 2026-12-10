@@ -4540,6 +4540,18 @@ describe("live work's rows in a feed's object", () => {
   });
 
   it("is within each unit's observed rows", async () => {
+    // After a UTC noon on both clocks, where a mark reads the most (a block granted then may run on
+    // the next day too).
+    const at = Math.floor(Date.now() / DAY) * DAY + 18 * HOUR;
+    vi.useFakeTimers({ toFake: ["Date"], now: at });
+    const unpin = await pinLedgerClock(at);
+    onTestFinished(unpin);
+    // Receipts granted at another hour (another test's) would be overdue at this one.
+    const forgetReceipts = async () => {
+      await env.DIRECTORY.prepare("DELETE FROM live_budget_receipts").run();
+    };
+    await forgetReceipts();
+    onTestFinished(forgetReceipts);
     const owner = await user();
     const repo = await repoWithIssue(owner);
     // A ticket stored, pruning a full page of expired tickets as it is.
