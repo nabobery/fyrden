@@ -1,6 +1,10 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import { type ImportLimits, recordEligibility } from "../../src/export/eligibility.js";
+import {
+  type ImportLimits,
+  recordEligibility,
+  recordRepoReasons,
+} from "../../src/export/eligibility.js";
 import {
   ENTITY_FILES,
   type EntityFile,
@@ -13,7 +17,7 @@ import {
   encodeManifest,
   parseManifest,
 } from "../../src/export/manifest.js";
-import type { ExportRepoEntry } from "../../src/export/schema-v1.js";
+import { type ExportRepoEntry, parseEntityLine } from "../../src/export/schema-v1.js";
 import { validationKeysOf } from "../../src/export/validate.js";
 import * as arb from "./arbitraries.js";
 
@@ -285,12 +289,11 @@ const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 let made = 0;
 const NO_FILE = (path: string) => ({ path, count: 0, bytes: 0, sha256: "0".repeat(64) });
 
-/** A repository entry whose derivable measures agree with it; ids increase with each call. */
-const entry = (
+const entryAt = (
+  n: number,
   m: Partial<ExportRepoEntry["measures"]>,
   assets = { count: 0, bytes: 0 },
 ): ExportRepoEntry => {
-  const n = made++;
   const id = `rep_${"0".repeat(24)}${CROCKFORD[Math.floor(n / 32)]}${CROCKFORD[n % 32]}`;
   const packBytes = m.packBytes ?? 0;
   const headerBytes = m.headerBytes ?? 100;
@@ -352,6 +355,9 @@ const entry = (
     measures: { ...base.measures, validationKeys: m.validationKeys ?? validationKeysOf(base) },
   };
 };
+
+const entry = (m: Partial<ExportRepoEntry["measures"]>, assets?: ExportRepoEntry["assets"]) =>
+  entryAt(made++, m, assets);
 
 const check = (manifest: ExportManifest, entries: readonly ExportRepoEntry[]) => {
   const c = new ArchiveEntriesCheck(manifest);
@@ -442,6 +448,115 @@ describe("ArchiveEntriesCheck", () => {
       "inconsistent:totals.estimatedRowsWritten",
       "entries sum to 9007199254740993",
     ]);
+  });
+
+  it("reports any rows-written sum past the safe range as inconsistent, never throwing", () => {
+    const large = fc.integer({ min: 2 ** 52, max: Number.MAX_SAFE_INTEGER });
+    fc.assert(
+      fc.property(fc.array(large, { minLength: 2, maxLength: 5 }), manifest, (rows, any) => {
+        const entries = rows.map((estimatedRowsWritten, i) => entryAt(i, { estimatedRowsWritten }));
+        const errors = check({ ...any, repos: { ...any.repos, count: entries.length } }, entries);
+        expect(errors).toContain("inconsistent:totals.estimatedRowsWritten");
+        any.eligibility.forEach((_, i) => {
+          expect(errors).toContain(`inconsistent:eligibility.${i}`);
+        });
+      }),
+      { numRuns: 100 },
+    );
+  });
+
+  it("reports one row past the safe range against the totals and each plan's record, and nothing else", () => {
+    const MAX = Number.MAX_SAFE_INTEGER;
+    const perRepo = fc.integer({ min: 0, max: 3000 });
+    const limits = (plan: string) =>
+      fc
+        .tuple(perRepo, perRepo, perRepo, perRepo, perRepo, fc.integer({ min: 0, max: MAX - 1 }))
+        .map(
+          ([p, d, e, h, v, w]): ImportLimits => ({
+            plan,
+            maxPackBytesPerRepo: p,
+            maxDeclaredObjectsPerRepo: d,
+            maxHeaderEntriesPerRepo: e,
+            maxHeaderBytesPerRepo: h,
+            maxValidationKeysPerRepo: v,
+            maxRowsWritten: w,
+          }),
+        );
+    const rowsSummingToMax = fc
+      .tuple(
+        fc.integer({ min: 1, max: MAX - 1 }),
+        fc.array(fc.integer({ min: 0, max: MAX }), { maxLength: 3 }),
+      )
+      .map(([inner, cuts]) => {
+        const at = [0, ...[inner, ...cuts].sort((a, b) => a - b), MAX];
+        return at.slice(1).map((cut, i) => cut - (at[i] as number));
+      });
+    const archive = rowsSummingToMax.chain((rows) =>
+      fc.tuple(
+        fc.constant(rows),
+        fc.array(fc.record({ packBytes: perRepo, declaredObjects: perRepo }), {
+          minLength: rows.length,
+          maxLength: rows.length,
+        }),
+        fc.nat(rows.length - 1),
+      ),
+    );
+    fc.assert(
+      fc.property(limits("free"), limits("paid"), archive, (free, paid, [rows, sizes, bumped]) => {
+        const plans = [free, paid];
+        const build = (extra: number) =>
+          rows.map((estimatedRowsWritten, i) => {
+            const e = entryAt(i, {
+              ...sizes[i],
+              estimatedRowsWritten: estimatedRowsWritten + (i === bumped ? extra : 0),
+            });
+            const measures = { repo: e.sourceRepoId, ...e.measures };
+            return {
+              ...e,
+              eligibility: plans.map((l) => ({
+                plan: l.plan,
+                reasons: recordRepoReasons(measures, l),
+              })),
+            };
+          });
+        const entries = build(0);
+        const sum = (key: "packBytes" | "declaredObjects") =>
+          entries.reduce((n, e) => n + e.measures[key], 0);
+        const atMax: ExportManifest = {
+          ...valid,
+          repos: { ...valid.repos, count: entries.length },
+          totals: {
+            packBytes: sum("packBytes"),
+            declaredObjects: sum("declaredObjects"),
+            estimatedRowsWritten: MAX,
+            assets: 0,
+            assetBytes: 0,
+          },
+          eligibility: plans.map(({ plan, ...limits }, i) => {
+            const reposWithReasons = entries.filter(
+              (e) => (e.eligibility[i]?.reasons.length ?? 0) > 0,
+            ).length;
+            return {
+              plan,
+              limits,
+              eligible: false,
+              reposWithReasons,
+              rowsWritten: { measured: MAX, limit: limits.maxRowsWritten, over: true },
+            };
+          }),
+        };
+        expect(check(atMax, entries)).toEqual([]);
+        const after = build(1);
+        expect(parseEntityLine("repoEntry", JSON.stringify(after[bumped]))).toMatchObject({
+          ok: true,
+        });
+        expect(check(atMax, after).sort()).toEqual([
+          "inconsistent:eligibility.0",
+          "inconsistent:eligibility.1",
+          "inconsistent:totals.estimatedRowsWritten",
+        ]);
+      }),
+    );
   });
 
   it("refuses two entries for one repository, entries out of order, and names that fold to one", () => {
