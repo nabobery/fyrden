@@ -558,10 +558,6 @@
     },
     {
       "path": "apps/api/src/do/OrgDO.ts",
-      "snippet": "#notHere(repoId: string): boolean {"
-    },
-    {
-      "path": "apps/api/src/do/OrgDO.ts",
       "snippet": "async #change("
     },
     {
@@ -878,7 +874,7 @@
     },
     {
       "path": "apps/api/src/do/UserDO.ts",
-      "snippet": "#markPaid(signals: readonly LiveSignal[], local: number): boolean {"
+      "snippet": "#markPaid(all: readonly LiveSignal[], local: number): boolean {"
     },
     {
       "path": "apps/api/src/do/UserDO.ts",
