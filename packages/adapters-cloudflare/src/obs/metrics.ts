@@ -5,6 +5,7 @@ import {
   type SubrequestBudget,
   writeOutsideInvocation,
 } from "./invocation.js";
+import { type CostPayer, payerBlobs, resolvePayer } from "./payer.js";
 
 /**
  * Typed product and cost counters written to Analytics Engine. Every feature
@@ -273,12 +274,34 @@ export const METRIC_AGGREGATION: Partial<Record<MetricName, MetricAggregation>> 
 };
 export type MetricDimensions<N extends MetricName> = Record<(typeof METRICS)[N][number], string>;
 
+/**
+ * Metrics whose units Cloudflare bills, or that carry them (`invocation`'s D1
+ * rows and active time, `http.request`'s Worker requests). Each point also
+ * carries its payer, `COST_PAYER_DIMENSIONS`, after its own dimensions.
+ */
+export const ATTRIBUTED_METRICS: ReadonlySet<MetricName> = new Set<MetricName>([
+  "http.request",
+  "invocation",
+  "r2.class_a",
+  "r2.class_b",
+  "do.request",
+  "do.rows_written",
+  "d1.query",
+  "queue.send",
+]);
+
 export interface Metrics {
   count<N extends MetricName>(
     name: N,
     dimensions: MetricDimensions<N>,
     value?: MetricValue<N>,
   ): void;
+  /** Who pays for billed points not charged otherwise (see `Invocation.payer`). */
+  readonly payer?: () => CostPayer | undefined;
+}
+
+export interface MetricsOptions {
+  readonly payer?: () => CostPayer | undefined;
 }
 
 /**
@@ -300,16 +323,31 @@ export const SUBREQUEST_BUDGETS: Partial<Record<MetricName, SubrequestBudget>> =
  * (written at once there if aggregated `now`), or written at once outside
  * any. A failed write is counted, never thrown.
  */
-export function createMetrics(dataset: AnalyticsEngineDataset): Metrics {
+export function createMetrics(
+  dataset: AnalyticsEngineDataset,
+  options: MetricsOptions = {},
+): Metrics {
+  const { payer } = options;
   return {
+    ...(payer !== undefined && { payer }),
     count(name, dimensions, given) {
       const blobs = METRICS[name].map((key) => (dimensions as Record<string, string>)[key] ?? "");
       const doubles = doublesOf(name, given);
       if (doubles === undefined) return;
-      const point = { name, blobs, doubles };
+      const billed = ATTRIBUTED_METRICS.has(name);
       const invocation = currentInvocation();
-      if (invocation === undefined) writeOutsideInvocation(dataset, point);
-      else invocation.record(dataset, point, METRIC_AGGREGATION[name] ?? "sum");
+      if (invocation === undefined)
+        writeOutsideInvocation(dataset, {
+          name,
+          blobs: billed ? [...blobs, ...payerBlobs(resolvePayer(payer))] : blobs,
+          doubles,
+        });
+      else
+        invocation.record(
+          dataset,
+          { name, blobs, doubles, billed },
+          METRIC_AGGREGATION[name] ?? "sum",
+        );
       const budget = SUBREQUEST_BUDGETS[name];
       // D1's calls are counted by the bindings themselves where they count them.
       if (name === "d1.query" && invocation?.d1Counting === "binding") return;

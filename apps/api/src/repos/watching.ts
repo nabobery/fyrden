@@ -6,6 +6,7 @@ import type {
   Output,
   setRepoSubscription,
 } from "@fyrden/api-contract";
+import { keepCallerPayer } from "../costs/payer.js";
 import type { WatchLevel, WatchRow } from "../do/repo/watching.js";
 import { repoFor } from "../git/chunked/operations.js";
 import { invalidCursor, openCursor, sealCursor } from "../ops/cursor.js";
@@ -229,6 +230,7 @@ export async function listSubscriptionsOperation(
   ctx: OpContext,
   input: Input<typeof listSubscriptions>,
 ): Promise<Output<typeof listSubscriptions>> {
+  keepCallerPayer();
   const { env, auth, metrics } = ctx;
   // A delegated token sees what its user and its agents' owners may read at once, which no
   // query restricts: its pages would depend on what it may not read.

@@ -1,6 +1,7 @@
 import { delegationOf, MintRefusedError, readGrantLinks } from "@fyrden/adapters-cloudflare/auth";
 import { isScope, scopesAllow } from "@fyrden/domain";
 import { grantById } from "../accounts/delegation.js";
+import { chargeCredential } from "../costs/payer.js";
 import { clock, tokenStore } from "../services.js";
 import { tokenRequestProof } from "./issue.js";
 import { NO_STORE, type OAuthContext, originOf, refuse } from "./params.js";
@@ -77,6 +78,7 @@ export async function tokenExchange(
   )
     return refuse(c, "invalid_grant", "The subject token is not a valid token of an agent's own.");
   const agent = subject.record;
+  chargeCredential(agent);
   // A proof binds the delegated token to its key; an agent whose owner requires DPoP gets none without.
   const proof = await tokenRequestProof(c);
   if (!proof.ok) return proof.response;

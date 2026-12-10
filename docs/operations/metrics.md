@@ -307,6 +307,72 @@ Job logs are in the `fyrden-ci` bucket: `r2.class_a` `op` `put_log_chunk`, one p
 platform counts it once, so the `internal` figure can be slightly higher than
 the platform's count.
 
+### Who pays
+
+Eight metrics that count units Cloudflare bills, or carry them, also name
+who pays for them: `http.request`, `invocation`, `r2.class_a`, `r2.class_b`,
+`do.request`, `do.rows_written`, `d1.query` and `queue.send`. Other billed
+metrics, such as `worker.cpu_ms`, do not name a payer yet. Each point of the
+eight carries three more blobs after its own dimensions:
+
+| Blob | Holds |
+|---|---|
+| `payer_kind` | `account`, `borrowed_pack`, `deployment` or `unknown` |
+| `payer` | The account's id (`account`), the fork network's id (`borrowed_pack`), else empty |
+| `agent` | For `account`, the id of the agent that acted, if one did; else empty |
+
+So the payer starts at `blob4` for `http.request` and `invocation`, at
+`blob3` for the metrics with two dimensions, and at `blob2` for `queue.send`.
+Points written before this release have no payer blobs: read an empty
+`payer_kind` as `unknown`.
+
+Who pays, by where the work runs:
+
+| Work | `payer_kind` | `payer` |
+|---|---|---|
+| A Worker request granted access to a repository | `account` | The repository's owner: the first repository the request is granted access to, whether or not the operation then succeeds. A cached answer can name the owner before a transfer for up to 30 seconds. A CI job's checkout of its own or a granted action repository counts too |
+| Any other Worker request with a valid token or session (live sockets, sign-in, agent token exchange and the consent page included) | `account` | The user a delegated token acts for, an agent's owner for the agent's own token, else the user. A refused request is charged here too: its caller's own account. So are listings across repositories (an account's repositories, starred and watched ones) |
+| A Worker request without a user's or agent's valid credentials, a self-hosted runner's calls and a CI job token's refused calls included | `deployment` | |
+| A repository object's work, its creation included | `account` | The repository's owner |
+| A CI run object's work | `account` | The account that owned the repository when the run was created; `unknown` for a run created before runs recorded it |
+| An account object's work | `account` | That account |
+| A fork network object's work | `borrowed_pack` | The network |
+| Erasing a deleted repository or run (an attempt that stops early included), and a run's purge after it | `deployment` | |
+| Cron triggers, the maintenance object and health checks | `deployment` | |
+| Queue consumers, feeds (user objects), concurrency and deletion objects | `unknown` | |
+
+The acting agent is a breakdown of its account's cost and never pays. It is
+recorded for Worker requests only: Durable Objects do not learn which agent
+called them. `unknown` is cost nobody is charged for yet, reported apart from
+the deployment's own.
+
+A point takes the payer its invocation has when the point is written: a
+counter held until the invocation ends takes the last payer charged, and a
+point written at once (`http.request`, written as the response is ready, or
+one counted after the invocation ended) takes the payer at that moment. A
+CI run object's alarm settles its payer when it starts, so an erasure while
+it runs does not move what it spent. Naming or changing a payer adds no
+point to the per-invocation budget.
+
+These points are estimates for reports, sampled like every other point. What
+an account may use is enforced from the exact counts the account objects keep,
+never from Analytics Engine.
+
+R2 Class A operations by payer over the last 30 days:
+
+```sql
+SELECT if(blob3 = '', 'unknown', blob3) AS payer_kind, blob4 AS payer,
+  SUM(_sample_interval * double1) AS operations
+FROM fyrden_metrics
+WHERE index1 = 'r2.class_a' AND timestamp > NOW() - INTERVAL '30' DAY
+GROUP BY payer_kind, payer
+ORDER BY operations DESC
+```
+
+Storage is not attributed here: `git.repo.storage` names the repository, and
+its `live_own` and `live_borrowed` groups split its own packs from those it
+borrows from its fork network.
+
 ## Querying
 
 Queries go to the Analytics Engine SQL API with an API token that has

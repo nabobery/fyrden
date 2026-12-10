@@ -68,7 +68,10 @@ export class NetworkDO extends MigratingDO {
     this.context = {
       storage: ctx.storage,
       now: () => Date.now(),
-      metrics: createMetrics(env.METRICS),
+      metrics: createMetrics(env.METRICS, {
+        payer: () =>
+          ctx.id.name === undefined ? undefined : { kind: "borrowed_pack", network: ctx.id.name },
+      }),
       doClass: "NetworkDO",
     };
     this.registry = new NetworkRegistry(this.context);

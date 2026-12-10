@@ -284,6 +284,22 @@ export class RepoEvents {
     return this.#meta()?.description ?? null;
   }
 
+  #ownerId: string | null | undefined;
+
+  /** The repository's owner, as `account()` names it, read once until it changes. */
+  ownerId(): string | undefined {
+    if (this.#ownerId === undefined) this.#ownerId = this.account()?.ownerId ?? null;
+    return this.#ownerId ?? undefined;
+  }
+
+  #changingOwner<T>(change: () => T): T {
+    try {
+      return this.#storage.transactionSync(change);
+    } finally {
+      this.#ownerId = undefined;
+    }
+  }
+
   /**
    * The account the repository belongs to, its owner and owner generation
    * (one per transfer); undefined before its identity is recorded.
@@ -324,7 +340,7 @@ export class RepoEvents {
    * a retried call with the identity already recorded does nothing.
    */
   init(identity: RepoIdentity, actor: string | null): void {
-    this.#storage.transactionSync(() => {
+    this.#changingOwner(() => {
       this.assertIdentity(identity);
       if (this.#meta()) return;
       const now = this.git.context.now();
@@ -369,7 +385,7 @@ export class RepoEvents {
 
   async #checkEpoch(read: (recorded: number) => Promise<EpochCheck>): Promise<void> {
     const { epochGen: current, owner, deleted } = await read(this.#meta()?.epoch_gen ?? 0);
-    this.#storage.transactionSync(() => {
+    this.#changingOwner(() => {
       const meta = this.#meta();
       if (meta && current !== null && current > meta.epoch_gen) {
         this.#exec(
@@ -616,7 +632,7 @@ export class RepoEvents {
     /** In the landing's transaction, only when it lands now. */
     alongside: () => void = () => {},
   ): { ownerGen: number; changed: boolean } {
-    return this.#storage.transactionSync(() => {
+    return this.#changingOwner(() => {
       const meta = this.#meta();
       if (!meta) throw new Error("the repository has no identity to transfer");
       const ended = this.#ended(to.transferId);

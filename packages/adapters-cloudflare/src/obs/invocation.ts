@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createLogger } from "./logger.js";
 import type { Metrics } from "./metrics.js";
+import { type CostPayer, payerBlobs, resolvePayer } from "./payer.js";
 
 /**
  * The two per-invocation subrequest budgets (measured on Workers Free,
@@ -41,6 +42,8 @@ export interface PendingPoint {
   readonly name: string;
   readonly blobs: readonly string[];
   readonly doubles: readonly number[];
+  /** A billed metric's point: its payer's blobs are added when it is written. */
+  readonly billed?: boolean;
 }
 
 function writePoint(dataset: AnalyticsEngineDataset, point: PendingPoint): void {
@@ -191,6 +194,9 @@ export class Invocation {
   #reportingDropped = false;
   /** Whether this is the platform invocation's own (not one measured inside another). */
   readonly #outermost: boolean;
+  readonly #outer: Invocation | undefined;
+  #payer: CostPayer | undefined;
+  #metricsPayer: { readonly payer: CostPayer | undefined } | undefined;
   readonly #atEnd = new Map<string, () => void>();
 
   constructor(metrics: Metrics, options: InvocationOptions) {
@@ -203,7 +209,35 @@ export class Invocation {
     this.tally = outer?.tally ?? new SubrequestTally();
     this.d1Counting = outer?.d1Counting ?? options.d1Counting ?? "metrics";
     this.#outermost = outer === undefined;
+    this.#outer = outer;
     this.pointBudget.open++;
+  }
+
+  /**
+   * Who pays for its billed points, read as each is written: the payer
+   * charged to it, else the one of the invocation it runs in, else its
+   * metrics' own (read once). Changing it adds no point: held points take
+   * the payer it has when they are written.
+   */
+  get payer(): CostPayer | undefined {
+    if (this.#payer !== undefined) return this.#payer;
+    const outer = this.#outer?.payer;
+    if (outer !== undefined) return outer;
+    this.settlePayer();
+    return this.#metricsPayer?.payer;
+  }
+
+  charge(payer: CostPayer): void {
+    this.#payer = payer;
+  }
+
+  /** Reads its metrics' payer now, so a later change to that payer moves none of its points. */
+  settlePayer(): void {
+    this.#metricsPayer ??= { payer: resolvePayer(this.#metrics.payer) };
+  }
+
+  #withPayer(point: PendingPoint, payer = this.payer): PendingPoint {
+    return point.billed ? { ...point, blobs: [...point.blobs, ...payerBlobs(payer)] } : point;
   }
 
   get op(): string {
@@ -233,12 +267,12 @@ export class Invocation {
     aggregation: MetricAggregation,
   ): void {
     if (aggregation === "now") {
-      this.pointBudget.writeNow(dataset, point);
+      this.pointBudget.writeNow(dataset, this.#withPayer(point));
       return;
     }
     if (this.#holds === 0) {
       // The dropped count uses the slot the budget keeps for it.
-      this.pointBudget.write(dataset, point, this.#reportingDropped ? 0 : 1);
+      this.pointBudget.write(dataset, this.#withPayer(point), this.#reportingDropped ? 0 : 1);
       return;
     }
     let held = this.#held.get(dataset);
@@ -253,8 +287,7 @@ export class Invocation {
     const existing = held.get(key);
     if (existing !== undefined) {
       held.set(key, {
-        name: existing.name,
-        blobs: existing.blobs,
+        ...existing,
         doubles:
           aggregation === "sum"
             ? point.doubles.map((d, i) => (existing.doubles[i] ?? 0) + d)
@@ -330,8 +363,9 @@ export class Invocation {
     if (doClass !== undefined || Object.values(values).some((v) => v > 0))
       this.#metrics.count("invocation", { where, op, class: doClass ?? "" }, values);
     const budget = this.pointBudget;
+    const payer = this.payer;
     for (const [dataset, held] of this.#held) {
-      for (const point of held.values()) budget.write(dataset, point);
+      for (const point of held.values()) budget.write(dataset, this.#withPayer(point, payer));
     }
     this.#held.clear();
     this.#heldCount = 0;
@@ -387,6 +421,16 @@ export function atInvocationEnd(key: string, fn: () => void): void {
 
 export function currentInvocation(): Invocation | undefined {
   return scope.getStore();
+}
+
+/** Charges the current invocation's billed points to `payer` (see `Invocation.payer`); none outside one. */
+export function chargeInvocation(payer: CostPayer): void {
+  scope.getStore()?.charge(payer);
+}
+
+/** Settles the current invocation's payer (see `Invocation.settlePayer`); nothing outside one. */
+export function settleInvocationPayer(): void {
+  scope.getStore()?.settlePayer();
 }
 
 /** D1's reported rows the invocation the caller runs in has read and written so far (none outside any). */

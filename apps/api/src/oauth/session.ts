@@ -1,6 +1,7 @@
 import { SESSION_COOKIE } from "@fyrden/api-contract/session";
 import { generateToken, hashToken, parseToken, secureRandomBytes } from "@fyrden/domain";
 import { getCookie } from "hono/cookie";
+import { chargeCredential } from "../costs/payer.js";
 import { clock, newId } from "../services.js";
 import type { OAuthContext } from "./params.js";
 
@@ -48,16 +49,16 @@ export async function sessionUser(c: OAuthContext): Promise<SessionUser | undefi
       lifecycle_gen: number;
       expires_at: number;
     }>();
-  return row
-    ? {
-        sessionId: row.id,
-        userId: row.user_id,
-        handle: row.handle,
-        isInstanceAdmin: row.is_instance_admin === 1,
-        lifecycleGen: row.lifecycle_gen,
-        expiresAt: row.expires_at,
-      }
-    : undefined;
+  if (!row) return undefined;
+  chargeCredential({ principalId: row.user_id, principalType: "user", ceilingIds: [] });
+  return {
+    sessionId: row.id,
+    userId: row.user_id,
+    handle: row.handle,
+    isInstanceAdmin: row.is_instance_admin === 1,
+    lifecycleGen: row.lifecycle_gen,
+    expiresAt: row.expires_at,
+  };
 }
 
 /**

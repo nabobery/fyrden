@@ -12,6 +12,7 @@ import {
   type RepoPermission,
   type RepoRole,
 } from "@fyrden/domain";
+import { chargeRepositoryOwner } from "../costs/payer.js";
 import { OperationError } from "../ops/execute.js";
 import { clock } from "../services.js";
 
@@ -1052,6 +1053,7 @@ export async function authorize(
   for (const owner of new Set(auth.ceilingIds ?? []))
     if (!allowedWithRole(auth, repo, permission, await roleOf(env, repo, owner, purpose, metrics)))
       return false;
+  chargeRepositoryOwner(repo.ownerId);
   return true;
 }
 

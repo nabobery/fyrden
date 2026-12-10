@@ -71,7 +71,9 @@ describe("a counted D1 binding", () => {
         db.prepare("SELECT 2").first(),
       );
     });
-    expect(invocationValues(points, ["d1_statements"])).toEqual([[["do", "outer", ""], [2]]]);
+    expect(invocationValues(points, ["d1_statements"])).toEqual([
+      [["do", "outer", "", "unknown", "", ""], [2]],
+    ]);
   });
 
   it("writes the rows D1 reported its statements read and wrote, once, for the whole invocation", async () => {
@@ -102,7 +104,7 @@ describe("a counted D1 binding", () => {
     expect(d1RowsRun()).toEqual({ read: 0, written: 0 });
     expect(invocationValues(points, ["d1_rows_read", "d1_rows_written"])).toEqual([
       [
-        ["worker", "rows", ""],
+        ["worker", "rows", "", "unknown", "", ""],
         [15, 5],
       ],
     ]);
