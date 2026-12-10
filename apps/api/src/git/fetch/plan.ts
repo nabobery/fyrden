@@ -107,6 +107,7 @@ async function plan(
   // The live packs and the refs, read together before any await, so the
   // refs never name objects outside the view.
   const live = git.registry.liveForFetch();
+  git.packIndexes.retain(new Set(live.map((pack) => pack.packId)));
   const refs = git.refStore.readRefsSync();
   const holder = `fetch:${request.holder.slice(0, 100)}`;
   const planning =
@@ -220,10 +221,10 @@ const changedMessage =
   "upload-pack: the repository's packs changed while this fetch was planned; try again";
 
 /**
- * The live packs as a reader view, newest first. Each `.idx` is read whole
- * with one GET on first use (a ranged index costs several reads per lookup,
- * and a regenerated pack looks up every object it sends), under a memory
- * reservation held until the plan returns.
+ * The live packs as a reader view, newest first. Whole indexes stay under
+ * an operation reservation until the plan returns, even on a cache hit.
+ * Small indexes share the repository's bounded cache; larger indexes are
+ * read once per plan (regeneration looks up every object it sends).
  */
 async function fetchView(
   git: RepoGitStorage,
@@ -293,6 +294,17 @@ async function loadIdx(
     reservations.push(reservation);
   }
 
+  const cache = git.packIndexes;
+  const cacheable = bound !== undefined && bound <= cache.maxWholeBytes;
+  if (cacheable) {
+    const held = cache.get(row.packId);
+    if (held instanceof PackIdx) {
+      if (held.byteLength > bound)
+        throw new Error(`the index of pack ${row.packId} exceeds its recorded size bound`);
+      return held;
+    }
+  }
+
   calls.r2++;
   git.context.metrics.count("r2.class_b", { bucket: "fyrden-git", op: "get_idx" });
   const object = await git.bucket.get(packObjectKey(row.networkId, row.packId, "idx"));
@@ -305,7 +317,9 @@ async function loadIdx(
     }
     if (object.size > reservation.bytes)
       throw new Error(`the index of pack ${row.packId} exceeds its recorded size bound`);
-    return PackIdx.parse(new Uint8Array(await object.arrayBuffer()));
+    const idx = PackIdx.parse(new Uint8Array(await object.arrayBuffer()));
+    if (cacheable) await cache.load(row.packId, bound, async () => idx);
+    return idx;
   } finally {
     if (!object.bodyUsed) await object.body.cancel().catch(() => {});
   }
