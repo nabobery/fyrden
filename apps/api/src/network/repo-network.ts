@@ -8,8 +8,12 @@ import {
   beginDetach,
   type DetachHooks,
   type DetachLimits,
+  type DetachOperation,
+  type DetachRefusal,
   detachHandler,
   detachTooLarge,
+  refuseDetach,
+  startedDetach,
 } from "./detach.js";
 import {
   commitPage,
@@ -171,12 +175,20 @@ export class RepoNetwork {
     return registeredPacks(this.#git, packIds);
   }
 
-  detachTooLarge(limits: DetachLimits): BeginDetachResult | undefined {
+  detachTooLarge(limits: DetachLimits): DetachRefusal | undefined {
     return detachTooLarge(this.#git, limits);
   }
 
-  beginDetach(newNetworkId: string): BeginDetachResult {
-    return beginDetach(this.#git, newNetworkId);
+  startedDetach(newNetworkId: string, operation?: DetachOperation): BeginDetachResult | undefined {
+    return startedDetach(this.#git, newNetworkId, operation);
+  }
+
+  refuseDetach(refusal: DetachRefusal, operation?: DetachOperation): BeginDetachResult {
+    return refuseDetach(this.#git, refusal, operation);
+  }
+
+  beginDetach(newNetworkId: string, operation?: DetachOperation): BeginDetachResult {
+    return beginDetach(this.#git, newNetworkId, operation);
   }
 
   detachHandler(): JobHandler {

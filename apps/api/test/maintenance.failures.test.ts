@@ -601,6 +601,7 @@ describe("a maintenance job that finds damaged storage", () => {
           git.context.storage.sql
             .exec("UPDATE jobs SET state = 'done' WHERE kind = 'detach'")
             .toArray();
+          git.context.storage.sql.exec("UPDATE detach_intent SET resolved_at = 0").toArray();
           const next = `net_${newUlid()}`;
           expect(beginDetach(git, next)).toEqual({ ok: true });
           return next;

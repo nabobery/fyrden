@@ -4,6 +4,7 @@ import {
   type JobHandler,
   LOCK_REF_COMMIT,
   type LockHandle,
+  newUlid,
   type RepoGitStorage,
   type SliceResult,
   schedulePackRetire,
@@ -98,15 +99,142 @@ export const DETACH_LIMITS: DetachLimits = Object.freeze({
   commits: 50_000,
 });
 
+/**
+ * Refusals: `detach_conflict` means the repository is detaching under
+ * another operation; every other refusal is final for its operation (a
+ * later delivery of it is refused too), so the network may undo it. A
+ * failure that may pass is thrown, never refused.
+ */
 export type BeginDetachResult =
   | { readonly ok: true }
-  | { readonly ok: false; readonly code?: "too_large"; readonly error: string };
+  | {
+      readonly ok: false;
+      readonly code?: "too_large" | "detach_conflict" | "detach_stale";
+      readonly error: string;
+    };
+
+export type DetachRefusal = Extract<BeginDetachResult, { ok: false }>;
+
+/** The network object's id for a detach start, sent with it so a retry is recognised. */
+export interface DetachOperation {
+  readonly id: string;
+  /** The network the repository leaves: the start is refused when it is in another one. */
+  readonly oldNetworkId: string;
+  /**
+   * Increases with each start the old network makes: a start at or below
+   * one the repository already accepted or refused is refused
+   * (`detach_stale`), so a request delivered after its operation was undone
+   * starts nothing.
+   */
+  readonly seq: number;
+}
+
+interface DetachIntent {
+  readonly operationId: string;
+  readonly newNetworkId: string;
+  readonly resolved: boolean;
+}
+
+function savedIntent(git: RepoGitStorage): DetachIntent | undefined {
+  const row = git.context.storage.sql
+    .exec<{ operation_id: string; new_network_id: string; resolved_at: number | null }>(
+      "SELECT operation_id, new_network_id, resolved_at FROM detach_intent",
+    )
+    .toArray()[0];
+  return row
+    ? {
+        operationId: row.operation_id,
+        newNetworkId: row.new_network_id,
+        resolved: row.resolved_at !== null,
+      }
+    : undefined;
+}
+
+/**
+ * Whether the repository accepted a detach not yet resolved: true from the
+ * start until the old network and the directory were told of the swap,
+ * whatever state its job is in.
+ */
+export function hasUnresolvedDetach(git: RepoGitStorage): boolean {
+  const intent = savedIntent(git);
+  return intent !== undefined && !intent.resolved;
+}
+
+/**
+ * The answer to a start the repository already decided: ok for the saved
+ * operation (resolved or not), a conflict while another is unresolved;
+ * undefined for a new start. A start without an operation (from an older
+ * network object) is the saved one when its target is.
+ */
+export function startedDetach(
+  git: RepoGitStorage,
+  newNetworkId: string,
+  operation?: DetachOperation,
+): BeginDetachResult | undefined {
+  const intent = savedIntent(git);
+  if (intent) {
+    const same =
+      intent.newNetworkId === newNetworkId &&
+      (operation === undefined || intent.operationId === operation.id);
+    if (same) return { ok: true };
+    if (!intent.resolved)
+      return {
+        ok: false,
+        code: "detach_conflict",
+        error: "the repository is detaching under another operation",
+      };
+  }
+  if (operation && operation.seq <= fenceOf(git, operation.oldNetworkId))
+    return {
+      ok: false,
+      code: "detach_stale",
+      error: "a later start of a detach was already answered",
+    };
+  return undefined;
+}
+
+function fenceOf(git: RepoGitStorage, networkId: string): number {
+  return (
+    git.context.storage.sql
+      .exec<{ seq: number }>("SELECT seq FROM detach_fence WHERE network_id = ?", networkId)
+      .toArray()[0]?.seq ?? Number.NEGATIVE_INFINITY
+  );
+}
+
+function raiseFence(git: RepoGitStorage, operation: DetachOperation): void {
+  git.context.storage.sql.exec(
+    `INSERT INTO detach_fence (network_id, seq) VALUES (?, ?)
+     ON CONFLICT (network_id) DO UPDATE SET seq = max(seq, excluded.seq)`,
+    operation.oldNetworkId,
+    operation.seq,
+  );
+}
+
+/** Refuses `operation` for good (see `DetachOperation.seq`). */
+export function refuseDetach(
+  git: RepoGitStorage,
+  refusal: DetachRefusal,
+  operation?: DetachOperation,
+): BeginDetachResult {
+  if (operation) raiseFence(git, operation);
+  return refusal;
+}
+
+/** The detach into `newNetworkId` is over: the repository no longer counts as detaching. */
+function resolveDetach(git: RepoGitStorage, newNetworkId: string): void {
+  git.context.storage.sql.exec(
+    `UPDATE detach_intent SET resolved_at = ?
+     WHERE new_network_id = ? AND resolved_at IS NULL`,
+    git.context.now(),
+    newNetworkId,
+  );
+}
 
 /** Why the repository is too large to detach, or undefined. Reads at most `limits.commits + 1` commit rows. */
 export function detachTooLarge(
   git: RepoGitStorage,
   limits: DetachLimits,
-): BeginDetachResult | undefined {
+): DetachRefusal | undefined {
   const { sql } = git.context.storage;
   const packs = sql
     .exec<{ bytes: number | null; objects: number | null; uncounted: number | null }>(
@@ -203,13 +331,30 @@ const HELD = markName("dheld", 1);
 const PRUNE_PAGE = 1_000;
 const OID_BYTES = 20;
 
-/** Starts a detach into `newNetworkId`; new packs go there from now on. */
-export function beginDetach(git: RepoGitStorage, newNetworkId: string): BeginDetachResult {
+/**
+ * Starts a detach into `newNetworkId`, saved as `operation` (a new id when
+ * absent); new packs go there from now on. Answers ok again for the saved
+ * operation without starting anything.
+ */
+export function beginDetach(
+  git: RepoGitStorage,
+  newNetworkId: string,
+  operation?: DetachOperation,
+): BeginDetachResult {
+  const decided = startedDetach(git, newNetworkId, operation);
+  if (decided) return decided;
   const job = git.jobs.get(DETACH_JOB_ID);
   if (job && (job.state === "queued" || job.state === "running"))
-    return { ok: false, error: "a detach is already running" };
+    return { ok: false, code: "detach_conflict", error: "a detach is already running" };
   const oldNetworkId = git.networkId();
-  if (oldNetworkId === newNetworkId) return { ok: false, error: "already in that network" };
+  if (operation && operation.oldNetworkId !== oldNetworkId)
+    return refuseDetach(
+      git,
+      { ok: false, error: "the repository is not in the network it would leave" },
+      operation,
+    );
+  if (oldNetworkId === newNetworkId)
+    return refuseDetach(git, { ok: false, error: "already in that network" }, operation);
   const cursor: DetachCursor = {
     v: 1,
     runId: newRunId(git),
@@ -225,6 +370,16 @@ export function beginDetach(git: RepoGitStorage, newNetworkId: string): BeginDet
   git.context.storage.transactionSync(() => {
     git.initialize(newNetworkId);
     git.jobs.ensure("detach", DETACH_JOB_ID, { cursor: encodeJson(cursor) });
+    git.context.storage.sql.exec(
+      `INSERT OR REPLACE INTO detach_intent
+         (id, operation_id, old_network_id, new_network_id, begun_at, resolved_at)
+       VALUES (1, ?, ?, ?, ?, NULL)`,
+      operation?.id ?? newUlid(),
+      oldNetworkId,
+      newNetworkId,
+      git.context.now(),
+    );
+    if (operation) raiseFence(git, operation);
   });
   return { ok: true };
 }
@@ -291,6 +446,7 @@ class DetachSlice {
         await deleteRun(this.git, cursor.runId);
         schedulePackRetire(this.git.jobs, this.git.context.now());
         await this.wiring.notify(cursor.oldNetworkId, cursor.newNetworkId);
+        resolveDetach(this.git, cursor.newNetworkId);
         this.wiring.log.info("repository detached", {
           oldNetworkId: cursor.oldNetworkId,
           newNetworkId: cursor.newNetworkId,

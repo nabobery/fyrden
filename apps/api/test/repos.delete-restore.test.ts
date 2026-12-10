@@ -4,6 +4,7 @@
 // pass's late checkpoints cannot move.
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
+import { newUlid } from "@fyrden/adapters-cloudflare/git";
 import { uniqueId } from "@fyrden/testing";
 import { afterEach, beforeAll, describe, expect, inject, it } from "vitest";
 import type { RepoDO } from "../src/do/RepoDO.js";
@@ -18,7 +19,7 @@ import {
 } from "../src/repos/deletion.js";
 import { loadFixture } from "./helpers/fetch-repo.js";
 import { principalWithToken } from "./helpers/principals.js";
-import { inRepo } from "./helpers/repo-git.js";
+import { inRepo, newNetworkId } from "./helpers/repo-git.js";
 
 const ORIGIN = "https://fyrden.test";
 const fixture = inject("fetchFixtures").single;
@@ -142,6 +143,14 @@ const storageLeft = (stub: DurableObjectStub<RepoDO>) =>
       : state.storage.sql.exec("SELECT count(*) AS n FROM repo_meta").one().n,
   );
 
+/** Restores the repository's object to a new epoch that it cannot read; answers a fresh stub. */
+async function directoryDown(repo: { id: string; stub: DurableObjectStub<RepoDO> }) {
+  await allocateEpoch(env.DIRECTORY, repo.id);
+  await runInDurableObject(repo.stub, (_: RepoDO, state) => state.abort("restore")).catch(() => {});
+  epochHooks.beforeRead = () => Promise.reject(new Error("the directory is down"));
+  return env.REPO.getByName(repo.id);
+}
+
 describe("a deleted repository's object restored from before its deletion", () => {
   it("answers nothing as the repository, freezes again, and its deletion runs again", async () => {
     const repo = await repoWithData();
@@ -233,18 +242,36 @@ describe("a deleted repository's object restored from before its deletion", () =
     expect(await job(repo.id)).toMatchObject({ step: "prepare", gen: 1 });
   });
 
-  it("refuses to begin a detach, rather than failing, while the directory cannot be asked", async () => {
+  it("refuses to begin a detach without an operation, rather than failing, while the directory cannot be asked", async () => {
     const repo = await repoWithData();
-    await allocateEpoch(env.DIRECTORY, repo.id);
-    await runInDurableObject(repo.stub, (_: RepoDO, state) => state.abort("restore")).catch(
-      () => {},
-    );
-    epochHooks.beforeRead = () => Promise.reject(new Error("the directory is down"));
-    const fresh = env.REPO.getByName(repo.id);
+    const fresh = await directoryDown(repo);
     expect(await inRepo(fresh, (r) => r.beginDetach("net_elsewhere"))).toMatchObject({
       ok: false,
     });
   });
+
+  for (const accepted of [false, true])
+    it(`throws, rather than refusing, a detach operation ${accepted ? "it accepted, retried" : "not yet accepted"} while the directory cannot be asked`, async () => {
+      const repo = await repoWithData();
+      const operation = {
+        id: newUlid(),
+        oldNetworkId: await inRepo(repo.stub, ({ git }) => git.networkId()),
+        seq: 1,
+      };
+      const target = newNetworkId();
+      if (accepted)
+        expect(await inRepo(repo.stub, (r) => r.beginDetachOperation(target, operation))).toEqual({
+          ok: true,
+        });
+      const fresh = await directoryDown(repo);
+      const answer = await inRepo(fresh, (r) =>
+        r.beginDetachOperation(target, operation).then(
+          (answer) => ({ answer }),
+          (error: unknown) => ({ threw: String(error) }),
+        ),
+      );
+      expect(answer).toEqual({ threw: expect.stringMatching(/directory is down/) });
+    });
 
   it("reopens its deletion once, however often the restore's reading is retried", async () => {
     const repo = await repoWithData();

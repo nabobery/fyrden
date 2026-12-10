@@ -2071,4 +2071,27 @@ export const repoSchema: readonly DoMigration[] = [
       END;
     `,
   },
+  {
+    version: 60,
+    // The detach this repository accepted (src/network/detach.ts): the
+    // operation, the network it leaves and the one it moves to, and when it
+    // was resolved (null while it is under way, whatever its job's state).
+    // `detach_fence`: per network left, the highest start sequence it
+    // accepted or refused; a start at or below it is refused.
+    name: "detach_intent",
+    sql: `
+      CREATE TABLE detach_intent (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        operation_id TEXT NOT NULL,
+        old_network_id TEXT NOT NULL,
+        new_network_id TEXT NOT NULL,
+        begun_at INTEGER NOT NULL,
+        resolved_at INTEGER
+      ) STRICT;
+      CREATE TABLE detach_fence (
+        network_id TEXT PRIMARY KEY,
+        seq INTEGER NOT NULL
+      ) STRICT, WITHOUT ROWID;
+    `,
+  },
 ];

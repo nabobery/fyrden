@@ -14,8 +14,14 @@ import { networkSchema } from "../src/do/schema/network.js";
 import networkV0 from "./fixtures/do-schemas/NetworkDO/v0.sql?raw";
 import networkV2 from "./fixtures/do-schemas/NetworkDO/v2.sql?raw";
 import networkV4 from "./fixtures/do-schemas/NetworkDO/v4.sql?raw";
+import networkV5 from "./fixtures/do-schemas/NetworkDO/v5.sql?raw";
 
-const versions: Record<number, string> = { 0: networkV0, 2: networkV2, 4: networkV4 };
+const versions: Record<number, string> = {
+  0: networkV0,
+  2: networkV2,
+  4: networkV4,
+  5: networkV5,
+};
 
 describe("NetworkDO schema", () => {
   it("matches the committed expected schema (no drift)", async () => {

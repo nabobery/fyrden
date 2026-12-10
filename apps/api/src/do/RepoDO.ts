@@ -102,6 +102,7 @@ import {
   DETACH_LIMITS,
   type DetachHooks,
   type DetachLimits,
+  type DetachOperation,
 } from "../network/detach.js";
 import {
   collectionCompletes,
@@ -5581,27 +5582,50 @@ export class RepoDO extends MigratingDO {
   }
 
   /**
-   * Starts a detach into `newNetworkId` (the network object calls this); it
-   * runs in the alarm. Refused (`too_large`) before anything changes when
-   * the repository is over `detachLimits`, or has more objects than a rewrite may scan.
+   * Starts a detach into `newNetworkId` as `operation` (the network object
+   * calls this); it runs in the alarm. The saved operation is answered ok
+   * again, another refused while it is unresolved (`detach_conflict`).
+   * Refused (`too_large`) before anything changes when the repository is
+   * over `detachLimits`, or has more objects than a rewrite may scan.
+   * Throws when its restore generation cannot be read: a refusal would let
+   * the network undo a start a later delivery could still accept.
+   */
+  async beginDetachOperation(
+    newNetworkId: string,
+    operation: DetachOperation,
+  ): Promise<BeginDetachResult> {
+    await this.#epochFirst();
+    return this.#beginDetach(newNetworkId, operation);
+  }
+
+  /**
+   * `beginDetachOperation` without an operation, for a network object
+   * deployed before starts were saved: it keeps no intent, so a start it
+   * cannot make is refused for it to undo, never thrown.
    */
   async beginDetach(newNetworkId: string): Promise<BeginDetachResult> {
-    // Refused, not thrown: the network undoes its own step for an answer.
     try {
       await this.#epochFirst();
     } catch {
       return { ok: false, error: "the repository's restore generation could not be read" };
     }
-    const tooLarge = this.#network().detachTooLarge({
+    return this.#beginDetach(newNetworkId);
+  }
+
+  #beginDetach(newNetworkId: string, operation?: DetachOperation): BeginDetachResult {
+    const network = this.#network();
+    const decided = network.startedDetach(newNetworkId, operation);
+    if (decided) return decided;
+    const tooLarge = network.detachTooLarge({
       ...this.detachLimits,
       objects: Math.min(this.detachLimits.objects, this.maintenance.maxRewriteObjects),
     });
-    if (tooLarge) return tooLarge;
+    if (tooLarge) return network.refuseDetach(tooLarge, operation);
     const now = this.git.context.now();
     // The one it leaves too (an object older than the history has no record of it).
     if (this.#hasGitStorage()) recordNetwork(this.ctx.storage, this.git.networkId(), now);
     if (isNetworkId(newNetworkId)) recordNetwork(this.ctx.storage, newNetworkId, now);
-    return this.#network().beginDetach(newNetworkId);
+    return network.beginDetach(newNetworkId, operation);
   }
 
   /** Writes and reads back one value in this object's SQLite storage (used by /healthz). */
