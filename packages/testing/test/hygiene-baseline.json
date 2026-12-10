@@ -522,2611 +522,2611 @@
   "docblocks on #private or private members": [
     {
       "path": "apps/api/src/do/MaintenanceDO.ts",
-      "snippet": "/** The read model recovery's steps, one after another. */"
+      "snippet": "#recovering: Promise<unknown> = Promise.resolve();"
     },
     {
       "path": "apps/api/src/do/NetworkDO.ts",
-      "snippet": "/** Waits while a collection holds its fence; false when it still does after the policy's wait. */"
+      "snippet": "async #passFence(): Promise<boolean> {"
     },
     {
       "path": "apps/api/src/do/OrgDO.ts",
-      "snippet": "/** In a change's transaction. */"
+      "snippet": "#revoked("
     },
     {
       "path": "apps/api/src/do/OrgDO.ts",
-      "snippet": "/** In a change's transaction: undoes it (by throwing) if a snapshot would grow past its limit. */"
+      "snippet": "#keepWithinLimit(meta: Meta, repoId?: string): void {"
     },
     {
       "path": "apps/api/src/do/OrgDO.ts",
-      "snippet": "/**"
+      "snippet": "async #forgetBeforeRemoval(actor: ChangeActor, memberId: string): Promise<boolean> {"
     },
     {
       "path": "apps/api/src/do/OrgDO.ts",
-      "snippet": "/** The public key secrets of `scope` (`org`, a repository id or an environment's scope) are sealed for. */"
+      "snippet": "#retentionOf: AccountRetention | undefined;"
     },
     {
       "path": "apps/api/src/do/OrgDO.ts",
-      "snippet": "/** Team grants stay behind: they are this account's. */"
+      "snippet": "#handover(repoId: string): RepoHandover {"
     },
     {
       "path": "apps/api/src/do/OrgDO.ts",
-      "snippet": "/**"
+      "snippet": "#endArrival(transferId: string, adopted: boolean): void {"
     },
     {
       "path": "apps/api/src/do/OrgDO.ts",
-      "snippet": "/** In a transaction. */"
+      "snippet": "#dropArrival(transferId: string): void {"
     },
     {
       "path": "apps/api/src/do/OrgDO.ts",
-      "snippet": "/** Whether `repoId` is not this account's any more (deleted, or moved away): no grant or storage is taken for it. */"
+      "snippet": "#notHere(repoId: string): boolean {"
     },
     {
       "path": "apps/api/src/do/OrgDO.ts",
-      "snippet": "/**"
+      "snippet": "async #change("
     },
     {
       "path": "apps/api/src/do/OrgDO.ts",
-      "snippet": "/** Nothing changed; `repos` (absent: all of the account's) are still told the current version, so a retry repeats a lost notice. */"
+      "snippet": "#unchanged(meta: Meta, repos?: readonly string[]): AclChange {"
     },
     {
       "path": "apps/api/src/do/OrgDO.ts",
-      "snippet": "/** In a change's transaction: a new version and the audit row. */"
+      "snippet": "#changed("
     },
     {
       "path": "apps/api/src/do/OrgDO.ts",
-      "snippet": "/**"
+      "snippet": "#epochChecked = false;"
     },
     {
       "path": "apps/api/src/do/OrgDO.ts",
-      "snippet": "/**"
+      "snippet": "#retired = new Set<string>();"
     },
     {
       "path": "apps/api/src/do/OrgDO.ts",
-      "snippet": "/** Of `ids`, those not being deleted, read from the directory's primary. */"
+      "snippet": "async #remaining(ids: readonly string[]): Promise<Set<string>> {"
     },
     {
       "path": "apps/api/src/do/OrgDO.ts",
-      "snippet": "/**"
+      "snippet": "async #reconcileSlice(): Promise<boolean> {"
     },
     {
       "path": "apps/api/src/do/OrgDO.ts",
-      "snippet": "/** An earlier alarm (a retry already due) is kept, so frequent changes cannot postpone delivery. */"
+      "snippet": "#scheduleDelivery(change: AclChange): void {"
     },
     {
       "path": "apps/api/src/do/RepoDO.ts",
-      "snippet": "/** The repository's generation from a template, while it is pending. */"
+      "snippet": "readonly #generation: TemplateGeneration;"
     },
     {
       "path": "apps/api/src/do/RepoDO.ts",
-      "snippet": "/** Changes only an administrator may make: settings, rulesets, webhooks. */"
+      "snippet": "readonly #admin: RepoAdministration;"
     },
     {
       "path": "apps/api/src/do/RepoDO.ts",
-      "snippet": "/**"
+      "snippet": "#arm(at: number): void {"
     },
     {
       "path": "apps/api/src/do/RepoDO.ts",
-      "snippet": "/** Arms the alarm for the outbox's next drain, unless a job is due sooner. */"
+      "snippet": "#armOutbox(): void {"
     },
     {
       "path": "apps/api/src/do/RepoDO.ts",
-      "snippet": "/** The repository id (this object's name). */"
+      "snippet": "#repoId(): string {"
     },
     {
       "path": "apps/api/src/do/RepoDO.ts",
-      "snippet": "/**"
+      "snippet": "#recordStorage(): void {"
     },
     {
       "path": "apps/api/src/do/RepoDO.ts",
-      "snippet": "/**"
+      "snippet": "#measured<R>(method: string, fn: () => R | Promise<R>): Promise<R> {"
     },
     {
       "path": "apps/api/src/do/RepoDO.ts",
-      "snippet": "/**"
+      "snippet": "#inFlight = 0;"
     },
     {
       "path": "apps/api/src/do/RepoDO.ts",
-      "snippet": "/** Set while the deletion's erase runs, and for good once it erased the storage. */"
+      "snippet": "#closed = false;"
     },
     {
       "path": "apps/api/src/do/RepoDO.ts",
-      "snippet": "/** The in-memory pack block tier (16 MiB fixed, design), created on first use. */"
+      "snippet": "#blocks: BlockCache | undefined;"
     },
     {
       "path": "apps/api/src/do/RepoDO.ts",
-      "snippet": "/**"
+      "snippet": "#asHookAdmin<P, T>("
     },
     {
       "path": "apps/api/src/do/RepoDO.ts",
-      "snippet": "/** A pull request with whether it merges, as far as that is known now, and its labels, assignees and milestone. */"
+      "snippet": "#viewed("
     },
     {
       "path": "apps/api/src/do/RepoDO.ts",
-      "snippet": "/**"
+      "snippet": "async #teamAudience(slugs: readonly string[]): Promise<TeamAudience | \"unavailable\"> {"
     },
     {
       "path": "apps/api/src/do/RepoDO.ts",
-      "snippet": "/** How `audience`'s ACL compares with the one the repository decides by now. */"
+      "snippet": "#audienceFit(audience: TeamAudience): AudienceFit {"
     },
     {
       "path": "apps/api/src/do/RepoDO.ts",
-      "snippet": "/**"
+      "snippet": "#closeOnMerge(pull: PullRecord, actor: RefActor): void {"
     },
     {
       "path": "apps/api/src/do/RepoDO.ts",
-      "snippet": "/** A comment change's comment as the API answers it, with its reactions counted. */"
+      "snippet": "#reacted<R extends { ok: true; comment: CommentRecord } | { ok: false }>(result: R) {"
     },
     {
       "path": "apps/api/src/do/RepoDO.ts",
-      "snippet": "/**"
+      "snippet": "#reactionSubject("
     },
     {
       "path": "apps/api/src/do/RepoDO.ts",
-      "snippet": "/**"
+      "snippet": "#labelStale(name: string, expected: LabelExpectation | undefined) {"
     },
     {
       "path": "apps/api/src/do/RepoDO.ts",
-      "snippet": "/** Reads `read` at the commit `ref` names (a SHA it has, a branch, a tag, a full ref name). */"
+      "snippet": "#statusesAt<R>(method: string, ref: string, read: (sha: string) => R) {"
     },
     {
       "path": "apps/api/src/do/RepoDO.ts",
-      "snippet": "/**"
+      "snippet": "#runRecordRefusal():"
     },
     {
       "path": "apps/api/src/do/RepoDO.ts",
-      "snippet": "/** Whether garbage collection roots object `hex`: a ref names it, or a reflog entry within the retention. */"
+      "snippet": "#rooted(hex: string): boolean {"
     },
     {
       "path": "apps/api/src/do/RepoDO.ts",
-      "snippet": "/**"
+      "snippet": "#checkChange<R>(method: string, change: () => R): Promise<R> {"
     },
     {
       "path": "apps/api/src/do/RepoDO.ts",
-      "snippet": "/** A change that records events, refused for an object from before identities (it has none to record them with). */"
+      "snippet": "#withIdentity<R>(change: () => R): R | { ok: false; code: \"repo_not_ready\" } {"
     },
     {
       "path": "apps/api/src/do/RepoDO.ts",
-      "snippet": "/** Before a change: the ceilings of the principals it assigns (an agent is capped by its owners). */"
+      "snippet": "async #assigneeCeilings(meta: MetaInput): Promise<Map<string, string[]>> {"
     },
     {
       "path": "apps/api/src/do/RepoDO.ts",
-      "snippet": "/** In the change: what `meta` asks, each assignee with its root identity and role now. */"
+      "snippet": "#metaPatch(meta: MetaInput, ceilings: ReadonlyMap<string, readonly string[]>): MetaPatch {"
     },
     {
       "path": "apps/api/src/do/RepoDO.ts",
-      "snippet": "/**"
+      "snippet": "#pullChange<R, P = undefined, L = undefined>("
     },
     {
       "path": "apps/api/src/do/RepoDO.ts",
-      "snippet": "/** One browse request, its reader released when it ends. */"
+      "snippet": "#browse<R>("
     },
     {
       "path": "apps/api/src/do/RepoDO.ts",
-      "snippet": "/** What a write this object makes itself needs (file writes, generation from a template). */"
+      "snippet": "async #writeDeps(): Promise<FileWriteDeps> {"
     },
     {
       "path": "apps/api/src/do/RepoDO.ts",
-      "snippet": "/**"
+      "snippet": "async #checkHolds(now: number): Promise<void> {"
     },
     {
       "path": "apps/api/src/do/RepoDO.ts",
-      "snippet": "/** When the schema upgrade that queued the checks backfill ran: its job's creation. */"
+      "snippet": "#backfillUpgradeAt(): number {"
     },
     {
       "path": "apps/api/src/do/RepoDO.ts",
-      "snippet": "/** In a run report's transaction: the run holds or moves its commit's check expiry. */"
+      "snippet": "#runReported(report: RunReport): void {"
     },
     {
       "path": "apps/api/src/do/RepoDO.ts",
-      "snippet": "/**"
+      "snippet": "#ciSince(): number | null {"
     },
     {
       "path": "apps/api/src/do/RepoDO.ts",
-      "snippet": "/**"
+      "snippet": "async #drainOutbox(): Promise<void> {"
     },
     {
       "path": "apps/api/src/do/RepoDO.ts",
-      "snippet": "/**"
+      "snippet": "#parkJobs(): void {"
     },
     {
       "path": "apps/api/src/do/RepoDO.ts",
-      "snippet": "/**"
+      "snippet": "#headReadable(headRepoId: string, root: string): Promise<boolean> {"
     },
     {
       "path": "apps/api/src/do/RepoDO.ts",
-      "snippet": "/**"
+      "snippet": "async #digestSealSlice(): Promise<SliceResult> {"
     },
     {
       "path": "apps/api/src/do/RepoDO.ts",
-      "snippet": "/** Seals one window in one transaction (see `#digestSealSlice`). */"
+      "snippet": "#sealDigest(window: number, mayRead: (principal: string) => boolean): void {"
     },
     {
       "path": "apps/api/src/do/RepoDO.ts",
-      "snippet": "/** How long a seal that cannot publish last waited (doubling while it cannot), and until when. */"
+      "snippet": "#digestWaits = 0;"
     },
     {
       "path": "apps/api/src/do/RepoDO.ts",
-      "snippet": "/**"
+      "snippet": "async #digestCreditSlice(): Promise<SliceResult> {"
     },
     {
       "path": "apps/api/src/do/RepoDO.ts",
-      "snippet": "/** Who reads the repository now, as the feed's audiences and digests' members are judged. */"
+      "snippet": "#feedReaders(): { mayRead: (principal: string) => boolean; key: string | null } {"
     },
     {
       "path": "apps/api/src/do/RepoDO.ts",
-      "snippet": "/** Of `principals`, those being deleted or deleted (for good), from the directory's primary. */"
+      "snippet": "async #deletedPrincipals(principals: readonly string[]): Promise<string[]> {"
     },
     {
       "path": "apps/api/src/do/RepoDO.ts",
-      "snippet": "/**"
+      "snippet": "async #watchCopy("
     },
     {
       "path": "apps/api/src/do/RepoDO.ts",
-      "snippet": "/**"
+      "snippet": "async #threadCopy("
     },
     {
       "path": "apps/api/src/do/RepoDO.ts",
-      "snippet": "/**"
+      "snippet": "async #epochFirst(): Promise<void> {"
     },
     {
       "path": "apps/api/src/do/RepoDO.ts",
-      "snippet": "/**"
+      "snippet": "#writeRefusal(): WriteRefusal | undefined {"
     },
     {
       "path": "apps/api/src/do/RepoDO.ts",
-      "snippet": "/**"
+      "snippet": "#gone(): boolean {"
     },
     {
       "path": "apps/api/src/do/RepoDO.ts",
-      "snippet": "/** No read: the repository is gone or going (a transfer does not stop reads). */"
+      "snippet": "#refusesReads(): boolean {"
     },
     {
       "path": "apps/api/src/do/RunDO.ts",
-      "snippet": "/** In memory only: a new instance reports its state again. */"
+      "snippet": "#reported = 0;"
     },
     {
       "path": "apps/api/src/do/RunDO.ts",
-      "snippet": "/**"
+      "snippet": "#expired(): boolean {"
     },
     {
       "path": "apps/api/src/do/RunDO.ts",
-      "snippet": "/**"
+      "snippet": "#admit(attempt: AttemptRow): void {"
     },
     {
       "path": "apps/api/src/do/RunDO.ts",
-      "snippet": "/** Never exhausts: the repository's approval item must not stay open. */"
+      "snippet": "async #notifyApproval(): Promise<"
     },
     {
       "path": "apps/api/src/do/RunDO.ts",
-      "snippet": "/**"
+      "snippet": "#deliverable(row: InstanceRow, resolved: TaskActions): TaskActions {"
     },
     {
       "path": "apps/api/src/do/RunDO.ts",
-      "snippet": "/** Records every answer, for a scope no longer wanted too, so its grant is then released. */"
+      "snippet": "async #concurrencySlice("
     },
     {
       "path": "apps/api/src/do/RunDO.ts",
-      "snippet": "/**"
+      "snippet": "#ensurePurge(): void {"
     },
     {
       "path": "apps/api/src/do/RunDO.ts",
-      "snippet": "/**"
+      "snippet": "async #pruneSlice(job: Job, late = true): Promise<SliceResult> {"
     },
     {
       "path": "apps/api/src/do/RunDO.ts",
-      "snippet": "/**"
+      "snippet": "async #purgeSlice(): Promise<SliceResult> {"
     },
     {
       "path": "apps/api/src/do/RunDO.ts",
-      "snippet": "/** A slice that was taken over, or whose run was erased while it awaited, writes nothing. */"
+      "snippet": "#current(job: Job, fn: () => void): void {"
     },
     {
       "path": "apps/api/src/do/RunDO.ts",
-      "snippet": "/**"
+      "snippet": "async #tellRepository("
     },
     {
       "path": "apps/api/src/do/RunDO.ts",
-      "snippet": "/**"
+      "snippet": "#takeEpoch(epoch: number | undefined, inserted: boolean): boolean {"
     },
     {
       "path": "apps/api/src/do/RunDO.ts",
-      "snippet": "/** Each batch is acknowledged only up to the revision it sent. */"
+      "snippet": "async #flushChecks("
     },
     {
       "path": "apps/api/src/do/RunDO.ts",
-      "snippet": "/**"
+      "snippet": "async #reconcile(): Promise<{ done: true } | { done: false; cursor: null; runAfterMs: number }> {"
     },
     {
       "path": "apps/api/src/do/RunDO.ts",
-      "snippet": "/**"
+      "snippet": "async #register(): Promise<\"ok\" | \"gone\" | \"retry\"> {"
     },
     {
       "path": "apps/api/src/do/RunDO.ts",
-      "snippet": "/**"
+      "snippet": "async #retire("
     },
     {
       "path": "apps/api/src/do/RunDO.ts",
-      "snippet": "/**"
+      "snippet": "#due(): Partial<Record<JobKind, JobHandler>> {"
     },
     {
       "path": "apps/api/src/do/UserDO.ts",
-      "snippet": "/**"
+      "snippet": "async #gate(entries: readonly FeedEntry[]): Promise<Gate> {"
     },
     {
       "path": "apps/api/src/do/UserDO.ts",
-      "snippet": "/** The principal's acknowledged preferences for `repos` and `threads` (one query). */"
+      "snippet": "async #preferences("
     },
     {
       "path": "apps/api/src/do/UserDO.ts",
-      "snippet": "/**"
+      "snippet": "async #emailing(entries: readonly FeedEntry[]): Promise<ReadonlySet<NotificationCategory>> {"
     },
     {
       "path": "apps/api/src/do/UserDO.ts",
-      "snippet": "/** A snapshot kept, its expiry scheduled; a retired feed keeps none (its cursors expire). */"
+      "snippet": "async #keep(save: (feed: Feed) => { id: string; created: boolean }): Promise<{ id: string }> {"
     },
     {
       "path": "apps/api/src/do/UserDO.ts",
-      "snippet": "/** The turn this alarm run left for later (not due yet, or no room in the run), if any. */"
+      "snippet": "#deferredTurn: string | null = null;"
     },
     {
       "path": "apps/api/src/do/UserDO.ts",
-      "snippet": "/**"
+      "snippet": "async #sendEmails(budget: AlarmBudget): Promise<void> {"
     },
     {
       "path": "apps/api/src/do/UserDO.ts",
-      "snippet": "/** Marks the principal's own changes to streams (other sockets refresh them). */"
+      "snippet": "#explicit(streams: readonly { repoId: string; subject: SubjectKind }[]): void {"
     },
     {
       "path": "apps/api/src/do/UserDO.ts",
-      "snippet": "/**"
+      "snippet": "#markPaid(signals: readonly LiveSignal[], local: number): boolean {"
     },
     {
       "path": "apps/api/src/do/UserDO.ts",
-      "snippet": "/**"
+      "snippet": "async #scheduleLive(): Promise<void> {"
     },
     {
       "path": "apps/api/src/do/UserDO.ts",
-      "snippet": "/** Whether `envelope`'s grant is current under the feed's fence (no restore or recovery past it). */"
+      "snippet": "#current(envelope: LiveEnvelope): boolean {"
     },
     {
       "path": "apps/api/src/do/UserDO.ts",
-      "snippet": "/** `funding` checked as paying for `kind` of this feed (before anything of it is read), or null. */"
+      "snippet": "async #funded(funding: unknown, kind: LiveManifestUnit): Promise<LiveFunding | null> {"
     },
     {
       "path": "apps/api/src/do/UserDO.ts",
-      "snippet": "/** `funding` checked as paying for `kind` of this feed: valid, or why not. */"
+      "snippet": "async #fundingCheck("
     },
     {
       "path": "apps/api/src/do/UserDO.ts",
-      "snippet": "/** Whether the feed has a turn running here, or one prepared that can run. */"
+      "snippet": "#holdsTurn(): boolean {"
     },
     {
       "path": "apps/api/src/do/UserDO.ts",
-      "snippet": "/**"
+      "snippet": "async #renewQueued(socket: LiveSocket, current: () => boolean): Promise<void> {"
     },
     {
       "path": "apps/api/src/do/UserDO.ts",
-      "snippet": "/**"
+      "snippet": "async #socketGone(ws: WebSocket): Promise<void> {"
     },
     {
       "path": "apps/api/src/do/UserDO.ts",
-      "snippet": "/** Whether the object took its epoch (false when the directory could not be read). */"
+      "snippet": "#epochTaken(): Promise<boolean> {"
     },
     {
       "path": "apps/api/src/do/UserDO.ts",
-      "snippet": "/**"
+      "snippet": "#closeSocket(id: string, code: number, reason: string): void {"
     },
     {
       "path": "apps/api/src/do/UserDO.ts",
-      "snippet": "/** Ends and closes a socket (see `#closeSocket`): whether a terminal provision paid for it. */"
+      "snippet": "#closeNow(id: string, code: number, reason: string): boolean {"
     },
     {
       "path": "apps/api/src/do/UserDO.ts",
-      "snippet": "/** Forgets a socket on today's terminal provision, consumed; whether it was. */"
+      "snippet": "#endSocket(id: string): boolean {"
     },
     {
       "path": "apps/api/src/do/UserDO.ts",
-      "snippet": "/**"
+      "snippet": "#housekeep(current: () => boolean): string[] {"
     },
     {
       "path": "apps/api/src/do/UserDO.ts",
-      "snippet": "/**"
+      "snippet": "async #forget(unconfirmed: string[], current: () => boolean, meter: TurnMeter): Promise<void> {"
     },
     {
       "path": "apps/api/src/do/UserDO.ts",
-      "snippet": "/**"
+      "snippet": "async #deliver(current: () => boolean): Promise<boolean> {"
     },
     {
       "path": "apps/api/src/do/UserDO.ts",
-      "snippet": "/** Funded live work's readiness: the prepared turn's, while it can run (else blocked). */"
+      "snippet": "#turnReadiness(local: number): LiveReadiness {"
     },
     {
       "path": "apps/api/src/do/UserDO.ts",
-      "snippet": "/**"
+      "snippet": "async #liveTurn(alarm: AlarmBudget): Promise<boolean> {"
     },
     {
       "path": "apps/api/src/do/UserDO.ts",
-      "snippet": "/**"
+      "snippet": "#reconcileTurn(operationId: string, untold: Untold): void {"
     },
     {
       "path": "apps/api/src/do/UserDO.ts",
-      "snippet": "/** The running turn's meter, while its work runs (a socket's end is exempt from it). */"
+      "snippet": "#meter: TurnMeter | null = null;"
     },
     {
       "path": "apps/api/src/do/UserDO.ts",
-      "snippet": "/** Sockets turns closed with nothing left to pay for their end: the next turn's to forget. */"
+      "snippet": "#unpaidEnds: string[] = [];"
     },
     {
       "path": "apps/api/src/do/UserDO.ts",
-      "snippet": "/** The turn whose work is still physically running in this instance, if any. */"
+      "snippet": "#turnRunning: Promise<void> | null = null;"
     },
     {
       "path": "apps/api/src/do/UserDO.ts",
-      "snippet": "/**"
+      "snippet": "async #adoptTurn("
     },
     {
       "path": "apps/api/src/do/UserDO.ts",
-      "snippet": "/**"
+      "snippet": "async #turnWork(funding: LiveFunding, current: () => boolean, meter: TurnMeter): Promise<void> {"
     },
     {
       "path": "apps/api/src/do/UserDO.ts",
-      "snippet": "/** A turn's one kind of work, the most urgent (see `#turnWork`). */"
+      "snippet": "async #mainWork(funding: LiveFunding, current: () => boolean, meter: TurnMeter): Promise<void> {"
     },
     {
       "path": "apps/api/src/do/UserDO.ts",
-      "snippet": "/** Runs `fn` as the turn's `step` (for `count` items), told to the tests' hook. */"
+      "snippet": "async #metered<T>("
     },
     {
       "path": "apps/api/src/do/UserDO.ts",
-      "snippet": "/**"
+      "snippet": "#liveDueAt(now: number): number | null {"
     },
     {
       "path": "apps/api/src/do/UserDO.ts",
-      "snippet": "/** Whether live work is left to do at once (a renewal, a refill, or the pump's). */"
+      "snippet": "#moreLive(now: number): boolean {"
     },
     {
       "path": "apps/api/src/do/UserDO.ts",
-      "snippet": "/**"
+      "snippet": "async #refill("
     },
     {
       "path": "apps/api/src/do/UserDO.ts",
-      "snippet": "/**"
+      "snippet": "async #grantTurn(current: () => boolean, opening = false): Promise<LiveEnvelope | Untold> {"
     },
     {
       "path": "apps/api/src/do/UserDO.ts",
-      "snippet": "/**"
+      "snippet": "async #grantConfirmation(account: string, current: () => boolean): Promise<boolean> {"
     },
     {
       "path": "apps/api/src/do/UserDO.ts",
-      "snippet": "/**"
+      "snippet": "#tellPaused("
     },
     {
       "path": "apps/api/src/do/UserDO.ts",
-      "snippet": "/** The open sockets, from the object's own list: no row is read for this. */"
+      "snippet": "#tellableSockets(): WebSocket[] {"
     },
     {
       "path": "apps/api/src/do/UserDO.ts",
-      "snippet": "/** Sockets whose run could not be done (an answer missing): tried again a minute on. */"
+      "snippet": "#retryLater(sockets: readonly LiveSocket[]): void {"
     },
     {
       "path": "apps/api/src/do/UserDO.ts",
-      "snippet": "/** One socket's frame for a pump run (see `#pump`), its progress moved to `reach`. */"
+      "snippet": "#send("
     },
     {
       "path": "apps/api/src/do/UserDO.ts",
-      "snippet": "/** The `email` kind due by the queue's earliest. */"
+      "snippet": "async #scheduleEmail(): Promise<void> {"
     },
     {
       "path": "apps/api/src/do/UserDO.ts",
-      "snippet": "/** `kind` due at `at` (null: nothing left of it). */"
+      "snippet": "#setDue(kind: Kind, at: number | null): void {"
     },
     {
       "path": "apps/api/src/do/UserDO.ts",
-      "snippet": "/** `kind` due by `at`: an earlier time it is due already is kept. */"
+      "snippet": "#schedule(kind: Kind, at: number): void {"
     },
     {
       "path": "apps/api/src/do/UserDO.ts",
-      "snippet": "/** This instance's own name, recorded with what it dispatches. */"
+      "snippet": "readonly #instance = crypto.randomUUID();"
     },
     {
       "path": "apps/api/src/do/UserDO.ts",
-      "snippet": "/** While the epoch could not be read: when overdue work is tried again. */"
+      "snippet": "#epochRetryAt: number | null = null;"
     },
     {
       "path": "apps/api/src/do/UserDO.ts",
-      "snippet": "/**"
+      "snippet": "#desiredAlarm(now: number): number | null {"
     },
     {
       "path": "apps/api/src/do/UserDO.ts",
-      "snippet": "/**"
+      "snippet": "#arm(): Promise<void> {"
     },
     {
       "path": "apps/api/src/do/UserDO.ts",
-      "snippet": "/**"
+      "snippet": "#checkEpoch(): Promise<void> {"
     },
     {
       "path": "apps/api/src/do/UserDO.ts",
-      "snippet": "/**"
+      "snippet": "#applyEpoch(epochGen: number | null, liveIncarnation: string | null): void {"
     },
     {
       "path": "apps/api/src/do/UserDO.ts",
-      "snippet": "/** Whether the feed was retired (read with no await before the write it guards). */"
+      "snippet": "#retired(): boolean {"
     },
     {
       "path": "apps/api/src/do/UserDO.ts",
-      "snippet": "/** Retention due by the time it is next needed; an earlier time is kept. */"
+      "snippet": "async #scheduleRetention(feed: Feed): Promise<void> {"
     },
     {
       "path": "apps/api/src/do/base/outbox.ts",
-      "snippet": "/**"
+      "snippet": "#unwrittenBackoff: Retry | undefined;"
     },
     {
       "path": "apps/api/src/do/base/outbox.ts",
-      "snippet": "/** A failed `prunePayloads`: payloads past their retention are not due before `until`. */"
+      "snippet": "#failedPrune: Retry | undefined;"
     },
     {
       "path": "apps/api/src/do/base/outbox.ts",
-      "snippet": "/** A failed prune is logged and retried later; it never holds back a send. */"
+      "snippet": "#pruneUnlessHeld(): void {"
     },
     {
       "path": "apps/api/src/do/base/outbox.ts",
-      "snippet": "/** The oldest rows that fit one message: at least one, then while under both limits. */"
+      "snippet": "#nextBatch(sourceId: string): DomainEvent[] {"
     },
     {
       "path": "apps/api/src/do/org/ci-minutes.ts",
-      "snippet": "/**"
+      "snippet": "#count(month: string, now: number, agentId: string | null): { counted: number; used: number } {"
     },
     {
       "path": "apps/api/src/do/org/ci-minutes.ts",
-      "snippet": "/** Removes a page of rows from months before the last one: no quota counts them, and no key lives that long. */"
+      "snippet": "#prune(now: number): void {"
     },
     {
       "path": "apps/api/src/do/org/ci-retention.ts",
-      "snippet": "/** The CI epoch is read before the directory lookup and returned for the write's fence. */"
+      "snippet": "async #refusal(scope: string): Promise<CiFailure | { readonly epoch: number | null }> {"
     },
     {
       "path": "apps/api/src/do/org/ci-retention.ts",
-      "snippet": "/** In the write's transaction: why it may not land (the repository moved or went meanwhile). */"
+      "snippet": "#moved(scope: string, epoch: number | null): CiFailure | undefined {"
     },
     {
       "path": "apps/api/src/do/org/ci-secrets.ts",
-      "snippet": "/** A generation's row unless it is retired: every reader of a data key comes through here. */"
+      "snippet": "#generation(generation: number): DataKeyRow | undefined {"
     },
     {
       "path": "apps/api/src/do/org/ci-secrets.ts",
-      "snippet": "/** A repository that left during the directory lookup is a change (409), not an unknown id. */"
+      "snippet": "#movedSince(fence: Fence): CiFailure | undefined {"
     },
     {
       "path": "apps/api/src/do/org/ci-secrets.ts",
-      "snippet": "/** In the commit's transaction: why the write may not land (a repository moved or went). */"
+      "snippet": "#fenceFailure(fence: Fence): CiFailure | undefined {"
     },
     {
       "path": "apps/api/src/do/org/ci-secrets.ts",
-      "snippet": "/** Why `ids` may not be listed: one is not an active repository of the account in the directory. */"
+      "snippet": "async #unknownRepos(accountId: string, ids: readonly string[]): Promise<CiFailure | undefined> {"
     },
     {
       "path": "apps/api/src/do/org/ci-secrets.ts",
-      "snippet": "/** In a transaction. */"
+      "snippet": "#environmentBudget(scope: string, name: string, value: string): CiFailure | undefined {"
     },
     {
       "path": "apps/api/src/do/org/ci-secrets.ts",
-      "snippet": "/** In a transaction. */"
+      "snippet": "#keepRepos("
     },
     {
       "path": "apps/api/src/do/org/quotas.ts",
-      "snippet": "/** Bytes free now, not counting what `exceptUpload` itself holds. */"
+      "snippet": "#free(now: number, exceptUpload: string | null): number {"
     },
     {
       "path": "apps/api/src/do/org/quotas.ts",
-      "snippet": "/** Bytes of committed uploads and release assets: a row of each per repository. */"
+      "snippet": "#used(): number {"
     },
     {
       "path": "apps/api/src/do/org/quotas.ts",
-      "snippet": "/** Bytes live holds keep (uploads being stored or committed), but `except`'s. */"
+      "snippet": "#held(now: number, except: readonly string[]): number {"
     },
     {
       "path": "apps/api/src/do/repo/acl.ts",
-      "snippet": "/** The pull in flight, and the ownership (account, owner generation) it pulls for. */"
+      "snippet": "#pulling: { account: RepoAccount; row: Promise<Row> } | undefined;"
     },
     {
       "path": "apps/api/src/do/repo/acl.ts",
-      "snippet": "/** The stored snapshot, if it is the account's, not below the floor, and younger than `limitMs`. */"
+      "snippet": "#usable(accountId: string, limitMs: number): Row | undefined {"
     },
     {
       "path": "apps/api/src/do/repo/acl.ts",
-      "snippet": "/** The stored snapshot and floor, if they are `accountId`'s (another account's mean nothing). */"
+      "snippet": "#row(accountId: string): Row | undefined {"
     },
     {
       "path": "apps/api/src/do/repo/archive.ts",
-      "snippet": "/**"
+      "snippet": "async #slice(cursor: Cursor, job: Job): Promise<Cursor | \"done\" | \"wait\" | \"short\"> {"
     },
     {
       "path": "apps/api/src/do/repo/archive.ts",
-      "snippet": "/**"
+      "snippet": "#publish("
     },
     {
       "path": "apps/api/src/do/repo/archive.ts",
-      "snippet": "/** A build's zip records, in chunks and as code from before chunks kept them. */"
+      "snippet": "#forgetRecords(runId: string): void {"
     },
     {
       "path": "apps/api/src/do/repo/archive.ts",
-      "snippet": "/**"
+      "snippet": "#chunks(records: readonly ZipRecord[]): { first: number; json: string }[] {"
     },
     {
       "path": "apps/api/src/do/repo/archive.ts",
-      "snippet": "/** The zip records of the entries before `before`, as the slices that wrote them recorded them. */"
+      "snippet": "#records(runId: string, before: number): ZipRecord[] {"
     },
     {
       "path": "apps/api/src/do/repo/archive.ts",
-      "snippet": "/** Marks a build failed (under `job`'s claim, when a slice decides it). */"
+      "snippet": "#setState(runId: string, state: \"failed\", error: string, job?: Job): void {"
     },
     {
       "path": "apps/api/src/do/repo/archive.ts",
-      "snippet": "/**"
+      "snippet": "async #remove(runIds: readonly string[]): Promise<void> {"
     },
     {
       "path": "apps/api/src/do/repo/archive.ts",
-      "snippet": "/**"
+      "snippet": "async #prune(): Promise<void> {"
     },
     {
       "path": "apps/api/src/do/repo/authority.ts",
-      "snippet": "/**"
+      "snippet": "#ruleSnapshot("
     },
     {
       "path": "apps/api/src/do/repo/authority.ts",
-      "snippet": "/** The summaries of `checks` on `sha`: one read for every publisher of their names. */"
+      "snippet": "#facts(sha: string, checks: readonly RequiredStatusCheck[]): StatusCheckFacts {"
     },
     {
       "path": "apps/api/src/do/repo/authority.ts",
-      "snippet": "/**"
+      "snippet": "#commandChecks("
     },
     {
       "path": "apps/api/src/do/repo/authority.ts",
-      "snippet": "/**"
+      "snippet": "#signatureReader(packs: readonly PackId[]): {"
     },
     {
       "path": "apps/api/src/do/repo/blame.ts",
-      "snippet": "/**"
+      "snippet": "readonly #active = new Set<string>();"
     },
     {
       "path": "apps/api/src/do/repo/blame.ts",
-      "snippet": "/** Queues the cleanup job; a failed one is queued again. */"
+      "snippet": "#ensureCleanup(): void {"
     },
     {
       "path": "apps/api/src/do/repo/blame.ts",
-      "snippet": "/**"
+      "snippet": "#request(kind: \"walk\" | \"resolve\" = \"walk\"): Request {"
     },
     {
       "path": "apps/api/src/do/repo/blame.ts",
-      "snippet": "/** A failure before any line exists: a refusal to answer, or undefined to throw. */"
+      "snippet": "#initRefusal(error: unknown, request: Request): BlameResult | undefined {"
     },
     {
       "path": "apps/api/src/do/repo/blame.ts",
-      "snippet": "/**"
+      "snippet": "async #initialize("
     },
     {
       "path": "apps/api/src/do/repo/blame.ts",
-      "snippet": "/** Writes `state` as the run's next checkpoint and moves its row; the row as it now is. */"
+      "snippet": "async #publish("
     },
     {
       "path": "apps/api/src/do/repo/blame.ts",
-      "snippet": "/**"
+      "snippet": "async #slice("
     },
     {
       "path": "apps/api/src/do/repo/blame.ts",
-      "snippet": "/** A run event: a metric, and an error log for an operator. */"
+      "snippet": "#event(event: \"lost\" | \"start_given_up\" | \"replaced\", runId: string, detail?: string): void {"
     },
     {
       "path": "apps/api/src/do/repo/blame.ts",
-      "snippet": "/**"
+      "snippet": "#room(): number {"
     },
     {
       "path": "apps/api/src/do/repo/browse.ts",
-      "snippet": "/** Bytes of commit text this answer carries so far (estimated). */"
+      "snippet": "#bytes = 0;"
     },
     {
       "path": "apps/api/src/do/repo/browse.ts",
-      "snippet": "/**"
+      "snippet": "async #resolve(ref: string | undefined): Promise<Browsed<Oid>> {"
     },
     {
       "path": "apps/api/src/do/repo/browse.ts",
-      "snippet": "/** The commit a ref's object is or peels to (an annotated tag), if this repository has it. */"
+      "snippet": "async #commitOf(oid: Oid): Promise<Oid | undefined> {"
     },
     {
       "path": "apps/api/src/do/repo/browse.ts",
-      "snippet": "/**"
+      "snippet": "async #views(reader: ObjectReader, oids: readonly Oid[], all = false): Promise<CommitView[]> {"
     },
     {
       "path": "apps/api/src/do/repo/check-expiry.ts",
-      "snippet": "/** In a transaction: moves `sha` to its next generation, the current one to be deleted. */"
+      "snippet": "#expireRow(sha: string): void {"
     },
     {
       "path": "apps/api/src/do/repo/check-expiry.ts",
-      "snippet": "/** Never while a summary stands: its generation must not start again under live facts. */"
+      "snippet": "#dropBare(sha: string): void {"
     },
     {
       "path": "apps/api/src/do/repo/check-expiry.ts",
-      "snippet": "/**"
+      "snippet": "#backfillSha(sha: string, upgradeAt: () => number): number {"
     },
     {
       "path": "apps/api/src/do/repo/checks.ts",
-      "snippet": "/** In the start's transaction: one item's answer; `room` says whether a new summary fits. */"
+      "snippet": "#start("
     },
     {
       "path": "apps/api/src/do/repo/checks.ts",
-      "snippet": "/** Whether `sha` names a commit this repository has (a fork pull request's head included). */"
+      "snippet": "#hasCommit(sha: string): boolean {"
     },
     {
       "path": "apps/api/src/do/repo/ci-schedules.ts",
-      "snippet": "/**"
+      "snippet": "#rebaseBeforeCutoff(): void {"
     },
     {
       "path": "apps/api/src/do/repo/ci-schedules.ts",
-      "snippet": "/**"
+      "snippet": "#start(path: string, cron: string, now: number): { next_at: number; unreachable: boolean } {"
     },
     {
       "path": "apps/api/src/do/repo/ci-schedules.ts",
-      "snippet": "/** The entry's next tick after `now`, at least 5 minutes after its workflow's last fire. */"
+      "snippet": "#nextFor(path: string, cron: string, now: number): number | null {"
     },
     {
       "path": "apps/api/src/do/repo/ci-schedules.ts",
-      "snippet": "/** Keeps the job at the earliest enabled tick; none without one. */"
+      "snippet": "#arm(): void {"
     },
     {
       "path": "apps/api/src/do/repo/ci-triggers.ts",
-      "snippet": "/** Whether an event is pending with no run allocated for it yet. */"
+      "snippet": "#undecided(id: number): boolean {"
     },
     {
       "path": "apps/api/src/do/repo/ci-triggers.ts",
-      "snippet": "/** A schedule refresh from `sha`, the default tip as the change left it (none: no schedules read). */"
+      "snippet": "#recordRefresh(source: RefreshFacts[\"source\"], sha: string | null, actor: RefActor, now: number) {"
     },
     {
       "path": "apps/api/src/do/repo/ci-triggers.ts",
-      "snippet": "/**"
+      "snippet": "#closeBeforeCutoff(): void {"
     },
     {
       "path": "apps/api/src/do/repo/ci-triggers.ts",
-      "snippet": "/**"
+      "snippet": "async #slice(): Promise<SliceResult> {"
     },
     {
       "path": "apps/api/src/do/repo/ci-triggers.ts",
-      "snippet": "/**"
+      "snippet": "#failed(row: EventRow, error: unknown): Stopped | undefined {"
     },
     {
       "path": "apps/api/src/do/repo/ci-triggers.ts",
-      "snippet": "/** Whether the event allocated a run whose start is not confirmed (the run may exist). */"
+      "snippet": "#unconfirmed(eventId: number): boolean {"
     },
     {
       "path": "apps/api/src/do/repo/ci-triggers.ts",
-      "snippet": "/**"
+      "snippet": "#prune(): void {"
     },
     {
       "path": "apps/api/src/do/repo/ci-triggers.ts",
-      "snippet": "/**"
+      "snippet": "#dispatched(run: { readonly run_id: string; readonly outcome: string | null }): DispatchAnswer {"
     },
     {
       "path": "apps/api/src/do/repo/ci-triggers.ts",
-      "snippet": "/**"
+      "snippet": "#notAsAuthorized(authorized: {"
     },
     {
       "path": "apps/api/src/do/repo/ci-triggers.ts",
-      "snippet": "/** The full ref a dispatch names (a branch first, then a tag, of that name) and its value. */"
+      "snippet": "#dispatchRef(ref: string): { name: string; oid: string } | undefined {"
     },
     {
       "path": "apps/api/src/do/repo/ci-triggers.ts",
-      "snippet": "/**"
+      "snippet": "async #evaluateRow("
     },
     {
       "path": "apps/api/src/do/repo/ci-triggers.ts",
-      "snippet": "/** A reader opened on first use, for one slice or one request; released by the caller. */"
+      "snippet": "#reader(): { open: () => Promise<ObjectReader | undefined>; release: () => void } {"
     },
     {
       "path": "apps/api/src/do/repo/ci-triggers.ts",
-      "snippet": "/** The changed paths of this event, computed once (both pull request passes share them). */"
+      "snippet": "#paths: ChangedPaths | undefined;"
     },
     {
       "path": "apps/api/src/do/repo/ci-triggers.ts",
-      "snippet": "/** The trusted runs' variables, read once per evaluation (see `#variables`). */"
+      "snippet": "#vars: Readonly<Record<string, string>> | undefined;"
     },
     {
       "path": "apps/api/src/do/repo/ci-triggers.ts",
-      "snippet": "/**"
+      "snippet": "async #reconcile(): Promise<Stopped | \"gone\" | undefined> {"
     },
     {
       "path": "apps/api/src/do/repo/ci-triggers.ts",
-      "snippet": "/**"
+      "snippet": "async #resolve(reader: ObjectReader): Promise<Resolved | string> {"
     },
     {
       "path": "apps/api/src/do/repo/ci-triggers.ts",
-      "snippet": "/**"
+      "snippet": "async #names(): Promise<Names> {"
     },
     {
       "path": "apps/api/src/do/repo/ci-triggers.ts",
-      "snippet": "/**"
+      "snippet": "async #unlessUnreachable<T>(read: () => Promise<T>): Promise<T | Stopped> {"
     },
     {
       "path": "apps/api/src/do/repo/ci-triggers.ts",
-      "snippet": "/**"
+      "snippet": "async #refreshSchedules("
     },
     {
       "path": "apps/api/src/do/repo/ci-triggers.ts",
-      "snippet": "/**"
+      "snippet": "async #applyFailedRefreshes(reader: ObjectReader): Promise<void> {"
     },
     {
       "path": "apps/api/src/do/repo/ci-triggers.ts",
-      "snippet": "/** Whether a run of this pass would wait for a maintainer's approval (a fork's first-time contributor). */"
+      "snippet": "async #wouldWaitForApproval(kind: PassKind): Promise<boolean> {"
     },
     {
       "path": "apps/api/src/do/repo/ci-triggers.ts",
-      "snippet": "/** A tree read within the budget; `trees` keeps the pass's reads. */"
+      "snippet": "#tree(reads: HeldReads, oid: Oid, trees: Map<string, readonly TreeEntry[]>) {"
     },
     {
       "path": "apps/api/src/do/repo/ci-triggers.ts",
-      "snippet": "/** The workflow files at `sha`: one root tree read when neither directory exists. */"
+      "snippet": "async #discover(reader: ObjectReader, sha: string): Promise<Discovery> {"
     },
     {
       "path": "apps/api/src/do/repo/ci-triggers.ts",
-      "snippet": "/** A workflow blob's bytes within the budget; undefined when larger than a workflow may be. */"
+      "snippet": "async #blob(reader: ObjectReader, oid: string): Promise<Uint8Array | undefined> {"
     },
     {
       "path": "apps/api/src/do/repo/ci-triggers.ts",
-      "snippet": "/**"
+      "snippet": "async #changedPaths(reader: ObjectReader, pass: Pass): Promise<ChangedPaths> {"
     },
     {
       "path": "apps/api/src/do/repo/ci-triggers.ts",
-      "snippet": "/**"
+      "snippet": "async #start("
     },
     {
       "path": "apps/api/src/do/repo/ci-triggers.ts",
-      "snippet": "/** The owner the event was recorded under; absent on rows an older version recorded. */"
+      "snippet": "#recordedOwner(): SnapshotOwner | undefined {"
     },
     {
       "path": "apps/api/src/do/repo/ci-triggers.ts",
-      "snippet": "/**"
+      "snippet": "#ownerMoved(recorded: SnapshotOwner): Stopped | Closed | undefined {"
     },
     {
       "path": "apps/api/src/do/repo/ci-triggers.ts",
-      "snippet": "/**"
+      "snippet": "#ownerRefused(names: Names): Stopped | Closed {"
     },
     {
       "path": "apps/api/src/do/repo/ci-triggers.ts",
-      "snippet": "/** Closes the event as built under an owner the repository no longer has. */"
+      "snippet": "#ownerChanged(): undefined {"
     },
     {
       "path": "apps/api/src/do/repo/ci-triggers.ts",
-      "snippet": "/**"
+      "snippet": "async #launch("
     },
     {
       "path": "apps/api/src/do/repo/ci-triggers.ts",
-      "snippet": "/** Decides an allocated run without a start: its stored spec is no longer needed. */"
+      "snippet": "#mark(kind: RunKind, path: string, outcome: string): void {"
     },
     {
       "path": "apps/api/src/do/repo/ci-triggers.ts",
-      "snippet": "/** {@link CiTriggers.allocateRun} for this event. */"
+      "snippet": "#allocate("
     },
     {
       "path": "apps/api/src/do/repo/ci-triggers.ts",
-      "snippet": "/**"
+      "snippet": "async #specBuilder("
     },
     {
       "path": "apps/api/src/do/repo/ci-triggers.ts",
-      "snippet": "/**"
+      "snippet": "async #variables(pass: Pass, names: Names): Promise<Readonly<Record<string, string>>> {"
     },
     {
       "path": "apps/api/src/do/repo/ci-triggers.ts",
-      "snippet": "/** A fork's revision of a pull request carries the pusher's grant here, not their act chain. */"
+      "snippet": "async #agent(): Promise<string | undefined> {"
     },
     {
       "path": "apps/api/src/do/repo/code-owner-facts.ts",
-      "snippet": "/** Every owner token of `rules` resolved and qualified (keyed lowercased), and the memberships asked for. */"
+      "snippet": "async #resolve("
     },
     {
       "path": "apps/api/src/do/repo/code-owner-facts.ts",
-      "snippet": "/** Why a user or agent owner does not qualify now, or undefined when it does. */"
+      "snippet": "async #unqualified(row: DirectoryRow | undefined): Promise<string | undefined> {"
     },
     {
       "path": "apps/api/src/do/repo/code-owner-facts.ts",
-      "snippet": "/** The directory's rows (from its primary) for `handles`, and for the account `accountId`. */"
+      "snippet": "async #directory(handles: readonly string[], accountId?: string): Promise<DirectoryRow[]> {"
     },
     {
       "path": "apps/api/src/do/repo/code-owner-requests.ts",
-      "snippet": "/** Failed or fenced-off slices in a row (in memory: a restart starts the delays over). */"
+      "snippet": "#failures = 0;"
     },
     {
       "path": "apps/api/src/do/repo/code-owner-requests.ts",
-      "snippet": "/** Whether the slice just run read the directory (it then ends its invocation). */"
+      "snippet": "#readDirectory = false;"
     },
     {
       "path": "apps/api/src/do/repo/code-owner-requests.ts",
-      "snippet": "/** Whether pull request `number` has a code owners' request standing. */"
+      "snippet": "#ownersRequested(number: number): boolean {"
     },
     {
       "path": "apps/api/src/do/repo/code-owner-requests.ts",
-      "snippet": "/** The job's state once no slice is due now: done, or when the next is. */"
+      "snippet": "#after(): { done: true } | { done: false; cursor: null; runAfterMs: number } {"
     },
     {
       "path": "apps/api/src/do/repo/code-owner-requests.ts",
-      "snippet": "/** A slice failed or fenced off: its pull request is tried again after a delay. */"
+      "snippet": "#retry(job: Job): void {"
     },
     {
       "path": "apps/api/src/do/repo/code-owner-requests.ts",
-      "snippet": "/**"
+      "snippet": "async #work(job: Job): Promise<boolean> {"
     },
     {
       "path": "apps/api/src/do/repo/code-owner-requests.ts",
-      "snippet": "/**"
+      "snippet": "async #decide("
     },
     {
       "path": "apps/api/src/do/repo/code-owner-requests.ts",
-      "snippet": "/**"
+      "snippet": "#stale(answer: CodeOwnerTeamFacts, pass: Pass): boolean {"
     },
     {
       "path": "apps/api/src/do/repo/code-owner-requests.ts",
-      "snippet": "/**"
+      "snippet": "async #apply("
     },
     {
       "path": "apps/api/src/do/repo/code-owner-requests.ts",
-      "snippet": "/**"
+      "snippet": "#fit("
     },
     {
       "path": "apps/api/src/do/repo/code-owner-requests.ts",
-      "snippet": "/**"
+      "snippet": "#read("
     },
     {
       "path": "apps/api/src/do/repo/code-owner-requests.ts",
-      "snippet": "/** The pull request's requests and ledger now, and their stamp. */"
+      "snippet": "#standing(number: number): Standing {"
     },
     {
       "path": "apps/api/src/do/repo/code-owner-requests.ts",
-      "snippet": "/**"
+      "snippet": "#fenced(job: Job, pull: PullRecord, read: Read): boolean {"
     },
     {
       "path": "apps/api/src/do/repo/code-owner-requests.ts",
-      "snippet": "/** How many rules `pull`'s shown result needs owners for (undefined: none shown). */"
+      "snippet": "#rulesOf(pull: PullRecord): number | undefined {"
     },
     {
       "path": "apps/api/src/do/repo/code-owner-requests.ts",
-      "snippet": "/** The places and team members a pull request's requests leave. */"
+      "snippet": "#room(number: number): { places: number; associations: number } {"
     },
     {
       "path": "apps/api/src/do/repo/code-owner-requests.ts",
-      "snippet": "/** Ends the job's pass for its pull request, unless queued again since. */"
+      "snippet": "#done(job: Job): void {"
     },
     {
       "path": "apps/api/src/do/repo/code-owner-requests.ts",
-      "snippet": "/** Saves where the pass is (none: from the first rule), unless queued again since. */"
+      "snippet": "#saveState(job: Job, pass: Pass | null): void {"
     },
     {
       "path": "apps/api/src/do/repo/code-owners.ts",
-      "snippet": "/** Errors in a row the job waited out (in memory: a restart starts the delays over). */"
+      "snippet": "#failures = 0;"
     },
     {
       "path": "apps/api/src/do/repo/code-owners.ts",
-      "snippet": "/** Whether the slice just run did about what an invocation's CPU allows (see `heavySlice`). */"
+      "snippet": "#heavy = false;"
     },
     {
       "path": "apps/api/src/do/repo/code-owners.ts",
-      "snippet": "/** One page of a restore's scan: open ready pull requests not shown for their pair are queued. */"
+      "snippet": "#restorePage(after: number): void {"
     },
     {
       "path": "apps/api/src/do/repo/code-owners.ts",
-      "snippet": "/** One slice of pull request `job`'s evaluation, published when it ends and still stands. */"
+      "snippet": "async #work(job: Job): Promise<void> {"
     },
     {
       "path": "apps/api/src/do/repo/code-owners.ts",
-      "snippet": "/** The evaluation for `key`, made pending when there is none. */"
+      "snippet": "#evaluation(key: { mergeBase: string; head: string; blob: string }): EvalRow {"
     },
     {
       "path": "apps/api/src/do/repo/code-owners.ts",
-      "snippet": "/** An evaluation's end, its rule rows with it: `complete`, `none` or `too_large`. */"
+      "snippet": "#finish("
     },
     {
       "path": "apps/api/src/do/repo/code-owners.ts",
-      "snippet": "/** Points the pull request at evaluation `evalId`, if its run still stands (see `#fenced`). */"
+      "snippet": "async #publish(job: Job, target: Target, located: Located, evalId: number): Promise<void> {"
     },
     {
       "path": "apps/api/src/do/repo/code-owners.ts",
-      "snippet": "/**"
+      "snippet": "async #withoutProgress(job: Job, target: Target): Promise<void> {"
     },
     {
       "path": "apps/api/src/do/repo/code-owners.ts",
-      "snippet": "/**"
+      "snippet": "#fenced(job: Job, target: Target): boolean {"
     },
     {
       "path": "apps/api/src/do/repo/code-owners.ts",
-      "snippet": "/** The pointer shown for pull request `pull` now: one for its current pair, of this version, whose evaluation exists. */"
+      "snippet": "#pointer(pull: PullRecord): Pointer | undefined {"
     },
     {
       "path": "apps/api/src/do/repo/code-owners.ts",
-      "snippet": "/** Whether `pull` shows a result for its current pair. */"
+      "snippet": "#shown(pull: PullRecord): boolean {"
     },
     {
       "path": "apps/api/src/do/repo/code-owners.ts",
-      "snippet": "/** In a transaction: queues pull request `number` (a newer request supersedes a run under way). */"
+      "snippet": "#queue(number: number, asked: boolean): void {"
     },
     {
       "path": "apps/api/src/do/repo/code-owners.ts",
-      "snippet": "/** Deletes evaluations nothing points at (pending ones once past their grace); how many. */"
+      "snippet": "#prune(): number {"
     },
     {
       "path": "apps/api/src/do/repo/comments.ts",
-      "snippet": "/**"
+      "snippet": "#emit("
     },
     {
       "path": "apps/api/src/do/repo/concurrency.ts",
-      "snippet": "/** Writes an outcome: the group row (or its deletion), receipts, signals, lease grants. */"
+      "snippet": "#apply(key: string, outcome: Outcome, now: number): void {"
     },
     {
       "path": "apps/api/src/do/repo/concurrency.ts",
-      "snippet": "/** The run's lease reaches at least `now + lease`. */"
+      "snippet": "#grant(runId: string, now: number): number {"
     },
     {
       "path": "apps/api/src/do/repo/digests.ts",
-      "snippet": "/**"
+      "snippet": "#spend(subject: FeedSubjectKind, epoch: number, units: number): boolean {"
     },
     {
       "path": "apps/api/src/do/repo/digests.ts",
-      "snippet": "/**"
+      "snippet": "#floor(bucket: DigestBucket): WatcherKey | undefined {"
     },
     {
       "path": "apps/api/src/do/repo/digests.ts",
-      "snippet": "/** Deletes up to `limit` of a conversation's rows; whether that many were (more may be left). */"
+      "snippet": "#forget(conversation: string, limit: number): boolean {"
     },
     {
       "path": "apps/api/src/do/repo/digests.ts",
-      "snippet": "/**"
+      "snippet": "#stale(): Pick<DigestBucket, \"win\" | \"epoch_gen\" | \"subject\"> | undefined {"
     },
     {
       "path": "apps/api/src/do/repo/events.ts",
-      "snippet": "/**"
+      "snippet": "#epochChecked = false;"
     },
     {
       "path": "apps/api/src/do/repo/events.ts",
-      "snippet": "/** The check in flight, shared by concurrent first writers. */"
+      "snippet": "#epochCheck: Promise<void> | undefined;"
     },
     {
       "path": "apps/api/src/do/repo/events.ts",
-      "snippet": "/** An update is moving HEAD: its own snapshot carries the new default branch. */"
+      "snippet": "#updating = false;"
     },
     {
       "path": "apps/api/src/do/repo/events.ts",
-      "snippet": "/**"
+      "snippet": "#captureCache: CaptureCache | undefined;"
     },
     {
       "path": "apps/api/src/do/repo/events.ts",
-      "snippet": "/** In the transaction taking a new restore generation: recovers what the restore may have lost. */"
+      "snippet": "private readonly restored: () => void = () => {},"
     },
     {
       "path": "apps/api/src/do/repo/events.ts",
-      "snippet": "/**"
+      "snippet": "private readonly generationTaken: () => void = () => {},"
     },
     {
       "path": "apps/api/src/do/repo/events.ts",
-      "snippet": "/** An event about the repository's entities needs it writable, with an identity and its epoch checked. */"
+      "snippet": "#assertCanEmit(): void {"
     },
     {
       "path": "apps/api/src/do/repo/events.ts",
-      "snippet": "/**"
+      "snippet": "#emit("
     },
     {
       "path": "apps/api/src/do/repo/events.ts",
-      "snippet": "/**"
+      "snippet": "#captured("
     },
     {
       "path": "apps/api/src/do/repo/feed.ts",
-      "snippet": "/** The change being made: who makes it (set around the change, which does not await). */"
+      "snippet": "#actor: FeedActor | undefined;"
     },
     {
       "path": "apps/api/src/do/repo/feed.ts",
-      "snippet": "/**"
+      "snippet": "#keepPages("
     },
     {
       "path": "apps/api/src/do/repo/feed.ts",
-      "snippet": "/** In a change's transaction: the thread's feed version, bumped. */"
+      "snippet": "#bump(threadKey: string): number {"
     },
     {
       "path": "apps/api/src/do/repo/feed.ts",
-      "snippet": "/** What an event means, before its audience is filtered; undefined for nothing. */"
+      "snippet": "#plan(type: string, data: Row, row: Row | null, ownerGen: number): Plan | undefined {"
     },
     {
       "path": "apps/api/src/do/repo/feed.ts",
-      "snippet": "/** The reviews' outcome for the pull request's author: requested changes, approvals (latest per reviewer). */"
+      "snippet": "#outcomes(number: number): Named[] {"
     },
     {
       "path": "apps/api/src/do/repo/feed.ts",
-      "snippet": "/** The actor's access when it acted: write, read, or none (a public repository's reader). */"
+      "snippet": "#trust(actor: string | null): FeedBlock[\"actorTrust\"] {"
     },
     {
       "path": "apps/api/src/do/repo/feed.ts",
-      "snippet": "/** What thread `number` is about: an issue or a pull request, with its title and author. */"
+      "snippet": "#subject(number: number): (Row & { kind: \"issue\" | \"pull\" }) | undefined {"
     },
     {
       "path": "apps/api/src/do/repo/feed.ts",
-      "snippet": "/** Who is assigned, with the root identities they were assigned as. */"
+      "snippet": "#assigned(number: number): FeedPrincipal[] {"
     },
     {
       "path": "apps/api/src/do/repo/feed.ts",
-      "snippet": "/** The reviewers asked, with the root identities they joined the thread as. */"
+      "snippet": "#requested(number: number): FeedPrincipal[] {"
     },
     {
       "path": "apps/api/src/do/repo/feed.ts",
-      "snippet": "/**"
+      "snippet": "#teamMembers(number: number, ownerGen: number): FeedPrincipal[] {"
     },
     {
       "path": "apps/api/src/do/repo/feed.ts",
-      "snippet": "/** The members a team's request kept, in the order kept. */"
+      "snippet": "#audience(requestId: number): string[] {"
     },
     {
       "path": "apps/api/src/do/repo/feed.ts",
-      "snippet": "/** The thread's participants in the order they joined, a page at a time. */"
+      "snippet": "#participants(number: number): { principal: string; root: string; reason: string }[] {"
     },
     {
       "path": "apps/api/src/do/repo/feed.ts",
-      "snippet": "/**"
+      "snippet": "#join(number: number, who: FeedPrincipal, reason: string, readers: Readers): void {"
     },
     {
       "path": "apps/api/src/do/repo/feed.ts",
-      "snippet": "/**"
+      "snippet": "#reclaim(number: number, readers: Readers): void {"
     },
     {
       "path": "apps/api/src/do/repo/fork-pulls.ts",
-      "snippet": "/** The author's consent to maintainer edits, as the pull request has it now (its version with it). */"
+      "snippet": "#consentOf(number: number) {"
     },
     {
       "path": "apps/api/src/do/repo/fork-pulls.ts",
-      "snippet": "/**"
+      "snippet": "async #importFrom(sourceRepoId: string, sha: string): Promise<Browsed<true>> {"
     },
     {
       "path": "apps/api/src/do/repo/head-writes.ts",
-      "snippet": "/** The head and base tip of an open pull request, to merge the base tip into the head. */"
+      "snippet": "#headMergeable(number: number): Browsed<HeadAt> {"
     },
     {
       "path": "apps/api/src/do/repo/head-writes.ts",
-      "snippet": "/** `#headMergeable` for a caller who may write to the head branch (its rulesets judged now). */"
+      "snippet": "async #headWritable(number: number, actor: RefActor): Promise<Browsed<HeadAt>> {"
     },
     {
       "path": "apps/api/src/do/repo/head-writes.ts",
-      "snippet": "/**"
+      "snippet": "async #sendHeadWrite("
     },
     {
       "path": "apps/api/src/do/repo/head-writes.ts",
-      "snippet": "/** The base tip merged into the head on the head branch (see `mergeIntoHead`). */"
+      "snippet": "async #mergeIntoHead("
     },
     {
       "path": "apps/api/src/do/repo/hooks.ts",
-      "snippet": "/** The active hooks an event of `type` goes to (a ping, only to its hook). */"
+      "snippet": "#route(type: string, data: Record<string, unknown> | null) {"
     },
     {
       "path": "apps/api/src/do/repo/issues.ts",
-      "snippet": "/** A deleted issue's tombstone, with where its deletion is (when recorded). */"
+      "snippet": "#exportTombstone(number: number): ExportedEntity {"
     },
     {
       "path": "apps/api/src/do/repo/issues.ts",
-      "snippet": "/** The issue as its events carry it: with its labels, assignees and milestone. */"
+      "snippet": "#snapshotRow(issue: IssueRecord): Record<string, unknown> {"
     },
     {
       "path": "apps/api/src/do/repo/issues.ts",
-      "snippet": "/**"
+      "snippet": "#filterTest(filter: SubjectFilter): { sql: string; bindings: unknown[] } | null | undefined {"
     },
     {
       "path": "apps/api/src/do/repo/issues.ts",
-      "snippet": "/** The page's subjects with their records and labels, assignees and milestone. */"
+      "snippet": "#hydrate(page: readonly { kind: SubjectKind; number: number }[]): Subject[] {"
     },
     {
       "path": "apps/api/src/do/repo/issues.ts",
-      "snippet": "/**"
+      "snippet": "#emit("
     },
     {
       "path": "apps/api/src/do/repo/mergeability.ts",
-      "snippet": "/** The kept result, when it is for the pull request's current base tip and head. */"
+      "snippet": "#current(pull: PullRecord): Kept | undefined {"
     },
     {
       "path": "apps/api/src/do/repo/mergeability.ts",
-      "snippet": "/** When the queue's next request is due, or null when none waits. */"
+      "snippet": "#nextAt(): number | null {"
     },
     {
       "path": "apps/api/src/do/repo/mergeability.ts",
-      "snippet": "/** In the transaction or alone: the pull request's request waits until `at`. */"
+      "snippet": "#defer(number: number, at: number): void {"
     },
     {
       "path": "apps/api/src/do/repo/mergeability.ts",
-      "snippet": "/** Works out one pull request's mergeability and keeps it, if its pair is still current. */"
+      "snippet": "async #work(number: number, seq: number): Promise<void> {"
     },
     {
       "path": "apps/api/src/do/repo/mergeability.ts",
-      "snippet": "/**"
+      "snippet": "#keep(pull: PullRecord, baseTip: Oid, outcome: TreeOutcome): number | undefined {"
     },
     {
       "path": "apps/api/src/do/repo/path-lists.ts",
-      "snippet": "/** A page out of one stored segment; it walks nothing, whatever the row's state. */"
+      "snippet": "#stored(ctx: Context, row: ListRow, n: number): Browsed<PathsPage> {"
     },
     {
       "path": "apps/api/src/do/repo/path-lists.ts",
-      "snippet": "/**"
+      "snippet": "async #slice("
     },
     {
       "path": "apps/api/src/do/repo/path-lists.ts",
-      "snippet": "/** The answer of a walked slice: the part of it this page consumes. */"
+      "snippet": "#fromSlice(ctx: Context, walk: Walk, slice: Slice, kept: boolean): Browsed<PathsPage> {"
     },
     {
       "path": "apps/api/src/do/repo/path-lists.ts",
-      "snippet": "/**"
+      "snippet": "async #keep("
     },
     {
       "path": "apps/api/src/do/repo/path-lists.ts",
-      "snippet": "/**"
+      "snippet": "#writeFailed(error: unknown): void {"
     },
     {
       "path": "apps/api/src/do/repo/path-lists.ts",
-      "snippet": "/** Drops the oldest lists, finished or not, past the bounds; never the current one. */"
+      "snippet": "#evict(ctx: Context): void {"
     },
     {
       "path": "apps/api/src/do/repo/path-lists.ts",
-      "snippet": "/** Logged, as the answer it becomes (`unreadable`) doesn't say why. */"
+      "snippet": "#readFailed(error: unknown): void {"
     },
     {
       "path": "apps/api/src/do/repo/pull-discussion.ts",
-      "snippet": "/** A change's pull request with whether it merges. */"
+      "snippet": "#withView("
     },
     {
       "path": "apps/api/src/do/repo/pull-discussion.ts",
-      "snippet": "/**"
+      "snippet": "async #compared(pull: PullRecord, anchors: readonly ThreadAnchor[]): Promise<Compared> {"
     },
     {
       "path": "apps/api/src/do/repo/pull-discussion.ts",
-      "snippet": "/**"
+      "snippet": "#comparisonNow(number: number, compared: Compared | null): Comparison | null {"
     },
     {
       "path": "apps/api/src/do/repo/pull-discussion.ts",
-      "snippet": "/** What `#compared` works out for a change of the thread at `anchor`, before the change. */"
+      "snippet": "async #comparedFor(number: number, anchor: ThreadAnchor | undefined): Promise<Compared | null> {"
     },
     {
       "path": "apps/api/src/do/repo/pull-discussion.ts",
-      "snippet": "/**"
+      "snippet": "async #checkedAnchor("
     },
     {
       "path": "apps/api/src/do/repo/pull-discussion.ts",
-      "snippet": "/**"
+      "snippet": "#withComparison("
     },
     {
       "path": "apps/api/src/do/repo/pull-files.ts",
-      "snippet": "/** The earliest file not taken yet: it never waits. */"
+      "snippet": "#first = 0;"
     },
     {
       "path": "apps/api/src/do/repo/pull-files.ts",
-      "snippet": "/** Settles once every file started so far holds its memory or needs none. */"
+      "snippet": "#held: Promise<void> = Promise.resolve();"
     },
     {
       "path": "apps/api/src/do/repo/pull-merging.ts",
-      "snippet": "/**"
+      "snippet": "async #rebase("
     },
     {
       "path": "apps/api/src/do/repo/pulls.ts",
-      "snippet": "/** The pull request as its events carry it: with its labels, assignees and milestone. */"
+      "snippet": "#snapshotRow(pull: PullRecord): Record<string, unknown> {"
     },
     {
       "path": "apps/api/src/do/repo/pulls.ts",
-      "snippet": "/** A direct ref's value, or null when it does not exist; one row read. */"
+      "snippet": "#read(ref: string): Oid | null {"
     },
     {
       "path": "apps/api/src/do/repo/pulls.ts",
-      "snippet": "/**"
+      "snippet": "#emit("
     },
     {
       "path": "apps/api/src/do/repo/reactions.ts",
-      "snippet": "/** An activity event: the reaction, and its target's counts as they now stand (absolute). */"
+      "snippet": "#emit(event: string, on: ReactionSubject, reaction: ReactionRecord, actor: RefActor): void {"
     },
     {
       "path": "apps/api/src/do/repo/rebase-saga.ts",
-      "snippet": "/** Replays commits from `next` within the slice's bounds, each kept in its own transaction. */"
+      "snippet": "async #replay("
     },
     {
       "path": "apps/api/src/do/repo/rebase-saga.ts",
-      "snippet": "/**"
+      "snippet": "#stage(job: Job, row: SagaRow, at: ReplayCursor, made: Replayed): boolean {"
     },
     {
       "path": "apps/api/src/do/repo/rebase-saga.ts",
-      "snippet": "/** Every commit replayed: one pack of the kept objects, stored, indexed and committed. */"
+      "snippet": "async #finish("
     },
     {
       "path": "apps/api/src/do/repo/rebase-saga.ts",
-      "snippet": "/** The finish's commit: the standing judged again, the token reauthorized, the push finalized. */"
+      "snippet": "async #finalize("
     },
     {
       "path": "apps/api/src/do/repo/rebase-saga.ts",
-      "snippet": "/** The kept objects as one pack, stored as the final push's body. */"
+      "snippet": "async #store("
     },
     {
       "path": "apps/api/src/do/repo/rebase-saga.ts",
-      "snippet": "/** Records the stored final push as the saga's, under the job's claim; false when not its own. */"
+      "snippet": "#attach(job: Job, row: SagaRow, upload: StoredUpload): boolean {"
     },
     {
       "path": "apps/api/src/do/repo/rebase-saga.ts",
-      "snippet": "/** A final push settled without its commit: made again, a bounded number of times. */"
+      "snippet": "#pushSettled("
     },
     {
       "path": "apps/api/src/do/repo/rebase-saga.ts",
-      "snippet": "/** Forgets the saga's settled final push (counted as a failure), under the job's claim. */"
+      "snippet": "#detach(job: Job, row: SagaRow, upload: StoredUpload): void {"
     },
     {
       "path": "apps/api/src/do/repo/rebase-saga.ts",
-      "snippet": "/** Starts the saga again under another signing key: its kept objects and final push go. */"
+      "snippet": "async #restart(job: Job, row: SagaRow, keyId: string): Promise<SliceResult> {"
     },
     {
       "path": "apps/api/src/do/repo/rebase-saga.ts",
-      "snippet": "/**"
+      "snippet": "async #fail("
     },
     {
       "path": "apps/api/src/do/repo/rebase-saga.ts",
-      "snippet": "/** An unexpected error: counted, and the saga given up after a few in a row. */"
+      "snippet": "async #failedSlice(job: Job, entry: SagaRow, error: unknown): Promise<SliceResult> {"
     },
     {
       "path": "apps/api/src/do/repo/rebase-saga.ts",
-      "snippet": "/**"
+      "snippet": "#settle("
     },
     {
       "path": "apps/api/src/do/repo/rebase-saga.ts",
-      "snippet": "/** Aborts the saga's stored final push, if any (an expired upload is reaped anyway). */"
+      "snippet": "async #discardUpload(row: SagaRow): Promise<void> {"
     },
     {
       "path": "apps/api/src/do/repo/references.ts",
-      "snippet": "/** The listing cursors' key, once read. */"
+      "snippet": "#key: Promise<CryptoKey> | undefined;"
     },
     {
       "path": "apps/api/src/do/repo/references.ts",
-      "snippet": "/** The repository `owner/name` names, as last resolved here; undefined when never resolved, or none. */"
+      "snippet": "#repoOf(repo: { readonly owner: string; readonly name: string }): string | undefined {"
     },
     {
       "path": "apps/api/src/do/repo/references.ts",
-      "snippet": "/** The event of `input`'s source that last set its text `comment` here. */"
+      "snippet": "#recordSource(input: IncomingReferences, comment: number): void {"
     },
     {
       "path": "apps/api/src/do/repo/references.ts",
-      "snippet": "/** The key listing cursors are sealed with: made once, kept with the repository. */"
+      "snippet": "async #cursorKey(): Promise<CryptoKey> {"
     },
     {
       "path": "apps/api/src/do/repo/release-assets.ts",
-      "snippet": "/** The answer no completion changes: another token's, or a session that ended. */"
+      "snippet": "#settled(row: UploadRow, caller: AssetCaller): UploadAnswer | undefined {"
     },
     {
       "path": "apps/api/src/do/repo/release-assets.ts",
-      "snippet": "/** The part list's problem, if any: checked before the session takes it. */"
+      "snippet": "#listProblem("
     },
     {
       "path": "apps/api/src/do/repo/release-assets.ts",
-      "snippet": "/** R2's assembly by the stored list: `done`, a refusal (the session ends), or `retry`. */"
+      "snippet": "async #assemble(row: UploadRow): Promise<\"done\" | \"retry\" | AssetFailure> {"
     },
     {
       "path": "apps/api/src/do/repo/release-assets.ts",
-      "snippet": "/**"
+      "snippet": "#decide("
     },
     {
       "path": "apps/api/src/do/repo/release-assets.ts",
-      "snippet": "/**"
+      "snippet": "async #refuse(lock: LockHandle, row: UploadRow, refusal: AssetFailure): Promise<UploadAnswer> {"
     },
     {
       "path": "apps/api/src/do/repo/release-assets.ts",
-      "snippet": "/** Answers a session as `completing`: a later holder decides, and the client calls again. */"
+      "snippet": "#completing(uploadId: string): UploadAnswer {"
     },
     {
       "path": "apps/api/src/do/repo/release-assets.ts",
-      "snippet": "/** Why a session's completion is refused now (a transfer apart), or undefined. */"
+      "snippet": "#refusal(): AssetFailure | undefined {"
     },
     {
       "path": "apps/api/src/do/repo/release-assets.ts",
-      "snippet": "/**"
+      "snippet": "#end(row: UploadRow): boolean {"
     },
     {
       "path": "apps/api/src/do/repo/release-assets.ts",
-      "snippet": "/**"
+      "snippet": "async #letGo(row: UploadRow): Promise<void> {"
     },
     {
       "path": "apps/api/src/do/repo/release-assets.ts",
-      "snippet": "/** In a transaction: an object kept for 30 days from `now`, its bytes still in `asset_bytes`. */"
+      "snippet": "#retain(objectId: string, bytes: number, now: number): void {"
     },
     {
       "path": "apps/api/src/do/repo/release-assets.ts",
-      "snippet": "/**"
+      "snippet": "async #stateTotal(options: { mustFit: boolean }): Promise<StatementAnswer | \"failed\"> {"
     },
     {
       "path": "apps/api/src/do/repo/release-assets.ts",
-      "snippet": "/** Ends expired sessions and deleted releases' ones, frozen or not: the row first, then R2. */"
+      "snippet": "async #expire(): Promise<void> {"
     },
     {
       "path": "apps/api/src/do/repo/release-assets.ts",
-      "snippet": "/**"
+      "snippet": "async #clear(): Promise<void> {"
     },
     {
       "path": "apps/api/src/do/repo/release-assets.ts",
-      "snippet": "/** Purges up to a batch of due retained objects: R2 first, then the rows and the total. */"
+      "snippet": "async #purge(): Promise<void> {"
     },
     {
       "path": "apps/api/src/do/repo/release-assets.ts",
-      "snippet": "/**"
+      "snippet": "#dueClause(): string {"
     },
     {
       "path": "apps/api/src/do/repo/release-assets.ts",
-      "snippet": "/**"
+      "snippet": "#nextPurgeAt(): number | null {"
     },
     {
       "path": "apps/api/src/do/repo/release-assets.ts",
-      "snippet": "/**"
+      "snippet": "#nextRun(): number | null {"
     },
     {
       "path": "apps/api/src/do/repo/release-assets.ts",
-      "snippet": "/** In a transaction: a total is owed. */"
+      "snippet": "#bump(): void {"
     },
     {
       "path": "apps/api/src/do/repo/releases.ts",
-      "snippet": "/**"
+      "snippet": "#recheck(tag: string, prepared: PreparedTag | undefined): TagTarget | { code: ReleaseFailure } {"
     },
     {
       "path": "apps/api/src/do/repo/releases.ts",
-      "snippet": "/** Records with their tags' states: one read of a page's ref rows, no scan of the refs. */"
+      "snippet": "#records(rows: readonly Row[]): ReleaseRecord[] {"
     },
     {
       "path": "apps/api/src/do/repo/review-comments.ts",
-      "snippet": "/**"
+      "snippet": "#emit("
     },
     {
       "path": "apps/api/src/do/repo/reviews.ts",
-      "snippet": "/** The requests of principals, in the order requested, with why each was asked. */"
+      "snippet": "#requests(number: number): { reviewerId: string; reasons: number; requestId: number }[] {"
     },
     {
       "path": "apps/api/src/do/repo/reviews.ts",
-      "snippet": "/**"
+      "snippet": "#withdrawPrincipal(number: number, id: string, actor: RefActor): void {"
     },
     {
       "path": "apps/api/src/do/repo/reviews.ts",
-      "snippet": "/**"
+      "snippet": "#emit("
     },
     {
       "path": "apps/api/src/do/repo/reviews.ts",
-      "snippet": "/** In the transaction of a change of a review that can count: the merge's stamp changes. */"
+      "snippet": "#revised(number: number): void {"
     },
     {
       "path": "apps/api/src/do/repo/run-approvals.ts",
-      "snippet": "/** Supersedes the waiting rows `where` names; the run objects are told by the job. How many. */"
+      "snippet": "#supersede(where: string, ...bindings: unknown[]): number {"
     },
     {
       "path": "apps/api/src/do/repo/run-approvals.ts",
-      "snippet": "/**"
+      "snippet": "#told(pull: number, runId: string, actor: string | null): void {"
     },
     {
       "path": "apps/api/src/do/repo/run-approvals.ts",
-      "snippet": "/**"
+      "snippet": "async #tellDeferred(): Promise<\"done\" | \"later\"> {"
     },
     {
       "path": "apps/api/src/do/repo/run-history.ts",
-      "snippet": "/** The deployment's run retention in days now: it caps every run's own. */"
+      "snippet": "private readonly deploymentDays: () => number,"
     },
     {
       "path": "apps/api/src/do/repo/run-history.ts",
-      "snippet": "/**"
+      "snippet": "#expiry(): (row: RunRow) => boolean {"
     },
     {
       "path": "apps/api/src/do/repo/storage-charges.ts",
-      "snippet": "/**"
+      "snippet": "async #confirm(uploadId: string, bytes: number): Promise<boolean> {"
     },
     {
       "path": "apps/api/src/do/repo/team-requests.ts",
-      "snippet": "/** Whether a team request stands on any of the repository's pull requests. */"
+      "snippet": "#anyStanding(): boolean {"
     },
     {
       "path": "apps/api/src/do/repo/team-requests.ts",
-      "snippet": "/** The check still to do, under the ownership standing now; undefined for none. */"
+      "snippet": "#pending(): { row: EpochRow; gen: number } | undefined {"
     },
     {
       "path": "apps/api/src/do/repo/team-requests.ts",
-      "snippet": "/**"
+      "snippet": "#settleQuietly(number: number, requests: readonly TeamRequest[]): void {"
     },
     {
       "path": "apps/api/src/do/repo/team-requests.ts",
-      "snippet": "/**"
+      "snippet": "#settle("
     },
     {
       "path": "apps/api/src/do/repo/team-requests.ts",
-      "snippet": "/** A team request's webhook body: the pull request as it stands, and the team. */"
+      "snippet": "#captured(number: number, team: RequestedTeam) {"
     },
     {
       "path": "apps/api/src/do/repo/thread-preferences.ts",
-      "snippet": "/**"
+      "snippet": "#forget(conversation: string, kind: SubjectKind, limit: number): number {"
     },
     {
       "path": "apps/api/src/do/repo/thread-preferences.ts",
-      "snippet": "/** The conversation's principals of `state`, in the index's order, at most the cap and one. */"
+      "snippet": "#holders(conversation: string, state: ThreadState): string[] {"
     },
     {
       "path": "apps/api/src/do/repo/thread-preferences.ts",
-      "snippet": "/** The principal's next version of the kind: its command's revision. */"
+      "snippet": "#bump(principal: string, kind: SubjectKind): number {"
     },
     {
       "path": "apps/api/src/do/repo/thread-preferences.ts",
-      "snippet": "/** Each of `principals`' versions of the kind bumped once: their preferences changed. */"
+      "snippet": "#bumpAll(principals: readonly string[], kind: SubjectKind): void {"
     },
     {
       "path": "apps/api/src/do/run/artifacts.ts",
-      "snippet": "/** A directory grant is merged with the pool's row and spent in one step. */"
+      "snippet": "async #admit(pool: ArtifactPool, units: number, more = 0): Promise<Admission> {"
     },
     {
       "path": "apps/api/src/do/run/artifacts.ts",
-      "snippet": "/**"
+      "snippet": "#merge(pool: ArtifactPool, grant: ArtifactGrant): void {"
     },
     {
       "path": "apps/api/src/do/run/artifacts.ts",
-      "snippet": "/**"
+      "snippet": "#multipart("
     },
     {
       "path": "apps/api/src/do/run/artifacts.ts",
-      "snippet": "/**"
+      "snippet": "#assembling(id: number): { readonly row: ArtifactRow } | { readonly answer: AssemblyOutcome } {"
     },
     {
       "path": "apps/api/src/do/run/artifacts.ts",
-      "snippet": "/**"
+      "snippet": "#commitHash(id: number, digest: string | null, declaredHash: string | null): HashOutcome {"
     },
     {
       "path": "apps/api/src/do/run/artifacts.ts",
-      "snippet": "/**"
+      "snippet": "async #cleanup(id: number): Promise<boolean> {"
     },
     {
       "path": "apps/api/src/do/run/artifacts.ts",
-      "snippet": "/**"
+      "snippet": "async #sendSync(purge = false): Promise<boolean> {"
     },
     {
       "path": "apps/api/src/do/run/artifacts.ts",
-      "snippet": "/** `known`, found before an await, is checked again before its row is ended. */"
+      "snippet": "async #reclaimDead(known?: number): Promise<void> {"
     },
     {
       "path": "apps/api/src/do/run/dispatch.ts",
-      "snippet": "/**"
+      "snippet": "async #deliveryFailed("
     },
     {
       "path": "apps/api/src/do/run/dispatch.ts",
-      "snippet": "/**"
+      "snippet": "#notRecorded(wireId: number, ref: TaskRef): void {"
     },
     {
       "path": "apps/api/src/do/run/dispatch.ts",
-      "snippet": "/**"
+      "snippet": "#recover(job: Job, row: DeliveryFailureRow, offer: OfferRow | undefined): void {"
     },
     {
       "path": "apps/api/src/do/run/dispatch.ts",
-      "snippet": "/** Only once the assignment's own job token is revoked; the offer and its earlier tokens stand. */"
+      "snippet": "#tokenWithheld("
     },
     {
       "path": "apps/api/src/do/run/dispatch.ts",
-      "snippet": "/** Keeps the last offered token valid while the Worker searches for other work. */"
+      "snippet": "#tokensFull("
     },
     {
       "path": "apps/api/src/do/run/dispatch.ts",
-      "snippet": "/** A transfer under way refuses too: it begins before the owner changes. */"
+      "snippet": "async #notOwnedBy("
     },
     {
       "path": "apps/api/src/do/run/engine.ts",
-      "snippet": "/**"
+      "snippet": "#settleObsoleteChecks(n: number): void {"
     },
     {
       "path": "apps/api/src/do/run/logs.ts",
-      "snippet": "/** Tasks with a request in progress: another request for one is answered at once. */"
+      "snippet": "readonly #busy = new Set<number>();"
     },
     {
       "path": "apps/api/src/do/run/logs.ts",
-      "snippet": "/** When the oldest unacked row of each task was first seen; lost on a reset, which only restarts that clock. */"
+      "snippet": "readonly #firstSeen = new Map<number, number>();"
     },
     {
       "path": "apps/api/src/do/run/logs.ts",
-      "snippet": "/** Each task's mask matchers, kept between requests while its log is open. */"
+      "snippet": "readonly #matchers: MaskMatcherCaches;"
     },
     {
       "path": "apps/api/src/do/run/logs.ts",
-      "snippet": "/** The task's mask rows (of `kind` only, when given), in the order they were added. */"
+      "snippet": "#maskRows(task: number, kind?: MaskKind): MaskRow[] {"
     },
     {
       "path": "apps/api/src/do/run/logs.ts",
-      "snippet": "/** Appends a sealed mask row; call in a transaction. */"
+      "snippet": "#insertMask(task: number, kind: MaskKind, fromIndex: number, row: SealedMaskRow): void {"
     },
     {
       "path": "apps/api/src/do/run/logs.ts",
-      "snippet": "/** The run's id and trust, read alone; once per operation. */"
+      "snippet": "#readRun(): RunFacts | undefined {"
     },
     {
       "path": "apps/api/src/do/run/logs.ts",
-      "snippet": "/** `value` sealed for a new row of task `task` of run `runId` under the current master key; undefined without one. */"
+      "snippet": "async #seal("
     },
     {
       "path": "apps/api/src/do/run/logs.ts",
-      "snippet": "/** The rows' values, opened (a row with no key id is plain); undefined when one does not open. */"
+      "snippet": "async #open("
     },
     {
       "path": "apps/api/src/do/run/logs.ts",
-      "snippet": "/** Has the close job visit an ended, incomplete log once its late window ends. */"
+      "snippet": "#closeLater(task: number): void {"
     },
     {
       "path": "apps/api/src/do/run/logs.ts",
-      "snippet": "/**"
+      "snippet": "async #masks(runId: string, task: number): Promise<LogMask[] | undefined> {"
     },
     {
       "path": "apps/api/src/do/run/logs.ts",
-      "snippet": "/**"
+      "snippet": "async #settled("
     },
     {
       "path": "apps/api/src/do/run/logs.ts",
-      "snippet": "/**"
+      "snippet": "#keepMatchers("
     },
     {
       "path": "apps/api/src/do/run/logs.ts",
-      "snippet": "/**"
+      "snippet": "async #store("
     },
     {
       "path": "apps/api/src/do/run/logs.ts",
-      "snippet": "/** Deletes an object this request wrote and nothing names; best effort. */"
+      "snippet": "async #deleteOwn(wireId: number, ref: TaskRef, key: string): Promise<void> {"
     },
     {
       "path": "apps/api/src/do/run/logs.ts",
-      "snippet": "/** `runs/<run>/<attempt>/<job>/<task>/<start>-<end>-<write id>.ndjson`: a key no other flush uses. */"
+      "snippet": "#key(ref: LogRef, start: number, end: number): string {"
     },
     {
       "path": "apps/api/src/do/run/reservations.ts",
-      "snippet": "/** Wakes this instance took; a slice whose directory read began before one marks nothing ineligible. */"
+      "snippet": "#wakes = 0;"
     },
     {
       "path": "apps/api/src/do/run/reservations.ts",
-      "snippet": "/**"
+      "snippet": "#record(job: Job, row: ReservationRow, fn: () => void): boolean {"
     },
     {
       "path": "apps/api/src/do/run/reservations.ts",
-      "snippet": "/** `waiting_for` stays until the next reservation is reserved. */"
+      "snippet": "#nextSeq(row: ReservationRow): void {"
     },
     {
       "path": "apps/api/src/do/run/reservations.ts",
-      "snippet": "/**"
+      "snippet": "#expired(row: Fixed): void {"
     },
     {
       "path": "apps/api/src/do/run/reservations.ts",
-      "snippet": "/**"
+      "snippet": "#refuse(row: Fixed, why: WaitingFor, storeRetryAt: number): void {"
     },
     {
       "path": "apps/api/src/do/run/viewers.ts",
-      "snippet": "/** Per task, the latest request's rows known final, while a socket watches its job. */"
+      "snippet": "readonly #caches = new Map<number, Cache>();"
     },
     {
       "path": "apps/api/src/do/run/viewers.ts",
-      "snippet": "/** Sockets a page is sending to from storage: a publish leaves them to it. */"
+      "snippet": "readonly #locked = new Set<string>();"
     },
     {
       "path": "apps/api/src/do/run/viewers.ts",
-      "snippet": "/** Sockets this object closed (a closed socket may still be listed until its peer answers). */"
+      "snippet": "readonly #closed = new WeakSet<WebSocket>();"
     },
     {
       "path": "apps/api/src/do/run/viewers.ts",
-      "snippet": "/** Instance `instance`'s log as stored at `now` (nothing of a log never masked: never read). */"
+      "snippet": "#stored("
     },
     {
       "path": "apps/api/src/do/run/viewers.ts",
-      "snippet": "/**"
+      "snippet": "async #recheck(): Promise<boolean> {"
     },
     {
       "path": "apps/api/src/do/run/viewers.ts",
-      "snippet": "/**"
+      "snippet": "async #backfill(): Promise<boolean> {"
     },
     {
       "path": "apps/api/src/do/run/viewers.ts",
-      "snippet": "/** Whether `ws` can pay for reading a chunk of `bytes`; one that cannot is ended. */"
+      "snippet": "#affords(ws: WebSocket, bytes: number): boolean {"
     },
     {
       "path": "apps/api/src/do/run/viewers.ts",
-      "snippet": "/**"
+      "snippet": "#endForBudget(ws: WebSocket): void {"
     },
     {
       "path": "apps/api/src/do/run/viewers.ts",
-      "snippet": "/**"
+      "snippet": "#pump("
     },
     {
       "path": "apps/api/src/do/run/viewers.ts",
-      "snippet": "/**"
+      "snippet": "#endCaughtUp(jobId: number): boolean {"
     },
     {
       "path": "apps/api/src/do/user/feed.ts",
-      "snippet": "/**"
+      "snippet": "#applyOne(entry: FeedEntry, now: number): boolean {"
     },
     {
       "path": "apps/api/src/do/user/feed.ts",
-      "snippet": "/** Whether the cap evicted the entry's item at the entry's version or a newer one. */"
+      "snippet": "#evicted(entry: FeedEntry): boolean {"
     },
     {
       "path": "apps/api/src/do/user/feed.ts",
-      "snippet": "/** The cursor's snapshot, undefined when it is expired (see `read`). */"
+      "snippet": "#snapshot("
     },
     {
       "path": "apps/api/src/do/user/feed.ts",
-      "snippet": "/**"
+      "snippet": "#manyStreams(): boolean {"
     },
     {
       "path": "apps/api/src/do/user/feed.ts",
-      "snippet": "/**"
+      "snippet": "#behind(snapshot: SnapshotState, cutoff: number): StreamKey[] {"
     },
     {
       "path": "apps/api/src/do/user/feed.ts",
-      "snippet": "/** The stored low watermarks of the streams of `rows`. */"
+      "snippet": "#watermarks(rows: readonly Row[]): StreamPosition[] {"
     },
     {
       "path": "apps/api/src/do/user/feed.ts",
-      "snippet": "/**"
+      "snippet": "#floor(snapshot: SnapshotState, full: boolean, filter: FeedFilter): number | null {"
     },
     {
       "path": "apps/api/src/do/user/feed.ts",
-      "snippet": "/** The meta row; the epoch names the restore generation too, so a restore expires cursors. */"
+      "snippet": "#meta(): Meta {"
     },
     {
       "path": "apps/api/src/do/user/feed.ts",
-      "snippet": "/**"
+      "snippet": "#live(id: FeedItemId, now: number): Row | undefined {"
     },
     {
       "path": "apps/api/src/do/user/feed.ts",
-      "snippet": "/**"
+      "snippet": "#next(stream: StreamKey, now: number): { seq: number; orderAt: number } {"
     },
     {
       "path": "apps/api/src/do/user/feed.ts",
-      "snippet": "/** Counts shown items and tombstones into the stream. */"
+      "snippet": "#count(stream: StreamKey, items: number, tombstones: number): void {"
     },
     {
       "path": "apps/api/src/do/user/feed.ts",
-      "snippet": "/**"
+      "snippet": "#forgot(rows: readonly Deleted[], gone: boolean): number {"
     },
     {
       "path": "apps/api/src/do/user/feed.ts",
-      "snippet": "/**"
+      "snippet": "#cap(stream: StreamKey): void {"
     },
     {
       "path": "apps/api/src/do/user/inbox.ts",
-      "snippet": "/**"
+      "snippet": "#front(repoId: string, threadKey: string): Frontier | null {"
     },
     {
       "path": "apps/api/src/do/user/inbox.ts",
-      "snippet": "/** The event that last notified an evicted thread, while its fence lasts. */"
+      "snippet": "#fence(repoId: string, conversation: string): Frontier | null {"
     },
     {
       "path": "apps/api/src/do/user/inbox.ts",
-      "snippet": "/** Adds `by` to the thread counts of the streams of `rows` (one a row); an emptied one goes. */"
+      "snippet": "#count(rows: readonly { repo_id: string; subject: string }[], by: number): void {"
     },
     {
       "path": "apps/api/src/do/user/inbox.ts",
-      "snippet": "/** Deletes threads `where` says (bound `bindings`), uncounting them; how many. */"
+      "snippet": "#delete(where: string, ...bindings: SqlStorageValue[]): number {"
     },
     {
       "path": "apps/api/src/do/user/inbox.ts",
-      "snippet": "/**"
+      "snippet": "#cap(repoId: string, subject: string): void {"
     },
     {
       "path": "apps/api/src/do/user/live-budget.ts",
-      "snippet": "/** Whether a grant is under the current fence, after the watermark. */"
+      "snippet": "#fenced(stamp: Omit<LiveFundingStamp, \"validUntil\">): boolean {"
     },
     {
       "path": "apps/api/src/do/user/live-budget.ts",
-      "snippet": "/**"
+      "snippet": "#roomyDays(balance: \"control\" | \"mark\", plan: LiveEnvelope[\"plan\"], now: number): number[] {"
     },
     {
       "path": "apps/api/src/do/user/live-budget.ts",
-      "snippet": "/** Installs `grant`'s block into `balance`'s pool on `days` (each a day it is charged to). */"
+      "snippet": "#installOn(balance: \"control\" | \"mark\", grant: LiveEnvelope, days: readonly number[]): void {"
     },
     {
       "path": "apps/api/src/do/user/live-budget.ts",
-      "snippet": "/** Today's spendable balances of `kind`, oldest first, a pool's at most. */"
+      "snippet": "#spendable(kind: \"control\" | \"mark\", day: number, now: number) {"
     },
     {
       "path": "apps/api/src/do/user/turn-meter.ts",
-      "snippet": "/** What work paid for elsewhere used (a socket's end, on its terminal provision). */"
+      "snippet": "#paidElsewhere: TurnRows = NO_ROWS;"
     },
     {
       "path": "apps/api/src/feed/access.ts",
-      "snippet": "/** The reader's credential, as the directory's primary has it now (its principal, and a delegation's grant). */"
+      "snippet": "private readonly auth: Pick<TokenRecord, \"principalId\" | \"grantId\">,"
     },
     {
       "path": "apps/api/src/feed/access.ts",
-      "snippet": "/** The reader's ceilings, from the directory's primary, read once. */"
+      "snippet": "#ceilingsOf(): Promise<string[]> {"
     },
     {
       "path": "apps/api/src/feed/operations.ts",
-      "snippet": "/** Issue threads checked (`<repository>\\n<thread>`), and those found gone for good. */"
+      "snippet": "readonly #checkedThreads = new Set<string>();"
     },
     {
       "path": "apps/api/src/feed/operations.ts",
-      "snippet": "/** Threads found gone for good, with the repository's restore generation they were found in. */"
+      "snippet": "readonly #gone = new Map<string, number>();"
     },
     {
       "path": "apps/api/src/feed/operations.ts",
-      "snippet": "/** Repositories the feed's owner itself cannot read: gone, or its access says so, as of when. */"
+      "snippet": "readonly #lost = new Map<string, Extract<FeedViewDenial, { kind: \"lost\" }>[\"loss\"]>();"
     },
     {
       "path": "apps/api/src/feed/operations.ts",
-      "snippet": "/** The authoritative check, beside the repositories' own (see `decide`). */"
+      "snippet": "readonly #fresh: FreshAccess;"
     },
     {
       "path": "apps/api/src/feed/operations.ts",
-      "snippet": "/**"
+      "snippet": "readonly #pinned = new Map<string, { readonly accountId: string; readonly ownerGen: number }>();"
     },
     {
       "path": "apps/api/src/feed/operations.ts",
-      "snippet": "/** Repositories whose threads are asked about by conversation (an inbox's). */"
+      "snippet": "readonly #identify = new Set<string>();"
     },
     {
       "path": "apps/api/src/feed/operations.ts",
-      "snippet": "/**"
+      "snippet": "readonly #identities = new Map<"
     },
     {
       "path": "apps/api/src/feed/operations.ts",
-      "snippet": "/**"
+      "snippet": "async #checkThreads(threads: ReadonlyMap<string, ReadonlySet<string>>): Promise<void> {"
     },
     {
       "path": "apps/api/src/git/chunked/session.ts",
-      "snippet": "/** Completes the multipart upload and stores the body; a bad assembly ends the upload. */"
+      "snippet": "async #assemble(upload: UploadRecord): Promise<{ ok: true } | ChunkedFailure> {"
     },
     {
       "path": "apps/api/src/git/chunked/session.ts",
-      "snippet": "/** Aborts the recorded multipart upload; one R2 no longer knows counts as aborted. */"
+      "snippet": "async #abortMultipart(uploadId: string): Promise<void> {"
     },
     {
       "path": "apps/api/src/git/chunked/session.ts",
-      "snippet": "/** The upload if it is a chunked upload (never a plain push's). */"
+      "snippet": "#chunkedUpload(uploadId: string): UploadRecord | undefined {"
     },
     {
       "path": "apps/api/src/git/import/job.ts",
-      "snippet": "/** The object's key-value storage, for the import record. */"
+      "snippet": "private readonly kv: Pick<DurableObjectStorage, \"get\" | \"put\">,"
     },
     {
       "path": "apps/api/src/git/import/job.ts",
-      "snippet": "/** Read on each fetch, so tests can replace it. */"
+      "snippet": "private readonly network: () => ImportNetwork,"
     },
     {
       "path": "apps/api/src/git/import/job.ts",
-      "snippet": "/** The time the fetch's watch keeps; read on each fetch, so tests can replace it. */"
+      "snippet": "private readonly clock: () => WatchClock,"
     },
     {
       "path": "apps/api/src/git/import/job.ts",
-      "snippet": "/** A principal's role for a write, from the repository's ACL snapshot. */"
+      "snippet": "private readonly writerRole: (principalId: string) => Promise<RepoRole | null>,"
     },
     {
       "path": "apps/api/src/git/import/job.ts",
-      "snippet": "/** The repository's owner generation (bumped by a transfer); undefined without an identity. */"
+      "snippet": "private readonly ownerGen: () => number | undefined,"
     },
     {
       "path": "apps/api/src/git/import/job.ts",
-      "snippet": "/** The rulesets' refusal of the ref updates, before anything is fetched or stored. */"
+      "snippet": "private readonly precheck: ("
     },
     {
       "path": "apps/api/src/git/import/job.ts",
-      "snippet": "/** Fetches the source's pack into the upload; the record comes back `indexing` (or done). */"
+      "snippet": "async #fetch(record: ImportRecord): Promise<ImportRecord> {"
     },
     {
       "path": "apps/api/src/git/import/watch.ts",
-      "snippet": "/** Pack bytes handed to the sink. */"
+      "snippet": "#packBytes = 0;"
     },
     {
       "path": "apps/api/src/git/import/watch.ts",
-      "snippet": "/** When the source last sent anything. */"
+      "snippet": "#lastByteAt = 0;"
     },
     {
       "path": "apps/api/src/git/import/watch.ts",
-      "snippet": "/** Pack byte counts at each tick of the transfer, the oldest the last one at least a window back. */"
+      "snippet": "#samples: { readonly at: number; readonly bytes: number }[] = [];"
     },
     {
       "path": "apps/api/src/git/import/watch.ts",
-      "snippet": "/** The limit the source broke by `now`, as the end of the failure's message. */"
+      "snippet": "#brokenLimit(now: number): string | undefined {"
     },
     {
       "path": "apps/api/src/git/maintenance/gc-job.ts",
-      "snippet": "/**"
+      "snippet": "async #afterFailures(job: Job, cursor: GcCursor): Promise<SliceResult> {"
     },
     {
       "path": "apps/api/src/git/maintenance/gc-job.ts",
-      "snippet": "/** Whether every source can still be read (a source deleted under the run would make it fail). */"
+      "snippet": "#sourcesReadable(cursor: GcCursor): boolean {"
     },
     {
       "path": "apps/api/src/git/maintenance/gc-job.ts",
-      "snippet": "/** Starts the run again at once after a changed plan, keeping its count of failed restarts. */"
+      "snippet": "async #restart(cursor: GcCursor): Promise<SliceResult> {"
     },
     {
       "path": "apps/api/src/git/maintenance/repack-job.ts",
-      "snippet": "/** Starts the run again from nothing after a changed plan: its count of failed restarts kept. */"
+      "snippet": "async #abandon(cursor: Cursor, output: PackId | undefined): Promise<SliceResult> {"
     },
     {
       "path": "apps/api/src/git/maintenance/repack-job.ts",
-      "snippet": "/** Starts the run again from nothing after repeated failures: a failed attempt and a failed restart. */"
+      "snippet": "async #restartAfterFailures("
     },
     {
       "path": "apps/api/src/git/push/record.ts",
-      "snippet": "/** Largest cursor kept in its row (tests lower it). */"
+      "snippet": "private readonly inlineBytes = INLINE_CURSOR_BYTES,"
     },
     {
       "path": "apps/api/src/git/push/repo-push.ts",
-      "snippet": "/** The pack-count cap in force (read at each commit, so operators and tests can change it). */"
+      "snippet": "private readonly packCap: () => PackCapPolicy = () => PACK_CAP_DEFAULTS,"
     },
     {
       "path": "apps/api/src/git/push/repo-push.ts",
-      "snippet": "/** The object's long-lived in-memory pack block tier (thin bases and link checks read through it). */"
+      "snippet": "private readonly memoryBlocks: () => BlockCache = noBlockCache,"
     },
     {
       "path": "apps/api/src/git/push/repo-push.ts",
-      "snippet": "/**"
+      "snippet": "async #plan("
     },
     {
       "path": "apps/api/src/git/push/repo-push.ts",
-      "snippet": "/**"
+      "snippet": "async #indexPhase(uploadId: string): Promise<\"done\" | \"more\" | \"busy\"> {"
     },
     {
       "path": "apps/api/src/git/push/repo-push.ts",
-      "snippet": "/**"
+      "snippet": "#capGate(uploadId: string, merged: TailMergeOutcome[]): PushCapGate {"
     },
     {
       "path": "apps/api/src/git/push/repo-push.ts",
-      "snippet": "/** Aborts an upload that will not commit and deletes what it stored (the reaper retries what fails). */"
+      "snippet": "async #discard(uploadId: string): Promise<void> {"
     },
     {
       "path": "apps/api/src/git/push/repo-push.ts",
-      "snippet": "/** The stored body: one request body, or a chunked upload's or import's head and pack. */"
+      "snippet": "#body(uploadId: string, record: PushRecord): StoredBody {"
     },
     {
       "path": "apps/api/src/git/push/repo-push.ts",
-      "snippet": "/** The push's log line and counters (its events go through the outbox with each commit). */"
+      "snippet": "#report("
     },
     {
       "path": "apps/api/src/live/authorization.ts",
-      "snippet": "/** The attempt whose physical work is under way, if any. */"
+      "snippet": "#attempt: Attempt | null = null;"
     },
     {
       "path": "apps/api/src/mcp/listen.ts",
-      "snippet": "/** The latest frame heard, and the latest a hint the client took covered. */"
+      "snippet": "#heard = 0;"
     },
     {
       "path": "apps/api/src/mcp/listen.ts",
-      "snippet": "/** A renewal answered: a hint to read again, which nothing acknowledges (the object passes"
+      "snippet": "#refresh = false;"
     },
     {
       "path": "apps/api/src/mcp/listen.ts",
-      "snippet": "/** The socket was closed for a refusal: the stream ends with it, not its result. */"
+      "snippet": "#refusal: Refusal | null = null;"
     },
     {
       "path": "apps/api/src/mcp/listen.ts",
-      "snippet": "/** The socket's deadline on this bridge's clock (the object's may differ). */"
+      "snippet": "#deadline: number;"
     },
     {
       "path": "apps/api/src/mcp/listen.ts",
-      "snippet": "/** When the renewal waiting for its answer was first sent, and last sent. */"
+      "snippet": "#renewAskedAt: number | null = null;"
     },
     {
       "path": "apps/api/src/mcp/listen.ts",
-      "snippet": "/** Controls sent: in the socket's life, and their times within the last minute. */"
+      "snippet": "#controls = 0;"
     },
     {
       "path": "apps/api/src/mcp/listen.ts",
-      "snippet": "/**"
+      "snippet": "#next(): string | null {"
     },
     {
       "path": "apps/api/src/mcp/listen.ts",
-      "snippet": "/** The listen request's error for `refusal`: its problem, with the subscription's metadata. */"
+      "snippet": "#refused(refusal: Refusal): string {"
     },
     {
       "path": "apps/api/src/mcp/listen.ts",
-      "snippet": "/**"
+      "snippet": "#acknowledge(): void {"
     },
     {
       "path": "apps/api/src/mcp/listen.ts",
-      "snippet": "/** Whether a control may be sent now, keeping `minute` and `life` of the budgets; counts it. */"
+      "snippet": "#control(minute: number, life: number): boolean {"
     },
     {
       "path": "apps/api/src/mcp/listen.ts",
-      "snippet": "/** The stream ends (gracefully, after a pending hint); `closeSocket`: the bridge closes it. */"
+      "snippet": "#end(closeSocket: boolean): void {"
     },
     {
       "path": "apps/api/src/mcp/listen.ts",
-      "snippet": "/** The client is gone: nothing more is made, the socket closed. */"
+      "snippet": "#cancel(): void {"
     },
     {
       "path": "apps/api/src/mcp/listen.ts",
-      "snippet": "/** Done (ended and read, or cancelled): ticks stopped, the socket closed. */"
+      "snippet": "#release(): void {"
     },
     {
       "path": "apps/api/src/network/claim-releases.ts",
-      "snippet": "/** Tells the network of `releases`, one call per network; each answered is forgotten. */"
+      "snippet": "async #tell(releases: readonly Recorded[]): Promise<void> {"
     },
     {
       "path": "apps/api/src/network/detach.ts",
-      "snippet": "/** A detach's scratch is under the repository's network (the new one: no other detach begins meanwhile). */"
+      "snippet": "#run(runId: string): ScratchRun {"
     },
     {
       "path": "apps/api/src/network/detach.ts",
-      "snippet": "/**"
+      "snippet": "#newRound(cursor: DetachCursor): Promise<SliceResult> {"
     },
     {
       "path": "apps/api/src/network/detach.ts",
-      "snippet": "/** Roots kept only if a source holds them: the runs' commits and the reflog's ids. */"
+      "snippet": "#heldRoots(): Oid[] {"
     },
     {
       "path": "apps/api/src/network/detach.ts",
-      "snippet": "/**"
+      "snippet": "async #keep("
     },
     {
       "path": "apps/api/src/network/detach.ts",
-      "snippet": "/** Whether the refs moved or a pack of the mark was replaced: the swap starts another round. */"
+      "snippet": "#moved(cursor: DetachCursor): boolean {"
     },
     {
       "path": "apps/api/src/network/detach.ts",
-      "snippet": "/**"
+      "snippet": "async #verify(cursor: DetachCursor): Promise<SliceResult> {"
     },
     {
       "path": "apps/api/src/network/detach.ts",
-      "snippet": "/**"
+      "snippet": "async #prune(cursor: DetachCursor): Promise<SliceResult> {"
     },
     {
       "path": "apps/api/src/network/detach.ts",
-      "snippet": "/** An upload not yet committed whose packs are stored under the old network: wait for it to end. */"
+      "snippet": "#uploadInOldNetwork(cursor: DetachCursor): boolean {"
     },
     {
       "path": "apps/api/src/network/detach.ts",
-      "snippet": "/**"
+      "snippet": "#commit("
     },
     {
       "path": "apps/api/src/network/detach.ts",
-      "snippet": "/**"
+      "snippet": "async #unverifiedRunRoots("
     },
     {
       "path": "apps/api/src/network/pull-import.ts",
-      "snippet": "/** The staging keys of the queued imports. */"
+      "snippet": "#owned(): string[] {"
     },
     {
       "path": "apps/api/src/network/pull-import.ts",
-      "snippet": "/** Staged rows no queued import owns, old: an import replaced meanwhile, or an opening abandoned. */"
+      "snippet": "#reap(): void {"
     },
     {
       "path": "apps/api/src/network/pull-import.ts",
-      "snippet": "/** Stores the import's progress, if it is still the one `row` read; false when it was replaced. */"
+      "snippet": "#save("
     },
     {
       "path": "apps/api/src/network/pull-import.ts",
-      "snippet": "/** Whether the queued import is still the one `row` read. */"
+      "snippet": "#unchanged(row: ImportRow): boolean {"
     },
     {
       "path": "apps/api/src/network/pull-source.ts",
-      "snippet": "/**"
+      "snippet": "#ordered(version: number): number {"
     },
     {
       "path": "apps/api/src/read-model/executor.ts",
-      "snippet": "/** When (on this isolate's clock) the lease was taken or last renewed: its age decides renewal. */"
+      "snippet": "#leasedAt = 0;"
     },
     {
       "path": "apps/api/src/read-model/executor.ts",
-      "snippet": "/** The lease being taken or renewed: concurrent writes wait for the one. */"
+      "snippet": "#pending: Promise<ReadModelLease> | null = null;"
     },
     {
       "path": "apps/api/src/read-model/executor.ts",
-      "snippet": "/** Writes under way: a release waits for them before its lease goes. */"
+      "snippet": "readonly #writing = new Set<Promise<unknown>>();"
     },
     {
       "path": "apps/api/src/read-model/executor.ts",
-      "snippet": "/** The sequence of the observation last recorded. */"
+      "snippet": "#flushed = 0;"
     },
     {
       "path": "apps/api/src/read-model/executor.ts",
-      "snippet": "/** Each write under a lease of its own, released after it (work that writes rarely). */"
+      "snippet": "readonly #leasePerWrite: boolean;"
     },
     {
       "path": "apps/api/src/read-model/executor.ts",
-      "snippet": "/**"
+      "snippet": "readonly #renews: boolean;"
     },
     {
       "path": "apps/api/src/read-model/executor.ts",
-      "snippet": "/**"
+      "snippet": "async #take(): Promise<ReadModelLease> {"
     },
     {
       "path": "apps/api/src/read-model/executor.ts",
-      "snippet": "/** The lease, taken or renewed as needed (one at a time: concurrent writes share it). */"
+      "snippet": "async #current(): Promise<ReadModelLease> {"
     },
     {
       "path": "apps/api/src/runner/proto/wire.ts",
-      "snippet": "/** At most ten bytes, as the low and high 32 bits (unsigned). */"
+      "snippet": "private varint(): [number, number] {"
     },
     {
       "path": "apps/web/app/lib/blame-delivery.ts",
-      "snippet": "/**"
+      "snippet": "#walks(): boolean {"
     },
     {
       "path": "apps/web/app/lib/blame-delivery.ts",
-      "snippet": "/** One loop at a time: a resume or a shown tab while it runs is the same loop. */"
+      "snippet": "#run(): void {"
     },
     {
       "path": "apps/web/app/lib/blame-delivery.ts",
-      "snippet": "/** Takes an answer in; the seconds to wait before the next request, if it asks for any. */"
+      "snippet": "#take(body: BlameAnswer): number | undefined {"
     },
     {
       "path": "apps/web/app/lib/live-hub.ts",
-      "snippet": "/** When this tab was told live hints are off (beside the tab's storage, which may fail). */"
+      "snippet": "#offAt = 0;"
     },
     {
       "path": "apps/web/app/lib/live-hub.ts",
-      "snippet": "/** Refused for today: nothing starts until the \"resume\" timer clears it. */"
+      "snippet": "#pause: LiveBudgetPause | null = null;"
     },
     {
       "path": "apps/web/app/lib/live-hub.ts",
-      "snippet": "/** Hints held for a read: everything, or these streams (checked against the page read). */"
+      "snippet": "#pendingAll = false;"
     },
     {
       "path": "apps/web/app/lib/live-hub.ts",
-      "snippet": "/** Nothing starts until `pause` ends (a failure's retry neither), then only if wanted. */"
+      "snippet": "#pauseUntil(pause: LiveBudgetPause): void {"
     },
     {
       "path": "apps/web/app/lib/live.ts",
-      "snippet": "/** Connections in a row that failed, or closed before they were stable; of them, never opened. */"
+      "snippet": "#failures = 0;"
     },
     {
       "path": "apps/web/app/lib/live.ts",
-      "snippet": "/** This socket's: highest frame received and acknowledged, controls sent, when it opened. */"
+      "snippet": "#received = 0;"
     },
     {
       "path": "apps/web/app/lib/live.ts",
-      "snippet": "/** When each control of the last minute went, whatever socket took it. */"
+      "snippet": "#recent: number[] = [];"
     },
     {
       "path": "apps/web/app/lib/live.ts",
-      "snippet": "/** A refusal for now was told, and no socket has been steady since. */"
+      "snippet": "#temporary = false;"
     },
     {
       "path": "apps/web/app/lib/live.ts",
-      "snippet": "/** Connects again after a back-off growing with the failures in a row; past them, stops. */"
+      "snippet": "#retryLater(): void {"
     },
     {
       "path": "apps/web/app/lib/live.ts",
-      "snippet": "/** Stops until `retryAt`: no socket, control or reconnect before (the hub starts it again). */"
+      "snippet": "#pause(retryAt: number): void {"
     },
     {
       "path": "apps/web/app/lib/live.ts",
-      "snippet": "/** Acknowledges the highest frame received, when the allowance has room; else soon. */"
+      "snippet": "#ack(): void {"
     },
     {
       "path": "apps/web/app/lib/live.ts",
-      "snippet": "/**"
+      "snippet": "#control(reserve: number): boolean {"
     },
     {
       "path": "apps/web/app/lib/live.ts",
-      "snippet": "/** When the oldest control of the last minute leaves it. */"
+      "snippet": "#minuteLeft(): number {"
     },
     {
       "path": "apps/web/app/lib/scroll-target.ts",
-      "snippet": "/** While a held line is brought back: where the page is when only the target moved it. */"
+      "snippet": "#expectY: number | null = null;"
     },
     {
       "path": "packages/adapters-cloudflare/src/git/fetch-objects.ts",
-      "snippet": "/** Called when an object is begun (schedules its expiry). */"
+      "snippet": "private readonly onBegin: () => void = () => {},"
     },
     {
       "path": "packages/adapters-cloudflare/src/git/jobs.ts",
-      "snippet": "/** Arms the object's alarm (`ctx.storage.setAlarm`). */"
+      "snippet": "private readonly setAlarm: (at: number) => void,"
     },
     {
       "path": "packages/adapters-cloudflare/src/git/jobs.ts",
-      "snippet": "/** A value in [0, 1) (`Math.random`); one outside it retries at the back-off itself. */"
+      "snippet": "private readonly random: () => number = Math.random,"
     },
     {
       "path": "packages/adapters-cloudflare/src/git/jobs.ts",
-      "snippet": "/**"
+      "snippet": "private readonly durable: () => Promise<void> = async () => {},"
     },
     {
       "path": "packages/adapters-cloudflare/src/git/jobs.ts",
-      "snippet": "/** Whether the invocation has nearly spent its internal-call budget: no slice starts. */"
+      "snippet": "#callsSpent(): boolean {"
     },
     {
       "path": "packages/adapters-cloudflare/src/git/jobs.ts",
-      "snippet": "/** Whether the time (`deadline`) or the internal-call budget leaves no room for another slice. */"
+      "snippet": "#outOfBudget(deadline: number): boolean {"
     },
     {
       "path": "packages/adapters-cloudflare/src/git/jobs.ts",
-      "snippet": "/** Runs `claim`, giving `reservation` back if it throws. */"
+      "snippet": "#releasingOnThrow<T>(reservation: MemoryReservation | undefined, claim: () => T): T {"
     },
     {
       "path": "packages/adapters-cloudflare/src/git/jobs.ts",
-      "snippet": "/** The memory a slice of `handler` needs, reserved; \"short\" when the pool has no room. */"
+      "snippet": "#admit(handler: JobHandler, memory: DoMemoryBudget): MemoryReservation | undefined | \"short\" {"
     },
     {
       "path": "packages/adapters-cloudflare/src/git/jobs.ts",
-      "snippet": "/**"
+      "snippet": "async #runClaimed("
     },
     {
       "path": "packages/adapters-cloudflare/src/git/jobs.ts",
-      "snippet": "/**"
+      "snippet": "async #exhaust(job: Job, handler: JobHandler): Promise<Ran> {"
     },
     {
       "path": "packages/adapters-cloudflare/src/git/jobs.ts",
-      "snippet": "/** Ends the job failed under its claim, whatever was asked for while it ran. */"
+      "snippet": "#finishFailed(job: Job, error: string): boolean {"
     },
     {
       "path": "packages/adapters-cloudflare/src/git/jobs.ts",
-      "snippet": "/** The job's state as `runJob` reports it: `busy` while another run holds it. */"
+      "snippet": "#stateOf(jobId: string): RunJobState {"
     },
     {
       "path": "packages/adapters-cloudflare/src/git/jobs.ts",
-      "snippet": "/** Claims the job `jobId` if it is queued (at any time) or its runner's lease has expired. */"
+      "snippet": "#claim(jobId: string): Job | undefined {"
     },
     {
       "path": "packages/adapters-cloudflare/src/git/jobs.ts",
-      "snippet": "/**"
+      "snippet": "#take(raw: RawJob, now: number): Job {"
     },
     {
       "path": "packages/adapters-cloudflare/src/git/jobs.ts",
-      "snippet": "/** The next due job of `kinds` (queued and due, or running past its lease), not claimed. */"
+      "snippet": "#nextDue("
     },
     {
       "path": "packages/adapters-cloudflare/src/git/jobs.ts",
-      "snippet": "/** Claims the job `jobId` if it is still due (queued and due, or past its lease). */"
+      "snippet": "#claimDue(jobId: string): Job | undefined {"
     },
     {
       "path": "packages/adapters-cloudflare/src/git/jobs.ts",
-      "snippet": "/**"
+      "snippet": "#postpone(job: { job_id: string; state: string; claim: number }): void {"
     },
     {
       "path": "packages/adapters-cloudflare/src/git/jobs.ts",
-      "snippet": "/** Whether the queued job `jobId` is due only later (its slice asked for a delay). */"
+      "snippet": "#later(jobId: string): boolean {"
     },
     {
       "path": "packages/adapters-cloudflare/src/git/jobs.ts",
-      "snippet": "/**"
+      "snippet": "#update("
     },
     {
       "path": "packages/adapters-cloudflare/src/git/jobs.ts",
-      "snippet": "/**"
+      "snippet": "#finish(job: Job, state: \"done\" | \"failed\", error: LastError, attempts: number): boolean {"
     },
     {
       "path": "packages/adapters-cloudflare/src/git/pack-index-cache.ts",
-      "snippet": "/** Every pack held, loading or waiting, least recently used first. */"
+      "snippet": "readonly #entries = new Map<string, Entry>();"
     },
     {
       "path": "packages/adapters-cloudflare/src/git/pack-index-cache.ts",
-      "snippet": "/**"
+      "snippet": "#makeRoom(bytes: number): boolean {"
     },
     {
       "path": "packages/adapters-cloudflare/src/git/pack-retire.ts",
-      "snippet": "/** Retires the packs that are due, within the slice's budget: false when it ran out first. */"
+      "snippet": "async #retireDue(): Promise<boolean> {"
     },
     {
       "path": "packages/adapters-cloudflare/src/git/pack-retire.ts",
-      "snippet": "/**"
+      "snippet": "#condemnSuperseded(): void {"
     },
     {
       "path": "packages/adapters-cloudflare/src/git/pack-retire.ts",
-      "snippet": "/** A condemned borrowed pack: its claim is released (only with a network to release it to). */"
+      "snippet": "#nextBorrowed(skipped: ReadonlySet<string>): RawPack | undefined {"
     },
     {
       "path": "packages/adapters-cloudflare/src/git/pack-retire.ts",
-      "snippet": "/**"
+      "snippet": "async #retire(pack: RawPack): Promise<number> {"
     },
     {
       "path": "packages/adapters-cloudflare/src/git/pack-retire.ts",
-      "snippet": "/** Whether the network shares the pack, so its bytes are the network's to delete. */"
+      "snippet": "async #sharedPack(pack: RawPack, network: NetworkRetire): Promise<boolean> {"
     },
     {
       "path": "packages/adapters-cloudflare/src/git/pack-retire.ts",
-      "snippet": "/**"
+      "snippet": "#release(pack: RawPack, network: NetworkRetire): number {"
     },
     {
       "path": "packages/adapters-cloudflare/src/git/pack-retire.ts",
-      "snippet": "/**"
+      "snippet": "#deleteRow(packId: string, states: readonly string[], deleted?: () => void): number {"
     },
     {
       "path": "packages/adapters-cloudflare/src/git/pack-retire.ts",
-      "snippet": "/**"
+      "snippet": "#condemnIfUnleased(pack: RawPack): boolean {"
     },
     {
       "path": "packages/adapters-cloudflare/src/git/pack-retire.ts",
-      "snippet": "/** Schedules the next pass when the earliest remaining candidate comes due; done when none is left. */"
+      "snippet": "#nextPass(): SliceResult {"
     },
     {
       "path": "packages/adapters-cloudflare/src/git/reaper.ts",
-      "snippet": "/** An unexpired lease held by the upload or on its packs, or an index job still to run. */"
+      "snippet": "#inUse(uploadId: string, packs: readonly RawPack[]): boolean {"
     },
     {
       "path": "packages/adapters-cloudflare/src/git/reaper.ts",
-      "snippet": "/**"
+      "snippet": "async #abortMultipart(key: string, multipartId: string): Promise<boolean> {"
     },
     {
       "path": "packages/adapters-cloudflare/src/git/reaper.ts",
-      "snippet": "/** Deletes an upload's scratch objects within the budget. True when none are left. */"
+      "snippet": "async #deleteScratch(prefix: string, budget: SliceBudget): Promise<boolean> {"
     },
     {
       "path": "packages/adapters-cloudflare/src/git/reaper.ts",
-      "snippet": "/**"
+      "snippet": "#nextPass(): SliceResult {"
     },
     {
       "path": "packages/adapters-cloudflare/src/git/sqlite-ref-store.ts",
-      "snippet": "/**"
+      "snippet": "#derive("
     },
     {
       "path": "packages/adapters-cloudflare/src/git/sqlite-ref-store.ts",
-      "snippet": "/** Direct refs as the namespace check reads them (index lookups and range scans on the name). */"
+      "snippet": "#namespace(): RefNamespace {"
     },
     {
       "path": "packages/adapters-cloudflare/src/git/uploads.ts",
-      "snippet": "/** Called after each upload begins (the storage schedules the orphan reaper here). */"
+      "snippet": "private readonly onBegin: (upload: BegunUpload) => void = () => {},"
     },
     {
       "path": "packages/adapters-cloudflare/src/obs/invocation.ts",
-      "snippet": "/** Whether this is the platform invocation's own (not one measured inside another). */"
+      "snippet": "readonly #outermost: boolean;"
     },
     {
       "path": "packages/adapters-cloudflare/src/obs/invocation.ts",
-      "snippet": "/**"
+      "snippet": "#reportDropped(where: InvocationOptions[\"where\"], op: string): void {"
     },
     {
       "path": "packages/domain/src/ci/error-list.ts",
-      "snippet": "/** Sorted by position; equal positions in the order found. */"
+      "snippet": "readonly #errors: WorkflowError[] = [];"
     },
     {
       "path": "packages/domain/src/ci/expressions.ts",
-      "snippet": "/** The ancestors' results summed up once per evaluation, charged when first needed. */"
+      "snippet": "#summary: { readonly allSucceeded: boolean; readonly anyFailed: boolean } | undefined;"
     },
     {
       "path": "packages/domain/src/ci/expressions.ts",
-      "snippet": "/** `target.name` or `target[value]`; a projection maps over its items and drops misses. */"
+      "snippet": "#access("
     },
     {
       "path": "packages/domain/src/ci/expressions.ts",
-      "snippet": "/** The exact key if present, else the key equal ignoring case that sorts first by code point. */"
+      "snippet": "#property(object: ExprObject, name: string, at: number): ExprValue | undefined {"
     },
     {
       "path": "packages/domain/src/ci/expressions.ts",
-      "snippet": "/** `target.*`: an array's items, an object's values, a projection's collections flattened. */"
+      "snippet": "#star(target: Val, depth: number, at: number): Filtered {"
     },
     {
       "path": "packages/domain/src/ci/expressions.ts",
-      "snippet": "/** Sign of the ordering, or undefined when NaN is involved. */"
+      "snippet": "#order(left: ExprValue, right: ExprValue, at: number): number | undefined {"
     },
     {
       "path": "packages/domain/src/ci/expressions.ts",
-      "snippet": "/**"
+      "snippet": "#format(args: readonly ExprNode[], depth: number, at: number): string {"
     },
     {
       "path": "packages/domain/src/ci/expressions.ts",
-      "snippet": "/** `join`: items as strings with the separator, evaluated only once a second item needs it. */"
+      "snippet": "#join(args: readonly ExprNode[], depth: number, at: number): string {"
     },
     {
       "path": "packages/domain/src/ci/parse.ts",
-      "snippet": "/** Code points before each UTF-16 offset, built only for text with astral characters. */"
+      "snippet": "#codePoints: Uint32Array | undefined;"
     },
     {
       "path": "packages/domain/src/ci/parse.ts",
-      "snippet": "/** The nodes being read, outermost first: an alias to one of them is a cycle. */"
+      "snippet": "readonly #open = new Set<Node>();"
     },
     {
       "path": "packages/domain/src/export/id-map.ts",
-      "snippet": "/** `<injectivity scope>|<destination>` to the source key bound to it. */"
+      "snippet": "readonly #reverse = new Map<string, string>();"
     },
     {
       "path": "packages/domain/test/ci/runner-ack.property.test.ts",
-      "snippet": "/** An omission record, stored like a chunk: its own object, then the manifest and the ack by compare-and-set. */"
+      "snippet": "private omit("
     },
     {
       "path": "packages/git-core/src/diff/line-diff.ts",
-      "snippet": "/** Furthest x reached on each diagonal, forward and backward; reused across searches. */"
+      "snippet": "#forward: Int32Array = new Int32Array(0);"
     },
     {
       "path": "packages/git-core/src/diff/line-diff.ts",
-      "snippet": "/**"
+      "snippet": "#middleSnake("
     },
     {
       "path": "packages/git-core/src/graph/bitset.ts",
-      "snippet": "/** Clears the unused bits of the last word, so counts stay exact. */"
+      "snippet": "#clearTail(): void {"
     },
     {
       "path": "packages/git-core/src/graph/object-mark.ts",
-      "snippet": "/** Objects outside the sources already walked (\"descend\" only). */"
+      "snippet": "readonly #walkedOutside: OidTable;"
     },
     {
       "path": "packages/git-core/src/graph/oid-table.ts",
-      "snippet": "/** Index + 1 of the oid in each slot; 0 is empty. */"
+      "snippet": "#slots: Int32Array;"
     },
     {
       "path": "packages/git-core/src/graph/oid-table.ts",
-      "snippet": "/** The slot holding the oid at `offset`, or the empty slot where it would go. */"
+      "snippet": "#find(bytes: Uint8Array, offset: number): number {"
     },
     {
       "path": "packages/git-core/src/hash/sha1.ts",
-      "snippet": "/**"
+      "snippet": "#process(h: Uint32Array, data: Uint8Array, offset: number, collision: boolean): boolean {"
     },
     {
       "path": "packages/git-core/src/pack-write/compact.ts",
-      "snippet": "/** Index into the plan's output order of the next entry to look at. */"
+      "snippet": "#cursor = 0;"
     },
     {
       "path": "packages/git-core/src/pack-write/compact.ts",
-      "snippet": "/**"
+      "snippet": "async #refuseCutCopies(): Promise<void> {"
     },
     {
       "path": "packages/git-core/src/pack-write/compact.ts",
-      "snippet": "/** Entry `g`'s bytes and header, read from its source. */"
+      "snippet": "async #entry(g: number) {"
     },
     {
       "path": "packages/git-core/src/pack-write/compact.ts",
-      "snippet": "/**"
+      "snippet": "#ofsBase(s: number, baseOffset: number, before = this.#builder.count): DeltaBase | undefined {"
     },
     {
       "path": "packages/git-core/src/pack-write/compact.ts",
-      "snippet": "/** A REF_DELTA's base, kept as a REF_DELTA, or undefined to write the entry whole. */"
+      "snippet": "#refBase(oid: Uint8Array): DeltaBase | undefined {"
     },
     {
       "path": "packages/git-core/src/pack-write/compaction-plan.ts",
-      "snippet": "/**"
+      "snippet": "async #readHeaders(reader: WindowReader, links: Uint32Array): Promise<void> {"
     },
     {
       "path": "packages/git-core/src/pack-write/compaction-plan.ts",
-      "snippet": "/**"
+      "snippet": "#cut(links: Uint32Array): void {"
     },
     {
       "path": "packages/git-core/src/pack-write/compaction-plan.ts",
-      "snippet": "/** The written entry that written entry `g` is a delta of, or -1 when it is written whole. */"
+      "snippet": "#outputBase(g: number, links: Uint32Array): number {"
     },
     {
       "path": "packages/git-core/src/pack-write/pack-builder.ts",
-      "snippet": "/** Bytes flushed to the sink and the hasher. */"
+      "snippet": "#flushed: number;"
     },
     {
       "path": "packages/git-core/src/pack-write/pack-builder.ts",
-      "snippet": "/** What `copyEntry(entry, base)` writes at `offset`. */"
+      "snippet": "#encodeCopy("
     },
     {
       "path": "packages/git-core/src/pack-write/pack-builder.ts",
-      "snippet": "/**"
+      "snippet": "#checkRefBases(idx: PackIdx): Oid[] {"
     },
     {
       "path": "packages/git-core/src/pack-write/pack-builder.ts",
-      "snippet": "/**"
+      "snippet": "async #checkChains(): Promise<void> {"
     },
     {
       "path": "packages/git-core/src/pack/idx-range-read.ts",
-      "snippet": "/**"
+      "snippet": "async #positionsMany("
     },
     {
       "path": "packages/git-core/src/pack/idx-range-read.ts",
-      "snippet": "/** The 32-bit words at `positions` (ascending) of the table at `tableAt`, read in coalesced spans. */"
+      "snippet": "async #readWords("
     },
     {
       "path": "packages/git-core/src/pack/idx-range-read.ts",
-      "snippet": "/** The 64-bit offset a small offset with the flag refers to. */"
+      "snippet": "async #largeOffset(read: IdxRangeReader, position: number, small: number): Promise<number> {"
     },
     {
       "path": "packages/git-core/src/pack/resolve.ts",
-      "snippet": "/** OFS children of entry i: ofsChildren[ofsStart[i] .. ofsStart[i + 1]). */"
+      "snippet": "readonly #ofsStart: Uint32Array;"
     },
     {
       "path": "packages/git-core/src/pack/resolve.ts",
-      "snippet": "/** REF_DELTA entries sorted by base oid. */"
+      "snippet": "readonly #refOrder: Uint32Array;"
     },
     {
       "path": "packages/git-core/src/pack/resolve.ts",
-      "snippet": "/**"
+      "snippet": "readonly #refNext: Uint32Array;"
     },
     {
       "path": "packages/git-core/src/pack/resolve.ts",
-      "snippet": "/** The data of the frame at `index`, rebuilt from the nearest kept ancestor if it was dropped. */"
+      "snippet": "async #dataAt(index: number): Promise<Uint8Array> {"
     },
     {
       "path": "packages/git-core/src/pack/resolve.ts",
-      "snippet": "/**"
+      "snippet": "#evict(keep: number): void {"
     },
     {
       "path": "packages/git-core/src/pack/resolve.ts",
-      "snippet": "/** The range of `refOrder` whose base oid is `oid[at .. at + 20)`, by two binary searches. */"
+      "snippet": "#refRange(oid: Uint8Array, at: number): [number, number] {"
     },
     {
       "path": "packages/git-core/src/pack/resolve.ts",
-      "snippet": "/** First position whose base oid is not below (`after`: not at or below) `oid`. */"
+      "snippet": "#refBound(oid: Uint8Array, at: number, after: boolean, from = 0): number {"
     },
     {
       "path": "packages/git-core/src/protocol/pktline.ts",
-      "snippet": "/** The four length bytes, without consuming them (they may span chunks). */"
+      "snippet": "#peekHeader(): Uint8Array {"
     },
     {
       "path": "packages/git-core/src/reader/object-reader.ts",
-      "snippet": "/** By view index: the pack, then the other packs of its unit in view order. */"
+      "snippet": "readonly #unitOf: readonly (readonly number[])[];"
     },
     {
       "path": "packages/git-core/src/reader/object-reader.ts",
-      "snippet": "/** Where `prefetch` found objects, by hex oid (undefined: in no pack of the view). */"
+      "snippet": "readonly #located = new Map<string, Location | undefined>();"
     },
     {
       "path": "packages/git-core/src/reader/object-reader.ts",
-      "snippet": "/** Where other lookups found objects, by hex oid, oldest first; at most `RECENT_LOCATIONS`. */"
+      "snippet": "readonly #recent = new Map<string, Location | undefined>();"
     },
     {
       "path": "packages/git-core/src/reader/object-reader.ts",
-      "snippet": "/**"
+      "snippet": "readonly #recentInUnit = new Map<string, Location | undefined>();"
     },
     {
       "path": "packages/git-core/src/reader/object-reader.ts",
-      "snippet": "/** Bytes built so far (see `ReaderLimits.maxBuiltBytes`). */"
+      "snippet": "#built = 0;"
     },
     {
       "path": "packages/git-core/src/reader/object-reader.ts",
-      "snippet": "/**"
+      "snippet": "async #resolve("
     },
     {
       "path": "packages/git-core/src/reader/object-reader.ts",
-      "snippet": "/** Counts `bytes` built; past `maxBuiltBytes`, the read stops. */"
+      "snippet": "#spend(bytes: number): void {"
     },
     {
       "path": "packages/git-core/src/reader/object-reader.ts",
-      "snippet": "/** What a strict cache may keep: never a view that holds a larger buffer alive. */"
+      "snippet": "#cacheable(data: Uint8Array): Uint8Array {"
     },
     {
       "path": "packages/git-core/src/reader/object-reader.ts",
-      "snippet": "/** Where a delta's base is: in the same pack (OFS), or by oid (REF, see `#locate`). */"
+      "snippet": "async #baseOf(at: Location, header: EntryHeader, tryOnly = false): Promise<Location> {"
     },
     {
       "path": "packages/git-core/src/reader/object-reader.ts",
-      "snippet": "/**"
+      "snippet": "async #locate(oid: Uint8Array, prefer?: number, tryOnly = false): Promise<Location | undefined> {"
     },
     {
       "path": "packages/git-core/src/reader/object-reader.ts",
-      "snippet": "/** Bytes the caller may keep and change: a copy when the cache holds the same buffer. */"
+      "snippet": "#owned(at: Location, object: CachedObject): Uint8Array {"
     },
     {
       "path": "packages/git-core/src/receive-pack/closure.ts",
-      "snippet": "/** Trees to read: those found while searching, then those that were asked for. */"
+      "snippet": "readonly #stack: Oid[] = [];"
     },
     {
       "path": "packages/git-core/src/receive-pack/closure.ts",
-      "snippet": "/**"
+      "snippet": "readonly #commits = new OidTable(256);"
     },
     {
       "path": "packages/git-core/src/receive-pack/closure.ts",
-      "snippet": "/** Commits whose rows are still to be read for their trees and parents, oldest-found first. */"
+      "snippet": "#ancestors: Oid[] = [];"
     },
     {
       "path": "packages/git-core/src/receive-pack/closure.ts",
-      "snippet": "/** Ref tips: commits by their rows, other objects by reading them (tags peeled). */"
+      "snippet": "async #expandRefs(): Promise<void> {"
     },
     {
       "path": "packages/git-core/src/receive-pack/closure.ts",
-      "snippet": "/**"
+      "snippet": "async #expandAncestors(): Promise<boolean> {"
     },
     {
       "path": "packages/git-core/src/receive-pack/closure.ts",
-      "snippet": "/** A verified commit: its tree is searched, and its parents queued for the ancestor walk. */"
+      "snippet": "async #foundCommit(row: CommitGraphEntry): Promise<void> {"
     },
     {
       "path": "packages/git-core/src/receive-pack/closure.ts",
-      "snippet": "/** Every entry of a tree body, without copying names (the tree passed fsck when it was pushed). */"
+      "snippet": "async #scanTree(body: Uint8Array): Promise<void> {"
     },
     {
       "path": "packages/git-core/src/receive-pack/fsck.ts",
-      "snippet": "/** The per-entry name checks of `fsck_tree`. */"
+      "snippet": "#specialNames(entry: TreeEntry, add: (id: PushFsckId, message: string) => void): void {"
     },
     {
       "path": "packages/git-core/src/receive-pack/git-config.ts",
-      "snippet": "/** `get_next_char`: CRLF reads as LF, and the end of input reads as one LF. */"
+      "snippet": "#next(): number {"
     },
     {
       "path": "packages/git-core/src/receive-pack/git-config.ts",
-      "snippet": "/** `get_base_var`: `[section]`, `[section.sub]` or `[section \"sub\"]`. */"
+      "snippet": "#baseVar(): string | undefined {"
     },
     {
       "path": "packages/git-core/src/receive-pack/git-config.ts",
-      "snippet": "/** `get_value`: the rest of the key, then `= value` or nothing. */"
+      "snippet": "#value(start: string): boolean {"
     },
     {
       "path": "packages/git-core/src/receive-pack/git-config.ts",
-      "snippet": "/** `parse_value`: quotes, escapes, comments and trailing-space trimming. */"
+      "snippet": "#parseValue(): string | undefined {"
     },
     {
       "path": "packages/git-core/src/receive-pack/step-view.ts",
-      "snippet": "/** Per pack: lookup results by oid hex (undefined: not in that pack). */"
+      "snippet": "readonly #memo: Map<string, Found | Promise<Found>>[];"
     },
     {
       "path": "packages/git-core/src/receive-pack/step-view.ts",
-      "snippet": "/** Every `.idx` read of the step, counted by the indexes. */"
+      "snippet": "readonly #idxReads: IdxReadBudget = { reads: 0, maxReads: Number.POSITIVE_INFINITY };"
     },
     {
       "path": "packages/git-core/src/receive-pack/step-view.ts",
-      "snippet": "/**"
+      "snippet": "async #prefetch("
     },
     {
       "path": "packages/git-core/test/blame/fake-source.ts",
-      "snippet": "/** The commit's tree as git would write it, `f` included: its directories are trees too. */"
+      "snippet": "#buildTree(commit: FakeCommit): Oid {"
     }
   ]
 }

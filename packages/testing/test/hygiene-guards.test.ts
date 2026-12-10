@@ -419,8 +419,9 @@ const privateMemberDocblocks: Detector = ({ scan: { tokens, comments } }) => {
     let i = skipDecorators(tokens, cursor);
     while (tokens[i]?.kind === "ident" && MEMBER_MODIFIERS.has(tokens[i]?.value ?? "")) i++;
     if (isPunct(tokens[i], "*")) i++;
-    const privateKeyword = isIdent(tokens[i], "private") && tokens[i + 1]?.kind === "ident";
-    if (isPunct(tokens[i], "#") || privateKeyword) hits.push(comment.start);
+    const member = tokens[i];
+    const privateKeyword = isIdent(member, "private") && tokens[i + 1]?.kind === "ident";
+    if (member && (isPunct(member, "#") || privateKeyword)) hits.push(member.start);
   }
   return hits;
 };
@@ -596,7 +597,11 @@ interface BaselineEntry {
   readonly snippet: string;
 }
 
-function baselineEntries(files: readonly SourceFile[], guard: Guard): BaselineEntry[] {
+interface BaselineOccurrence extends BaselineEntry {
+  readonly line: number;
+}
+
+function baselineEntries(files: readonly SourceFile[], guard: Guard): BaselineOccurrence[] {
   const byPath = new Map(files.map((file) => [file.path, file.text]));
   return hitsOf(files, guard).map(({ path, offset }) => {
     const text = byPath.get(path) ?? "";
@@ -604,6 +609,7 @@ function baselineEntries(files: readonly SourceFile[], guard: Guard): BaselineEn
     const end = text.indexOf("\n", offset);
     return {
       path,
+      line: lineOf(text, offset),
       snippet: text
         .slice(start, end < 0 ? undefined : end)
         .trim()
@@ -614,7 +620,7 @@ function baselineEntries(files: readonly SourceFile[], guard: Guard): BaselineEn
 
 function baselineReport(
   expected: readonly BaselineEntry[],
-  actual: readonly BaselineEntry[],
+  actual: readonly BaselineOccurrence[],
 ): string[] {
   const remaining = [...expected];
   const added: string[] = [];
@@ -622,7 +628,7 @@ function baselineReport(
     const index = remaining.findIndex(
       ({ path, snippet }) => path === entry.path && snippet === entry.snippet,
     );
-    if (index < 0) added.push(`Added: ${entry.path}: ${entry.snippet}`);
+    if (index < 0) added.push(`Added: ${entry.path}:${entry.line}: ${entry.snippet}`);
     else remaining.splice(index, 1);
   }
   return [
@@ -634,7 +640,7 @@ function baselineReport(
 }
 
 describe("hygiene location baseline", () => {
-  const guard = BASELINED[0];
+  const guard = BASELINED.find(({ id }) => id === "Math.random in tests");
   if (guard === undefined) throw new Error("missing random guard");
   const original = fileOf("apps/api/test/original.test.ts", "const value = Math.random();");
   const baseline = baselineEntries([original], guard);
@@ -642,7 +648,7 @@ describe("hygiene location baseline", () => {
   it("rejects a swap and names the added location", () => {
     const replacement = fileOf("apps/api/test/replacement.test.ts", original.text);
     expect(baselineReport(baseline, baselineEntries([replacement], guard))).toEqual([
-      "Added: apps/api/test/replacement.test.ts: const value = Math.random();",
+      "Added: apps/api/test/replacement.test.ts:1: const value = Math.random();",
       "Removed: apps/api/test/original.test.ts: const value = Math.random();. Remove this baseline entry.",
     ]);
   });
@@ -658,17 +664,108 @@ describe("hygiene location baseline", () => {
   it("rejects another occurrence of the same matching line", () => {
     const duplicated = fileOf(original.path, `${original.text}\n${original.text}`);
     expect(baselineReport(baseline, baselineEntries([duplicated], guard))).toEqual([
-      "Added: apps/api/test/original.test.ts: const value = Math.random();",
+      "Added: apps/api/test/original.test.ts:2: const value = Math.random();",
     ]);
+  });
+
+  it("reports removing one of two identical matching lines", () => {
+    const duplicated = fileOf(original.path, `${original.text}\n${original.text}`);
+    expect(baselineReport(baselineEntries([duplicated], guard), baseline)).toEqual([
+      "Removed: apps/api/test/original.test.ts: const value = Math.random();. Remove this baseline entry.",
+    ]);
+  });
+});
+
+function isBaselineEntry(value: unknown): value is BaselineEntry {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "path" in value &&
+    typeof value.path === "string" &&
+    "snippet" in value &&
+    typeof value.snippet === "string"
+  );
+}
+
+function parseBaseline(value: unknown): Record<string, BaselineEntry[]> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error("hygiene-baseline.json must contain an object of guard entries");
+  }
+  return Object.fromEntries(
+    Object.entries(value).map(([id, entries]: [string, unknown]) => {
+      if (!Array.isArray(entries) || !entries.every(isBaselineEntry)) {
+        throw new Error(
+          `hygiene-baseline.json: ${id} must contain an array of string paths and snippets`,
+        );
+      }
+      return [id, entries] as const;
+    }),
+  );
+}
+
+describe("hygiene baseline validation", () => {
+  it("accepts arrays of paths and snippets", () => {
+    const baseline = { rule: [{ path: "probe.ts", snippet: "call();" }] };
+    expect(parseBaseline(baseline)).toEqual(baseline);
+  });
+
+  it.each(
+    [
+      null,
+      [],
+      { rule: null },
+      { rule: [{}] },
+      { rule: [null] },
+      { rule: [{ path: 1, snippet: "call();" }] },
+      { rule: [{ path: "probe.ts", snippet: false }] },
+    ].map((value) => [value] as const),
+  )("rejects malformed baseline data: %j", (value) => {
+    expect(() => parseBaseline(value)).toThrow("hygiene-baseline.json");
+  });
+});
+
+describe("private member baseline identities", () => {
+  const guard = BASELINED.find(({ id }) => id === "docblocks on #private or private members");
+  if (guard === undefined) throw new Error("missing private member guard");
+  const original = fileOf(
+    "packages/probe/src/probe.ts",
+    ["class Probe {", "/**", " * Kept.", " */", "#first() {}", "#second() {}", "}"].join("\n"),
+  );
+  const baseline = baselineEntries([original], guard);
+
+  it("rejects moving a multiline docblock between private members in one file", () => {
+    const moved = fileOf(
+      original.path,
+      ["class Probe {", "#first() {}", "/**", " * Kept.", " */", "#second() {}", "}"].join("\n"),
+    );
+    expect(baselineReport(baseline, baselineEntries([moved], guard))).toEqual([
+      "Added: packages/probe/src/probe.ts:6: #second() {}",
+      "Removed: packages/probe/src/probe.ts: #first() {}. Remove this baseline entry.",
+    ]);
+  });
+
+  it("keeps multiline identities through CRLF and unrelated lines above", () => {
+    const edited = fileOf(
+      original.path,
+      ["const unrelated = 1;", ...original.text.split("\n")].join("\r\n"),
+    );
+    const actual = baselineEntries([edited], guard);
+    expect(actual[0]?.line).toBe(6);
+    expect(baselineReport(baseline, actual)).toEqual([]);
   });
 });
 
 describe("repository hygiene guards", () => {
   let files: readonly SourceFile[] = [];
+  let baseline: Record<string, BaselineEntry[]> = {};
   // Parsing every source tree takes a few seconds alone and several times
   // that while every package's tests share CI's runner.
   beforeAll(() => {
     files = repositorySources();
+
+    baseline = parseBaseline(
+      JSON.parse(readFileSync(resolve(import.meta.dirname, "hygiene-baseline.json"), "utf8")),
+    );
   }, 120_000);
 
   it("scans the source trees", () => {
@@ -683,11 +780,11 @@ describe("repository hygiene guards", () => {
     expect(found, `${guard.id}. ${guard.fix}`).toEqual([]);
   });
 
-  it.each(BASELINED.map((guard) => [guard.id, guard] as const))("adds no new %s", (_, guard) => {
-    const baseline = JSON.parse(
-      readFileSync(resolve(import.meta.dirname, "hygiene-baseline.json"), "utf8"),
-    ) as Record<string, BaselineEntry[]>;
+  it("baselines exactly the configured guards", () => {
     expect(Object.keys(baseline).sort()).toEqual(BASELINED.map(({ id }) => id).sort());
+  });
+
+  it.each(BASELINED.map((guard) => [guard.id, guard] as const))("adds no new %s", (_, guard) => {
     expect(
       baselineReport(baseline[guard.id] ?? [], baselineEntries(files, guard)),
       `${guard.id}. ${guard.fix}`,
