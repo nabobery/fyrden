@@ -369,9 +369,11 @@ export const LIVE_PRICES: Partial<Record<LiveManifestUnit, LiveManifestEntry>> =
     },
   ),
   // Its object's rows measured after a UTC noon (a block granted then may run on the next day too;
-  // before noon a mark reads two fewer), its price debited from one balance, with its push window read.
+  // before noon a mark reads two fewer), with its push window read: its price debited from two
+  // balances behind two expired ones, or from one behind three, that no install has pruned yet
+  // (each read by the debit and again by the low-water check).
   mark: estimated(
-    { do_rows_read: 104, do_rows_written: 13 },
+    { do_rows_read: 111, do_rows_written: 14 },
     {
       validity: { maxMs: LIVE_BLOCK_MS, days: 2 },
       duration: "synchronous",
