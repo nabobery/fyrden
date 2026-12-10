@@ -330,6 +330,7 @@ async function runStep(
       if (frozen.ok) return "directory";
       if (frozen.code === "other_transfer")
         throw new Error("another transfer holds the repository");
+      if (frozen.code === "repo_exporting") throw new Error("an export holds the repository");
       return { cancelled: frozen.code };
     }
     case "directory":

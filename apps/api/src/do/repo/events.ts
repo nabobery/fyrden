@@ -217,6 +217,9 @@ export class RepoEvents {
    */
   onHeadMoved: (head: string, actor: RefActor) => void = () => {};
 
+  /** Why an export's fence refuses a ref change now, if it does (read in the commit's transaction). */
+  exportFence: () => string | undefined = () => undefined;
+
   /**
    * Text values already encoded and hashed in the change being made (equal
    * text in its events, such as an issue's body in each of its label
@@ -702,6 +705,8 @@ export class RepoEvents {
     const current = this.#meta();
     this.#assertWritable(current);
     if (!current) return;
+    const fenced = this.exportFence();
+    if (fenced) throw new Error(fenced);
     if (!this.#epochChecked)
       throw new Error("the repository's epoch must be checked before it commits");
     const refUpdates = context.request.refUpdates.filter(

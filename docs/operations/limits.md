@@ -866,6 +866,18 @@ with each one's settings pages (its owners').
 | The record | Written as each membership change is delivered to the directory: before its request answers, or within a minute when that fails. A removal takes it out before the membership ends, so a removal fails while the directory does not answer. Until an addition is recorded the organization is missing from the list, never the other way round |
 | The daily pass | Once a day the maintenance cron makes every organization's record equal to its members, 10 organizations a run (Proposed; 2,880 a day): the first pass after an upgrade records the organizations made before. It also repairs what a restore of the directory or of an organization left wrong. An organization that fails is logged (`memberships.reconcile`) and waits for the next pass. To start a pass now, delete the `membership_reconcile` row of the directory's `deployment_settings` |
 
+## Repository export holds (nothing exposes them yet)
+
+While an organization export captures a repository, the repository holds
+its refs and entities still with a write fence.
+
+| What | Value |
+|---|---|
+| Fence | One export at a time; up to 10 minutes a begin or renewal, at most 1 hour from its begin. Pushes, ref changes, file writes, merges, issue, pull request, comment, review, label, milestone, reaction and release changes, release asset uploads, deletions and purges, settings and imports are refused (409 `repo_exporting`, or "being exported" to git), and a transfer started meanwhile waits for the fence to end; reads, CI, webhooks, rulesets and maintenance (which moves no ref) go on. It lifts at its bound with nothing to run, or when the export is sealed or released (all Proposed) |
+| Seal | The export's cutoff: taken only while its fence stands; ends the fence. A repository deleted after its seal stays in that export |
+| Deletion and restore | A deletion's start, and a restore of the repository's object, cancel every export not yet sealed and end its fence; such an export is never published |
+| Kept | An export's record answers for it for 7 days (Proposed) |
+
 ## Repository transfer
 
 `POST /repos/{owner}/{repo}/transfer` moves a repository to the caller or to

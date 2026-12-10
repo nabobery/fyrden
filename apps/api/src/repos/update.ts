@@ -9,6 +9,7 @@ import {
   updateDirectorySettings,
 } from "./directory.js";
 import { repoOutput, starCounts, visibleParents } from "./output.js";
+import { repoExporting } from "./pulls.js";
 
 const branchNotFound = (branch: string) =>
   new OperationError(422, "branch_not_found", `The repository has no branch ${branch}.`);
@@ -91,6 +92,7 @@ export async function updateRepoOperation(
     },
   });
   if (!result.ok && result.code === "repo_transferring") throw transferring();
+  if (!result.ok && result.code === "repo_exporting") throw repoExporting();
   if (!result.ok && (result.code === "repo_deleted" || result.code === "access_lost"))
     throw new OperationError(
       404,

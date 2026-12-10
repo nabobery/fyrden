@@ -226,6 +226,15 @@ import {
   type RepoUpdate,
 } from "./repo/events.js";
 import { type ExportPage, type ExportPageRequest, readExportPage } from "./repo/export.js";
+import {
+  type BeginExportAnswer,
+  type ExportHold,
+  REPO_EXPORTING,
+  type ReleaseExportAnswer,
+  type RenewExportAnswer,
+  RepoExportHolds,
+  type SealExportAnswer,
+} from "./repo/export-holds.js";
 import { FEED_PAGE_GRACE_MS, type FeedPageAsk, type FeedPageRead, RepoFeed } from "./repo/feed.js";
 import { type FeedMember, type FeedViewAnswer, RepoFeedView } from "./repo/feed-view.js";
 import {
@@ -431,6 +440,8 @@ function assetRefusal(code: string): AssetFailure {
   switch (code) {
     case "repo_transferring":
       return { ok: false, status: 409, code, error: REPO_TRANSFERRING };
+    case "repo_exporting":
+      return { ok: false, status: 409, code, error: REPO_EXPORTING };
     case "forbidden":
       return { ok: false, status: 403, code, error: "Changing release assets takes write access." };
     default:
@@ -461,6 +472,9 @@ export class RepoDO extends MigratingDO {
 
   /** The repository's generation from a template, while it is pending. */
   readonly #generation: TemplateGeneration;
+
+  /** Its exports' write fences and asset holds. */
+  readonly exportHolds: RepoExportHolds;
 
   /** Changes only an administrator may make: settings, rulesets, webhooks. */
   readonly #admin: RepoAdministration;
@@ -652,9 +666,15 @@ export class RepoDO extends MigratingDO {
         // Older sessions ended, the restore fence's purges waited for, and the total told again.
         this.git.jobs.ensure("release_assets", RELEASE_ASSETS_JOB);
       },
-      // Even for a repository being deleted: its deletion settles uploads by this fence.
-      () => this.releaseAssets.restored(),
+      // Even for a repository being deleted: its deletion settles uploads by this fence, and no
+      // export it may have been taking from before the restore holds anything.
+      () => {
+        this.releaseAssets.restored();
+        this.exportHolds.cancelUnsealed("restored");
+      },
     );
+    this.exportHolds = new RepoExportHolds({ git: this.git, log: () => this.#log() });
+    this.events.exportFence = () => this.#exportFenced();
     this.watching = new RepoWatching({ git: this.git, epochGen: () => this.events.epochGen() });
     this.threads = new RepoThreadPreferences({
       git: this.git,
@@ -684,7 +704,7 @@ export class RepoDO extends MigratingDO {
       events: this.events,
       bucket: () => this.assetBucket,
       repoId: () => this.#repoId(),
-      writeRefusal: () => this.#writeRefusal(),
+      writeRefusal: () => this.#captureRefusal(),
       state: async (input) => {
         const account = this.events.account();
         if (!account) return "not_here";
@@ -860,7 +880,7 @@ export class RepoDO extends MigratingDO {
       policy: () => this.importPolicy,
       publish: (number, work, row) =>
         this.pulls.publishRevision(number, row, () => publishStaged(this.git, work.importId)),
-      writable: () => this.#writeRefusal() === undefined && this.events.canEmit(),
+      writable: () => this.#captureRefusal() === undefined && this.events.canEmit(),
       authorReads: async (row) => {
         const pull = this.pulls.get(row.number);
         return pull !== undefined && (await this.#headReadable(row.headRepoId, pull.authorRoot));
@@ -1070,6 +1090,7 @@ export class RepoDO extends MigratingDO {
       checkEpoch: () => this.checkEpoch(),
       closed: () => this.#closed,
       writeRefusal: () => this.#writeRefusal(),
+      exportFenced: () => this.#exportFenced(),
       armOutbox: () => this.#armOutbox(),
       ensureAuditArchive: () => this.#ensureAuditArchive(),
     });
@@ -1163,7 +1184,7 @@ export class RepoDO extends MigratingDO {
       authority: this.#authority,
       repoId: () => this.#repoId(),
       checkEpoch: () => this.checkEpoch(),
-      writeRefusal: () => this.#writeRefusal(),
+      writeRefusal: () => this.#captureRefusal(),
       writeDeps: () => this.#writeDeps(),
       committed: () => {
         this.#armOutbox();
@@ -1431,7 +1452,12 @@ export class RepoDO extends MigratingDO {
     | { ok: true; details: RepoDetails }
     | {
         ok: false;
-        code: "branch_not_found" | "repo_deleted" | "repo_transferring" | "access_lost";
+        code:
+          | "branch_not_found"
+          | "repo_deleted"
+          | "repo_transferring"
+          | "repo_exporting"
+          | "access_lost";
       }
   > {
     return this.#measured("updateSettings", () => this.#admin.updateSettings(input));
@@ -2377,8 +2403,8 @@ export class RepoDO extends MigratingDO {
   }): Promise<"closed" | "unchanged" | "refused" | "gone" | "retry"> {
     return this.#measured("closeFromReference", async () => {
       await this.checkEpoch();
-      const refused = this.#writeRefusal();
-      if (refused) return refused.code === "repo_transferring" ? "retry" : "gone";
+      const refused = this.#captureRefusal();
+      if (refused) return refused.status === 409 ? "retry" : "gone";
       if (!this.events.hasIdentity()) return "gone";
       const done = this.references.closeOutcome(input.effectId);
       if (done) return done;
@@ -2404,7 +2430,7 @@ export class RepoDO extends MigratingDO {
         { permission: "issues:write", minRole: "triage" },
       );
       await this.changeHooks.beforeChange?.("closeFromReference");
-      if (this.#writeRefusal()) return "retry";
+      if (this.#captureRefusal()) return "retry";
       const outcome = this.ctx.storage.transactionSync(() => {
         // Another delivery of the same effect may have finished meanwhile.
         const already = this.references.closeOutcome(input.effectId);
@@ -3199,7 +3225,7 @@ export class RepoDO extends MigratingDO {
           return answer;
         },
         async () => {
-          const refused = this.#writeRefusal();
+          const refused = this.#captureRefusal();
           if (refused) return { ok: false as const, ...refused };
           const early = this.releaseAssets.beginRefusal(input);
           if (early) return early;
@@ -3678,9 +3704,8 @@ export class RepoDO extends MigratingDO {
       const mentioned = await this.feed.prepare(texts);
       await this.changeHooks.beforeChange?.(method);
       const lastly = (last ? await last() : undefined) as L;
-      const refused = this.#writeRefusal();
-      if (refused)
-        return { ok: false as const, code: refused.code as "repo_not_found" | "repo_transferring" };
+      const refused = this.#captureRefusal();
+      if (refused) return { ok: false as const, code: refused.code as PullChangeRefusal };
       const role = this.#authority.roleNow(actor.principal, ceilings);
       if (role === null) return { ok: false as const, code: "access_lost" as const };
       const result = this.feed.within({ root, role, mentioned }, () =>
@@ -3711,7 +3736,8 @@ export class RepoDO extends MigratingDO {
           | "not_owner"
           | "no_identity"
           | "ended"
-          | "generating";
+          | "generating"
+          | "repo_exporting";
       }
   > {
     return this.#measured("freezeForTransfer", async () => {
@@ -3719,6 +3745,9 @@ export class RepoDO extends MigratingDO {
       // Not while its generation from a template may still finish or fail (and delete it).
       if (this.#generation.templateId() !== undefined && !this.events.isTransferring())
         return { ok: false as const, code: "generating" as const };
+      // Not while an export captures it: the transfer tries again once the fence ends.
+      if (this.#exportFenced() && !this.events.isTransferring())
+        return { ok: false as const, code: "repo_exporting" as const };
       const frozen = this.events.freezeForTransfer(transfer);
       if (frozen === "frozen" || frozen === "landed") return { ok: true as const };
       return {
@@ -3884,7 +3913,7 @@ export class RepoDO extends MigratingDO {
    * checked again at the commit point.
    */
   writeFiles(input: FileWriteInput): Promise<Browsed<FileWriteResult>> {
-    const refused = this.#writeRefusal();
+    const refused = this.#captureRefusal();
     if (refused) return Promise.resolve(fail(refused.status, refused.code, refused.error));
     return this.#measured("writeFiles", async () => {
       // Its commit needs the restore generation taken (a cold instance has not yet).
@@ -4168,7 +4197,8 @@ export class RepoDO extends MigratingDO {
       await this.acl.roleOf(principal, "write");
       return this.acl.allows(principal, "write") ? undefined : ACCESS_LOST;
     };
-    this.#pushes.frozen = () => this.events.frozen() ?? this.#generation.abandoned();
+    this.#pushes.frozen = () =>
+      this.events.frozen() ?? this.#exportFenced() ?? this.#generation.abandoned();
     this.#pushes.rules = this.#authority.pushRules();
     this.#pushes.storage = this.#storageCharges.quota();
     return this.#pushes;
@@ -4176,7 +4206,7 @@ export class RepoDO extends MigratingDO {
 
   /** Opens a push: the upload and its pack rows, before any byte is stored. Returns the body's R2 key. */
   beginPush(input: BeginPushInput): BeginPushResult {
-    const refused = this.#writeRefusal();
+    const refused = this.#captureRefusal();
     if (refused) return { ok: false, error: refused.error };
     const begun = this.#push().begin(input);
     return begun.ok && hasPrecheckRules(this.rulesetStore) ? { ...begun, precheck: true } : begun;
@@ -4246,7 +4276,7 @@ export class RepoDO extends MigratingDO {
         error: REPO_DELETED,
       });
     return this.#measured("beginChunked", async () => {
-      const closed = this.#writeRefusal();
+      const closed = this.#captureRefusal();
       if (closed) return { ok: false, ...closed } as const;
       // A session commits all its updates or none: one refused update refuses it.
       const refused = await this.#authority.precheckUpdates(
@@ -4347,15 +4377,12 @@ export class RepoDO extends MigratingDO {
   ): Promise<{ ok: true; record: ImportRecord } | { ok: false; code: string; error: string }> {
     if (this.#closed)
       return Promise.resolve({ ok: false, code: "repo_not_found", error: REPO_DELETED });
-    return this.#measured("beginImport", () =>
-      this.#writeRefusal()
-        ? {
-            ok: false as const,
-            code: this.#writeRefusal()?.code ?? "repo_not_found",
-            error: this.#writeRefusal()?.error ?? REPO_DELETED,
-          }
-        : this.#imports().begin(input),
-    );
+    return this.#measured("beginImport", () => {
+      const refused = this.#captureRefusal();
+      return refused
+        ? { ok: false as const, code: refused.code, error: refused.error }
+        : this.#imports().begin(input);
+    });
   }
 
   /**
@@ -5404,6 +5431,83 @@ export class RepoDO extends MigratingDO {
     );
   }
 
+  /**
+   * Starts export `exportId`: until it is sealed, released or cancelled, or
+   * `fenceMs` passes, no change to what it captures is taken (409
+   * `repo_exporting`); until it is released or cancelled, or `assetHoldMs`
+   * passes, no release asset's object is deleted. Each bound is capped
+   * (`EXPORT_HOLD_POLICY`). The same export again answers its hold as it
+   * stands. Refused for a repository being deleted, transferred or still
+   * generated, and while another export's fence stands.
+   */
+  beginExport(input: {
+    readonly exportId: string;
+    readonly fenceMs: number;
+    readonly assetHoldMs: number;
+  }): Promise<BeginExportAnswer> {
+    if (this.#gone()) return Promise.resolve({ ok: false, code: "repo_deleted" });
+    return this.#measured("beginExport", async () => {
+      await this.checkEpoch();
+      return this.exportHolds.begin(input, () => {
+        if (this.#gone() || this.events.isDeleted()) return "repo_deleted";
+        if (this.events.isTransferring()) return "repo_transferring";
+        if (this.#writeRefusal() || !this.events.hasIdentity()) return "repo_not_ready";
+        return undefined;
+      });
+    });
+  }
+
+  /**
+   * Extends a standing export's fence and asset hold (a bound left out is
+   * kept), never past the export's lifetime; refused once it is sealed,
+   * released, cancelled or its fence lapsed.
+   */
+  renewExport(input: {
+    readonly exportId: string;
+    readonly fenceMs?: number;
+    readonly assetHoldMs?: number;
+  }): Promise<RenewExportAnswer> {
+    if (this.#gone()) return Promise.resolve({ ok: false, code: "not_found" });
+    return this.#measured("renewExport", async () => {
+      await this.checkEpoch();
+      return this.exportHolds.renew(input);
+    });
+  }
+
+  /**
+   * The export's cutoff: sealed while its fence stands, the export may be
+   * published as captured, whatever happens to the repository after; the
+   * fence ends and the asset hold stays. `cancelled` (a deletion or a
+   * restore came first), `released` or `lapsed`: it must not be published.
+   */
+  sealExport(input: { readonly exportId: string }): Promise<SealExportAnswer> {
+    if (this.#gone()) return Promise.resolve({ ok: false, code: "not_found" });
+    return this.#measured("sealExport", async () => {
+      await this.checkEpoch();
+      // A deletion's start cancels every export not sealed in its own transaction: none is left
+      // to seal once the repository is being deleted.
+      return this.exportHolds.seal(input.exportId);
+    });
+  }
+
+  /** Ends the export's fence and asset hold, whatever state it is in (also while being deleted). */
+  releaseExport(input: { readonly exportId: string }): Promise<ReleaseExportAnswer> {
+    if (this.#gone()) return Promise.resolve({ ok: false, code: "not_found" });
+    return this.#measured("releaseExport", async () => {
+      await this.checkEpoch();
+      return this.exportHolds.release(input.exportId);
+    });
+  }
+
+  /** The export's hold as it stands; null for no such export (or once erased). */
+  exportHold(input: { readonly exportId: string }): Promise<ExportHold | null> {
+    if (this.#gone()) return Promise.resolve(null);
+    return this.#measured("exportHold", async () => {
+      await this.checkEpoch();
+      return this.exportHolds.get(input.exportId);
+    });
+  }
+
   /** The tombstone the deletion puts into the read model (null without an identity). */
   async deletionTombstone(): Promise<RepoExport | "not_frozen" | null> {
     // Erased (or being erased) here: nothing left to put in.
@@ -5428,7 +5532,11 @@ export class RepoDO extends MigratingDO {
     if (this.#closed) return Promise.resolve({ ready: true, events: 0, auditRows: 0 });
     return this.#measured("prepareDeletion", async () => {
       await this.checkEpoch();
-      this.events.markDeleted(actor);
+      // An export not sealed yet is cancelled as the deletion starts: nothing waits on it.
+      this.ctx.storage.transactionSync(() => {
+        this.events.markDeleted(actor);
+        if (this.events.isDeleted()) this.exportHolds.cancelUnsealed("deleted");
+      });
       this.#parkJobs();
       const deadline = this.git.context.now() + budgetMs;
       if (this.outbox.pending() > 0) {
@@ -5512,6 +5620,17 @@ export class RepoDO extends MigratingDO {
     if (this.#generation.templateId() !== undefined)
       return { status: 404, code: "repo_not_found", error: REPO_DELETED };
     return undefined;
+  }
+
+  #captureRefusal(): WriteRefusal | undefined {
+    const refused = this.#writeRefusal();
+    if (refused) return refused;
+    const fenced = this.#exportFenced();
+    return fenced ? { status: 409, code: "repo_exporting", error: fenced } : undefined;
+  }
+
+  #exportFenced(): string | undefined {
+    return this.exportHolds.fencing() ? REPO_EXPORTING : undefined;
   }
 
   /**
