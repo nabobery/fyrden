@@ -1,6 +1,7 @@
 import { createMetrics, measureInvocation } from "@fyrden/adapters-cloudflare/obs";
 import { rearmDeletions } from "./accounts/deletion-runner.js";
 import { app } from "./app-instance.js";
+import { BUDGETS_CRON, hasBudgets } from "./costs/budgets.js";
 import { DEPLOYMENT } from "./costs/payer.js";
 import { countedEnv } from "./counted-env.js";
 import { runEffectsCron } from "./cron/effects.js";
@@ -85,6 +86,13 @@ export default {
       return measureInvocation(metrics, { where: "worker", op: "cron effects" }, () =>
         runEffectsCron(env, { metrics }),
       );
+    }
+    if (controller.cron === BUDGETS_CRON) {
+      if (!hasBudgets(env)) return;
+      return measureInvocation(metrics, { where: "worker", op: "cron budgets" }, async () => {
+        metrics.count("do.request", { class: "MaintenanceDO", method: "checkBudgets" });
+        await env.MAINTENANCE.getByName(MAINTENANCE_OBJECT).checkBudgets(controller.scheduledTime);
+      });
     }
     // The rest in the maintenance object: a Free cron trigger's 10 ms of CPU is too little.
     await measureInvocation(metrics, { where: "worker", op: "cron" }, async () => {

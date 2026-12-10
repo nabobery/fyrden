@@ -97,7 +97,7 @@ Two consequences an operator must know:
 | `RunDO`, one per CI run | Attempts, jobs, their checks, log and artifact records | No generation of its own. It records the repository's generation, and when its repository answers with a higher one it sends its checks again. A restore of the run object itself goes unseen. **Not built yet** | Nothing |
 | `ConcurrencyDO`, one per repository | CI concurrency groups: which runs hold or wait for them | Kept outside the repository's restore history on purpose: restoring the repository does not move it. A restore of it goes unseen | Nothing |
 | `DeletionDO`, one per user deletion | Only its alarm. The job's state is in the directory | Nothing to restore | Nothing needed |
-| `MaintenanceDO`, one | Nothing. It runs the five-minute maintenance | Nothing to restore | Nothing needed |
+| `MaintenanceDO`, one | Each budget scope's last cost alert (month, threshold, budget). It runs the five-minute maintenance and the hourly budget check | Nothing to restore. Older or lost state only lets a threshold already alerted this month alert once more | Nothing needed |
 
 ## The directory is never restored with an object
 

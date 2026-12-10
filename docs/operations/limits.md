@@ -353,6 +353,12 @@ that invocation, so Fyrden's long work is sliced and saves its place:
   ([platform limit](https://developers.cloudflare.com/workers/platform/limits/#cpu-time)),
   and the run took 14 to 80 ms (measured on Free, 2026-10-22). A run asked
   for while one is under way joins it.
+- The hourly cost budget check (`1 * * * *`) runs in the same object, and
+  only when a budget is set: one Analytics SQL query a check. It is the fourth of the 5 cron triggers Workers Free
+  allows an account (verified:
+  [limits](https://developers.cloudflare.com/workers/platform/limits/#account-plan-limits),
+  read 2026-12-11), so a Free account can run one other cron-using Worker
+  beside Fyrden.
 
 Not measured yet: the CPU needed to parse the largest packs, as the first
 parsing pass of one pack runs in one invocation.
@@ -1471,6 +1477,7 @@ and the default applies.
 | `FYRDEN_PLAN` | unset (Free) | | `paid` selects Paid serving; anything else is Free. `fyrden deploy --plan` sets it |
 | `FYRDEN_INTERNAL_CALLS` | 1,000 | 1,000 | Paid only (ignored on Free): calls to D1, R2, Durable Objects and queues one invocation may make, up to 10,000,000. `fyrden deploy --plan paid --internal-calls` sets it (see Subrequest budgets) |
 | `FYRDEN_DISCRETIONARY_DAILY` | Free: a fifth of each daily limit; Paid: uncapped | | The daily allowance of watched activity, `resource=n,…` (see Discretionary work). `fyrden deploy --discretionary` sets it |
+| `FYRDEN_COST_BUDGET_USD`, `FYRDEN_ACCOUNT_COST_BUDGET_USD` | unset (none) | | Monthly cost budgets in US dollars, the deployment's and each account's, that the hourly check alerts at 50, 80 and 100% of (see [Budget alerts](monitoring.md#budget-alerts)). Unlike the variables above, each is a decimal amount (up to 12 places), and only `fyrden deploy --cost-budget` and `--account-cost-budget` set them: a value in `apps/api/wrangler.jsonc` is dropped at deploy. An amount not above zero, or a value that is not a string, is ignored with a warning |
 | `FYRDEN_EMAIL_PROVIDER`, `FYRDEN_EMAIL_FROM` | unset | | The email provider (`resend`) and the address mail is sent from, with the secret `RESEND_API_KEY`; all three or none (see Email). `fyrden deploy --email resend --email-from ADDRESS --email-secrets-file PATH` sets them (the file a JSON object `{ "RESEND_API_KEY": "re_…" }`); passed on every deploy, as `--discretionary` is |
 | `FYRDEN_EMAIL_SENDING` | unset (off) | | `on` lets the deployment send email with its provider, given also the secret `RESEND_WEBHOOK_SECRET` and usable limits (see Email). `fyrden deploy … --email-sending on` sets it |
 | `FYRDEN_EMAIL_DAILY_LIMIT`, `FYRDEN_EMAIL_MONTHLY_LIMIT` | 100, 3,000 | 0 | Messages the provider is given a UTC day and a UTC month; a daily limit of 0 turns email off. `--email-daily-limit`, `--email-monthly-limit` |

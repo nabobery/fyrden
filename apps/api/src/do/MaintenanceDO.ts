@@ -1,6 +1,13 @@
 import { DurableObject } from "cloudflare:workers";
-import { countedD1, createMetrics, measureInvocation } from "@fyrden/adapters-cloudflare/obs";
+import {
+  countedD1,
+  createLogger,
+  createMetrics,
+  measureInvocation,
+} from "@fyrden/adapters-cloudflare/obs";
+import { checkBudgets } from "../costs/budgets.js";
 import { DEPLOYMENT } from "../costs/payer.js";
+import type { UsageSql } from "../costs/usage.js";
 import { runMaintenance } from "../cron/maintenance.js";
 import { recheckSuppressions } from "../email/suppressions.js";
 import { DEFAULT_ORG_SHARD } from "../events/read-model.js";
@@ -11,10 +18,11 @@ import { runSearchPurges } from "../search/recovery.js";
 import { REPAIR_POLICY, runSearchRepairs } from "../search/repairs.js";
 
 /**
- * Runs the five-minute maintenance (`runMaintenance`) for the cron trigger,
- * which on Workers Free gets 10 ms of CPU where a Durable Object's request
- * gets 30 s. One object (`MAINTENANCE_OBJECT`), holding nothing; a run
- * asked for while one is under way joins it.
+ * Runs the five-minute maintenance (`runMaintenance`) and the hourly budget
+ * check for the cron triggers, which on Workers Free get 10 ms of CPU where a
+ * Durable Object's request gets 30 s. One object (`MAINTENANCE_OBJECT`),
+ * holding each budget scope's last cost alert. A maintenance run asked for
+ * while one is under way joins it; budget checks run one after another.
  */
 export class MaintenanceDO extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
@@ -26,6 +34,8 @@ export class MaintenanceDO extends DurableObject<Env> {
   #repairing: Promise<void> | null = null;
   #rechecking: Promise<void> | null = null;
   #sweeping: Promise<void> | null = null;
+  #budgetChecks: Promise<unknown> = Promise.resolve();
+  usageSql: UsageSql = this.env.ANALYTICS_SQL;
   /** The read model recovery's steps, one after another. */
   #recovering: Promise<unknown> = Promise.resolve();
 
@@ -105,6 +115,31 @@ export class MaintenanceDO extends DurableObject<Env> {
       this.#sweeping = null;
     });
     return this.#sweeping;
+  }
+
+  /**
+   * Checks the month's estimated cost against the deployment's budgets
+   * (`checkBudgets`) as of `now`, the cron trigger's scheduled time.
+   */
+  checkBudgets(now: number): Promise<void> {
+    const check = this.#budgetChecks.then(() => {
+      const metrics = createMetrics(this.env.METRICS, { payer: () => DEPLOYMENT });
+      return measureInvocation(
+        metrics,
+        { where: "do", op: "checkBudgets", doClass: "MaintenanceDO" },
+        () =>
+          checkBudgets({
+            sql: this.usageSql,
+            storage: this.ctx.storage,
+            env: this.env,
+            log: createLogger({ do: "MaintenanceDO" }),
+            metrics,
+            now,
+          }),
+      );
+    });
+    this.#budgetChecks = check.catch(() => {});
+    return check;
   }
 
   run(): Promise<void> {
