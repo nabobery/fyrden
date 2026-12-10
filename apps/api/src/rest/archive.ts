@@ -1,3 +1,4 @@
+import { currentInvocation } from "@fyrden/adapters-cloudflare/obs";
 import type { Hono } from "hono";
 import type { ArchiveFormat } from "../do/repo/archive.js";
 import { notModified } from "../http/cache.js";
@@ -46,24 +47,24 @@ export function mountArchives(app: Hono<{ Bindings: Env; Variables: AuthVariable
         // The client has it already: no segment is read.
         const unchanged = notModified(c.req.raw, etag, caching);
         if (unchanged) return unchanged;
-        let next = 0;
         const bucket = c.env.GIT;
-        const body = new ReadableStream<Uint8Array>({
-          async pull(controller) {
-            const key = status.keys[next++];
-            if (key === undefined) {
-              controller.close();
-              return;
+        const { readable: body, writable } = new IdentityTransformStream();
+        const release = currentInvocation()?.hold();
+        c.executionCtx.waitUntil(
+          (async () => {
+            try {
+              for (const key of status.keys) {
+                ctx.metrics.count("r2.class_b", { bucket: "fyrden-git", op: "get_archive" });
+                const object = await bucket.get(key);
+                if (!object) throw new Error(`archive segment ${key} is missing`);
+                await object.body.pipeTo(writable, { preventClose: true });
+              }
+              await writable.close();
+            } catch (error) {
+              await writable.abort(error).catch(() => {});
             }
-            ctx.metrics.count("r2.class_b", { bucket: "fyrden-git", op: "get_archive" });
-            const object = await bucket.get(key);
-            if (!object) {
-              controller.error(new Error(`archive segment ${key} is missing`));
-              return;
-            }
-            controller.enqueue(new Uint8Array(await object.arrayBuffer()));
-          },
-        });
+          })().finally(release),
+        );
         const filename = `${prefix}-${status.commit.slice(0, 7)}.${ext}`;
         return new Response(body, {
           headers: {
