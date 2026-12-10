@@ -419,8 +419,9 @@ const privateMemberDocblocks: Detector = ({ scan: { tokens, comments } }) => {
     let i = skipDecorators(tokens, cursor);
     while (tokens[i]?.kind === "ident" && MEMBER_MODIFIERS.has(tokens[i]?.value ?? "")) i++;
     if (isPunct(tokens[i], "*")) i++;
-    const privateKeyword = isIdent(tokens[i], "private") && tokens[i + 1]?.kind === "ident";
-    if (isPunct(tokens[i], "#") || privateKeyword) hits.push(comment.start);
+    const member = tokens[i];
+    const privateKeyword = isIdent(member, "private") && tokens[i + 1]?.kind === "ident";
+    if (member && (isPunct(member, "#") || privateKeyword)) hits.push(member.start);
   }
   return hits;
 };
@@ -446,12 +447,11 @@ const STRICT_ZERO: readonly Guard[] = [
   },
 ];
 
-const CEILINGS: readonly (Guard & { readonly ceiling: number })[] = [
+const BASELINED: readonly Guard[] = [
   {
     id: "Math.random in tests",
     applies: (path) => isTestFile(path) && path !== "packages/git-core/fuzz/run.fuzz.ts",
     detect: memberCalls("Math", "random"),
-    ceiling: 1,
     fix: "Draw values from uniqueId() or a seeded generator so a failure replays (docs/testing.md, Flake triage).",
   },
   {
@@ -462,49 +462,42 @@ const CEILINGS: readonly (Guard & { readonly ceiling: number })[] = [
       memberCalls("vi", "waitUntil"),
       memberCalls("expect", "poll"),
     ),
-    ceiling: 2,
     fix: "Wait on an explicit signal (a hook, a returned value, a round trip), not timed polling (AGENTS.md rule 7).",
   },
   {
     id: "Date.now() - elapsed-time arithmetic in tests",
     applies: isTestFile,
     detect: dateNowElapsed,
-    ceiling: 60,
     fix: "Assert the work done (rows, commits walked, steps), never elapsed time (AGENTS.md rule 7).",
   },
   {
     id: "fixed fast-check seeds in tests",
     applies: isTestFile,
     detect: fixedFastCheckSeeds,
-    ceiling: 4,
     fix: "Pass `seed: propertySeed(<fixed>)` from the package's test/setup/fast-check-seed.ts, so the nightly FYRDEN_FC_SEED reaches the property (docs/testing.md).",
   },
   {
     id: "page.unroute in tools/ci/e2e",
     applies: (path) => path.startsWith("tools/ci/e2e/"),
     detect: memberCalls(null, "unroute"),
-    ceiling: 17,
     fix: "Route through `route` in tools/ci/e2e/web-stack.ts, which keeps a pass-through route on the page, so taking a helper's route off never leaves a held request with none (#103, docs/testing.md).",
   },
   {
     id: "string-eval setTimeout in tools/ci/e2e",
     applies: (path) => path.startsWith("tools/ci/e2e/"),
     detect: stringEvalSetTimeout,
-    ceiling: 0,
     fix: "Pass a function, not a string; drive page timers with Playwright's clock (docs/testing.md).",
   },
   {
     id: "expect imported from @playwright/test in tools/ci/e2e",
     applies: (path) => path.startsWith("tools/ci/e2e/"),
     detect: playwrightExpectImports,
-    ceiling: 1,
     fix: "Assert on pages with `see` from tools/ci/e2e/web-stack.ts (20 s) instead of Playwright's expect and its 5 s default (docs/testing.md, Flake triage).",
   },
   {
     id: 'page.getByRole("status") without a name in tools/ci/e2e',
     applies: (path) => path.startsWith("tools/ci/e2e/"),
     detect: pageStatusRoleWithoutName,
-    ceiling: 27,
     fix: 'Scope the status to its form or region (form.getByRole("status")), or label the region and match it by name, so another live region on the page cannot answer.',
   },
   {
@@ -512,35 +505,30 @@ const CEILINGS: readonly (Guard & { readonly ceiling: number })[] = [
     applies: (path) =>
       path.startsWith("apps/api/test/") && !path.startsWith("apps/api/test/helpers/"),
     detect: rawSqlExecAssignment,
-    ceiling: 13,
     fix: "Move the SQL interception into a helper under apps/api/test/helpers/ that restores it in a finally.",
   },
   {
     id: "temporary wrangler.*.jsonc written under apps/ or packages/",
     applies: anyFile,
     detect: inTreeWranglerConfig,
-    ceiling: 0,
     fix: "Write a generated Wrangler config to a temporary directory, not the source tree a parallel run reads.",
   },
   {
     id: "timers in tools/loadtest/test",
     applies: (path) => path.startsWith("tools/loadtest/test/"),
     detect: timers,
-    ceiling: 0,
     fix: "Wait on an explicit signal; tools/loadtest/test is outside Biome's timer rule, so this guard stands in (AGENTS.md rule 7).",
   },
   {
     id: "dashed or ruled section banners in comments",
     applies: anyFile,
     detect: sectionBanners,
-    ceiling: 0,
     fix: "Split the file or name the functions instead of drawing a banner (AGENTS.md rule 11).",
   },
   {
     id: "docblocks on #private or private members",
     applies: anyFile,
     detect: privateMemberDocblocks,
-    ceiling: 651,
     fix: "Name the private helper precisely and drop its docblock; keep only a contract other modules rely on (AGENTS.md rule 11).",
   },
 ];
@@ -604,12 +592,180 @@ function fileOf(path: string, text: string): SourceFile {
   return sourceFile(parsed);
 }
 
+interface BaselineEntry {
+  readonly path: string;
+  readonly snippet: string;
+}
+
+interface BaselineOccurrence extends BaselineEntry {
+  readonly line: number;
+}
+
+function baselineEntries(files: readonly SourceFile[], guard: Guard): BaselineOccurrence[] {
+  const byPath = new Map(files.map((file) => [file.path, file.text]));
+  return hitsOf(files, guard).map(({ path, offset }) => {
+    const text = byPath.get(path) ?? "";
+    const start = text.lastIndexOf("\n", offset - 1) + 1;
+    const end = text.indexOf("\n", offset);
+    return {
+      path,
+      line: lineOf(text, offset),
+      snippet: text
+        .slice(start, end < 0 ? undefined : end)
+        .trim()
+        .replace(/\s+/g, " "),
+    };
+  });
+}
+
+function baselineReport(
+  expected: readonly BaselineEntry[],
+  actual: readonly BaselineOccurrence[],
+): string[] {
+  const remaining = [...expected];
+  const added: string[] = [];
+  for (const entry of actual) {
+    const index = remaining.findIndex(
+      ({ path, snippet }) => path === entry.path && snippet === entry.snippet,
+    );
+    if (index < 0) added.push(`Added: ${entry.path}:${entry.line}: ${entry.snippet}`);
+    else remaining.splice(index, 1);
+  }
+  return [
+    ...added,
+    ...remaining.map(
+      ({ path, snippet }) => `Removed: ${path}: ${snippet}. Remove this baseline entry.`,
+    ),
+  ];
+}
+
+describe("hygiene location baseline", () => {
+  const guard = BASELINED.find(({ id }) => id === "Math.random in tests");
+  if (guard === undefined) throw new Error("missing random guard");
+  const original = fileOf("apps/api/test/original.test.ts", "const value = Math.random();");
+  const baseline = baselineEntries([original], guard);
+
+  it("rejects a swap and names the added location", () => {
+    const replacement = fileOf("apps/api/test/replacement.test.ts", original.text);
+    expect(baselineReport(baseline, baselineEntries([replacement], guard))).toEqual([
+      "Added: apps/api/test/replacement.test.ts:1: const value = Math.random();",
+      "Removed: apps/api/test/original.test.ts: const value = Math.random();. Remove this baseline entry.",
+    ]);
+  });
+
+  it("allows unrelated lines above a match and whitespace changes", () => {
+    const edited = fileOf(
+      original.path,
+      "const unrelated = 1;\n\n  const value = Math.random();  ",
+    );
+    expect(baselineReport(baseline, baselineEntries([edited], guard))).toEqual([]);
+  });
+
+  it("rejects another occurrence of the same matching line", () => {
+    const duplicated = fileOf(original.path, `${original.text}\n${original.text}`);
+    expect(baselineReport(baseline, baselineEntries([duplicated], guard))).toEqual([
+      "Added: apps/api/test/original.test.ts:2: const value = Math.random();",
+    ]);
+  });
+
+  it("reports removing one of two identical matching lines", () => {
+    const duplicated = fileOf(original.path, `${original.text}\n${original.text}`);
+    expect(baselineReport(baselineEntries([duplicated], guard), baseline)).toEqual([
+      "Removed: apps/api/test/original.test.ts: const value = Math.random();. Remove this baseline entry.",
+    ]);
+  });
+});
+
+function isBaselineEntry(value: unknown): value is BaselineEntry {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "path" in value &&
+    typeof value.path === "string" &&
+    "snippet" in value &&
+    typeof value.snippet === "string"
+  );
+}
+
+function parseBaseline(value: unknown): Record<string, BaselineEntry[]> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error("hygiene-baseline.json must contain an object of guard entries");
+  }
+  return Object.fromEntries(
+    Object.entries(value).map(([id, entries]: [string, unknown]) => {
+      if (!Array.isArray(entries) || !entries.every(isBaselineEntry)) {
+        throw new Error(
+          `hygiene-baseline.json: ${id} must contain an array of string paths and snippets`,
+        );
+      }
+      return [id, entries] as const;
+    }),
+  );
+}
+
+describe("hygiene baseline validation", () => {
+  it("accepts arrays of paths and snippets", () => {
+    const baseline = { rule: [{ path: "probe.ts", snippet: "call();" }] };
+    expect(parseBaseline(baseline)).toEqual(baseline);
+  });
+
+  it.each(
+    [
+      null,
+      [],
+      { rule: null },
+      { rule: [{}] },
+      { rule: [null] },
+      { rule: [{ path: 1, snippet: "call();" }] },
+      { rule: [{ path: "probe.ts", snippet: false }] },
+    ].map((value) => [value] as const),
+  )("rejects malformed baseline data: %j", (value) => {
+    expect(() => parseBaseline(value)).toThrow("hygiene-baseline.json");
+  });
+});
+
+describe("private member baseline identities", () => {
+  const guard = BASELINED.find(({ id }) => id === "docblocks on #private or private members");
+  if (guard === undefined) throw new Error("missing private member guard");
+  const original = fileOf(
+    "packages/probe/src/probe.ts",
+    ["class Probe {", "/**", " * Kept.", " */", "#first() {}", "#second() {}", "}"].join("\n"),
+  );
+  const baseline = baselineEntries([original], guard);
+
+  it("rejects moving a multiline docblock between private members in one file", () => {
+    const moved = fileOf(
+      original.path,
+      ["class Probe {", "#first() {}", "/**", " * Kept.", " */", "#second() {}", "}"].join("\n"),
+    );
+    expect(baselineReport(baseline, baselineEntries([moved], guard))).toEqual([
+      "Added: packages/probe/src/probe.ts:6: #second() {}",
+      "Removed: packages/probe/src/probe.ts: #first() {}. Remove this baseline entry.",
+    ]);
+  });
+
+  it("keeps multiline identities through CRLF and unrelated lines above", () => {
+    const edited = fileOf(
+      original.path,
+      ["const unrelated = 1;", ...original.text.split("\n")].join("\r\n"),
+    );
+    const actual = baselineEntries([edited], guard);
+    expect(actual[0]?.line).toBe(6);
+    expect(baselineReport(baseline, actual)).toEqual([]);
+  });
+});
+
 describe("repository hygiene guards", () => {
   let files: readonly SourceFile[] = [];
+  let baseline: Record<string, BaselineEntry[]> = {};
   // Parsing every source tree takes a few seconds alone and several times
   // that while every package's tests share CI's runner.
   beforeAll(() => {
     files = repositorySources();
+
+    baseline = parseBaseline(
+      JSON.parse(readFileSync(resolve(import.meta.dirname, "hygiene-baseline.json"), "utf8")),
+    );
   }, 120_000);
 
   it("scans the source trees", () => {
@@ -624,14 +780,15 @@ describe("repository hygiene guards", () => {
     expect(found, `${guard.id}. ${guard.fix}`).toEqual([]);
   });
 
-  it.each(CEILINGS.map((guard) => [guard.id, guard] as const))("adds no new %s", (_, guard) => {
-    const found = report(files, hitsOf(files, guard));
+  it("baselines exactly the configured guards", () => {
+    expect(Object.keys(baseline).sort()).toEqual(BASELINED.map(({ id }) => id).sort());
+  });
+
+  it.each(BASELINED.map((guard) => [guard.id, guard] as const))("adds no new %s", (_, guard) => {
     expect(
-      found.length,
-      found.length > guard.ceiling
-        ? `${guard.id}: ${found.length} found, at most ${guard.ceiling} allowed. ${guard.fix}\n${found.join("\n")}`
-        : `${guard.id}: ${found.length} found, below the ceiling of ${guard.ceiling}. Lower the ceiling to ${found.length} so the removed occurrence cannot come back.`,
-    ).toBe(guard.ceiling);
+      baselineReport(baseline[guard.id] ?? [], baselineEntries(files, guard)),
+      `${guard.id}. ${guard.fix}`,
+    ).toEqual([]);
   });
 
   it("declares every scanned tree in the test and coverage Turbo inputs, excluding only generated output", () => {

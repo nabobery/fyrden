@@ -202,15 +202,23 @@ Traps already proven here:
   appears twice. Wait for `.file-view[data-drawn="file"]` or
   `.file-view[data-drawn="text"]` before matching text (#223).
 
-`packages/testing/test/hygiene-guards.test.ts` caps some of these at their
-count on `main`: `Math.random`, timed polling, `Date.now() - x` (not
+`packages/testing/test/hygiene-guards.test.ts` baselines existing locations
+of these idioms: `Math.random`, timed polling, `Date.now() - x` (not
 `x - Date.now()`) and a literal seed passed to an `fc.*` call in tests;
 `.unroute`, string-eval `setTimeout`, Playwright's own `expect` and
 `page.getByRole("status")` without a name in the end-to-end suite; and a few
-comment rules from `AGENTS.md`. Each cap equals the current count: a change
-that removes one must lower the cap in the same change, and none may add one. The other traps above (RPC shadowing, a Durable Object's own
-promise, fake timers, the file view's hand-off) are not checked
-automatically.
+comment rules from `AGENTS.md`.
+
+`packages/testing/test/hygiene-baseline.json` identifies each occurrence by
+repository-relative path and matching line with normalized whitespace.
+Private docblocks use the member's line. Duplicate entries track repeated
+occurrences. Remove an entry when its occurrence goes away; update its path
+or snippet when adjusting an existing occurrence. New occurrences fail even
+when another is removed. Line numbers appear only in added-hit diagnostics,
+so unrelated edits above an occurrence do not change its identity.
+
+The other traps above (RPC shadowing, a Durable Object's own promise, fake
+timers, the file view's hand-off) are not checked automatically.
 
 ## Coverage and mutation testing
 

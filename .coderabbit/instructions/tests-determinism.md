@@ -44,4 +44,4 @@ without `shouldAdvanceTime` after opening a live socket, taking a page's last
 route off while a request is held (#103; `page.unrouteAll` on a page routed
 through `web-stack.ts`'s `route` too), and matching file text before
 `.file-view[data-drawn]` settles (#223). A new occurrence of an idiom that
-`packages/testing/test/hygiene-guards.test.ts` caps needs a reason.
+`packages/testing/test/hygiene-guards.test.ts` baselines needs a reason.

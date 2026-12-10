@@ -1,0 +1,3128 @@
+{
+  "Math.random in tests": [
+    {
+      "path": "apps/api/test/helpers/runs.ts",
+      "snippet": "export async function withJitter(runId: string, random: () => number = Math.random): Promise<void> {"
+    }
+  ],
+  "vi.waitFor / vi.waitUntil / expect.poll in tests": [
+    {
+      "path": "tools/ci/e2e/inbox-ui.test.ts",
+      "snippet": ".poll("
+    },
+    {
+      "path": "tools/ci/e2e/pull-requests-ui.test.ts",
+      "snippet": ".poll("
+    }
+  ],
+  "Date.now() - elapsed-time arithmetic in tests": [
+    {
+      "path": "apps/api/test/acl.snapshots.test.ts",
+      "snippet": "state.storage.sql.exec(\"UPDATE acl_snapshot SET pulled_at = ?\", Date.now() - ageMs);"
+    },
+    {
+      "path": "apps/api/test/check-runs.operations.test.ts",
+      "snippet": "Date.now() - 91 * 86_400_000,"
+    },
+    {
+      "path": "apps/api/test/discretionary.test.ts",
+      "snippet": "const t0 = Date.now() - DISCRETIONARY_WINDOW_MS - 1_000;"
+    },
+    {
+      "path": "apps/api/test/email-notifications.test.ts",
+      "snippet": "await feedOf(owner).applyFeed([marked(owner, { occurredAt: Date.now() - 25 * 60 * 60_000 })]);"
+    },
+    {
+      "path": "apps/api/test/email-notifications.test.ts",
+      "snippet": "const late = marked(owner, { occurredAt: Date.now() - (24 * 60 - 1) * 60_000 });"
+    },
+    {
+      "path": "apps/api/test/email-suppressions.test.ts",
+      "snippet": "const a = { id: sid(), email, created_at: at(Date.now() - 60_000) };"
+    },
+    {
+      "path": "apps/api/test/email-suppressions.test.ts",
+      "snippet": "const a = { id: sid(), email, created_at: at(Date.now() - 120_000) };"
+    },
+    {
+      "path": "apps/api/test/email-suppressions.test.ts",
+      "snippet": "const b = { id: sid(), email, created_at: at(Date.now() - 60_000) };"
+    },
+    {
+      "path": "apps/api/test/email-suppressions.test.ts",
+      "snippet": "const time = at(Date.now() - 1000);"
+    },
+    {
+      "path": "apps/api/test/email-suppressions.test.ts",
+      "snippet": "const time = at(Date.now() - 1000);"
+    },
+    {
+      "path": "apps/api/test/events.consumer.test.ts",
+      "snippet": "[{ waitingSince: Date.now() - UNLISTED_GRACE_MS - 1, envelope: body }],"
+    },
+    {
+      "path": "apps/api/test/expiry.test.ts",
+      "snippet": "for (const bad of [0, -1, Date.now() - 1, Date.now() + MAX_REPO_TTL_MS + HOUR])"
+    },
+    {
+      "path": "apps/api/test/expiry.test.ts",
+      "snippet": "api(\"PATCH\", path, owner.token, { name: renamed, expires_at: Date.now() - 1 }),"
+    },
+    {
+      "path": "apps/api/test/expiry.test.ts",
+      "snippet": ".bind(Date.now() - 1, soon.id)"
+    },
+    {
+      "path": "apps/api/test/expiry.test.ts",
+      "snippet": ".bind(Date.now() - 1, repo.id)"
+    },
+    {
+      "path": "apps/api/test/feed.streams.test.ts",
+      "snippet": "const t0 = Date.now() - 60_000;"
+    },
+    {
+      "path": "apps/api/test/feed.streams.test.ts",
+      "snippet": "const t0 = Date.now() - 60_000;"
+    },
+    {
+      "path": "apps/api/test/feed.streams.test.ts",
+      "snippet": "const t0 = Date.now() - 60_000;"
+    },
+    {
+      "path": "apps/api/test/healthz.test.ts",
+      "snippet": ".bind(id, Date.now() - EFFECTS_OVERDUE_MS - 60_000)"
+    },
+    {
+      "path": "apps/api/test/healthz.test.ts",
+      "snippet": ".bind(id, Date.now() - 60_000)"
+    },
+    {
+      "path": "apps/api/test/healthz.test.ts",
+      "snippet": ".bind(invalidated, old, Date.now(), Date.now() - EFFECTS_FAILED_MS - 60_000)"
+    },
+    {
+      "path": "apps/api/test/hold-alarms.test.ts",
+      "snippet": "const ahead = Date.now() - vi.getRealSystemTime();"
+    },
+    {
+      "path": "apps/api/test/idempotency.test.ts",
+      "snippet": "await row(stale, \"running\", Date.now() - IDEMPOTENCY_POLICY.runningMaxMs - 1);"
+    },
+    {
+      "path": "apps/api/test/inbox.test.ts",
+      "snippet": "const t0 = Date.now() - 1_000;"
+    },
+    {
+      "path": "apps/api/test/live.recovery.test.ts",
+      "snippet": "const from = Date.now() - 60_000;"
+    },
+    {
+      "path": "apps/api/test/live.recovery.test.ts",
+      "snippet": "const recently = () => Date.now() - 5_000;"
+    },
+    {
+      "path": "apps/api/test/live.recovery.test.ts",
+      "snippet": "const now = Date.now() - 60_000;"
+    },
+    {
+      "path": "apps/api/test/live.scheduling.test.ts",
+      "snippet": "const from = Date.now() - 60_000;"
+    },
+    {
+      "path": "apps/api/test/live.test.ts",
+      "snippet": "Date.now() - 2 * 60_000,"
+    },
+    {
+      "path": "apps/api/test/live.test.ts",
+      "snippet": "Date.now() - LIVE_POLICY.slowMs - 1,"
+    },
+    {
+      "path": "apps/api/test/live.test.ts",
+      "snippet": "Date.now() - 2 * 60_000,"
+    },
+    {
+      "path": "apps/api/test/live.test.ts",
+      "snippet": "Date.now() - 2 * 60_000,"
+    },
+    {
+      "path": "apps/api/test/live.turn.test.ts",
+      "snippet": "const from = Date.now() - 5_000;"
+    },
+    {
+      "path": "apps/api/test/network.fork.test.ts",
+      "snippet": "const wall = Date.now() - started;"
+    },
+    {
+      "path": "apps/api/test/notifications.test.ts",
+      "snippet": "await notify(reader, repo.id, 1, { occurredAt: Date.now() - 60_000 });"
+    },
+    {
+      "path": "apps/api/test/notifications.test.ts",
+      "snippet": "last_read_at: new Date(Date.now() - 30_000).toISOString(),"
+    },
+    {
+      "path": "apps/api/test/notifications.test.ts",
+      "snippet": "const t0 = Date.now() - 60_000;"
+    },
+    {
+      "path": "apps/api/test/oauth-dpop.test.ts",
+      "snippet": "const fetchedAt = Date.now() - METADATA_POLICY.cacheMs - 1;"
+    },
+    {
+      "path": "apps/api/test/oauth.test.ts",
+      "snippet": ".bind(Date.now() - 2 * 24 * 60 * 60 * 1000, clientId)"
+    },
+    {
+      "path": "apps/api/test/oauth.test.ts",
+      "snippet": "const old = Date.now() - 2 * 24 * 60 * 60 * 1000;"
+    },
+    {
+      "path": "apps/api/test/push.body-head.test.ts",
+      "snippet": "expect(Date.now() - started).toBeLessThan(1_000);"
+    },
+    {
+      "path": "apps/api/test/push.revoke-during-upload.test.ts",
+      "snippet": "if (expire) await setToken(target.owner.token, \"expires_at\", Date.now() - 1);"
+    },
+    {
+      "path": "apps/api/test/push.revoke-during-upload.test.ts",
+      "snippet": "setToken(target.owner.token, \"expires_at\", Date.now() - 1),"
+    },
+    {
+      "path": "apps/api/test/push.revoke-during-upload.test.ts",
+      "snippet": "expect(await run({ decidedAt: Date.now() - 120_000 })).toEqual(["
+    },
+    {
+      "path": "apps/api/test/quotas.test.ts",
+      "snippet": "await owe(repo.id, \"old\", 9, Date.now() - 7 * 24 * 60 * 60 * 1000);"
+    },
+    {
+      "path": "apps/api/test/runner.logs.viewers.test.ts",
+      "snippet": "state.storage.sql.exec(\"UPDATE acl_snapshot SET pulled_at = ?\", Date.now() - 61_000);"
+    },
+    {
+      "path": "apps/api/test/runner.register.test.ts",
+      "snippet": ".bind(Date.now() - 1, runner.id)"
+    },
+    {
+      "path": "apps/api/test/runs.list.operations.test.ts",
+      "snippet": "const long = Date.now() - 91 * DAY;"
+    },
+    {
+      "path": "apps/api/test/runs.list.operations.test.ts",
+      "snippet": "const long = Date.now() - 91 * DAY;"
+    },
+    {
+      "path": "apps/api/test/runs.list.operations.test.ts",
+      "snippet": "const [reported] = await record(f, [{ at: Date.now() - HOUR }]);"
+    },
+    {
+      "path": "apps/api/test/transfer.test.ts",
+      "snippet": "occurredAt: Date.now() - 1_000,"
+    },
+    {
+      "path": "apps/api/test/unsubscribe.test.ts",
+      "snippet": "const removedLongAgo = Date.now() - 31 * 24 * 60 * 60_000;"
+    },
+    {
+      "path": "apps/api/test/users.deletion-fences.test.ts",
+      "snippet": "for (const handle of [u, o, g]) await reserve(handle.toUpperCase(), Date.now() - 1);"
+    },
+    {
+      "path": "apps/api/test/webhooks.blobs.test.ts",
+      "snippet": "instance.webhookBlobStore.store(old, Date.now() - 2 * WEBHOOK_BLOB_GRACE_MS),"
+    },
+    {
+      "path": "apps/api/test/webhooks.captured.test.ts",
+      "snippet": "const old = Date.now() - DELIVERY_POLICY.captureDeadlineMs - DAY;"
+    },
+    {
+      "path": "apps/api/test/webhooks.captured.test.ts",
+      "snippet": "const old = Date.now() - DELIVERY_POLICY.captureDeadlineMs - DAY;"
+    },
+    {
+      "path": "apps/api/test/webhooks.captured.test.ts",
+      "snippet": "const old = Date.now() - DELIVERY_POLICY.captureDeadlineMs - DAY;"
+    },
+    {
+      "path": "apps/api/test/webhooks.captured.test.ts",
+      "snippet": "const old = Date.now() - DELIVERY_POLICY.captureDeadlineMs - DAY;"
+    },
+    {
+      "path": "apps/api/test/webhooks.redelivery.test.ts",
+      "snippet": "await set(\"expires_at\", Date.now() - 1);"
+    },
+    {
+      "path": "packages/cli/test/push.chunked-1gb.staging.test.ts",
+      "snippet": "console.log(`push.chunked-1gb.staging: ${Date.now() - started} ms`);"
+    }
+  ],
+  "fixed fast-check seeds in tests": [
+    {
+      "path": "packages/domain/test/export/schema-v1.test.ts",
+      "snippet": "const valid = fc.sample(arb.label, { numRuns: 1, seed: 1 })[0] as Record<string, unknown>;"
+    },
+    {
+      "path": "packages/domain/test/export/schema-v1.test.ts",
+      "snippet": "const value = fc.sample(arb.label, { numRuns: 1, seed: 3 })[0] as Record<string, unknown>;"
+    },
+    {
+      "path": "packages/domain/test/export/schema-v1.test.ts",
+      "snippet": "const entry = fc.sample(arb.repoEntry, { numRuns: 1, seed: 5 })[0] as ExportRepoEntry;"
+    },
+    {
+      "path": "packages/domain/test/export/validate.test.ts",
+      "snippet": "const BASE = fc.sample(arb.repoEntry, { numRuns: 1, seed: 7 })[0] as ExportRepoEntry;"
+    }
+  ],
+  "page.unroute in tools/ci/e2e": [
+    {
+      "path": "tools/ci/e2e/image-preview-ui.test.ts",
+      "snippet": "await page.unroute(refuseImages);"
+    },
+    {
+      "path": "tools/ci/e2e/image-preview-ui.test.ts",
+      "snippet": "await page.unroute(\"**/assets/**/*.js\");"
+    },
+    {
+      "path": "tools/ci/e2e/releases-ui.test.ts",
+      "snippet": "await page.unroute(\"**/parts/2\");"
+    },
+    {
+      "path": "tools/ci/e2e/releases-ui.test.ts",
+      "snippet": "await page.unroute(\"**/parts/1\");"
+    },
+    {
+      "path": "tools/ci/e2e/releases-ui.test.ts",
+      "snippet": "await page.unroute(\"**/parts/1\");"
+    },
+    {
+      "path": "tools/ci/e2e/releases-ui.test.ts",
+      "snippet": "await page.unroute(`**${REPO}/releases/uploads`);"
+    },
+    {
+      "path": "tools/ci/e2e/releases-ui.test.ts",
+      "snippet": "await page.unroute(\"**/parts/1\");"
+    },
+    {
+      "path": "tools/ci/e2e/releases-ui.test.ts",
+      "snippet": "await page.unroute(\"**/parts/1\");"
+    },
+    {
+      "path": "tools/ci/e2e/releases-ui.test.ts",
+      "snippet": "await page.unroute(`**${REPO}/releases/uploads`);"
+    },
+    {
+      "path": "tools/ci/e2e/releases-ui.test.ts",
+      "snippet": "await page.unroute(\"**/parts/1\");"
+    },
+    {
+      "path": "tools/ci/e2e/releases-ui.test.ts",
+      "snippet": "await page.unroute(`**${REPO}/releases/uploads`);"
+    },
+    {
+      "path": "tools/ci/e2e/releases-ui.test.ts",
+      "snippet": "await page.unroute(\"**/parts/1\");"
+    },
+    {
+      "path": "tools/ci/e2e/releases-ui.test.ts",
+      "snippet": "await page.unroute(`**${REPO}/releases/uploads`);"
+    },
+    {
+      "path": "tools/ci/e2e/web-stack.ts",
+      "snippet": "await page.unroute(url, handler);"
+    },
+    {
+      "path": "tools/ci/e2e/web-ui.test.ts",
+      "snippet": "await page.unroute(\"**/appearance\");"
+    },
+    {
+      "path": "tools/ci/e2e/web-ui.test.ts",
+      "snippet": "await page.unroute(\"**/appearance\");"
+    },
+    {
+      "path": "tools/ci/e2e/web-ui.test.ts",
+      "snippet": "await page.unroute(\"**/appearance\");"
+    }
+  ],
+  "string-eval setTimeout in tools/ci/e2e": [],
+  "expect imported from @playwright/test in tools/ci/e2e": [
+    {
+      "path": "tools/ci/e2e/web-stack.ts",
+      "snippet": "expect as playwrightExpect,"
+    }
+  ],
+  "page.getByRole(\"status\") without a name in tools/ci/e2e": [
+    {
+      "path": "tools/ci/e2e/ci-runs-ui.test.ts",
+      "snippet": "await see(page.getByRole(\"status\").filter({ hasText: \"Attempt 1 of 2\" })).toBeVisible();"
+    },
+    {
+      "path": "tools/ci/e2e/ci-runs-ui.test.ts",
+      "snippet": "await see(page.getByRole(\"status\").filter({ hasText: \"Line 99999\" })).toHaveText("
+    },
+    {
+      "path": "tools/ci/e2e/ci-runs-ui.test.ts",
+      "snippet": "await see(page.getByRole(\"status\").filter({ hasText: \"Re-run started\" })).toBeVisible();"
+    },
+    {
+      "path": "tools/ci/e2e/ci-runs-ui.test.ts",
+      "snippet": "await see(page.getByRole(\"status\").filter({ hasText: \"Cancel requested\" })).toBeVisible();"
+    },
+    {
+      "path": "tools/ci/e2e/ci-runs-ui.test.ts",
+      "snippet": "await see(page.getByRole(\"status\").filter({ hasText: \"Attempt 2 of 3\" })).toBeVisible();"
+    },
+    {
+      "path": "tools/ci/e2e/ci-settings-ui.test.ts",
+      "snippet": "await see(page.getByRole(\"status\")).toHaveText(\"Created the secret DEPLOY_KEY.\");"
+    },
+    {
+      "path": "tools/ci/e2e/ci-settings-ui.test.ts",
+      "snippet": "await see(page.getByRole(\"status\")).toHaveText(\"Created the secret BIG.\");"
+    },
+    {
+      "path": "tools/ci/e2e/ci-settings-ui.test.ts",
+      "snippet": "await see(page.getByRole(\"status\")).toHaveText(\"Updated the secret DEPLOY_KEY.\");"
+    },
+    {
+      "path": "tools/ci/e2e/ci-settings-ui.test.ts",
+      "snippet": "await see(page.getByRole(\"status\")).toHaveText(\"Deleted the secret DEPLOY_KEY.\");"
+    },
+    {
+      "path": "tools/ci/e2e/ci-settings-ui.test.ts",
+      "snippet": "await see(page.getByRole(\"status\")).toHaveText(\"Created the variable REGION.\");"
+    },
+    {
+      "path": "tools/ci/e2e/ci-settings-ui.test.ts",
+      "snippet": "await see(page.getByRole(\"status\")).toHaveText(\"Updated the variable REGION.\");"
+    },
+    {
+      "path": "tools/ci/e2e/ci-settings-ui.test.ts",
+      "snippet": "await see(page.getByRole(\"status\")).toHaveText(\"Deleted the variable REGION.\");"
+    },
+    {
+      "path": "tools/ci/e2e/ci-settings-ui.test.ts",
+      "snippet": "await see(page.getByRole(\"status\")).toHaveText(\"Created the secret ORG_TOKEN.\");"
+    },
+    {
+      "path": "tools/ci/e2e/ci-settings-ui.test.ts",
+      "snippet": "await see(page.getByRole(\"status\")).toHaveText(\"Updated the secret ORG_TOKEN.\");"
+    },
+    {
+      "path": "tools/ci/e2e/ci-settings-ui.test.ts",
+      "snippet": "await see(page.getByRole(\"status\")).toHaveText(`Added ${repo}.`);"
+    },
+    {
+      "path": "tools/ci/e2e/ci-settings-ui.test.ts",
+      "snippet": "await see(page.getByRole(\"status\")).toHaveText(\"Removed app.\");"
+    },
+    {
+      "path": "tools/ci/e2e/ci-settings-ui.test.ts",
+      "snippet": "await see(page.getByRole(\"status\")).toHaveText(\"Created the variable STAGE.\");"
+    },
+    {
+      "path": "tools/ci/e2e/ci-settings-ui.test.ts",
+      "snippet": "await see(page.getByRole(\"status\")).toHaveText(\"Updated the variable STAGE.\");"
+    },
+    {
+      "path": "tools/ci/e2e/ci-settings-ui.test.ts",
+      "snippet": "await see(page.getByRole(\"status\")).toHaveText(\"Added web.\");"
+    },
+    {
+      "path": "tools/ci/e2e/ci-settings-ui.test.ts",
+      "snippet": "await see(page.getByRole(\"status\")).toHaveText(\"Saved: new runs are kept 30 days.\");"
+    },
+    {
+      "path": "tools/ci/e2e/ci-settings-ui.test.ts",
+      "snippet": "await see(page.getByRole(\"status\")).toHaveText(\"Saved: new runs are kept 14 days.\");"
+    },
+    {
+      "path": "tools/ci/e2e/ci-settings-ui.test.ts",
+      "snippet": "await see(page.getByRole(\"status\")).toHaveText(\"Saved: new runs are kept 30 days.\");"
+    },
+    {
+      "path": "tools/ci/e2e/ci-settings-ui.test.ts",
+      "snippet": "await see(page.getByRole(\"status\")).toHaveText("
+    },
+    {
+      "path": "tools/ci/e2e/releases-ui.test.ts",
+      "snippet": "await see(page.getByRole(\"status\").filter({ hasText: `${NAME} uploaded.` })).toBeAttached();"
+    },
+    {
+      "path": "tools/ci/e2e/releases-ui.test.ts",
+      "snippet": "await see(page.getByRole(\"status\").filter({ hasText: \"Purging 1 file\" })).toBeVisible();"
+    },
+    {
+      "path": "tools/ci/e2e/search-ui.test.ts",
+      "snippet": "await see(page.getByRole(\"status\")).toHaveText(\"No results.\");"
+    },
+    {
+      "path": "tools/ci/e2e/web-ui.test.ts",
+      "snippet": "await see(page.getByRole(\"status\")).toContainText(\"saved\");"
+    }
+  ],
+  "raw sql.exec assignment in apps/api/test outside helpers": [
+    {
+      "path": "apps/api/test/ci.variables.trigger.test.ts",
+      "snippet": "sql.exec = ((query: string, ...bindings: unknown[]) => {"
+    },
+    {
+      "path": "apps/api/test/events.outbox.test.ts",
+      "snippet": "sql.exec = ((query: string, ...bindings: unknown[]) => {"
+    },
+    {
+      "path": "apps/api/test/events.outbox.test.ts",
+      "snippet": "sql.exec = exec;"
+    },
+    {
+      "path": "apps/api/test/feed.store.test.ts",
+      "snippet": "storage.sql.exec = ((query: string, ...bindings: unknown[]) => {"
+    },
+    {
+      "path": "apps/api/test/feed.store.test.ts",
+      "snippet": "storage.sql.exec = exec;"
+    },
+    {
+      "path": "apps/api/test/org.revocations.test.ts",
+      "snippet": "sql.exec = ((query: string, ...bindings: unknown[]) => {"
+    },
+    {
+      "path": "apps/api/test/org.revocations.test.ts",
+      "snippet": "sql.exec = exec;"
+    },
+    {
+      "path": "apps/api/test/org.revocations.test.ts",
+      "snippet": "sql.exec = ((query: string, ...bindings: unknown[]) => {"
+    },
+    {
+      "path": "apps/api/test/org.revocations.test.ts",
+      "snippet": "sql.exec = exec;"
+    },
+    {
+      "path": "apps/api/test/run.do.test.ts",
+      "snippet": "sql.exec = ((query: string, ...bindings: unknown[]) => {"
+    },
+    {
+      "path": "apps/api/test/run.do.test.ts",
+      "snippet": "sql.exec = exec;"
+    },
+    {
+      "path": "apps/api/test/webhooks.ci-cost.test.ts",
+      "snippet": "sql.exec = ((query: string, ...bindings: unknown[]) => {"
+    },
+    {
+      "path": "apps/api/test/webhooks.ci-cost.test.ts",
+      "snippet": "sql.exec = (r as unknown as Counted).exec;"
+    }
+  ],
+  "temporary wrangler.*.jsonc written under apps/ or packages/": [],
+  "timers in tools/loadtest/test": [],
+  "dashed or ruled section banners in comments": [],
+  "docblocks on #private or private members": [
+    {
+      "path": "apps/api/src/do/MaintenanceDO.ts",
+      "snippet": "#recovering: Promise<unknown> = Promise.resolve();"
+    },
+    {
+      "path": "apps/api/src/do/NetworkDO.ts",
+      "snippet": "async #passFence(): Promise<boolean> {"
+    },
+    {
+      "path": "apps/api/src/do/OrgDO.ts",
+      "snippet": "#revoked("
+    },
+    {
+      "path": "apps/api/src/do/OrgDO.ts",
+      "snippet": "#keepWithinLimit(meta: Meta, repoId?: string): void {"
+    },
+    {
+      "path": "apps/api/src/do/OrgDO.ts",
+      "snippet": "async #forgetBeforeRemoval(actor: ChangeActor, memberId: string): Promise<boolean> {"
+    },
+    {
+      "path": "apps/api/src/do/OrgDO.ts",
+      "snippet": "#retentionOf: AccountRetention | undefined;"
+    },
+    {
+      "path": "apps/api/src/do/OrgDO.ts",
+      "snippet": "#handover(repoId: string): RepoHandover {"
+    },
+    {
+      "path": "apps/api/src/do/OrgDO.ts",
+      "snippet": "#endArrival(transferId: string, adopted: boolean): void {"
+    },
+    {
+      "path": "apps/api/src/do/OrgDO.ts",
+      "snippet": "#dropArrival(transferId: string): void {"
+    },
+    {
+      "path": "apps/api/src/do/OrgDO.ts",
+      "snippet": "async #change("
+    },
+    {
+      "path": "apps/api/src/do/OrgDO.ts",
+      "snippet": "#unchanged(meta: Meta, repos?: readonly string[]): AclChange {"
+    },
+    {
+      "path": "apps/api/src/do/OrgDO.ts",
+      "snippet": "#changed("
+    },
+    {
+      "path": "apps/api/src/do/OrgDO.ts",
+      "snippet": "#epochChecked = false;"
+    },
+    {
+      "path": "apps/api/src/do/OrgDO.ts",
+      "snippet": "#retired = new Set<string>();"
+    },
+    {
+      "path": "apps/api/src/do/OrgDO.ts",
+      "snippet": "async #remaining(ids: readonly string[]): Promise<Set<string>> {"
+    },
+    {
+      "path": "apps/api/src/do/OrgDO.ts",
+      "snippet": "async #reconcileSlice(): Promise<boolean> {"
+    },
+    {
+      "path": "apps/api/src/do/OrgDO.ts",
+      "snippet": "#scheduleDelivery(change: AclChange): void {"
+    },
+    {
+      "path": "apps/api/src/do/RepoDO.ts",
+      "snippet": "readonly #generation: TemplateGeneration;"
+    },
+    {
+      "path": "apps/api/src/do/RepoDO.ts",
+      "snippet": "readonly #admin: RepoAdministration;"
+    },
+    {
+      "path": "apps/api/src/do/RepoDO.ts",
+      "snippet": "#arm(at: number): void {"
+    },
+    {
+      "path": "apps/api/src/do/RepoDO.ts",
+      "snippet": "#armOutbox(): void {"
+    },
+    {
+      "path": "apps/api/src/do/RepoDO.ts",
+      "snippet": "#repoId(): string {"
+    },
+    {
+      "path": "apps/api/src/do/RepoDO.ts",
+      "snippet": "#recordStorage(): void {"
+    },
+    {
+      "path": "apps/api/src/do/RepoDO.ts",
+      "snippet": "#measured<R>(method: string, fn: () => R | Promise<R>): Promise<R> {"
+    },
+    {
+      "path": "apps/api/src/do/RepoDO.ts",
+      "snippet": "#inFlight = 0;"
+    },
+    {
+      "path": "apps/api/src/do/RepoDO.ts",
+      "snippet": "#closed = false;"
+    },
+    {
+      "path": "apps/api/src/do/RepoDO.ts",
+      "snippet": "#blocks: BlockCache | undefined;"
+    },
+    {
+      "path": "apps/api/src/do/RepoDO.ts",
+      "snippet": "#asHookAdmin<P, T>("
+    },
+    {
+      "path": "apps/api/src/do/RepoDO.ts",
+      "snippet": "#viewed("
+    },
+    {
+      "path": "apps/api/src/do/RepoDO.ts",
+      "snippet": "async #teamAudience(slugs: readonly string[]): Promise<TeamAudience | \"unavailable\"> {"
+    },
+    {
+      "path": "apps/api/src/do/RepoDO.ts",
+      "snippet": "#audienceFit(audience: TeamAudience): AudienceFit {"
+    },
+    {
+      "path": "apps/api/src/do/RepoDO.ts",
+      "snippet": "#closeOnMerge(pull: PullRecord, actor: RefActor): void {"
+    },
+    {
+      "path": "apps/api/src/do/RepoDO.ts",
+      "snippet": "#reacted<R extends { ok: true; comment: CommentRecord } | { ok: false }>(result: R) {"
+    },
+    {
+      "path": "apps/api/src/do/RepoDO.ts",
+      "snippet": "#reactionSubject("
+    },
+    {
+      "path": "apps/api/src/do/RepoDO.ts",
+      "snippet": "#labelStale(name: string, expected: LabelExpectation | undefined) {"
+    },
+    {
+      "path": "apps/api/src/do/RepoDO.ts",
+      "snippet": "#statusesAt<R>(method: string, ref: string, read: (sha: string) => R) {"
+    },
+    {
+      "path": "apps/api/src/do/RepoDO.ts",
+      "snippet": "#runRecordRefusal():"
+    },
+    {
+      "path": "apps/api/src/do/RepoDO.ts",
+      "snippet": "#rooted(hex: string): boolean {"
+    },
+    {
+      "path": "apps/api/src/do/RepoDO.ts",
+      "snippet": "#checkChange<R>(method: string, change: () => R): Promise<R> {"
+    },
+    {
+      "path": "apps/api/src/do/RepoDO.ts",
+      "snippet": "#withIdentity<R>(change: () => R): R | { ok: false; code: \"repo_not_ready\" } {"
+    },
+    {
+      "path": "apps/api/src/do/RepoDO.ts",
+      "snippet": "async #assigneeCeilings(meta: MetaInput): Promise<Map<string, string[]>> {"
+    },
+    {
+      "path": "apps/api/src/do/RepoDO.ts",
+      "snippet": "#metaPatch(meta: MetaInput, ceilings: ReadonlyMap<string, readonly string[]>): MetaPatch {"
+    },
+    {
+      "path": "apps/api/src/do/RepoDO.ts",
+      "snippet": "#pullChange<R, P = undefined, L = undefined>("
+    },
+    {
+      "path": "apps/api/src/do/RepoDO.ts",
+      "snippet": "#browse<R>("
+    },
+    {
+      "path": "apps/api/src/do/RepoDO.ts",
+      "snippet": "async #writeDeps(): Promise<FileWriteDeps> {"
+    },
+    {
+      "path": "apps/api/src/do/RepoDO.ts",
+      "snippet": "async #checkHolds(now: number): Promise<void> {"
+    },
+    {
+      "path": "apps/api/src/do/RepoDO.ts",
+      "snippet": "#backfillUpgradeAt(): number {"
+    },
+    {
+      "path": "apps/api/src/do/RepoDO.ts",
+      "snippet": "#runReported(report: RunReport): void {"
+    },
+    {
+      "path": "apps/api/src/do/RepoDO.ts",
+      "snippet": "#ciSince(): number | null {"
+    },
+    {
+      "path": "apps/api/src/do/RepoDO.ts",
+      "snippet": "async #drainOutbox(): Promise<void> {"
+    },
+    {
+      "path": "apps/api/src/do/RepoDO.ts",
+      "snippet": "#parkJobs(): void {"
+    },
+    {
+      "path": "apps/api/src/do/RepoDO.ts",
+      "snippet": "#headReadable(headRepoId: string, root: string): Promise<boolean> {"
+    },
+    {
+      "path": "apps/api/src/do/RepoDO.ts",
+      "snippet": "async #digestSealSlice(): Promise<SliceResult> {"
+    },
+    {
+      "path": "apps/api/src/do/RepoDO.ts",
+      "snippet": "#sealDigest(window: number, mayRead: (principal: string) => boolean): void {"
+    },
+    {
+      "path": "apps/api/src/do/RepoDO.ts",
+      "snippet": "#digestWaits = 0;"
+    },
+    {
+      "path": "apps/api/src/do/RepoDO.ts",
+      "snippet": "async #digestCreditSlice(): Promise<SliceResult> {"
+    },
+    {
+      "path": "apps/api/src/do/RepoDO.ts",
+      "snippet": "#feedReaders(): { mayRead: (principal: string) => boolean; key: string | null } {"
+    },
+    {
+      "path": "apps/api/src/do/RepoDO.ts",
+      "snippet": "async #deletedPrincipals(principals: readonly string[]): Promise<string[]> {"
+    },
+    {
+      "path": "apps/api/src/do/RepoDO.ts",
+      "snippet": "async #watchCopy("
+    },
+    {
+      "path": "apps/api/src/do/RepoDO.ts",
+      "snippet": "async #threadCopy("
+    },
+    {
+      "path": "apps/api/src/do/RepoDO.ts",
+      "snippet": "async #epochFirst(): Promise<void> {"
+    },
+    {
+      "path": "apps/api/src/do/RepoDO.ts",
+      "snippet": "#writeRefusal(): WriteRefusal | undefined {"
+    },
+    {
+      "path": "apps/api/src/do/RepoDO.ts",
+      "snippet": "#gone(): boolean {"
+    },
+    {
+      "path": "apps/api/src/do/RepoDO.ts",
+      "snippet": "#refusesReads(): boolean {"
+    },
+    {
+      "path": "apps/api/src/do/RunDO.ts",
+      "snippet": "#reported = 0;"
+    },
+    {
+      "path": "apps/api/src/do/RunDO.ts",
+      "snippet": "#expired(): boolean {"
+    },
+    {
+      "path": "apps/api/src/do/RunDO.ts",
+      "snippet": "#admit(attempt: AttemptRow): void {"
+    },
+    {
+      "path": "apps/api/src/do/RunDO.ts",
+      "snippet": "async #notifyApproval(): Promise<"
+    },
+    {
+      "path": "apps/api/src/do/RunDO.ts",
+      "snippet": "#deliverable(row: InstanceRow, resolved: TaskActions): TaskActions {"
+    },
+    {
+      "path": "apps/api/src/do/RunDO.ts",
+      "snippet": "async #concurrencySlice("
+    },
+    {
+      "path": "apps/api/src/do/RunDO.ts",
+      "snippet": "#ensurePurge(): void {"
+    },
+    {
+      "path": "apps/api/src/do/RunDO.ts",
+      "snippet": "async #pruneSlice(job: Job, late = true): Promise<SliceResult> {"
+    },
+    {
+      "path": "apps/api/src/do/RunDO.ts",
+      "snippet": "async #purgeSlice(): Promise<SliceResult> {"
+    },
+    {
+      "path": "apps/api/src/do/RunDO.ts",
+      "snippet": "#current(job: Job, fn: () => void): void {"
+    },
+    {
+      "path": "apps/api/src/do/RunDO.ts",
+      "snippet": "async #tellRepository("
+    },
+    {
+      "path": "apps/api/src/do/RunDO.ts",
+      "snippet": "#takeEpoch(epoch: number | undefined, inserted: boolean): boolean {"
+    },
+    {
+      "path": "apps/api/src/do/RunDO.ts",
+      "snippet": "async #flushChecks("
+    },
+    {
+      "path": "apps/api/src/do/RunDO.ts",
+      "snippet": "async #reconcile(): Promise<{ done: true } | { done: false; cursor: null; runAfterMs: number }> {"
+    },
+    {
+      "path": "apps/api/src/do/RunDO.ts",
+      "snippet": "async #register(): Promise<\"ok\" | \"gone\" | \"retry\"> {"
+    },
+    {
+      "path": "apps/api/src/do/RunDO.ts",
+      "snippet": "async #retire("
+    },
+    {
+      "path": "apps/api/src/do/RunDO.ts",
+      "snippet": "#due(): Partial<Record<JobKind, JobHandler>> {"
+    },
+    {
+      "path": "apps/api/src/do/UserDO.ts",
+      "snippet": "async #gate(entries: readonly FeedEntry[]): Promise<Gate> {"
+    },
+    {
+      "path": "apps/api/src/do/UserDO.ts",
+      "snippet": "async #preferences("
+    },
+    {
+      "path": "apps/api/src/do/UserDO.ts",
+      "snippet": "async #emailing(entries: readonly FeedEntry[]): Promise<ReadonlySet<NotificationCategory>> {"
+    },
+    {
+      "path": "apps/api/src/do/UserDO.ts",
+      "snippet": "async #keep(save: (feed: Feed) => { id: string; created: boolean }): Promise<{ id: string }> {"
+    },
+    {
+      "path": "apps/api/src/do/UserDO.ts",
+      "snippet": "#deferredTurn: string | null = null;"
+    },
+    {
+      "path": "apps/api/src/do/UserDO.ts",
+      "snippet": "async #sendEmails(budget: AlarmBudget): Promise<void> {"
+    },
+    {
+      "path": "apps/api/src/do/UserDO.ts",
+      "snippet": "#explicit(streams: readonly { repoId: string; subject: SubjectKind }[]): void {"
+    },
+    {
+      "path": "apps/api/src/do/UserDO.ts",
+      "snippet": "#markPaid(all: readonly LiveSignal[], local: number): boolean {"
+    },
+    {
+      "path": "apps/api/src/do/UserDO.ts",
+      "snippet": "async #scheduleLive(): Promise<void> {"
+    },
+    {
+      "path": "apps/api/src/do/UserDO.ts",
+      "snippet": "#current(envelope: LiveEnvelope): boolean {"
+    },
+    {
+      "path": "apps/api/src/do/UserDO.ts",
+      "snippet": "async #funded(funding: unknown, kind: LiveManifestUnit): Promise<LiveFunding | null> {"
+    },
+    {
+      "path": "apps/api/src/do/UserDO.ts",
+      "snippet": "async #fundingCheck("
+    },
+    {
+      "path": "apps/api/src/do/UserDO.ts",
+      "snippet": "#holdsTurn(): boolean {"
+    },
+    {
+      "path": "apps/api/src/do/UserDO.ts",
+      "snippet": "async #renewQueued(socket: LiveSocket, current: () => boolean): Promise<void> {"
+    },
+    {
+      "path": "apps/api/src/do/UserDO.ts",
+      "snippet": "async #socketGone(ws: WebSocket): Promise<void> {"
+    },
+    {
+      "path": "apps/api/src/do/UserDO.ts",
+      "snippet": "#epochTaken(): Promise<boolean> {"
+    },
+    {
+      "path": "apps/api/src/do/UserDO.ts",
+      "snippet": "#closeSocket(id: string, code: number, reason: string): void {"
+    },
+    {
+      "path": "apps/api/src/do/UserDO.ts",
+      "snippet": "#closeNow(id: string, code: number, reason: string): boolean {"
+    },
+    {
+      "path": "apps/api/src/do/UserDO.ts",
+      "snippet": "#endSocket(id: string): boolean {"
+    },
+    {
+      "path": "apps/api/src/do/UserDO.ts",
+      "snippet": "#housekeep(current: () => boolean): string[] {"
+    },
+    {
+      "path": "apps/api/src/do/UserDO.ts",
+      "snippet": "async #forget(unconfirmed: string[], current: () => boolean, meter: TurnMeter): Promise<void> {"
+    },
+    {
+      "path": "apps/api/src/do/UserDO.ts",
+      "snippet": "async #deliver(current: () => boolean): Promise<boolean> {"
+    },
+    {
+      "path": "apps/api/src/do/UserDO.ts",
+      "snippet": "#turnReadiness(local: number): LiveReadiness {"
+    },
+    {
+      "path": "apps/api/src/do/UserDO.ts",
+      "snippet": "async #liveTurn(alarm: AlarmBudget): Promise<boolean> {"
+    },
+    {
+      "path": "apps/api/src/do/UserDO.ts",
+      "snippet": "#reconcileTurn(operationId: string, untold: Untold): void {"
+    },
+    {
+      "path": "apps/api/src/do/UserDO.ts",
+      "snippet": "#meter: TurnMeter | null = null;"
+    },
+    {
+      "path": "apps/api/src/do/UserDO.ts",
+      "snippet": "#unpaidEnds: string[] = [];"
+    },
+    {
+      "path": "apps/api/src/do/UserDO.ts",
+      "snippet": "#turnRunning: Promise<void> | null = null;"
+    },
+    {
+      "path": "apps/api/src/do/UserDO.ts",
+      "snippet": "async #adoptTurn("
+    },
+    {
+      "path": "apps/api/src/do/UserDO.ts",
+      "snippet": "async #turnWork(funding: LiveFunding, current: () => boolean, meter: TurnMeter): Promise<void> {"
+    },
+    {
+      "path": "apps/api/src/do/UserDO.ts",
+      "snippet": "async #mainWork(funding: LiveFunding, current: () => boolean, meter: TurnMeter): Promise<void> {"
+    },
+    {
+      "path": "apps/api/src/do/UserDO.ts",
+      "snippet": "async #metered<T>("
+    },
+    {
+      "path": "apps/api/src/do/UserDO.ts",
+      "snippet": "#liveDueAt(now: number): number | null {"
+    },
+    {
+      "path": "apps/api/src/do/UserDO.ts",
+      "snippet": "#moreLive(now: number): boolean {"
+    },
+    {
+      "path": "apps/api/src/do/UserDO.ts",
+      "snippet": "async #refill("
+    },
+    {
+      "path": "apps/api/src/do/UserDO.ts",
+      "snippet": "async #grantTurn(current: () => boolean, opening = false): Promise<LiveEnvelope | Untold> {"
+    },
+    {
+      "path": "apps/api/src/do/UserDO.ts",
+      "snippet": "async #grantConfirmation(account: string, current: () => boolean): Promise<boolean> {"
+    },
+    {
+      "path": "apps/api/src/do/UserDO.ts",
+      "snippet": "#tellPaused("
+    },
+    {
+      "path": "apps/api/src/do/UserDO.ts",
+      "snippet": "#tellableSockets(): WebSocket[] {"
+    },
+    {
+      "path": "apps/api/src/do/UserDO.ts",
+      "snippet": "#retryLater(sockets: readonly LiveSocket[]): void {"
+    },
+    {
+      "path": "apps/api/src/do/UserDO.ts",
+      "snippet": "#send("
+    },
+    {
+      "path": "apps/api/src/do/UserDO.ts",
+      "snippet": "async #scheduleEmail(): Promise<void> {"
+    },
+    {
+      "path": "apps/api/src/do/UserDO.ts",
+      "snippet": "#setDue(kind: Kind, at: number | null): void {"
+    },
+    {
+      "path": "apps/api/src/do/UserDO.ts",
+      "snippet": "#schedule(kind: Kind, at: number): void {"
+    },
+    {
+      "path": "apps/api/src/do/UserDO.ts",
+      "snippet": "readonly #instance = crypto.randomUUID();"
+    },
+    {
+      "path": "apps/api/src/do/UserDO.ts",
+      "snippet": "#epochRetryAt: number | null = null;"
+    },
+    {
+      "path": "apps/api/src/do/UserDO.ts",
+      "snippet": "#desiredAlarm(now: number): number | null {"
+    },
+    {
+      "path": "apps/api/src/do/UserDO.ts",
+      "snippet": "#arm(): Promise<void> {"
+    },
+    {
+      "path": "apps/api/src/do/UserDO.ts",
+      "snippet": "#checkEpoch(): Promise<void> {"
+    },
+    {
+      "path": "apps/api/src/do/UserDO.ts",
+      "snippet": "#applyEpoch(epochGen: number | null, liveIncarnation: string | null): void {"
+    },
+    {
+      "path": "apps/api/src/do/UserDO.ts",
+      "snippet": "#retired(): boolean {"
+    },
+    {
+      "path": "apps/api/src/do/UserDO.ts",
+      "snippet": "async #scheduleRetention(feed: Feed): Promise<void> {"
+    },
+    {
+      "path": "apps/api/src/do/base/outbox.ts",
+      "snippet": "#unwrittenBackoff: Retry | undefined;"
+    },
+    {
+      "path": "apps/api/src/do/base/outbox.ts",
+      "snippet": "#failedPrune: Retry | undefined;"
+    },
+    {
+      "path": "apps/api/src/do/base/outbox.ts",
+      "snippet": "#pruneUnlessHeld(): void {"
+    },
+    {
+      "path": "apps/api/src/do/base/outbox.ts",
+      "snippet": "#nextBatch(sourceId: string): DomainEvent[] {"
+    },
+    {
+      "path": "apps/api/src/do/org/ci-minutes.ts",
+      "snippet": "#count(month: string, now: number, agentId: string | null): { counted: number; used: number } {"
+    },
+    {
+      "path": "apps/api/src/do/org/ci-minutes.ts",
+      "snippet": "#prune(now: number): void {"
+    },
+    {
+      "path": "apps/api/src/do/org/ci-retention.ts",
+      "snippet": "async #refusal(scope: string): Promise<CiFailure | { readonly epoch: number | null }> {"
+    },
+    {
+      "path": "apps/api/src/do/org/ci-retention.ts",
+      "snippet": "#moved(scope: string, epoch: number | null): CiFailure | undefined {"
+    },
+    {
+      "path": "apps/api/src/do/org/ci-secrets.ts",
+      "snippet": "#generation(generation: number): DataKeyRow | undefined {"
+    },
+    {
+      "path": "apps/api/src/do/org/ci-secrets.ts",
+      "snippet": "#movedSince(fence: Fence): CiFailure | undefined {"
+    },
+    {
+      "path": "apps/api/src/do/org/ci-secrets.ts",
+      "snippet": "#fenceFailure(fence: Fence): CiFailure | undefined {"
+    },
+    {
+      "path": "apps/api/src/do/org/ci-secrets.ts",
+      "snippet": "async #unknownRepos(accountId: string, ids: readonly string[]): Promise<CiFailure | undefined> {"
+    },
+    {
+      "path": "apps/api/src/do/org/ci-secrets.ts",
+      "snippet": "#environmentBudget(scope: string, name: string, value: string): CiFailure | undefined {"
+    },
+    {
+      "path": "apps/api/src/do/org/ci-secrets.ts",
+      "snippet": "#keepRepos("
+    },
+    {
+      "path": "apps/api/src/do/org/quotas.ts",
+      "snippet": "#free(now: number, exceptUpload: string | null): number {"
+    },
+    {
+      "path": "apps/api/src/do/org/quotas.ts",
+      "snippet": "#used(): number {"
+    },
+    {
+      "path": "apps/api/src/do/org/quotas.ts",
+      "snippet": "#held(now: number, except: readonly string[]): number {"
+    },
+    {
+      "path": "apps/api/src/do/repo/acl.ts",
+      "snippet": "#pulling: { account: RepoAccount; row: Promise<Row> } | undefined;"
+    },
+    {
+      "path": "apps/api/src/do/repo/acl.ts",
+      "snippet": "#usable(accountId: string, limitMs: number): Row | undefined {"
+    },
+    {
+      "path": "apps/api/src/do/repo/acl.ts",
+      "snippet": "#row(accountId: string): Row | undefined {"
+    },
+    {
+      "path": "apps/api/src/do/repo/archive.ts",
+      "snippet": "async #slice(cursor: Cursor, job: Job): Promise<Cursor | \"done\" | \"wait\" | \"short\"> {"
+    },
+    {
+      "path": "apps/api/src/do/repo/archive.ts",
+      "snippet": "#publish("
+    },
+    {
+      "path": "apps/api/src/do/repo/archive.ts",
+      "snippet": "#forgetRecords(runId: string): void {"
+    },
+    {
+      "path": "apps/api/src/do/repo/archive.ts",
+      "snippet": "#chunks(records: readonly ZipRecord[]): { first: number; json: string }[] {"
+    },
+    {
+      "path": "apps/api/src/do/repo/archive.ts",
+      "snippet": "#records(runId: string, before: number): ZipRecord[] {"
+    },
+    {
+      "path": "apps/api/src/do/repo/archive.ts",
+      "snippet": "#setState(runId: string, state: \"failed\", error: string, job?: Job): void {"
+    },
+    {
+      "path": "apps/api/src/do/repo/archive.ts",
+      "snippet": "async #remove(runIds: readonly string[]): Promise<void> {"
+    },
+    {
+      "path": "apps/api/src/do/repo/archive.ts",
+      "snippet": "async #prune(): Promise<void> {"
+    },
+    {
+      "path": "apps/api/src/do/repo/authority.ts",
+      "snippet": "#ruleSnapshot("
+    },
+    {
+      "path": "apps/api/src/do/repo/authority.ts",
+      "snippet": "#facts(sha: string, checks: readonly RequiredStatusCheck[]): StatusCheckFacts {"
+    },
+    {
+      "path": "apps/api/src/do/repo/authority.ts",
+      "snippet": "#commandChecks("
+    },
+    {
+      "path": "apps/api/src/do/repo/authority.ts",
+      "snippet": "#signatureReader(packs: readonly PackId[]): {"
+    },
+    {
+      "path": "apps/api/src/do/repo/blame.ts",
+      "snippet": "readonly #active = new Set<string>();"
+    },
+    {
+      "path": "apps/api/src/do/repo/blame.ts",
+      "snippet": "#ensureCleanup(): void {"
+    },
+    {
+      "path": "apps/api/src/do/repo/blame.ts",
+      "snippet": "#request(kind: \"walk\" | \"resolve\" = \"walk\"): Request {"
+    },
+    {
+      "path": "apps/api/src/do/repo/blame.ts",
+      "snippet": "#initRefusal(error: unknown, request: Request): BlameResult | undefined {"
+    },
+    {
+      "path": "apps/api/src/do/repo/blame.ts",
+      "snippet": "async #initialize("
+    },
+    {
+      "path": "apps/api/src/do/repo/blame.ts",
+      "snippet": "async #publish("
+    },
+    {
+      "path": "apps/api/src/do/repo/blame.ts",
+      "snippet": "async #slice("
+    },
+    {
+      "path": "apps/api/src/do/repo/blame.ts",
+      "snippet": "#event(event: \"lost\" | \"start_given_up\" | \"replaced\", runId: string, detail?: string): void {"
+    },
+    {
+      "path": "apps/api/src/do/repo/blame.ts",
+      "snippet": "#room(): number {"
+    },
+    {
+      "path": "apps/api/src/do/repo/browse.ts",
+      "snippet": "#bytes = 0;"
+    },
+    {
+      "path": "apps/api/src/do/repo/browse.ts",
+      "snippet": "async #resolve(ref: string | undefined): Promise<Browsed<Oid>> {"
+    },
+    {
+      "path": "apps/api/src/do/repo/browse.ts",
+      "snippet": "async #commitOf(oid: Oid): Promise<Oid | undefined> {"
+    },
+    {
+      "path": "apps/api/src/do/repo/browse.ts",
+      "snippet": "async #views(reader: ObjectReader, oids: readonly Oid[], all = false): Promise<CommitView[]> {"
+    },
+    {
+      "path": "apps/api/src/do/repo/check-expiry.ts",
+      "snippet": "#expireRow(sha: string): void {"
+    },
+    {
+      "path": "apps/api/src/do/repo/check-expiry.ts",
+      "snippet": "#dropBare(sha: string): void {"
+    },
+    {
+      "path": "apps/api/src/do/repo/check-expiry.ts",
+      "snippet": "#backfillSha(sha: string, upgradeAt: () => number): number {"
+    },
+    {
+      "path": "apps/api/src/do/repo/checks.ts",
+      "snippet": "#start("
+    },
+    {
+      "path": "apps/api/src/do/repo/checks.ts",
+      "snippet": "#hasCommit(sha: string): boolean {"
+    },
+    {
+      "path": "apps/api/src/do/repo/ci-schedules.ts",
+      "snippet": "#rebaseBeforeCutoff(): void {"
+    },
+    {
+      "path": "apps/api/src/do/repo/ci-schedules.ts",
+      "snippet": "#start(path: string, cron: string, now: number): { next_at: number; unreachable: boolean } {"
+    },
+    {
+      "path": "apps/api/src/do/repo/ci-schedules.ts",
+      "snippet": "#nextFor(path: string, cron: string, now: number): number | null {"
+    },
+    {
+      "path": "apps/api/src/do/repo/ci-schedules.ts",
+      "snippet": "#arm(): void {"
+    },
+    {
+      "path": "apps/api/src/do/repo/ci-triggers.ts",
+      "snippet": "#undecided(id: number): boolean {"
+    },
+    {
+      "path": "apps/api/src/do/repo/ci-triggers.ts",
+      "snippet": "#recordRefresh(source: RefreshFacts[\"source\"], sha: string | null, actor: RefActor, now: number) {"
+    },
+    {
+      "path": "apps/api/src/do/repo/ci-triggers.ts",
+      "snippet": "#closeBeforeCutoff(): void {"
+    },
+    {
+      "path": "apps/api/src/do/repo/ci-triggers.ts",
+      "snippet": "async #slice(): Promise<SliceResult> {"
+    },
+    {
+      "path": "apps/api/src/do/repo/ci-triggers.ts",
+      "snippet": "#failed(row: EventRow, error: unknown): Stopped | undefined {"
+    },
+    {
+      "path": "apps/api/src/do/repo/ci-triggers.ts",
+      "snippet": "#unconfirmed(eventId: number): boolean {"
+    },
+    {
+      "path": "apps/api/src/do/repo/ci-triggers.ts",
+      "snippet": "#prune(): void {"
+    },
+    {
+      "path": "apps/api/src/do/repo/ci-triggers.ts",
+      "snippet": "#dispatched(run: { readonly run_id: string; readonly outcome: string | null }): DispatchAnswer {"
+    },
+    {
+      "path": "apps/api/src/do/repo/ci-triggers.ts",
+      "snippet": "#notAsAuthorized(authorized: {"
+    },
+    {
+      "path": "apps/api/src/do/repo/ci-triggers.ts",
+      "snippet": "#dispatchRef(ref: string): { name: string; oid: string } | undefined {"
+    },
+    {
+      "path": "apps/api/src/do/repo/ci-triggers.ts",
+      "snippet": "async #evaluateRow("
+    },
+    {
+      "path": "apps/api/src/do/repo/ci-triggers.ts",
+      "snippet": "#reader(): { open: () => Promise<ObjectReader | undefined>; release: () => void } {"
+    },
+    {
+      "path": "apps/api/src/do/repo/ci-triggers.ts",
+      "snippet": "#paths: ChangedPaths | undefined;"
+    },
+    {
+      "path": "apps/api/src/do/repo/ci-triggers.ts",
+      "snippet": "#vars: Readonly<Record<string, string>> | undefined;"
+    },
+    {
+      "path": "apps/api/src/do/repo/ci-triggers.ts",
+      "snippet": "async #reconcile(): Promise<Stopped | \"gone\" | undefined> {"
+    },
+    {
+      "path": "apps/api/src/do/repo/ci-triggers.ts",
+      "snippet": "async #resolve(reader: ObjectReader): Promise<Resolved | string> {"
+    },
+    {
+      "path": "apps/api/src/do/repo/ci-triggers.ts",
+      "snippet": "async #names(): Promise<Names> {"
+    },
+    {
+      "path": "apps/api/src/do/repo/ci-triggers.ts",
+      "snippet": "async #unlessUnreachable<T>(read: () => Promise<T>): Promise<T | Stopped> {"
+    },
+    {
+      "path": "apps/api/src/do/repo/ci-triggers.ts",
+      "snippet": "async #refreshSchedules("
+    },
+    {
+      "path": "apps/api/src/do/repo/ci-triggers.ts",
+      "snippet": "async #applyFailedRefreshes(reader: ObjectReader): Promise<void> {"
+    },
+    {
+      "path": "apps/api/src/do/repo/ci-triggers.ts",
+      "snippet": "async #wouldWaitForApproval(kind: PassKind): Promise<boolean> {"
+    },
+    {
+      "path": "apps/api/src/do/repo/ci-triggers.ts",
+      "snippet": "#tree(reads: HeldReads, oid: Oid, trees: Map<string, readonly TreeEntry[]>) {"
+    },
+    {
+      "path": "apps/api/src/do/repo/ci-triggers.ts",
+      "snippet": "async #discover(reader: ObjectReader, sha: string): Promise<Discovery> {"
+    },
+    {
+      "path": "apps/api/src/do/repo/ci-triggers.ts",
+      "snippet": "async #blob(reader: ObjectReader, oid: string): Promise<Uint8Array | undefined> {"
+    },
+    {
+      "path": "apps/api/src/do/repo/ci-triggers.ts",
+      "snippet": "async #changedPaths(reader: ObjectReader, pass: Pass): Promise<ChangedPaths> {"
+    },
+    {
+      "path": "apps/api/src/do/repo/ci-triggers.ts",
+      "snippet": "async #start("
+    },
+    {
+      "path": "apps/api/src/do/repo/ci-triggers.ts",
+      "snippet": "#recordedOwner(): SnapshotOwner | undefined {"
+    },
+    {
+      "path": "apps/api/src/do/repo/ci-triggers.ts",
+      "snippet": "#ownerMoved(recorded: SnapshotOwner): Stopped | Closed | undefined {"
+    },
+    {
+      "path": "apps/api/src/do/repo/ci-triggers.ts",
+      "snippet": "#ownerRefused(names: Names): Stopped | Closed {"
+    },
+    {
+      "path": "apps/api/src/do/repo/ci-triggers.ts",
+      "snippet": "#ownerChanged(): undefined {"
+    },
+    {
+      "path": "apps/api/src/do/repo/ci-triggers.ts",
+      "snippet": "async #launch("
+    },
+    {
+      "path": "apps/api/src/do/repo/ci-triggers.ts",
+      "snippet": "#mark(kind: RunKind, path: string, outcome: string): void {"
+    },
+    {
+      "path": "apps/api/src/do/repo/ci-triggers.ts",
+      "snippet": "#allocate("
+    },
+    {
+      "path": "apps/api/src/do/repo/ci-triggers.ts",
+      "snippet": "async #specBuilder("
+    },
+    {
+      "path": "apps/api/src/do/repo/ci-triggers.ts",
+      "snippet": "async #variables(pass: Pass, names: Names): Promise<Readonly<Record<string, string>>> {"
+    },
+    {
+      "path": "apps/api/src/do/repo/ci-triggers.ts",
+      "snippet": "async #agent(): Promise<string | undefined> {"
+    },
+    {
+      "path": "apps/api/src/do/repo/code-owner-facts.ts",
+      "snippet": "async #resolve("
+    },
+    {
+      "path": "apps/api/src/do/repo/code-owner-facts.ts",
+      "snippet": "async #unqualified(row: DirectoryRow | undefined): Promise<string | undefined> {"
+    },
+    {
+      "path": "apps/api/src/do/repo/code-owner-facts.ts",
+      "snippet": "async #directory(handles: readonly string[], accountId?: string): Promise<DirectoryRow[]> {"
+    },
+    {
+      "path": "apps/api/src/do/repo/code-owner-requests.ts",
+      "snippet": "#failures = 0;"
+    },
+    {
+      "path": "apps/api/src/do/repo/code-owner-requests.ts",
+      "snippet": "#readDirectory = false;"
+    },
+    {
+      "path": "apps/api/src/do/repo/code-owner-requests.ts",
+      "snippet": "#ownersRequested(number: number): boolean {"
+    },
+    {
+      "path": "apps/api/src/do/repo/code-owner-requests.ts",
+      "snippet": "#after(): { done: true } | { done: false; cursor: null; runAfterMs: number } {"
+    },
+    {
+      "path": "apps/api/src/do/repo/code-owner-requests.ts",
+      "snippet": "#retry(job: Job): void {"
+    },
+    {
+      "path": "apps/api/src/do/repo/code-owner-requests.ts",
+      "snippet": "async #work(job: Job): Promise<boolean> {"
+    },
+    {
+      "path": "apps/api/src/do/repo/code-owner-requests.ts",
+      "snippet": "async #decide("
+    },
+    {
+      "path": "apps/api/src/do/repo/code-owner-requests.ts",
+      "snippet": "#stale(answer: CodeOwnerTeamFacts, pass: Pass): boolean {"
+    },
+    {
+      "path": "apps/api/src/do/repo/code-owner-requests.ts",
+      "snippet": "async #apply("
+    },
+    {
+      "path": "apps/api/src/do/repo/code-owner-requests.ts",
+      "snippet": "#fit("
+    },
+    {
+      "path": "apps/api/src/do/repo/code-owner-requests.ts",
+      "snippet": "#read("
+    },
+    {
+      "path": "apps/api/src/do/repo/code-owner-requests.ts",
+      "snippet": "#standing(number: number): Standing {"
+    },
+    {
+      "path": "apps/api/src/do/repo/code-owner-requests.ts",
+      "snippet": "#fenced(job: Job, pull: PullRecord, read: Read): boolean {"
+    },
+    {
+      "path": "apps/api/src/do/repo/code-owner-requests.ts",
+      "snippet": "#rulesOf(pull: PullRecord): number | undefined {"
+    },
+    {
+      "path": "apps/api/src/do/repo/code-owner-requests.ts",
+      "snippet": "#room(number: number): { places: number; associations: number } {"
+    },
+    {
+      "path": "apps/api/src/do/repo/code-owner-requests.ts",
+      "snippet": "#done(job: Job): void {"
+    },
+    {
+      "path": "apps/api/src/do/repo/code-owner-requests.ts",
+      "snippet": "#saveState(job: Job, pass: Pass | null): void {"
+    },
+    {
+      "path": "apps/api/src/do/repo/code-owners.ts",
+      "snippet": "#failures = 0;"
+    },
+    {
+      "path": "apps/api/src/do/repo/code-owners.ts",
+      "snippet": "#heavy = false;"
+    },
+    {
+      "path": "apps/api/src/do/repo/code-owners.ts",
+      "snippet": "#restorePage(after: number): void {"
+    },
+    {
+      "path": "apps/api/src/do/repo/code-owners.ts",
+      "snippet": "async #work(job: Job): Promise<void> {"
+    },
+    {
+      "path": "apps/api/src/do/repo/code-owners.ts",
+      "snippet": "#evaluation(key: { mergeBase: string; head: string; blob: string }): EvalRow {"
+    },
+    {
+      "path": "apps/api/src/do/repo/code-owners.ts",
+      "snippet": "#finish("
+    },
+    {
+      "path": "apps/api/src/do/repo/code-owners.ts",
+      "snippet": "async #publish(job: Job, target: Target, located: Located, evalId: number): Promise<void> {"
+    },
+    {
+      "path": "apps/api/src/do/repo/code-owners.ts",
+      "snippet": "async #withoutProgress(job: Job, target: Target): Promise<void> {"
+    },
+    {
+      "path": "apps/api/src/do/repo/code-owners.ts",
+      "snippet": "#fenced(job: Job, target: Target): boolean {"
+    },
+    {
+      "path": "apps/api/src/do/repo/code-owners.ts",
+      "snippet": "#pointer(pull: PullRecord): Pointer | undefined {"
+    },
+    {
+      "path": "apps/api/src/do/repo/code-owners.ts",
+      "snippet": "#shown(pull: PullRecord): boolean {"
+    },
+    {
+      "path": "apps/api/src/do/repo/code-owners.ts",
+      "snippet": "#queue(number: number, asked: boolean): void {"
+    },
+    {
+      "path": "apps/api/src/do/repo/code-owners.ts",
+      "snippet": "#prune(): number {"
+    },
+    {
+      "path": "apps/api/src/do/repo/comments.ts",
+      "snippet": "#emit("
+    },
+    {
+      "path": "apps/api/src/do/repo/concurrency.ts",
+      "snippet": "#apply(key: string, outcome: Outcome, now: number): void {"
+    },
+    {
+      "path": "apps/api/src/do/repo/concurrency.ts",
+      "snippet": "#grant(runId: string, now: number): number {"
+    },
+    {
+      "path": "apps/api/src/do/repo/digests.ts",
+      "snippet": "#spend(subject: FeedSubjectKind, epoch: number, units: number): boolean {"
+    },
+    {
+      "path": "apps/api/src/do/repo/digests.ts",
+      "snippet": "#floor(bucket: DigestBucket): WatcherKey | undefined {"
+    },
+    {
+      "path": "apps/api/src/do/repo/digests.ts",
+      "snippet": "#forget(conversation: string, limit: number): boolean {"
+    },
+    {
+      "path": "apps/api/src/do/repo/digests.ts",
+      "snippet": "#stale(): Pick<DigestBucket, \"win\" | \"epoch_gen\" | \"subject\"> | undefined {"
+    },
+    {
+      "path": "apps/api/src/do/repo/events.ts",
+      "snippet": "#epochChecked = false;"
+    },
+    {
+      "path": "apps/api/src/do/repo/events.ts",
+      "snippet": "#epochCheck: Promise<void> | undefined;"
+    },
+    {
+      "path": "apps/api/src/do/repo/events.ts",
+      "snippet": "#updating = false;"
+    },
+    {
+      "path": "apps/api/src/do/repo/events.ts",
+      "snippet": "#captureCache: CaptureCache | undefined;"
+    },
+    {
+      "path": "apps/api/src/do/repo/events.ts",
+      "snippet": "private readonly restored: () => void = () => {},"
+    },
+    {
+      "path": "apps/api/src/do/repo/events.ts",
+      "snippet": "private readonly generationTaken: () => void = () => {},"
+    },
+    {
+      "path": "apps/api/src/do/repo/events.ts",
+      "snippet": "#assertCanEmit(): void {"
+    },
+    {
+      "path": "apps/api/src/do/repo/events.ts",
+      "snippet": "#emit("
+    },
+    {
+      "path": "apps/api/src/do/repo/events.ts",
+      "snippet": "#captured("
+    },
+    {
+      "path": "apps/api/src/do/repo/feed.ts",
+      "snippet": "#actor: FeedActor | undefined;"
+    },
+    {
+      "path": "apps/api/src/do/repo/feed.ts",
+      "snippet": "#keepPages("
+    },
+    {
+      "path": "apps/api/src/do/repo/feed.ts",
+      "snippet": "#bump(threadKey: string): number {"
+    },
+    {
+      "path": "apps/api/src/do/repo/feed.ts",
+      "snippet": "#plan(type: string, data: Row, row: Row | null, ownerGen: number): Plan | undefined {"
+    },
+    {
+      "path": "apps/api/src/do/repo/feed.ts",
+      "snippet": "#outcomes(number: number): Named[] {"
+    },
+    {
+      "path": "apps/api/src/do/repo/feed.ts",
+      "snippet": "#trust(actor: string | null): FeedBlock[\"actorTrust\"] {"
+    },
+    {
+      "path": "apps/api/src/do/repo/feed.ts",
+      "snippet": "#subject(number: number): (Row & { kind: \"issue\" | \"pull\" }) | undefined {"
+    },
+    {
+      "path": "apps/api/src/do/repo/feed.ts",
+      "snippet": "#assigned(number: number): FeedPrincipal[] {"
+    },
+    {
+      "path": "apps/api/src/do/repo/feed.ts",
+      "snippet": "#requested(number: number): FeedPrincipal[] {"
+    },
+    {
+      "path": "apps/api/src/do/repo/feed.ts",
+      "snippet": "#teamMembers(number: number, ownerGen: number): FeedPrincipal[] {"
+    },
+    {
+      "path": "apps/api/src/do/repo/feed.ts",
+      "snippet": "#audience(requestId: number): string[] {"
+    },
+    {
+      "path": "apps/api/src/do/repo/feed.ts",
+      "snippet": "#participants(number: number): { principal: string; root: string; reason: string }[] {"
+    },
+    {
+      "path": "apps/api/src/do/repo/feed.ts",
+      "snippet": "#join(number: number, who: FeedPrincipal, reason: string, readers: Readers): void {"
+    },
+    {
+      "path": "apps/api/src/do/repo/feed.ts",
+      "snippet": "#reclaim(number: number, readers: Readers): void {"
+    },
+    {
+      "path": "apps/api/src/do/repo/fork-pulls.ts",
+      "snippet": "#consentOf(number: number) {"
+    },
+    {
+      "path": "apps/api/src/do/repo/fork-pulls.ts",
+      "snippet": "async #importFrom(sourceRepoId: string, sha: string): Promise<Browsed<true>> {"
+    },
+    {
+      "path": "apps/api/src/do/repo/head-writes.ts",
+      "snippet": "#headMergeable(number: number): Browsed<HeadAt> {"
+    },
+    {
+      "path": "apps/api/src/do/repo/head-writes.ts",
+      "snippet": "async #headWritable(number: number, actor: RefActor): Promise<Browsed<HeadAt>> {"
+    },
+    {
+      "path": "apps/api/src/do/repo/head-writes.ts",
+      "snippet": "async #sendHeadWrite("
+    },
+    {
+      "path": "apps/api/src/do/repo/head-writes.ts",
+      "snippet": "async #mergeIntoHead("
+    },
+    {
+      "path": "apps/api/src/do/repo/hooks.ts",
+      "snippet": "#route(type: string, data: Record<string, unknown> | null) {"
+    },
+    {
+      "path": "apps/api/src/do/repo/issues.ts",
+      "snippet": "#exportTombstone(number: number): ExportedEntity {"
+    },
+    {
+      "path": "apps/api/src/do/repo/issues.ts",
+      "snippet": "#snapshotRow(issue: IssueRecord): Record<string, unknown> {"
+    },
+    {
+      "path": "apps/api/src/do/repo/issues.ts",
+      "snippet": "#filterTest(filter: SubjectFilter): { sql: string; bindings: unknown[] } | null | undefined {"
+    },
+    {
+      "path": "apps/api/src/do/repo/issues.ts",
+      "snippet": "#hydrate(page: readonly { kind: SubjectKind; number: number }[]): Subject[] {"
+    },
+    {
+      "path": "apps/api/src/do/repo/issues.ts",
+      "snippet": "#emit("
+    },
+    {
+      "path": "apps/api/src/do/repo/mergeability.ts",
+      "snippet": "#current(pull: PullRecord): Kept | undefined {"
+    },
+    {
+      "path": "apps/api/src/do/repo/mergeability.ts",
+      "snippet": "#nextAt(): number | null {"
+    },
+    {
+      "path": "apps/api/src/do/repo/mergeability.ts",
+      "snippet": "#defer(number: number, at: number): void {"
+    },
+    {
+      "path": "apps/api/src/do/repo/mergeability.ts",
+      "snippet": "async #work(number: number, seq: number): Promise<void> {"
+    },
+    {
+      "path": "apps/api/src/do/repo/mergeability.ts",
+      "snippet": "#keep(pull: PullRecord, baseTip: Oid, outcome: TreeOutcome): number | undefined {"
+    },
+    {
+      "path": "apps/api/src/do/repo/path-lists.ts",
+      "snippet": "#stored(ctx: Context, row: ListRow, n: number): Browsed<PathsPage> {"
+    },
+    {
+      "path": "apps/api/src/do/repo/path-lists.ts",
+      "snippet": "async #slice("
+    },
+    {
+      "path": "apps/api/src/do/repo/path-lists.ts",
+      "snippet": "#fromSlice(ctx: Context, walk: Walk, slice: Slice, kept: boolean): Browsed<PathsPage> {"
+    },
+    {
+      "path": "apps/api/src/do/repo/path-lists.ts",
+      "snippet": "async #keep("
+    },
+    {
+      "path": "apps/api/src/do/repo/path-lists.ts",
+      "snippet": "#writeFailed(error: unknown): void {"
+    },
+    {
+      "path": "apps/api/src/do/repo/path-lists.ts",
+      "snippet": "#evict(ctx: Context): void {"
+    },
+    {
+      "path": "apps/api/src/do/repo/path-lists.ts",
+      "snippet": "#readFailed(error: unknown): void {"
+    },
+    {
+      "path": "apps/api/src/do/repo/pull-discussion.ts",
+      "snippet": "#withView("
+    },
+    {
+      "path": "apps/api/src/do/repo/pull-discussion.ts",
+      "snippet": "async #compared(pull: PullRecord, anchors: readonly ThreadAnchor[]): Promise<Compared> {"
+    },
+    {
+      "path": "apps/api/src/do/repo/pull-discussion.ts",
+      "snippet": "#comparisonNow(number: number, compared: Compared | null): Comparison | null {"
+    },
+    {
+      "path": "apps/api/src/do/repo/pull-discussion.ts",
+      "snippet": "async #comparedFor(number: number, anchor: ThreadAnchor | undefined): Promise<Compared | null> {"
+    },
+    {
+      "path": "apps/api/src/do/repo/pull-discussion.ts",
+      "snippet": "async #checkedAnchor("
+    },
+    {
+      "path": "apps/api/src/do/repo/pull-discussion.ts",
+      "snippet": "#withComparison("
+    },
+    {
+      "path": "apps/api/src/do/repo/pull-files.ts",
+      "snippet": "#first = 0;"
+    },
+    {
+      "path": "apps/api/src/do/repo/pull-files.ts",
+      "snippet": "#held: Promise<void> = Promise.resolve();"
+    },
+    {
+      "path": "apps/api/src/do/repo/pull-merging.ts",
+      "snippet": "async #rebase("
+    },
+    {
+      "path": "apps/api/src/do/repo/pulls.ts",
+      "snippet": "#snapshotRow(pull: PullRecord): Record<string, unknown> {"
+    },
+    {
+      "path": "apps/api/src/do/repo/pulls.ts",
+      "snippet": "#read(ref: string): Oid | null {"
+    },
+    {
+      "path": "apps/api/src/do/repo/pulls.ts",
+      "snippet": "#emit("
+    },
+    {
+      "path": "apps/api/src/do/repo/reactions.ts",
+      "snippet": "#emit(event: string, on: ReactionSubject, reaction: ReactionRecord, actor: RefActor): void {"
+    },
+    {
+      "path": "apps/api/src/do/repo/rebase-saga.ts",
+      "snippet": "async #replay("
+    },
+    {
+      "path": "apps/api/src/do/repo/rebase-saga.ts",
+      "snippet": "#stage(job: Job, row: SagaRow, at: ReplayCursor, made: Replayed): boolean {"
+    },
+    {
+      "path": "apps/api/src/do/repo/rebase-saga.ts",
+      "snippet": "async #finish("
+    },
+    {
+      "path": "apps/api/src/do/repo/rebase-saga.ts",
+      "snippet": "async #finalize("
+    },
+    {
+      "path": "apps/api/src/do/repo/rebase-saga.ts",
+      "snippet": "async #store("
+    },
+    {
+      "path": "apps/api/src/do/repo/rebase-saga.ts",
+      "snippet": "#attach(job: Job, row: SagaRow, upload: StoredUpload): boolean {"
+    },
+    {
+      "path": "apps/api/src/do/repo/rebase-saga.ts",
+      "snippet": "#pushSettled("
+    },
+    {
+      "path": "apps/api/src/do/repo/rebase-saga.ts",
+      "snippet": "#detach(job: Job, row: SagaRow, upload: StoredUpload): void {"
+    },
+    {
+      "path": "apps/api/src/do/repo/rebase-saga.ts",
+      "snippet": "async #restart(job: Job, row: SagaRow, keyId: string): Promise<SliceResult> {"
+    },
+    {
+      "path": "apps/api/src/do/repo/rebase-saga.ts",
+      "snippet": "async #fail("
+    },
+    {
+      "path": "apps/api/src/do/repo/rebase-saga.ts",
+      "snippet": "async #failedSlice(job: Job, entry: SagaRow, error: unknown): Promise<SliceResult> {"
+    },
+    {
+      "path": "apps/api/src/do/repo/rebase-saga.ts",
+      "snippet": "#settle("
+    },
+    {
+      "path": "apps/api/src/do/repo/rebase-saga.ts",
+      "snippet": "async #discardUpload(row: SagaRow): Promise<void> {"
+    },
+    {
+      "path": "apps/api/src/do/repo/references.ts",
+      "snippet": "#key: Promise<CryptoKey> | undefined;"
+    },
+    {
+      "path": "apps/api/src/do/repo/references.ts",
+      "snippet": "#repoOf(repo: { readonly owner: string; readonly name: string }): string | undefined {"
+    },
+    {
+      "path": "apps/api/src/do/repo/references.ts",
+      "snippet": "#recordSource(input: IncomingReferences, comment: number): void {"
+    },
+    {
+      "path": "apps/api/src/do/repo/references.ts",
+      "snippet": "async #cursorKey(): Promise<CryptoKey> {"
+    },
+    {
+      "path": "apps/api/src/do/repo/release-assets.ts",
+      "snippet": "#settled(row: UploadRow, caller: AssetCaller): UploadAnswer | undefined {"
+    },
+    {
+      "path": "apps/api/src/do/repo/release-assets.ts",
+      "snippet": "#listProblem("
+    },
+    {
+      "path": "apps/api/src/do/repo/release-assets.ts",
+      "snippet": "async #assemble(row: UploadRow): Promise<\"done\" | \"retry\" | AssetFailure> {"
+    },
+    {
+      "path": "apps/api/src/do/repo/release-assets.ts",
+      "snippet": "#decide("
+    },
+    {
+      "path": "apps/api/src/do/repo/release-assets.ts",
+      "snippet": "async #refuse(lock: LockHandle, row: UploadRow, refusal: AssetFailure): Promise<UploadAnswer> {"
+    },
+    {
+      "path": "apps/api/src/do/repo/release-assets.ts",
+      "snippet": "#completing(uploadId: string): UploadAnswer {"
+    },
+    {
+      "path": "apps/api/src/do/repo/release-assets.ts",
+      "snippet": "#refusal(): AssetFailure | undefined {"
+    },
+    {
+      "path": "apps/api/src/do/repo/release-assets.ts",
+      "snippet": "#end(row: UploadRow): boolean {"
+    },
+    {
+      "path": "apps/api/src/do/repo/release-assets.ts",
+      "snippet": "async #letGo(row: UploadRow): Promise<void> {"
+    },
+    {
+      "path": "apps/api/src/do/repo/release-assets.ts",
+      "snippet": "#retain(objectId: string, bytes: number, now: number): void {"
+    },
+    {
+      "path": "apps/api/src/do/repo/release-assets.ts",
+      "snippet": "async #stateTotal(options: { mustFit: boolean }): Promise<StatementAnswer | \"failed\"> {"
+    },
+    {
+      "path": "apps/api/src/do/repo/release-assets.ts",
+      "snippet": "async #expire(): Promise<void> {"
+    },
+    {
+      "path": "apps/api/src/do/repo/release-assets.ts",
+      "snippet": "async #clear(): Promise<void> {"
+    },
+    {
+      "path": "apps/api/src/do/repo/release-assets.ts",
+      "snippet": "async #purge(): Promise<void> {"
+    },
+    {
+      "path": "apps/api/src/do/repo/release-assets.ts",
+      "snippet": "#dueClause(): string {"
+    },
+    {
+      "path": "apps/api/src/do/repo/release-assets.ts",
+      "snippet": "#nextPurgeAt(): number | null {"
+    },
+    {
+      "path": "apps/api/src/do/repo/release-assets.ts",
+      "snippet": "#nextRun(): number | null {"
+    },
+    {
+      "path": "apps/api/src/do/repo/release-assets.ts",
+      "snippet": "#bump(): void {"
+    },
+    {
+      "path": "apps/api/src/do/repo/releases.ts",
+      "snippet": "#recheck(tag: string, prepared: PreparedTag | undefined): TagTarget | { code: ReleaseFailure } {"
+    },
+    {
+      "path": "apps/api/src/do/repo/releases.ts",
+      "snippet": "#records(rows: readonly Row[]): ReleaseRecord[] {"
+    },
+    {
+      "path": "apps/api/src/do/repo/review-comments.ts",
+      "snippet": "#emit("
+    },
+    {
+      "path": "apps/api/src/do/repo/reviews.ts",
+      "snippet": "#requests(number: number): { reviewerId: string; reasons: number; requestId: number }[] {"
+    },
+    {
+      "path": "apps/api/src/do/repo/reviews.ts",
+      "snippet": "#withdrawPrincipal(number: number, id: string, actor: RefActor): void {"
+    },
+    {
+      "path": "apps/api/src/do/repo/reviews.ts",
+      "snippet": "#emit("
+    },
+    {
+      "path": "apps/api/src/do/repo/reviews.ts",
+      "snippet": "#revised(number: number): void {"
+    },
+    {
+      "path": "apps/api/src/do/repo/run-approvals.ts",
+      "snippet": "#supersede(where: string, ...bindings: unknown[]): number {"
+    },
+    {
+      "path": "apps/api/src/do/repo/run-approvals.ts",
+      "snippet": "#told(pull: number, runId: string, actor: string | null): void {"
+    },
+    {
+      "path": "apps/api/src/do/repo/run-approvals.ts",
+      "snippet": "async #tellDeferred(): Promise<\"done\" | \"later\"> {"
+    },
+    {
+      "path": "apps/api/src/do/repo/run-history.ts",
+      "snippet": "private readonly deploymentDays: () => number,"
+    },
+    {
+      "path": "apps/api/src/do/repo/run-history.ts",
+      "snippet": "#expiry(): (row: RunRow) => boolean {"
+    },
+    {
+      "path": "apps/api/src/do/repo/storage-charges.ts",
+      "snippet": "async #confirm(uploadId: string, bytes: number): Promise<boolean> {"
+    },
+    {
+      "path": "apps/api/src/do/repo/team-requests.ts",
+      "snippet": "#anyStanding(): boolean {"
+    },
+    {
+      "path": "apps/api/src/do/repo/team-requests.ts",
+      "snippet": "#pending(): { row: EpochRow; gen: number } | undefined {"
+    },
+    {
+      "path": "apps/api/src/do/repo/team-requests.ts",
+      "snippet": "#settleQuietly(number: number, requests: readonly TeamRequest[]): void {"
+    },
+    {
+      "path": "apps/api/src/do/repo/team-requests.ts",
+      "snippet": "#settle("
+    },
+    {
+      "path": "apps/api/src/do/repo/team-requests.ts",
+      "snippet": "#captured(number: number, team: RequestedTeam) {"
+    },
+    {
+      "path": "apps/api/src/do/repo/thread-preferences.ts",
+      "snippet": "#forget(conversation: string, kind: SubjectKind, limit: number): number {"
+    },
+    {
+      "path": "apps/api/src/do/repo/thread-preferences.ts",
+      "snippet": "#holders(conversation: string, state: ThreadState): string[] {"
+    },
+    {
+      "path": "apps/api/src/do/repo/thread-preferences.ts",
+      "snippet": "#bump(principal: string, kind: SubjectKind): number {"
+    },
+    {
+      "path": "apps/api/src/do/repo/thread-preferences.ts",
+      "snippet": "#bumpAll(principals: readonly string[], kind: SubjectKind): void {"
+    },
+    {
+      "path": "apps/api/src/do/run/artifacts.ts",
+      "snippet": "async #admit(pool: ArtifactPool, units: number, more = 0): Promise<Admission> {"
+    },
+    {
+      "path": "apps/api/src/do/run/artifacts.ts",
+      "snippet": "#merge(pool: ArtifactPool, grant: ArtifactGrant): void {"
+    },
+    {
+      "path": "apps/api/src/do/run/artifacts.ts",
+      "snippet": "#multipart("
+    },
+    {
+      "path": "apps/api/src/do/run/artifacts.ts",
+      "snippet": "#assembling(id: number): { readonly row: ArtifactRow } | { readonly answer: AssemblyOutcome } {"
+    },
+    {
+      "path": "apps/api/src/do/run/artifacts.ts",
+      "snippet": "#commitHash(id: number, digest: string | null, declaredHash: string | null): HashOutcome {"
+    },
+    {
+      "path": "apps/api/src/do/run/artifacts.ts",
+      "snippet": "async #cleanup(id: number): Promise<boolean> {"
+    },
+    {
+      "path": "apps/api/src/do/run/artifacts.ts",
+      "snippet": "async #sendSync(purge = false): Promise<boolean> {"
+    },
+    {
+      "path": "apps/api/src/do/run/artifacts.ts",
+      "snippet": "async #reclaimDead(known?: number): Promise<void> {"
+    },
+    {
+      "path": "apps/api/src/do/run/dispatch.ts",
+      "snippet": "async #deliveryFailed("
+    },
+    {
+      "path": "apps/api/src/do/run/dispatch.ts",
+      "snippet": "#notRecorded(wireId: number, ref: TaskRef): void {"
+    },
+    {
+      "path": "apps/api/src/do/run/dispatch.ts",
+      "snippet": "#recover(job: Job, row: DeliveryFailureRow, offer: OfferRow | undefined): void {"
+    },
+    {
+      "path": "apps/api/src/do/run/dispatch.ts",
+      "snippet": "#tokenWithheld("
+    },
+    {
+      "path": "apps/api/src/do/run/dispatch.ts",
+      "snippet": "#tokensFull("
+    },
+    {
+      "path": "apps/api/src/do/run/dispatch.ts",
+      "snippet": "async #notOwnedBy("
+    },
+    {
+      "path": "apps/api/src/do/run/engine.ts",
+      "snippet": "#settleObsoleteChecks(n: number): void {"
+    },
+    {
+      "path": "apps/api/src/do/run/logs.ts",
+      "snippet": "readonly #busy = new Set<number>();"
+    },
+    {
+      "path": "apps/api/src/do/run/logs.ts",
+      "snippet": "readonly #firstSeen = new Map<number, number>();"
+    },
+    {
+      "path": "apps/api/src/do/run/logs.ts",
+      "snippet": "readonly #matchers: MaskMatcherCaches;"
+    },
+    {
+      "path": "apps/api/src/do/run/logs.ts",
+      "snippet": "#maskRows(task: number, kind?: MaskKind): MaskRow[] {"
+    },
+    {
+      "path": "apps/api/src/do/run/logs.ts",
+      "snippet": "#insertMask(task: number, kind: MaskKind, fromIndex: number, row: SealedMaskRow): void {"
+    },
+    {
+      "path": "apps/api/src/do/run/logs.ts",
+      "snippet": "#readRun(): RunFacts | undefined {"
+    },
+    {
+      "path": "apps/api/src/do/run/logs.ts",
+      "snippet": "async #seal("
+    },
+    {
+      "path": "apps/api/src/do/run/logs.ts",
+      "snippet": "async #open("
+    },
+    {
+      "path": "apps/api/src/do/run/logs.ts",
+      "snippet": "#closeLater(task: number): void {"
+    },
+    {
+      "path": "apps/api/src/do/run/logs.ts",
+      "snippet": "async #masks(runId: string, task: number): Promise<LogMask[] | undefined> {"
+    },
+    {
+      "path": "apps/api/src/do/run/logs.ts",
+      "snippet": "async #settled("
+    },
+    {
+      "path": "apps/api/src/do/run/logs.ts",
+      "snippet": "#keepMatchers("
+    },
+    {
+      "path": "apps/api/src/do/run/logs.ts",
+      "snippet": "async #store("
+    },
+    {
+      "path": "apps/api/src/do/run/logs.ts",
+      "snippet": "async #deleteOwn(wireId: number, ref: TaskRef, key: string): Promise<void> {"
+    },
+    {
+      "path": "apps/api/src/do/run/logs.ts",
+      "snippet": "#key(ref: LogRef, start: number, end: number): string {"
+    },
+    {
+      "path": "apps/api/src/do/run/reservations.ts",
+      "snippet": "#wakes = 0;"
+    },
+    {
+      "path": "apps/api/src/do/run/reservations.ts",
+      "snippet": "#record(job: Job, row: ReservationRow, fn: () => void): boolean {"
+    },
+    {
+      "path": "apps/api/src/do/run/reservations.ts",
+      "snippet": "#nextSeq(row: ReservationRow): void {"
+    },
+    {
+      "path": "apps/api/src/do/run/reservations.ts",
+      "snippet": "#expired(row: Fixed): void {"
+    },
+    {
+      "path": "apps/api/src/do/run/reservations.ts",
+      "snippet": "#refuse(row: Fixed, why: WaitingFor, storeRetryAt: number): void {"
+    },
+    {
+      "path": "apps/api/src/do/run/viewers.ts",
+      "snippet": "readonly #caches = new Map<number, Cache>();"
+    },
+    {
+      "path": "apps/api/src/do/run/viewers.ts",
+      "snippet": "readonly #locked = new Set<string>();"
+    },
+    {
+      "path": "apps/api/src/do/run/viewers.ts",
+      "snippet": "readonly #closed = new WeakSet<WebSocket>();"
+    },
+    {
+      "path": "apps/api/src/do/run/viewers.ts",
+      "snippet": "#stored("
+    },
+    {
+      "path": "apps/api/src/do/run/viewers.ts",
+      "snippet": "async #recheck(): Promise<boolean> {"
+    },
+    {
+      "path": "apps/api/src/do/run/viewers.ts",
+      "snippet": "async #backfill(): Promise<boolean> {"
+    },
+    {
+      "path": "apps/api/src/do/run/viewers.ts",
+      "snippet": "#affords(ws: WebSocket, bytes: number): boolean {"
+    },
+    {
+      "path": "apps/api/src/do/run/viewers.ts",
+      "snippet": "#endForBudget(ws: WebSocket): void {"
+    },
+    {
+      "path": "apps/api/src/do/run/viewers.ts",
+      "snippet": "#pump("
+    },
+    {
+      "path": "apps/api/src/do/run/viewers.ts",
+      "snippet": "#endCaughtUp(jobId: number): boolean {"
+    },
+    {
+      "path": "apps/api/src/do/user/feed.ts",
+      "snippet": "#applyOne(entry: FeedEntry, now: number): boolean {"
+    },
+    {
+      "path": "apps/api/src/do/user/feed.ts",
+      "snippet": "#evicted(entry: FeedEntry): boolean {"
+    },
+    {
+      "path": "apps/api/src/do/user/feed.ts",
+      "snippet": "#snapshot("
+    },
+    {
+      "path": "apps/api/src/do/user/feed.ts",
+      "snippet": "#manyStreams(): boolean {"
+    },
+    {
+      "path": "apps/api/src/do/user/feed.ts",
+      "snippet": "#behind(snapshot: SnapshotState, cutoff: number): StreamKey[] {"
+    },
+    {
+      "path": "apps/api/src/do/user/feed.ts",
+      "snippet": "#watermarks(rows: readonly Row[]): StreamPosition[] {"
+    },
+    {
+      "path": "apps/api/src/do/user/feed.ts",
+      "snippet": "#floor(snapshot: SnapshotState, full: boolean, filter: FeedFilter): number | null {"
+    },
+    {
+      "path": "apps/api/src/do/user/feed.ts",
+      "snippet": "#meta(): Meta {"
+    },
+    {
+      "path": "apps/api/src/do/user/feed.ts",
+      "snippet": "#live(id: FeedItemId, now: number): Row | undefined {"
+    },
+    {
+      "path": "apps/api/src/do/user/feed.ts",
+      "snippet": "#next(stream: StreamKey, now: number): { seq: number; orderAt: number } {"
+    },
+    {
+      "path": "apps/api/src/do/user/feed.ts",
+      "snippet": "#count(stream: StreamKey, items: number, tombstones: number): void {"
+    },
+    {
+      "path": "apps/api/src/do/user/feed.ts",
+      "snippet": "#forgot(rows: readonly Deleted[], gone: boolean): number {"
+    },
+    {
+      "path": "apps/api/src/do/user/feed.ts",
+      "snippet": "#cap(stream: StreamKey): void {"
+    },
+    {
+      "path": "apps/api/src/do/user/inbox.ts",
+      "snippet": "#front(repoId: string, threadKey: string): Frontier | null {"
+    },
+    {
+      "path": "apps/api/src/do/user/inbox.ts",
+      "snippet": "#fence(repoId: string, conversation: string): Frontier | null {"
+    },
+    {
+      "path": "apps/api/src/do/user/inbox.ts",
+      "snippet": "#count(rows: readonly { repo_id: string; subject: string }[], by: number): void {"
+    },
+    {
+      "path": "apps/api/src/do/user/inbox.ts",
+      "snippet": "#delete(where: string, ...bindings: SqlStorageValue[]): number {"
+    },
+    {
+      "path": "apps/api/src/do/user/inbox.ts",
+      "snippet": "#cap(repoId: string, subject: string): void {"
+    },
+    {
+      "path": "apps/api/src/do/user/live-budget.ts",
+      "snippet": "#fenced(stamp: Omit<LiveFundingStamp, \"validUntil\">): boolean {"
+    },
+    {
+      "path": "apps/api/src/do/user/live-budget.ts",
+      "snippet": "#roomyDays(balance: \"control\" | \"mark\", plan: LiveEnvelope[\"plan\"], now: number): number[] {"
+    },
+    {
+      "path": "apps/api/src/do/user/live-budget.ts",
+      "snippet": "#installOn(balance: \"control\" | \"mark\", grant: LiveEnvelope, days: readonly number[]): void {"
+    },
+    {
+      "path": "apps/api/src/do/user/live-budget.ts",
+      "snippet": "#spendable(kind: \"control\" | \"mark\", day: number, now: number) {"
+    },
+    {
+      "path": "apps/api/src/do/user/turn-meter.ts",
+      "snippet": "#paidElsewhere: TurnRows = NO_ROWS;"
+    },
+    {
+      "path": "apps/api/src/feed/access.ts",
+      "snippet": "private readonly auth: Pick<TokenRecord, \"principalId\" | \"grantId\">,"
+    },
+    {
+      "path": "apps/api/src/feed/access.ts",
+      "snippet": "#ceilingsOf(): Promise<string[]> {"
+    },
+    {
+      "path": "apps/api/src/feed/operations.ts",
+      "snippet": "readonly #checkedThreads = new Set<string>();"
+    },
+    {
+      "path": "apps/api/src/feed/operations.ts",
+      "snippet": "readonly #gone = new Map<string, number>();"
+    },
+    {
+      "path": "apps/api/src/feed/operations.ts",
+      "snippet": "readonly #lost = new Map<string, Extract<FeedViewDenial, { kind: \"lost\" }>[\"loss\"]>();"
+    },
+    {
+      "path": "apps/api/src/feed/operations.ts",
+      "snippet": "readonly #fresh: FreshAccess;"
+    },
+    {
+      "path": "apps/api/src/feed/operations.ts",
+      "snippet": "readonly #pinned = new Map<string, { readonly accountId: string; readonly ownerGen: number }>();"
+    },
+    {
+      "path": "apps/api/src/feed/operations.ts",
+      "snippet": "readonly #identify = new Set<string>();"
+    },
+    {
+      "path": "apps/api/src/feed/operations.ts",
+      "snippet": "readonly #identities = new Map<"
+    },
+    {
+      "path": "apps/api/src/feed/operations.ts",
+      "snippet": "async #checkThreads(threads: ReadonlyMap<string, ReadonlySet<string>>): Promise<void> {"
+    },
+    {
+      "path": "apps/api/src/git/chunked/session.ts",
+      "snippet": "async #assemble(upload: UploadRecord): Promise<{ ok: true } | ChunkedFailure> {"
+    },
+    {
+      "path": "apps/api/src/git/chunked/session.ts",
+      "snippet": "async #abortMultipart(uploadId: string): Promise<void> {"
+    },
+    {
+      "path": "apps/api/src/git/chunked/session.ts",
+      "snippet": "#chunkedUpload(uploadId: string): UploadRecord | undefined {"
+    },
+    {
+      "path": "apps/api/src/git/import/job.ts",
+      "snippet": "private readonly kv: Pick<DurableObjectStorage, \"get\" | \"put\">,"
+    },
+    {
+      "path": "apps/api/src/git/import/job.ts",
+      "snippet": "private readonly network: () => ImportNetwork,"
+    },
+    {
+      "path": "apps/api/src/git/import/job.ts",
+      "snippet": "private readonly clock: () => WatchClock,"
+    },
+    {
+      "path": "apps/api/src/git/import/job.ts",
+      "snippet": "private readonly writerRole: (principalId: string) => Promise<RepoRole | null>,"
+    },
+    {
+      "path": "apps/api/src/git/import/job.ts",
+      "snippet": "private readonly ownerGen: () => number | undefined,"
+    },
+    {
+      "path": "apps/api/src/git/import/job.ts",
+      "snippet": "private readonly precheck: ("
+    },
+    {
+      "path": "apps/api/src/git/import/job.ts",
+      "snippet": "async #fetch(record: ImportRecord): Promise<ImportRecord> {"
+    },
+    {
+      "path": "apps/api/src/git/import/watch.ts",
+      "snippet": "#packBytes = 0;"
+    },
+    {
+      "path": "apps/api/src/git/import/watch.ts",
+      "snippet": "#lastByteAt = 0;"
+    },
+    {
+      "path": "apps/api/src/git/import/watch.ts",
+      "snippet": "#samples: { readonly at: number; readonly bytes: number }[] = [];"
+    },
+    {
+      "path": "apps/api/src/git/import/watch.ts",
+      "snippet": "#brokenLimit(now: number): string | undefined {"
+    },
+    {
+      "path": "apps/api/src/git/maintenance/gc-job.ts",
+      "snippet": "async #afterFailures(job: Job, cursor: GcCursor): Promise<SliceResult> {"
+    },
+    {
+      "path": "apps/api/src/git/maintenance/gc-job.ts",
+      "snippet": "#sourcesReadable(cursor: GcCursor): boolean {"
+    },
+    {
+      "path": "apps/api/src/git/maintenance/gc-job.ts",
+      "snippet": "async #restart(cursor: GcCursor): Promise<SliceResult> {"
+    },
+    {
+      "path": "apps/api/src/git/maintenance/repack-job.ts",
+      "snippet": "async #abandon(cursor: Cursor, output: PackId | undefined): Promise<SliceResult> {"
+    },
+    {
+      "path": "apps/api/src/git/maintenance/repack-job.ts",
+      "snippet": "async #restartAfterFailures("
+    },
+    {
+      "path": "apps/api/src/git/push/record.ts",
+      "snippet": "private readonly inlineBytes = INLINE_CURSOR_BYTES,"
+    },
+    {
+      "path": "apps/api/src/git/push/repo-push.ts",
+      "snippet": "private readonly packCap: () => PackCapPolicy = () => PACK_CAP_DEFAULTS,"
+    },
+    {
+      "path": "apps/api/src/git/push/repo-push.ts",
+      "snippet": "private readonly memoryBlocks: () => BlockCache = noBlockCache,"
+    },
+    {
+      "path": "apps/api/src/git/push/repo-push.ts",
+      "snippet": "async #plan("
+    },
+    {
+      "path": "apps/api/src/git/push/repo-push.ts",
+      "snippet": "async #indexPhase(uploadId: string): Promise<\"done\" | \"more\" | \"busy\"> {"
+    },
+    {
+      "path": "apps/api/src/git/push/repo-push.ts",
+      "snippet": "#capGate(uploadId: string, merged: TailMergeOutcome[]): PushCapGate {"
+    },
+    {
+      "path": "apps/api/src/git/push/repo-push.ts",
+      "snippet": "async #discard(uploadId: string): Promise<void> {"
+    },
+    {
+      "path": "apps/api/src/git/push/repo-push.ts",
+      "snippet": "#body(uploadId: string, record: PushRecord): StoredBody {"
+    },
+    {
+      "path": "apps/api/src/git/push/repo-push.ts",
+      "snippet": "#report("
+    },
+    {
+      "path": "apps/api/src/live/authorization.ts",
+      "snippet": "#attempt: Attempt | null = null;"
+    },
+    {
+      "path": "apps/api/src/mcp/listen.ts",
+      "snippet": "#heard = 0;"
+    },
+    {
+      "path": "apps/api/src/mcp/listen.ts",
+      "snippet": "#refresh = false;"
+    },
+    {
+      "path": "apps/api/src/mcp/listen.ts",
+      "snippet": "#refusal: Refusal | null = null;"
+    },
+    {
+      "path": "apps/api/src/mcp/listen.ts",
+      "snippet": "#deadline: number;"
+    },
+    {
+      "path": "apps/api/src/mcp/listen.ts",
+      "snippet": "#renewAskedAt: number | null = null;"
+    },
+    {
+      "path": "apps/api/src/mcp/listen.ts",
+      "snippet": "#controls = 0;"
+    },
+    {
+      "path": "apps/api/src/mcp/listen.ts",
+      "snippet": "#next(): string | null {"
+    },
+    {
+      "path": "apps/api/src/mcp/listen.ts",
+      "snippet": "#refused(refusal: Refusal): string {"
+    },
+    {
+      "path": "apps/api/src/mcp/listen.ts",
+      "snippet": "#acknowledge(): void {"
+    },
+    {
+      "path": "apps/api/src/mcp/listen.ts",
+      "snippet": "#control(minute: number, life: number): boolean {"
+    },
+    {
+      "path": "apps/api/src/mcp/listen.ts",
+      "snippet": "#end(closeSocket: boolean): void {"
+    },
+    {
+      "path": "apps/api/src/mcp/listen.ts",
+      "snippet": "#cancel(): void {"
+    },
+    {
+      "path": "apps/api/src/mcp/listen.ts",
+      "snippet": "#release(): void {"
+    },
+    {
+      "path": "apps/api/src/network/claim-releases.ts",
+      "snippet": "async #tell(releases: readonly Recorded[]): Promise<void> {"
+    },
+    {
+      "path": "apps/api/src/network/detach.ts",
+      "snippet": "#run(runId: string): ScratchRun {"
+    },
+    {
+      "path": "apps/api/src/network/detach.ts",
+      "snippet": "#newRound(cursor: DetachCursor): Promise<SliceResult> {"
+    },
+    {
+      "path": "apps/api/src/network/detach.ts",
+      "snippet": "#heldRoots(): Oid[] {"
+    },
+    {
+      "path": "apps/api/src/network/detach.ts",
+      "snippet": "async #keep("
+    },
+    {
+      "path": "apps/api/src/network/detach.ts",
+      "snippet": "#moved(cursor: DetachCursor): boolean {"
+    },
+    {
+      "path": "apps/api/src/network/detach.ts",
+      "snippet": "async #verify(cursor: DetachCursor): Promise<SliceResult> {"
+    },
+    {
+      "path": "apps/api/src/network/detach.ts",
+      "snippet": "async #prune(cursor: DetachCursor): Promise<SliceResult> {"
+    },
+    {
+      "path": "apps/api/src/network/detach.ts",
+      "snippet": "#uploadInOldNetwork(cursor: DetachCursor): boolean {"
+    },
+    {
+      "path": "apps/api/src/network/detach.ts",
+      "snippet": "#commit("
+    },
+    {
+      "path": "apps/api/src/network/detach.ts",
+      "snippet": "async #unverifiedRunRoots("
+    },
+    {
+      "path": "apps/api/src/network/pull-import.ts",
+      "snippet": "#owned(): string[] {"
+    },
+    {
+      "path": "apps/api/src/network/pull-import.ts",
+      "snippet": "#reap(): void {"
+    },
+    {
+      "path": "apps/api/src/network/pull-import.ts",
+      "snippet": "#save("
+    },
+    {
+      "path": "apps/api/src/network/pull-import.ts",
+      "snippet": "#unchanged(row: ImportRow): boolean {"
+    },
+    {
+      "path": "apps/api/src/network/pull-source.ts",
+      "snippet": "#ordered(version: number): number {"
+    },
+    {
+      "path": "apps/api/src/read-model/executor.ts",
+      "snippet": "#leasedAt = 0;"
+    },
+    {
+      "path": "apps/api/src/read-model/executor.ts",
+      "snippet": "#pending: Promise<ReadModelLease> | null = null;"
+    },
+    {
+      "path": "apps/api/src/read-model/executor.ts",
+      "snippet": "readonly #writing = new Set<Promise<unknown>>();"
+    },
+    {
+      "path": "apps/api/src/read-model/executor.ts",
+      "snippet": "#flushed = 0;"
+    },
+    {
+      "path": "apps/api/src/read-model/executor.ts",
+      "snippet": "readonly #leasePerWrite: boolean;"
+    },
+    {
+      "path": "apps/api/src/read-model/executor.ts",
+      "snippet": "readonly #renews: boolean;"
+    },
+    {
+      "path": "apps/api/src/read-model/executor.ts",
+      "snippet": "async #take(): Promise<ReadModelLease> {"
+    },
+    {
+      "path": "apps/api/src/read-model/executor.ts",
+      "snippet": "async #current(): Promise<ReadModelLease> {"
+    },
+    {
+      "path": "apps/api/src/runner/proto/wire.ts",
+      "snippet": "private varint(): [number, number] {"
+    },
+    {
+      "path": "apps/web/app/lib/blame-delivery.ts",
+      "snippet": "#walks(): boolean {"
+    },
+    {
+      "path": "apps/web/app/lib/blame-delivery.ts",
+      "snippet": "#run(): void {"
+    },
+    {
+      "path": "apps/web/app/lib/blame-delivery.ts",
+      "snippet": "#take(body: BlameAnswer): number | undefined {"
+    },
+    {
+      "path": "apps/web/app/lib/live-hub.ts",
+      "snippet": "#offAt = 0;"
+    },
+    {
+      "path": "apps/web/app/lib/live-hub.ts",
+      "snippet": "#pause: LiveBudgetPause | null = null;"
+    },
+    {
+      "path": "apps/web/app/lib/live-hub.ts",
+      "snippet": "#pendingAll = false;"
+    },
+    {
+      "path": "apps/web/app/lib/live-hub.ts",
+      "snippet": "#pauseUntil(pause: LiveBudgetPause): void {"
+    },
+    {
+      "path": "apps/web/app/lib/live.ts",
+      "snippet": "#failures = 0;"
+    },
+    {
+      "path": "apps/web/app/lib/live.ts",
+      "snippet": "#received = 0;"
+    },
+    {
+      "path": "apps/web/app/lib/live.ts",
+      "snippet": "#recent: number[] = [];"
+    },
+    {
+      "path": "apps/web/app/lib/live.ts",
+      "snippet": "#temporary = false;"
+    },
+    {
+      "path": "apps/web/app/lib/live.ts",
+      "snippet": "#retryLater(): void {"
+    },
+    {
+      "path": "apps/web/app/lib/live.ts",
+      "snippet": "#pause(retryAt: number): void {"
+    },
+    {
+      "path": "apps/web/app/lib/live.ts",
+      "snippet": "#ack(): void {"
+    },
+    {
+      "path": "apps/web/app/lib/live.ts",
+      "snippet": "#control(reserve: number): boolean {"
+    },
+    {
+      "path": "apps/web/app/lib/live.ts",
+      "snippet": "#minuteLeft(): number {"
+    },
+    {
+      "path": "apps/web/app/lib/scroll-target.ts",
+      "snippet": "#expectY: number | null = null;"
+    },
+    {
+      "path": "packages/adapters-cloudflare/src/git/fetch-objects.ts",
+      "snippet": "private readonly onBegin: () => void = () => {},"
+    },
+    {
+      "path": "packages/adapters-cloudflare/src/git/jobs.ts",
+      "snippet": "private readonly setAlarm: (at: number) => void,"
+    },
+    {
+      "path": "packages/adapters-cloudflare/src/git/jobs.ts",
+      "snippet": "private readonly random: () => number = Math.random,"
+    },
+    {
+      "path": "packages/adapters-cloudflare/src/git/jobs.ts",
+      "snippet": "private readonly durable: () => Promise<void> = async () => {},"
+    },
+    {
+      "path": "packages/adapters-cloudflare/src/git/jobs.ts",
+      "snippet": "#callsSpent(): boolean {"
+    },
+    {
+      "path": "packages/adapters-cloudflare/src/git/jobs.ts",
+      "snippet": "#outOfBudget(deadline: number): boolean {"
+    },
+    {
+      "path": "packages/adapters-cloudflare/src/git/jobs.ts",
+      "snippet": "#releasingOnThrow<T>(reservation: MemoryReservation | undefined, claim: () => T): T {"
+    },
+    {
+      "path": "packages/adapters-cloudflare/src/git/jobs.ts",
+      "snippet": "#admit(handler: JobHandler, memory: DoMemoryBudget): MemoryReservation | undefined | \"short\" {"
+    },
+    {
+      "path": "packages/adapters-cloudflare/src/git/jobs.ts",
+      "snippet": "async #runClaimed("
+    },
+    {
+      "path": "packages/adapters-cloudflare/src/git/jobs.ts",
+      "snippet": "async #exhaust(job: Job, handler: JobHandler): Promise<Ran> {"
+    },
+    {
+      "path": "packages/adapters-cloudflare/src/git/jobs.ts",
+      "snippet": "#finishFailed(job: Job, error: string): boolean {"
+    },
+    {
+      "path": "packages/adapters-cloudflare/src/git/jobs.ts",
+      "snippet": "#stateOf(jobId: string): RunJobState {"
+    },
+    {
+      "path": "packages/adapters-cloudflare/src/git/jobs.ts",
+      "snippet": "#claim(jobId: string): Job | undefined {"
+    },
+    {
+      "path": "packages/adapters-cloudflare/src/git/jobs.ts",
+      "snippet": "#take(raw: RawJob, now: number): Job {"
+    },
+    {
+      "path": "packages/adapters-cloudflare/src/git/jobs.ts",
+      "snippet": "#nextDue("
+    },
+    {
+      "path": "packages/adapters-cloudflare/src/git/jobs.ts",
+      "snippet": "#claimDue(jobId: string): Job | undefined {"
+    },
+    {
+      "path": "packages/adapters-cloudflare/src/git/jobs.ts",
+      "snippet": "#postpone(job: { job_id: string; state: string; claim: number }): void {"
+    },
+    {
+      "path": "packages/adapters-cloudflare/src/git/jobs.ts",
+      "snippet": "#later(jobId: string): boolean {"
+    },
+    {
+      "path": "packages/adapters-cloudflare/src/git/jobs.ts",
+      "snippet": "#update("
+    },
+    {
+      "path": "packages/adapters-cloudflare/src/git/jobs.ts",
+      "snippet": "#finish(job: Job, state: \"done\" | \"failed\", error: LastError, attempts: number): boolean {"
+    },
+    {
+      "path": "packages/adapters-cloudflare/src/git/pack-index-cache.ts",
+      "snippet": "readonly #entries = new Map<string, Entry>();"
+    },
+    {
+      "path": "packages/adapters-cloudflare/src/git/pack-index-cache.ts",
+      "snippet": "#makeRoom(bytes: number): boolean {"
+    },
+    {
+      "path": "packages/adapters-cloudflare/src/git/pack-retire.ts",
+      "snippet": "async #retireDue(): Promise<boolean> {"
+    },
+    {
+      "path": "packages/adapters-cloudflare/src/git/pack-retire.ts",
+      "snippet": "#condemnSuperseded(): void {"
+    },
+    {
+      "path": "packages/adapters-cloudflare/src/git/pack-retire.ts",
+      "snippet": "#nextBorrowed(skipped: ReadonlySet<string>): RawPack | undefined {"
+    },
+    {
+      "path": "packages/adapters-cloudflare/src/git/pack-retire.ts",
+      "snippet": "async #retire(pack: RawPack): Promise<number> {"
+    },
+    {
+      "path": "packages/adapters-cloudflare/src/git/pack-retire.ts",
+      "snippet": "async #sharedPack(pack: RawPack, network: NetworkRetire): Promise<boolean> {"
+    },
+    {
+      "path": "packages/adapters-cloudflare/src/git/pack-retire.ts",
+      "snippet": "#release(pack: RawPack, network: NetworkRetire): number {"
+    },
+    {
+      "path": "packages/adapters-cloudflare/src/git/pack-retire.ts",
+      "snippet": "#deleteRow(packId: string, states: readonly string[], deleted?: () => void): number {"
+    },
+    {
+      "path": "packages/adapters-cloudflare/src/git/pack-retire.ts",
+      "snippet": "#condemnIfUnleased(pack: RawPack): boolean {"
+    },
+    {
+      "path": "packages/adapters-cloudflare/src/git/pack-retire.ts",
+      "snippet": "#nextPass(): SliceResult {"
+    },
+    {
+      "path": "packages/adapters-cloudflare/src/git/reaper.ts",
+      "snippet": "#inUse(uploadId: string, packs: readonly RawPack[]): boolean {"
+    },
+    {
+      "path": "packages/adapters-cloudflare/src/git/reaper.ts",
+      "snippet": "async #abortMultipart(key: string, multipartId: string): Promise<boolean> {"
+    },
+    {
+      "path": "packages/adapters-cloudflare/src/git/reaper.ts",
+      "snippet": "async #deleteScratch(prefix: string, budget: SliceBudget): Promise<boolean> {"
+    },
+    {
+      "path": "packages/adapters-cloudflare/src/git/reaper.ts",
+      "snippet": "#nextPass(): SliceResult {"
+    },
+    {
+      "path": "packages/adapters-cloudflare/src/git/sqlite-ref-store.ts",
+      "snippet": "#derive("
+    },
+    {
+      "path": "packages/adapters-cloudflare/src/git/sqlite-ref-store.ts",
+      "snippet": "#namespace(): RefNamespace {"
+    },
+    {
+      "path": "packages/adapters-cloudflare/src/git/uploads.ts",
+      "snippet": "private readonly onBegin: (upload: BegunUpload) => void = () => {},"
+    },
+    {
+      "path": "packages/adapters-cloudflare/src/obs/invocation.ts",
+      "snippet": "readonly #outermost: boolean;"
+    },
+    {
+      "path": "packages/adapters-cloudflare/src/obs/invocation.ts",
+      "snippet": "#reportDropped(where: InvocationOptions[\"where\"], op: string): void {"
+    },
+    {
+      "path": "packages/domain/src/ci/error-list.ts",
+      "snippet": "readonly #errors: WorkflowError[] = [];"
+    },
+    {
+      "path": "packages/domain/src/ci/expressions.ts",
+      "snippet": "#summary: { readonly allSucceeded: boolean; readonly anyFailed: boolean } | undefined;"
+    },
+    {
+      "path": "packages/domain/src/ci/expressions.ts",
+      "snippet": "#access("
+    },
+    {
+      "path": "packages/domain/src/ci/expressions.ts",
+      "snippet": "#property(object: ExprObject, name: string, at: number): ExprValue | undefined {"
+    },
+    {
+      "path": "packages/domain/src/ci/expressions.ts",
+      "snippet": "#star(target: Val, depth: number, at: number): Filtered {"
+    },
+    {
+      "path": "packages/domain/src/ci/expressions.ts",
+      "snippet": "#order(left: ExprValue, right: ExprValue, at: number): number | undefined {"
+    },
+    {
+      "path": "packages/domain/src/ci/expressions.ts",
+      "snippet": "#format(args: readonly ExprNode[], depth: number, at: number): string {"
+    },
+    {
+      "path": "packages/domain/src/ci/expressions.ts",
+      "snippet": "#join(args: readonly ExprNode[], depth: number, at: number): string {"
+    },
+    {
+      "path": "packages/domain/src/ci/parse.ts",
+      "snippet": "#codePoints: Uint32Array | undefined;"
+    },
+    {
+      "path": "packages/domain/src/ci/parse.ts",
+      "snippet": "readonly #open = new Set<Node>();"
+    },
+    {
+      "path": "packages/domain/src/export/id-map.ts",
+      "snippet": "readonly #reverse = new Map<string, string>();"
+    },
+    {
+      "path": "packages/domain/test/ci/runner-ack.property.test.ts",
+      "snippet": "private omit("
+    },
+    {
+      "path": "packages/git-core/src/diff/line-diff.ts",
+      "snippet": "#forward: Int32Array = new Int32Array(0);"
+    },
+    {
+      "path": "packages/git-core/src/diff/line-diff.ts",
+      "snippet": "#middleSnake("
+    },
+    {
+      "path": "packages/git-core/src/graph/bitset.ts",
+      "snippet": "#clearTail(): void {"
+    },
+    {
+      "path": "packages/git-core/src/graph/object-mark.ts",
+      "snippet": "readonly #walkedOutside: OidTable;"
+    },
+    {
+      "path": "packages/git-core/src/graph/oid-table.ts",
+      "snippet": "#slots: Int32Array;"
+    },
+    {
+      "path": "packages/git-core/src/graph/oid-table.ts",
+      "snippet": "#find(bytes: Uint8Array, offset: number): number {"
+    },
+    {
+      "path": "packages/git-core/src/hash/sha1.ts",
+      "snippet": "#process(h: Uint32Array, data: Uint8Array, offset: number, collision: boolean): boolean {"
+    },
+    {
+      "path": "packages/git-core/src/pack-write/compact.ts",
+      "snippet": "#cursor = 0;"
+    },
+    {
+      "path": "packages/git-core/src/pack-write/compact.ts",
+      "snippet": "async #refuseCutCopies(): Promise<void> {"
+    },
+    {
+      "path": "packages/git-core/src/pack-write/compact.ts",
+      "snippet": "async #entry(g: number) {"
+    },
+    {
+      "path": "packages/git-core/src/pack-write/compact.ts",
+      "snippet": "#ofsBase(s: number, baseOffset: number, before = this.#builder.count): DeltaBase | undefined {"
+    },
+    {
+      "path": "packages/git-core/src/pack-write/compact.ts",
+      "snippet": "#refBase(oid: Uint8Array): DeltaBase | undefined {"
+    },
+    {
+      "path": "packages/git-core/src/pack-write/compaction-plan.ts",
+      "snippet": "async #readHeaders(reader: WindowReader, links: Uint32Array): Promise<void> {"
+    },
+    {
+      "path": "packages/git-core/src/pack-write/compaction-plan.ts",
+      "snippet": "#cut(links: Uint32Array): void {"
+    },
+    {
+      "path": "packages/git-core/src/pack-write/compaction-plan.ts",
+      "snippet": "#outputBase(g: number, links: Uint32Array): number {"
+    },
+    {
+      "path": "packages/git-core/src/pack-write/pack-builder.ts",
+      "snippet": "#flushed: number;"
+    },
+    {
+      "path": "packages/git-core/src/pack-write/pack-builder.ts",
+      "snippet": "#encodeCopy("
+    },
+    {
+      "path": "packages/git-core/src/pack-write/pack-builder.ts",
+      "snippet": "#checkRefBases(idx: PackIdx): Oid[] {"
+    },
+    {
+      "path": "packages/git-core/src/pack-write/pack-builder.ts",
+      "snippet": "async #checkChains(): Promise<void> {"
+    },
+    {
+      "path": "packages/git-core/src/pack/idx-range-read.ts",
+      "snippet": "async #positionsMany("
+    },
+    {
+      "path": "packages/git-core/src/pack/idx-range-read.ts",
+      "snippet": "async #readWords("
+    },
+    {
+      "path": "packages/git-core/src/pack/idx-range-read.ts",
+      "snippet": "async #largeOffset(read: IdxRangeReader, position: number, small: number): Promise<number> {"
+    },
+    {
+      "path": "packages/git-core/src/pack/resolve.ts",
+      "snippet": "readonly #ofsStart: Uint32Array;"
+    },
+    {
+      "path": "packages/git-core/src/pack/resolve.ts",
+      "snippet": "readonly #refOrder: Uint32Array;"
+    },
+    {
+      "path": "packages/git-core/src/pack/resolve.ts",
+      "snippet": "readonly #refNext: Uint32Array;"
+    },
+    {
+      "path": "packages/git-core/src/pack/resolve.ts",
+      "snippet": "async #dataAt(index: number): Promise<Uint8Array> {"
+    },
+    {
+      "path": "packages/git-core/src/pack/resolve.ts",
+      "snippet": "#evict(keep: number): void {"
+    },
+    {
+      "path": "packages/git-core/src/pack/resolve.ts",
+      "snippet": "#refRange(oid: Uint8Array, at: number): [number, number] {"
+    },
+    {
+      "path": "packages/git-core/src/pack/resolve.ts",
+      "snippet": "#refBound(oid: Uint8Array, at: number, after: boolean, from = 0): number {"
+    },
+    {
+      "path": "packages/git-core/src/protocol/pktline.ts",
+      "snippet": "#peekHeader(): Uint8Array {"
+    },
+    {
+      "path": "packages/git-core/src/reader/object-reader.ts",
+      "snippet": "readonly #unitOf: readonly (readonly number[])[];"
+    },
+    {
+      "path": "packages/git-core/src/reader/object-reader.ts",
+      "snippet": "readonly #located = new Map<string, Location | undefined>();"
+    },
+    {
+      "path": "packages/git-core/src/reader/object-reader.ts",
+      "snippet": "readonly #recent = new Map<string, Location | undefined>();"
+    },
+    {
+      "path": "packages/git-core/src/reader/object-reader.ts",
+      "snippet": "readonly #recentInUnit = new Map<string, Location | undefined>();"
+    },
+    {
+      "path": "packages/git-core/src/reader/object-reader.ts",
+      "snippet": "#built = 0;"
+    },
+    {
+      "path": "packages/git-core/src/reader/object-reader.ts",
+      "snippet": "async #resolve("
+    },
+    {
+      "path": "packages/git-core/src/reader/object-reader.ts",
+      "snippet": "#spend(bytes: number): void {"
+    },
+    {
+      "path": "packages/git-core/src/reader/object-reader.ts",
+      "snippet": "#cacheable(data: Uint8Array): Uint8Array {"
+    },
+    {
+      "path": "packages/git-core/src/reader/object-reader.ts",
+      "snippet": "async #baseOf(at: Location, header: EntryHeader, tryOnly = false): Promise<Location> {"
+    },
+    {
+      "path": "packages/git-core/src/reader/object-reader.ts",
+      "snippet": "async #locate(oid: Uint8Array, prefer?: number, tryOnly = false): Promise<Location | undefined> {"
+    },
+    {
+      "path": "packages/git-core/src/reader/object-reader.ts",
+      "snippet": "#owned(at: Location, object: CachedObject): Uint8Array {"
+    },
+    {
+      "path": "packages/git-core/src/receive-pack/closure.ts",
+      "snippet": "readonly #stack: Oid[] = [];"
+    },
+    {
+      "path": "packages/git-core/src/receive-pack/closure.ts",
+      "snippet": "readonly #commits = new OidTable(256);"
+    },
+    {
+      "path": "packages/git-core/src/receive-pack/closure.ts",
+      "snippet": "#ancestors: Oid[] = [];"
+    },
+    {
+      "path": "packages/git-core/src/receive-pack/closure.ts",
+      "snippet": "async #expandRefs(): Promise<void> {"
+    },
+    {
+      "path": "packages/git-core/src/receive-pack/closure.ts",
+      "snippet": "async #expandAncestors(): Promise<boolean> {"
+    },
+    {
+      "path": "packages/git-core/src/receive-pack/closure.ts",
+      "snippet": "async #foundCommit(row: CommitGraphEntry): Promise<void> {"
+    },
+    {
+      "path": "packages/git-core/src/receive-pack/closure.ts",
+      "snippet": "async #scanTree(body: Uint8Array): Promise<void> {"
+    },
+    {
+      "path": "packages/git-core/src/receive-pack/fsck.ts",
+      "snippet": "#specialNames(entry: TreeEntry, add: (id: PushFsckId, message: string) => void): void {"
+    },
+    {
+      "path": "packages/git-core/src/receive-pack/git-config.ts",
+      "snippet": "#next(): number {"
+    },
+    {
+      "path": "packages/git-core/src/receive-pack/git-config.ts",
+      "snippet": "#baseVar(): string | undefined {"
+    },
+    {
+      "path": "packages/git-core/src/receive-pack/git-config.ts",
+      "snippet": "#value(start: string): boolean {"
+    },
+    {
+      "path": "packages/git-core/src/receive-pack/git-config.ts",
+      "snippet": "#parseValue(): string | undefined {"
+    },
+    {
+      "path": "packages/git-core/src/receive-pack/step-view.ts",
+      "snippet": "readonly #memo: Map<string, Found | Promise<Found>>[];"
+    },
+    {
+      "path": "packages/git-core/src/receive-pack/step-view.ts",
+      "snippet": "readonly #idxReads: IdxReadBudget = { reads: 0, maxReads: Number.POSITIVE_INFINITY };"
+    },
+    {
+      "path": "packages/git-core/src/receive-pack/step-view.ts",
+      "snippet": "async #prefetch("
+    },
+    {
+      "path": "packages/git-core/test/blame/fake-source.ts",
+      "snippet": "#buildTree(commit: FakeCommit): Oid {"
+    }
+  ]
+}
