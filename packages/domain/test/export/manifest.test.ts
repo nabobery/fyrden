@@ -1,14 +1,17 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import {
+  EXPORT_PLANS,
+  ExportEligibility,
   type ImportLimits,
-  recordEligibility,
+  type RecordedPlan,
   recordRepoReasons,
 } from "../../src/export/eligibility.js";
 import {
   ENTITY_FILES,
   type EntityFile,
   exportPaths,
+  MAX_EXPORT_PLANS,
   MAX_MANIFEST_BYTES,
 } from "../../src/export/format.js";
 import {
@@ -17,7 +20,11 @@ import {
   encodeManifest,
   parseManifest,
 } from "../../src/export/manifest.js";
-import { type ExportRepoEntry, parseEntityLine } from "../../src/export/schema-v1.js";
+import {
+  type ExportRepoEntry,
+  encodeEntityLine,
+  parseEntityLine,
+} from "../../src/export/schema-v1.js";
 import { validationKeysOf } from "../../src/export/validate.js";
 import * as arb from "./arbitraries.js";
 
@@ -30,32 +37,34 @@ const LIMITS: ImportLimits = {
   maxValidationKeysPerRepo: 700,
   maxRowsWritten: 50,
 };
+const PAID: ImportLimits = { ...LIMITS, plan: "paid", maxPackBytesPerRepo: 10_000 };
 
 const quantity = fc.integer({ min: 0, max: 2 ** 40 });
-const recordedPlan = fc
-  .record({
-    plan: fc.constantFrom("free", "paid", "business"),
-    limits: fc.record({
-      maxPackBytesPerRepo: quantity,
-      maxDeclaredObjectsPerRepo: quantity,
-      maxHeaderEntriesPerRepo: quantity,
-      maxHeaderBytesPerRepo: quantity,
-      maxValidationKeysPerRepo: quantity,
-      maxRowsWritten: quantity,
-    }),
-    reposWithReasons: fc.integer({ min: 0, max: 100_000 }),
-    measured: quantity,
-  })
-  .map(({ plan, limits, reposWithReasons, measured }) => {
-    const over = measured > limits.maxRowsWritten;
-    return {
+const recordedPlan = (plan: fc.Arbitrary<string>) =>
+  fc
+    .record({
       plan,
-      limits,
-      eligible: reposWithReasons === 0 && !over,
-      reposWithReasons,
-      rowsWritten: { measured, limit: limits.maxRowsWritten, over },
-    };
-  });
+      limits: fc.record({
+        maxPackBytesPerRepo: quantity,
+        maxDeclaredObjectsPerRepo: quantity,
+        maxHeaderEntriesPerRepo: quantity,
+        maxHeaderBytesPerRepo: quantity,
+        maxValidationKeysPerRepo: quantity,
+        maxRowsWritten: quantity,
+      }),
+      reposWithReasons: fc.integer({ min: 0, max: 100_000 }),
+      measured: quantity,
+    })
+    .map(({ plan, limits, reposWithReasons, measured }) => {
+      const over = measured > limits.maxRowsWritten;
+      return {
+        plan,
+        limits,
+        eligible: reposWithReasons === 0 && !over,
+        reposWithReasons,
+        rowsWritten: { measured, limit: limits.maxRowsWritten, over },
+      };
+    });
 
 const manifest: fc.Arbitrary<ExportManifest> = fc.record({
   format: fc.record({
@@ -89,11 +98,20 @@ const manifest: fc.Arbitrary<ExportManifest> = fc.record({
     assets: quantity,
     assetBytes: quantity,
   }),
-  eligibility: fc.uniqueArray(recordedPlan, {
-    minLength: 1,
-    maxLength: 8,
-    selector: (p) => p.plan,
-  }),
+  eligibility: fc
+    .tuple(
+      recordedPlan(fc.constant("free")),
+      recordedPlan(fc.constant("paid")),
+      fc.uniqueArray(
+        recordedPlan(
+          fc.string({ minLength: 1, maxLength: 32 }).filter((p) => p !== "free" && p !== "paid"),
+        ),
+        { maxLength: MAX_EXPORT_PLANS - 2, selector: (p) => p.plan },
+      ),
+    )
+    .chain(([free, paid, others]) =>
+      fc.shuffledSubarray([free, paid, ...others], { minLength: others.length + 2 }),
+    ),
 });
 
 const valid = fc.sample(manifest, 1)[0] as ExportManifest;
@@ -119,8 +137,8 @@ describe("manifest", () => {
         orgId: valid.source.orgId,
         orgHandle: "\u0001".repeat(64),
       },
-      eligibility: Array.from({ length: 8 }, (_, i) => ({
-        plan: `${"\u0001".repeat(31)}${i}`,
+      eligibility: Array.from({ length: MAX_EXPORT_PLANS }, (_, i) => ({
+        plan: EXPORT_PLANS[i] ?? `${"\u0001".repeat(31)}${i}`,
         limits: {
           maxPackBytesPerRepo: Number.MAX_SAFE_INTEGER,
           maxDeclaredObjectsPerRepo: Number.MAX_SAFE_INTEGER,
@@ -246,34 +264,35 @@ describe("manifest", () => {
     expect(parsed).toBe(false);
   });
 
-  it("refuses unknown fields, other paths, repeated plans, no plan, and a verdict at odds with itself", () => {
+  it("refuses unknown fields, other paths, repeated plans, a missing free or paid plan, and a verdict at odds with itself", () => {
+    const free = valid.eligibility.find((p) => p.plan === "free");
+    const paid = valid.eligibility.find((p) => p.plan === "paid");
+    if (free === undefined || paid === undefined) throw new Error("no free or paid plan");
     const bad: unknown[] = [
       { ...valid, extra: 1 },
       { ...valid, principals: { ...valid.principals, path: "../principals.jsonl" } },
       { ...valid, repos: { ...valid.repos, path: "repos/x.jsonl" } },
       { ...valid, eligibility: [] },
-      { ...valid, eligibility: [valid.eligibility[0], valid.eligibility[0]] },
-      {
-        ...valid,
-        eligibility: [{ ...valid.eligibility[0], eligible: true, reposWithReasons: 1 }],
-      },
+      { ...valid, eligibility: [free] },
+      { ...valid, eligibility: [paid] },
+      { ...valid, eligibility: [free, { ...paid, plan: "Paid" }] },
+      { ...valid, eligibility: [free, paid, free] },
+      { ...valid, eligibility: [{ ...free, eligible: true, reposWithReasons: 1 }, paid] },
       {
         ...valid,
         eligibility: [
           {
-            ...valid.eligibility[0],
+            ...free,
+            limits: { ...free.limits, maxRowsWritten: 5 },
+            eligible: free.reposWithReasons === 0,
             rowsWritten: { measured: 10, limit: 5, over: false },
           },
+          paid,
         ],
       },
       {
         ...valid,
-        eligibility: [
-          {
-            ...valid.eligibility[0],
-            rowsWritten: { ...valid.eligibility[0]?.rowsWritten, limit: -1 },
-          },
-        ],
+        eligibility: [{ ...free, rowsWritten: { ...free.rowsWritten, limit: -1 } }, paid],
       },
       { ...valid, principals: { ...valid.principals, sha256: "A".repeat(64) } },
     ];
@@ -282,6 +301,8 @@ describe("manifest", () => {
         ok: false,
         error: { code: "invalid" },
       });
+    const reordered = { ...valid, eligibility: [paid, { ...free, plan: "other" }, free] };
+    expect(parseManifest(text(reordered))).toEqual({ ok: true, value: reordered });
   });
 });
 
@@ -370,14 +391,14 @@ describe("ArchiveEntriesCheck", () => {
     entry({ packBytes: 5000, estimatedRowsWritten: 30 }),
     entry({ estimatedRowsWritten: 30 }, { count: 2, bytes: 9 }),
   ];
-  const measures = entries.map((e) => ({ repo: e.sourceRepoId, ...e.measures }));
-  const recorded = recordEligibility(measures, LIMITS);
-  if (!recorded.ok) throw new Error("refused");
-  const { plan, repoReasons } = recorded;
+  const exported = new ExportEligibility([LIMITS, PAID]);
   const withReasons = entries.map((e) => ({
     ...e,
-    eligibility: [{ plan: "free", reasons: [...(repoReasons.get(e.sourceRepoId) ?? [])] }],
+    eligibility: exported.entry({ repo: e.sourceRepoId, ...e.measures }),
   }));
+  const recorded = exported.finish();
+  if (!recorded.ok) throw new Error("refused");
+  const [plan, paidPlan] = recorded.eligibility as [RecordedPlan, RecordedPlan];
   const m: ExportManifest = {
     ...valid,
     repos: { ...valid.repos, count: 2 },
@@ -388,7 +409,7 @@ describe("ArchiveEntriesCheck", () => {
       assets: 2,
       assetBytes: 9,
     },
-    eligibility: [plan],
+    eligibility: recorded.eligibility,
   };
 
   it("accepts entries that sum to the manifest and whose recorded verdicts re-judge the same", () => {
@@ -404,17 +425,28 @@ describe("ArchiveEntriesCheck", () => {
     );
     expect(
       check(
-        { ...m, eligibility: [{ ...plan, reposWithReasons: 2, eligible: false }] },
+        { ...m, eligibility: [{ ...plan, reposWithReasons: 2, eligible: false }, paidPlan] },
         withReasons,
       ),
     ).toContain("inconsistent:eligibility.0");
     const id0 = withReasons[0]?.sourceRepoId;
+    const paidOf = (e: ExportRepoEntry) => e.eligibility[1] as ExportRepoEntry["eligibility"][1];
     const tampered = withReasons.map((e, i) =>
-      i === 0 ? { ...e, eligibility: [{ plan: "free", reasons: [] }] } : e,
+      i === 0 ? { ...e, eligibility: [{ plan: "free", reasons: [] }, paidOf(e)] } : e,
     );
     expect(check(m, tampered)).toContain(`inconsistent:repos.${id0}.eligibility`);
-    const missingPlan = withReasons.map((e, i) => (i === 1 ? { ...e, eligibility: [] } : e));
-    expect(check(m, missingPlan)).toContain(
+    for (const eligibility of [[], (e: ExportRepoEntry) => e.eligibility.slice(0, 1)]) {
+      const missingPlan = withReasons.map((e, i) =>
+        i === 1 ? { ...e, eligibility: Array.isArray(eligibility) ? [] : eligibility(e) } : e,
+      );
+      expect(check(m, missingPlan)).toContain(
+        `inconsistent:repos.${withReasons[1]?.sourceRepoId}.eligibility`,
+      );
+    }
+    const swapped = withReasons.map((e, i) =>
+      i === 1 ? { ...e, eligibility: [...e.eligibility].reverse() } : e,
+    );
+    expect(check(m, swapped)).toContain(
       `inconsistent:repos.${withReasons[1]?.sourceRepoId}.eligibility`,
     );
     const otherLimit = withReasons.map((e, i) =>
@@ -426,6 +458,7 @@ describe("ArchiveEntriesCheck", () => {
                 plan: "free",
                 reasons: [{ code: "pack_bytes" as const, measured: 5000, limit: 999 }],
               },
+              paidOf(e),
             ],
           }
         : e,
@@ -444,6 +477,7 @@ describe("ArchiveEntriesCheck", () => {
     const errors = reported.map(([at]) => at);
     expect(errors.filter((at) => at?.includes(".measures."))).toEqual([]);
     expect(errors).toContain("inconsistent:eligibility.0");
+    expect(errors).toContain("inconsistent:eligibility.1");
     expect(reported).toContainEqual([
       "inconsistent:totals.estimatedRowsWritten",
       "entries sum to 9007199254740993",
@@ -555,6 +589,79 @@ describe("ArchiveEntriesCheck", () => {
           "inconsistent:eligibility.1",
           "inconsistent:totals.estimatedRowsWritten",
         ]);
+      }),
+    );
+  });
+
+  it("finds nothing amiss in what ExportEligibility records, read back from the archive's text", () => {
+    const MAX = Number.MAX_SAFE_INTEGER;
+    const small = fc.integer({ min: 0, max: 2000 });
+    const limit = fc.oneof(small, fc.constant(MAX));
+    const limits = (plan: string) =>
+      fc.tuple(limit, limit, limit, limit, limit, limit).map(
+        ([p, d, e, h, v, w]): ImportLimits => ({
+          plan,
+          maxPackBytesPerRepo: p,
+          maxDeclaredObjectsPerRepo: d,
+          maxHeaderEntriesPerRepo: e,
+          maxHeaderBytesPerRepo: h,
+          maxValidationKeysPerRepo: v,
+          maxRowsWritten: w,
+        }),
+      );
+    const plans = fc
+      .tuple(limits("free"), limits("paid"), fc.option(limits("team"), { nil: undefined }))
+      .chain(([free, paid, team]) => {
+        const all = team ? [free, paid, team] : [free, paid];
+        return fc.shuffledSubarray(all, { minLength: all.length });
+      });
+    const rows = fc.oneof(
+      small,
+      fc.integer({ min: 0, max: MAX }),
+      fc.integer({ min: MAX - 1000, max: MAX }),
+    );
+    const measures = fc.array(
+      fc.record({
+        packBytes: fc.oneof(small, fc.integer({ min: 0, max: 2 ** 40 })),
+        declaredObjects: fc.oneof(small, fc.integer({ min: 0, max: 2 ** 40 })),
+        estimatedRowsWritten: rows,
+      }),
+      { maxLength: 6 },
+    );
+    fc.assert(
+      fc.property(plans, measures, (ls, ms) => {
+        const exporter = new ExportEligibility(ls);
+        const entries = ms.map((measure, i) => {
+          const e = entryAt(i, measure);
+          return { ...e, eligibility: exporter.entry({ repo: e.sourceRepoId, ...e.measures }) };
+        });
+        const finished = exporter.finish();
+        const sum = (key: keyof ExportRepoEntry["measures"]) =>
+          entries.reduce((n, e) => n + BigInt(e.measures[key]), 0n);
+        if (!finished.ok) {
+          expect(sum("estimatedRowsWritten")).toBeGreaterThan(BigInt(MAX));
+          return;
+        }
+        const written: ExportManifest = {
+          ...valid,
+          repos: { ...valid.repos, count: entries.length },
+          totals: {
+            packBytes: Number(sum("packBytes")),
+            declaredObjects: Number(sum("declaredObjects")),
+            estimatedRowsWritten: Number(sum("estimatedRowsWritten")),
+            assets: 0,
+            assetBytes: 0,
+          },
+          eligibility: finished.eligibility,
+        };
+        const read = parseManifest(encodeManifest(written));
+        if (!read.ok) throw new Error(read.error.message);
+        const lines = entries.map((e) => {
+          const line = parseEntityLine("repoEntry", encodeEntityLine("repoEntry", e));
+          if (!line.ok) throw new Error(line.error.message);
+          return line.value;
+        });
+        expect(check(read.value, lines)).toEqual([]);
       }),
     );
   });

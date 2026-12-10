@@ -1,4 +1,6 @@
 export {
+  EXPORT_PLANS,
+  ExportEligibility,
   type ImportLimits,
   type ImportReason,
   type ImportReasonCode,
@@ -9,7 +11,9 @@ export {
   type MeasuredReasonCode as ImportMeasuredReasonCode,
   REPO_REASON_CODES as IMPORT_REPO_REASON_CODES,
   type RecordedEligibility,
+  type RecordedExportEligibility,
   type RecordedPlan,
+  type RecordedRepoEligibility,
   type RecordedRepoReason,
   type RepoImportMeasures,
   type RepoReasonCode as ImportRepoReasonCode,
