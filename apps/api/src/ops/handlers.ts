@@ -130,6 +130,7 @@ import {
   updateOrgVariableOperation,
   updateRepoVariableOperation,
 } from "../ci/secrets-ops.js";
+import { getCostReportOperation, getOrgCostsOperation } from "../costs/report.js";
 import { repairEffectsOperation } from "../effects/repair.js";
 import {
   ackFeedItemOperation,
@@ -830,6 +831,8 @@ export const handlers: Handlers = {
   "quotas.user.get": getUserQuotaOperation,
   "quotas.org.get": getOrgQuotaOperation,
   "admin.quotas.set": setQuotaOperation,
+  "admin.costs.get": getCostReportOperation,
+  "costs.org.get": getOrgCostsOperation,
 
   "admin.effects.repair": repairEffectsOperation,
 

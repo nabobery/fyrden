@@ -23,6 +23,10 @@ beforeAll(async () => {
  */
 const ADMIN_READS: Record<string, { input: Record<string, unknown>; expected: Outcome }> = {
   "admin.ci.data_key.get": { input: {}, expected: { status: 200 } },
+  "admin.costs.get": {
+    input: { month: "2099-01" },
+    expected: { status: 422, code: "month_in_future" },
+  },
   "admin.search.status": { input: {}, expected: { status: 200 } },
   "admin.read_model.recovery.get": { input: {}, expected: { status: 404, code: "not_found" } },
   "admin.read_model.export": {

@@ -354,7 +354,9 @@ CI run object's alarm settles its payer when it starts, so an erasure while
 it runs does not move what it spent. Naming or changing a payer adds no
 point to the per-invocation budget.
 
-These points are estimates for reports, sampled like every other point. What
+These points are estimates for reports
+([Monitoring: cost reports](monitoring.md#cost-reports)), sampled like
+every other point. What
 an account may use is enforced from the exact counts the account objects keep,
 never from Analytics Engine.
 

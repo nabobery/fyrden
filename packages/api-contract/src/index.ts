@@ -9,6 +9,7 @@ export * from "../ops/ci-retention.js";
 export * from "../ops/ci-secrets.js";
 export * from "../ops/comments.js";
 export * from "../ops/contents.js";
+export * from "../ops/costs.js";
 export * from "../ops/emails.js";
 export * from "../ops/environments.js";
 export * from "../ops/feed.js";
