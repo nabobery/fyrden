@@ -70,6 +70,13 @@ export interface DeployDeps {
    */
   discretionary?: string | undefined;
   /**
+   * Monthly cost budgets in US dollars, set as `FYRDEN_COST_BUDGET_USD`
+   * (the deployment's) and `FYRDEN_ACCOUNT_COST_BUDGET_USD` (each
+   * account's); left out, none (each deploy sets the variables).
+   */
+  costBudget?: string | undefined;
+  accountCostBudget?: string | undefined;
+  /**
    * Watchers, thread subscribers and authors added to events' audiences
    * (`FYRDEN_WATCH_AUDIENCES=on`); left out, not (each deploy sets the
    * variables). limits.md says when a deployment may turn it on.
@@ -209,6 +216,8 @@ export async function workerSecrets(
 const DEPLOY_SWITCHES = new Set([
   "FYRDEN_INTERNAL_CALLS",
   "FYRDEN_DISCRETIONARY_DAILY",
+  "FYRDEN_COST_BUDGET_USD",
+  "FYRDEN_ACCOUNT_COST_BUDGET_USD",
   "FYRDEN_WATCH_AUDIENCES",
   "FYRDEN_READ_MODEL_MAINTENANCE",
   "FYRDEN_LIVE",
@@ -290,6 +299,10 @@ export async function deploy(deps: DeployDeps): Promise<DeployResult> {
       ...(deps.plan === "paid" && { FYRDEN_INTERNAL_CALLS: String(internalCalls) }),
       ...(deps.discretionary !== undefined && {
         FYRDEN_DISCRETIONARY_DAILY: deps.discretionary,
+      }),
+      ...(deps.costBudget !== undefined && { FYRDEN_COST_BUDGET_USD: deps.costBudget }),
+      ...(deps.accountCostBudget !== undefined && {
+        FYRDEN_ACCOUNT_COST_BUDGET_USD: deps.accountCostBudget,
       }),
       ...(deps.watchAudiences && { FYRDEN_WATCH_AUDIENCES: "on" }),
       ...(deps.readModelMaintenance && { FYRDEN_READ_MODEL_MAINTENANCE: "on" }),

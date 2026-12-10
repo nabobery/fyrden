@@ -455,6 +455,20 @@ describe("envDeployOptions", () => {
       expect(parseDeployArgs(args), args.join(" ")).toBeUndefined();
   });
 
+  it("accepts monthly cost budgets in dollars above zero, and nothing else", () => {
+    expect(
+      parseDeployArgs(["--plan", "free", "--cost-budget", "25", "--account-cost-budget", "0.5"]),
+    ).toEqual({ plan: "free", costBudget: "25", accountCostBudget: "0.5" });
+    expect(parseDeployArgs(["--cost-budget", "12345678901234567890.000000000001"])).toEqual({
+      plan: "paid",
+      costBudget: "12345678901234567890.000000000001",
+    });
+    for (const bad of ["", "0", "0.000", "-1", "1e3", "01", "1.", "$5", "1.0000000000001", " 5"]) {
+      expect(parseDeployArgs(["--cost-budget", bad]), bad).toBeUndefined();
+      expect(parseDeployArgs(["--account-cost-budget", bad]), bad).toBeUndefined();
+    }
+  });
+
   it("accepts a daily allowance for discretionary work, resource by resource, on either plan", () => {
     expect(
       parseDeployArgs(["--plan", "free", "--discretionary", "do_rows_written=5000,queue_ops=500"]),

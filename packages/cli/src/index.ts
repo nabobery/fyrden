@@ -30,6 +30,7 @@ const USAGE = `usage:
   fyrden deploy [--plan free|paid] [--internal-calls N] [--discretionary resource=n,...]
                 [--watch-audiences on|off] [--live on|off [--live-sockets N]]
                 [--read-model-maintenance on|off] [--quiesced on]
+                [--cost-budget USD] [--account-cost-budget USD]
                 [--email resend --email-from ADDRESS --email-secrets-file PATH
                                  [--email-sending on|off] [--email-daily-limit N]
                                  [--email-monthly-limit N] [--email-reserve N]
@@ -187,6 +188,8 @@ export interface DeployArgs {
   plan: Plan;
   internalCalls?: number;
   discretionary?: string;
+  costBudget?: string;
+  accountCostBudget?: string;
   email?: EmailArgs;
   live?: LiveArgs;
   ci?: CiSettings;
@@ -201,6 +204,8 @@ export function parseDeployArgs(args: readonly string[]): DeployArgs | undefined
     "--plan",
     "--internal-calls",
     "--discretionary",
+    "--cost-budget",
+    "--account-cost-budget",
     "--watch-audiences",
     "--read-model-maintenance",
     "--quiesced",
@@ -234,6 +239,10 @@ export function parseDeployArgs(args: readonly string[]): DeployArgs | undefined
   const discretionary = given.get("--discretionary");
   if (discretionary !== undefined && !validAllowance(discretionary, DISCRETIONARY_RESOURCES))
     return undefined;
+  const costBudget = given.get("--cost-budget");
+  const accountCostBudget = given.get("--account-cost-budget");
+  for (const budget of [costBudget, accountCostBudget])
+    if (budget !== undefined && !validBudget(budget)) return undefined;
   const watch = given.get("--watch-audiences");
   if (watch !== undefined && watch !== "on" && watch !== "off") return undefined;
   const maintenance = given.get("--read-model-maintenance");
@@ -248,6 +257,8 @@ export function parseDeployArgs(args: readonly string[]): DeployArgs | undefined
   if (ci === null) return undefined;
   const extra = {
     ...(discretionary !== undefined && { discretionary }),
+    ...(costBudget !== undefined && { costBudget }),
+    ...(accountCostBudget !== undefined && { accountCostBudget }),
     ...(watch === "on" && { watchAudiences: true as const }),
     ...(maintenance === "on" && { readModelMaintenance: true as const }),
     ...(quiesced === "on" && { quiesced: true as const }),
@@ -412,6 +423,10 @@ export function validAllowance(value: string, resources: ReadonlySet<string>): b
   return seen.size > 0;
 }
 
+export function validBudget(value: string): boolean {
+  return /^(0|[1-9][0-9]*)(\.[0-9]{1,12})?$/.test(value) && /[1-9]/.test(value);
+}
+
 /**
  * Whether the command line asks for help. A bare `help` counts only where no
  * command takes it as a value (a push can name a remote or branch `help`).
@@ -572,6 +587,8 @@ async function deployDeps(args: DeployArgs, io: DeployIo): Promise<DeployDeps> {
     plan: args.plan,
     internalCalls: args.internalCalls,
     discretionary: args.discretionary,
+    costBudget: args.costBudget,
+    accountCostBudget: args.accountCostBudget,
     watchAudiences: args.watchAudiences,
     readModelMaintenance: args.readModelMaintenance,
     quiesced: args.quiesced,
