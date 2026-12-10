@@ -4758,6 +4758,127 @@ describe("live work's rows in a feed's object", () => {
     });
     await marksLeft(crowd, LIVE_LOW_WATER + 1);
     note("mark", await markOf(1, 500));
+    const markBalances = () =>
+      runInDurableObject(feedOf(crowd), (_: UserDO, state) =>
+        state.storage.sql
+          .exec<{ operation_id: string; day: number; remaining: string }>(
+            `SELECT operation_id, day, remaining FROM live_budget_balances WHERE kind = 'mark'
+             ORDER BY operation_id, day`,
+          )
+          .toArray(),
+      );
+    const pendingKinds = () =>
+      runInDurableObject(feedOf(crowd), (_: UserDO, state) =>
+        state.storage.sql.exec("SELECT kind FROM live_budget_pending ORDER BY kind").toArray(),
+      );
+    const today = Math.floor(at / DAY);
+    const unit = liveBlockUnit("mark");
+    const vectorOf = (v: Record<string, number>) => JSON.stringify(canonicalVector(v as never));
+    // What a block holds past its last whole mark: every counter but one row read.
+    const short = { ...unit, do_rows_read: unit.do_rows_read - 1 };
+    const markPool = (
+      grants: readonly {
+        id: string;
+        today?: Record<string, number>;
+        validUntil?: number;
+        days?: readonly number[];
+      }[],
+    ) =>
+      runInDurableObject(feedOf(crowd), (_: UserDO, state) => {
+        const sql = state.storage.sql;
+        const own = sql
+          .exec<{ operation_id: string; seq: number }>(
+            `SELECT operation_id, budget_seq AS seq FROM live_budget_balances WHERE kind = 'mark'
+             ORDER BY budget_seq DESC, operation_id DESC LIMIT 1`,
+          )
+          .one();
+        for (const [i, g] of grants.entries())
+          sql.exec(
+            `INSERT INTO live_budget_balances (operation_id, day, kind, remaining, budget_epoch,
+               budget_incarnation, budget_seq, budget_valid_until)
+             SELECT ?1, day, kind, CASE WHEN day = ?2 AND ?3 IS NOT NULL THEN ?3 ELSE remaining END,
+               budget_epoch, budget_incarnation, ?4, coalesce(?5, budget_valid_until)
+             FROM live_budget_balances
+             WHERE operation_id = ?6 AND (?7 IS NULL OR day IN (SELECT value FROM json_each(?7)))`,
+            g.id,
+            today,
+            g.today ? vectorOf(g.today) : null,
+            own.seq + 1 + i,
+            g.validUntil ?? null,
+            own.operation_id,
+            g.days ? JSON.stringify(g.days) : null,
+          );
+        sql.exec(
+          "DELETE FROM live_budget_balances WHERE kind = 'mark' AND budget_seq <= ?",
+          own.seq,
+        );
+        sql.exec("DELETE FROM live_budget_pending");
+      });
+    const markDebited = async (
+      i: number,
+      debit: Record<string, (left: Record<string, number>) => Record<string, number>>,
+    ) => {
+      const before = await markBalances();
+      note("mark", await markOf(i, 100 * (i + 4)));
+      expect(await markBalances()).toEqual(
+        before.map((b) => {
+          const to = b.day === today ? debit[b.operation_id] : undefined;
+          return to ? { ...b, remaining: vectorOf(to(JSON.parse(b.remaining))) } : b;
+        }),
+      );
+    };
+    const drained = () => Object.fromEntries(Object.keys(unit).map((r) => [r, 0]));
+    const less = (by: Record<string, number>) => (left: Record<string, number>) =>
+      Object.fromEntries(Object.entries(left).map(([r, v]) => [r, v - (by[r] ?? 0)]));
+    const queueControlRefill = () =>
+      runInDurableObject(feedOf(crowd), (_: UserDO, state) =>
+        state.storage.sql.exec(
+          `INSERT INTO live_budget_pending (kind, operation_id, intended_at, authorization_gen,
+             budget_epoch, budget_incarnation, budget_seq, budget_valid_until, phase)
+           SELECT 'control_refill', ?1, ?2, f.authorization_gen, b.budget_epoch,
+             b.budget_incarnation, b.budget_seq, b.budget_valid_until, 'queued'
+           FROM live_budget_fence f JOIN live_budget_balances b ON b.kind = 'control'
+           WHERE f.id = 1 ORDER BY b.budget_seq DESC LIMIT 1`,
+          uniqueId("op_control"),
+          at,
+        ),
+      );
+
+    // Its price debited from two balances: what one block has left past its last mark, then the
+    // next at low water.
+    await marksLeft(crowd, LIVE_LOW_WATER);
+    const [partial, full] = [uniqueId("op_partial"), uniqueId("op_full")];
+    await markPool([{ id: partial, today: short }, { id: full }]);
+    await markDebited(2, { [partial]: drained, [full]: less({ do_rows_read: 1 }) });
+    expect(await pendingKinds()).toEqual([{ kind: "mark_refill" }]);
+
+    // The same behind two grants expired with credit left, which no install has pruned yet (each
+    // read by the debit and again by the low-water check), with a control refill queued too.
+    await marksLeft(crowd, LIVE_LOW_WATER);
+    const [behindPartial, behindFull] = [uniqueId("op_partial"), uniqueId("op_full")];
+    await markPool([
+      { id: uniqueId("op_expired"), validUntil: at - 60_000, days: [today] },
+      { id: uniqueId("op_expired"), validUntil: at - 1, days: [today] },
+      { id: behindPartial, today: short },
+      { id: behindFull },
+    ]);
+    await queueControlRefill();
+    await markDebited(3, { [behindPartial]: drained, [behindFull]: less({ do_rows_read: 1 }) });
+    expect(await pendingKinds()).toEqual([{ kind: "control_refill" }, { kind: "mark_refill" }]);
+
+    // One balance paying alone behind three expired grants: two installed while the first two
+    // lapsed, then all but the newest expired with no install since.
+    await marksLeft(crowd, LIVE_LOW_WATER + 1);
+    const alone = uniqueId("op_full");
+    await markPool([
+      { id: uniqueId("op_expired"), validUntil: at - 120_000, days: [today] },
+      { id: uniqueId("op_expired"), validUntil: at - 60_000, days: [today] },
+      { id: uniqueId("op_expired"), validUntil: at - 1, days: [today] },
+      { id: alone },
+    ]);
+    await queueControlRefill();
+    await markDebited(4, { [alone]: less(unit) });
+    expect(await pendingKinds()).toEqual([{ kind: "control_refill" }, { kind: "mark_refill" }]);
     for (const s of crowdSockets) s.ws?.close(1000, "done");
     for (const s of busySockets) s.ws?.close(1000, "done");
     // A transport whose admission is refused: its redemption and the refusal's upgrade.
