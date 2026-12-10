@@ -479,3 +479,63 @@ describe("executeOperation for an operation whose outcome decides its status", (
     ).rejects.toThrow(/test.write/);
   });
 });
+
+describe("rate classes", () => {
+  const limiters = (refused: OperationDef["rateLimit"]) => {
+    const limiter = (rateClass: OperationDef["rateLimit"]) => ({
+      limit: vi.fn(async () => ({ success: rateClass !== refused })),
+    });
+    return {
+      RATE_LIMIT_READ: limiter("read"),
+      RATE_LIMIT_WRITE: limiter("write"),
+      RATE_LIMIT_EXPENSIVE: limiter("expensive"),
+    };
+  };
+  const binding = {
+    read: "RATE_LIMIT_READ",
+    write: "RATE_LIMIT_WRITE",
+    expensive: "RATE_LIMIT_EXPENSIVE",
+  } as const;
+  const run = (rateClass: OperationDef["rateLimit"], bindings: ReturnType<typeof limiters>) => {
+    const handler = vi.fn(async () => ({ ok: true }));
+    const base = ctx("write", true);
+    const auth = { ...record, id: uniqueId("tok"), sourceId: uniqueId("src") } as TokenRecord;
+    const c: OpContext = {
+      ...base,
+      auth,
+      authState: { ...base.authState, record: auth },
+      env: { ...env, ...bindings } as unknown as Env,
+    };
+    return {
+      auth,
+      handler,
+      result: executeOperation({ ...writeOp, rateLimit: rateClass }, handler, c, { value: "x" }),
+    };
+  };
+  const classes = ["read", "write", "expensive"] as const;
+
+  it.each(classes)("spends only the %s bucket, keyed by the token's source", async (rateClass) => {
+    const bindings = limiters(rateClass);
+    const { auth, handler, result } = run(rateClass, bindings);
+    expect(await result).toMatchObject({
+      ok: false,
+      problem: { status: 429, code: "rate_limited" },
+    });
+    expect(handler).not.toHaveBeenCalled();
+    expect(bindings[binding[rateClass]].limit).toHaveBeenCalledExactlyOnceWith({
+      key: auth.sourceId,
+    });
+    for (const other of classes.filter((c) => c !== rateClass))
+      expect(bindings[binding[other]].limit).not.toHaveBeenCalled();
+  });
+
+  it.each(
+    classes.flatMap((rateClass) =>
+      classes.filter((spent) => spent !== rateClass).map((spent) => [rateClass, spent] as const),
+    ),
+  )("runs an operation of the %s class while the %s bucket is spent", async (rateClass, spent) => {
+    const { handler, result } = run(rateClass, limiters(spent));
+    expect(await result).toEqual({ ok: true, output: { ok: true } });
+    expect(handler).toHaveBeenCalledOnce();
+  });
+});

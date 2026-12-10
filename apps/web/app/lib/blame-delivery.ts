@@ -76,8 +76,8 @@ export interface DeliveryState {
   readonly status: DeliveryStatus;
   readonly refusal: string | null;
   /**
-   * When a wait a busy answer asked for ends (`deps.now`), still owed because the budget ran
-   * out on that answer: Continue waits out what's left of it first.
+   * When a wait a busy or rate-limited answer asked for ends (`deps.now`), owed until waited
+   * out: by this delivery, by Continue once the budget ran out, or by a delivery replacing it.
    */
   readonly owedUntil: number | null;
   readonly requests: number;
@@ -239,14 +239,16 @@ export class BlameDelivery {
         if (wait !== undefined) await this.#wait(wait, signal);
         continue;
       }
-      if (answer.status === 503 && problem.code === "blame_busy") {
-        // A busy answer counts, even to a request that would only have paged; once the
-        // budget is spent on it, the wait it asked for is owed to whoever continues.
+      if (
+        (answer.status === 503 && problem.code === "blame_busy") ||
+        (answer.status === 429 && problem.code === "rate_limited")
+      ) {
+        // A busy or rate-limited answer counts, even to a request that would only have paged.
         if (!walks) this.#budget.used++;
         const wait = problem.retry_after ?? answer.retryAfter ?? 1;
-        if (this.#budget.spent)
-          return this.#set({ status: "budget", owedUntil: this.#deps.now() + wait * 1000 });
-        await this.#wait(wait, signal);
+        const owedUntil = this.#deps.now() + wait * 1000;
+        if (this.#budget.spent) return this.#set({ status: "budget", owedUntil });
+        this.#set({ owedUntil });
         continue;
       }
       if (answer.status === 409 && problem.code === "blame_restarted") {

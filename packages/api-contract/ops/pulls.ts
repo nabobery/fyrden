@@ -174,7 +174,7 @@ export const createPull = defineOperation({
   output: PullRequest,
   permission: "pull_requests:write",
   principals: ["user", "agent"],
-  rateLimit: "write",
+  rateLimit: "expensive",
   idempotency: "key",
   successStatus: 201,
   mcp: {

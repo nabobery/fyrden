@@ -174,6 +174,20 @@ export function rateLimitKey(auth: Pick<TokenRecord, "id" | "sourceId">): string
   return auth.sourceId ?? auth.id;
 }
 
+export function rateLimiter(
+  env: Pick<Env, "RATE_LIMIT_READ" | "RATE_LIMIT_WRITE" | "RATE_LIMIT_EXPENSIVE">,
+  rateClass: OperationDef["rateLimit"],
+): RateLimit {
+  switch (rateClass) {
+    case "read":
+      return env.RATE_LIMIT_READ;
+    case "write":
+      return env.RATE_LIMIT_WRITE;
+    case "expensive":
+      return env.RATE_LIMIT_EXPENSIVE;
+  }
+}
+
 /**
  * Whether the caller may call an operation with this permission at all: its
  * principal type and its token's scopes, and for instance permissions the
@@ -270,8 +284,7 @@ export async function executeOperation(
 
   // Keyed by token (or its source) id, which re-verification cannot change, so
   // a flood is limited before it drives D1 primary lookups.
-  const limiter = op.rateLimit === "read" ? ctx.env.RATE_LIMIT_READ : ctx.env.RATE_LIMIT_WRITE;
-  if (!(await limiter.limit({ key: rateLimitKey(ctx.auth) })).success) {
+  if (!(await rateLimiter(ctx.env, op.rateLimit).limit({ key: rateLimitKey(ctx.auth) })).success) {
     return fail(ctx, 429, "rate_limited", "Too many requests for this token.");
   }
 

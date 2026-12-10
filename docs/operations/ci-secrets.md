@@ -103,7 +103,9 @@ signing with `_NEXT` served all traffic plus the 5 minutes in step 2.
    `POST /api/admin/ci/secrets/rewrap` as an instance administrator,
    starting with no `cursor` and passing the `next_cursor` it answers as
    `cursor`, until `next_cursor` is null. That is one sweep over every
-   account. Add up `remaining` and `unreadable` over **all** the sweep's
+   account. Rewraps take the expensive rate class (20 calls a minute a
+   token): a call answered 429 `rate_limited` did nothing, so wait its
+   `Retry-After` and send the same `cursor` again. Add up `remaining` and `unreadable` over **all** the sweep's
    calls: a call's counts are only for the 25 accounts it visited, so a
    last call with `remaining` 0 says nothing about earlier ones. Repeat
    whole sweeps until one adds up to `remaining` 0. An account object

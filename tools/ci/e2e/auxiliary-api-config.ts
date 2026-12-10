@@ -8,13 +8,15 @@ export interface AuxiliaryApiOptions {
   readonly vars?: Readonly<Record<string, string>>;
   /** The limit every rate limit binding allows per period instead of its own. */
   readonly rateLimit?: number;
+  /** Limits of named rate limit bindings, instead of their own (after `rateLimit`). */
+  readonly rateLimits?: Readonly<Record<string, number>>;
 }
 
 export async function auxiliaryApiConfig(
   source: string,
   directory: string,
   envFile: string,
-  { vars, rateLimit }: AuxiliaryApiOptions = {},
+  { vars, rateLimit, rateLimits = {} }: AuxiliaryApiOptions = {},
 ): Promise<string> {
   const config = parseJsonc<Unstable_RawConfig>(await readFile(source, "utf8"));
   if (typeof config.main !== "string") throw new Error("The API config needs a main path.");
@@ -29,11 +31,9 @@ export async function auxiliaryApiConfig(
       ...config,
       main: relocated(config.main),
       ...(vars && { vars: { ...config.vars, ...vars } }),
-      ...(rateLimit !== undefined && {
-        ratelimits: config.ratelimits?.map((binding) => ({
-          ...binding,
-          simple: { ...binding.simple, limit: rateLimit },
-        })),
+      ratelimits: config.ratelimits?.map((binding) => {
+        const limit = rateLimits[binding.name] ?? rateLimit;
+        return limit === undefined ? binding : { ...binding, simple: { ...binding.simple, limit } };
       }),
       d1_databases: config.d1_databases?.map((database) => ({
         ...database,
