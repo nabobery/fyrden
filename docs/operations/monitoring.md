@@ -13,7 +13,8 @@ writes no alert lines either. What an operator can watch:
 - **Workers Issues**, an optional Cloudflare feature for the whole account:
   it records uncaught exceptions and 5xx answers, and can notify you.
 - **Workers Logs and traces** of both Workers.
-- **Workers Analytics Engine metrics** ([Metrics](metrics.md)).
+- **Workers Analytics Engine metrics** ([Metrics](metrics.md)), and the
+  cost reports built from them.
 
 ## `GET /healthz`
 
@@ -271,6 +272,75 @@ or upgrade turns off Issues that was enabled in the dashboard. Fyrden's
 shipped configuration does not set the key yet. Issues sees a `/healthz` 503, which is a
 5xx, but not late effects or deletions, which answer 200. Keep polling
 `/healthz` for those.
+
+## Cost reports
+
+`fyrden-api` reads its own metrics back through the Analytics SQL binding
+(`ANALYTICS_SQL` in `apps/api/wrangler.jsonc`; no API token, scoped to the
+Worker's account; verified:
+[Workers binding](https://developers.cloudflare.com/analytics/sql-api/workers-binding/),
+read 2026-12-11) and prices a month of them:
+
+- `GET /api/admin/costs?month=YYYY-MM`, for instance administrators: the
+  deployment's month split into each account's line (with its agents),
+  each fork network's shared line, the deployment's own overhead, and
+  usage no payer was recorded for.
+- `GET /api/orgs/{org}/costs?month=YYYY-MM`, for an organization's owners:
+  its own line. The MCP tool is `get_org_costs`. Its agents breakdown names
+  only agents the organization owns; any other agent's cost is in the
+  no-agent part.
+
+Who each line is charged for, and why, is in
+[Metrics: who pays](metrics.md#who-pays). A resource's monthly included
+amount is shared among the lines by their usage of it
+(`attributeCost` in `packages/domain/src/cost/attribution.ts`). Amounts are
+US dollars as exact decimal strings. On Workers Free, Workers, Durable
+Objects, D1 and Queues have daily limits and no price, so they cost `0`;
+R2 past its monthly free tier is billed on either plan. The administrator's
+report also gives `usage`, the units used across the deployment; an
+organization's report gives only its own line.
+
+A report covers what the metrics count: Worker HTTP requests, D1 rows read
+and written, Durable Object requests, rows written and duration, R2 Class A
+and B operations, and Queues operations (`resources` in the answer). R2
+deletes and multipart aborts are free
+([R2 pricing](https://developers.cloudflare.com/r2/pricing/#free-operations),
+verified, read 2026-12-11), so `r2.class_a` points whose `op` contains
+`delete` or starts with `abort` are left out, as is release assets' batch
+delete, `purge_retained`. A new free R2 call counted as `r2.class_a` must be
+named that way.
+CPU time, storage, Durable Object rows read, Workers Logs and Analytics
+Engine itself are not in it, so its total is a floor. Durable Object
+duration is invocations' wall time and a queue message counts as three
+operations, so those lines are `provisional`.
+
+These are estimates: Analytics Engine samples points, and the binding's SQL
+API weights each kept point in `SUM` itself (it is the SQL API's dialect, not
+the Workers Analytics Engine SQL API's, so it has no `_sample_interval`
+column; verified:
+[Datasets](https://developers.cloudflare.com/analytics/sql-api/datasets/#workers-analytics-engine-datasets),
+read 2026-12-11). Nothing is enforced from them; quotas and admission use the
+account objects' exact counts. A test runs the report's query against local
+workerd's binding, which checks its dialect and columns; the rest of the
+tests use a fake. Unverified until a deployed Worker runs it:
+
+- The dataset's name through the binding (`events.analyticsEngine."fyrden_metrics"`,
+  `METRICS_TABLE` in `apps/api/src/costs/usage.ts`).
+- How far sampling moves a month's totals.
+- Whether a binding query counts toward Analytics Engine's read allowance
+  (10,000 a day on Free, 1 million a month on Paid; `ae_reads` in
+  `packages/domain/src/cost/prices.ts`).
+
+A report whose usage grouped into more than 10,000 rows (one per metric,
+payer and agent) answers `complete: false` and leaves the rest out. Sums are
+rounded to whole units. When the metrics cannot be read, a sum is not a
+finite, non-negative number, or a resource's units add up past a safe
+integer, the operation answers 503
+`cost_data_unavailable` and logs `cost_usage_unavailable` with the error's
+name. Analytics Engine keeps data
+for three months (verified:
+[Limits](https://developers.cloudflare.com/analytics/analytics-engine/limits/#data-retention),
+read 2026-12-11), so older months come back empty.
 
 ## Logs and traces
 

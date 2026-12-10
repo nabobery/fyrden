@@ -400,7 +400,8 @@ CI run object's alarm settles its payer when it starts, so an erasure while
 it runs does not move what it spent. Naming or changing a payer adds no
 point to the per-invocation budget.
 
-Reports use sampled Analytics Engine points to estimate costs. Quotas use
+[Cost reports](monitoring.md#cost-reports) use sampled Analytics Engine
+points to estimate costs. Quotas use
 exact counts from the store that owns each limit. For example, the directory
 counts an owner's active repositories in D1 when checking the repository quota.
 

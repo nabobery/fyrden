@@ -15,6 +15,10 @@ export const ORG_CASES: Record<string, { input: Record<string, unknown>; expecte
   "orgs.memberships.set": { input: {}, expected: { status: 409, code: "last_owner" } },
   "orgs.memberships.remove": { input: {}, expected: { status: 409, code: "last_owner" } },
   "quotas.org.get": { input: {}, expected: { status: 200 } },
+  "costs.org.get": {
+    input: { month: "2099-01" },
+    expected: { status: 422, code: "month_in_future" },
+  },
   "orgs.repos.create": { input: { name: "checked" }, expected: { status: 201 } },
   "orgs.teams.list": { input: {}, expected: { status: 200 } },
   "orgs.teams.create": { input: { name: "checked" }, expected: { status: 201 } },
