@@ -10,6 +10,7 @@ import {
   compactPacks,
 } from "../../src/pack-write/compact.js";
 import type { PackSink } from "../../src/pack-write/pack-builder.js";
+import type { HasherFactory } from "../../src/ports/hasher.js";
 import type { MemoryBudget, MemoryReservation } from "../../src/ports/memory-budget.js";
 import type { Zlib } from "../../src/ports/zlib.js";
 import { ObjectReader } from "../../src/reader/object-reader.js";
@@ -213,6 +214,7 @@ export async function regenerate(
     idxBytes?: number | ((pack: number) => number);
     tryLoadIdx?: boolean;
     shareReaderMemory?: boolean;
+    createHasher?: HasherFactory;
   } = {},
 ): Promise<RegenerateRun> {
   const stored = await storePacks(packs, objects);
@@ -305,6 +307,7 @@ export async function regenerate(
       ...(externalBases ? { externalBases } : {}),
       rangeBytes: options.rangeBytes ?? 4096,
       sink,
+      ...(options.createHasher ? { createHasher: options.createHasher } : {}),
     });
     return { bytes: sink.bytes(), result, stats };
   } finally {

@@ -1,4 +1,4 @@
-import { createWorkersZlib } from "@fyrden/adapters-cloudflare";
+import { createDigestStreamHasher, createWorkersZlib } from "@fyrden/adapters-cloudflare";
 import {
   DEFAULT_PART_BYTES,
   MemoryWaitTimeoutError,
@@ -141,6 +141,7 @@ async function plan(
           view: { scope, packs: view },
           packStore: countingStore(git.packStore, calls),
           zlib: createWorkersZlib(),
+          createHasher: createDigestStreamHasher,
           memory,
           blockCache: blocks.cache,
           verbatim: candidates,

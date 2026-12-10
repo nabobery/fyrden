@@ -13,6 +13,7 @@ import {
   type PackSink,
   packBuilderPeakBytes,
 } from "../pack-write/pack-builder.js";
+import type { HasherFactory } from "../ports/hasher.js";
 import type { MemoryBudget, MemoryReservation } from "../ports/memory-budget.js";
 import type { PackStore } from "../ports/pack-store.js";
 import type { Zlib } from "../ports/zlib.js";
@@ -82,6 +83,8 @@ export interface RegenerateOptions {
   /** Bytes per sequential read. */
   readonly rangeBytes: number;
   readonly sink: PackSink;
+  /** SHA-1 over the output pack bytes for its trailer only. */
+  readonly createHasher?: HasherFactory;
 }
 
 export interface RegeneratedPack {
@@ -137,6 +140,7 @@ async function tryWriteChosenCopies(
       memory: createPrepaidMemory(writer.bytes),
       ofsDelta: options.ofsDelta,
       maxDeltaDepth: GIT_MAX_DELTA_DEPTH,
+      ...(options.createHasher ? { createHasher: options.createHasher } : {}),
       ...(options.externalBases ? { externalBases: options.externalBases } : {}),
     });
     const counts = await emit(copies, objects, options, builder, retained);
@@ -968,6 +972,7 @@ async function writeFirstCopies(
     memory: options.memory,
     ofsDelta: options.ofsDelta,
     maxDeltaDepth: GIT_MAX_DELTA_DEPTH,
+    ...(options.createHasher ? { createHasher: options.createHasher } : {}),
     ...(options.externalBases ? { externalBases: options.externalBases } : {}),
   });
   const written = new Float64Array(objects.size).fill(-1);
