@@ -446,12 +446,11 @@ const STRICT_ZERO: readonly Guard[] = [
   },
 ];
 
-const CEILINGS: readonly (Guard & { readonly ceiling: number })[] = [
+const BASELINED: readonly Guard[] = [
   {
     id: "Math.random in tests",
     applies: (path) => isTestFile(path) && path !== "packages/git-core/fuzz/run.fuzz.ts",
     detect: memberCalls("Math", "random"),
-    ceiling: 1,
     fix: "Draw values from uniqueId() or a seeded generator so a failure replays (docs/testing.md, Flake triage).",
   },
   {
@@ -462,49 +461,42 @@ const CEILINGS: readonly (Guard & { readonly ceiling: number })[] = [
       memberCalls("vi", "waitUntil"),
       memberCalls("expect", "poll"),
     ),
-    ceiling: 2,
     fix: "Wait on an explicit signal (a hook, a returned value, a round trip), not timed polling (AGENTS.md rule 7).",
   },
   {
     id: "Date.now() - elapsed-time arithmetic in tests",
     applies: isTestFile,
     detect: dateNowElapsed,
-    ceiling: 60,
     fix: "Assert the work done (rows, commits walked, steps), never elapsed time (AGENTS.md rule 7).",
   },
   {
     id: "fixed fast-check seeds in tests",
     applies: isTestFile,
     detect: fixedFastCheckSeeds,
-    ceiling: 4,
     fix: "Pass `seed: propertySeed(<fixed>)` from the package's test/setup/fast-check-seed.ts, so the nightly FYRDEN_FC_SEED reaches the property (docs/testing.md).",
   },
   {
     id: "page.unroute in tools/ci/e2e",
     applies: (path) => path.startsWith("tools/ci/e2e/"),
     detect: memberCalls(null, "unroute"),
-    ceiling: 17,
     fix: "Route through `route` in tools/ci/e2e/web-stack.ts, which keeps a pass-through route on the page, so taking a helper's route off never leaves a held request with none (#103, docs/testing.md).",
   },
   {
     id: "string-eval setTimeout in tools/ci/e2e",
     applies: (path) => path.startsWith("tools/ci/e2e/"),
     detect: stringEvalSetTimeout,
-    ceiling: 0,
     fix: "Pass a function, not a string; drive page timers with Playwright's clock (docs/testing.md).",
   },
   {
     id: "expect imported from @playwright/test in tools/ci/e2e",
     applies: (path) => path.startsWith("tools/ci/e2e/"),
     detect: playwrightExpectImports,
-    ceiling: 1,
     fix: "Assert on pages with `see` from tools/ci/e2e/web-stack.ts (20 s) instead of Playwright's expect and its 5 s default (docs/testing.md, Flake triage).",
   },
   {
     id: 'page.getByRole("status") without a name in tools/ci/e2e',
     applies: (path) => path.startsWith("tools/ci/e2e/"),
     detect: pageStatusRoleWithoutName,
-    ceiling: 27,
     fix: 'Scope the status to its form or region (form.getByRole("status")), or label the region and match it by name, so another live region on the page cannot answer.',
   },
   {
@@ -512,35 +504,30 @@ const CEILINGS: readonly (Guard & { readonly ceiling: number })[] = [
     applies: (path) =>
       path.startsWith("apps/api/test/") && !path.startsWith("apps/api/test/helpers/"),
     detect: rawSqlExecAssignment,
-    ceiling: 13,
     fix: "Move the SQL interception into a helper under apps/api/test/helpers/ that restores it in a finally.",
   },
   {
     id: "temporary wrangler.*.jsonc written under apps/ or packages/",
     applies: anyFile,
     detect: inTreeWranglerConfig,
-    ceiling: 0,
     fix: "Write a generated Wrangler config to a temporary directory, not the source tree a parallel run reads.",
   },
   {
     id: "timers in tools/loadtest/test",
     applies: (path) => path.startsWith("tools/loadtest/test/"),
     detect: timers,
-    ceiling: 0,
     fix: "Wait on an explicit signal; tools/loadtest/test is outside Biome's timer rule, so this guard stands in (AGENTS.md rule 7).",
   },
   {
     id: "dashed or ruled section banners in comments",
     applies: anyFile,
     detect: sectionBanners,
-    ceiling: 0,
     fix: "Split the file or name the functions instead of drawing a banner (AGENTS.md rule 11).",
   },
   {
     id: "docblocks on #private or private members",
     applies: anyFile,
     detect: privateMemberDocblocks,
-    ceiling: 651,
     fix: "Name the private helper precisely and drop its docblock; keep only a contract other modules rely on (AGENTS.md rule 11).",
   },
 ];
@@ -604,6 +591,78 @@ function fileOf(path: string, text: string): SourceFile {
   return sourceFile(parsed);
 }
 
+interface BaselineEntry {
+  readonly path: string;
+  readonly snippet: string;
+}
+
+function baselineEntries(files: readonly SourceFile[], guard: Guard): BaselineEntry[] {
+  const byPath = new Map(files.map((file) => [file.path, file.text]));
+  return hitsOf(files, guard).map(({ path, offset }) => {
+    const text = byPath.get(path) ?? "";
+    const start = text.lastIndexOf("\n", offset - 1) + 1;
+    const end = text.indexOf("\n", offset);
+    return {
+      path,
+      snippet: text
+        .slice(start, end < 0 ? undefined : end)
+        .trim()
+        .replace(/\s+/g, " "),
+    };
+  });
+}
+
+function baselineReport(
+  expected: readonly BaselineEntry[],
+  actual: readonly BaselineEntry[],
+): string[] {
+  const remaining = [...expected];
+  const added: string[] = [];
+  for (const entry of actual) {
+    const index = remaining.findIndex(
+      ({ path, snippet }) => path === entry.path && snippet === entry.snippet,
+    );
+    if (index < 0) added.push(`Added: ${entry.path}: ${entry.snippet}`);
+    else remaining.splice(index, 1);
+  }
+  return [
+    ...added,
+    ...remaining.map(
+      ({ path, snippet }) => `Removed: ${path}: ${snippet}. Remove this baseline entry.`,
+    ),
+  ];
+}
+
+describe("hygiene location baseline", () => {
+  const guard = BASELINED[0];
+  if (guard === undefined) throw new Error("missing random guard");
+  const original = fileOf("apps/api/test/original.test.ts", "const value = Math.random();");
+  const baseline = baselineEntries([original], guard);
+
+  it("rejects a swap and names the added location", () => {
+    const replacement = fileOf("apps/api/test/replacement.test.ts", original.text);
+    expect(baselineReport(baseline, baselineEntries([replacement], guard))).toEqual([
+      "Added: apps/api/test/replacement.test.ts: const value = Math.random();",
+      "Removed: apps/api/test/original.test.ts: const value = Math.random();. Remove this baseline entry.",
+    ]);
+  });
+
+  it("allows unrelated lines above a match and whitespace changes", () => {
+    const edited = fileOf(
+      original.path,
+      "const unrelated = 1;\n\n  const value = Math.random();  ",
+    );
+    expect(baselineReport(baseline, baselineEntries([edited], guard))).toEqual([]);
+  });
+
+  it("rejects another occurrence of the same matching line", () => {
+    const duplicated = fileOf(original.path, `${original.text}\n${original.text}`);
+    expect(baselineReport(baseline, baselineEntries([duplicated], guard))).toEqual([
+      "Added: apps/api/test/original.test.ts: const value = Math.random();",
+    ]);
+  });
+});
+
 describe("repository hygiene guards", () => {
   let files: readonly SourceFile[] = [];
   // Parsing every source tree takes a few seconds alone and several times
@@ -624,14 +683,15 @@ describe("repository hygiene guards", () => {
     expect(found, `${guard.id}. ${guard.fix}`).toEqual([]);
   });
 
-  it.each(CEILINGS.map((guard) => [guard.id, guard] as const))("adds no new %s", (_, guard) => {
-    const found = report(files, hitsOf(files, guard));
+  it.each(BASELINED.map((guard) => [guard.id, guard] as const))("adds no new %s", (_, guard) => {
+    const baseline = JSON.parse(
+      readFileSync(resolve(import.meta.dirname, "hygiene-baseline.json"), "utf8"),
+    ) as Record<string, BaselineEntry[]>;
+    expect(Object.keys(baseline).sort()).toEqual(BASELINED.map(({ id }) => id).sort());
     expect(
-      found.length,
-      found.length > guard.ceiling
-        ? `${guard.id}: ${found.length} found, at most ${guard.ceiling} allowed. ${guard.fix}\n${found.join("\n")}`
-        : `${guard.id}: ${found.length} found, below the ceiling of ${guard.ceiling}. Lower the ceiling to ${found.length} so the removed occurrence cannot come back.`,
-    ).toBe(guard.ceiling);
+      baselineReport(baseline[guard.id] ?? [], baselineEntries(files, guard)),
+      `${guard.id}. ${guard.fix}`,
+    ).toEqual([]);
   });
 
   it("declares every scanned tree in the test and coverage Turbo inputs, excluding only generated output", () => {
