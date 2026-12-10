@@ -7,10 +7,12 @@ import {
   readBundle,
   writeBundle,
 } from "../../src/bundle/bundle.js";
+import { checkCommitTips } from "../../src/bundle/commit-tips.js";
 import { isObjectType } from "../../src/object/object.js";
-import { oidFromHex, oidToHex } from "../../src/object/oid.js";
+import { type Oid, oidFromHex, oidToHex } from "../../src/object/oid.js";
 import { PackBuilder } from "../../src/pack-write/pack-builder.js";
 import { createGitSandbox, type GitSandbox } from "../../testing/git-cli.js";
+import { parseBytes } from "../pack/parse-helpers.js";
 import { buildRepo } from "../pack/repo-fixture.js";
 import { budget, memorySink, zlib } from "../pack-write/support.js";
 import { bytes, text } from "./helpers.js";
@@ -182,5 +184,37 @@ describe("bundles written here, judged by git", () => {
     const { prerequisites } = readBundle(bundle);
     expect((await missingPrerequisites(prerequisites, has(empty))).map(oidToHex)).toEqual([base]);
     expect(await missingPrerequisites(prerequisites, has(target))).toEqual([]);
+  });
+});
+
+describe("commit tips of a bundle git writes", () => {
+  it("refuses, as the types git reports, an annotated tag, a tree, a blob and an absent object", async () => {
+    const { pack: bundled } = readBundle(await gitBundle([], ["main", "v1"]));
+    const { pack, objects } = await parseBytes(bundled);
+    pack.release();
+    const typeOf = (oid: Oid) => {
+      const type = objects.get(oidToHex(oid))?.type;
+      return type !== undefined && isObjectType(type) ? type : undefined;
+    };
+    const blob = (await repo.git(["ls-tree", "-r", "main"])).stdout.match(
+      / blob ([0-9a-f]{40})\t/,
+    )?.[1];
+    if (blob === undefined) throw new Error("no blob in main");
+    const absent = "f".repeat(40);
+    const tips = [
+      ...(await Promise.all(["main", "v1", "main^{tree}"].map(revParse))),
+      blob,
+      absent,
+    ];
+    const gitTypes = await Promise.all(
+      tips.map((oid) =>
+        oid === absent ? "missing" : repo.git(["cat-file", "-t", oid]).then((r) => r.stdout.trim()),
+      ),
+    );
+    expect(gitTypes).toEqual(["commit", "tag", "tree", "blob", "missing"]);
+    const findings = await checkCommitTips(tips.map(oidFromHex), typeOf);
+    expect(
+      findings.map((f) => `${f.code === "missing" ? "missing" : f.type} ${oidToHex(f.oid)}`),
+    ).toEqual(tips.slice(1).map((oid, i) => `${gitTypes[i + 1]} ${oid}`));
   });
 });
