@@ -1,7 +1,8 @@
 // FetchTask authenticates with one read of the directory's primary on every
-// poll (about 17,280 a day per idle runner), so that read must look up a
-// runner's open task rows through their partial index and never scan the
-// runner's whole task history.
+// poll (about 17,280 a day per idle runner). While runners are on, that read
+// brings the dispatch state, so it must look up a runner's open task rows
+// through their partial index and never scan the runner's whole task history;
+// while they are off, it reads the runner alone.
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import { LAPSED_OFFERS_SQL, runnerAuthQuery } from "../src/runner/registry.js";
@@ -23,6 +24,13 @@ describe("the runner authentication read", () => {
       details.filter((d) => /^SCAN (o|t|r)\b/.test(d)),
       details.join("\n"),
     ).toEqual([]);
+  });
+
+  it("reads the runner alone by its uuid", async () => {
+    const details = await plan(runnerAuthQuery("runner"), crypto.randomUUID());
+    expect(details, details.join("\n")).toEqual([
+      expect.stringMatching(/^SEARCH r USING (COVERING )?INDEX \S+ \(uuid=\?\)$/),
+    ]);
   });
 
   it("reads a named task by its key", async () => {

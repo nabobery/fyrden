@@ -108,9 +108,10 @@ export const CI_POLL_SLACK_PERCENT = 5;
 /** Polls one lease pays for. Proposed. */
 export const CI_POLL_LEASE = 60;
 /**
- * D1 rows a poll reads: FetchTask's authentication query (`runnerAuthQuery`
- * "fetch") reads the runner, the account's dispatch row, an expired claim,
- * the runner's live offers and its current offer. Estimated, unmeasured.
+ * D1 rows a poll reads while runners are on: FetchTask's authentication
+ * query (`runnerAuthQuery` "fetch") reads the runner, the account's dispatch
+ * row, an expired claim, the runner's live offers and its current offer.
+ * Estimated, unmeasured.
  */
 const POLL_D1_ROWS_READ = 5;
 /** D1 rows a lease writes: the runner's row and its index entry. Estimated, unmeasured. */
