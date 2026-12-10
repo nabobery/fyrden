@@ -23,11 +23,12 @@ export const CI_SCHEDULE_JOB = "ci_schedule";
 /** Schedule entries one repository keeps. Proposed. */
 export const MAX_SCHEDULES = 20;
 /**
- * A repository with no push for this long fires no schedules. GitHub
- * disables schedules in public repositories after 60 days without repository
- * activity (verified:
+ * A repository with no recorded ref update (`repo_meta.pushed_at`) for this
+ * long fires no schedules. GitHub disables schedules in public repositories
+ * after 60 days without repository activity (verified:
  * https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule);
- * Fyrden counts pushes only.
+ * Fyrden resets the clock on non-derived ref updates (including pushes and
+ * pull request merges), not on issues or comments.
  */
 const INACTIVE_MS = 60 * 24 * 60 * 60_000;
 /**

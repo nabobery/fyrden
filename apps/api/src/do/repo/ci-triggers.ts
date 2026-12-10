@@ -917,9 +917,12 @@ export class CiTriggers {
 
   /**
    * A `workflow_dispatch` (by API): the workflow file `input.file` at
-   * `input.ref`, which must also be on the default branch. GitHub's file
-   * requirement and running the version at the ref are verified:
-   * https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_dispatch.
+   * `input.ref`, which must also be on the default branch. GitHub's
+   * default-branch requirement is verified:
+   * https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_dispatch;
+   * running the workflow version at the event's commit SHA or Git ref is
+   * verified:
+   * https://docs.github.com/en/actions/concepts/workflows-and-actions/workflows.
    * Its inputs are checked. Every read and check comes first; then one
    * transaction records the event under `input.key` and allocates its run with its
    * spec, and the run is started inline (the job retries it after any

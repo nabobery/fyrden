@@ -143,8 +143,9 @@ function isPathSegmentByte(byte: number): boolean {
 }
 
 /**
- * Percent-escapes refused bytes; space as `+` matches Go QueryEscape (verified:
- * https://pkg.go.dev/net/url#QueryEscape).
+ * Percent-escapes refused bytes; space as `+` matches Go `url.QueryEscape`
+ * (verified: `QueryEscape`, `escape`, `encodeQueryComponent`,
+ * https://go.dev/src/net/url/url.go).
  */
 function percentEscape(
   bytes: Uint8Array,
