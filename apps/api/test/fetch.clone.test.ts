@@ -178,8 +178,8 @@ describe.each(MODES)("fetch through the Worker (plan %s: %s framing)", (plan, mo
     );
     expect(fetchMetric(again.points)).toEqual([`clone as-is ${mode} ${mode === "stored"}`]);
     expect(again.r2).toEqual(["get"]);
-    // Only the idx: the framed copy exists already.
-    expect(callsMetric(again.points, "do", "r2")).toBe(1);
+    // The whole idx is warm, and the stored mode's framed copy exists already.
+    expect(callsMetric(again.points, "do", "r2")).toBe(0);
   });
 
   it("stitches two stored packs into one pack", async () => {
