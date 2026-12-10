@@ -60,7 +60,7 @@ const DAY = 86_400_000;
  * refused. Raise the revision whenever prices change so funding in flight
  * across a deploy never pays old prices for new work.
  */
-export const LIVE_MANIFEST_REVISION = 6;
+export const LIVE_MANIFEST_REVISION = 7;
 
 export type FundedResult<T> =
   | {
