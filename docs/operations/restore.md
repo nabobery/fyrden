@@ -11,7 +11,7 @@ The short version:
 |---|---|---|
 | `fyrden-org` (D1, the read model) | Time Travel | Start the CLI's `read-model recover` first and let it reach `awaiting_restore`. Then restore with Time Travel and run the command again to finish, as [backup.md](backup.md#recovering-after-a-restore) describes. Restoring first rolls back delivery and spending rows before the recovery has preserved them. Importing an export is not built yet |
 | `fyrden-directory` (D1) | Time Travel | Nothing. Do not restore it (see [the directory](#the-directory-is-never-restored-with-an-object)) |
-| Durable Objects (the system of record: repositories, accounts, feeds, networks, runs) | Point-in-time recovery, per object | **Not built yet.** No Fyrden code calls the recovery API, so an operator cannot restore an object |
+| Durable Objects (the system of record: repositories, accounts, feeds, networks, runs) | Point-in-time recovery, per object | **Not built yet.** No Fyrden code calls the recovery API, so an operator cannot restore an object. For a repository, the steps around a restore have operations: advancing its generation, holding its fork networks' collections, and verifying its packs afterwards ([the sequence](#the-restore-sequence-for-a-repository)) |
 | R2 buckets | Nothing Fyrden relies on | Fyrden keeps replaced packs and assets for 30 days. Some deletions are final (see [the buckets](#what-the-buckets-keep-and-what-is-gone-for-good)) |
 | Worker secrets | Wrangler and the dashboard never show a secret's value | Keep your own copies ([deployment secrets](#deployment-secrets)) |
 
@@ -77,8 +77,12 @@ Two consequences an operator must know:
 1. **A restore without a higher generation adopts nothing.** The restored
    object reuses generations and versions its consumers have already
    seen, and they drop or misorder its changes. Fyrden allocates a
-   generation only when it creates a repository, a fork or an account
-   (`allocateEpoch`). Advancing it after a restore is **not built yet**.
+   generation when it creates a repository, a fork or an account
+   (`allocateEpoch`). After a restore, an instance administrator advances
+   a repository's generation with
+   `POST /api/admin/repos/{repo_id}/restore/generation` (step 4 of
+   [the sequence](#the-restore-sequence-for-a-repository)). Advancing an
+   account's or a feed's generation is **not built yet**.
 2. **The generation must be higher before the restored object's first
    call.** A restored object starts as a new instance. Once that instance
    has checked, a later increase goes unseen until it restarts. An
@@ -90,10 +94,10 @@ Two consequences an operator must know:
 
 | Class | What it holds | How a restore is adopted | What you can do today |
 |---|---|---|---|
-| `RepoDO`, one per repository | Refs, the pack registry and leases, issues, pull requests, reviews, releases and their asset rows, watchers, the event outbox, maintenance jobs | Its generation, by repository id. On a higher one, in one transaction, it takes the directory's owner, name and any transfer under way, emits `repo.updated`, and keeps retained asset objects 30 more days (the restore fence). A repository deleted since is frozen instead, and its deletion starts again from the beginning. Otherwise it also queues the network reclaim (see [the sequence](#the-restore-sequence-for-a-repository)), takes watchers and thread preferences back from the directory's copies, checks code owners again, and cleans up an older generation's digests | Nothing: no command restores it |
+| `RepoDO`, one per repository | Refs, the pack registry and leases, issues, pull requests, reviews, releases and their asset rows, watchers, the event outbox, maintenance jobs | Its generation, by repository id. On a higher one, in one transaction, it takes the directory's owner, name and any transfer under way, emits `repo.updated`, and keeps retained asset objects 30 more days (the restore fence). A repository deleted since is frozen instead, and its deletion starts again from the beginning. Otherwise it also queues the network reclaim (see [the sequence](#the-restore-sequence-for-a-repository)), takes watchers and thread preferences back from the directory's copies, checks code owners again, and cleans up an older generation's digests | No command restores it. Advancing its generation, holding its networks' collections and verifying its packs have operations ([the sequence](#the-restore-sequence-for-a-repository)) |
 | `OrgDO`, one per account (organization or user namespace) | Members, teams, collaborators, the ACL version, quotas, the account's CI data keys, encrypted secrets and variables | Its generation, by account id. On a higher one it restarts the reconciliation that forgets principals deleted since the backup, from the beginning. ACL versions then count from the new generation | Nothing |
 | `UserDO`, one per principal | The activity feed, inbox, live sockets | It reads a generation under `feed:<principal id>`, but no code ever writes that row, so a restored feed has no higher generation to take and its cursors do not expire. **Not built yet.** A feed restored from before its principal was deleted does retire itself: it reads the principal's lifecycle from the directory | Nothing |
-| `NetworkDO`, one per fork network | Members, the shared packs, which members claim them, condemned packs and pending deletions | It has no generation and no adoption step. A restored network would name packs it has already deleted and claims members gave up since. Its collection (`apps/api/src/network/gc.ts`) asks every member it records for the shared packs its view holds, renews those claims, and releases claims no member renewed. Refreshing the claims needs a fresh mark started after the restore. A collection in progress at the bookmark resumes from its saved cursor instead: its mark skips the members it had already marked, and a resumed sweep marks none, so finishing it does not refresh them. A fork made after the bookmark may be missing from the members the restored network records. Collection reschedules itself daily only while the network records more than one member. A network that records one member schedules no further collection on its own, so its claims stay stale. The bytes of packs it already deleted do not come back. A dedicated adoption for a restored network is **not built yet** | Nothing |
+| `NetworkDO`, one per fork network | Members, the shared packs, which members claim them, condemned packs and pending deletions, and the restore holds on its collection | It has no generation and no adoption step. A restored network would name packs it has already deleted and claims members gave up since. Its collection (`apps/api/src/network/gc.ts`) asks every member it records for the shared packs its view holds, renews those claims, and releases claims no member renewed. Refreshing the claims needs a fresh mark started after the restore. A collection in progress at the bookmark resumes from its saved cursor instead: its mark skips the members it had already marked, and a resumed sweep marks none, so finishing it does not refresh them. A fork made after the bookmark may be missing from the members the restored network records. Collection reschedules itself daily only while the network records more than one member. A network that records one member schedules no further collection on its own, so its claims stay stale. The bytes of packs it already deleted do not come back. A dedicated adoption for a restored network is **not built yet** | Hold its collection and deletions while one of its members is restored, read where they stand, and lift the hold (steps 2 and 7 of [the sequence](#the-restore-sequence-for-a-repository)). Lifting the last hold starts a fresh collection at once, which asks every member again, in a network of one member too. Nothing restores the network object itself |
 | `RunDO`, one per CI run | Attempts, jobs, their checks, log and artifact records | No generation of its own. It records the repository's generation, and when its repository answers with a higher one it sends its checks again. A restore of the run object itself goes unseen. **Not built yet** | Nothing |
 | `ConcurrencyDO`, one per repository | CI concurrency groups: which runs hold or wait for them | Kept outside the repository's restore history on purpose: restoring the repository does not move it. A restore of it goes unseen | Nothing |
 | `DeletionDO`, one per user deletion | Only its alarm. The job's state is in the directory | Nothing to restore | Nothing needed |
@@ -146,7 +150,8 @@ objects finds it missing:
 - **A shared pack past the network's deletion fence.** When a restored
   repository claims it again, the network answers it as gone and the
   repository logs `a restored repository names packs its network has
-  deleted` (error). Its bytes do not come back.
+  deleted` (error), and the reconciliation reports it (`network_deleted`
+  or `deletion_fenced`). Its bytes do not come back.
 - **A repository's own pack past its 30 days.** A pack already
   superseded or condemned at the bookmark may have been deleted since.
   The [repack drill](#a-restore-to-the-oldest-bookmark-across-a-repack)
@@ -269,52 +274,171 @@ What to do:
 ## The restore sequence for a repository
 
 This is the sequence the design calls for, with what exists today. You
-cannot run it end to end: steps 1 to 4 have no command.
+cannot run it end to end: steps 1 and 3 have no command. No drill has run
+the steps that do. Every operation below is for instance administrators,
+and takes the repository's id (`rep_…`), never its name.
+
+Advance a generation (step 4) only once the release that brings these
+operations runs on every instance: a deployment takes time to reach
+every location (see
+[deployment still spreading](upgrades.md#deployment-still-spreading)).
+An object running older code takes a generation without recording it on
+its reclaim job, and its reconciliation then never verifies; see
+[step 6](#the-restore-sequence-for-a-repository) for the way out.
 
 1. **Quiesce the repository.** **Not built yet.** No command freezes one
    repository for a restore, and it has to stop every RPC and alarm (see
    [how a restored object is adopted](#how-a-restored-object-is-adopted)).
    The read model's pause ([backup.md](backup.md)) holds back only the
    read model's writers.
-2. **Pause network GC in every affected fork network.** **Not built
-   yet.** The reclaim in step 5 asks every network the restored registry
-   stores packs under, so a repository that has since detached still
-   affects its old network as well as its current one. Each network's
-   alarm runs two jobs: `network_gc`, the collection, and
-   `network_delete`, which asks members to acknowledge condemned packs
-   and then deletes their bytes (`apps/api/src/network/deletion.ts`). A
-   pause has to stop both jobs in every one of those networks, let their
-   slices in flight settle, and keep the queued work for the resume. Then
-   it has to check which pending deletions are already past their
-   deletion fence: their bytes are being deleted and the pause cannot
-   save them. Without a pause, a deletion pending at the restore can pass
-   its fence before step 5 claims the pack.
+2. **Hold network GC in every affected fork network**, before the
+   restore: `POST /api/admin/repos/{repo_id}/restore/network-gc/pause`.
+   It asks the repository's object for every network it was ever in (its
+   `networks` table and the networks its packs are stored under; nothing
+   forgets one), adds the one the directory names, and places the
+   repository's hold in each. The reclaim in step 5 asks every network the
+   restored registry stores packs under, so a repository that has since
+   detached still affects its old network as well as its current one.
+   - While any hold stands in a network, its two jobs start no new work:
+     `network_gc`, the collection, and `network_delete`, which asks
+     members to acknowledge condemned packs and then deletes their bytes
+     (`apps/api/src/network/deletion.ts`). Neither makes a new call to a
+     member or a new delete call to the bucket. Queued deletions keep
+     their place. A deletion already past its fence waits too.
+   - A hold cannot recall a delete call already sent: a sweep or deletion
+     call to the bucket that was in flight when the hold landed can still
+     complete. `settled` (below) tells you when the calls this network
+     object's instance had already sent are done.
+   - Holds are per repository: restoring two members of one network
+     places two holds, and the network stays held until both are lifted.
+     Holding again changes nothing.
+   - Placing a hold drops a collection in progress and lifts its fence, so
+     forks, pull request shares, detaches and claims go on meanwhile. A
+     slice that was waiting on a member or on the bucket stops before it
+     records the answer, decides, fences or deletes anything. That holds
+     even if the hold was lifted again while the slice waited: the answer
+     is dropped and the member asked again.
+   - The answer counts, for each network, its pending deletions
+     (`deletions.count`) and those past their deletion fence
+     (`deletions.fenced_count`): their bytes are being deleted, and the
+     hold cannot save them. It lists no pack ids, so that it always fits
+     an idempotent replay. Read the ids with the network's status below:
+     `deletions.fenced` and `deletions.pending`, each stopping at 200
+     (`truncated`). Pending deletions stay, and the reclaim in step 5 can
+     save them.
+   - Each network answers on its own: `ok` with a summary of its status,
+     or an error.
+     A network whose object could not be asked (`retryable`) does not
+     stop the others. `discovered` is false when the repository's object
+     could not say which networks it was in; then only the directory's
+     network was held. Unless `complete` is true, call it again until it
+     is. The answer is 200 even when it is not complete, and the
+     operation stores it under its `Idempotency-Key`: a retry with the
+     same key replays that answer and asks no network. Retry with a fresh
+     key, or none.
+   - One call asks at most 200 networks. A repository whose networks,
+     with `network_ids`, number more is refused
+     (409 `too_many_networks`) before any network is asked.
+   - Keep the answer's list of networks for step 7.
+   - Before restoring, read each network with
+     `GET /api/admin/repos/{repo_id}/restore/networks/{network_id}` until
+     `settled` is true: no slice of the network's jobs is running in the
+     network object's current instance.
 3. **Restore the object** to a bookmark. **Not built yet.** No code calls
    the recovery API.
 4. **Advance the repository's restore generation** in the directory,
-   before the restored object's first call. **Not built yet.**
+   before the restored object's first call:
+   `POST /api/admin/repos/{repo_id}/restore/generation` with
+   `{"expected": <the generation the directory holds now>}`. Keep the
+   `epoch_gen` it answers for step 6. It raises the
+   generation by one only if it is still `expected`, and writes an audit
+   row (`repo.restore_generation.advance`) with it. A refusal
+   (409 `generation_changed`) names the current generation in its detail.
+   It never calls the repository's object. A deleted repository's
+   generation advances too, and the restored object then starts its
+   deletion again from the beginning. An instance that has already
+   checked the generation does not see the new one until it restarts.
 5. **Reconcile the restored pack view and claims with the network.**
-   Partly built. Once the repository takes the higher generation, it
-   queues the `network_reclaim` job (`apps/api/src/network/reclaim.ts`).
-   Network by network, it claims every pack its restored rows name. The
-   network drops pending deletions of those packs, reprieves condemned
-   ones, and claims them at a sequence newer than any release the
-   repository recorded before its restore. A network that can't be
-   reached is asked again, backing off up to an hour. Not built: anything
-   for packs the network answers as gone. They are logged, and the
-   restored view still names them.
-6. **Verify the reclaim.** **Not built yet.** For every shared pack the
-   restored registry names, it has to show that the network holds the
-   member's claim and that no deletion of it is pending. A network skips
-   packs it does not know, and one never forked claims nothing, so claims
-   cover only the shared packs. For every pack the restored view needs,
-   own or shared, it has to show that the bytes are readable in
-   `fyrden-git`. No operator call reports the network's
-   claims or deletions (the network object's `status` method is called
-   only by tests). The error log line from step 5 is the only signal
-   today, and its absence proves nothing.
-7. **Resume network GC and reopen reads and writes**, only after step 6
-   passes. **Not built yet**, since steps 1 and 2 are not.
+   Once the repository takes the higher generation, it queues the
+   `network_reclaim` job (`apps/api/src/network/reclaim.ts`). Network by
+   network, it claims every pack its restored rows name. The network drops
+   pending deletions of those packs, reprieves condemned ones, and claims
+   them at a sequence newer than any release the repository recorded
+   before its restore. A network that can't be reached is asked again,
+   backing off up to an hour. A network's hold does not stop it. Packs the
+   network answers as gone are logged, and the restored view still names
+   them. Nothing repairs them: step 6 reports them.
+6. **Verify the reclaim:**
+   `GET /api/admin/repos/{repo_id}/restore/reconciliation?expected_epoch=<epoch_gen>`,
+   passing the generation step 4 answered. It checks a
+   page of the packs the restored view holds, in pack id order, from live
+   state, and reports the reclaim job (`reclaim`: its state, attempts and
+   failures; null when the repository never took a restore generation).
+   Each pack lists its problems:
+   - `pack_missing`, `idx_missing`: its bytes, or its index, are not in
+     `fyrden-git`.
+   - `network_deleted`: the network deleted its bytes.
+   - `deletion_pending`: the network is to delete it. A claim still saves
+     it.
+   - `deletion_fenced`: the network is deleting it, past its fence.
+     Nothing saves it.
+   - `not_claimed`: the network knows the pack and the repository does not
+     claim it.
+   - `not_member`: the network knows the pack and does not count the
+     repository among its members. A claim of a repository that is no
+     member is never renewed or asked about.
+   - `borrowed_unknown`: the repository borrows the pack and its network
+     does not know it. A pack the repository wrote itself need not be
+     known: it is not shared.
+   - `network_unavailable`: the network could not be asked.
+
+   A page is `verified` only when the repository's object runs at
+   `expected_epoch` and is not being deleted, the reclaim job queued for
+   that generation is done, and every pack on it has no problem.
+   `unverified` says why not:
+   - `epoch_mismatch`: the object has not taken that generation.
+   - `repository_deleted`: the directory marks the repository deleted or
+     being deleted, or its object is frozen for its deletion (checked
+     again after the page's network and bucket calls). A restored
+     repository the directory had deleted, or was deleting, is reopened
+     into its deletion, which starts again from the beginning. Its packs
+     are not claimed again, and it never verifies.
+   - `reclaim_unfinished`: the reclaim job queued for `expected_epoch`
+     has not finished. A bookmark can carry an earlier restore's finished
+     reclaim; `reclaim.epoch_gen` names the generation a job was queued
+     for, and only one queued for `expected_epoch` counts.
+   - `pack_problems`: a pack on the page has a problem.
+
+   A page showing `reclaim.state` `done` with `reclaim.epoch_gen` null
+   comes from a job queued by older code, which recorded no generation:
+   it never verifies. To recover, with the holds still in place, advance
+   the generation again (step 4, `expected` set to the page's
+   `epoch_gen`). The object takes the new generation, runs its restore
+   steps again and queues a reclaim recorded for it, but only on an
+   instance that has not checked yet: one already running keeps the old
+   generation until it restarts. Read the reconciliation until its
+   `epoch_gen` is the new value, then verify against that value.
+
+   Call again with `after` set to `next` until `next` is
+   null. The repository is verified only if every page was.
+7. **Lift the holds**, only after step 6 passes:
+   `POST /api/admin/repos/{repo_id}/restore/network-gc/resume` with
+   `{"network_ids": [...]}`, the list step 2 answered. It lifts the
+   repository's hold in those networks, in every network the restored
+   object records, and in the one the directory names. The restored
+   object may record fewer networks than were held, so pass the list. If
+   the restored object cannot say which networks it was in, the
+   networks you name and the directory's are still lifted, and
+   `discovered` is false. `complete` is then false even when every
+   network you named answered `ok` and its hold is lifted: check each
+   network's outcome. As with the hold, each network answers on its own;
+   unless `complete` is true, call it again with a fresh
+   `Idempotency-Key` (or none), since the same key replays the answer.
+   Lifting the last hold of a network starts a fresh collection there at
+   once, which asks every member for its view and renews its claims, and
+   runs the pending deletions. Lifting a hold that is not held changes
+   nothing. Reopening reads and writes is **not built yet**, since step 1
+   is not.
 
 The read model orders each row by (generation, version), and once it has
 seen a repository's events of a higher generation it refuses older ones.
@@ -345,21 +469,23 @@ undoes it.
   one. Events of an older generation are dropped. Feed and watch versions
   are not reused. The `network_reclaim` job and the asset restore fence
   run each time.
-- **Needs code:** steps 3 and 4.
+- **Needs code:** steps 1 and 3. Step 4 has an operation; no drill has
+  run it.
 
 ### A network member restored while a shared-pack deletion is pending
 
 - [ ] Fork a repository. Make a pack shared by both unreachable, so the
       network condemns it. Restore one member to before that, while the
       deletion is pending.
-- [ ] Before restoring, confirm both network jobs are drained and the
-      pack's deletion is pending but not past its deletion fence.
+- [ ] Before restoring, hold the network (step 2), and confirm with its
+      status that it is `settled` and lists the pack in
+      `deletions.pending`, not in `deletions.fenced`.
 - **Expect:** the network holds the restored member's renewed claim on
   the pack, the pending deletion is gone, and the pack's bytes are
-  readable in `fyrden-git`. Check all three directly. No gone-pack log
-  line is not proof.
-- **Needs code:** steps 2, 3 and 4, and step 6 to read the claim and the
-  deletion state.
+  readable in `fyrden-git`: the reconciliation (step 6) reports no
+  problem for it. No gone-pack log line is not proof.
+- **Needs code:** steps 1 and 3. Steps 2, 4, 6 and 7 have operations; no
+  drill has run them.
 
 ### A restore to the oldest bookmark across a repack
 
@@ -370,9 +496,9 @@ undoes it.
   `fyrden-git` (each was superseded after the bookmark, so its 30 days
   have not passed), and a clone of every restored ref succeeds. Check
   the bytes before reopening. The read model shows the restored state.
-- **Needs code:** steps 3 and 4, the read-model rebuild, and a check that
-  lists the packs a restored registry names and confirms each exists.
-  None is built.
+- **Needs code:** steps 1 and 3, and the read-model rebuild. Neither is
+  built. The reconciliation (step 6) lists the packs the restored view
+  holds and checks each one's bytes; no drill has run it.
 
 ### A restore across a CI master-key rotation
 
@@ -384,7 +510,8 @@ undoes it.
   key, which still opens it: a job receives the secret. A whole rewrap
   sweep then encrypts it under the current key and adds up to
   `remaining` 0 and `unreadable` 0.
-- **Needs code:** steps 3 and 4 for `OrgDO`.
+- **Needs code:** steps 1, 3 and 4 for `OrgDO`. The generation advance
+  covers repositories only.
 
 ### A restore across an asset deletion
 
@@ -404,4 +531,4 @@ undoes it.
       gone from `fyrden-assets`.
 - **Expect:** the restored release answers 404 `asset_missing` for it.
   This loss is final.
-- **Needs code:** steps 3 and 4.
+- **Needs code:** steps 1 and 3.
