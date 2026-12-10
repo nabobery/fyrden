@@ -1,9 +1,10 @@
-// A repository's export fence: while an export captures it, every change
-// to what the export captures is refused (409 `repo_exporting`) and reads
-// go on; the fence lapses at its bound, checked at each write, or ends at
-// the export's seal or release. A deletion cancels an export not sealed
-// yet, a restore any not sealed, and a sealed export stays sealed whatever
-// comes after.
+// A repository's export fence and asset hold: while an export captures it,
+// every change to what the export captures is refused (409
+// `repo_exporting`) and reads go on; the fence lapses at its bound, checked
+// at each write, or ends at the export's seal or release. Release assets'
+// objects outlive their purge while the hold stands. A deletion cancels an
+// export not sealed yet, a restore any not sealed, and a sealed export stays
+// sealed whatever comes after.
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { uniqueId } from "@fyrden/testing";
@@ -15,7 +16,16 @@ import { api, json, user, type Who } from "./helpers/api.js";
 import { scopedToken } from "./helpers/principals.js";
 import { holdAfterRunPush, type PushTarget, postPush } from "./helpers/push.js";
 import { pushBody, ZERO } from "./helpers/push-fixtures.js";
-import { begin, draft } from "./helpers/release-assets.js";
+import {
+  assetSlice,
+  begin,
+  bytesOf,
+  clockOf,
+  draft,
+  objectIds,
+  objectOf,
+  upload,
+} from "./helpers/release-assets.js";
 import { type ReleaseRepo, withKey } from "./helpers/releases.js";
 import { inRepo } from "./helpers/repo-git.js";
 
@@ -445,6 +455,82 @@ describe("sealing and releasing", () => {
       code: "not_found",
     });
     expect(await r.stub.exportHold({ exportId: exportId() })).toBeNull();
+  });
+});
+
+describe("the asset hold", () => {
+  const sql = (query: string, ...bindings: unknown[]) =>
+    inRepo(r.stub, ({ git }) => {
+      git.context.storage.sql.exec(query, ...bindings);
+    });
+
+  /** Asset "a" uploaded and deleted, its object retained and due now; the object's id. */
+  async function retainedDue(): Promise<string> {
+    const release = await draft(r);
+    const made = await upload(r, release, "a", bytesOf(10));
+    expect(made.body.state).toBe("completed");
+    const [object] = (await objectIds(r.stub)).assets;
+    const asset = made.body.asset as { id: number };
+    expect((await api("DELETE", `${r.path}/releases/assets/${asset.id}`, owner.token)).status).toBe(
+      200,
+    );
+    await sql("UPDATE release_asset_uploads SET settle_after = 1");
+    await sql("UPDATE release_asset_retained SET purge_after = ?", (await clockOf(r.stub)) - 1000);
+    return object as string;
+  }
+
+  const earlyPurge = () => json(api("POST", `${r.path}/releases/retained/purge`, owner.token, {}));
+
+  it("keeps a retained object through the purge and an early purge until the release", async () => {
+    const object = await retainedDue();
+    const id = exportId();
+    await begun(id);
+    expect(refused(await earlyPurge())).toEqual(EXPORTING);
+    await assetSlice(r.stub);
+    expect(await objectOf(r.id, object)).not.toBeNull();
+    await r.stub.sealExport({ exportId: id });
+    expect((await earlyPurge()).status).toBe(202);
+    const next = await assetSlice(r.stub);
+    expect(await objectOf(r.id, object)).not.toBeNull();
+    // It wakes when the hold ends, not before.
+    expect(next).toMatchObject({ done: false });
+    expect((next as { runAfterMs: number }).runAfterMs).toBeGreaterThan(0);
+    await r.stub.releaseExport({ exportId: id });
+    await assetSlice(r.stub);
+    expect(await objectOf(r.id, object)).toBeNull();
+  });
+
+  it("lets the purge go once the hold's bound has passed", async () => {
+    const object = await retainedDue();
+    const hold = await begun(exportId(), MINUTE, 2 * MINUTE);
+    await assetSlice(r.stub);
+    expect(await objectOf(r.id, object)).not.toBeNull();
+    clockAt(hold.assetsUntil);
+    await assetSlice(r.stub);
+    expect(await objectOf(r.id, object)).toBeNull();
+  });
+
+  it("is let go by a deletion that cancels the export, so the deletion's sweep goes on", async () => {
+    await retainedDue();
+    const id = exportId();
+    await begun(id);
+    await r.stub.prepareDeletion(null, 1_000);
+    expect(await r.stub.exportHold({ exportId: id })).toMatchObject({
+      state: "cancelled",
+      assetsHeld: false,
+    });
+    expect(await r.stub.settleReleaseUploads()).toBe("settled");
+  });
+
+  it("of a sealed export holds a deletion's sweep until it is released", async () => {
+    await retainedDue();
+    const id = exportId();
+    await begun(id);
+    await r.stub.sealExport({ exportId: id });
+    await r.stub.prepareDeletion(null, 1_000);
+    expect(await r.stub.settleReleaseUploads()).toBe("wait");
+    await r.stub.releaseExport({ exportId: id });
+    expect(await r.stub.settleReleaseUploads()).toBe("settled");
   });
 });
 
