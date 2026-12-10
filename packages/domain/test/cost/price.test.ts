@@ -17,6 +17,17 @@ describe("monthCost on Workers Paid, against the pricing pages' examples", () =>
     expect(busy.byResource.worker_cpu_ms.cost).toBe(usd(13.4));
   });
 
+  it("prices Workers Logs and Traces past the shared allowances, as the Observability page's example", () => {
+    // 75 GB ingested at a steady rate over a cycle, kept seven days: 17.5 GB-month stored.
+    const cost = monthCost("paid", {
+      observability_ingest_bytes: 75 * GB,
+      observability_storage_byte_months: 17.5 * GB,
+    });
+    expect(cost.byResource.observability_ingest_bytes.cost).toBe(usd(6.25));
+    expect(cost.byResource.observability_storage_byte_months.cost).toBe(usd(0.75));
+    expect(cost.total).toBe(usd(7));
+  });
+
   it("rounds Durable Object requests and duration up to the next million", () => {
     const one = monthCost("paid", {
       do_requests: 1_500_000,
@@ -137,6 +148,13 @@ describe("dayLimitExcess", () => {
         worker_requests: 100_001,
       }),
     ).toEqual({ do_rows_written: 50_000, worker_requests: 1 });
+  });
+
+  it("finds a Free day past Observability's daily ingestion, where Cloudflare stops ingesting", () => {
+    expect(dayLimitExcess("free", { observability_ingest_bytes: 0.5 * GB + 1 })).toEqual({
+      observability_ingest_bytes: 1,
+    });
+    expect(dayLimitExcess("free", { observability_ingest_bytes: 0.5 * GB })).toEqual({});
   });
 
   it("finds none on Paid, which has no daily limits", () => {
