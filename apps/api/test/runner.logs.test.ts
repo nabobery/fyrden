@@ -732,8 +732,9 @@ const join = (...parts: Uint8Array[]): Uint8Array => {
 };
 
 /**
- * A length-delimited field whose length varint has `pad` redundant bytes: a
- * reader takes it as the canonical field, which is `pad` bytes shorter.
+ * A length-delimited field with `pad` redundant bytes in its length varint.
+ * This reader accepts the canonical field plus that padding; interoperability
+ * with other protobuf readers is unverified.
  */
 function paddedField(field: number, content: Uint8Array, pad: number): Uint8Array {
   const length: number[] = [];

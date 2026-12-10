@@ -29,7 +29,7 @@ import {
 import { runnersOn } from "./service.js";
 import { wakeWaitingRuns } from "./wake.js";
 
-/** How long a registration token registers a runner: GitHub's lifetime for its own. */
+/** Proposed registration-token lifetime; the comparison with GitHub is unverified. */
 const REGISTRATION_TTL_MS = 60 * 60 * 1000;
 
 export async function createRunnerRegistrationTokenOperation(

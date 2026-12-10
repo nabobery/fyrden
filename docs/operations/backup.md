@@ -7,14 +7,14 @@ and their payloads' records, failed events). Two ways keep a copy of it:
 - **D1 Time Travel**, Cloudflare's own: the database at any minute of the
   last 30 days (Workers Paid; 7 days on Free), restored in place with
   `npx wrangler d1 time-travel restore fyrden-org --bookmark=<bookmark>`
-  ([Time Travel](https://developers.cloudflare.com/d1/reference/time-travel/), read 2026-10-31).
+  (verified: [Time Travel](https://developers.cloudflare.com/d1/reference/time-travel/), read 2026-12-10).
   A restore puts back every table as it was, the protocol's own included.
 - **A coherent export**, Fyrden's: every table of the read model, each
   row once, in key order, while its writers are paused, written to files
   you keep. Search's full-text indexes are not in it (they are derived from
   the projections, which are). `wrangler d1 export` cannot export
   `fyrden-org` from migration 0019 on: it holds those indexes as virtual
-  tables ([D1 docs](https://developers.cloudflare.com/d1/best-practices/import-export-data/#known-limitations)).
+  tables (verified: [D1 docs](https://developers.cloudflare.com/d1/best-practices/import-export-data/#known-limitations), read 2026-12-10).
 
 This page covers only the read model. [Restoring Fyrden](restore.md)
 covers the rest of a deployment (the Durable Objects, the directory, R2

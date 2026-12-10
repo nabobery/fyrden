@@ -47,7 +47,7 @@ const Visibility = z
 const SelectedIds = z.array(RepositoryId).max(MAX_SELECTED_REPOS);
 const Time = z.string().describe("ISO 8601.");
 
-// Past the most, a page is the most, as on GitHub (`gh variable list` asks for 100 of 30).
+// Past the most, a page is the most; GitHub/gh comparison (100 requested of 30) is unverified.
 const page = (max: number, fallback: number) => ({
   per_page: z.coerce
     .number()

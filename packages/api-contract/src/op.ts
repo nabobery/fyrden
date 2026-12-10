@@ -60,7 +60,8 @@ export interface OperationDef<
   successStatus?: 200 | 201 | 202 | 204 | 205;
   /**
    * The statuses a `NoContent` operation answers when the outcome decides
-   * it (REST sends a 201 as an empty JSON object, the others with no body), as GitHub's secret `PUT` answers 201 when it
+   * it (REST sends a 201 as an empty JSON object, the others with no body).
+   * Unverified: GitHub's secret `PUT` answers 201 when it
    * creates and 204 when it updates. Its handler returns
    * `statusResult(status, null)`; it declares no `successStatus`.
    */

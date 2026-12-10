@@ -1473,6 +1473,8 @@ describe.runIf((env as { FYRDEN_BENCH?: string }).FYRDEN_BENCH)("masker bench", 
       ...secrets.map((value) => ({ value, fromIndex: 0, secret: true })),
     ];
     // A Workers clock may advance only across I/O, so each batch ends with one, timed alone too.
+    // Verified for deployed Workers:
+    // https://developers.cloudflare.com/workers/runtime-apis/performance/.
     const io = () => fetch("data:,");
     const runs = 50;
     const measure = async (masks: LogMask[]) => {

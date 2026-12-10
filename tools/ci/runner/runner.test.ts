@@ -731,7 +731,8 @@ async function runWorkflow(
   expect(await queued("app", runId)).toMatchObject([
     { repo_id: repoId, fork: 0, claimed_by: null, visibility: "private" },
   ]);
-  // --once: it polls until it gets a task, runs it, and exits.
+  // Unverified runner contract: --once polls until a task, runs it, and exits;
+  // this test exercises it.
   const daemon = exec(
     "docker",
     runnerArgs(

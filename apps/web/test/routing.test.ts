@@ -151,7 +151,8 @@ describe("the web Worker's routing", () => {
       expect(moved?.status, `${method} ${mode}`).toBe(308);
       expect(moved?.headers.get("Location")).toBe(`https://fyrden.test${download}/?x=1`);
     }
-    // Spelled as React Router still matches it: any case, or with a segment percent-encoded.
+    // Unverified React Router behavior, exercised here: matching any case or
+    // percent-encoded segments.
     for (const spelled of [
       "/ada/demo/Releases/Download/v1/notes.data",
       "/ada/demo/%72eleases/download/v1/notes.data",

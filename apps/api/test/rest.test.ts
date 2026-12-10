@@ -30,7 +30,8 @@ describe("REST surface", () => {
 });
 
 // Stock `gh` sends REST calls for any host but github.com to `/api/v3/<path>`,
-// as for GitHub Enterprise Server, with `Authorization: token <token>`.
+// as for GitHub Enterprise Server (external path and token scheme unverified),
+// with `Authorization: token <token>`.
 describe("REST under /api/v3", () => {
   it("mounts every operation there too, behind the same authentication", async () => {
     for (const op of registry) {

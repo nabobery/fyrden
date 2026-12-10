@@ -397,7 +397,8 @@ describe("FyrdenClient", () => {
     expect(error).toBeInstanceOf(FyrdenError);
     expect(error).toMatchObject({ status: 307, code: "redirected" });
     expect(followed).toEqual([]);
-    // A browser's manual redirect is opaque, with status 0.
+    // Browser manual redirects have status 0 (verified:
+    // https://fetch.spec.whatwg.org/#concept-filtered-response-opaque-redirect).
     const opaque = new FyrdenClient({
       baseUrl: "https://f.test/api",
       fetch: (async () =>

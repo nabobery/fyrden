@@ -264,7 +264,10 @@ function wireLine(line: ViewerLine): LogLine {
 const OPEN = 1;
 const utf8 = new TextEncoder();
 
-/** UTF-8 length of `text` (lone surrogates as three bytes, as encoding them gives). */
+/**
+ * UTF-8 length, replacing lone surrogates (verified:
+ * https://encoding.spec.whatwg.org/#interface-textencoder).
+ */
 function utf8Length(text: string): number {
   let bytes = 0;
   for (let k = 0; k < text.length; k++) {
@@ -290,7 +293,7 @@ export class LogViewers {
   #cacheBytes = 0;
   /** Sockets a page is sending to from storage: a publish leaves them to it. */
   readonly #locked = new Set<string>();
-  /** Sockets this object closed (a closed socket may still be listed until its peer answers). */
+  /** Sockets this object closed; listing until the peer answers is unverified platform behavior. */
   readonly #closed = new WeakSet<WebSocket>();
   readonly #pendingChecks = new Set<string>();
   #waitingUploads = 0;

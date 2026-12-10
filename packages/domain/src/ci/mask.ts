@@ -109,7 +109,10 @@ function base64Forms(bytes: Uint8Array): string[] {
   return forms;
 }
 
-/** Go's `encoding/json` HTML-safe escapes, applied to an already JSON-escaped string. */
+/**
+ * Go JSON HTML-safe escapes (verified:
+ * https://pkg.go.dev/encoding/json#HTMLEscape), applied to escaped JSON.
+ */
 function htmlSafe(json: string): string {
   return json.replace(
     /[<>&\u2028\u2029]/g,
@@ -139,7 +142,11 @@ function isPathSegmentByte(byte: number): boolean {
   return isUnreserved(byte) || "$&+:=@".includes(String.fromCharCode(byte));
 }
 
-/** Percent-escapes every UTF-8 byte `keep` refuses, upper-case hex; `spacePlus` writes space as `+` (`url.QueryEscape`). */
+/**
+ * Percent-escapes refused bytes; space as `+` matches Go `url.QueryEscape`
+ * (verified: `QueryEscape`, `escape`, `encodeQueryComponent`,
+ * https://go.dev/src/net/url/url.go).
+ */
 function percentEscape(
   bytes: Uint8Array,
   keep: (byte: number) => boolean,

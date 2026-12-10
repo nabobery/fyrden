@@ -214,8 +214,9 @@ automatically.
 
 ## Coverage and mutation testing
 
-Coverage is Istanbul (V8 coverage does not work inside workerd). `git-core` and
-`domain` have an 80% line floor.
+Coverage is Istanbul: V8 coverage is not supported in workerd (verified:
+https://developers.cloudflare.com/workers/testing/vitest-integration/known-issues/).
+`git-core` and `domain` have an 80% line floor.
 
 Stryker mutation testing runs one scope, a directory under `git-core/src/`, per
 run (`FYRDEN_MUTATION_SCOPE`, default `protocol`; `stryker/scopes.mjs` lists

@@ -24,8 +24,8 @@ import { pageLinks } from "./links.js";
 
 export const API_PREFIX = "/api";
 /**
- * Where stock `gh` sends REST calls for a host other than github.com, as for
- * GitHub Enterprise Server: every operation answers there too, the same way.
+ * Every operation also answers at this prefix. Stock gh using it for
+ * GitHub Enterprise Server hosts is an unverified compatibility assumption.
  */
 export const API_V3_PREFIX = "/api/v3";
 export const API_VERSION = "0.0.0";
