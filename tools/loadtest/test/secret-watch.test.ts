@@ -1,5 +1,9 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { SecretWatch } from "../local/secret-watch.ts";
+import { basicAuthorization, basicCredentials } from "../../ci/src/push-load.ts";
+import { readMinted, SecretWatch, watchedForms } from "../local/secret-watch.ts";
 
 const secret = "fyd_synthetic_0123456789";
 const second = "fyd_synthetic_second_abcdefghij";
@@ -93,5 +97,56 @@ describe("SecretWatch", () => {
     watch.add("anything");
     watch.know("");
     expect(watch.seen).toBe(false);
+  });
+
+  it("finds git's Basic credentials split across two chunks", () => {
+    const header = `Authorization: ${basicAuthorization(secret)}`;
+    const watch = new SecretWatch();
+    watch.know(...watchedForms(secret));
+    watch.settle();
+    watch.add(`request ${header.slice(0, 30)}`);
+    watch.add(`${header.slice(30)}\n`);
+    expect(watch.seen).toBe(true);
+  });
+
+  it("finds Basic credentials logged before their token was learned, while holding", () => {
+    const watch = new SecretWatch();
+    watch.know(...watchedForms(second));
+    watch.settle();
+    watch.hold();
+    watch.add(`Authorization: ${basicAuthorization(third)}\n`);
+    watch.add("y".repeat(5_000));
+    expect(watch.seen).toBe(false);
+    watch.know(...watchedForms(third));
+    expect(watch.seen).toBe(true);
+  });
+});
+
+describe("watchedForms", () => {
+  it("is the token and the Basic credentials git sends for it", () => {
+    expect(watchedForms(secret)).toEqual([secret, basicCredentials(secret)]);
+  });
+
+  it("is nothing for an empty token, whose Basic form starts every git credential", () => {
+    expect(watchedForms("")).toEqual([]);
+    const watch = new SecretWatch();
+    watch.know(...watchedForms(""));
+    watch.add(`Authorization: ${basicAuthorization(secret)}`);
+    expect(watch.seen).toBe(false);
+  });
+});
+
+describe("readMinted", () => {
+  it("reads one token a line, none from a missing file, and throws on any other error", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "fyrden-loadtest-minted-"));
+    try {
+      const file = join(dir, "minted");
+      await writeFile(file, `${secret}\n${second}\n`);
+      expect(await readMinted(file)).toEqual([secret, second]);
+      expect(await readMinted(join(dir, "absent"))).toEqual([]);
+      await expect(readMinted(dir)).rejects.toMatchObject({ code: "EISDIR" });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });

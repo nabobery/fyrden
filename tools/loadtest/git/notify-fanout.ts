@@ -1,14 +1,12 @@
 import { tokenFor } from "../api/tokens.js";
 import { count } from "./lib/config.ts";
-import { addReader, call, watch } from "./lib/forge.ts";
+import { addReader, call, WATCHERS_TOLD_AT_ONCE, watch } from "./lib/forge.ts";
 import { pollUntilSeen, realClock } from "./lib/poll.ts";
 import { Reads } from "./lib/reads.ts";
 import type { Threshold } from "./lib/report.ts";
 import { inBatches, runScenario, type User } from "./lib/scenario.ts";
 import { summarize } from "./lib/stats.ts";
 
-/** Watchers an event tells at once; the rest hear once a window, in digests (`watching.put`). */
-const TOLD_AT_ONCE = 100;
 const SETUP_BATCH = 10;
 
 const settings = {
@@ -16,8 +14,8 @@ const settings = {
   pollRate: count(process.env, "FYRDEN_LOADTEST_POLL_RATE", 5),
   deadlineS: count(process.env, "FYRDEN_LOADTEST_DEADLINE_S", 120),
 };
-if (settings.watchers > TOLD_AT_ONCE)
-  throw new Error(`FYRDEN_LOADTEST_WATCHERS must be at most ${TOLD_AT_ONCE}`);
+if (settings.watchers > WATCHERS_TOLD_AT_ONCE)
+  throw new Error(`FYRDEN_LOADTEST_WATCHERS must be at most ${WATCHERS_TOLD_AT_ONCE}`);
 
 const thresholds: readonly Threshold[] = [
   {

@@ -1,17 +1,24 @@
 import { appendFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { setTimeout as wait } from "node:timers/promises";
 import {
   gitHttpStatus,
+  type PushLoadOptions,
   type PushLoadReport,
   runPushLoad,
   stopGit,
 } from "../../../ci/src/push-load.ts";
 import { tokenFor } from "../../api/tokens.js";
-import { type Caller, redactTokens, type Target, target as targetFrom } from "./config.ts";
+import {
+  type Caller,
+  redactedMessage,
+  redactTokens,
+  type Target,
+  target as targetFrom,
+} from "./config.ts";
 import { createRepo, createUser, deleteRepo, deleteUser, mintUserToken } from "./forge.ts";
 import { type Git, type GitResult, gitFor } from "./git.ts";
+import { type Clock, realClock } from "./poll.ts";
 import { evaluate, type Threshold } from "./report.ts";
 import { forDisplay, summarize } from "./stats.ts";
 
@@ -47,12 +54,13 @@ export interface Outcome {
 /**
  * Runs one git scenario against FYRDEN_LOADTEST_ORIGIN and prints a JSON
  * report: its settings, what it measured, and each threshold's verdict. Exits
- * 1 when a threshold fails, 2 when the run itself could not finish. SIGINT
- * or SIGTERM ends the run's git processes, then deletes its repositories
- * (one still being created included), its users and its directory, before
- * exiting 130 or 143. A token minted for a user is appended to the file
- * FYRDEN_LOADTEST_MINTED_FILE names, when set, so the local launcher can
- * look for it in the Worker's output.
+ * 1 when a threshold fails, 2 when the run itself could not finish or, every
+ * threshold met, a repository or user it made could not be deleted. SIGINT,
+ * SIGTERM or SIGHUP ends the run's git processes, then deletes its
+ * repositories (one still being created included), its users and its
+ * directory, before exiting 130, 143 or 129. A token minted for a user is
+ * appended to the file FYRDEN_LOADTEST_MINTED_FILE names, when set, so the
+ * local launcher can look for it in the Worker's output.
  */
 export async function runScenario(
   name: string,
@@ -71,31 +79,40 @@ export async function runScenario(
   const made: string[] = [];
   const users: string[] = [];
   let stopping = false;
-  let cleaned: Promise<void> | undefined;
+  let allDeleted: Promise<boolean> | undefined;
   const cleanUp = () => {
     stopping = true;
-    cleaned ??= (async () => {
-      await stopGit();
-      await Promise.allSettled(creating);
-      for (const fullName of keep ? [] : made) {
-        const status = await deleteRepo(target, fullName).catch(() => 0);
-        if (status < 200 || status >= 300) console.error(`could not delete ${fullName}: ${status}`);
+    allDeleted ??= (async () => {
+      let deleted = true;
+      const check = (what: string, status: number) => {
+        if (status >= 200 && status < 300) return;
+        deleted = false;
+        console.error(`could not delete ${what}: ${status}`);
+      };
+      try {
+        await stopGit();
+        await Promise.allSettled(creating);
+        for (const fullName of keep ? [] : made)
+          check(fullName, await deleteRepo(target, fullName).catch(() => 0));
+        await inBatches(keep ? 0 : users.length, target.tokens.length, async (i) => {
+          const handle = users[i] as string;
+          const admin = { origin: target.origin, token: tokenFor(target.tokens, i) };
+          check(handle, await deleteUser(admin, handle).catch(() => 0));
+        });
+        await rm(scratch, { recursive: true, force: true });
+      } catch (error) {
+        deleted = false;
+        console.error(`${name}: cleaning up: ${redactedMessage(error, secrets)}`);
       }
-      await inBatches(keep ? 0 : users.length, target.tokens.length, async (i) => {
-        const handle = users[i] as string;
-        const admin = { origin: target.origin, token: tokenFor(target.tokens, i) };
-        const status = await deleteUser(admin, handle).catch(() => 0);
-        if (status < 200 || status >= 300) console.error(`could not delete ${handle}: ${status}`);
-      });
-      await rm(scratch, { recursive: true, force: true });
+      return deleted;
     })();
-    return cleaned;
+    return allDeleted;
   };
-  for (const signal of ["SIGINT", "SIGTERM"] as const)
+  for (const [signal, exitCode] of Object.entries(SIGNAL_EXIT_CODES))
     process.on(signal, () => {
       if (stopping) return;
       console.error(`${name}: ${signal}: cleaning up`);
-      void cleanUp().finally(() => process.exit(signal === "SIGINT" ? 130 : 143));
+      void cleanUp().finally(() => process.exit(exitCode));
     });
   const runId = `${Date.now().toString(36)}${crypto.randomUUID().slice(0, 6)}`;
   const tracked = <T>(work: Promise<T>): Promise<T> => {
@@ -156,14 +173,16 @@ export async function runScenario(
     console.log(redact(report));
     if (verdicts.some((v) => !v.ok)) code = 1;
   } catch (error) {
-    console.error(`${name}: ${redact((error as Error).message)}`);
+    console.error(`${name}: ${redactedMessage(error, secrets)}`);
     code = 2;
   }
   // A signal during the run ends the process from its own handler instead.
   if (stopping) return;
-  await cleanUp();
-  process.exit(code);
+  const deleted = await cleanUp();
+  process.exit(code === 0 && !deleted ? 2 : code);
 }
+
+const SIGNAL_EXIT_CODES = { SIGINT: 130, SIGTERM: 143, SIGHUP: 129 } as const;
 
 export async function seedMain(context: Context, fullName: string, dir: string): Promise<void> {
   const { git } = context;
@@ -196,13 +215,15 @@ export async function timeAll(
   return tally(results);
 }
 
+type PushHooks = Pick<PushLoadOptions, "onStart" | "onPush">;
+
 /** push-load's agents on `repo`, agent `i` pushing with the run's tokens in turn. */
 export function pushLoad(
   context: Context,
   repo: string,
   agents: number,
   pushesPerAgent: number,
-  onStart?: () => void,
+  hooks: PushHooks = {},
 ): Promise<PushLoadReport> {
   return runPushLoad({
     origin: context.target.origin,
@@ -211,7 +232,7 @@ export function pushLoad(
     repo,
     agents,
     pushesPerAgent,
-    ...(onStart && { onStart }),
+    ...hooks,
   });
 }
 
@@ -254,26 +275,74 @@ export function timedValues(prefix: string, timed: Timed): Record<string, number
   };
 }
 
+export interface PushRounds {
+  /**
+   * Resolves as the first round's timed pushes start, so measuring can begin
+   * under push traffic; rejects when the rounds fail or end before that.
+   */
+  readonly started: Promise<void>;
+  /** Timed pushes finished so far, whatever their outcome. */
+  finished(): number;
+  /** Each latency is the worst round's. */
+  readonly report: Promise<{ values: Record<string, number>; errors: readonly string[] }>;
+}
+
 /**
- * Background pushes: push-load rounds on `repo` while `busy()` says so (at
- * least one), each starting no sooner than `perMinute` allows for the
- * pushes of the one before. Each latency is the worst round's.
+ * Rounds of `round` while `busy()` says so (at least one), each starting no
+ * sooner than `roundMs` after the one before started.
  */
-export async function pushWhile(
+export function pushRounds(
+  round: (hooks: Required<PushHooks>) => Promise<PushLoadReport>,
+  roundMs: number,
+  busy: () => boolean,
+  clock: Clock,
+): PushRounds {
+  const { promise: started, resolve: start, reject: neverStarted } = Promise.withResolvers<void>();
+  started.catch(() => {});
+  let finished = 0;
+  const hooks = {
+    onStart: () => start(),
+    onPush: () => {
+      finished++;
+    },
+  };
+  const report = (async () => {
+    const rounds: PushLoadReport[] = [];
+    for (;;) {
+      const startedAt = clock.now();
+      rounds.push(await round(hooks));
+      if (!busy()) break;
+      await clock.wait(Math.max(0, startedAt + roundMs - clock.now()));
+      if (!busy()) break;
+    }
+    return roundValues(rounds);
+  })();
+  report.then(
+    () => neverStarted(new Error("the background pushes ended before any started")),
+    neverStarted,
+  );
+  return { started, finished: () => finished, report };
+}
+
+/** Background pushes on `repo`: push-load rounds paced to `perMinute` pushes (see `pushRounds`). */
+export function pushWhile(
   context: Context,
   repo: string,
   load: { readonly agents: number; readonly pushes: number; readonly perMinute: number },
   busy: () => boolean,
-): Promise<{ values: Record<string, number>; errors: readonly string[] }> {
-  const rounds: PushLoadReport[] = [];
-  const roundMs = (60_000 * load.agents * load.pushes) / load.perMinute;
-  for (;;) {
-    const started = performance.now();
-    rounds.push(await pushLoad(context, repo, load.agents, load.pushes));
-    if (!busy()) break;
-    await wait(Math.max(0, started + roundMs - performance.now()));
-    if (!busy()) break;
-  }
+): PushRounds {
+  return pushRounds(
+    (hooks) => pushLoad(context, repo, load.agents, load.pushes, hooks),
+    (60_000 * load.agents * load.pushes) / load.perMinute,
+    busy,
+    realClock,
+  );
+}
+
+function roundValues(rounds: readonly PushLoadReport[]): {
+  values: Record<string, number>;
+  errors: readonly string[];
+} {
   const sum = (pick: (r: PushLoadReport) => number) => rounds.reduce((n, r) => n + pick(r), 0);
   const worst = (pick: (r: PushLoadReport) => number) => Math.max(...rounds.map(pick));
   const pushes = sum((r) => r.pushes);
@@ -294,19 +363,26 @@ export async function pushWhile(
   };
 }
 
-/** `make(0)` to `make(count - 1)`, at most `size` at a time, in order. */
+/**
+ * `make(0)` to `make(count - 1)`, at most `size` at a time, in order. When a
+ * call fails, the rest of its batch settles first, then the batch's first
+ * error is thrown and no later batch starts.
+ */
 export async function inBatches<T>(
   count: number,
   size: number,
   make: (i: number) => Promise<T>,
 ): Promise<T[]> {
   const made: T[] = [];
-  for (let start = 0; start < count; start += size)
-    made.push(
-      ...(await Promise.all(
-        Array.from({ length: Math.min(size, count - start) }, (_, i) => make(start + i)),
-      )),
+  for (let start = 0; start < count; start += size) {
+    const batch = await Promise.allSettled(
+      Array.from({ length: Math.min(size, count - start) }, (_, i) => make(start + i)),
     );
+    for (const result of batch) {
+      if (result.status === "rejected") throw result.reason;
+      made.push(result.value);
+    }
+  }
   return made;
 }
 

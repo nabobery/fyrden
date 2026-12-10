@@ -200,6 +200,7 @@ describe("runPushLoad against git http-backend", () => {
   let server: Server | undefined;
   let origin = "";
   const authorizations: (string | undefined)[] = [];
+  const pushAuthorizations: (string | undefined)[] = [];
   const pushesBeforeStart: string[] = [];
   let started = false;
   let proxy: Server | undefined;
@@ -234,8 +235,10 @@ describe("runPushLoad against git http-backend", () => {
         return;
       }
       const url = new URL(req.url ?? "/", "http://local");
-      if (req.method === "POST" && url.pathname.endsWith("/git-receive-pack") && !started)
-        pushesBeforeStart.push(url.pathname);
+      if (req.method === "POST" && url.pathname.endsWith("/git-receive-pack")) {
+        pushAuthorizations.push(req.headers.authorization);
+        if (!started) pushesBeforeStart.push(url.pathname);
+      }
       const child = spawn(backend, [], {
         env: {
           PATH: process.env.PATH,
@@ -311,6 +314,7 @@ describe("runPushLoad against git http-backend", () => {
 
   it("pushes with the token in no argument, config, trace or message", async () => {
     let starts = 0;
+    let pushed = 0;
     const report = await runPushLoad({
       origin,
       token,
@@ -322,9 +326,13 @@ describe("runPushLoad against git http-backend", () => {
         starts++;
         started = true;
       },
+      onPush: () => {
+        pushed++;
+      },
     });
     expect(report).toMatchObject({ pushes: 4, failed: 0, failed429: 0, failed503: 0, errors: [] });
     expect(starts).toBe(1);
+    expect(pushed).toBe(4);
     expect(pushesBeforeStart).toEqual([]);
     expect(authorizations.length).toBeGreaterThan(0);
     expect(authorizations.every((a) => a === basicAuthorization(token))).toBe(true);
@@ -341,6 +349,7 @@ describe("runPushLoad against git http-backend", () => {
 
   it("spreads its agents over several tokens, each in no argument or config", async () => {
     authorizations.length = 0;
+    pushAuthorizations.length = 0;
     const report = await runPushLoad({
       origin,
       token,
@@ -353,6 +362,10 @@ describe("runPushLoad against git http-backend", () => {
     expect(report).toMatchObject({ pushes: 3, failed: 0, errors: [] });
     const sent = new Set(authorizations);
     expect(sent).toEqual(new Set([basicAuthorization(token), basicAuthorization(secondToken)]));
+    const pushesWith = (t: string) =>
+      pushAuthorizations.filter((a) => a === basicAuthorization(t)).length;
+    expect(pushAuthorizations).toHaveLength(3);
+    expect([pushesWith(token), pushesWith(secondToken)]).toEqual([2, 1]);
 
     const log = await readFile(join(scratch, "git.log"), "utf8");
     for (const secret of [token, encoded, secondToken, secondEncoded])

@@ -38,3 +38,13 @@ export function forDisplay(values: Readonly<Record<string, number>>): Record<str
     Object.entries(values).map(([name, value]) => [name, Math.round(value * 100) / 100]),
   );
 }
+
+/**
+ * `<prefix>.p50_ms`, `.p95_ms` and `.max_ms` of `ms`; none without a sample,
+ * so a threshold on one fails as unmeasured instead of passing on a 0.
+ */
+export function percentiles(prefix: string, ms: readonly number[]): Record<string, number> {
+  if (ms.length === 0) return {};
+  const s = summarize(ms);
+  return { [`${prefix}.p50_ms`]: s.p50, [`${prefix}.p95_ms`]: s.p95, [`${prefix}.max_ms`]: s.max };
+}
