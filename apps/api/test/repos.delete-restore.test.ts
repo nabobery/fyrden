@@ -18,7 +18,7 @@ import {
 } from "../src/repos/deletion.js";
 import { loadFixture } from "./helpers/fetch-repo.js";
 import { principalWithToken } from "./helpers/principals.js";
-import { inRepo } from "./helpers/repo-git.js";
+import { inRepo, newNetworkId } from "./helpers/repo-git.js";
 
 const ORIGIN = "https://fyrden.test";
 const fixture = inject("fetchFixtures").single;
@@ -244,6 +244,25 @@ describe("a deleted repository's object restored from before its deletion", () =
     expect(await inRepo(fresh, (r) => r.beginDetach("net_elsewhere"))).toMatchObject({
       ok: false,
     });
+  });
+
+  it("throws, rather than refusing, a retried detach start it accepted while the directory cannot be asked", async () => {
+    const repo = await repoWithData();
+    const target = newNetworkId();
+    expect(await inRepo(repo.stub, (r) => r.beginDetach(target))).toEqual({ ok: true });
+    await allocateEpoch(env.DIRECTORY, repo.id);
+    await runInDurableObject(repo.stub, (_: RepoDO, state) => state.abort("restore")).catch(
+      () => {},
+    );
+    epochHooks.beforeRead = () => Promise.reject(new Error("the directory is down"));
+    const fresh = env.REPO.getByName(repo.id);
+    const retried = await inRepo(fresh, (r) =>
+      r.beginDetach(target).then(
+        (answer) => ({ answer }),
+        (error: unknown) => ({ threw: String(error) }),
+      ),
+    );
+    expect(retried).toEqual({ threw: expect.stringMatching(/directory is down/) });
   });
 
   it("reopens its deletion once, however often the restore's reading is retried", async () => {

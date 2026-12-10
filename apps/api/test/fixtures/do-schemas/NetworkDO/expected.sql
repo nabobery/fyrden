@@ -36,7 +36,7 @@ CREATE TABLE members (
         state TEXT NOT NULL CHECK (state IN ('joining', 'active', 'detaching', 'detached')),
         joined_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL
-      ) STRICT;
+      , detach_operation_id TEXT, detach_old_network_id TEXT, detach_network_id TEXT) STRICT;
 CREATE TABLE network_meta (
         id INTEGER PRIMARY KEY CHECK (id = 1),
         network_id TEXT NOT NULL,

@@ -275,12 +275,12 @@ describe("fork detach", () => {
     expect(commits).toBe(fCommits.length);
   });
 
-  it("a repository being detached cannot be forked, and a second detach is refused", async () => {
+  it("a repository being detached cannot be forked, and a second detach is the same one", async () => {
     const { f, networkId } = await network();
     const detached = await inNetwork(networkId, (n) => n.detach({ networkId, repoId: f.id }));
     expect(detached.ok).toBe(true);
     const again = await inNetwork(networkId, (n) => n.detach({ networkId, repoId: f.id }));
-    expect(again).toMatchObject({ ok: false, code: "bad_state" });
+    expect(again).toEqual(detached);
     const other = await principalWithToken("user", "git");
     await expect(fork(fOwner, f, other)).rejects.toThrow(/parent_detaching/);
     expect(await runDetach(f.stub)).toBe("done");

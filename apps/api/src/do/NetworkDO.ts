@@ -3,6 +3,7 @@ import {
   type GitStorageContext,
   isNetworkId,
   JobQueue,
+  newUlid,
 } from "@fyrden/adapters-cloudflare/git";
 import { createLogger, createMetrics, measureInvocation } from "@fyrden/adapters-cloudflare/obs";
 import { createIdFactory, secureRandomBytes } from "@fyrden/domain";
@@ -10,7 +11,12 @@ import { jobPolicy } from "../invocation-calls.js";
 import { deletionHandler } from "../network/deletion.js";
 import { fenced, joinExpiresAt, networkGcHandler, reapJoining, wakeGc } from "../network/gc.js";
 import { isForkTooManyRefs } from "../network/member.js";
-import { type GcState, type Member, NetworkRegistry } from "../network/registry.js";
+import {
+  type DetachIntent,
+  type GcState,
+  type Member,
+  NetworkRegistry,
+} from "../network/registry.js";
 import {
   NETWORK_DEFAULTS,
   NETWORK_GC_JOB_ID,
@@ -396,15 +402,18 @@ export class NetworkDO extends MigratingDO {
 
   /**
    * Starts detaching `repoId`: behind the collection's
-   * fence it becomes `detaching` (no fork of it is created from now on), a
-   * new network id is allocated, and the repository starts its closure
-   * rewrite into the new network. Refused as busy while a fork of it is
-   * joining (one whose join expired is reaped first).
+   * fence it becomes `detaching` (no fork of it is created from now on),
+   * saved with a new operation id and network id, and the repository starts
+   * its closure rewrite into the new network. Refused as busy while a fork
+   * of it is joining (one whose join expired is reaped first). Retried while
+   * the member is `detaching`, it sends the saved operation again, which the
+   * repository accepts once; a call that throws leaves the member
+   * `detaching`, to be retried. A start the repository refused is undone.
    */
   async detach(input: {
     networkId: string;
     repoId: string;
-  }): Promise<{ ok: true; newNetworkId: string } | NetworkFailure> {
+  }): Promise<{ ok: true; operationId: string; newNetworkId: string } | NetworkFailure> {
     const bad = this.#ensure(input.networkId);
     if (bad) return bad;
     if (!(await this.#passFence()))
@@ -414,39 +423,58 @@ export class NetworkDO extends MigratingDO {
     const now = this.context.now();
     let reaped = 0;
     const unclaimed: string[] = [];
-    const moved = this.context.storage.transactionSync((): "moved" | "busy" | "bad_state" => {
-      if (registry.members(undefined, 1).length === 0)
-        registry.addMember(input.repoId, null, "active");
-      for (const fork of registry.joiningForks(input.repoId)) {
-        if (joinExpiresAt(fork, this.policy) > now) return "busy";
-        unclaimed.push(...reapJoining(runtime, fork.repoId));
-        reaped++;
-      }
-      return registry.setMemberState(input.repoId, ["active"], "detaching") ? "moved" : "bad_state";
-    });
+    const started = this.context.storage.transactionSync(
+      (): DetachIntent | "busy" | "bad_state" => {
+        const saved = registry.detachIntent(input.repoId);
+        if (saved) return saved;
+        if (registry.members(undefined, 1).length === 0)
+          registry.addMember(input.repoId, null, "active");
+        for (const fork of registry.joiningForks(input.repoId)) {
+          if (joinExpiresAt(fork, this.policy) > now) return "busy";
+          unclaimed.push(...reapJoining(runtime, fork.repoId));
+          reaped++;
+        }
+        const intent = {
+          operationId: newUlid(),
+          oldNetworkId: input.networkId,
+          newNetworkId: allocateNetworkId(),
+        };
+        return registry.startDetach(input.repoId, intent) ? intent : "bad_state";
+      },
+    );
     if (unclaimed.length > 0) scheduleDeletions(runtime);
     if (reaped > 0) wakeGc(runtime);
-    if (moved === "busy")
+    if (started === "busy")
       return {
         ok: false,
         code: "network_busy",
         error: "A fork of the repository is being created; try again shortly.",
       };
-    if (moved === "bad_state")
+    if (started === "bad_state")
       return { ok: false, code: "bad_state", error: "The repository is not an active member." };
-    const newNetworkId = allocateNetworkId();
-    const begun = await this.env.REPO.getByName(input.repoId).beginDetach(newNetworkId);
+    await this.hooks.beforeBeginDetach?.(input.repoId);
+    const begun = await this.env.REPO.getByName(input.repoId).beginDetach(started.newNetworkId, {
+      id: started.operationId,
+      oldNetworkId: started.oldNetworkId,
+    });
+    await this.hooks.afterBeginDetach?.(input.repoId);
     if (!begun.ok) {
-      this.registry.setMemberState(input.repoId, ["detaching"], "active");
-      return { ok: false, code: begun.code ?? "bad_state", error: begun.error };
+      // A conflict means the repository runs another detach: this start must not undo it.
+      if (begun.code !== "detach_conflict")
+        registry.endDetach(input.repoId, "active", started.operationId);
+      return {
+        ok: false,
+        code: begun.code === "too_large" ? "too_large" : "bad_state",
+        error: begun.error,
+      };
     }
-    return { ok: true, newNetworkId };
+    return { ok: true, operationId: started.operationId, newNetworkId: started.newNetworkId };
   }
 
   /** The detach swapped: the repository reads nothing of this network once its claims are released. */
   completeDetach(input: { networkId: string; repoId: string }): void {
     this.registry.ensure(input.networkId);
-    this.registry.setMemberState(input.repoId, ["detaching"], "detached");
+    this.registry.endDetach(input.repoId, "detached");
   }
 
   /** Records `repoId` as the root of a network created for it (a detached repository's new network). */

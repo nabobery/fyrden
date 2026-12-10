@@ -23,7 +23,7 @@ import {
   encodeJson,
   swapped,
 } from "../git/maintenance/storage.js";
-import { DETACH_JOB_ID } from "./detach.js";
+import { DETACH_JOB_ID, hasUnresolvedDetach } from "./detach.js";
 import { liveViewPacks } from "./member.js";
 import type { ViewPack } from "./types.js";
 
@@ -619,9 +619,16 @@ export function viewCompactionHandler(deps: {
   };
 }
 
-/** Whether a detach is under way (it moves the repository's packs to another network). */
+/**
+ * Whether a detach is under way (it moves the repository's packs to another
+ * network): one accepted and not resolved, or the job of one begun before
+ * starts were saved.
+ */
 export function isDetaching(git: RepoGitStorage): boolean {
-  return ["queued", "running"].includes(git.jobs.get(DETACH_JOB_ID)?.state ?? "");
+  return (
+    hasUnresolvedDetach(git) ||
+    ["queued", "running"].includes(git.jobs.get(DETACH_JOB_ID)?.state ?? "")
+  );
 }
 
 /** A run's network is no longer the repository's, or is about to change. */

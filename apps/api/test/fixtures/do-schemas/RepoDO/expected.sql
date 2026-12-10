@@ -521,6 +521,14 @@ CREATE TABLE cursor_keys (
         id INTEGER PRIMARY KEY CHECK (id = 1),
         key BLOB NOT NULL CHECK (length(key) = 32)
       ) STRICT;
+CREATE TABLE detach_intent (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        operation_id TEXT NOT NULL,
+        old_network_id TEXT NOT NULL,
+        new_network_id TEXT NOT NULL,
+        begun_at INTEGER NOT NULL,
+        resolved_at INTEGER
+      ) STRICT;
 CREATE TABLE digest_credit (
         subject TEXT PRIMARY KEY CHECK (subject IN ('issue', 'pull')),
         epoch_gen INTEGER NOT NULL,

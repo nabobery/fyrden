@@ -78,6 +78,10 @@ export interface NetworkHooks {
   readonly beforeForkExport?: (forkRepoId: string) => Promise<void> | void;
   /** Fork creation: the parent exported, and the network is about to record the fork's claims. */
   readonly beforeForkShare?: (forkRepoId: string) => Promise<void> | void;
+  /** Detach: the start is saved, and the repository is about to be asked to begin it. Throwing loses the request. */
+  readonly beforeBeginDetach?: (repoId: string) => Promise<void> | void;
+  /** Detach: the repository answered the start. Throwing loses the answer. */
+  readonly afterBeginDetach?: (repoId: string) => Promise<void> | void;
   /** Each time fork creation or a pack share finds the collection's fence up and waits. */
   readonly onFenceWait?: () => Promise<void> | void;
   /** Before member `repoId` is asked to acknowledge condemned packs; throwing leaves it unacknowledged. */

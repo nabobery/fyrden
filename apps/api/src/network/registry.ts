@@ -24,6 +24,13 @@ export interface Member {
   readonly joinedAt: number;
 }
 
+/** The operation a member's detach started as, the network it leaves and the one it moves to. */
+export interface DetachIntent {
+  readonly operationId: string;
+  readonly oldNetworkId: string;
+  readonly newNetworkId: string;
+}
+
 export interface GcState {
   readonly epoch: number;
   readonly phase: "idle" | "mark" | "sweep";
@@ -213,6 +220,65 @@ export class NetworkRegistry {
       this.context.now(),
       repoId,
       ...from,
+    );
+    if (written > 0) this.#bumpMembership();
+    return written > 0;
+  }
+
+  /** The operation `repoId`'s detach started as, while it is `detaching` (none for one started before it was saved). */
+  detachIntent(repoId: string): DetachIntent | undefined {
+    const row = all<{
+      operation_id: string | null;
+      old_network_id: string | null;
+      network_id: string | null;
+    }>(
+      this.#sql,
+      `SELECT detach_operation_id AS operation_id, detach_old_network_id AS old_network_id,
+         detach_network_id AS network_id
+       FROM members WHERE repo_id = ? AND state = 'detaching'`,
+      repoId,
+    )[0];
+    return row?.operation_id && row.old_network_id && row.network_id
+      ? {
+          operationId: row.operation_id,
+          oldNetworkId: row.old_network_id,
+          newNetworkId: row.network_id,
+        }
+      : undefined;
+  }
+
+  /** An `active` member starts detaching as `intent`; false (nothing written) for one in another state. */
+  startDetach(repoId: string, intent: DetachIntent): boolean {
+    const written = exec(
+      this.#sql,
+      `UPDATE members SET state = 'detaching', detach_operation_id = ?,
+         detach_old_network_id = ?, detach_network_id = ?, updated_at = ?
+       WHERE repo_id = ? AND state = 'active'`,
+      intent.operationId,
+      intent.oldNetworkId,
+      intent.newNetworkId,
+      this.context.now(),
+      repoId,
+    );
+    if (written > 0) this.#bumpMembership();
+    return written > 0;
+  }
+
+  /**
+   * Ends `repoId`'s detach as `to`: `active` (its start was refused, only
+   * while `operationId` is still the one saved) or `detached` (it swapped).
+   */
+  endDetach(repoId: string, to: "active" | "detached", operationId?: string): boolean {
+    const written = exec(
+      this.#sql,
+      `UPDATE members SET state = ?, detach_operation_id = NULL, detach_old_network_id = NULL,
+         detach_network_id = NULL, updated_at = ?
+       WHERE repo_id = ? AND state = 'detaching'
+         ${operationId === undefined ? "" : "AND detach_operation_id = ?"}`,
+      to,
+      this.context.now(),
+      repoId,
+      ...(operationId === undefined ? [] : [operationId]),
     );
     if (written > 0) this.#bumpMembership();
     return written > 0;
