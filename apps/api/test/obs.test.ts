@@ -90,7 +90,7 @@ describe("a refused metrics write", () => {
     expect(streamed.status).toBe(200);
     const other = await app.request("https://fyrden.test/other", {}, metricsEnv, ctx);
     expect(other.status).toBe(200);
-    expect(accepted).toEqual([["/other", "GET", "200"]]);
+    expect(accepted).toEqual([["/other", "GET", "200", "deployment", "", ""]]);
     expect(refusals()).toEqual([]);
     releaseStream();
     await waitOnExecutionContext(ctx);

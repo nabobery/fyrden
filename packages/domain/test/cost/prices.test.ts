@@ -8,7 +8,7 @@ describe("plan terms", () => {
       for (const resource of COST_RESOURCES) {
         const terms = PLAN_TERMS[plan][resource];
         expect(terms.source.url).toMatch(/^https:\/\/developers\.cloudflare\.com\/.+\/$/);
-        expect(terms.source.fetched).toBe("2026-12-04");
+        expect(terms.source.fetched).toMatch(/^2026-12-(04|10)$/);
       }
     }
   });
@@ -55,6 +55,38 @@ describe("plan terms", () => {
       kind: "metered",
       includedPerMonth: 3_000,
       rate: { usd: "0.35", perUnits: 1_000 },
+    });
+  });
+
+  it("prices Workers Logs and Traces as Cloudflare Observability's shared ingestion and storage", () => {
+    const source = {
+      url: "https://developers.cloudflare.com/observability/pricing/",
+      fetched: "2026-12-10",
+    };
+    expect(PLAN_TERMS.paid.observability_ingest_bytes).toEqual({
+      kind: "metered",
+      includedPerMonth: 50_000_000_000,
+      rate: { usd: "0.25", perUnits: 1_000_000_000 },
+      rounding: "none",
+      billing: "active",
+      source,
+    });
+    expect(PLAN_TERMS.paid.observability_storage_byte_months).toEqual({
+      kind: "metered",
+      includedPerMonth: 10_000_000_000,
+      rate: { usd: "0.10", perUnits: 1_000_000_000 },
+      rounding: "none",
+      billing: "active",
+      source,
+    });
+    expect(PLAN_TERMS.free.observability_ingest_bytes).toEqual({
+      kind: "daily_limit",
+      limit: 500_000_000,
+      source,
+    });
+    expect(PLAN_TERMS.free.observability_storage_byte_months).toEqual({
+      kind: "not_metered",
+      source,
     });
   });
 

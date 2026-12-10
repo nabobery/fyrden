@@ -1,6 +1,7 @@
 import { createMetrics } from "@fyrden/adapters-cloudflare/obs";
 import type { Hono } from "hono";
 import type { AppEnv } from "../app.js";
+import { chargeCredential, chargeRepositoryOwner } from "../costs/payer.js";
 import { LOG_VIEWER_HEADER, type ViewerAdmission } from "../do/run/viewers.js";
 import { ticketHash } from "../do/user/live.js";
 import { resolveRepo } from "../repos/directory.js";
@@ -52,6 +53,7 @@ export function mountRunLogs(app: Hono<AppEnv>): void {
     metrics.count("d1.query", { db: "directory", op: "live_credential" });
     const credential = await liveCredential(c.env.DIRECTORY, credentialId, clock());
     if (!credential) return c.text("The credential no longer holds.", 401);
+    chargeCredential(credential);
     const notFound = () => c.text(`No repository ${owner}/${repo} was found.`, 404);
     const entry = await resolveRepo(c.env, owner, repo, { consistency: "primary", metrics });
     if (!entry) return notFound();
@@ -59,6 +61,7 @@ export function mountRunLogs(app: Hono<AppEnv>): void {
     if (allowed === "unknown")
       return c.text("Access cannot be checked right now. Try again.", 503, { "Retry-After": "5" });
     if (!allowed) return notFound();
+    chargeRepositoryOwner(entry.ownerId);
     const admission: ViewerAdmission = {
       repoId: entry.id,
       jobId: Number(jobText),

@@ -2,6 +2,7 @@ import {
   countedD1,
   createLogger,
   createMetrics,
+  type Metrics,
   measureInvocation,
 } from "@fyrden/adapters-cloudflare/obs";
 import type { BranchPolicy, DeploymentSubject, RepoVisibility } from "@fyrden/domain";
@@ -371,6 +372,13 @@ export class OrgDO extends MigratingDO {
     return Date.now();
   }
 
+  #metrics(): Metrics {
+    const account = this.ctx.id.name;
+    return createMetrics(this.env.METRICS, {
+      payer: () => (account === undefined ? undefined : { kind: "account", account, agent: null }),
+    });
+  }
+
   #outboxOf: Outbox | undefined;
   get #outbox(): Outbox {
     this.#outboxOf ??= new Outbox(this.ctx.storage, {
@@ -378,7 +386,7 @@ export class OrgDO extends MigratingDO {
       send: async (envelope) => {
         await this.env.EVENTS.send(envelope, { contentType: "json" });
       },
-      metrics: createMetrics(this.env.METRICS),
+      metrics: this.#metrics(),
       doClass: "OrgDO",
     });
     return this.#outboxOf;
@@ -582,7 +590,7 @@ export class OrgDO extends MigratingDO {
     principals: readonly string[],
   ): Promise<LiveReaderConfirmation> {
     return measureInvocation(
-      createMetrics(this.env.METRICS),
+      this.#metrics(),
       { where: "do", op: "confirmReadersLive", doClass: "OrgDO", d1Counting: "binding" },
       () => this.#confirmReadersLive(repoIds, principals),
     );
