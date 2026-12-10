@@ -1,5 +1,6 @@
+import fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import { PLAN_TERMS, rateCost, WORKERS_PLANS } from "../../src/cost/prices.js";
+import { formatUsd, PLAN_TERMS, parseUsd, rateCost, WORKERS_PLANS } from "../../src/cost/prices.js";
 import { COST_RESOURCES } from "../../src/cost/resources.js";
 
 describe("plan terms", () => {
@@ -106,5 +107,39 @@ describe("plan terms", () => {
     expect(free.worker_cpu_ms.kind).toBe("not_metered");
     expect(free.cloudflare_email_quota_sends.kind).toBe("unavailable");
     expect(free.r2_class_a).toEqual(PLAN_TERMS.paid.r2_class_a);
+  });
+});
+
+describe("parseUsd and formatUsd", () => {
+  const usd = (dollars: number): bigint => BigInt(Math.round(dollars * 1e6)) * 1_000_000n;
+
+  it("reads a decimal dollar amount to the picodollar", () => {
+    expect(parseUsd("25")).toBe(usd(25));
+    expect(parseUsd("0.5")).toBe(usd(0.5));
+    expect(parseUsd("0.000000000001")).toBe(1n);
+  });
+
+  it.each(["", "-1", "1e3", "01", "1.", "1.0000000000001", " 5"])("refuses %j", (text) => {
+    expect(() => parseUsd(text)).toThrow(RangeError);
+  });
+
+  it("writes the shortest exact decimal, which reads back the same", () => {
+    expect(formatUsd(0n)).toBe("0");
+    expect(formatUsd(usd(7))).toBe("7");
+    expect(formatUsd(usd(6.25))).toBe("6.25");
+    expect(formatUsd(1n)).toBe("0.000000000001");
+    expect(parseUsd(formatUsd(parseUsd("1234.5678")))).toBe(parseUsd("1234.5678"));
+  });
+
+  it("reads back every amount it writes", () => {
+    fc.assert(
+      fc.property(fc.bigInt({ min: 0n, max: 10n ** 24n }), (amount) => {
+        expect(parseUsd(formatUsd(amount))).toBe(amount);
+      }),
+    );
+  });
+
+  it("refuses to write a negative amount", () => {
+    expect(() => formatUsd(-1n)).toThrow(RangeError);
   });
 });
