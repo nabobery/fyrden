@@ -225,6 +225,87 @@ describe("recordEligibility", () => {
   });
 });
 
+describe("rows written summed past the safe-integer range", () => {
+  const MAX = Number.MAX_SAFE_INTEGER;
+  const rows = fc.oneof(
+    fc.integer({ min: 0, max: 100 }),
+    fc.integer({ min: 0, max: MAX }),
+    fc.integer({ min: MAX - 1000, max: MAX }),
+    fc.constant(MAX),
+  );
+  const measure = fc.oneof(fc.integer({ min: 0, max: 2000 }), fc.integer({ min: 0, max: MAX }));
+  const repos = fc
+    .array(fc.tuple(measure, measure, measure, measure, measure, rows), { maxLength: 8 })
+    .map((tuples) =>
+      tuples.map(([p, d, e, h, v, w], i) =>
+        repo(`rep_${i}`, {
+          packBytes: p,
+          declaredObjects: d,
+          headerEntries: e,
+          headerBytes: h,
+          validationKeys: v,
+          estimatedRowsWritten: w,
+        }),
+      ),
+    );
+  const limits = fc
+    .oneof(fc.integer({ min: 0, max: 100 }), fc.constant(MAX))
+    .map((maxRowsWritten): ImportLimits => ({ ...LIMITS, maxRowsWritten }));
+  const exactSum = (rs: readonly RepoImportMeasures[]) =>
+    rs.reduce((n, r) => n + BigInt(r.estimatedRowsWritten), 0n);
+
+  it("judges without throwing: refused exactly past the range, else the exact sum", () => {
+    fc.assert(
+      fc.property(repos, limits, (rs, l) => {
+        const sum = exactSum(rs);
+        const verdict = judgeImportEligibility(rs, l);
+        const archive = verdict.eligible ? [] : verdict.reasons.filter((r) => r.repo === null);
+        if (sum > BigInt(MAX))
+          expect(archive).toEqual([
+            {
+              code: "sum_unrepresentable",
+              repo: null,
+              quantity: "estimatedRowsWritten",
+              limit: l.maxRowsWritten,
+            },
+          ]);
+        else if (sum > BigInt(l.maxRowsWritten))
+          expect(archive).toEqual([
+            { code: "rows_written", repo: null, measured: Number(sum), limit: l.maxRowsWritten },
+          ]);
+        else expect(archive).toEqual([]);
+      }),
+    );
+  });
+
+  it("records without throwing: refused exactly past the range, else the exact sum", () => {
+    fc.assert(
+      fc.property(repos, limits, (rs, l) => {
+        const sum = exactSum(rs);
+        const recorded = recordEligibility(rs, l);
+        if (sum > BigInt(MAX)) {
+          expect(recorded).toEqual({
+            ok: false,
+            refusal: {
+              code: "sum_unrepresentable",
+              repo: null,
+              quantity: "estimatedRowsWritten",
+              limit: l.maxRowsWritten,
+            },
+          });
+          return;
+        }
+        if (!recorded.ok) throw new Error("refused a representable sum");
+        expect(recorded.plan.rowsWritten).toEqual({
+          measured: Number(sum),
+          limit: l.maxRowsWritten,
+          over: sum > BigInt(l.maxRowsWritten),
+        });
+      }),
+    );
+  });
+});
+
 describe("recordRepoReasons", () => {
   it("refuses limits that are not non-negative safe integers", () => {
     expect(() =>
