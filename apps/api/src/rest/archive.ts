@@ -47,6 +47,16 @@ export function mountArchives(app: Hono<{ Bindings: Env; Variables: AuthVariable
         // The client has it already: no segment is read.
         const unchanged = notModified(c.req.raw, etag, caching);
         if (unchanged) return unchanged;
+        const filename = `${prefix}-${status.commit.slice(0, 7)}.${ext}`;
+        const headers = {
+          "Content-Type": type,
+          "Content-Length": String(status.bytes),
+          "Content-Disposition": `attachment; filename="${filename.replace(/["\\\r\n]/g, "_")}"`,
+          "X-Content-Type-Options": "nosniff",
+          ...caching,
+          ETag: etag,
+        };
+        if (c.req.method === "HEAD") return new Response(null, { headers });
         const bucket = c.env.GIT;
         const { readable: body, writable } = new IdentityTransformStream();
         const release = currentInvocation()?.hold();
@@ -54,10 +64,29 @@ export function mountArchives(app: Hono<{ Bindings: Env; Variables: AuthVariable
           (async () => {
             try {
               for (const key of status.keys) {
-                ctx.metrics.count("r2.class_b", { bucket: "fyrden-git", op: "get_archive" });
-                const object = await bucket.get(key);
-                if (!object) throw new Error(`archive segment ${key} is missing`);
-                await object.body.pipeTo(writable, { preventClose: true });
+                let object: R2ObjectBody | null;
+                try {
+                  ctx.metrics.count("r2.class_b", { bucket: "fyrden-git", op: "get_archive" });
+                  object = await bucket.get(key);
+                  if (!object) throw new Error(`archive segment ${key} is missing`);
+                } catch (error) {
+                  c.get("log").error("archive segment read failed", {
+                    repoId: repo.id,
+                    key,
+                    error,
+                  });
+                  throw error;
+                }
+                try {
+                  await object.body.pipeTo(writable, { preventClose: true });
+                } catch (error) {
+                  c.get("log").warn("archive response ended early", {
+                    repoId: repo.id,
+                    key,
+                    error,
+                  });
+                  throw error;
+                }
               }
               await writable.close();
             } catch (error) {
@@ -65,17 +94,7 @@ export function mountArchives(app: Hono<{ Bindings: Env; Variables: AuthVariable
             }
           })().finally(release),
         );
-        const filename = `${prefix}-${status.commit.slice(0, 7)}.${ext}`;
-        return new Response(body, {
-          headers: {
-            "Content-Type": type,
-            "Content-Length": String(status.bytes),
-            "Content-Disposition": `attachment; filename="${filename.replace(/["\\\r\n]/g, "_")}"`,
-            "X-Content-Type-Options": "nosniff",
-            ...caching,
-            ETag: etag,
-          },
-        });
+        return new Response(body, { headers });
       });
     }
   }

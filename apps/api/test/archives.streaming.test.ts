@@ -9,6 +9,7 @@ import { scopedToken } from "./helpers/principals.js";
 import { type PushTarget, postPush, pushTarget } from "./helpers/push.js";
 import { pushBody, ZERO } from "./helpers/push-fixtures.js";
 import { inRepo } from "./helpers/repo-git.js";
+import { logs } from "./setup/log-capture.js";
 
 const fx = inject("browseFixtures");
 let target: PushTarget;
@@ -109,8 +110,9 @@ function observedPipe(
   });
 }
 
-function request(headers: Record<string, string> = {}) {
+function request(headers: Record<string, string> = {}, method = "GET") {
   return new Request(`${ORIGIN}${path}`, {
+    method,
     headers: { Authorization: `Bearer ${pat}`, ...headers },
   });
 }
@@ -155,6 +157,28 @@ describe("archive segment streaming", () => {
     ).toBe(keys.length);
   });
 
+  it("answers HEAD with archive headers and no R2 segment GET", async () => {
+    const counted = countingBucket(env.GIT);
+    const handle = target.owner.principalId.toLowerCase().replace("_", "-");
+    const filename = `${handle}-${target.repo.name}-${(fx.revs.main as string).slice(0, 7)}.tar.gz`;
+    await throughWorker(
+      request({}, "HEAD"),
+      { plan: undefined, bucket: counted.bucket },
+      async (response) => {
+        expect(response.status).toBe(200);
+        expect(response.headers.get("Content-Length")).toBe(String(expected.length));
+        expect(response.headers.get("ETag")).toBe(etag());
+        expect(response.headers.get("Content-Type")).toBe("application/gzip");
+        expect(response.headers.get("Content-Disposition")).toBe(
+          `attachment; filename="${filename}"`,
+        );
+        expect(await response.text()).toBe("");
+        expect(counted.calls).toEqual([]);
+      },
+    );
+    expect(counted.calls).toEqual([]);
+  });
+
   it("answers 304 before any R2 segment GET", async () => {
     const counted = countingBucket(env.GIT);
     await throughWorker(
@@ -188,6 +212,12 @@ describe("archive segment streaming", () => {
       expect(await settled.promise).toBe("failed");
     });
     expect(object.body.locked).toBe(false);
+    expect(logs.entries().filter((line) => line.level === "error")).toEqual([]);
+    expect(
+      logs
+        .entries()
+        .filter((line) => line.level === "warn" && line.msg === "archive response ended early"),
+    ).toEqual([expect.objectContaining({ repoId: target.repo.id, key: keys[0] })]);
     expect(reads).toEqual([keys[0]]);
   });
 
@@ -208,6 +238,18 @@ describe("archive segment streaming", () => {
       expect(await settled.promise).toBe("failed");
     });
     expect(object.body.locked).toBe(false);
+    const reader = object.body.getReader();
+    try {
+      await expect(reader.read()).rejects.toThrow("disconnected during GET");
+    } finally {
+      reader.releaseLock();
+    }
+    expect(logs.entries().filter((line) => line.level === "error")).toEqual([]);
+    expect(
+      logs
+        .entries()
+        .filter((line) => line.level === "warn" && line.msg === "archive response ended early"),
+    ).toEqual([expect.objectContaining({ repoId: target.repo.id, key: keys[0] })]);
     expect(reads).toEqual([keys[0]]);
   });
 
@@ -239,6 +281,26 @@ describe("archive segment streaming", () => {
         await expect(response.arrayBuffer()).rejects.toThrow();
       });
       expect(reads).toEqual(keys.slice(0, 2));
+      expect(logs.entries().filter((line) => line.level === "error")).toEqual(
+        failure === "body failure"
+          ? []
+          : [
+              expect.objectContaining({
+                msg: "archive segment read failed",
+                repoId: target.repo.id,
+                key: keys[1],
+              }),
+            ],
+      );
+      expect(
+        logs
+          .entries()
+          .filter((line) => line.level === "warn" && line.msg === "archive response ended early"),
+      ).toEqual(
+        failure === "body failure"
+          ? [expect.objectContaining({ repoId: target.repo.id, key: keys[1] })]
+          : [],
+      );
     },
   );
 });
