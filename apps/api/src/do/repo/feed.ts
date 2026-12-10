@@ -349,9 +349,11 @@ export class RepoFeed {
     // Things to act on first, then threads taken part in, when there are more than one event may
     // name (stable within each).
     audience.sort((a, b) => (a.priority < b.priority ? -1 : a.priority > b.priority ? 1 : 0));
+    const ordered = withCompanions(audience);
     // Each recipient's email, from all its contributions, on its first entry, before any is paged.
-    markEmail(audience, plan.action);
-    const pages = this.#keepPages(audience.slice(MAX_FEED_AUDIENCE), event);
+    markEmail(ordered, plan.action);
+    const carried = carriedCount(ordered);
+    const pages = this.#keepPages(ordered.slice(carried), event);
     const threadKey = `${subject.kind}/${plan.number}`;
     const version = this.#bump(threadKey);
     return {
@@ -369,7 +371,7 @@ export class RepoFeed {
       member: plan.member,
       // Read live from `member` when a feed is shown (an edit or deletion shows at once).
       excerpt: null,
-      audience: audience.slice(0, MAX_FEED_AUDIENCE),
+      audience: ordered.slice(0, carried),
       ...(watchers.length > 0 && { watchers }),
       ...(pages.length > 0 && { pages, deadline: event.at + FEED_HORIZON_MS }),
     };
@@ -414,9 +416,14 @@ export class RepoFeed {
       page = [];
       bytes = 1;
     };
-    for (const recipient of rest) {
-      const size = encoder.encode(JSON.stringify(recipient)).length + 1;
-      if (page.length >= MAX_FEED_AUDIENCE || bytes + size > MAX_FEED_PAGE_BYTES) keep();
+    const sizeOf = (r: FeedRecipient) => encoder.encode(JSON.stringify(r)).length + 1;
+    for (const [i, recipient] of rest.entries()) {
+      const size = sizeOf(recipient);
+      // A mention and its companion go on one page.
+      const paired = splitsPair(rest, i + 1);
+      const count = paired ? 2 : 1;
+      const needed = paired ? size + sizeOf(rest[i + 1] as FeedRecipient) : size;
+      if (page.length + count > MAX_FEED_AUDIENCE || bytes + needed > MAX_FEED_PAGE_BYTES) keep();
       if (pages.length >= MAX_FEED_PAGES) {
         dropped++;
         continue;
@@ -1108,6 +1115,50 @@ function settledAs(who: FeedPrincipal, kind: FeedKind, reason: string): Named {
 }
 
 /** Whether a recipient's entry settles a review request (reaching it whatever its access). */
+/**
+ * Whether `entry` is a mention's companion: the activity entry of one who
+ * takes part in the thread only for having been mentioned, which a feed
+ * decides together with that mention (see `mentionThrottleKey`).
+ */
+const isCompanion = (entry: FeedRecipient, mention: FeedRecipient) =>
+  entry.kind === "activity" &&
+  entry.principal === mention.principal &&
+  entry.priority === mention.priority &&
+  entry.reasons.length === 1 &&
+  entry.reasons[0] === "mentioned";
+
+/** The audience with each mention's companion right after it (otherwise in its order). */
+export function withCompanions(audience: readonly FeedRecipient[]): FeedRecipient[] {
+  const mentions = new Map(
+    audience.filter((r) => r.kind === "mention").map((r) => [r.principal, r] as const),
+  );
+  const companions = new Map<string, FeedRecipient>();
+  for (const r of audience) {
+    const mention = mentions.get(r.principal);
+    if (mention && isCompanion(r, mention)) companions.set(r.principal, r);
+  }
+  const ordered: FeedRecipient[] = [];
+  for (const r of audience) {
+    if (companions.get(r.principal) === r) continue;
+    ordered.push(r);
+    const companion = r.kind === "mention" ? companions.get(r.principal) : undefined;
+    if (companion) ordered.push(companion);
+  }
+  return ordered;
+}
+
+function splitsPair(audience: readonly FeedRecipient[], at: number): boolean {
+  const before = audience[at - 1];
+  const after = audience[at];
+  return before?.kind === "mention" && after !== undefined && isCompanion(after, before);
+}
+
+/** How many of an ordered audience its event carries: at most 100, never parting a mention from its companion. */
+export function carriedCount(audience: readonly FeedRecipient[]): number {
+  const at = Math.min(MAX_FEED_AUDIENCE, audience.length);
+  return splitsPair(audience, at) ? at - 1 : at;
+}
+
 /**
  * Marks each recipient's first entry in `audience` (in delivery order, so
  * before any is paged) with the email the event makes for it, folded from

@@ -16,6 +16,7 @@ import {
   reasonOf,
 } from "./inbox.js";
 import type { LiveSignal } from "./live.js";
+import { MentionThrottle, mentionThrottleKey } from "./throttles.js";
 
 /*
  * A principal's activity feed: one item per repository, thread and kind,
@@ -216,7 +217,10 @@ export interface FeedItem {
   readonly seq: number;
 }
 
-/** What applying entries did: items changed, and of those, changes to notify of (not silent). */
+/**
+ * What applying entries did: items changed, and of those, changes to notify
+ * of (neither silent nor a throttled mention).
+ */
 export interface FeedApplied {
   readonly changed: number;
   readonly notified: number;
@@ -558,6 +562,7 @@ function signalOf(entry: FeedEntry, gate: Gate): LiveSignal | undefined {
     subject,
     conversation,
     direct: notifiesThroughUnsubscribe(reason),
+    urgent: entry.recipient.priority === "P0",
   };
 }
 
@@ -581,15 +586,33 @@ export class Feed {
    * the entry's member (see `withMember`). An item is shown once an entry
    * opens it (see `#applyOne`). A duplicate, or an older version that adds
    * nothing, writes nothing.
+   *
+   * The mention throttle (see `MentionThrottle`) changes only what an entry
+   * notifies, never the feed's items or their sequence: a mention past its
+   * actor's window still applies but makes no inbox thread unread and raises
+   * no signal; it is returned in `throttled` so that it sends no email, and
+   * so is its companion (see `mentionThrottleKey`). A mention counts only
+   * when it or its companion notifies (its thread, or a signal), once. P0
+   * entries are never throttled, nor counted; their signals are `urgent`.
    */
   apply(
     entries: readonly FeedEntry[],
     gate: Gate = OPEN_GATE,
-  ): FeedApplied & { readonly signals: readonly LiveSignal[] } {
+  ): FeedApplied & {
+    readonly signals: readonly LiveSignal[];
+    readonly throttled: readonly FeedEntry[];
+  } {
     const now = this.now();
     let changed = 0;
     let notified = 0;
     const signals: LiveSignal[] = [];
+    const throttled: FeedEntry[] = [];
+    const throttle = new MentionThrottle(this.sql);
+    const mentionEvents = new Set(
+      entries.filter((e) => e.recipient.kind === "mention").map((e) => e.eventKey),
+    );
+    const mutedEvents = new Map<string, boolean>();
+    const chargedEvents = new Set<string>();
     const ahead = new Set<string>();
     const ordered = [...entries].sort(
       (a, b) => a.epochGen - b.epochGen || a.feed.subject.version - b.feed.subject.version,
@@ -611,19 +634,30 @@ export class Feed {
       const until = purgedUntil(entry.repoId);
       if (until !== null && entry.occurredAt <= until) continue;
       const applied = !this.#evicted(entry) && this.#applyOne(entry, now);
+      const mentionBy = mentionThrottleKey(entry, mentionEvents);
+      let muted = false;
+      if (mentionBy !== null) {
+        muted = mutedEvents.get(entry.eventKey) ?? !throttle.allows(mentionBy, now);
+        mutedEvents.set(entry.eventKey, muted);
+      }
+      if (muted) throttled.push(entry);
       // The inbox takes what is neither too old nor purged (its threads have their own caps),
       // each entry judged by what the feed knows of its thread once it applied that entry (not the
       // call's later ones); digests are the feed's only.
-      const took = entry.recipient.kind !== "digest" && this.inbox.take(entry, gate);
-      const signal = (applied || took) && signalOf(entry, gate);
+      const took = !muted && entry.recipient.kind !== "digest" && this.inbox.take(entry, gate);
+      const signal = !muted && (applied || took) ? signalOf(entry, gate) : undefined;
       if (signal) signals.push(signal);
+      if (mentionBy !== null && (took || signal) && !chargedEvents.has(entry.eventKey)) {
+        throttle.charge(mentionBy, now);
+        chargedEvents.add(entry.eventKey);
+      }
       if (!applied) continue;
       changed++;
-      if (!entry.recipient.silent) notified++;
+      if (!entry.recipient.silent && !muted) notified++;
     }
     return ahead.size > 0
-      ? { changed, notified, expired: [...ahead], signals }
-      : { changed, notified, signals };
+      ? { changed, notified, expired: [...ahead], signals, throttled }
+      : { changed, notified, signals, throttled };
   }
 
   /**

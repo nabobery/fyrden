@@ -14,6 +14,8 @@
  * on other work in the object (a recorded relaxation).
  */
 
+import { NOTIFICATION_THROTTLES, withinWindow } from "./throttles.js";
+
 export const LIVE_POLICY = {
   ticketMs: 30_000,
   /**
@@ -102,6 +104,8 @@ export type LiveSignal =
       readonly conversation: string | null;
       /** Whether a thread unsubscribe lets it through (`DIRECT`). */
       readonly direct: boolean;
+      /** Of a P0 entry: never held back by the push throttle, nor counted in it. */
+      readonly urgent?: boolean;
     }
   | { readonly repoId: string; readonly subject: "issue" | "pull"; readonly explicit: true };
 
@@ -166,12 +170,38 @@ const restamp = (first: number) => {
 export class Live {
   constructor(private readonly sql: SqlStorage) {}
 
-  #nextSeq(): number {
+  #nextSeq(pushedAt: number | null): number {
+    const counted = pushedAt !== null ? 1 : 0;
     this.sql.exec(
-      `INSERT INTO live_meta (id, seq, gen) VALUES (1, 1, 0)
-       ON CONFLICT (id) DO UPDATE SET seq = seq + 1`,
+      `INSERT INTO live_meta (id, seq, gen, push_window, push_sent) VALUES (1, 1, 0, ?1, ?2)
+       ON CONFLICT (id) DO UPDATE SET seq = seq + 1,
+         push_sent = CASE WHEN ?2 = 0 THEN push_sent
+           WHEN ?1 >= push_window AND ?1 < push_window + ?3 THEN push_sent + 1 ELSE 1 END,
+         push_window = CASE WHEN ?2 = 0 THEN push_window
+           WHEN ?1 >= push_window AND ?1 < push_window + ?3 THEN push_window ELSE ?1 END`,
+      pushedAt ?? 0,
+      counted,
+      NOTIFICATION_THROTTLES.windowMs,
     );
     return this.sql.exec<{ seq: number }>("SELECT seq FROM live_meta WHERE id = 1").one().seq;
+  }
+
+  /**
+   * The signals the feed's push window lets through at `now`, in order:
+   * explicit and urgent ones always, the others while the window has room.
+   * Counts nothing: a push is counted when its mark lands (see `mark`).
+   */
+  pushable(signals: readonly LiveSignal[], now: number): LiveSignal[] {
+    const ordinary = signals.filter((s) => !("explicit" in s) && !s.urgent);
+    if (ordinary.length === 0) return [...signals];
+    const window = this.sql
+      .exec<{ push_window: number; push_sent: number }>(
+        "SELECT push_window, push_sent FROM live_meta WHERE id = 1",
+      )
+      .toArray()[0];
+    const sent = window && withinWindow(window.push_window, now) ? window.push_sent : 0;
+    let room = NOTIFICATION_THROTTLES.pushesPerRecipient - sent;
+    return signals.filter((s) => "explicit" in s || s.urgent || room-- > 0);
   }
 
   /**
@@ -430,13 +460,19 @@ export class Live {
     );
   }
 
-  mark(signals: readonly LiveSignal[], stamp: LiveStamp = UNSTAMPED): boolean {
+  /**
+   * Marks the signals' streams changed. With `pushedAt` (a delivery's hints),
+   * each that is neither explicit nor urgent counts as a push in the feed's
+   * window then.
+   */
+  mark(signals: readonly LiveSignal[], stamp: LiveStamp = UNSTAMPED, pushedAt?: number): boolean {
     if (signals.length === 0) return false;
     const stamped = [stamp.epoch, stamp.incarnation, stamp.validUntil, stamp.seq] as const;
     for (const signal of signals) {
-      const seq = this.#nextSeq();
-      const stream = streamOf(signal.repoId, signal.subject);
       const explicit = "explicit" in signal;
+      const pushed = pushedAt !== undefined && !explicit && !signal.urgent;
+      const seq = this.#nextSeq(pushed ? pushedAt : null);
+      const stream = streamOf(signal.repoId, signal.subject);
       this.sql.exec(
         `INSERT INTO live_dirty (stream, repo_id, subject, seq, explicit_seq, many_seq,
            budget_epoch, budget_incarnation, budget_valid_until, budget_seq)

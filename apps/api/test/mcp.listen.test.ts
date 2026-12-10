@@ -207,6 +207,8 @@ const change = (who: Who, repo: { id: string; conversation: string }, version: n
     conversation: repo.conversation,
     kind: "mention",
     reasons: ["mentioned"],
+    // Each by an actor of its own: what a feed hears here is not limited by the mention throttle.
+    actorRoot: uniqueId("usr"),
     member: null,
     eventKey: `${repo.id}:${uniqueId("ev")}`,
   });

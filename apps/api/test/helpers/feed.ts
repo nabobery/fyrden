@@ -30,6 +30,8 @@ export interface EntryInit {
   principal?: string;
   action?: string;
   actor?: string;
+  /** The actor's root identity (`usr_actor` unless said). */
+  actorRoot?: string;
   actorTrust?: "write" | "read" | "none";
   epochGen?: number;
   /** The conversation's identity (none: an entry made before it was stamped). */
@@ -61,7 +63,7 @@ export function entry(init: EntryInit): FeedEntry {
         ...(init.conversation !== undefined && { conversation: init.conversation }),
       },
       action: init.action ?? (kind === "activity" ? "comment" : kind),
-      actorRoot: "usr_actor",
+      actorRoot: init.actorRoot ?? "usr_actor",
       actorTrust: init.actorTrust ?? "write",
       member:
         init.member === undefined
@@ -93,7 +95,11 @@ export function feedIn(storage: Storage, now: () => number = Date.now) {
   const feed = new Feed(storage.sql, now);
   /** What an apply changed (its live signals are the live tests' concern). */
   const apply = (entries: readonly FeedEntry[]) => {
-    const { signals: _, ...applied } = storage.transactionSync(() => feed.apply(entries));
+    const {
+      signals: _,
+      throttled: __,
+      ...applied
+    } = storage.transactionSync(() => feed.apply(entries));
     return applied;
   };
   const head = () =>

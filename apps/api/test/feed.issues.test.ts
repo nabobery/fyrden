@@ -3,10 +3,11 @@
 // kind, and a deleted issue's items never shown again, however late an
 // entry of it arrives.
 import { env } from "cloudflare:workers";
-import type { DomainEvent, FeedBlock } from "@fyrden/domain";
+import { type DomainEvent, eventKey, type FeedBlock, type FeedEntry } from "@fyrden/domain";
 import { uniqueId } from "@fyrden/testing";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { RepoDO } from "../src/do/RepoDO.js";
+import { NOTIFICATION_THROTTLES } from "../src/do/user/throttles.js";
 import { api, json, user, type Who } from "./helpers/api.js";
 import { type EntryInit, entry, FROM_START } from "./helpers/feed.js";
 import { scopedToken } from "./helpers/principals.js";
@@ -192,5 +193,72 @@ describe("feeds past their budgets", () => {
     ).body;
     expect(synced.items.map((i) => i.thread_key)).toEqual(["pull/5000"]);
     expect(synced.complete).toBe(true);
+  });
+});
+
+describe("a comment mentioning past its actor's throttle", () => {
+  it("notifies through neither its mention nor the activity the mention brings", async () => {
+    const commenter = await user();
+    await api("PUT", `${path}/collaborators/${commenter.handle}`, owner.token, {
+      permission: "pull",
+    });
+    const opened = await json<{ number: number }>(
+      api("POST", `${path}/issues`, owner.token, { title: "Crash", body: "It crashes." }),
+    );
+    const n = opened.body.number;
+    const limit = NOTIFICATION_THROTTLES.mentionsPerActor;
+    for (let i = 0; i <= limit; i++)
+      await api("POST", `${path}/issues/${n}/comments`, commenter.token, {
+        body: `@${reader.handle} ping ${i}`,
+      });
+    const events = (
+      await inRepo(stub(), (r: RepoDO) =>
+        r.git.context.storage.sql
+          .exec<{ event: string }>("SELECT event FROM outbox ORDER BY source_seq")
+          .toArray()
+          .map((row) => JSON.parse(row.event) as DomainEvent),
+      )
+    ).filter((e) => e.type === "issue_comment.created" && e.feed);
+    expect(events).toHaveLength(limit + 1);
+    const entriesOf = (event: DomainEvent): FeedEntry[] => {
+      const { audience, watchers: _, pages: __, deadline: ___, ...feed } = event.feed as FeedBlock;
+      return audience
+        .filter((r) => r.principal === reader.principalId)
+        .map((recipient) => ({
+          eventKey: eventKey(event.id),
+          repoId: event.id.sourceId,
+          occurredAt: event.at,
+          actor: event.actor,
+          epochGen: event.id.epochGen,
+          feed,
+          recipient,
+        }));
+    };
+    const last = entriesOf(events[limit] as DomainEvent);
+    expect(last.map((e) => [e.recipient.kind, e.recipient.reasons, e.recipient.priority])).toEqual(
+      expect.arrayContaining([
+        ["mention", ["mentioned"], "P1"],
+        ["activity", ["mentioned"], "P1"],
+      ]),
+    );
+    const feedOf = env.USER.getByName(reader.principalId);
+    for (const event of events.slice(0, limit)) await feedOf.applyFeed(entriesOf(event));
+    const query = {
+      unreadOnly: false,
+      subjects: ["issue" as const],
+      repoIds: null,
+      since: null,
+      before: null,
+      after: null,
+      limit: 10,
+    };
+    const [thread] = (await feedOf.inboxPage(query, 100)).threads;
+    if (!thread) throw new Error("no thread");
+    expect(thread.unread).toBe(true);
+    await feedOf.markInboxThread(thread.id, false);
+    expect(await feedOf.applyFeed(last)).toMatchObject({ changed: 2, notified: 0 });
+    expect((await feedOf.inboxPage(query, 100)).threads).toMatchObject([
+      { id: thread.id, unread: false },
+    ]);
   });
 });

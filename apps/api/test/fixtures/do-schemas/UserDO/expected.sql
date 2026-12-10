@@ -45,6 +45,7 @@ CREATE INDEX live_tickets_budget ON live_tickets (budget_incarnation, budget_epo
 CREATE INDEX live_tickets_expiry ON live_tickets (expires_at, ticket_hash);
 CREATE INDEX live_turn_budget
         ON live_turn (budget_incarnation, budget_epoch, budget_seq, id);
+CREATE INDEX mention_throttles_window ON mention_throttles (window_start);
 CREATE INDEX purge_marks_until ON purge_marks (until_at);
 CREATE TABLE email_queue (
         event_key TEXT PRIMARY KEY,
@@ -295,7 +296,7 @@ CREATE TABLE live_meta (
         id INTEGER PRIMARY KEY CHECK (id = 1),
         seq INTEGER NOT NULL,
         gen INTEGER NOT NULL
-      ) STRICT;
+      , push_window INTEGER NOT NULL DEFAULT 0, push_sent INTEGER NOT NULL DEFAULT 0) STRICT;
 CREATE TABLE live_revoked (
         dependency TEXT PRIMARY KEY,
         at INTEGER NOT NULL
@@ -323,6 +324,11 @@ CREATE TABLE live_turn (
         budget_seq INTEGER NOT NULL CHECK (budget_seq >= 0),
         budget_valid_until INTEGER NOT NULL CHECK (budget_valid_until >= 0)
       ) STRICT;
+CREATE TABLE mention_throttles (
+        actor TEXT PRIMARY KEY,
+        window_start INTEGER NOT NULL,
+        sent INTEGER NOT NULL CHECK (sent >= 1)
+      ) STRICT, WITHOUT ROWID;
 CREATE TABLE purge_marks (
         repo_id TEXT PRIMARY KEY,
         until_at INTEGER NOT NULL,

@@ -386,14 +386,16 @@ export class UserDO extends MigratingDO {
     const feed = this.#feed();
     const live = this.#live();
     const { applied, queued, signalled } = this.ctx.storage.transactionSync(() => {
-      const { signals, ...applied } = feed.apply(entries, gate);
       // Live sockets hear of the streams changed, when the feed has any (as far as its marks are
       // paid for).
       const sockets = live.counts("").feed > 0;
+      const { signals, throttled, ...applied } = feed.apply(entries, gate);
       const signalled = sockets && this.#markPaid(signals, now);
       // The email an entry carries, whatever the inbox made of it, but not for a purged repository.
+      const quiet = new Set(throttled);
       const mailable = entries.filter(
-        (e) => e.recipient.email && e.occurredAt > (feed.purgedThrough(e.repoId) ?? -1),
+        (e) =>
+          e.recipient.email && !quiet.has(e) && e.occurredAt > (feed.purgedThrough(e.repoId) ?? -1),
       );
       const queued =
         emailing.size > 0 ? queueCandidates(this.ctx.storage.sql, mailable, emailing, now) : 0;
@@ -868,23 +870,25 @@ export class UserDO extends MigratingDO {
    * mark of today's pool and stamped with the grant that paid: marking
    * stops at the first that cannot be (hints are then left out; the core
    * change stands), and a pool at low water or empty has its refill queued
-   * once.
+   * once. Only what the push window lets through is marked, and only a
+   * landed mark counts as a push (see `Live.pushable`).
    * Whether any was marked.
    */
-  #markPaid(signals: readonly LiveSignal[], local: number): boolean {
+  #markPaid(all: readonly LiveSignal[], local: number): boolean {
     const budget = new LiveBudget(this.ctx.storage.sql);
     const now = budget.ledgerNow(local);
     // Right at a midnight (which day it is cannot be told): no mark, no hint.
     const day = budget.ledgerDay(local);
     if (day === null) return false;
     const live = this.#live();
+    const signals = live.pushable(all, local);
     const price = liveBlockUnit("mark");
     let marked = false;
     let last = null;
     for (const signal of signals) {
       const paid = budget.spendFrom("mark", day, price, now);
       if (!paid) break;
-      live.mark([signal], paid);
+      live.mark([signal], paid, local);
       marked = true;
       last = paid;
     }
@@ -900,7 +904,7 @@ export class UserDO extends MigratingDO {
     // delivered, so the first change after a quiet spell isn't lost and goes by its own checks.
     const first = signals[0];
     if (first && !marked && stamp && live.hasRoomForUnpaid()) {
-      live.mark([first], stamp);
+      live.mark([first], stamp, local);
       return true;
     }
     return marked;
@@ -2590,6 +2594,7 @@ export class UserDO extends MigratingDO {
         );
         this.ctx.storage.sql.exec("DELETE FROM user_schedule WHERE kind <> 'retire'");
         this.ctx.storage.sql.exec("DELETE FROM email_queue");
+        this.ctx.storage.sql.exec("DELETE FROM mention_throttles");
         this.#schedule("retire", Date.now());
       });
     // Live sockets go with it, each on its terminal provision (at most a feed's); what else of

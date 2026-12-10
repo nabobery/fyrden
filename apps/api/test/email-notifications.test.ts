@@ -15,6 +15,7 @@ import type { RepoDO } from "../src/do/RepoDO.js";
 import { feedHooks, type UserDO } from "../src/do/UserDO.js";
 import { ALARM_LIMITS, ALARM_UNITS } from "../src/do/user/alarm-budget.js";
 import { threadId } from "../src/do/user/inbox.js";
+import { NOTIFICATION_THROTTLES } from "../src/do/user/throttles.js";
 import {
   type Candidate,
   messageFor,
@@ -257,6 +258,22 @@ describe("a notification email", () => {
       { ...plain, recipient: { ...plain.recipient, email: undefined } },
     ]);
     expect(await queued(owner)).toEqual([]);
+  });
+
+  it("is not queued for a mention past the actor's hourly throttle, unless it is P0", async () => {
+    const { mentionsPerActor } = NOTIFICATION_THROTTLES;
+    const mentions = Array.from({ length: mentionsPerActor + 1 }, (_, i) =>
+      marked(owner, { version: i + 1 }),
+    );
+    await feedOf(owner).applyFeed(mentions);
+    const throttledKey = mentions.at(-1)?.eventKey;
+    expect((await queued(owner)).map((q) => q.event_key)).toEqual(
+      mentions.slice(0, mentionsPerActor).map((m) => m.eventKey),
+    );
+    expect((await queued(owner)).map((q) => q.event_key)).not.toContain(throttledKey);
+    const urgent = marked(owner, { version: mentionsPerActor + 2, priority: "P0" });
+    await feedOf(owner).applyFeed([urgent]);
+    expect((await queued(owner)).map((q) => q.event_key)).toContain(urgent.eventKey);
   });
 
   it("is not sent once the recipient cannot read the thread, or the repository is ignored", async () => {
