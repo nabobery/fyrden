@@ -9,6 +9,10 @@ CREATE TABLE deletions (
         leases_until INTEGER NOT NULL DEFAULT 0,
         not_before INTEGER NOT NULL
       , deleting_since INTEGER) STRICT;
+CREATE TABLE gc_pauses (
+        repo_id TEXT PRIMARY KEY,
+        paused_at INTEGER NOT NULL
+      ) STRICT, WITHOUT ROWID;
 CREATE TABLE gc_state (
         id INTEGER PRIMARY KEY CHECK (id = 1),
         epoch INTEGER NOT NULL,

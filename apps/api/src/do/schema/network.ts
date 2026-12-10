@@ -31,6 +31,10 @@ import type { DoMigration } from "@fyrden/adapters-cloudflare/migrations";
  *   and the membership version its start set (the repository refuses a
  *   start at or below one it answered), saved with the state so a retried
  *   start sends the same ones.
+ * - `gc_pauses` (v6): per-repository holds an operator placed for a
+ *   restore. While any is held, neither the collection nor the deletion
+ *   job does any work. Kept apart from `jobs` and `gc_state`, which the
+ *   collection rewrites on its own.
  */
 export const networkSchema: readonly DoMigration[] = [
   {
@@ -135,6 +139,16 @@ export const networkSchema: readonly DoMigration[] = [
       ALTER TABLE members ADD COLUMN detach_old_network_id TEXT;
       ALTER TABLE members ADD COLUMN detach_network_id TEXT;
       ALTER TABLE members ADD COLUMN detach_seq INTEGER;
+    `,
+  },
+  {
+    version: 6,
+    name: "gc_pauses",
+    sql: `
+      CREATE TABLE gc_pauses (
+        repo_id TEXT PRIMARY KEY,
+        paused_at INTEGER NOT NULL
+      ) STRICT, WITHOUT ROWID;
     `,
   },
 ];

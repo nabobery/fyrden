@@ -45,6 +45,12 @@ export const NETWORK_DEFAULTS: NetworkPolicy = Object.freeze({
   sliceCalls: 100,
 });
 
+/**
+ * When a job a restore hold found paused looks again. Lifting the last hold
+ * runs the collection and the deletions at once. Proposed.
+ */
+export const PAUSED_RECHECK_MS = DAY;
+
 type CallMetric = "r2.class_a" | "d1.query" | "do.request";
 
 /**
@@ -74,6 +80,8 @@ export class SliceCalls {
 export interface NetworkHooks {
   /** Before the collection snapshots member `repoId` in its mark phase. */
   readonly onMarkMember?: (epoch: number, repoId: string) => Promise<void> | void;
+  /** The mark has member `repoId`'s view and is about to record its claims. */
+  readonly onMemberView?: (epoch: number, repoId: string) => Promise<void> | void;
   /** Fork creation: the fork is joining, and the parent is about to be asked for its export. */
   readonly beforeForkExport?: (forkRepoId: string) => Promise<void> | void;
   /** Fork creation: the parent exported, and the network is about to record the fork's claims. */
@@ -86,8 +94,12 @@ export interface NetworkHooks {
   readonly onFenceWait?: () => Promise<void> | void;
   /** Before member `repoId` is asked to acknowledge condemned packs; throwing leaves it unacknowledged. */
   readonly beforeAck?: (repoId: string, packIds: readonly string[]) => Promise<void> | void;
+  /** Member `repoId` answered the acknowledgement, which is about to be recorded. Throwing loses the answer. */
+  readonly afterAck?: (repoId: string, packIds: readonly string[]) => Promise<void> | void;
   /** After a shared pack is chosen for deletion and before the claims are checked a last time. */
   readonly beforeDelete?: (packId: string) => Promise<void> | void;
+  /** The sweep is about to delete `keys`, which no member's registry names. */
+  readonly beforeSweepDelete?: (keys: readonly string[]) => Promise<void> | void;
   /** Inside a deletion: the fence is set and the bytes are about to be deleted. Throwing interrupts it. */
   readonly whileDeleting?: (packId: string) => Promise<void> | void;
 }
