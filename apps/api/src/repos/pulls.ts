@@ -81,6 +81,13 @@ export function staleError(currentVersion?: number): OperationError {
 export const refusedVersion = (result: object): number | undefined =>
   "version" in result && typeof result.version === "number" ? result.version : undefined;
 
+export const repoExporting = () =>
+  new OperationError(
+    409,
+    "repo_exporting",
+    "The repository is being exported; try the change again in a moment.",
+  );
+
 export function failure(entry: RepoEntry, code: string, number?: number): OperationError {
   switch (code) {
     case "not_found":
@@ -149,6 +156,8 @@ export function failure(entry: RepoEntry, code: string, number?: number): Operat
         "repo_transferring",
         "The repository is being transferred; its pull requests change once it lands.",
       );
+    case "repo_exporting":
+      return repoExporting();
     case "review_not_found":
       return new OperationError(404, "review_not_found", "The pull request has no such review.");
     case "own_pull_request":

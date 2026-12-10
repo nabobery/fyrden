@@ -1,0 +1,498 @@
+// A repository's export fence: while an export captures it, every change
+// to what the export captures is refused (409 `repo_exporting`) and reads
+// go on; the fence lapses at its bound, checked at each write, or ends at
+// the export's seal or release. A deletion cancels an export not sealed
+// yet, a restore any not sealed, and a sealed export stays sealed whatever
+// comes after.
+import { runInDurableObject } from "cloudflare:test";
+import { env } from "cloudflare:workers";
+import { uniqueId } from "@fyrden/testing";
+import { beforeEach, describe, expect, inject, it, vi } from "vitest";
+import type { RepoDO } from "../src/do/RepoDO.js";
+import { EXPORT_HOLD_POLICY } from "../src/do/repo/export-holds.js";
+import { allocateEpoch } from "../src/events/epochs.js";
+import { api, json, user, type Who } from "./helpers/api.js";
+import { scopedToken } from "./helpers/principals.js";
+import { holdAfterRunPush, type PushTarget, postPush } from "./helpers/push.js";
+import { pushBody, ZERO } from "./helpers/push-fixtures.js";
+import { begin, draft } from "./helpers/release-assets.js";
+import { type ReleaseRepo, withKey } from "./helpers/releases.js";
+import { inRepo } from "./helpers/repo-git.js";
+
+const fx = inject("pushFixtures");
+const MINUTE = 60 * 1000;
+
+let owner: Who;
+let r: ReleaseRepo;
+let push: PushTarget;
+
+const commitOn = async (branch: string, changes: Record<string, unknown>[]) =>
+  json<{ commit: { sha: string } }>(
+    api("POST", `${r.path}/file-commits`, owner.token, { branch, message: "change", changes }),
+  );
+
+/** A repository with a branch `feature` ahead of `main`, and pull request #1 between them. */
+beforeEach(async () => {
+  owner = await user();
+  const made = await json<{ id: string; name: string }>(
+    api("POST", "/user/repos", owner.token, { name: uniqueId("r") }),
+  );
+  expect(made.status).toBe(201);
+  const stub = env.REPO.getByName(made.body.id);
+  r = {
+    owner,
+    id: made.body.id,
+    name: made.body.name,
+    path: `/repos/${owner.handle}/${made.body.name}`,
+    stub,
+  };
+  push = {
+    repo: { id: r.id, name: r.name, stub },
+    owner: {
+      principalId: owner.principalId,
+      token: await scopedToken(owner.principalId, [], "git"),
+    },
+    path: `/${owner.handle}/${r.name}.git`,
+  };
+  const base = await commitOn("main", [{ path: "a.txt", content: "one\n" }]);
+  expect(base.status).toBe(201);
+  const branched = await postPush(
+    push,
+    pushBody([{ old: ZERO, new: base.body.commit.sha, ref: "refs/heads/feature" }], {
+      pack: fx.packEmpty,
+    }),
+  );
+  expect(branched.report).toContain("ok refs/heads/feature\n");
+  expect((await commitOn("feature", [{ path: "b.txt", content: "two\n" }])).status).toBe(201);
+  const opened = await api("POST", `${r.path}/pulls`, owner.token, {
+    title: "Add b",
+    head: "feature",
+    base: "main",
+  });
+  expect(opened.status).toBe(201);
+});
+
+const exportId = () => uniqueId("exp");
+
+const beginExport = (id: string, fenceMs = 5 * MINUTE, assetHoldMs = 30 * MINUTE) =>
+  r.stub.beginExport({ exportId: id, fenceMs, assetHoldMs });
+
+async function begun(id = exportId(), fenceMs?: number, assetHoldMs?: number) {
+  const answer = await beginExport(id, fenceMs, assetHoldMs);
+  if (!answer.ok) throw new Error(`export not begun: ${JSON.stringify(answer)}`);
+  return answer.hold;
+}
+
+/** Moves the clock (the repository object's too) to `at`. */
+const clockAt = (at: number) => vi.setSystemTime(at);
+
+/** Stops the clock at `at` for the rest of the test, so the bounds it reads are exact. */
+function stopClockAt(at: number): void {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(at);
+}
+
+const refused = (res: { status: number; body: { code?: string } }) => [res.status, res.body.code];
+const EXPORTING = [409, "repo_exporting"];
+
+/** The representative writes, each a fresh change; each answers its response. */
+const writes = {
+  issue: () => json(api("POST", `${r.path}/issues`, owner.token, { title: uniqueId("t") })),
+  comment: () =>
+    json(api("POST", `${r.path}/issues/1/comments`, owner.token, { body: uniqueId("c") })),
+  label: () =>
+    json(
+      api("POST", `${r.path}/labels`, owner.token, {
+        name: uniqueId("l").slice(0, 40),
+        color: "00aa00",
+      }),
+    ),
+  release: () =>
+    json(
+      api("POST", `${r.path}/releases`, owner.token, {
+        tag_name: uniqueId("v").slice(0, 40),
+        draft: true,
+      }),
+    ),
+  fileCommit: () =>
+    json(
+      api("POST", `${r.path}/file-commits`, owner.token, {
+        branch: "main",
+        message: "more",
+        changes: [{ path: `${uniqueId("f")}.txt`, content: "x\n" }],
+      }),
+    ),
+  settings: () => json(api("PATCH", r.path, owner.token, { description: uniqueId("described") })),
+};
+
+const created = (status: number) => status === 200 || status === 201;
+
+async function pushBranch(name: string) {
+  return postPush(
+    push,
+    pushBody([{ old: ZERO, new: fx.c2, ref: `refs/heads/${name}` }], { pack: fx.packC2 }),
+  );
+}
+
+const refs = () => inRepo(r.stub, ({ git }) => [...git.refStore.readRefsSync().refs.keys()].sort());
+
+describe("beginning an export", () => {
+  it("is idempotent for its export, refuses another while its fence stands, and allows one after", async () => {
+    const first = exportId();
+    const hold = await begun(first);
+    expect(hold).toMatchObject({ exportId: first, state: "fenced", assetsHeld: true });
+    expect(hold.fencedUntil).toBe(hold.createdAt + 5 * MINUTE);
+    expect(await beginExport(first)).toEqual({ ok: true, hold });
+
+    const second = exportId();
+    expect(await beginExport(second)).toEqual({
+      ok: false,
+      code: "export_conflict",
+      holder: first,
+      fencedUntil: hold.fencedUntil,
+    });
+    clockAt(hold.fencedUntil);
+    expect(await beginExport(second)).toMatchObject({ ok: true, hold: { state: "fenced" } });
+    expect(await r.stub.exportHold({ exportId: first })).toMatchObject({ state: "lapsed" });
+  });
+
+  it("bounds the fence and the hold by their maximum", async () => {
+    const hold = await begun(
+      exportId(),
+      10 * EXPORT_HOLD_POLICY.fenceMaxMs,
+      Number.MAX_SAFE_INTEGER,
+    );
+    expect(hold.fencedUntil - hold.createdAt).toBe(EXPORT_HOLD_POLICY.fenceMaxMs);
+    expect(hold.assetsUntil - hold.createdAt).toBe(EXPORT_HOLD_POLICY.assetHoldMaxMs);
+  });
+
+  it("refuses bounds and ids it cannot take", async () => {
+    for (const input of [
+      { exportId: "", fenceMs: MINUTE, assetHoldMs: MINUTE },
+      {
+        exportId: "x".repeat(EXPORT_HOLD_POLICY.maxExportIdLength + 1),
+        fenceMs: 1,
+        assetHoldMs: 1,
+      },
+      { exportId: exportId(), fenceMs: 0, assetHoldMs: MINUTE },
+      { exportId: exportId(), fenceMs: MINUTE, assetHoldMs: -1 },
+      { exportId: exportId(), fenceMs: 1.5, assetHoldMs: MINUTE },
+    ])
+      expect(await r.stub.beginExport(input)).toEqual({ ok: false, code: "invalid_request" });
+  });
+
+  it("is refused for a repository being deleted", async () => {
+    await r.stub.prepareDeletion(null, 1_000);
+    expect(await beginExport(exportId())).toEqual({ ok: false, code: "repo_deleted" });
+  });
+
+  it("is refused while a transfer moves the repository, and taken once it is called off", async () => {
+    const transferId = uniqueId("trf");
+    const other = await user();
+    expect(
+      await r.stub.freezeForTransfer({
+        transferId,
+        from: owner.principalId,
+        to: other.principalId,
+      }),
+    ).toEqual({ ok: true });
+    expect(await beginExport(exportId())).toEqual({ ok: false, code: "repo_transferring" });
+    await r.stub.unfreezeTransfer(transferId);
+    expect(await beginExport(exportId())).toMatchObject({ ok: true });
+  });
+});
+
+describe("writes under the fence", () => {
+  it("are refused with repo_exporting on every path, while reads go on", async () => {
+    const release = await draft(r);
+    await begun();
+    expect(refused(await writes.issue())).toEqual(EXPORTING);
+    expect(refused(await writes.comment())).toEqual(EXPORTING);
+    expect(refused(await writes.label())).toEqual(EXPORTING);
+    expect(refused(await writes.release())).toEqual(EXPORTING);
+    expect(refused(await writes.fileCommit())).toEqual(EXPORTING);
+    expect(refused(await writes.settings())).toEqual(EXPORTING);
+    expect(refused(await begin(r, release, { name: "a", size: 10 }))).toEqual(EXPORTING);
+    expect(refused(await json(api("PUT", `${r.path}/pulls/1/merge`, owner.token, {})))).toEqual(
+      EXPORTING,
+    );
+    const pushed = await pushBranch("fenced");
+    expect(new TextDecoder().decode(pushed.bytes)).toContain("exported");
+    expect(await refs()).not.toContain("refs/heads/fenced");
+
+    expect((await api("GET", `${r.path}/issues`, owner.token)).status).toBe(200);
+    expect((await api("GET", `${r.path}/pulls/1`, owner.token)).status).toBe(200);
+    expect((await api("GET", `${r.path}/contents/a.txt`, owner.token)).status).toBe(200);
+    expect((await api("GET", `${r.path}/releases`, owner.token)).status).toBe(200);
+  });
+
+  it("are taken again once the export is released", async () => {
+    const id = exportId();
+    await begun(id);
+    expect(refused(await writes.issue())).toEqual(EXPORTING);
+    expect(await r.stub.releaseExport({ exportId: id })).toMatchObject({
+      ok: true,
+      hold: { state: "released", assetsHeld: false },
+    });
+    for (const write of Object.values(writes)) expect(created((await write()).status)).toBe(true);
+    expect((await json(api("PUT", `${r.path}/pulls/1/merge`, owner.token, {}))).status).toBe(200);
+    expect((await pushBranch("after")).report).toContain("ok refs/heads/after\n");
+  });
+
+  it("are taken again once the export is sealed", async () => {
+    const id = exportId();
+    await begun(id);
+    expect((await r.stub.sealExport({ exportId: id })).ok).toBe(true);
+    expect((await writes.issue()).status).toBe(201);
+    expect((await writes.label()).status).toBe(201);
+  });
+
+  it("are taken again once the fence's bound has passed, with no alarm", async () => {
+    const hold = await begun();
+    expect(refused(await writes.issue())).toEqual(EXPORTING);
+    clockAt(hold.fencedUntil);
+    expect((await writes.issue()).status).toBe(201);
+    expect((await writes.comment()).status).toBe(201);
+  });
+
+  it("refuses a push accepted before the fence at its commit", async () => {
+    const hold = holdAfterRunPush();
+    const reply = postPush(
+      push,
+      pushBody([{ old: ZERO, new: fx.c2, ref: "refs/heads/late" }], { pack: fx.packC2 }),
+      {
+        vars: { GIT_PUSH_INDEX_BUDGET_MS: "0", GIT_PUSH_POLL_MS: "20", GIT_PUSH_MAX_POLL_MS: "20" },
+        bindings: { REPO: hold.REPO },
+      },
+    );
+    await hold.accepted();
+    try {
+      await begun();
+    } finally {
+      hold.resume();
+    }
+    const { report } = await reply;
+    expect(
+      report.some((line) => line.startsWith("ng refs/heads/late") && line.includes("exported")),
+    ).toBe(true);
+    expect(await refs()).not.toContain("refs/heads/late");
+  });
+
+  it("refuses a ref change made past the write paths' checks, in its commit", async () => {
+    await begun();
+    const moved = inRepo(r.stub, ({ git }) => {
+      const main = git.refStore.readRefsSync().refs.get("refs/heads/main");
+      return git.refStore.commitSync({
+        addPacks: [],
+        removePacks: [],
+        refUpdates: [{ name: "refs/heads/sideways", oldOid: null, newOid: main ?? null }],
+        expectedVersion: git.refStore.state().version,
+      });
+    });
+    await expect(moved).rejects.toThrow("exported");
+    expect(await refs()).not.toContain("refs/heads/sideways");
+    // Maintenance commits packs and moves no ref: it goes on under the fence.
+    const maintained = await inRepo(r.stub, ({ git }) =>
+      git.refStore.commitSync({
+        addPacks: [],
+        removePacks: [],
+        refUpdates: [],
+        expectedVersion: git.refStore.state().version,
+      }),
+    );
+    expect(maintained.ok).toBe(true);
+  });
+
+  it("does not keep a keyed request's refusal as its answer", async () => {
+    const id = exportId();
+    await begun(id);
+    const key = crypto.randomUUID();
+    const body = { title: "Kept for later" };
+    const first = await withKey("POST", `${r.path}/issues`, owner.token, key, body);
+    expect(first.status).toBe(409);
+    await r.stub.releaseExport({ exportId: id });
+    const again = await withKey("POST", `${r.path}/issues`, owner.token, key, body);
+    expect(again.status).toBe(201);
+  });
+});
+
+describe("renewing", () => {
+  it("extends the bounds, never past an export's lifetime", async () => {
+    const id = exportId();
+    const hold = await begun(id, MINUTE, MINUTE);
+    stopClockAt(hold.createdAt + 30 * 1000);
+    const renewed = await r.stub.renewExport({
+      exportId: id,
+      fenceMs: 2 * MINUTE,
+      assetHoldMs: 10 * MINUTE,
+    });
+    expect(renewed).toMatchObject({ ok: true });
+    if (!renewed.ok) return;
+    expect(renewed.hold.fencedUntil).toBe(hold.createdAt + 30 * 1000 + 2 * MINUTE);
+    expect(renewed.hold.assetsUntil).toBe(hold.createdAt + 30 * 1000 + 10 * MINUTE);
+    // Kept, never shortened.
+    const kept = await r.stub.renewExport({ exportId: id, fenceMs: 1 });
+    expect(kept).toMatchObject({ ok: true, hold: { fencedUntil: renewed.hold.fencedUntil } });
+    // Renewed up to its lifetime, and no further.
+    let until = renewed.hold.fencedUntil;
+    while (until < hold.createdAt + EXPORT_HOLD_POLICY.fenceLifetimeMs) {
+      clockAt(until - 1000);
+      const next = await r.stub.renewExport({
+        exportId: id,
+        fenceMs: EXPORT_HOLD_POLICY.fenceMaxMs,
+      });
+      if (!next.ok) throw new Error(JSON.stringify(next));
+      until = next.hold.fencedUntil;
+    }
+    expect(until).toBe(hold.createdAt + EXPORT_HOLD_POLICY.fenceLifetimeMs);
+  });
+
+  it("is refused once the export is sealed, released, cancelled or its fence lapsed", async () => {
+    const sealed = exportId();
+    await begun(sealed);
+    await r.stub.sealExport({ exportId: sealed });
+    expect(await r.stub.renewExport({ exportId: sealed, fenceMs: MINUTE })).toMatchObject({
+      ok: false,
+      code: "sealed",
+    });
+
+    const released = exportId();
+    await begun(released);
+    await r.stub.releaseExport({ exportId: released });
+    expect(await r.stub.renewExport({ exportId: released, fenceMs: MINUTE })).toMatchObject({
+      ok: false,
+      code: "released",
+    });
+
+    const lapsed = exportId();
+    const hold = await begun(lapsed);
+    clockAt(hold.fencedUntil);
+    expect(await r.stub.renewExport({ exportId: lapsed, fenceMs: MINUTE })).toMatchObject({
+      ok: false,
+      code: "lapsed",
+    });
+
+    const cancelled = exportId();
+    await begun(cancelled);
+    await r.stub.prepareDeletion(null, 1_000);
+    expect(await r.stub.renewExport({ exportId: cancelled, fenceMs: MINUTE })).toMatchObject({
+      ok: false,
+      code: "cancelled",
+    });
+    expect(await r.stub.renewExport({ exportId: exportId(), fenceMs: MINUTE })).toEqual({
+      ok: false,
+      code: "not_found",
+    });
+  });
+});
+
+describe("sealing and releasing", () => {
+  it("seals once, ends the fence and keeps the asset hold until the release", async () => {
+    const id = exportId();
+    await begun(id);
+    const sealed = await r.stub.sealExport({ exportId: id });
+    expect(sealed).toMatchObject({ ok: true, hold: { state: "sealed", assetsHeld: true } });
+    expect(await r.stub.sealExport({ exportId: id })).toEqual(sealed);
+    const released = await r.stub.releaseExport({ exportId: id });
+    expect(released).toMatchObject({ ok: true, hold: { state: "sealed", assetsHeld: false } });
+    expect(await r.stub.releaseExport({ exportId: id })).toEqual(released);
+  });
+
+  it("leaves a sealed export sealed through a later deletion", async () => {
+    const id = exportId();
+    await begun(id);
+    await r.stub.sealExport({ exportId: id });
+    await r.stub.prepareDeletion(null, 1_000);
+    expect(await r.stub.exportHold({ exportId: id })).toMatchObject({
+      state: "sealed",
+      cancelledAt: null,
+    });
+    expect(await r.stub.sealExport({ exportId: id })).toMatchObject({ ok: true });
+  });
+
+  it("answers cancelled for an export the deletion found unsealed, which is released all the same", async () => {
+    const id = exportId();
+    await begun(id);
+    await r.stub.prepareDeletion(null, 1_000);
+    expect(await r.stub.sealExport({ exportId: id })).toMatchObject({
+      ok: false,
+      code: "cancelled",
+      hold: { state: "cancelled", assetsHeld: false },
+    });
+    expect(await r.stub.releaseExport({ exportId: id })).toMatchObject({
+      ok: true,
+      hold: { state: "cancelled" },
+    });
+  });
+
+  it("is refused once the fence lapsed or the export was released, and for no such export", async () => {
+    const lapsed = exportId();
+    const hold = await begun(lapsed);
+    clockAt(hold.fencedUntil);
+    expect(await r.stub.sealExport({ exportId: lapsed })).toMatchObject({
+      ok: false,
+      code: "lapsed",
+    });
+    const released = exportId();
+    await begun(released);
+    await r.stub.releaseExport({ exportId: released });
+    expect(await r.stub.sealExport({ exportId: released })).toMatchObject({
+      ok: false,
+      code: "released",
+    });
+    expect(await r.stub.sealExport({ exportId: exportId() })).toEqual({
+      ok: false,
+      code: "not_found",
+    });
+    expect(await r.stub.exportHold({ exportId: exportId() })).toBeNull();
+  });
+});
+
+describe("transfers and restores", () => {
+  it("refuses a transfer's freeze under the fence, and a later freeze and call-off leave a sealed export as it was", async () => {
+    const id = exportId();
+    await begun(id);
+    const other = await user();
+    const transfer = {
+      transferId: uniqueId("trf"),
+      from: owner.principalId,
+      to: other.principalId,
+    };
+    expect(await r.stub.freezeForTransfer(transfer)).toEqual({
+      ok: false,
+      code: "repo_exporting",
+    });
+    expect(await r.stub.exportHold({ exportId: id })).toMatchObject({ state: "fenced" });
+    await r.stub.sealExport({ exportId: id });
+    expect(await r.stub.freezeForTransfer(transfer)).toEqual({ ok: true });
+    await r.stub.unfreezeTransfer(transfer.transferId);
+    expect(await r.stub.exportHold({ exportId: id })).toMatchObject({
+      state: "sealed",
+      assetsHeld: true,
+    });
+  });
+
+  it("cancels an unsealed export on a restore, keeps a sealed one, and leaves no fence", async () => {
+    const sealed = exportId();
+    await begun(sealed);
+    await r.stub.sealExport({ exportId: sealed });
+    const open = exportId();
+    await begun(open);
+    await allocateEpoch(env.DIRECTORY, r.id);
+    await runInDurableObject(r.stub, (_: RepoDO, state) => state.abort("restore")).catch(() => {});
+    r.stub = env.REPO.getByName(r.id);
+    expect(await r.stub.exportHold({ exportId: open })).toMatchObject({
+      state: "cancelled",
+      assetsHeld: false,
+    });
+    expect(await r.stub.exportHold({ exportId: sealed })).toMatchObject({
+      state: "sealed",
+      assetsHeld: true,
+    });
+    expect((await writes.issue()).status).toBe(201);
+    expect(await r.stub.sealExport({ exportId: open })).toMatchObject({
+      ok: false,
+      code: "cancelled",
+    });
+  });
+});

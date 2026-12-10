@@ -545,8 +545,9 @@ export class RepoReleaseAssets {
     const decided = this.#decide(lock, sending, input.decision, caller);
     await hooks.step?.("decided");
     if (decided === "not_ours") return this.#completing(row.upload_id);
-    // A transfer isn't a refusal of the upload: its bytes travel in the total, and it commits after.
-    if (decided?.code === "release_asset_transferring") return decided;
+    // A transfer or an export isn't a refusal of the upload: it commits after.
+    if (decided?.code === "release_asset_transferring" || decided?.code === "repo_exporting")
+      return decided;
     if (decided) return this.#refuse(lock, row, decided);
     return { ok: true, view: this.#view(this.#row(row.upload_id) as UploadRow) };
   }

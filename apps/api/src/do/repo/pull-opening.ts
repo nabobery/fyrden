@@ -24,6 +24,8 @@ import type { WriteContext } from "./write-context.js";
  * its commit, and tried again when the refs moved meanwhile.
  */
 
+type RefusalCode = "repo_not_found" | "repo_transferring" | "repo_exporting";
+
 export type PullOpened =
   | { ok: true; record: PullView }
   | {
@@ -31,6 +33,7 @@ export type PullOpened =
       code:
         | "repo_not_found"
         | "repo_transferring"
+        | "repo_exporting"
         | "access_lost"
         | "base_not_found"
         | "head_not_found"
@@ -49,6 +52,7 @@ export type ForkPullOpened =
       code:
         | "repo_not_found"
         | "repo_transferring"
+        | "repo_exporting"
         | "access_lost"
         | "base_not_found"
         | "head_not_found"
@@ -95,7 +99,7 @@ export class PullOpening {
     const mentioned = await feed.prepare([input.body]);
     for (let attempt = 0; attempt < 3; attempt++) {
       const refused = this.deps.writeRefusal();
-      if (refused) return { ok: false as const, code: refused.code as "repo_not_found" };
+      if (refused) return { ok: false as const, code: refused.code as RefusalCode };
       if (authority.roleNow(actor.principal, ceilings) === null)
         return { ok: false as const, code: "access_lost" as const };
       const { version } = git.refStore.state();
@@ -152,7 +156,7 @@ export class PullOpening {
     });
     // What can be refused without importing anything is refused first.
     const refusedEarly = this.deps.writeRefusal();
-    if (refusedEarly) return { ok: false as const, code: refusedEarly.code as "repo_not_found" };
+    if (refusedEarly) return { ok: false as const, code: refusedEarly.code as RefusalCode };
     if (authority.roleNow(actor.principal, ceilings) === null)
       return { ok: false as const, code: "access_lost" as const };
     if (!pulls.branchTip(input.baseRef))
@@ -181,7 +185,7 @@ export class PullOpening {
           return { ok: false as const, code: "head_not_found" as const };
         for (let attempt = 0; attempt < 3; attempt++) {
           const refused = this.deps.writeRefusal();
-          if (refused) return { ok: false as const, code: refused.code as "repo_not_found" };
+          if (refused) return { ok: false as const, code: refused.code as RefusalCode };
           if (authority.roleNow(actor.principal, ceilings) === null)
             return { ok: false as const, code: "access_lost" as const };
           const { version } = git.refStore.state();
