@@ -60,7 +60,7 @@ const DAY = 86_400_000;
  * refused. Raised whenever its prices change (3: an owner's table lost two indexes,
  * and an owner's release shortens its receipt's life; 4: an opening's lookup of the turn its feed
  * holds reads its newest few turns, whatever ran before them, and maintenance and recovery are
- * priced from their real grants' and quarantines' D1; 5: a mark reads its mention's throttle), so a
+ * priced from their real grants' and quarantines' D1; 5: a mark reads its push window), so a
  * funding in flight across a deploy never pays old prices for new work.
  */
 export const LIVE_MANIFEST_REVISION = 5;

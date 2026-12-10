@@ -4540,6 +4540,12 @@ describe("live work's rows in a feed's object", () => {
   });
 
   it("is within each unit's observed rows", async () => {
+    // After a UTC noon on both clocks, where a mark reads the most (a block granted then may run on
+    // the next day too).
+    const at = Math.floor(Date.now() / DAY) * DAY + 18 * HOUR;
+    vi.useFakeTimers({ toFake: ["Date"], now: at });
+    const unpin = await pinLedgerClock(at);
+    onTestFinished(unpin);
     const owner = await user();
     const repo = await repoWithIssue(owner);
     // A ticket stored, pruning a full page of expired tickets as it is.
