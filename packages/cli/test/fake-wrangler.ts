@@ -5,9 +5,10 @@ import type { RunResult, WranglerRunner } from "../src/wrangler.ts";
 
 /**
  * An in-memory Cloudflare account that answers the wrangler commands the CLI
- * uses, including wrangler's refusal to deploy a Worker whose required secret
+ * uses. The following external refusal codes and wording are unverified;
+ * the fake does not verify a live account. This includes a Worker whose required secret
  * is not set (secrets.required in wrangler.jsonc), Cloudflare's refusal to
- * delete a Worker that still consumes a queue (code 10064, seen live) and R2's
+ * delete a Worker that still consumes a queue (code 10064) and R2's
  * refusal to delete a bucket that holds objects or incomplete multipart
  * uploads (code 10008).
  *
@@ -52,7 +53,7 @@ export function fakeWrangler() {
     consumers: new Map<string, Set<string>>(),
     /**
      * KV namespace id to title. Keyed by id so a test can give two namespaces
-     * one title, which `kv namespace create` itself refuses (code 10014).
+     * one title, which `kv namespace create` is assumed to refuse (code 10014, unverified).
      */
     kv: new Map<string, string>(),
     secrets: new Map<string, string>(),

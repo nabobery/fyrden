@@ -168,7 +168,7 @@ describe("repository secrets", () => {
   });
 
   it("takes a 48 KiB value with line breaks, and refuses one byte more on the page", async () => {
-    const value = "ab\n".repeat(16_384); // 49,152 bytes as "\n", 65,536 as the browser's CRLF
+    const value = "ab\n".repeat(16_384); // 49,152 bytes as "\n", 65,536 as CRLF (browser normalization unverified)
     await visit(page, `${settings()}/secrets/actions/new`);
     await page.getByLabel("Name").fill("BIG");
     await setValue(page, "Value", value);

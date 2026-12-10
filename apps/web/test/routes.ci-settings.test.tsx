@@ -496,7 +496,7 @@ describe("pages", () => {
       scope: { kind: "repository", owner: "ada", repo: "demo" },
       secret: null,
     });
-    // HTML attribute names ignore case (React writes spellCheck, autoComplete, …).
+    // HTML attribute names ignore ASCII case (verified: https://html.spec.whatwg.org/multipage/syntax.html#attributes-2).
     const textarea = (html.match(/<textarea[^>]*>/)?.[0] ?? "").toLowerCase();
     expect(textarea).toContain('spellcheck="false"');
     expect(textarea).toContain('autocomplete="off"');

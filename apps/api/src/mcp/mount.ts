@@ -517,9 +517,10 @@ const WORKERS_DEV = /^fyrden-(?:api|web)\.([a-z0-9-]+)\.workers\.dev$/;
  * deployment's custom domains), or this deployment's own Workers on
  * workers.dev: the same account subdomain as the request's host. That host
  * is trustworthy only there, because Cloudflare routes a workers.dev name
- * to its own account's Worker alone; elsewhere a DNS-rebinding page names
- * itself in both `Host` and `Origin` (the MCP spec asks servers to check
- * `Origin`).
+ * to its own account's Worker alone (account isolation unverified). Elsewhere
+ * a DNS-rebinding page names itself in both `Host` and `Origin`. The MCP
+ * Origin check is verified:
+ * https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http.
  */
 export function mcpOriginAllowed(
   env: object,

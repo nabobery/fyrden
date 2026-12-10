@@ -180,7 +180,7 @@ const FAILED_REFRESH = ["evaluation_failed", "retries_exhausted"] as const;
  * under way, closes it as `variables_refused`. Proposed.
  */
 export const MAX_VARIABLES_REFUSALS = 5;
-/** A pass whose `on:` cannot be read matches these, so its author sees the error (as GitHub does). */
+/** A pass whose `on:` cannot be read matches these, so its author sees the error (GitHub comparison unverified). */
 const UNREADABLE_TRIGGERS: readonly Trigger[] = [
   { event: "push", at: { line: 0, column: 0 } },
   { event: "pull_request", at: { line: 0, column: 0 } },
@@ -608,7 +608,8 @@ export class CiTriggers {
     const tooManyTags = tags.size > MAX_PUSH_TAGS || earlier.some((e) => e.key === noTags);
     if (tooManyTags && !earlier.some((e) => e.key === noTags)) {
       takeBack((ref) => ref.startsWith(TAG));
-      // Remembered for the push's later tags; GitHub creates no event for them (silently).
+      // Remembered for later tags; GitHub's three-tag rule is verified at
+      // https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#push.
       this.#insert(noTags, "push", actor.principal, { tags: tags.size }, now, {
         outcome: "too_many_tags",
       });
@@ -913,9 +914,11 @@ export class CiTriggers {
 
   /**
    * A `workflow_dispatch` (by API): the workflow file `input.file` at
-   * `input.ref`, which must also be on the default branch (GitHub runs a
-   * dispatch only for such a file; the version at the ref runs), with its
-   * inputs checked. Every read and check comes first; then one transaction
+   * `input.ref`, which must also be on the default branch. GitHub's file
+   * requirement is verified:
+   * https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_dispatch.
+   * Running the version at the ref is an unverified GitHub comparison. Its
+   * inputs are checked. Every read and check comes first; then one transaction
    * records the event under `input.key` and allocates its run with its
    * spec, and the run is started inline (the job retries it after any
    * failure, so the answer names the run once it is recorded). The same

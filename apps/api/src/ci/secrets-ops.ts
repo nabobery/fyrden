@@ -121,7 +121,7 @@ export const variableOut = (
   updated_at: iso(v.updatedAt),
 });
 
-/** An organization entry as GitHub answers it: with its visibility and, for `selected`, where its list is. */
+/** An organization entry with visibility and a selected-repository list URL; GitHub shape comparison unverified. */
 function orgEntryOut<T extends object>(
   ctx: OpContext,
   org: Account,

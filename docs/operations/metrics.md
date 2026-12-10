@@ -49,7 +49,7 @@ against the platform's 250.
 ### Points a day on Free
 
 Workers Free includes 100,000 Analytics Engine points written a day
-([pricing](https://developers.cloudflare.com/analytics/analytics-engine/pricing/)).
+(verified: [pricing](https://developers.cloudflare.com/analytics/analytics-engine/pricing/), read 2026-12-10).
 In the local runtime (`apps/api/test/metrics.points-per-request.test.ts`,
 which asserts the upper bounds), counting the Worker's and the repository
 object's points for a repository created through the API:

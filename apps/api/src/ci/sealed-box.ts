@@ -55,7 +55,7 @@ export async function openSealedBox(
   try {
     const ephemeral = sealed.slice(0, 32);
     const shared = await x25519(recipient.privateKey, ephemeral);
-    // A low-order ephemeral key gives an all-zero shared secret, which anyone can compute.
+    // A low-order key can give an all-zero secret (verified: https://www.rfc-editor.org/rfc/rfc7748#section-6.1).
     if (shared.every((b) => b === 0)) return undefined;
     const key = beforenm(shared);
     const nonceInput = new Uint8Array(64);

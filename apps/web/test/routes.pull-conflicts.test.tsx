@@ -1,6 +1,6 @@
 // Resolving a pull request's conflicts in the browser: conflict regions read
 // from git's markers (the head's side first), a side kept, each file's line
-// breaks restored after the browser sends them all as CRLF, the snapshot
+// breaks restored after browser CRLF normalization (unverified), the snapshot
 // sent back, files that cannot be edited here explained, and hostile paths
 // and branch names shown as text.
 
@@ -570,7 +570,7 @@ describe("the conflicts page's state", () => {
 });
 
 describe("the conflicts form as a browser sends it", () => {
-  /** A multipart form as a browser builds it: every line break of a textarea as CRLF. */
+  /** Unverified browser normalization assumption: textarea newlines become CRLF in this multipart fixture. */
   function multipart(fields: Record<string, string>): Request {
     const data = new FormData();
     for (const [name, value] of Object.entries(fields))

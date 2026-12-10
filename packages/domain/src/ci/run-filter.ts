@@ -14,7 +14,7 @@ const DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const TIME = /^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?(Z|[+-]\d{2}:\d{2})$/;
 const DAY = 86_400_000;
 const SECOND = 1_000;
-/** The offset farthest from UTC in use, +14:00. */
+/** Unverified geographic maximum in use, +14:00; this is also the parser's accepted offset bound. */
 const MAX_OFFSET_MINUTES = 14 * 60;
 
 function instant(text: string): { readonly from: number; readonly until: number } | undefined {
@@ -41,7 +41,8 @@ function utcDay(text: string): number | undefined {
   const [year, month, day] = [Number(match[1]), Number(match[2]), Number(match[3])];
   const time = Date.UTC(year, month - 1, day);
   const back = new Date(time);
-  // A day the month does not have rolls over, and a year before 100 is not itself.
+  // Calendar overflow and years 0..99 mapping to 1900..1999 are verified:
+  // https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-date.utc.
   return back.getUTCFullYear() === year &&
     back.getUTCMonth() === month - 1 &&
     back.getUTCDate() === day

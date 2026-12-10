@@ -58,7 +58,7 @@ export const formatError = (
   error: path === undefined ? { code, message } : { code, message, path },
 });
 
-/** The bytes of `text` as UTF-8, a lone surrogate counted as U+FFFD's three; without encoding it. */
+/** UTF-8 length, with lone surrogates replaced by U+FFFD (verified: https://encoding.spec.whatwg.org/#interface-textencoder). */
 export function utf8Length(text: string): number {
   let bytes = 0;
   for (let i = 0; i < text.length; i++) {

@@ -28,11 +28,11 @@ export interface DestroyResult {
   complete: boolean;
 }
 
-// Wrangler's wording for a resource that is not there: R2 10006, Workers 10007,
+// Unverified Wrangler error wording: R2 10006, Workers 10007,
 // KV 10013, Queues 11000, D1 "Couldn't find", a missing queue consumer.
 const MISSING =
   /does not exist|not found|couldn't find|no worker consumer|code: (10006|10007|10013|11000)\b/i;
-// R2's BucketNotEmpty (developers.cloudflare.com/r2/api/error-codes/).
+// R2 BucketNotEmpty; the Wrangler numeric-code mapping is unverified.
 const BUCKET_NOT_EMPTY = /code: 10008\b|not empty/i;
 
 /**
@@ -98,8 +98,8 @@ function emptyBucketHelp(bucket: string, uploads: string): string[] {
 /**
  * `fyrden destroy`: deletes what `fyrden deploy` created, by the names in the
  * committed configs. A dry run unless `confirmed`. The order is one Cloudflare
- * accepts: a Worker that consumes a queue cannot be deleted (error 10064, seen
- * live), so queue consumers go first, then fyrden-web, fyrden-api, the queues,
+ * accepts: a Worker consuming a queue cannot be deleted (error 10064,
+ * unverified), so consumers go first, then fyrden-web, fyrden-api, the queues,
  * the R2 buckets, D1 and KV. Missing resources are skipped, so a second run
  * deletes nothing. Any unexpected failure stops the run before later steps.
  */

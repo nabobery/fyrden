@@ -1,5 +1,7 @@
 /*
- * Standard Webhooks signatures (https://www.standardwebhooks.com/), as
+ * Standard Webhooks signature format verified:
+ * https://github.com/standard-webhooks/standard-webhooks/blob/main/spec/standard-webhooks.md.
+ * Resend header mapping verified: https://resend.com/docs/webhooks/verify-webhooks-requests. As
  * Resend signs its webhooks: headers `svix-id`, `svix-timestamp` (Unix
  * seconds) and `svix-signature` (space-separated `v1,<base64>` entries,
  * several while a secret rotates), each an HMAC-SHA256 of

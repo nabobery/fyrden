@@ -24,7 +24,7 @@ const READ_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
  * Reads a token from `Authorization: Bearer <token>`, `Authorization: DPoP
  * <token>` (a DPoP-bound token, RFC 9449) or from the password slot of
  * Basic auth (what git clients send). `Authorization: token <token>`, what
- * stock `gh` sends and GitHub takes, is a bearer token by another name.
+ * stock `gh` is assumed to send and GitHub to accept (unverified), is treated as a bearer token.
  */
 export function extractCredential(
   header: string | undefined,

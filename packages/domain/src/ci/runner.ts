@@ -323,11 +323,9 @@ function reachesBytes(rows: readonly { readonly content: string }[], limit: numb
 }
 
 /**
- * Whether an error message would make the runner stop for good: it treats
- * any error whose message ends in "unregistered runner" as its registration
- * being rejected. Broader than the runner's own test (any case, trailing
- * whitespace and punctuation ignored) so a message that merely looks like it
- * is caught too.
+ * Whether an error could make the runner stop for good: its handling of an
+ * "unregistered runner" suffix is unverified here. This predicate also
+ * ignores case, trailing whitespace and punctuation to catch lookalikes.
  */
 export function endsLikeUnregisteredRunner(message: string): boolean {
   let end = 0;

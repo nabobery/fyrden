@@ -79,7 +79,7 @@ describe("repository secrets", () => {
     const first = secretValue();
     const created = await putSecret(owner, path, "deploy_key", first);
     expect(created.status).toBe(201);
-    // GitHub's empty object: `gh secret set` decodes every answer but a 204's.
+    // Unverified gh behavior: `gh secret set` decodes every answer but a 204's.
     expect(await created.text()).toBe("{}");
     const second = secretValue();
     const updated = await putSecret(owner, path, "DEPLOY_KEY", second);
@@ -155,7 +155,7 @@ describe("repository secrets", () => {
       api("GET", `${path}/actions/secrets?per_page=1&page=2`, owner.token),
     );
     expect(page.body).toMatchObject({ total_count: 2, secrets: [{ name: "B_TOKEN" }] });
-    // Past 100, a page is 100, as on GitHub.
+    // Past 100, a page is 100; the GitHub comparison is unverified.
     expect(
       await json(api("GET", `${path}/actions/secrets?per_page=101`, owner.token)),
     ).toMatchObject({ status: 200, body: { total_count: 2 } });

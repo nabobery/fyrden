@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { FyrdenClient } from "../src/index.js";
 
-// A repository secret's PUT answers 201 with `{}` (as GitHub's, which `gh` decodes) when it
+// A repository secret's PUT answers 201 with `{}` (GitHub/gh comparison unverified) when it
 // creates and 204 with no body when it updates: the client gives null for both.
 describe("FyrdenClient, an operation answering 201 or 204 and nothing else", () => {
   it("gives null for each status", async () => {

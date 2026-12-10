@@ -20,8 +20,8 @@ const WORKER_NAMES = ["fyrden-api", "fyrden-web"];
  * The deployment's own hostnames, which an import must never fetch: a
  * request to them would loop back through the front door. They are the host
  * the request arrived on; on `workers.dev`, both Workers' hosts on the same
- * account subdomain; and any extra hosts in `FYRDEN_OWN_HOSTS` (comma
- * separated), such as custom domains routed to either Worker.
+ * account subdomain (external routing assumption unverified); and extra hosts
+ * in `FYRDEN_OWN_HOSTS` (comma separated), such as custom domains.
  */
 export function ownHostsOf(env: object, requestHost: string): string[] {
   const hosts = new Set<string>([requestHost.toLowerCase()]);

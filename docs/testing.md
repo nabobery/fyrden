@@ -214,7 +214,7 @@ automatically.
 
 ## Coverage and mutation testing
 
-Coverage is Istanbul (V8 coverage does not work inside workerd). `git-core` and
+Coverage is Istanbul. V8 coverage inside workerd is unverified here. `git-core` and
 `domain` have an 80% line floor.
 
 Stryker mutation testing runs one scope, a directory under `git-core/src/`, per

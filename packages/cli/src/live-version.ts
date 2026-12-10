@@ -12,7 +12,8 @@ export interface LiveVersion {
 }
 
 /**
- * Whether `error` is the pinned wrangler's answer for a `worker` with no deployment: a
+ * Unverified external error format, exercised by test/live-version.test.ts: whether
+ * `error` is the pinned wrangler's answer for a `worker` with no deployment: a
  * `UserError` "The Worker <name> has no deployments." (wrangler-dist/cli.js, deployments
  * status) that its logger prints to stderr as a coloured `✘ [ERROR] <message>` headline
  * (esbuild's formatter, colour on whatever NO_COLOR says). Only that line counts, so the

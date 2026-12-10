@@ -36,7 +36,8 @@ export function createApp() {
   app.use(obs);
 
   // Unhandled errors go through the redacting logger, never Hono's default
-  // console.error, and the client gets a generic problem document.
+  // console.error (verified: https://github.com/honojs/hono/blob/v4.13.23/src/hono-base.ts),
+  // and the client gets a generic problem document.
   app.onError((err, c) => {
     if (err instanceof HTTPException) return err.getResponse();
     const log = c.get("log") ?? createLogger({ requestId: c.get("requestId") });

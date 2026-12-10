@@ -159,10 +159,10 @@ const EVENTS_QUEUE = "fyrden-events";
 /** Internal calls an invocation makes without `--internal-calls` (Free's, measured). */
 const DEFAULT_INTERNAL_CALLS = 1_000;
 
-/** The subrequests a Paid invocation gets without `limits.subrequests` (platform default). */
+/** Paid subrequests without `limits.subrequests` (verified: https://developers.cloudflare.com/workers/platform/limits/). */
 const PAID_DEFAULT_SUBREQUESTS = 10_000;
 
-/** Config keys for features the Free plan does not have (Tail Workers are Paid and Enterprise only). */
+/** Paid-only Tail Workers (verified: https://developers.cloudflare.com/workers/observability/logs/tail-workers/). */
 const PAID_ONLY_KEYS = ["tail_consumers"] as const;
 
 const WEB_WORKER = "fyrden-web";
@@ -179,7 +179,7 @@ async function hasSqlFiles(dir: string): Promise<boolean> {
   return (await readdir(dir)).some((f) => f.endsWith(".sql"));
 }
 
-// Wrangler's answer for a Worker that has never been deployed.
+// Unverified Wrangler error wording for a Worker that has never been deployed.
 const WORKER_NOT_FOUND = /code: 10007|worker does not exist|not found/i;
 
 /**
@@ -271,7 +271,7 @@ export async function deploy(deps: DeployDeps): Promise<DeployResult> {
       ([name]) => !DEPLOY_SWITCHES.has(name),
     ),
   );
-  // Free holds about 10 sockets; a silently dead one holds its lease up to about two hours.
+  // Proposed cap; Free's ~10-socket capacity and a dead socket's two-hour lease are unverified assumptions.
   const liveSockets = deps.live?.sockets ?? (deps.live && deps.plan === "free" ? 15 : undefined);
   const deployConfig: Record<string, unknown> = {
     ...config,

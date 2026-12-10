@@ -111,7 +111,7 @@ export interface Forge {
  * `primary`, a test Worker's config, serves the port in front of the API
  * (which it must forward to) when a test needs calls no public route makes.
  * `vars` sets fyrden-api's variables (deployment switches), in a copy of
- * its configuration: `--var` reaches only the first Worker of several.
+ * its configuration: `--var` reaching only the first Worker of several is unverified.
  */
 export async function startForge(
   name: string,
@@ -448,7 +448,8 @@ export function mcpClient(origin: string, token: string, dpop?: DpopKey) {
     });
     const text = await res.text();
     expect(res.status, text).toBe(200);
-    // Streamable HTTP answers with JSON or a single SSE event.
+    // This helper reads the first SSE event. The verified transport also permits
+    // notifications before the response: https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http.
     const json = text.startsWith("{")
       ? text
       : (text

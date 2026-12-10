@@ -539,7 +539,8 @@ function varintSize(value: number): number {
  * to carry a first row of `rowBytes` encoded bytes: each scalar once with a
  * one-byte tag and its shortest varint, left out when 0 (proto3's default),
  * then the row's one-byte tag, shortest length and bytes. Any other framing
- * a reader takes as the same request (a field repeated, a varint padded) is
+ * our reader takes as the same request (a field repeated, a varint padded;
+ * acceptance by other protobuf readers is unverified) is
  * longer. The bound does not depend on how a runner frames its requests.
  */
 function shortestFirstRowRequest(taskId: number, index: number, rowBytes: number): number {

@@ -27,7 +27,7 @@ async function lintProbe(pkg: string, source: string): Promise<LintResult> {
     delete config.$schema;
     await writeFile(join(tree, "biome.json"), JSON.stringify(config));
     // Relative to the tree: override globs do not match absolute temp paths
-    // (macOS resolves /var to /private/var).
+    // (macOS /var resolving to /private/var is an unverified platform assumption).
     const file = join("packages", pkg, "src", "probe.ts");
     await mkdir(dirname(join(tree, file)), { recursive: true });
     await writeFile(join(tree, file), source);

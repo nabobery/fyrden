@@ -225,7 +225,8 @@ const ok = <T>(value: T): CiResult<T> => ({ ok: true, value });
 
 /**
  * The value bytes a sealed value's base64 text of `chars` characters, `pad` of them `=`, holds:
- * the decoded bytes less AES-GCM's 16-byte tag (unverified; the nonce is stored apart). Exact for
+ * the decoded bytes less AES-GCM's default 16-byte tag (verified:
+ * https://w3c.github.io/webcrypto/#aes-gcm-operations; the nonce is stored apart). Exact for
  * the padded base64 a write stores, and never less for other text.
  */
 const sealedBytes = (chars: number, pad: number) =>

@@ -192,7 +192,7 @@ export async function openSecretValue(
 export interface BoxKey extends BoxRecipient {
   /** `<generation>.<first 8 bytes of SHA-256 of the public key, hex>`. */
   readonly keyId: string;
-  /** The public key in base64, as GitHub serves it. */
+  /** The public key in base64; the GitHub format comparison is unverified. */
   readonly key: string;
 }
 

@@ -28,7 +28,7 @@ const MAX_FIELD_NUMBER = 2 ** 29 - 1;
 const utf8Decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const utf8Encoder = new TextEncoder();
 
-/** UTF-8 as protobuf's `string` requires: invalid bytes are a ProtoError. */
+/** Invalid UTF-8 is a ProtoError; the protobuf interoperability requirement is unverified. */
 export function decodeUtf8(bytes: Uint8Array): string {
   try {
     return utf8Decoder.decode(bytes);
