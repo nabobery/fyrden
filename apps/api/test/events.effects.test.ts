@@ -10,6 +10,7 @@ import {
   createIdFactory,
   type DomainEvent,
   type Envelope,
+  eventEnvelope,
   secureRandomBytes,
 } from "@fyrden/domain";
 import { describe, expect, it } from "vitest";
@@ -77,10 +78,7 @@ function pushEvent(repoId: string, seq: number, epochGen = 1, ownerGen = 1): Dom
   };
 }
 
-const envelope = (repoId: string, events: DomainEvent[]): Envelope => ({
-  sourceId: repoId,
-  events,
-});
+const envelope = (repoId: string, events: DomainEvent[]): Envelope => eventEnvelope(repoId, events);
 
 const idOf = (repoId: string, seq: number, epochGen = 1) =>
   `${repoId}:${epochGen}:${seq}:test_hook:hook_1`;

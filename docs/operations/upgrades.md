@@ -29,6 +29,32 @@ intermediate versions and use the latest version when it wakes"
 ([Cloudflare](https://developers.cloudflare.com/durable-objects/platform/known-issues/#code-updates)).
 `fyrden deploy` uses wrangler's default code update mode.
 
+## Event envelope format
+
+The events queue carries each repository's or account's domain events in
+envelopes, and each envelope names its format in `v`. Releases from this
+one on write format 1. They read format 1, and read an envelope that names
+no format as format 1: one written before formats were numbered, still
+queued or retried, sent by a Durable Object that has not taken the new
+code yet, or kept by the events dead-letter queue and replayed (it keeps a body for
+up to 14 days, `FAILED_POLICY.keepMs` in
+`apps/api/src/queues/events-dlq.ts`, Proposed). An envelope of any other
+format is refused before its events are validated or applied, and keeps
+none of the invocation's calls. The consumer retries it, and after its 10
+retries (`max_retries` of the `fyrden-events` consumer in
+`apps/api/wrangler.jsonc`, Proposed) the dead-letter queue keeps it as
+`malformed`, with a reason that includes `unsupported_format`: a
+repository's asks for its search repair, and none is replayed.
+
+A consumer from before envelopes named their format refuses one that names
+it. Rolling `fyrden-api` back past this change (in the dashboard, or with
+`wrangler rollback`) dead-letters every envelope that names its format and
+reaches the older consumer: those already queued or waiting for a retry,
+and those Durable Objects still running the newer code send meanwhile (up
+to 5 minutes, above). A repository's search projections come back from its
+repair, but the other effects of those events (webhooks, notifications,
+feeds) are not delivered, and an account's envelope cannot be replayed.
+
 ## `fyrden upgrade`
 
 Run it from the checkout of the release you are installing, with the same
@@ -174,8 +200,9 @@ sends with a stored answer. A cache that sends neither is not detected.
   an older report, `upgrade` cannot tell whether `--url` belongs to that
   account.
 - **Draining.** Events already queued by the release before are not waited
-  for. The event envelope carries no format version yet, so the drain check
-  that would need one does not exist.
+  for, and `upgrade` does not compare the [envelope formats](#event-envelope-format)
+  the two releases read and write. Every release so far reads what the one
+  before it writes, so nothing queued needs draining yet.
 - **A version that does not name itself.** An API from before `versionId`
   was added reports only its release, so when such a version answers,
   `upgrade` cannot tell whether a stale edge answered. That happens after a

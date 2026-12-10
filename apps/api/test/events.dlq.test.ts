@@ -4,7 +4,13 @@
 // be read is quarantined with why; a deleted repository's keeps only the record;
 // an envelope is dropped after its time, the record kept.
 import { env } from "cloudflare:workers";
-import { createIdFactory, type DomainEvent, secureRandomBytes } from "@fyrden/domain";
+import {
+  createIdFactory,
+  type DomainEvent,
+  ENVELOPE_FORMAT,
+  eventEnvelope,
+  secureRandomBytes,
+} from "@fyrden/domain";
 import { describe, expect, it, vi } from "vitest";
 import {
   consumeFailedEvents,
@@ -87,6 +93,55 @@ describe("the events dead-letter queue", () => {
       expires_at: 1_000 + FAILED_POLICY.keepMs,
     });
     expect(await repair(repoId)).toEqual({ dirty: 1, reason: "events_failed" });
+  });
+
+  it("reads an envelope of the format producers write as it reads one naming none", async () => {
+    const repoId = newId("rep");
+    const written = JSON.parse(JSON.stringify(eventEnvelope(repoId, [event(repoId, 3)])));
+    const dead = letter(written);
+    await deliver([dead]);
+    expect(await stored(dead.id)).toMatchObject({
+      source_id: repoId,
+      kind: "repository",
+      first_seq: 3,
+      envelope: JSON.stringify(written),
+      reason: null,
+    });
+  });
+
+  it("quarantines an envelope of a format it does not read, saying so, and asks for repair", async () => {
+    const repoId = newId("rep");
+    const unread = { v: ENVELOPE_FORMAT + 1, sourceId: repoId, events: [event(repoId, 4)] };
+    const dead = letter(unread);
+    await deliver([dead]);
+    expect(dead.ack).toHaveBeenCalledOnce();
+    expect(await stored(dead.id)).toMatchObject({
+      source_id: repoId,
+      kind: "malformed",
+      envelope: JSON.stringify(unread),
+      reason: "unsupported_format",
+    });
+    expect(await repair(repoId)).toEqual({ dirty: 1, reason: "events_failed" });
+  });
+
+  it("quarantines an envelope of a format it does not read even when it keeps no body", async () => {
+    const accountId = newId("org");
+    let nested: unknown = 0;
+    for (let i = 0; i < 20_000; i++) nested = { n: nested };
+    const dead = letter({
+      v: ENVELOPE_FORMAT + 1,
+      sourceId: accountId,
+      events: [event(accountId, 4)],
+      extra: nested,
+    });
+    await deliver([dead]);
+    expect(await stored(dead.id)).toMatchObject({
+      source_id: accountId,
+      kind: "malformed",
+      envelope: null,
+      first_seq: null,
+      reason: "envelope_too_deep, unsupported_format",
+    });
   });
 
   it("unwraps an envelope that was waiting for its repository to be listed", async () => {

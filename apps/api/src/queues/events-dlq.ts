@@ -1,5 +1,5 @@
 import { createLogger, type Metrics } from "@fyrden/adapters-cloudflare/obs";
-import { isId, MAX_ENVELOPE_EVENTS, safeParseEnvelope } from "@fyrden/domain";
+import { envelopeFormat, isId, MAX_ENVELOPE_EVENTS, safeParseEnvelope } from "@fyrden/domain";
 import { DEFAULT_ORG_SHARD, readModelFor } from "../events/read-model.js";
 import { repairStatement } from "../search/repairs.js";
 import { isWaiting } from "./events-consumer.js";
@@ -259,15 +259,16 @@ export function failedStatements(
     // larger to walk than its message, sparse arrays included. Kept by the source it names,
     // with what can be read of its events cheaply.
     const source = sourceOf(value);
+    const unread = envelopeFormat(value) === undefined;
     const kind: FailedKind =
-      source === null ? "malformed" : isId(source, "rep") ? "repository" : "account";
-    const events = cheapEvents(value);
+      source === null || unread ? "malformed" : isId(source, "rep") ? "repository" : "account";
+    const events = unread ? undefined : cheapEvents(value);
     const record = insert(db, {
       id,
       source,
       kind,
       raw: null,
-      reason: unkept,
+      reason: unread ? `${unkept}, unsupported_format` : unkept,
       now,
       expires,
       ...(events && {
@@ -296,7 +297,12 @@ export function failedStatements(
       kind: "malformed",
       raw,
       // What was wrong, by kind only: never text from the envelope (it outlives the envelope).
-      reason: [unkept, ...new Set(parsed.error.issues.map((issue) => issue.code))]
+      reason: [
+        unkept,
+        ...(envelopeFormat(value) === undefined
+          ? ["unsupported_format"]
+          : new Set(parsed.error.issues.map((issue) => issue.code))),
+      ]
         .filter((r) => r !== null)
         .join(", "),
       now,

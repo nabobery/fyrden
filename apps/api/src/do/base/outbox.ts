@@ -1,5 +1,11 @@
 import { createLogger, type Metrics } from "@fyrden/adapters-cloudflare/obs";
-import { type DomainEvent, type Envelope, type EventId, eventKey } from "@fyrden/domain";
+import {
+  type DomainEvent,
+  type Envelope,
+  type EventId,
+  eventEnvelope,
+  eventKey,
+} from "@fyrden/domain";
 
 /**
  * A Durable Object's transactional outbox. `append` runs inside the
@@ -203,7 +209,7 @@ export class Outbox {
         const events = this.#nextBatch(sourceId);
         if (events.length === 0) break;
         const last = (events.at(-1) as DomainEvent).id.sourceSeq;
-        await this.deps.send({ sourceId, events });
+        await this.deps.send(eventEnvelope(sourceId, events));
         this.deps.metrics?.count("queue.send", { queue: "events" });
         this.storage.transactionSync(() => {
           this.#exec("outbox.delete", "DELETE FROM outbox WHERE source_seq <= ?", last);
@@ -344,5 +350,5 @@ function byteLength(text: string): number {
 
 /** The bytes of an envelope around its events. */
 function envelopeOverhead(sourceId: string): number {
-  return byteLength(JSON.stringify({ sourceId, events: [] }));
+  return byteLength(JSON.stringify(eventEnvelope(sourceId, [])));
 }
