@@ -44,8 +44,8 @@ const reason = (req: JobRequirements, candidate: RunnerProvider) => {
 describe("what a candidate is dropped for", () => {
   it.each([
     ["does_not_provision", job(), { provisions: false }],
-    ["os", job({ os: "windows" }), {}],
-    ["arch", job({ arch: "arm64" }), {}],
+    ["os", job({ osOrAny: "windows" }), {}],
+    ["arch", job({ archOrAny: "arm64" }), {}],
     ["docker", job({ docker: true }), { docker: false, containerNetworking: "host" }],
     ["docker", job({ docker: true }), { docker: "unknown", containerNetworking: "host" }],
     ["docker", job({ jobNetwork: true }), { docker: "unknown", containerNetworking: "per_job" }],
@@ -95,7 +95,9 @@ describe("what a candidate is dropped for", () => {
   it("nothing: a job that runs to the lifetime, and any os or arch", () => {
     expect(chosen(job({ timeoutMs: HOUR }), [willing("p", { maxLifetimeMs: HOUR })])).toBe("p");
     expect(chosen(job({ timeoutMs: 9 * HOUR }), [willing("p", { maxLifetimeMs: null })])).toBe("p");
-    expect(chosen(job({ os: null, arch: null }), [willing("p", { os: [], arch: [] })])).toBe("p");
+    expect(
+      chosen(job({ osOrAny: null, archOrAny: null }), [willing("p", { os: [], arch: [] })]),
+    ).toBe("p");
   });
 
   it("each with its own reason, in the candidates' order", () => {
@@ -238,8 +240,8 @@ const ableCandidate = fc.record(aPrice).map(
 const aCandidate = fc.oneof(anyCandidate, ableCandidate);
 
 const aJob = fc.record({
-  os: fc.constantFrom(null, ...OS),
-  arch: fc.constantFrom(null, ...ARCH),
+  osOrAny: fc.constantFrom(null, ...OS),
+  archOrAny: fc.constantFrom(null, ...ARCH),
   docker: fc.boolean(),
   jobNetwork: fc.boolean(),
   timeoutMs: fc.integer({ min: 1, max: 3 }),
@@ -260,8 +262,8 @@ const providerOf = (c: Candidate, at: number): RunnerProvider => {
 
 function eligible(c: Candidate, req: JobRequirements): boolean {
   const wants: boolean[] = [c.provisions, c.knowsLabels];
-  if (req.os) wants.push(c.os.some((os) => os === req.os));
-  if (req.arch) wants.push(c.arch.some((arch) => arch === req.arch));
+  if (req.osOrAny) wants.push(c.os.some((os) => os === req.osOrAny));
+  if (req.archOrAny) wants.push(c.arch.some((arch) => arch === req.archOrAny));
   if (req.docker) wants.push(c.docker === true);
   if (req.jobNetwork) wants.push(c.docker === true, c.containerNetworking === "per_job");
   if (c.maxLifetimeMs) wants.push(c.expectedBootMs + req.timeoutMs <= c.maxLifetimeMs);

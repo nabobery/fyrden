@@ -4,7 +4,8 @@
 // resets. A log that closes drops its masks: at once when it completes, 10
 // minutes after the task ended when it ends incomplete, after which its rows
 // are refused.
-import { evictDurableObject, runDurableObjectAlarm } from "cloudflare:test";
+
+import { runDurableObjectAlarm } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { buildVariants } from "@fyrden/domain/ci";
 import { describe, expect, it } from "vitest";
@@ -17,6 +18,7 @@ import {
   encodeFetchTaskRequest,
   encodeUpdateLogRequest,
 } from "./helpers/runner-proto.js";
+import { reset, withTask } from "./helpers/runner-tasks.js";
 import {
   type Credentials,
   connectError,
@@ -52,17 +54,6 @@ import { logs } from "./setup/log-capture.js";
 const one = workflow(job("a"));
 const MIN = 60_000;
 const LATE_MS = 10 * MIN;
-
-async function withTask(source = one) {
-  const f = await orgRepo();
-  const runId = await started(f, source);
-  const runner = await registerRunner(f.org.login, f.owner);
-  const task = (await fetchTask(runner, 0)).task;
-  if (!task) throw new Error("no task");
-  const number = (await taskRow(task.id))?.task;
-  if (typeof number !== "number") throw new Error("the task was not recorded");
-  return { f, runId, runner, task, number, token: jobTokenOf(task), runtime: runtimeTokenOf(task) };
-}
 
 async function withTwoTasks() {
   const first = await withTask(workflow([job("a"), job("b")].join("\n")));
@@ -154,11 +145,6 @@ const logOf = (runId: string, task: number) =>
         ended_at: number | null;
       }>("SELECT ack_index, state, mask_carry, ended_at FROM ci_logs WHERE task = ?", task)[0],
   );
-
-async function reset(runId: string) {
-  await evictDurableObject(runStub(runId));
-  await at(runId, now(runId));
-}
 
 async function waitAtGate(held: ReturnType<typeof gate>, request: Promise<unknown>): Promise<void> {
   await Promise.race([

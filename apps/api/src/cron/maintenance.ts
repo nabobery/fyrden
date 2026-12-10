@@ -20,8 +20,8 @@ export const MAINTENANCE_OBJECT = "instance";
 /**
  * The five-minute maintenance: archives the directory's audit log, expires
  * repositories and settles abandoned generations (then advances deletions),
- * reaps idempotency keys, OAuth leftovers, the read model's expired writer
- * leases and failed envelopes kept their time, prunes CI's ledger, stamps
+ * reaps idempotency keys, OAuth leftovers, expired email records, the read
+ * model's expired writer leases and failed envelopes kept their time, prunes CI's ledger, stamps
  * ephemeral runners past their end revoked (so the index of runners that
  * may serve stays small), clears the access of revoked runners, checks the
  * record of organizations' members, and advances transfers;

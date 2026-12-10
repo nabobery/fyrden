@@ -29,8 +29,7 @@ const DAY = 24 * 60 * 60 * 1000;
 const RETENTION = 2 * DAY;
 const SOURCE = workflow(job("build"));
 
-/** The run's retention set to `RETENTION`, and its hooks; kept on the live instance. */
-const configure = (runId: string, hooks: Parameters<typeof inRun>[1] = () => {}) =>
+const setRetention = (runId: string, hooks: Parameters<typeof inRun>[1] = () => {}) =>
   inRun(runId, async (run) => {
     run.policy = { ...run.policy, retentionMs: RETENTION };
     await hooks(run);
@@ -39,7 +38,7 @@ const configure = (runId: string, hooks: Parameters<typeof inRun>[1] = () => {})
 async function completedRun(f?: Fixture) {
   const fixture = f ?? (await repoWithCommit());
   const runId = await started(fixture, SOURCE);
-  await configure(runId);
+  await setRetention(runId);
   await finish(runId, "build");
   return { f: fixture, runId };
 }
@@ -62,7 +61,7 @@ const state = (runId: string) =>
 
 async function runAt(runId: string, t: number) {
   await at(runId, t);
-  await configure(runId);
+  await setRetention(runId);
   await drain(runId);
 }
 
@@ -94,7 +93,7 @@ describe("retiring an expired run", () => {
   it("retries a failed forget at the sweep's interval, the run intact, then retires it", async () => {
     const { f, runId } = await completedRun();
     await at(runId, T0 + RETENTION);
-    await configure(runId, (run) => {
+    await setRetention(runId, (run) => {
       run.hooks.beforeRepoCall = (op) => {
         if (op === "forgetRun") throw new Error("the repository could not be reached");
       };
@@ -111,7 +110,7 @@ describe("retiring an expired run", () => {
     }));
     expect(retry.next).toEqual({ next_run_at: T0 + RETENTION + retry.sweep, attempts: 0 });
     expect(await runStub(runId).get()).toBeUndefined();
-    await configure(runId, (run) => {
+    await setRetention(runId, (run) => {
       delete run.hooks.beforeRepoCall;
     });
     await runAt(runId, T0 + RETENTION + retry.sweep);
@@ -122,7 +121,7 @@ describe("retiring an expired run", () => {
   it("retires a run forgotten before a reset, even once its retention is raised", async () => {
     const { f, runId } = await completedRun();
     await at(runId, T0 + RETENTION);
-    await configure(runId, (run) => {
+    await setRetention(runId, (run) => {
       run.hooks.afterRepoCall = (op) => {
         if (op === "forgetRun") throw new Error("reset");
       };
@@ -153,11 +152,11 @@ describe("retiring an expired run", () => {
       f,
       `name: ci\non: push\nconcurrency: deploy\njobs:\n${job("build")}`,
     );
-    await configure(runId);
+    await setRetention(runId);
     await finish(runId, "build");
     const calls: string[] = [];
     await at(runId, T0 + RETENTION);
-    await configure(runId, (run) => {
+    await setRetention(runId, (run) => {
       run.hooks.beforeRepoCall = (op) => {
         calls.push(op);
         if (op === "forgetRun") throw new Error("the repository could not be reached");
@@ -189,7 +188,7 @@ describe("retiring an expired run", () => {
       f,
       `name: ci\non: push\nconcurrency: deploy\njobs:\n${job("build")}`,
     );
-    await configure(runId);
+    await setRetention(runId);
     await finish(runId, "build");
     const calls: string[] = [];
     await inRun(runId, async (run) => {
@@ -212,7 +211,7 @@ describe("retiring an expired run", () => {
   it("retries a failing erasure past the job's attempt limit, then erases", async () => {
     const { f, runId } = await completedRun();
     await at(runId, T0 + RETENTION);
-    await configure(runId, (run) => {
+    await setRetention(runId, (run) => {
       (run as unknown as { erase: () => Promise<boolean> }).erase = async () => {
         throw new Error("storage unavailable");
       };
@@ -234,7 +233,7 @@ describe("retiring an expired run", () => {
       ),
     ).toEqual([{ state: "queued", attempts: 0 }]);
     expect(await recorded(f, runId)).toBe(false);
-    await configure(runId, (run) => {
+    await setRetention(runId, (run) => {
       delete (run as unknown as { erase?: unknown }).erase;
     });
     await runAt(runId, T0 + RETENTION + 12 * sweep);
@@ -458,7 +457,7 @@ describe("retiring an expired run", () => {
   it("erases the run as gone when its repository answers it deleted", async () => {
     const { runId } = await completedRun();
     await at(runId, T0 + RETENTION);
-    await configure(runId, (run) => {
+    await setRetention(runId, (run) => {
       run.hooks.beforeRepoCall = (op) => {
         if (op === "forgetRun") throw new Error("repo_not_found: deleted");
       };
@@ -475,12 +474,12 @@ describe("a trigger's start retried for a retiring run", () => {
     const owner = { owner: await ownerOf(f.repo.id) };
     await at(spec.runId, T0);
     expect((await startRun(env, spec, owner)).ok).toBe(true);
-    await configure(spec.runId);
+    await setRetention(spec.runId);
     await drain(spec.runId);
     await finish(spec.runId, "build");
     // Expired, not yet retired, and still recorded: the start is retried.
     await at(spec.runId, T0 + RETENTION);
-    await configure(spec.runId);
+    await setRetention(spec.runId);
     expect(await recorded(f, spec.runId)).toBe(true);
     const again: StartRunAnswer = await startRun(env, spec, owner);
     expect(again).toEqual({ ok: false, code: "run_erased" });

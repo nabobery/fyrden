@@ -9,8 +9,8 @@ const MINUTE = 60_000;
 
 export const job = (more: Partial<JobRequirements> = {}): JobRequirements => ({
   labels: ["ubuntu-latest"],
-  os: "linux",
-  arch: "amd64",
+  osOrAny: "linux",
+  archOrAny: "amd64",
   docker: false,
   jobNetwork: false,
   timeoutMs: 60 * MINUTE,
@@ -26,8 +26,8 @@ export function fakeUnderTest(options: FakeProviderOptions = {}): ProviderUnderT
     unsupported: [
       job({ labels: ["windows-latest"] }),
       job({ labels: [] }),
-      job({ os: "windows" }),
-      job({ arch: "arm64" }),
+      job({ osOrAny: "windows" }),
+      job({ archOrAny: "arm64" }),
       job({ timeoutMs: 7 * 60 * MINUTE }),
     ],
     calls: () => Object.values(fake.calls).reduce((a, b) => a + b, 0),

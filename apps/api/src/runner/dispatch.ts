@@ -36,7 +36,7 @@ export const SECRETS_RETRY_MS = 10_000;
 const RUNNER_DEADLINE_MS = 4_999;
 /** Kept back from the runner's deadline for the answer to reach it. Proposed. */
 const ANSWER_MARGIN_MS = 1_500;
-const MAX_CLAIMS = 3;
+const MAX_CLAIMS_PER_FETCH = 3;
 
 export interface FetchContext {
   readonly env: Env;
@@ -213,7 +213,7 @@ export async function dispatchTask(
   )
     return answer(undefined, view.tasksVersion);
 
-  for (let claims = 0; claims < MAX_CLAIMS && clock() < deadline; claims++) {
+  for (let claims = 0; claims < MAX_CLAIMS_PER_FETCH && clock() < deadline; claims++) {
     await dispatchHooks.beforeClaim?.();
     const claimed = await claimPending(
       db,

@@ -1,4 +1,3 @@
-import { evictDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import {
   isLogOmission,
@@ -10,21 +9,11 @@ import { describe, expect, it } from "vitest";
 import { MAX_RUNTIME_TOKEN_BYTES } from "../src/ci/artifacts/runtime-token.js";
 import type { LogRow } from "../src/runner/proto/messages.js";
 import { decodeUpdateLogResponse, encodeUpdateLogRequest } from "./helpers/runner-proto.js";
-import {
-  type Credentials,
-  connectError,
-  fetchTask,
-  jobTokenOf,
-  orgRepo,
-  proto,
-  registerRunner,
-  runnerCall,
-  runtimeTokenOf,
-  taskRow,
-} from "./helpers/runners.js";
-import { at, inRun, job, now, runStub, started, workflow } from "./helpers/runs.js";
+import { reset, withTask } from "./helpers/runner-tasks.js";
+import { type Credentials, connectError, proto, runnerCall } from "./helpers/runners.js";
+import { inRun, job, workflow } from "./helpers/runs.js";
 
-const one = workflow(job("a"));
+const _one = workflow(job("a"));
 const row = (content: string): LogRow => ({ content });
 const huge = () => row("x".repeat(4 * 1024 * 1024));
 const emptyRows = (count: number): LogRow[] => Array.from({ length: count }, () => row(""));
@@ -37,17 +26,6 @@ const sendLog = (runner: Credentials, request: LogRequest) =>
 
 async function ackOf(runner: Credentials, request: LogRequest): Promise<number> {
   return decodeUpdateLogResponse(await proto(await sendLog(runner, request))).ackIndex;
-}
-
-async function withTask() {
-  const f = await orgRepo();
-  const runId = await started(f, one);
-  const runner = await registerRunner(f.org.login, f.owner);
-  const task = (await fetchTask(runner, 0)).task;
-  if (!task) throw new Error("no task");
-  const number = (await taskRow(task.id))?.task;
-  if (typeof number !== "number") throw new Error("the task was not recorded");
-  return { runId, runner, task, number, token: jobTokenOf(task), runtime: runtimeTokenOf(task) };
 }
 
 interface LogState {
@@ -92,11 +70,6 @@ async function storedLines(runId: string, task: number): Promise<StoredLogLine[]
 
 const masksOf = (runId: string, task: number) =>
   inRun(runId, (r) => r.engine.rows("SELECT * FROM ci_log_masks WHERE task = ?", task));
-
-async function reset(runId: string): Promise<void> {
-  await evictDurableObject(runStub(runId));
-  await at(runId, now(runId));
-}
 
 describe("masking across omitted log rows", () => {
   it("masks an unknown token prefix's suffix across short and empty rows, requests and eviction", async () => {

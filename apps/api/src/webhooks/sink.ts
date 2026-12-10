@@ -89,8 +89,7 @@ interface PlannedBase {
   readonly hooks: readonly { readonly id: number; readonly v: number }[];
 }
 
-/** An event's deliveries whose body is built from the event alone (events without a capture). */
-interface PlannedDeliveries extends PlannedBase {
+interface PlannedEventBody extends PlannedBase {
   readonly body: Record<string, unknown>;
 }
 
@@ -109,7 +108,7 @@ interface PlannedCapture extends PlannedBase {
   readonly externalBytes: number;
 }
 
-type Planned = PlannedDeliveries | PlannedCapture;
+type Planned = PlannedEventBody | PlannedCapture;
 
 const isCapture = (planned: Planned): planned is PlannedCapture => "capture" in planned;
 
@@ -308,7 +307,7 @@ function planDeliveries(event: DomainEvent): readonly PlannedEffect[] {
           dropped: dropped ?? "payload_too_large",
         }
       : made;
-  return [{ target: "hooks", payload: { ...base, body } satisfies PlannedDeliveries }];
+  return [{ target: "hooks", payload: { ...base, body } satisfies PlannedEventBody }];
 }
 
 /** `value`'s size as the journal binds it: UTF-8, escaped twice (in its effect, the effect in its row). */
@@ -345,7 +344,7 @@ async function materialize(
   try {
     const body = isCapture(planned)
       ? await establish(env, db, planned, options, stages)
-      : await legacyBody(planned);
+      : await eventOnlyBody(planned);
     if ("ended" in body) {
       outcome = body.ended;
       return body;
@@ -379,8 +378,7 @@ interface Body {
   readonly store: boolean;
 }
 
-/** The body built from the event alone, stored after its rows. */
-async function legacyBody(planned: PlannedDeliveries): Promise<Body> {
+async function eventOnlyBody(planned: PlannedEventBody): Promise<Body> {
   return {
     key: await bodyKeyOf(planned.repoId, planned.eventKey),
     bytes: encoder.encode(JSON.stringify(planned.body)),

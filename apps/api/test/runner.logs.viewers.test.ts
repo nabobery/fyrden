@@ -5,6 +5,7 @@
 // once 60 s have passed, within a window of unacknowledged frames, and ending
 // once the log is closed. Interleavings are driven by hooks on the object's
 // module (an R2 read held, a clock moved before a send), never by time.
+
 import {
   createExecutionContext,
   evictDurableObject,
@@ -39,6 +40,7 @@ import {
   encodeLogRow,
   encodeUpdateLogRequest,
 } from "./helpers/runner-proto.js";
+import { hold, settle, withTask } from "./helpers/runner-tasks.js";
 import {
   type Credentials,
   fetchTask,
@@ -94,27 +96,7 @@ const counters: typeof viewerHooks = {
 };
 Object.assign(viewerHooks, counters);
 
-interface Task {
-  f: Awaited<ReturnType<typeof orgRepo>>;
-  runId: string;
-  runner: Credentials;
-  wire: number;
-  number: number;
-  jobId: number;
-  token: string;
-}
-
-async function withTask(source = one): Promise<Task> {
-  const f = await orgRepo();
-  const runId = await started(f, source);
-  const runner = await registerRunner(f.org.login, f.owner);
-  const task = (await fetchTask(runner, 0)).task;
-  if (!task) throw new Error("no task");
-  const number = (await taskRow(task.id))?.task;
-  if (typeof number !== "number") throw new Error("the task was not recorded");
-  const { jobId } = await jobNamed(runId, "a");
-  return { f, runId, runner, wire: task.id, number, jobId, token: jobTokenOf(task) };
-}
+type Task = Awaited<ReturnType<typeof withTask>>;
 
 const row = (content: string, ms?: number): LogRow =>
   ms === undefined
@@ -300,13 +282,6 @@ async function client(response: Response, ticket: string): Promise<Client> {
 }
 
 const waiters: (() => void)[] = [];
-/** Waits (on message events, never a timer) until `c` received every frame its socket was sent. */
-async function settle(c: Client): Promise<void> {
-  while (c.frames.length < (sent.get(c.id) ?? 0) && c.code === null)
-    await new Promise<void>((resolve) => waiters.push(resolve));
-  expect(c.frames.length).toBe(sent.get(c.id) ?? 0);
-}
-
 function receivedLines(c: Client, from = 0): StoredLogLine[] {
   const lines: StoredLogLine[] = [];
   let part: Line | null = null;
@@ -368,45 +343,9 @@ async function say(runId: string, c: Client, message: unknown): Promise<void> {
 }
 
 async function ackAll(runId: string, c: Client): Promise<void> {
-  await settle(c);
+  await settle(c, { sent, waiters, requireAllFrames: true });
   const p = position(c);
   if (p.i >= 0) await say(runId, c, { t: "ack", i: p.i, o: p.o });
-}
-
-/**
- * A point a hook in the run's object waits at until released. The test learns it was reached
- * by round trips to the object, not by the hook resolving a promise of the test's: a test
- * resumed from inside the object would go on in the object's I/O context, where the test's
- * sockets cannot be used.
- */
-function hold(runId: string) {
-  let reached = false;
-  let release!: () => void;
-  const released = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  return {
-    release,
-    hold: async () => {
-      reached = true;
-      await released;
-    },
-    /** Waits (bounded round trips) until the hook is reached, or `done` settles first. */
-    reached: async (done: Promise<unknown>) => {
-      let settled = false;
-      void done.then(
-        () => {
-          settled = true;
-        },
-        () => {
-          settled = true;
-        },
-      );
-      for (let i = 0; i < 500 && !reached && !settled; i++)
-        await runInDurableObject(runStub(runId), () => {});
-      return reached;
-    },
-  };
 }
 
 const attachments = (runId: string): Promise<ViewerAttachment[]> =>
@@ -675,7 +614,7 @@ describe("the ticket operation", () => {
     });
     const socket = await watch(t, t.f.owner.token);
     await runnerModel(t).send(filler(0, 50));
-    await settle(socket);
+    await settle(socket, { sent, waiters, requireAllFrames: true });
     expect(received(socket)).toHaveLength(50);
   });
 
@@ -934,7 +873,7 @@ describe("delivery", () => {
       delete viewerHooks.afterChunkGet;
     }
     await slice(t.runId);
-    await settle(socket);
+    await settle(socket, { sent, waiters, requireAllFrames: true });
     const lines = received(socket);
     expect(lines.map((l) => l.i)).toEqual(Array.from({ length: 131 }, (_, i) => i));
     expect(lines.map((l) => l.c)).toEqual(model.rows.map((r) => r.content));
@@ -953,7 +892,7 @@ describe("delivery", () => {
       expect(await held.reached(storing)).toBe(true);
       delete viewerHooks.beforePublish;
       await inRun(t.runId, (r) => r.viewers.slice());
-      await settle(socket);
+      await settle(socket, { sent, waiters, requireAllFrames: true });
       expect(received(socket)).toHaveLength(50);
     } finally {
       held.release();
@@ -961,7 +900,7 @@ describe("delivery", () => {
       delete viewerHooks.beforePublish;
     }
     expect(await storing).toBe(50);
-    await settle(socket);
+    await settle(socket, { sent, waiters, requireAllFrames: true });
     expect(received(socket)).toHaveLength(50);
     await expectStored(t, socket);
   });
@@ -986,7 +925,7 @@ describe("delivery", () => {
       pending.push(b);
       expect(await second.reached(b)).toBe(true);
       await inRun(t.runId, (r) => r.viewers.slice());
-      await settle(socket);
+      await settle(socket, { sent, waiters, requireAllFrames: true });
       expect(received(socket)).toHaveLength(50);
     } finally {
       first.release();
@@ -995,7 +934,7 @@ describe("delivery", () => {
       delete viewerHooks.beforePublish;
     }
     await slice(t.runId);
-    await settle(socket);
+    await settle(socket, { sent, waiters, requireAllFrames: true });
     expect(received(socket)).toHaveLength(50);
   });
 
@@ -1006,7 +945,7 @@ describe("delivery", () => {
     await model.send(filler(50, 50));
     const socket = await watch(t, t.f.owner.token, { from: 57 });
     await slice(t.runId);
-    await settle(socket);
+    await settle(socket, { sent, waiters, requireAllFrames: true });
     expect(received(socket, 57).map((l) => l.i)).toEqual(
       Array.from({ length: 43 }, (_, i) => 57 + i),
     );
@@ -1029,10 +968,10 @@ describe("delivery", () => {
     // Within the late window: stored for attempt 1's task.
     await model.send(filler(10, 50));
     await slice(t.runId);
-    await settle(socket);
+    await settle(socket, { sent, waiters, requireAllFrames: true });
     // Attempt 1's job has them all (its log ended: then its end).
     const first = await watch(t, t.f.owner.token);
-    await settle(first);
+    await settle(first, { sent, waiters, requireAllFrames: true });
     expect(socket.frames.filter((f) => f.t === "rows" || f.t === "part")).toEqual([]);
     expect(received(first).length).toBeGreaterThanOrEqual(50);
   });
@@ -1049,7 +988,7 @@ describe("delivery", () => {
       row("plain", 3_000),
     ]);
     expect(model.ack).toBe(0);
-    await settle(socket);
+    await settle(socket, { sent, waiters, requireAllFrames: true });
     const live = received(socket);
     expect(live.map((l) => l.c)).toEqual(["::add-mask::***", "one *** two", "plain"]);
     // A new job token registered meanwhile (a re-offer), then a reset.
@@ -1062,7 +1001,7 @@ describe("delivery", () => {
     expect((await attachments(t.runId)).map((a) => a.sent)).toEqual([3]);
     // The resend after the reset stores them, and the socket goes on from its cursor.
     expect(await model.send(filler(3, 47))).toBe(50);
-    await settle(socket);
+    await settle(socket, { sent, waiters, requireAllFrames: true });
     await expectStored(t, socket);
     expect(received(socket)).toHaveLength(50);
   });
@@ -1086,18 +1025,18 @@ describe("omission records", () => {
     const socket = await watch(t, t.f.owner.token);
     const big = oversized();
     expect(await ackOf(t.runner, { taskId: t.wire, index: 0, rows: [big] })).toBe(1);
-    await settle(socket);
+    await settle(socket, { sent, waiters, requireAllFrames: true });
     expect(receivedLines(socket)).toEqual([
       { i: 0, omitted: LOG_ROW_TOO_LARGE, bytes: encodeLogRow(big).length },
     ]);
     const frames = socket.frames.length;
     expect(await ackOf(t.runner, { taskId: t.wire, index: 0, rows: [big] })).toBe(1);
-    await settle(socket);
+    await settle(socket, { sent, waiters, requireAllFrames: true });
     expect(socket.frames).toHaveLength(frames);
     const suffix = t.token.slice(-6);
     const rows = [row(`${suffix}!`), row("short tail!")];
     expect(await ackOf(t.runner, { taskId: t.wire, index: 1, rows })).toBe(1);
-    await settle(socket);
+    await settle(socket, { sent, waiters, requireAllFrames: true });
     const live = receivedLines(socket);
     expect(live).toHaveLength(3);
     expect(live.slice(1)).toEqual([
@@ -1237,7 +1176,7 @@ describe("omission records", () => {
       r.hooks = {};
     });
     await slice(t.runId);
-    await settle(socket);
+    await settle(socket, { sent, waiters, requireAllFrames: true });
     expect(received(socket, 50).map((line) => line.c)).toEqual(
       Array.from({ length: 50 }, (_, k) => `winner ${50 + k}`),
     );
@@ -1319,7 +1258,7 @@ describe("rechecks", () => {
     expect(cancelled).toBe(true);
     expect(sent.get(stalled.id) ?? 0).toBe(0);
     await slice(t.runId);
-    await settle(stalled);
+    await settle(stalled, { sent, waiters, requireAllFrames: true });
     expect(received(stalled)).toHaveLength(50);
   });
 
@@ -1336,7 +1275,7 @@ describe("rechecks", () => {
     };
     try {
       const newer = await watch(t, t.f.owner.token);
-      await settle(older);
+      await settle(older, { sent, waiters, requireAllFrames: true });
       expect(await older.closed).toEqual({ code: 4401 });
       expect(newer.code).toBeNull();
       expect((await attachments(t.runId)).find((s) => s.id === newer.id)?.checkedAt).toBe(0);
@@ -1354,7 +1293,7 @@ describe("rechecks", () => {
     await at(t.runId, now(t.runId) + LOG_VIEWER_POLICY.freshMs - 1);
     await runnerModel(t).send(filler(0, 50));
     await slice(t.runId);
-    await settle(socket);
+    await settle(socket, { sent, waiters, requireAllFrames: true });
     expect(received(socket)).toHaveLength(50);
     expect(rechecks.get(t.runId) ?? 0).toBe(checked);
   });
@@ -1391,7 +1330,7 @@ describe("rechecks", () => {
     await runnerModel(t).send(filler(0, 50));
     await slice(t.runId);
     expect(await older.closed).toEqual({ code: 4401 });
-    await settle(newer);
+    await settle(newer, { sent, waiters, requireAllFrames: true });
     expect(newer.code).toBeNull();
     expect(received(newer)).toHaveLength(50);
     expect(sent.get(older.id) ?? 0).toBe(0);
@@ -1426,7 +1365,7 @@ describe("rechecks", () => {
       delete viewerHooks.afterRecheck;
     }
     if (!newer) throw new Error("new socket was not opened");
-    await settle(newer);
+    await settle(newer, { sent, waiters, requireAllFrames: true });
     expect(newer.code).toBeNull();
     expect(received(newer)).toHaveLength(50);
     await at(t.runId, now(t.runId) + LOG_VIEWER_POLICY.freshMs);
@@ -1452,7 +1391,7 @@ describe("rechecks", () => {
       }
     };
     await slice(t.runId);
-    await settle(socket);
+    await settle(socket, { sent, waiters, requireAllFrames: true });
     // Nothing between the first check and the second; then the rows.
     expect(sentAtChecks).toEqual([0, 0]);
     expect(received(socket)).toHaveLength(50);
@@ -1511,7 +1450,7 @@ describe("flow control", () => {
         Array.from({ length: 50 }, (_, j) => row(`${k * 50 + j} ${"x".repeat(20 * KIB)}`)),
       );
     const socket = await watch(t, t.f.owner.token);
-    await settle(socket);
+    await settle(socket, { sent, waiters, requireAllFrames: true });
     const before = (await attachments(t.runId)).find((s) => s.id === socket.id);
     if (!before || before.out[0] === undefined) throw new Error("missing delivery window");
     expect(before.out[0]).toBeGreaterThan(1);
@@ -1560,7 +1499,7 @@ describe("flow control", () => {
     };
     // Its first check and its first page, in one run of the job.
     const socket = await watch(t, t.f.owner.token);
-    await settle(socket);
+    await settle(socket, { sent, waiters, requireAllFrames: true });
     expect(sentBytes.get(socket.id) ?? 0).toBeLessThanOrEqual(LOG_VIEWER_POLICY.windowBytes);
     expect(socket.frames.length).toBeLessThanOrEqual(LOG_VIEWER_POLICY.windowFrames);
     const first = received(socket).length;
@@ -1570,14 +1509,14 @@ describe("flow control", () => {
     expect(runs).toBe(1);
     await ackAll(t.runId, socket);
     await slice(t.runId);
-    await settle(socket);
+    await settle(socket, { sent, waiters, requireAllFrames: true });
     expect(received(socket).length).toBe(100);
     // A window left full for 2 minutes: rows that cannot go.
     await model.send(
       Array.from({ length: 50 }, (_, j) => row(`${100 + j} ${"y".repeat(30 * KIB)}`)),
     );
     await slice(t.runId);
-    await settle(socket);
+    await settle(socket, { sent, waiters, requireAllFrames: true });
     expect(received(socket).length).toBeLessThan(150);
     await at(t.runId, now(t.runId) + LOG_VIEWER_POLICY.slowMs - 1);
     await slice(t.runId);
@@ -1601,7 +1540,7 @@ describe("flow control", () => {
         Array.from({ length: 50 }, (_, j) => row(`${k * 50 + j} ${"x".repeat(20 * KIB)}`)),
       );
     await slice(t.runId);
-    await settle(socket);
+    await settle(socket, { sent, waiters, requireAllFrames: true });
     const full = socket.frames.length;
     const before = (await attachments(t.runId)).find((s) => s.id === socket.id);
     expect(before?.blockedSince).not.toBeNull();
@@ -1610,14 +1549,14 @@ describe("flow control", () => {
     await at(t.runId, now(t.runId) + 1_000);
     await say(t.runId, socket, { t: "ack", ...positionAfter(socket, 1) });
     await inRun(t.runId, (r) => r.viewers.slice());
-    await settle(socket);
+    await settle(socket, { sent, waiters, requireAllFrames: true });
     expect(socket.frames).toHaveLength(full);
     expect((await attachments(t.runId)).find((s) => s.id === socket.id)?.blockedSince).toBe(
       before?.blockedSince,
     );
     await say(t.runId, socket, { t: "ack", ...positionAfter(socket, full - 1) });
     await slice(t.runId);
-    await settle(socket);
+    await settle(socket, { sent, waiters, requireAllFrames: true });
     expect(socket.frames.length).toBeGreaterThan(full);
     expect(gets).toBe(0);
   });
@@ -1638,7 +1577,7 @@ describe("flow control", () => {
       gets++;
     };
     const socket = await watch(t, t.f.owner.token);
-    await settle(socket);
+    await settle(socket, { sent, waiters, requireAllFrames: true });
     expect(gets).toBe(1);
     const full = socket.frames.length;
     const blocked = (await attachments(t.runId)).find((s) => s.id === socket.id)?.blockedSince;
@@ -1655,7 +1594,7 @@ describe("flow control", () => {
     );
     await say(t.runId, socket, { t: "ack", ...positionAfter(socket, full - 7) });
     await slice(t.runId);
-    await settle(socket);
+    await settle(socket, { sent, waiters, requireAllFrames: true });
     expect(gets).toBe(2);
     expect(socket.frames.length).toBeGreaterThan(full + 20);
     await say(t.runId, socket, { t: "ack", ...positionAfter(socket, full + 1) });
@@ -1680,7 +1619,7 @@ describe("flow control", () => {
       await ackAll(t.runId, behind);
     }
     for (const socket of [behind, later]) {
-      await settle(socket);
+      await settle(socket, { sent, waiters, requireAllFrames: true });
       expect(socket.frames.some((f) => f.t === "part")).toBe(true);
       for (const text of socket.texts)
         expect(new TextEncoder().encode(text).length).toBeLessThanOrEqual(256 * KIB);
@@ -1700,7 +1639,7 @@ describe("flow control", () => {
     let handled = 0;
     for (let i = 0; i < 200 && received(socket).length < 20; i++) {
       await slice(t.runId);
-      await settle(socket);
+      await settle(socket, { sent, waiters, requireAllFrames: true });
       // An ack after each 256 KiB or 16 frames handled.
       let frames = 0;
       let bytes = 0;
@@ -1783,7 +1722,7 @@ describe("escaped chunk backfill", () => {
       for (let k = 0; k < 64 && position(socket).i < 1; k++) {
         await ackAll(t.runId, socket);
         await slice(t.runId);
-        await settle(socket);
+        await settle(socket, { sent, waiters, requireAllFrames: true });
       }
       expect(received(socket).map((line) => line.c)).toEqual([content]);
       await expectStored(t, socket);
@@ -1884,7 +1823,7 @@ describe("escaped chunk backfill", () => {
       let overlap: Promise<number> | undefined;
       try {
         expect(await stalled.reached(reading)).toBe(true);
-        await settle(socket);
+        await settle(socket, { sent, waiters, requireAllFrames: true });
         expect(received(socket).length).toBeGreaterThan(0);
         upload = model.send([tail], true);
         expect(await cancellation.reached(upload)).toBe(true);
@@ -1939,7 +1878,7 @@ describe("escaped chunk backfill", () => {
     for (let i = 0; i < 100 && !endOf(socket); i++) {
       await ackAll(t.runId, socket);
       await slice(t.runId);
-      await settle(socket);
+      await settle(socket, { sent, waiters, requireAllFrames: true });
     }
     expect(received(socket)).toEqual(expected);
     expect(endOf(socket)).toEqual({ t: "end", log: "complete", durable: expected.length });
@@ -1976,7 +1915,7 @@ describe("escaped chunk backfill", () => {
       expect(await inRun(t.runId, (r) => r.viewers.cacheBytes())).toBe(0);
       const socket = await watch(t, t.f.owner.token, { checked: false });
       await inRun(t.runId, (r) => r.viewers.slice());
-      await settle(socket);
+      await settle(socket, { sent, waiters, requireAllFrames: true });
       expect(socket.frames.some((f) => f.t === "part")).toBe(true);
       expect(endOf(socket)).toBeUndefined();
       const first = position(socket);
@@ -1985,7 +1924,7 @@ describe("escaped chunk backfill", () => {
       expect(first.o).toBeLessThan(content.length);
       const frames = socket.frames.length;
       await slice(t.runId);
-      await settle(socket);
+      await settle(socket, { sent, waiters, requireAllFrames: true });
       expect(socket.frames).toHaveLength(frames);
       await expectFinished(t, socket, expected);
     });
@@ -2039,8 +1978,8 @@ describe("escaped chunk backfill", () => {
     const difficult = await watch(t, t.f.owner.token, { checked: false });
     const other = await watch({ ...t, jobId }, t.f.owner.token, { checked: false });
     await inRun(t.runId, (r) => r.viewers.slice());
-    await settle(difficult);
-    await settle(other);
+    await settle(difficult, { sent, waiters, requireAllFrames: true });
+    await settle(other, { sent, waiters, requireAllFrames: true });
     expect(endOf(difficult)).toBeUndefined();
     expect(received(other)).toEqual([{ i: 0, t: 2_345, c: "sibling progresses" }]);
     expect(endOf(other)).toEqual({ t: "end", log: "complete", durable: 1 });
@@ -2091,7 +2030,7 @@ async function openBudgeted(t: Task, ticket: string, from = 0): Promise<Client> 
 async function readToClose(t: Task, c: Client): Promise<number> {
   let slices = 0;
   for (; slices < 200 && c.code === null; slices++) {
-    await settle(c);
+    await settle(c, { sent, waiters, requireAllFrames: true });
     if (c.code === null) await ackAll(t.runId, c);
     await slice(t.runId);
   }
@@ -2110,7 +2049,7 @@ async function readAtCadence(t: Task, c: Client): Promise<number> {
   let bytes = 0;
   let slices = 0;
   for (; slices < 400 && c.code === null; slices++) {
-    await settle(c);
+    await settle(c, { sent, waiters, requireAllFrames: true });
     for (; handled < c.texts.length && c.code === null; handled++) {
       frames++;
       bytes += utf8.encode(c.texts[handled]).length;
@@ -2360,12 +2299,12 @@ describe("the end", () => {
     await model.send(filler(0, 10));
     await updateTask(t.runner, t.wire, Result.SUCCESS);
     await slice(t.runId);
-    await settle(socket);
+    await settle(socket, { sent, waiters, requireAllFrames: true });
     expect(endOf(socket)).toBeUndefined();
     expect(socket.code).toBeNull();
     expect(await model.send(filler(10, 5), true)).toBe(15);
     await slice(t.runId);
-    await settle(socket);
+    await settle(socket, { sent, waiters, requireAllFrames: true });
     expect(received(socket)).toHaveLength(15);
     expect(endOf(socket)).toEqual({ t: "end", log: "complete", durable: 15 });
     expect(await socket.closed).toEqual({ code: 1000 });
@@ -2384,7 +2323,7 @@ describe("the end", () => {
     expect(endOf(socket)).toBeUndefined();
     await at(t.runId, ended + LOG_LATE_MS);
     await slice(t.runId);
-    await settle(socket);
+    await settle(socket, { sent, waiters, requireAllFrames: true });
     expect(endOf(socket)).toEqual({ t: "end", log: "incomplete", durable: 0 });
     expect(await socket.closed).toEqual({ code: 1000 });
     expect(await slice(t.runId)).toBe(0);
@@ -2411,11 +2350,11 @@ describe("the end", () => {
     ).toBe(1);
     await updateTask(t.runner, t.wire, Result.SUCCESS);
     await slice(t.runId);
-    await settle(socket);
+    await settle(socket, { sent, waiters, requireAllFrames: true });
     expect(endOf(socket)).toBeUndefined();
     expect(await ackOf(t.runner, { taskId: t.wire, index: 1, rows: [], noMore: true })).toBe(1);
     await slice(t.runId);
-    await settle(socket);
+    await settle(socket, { sent, waiters, requireAllFrames: true });
     expect(endOf(socket)).toEqual({ t: "end", log: "incomplete", durable: 1 });
     expect(await socket.closed).toEqual({ code: 1000 });
   });
@@ -2425,7 +2364,7 @@ describe("the end", () => {
     const runId = await started(f, workflow(job("a", ["if: false"])));
     const { jobId } = await jobNamed(runId, "a");
     const socket = await watch({ f, runId, jobId }, f.owner.token);
-    await settle(socket);
+    await settle(socket, { sent, waiters, requireAllFrames: true });
     expect(endOf(socket)).toEqual({ t: "end", log: "complete", durable: 0 });
     expect(await socket.closed).toEqual({ code: 1000 });
   });
@@ -2440,7 +2379,7 @@ describe("the end", () => {
     await at(t.runId, now(t.runId) + LOG_VIEWER_POLICY.freshMs);
     expect(await model.send([], true)).toBe(50);
     await slice(t.runId);
-    await settle(socket);
+    await settle(socket, { sent, waiters, requireAllFrames: true });
     expect(endOf(socket)).toEqual({ t: "end", log: "complete", durable: 50 });
     expect(await socket.closed).toEqual({ code: 1000 });
   });
@@ -2476,7 +2415,7 @@ describe("the end", () => {
       const model = runnerModel(t);
       await model.send(filler(0, 50));
       await model.send(filler(50, 5));
-      await settle(socket);
+      await settle(socket, { sent, waiters, requireAllFrames: true });
       expect(received(socket)).toHaveLength(55);
       if (lost) await forget(t.runId);
       await runStub(t.runId).cancel(t.f.owner.principalId, "force");
@@ -2502,7 +2441,7 @@ describe("the end", () => {
       };
       await model.send([row("r".repeat(300 * KIB))]);
       expect(model.ack).toBe(0);
-      await settle(socket);
+      await settle(socket, { sent, waiters, requireAllFrames: true });
       // `at` runs in the object: by the time it lands, at most a part or two went.
       const before = socket.frames.length;
       expect(before).toBeGreaterThan(0);
@@ -2625,7 +2564,7 @@ describe("the settled cache", () => {
     const socket = await watch(t, t.f.owner.token);
     await model.send(filler(5, 5));
     expect(await inRun(t.runId, (r) => r.viewers.cacheBytes())).toBeGreaterThan(0);
-    await settle(socket);
+    await settle(socket, { sent, waiters, requireAllFrames: true });
     expect(received(socket)).toHaveLength(10);
     // Stored rows past the bound (as UTF-16 in memory): not kept.
     await model.send([row("q".repeat(2 * MIB + 64))]);
@@ -2636,7 +2575,7 @@ describe("the settled cache", () => {
       await slice(t.runId);
       await ackAll(t.runId, socket);
     }
-    await settle(socket);
+    await settle(socket, { sent, waiters, requireAllFrames: true });
     expect(received(socket)).toHaveLength(11);
     socket.ws.close(1000);
     await socket.closed;

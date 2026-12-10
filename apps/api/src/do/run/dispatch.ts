@@ -334,8 +334,7 @@ export const OFFERS_SQL = `SELECT id, task, ended_at, superseded_at,
  * lease is as long), though an attempt already running may still settle it. Proposed.
  */
 export const DELIVERY_RECOVERY_MS = 30_000;
-/** The stored error of an assignment whose record failed: it fails no job. */
-const NOT_RECORDED = "";
+const RECORD_FAILED_ERROR = "";
 const RECOVERY_PAGE = 100;
 
 /** A job token outlives its job's timeout by this. Proposed. */
@@ -352,7 +351,7 @@ const jobTokenTtlMs = (timeoutMinutes: number): number =>
  * account) is followed within this time. Proposed.
  */
 export const DISPATCH_RESYNC_MS = 5 * 60_000;
-const PAGE = 256;
+const ROWS_PER_PASS = 256;
 
 const NEED_RESULT: Record<NeedResult, number> = {
   success: Result.SUCCESS,
@@ -1150,7 +1149,7 @@ export class RunDispatch {
           wireId,
           ref.jobId,
           ref.task,
-          NOT_RECORDED,
+          RECORD_FAILED_ERROR,
           at,
         );
         // A row already there has its recovery, backed off or not.
@@ -1257,7 +1256,7 @@ export class RunDispatch {
       if (!failure) return;
       let acted = true;
       if (offer && (offer.task !== null || offer.minted !== 0)) outcome = "kept_recorded";
-      else if ((!offer || offer.ended_at !== null) && failure.error !== NOT_RECORDED) {
+      else if ((!offer || offer.ended_at !== null) && failure.error !== RECORD_FAILED_ERROR) {
         outcome = "failed_ended";
         acted = host.failTask(ref, failure.error);
       } else if (!offer || offer.ended_at !== null || offer.superseded_at !== null) {
@@ -1488,7 +1487,7 @@ export class RunDispatch {
       if (accountId !== undefined) host.ownedBy(accountId);
       return {
         rev: current.queue_rev,
-        queued: accountId === undefined ? [] : host.queued(PAGE, accountId),
+        queued: accountId === undefined ? [] : host.queued(ROWS_PER_PASS, accountId),
       };
     });
     if (!read) return { done: true };
@@ -1625,7 +1624,7 @@ export class RunDispatch {
       `SELECT task, task_end_seq, completed_at FROM run_instances
        WHERE task_end_seq > ? ORDER BY task_end_seq LIMIT ?`,
       run.task_end_acked,
-      PAGE,
+      ROWS_PER_PASS,
     );
     const last = ended.at(-1)?.task_end_seq;
     if (last === undefined || last === null) return { done: true };

@@ -1,5 +1,5 @@
 import { Link } from "react-router";
-import { SavedNotice, When } from "../components/ci-settings-ui.js";
+import { SavedNotice, WhenIso } from "../components/ci-settings-ui.js";
 import { Pager } from "../components/pager.js";
 import { SettingsShell } from "../components/settings-shell.js";
 import { apiCall } from "../lib/api.server.js";
@@ -135,7 +135,7 @@ export default function Secrets({ loaderData }: Route.ComponentProps) {
                     {s.unreadable && <span className="badge">Unreadable: set it again</span>}
                   </td>
                   <td>
-                    <When at={s.updated_at} />
+                    <WhenIso at={s.updated_at} />
                   </td>
                   {scope.kind === "organization" && <td>{s.visibility}</td>}
                 </tr>
@@ -165,7 +165,7 @@ export default function Secrets({ loaderData }: Route.ComponentProps) {
             <ul>
               {inherited.secrets.map((s) => (
                 <li key={s.name}>
-                  <code>{s.name}</code> <When at={s.updated_at} />{" "}
+                  <code>{s.name}</code> <WhenIso at={s.updated_at} />{" "}
                   {s.unreadable &&
                     (manageOrg ? (
                       <Link className="badge" to={editPath(orgScope, "secret", s.name)}>

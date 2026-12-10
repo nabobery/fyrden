@@ -1,6 +1,6 @@
 import { environmentName } from "@fyrden/domain";
 import { Form, Link, redirect, useActionData } from "react-router";
-import { ErrorSummary, FieldError, SavedNotice, When } from "../components/ci-settings-ui.js";
+import { ErrorSummary, FieldError, SavedNotice, WhenIso } from "../components/ci-settings-ui.js";
 import { Pager } from "../components/pager.js";
 import { SettingsShell } from "../components/settings-shell.js";
 import { assertSameOrigin, readForm } from "../lib/api.server.js";
@@ -118,7 +118,7 @@ export default function Environments({ loaderData }: Route.ComponentProps) {
                   </td>
                   <td>{POLICIES.find((p) => p.value === policyOf(e))?.label}</td>
                   <td>
-                    <When at={e.updated_at} />
+                    <WhenIso at={e.updated_at} />
                   </td>
                 </tr>
               ))}

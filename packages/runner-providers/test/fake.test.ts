@@ -27,7 +27,7 @@ describe("the fake provider", () => {
 
   it("counts the calls that reach its service, and a refused one is none", async () => {
     const { fake, handle } = await provisioned();
-    expect(await fake.provider.provision(job({ os: "plan9" }), REGISTRATION, "i-2")).toEqual({
+    expect(await fake.provider.provision(job({ osOrAny: "plan9" }), REGISTRATION, "i-2")).toEqual({
       unsupported: "os",
     });
     await fake.provider.status(handle);

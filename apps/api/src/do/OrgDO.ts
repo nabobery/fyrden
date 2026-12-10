@@ -1083,7 +1083,7 @@ export class OrgDO extends MigratingDO {
       this.#revoked(
         actor,
         [memberId],
-        held.filter((id) => !kept.has(id) && !this.#notHere(id)),
+        held.filter((id) => !kept.has(id) && !this.#leftAccount(id)),
         (changed as { version: number }).version,
       );
       return changed;
@@ -1105,7 +1105,7 @@ export class OrgDO extends MigratingDO {
       actor,
       { repoAdmin: repoId },
       (meta) => {
-        if (this.#notHere(repoId)) return REPO_GONE;
+        if (this.#leftAccount(repoId)) return REPO_GONE;
         const current = this.#collaboratorRole(repoId, user.id);
         if (current === role) return this.#unchanged(meta, [repoId]);
         this.ctx.storage.sql.exec(
@@ -1260,7 +1260,7 @@ export class OrgDO extends MigratingDO {
         const meta = this.#meta();
         return meta && { id: meta.account_id, kind: meta.kind };
       },
-      notHere: (repoId) => this.#notHere(repoId),
+      notHere: (repoId) => this.#leftAccount(repoId),
       audit: (actor, action, details) => this.#audit(actor, action, details),
       audited: () => this.#scheduleAudit(),
       pause: async (point) => {
@@ -1355,7 +1355,7 @@ export class OrgDO extends MigratingDO {
         const meta = this.#meta();
         return meta && { id: meta.account_id, kind: meta.kind };
       },
-      notHere: (repoId) => this.#notHere(repoId),
+      notHere: (repoId) => this.#leftAccount(repoId),
       bumpAcl: () => {
         const meta = this.#meta();
         return meta && { epochGen: meta.epoch_gen, version: this.#bump() };
@@ -1719,14 +1719,14 @@ export class OrgDO extends MigratingDO {
     reserved: number;
     freeBytes: number;
   } {
-    if (this.#notHere(input.repoId)) return { reserved: 0, freeBytes: 0 };
+    if (this.#leftAccount(input.repoId)) return { reserved: 0, freeBytes: 0 };
     return this.#quotas().reserve(input);
   }
 
   /** Holds a committing upload's bytes (see `AccountQuotas.charge`); false when they do not fit. */
   chargeStorage(input: Parameters<AccountQuotas["charge"]>[0]): boolean {
     // A deleted or moved repository's storage is not counted here again.
-    if (this.#notHere(input.repoId)) return false;
+    if (this.#leftAccount(input.repoId)) return false;
     return this.#quotas().charge(input);
   }
 
@@ -1737,7 +1737,7 @@ export class OrgDO extends MigratingDO {
    * still owes it.
    */
   confirmStorage(input: Parameters<AccountQuotas["confirm"]>[0]): boolean {
-    if (this.#notHere(input.repoId)) return false;
+    if (this.#leftAccount(input.repoId)) return false;
     this.#quotas().confirm(input);
     return true;
   }
@@ -1771,7 +1771,7 @@ export class OrgDO extends MigratingDO {
   setReleaseAssetStorage(
     input: Parameters<AccountQuotas["setAssets"]>[0],
   ): "not_here" | ReturnType<AccountQuotas["setAssets"]> {
-    if (this.#notHere(input.repoId)) return "not_here";
+    if (this.#leftAccount(input.repoId)) return "not_here";
     return this.#quotas().setAssets(input);
   }
 
@@ -2070,8 +2070,7 @@ export class OrgDO extends MigratingDO {
     return done.rowsWritten > 0;
   }
 
-  /** Whether `repoId` is not this account's any more (deleted, or moved away): no grant or storage is taken for it. */
-  #notHere(repoId: string): boolean {
+  #leftAccount(repoId: string): boolean {
     return (
       this.#forgotten(repoId) ||
       this.ctx.storage.sql.exec("SELECT 1 FROM released_repos WHERE repo_id = ?", repoId).toArray()
@@ -2302,7 +2301,7 @@ export class OrgDO extends MigratingDO {
     return this.#change(actor, { owner: true }, (meta) => {
       const teamId = this.#teamId(slug);
       if (!teamId) return teamNotFound(slug);
-      if (this.#notHere(repoId)) return REPO_GONE;
+      if (this.#leftAccount(repoId)) return REPO_GONE;
       const current = this.ctx.storage.sql
         .exec<{ role: RepoRole }>(
           "SELECT role FROM team_repos WHERE team_id = ? AND repo_id = ?",

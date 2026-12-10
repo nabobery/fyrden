@@ -1,7 +1,7 @@
 import { Form, Link, redirect, useActionData, useSearchParams } from "react-router";
 import { ErrorSummary, SavedNotice } from "../components/ci-settings-ui.js";
 import { Pager } from "../components/pager.js";
-import { At } from "../components/runner-ui.js";
+import { AtMs } from "../components/runner-ui.js";
 import { SettingsShell } from "../components/settings-shell.js";
 import { apiCall, apiGet, assertSameOrigin, type Problem, readForm } from "../lib/api.server.js";
 import { problemOf } from "../lib/ci-settings.server.js";
@@ -125,7 +125,7 @@ export default function Runners({ loaderData }: Route.ComponentProps) {
                     {!revoked && <td>{accessText(r)}</td>}
                     <td>{runnerState(r)}</td>
                     <td>
-                      <At ms={r.created_at} />
+                      <AtMs ms={r.created_at} />
                     </td>
                   </tr>
                 ))}

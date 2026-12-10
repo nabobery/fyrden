@@ -54,8 +54,7 @@ export function SavedNotice({ noun }: { noun: string }) {
   return text ? <p role="status">{text}</p> : null;
 }
 
-/** A time from the API (ISO 8601) as its date. */
-export function When({ at }: { at: string }) {
+export function WhenIso({ at }: { at: string }) {
   return <time dateTime={at}>{at.slice(0, 10)}</time>;
 }
 

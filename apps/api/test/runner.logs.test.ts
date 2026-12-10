@@ -6,7 +6,7 @@
 // full memory pool or a reset only means the runner sends them again. A row
 // too large for any request is the one exception: proven so, it is stored as
 // an omission record, and the log after it keeps flowing but never completes.
-import { evictDurableObject } from "cloudflare:test";
+
 import { env } from "cloudflare:workers";
 import { LOG_ROW_TOO_LARGE } from "@fyrden/domain/ci";
 import { describe, expect, it } from "vitest";
@@ -19,6 +19,7 @@ import {
   encodeLogRow,
   encodeUpdateLogRequest,
 } from "./helpers/runner-proto.js";
+import { reset, withTask } from "./helpers/runner-tasks.js";
 import {
   type Credentials,
   connectError,
@@ -33,24 +34,13 @@ import {
   tasksOfRun,
   updateTask,
 } from "./helpers/runners.js";
-import { at, drain, inRun, job, now, runStub, started, T0, workflow } from "./helpers/runs.js";
+import { at, drain, inRun, job, runStub, started, T0, workflow } from "./helpers/runs.js";
 import { logs } from "./setup/log-capture.js";
 
 const one = workflow(job("a"));
 const two = workflow([job("a"), job("b")].join("\n"));
 const KiB = 1024;
 const MiB = 1024 * KiB;
-
-async function withTask(source = one) {
-  const f = await orgRepo();
-  const runId = await started(f, source);
-  const runner = await registerRunner(f.org.login, f.owner);
-  const task = (await fetchTask(runner, 0)).task;
-  if (!task) throw new Error("no task");
-  const number = (await taskRow(task.id))?.task;
-  if (typeof number !== "number") throw new Error("the task was not recorded");
-  return { f, runId, runner, task, number };
-}
 
 const rowsAt = (from: number, n: number, content = (i: number) => `line ${i}`): LogRow[] =>
   Array.from({ length: n }, (_, k) => ({
@@ -161,11 +151,6 @@ const hook = (runId: string, set: (run: RunDO) => RunDO["hooks"]) =>
   inRun(runId, (r) => {
     r.hooks = set(r);
   });
-
-async function reset(runId: string) {
-  await evictDurableObject(runStub(runId));
-  await at(runId, now(runId));
-}
 
 function gate() {
   let reached!: () => void;

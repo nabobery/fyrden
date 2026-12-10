@@ -120,7 +120,7 @@ export async function removeCollaboratorOperation(
   input: Input<typeof removeCollaborator>,
 ): Promise<Output<typeof removeCollaborator>> {
   const repo = await repoFor(ctx, input.owner, input.repo, "administration:write");
-  const user = await userFor(ctx, input.username, true);
+  const user = await userFor(ctx, input.username, { includeDisabled: true });
   await checkOwnership(ctx, repo);
   const stub = await accountOf(ctx, repo);
   ctx.metrics.count("do.request", { class: "OrgDO", method: "removeCollaborator" });
@@ -237,7 +237,7 @@ export async function removeTeamMembershipOperation(
   input: Input<typeof removeTeamMembership>,
 ): Promise<Output<typeof removeTeamMembership>> {
   const org = await orgFor(ctx, input.org, "members:write");
-  const user = await userFor(ctx, input.username, true);
+  const user = await userFor(ctx, input.username, { includeDisabled: true });
   const stub = ctx.env.ORG.getByName(org.id);
   ctx.metrics.count("do.request", { class: "OrgDO", method: "removeTeamMember" });
   const change = applied(

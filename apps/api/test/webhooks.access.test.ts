@@ -1,5 +1,5 @@
 // Who may manage a repository's webhooks and read their deliveries: a hook
-// exports issue, pull request, CI run and status contents, so every hook
+// exports issue, pull request, CI run, status and draft release contents, so every hook
 // operation needs, besides its hook permission, the content permissions
 // (`issues:read`, `pull_requests:read`, `contents:write`, `actions:read`,
 // `statuses:read`) in the caller's own scopes.

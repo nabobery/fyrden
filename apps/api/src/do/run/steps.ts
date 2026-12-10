@@ -26,8 +26,15 @@ const RESULTS = {
 } as const;
 export type StepConclusion = (typeof RESULTS)[keyof typeof RESULTS];
 
-/** As stored: stage, number, result, start, stop (Unix ms, 0 for none), first log row, log rows. */
-type StoredStep = readonly [number, number, number, number, number, number, number];
+type StoredStep = readonly [
+  stage: number,
+  number: number,
+  result: number,
+  startedAtMsOrZero: number,
+  stoppedAtMsOrZero: number,
+  firstLogRow: number,
+  logRows: number,
+];
 
 export interface JobStep {
   readonly number: number;

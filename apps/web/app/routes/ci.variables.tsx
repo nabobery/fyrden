@@ -1,5 +1,5 @@
 import { Link } from "react-router";
-import { SavedNotice, When } from "../components/ci-settings-ui.js";
+import { SavedNotice, WhenIso } from "../components/ci-settings-ui.js";
 import { Pager } from "../components/pager.js";
 import { SettingsShell } from "../components/settings-shell.js";
 import { editPath, environmentPath, listPath, scopeLabel, scopeOf } from "../lib/ci-settings.js";
@@ -126,7 +126,7 @@ function VariableTable({
               <code className="ci-value">{v.value}</code>
             </td>
             <td>
-              <When at={v.updated_at} />
+              <WhenIso at={v.updated_at} />
             </td>
             {visibility && <td>{v.visibility}</td>}
           </tr>

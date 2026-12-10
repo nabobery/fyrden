@@ -75,8 +75,8 @@ export function createFakeProvider(options: FakeProviderOptions = {}): FakeProvi
   const refusal = (req: JobRequirements): Unsupported | null => {
     const { os, arch, docker, containerNetworking, maxLifetimeMs } = capabilities;
     if (!labelsMatch(req.labels, labels)) return { unsupported: "labels" };
-    if (req.os !== null && !os.includes(req.os)) return { unsupported: "os" };
-    if (req.arch !== null && !arch.includes(req.arch)) return { unsupported: "arch" };
+    if (req.osOrAny !== null && !os.includes(req.osOrAny)) return { unsupported: "os" };
+    if (req.archOrAny !== null && !arch.includes(req.archOrAny)) return { unsupported: "arch" };
     if ((req.docker || req.jobNetwork) && docker !== true) return { unsupported: "docker" };
     if (req.jobNetwork && containerNetworking !== "per_job") return { unsupported: "networking" };
     if (maxLifetimeMs !== null && cost.expectedBootMs + req.timeoutMs > maxLifetimeMs)

@@ -183,8 +183,7 @@ export async function removeMembershipOperation(
 ): Promise<Output<typeof removeMembership>> {
   const { env, auth, requestId, metrics } = ctx;
   const org = await orgFor(ctx, input.org, "members:write");
-  // A disabled user can still be removed from where it is.
-  const user = await userFor(ctx, input.username, true);
+  const user = await userFor(ctx, input.username, { includeDisabled: true });
   // What the organization holds, read before the change: its object keeps no list of its
   // repositories, and the member's feed forgets them (see `OrgDO.removeMember`).
   const held = await heldRepos(env, org.id, metrics);
