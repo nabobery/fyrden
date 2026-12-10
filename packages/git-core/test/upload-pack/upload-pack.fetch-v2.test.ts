@@ -1,6 +1,7 @@
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { createSha1Hasher } from "../../src/hash/sha1.js";
 import { UploadPackError } from "../../src/upload-pack/errors.js";
 import { planFetch } from "../../src/upload-pack/fetch.js";
 import type { GitSandbox } from "../../testing/git-cli.js";
@@ -107,6 +108,29 @@ describe("fetch response sections", () => {
     const { stdout } = await source.git(["rev-list", "--objects", three, `^${two}`]);
     expect(plan.pack?.objectCount).toBe(stdout.trim().split("\n").length);
     expect(plan.pack?.objectCount).toBe(4);
+  });
+
+  it("passes the repository trailer hasher to pack regeneration", async () => {
+    const { loaded, three } = await linear();
+    let created = 0;
+    const repository = {
+      ...loaded.repository,
+      createHasher: () => {
+        created++;
+        return createSha1Hasher({ detectCollisions: false });
+      },
+    };
+    const { plan, bytes } = await planAndRender(
+      { ...loaded, repository },
+      fetchArgs({ wants: [hexOid(three)] }),
+    );
+    expect(plan.pack?.kind).toBe("regenerated");
+    expect(created).toBe(1);
+    const check = await scratch.sandbox();
+    await check.git(["init", "-q"]);
+    await check.git(["index-pack", "--strict", "--stdin"], {
+      input: parseFetchResponse(bytes).pack as Uint8Array,
+    });
   });
 
   it("sends nothing at all for a request without wants", async () => {

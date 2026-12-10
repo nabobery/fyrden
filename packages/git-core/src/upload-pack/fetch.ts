@@ -4,6 +4,7 @@ import { type Oid, oidToHex } from "../object/oid.js";
 import { DEFAULT_PACK_CHUNK_BYTES } from "../pack-write/pack-builder.js";
 import type { BlockCache } from "../ports/block-cache.js";
 import type { CommitGraph } from "../ports/commit-graph.js";
+import type { HasherFactory } from "../ports/hasher.js";
 import type { MemoryBudget } from "../ports/memory-budget.js";
 import type { PackId, PackStore } from "../ports/pack-store.js";
 import type { RefSnapshot } from "../ports/ref-store.js";
@@ -50,6 +51,8 @@ export interface UploadPackRepository {
   readonly view: RepoView;
   readonly packStore: Pick<PackStore, "openRange">;
   readonly zlib: Zlib;
+  /** Trailer checksum for a regenerated pack; never used for object IDs. */
+  readonly createHasher?: HasherFactory;
   /** The reader, the pack writer and the walk tables reserve here. */
   readonly memory: MemoryBudget;
   readonly blockCache?: BlockCache;
@@ -258,6 +261,7 @@ async function regenerate(
         view: repo.view,
         packStore: repo.packStore,
         zlib: repo.zlib,
+        ...(repo.createHasher ? { createHasher: repo.createHasher } : {}),
         memory: {
           reserve: (bytes, signal) => reserveFetchMemory(repo.memory, bytes, signal),
           tryReserve: (bytes) => repo.memory.tryReserve(bytes),
