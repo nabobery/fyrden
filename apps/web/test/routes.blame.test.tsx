@@ -316,6 +316,14 @@ describe("states", () => {
     expect(html).toContain(`href="${URL_}">Try again</a>`);
   });
 
+  it("says too many blames were asked for, with a link to try again after a minute", async () => {
+    const { html, status, headers } = await page(URL_, refusal(429, "rate_limited"));
+    expect(status).toBe(429);
+    expect(headers.get("Retry-After")).toBe("60");
+    expect(html).toContain("Too many blames were asked for just now. Try again in a minute.");
+    expect(html).toContain(`href="${URL_}">Try again</a>`);
+  });
+
   it.each([
     ["file_too_large", "This file is too large to blame."],
     [

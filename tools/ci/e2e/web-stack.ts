@@ -177,6 +177,8 @@ export interface WebStackOptions {
   readonly permissions?: string[];
   /** fyrden-api's variables (`FYRDEN_LIVE`, say), set in a copy of its configuration. */
   readonly vars?: Readonly<Record<string, string>>;
+  /** fyrden-api's rate limit bindings raised or lowered by name, set in a copy of its configuration. */
+  readonly rateLimits?: Readonly<Record<string, number>>;
   /**
    * Serve the port through the run seam (`fixtures/run-seam/wrangler.web.jsonc`): pages
    * still come from fyrden-web over its real binding, and `/__runs/*` plays the runner.
@@ -244,9 +246,13 @@ export async function startWebStack(
       envFile,
       `BOOTSTRAP_SECRET=${bootstrapSecret}\nSIGNING_KEY=${signingSeed}\nEMAIL_KEY=${emailKey}\nCI_SECRETS_KEY=${ciSecretsKey}\n`,
     );
-    const config = options.vars
-      ? await auxiliaryApiConfig(apiConfig, join(scratch, "api"), envFile, { vars: options.vars })
-      : apiConfig;
+    const config =
+      options.vars || options.rateLimits
+        ? await auxiliaryApiConfig(apiConfig, join(scratch, "api"), envFile, {
+            ...(options.vars && { vars: options.vars }),
+            ...(options.rateLimits && { rateLimits: options.rateLimits }),
+          })
+        : apiConfig;
     for (const db of ["DIRECTORY", "ORG_READ"]) {
       const migrated = await wrangler(
         ["d1", "migrations", "apply", db, "--local", "--persist-to", persist, "-c", apiConfig],

@@ -1,6 +1,7 @@
 import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { generateToken, secureRandomBytes } from "@fyrden/domain";
+import { uniqueId } from "@fyrden/testing";
 import { describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/app.js";
 import { principalWithToken } from "./helpers/principals.js";
@@ -102,6 +103,45 @@ describe("rate limits", () => {
     expect(text).toContain('"isError":true');
     expect(text).toContain("rate_limited");
     expect(text).not.toContain("structuredContent");
+  });
+
+  it("limits expensive operations from their own bucket, apart from writes", async () => {
+    const { token } = await principalWithToken();
+    const expensive = { limit: vi.fn(async (_: { key: string }) => ({ success: false })) };
+    const write = { limit: vi.fn(async (_: { key: string }) => ({ success: true })) };
+    const limited = {
+      RATE_LIMIT_EXPENSIVE: expensive as unknown as RateLimit,
+      RATE_LIMIT_WRITE: write as unknown as RateLimit,
+    };
+    const repo = `/api/repos/${uniqueId("owner")}/${uniqueId("repo")}`;
+    const post = (body: unknown): RequestInit => ({
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+
+    for (const path of [`${repo}/pulls`, `${repo}/actions/workflows/ci.yml/dispatches`]) {
+      const { res } = await call(path, post({ head: "a", base: "b", ref: "main" }), limited);
+      expect([path, res.status]).toEqual([path, 429]);
+    }
+    const mcp = await call(
+      "/mcp",
+      mcpCall(token, "tools/call", {
+        name: "create_pull_request",
+        arguments: { owner: "o", repo: "r", title: "t", head: "a", base: "b" },
+      }),
+      limited,
+    );
+    expect(await mcp.res.text()).toContain("rate_limited");
+    const keys = expensive.limit.mock.calls.map(([{ key }]) => key);
+    expect(keys).toHaveLength(3);
+    expect(new Set(keys).size).toBe(1);
+    expect(write.limit).not.toHaveBeenCalled();
+
+    const issue = await call(`${repo}/issues`, post({ title: "t" }), limited);
+    expect(issue.res.status).not.toBe(429);
+    expect(write.limit).toHaveBeenCalledExactlyOnceWith({ key: keys[0] });
+    expect(expensive.limit).toHaveBeenCalledTimes(3);
   });
 
   it("runs concurrent health checks with the same request id without false failures", async () => {

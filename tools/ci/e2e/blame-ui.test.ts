@@ -188,7 +188,7 @@ const scrollY = (on: Page) =>
   on.locator("html").evaluate((html) => html.ownerDocument.defaultView?.scrollY ?? null);
 
 beforeAll(async () => {
-  stack = await startWebStack("ada");
+  stack = await startWebStack("ada", { rateLimits: { RATE_LIMIT_EXPENSIVE: 1_000 } });
   ({ page } = stack);
   browser = page.context().browser() as Browser;
   await mkdir(join(stack.scratch, "home"), { recursive: true });

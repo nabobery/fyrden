@@ -10,7 +10,7 @@ import type { ArtifactDownloadAnswer } from "../do/run/artifacts.js";
 import { repoFor } from "../git/chunked/operations.js";
 import { problem, problemResponse } from "../http/problem.js";
 import { type AuthVariables, requireAuth } from "../middleware/auth.js";
-import { hasPermission, OperationError, rateLimitKey } from "../ops/execute.js";
+import { hasPermission, OperationError, rateLimiter, rateLimitKey } from "../ops/execute.js";
 import {
   artifactNotFound,
   artifactRunStub,
@@ -93,8 +93,7 @@ export function mountArtifactZip(app: Hono<{ Bindings: Env; Variables: AuthVaria
     requireAuth("by-method"),
     async (c) => {
       const ctx = opContext(c);
-      const limiter = op.rateLimit === "read" ? c.env.RATE_LIMIT_READ : c.env.RATE_LIMIT_WRITE;
-      if (!(await limiter.limit({ key: rateLimitKey(ctx.auth) })).success)
+      if (!(await rateLimiter(c.env, op.rateLimit).limit({ key: rateLimitKey(ctx.auth) })).success)
         return problem(c, 429, "rate_limited", "Too many requests for this token.", {
           "Retry-After": "60",
         });

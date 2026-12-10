@@ -685,7 +685,7 @@ export const readJobLog = defineOperation({
   }),
   permission: "actions:read",
   principals: ["user", "agent"],
-  rateLimit: "expensive",
+  rateLimit: "write",
   idempotency: "none",
   noStore: true,
   mcp: {
@@ -855,7 +855,7 @@ export const dispatchWorkflow = defineOperation({
   }),
   permission: "actions:write",
   principals: ["user", "agent"],
-  rateLimit: "write",
+  rateLimit: "expensive",
   idempotency: "key",
   mcp: {
     tool: "dispatch_workflow",

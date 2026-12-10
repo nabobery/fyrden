@@ -192,6 +192,12 @@
       "name": "RATE_LIMIT_ARTIFACT",
       "namespace_id": "1011",
       "simple": { "limit": 600, "period": 60 }
+    },
+    // Operations of the `expensive` rate class, per token (or its source). Proposed.
+    {
+      "name": "RATE_LIMIT_EXPENSIVE",
+      "namespace_id": "1012",
+      "simple": { "limit": 20, "period": 60 }
     }
   ],
 
