@@ -343,7 +343,9 @@ Who pays, by where the work runs:
 
 The acting agent is a breakdown of its account's cost and never pays. It is
 recorded for Worker requests only: Durable Objects do not learn which agent
-called them. `unknown` is cost nobody is charged for yet, reported apart from
+called them. A request charged to a repository's owner keeps its agent only
+when that owner is the account its credential charges, so no account sees
+another account's agent in its cost. `unknown` is cost nobody is charged for yet, reported apart from
 the deployment's own.
 
 A point takes the payer its invocation has when the point is written: a
@@ -354,7 +356,9 @@ CI run object's alarm settles its payer when it starts, so an erasure while
 it runs does not move what it spent. Naming or changing a payer adds no
 point to the per-invocation budget.
 
-These points are estimates for reports, sampled like every other point. What
+These points are estimates for reports
+([Monitoring: cost reports](monitoring.md#cost-reports)), sampled like
+every other point. What
 an account may use is enforced from the exact counts the account objects keep,
 never from Analytics Engine.
 

@@ -152,7 +152,7 @@ export type UsersTokensListOutput = {
 export type UsersTokensCreateInput = {
   type?: "pat" | "git";
   /** Permissions it is limited to (and what they imply). Empty: your token's. */
-  scopes?: ("instance:admin" | "instance:read" | "repos:create" | "members:read" | "members:write" | "starring:read" | "starring:write" | "watching:read" | "watching:write" | "notifications:read" | "notifications:write" | "ssh_signing_keys:read" | "ssh_signing_keys:write" | "tokens:read" | "tokens:write" | "agents:read" | "agents:write" | "grants:read" | "grants:write" | "self_hosted_runners:read" | "self_hosted_runners:write" | "secrets:read" | "secrets:write" | "variables:read" | "variables:write" | "environments:read" | "environments:write" | "organization_secrets:read" | "organization_secrets:write" | "organization_variables:read" | "organization_variables:write" | "organization_administration:read" | "organization_administration:write" | "metadata:read" | "contents:read" | "contents:write" | "pull_requests:read" | "pull_requests:write" | "issues:read" | "issues:write" | "administration:read" | "administration:write" | "repository_hooks:read" | "repository_hooks:write" | "statuses:read" | "statuses:write" | "actions:read" | "actions:write")[];
+  scopes?: ("instance:admin" | "instance:read" | "repos:create" | "members:read" | "costs:read" | "members:write" | "starring:read" | "starring:write" | "watching:read" | "watching:write" | "notifications:read" | "notifications:write" | "ssh_signing_keys:read" | "ssh_signing_keys:write" | "tokens:read" | "tokens:write" | "agents:read" | "agents:write" | "grants:read" | "grants:write" | "self_hosted_runners:read" | "self_hosted_runners:write" | "secrets:read" | "secrets:write" | "variables:read" | "variables:write" | "environments:read" | "environments:write" | "organization_secrets:read" | "organization_secrets:write" | "organization_variables:read" | "organization_variables:write" | "organization_administration:read" | "organization_administration:write" | "metadata:read" | "contents:read" | "contents:write" | "pull_requests:read" | "pull_requests:write" | "issues:read" | "issues:write" | "administration:read" | "administration:write" | "repository_hooks:read" | "repository_hooks:write" | "statuses:read" | "statuses:write" | "actions:read" | "actions:write")[];
   expires_in_days?: number;
 };
 
@@ -217,7 +217,7 @@ export type AdminTokensCreateInput = {
   user_id: string;
   type?: "pat" | "git";
   /** Permissions the token is limited to (and what they imply). Empty: the user's full rights. */
-  scopes?: ("instance:admin" | "instance:read" | "repos:create" | "members:read" | "members:write" | "starring:read" | "starring:write" | "watching:read" | "watching:write" | "notifications:read" | "notifications:write" | "ssh_signing_keys:read" | "ssh_signing_keys:write" | "tokens:read" | "tokens:write" | "agents:read" | "agents:write" | "grants:read" | "grants:write" | "self_hosted_runners:read" | "self_hosted_runners:write" | "secrets:read" | "secrets:write" | "variables:read" | "variables:write" | "environments:read" | "environments:write" | "organization_secrets:read" | "organization_secrets:write" | "organization_variables:read" | "organization_variables:write" | "organization_administration:read" | "organization_administration:write" | "metadata:read" | "contents:read" | "contents:write" | "pull_requests:read" | "pull_requests:write" | "issues:read" | "issues:write" | "administration:read" | "administration:write" | "repository_hooks:read" | "repository_hooks:write" | "statuses:read" | "statuses:write" | "actions:read" | "actions:write")[];
+  scopes?: ("instance:admin" | "instance:read" | "repos:create" | "members:read" | "costs:read" | "members:write" | "starring:read" | "starring:write" | "watching:read" | "watching:write" | "notifications:read" | "notifications:write" | "ssh_signing_keys:read" | "ssh_signing_keys:write" | "tokens:read" | "tokens:write" | "agents:read" | "agents:write" | "grants:read" | "grants:write" | "self_hosted_runners:read" | "self_hosted_runners:write" | "secrets:read" | "secrets:write" | "variables:read" | "variables:write" | "environments:read" | "environments:write" | "organization_secrets:read" | "organization_secrets:write" | "organization_variables:read" | "organization_variables:write" | "organization_administration:read" | "organization_administration:write" | "metadata:read" | "contents:read" | "contents:write" | "pull_requests:read" | "pull_requests:write" | "issues:read" | "issues:write" | "administration:read" | "administration:write" | "repository_hooks:read" | "repository_hooks:write" | "statuses:read" | "statuses:write" | "actions:read" | "actions:write")[];
   expires_in_days?: number;
 };
 
@@ -373,7 +373,7 @@ export type AgentsTokensCreateInput = {
   agent: string;
   type?: "pat" | "git";
   /** Permissions the token is limited to (and what they imply), within your token's. Empty: your token's (for an unrestricted token, the agent's full rights, capped by its owner's). */
-  scopes?: ("instance:admin" | "instance:read" | "repos:create" | "members:read" | "members:write" | "starring:read" | "starring:write" | "watching:read" | "watching:write" | "notifications:read" | "notifications:write" | "ssh_signing_keys:read" | "ssh_signing_keys:write" | "tokens:read" | "tokens:write" | "agents:read" | "agents:write" | "grants:read" | "grants:write" | "self_hosted_runners:read" | "self_hosted_runners:write" | "secrets:read" | "secrets:write" | "variables:read" | "variables:write" | "environments:read" | "environments:write" | "organization_secrets:read" | "organization_secrets:write" | "organization_variables:read" | "organization_variables:write" | "organization_administration:read" | "organization_administration:write" | "metadata:read" | "contents:read" | "contents:write" | "pull_requests:read" | "pull_requests:write" | "issues:read" | "issues:write" | "administration:read" | "administration:write" | "repository_hooks:read" | "repository_hooks:write" | "statuses:read" | "statuses:write" | "actions:read" | "actions:write")[];
+  scopes?: ("instance:admin" | "instance:read" | "repos:create" | "members:read" | "costs:read" | "members:write" | "starring:read" | "starring:write" | "watching:read" | "watching:write" | "notifications:read" | "notifications:write" | "ssh_signing_keys:read" | "ssh_signing_keys:write" | "tokens:read" | "tokens:write" | "agents:read" | "agents:write" | "grants:read" | "grants:write" | "self_hosted_runners:read" | "self_hosted_runners:write" | "secrets:read" | "secrets:write" | "variables:read" | "variables:write" | "environments:read" | "environments:write" | "organization_secrets:read" | "organization_secrets:write" | "organization_variables:read" | "organization_variables:write" | "organization_administration:read" | "organization_administration:write" | "metadata:read" | "contents:read" | "contents:write" | "pull_requests:read" | "pull_requests:write" | "issues:read" | "issues:write" | "administration:read" | "administration:write" | "repository_hooks:read" | "repository_hooks:write" | "statuses:read" | "statuses:write" | "actions:read" | "actions:write")[];
   expires_in_days?: number;
 };
 
@@ -441,7 +441,7 @@ export type GrantsCreateInput = {
   /** The agent's handle. */
   agent: string;
   /** Permissions the agent may use for you (and what they imply). */
-  scopes: ("instance:admin" | "instance:read" | "repos:create" | "members:read" | "members:write" | "starring:read" | "starring:write" | "watching:read" | "watching:write" | "notifications:read" | "notifications:write" | "ssh_signing_keys:read" | "ssh_signing_keys:write" | "tokens:read" | "tokens:write" | "agents:read" | "agents:write" | "grants:read" | "grants:write" | "self_hosted_runners:read" | "self_hosted_runners:write" | "secrets:read" | "secrets:write" | "variables:read" | "variables:write" | "environments:read" | "environments:write" | "organization_secrets:read" | "organization_secrets:write" | "organization_variables:read" | "organization_variables:write" | "organization_administration:read" | "organization_administration:write" | "metadata:read" | "contents:read" | "contents:write" | "pull_requests:read" | "pull_requests:write" | "issues:read" | "issues:write" | "administration:read" | "administration:write" | "repository_hooks:read" | "repository_hooks:write" | "statuses:read" | "statuses:write" | "actions:read" | "actions:write")[];
+  scopes: ("instance:admin" | "instance:read" | "repos:create" | "members:read" | "costs:read" | "members:write" | "starring:read" | "starring:write" | "watching:read" | "watching:write" | "notifications:read" | "notifications:write" | "ssh_signing_keys:read" | "ssh_signing_keys:write" | "tokens:read" | "tokens:write" | "agents:read" | "agents:write" | "grants:read" | "grants:write" | "self_hosted_runners:read" | "self_hosted_runners:write" | "secrets:read" | "secrets:write" | "variables:read" | "variables:write" | "environments:read" | "environments:write" | "organization_secrets:read" | "organization_secrets:write" | "organization_variables:read" | "organization_variables:write" | "organization_administration:read" | "organization_administration:write" | "metadata:read" | "contents:read" | "contents:write" | "pull_requests:read" | "pull_requests:write" | "issues:read" | "issues:write" | "administration:read" | "administration:write" | "repository_hooks:read" | "repository_hooks:write" | "statuses:read" | "statuses:write" | "actions:read" | "actions:write")[];
   /** `owner/name` of each repository it is limited to; every one you can reach when absent. */
   repositories?: string[];
   expires_in_days?: number;
@@ -8402,6 +8402,140 @@ export type AdminQuotasSetOutput = {
   reserved_bytes: number;
 };
 
+/** Input of `admin.costs.get`: Get the deployment's cost report. */
+export type AdminCostsGetInput = {
+  /** The UTC month, as `YYYY-MM`; the current month when left out. */
+  month?: string;
+};
+
+/** Output of `admin.costs.get`. */
+export type AdminCostsGetOutput = {
+  /** The UTC month reported, as `YYYY-MM`. */
+  month: string;
+  /** The end of the usage read, exclusive (RFC 3339): for the current month, now rounded down to the whole second; else the month's end. */
+  through: string;
+  /** The Workers plan priced. On Workers Free, Workers, Durable Objects, D1 and Queues have daily limits and no price; R2 past its monthly free tier is billed on either plan. */
+  plan: "free" | "paid";
+  /** The resources measured. Others (CPU time, storage, Durable Object rows read, logs, Analytics Engine) are not in this report. */
+  resources: string[];
+  /** False when the usage grouped into more than 10,000 rows (one per metric, payer and agent), so some is left out. */
+  complete: boolean;
+  /** Units used of each measured resource this month, across the deployment. */
+  usage: Record<string, number>;
+  /** The month's current charges, in US dollars. */
+  total_usd: string;
+  /** The month's charges with announced prices, in US dollars. */
+  projected_usd: string;
+  /** Each account's line, the most expensive first. */
+  accounts: ({
+    /** Current charges, in US dollars as an exact decimal. */
+    total_usd: string;
+    /** Current charges plus prices Cloudflare announced but does not charge yet, in US dollars. */
+    projected_usd: string;
+    /** Each resource's cost at its listed rate, by resource name, in US dollars. */
+    by_resource: Record<string, string>;
+    /** Some of the usage is estimated from a proxy, not counted (see `resources`). */
+    provisional: boolean;
+    /** The account's id. */
+    account: string;
+    /** The account's cost by the agent that acted, summing to the account's. */
+    agents: ({
+      /** Current charges, in US dollars as an exact decimal. */
+      total_usd: string;
+      /** Current charges plus prices Cloudflare announced but does not charge yet, in US dollars. */
+      projected_usd: string;
+      /** Each resource's cost at its listed rate, by resource name, in US dollars. */
+      by_resource: Record<string, string>;
+      /** Some of the usage is estimated from a proxy, not counted (see `resources`). */
+      provisional: boolean;
+      /** The acting agent's id; null for usage no agent was recorded for. */
+      agent: string | null;
+    })[];
+  })[];
+  /** Packs a fork network shares, the most expensive first. */
+  shared: {
+    /** Current charges, in US dollars as an exact decimal. */
+    total_usd: string;
+    /** Current charges plus prices Cloudflare announced but does not charge yet, in US dollars. */
+    projected_usd: string;
+    /** Each resource's cost at its listed rate, by resource name, in US dollars. */
+    by_resource: Record<string, string>;
+    /** Some of the usage is estimated from a proxy, not counted (see `resources`). */
+    provisional: boolean;
+    /** The fork network's id. */
+    network: string;
+  }[];
+  /** The deployment's own work: crons, maintenance, deletions, health checks and requests without credentials. */
+  overhead: {
+    /** Current charges, in US dollars as an exact decimal. */
+    total_usd: string;
+    /** Current charges plus prices Cloudflare announced but does not charge yet, in US dollars. */
+    projected_usd: string;
+    /** Each resource's cost at its listed rate, by resource name, in US dollars. */
+    by_resource: Record<string, string>;
+    /** Some of the usage is estimated from a proxy, not counted (see `resources`). */
+    provisional: boolean;
+  };
+  /** Usage no payer was recorded for. */
+  unattributed: {
+    /** Current charges, in US dollars as an exact decimal. */
+    total_usd: string;
+    /** Current charges plus prices Cloudflare announced but does not charge yet, in US dollars. */
+    projected_usd: string;
+    /** Each resource's cost at its listed rate, by resource name, in US dollars. */
+    by_resource: Record<string, string>;
+    /** Some of the usage is estimated from a proxy, not counted (see `resources`). */
+    provisional: boolean;
+  };
+};
+
+/** Input of `costs.org.get`: Get an organization's costs. */
+export type CostsOrgGetInput = {
+  /** The organization's handle. */
+  org: string;
+  /** The UTC month, as `YYYY-MM`; the current month when left out. */
+  month?: string;
+};
+
+/** Output of `costs.org.get`. */
+export type CostsOrgGetOutput = {
+  /** The UTC month reported, as `YYYY-MM`. */
+  month: string;
+  /** The end of the usage read, exclusive (RFC 3339): for the current month, now rounded down to the whole second; else the month's end. */
+  through: string;
+  /** The Workers plan priced. On Workers Free, Workers, Durable Objects, D1 and Queues have daily limits and no price; R2 past its monthly free tier is billed on either plan. */
+  plan: "free" | "paid";
+  /** The resources measured. Others (CPU time, storage, Durable Object rows read, logs, Analytics Engine) are not in this report. */
+  resources: string[];
+  /** False when the usage grouped into more than 10,000 rows (one per metric, payer and agent), so some is left out. */
+  complete: boolean;
+  cost: {
+    /** Current charges, in US dollars as an exact decimal. */
+    total_usd: string;
+    /** Current charges plus prices Cloudflare announced but does not charge yet, in US dollars. */
+    projected_usd: string;
+    /** Each resource's cost at its listed rate, by resource name, in US dollars. */
+    by_resource: Record<string, string>;
+    /** Some of the usage is estimated from a proxy, not counted (see `resources`). */
+    provisional: boolean;
+    /** The account's id. */
+    account: string;
+    /** The account's cost by the agent that acted, summing to the account's. */
+    agents: ({
+      /** Current charges, in US dollars as an exact decimal. */
+      total_usd: string;
+      /** Current charges plus prices Cloudflare announced but does not charge yet, in US dollars. */
+      projected_usd: string;
+      /** Each resource's cost at its listed rate, by resource name, in US dollars. */
+      by_resource: Record<string, string>;
+      /** Some of the usage is estimated from a proxy, not counted (see `resources`). */
+      provisional: boolean;
+      /** The acting agent's id; null for usage no agent was recorded for. */
+      agent: string | null;
+    })[];
+  };
+};
+
 /** Input of `repos.branches.list`: List branches. */
 export type ReposBranchesListInput = {
   /** The owner's handle. */
@@ -11263,6 +11397,8 @@ export const OPERATIONS = {
   "quotas.user.get": { method: "GET", path: "/user/quota", pathParams: [], idempotent: false },
   "quotas.org.get": { method: "GET", path: "/orgs/{org}/quota", pathParams: ["org"], idempotent: false },
   "admin.quotas.set": { method: "PUT", path: "/admin/accounts/{account}/quota", pathParams: ["account"], idempotent: true },
+  "admin.costs.get": { method: "GET", path: "/admin/costs", pathParams: [], idempotent: false },
+  "costs.org.get": { method: "GET", path: "/orgs/{org}/costs", pathParams: ["org"], idempotent: false },
   "repos.branches.list": { method: "GET", path: "/repos/{owner}/{repo}/branches", pathParams: ["owner","repo"], idempotent: false, items: "branches" },
   "repos.branches.get": { method: "GET", path: "/repos/{owner}/{repo}/branches/{branch+}", pathParams: ["owner","repo","branch"], idempotent: false },
   "repos.tags.list": { method: "GET", path: "/repos/{owner}/{repo}/tags", pathParams: ["owner","repo"], idempotent: false, items: "tags" },
@@ -11843,6 +11979,10 @@ export interface Operations {
   "quotas.org.get": { input: QuotasOrgGetInput; output: QuotasOrgGetOutput };
   /** Set an account's quota. Sets a user's or organization's limits; null goes back to the instance default, and a limit left out is kept. Lowering a limit below the use refuses new repositories and pushes; nothing is deleted. Instance administrators only. */
   "admin.quotas.set": { input: AdminQuotasSetInput; output: AdminQuotasSetOutput };
+  /** Get the deployment's cost report. Fyrden: the deployment's estimated Cloudflare cost for a month, from its metrics, split into each account's line (with its agents), fork networks' shared lines, the deployment's own overhead and usage no account was recorded for. Each resource's cost, its included amount applied, is shared among the lines by their usage of it. Estimates from sampled metrics, never what an account is held to. Instance administrators only. */
+  "admin.costs.get": { input: AdminCostsGetInput; output: AdminCostsGetOutput };
+  /** Get an organization's costs. Fyrden: an organization's share of the deployment's estimated Cloudflare cost for a month, from its metrics, with its agents' parts. Its share of each resource follows its share of the deployment's usage of it. Estimates from sampled metrics, never what the organization is held to. For the organization's owners. */
+  "costs.org.get": { input: CostsOrgGetInput; output: CostsOrgGetOutput };
   /** List branches. Lists a repository's branches by name, each with the commit it points to. */
   "repos.branches.list": { input: ReposBranchesListInput; output: ReposBranchesListOutput };
   /** Get a branch. A branch and its latest commit. Branch names may contain slashes. */

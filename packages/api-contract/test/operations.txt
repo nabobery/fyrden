@@ -252,6 +252,8 @@ users.notification_settings.put  PUT /user/notification-settings  200  emails:wr
 quotas.user.get  GET /user/quota  200  members:read  user
 quotas.org.get  GET /orgs/{org}/quota  200  members:read  user,agent
 admin.quotas.set  PUT /admin/accounts/{account}/quota  200  instance:admin  user
+admin.costs.get  GET /admin/costs  200  instance:read  user
+costs.org.get  GET /orgs/{org}/costs  200  costs:read  user
 repos.branches.list  GET /repos/{owner}/{repo}/branches  200  contents:read  user,agent
 repos.branches.get  GET /repos/{owner}/{repo}/branches/{branch}  200  contents:read  user,agent
 repos.tags.list  GET /repos/{owner}/{repo}/tags  200  contents:read  user,agent

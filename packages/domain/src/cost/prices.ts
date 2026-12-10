@@ -185,13 +185,31 @@ export const PLAN_TERMS: Readonly<
 
 const DECIMAL_USD = /^(0|[1-9][0-9]*)(?:\.([0-9]{1,12}))?$/;
 
+/** A decimal dollar amount (`25`, `0.25`), to the picodollar at most. */
+export function parseUsd(text: string): Picodollars {
+  const match = DECIMAL_USD.exec(text);
+  if (!match) throw new RangeError(`not a dollar amount: ${JSON.stringify(text)}`);
+  const [, whole = "0", fraction = ""] = match;
+  return BigInt(whole) * PICODOLLARS_PER_USD + BigInt(fraction.padEnd(12, "0"));
+}
+
+/** The shortest exact decimal dollar amount of `amount`, which `parseUsd` reads back; never below zero. */
+export function formatUsd(amount: Picodollars): string {
+  if (amount < 0n) throw new RangeError(`a negative amount: ${amount}`);
+  const fraction = (amount % PICODOLLARS_PER_USD).toString().padStart(12, "0").replace(/0+$/, "");
+  return `${amount / PICODOLLARS_PER_USD}${fraction ? `.${fraction}` : ""}`;
+}
+
 /** `units` at `rate`, rounded up to a whole picodollar. */
 export function rateCost(rate: Rate, units: bigint): Picodollars {
-  const match = DECIMAL_USD.exec(rate.usd);
-  if (!match || !Number.isSafeInteger(rate.perUnits) || rate.perUnits <= 0 || units < 0n)
+  if (
+    !DECIMAL_USD.test(rate.usd) ||
+    !Number.isSafeInteger(rate.perUnits) ||
+    rate.perUnits <= 0 ||
+    units < 0n
+  )
     throw new RangeError(`rate ${rate.usd} per ${rate.perUnits}`);
-  const [, whole = "0", fraction = ""] = match;
-  const pico = BigInt(whole) * PICODOLLARS_PER_USD + BigInt(fraction.padEnd(12, "0"));
+  const pico = parseUsd(rate.usd);
   const perUnits = BigInt(rate.perUnits);
   return (units * pico + perUnits - 1n) / perUnits;
 }

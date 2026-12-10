@@ -203,6 +203,9 @@
   },
 
   "analytics_engine_datasets": [{ "binding": "METRICS", "dataset": "fyrden_metrics" }],
+  // Reads METRICS back for cost reports, scoped to this Worker's account with
+  // no API token (verified: https://developers.cloudflare.com/analytics/sql-api/workers-binding/).
+  "analytics": { "binding": "ANALYTICS_SQL" },
 
   // The id of the version serving a request, which GET /healthz reports so `fyrden upgrade`
   // can match it to the one `wrangler deployments status` names (verified:
