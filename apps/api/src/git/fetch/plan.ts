@@ -107,7 +107,6 @@ async function plan(
   // The live packs and the refs, read together before any await, so the
   // refs never name objects outside the view.
   const live = git.registry.liveForFetch();
-  git.packIndexes.retain(new Set(live.map((pack) => pack.packId)));
   const refs = git.refStore.readRefsSync();
   const holder = `fetch:${request.holder.slice(0, 100)}`;
   const planning =
@@ -318,7 +317,7 @@ async function loadIdx(
     if (object.size > reservation.bytes)
       throw new Error(`the index of pack ${row.packId} exceeds its recorded size bound`);
     const idx = PackIdx.parse(new Uint8Array(await object.arrayBuffer()));
-    if (cacheable) await cache.load(row.packId, bound, async () => idx);
+    if (cacheable) await cache.load(row.packId, bound, async () => idx).catch(() => {});
     return idx;
   } finally {
     if (!object.bodyUsed) await object.body.cancel().catch(() => {});
