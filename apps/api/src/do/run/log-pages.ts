@@ -393,7 +393,8 @@ function encodedSize(unit: number, paired: boolean): number {
     return unit === 8 || unit === 9 || unit === 10 || unit === 12 || unit === 13 ? 2 : 6;
   if (unit < 0x80) return 1;
   if (unit < 0x800) return 2;
-  // JSON escapes lone surrogates (verified: https://tc39.es/ecma262/multipage/structured-data.html#sec-quotejsonstring).
+  // JSON escapes lone surrogates (verified:
+  // https://tc39.es/ecma262/multipage/structured-data.html#sec-quotejsonstring).
   return high(unit) || low(unit) ? 6 : 3;
 }
 

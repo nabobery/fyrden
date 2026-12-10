@@ -161,6 +161,8 @@ describe.runIf((env as { FYRDEN_BENCH?: string }).FYRDEN_BENCH)("sealed box benc
     const iv = crypto.getRandomValues(new Uint8Array(12));
     const encrypted = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, aes, value);
     // A Workers clock may advance only across I/O, so each batch ends with one, timed alone too.
+    // Verified for deployed Workers:
+    // https://developers.cloudflare.com/workers/runtime-apis/performance/.
     const io = () => fetch("data:,");
     const runs = 50;
     const perRun = async (run: () => Promise<unknown>) => {

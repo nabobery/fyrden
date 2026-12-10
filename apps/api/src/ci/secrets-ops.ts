@@ -121,7 +121,10 @@ export const variableOut = (
   updated_at: iso(v.updatedAt),
 });
 
-/** An organization entry with visibility and a selected-repository list URL; GitHub shape comparison unverified. */
+/**
+ * An organization entry with visibility and a selected-repository list URL;
+ * GitHub shape comparison unverified.
+ */
 function orgEntryOut<T extends object>(
   ctx: OpContext,
   org: Account,

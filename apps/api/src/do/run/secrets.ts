@@ -55,7 +55,10 @@ const MAX_DELIVERED = MAX_DELIVERED_SECRETS;
  */
 export const DELIVERY_MAX_TEXT_BYTES = 2 * MASK_SECRET_MAX_TEXT_BYTES;
 
-/** Sealed base64 length; AES-GCM's default 128-bit tag is verified: https://w3c.github.io/webcrypto/#aes-gcm-operations. */
+/**
+ * Sealed base64 length; AES-GCM's default 128-bit tag is verified:
+ * https://w3c.github.io/webcrypto/#aes-gcm-operations.
+ */
 const sealedChars = (bytes: number) => 4 * Math.ceil((bytes + 16) / 3);
 
 /**

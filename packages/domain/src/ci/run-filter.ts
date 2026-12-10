@@ -14,7 +14,10 @@ const DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const TIME = /^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?(Z|[+-]\d{2}:\d{2})$/;
 const DAY = 86_400_000;
 const SECOND = 1_000;
-/** Unverified geographic maximum in use, +14:00; this is also the parser's accepted offset bound. */
+/**
+ * Unverified geographic maximum in use, +14:00; this is also the parser's
+ * accepted offset bound.
+ */
 const MAX_OFFSET_MINUTES = 14 * 60;
 
 function instant(text: string): { readonly from: number; readonly until: number } | undefined {

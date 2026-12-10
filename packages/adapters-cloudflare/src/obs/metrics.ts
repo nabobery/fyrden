@@ -83,7 +83,8 @@ export const METRICS = {
   "jobs.claim_unsynced": ["class"],
   "do.request": ["class", "method"],
   "d1.query": ["db", "op"],
-  // Queue sends; billing is per 64 KB operation (verified: https://developers.cloudflare.com/queues/platform/pricing/).
+  // Queue sends; billing is per 64 KB operation (verified:
+  // https://developers.cloudflare.com/queues/platform/pricing/).
   "queue.send": ["queue"],
   "auth.token": ["type", "outcome"],
   // ACL snapshots in a repository object: purpose = read | write; outcome
@@ -177,7 +178,8 @@ export const METRICS = {
   // Wall time of one stage of making webhook deliveries, in ms: an event's
   // rows, body, claim and hooks once per event; post and record once per
   // attempt the event's effect makes. The clock advances only on I/O.
-  // Verified for deployed Workers: https://developers.cloudflare.com/workers/runtime-apis/performance/.
+  // Verified for deployed Workers:
+  // https://developers.cloudflare.com/workers/runtime-apis/performance/.
   "webhooks.stage_ms": ["stage"],
   "feed.stage_ms": ["stage"],
   // One measured invocation, written once when it ends (values in
@@ -228,7 +230,8 @@ export const METRIC_VALUES = {
   // reported them reading and writing, carried by its outermost measured invocation only (0 on
   // one measured inside another). active_ms = a Durable Object invocation's wall time (a proxy
   // for billed active time; the clock advances only on I/O), 0 for the Worker.
-  // Verified for deployed Workers: https://developers.cloudflare.com/workers/runtime-apis/performance/.
+  // Verified for deployed Workers:
+  // https://developers.cloudflare.com/workers/runtime-apis/performance/.
   invocation: [
     "internal",
     "external",

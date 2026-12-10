@@ -449,7 +449,8 @@ export function mcpClient(origin: string, token: string, dpop?: DpopKey) {
     const text = await res.text();
     expect(res.status, text).toBe(200);
     // This helper reads the first SSE event. The verified transport also permits
-    // notifications before the response: https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http.
+    // notifications before the response:
+    // https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http.
     const json = text.startsWith("{")
       ? text
       : (text

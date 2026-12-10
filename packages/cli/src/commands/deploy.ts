@@ -159,10 +159,16 @@ const EVENTS_QUEUE = "fyrden-events";
 /** Internal calls an invocation makes without `--internal-calls` (Free's, measured). */
 const DEFAULT_INTERNAL_CALLS = 1_000;
 
-/** Paid subrequests without `limits.subrequests` (verified: https://developers.cloudflare.com/workers/platform/limits/). */
+/**
+ * Paid subrequests without `limits.subrequests` (verified:
+ * https://developers.cloudflare.com/workers/platform/limits/).
+ */
 const PAID_DEFAULT_SUBREQUESTS = 10_000;
 
-/** Paid-only Tail Workers (verified: https://developers.cloudflare.com/workers/observability/logs/tail-workers/). */
+/**
+ * Paid-only Tail Workers (verified:
+ * https://developers.cloudflare.com/workers/observability/logs/tail-workers/).
+ */
 const PAID_ONLY_KEYS = ["tail_consumers"] as const;
 
 const WEB_WORKER = "fyrden-web";
@@ -271,7 +277,8 @@ export async function deploy(deps: DeployDeps): Promise<DeployResult> {
       ([name]) => !DEPLOY_SWITCHES.has(name),
     ),
   );
-  // Proposed cap; Free's ~10-socket capacity and a dead socket's two-hour lease are unverified assumptions.
+  // Proposed cap; Free's ~10-socket capacity and a dead socket's two-hour lease
+  // are unverified assumptions.
   const liveSockets = deps.live?.sockets ?? (deps.live && deps.plan === "free" ? 15 : undefined);
   const deployConfig: Record<string, unknown> = {
     ...config,

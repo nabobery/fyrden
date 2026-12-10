@@ -570,7 +570,10 @@ describe("the conflicts page's state", () => {
 });
 
 describe("the conflicts form as a browser sends it", () => {
-  /** Unverified browser normalization assumption: textarea newlines become CRLF in this multipart fixture. */
+  /**
+   * Unverified browser normalization assumption: textarea newlines become CRLF
+   * in this multipart fixture.
+   */
   function multipart(fields: Record<string, string>): Request {
     const data = new FormData();
     for (const [name, value] of Object.entries(fields))

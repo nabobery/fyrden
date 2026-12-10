@@ -23,8 +23,11 @@ export const CI_SCHEDULE_JOB = "ci_schedule";
 /** Schedule entries one repository keeps. Proposed. */
 export const MAX_SCHEDULES = 20;
 /**
- * Fyrden uses the last push. GitHub's 60-day rule concerns repository activity, verified:
- * https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule.
+ * A repository with no push for this long fires no schedules. GitHub
+ * disables schedules in public repositories after 60 days without repository
+ * activity (verified:
+ * https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule);
+ * Fyrden counts pushes only.
  */
 const INACTIVE_MS = 60 * 24 * 60 * 60_000;
 /**

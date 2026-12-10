@@ -63,7 +63,8 @@ async function rpc(
 async function result<T>(res: Response): Promise<T> {
   const text = await res.text();
   // This helper reads the first SSE event. The verified transport also permits
-  // notifications before the response: https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http.
+  // notifications before the response:
+  // https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http.
   const json = text.startsWith("{")
     ? text
     : (text

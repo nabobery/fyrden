@@ -565,7 +565,8 @@ describe("slices that end their invocation", () => {
     const { stub } = await newProbe();
     const result = await inProbe(stub, async ({ git }) => {
       // The clock does not move (as in Workers while code runs without I/O).
-      // Verified for deployed Workers: https://developers.cloudflare.com/workers/runtime-apis/performance/.
+      // Verified for deployed Workers:
+      // https://developers.cloudflare.com/workers/runtime-apis/performance/.
       const clock = { now: 1_000_000 };
       const context = withClock(git.context, clock);
       const alarms: number[] = [];

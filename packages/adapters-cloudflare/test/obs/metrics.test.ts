@@ -23,7 +23,11 @@ import { logs } from "../setup/log-capture.js";
 
 type Point = RecordedPoint;
 
-/** The 250-point limit is verified (https://developers.cloudflare.com/analytics/analytics-engine/limits/); the fake throwing does not verify the platform error. */
+/**
+ * The 250-point limit is verified
+ * (https://developers.cloudflare.com/analytics/analytics-engine/limits/); the
+ * fake throwing does not verify the platform error.
+ */
 function recording() {
   const { dataset, points } = createFakeDataset();
   return { metrics: createMetrics(dataset), points, dataset };

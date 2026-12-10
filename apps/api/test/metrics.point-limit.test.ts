@@ -3,7 +3,7 @@
 // fake throws on the next one; that external error behavior is unverified here.
 // These tests run pushes and ref listings with hundreds of counted calls
 // through the Worker and the repository object, with datasets
-// that enforce that limit as the platform does: the operations succeed, and
+// that enforce that limit: the operations succeed, and
 // the metrics are combined per invocation instead of dropped.
 import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { env } from "cloudflare:workers";

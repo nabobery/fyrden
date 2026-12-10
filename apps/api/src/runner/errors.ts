@@ -1,6 +1,6 @@
 // Every message the runner protocol sends a runner. The pinned runner stops
-// for good on any error whose message ends in "unregistered runner". This
-// external runner behavior is unverified here, so none may end that way. A message
+// for good on any error whose message ends in "unregistered runner"
+// (measured, and read in its client), so none may end that way, and a message
 // built from a request's text keeps that text away from its end; a test checks
 // each export here.
 

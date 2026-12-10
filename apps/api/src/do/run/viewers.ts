@@ -264,7 +264,10 @@ function wireLine(line: ViewerLine): LogLine {
 const OPEN = 1;
 const utf8 = new TextEncoder();
 
-/** UTF-8 length, replacing lone surrogates (verified: https://encoding.spec.whatwg.org/#interface-textencoder). */
+/**
+ * UTF-8 length, replacing lone surrogates (verified:
+ * https://encoding.spec.whatwg.org/#interface-textencoder).
+ */
 function utf8Length(text: string): number {
   let bytes = 0;
   for (let k = 0; k < text.length; k++) {

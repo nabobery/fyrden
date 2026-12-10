@@ -5,12 +5,13 @@ import type { RunResult, WranglerRunner } from "../src/wrangler.ts";
 
 /**
  * An in-memory Cloudflare account that answers the wrangler commands the CLI
- * uses. The following external refusal codes and wording are unverified;
- * the fake does not verify a live account. This includes a Worker whose required secret
+ * uses, including wrangler's refusal to deploy a Worker whose required secret
  * is not set (secrets.required in wrangler.jsonc), Cloudflare's refusal to
- * delete a Worker that still consumes a queue (code 10064) and R2's
- * refusal to delete a bucket that holds objects or incomplete multipart
- * uploads (code 10008).
+ * delete a Worker that consumes a queue (code 10064, measured live), and R2's
+ * refusal to delete a nonempty bucket (code 10008, verified:
+ * https://developers.cloudflare.com/r2/api/error-codes/).
+ * Required-secret behavior, CLI output format, and incomplete multipart
+ * upload behavior are unverified here.
  *
  * D1 migrations are modelled by what they leave behind: applying them adds
  * the repository's expected objects a database lacks and leaves the ones it
