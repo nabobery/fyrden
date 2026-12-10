@@ -349,6 +349,20 @@ describe("fyrden deploy", () => {
     expect(generated.vars).not.toHaveProperty("FYRDEN_DISCRETIONARY_DAILY");
   });
 
+  it("sets the cost budgets when given, and leaves them unset when not", async () => {
+    const fake = fakeWrangler();
+    await deploy(deps(fake.runner, { costBudget: "25", accountCostBudget: "2.5" }).d);
+    let generated = await generatedConfig();
+    expect(generated.vars).toMatchObject({
+      FYRDEN_COST_BUDGET_USD: "25",
+      FYRDEN_ACCOUNT_COST_BUDGET_USD: "2.5",
+    });
+    await deploy(deps(fake.runner).d);
+    generated = await generatedConfig();
+    expect(generated.vars).not.toHaveProperty("FYRDEN_COST_BUDGET_USD");
+    expect(generated.vars).not.toHaveProperty("FYRDEN_ACCOUNT_COST_BUDGET_USD");
+  });
+
   it("configures the email provider when given, uploading its key each time, and leaves email off when not", async () => {
     const fake = fakeWrangler();
     const email = {
@@ -535,6 +549,8 @@ describe("fyrden deploy", () => {
       FYRDEN_EMAIL_SENDING: "on",
       FYRDEN_EMAIL_PROVIDER: "resend",
       FYRDEN_DISCRETIONARY_DAILY: "queue_ops=1",
+      FYRDEN_COST_BUDGET_USD: "25",
+      FYRDEN_ACCOUNT_COST_BUDGET_USD: "2.5",
       FYRDEN_CI_SINCE: "1",
       FYRDEN_CI_FLEET: "9",
       FYRDEN_CI_DAILY: "queue_ops=1",

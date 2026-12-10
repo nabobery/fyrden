@@ -120,11 +120,11 @@
   // Archives the directory's audit log to R2 and the other maintenance
   // tasks; the second, offset, sends overdue effects again and reconciles
   // webhook deliveries in an invocation of its own (each has its own 1,000
-  // calls on Free). Proposed intervals; Free allows a few cron triggers per
-  // account.
+  // calls on Free). Proposed intervals.
   // Maintenance, effects, and the user deletions' recovery (each on its own, so none shares
-  // another's CPU time).
-  "triggers": { "crons": ["*/5 * * * *", "2-59/5 * * * *", "4-59/5 * * * *"] },
+  // another's CPU time), and the hourly cost budget check. Free allows 5 cron triggers per
+  // account (verified: https://developers.cloudflare.com/workers/platform/limits/#account-plan-limits).
+  "triggers": { "crons": ["*/5 * * * *", "2-59/5 * * * *", "4-59/5 * * * *", "1 * * * *"] },
 
   // Cache only; never an authoritative store.
   "kv_namespaces": [{ "binding": "CACHE" }],

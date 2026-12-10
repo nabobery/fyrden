@@ -1,7 +1,7 @@
 # Monitoring a deployment
 
-Fyrden itself sends no notifications on either plan. On Workers Free it
-writes no alert lines either. What an operator can watch:
+Fyrden itself sends no notifications on either plan. On Workers Free its
+only alert lines are cost budget alerts. What an operator can watch:
 
 - **`GET /healthz` on `fyrden-api`**, polled by an external monitor. A
   deployment whose effects or deletions are late still answers 200, so only
@@ -15,6 +15,9 @@ writes no alert lines either. What an operator can watch:
 - **Workers Logs and traces** of both Workers.
 - **Workers Analytics Engine metrics** ([Metrics](metrics.md)), and the
   cost reports built from them.
+- **Cost budget alerts**, on either plan once a budget is set: a `warn`
+  line in `fyrden-api`'s logs when the month's estimated cost reaches 50, 80
+  or 100% of a budget.
 
 ## `GET /healthz`
 
@@ -239,7 +242,8 @@ Tail Workers are available on the Workers Paid and Enterprise plans
 [Tail Workers](https://developers.cloudflare.com/workers/observability/logs/tail-workers/),
 read 2026-12-05). On Workers Free, `fyrden deploy` removes `tail_consumers`
 before deploying (`PAID_ONLY_KEYS` in `packages/cli/src/commands/deploy.ts`),
-so a Free deployment writes no alert lines.
+so a Free deployment writes none of these alert lines. It still writes
+[budget alerts](#budget-alerts).
 
 ## Workers Issues (optional)
 
@@ -341,6 +345,56 @@ name. Analytics Engine keeps data
 for three months (verified:
 [Limits](https://developers.cloudflare.com/analytics/analytics-engine/limits/#data-retention),
 read 2026-12-11), so older months come back empty.
+
+## Budget alerts
+
+`fyrden deploy --cost-budget USD` sets a monthly budget for the
+deployment's whole estimated cost (`FYRDEN_COST_BUDGET_USD`), and
+`--account-cost-budget USD` one that each account's own line is held to
+(`FYRDEN_ACCOUNT_COST_BUDGET_USD`). Each is a decimal dollar amount above
+zero, written as the API reads it: digits, and at most 12 after a point.
+Each deploy sets them from its flags, so a deploy without a flag removes
+that budget, unless the configuration sets `keep_vars`.
+
+A cron trigger at minute 1 of every hour (`1 * * * *`) asks the maintenance
+object to check them (`checkBudgets` in `apps/api/src/costs/budgets.ts`).
+With no budget set, the trigger returns without calling the object. The
+object prices the month so far the way `GET /api/admin/costs` does, and for
+each budget logs the highest threshold (50, 80 or 100%) the current charges
+reached, once a month:
+
+```json
+{"level":"warn","msg":"alert","do":"MaintenanceDO","alert":"cost_budget","scope":"account","account":"org_…","month":"2026-12","threshold":80,"spent_usd":"8.5","budget_usd":"10","complete":true}
+```
+
+`scope` is `deployment` or `account`. The line has the same `msg` as the
+Tail Worker's [alert lines](#alert-log-lines-workers-paid), but it is
+written to `fyrden-api`'s own logs, on either plan. A text search for
+`"alert":"cost_budget"` finds them.
+
+- The check logs an alert first and then records it, so a check that
+  stops in between can repeat an alert rather than lose it.
+- A threshold alerts again in the same month only at a budget other than
+  the one it last alerted at. Each scope is kept on its own, so changing
+  the account budget leaves the deployment's alerts as they were.
+- A new month starts every threshold afresh. A month's last check is at
+  minute 1 of its last hour, so usage after it is never checked against
+  that month's budget.
+- A check that cannot read the metrics, or reads sums it cannot trust,
+  logs `cost_usage_unavailable` and changes nothing. The next hour tries
+  again.
+- A budget that is not a string holding a decimal amount above zero logs
+  `cost_budget_invalid` with the variable's name, and is skipped. Only the
+  deploy flags set these variables; a value in `apps/api/wrangler.jsonc` is
+  dropped at deploy.
+- Alerts carry the report's limits: they are estimates from sampled
+  points, covering only what the metrics count, and `complete: false`
+  means some usage was left out. Nothing is enforced from them.
+
+The object keeps, in its storage, one key for each scope that has alerted:
+the month, the threshold and the budget of its last alert. It reads only the
+keys of scopes that reached a threshold, and overwrites a key at its next
+alert. Each write counts under `do.rows_written` `op` `checkBudgets`.
 
 ## Logs and traces
 
