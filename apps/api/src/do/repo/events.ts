@@ -334,7 +334,6 @@ export class RepoEvents {
            owner_id, name, visibility)
          VALUES (1, ?, ?, 1, ?, ?, ?, ?, ?, ?)`,
         this.repoId(),
-        // Until organizations exist, the owner's namespace is the account.
         identity.ownerId,
         identity.epochGen,
         crypto.randomUUID(),

@@ -5,7 +5,7 @@ import {
   FieldError,
   RepositoryAccess,
 } from "../components/ci-settings-ui.js";
-import { AccessFields, At } from "../components/runner-ui.js";
+import { AccessFields, AtMs } from "../components/runner-ui.js";
 import { SettingsShell } from "../components/settings-shell.js";
 import { apiGet, assertSameOrigin, readForm } from "../lib/api.server.js";
 import { problemOf, write } from "../lib/ci-settings.server.js";
@@ -19,7 +19,7 @@ import {
   runnerState,
   runnersApi,
   runnersPath,
-  widens,
+  widensAccess,
 } from "../lib/runners.js";
 import { repositoryId } from "../lib/runners.server.js";
 import type { Route } from "./+types/org.runner";
@@ -89,7 +89,7 @@ export async function action({
     request,
   );
   if (problem) return { errors: runnerErrors(problem), change };
-  return redirect(`${page}?changed=${widens(change) ? "wider" : "narrower"}`);
+  return redirect(`${page}?changed=${widensAccess(change) ? "wider" : "narrower"}`);
 }
 
 function ChangedNotice() {
@@ -131,13 +131,13 @@ export default function RunnerPage({ loaderData }: Route.ComponentProps) {
           <dd>{runner.version || "Unknown"}</dd>
           <dt>Registered</dt>
           <dd>
-            <At ms={runner.created_at} />
+            <AtMs ms={runner.created_at} />
           </dd>
           {runner.declared_at !== null && (
             <>
               <dt>Last started</dt>
               <dd>
-                <At ms={runner.declared_at} />
+                <AtMs ms={runner.declared_at} />
               </dd>
             </>
           )}
@@ -145,7 +145,7 @@ export default function RunnerPage({ loaderData }: Route.ComponentProps) {
             <>
               <dt>Ended</dt>
               <dd>
-                <At ms={runner.revoked_at} />
+                <AtMs ms={runner.revoked_at} />
               </dd>
             </>
           )}

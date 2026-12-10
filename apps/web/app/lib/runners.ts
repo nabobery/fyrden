@@ -158,8 +158,7 @@ export function changesOf(form: FormData): Partial<RunnerAccess> {
   };
 }
 
-/** Whether `change` lets the runner take jobs it did not before. */
-export const widens = (change: Partial<RunnerAccess>): boolean =>
+export const widensAccess = (change: Partial<RunnerAccess>): boolean =>
   change.repository_access === "all" ||
   change.allows_public === true ||
   change.allows_forks === true;

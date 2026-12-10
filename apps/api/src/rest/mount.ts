@@ -58,11 +58,6 @@ type ReadResult =
 const utf8 = new TextDecoder();
 
 /**
- * An operation's input: path parameters over the query (GET) or the JSON
- * body. An empty body is an empty object; any other body must be a JSON
- * object, so a malformed request never runs with every field defaulted.
- */
-/**
  * Path parameters every operation compares ignoring the case of ASCII
  * letters: handles (accounts, agents, owners, organizations, users),
  * repository names, Actions secret and variable names (ASCII only), and
@@ -84,6 +79,11 @@ const CASE_INSENSITIVE_PARAMS: ReadonlySet<string> = new Set([
 
 const foldAscii = (text: string) => text.replace(/[A-Z]/g, (c) => c.toLowerCase());
 
+/**
+ * An operation's input: path parameters over the query (GET) or the JSON
+ * body. An empty body is an empty object; any other body must be a JSON
+ * object, so a malformed request never runs with every field defaulted.
+ */
 async function readInput(c: AppContext, op: OperationDef): Promise<ReadResult> {
   const params = c.req.param() as Record<string, string>;
   if (op.method === "GET") return { ok: true, input: { ...c.req.query(), ...params } };
@@ -193,12 +193,7 @@ function respond(c: AppContext, op: OperationDef, result: OpResult): Response | 
   );
 }
 
-/**
- * The `Link` header of a successful answer of an operation paged by `page`
- * that counts its items, from the page and page size the operation read (a
- * `per_page` past a list's most is read as the most).
- */
-function linkOf(
+function pageLinkHeader(
   c: AppContext,
   op: OperationDef,
   input: unknown,
@@ -226,8 +221,7 @@ const GIT_TRANSPORT = new Set([
 
 const gitTransport = (op: OperationDef) => ({ git: GIT_TRANSPORT.has(op.id) });
 
-/** An operation's answers kept by no cache when it asks (`noStore`): refusals before it runs too. */
-const caching =
+const noStoreWhenAsked =
   (op: OperationDef): MiddlewareHandler =>
   async (c, next) => {
     await next();
@@ -257,7 +251,7 @@ export function mountOperation(
   app.on(
     op.method,
     [API_PREFIX + path, API_V3_PREFIX + path],
-    caching(op),
+    noStoreWhenAsked(op),
     requireAuth("by-method", "api", gitTransport(op)),
     async (c) => {
       // Before the body or its key are looked at (as the executor would, after them).
@@ -277,7 +271,7 @@ export function mountOperation(
         ...(key !== undefined && { idempotencyKey: key }),
       });
       const res = await respond(c, op, result);
-      const link = result.ok ? linkOf(c, op, read.input, result) : undefined;
+      const link = result.ok ? pageLinkHeader(c, op, read.input, result) : undefined;
       if (link !== undefined) res.headers.set("Link", link);
       return res;
     },

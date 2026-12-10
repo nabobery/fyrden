@@ -3,7 +3,7 @@ import { data, Form, Link, redirect, useActionData, useNavigation } from "react-
 import type { Read } from "../components/pull-checks.js";
 import { RepoHeader } from "../components/repo-header.js";
 import { JobGraph } from "../components/run-graph.js";
-import { At, duration, RunState, Who } from "../components/run-ui.js";
+import { AtMs, duration, RunState, Who } from "../components/run-ui.js";
 import {
   apiCall,
   apiCallBounded,
@@ -336,7 +336,7 @@ function Header({ run, owner, repo }: { run: Run; owner: string; repo: string })
         </dd>
         <dt>Created</dt>
         <dd>
-          <At ms={run.created_at} />
+          <AtMs ms={run.created_at} />
         </dd>
         {took !== null && (
           <>
@@ -450,7 +450,7 @@ function Artifacts({
                 <td data-label="Size" title={`${a.size_in_bytes} bytes`}>
                   {formatBytes(a.size_in_bytes)}
                 </td>
-                <td data-label="Expires">{readable ? <At ms={a.expires_at} /> : "Expired"}</td>
+                <td data-label="Expires">{readable ? <AtMs ms={a.expires_at} /> : "Expired"}</td>
                 <td data-label="SHA-256">
                   <Digest digest={a.digest} />
                 </td>

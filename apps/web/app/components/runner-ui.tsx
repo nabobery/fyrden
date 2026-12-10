@@ -7,8 +7,7 @@ import {
 } from "../lib/runners.js";
 import { describedBy, FieldError } from "./ci-settings-ui.js";
 
-/** A time from the API (milliseconds) as its date. */
-export function At({ ms }: { ms: number }) {
+export function AtMs({ ms }: { ms: number }) {
   const iso = new Date(ms).toISOString();
   return <time dateTime={iso}>{iso.slice(0, 10)}</time>;
 }

@@ -180,7 +180,7 @@ export function invalidateChange(
 export async function userFor(
   ctx: { env: Env; metrics: Metrics },
   handle: string,
-  includeDisabled = false,
+  { includeDisabled = false }: { readonly includeDisabled?: boolean } = {},
 ): Promise<Account> {
   const user = await findAccount(ctx.env, handle, { metrics: ctx.metrics, includeDisabled });
   if (user?.type !== "user")

@@ -76,8 +76,8 @@ export function schedule(req: JobRequirements, candidates: readonly RunnerProvid
       dropped.push({ providerId, reason: "unsupported", detail: estimate.unsupported });
       continue;
     }
-    const cost = expectedCost(estimate, req.expectedMs);
-    if (cost === null) {
+    const costMicroUsdMsPerMinute = expectedCost(estimate, req.expectedMs);
+    if (costMicroUsdMsPerMinute === null) {
       dropped.push({ providerId, reason: "invalid_estimate" });
       continue;
     }
@@ -86,14 +86,14 @@ export function schedule(req: JobRequirements, candidates: readonly RunnerProvid
       dropped.push({ providerId, reason: "lifetime" });
       continue;
     }
-    const priced = { provider, estimate, cost };
+    const priced = { provider, estimate, costMicroUsdMsPerMinute };
     if (best === null || before(priced, best)) best = priced;
   }
   return {
     choice: best && {
       provider: best.provider,
       estimate: best.estimate,
-      costMicroUsd: Math.ceil(best.cost / MINUTE_MS),
+      costMicroUsd: Math.ceil(best.costMicroUsdMsPerMinute / MINUTE_MS),
     },
     dropped,
   };
@@ -101,8 +101,8 @@ export function schedule(req: JobRequirements, candidates: readonly RunnerProvid
 
 function missing(req: JobRequirements, has: ProviderCapabilities): DropReason | null {
   if (!has.provisions) return "does_not_provision";
-  if (req.os !== null && !has.os.includes(req.os)) return "os";
-  if (req.arch !== null && !has.arch.includes(req.arch)) return "arch";
+  if (req.osOrAny !== null && !has.os.includes(req.osOrAny)) return "os";
+  if (req.archOrAny !== null && !has.arch.includes(req.archOrAny)) return "arch";
   if ((req.docker || req.jobNetwork) && has.docker !== true) return "docker";
   if (req.jobNetwork && has.containerNetworking !== "per_job") return "networking";
   return null;
@@ -111,8 +111,7 @@ function missing(req: JobRequirements, has: ProviderCapabilities): DropReason | 
 interface Priced {
   readonly provider: RunnerProvider;
   readonly estimate: CostEstimate;
-  /** Micro-USD times milliseconds a minute: whole, so compared exactly. */
-  readonly cost: number;
+  readonly costMicroUsdMsPerMinute: number;
 }
 
 const whole = (n: number) => Number.isSafeInteger(n) && n >= 0;
@@ -126,7 +125,8 @@ function expectedCost(estimate: CostEstimate, expectedMs: number): number | null
 }
 
 function before(a: Priced, b: Priced): boolean {
-  if (a.cost !== b.cost) return a.cost < b.cost;
+  if (a.costMicroUsdMsPerMinute !== b.costMicroUsdMsPerMinute)
+    return a.costMicroUsdMsPerMinute < b.costMicroUsdMsPerMinute;
   if (a.estimate.expectedBootMs !== b.estimate.expectedBootMs)
     return a.estimate.expectedBootMs < b.estimate.expectedBootMs;
   return a.provider.id < b.provider.id;

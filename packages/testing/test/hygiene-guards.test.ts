@@ -540,7 +540,7 @@ const CEILINGS: readonly (Guard & { readonly ceiling: number })[] = [
     id: "docblocks on #private or private members",
     applies: anyFile,
     detect: privateMemberDocblocks,
-    ceiling: 652,
+    ceiling: 651,
     fix: "Name the private helper precisely and drop its docblock; keep only a contract other modules rely on (AGENTS.md rule 11).",
   },
 ];

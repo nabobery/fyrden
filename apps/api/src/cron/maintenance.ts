@@ -20,16 +20,16 @@ export const MAINTENANCE_OBJECT = "instance";
 /**
  * The five-minute maintenance: archives the directory's audit log, expires
  * repositories and settles abandoned generations (then advances deletions),
- * reaps idempotency keys, OAuth leftovers, the read model's expired writer
- * leases and failed envelopes kept their time, prunes CI's ledger, stamps
- * ephemeral runners past their end revoked (so the index of runners that
- * may serve stays small), clears the access of revoked runners, checks the
- * record of organizations' members, and advances transfers;
- * while the read model's maintenance holds ordinary work back, not the
- * tasks that write it (deletions' cleanups, abandoned generations'
- * settling, transfers' fences, pruning failed envelopes). Each
- * task on its own: one failing does not stop the others, and the run then
- * throws. Run by `MaintenanceDO`, where it has a Durable Object's CPU.
+ * reaps idempotency keys, OAuth leftovers, expired email records, the read
+ * model's expired writer leases and failed envelopes kept their time, prunes
+ * CI's ledger, stamps ephemeral runners past their end revoked (so the index of
+ * runners that may serve stays small), clears the access of revoked runners,
+ * checks the record of organizations' members, and advances transfers; while
+ * the read model's maintenance holds ordinary work back, not the tasks that
+ * write it (deletions' cleanups, abandoned generations' settling, transfers'
+ * fences, pruning failed envelopes). Each task on its own: one failing does not
+ * stop the others, and the run then throws. Run by `MaintenanceDO`, where it
+ * has a Durable Object's CPU.
  */
 export async function runMaintenance(env: Env, metrics: Metrics): Promise<void> {
   const writing = !readModelMaintenance(env);

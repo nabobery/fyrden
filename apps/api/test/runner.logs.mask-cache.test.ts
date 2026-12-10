@@ -4,13 +4,15 @@
 // either way. They hold a reservation from the run's memory pool within a
 // cap, give way to a request that needs the room, and go when the task's
 // masks go: a final store, the close job, an erasure.
-import { evictDurableObject, runDurableObjectAlarm } from "cloudflare:test";
+
+import { runDurableObjectAlarm } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import { MASK_HEADROOM_BYTES } from "../src/do/run/logs.js";
 import type { MaskCacheOutcome } from "../src/do/run/mask-cache.js";
 import { type LogRow, Result } from "../src/runner/proto/messages.js";
 import { decodeUpdateLogResponse, encodeUpdateLogRequest } from "./helpers/runner-proto.js";
+import { reset, withTask } from "./helpers/runner-tasks.js";
 import {
   type Credentials,
   fetchTask,
@@ -25,7 +27,7 @@ import {
   tasksVersionOf,
   updateTask,
 } from "./helpers/runners.js";
-import { at, drain, inRun, job, now, runStub, started, T0, workflow } from "./helpers/runs.js";
+import { at, drain, inRun, job, runStub, started, T0, workflow } from "./helpers/runs.js";
 
 const MIN = 60_000;
 const LATE_MS = 10 * MIN;
@@ -46,11 +48,6 @@ async function withTasks(jobs = 1) {
     tasks.push({ runner, task, number, token: jobTokenOf(task) });
   }
   return { f, runId, tasks };
-}
-
-async function withTask() {
-  const { f, runId, tasks } = await withTasks(1);
-  return { f, runId, ...(tasks[0] as (typeof tasks)[number]) };
 }
 
 const row = (content: string): LogRow => ({ content });
@@ -102,14 +99,9 @@ const held = (runId: string) =>
     total: r.memory.stats().totalBytes,
   }));
 
-async function reset(runId: string) {
-  await evictDurableObject(runStub(runId));
-  await at(runId, now(runId));
-}
-
 describe("kept log-mask matchers", () => {
   it("are reused by the task's next request, which stores the same text", async () => {
-    const { runId, runner, task, number, token } = await withTask();
+    const { runId, runner, task, number, token } = await withTask(undefined, { running: true });
     const seen = await outcomes(runId);
     expect(
       await ackOf(runner, {
@@ -137,7 +129,7 @@ describe("kept log-mask matchers", () => {
   });
 
   it("are extended with a value an earlier request registered", async () => {
-    const { runId, runner, task, number } = await withTask();
+    const { runId, runner, task, number } = await withTask(undefined, { running: true });
     const seen = await outcomes(runId);
     const value = "hunter2-kept-matcher-value";
     expect(
@@ -197,7 +189,7 @@ describe("kept log-mask matchers", () => {
   });
 
   it("report the first pass's outcome when a store masks the rows again, forced", async () => {
-    const { runId, runner, task, number, token } = await withTask();
+    const { runId, runner, task, number, token } = await withTask(undefined, { running: true });
     const seen = await outcomes(runId);
     // A partial match over more rows than may be held: the store masks it, forced.
     const partial = token.slice(0, 16).split("").map(row);
@@ -210,7 +202,7 @@ describe("kept log-mask matchers", () => {
 
   for (const lose of [false, true]) {
     it(`mask a token split across two requests the same ${lose ? "after a reset, building again" : "when kept"}`, async () => {
-      const { runId, runner, task, number, token } = await withTask();
+      const { runId, runner, task, number, token } = await withTask(undefined, { running: true });
       const head = row(`pre ${token.slice(0, 12)}`);
       // The partial match of 12 chars holds its row: the ack stops before it.
       expect(
@@ -230,7 +222,7 @@ describe("kept log-mask matchers", () => {
   }
 
   it("give way to a request that needs their room", async () => {
-    const { runId, runner, task, number, token } = await withTask();
+    const { runId, runner, task, number, token } = await withTask(undefined, { running: true });
     expect(await ackOf(runner, { taskId: task.id, index: 0, rows: filler(0, 50) })).toBe(50);
     const kept = await held(runId);
     expect(kept.cache).toBeGreaterThan(0);
@@ -266,7 +258,7 @@ describe("kept log-mask matchers", () => {
   });
 
   it("go when a final request completes the log", async () => {
-    const { runId, runner, task } = await withTask();
+    const { runId, runner, task } = await withTask(undefined, { running: true });
     expect(await ackOf(runner, { taskId: task.id, index: 0, rows: filler(0, 50) })).toBe(50);
     expect((await held(runId)).cache).toBeGreaterThan(0);
     expect(
@@ -276,7 +268,7 @@ describe("kept log-mask matchers", () => {
   });
 
   it("go when a final request seals a log with an omitted row", async () => {
-    const { runId, runner, task, number } = await withTask();
+    const { runId, runner, task, number } = await withTask(undefined, { running: true });
     expect(await ackOf(runner, { taskId: task.id, index: 0, rows: filler(0, 50) })).toBe(50);
     expect(
       await ackOf(runner, { taskId: task.id, index: 50, rows: [row("x".repeat(4 * 1024 * 1024))] }),
@@ -299,7 +291,7 @@ describe("kept log-mask matchers", () => {
   });
 
   it("go when the close job deletes an incomplete log's masks", async () => {
-    const { runId, runner, task } = await withTask();
+    const { runId, runner, task } = await withTask(undefined, { running: true });
     expect(await ackOf(runner, { taskId: task.id, index: 0, rows: filler(0, 50) })).toBe(50);
     await at(runId, T0 + MIN);
     await updateTask(runner, task.id, Result.SUCCESS);
@@ -310,7 +302,7 @@ describe("kept log-mask matchers", () => {
   });
 
   it("go when the close job visits a closed log with no masks to delete", async () => {
-    const { runId, runner, task, number } = await withTask();
+    const { runId, runner, task, number } = await withTask(undefined, { running: true });
     await inRun(runId, (r) => r.engine.exec("DELETE FROM ci_log_masks WHERE task = ?", number));
     expect(await ackOf(runner, { taskId: task.id, index: 0, rows: filler(0, 50) })).toBe(50);
     await at(runId, T0 + MIN);
@@ -322,7 +314,7 @@ describe("kept log-mask matchers", () => {
   });
 
   it("go when the run is erased", async () => {
-    const { f, runId, runner, task } = await withTask();
+    const { f, runId, runner, task } = await withTask(undefined, { running: true });
     expect(await ackOf(runner, { taskId: task.id, index: 0, rows: filler(0, 50) })).toBe(50);
     expect((await held(runId)).cache).toBeGreaterThan(0);
     await runStub(runId).erase(f.repo.id);
@@ -330,7 +322,7 @@ describe("kept log-mask matchers", () => {
   });
 
   it("are not kept by a request whose run is erased while its masks open", async () => {
-    const { f, runId, runner, task } = await withTask();
+    const { f, runId, runner, task } = await withTask(undefined, { running: true });
     const opening = gate();
     await inRun(runId, (r) => {
       r.hooks = { beforeLogMasksOpen: () => opening.hold() };
@@ -347,7 +339,7 @@ describe("kept log-mask matchers", () => {
   });
 
   it("are not kept by a request whose log closes while its masks open", async () => {
-    const { runId, runner, task } = await withTask();
+    const { runId, runner, task } = await withTask(undefined, { running: true });
     await at(runId, T0 + MIN);
     await updateTask(runner, task.id, Result.SUCCESS);
     await at(runId, T0 + MIN + LATE_MS - 1);

@@ -6,7 +6,7 @@ import {
   FieldError,
   RepositoryAccess,
   VisibilityField,
-  When,
+  WhenIso,
 } from "../components/ci-settings-ui.js";
 import { SettingsShell } from "../components/settings-shell.js";
 import { apiGet, assertSameOrigin } from "../lib/api.server.js";
@@ -16,7 +16,6 @@ import {
   errorsFor,
   type FormErrors,
   listPath,
-  scopeOf,
   VALUE_TOO_LARGE,
   type Visibility,
 } from "../lib/ci-settings.js";
@@ -145,7 +144,7 @@ export default function SecretForm({ loaderData }: Route.ComponentProps) {
         )}
         {secret && (
           <p className="muted">
-            Updated <When at={secret.updated_at} />. Saving replaces its value.
+            Updated <WhenIso at={secret.updated_at} />. Saving replaces its value.
           </p>
         )}
         <ErrorSummary errors={errors} />

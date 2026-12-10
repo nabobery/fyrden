@@ -233,7 +233,7 @@ export async function finish(
   return task;
 }
 
-export async function checksOf(f: Fixture) {
+export async function checksByName(f: Fixture) {
   const rows = await inRepo(env.REPO.getByName(f.repo.id), (r: RepoDO) =>
     r.checks.summariesOn(f.sha),
   );

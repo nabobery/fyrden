@@ -7,7 +7,6 @@
 // headroom at once. Interleavings are driven by hooks, never by time.
 import {
   createExecutionContext,
-  evictDurableObject,
   runInDurableObject,
   waitOnExecutionContext,
 } from "cloudflare:test";
@@ -36,6 +35,7 @@ import type { LogRow } from "../src/runner/proto/messages.js";
 import { api, json } from "./helpers/api.js";
 import { insertPlainMask, openedMasksOf, storedMasksOf } from "./helpers/log-masks.js";
 import { decodeUpdateLogResponse, encodeUpdateLogRequest } from "./helpers/runner-proto.js";
+import { hold, reset, settle, withTask } from "./helpers/runner-tasks.js";
 import {
   type Credentials,
   fetchTask,
@@ -56,17 +56,7 @@ import {
   updateTask,
   updateTaskRaw,
 } from "./helpers/runners.js";
-import {
-  at,
-  drain,
-  inRun,
-  job,
-  jobNamed,
-  now,
-  runStub,
-  started,
-  workflow,
-} from "./helpers/runs.js";
+import { drain, inRun, job, jobNamed, runStub, started, workflow } from "./helpers/runs.js";
 import { logs } from "./setup/log-capture.js";
 
 const ORIGIN = "https://fyrden.test";
@@ -82,19 +72,6 @@ afterEach(() => {
   for (const key of Object.keys(viewerHooks)) delete viewerHooks[key as keyof typeof viewerHooks];
   Object.assign(viewerHooks, counters);
 });
-
-async function withTask(source = one) {
-  const f = await orgRepo();
-  const runId = await started(f, source);
-  const runner = await registerRunner(f.org.login, f.owner);
-  const task = (await fetchTask(runner, 0)).task;
-  if (!task) throw new Error("no task");
-  const number = (await taskRow(task.id))?.task;
-  if (typeof number !== "number") throw new Error("the task was not recorded");
-  const token = jobTokenOf(task);
-  registerSecretValue(token);
-  return { f, runId, runner, wire: task.id, number, token, runtime: runtimeTokenOf(task) };
-}
 
 type Task = Awaited<ReturnType<typeof withTask>>;
 
@@ -189,11 +166,6 @@ const gapOf = (runId: string, task: number) =>
       )[0]?.gap_remaining,
   );
 
-async function reset(runId: string) {
-  await evictDurableObject(runStub(runId));
-  await at(runId, now(runId));
-}
-
 type MutableEnv = Record<string, unknown>;
 async function withVars<R>(
   runId: string,
@@ -219,41 +191,6 @@ async function withVars<R>(
       }
     });
   }
-}
-
-/**
- * A point a hook in the run's object waits at until released. The test learns it was reached by
- * round trips to the object, not by the hook resolving a promise of the test's: a test resumed
- * from inside the object would go on in the object's I/O context, which a reset ends.
- */
-function hold(runId: string) {
-  let reached = false;
-  let release!: () => void;
-  const released = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  return {
-    release,
-    hold: async () => {
-      reached = true;
-      await released;
-    },
-    /** Waits (bounded round trips) until the hook is reached; fails if `request` settles first. */
-    reached: async (request: Promise<unknown>) => {
-      let settled = false;
-      void request.then(
-        () => {
-          settled = true;
-        },
-        () => {
-          settled = true;
-        },
-      );
-      for (let i = 0; i < 500 && !reached && !settled; i++)
-        await runInDurableObject(runStub(runId), () => {});
-      if (!reached) throw new Error("The request settled before its hook.");
-    },
-  };
 }
 
 const sent = new Map<string, number>();
@@ -318,12 +255,6 @@ async function watch(t: Task): Promise<Client> {
   // The object's own first check of the socket comes before any row.
   await drain(t.runId);
   return c;
-}
-
-/** Waits (on message events, never a timer) until `c` received every frame its socket was sent. */
-async function settle(c: Client): Promise<void> {
-  while (c.frames.length < (sent.get(c.id) ?? 0) && c.code === null)
-    await new Promise<void>((resolve) => waiters.push(resolve));
 }
 
 const received = (c: Client) => c.frames.flatMap((f) => (f.t === "rows" ? (f.rows ?? []) : []));
@@ -447,7 +378,7 @@ describe("mask rows at rest", () => {
     expect(await everyObject(t.runId, t.number)).toBe("");
     expect(await inRun(t.runId, (r) => r.engine.rows("SELECT * FROM ci_log_chunks"))).toEqual([]);
     await drain(t.runId);
-    await settle(socket);
+    await settle(socket, { sent, waiters });
     expect(received(socket)).toEqual([]);
     expect(logs.lines.some((l) => l.includes("log masks do not open"))).toBe(true);
     // The key back, the same rows store masked.
@@ -636,7 +567,7 @@ describe("a mask appended during an UpdateLog's confirmation", () => {
     expect(seen.atConfirm).toBeGreaterThanOrEqual(1024 * KIB);
     expect(seen.later).toBe(seen.atConfirm);
     await drain(t.runId);
-    await settle(socket);
+    await settle(socket, { sent, waiters });
     expect(received(socket).map((line) => line.c)).toEqual(["s ***", "next"]);
     expect(socket.texts.join("\n")).not.toContain(secret);
   });
@@ -673,7 +604,7 @@ describe("a delivered secret", () => {
       expect(all).not.toContain(secret.slice(30));
 
       await drain(t.runId);
-      await settle(socket);
+      await settle(socket, { sent, waiters });
       const live = received(socket);
       expect(live.length).toBeGreaterThanOrEqual(51);
       for (const line of live) expect(line.c).toBe(lines[line.i]);
@@ -708,7 +639,7 @@ describe("masks added while a flush writes its chunk", () => {
       // A re-offer minted before the log's first request confirms the task.
       const reoffer = fetchTask(runner, version);
       pending.push(reoffer);
-      await minted.reached(reoffer);
+      expect(await minted.reached(reoffer)).toBe(true);
       registerSecretValue(second);
       const storing = ackOf(runner, {
         taskId: lost.id,
@@ -716,7 +647,7 @@ describe("masks added while a flush writes its chunk", () => {
         rows: [row(`::add-mask::${added}`), ...filler(1, 49)],
       });
       pending.push(storing);
-      await put.reached(storing);
+      expect(await put.reached(storing)).toBe(true);
       // While the chunk is written, the re-offer seals and commits its token (and then loses
       // to the confirmation: it is never handed out, but the runner might have it).
       minted.release();
@@ -1416,7 +1347,7 @@ describe("admission with mask headroom", () => {
       if (!head) throw new Error("no tasks");
       const first = send(head);
       pending.push(first);
-      await store.reached(first);
+      expect(await store.reached(first)).toBe(true);
       // The first holds most of the pool: each other is answered at once, unadmitted.
       for (const task of rest) expect(await send(task)).toBe(0);
       store.release();

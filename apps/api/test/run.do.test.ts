@@ -13,7 +13,7 @@ import {
   advance,
   assignNamed,
   at,
-  checksOf,
+  checksByName,
   drain,
   expr,
   type Fixture,
@@ -122,7 +122,7 @@ describe("needs", () => {
       conclusion: "success",
     });
     await advance(runId, 2_000);
-    const checks = await checksOf(f);
+    const checks = await checksByName(f);
     expect([...checks.values()].map((c) => [c.name, c.status, c.conclusion])).toEqual([
       ["a", "completed", "success"],
       ["b", "completed", "success"],
@@ -142,7 +142,7 @@ describe("needs", () => {
     await finish(runId, "c");
     expect(await runStub(runId).get()).toMatchObject({ conclusion: "failure" });
     await advance(runId, 2_000);
-    expect((await checksOf(f)).get("b")?.conclusion).toBe("skipped");
+    expect((await checksByName(f)).get("b")?.conclusion).toBe("skipped");
   });
 
   it("passes outputs to dependents, merged over a matrix, and expands a matrix from them", async () => {
@@ -641,7 +641,7 @@ describe("deadlines due together with a fail-fast cancellation", () => {
       ["m 2", "cancelled"],
     ]);
     await advance(runId, 2_000);
-    expect((await checksOf(f)).get("m 2")?.conclusion).toBe("cancelled");
+    expect((await checksByName(f)).get("m 2")?.conclusion).toBe("cancelled");
   });
 
   it("times out both instances when the matrix does not fail fast", async () => {

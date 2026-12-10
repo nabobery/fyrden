@@ -1,4 +1,4 @@
-import { evictDurableObject, runInDurableObject } from "cloudflare:test";
+import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { expect } from "vitest";
 import type { OrgDO } from "../../src/do/OrgDO.js";
@@ -14,7 +14,9 @@ import {
   type RegisteredRunner,
   tasksOfRun,
 } from "./runners.js";
-import { advance, at, expr, inRun, job, jobNamed, now, runStub, workflow } from "./runs.js";
+import { advance, expr, inRun, job, jobNamed, workflow } from "./runs.js";
+
+export { reset } from "./runner-tasks.js";
 
 export type Hooks = RunDO["hooks"];
 
@@ -41,12 +43,6 @@ export const hooked = (runId: string, hooks: Hooks) =>
   inRun(runId, (r) => {
     r.hooks = hooks;
   });
-
-/** A reset: the next request finds a new instance, with nothing in memory. */
-export async function reset(runId: string) {
-  await evictDurableObject(runStub(runId));
-  await at(runId, now(runId));
-}
 
 export type Failure = { wire_id: number; job_id: number; task: number; error: string };
 export const failuresOf = (runId: string) =>

@@ -21,7 +21,7 @@ export function Who({ id }: { id: string }) {
   return <>{who(id, useViewer())}</>;
 }
 
-export function At({ ms }: { ms: number }) {
+export function AtMs({ ms }: { ms: number }) {
   return <time dateTime={new Date(ms).toISOString()}>{when(ms)}</time>;
 }
 

@@ -16,7 +16,7 @@ import {
   advance,
   assignNamed,
   at,
-  checksOf,
+  checksByName,
   drain,
   finish,
   inRun,
@@ -51,10 +51,10 @@ describe("faults", () => {
     await failRepo(runId, () => down);
     await advance(runId, 2_000);
     await advance(runId, 2_000);
-    expect((await checksOf(f)).size).toBe(0);
+    expect((await checksByName(f)).size).toBe(0);
     down = false;
     await advance(runId, 10_000);
-    expect((await checksOf(f)).get("a")?.status).toBe("queued");
+    expect((await checksByName(f)).get("a")?.status).toBe("queued");
     expect((await runStub(runId).get())?.faults).toEqual([]);
   });
 
@@ -72,7 +72,7 @@ describe("faults", () => {
     down = false;
     await advance(runId, 30 * MIN);
     expect((await runStub(runId).get())?.faults).toEqual([]);
-    expect((await checksOf(f)).get("a")?.status).toBe("queued");
+    expect((await checksByName(f)).get("a")?.status).toBe("queued");
   });
 
   it("writes nothing after an erase that landed while the exhausting attempt was in flight", async () => {
@@ -141,7 +141,7 @@ describe("faults", () => {
       r.git.context.storage.sql.exec("SELECT attempt FROM check_attempts").toArray(),
     );
     expect(rows).toEqual([{ attempt: 1 }]);
-    expect((await checksOf(f)).get("a")).toMatchObject({ attempt: 1, status: "queued" });
+    expect((await checksByName(f)).get("a")).toMatchObject({ attempt: 1, status: "queued" });
   });
 
   it("survives an eviction between a transition and its alarm", async () => {
@@ -424,10 +424,10 @@ describe("the repository's record of a run", () => {
     await advance(runId, 2_000);
     await advance(runId, 5_000);
     expect(await runStub(runId).get()).toMatchObject({ status: "completed" });
-    expect((await checksOf(f)).get("a")?.status).not.toBe("completed");
+    expect((await checksByName(f)).get("a")?.status).not.toBe("completed");
     await generating(f, false);
     await advance(runId, 30 * MIN);
-    expect((await checksOf(f)).get("a")).toMatchObject({
+    expect((await checksByName(f)).get("a")).toMatchObject({
       status: "completed",
       conclusion: "success",
     });

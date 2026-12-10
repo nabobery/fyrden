@@ -29,8 +29,7 @@ const HookEvent = z.enum([
   "workflow_job",
   "*",
 ]);
-/** A list of events names each at most once: no longer than the events there are. */
-const MAX_EVENTS = HookEvent.options.length;
+const MAX_DISTINCT_EVENTS = HookEvent.options.length;
 const Url = z
   .string()
   .max(2048)
@@ -125,7 +124,7 @@ export const createHook = defineOperation({
       url: Url,
       content_type: z.literal("json").optional(),
     }),
-    events: z.array(HookEvent).min(1).max(MAX_EVENTS).default(["push"]),
+    events: z.array(HookEvent).min(1).max(MAX_DISTINCT_EVENTS).default(["push"]),
     active: z.boolean().default(true),
   }),
   output: Hook.extend({ secret: Secret }),
@@ -152,9 +151,9 @@ export const updateHook = defineOperation({
     config: z
       .object({ url: Url.optional(), content_type: z.literal("json").optional() })
       .optional(),
-    events: z.array(HookEvent).min(1).max(MAX_EVENTS).optional(),
-    add_events: z.array(HookEvent).max(MAX_EVENTS).optional(),
-    remove_events: z.array(HookEvent).max(MAX_EVENTS).optional(),
+    events: z.array(HookEvent).min(1).max(MAX_DISTINCT_EVENTS).optional(),
+    add_events: z.array(HookEvent).max(MAX_DISTINCT_EVENTS).optional(),
+    remove_events: z.array(HookEvent).max(MAX_DISTINCT_EVENTS).optional(),
     active: z.boolean().optional(),
   }),
   output: Hook,

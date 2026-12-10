@@ -52,7 +52,7 @@ import {
 import {
   advance,
   at,
-  checksOf,
+  checksByName,
   drain,
   expr,
   inRun,
@@ -268,7 +268,7 @@ describe("an offer the directory ended", () => {
     await later(p.runId);
     await advance(p.runId, MIN);
     await expectFailed(p);
-    expect((await checksOf(p.f)).get("a")).toMatchObject({
+    expect((await checksByName(p.f)).get("a")).toMatchObject({
       status: "completed",
       conclusion: "failure",
     });

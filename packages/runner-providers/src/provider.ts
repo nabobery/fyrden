@@ -21,9 +21,8 @@ export interface ProviderCapabilities {
 export interface JobRequirements {
   /** The job's `runs-on`. */
   readonly labels: readonly string[];
-  /** Null: any. */
-  readonly os: string | null;
-  readonly arch: string | null;
+  readonly osOrAny: string | null;
+  readonly archOrAny: string | null;
   readonly docker: boolean;
   /** Whether its containers need a network of the job's own (`requiresJobNetwork`). */
   readonly jobNetwork: boolean;

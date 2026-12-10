@@ -1,7 +1,7 @@
 import type { MouseEvent } from "react";
 import { data, Form, Link, useLocation } from "react-router";
 import { RepoHeader } from "../components/repo-header.js";
-import { At, duration, RunState, Who } from "../components/run-ui.js";
+import { AtMs, duration, RunState, Who } from "../components/run-ui.js";
 import { apiCall, apiCallBounded, apiGet, bodyOf, type Problem } from "../lib/api.server.js";
 import {
   type FilterError,
@@ -220,7 +220,7 @@ function RunRow({ run, owner, repo }: { run: RunSummary; owner: string; repo: st
         <Link to={`/${owner}/${repo}/tree/${run.head_sha}`}>
           <code>{run.head_sha.slice(0, 7)}</code>
         </Link>{" "}
-        · by <Who id={run.actor.id} /> · <At ms={run.created_at} />
+        · by <Who id={run.actor.id} /> · <AtMs ms={run.created_at} />
         {took !== null && <> · took {took}</>}
       </p>
     </li>

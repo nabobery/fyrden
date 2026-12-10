@@ -6,7 +6,7 @@ import {
   FieldError,
   RepositoryAccess,
   VisibilityField,
-  When,
+  WhenIso,
 } from "../components/ci-settings-ui.js";
 import { SettingsShell } from "../components/settings-shell.js";
 import { apiGet, assertSameOrigin } from "../lib/api.server.js";
@@ -16,7 +16,6 @@ import {
   errorsFor,
   type FormErrors,
   listPath,
-  scopeOf,
   VALUE_TOO_LARGE,
   type Visibility,
 } from "../lib/ci-settings.js";
@@ -144,7 +143,7 @@ export default function VariableForm({ loaderData }: Route.ComponentProps) {
         </p>
         {variable && (
           <p className="muted">
-            Updated <When at={variable.updated_at} />.
+            Updated <WhenIso at={variable.updated_at} />.
           </p>
         )}
         <ErrorSummary errors={errors} />

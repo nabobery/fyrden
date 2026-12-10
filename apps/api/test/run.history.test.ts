@@ -58,8 +58,11 @@ const writesIn = async (f: Fixture, work: () => Promise<unknown>) => {
   return rows;
 };
 
-/** Starts a run with no job run yet: created, its first report still to send. */
-async function created(f: Fixture, source = SOURCE, extra: Parameters<typeof specFor>[2] = {}) {
+async function createdUnreported(
+  f: Fixture,
+  source = SOURCE,
+  extra: Parameters<typeof specFor>[2] = {},
+) {
   const spec = specFor(f, source, extra);
   await at(spec.runId, T0);
   const answer: StartRunAnswer = await startRun(env, spec, { owner: await ownerOf(f.repo.id) });
@@ -95,7 +98,7 @@ describe("a run's report", () => {
 
   it("is recorded with its facts once its first checks go out, and not before", async () => {
     const f = await repoWithCommit();
-    const runId = await created(
+    const runId = await createdUnreported(
       f,
       ["name: CI", `run-name: Deploy ${expr("github.actor")}`, "on: push", "jobs:", job("a")].join(
         "\n",
@@ -251,7 +254,7 @@ describe("a run's report", () => {
 describe("the order of reports", () => {
   it("keeps a completed run completed when an earlier report lands after it", async () => {
     const f = await repoWithCommit();
-    const runId = await created(f);
+    const runId = await createdUnreported(f);
     await drain(runId);
     const early = await inRun(runId, (r) => r.runReport());
     if (!early) throw new Error("no report");
@@ -284,7 +287,7 @@ describe("the order of reports", () => {
 
   it("sends a state that moved during a report next", async () => {
     const f = await repoWithCommit();
-    const runId = await created(f);
+    const runId = await createdUnreported(f);
     await drain(runId);
     let cancelled = false;
     await setHooks(runId, {
@@ -302,7 +305,7 @@ describe("the order of reports", () => {
 
   it("sends a check changed during a report next", async () => {
     const f = await repoWithCommit();
-    const runId = await created(f);
+    const runId = await createdUnreported(f);
     await drain(runId);
     let assigned = false;
     await setHooks(runId, {
@@ -324,7 +327,7 @@ describe("the order of reports", () => {
 
   it("is sent again after a failure, the checks with it not", async () => {
     const f = await repoWithCommit();
-    const runId = await created(f);
+    const runId = await createdUnreported(f);
     await drain(runId);
     let failures = 2;
     const calls: string[] = [];
@@ -435,7 +438,7 @@ describe("a run's row", () => {
 
   it("erases the run when its repository is gone", async () => {
     const f = await repoWithCommit();
-    const runId = await created(f);
+    const runId = await createdUnreported(f);
     await drain(runId);
     await inRun(runId, (r) => {
       r.jobs.ensure("run_checks", RUN_JOB.checks);

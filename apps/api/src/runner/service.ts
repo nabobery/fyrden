@@ -68,7 +68,7 @@ export const RUNNER_SERVICE_PREFIX = "/api/actions/";
 
 /** Longest runner name, version or label kept. */
 const MAX_FIELD_LENGTH = 255;
-const MAX_LABELS = 64;
+const MAX_DECLARED_LABELS = 64;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 /**
@@ -193,7 +193,7 @@ async function ping(call: CallContext): Promise<Response> {
 }
 
 function checkDeclared(version: string, labels: readonly string[]): void {
-  if (labels.length > MAX_LABELS) throw new Refusal("invalid_argument", TOO_MANY_LABELS);
+  if (labels.length > MAX_DECLARED_LABELS) throw new Refusal("invalid_argument", TOO_MANY_LABELS);
   if (version.length > MAX_FIELD_LENGTH || labels.some((l) => l.length > MAX_FIELD_LENGTH))
     throw new Refusal("invalid_argument", FIELD_TOO_LONG);
 }
