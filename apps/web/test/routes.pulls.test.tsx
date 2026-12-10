@@ -129,6 +129,77 @@ describe("opening a pull request", () => {
 });
 
 describe("a pull request's conversation", () => {
+  it("starts independent reads before the pull and head checks before the session and conversation finish", async () => {
+    const pullGate = Promise.withResolvers<Response>();
+    const sessionGate = Promise.withResolvers<Response>();
+    const conversation = Promise.withResolvers<Response>();
+    const headStarted = Promise.withResolvers<void>();
+    const { context, calls } = fakeApi((request) => {
+      const path = new URL(request.url).pathname;
+      if (path === "/auth/session") return sessionGate.promise;
+      if (path.endsWith("/pulls/7")) return pullGate.promise;
+      if (path.endsWith("/comments")) return conversation.promise;
+      if (path.endsWith("/reviews")) return json({ reviews: [], next_cursor: null });
+      if (path.endsWith("/check-runs")) {
+        headStarted.resolve();
+        throw new Error("optional check unavailable");
+      }
+      if (path.endsWith("/status")) return json({}, 503);
+      if (path.endsWith("/rulesets")) return json({ rulesets: [] });
+      return json(repo);
+    });
+    const loading = pullLoader({
+      request: new Request(`${ORIGIN}/ada/demo/pull/7`, {
+        headers: { Cookie: "__Host-fyrden_session=s" },
+      }),
+      context,
+      params,
+    } as never);
+    void loading.catch(() => undefined);
+    try {
+      expect(calls.map(pathOf)).toContain("GET /api/repos/ada/demo/issues/7/comments?per_page=25");
+      expect(calls.map(pathOf)).toContain("GET /api/repos/ada/demo");
+      pullGate.resolve(json(pullRequest()));
+      await headStarted.promise;
+      expect(calls.map(pathOf)).toContain(
+        `GET /api/repos/ada/demo/commits/${"b".repeat(40)}/check-runs?per_page=100`,
+      );
+    } finally {
+      pullGate.resolve(json(pullRequest()));
+      sessionGate.resolve(json({ user: { id: VIEWER, handle: "ada" } }));
+      conversation.resolve(json({ comments: [], next_cursor: null }));
+    }
+    const result = await loading;
+    expect(result.checkRuns).toEqual({ state: "unavailable" });
+    expect(result.statuses).toEqual({ state: "unavailable" });
+  });
+
+  it.each([401, 404])(
+    "preserves the pull's %s response when an independent read fails first",
+    async (status) => {
+      const pullGate = Promise.withResolvers<Response>();
+      const failed = Promise.withResolvers<void>();
+      const { context } = fakeApi((request) => {
+        if (new URL(request.url).pathname.endsWith("/pulls/7")) return pullGate.promise;
+        failed.resolve();
+        throw new Error("independent read failed");
+      });
+      const loading = pullLoader({
+        request: new Request(`${ORIGIN}/ada/demo/pull/7`),
+        context,
+        params,
+      } as never).catch((error: unknown) => error);
+      await failed.promise;
+      pullGate.resolve(json({ detail: "Not found" }, status));
+      const error = await loading;
+      if (status === 401) {
+        expect(error).toBeInstanceOf(Response);
+        expect((error as Response).status).toBe(302);
+        expect((error as Response).headers.get("Location")).toContain("/sign-in");
+      } else expect(error).toMatchObject({ init: { status: 404 } });
+    },
+  );
+
   it("is not found for a number that is not one, without asking the API", async () => {
     for (const number of ["0", "-1", "1e3", "abc", "07", "99999999999999999"]) {
       const { context, calls } = api({});

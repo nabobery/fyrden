@@ -33,6 +33,42 @@ describe("the session check", () => {
     expect((calls[0] as Request).headers.get("Cookie")).toBe(cookie);
   });
 
+  it("shares one parsed lookup across concurrent and later readers of one request", async () => {
+    const { context, calls } = fakeApi(() => json({ user: USER }));
+    const request = page(`${SESSION_COOKIE}=s`);
+    await expect(
+      Promise.all([
+        signedInUser(context, request),
+        checkSession(context, request),
+        signedInUser(context, request),
+      ]),
+    ).resolves.toEqual([USER, { state: "signed-in", user: USER }, USER]);
+    await expect(checkSession(context, request)).resolves.toEqual({
+      state: "signed-in",
+      user: USER,
+    });
+    expect(calls).toHaveLength(1);
+    await signedInUser(context, page(`${SESSION_COOKIE}=s`));
+    expect(calls).toHaveLength(2);
+  });
+
+  it.each([
+    [
+      "transport",
+      () => {
+        throw new TypeError("binding failed");
+      },
+    ],
+    ["JSON", () => new Response("invalid JSON")],
+  ])("shares a %s failure while preserving each reader's behavior", async (_name, answer) => {
+    const { context, calls } = fakeApi(answer);
+    const request = page(`${SESSION_COOKIE}=s`);
+    const user = signedInUser(context, request);
+    await expect(user).rejects.toThrow();
+    await expect(checkSession(context, request)).resolves.toEqual({ state: "unknown" });
+    expect(calls).toHaveLength(1);
+  });
+
   it("reads an expired session as signed out, as the API says", async () => {
     const { context } = fakeApi(() => json({ detail: "expired" }, 401));
     const cookie = `${SESSION_COOKIE}=old`;
