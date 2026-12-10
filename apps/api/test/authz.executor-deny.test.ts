@@ -39,7 +39,12 @@ function ctx(type: TokenType, principalType: PrincipalType): OpContext {
     grantId: null,
   } as unknown as TokenRecord;
   return {
-    env: { ...env, RATE_LIMIT_READ: allow, RATE_LIMIT_WRITE: allow } as unknown as Env,
+    env: {
+      ...env,
+      RATE_LIMIT_READ: allow,
+      RATE_LIMIT_WRITE: allow,
+      RATE_LIMIT_EXPENSIVE: allow,
+    } as unknown as Env,
     auth: record,
     authState: { record, mode: "write", verifyForWrite: async () => ({ ok: true, record }) },
     log: createLogger({}, () => {}),

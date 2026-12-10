@@ -165,7 +165,10 @@ function useDelivery(
     });
     setDelivery(started);
     started.start();
-    return () => started.stop();
+    return () => {
+      last.current = started.snapshot();
+      started.stop();
+    };
   }, [key, budget]);
   const subscribe = useMemo(
     () => (delivery ? (listener: () => void) => delivery.subscribe(listener) : NO_STATE),

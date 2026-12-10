@@ -30,7 +30,7 @@ let contributorGit: Git;
 let baseWork = "";
 
 beforeAll(async () => {
-  forge = await startForge("merge");
+  forge = await startForge("merge", { rateLimits: { RATE_LIMIT_EXPENSIVE: 1_000 } });
   maintainer = forge.admin;
   contributor = await forge.user(uniqueHandle("contrib"));
   maintainerGit = new Git(forge, maintainer);

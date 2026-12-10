@@ -29,6 +29,9 @@ export function meta({ params, loaderData }: Route.MetaArgs): Route.MetaDescript
 }
 
 const BUSY = "Blame is busy right now. Try again in a moment.";
+const RATE_LIMITED = "Too many blames were asked for just now. Try again in a minute.";
+/** The wait the API's REST answer to `rate_limited` names (`Retry-After`). */
+const RATE_LIMITED_WAIT_SECONDS = 60;
 const UNMATCHED = "This file's lines couldn't be matched to its blame.";
 
 type Base = { owner: string; repo: string; ref: string; path: string };
@@ -92,6 +95,14 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
     );
   }
   const code = answered.status >= 400 ? (answered.body as Problem | null)?.code : undefined;
+  if (answered.status === 429 && code === "rate_limited")
+    return message(
+      base,
+      429,
+      RATE_LIMITED,
+      { again: page.pathname + page.search },
+      { "Retry-After": String(RATE_LIMITED_WAIT_SECONDS) },
+    );
   // Blame has no file at a directory or a submodule either: the contents say which it was.
   if (code === "path_not_found") {
     const there = await apiCall<Contents | Problem>(

@@ -118,6 +118,8 @@ export async function startForge(
   options: {
     readonly primary?: string;
     readonly vars?: Readonly<Record<string, string>>;
+    /** fyrden-api's rate limit bindings raised or lowered by name, in a copy of its configuration. */
+    readonly rateLimits?: Readonly<Record<string, number>>;
     /** The address `wrangler dev` listens on, `127.0.0.1` by default. */
     readonly listen?: string;
   } = {},
@@ -160,9 +162,10 @@ export async function startForge(
       expect(migrate.code, migrate.stdout + migrate.stderr).toBe(0);
     }
     const devConfig =
-      options.primary || options.vars
+      options.primary || options.vars || options.rateLimits
         ? await auxiliaryApiConfig(apiConfig, join(scratch, "api"), envFile, {
             ...(options.vars && { vars: options.vars }),
+            ...(options.rateLimits && { rateLimits: options.rateLimits }),
           })
         : apiConfig;
     server = await startWranglerDev({

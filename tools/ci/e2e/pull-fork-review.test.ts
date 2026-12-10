@@ -32,7 +32,7 @@ let baseWork = "";
 let forkWork = "";
 
 beforeAll(async () => {
-  forge = await startForge("review");
+  forge = await startForge("review", { rateLimits: { RATE_LIMIT_EXPENSIVE: 1_000 } });
   maintainer = forge.admin;
   reviewer = await forge.user(uniqueHandle("reviewer"));
   contributor = await forge.user(uniqueHandle("contrib"));
