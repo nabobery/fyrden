@@ -1,3 +1,4 @@
+import { currentInvocation } from "@fyrden/adapters-cloudflare/obs";
 import type { Hono } from "hono";
 import type { ArchiveFormat } from "../do/repo/archive.js";
 import { notModified } from "../http/cache.js";
@@ -46,35 +47,54 @@ export function mountArchives(app: Hono<{ Bindings: Env; Variables: AuthVariable
         // The client has it already: no segment is read.
         const unchanged = notModified(c.req.raw, etag, caching);
         if (unchanged) return unchanged;
-        let next = 0;
-        const bucket = c.env.GIT;
-        const body = new ReadableStream<Uint8Array>({
-          async pull(controller) {
-            const key = status.keys[next++];
-            if (key === undefined) {
-              controller.close();
-              return;
-            }
-            ctx.metrics.count("r2.class_b", { bucket: "fyrden-git", op: "get_archive" });
-            const object = await bucket.get(key);
-            if (!object) {
-              controller.error(new Error(`archive segment ${key} is missing`));
-              return;
-            }
-            controller.enqueue(new Uint8Array(await object.arrayBuffer()));
-          },
-        });
         const filename = `${prefix}-${status.commit.slice(0, 7)}.${ext}`;
-        return new Response(body, {
-          headers: {
-            "Content-Type": type,
-            "Content-Length": String(status.bytes),
-            "Content-Disposition": `attachment; filename="${filename.replace(/["\\\r\n]/g, "_")}"`,
-            "X-Content-Type-Options": "nosniff",
-            ...caching,
-            ETag: etag,
-          },
-        });
+        const headers = {
+          "Content-Type": type,
+          "Content-Length": String(status.bytes),
+          "Content-Disposition": `attachment; filename="${filename.replace(/["\\\r\n]/g, "_")}"`,
+          "X-Content-Type-Options": "nosniff",
+          ...caching,
+          ETag: etag,
+        };
+        if (c.req.method === "HEAD") return new Response(null, { headers });
+        const bucket = c.env.GIT;
+        const { readable: body, writable } = new IdentityTransformStream();
+        const release = currentInvocation()?.hold();
+        c.executionCtx.waitUntil(
+          (async () => {
+            try {
+              for (const key of status.keys) {
+                let object: R2ObjectBody | null;
+                try {
+                  ctx.metrics.count("r2.class_b", { bucket: "fyrden-git", op: "get_archive" });
+                  object = await bucket.get(key);
+                  if (!object) throw new Error(`archive segment ${key} is missing`);
+                } catch (error) {
+                  c.get("log").error("archive segment read failed", {
+                    repoId: repo.id,
+                    key,
+                    error,
+                  });
+                  throw error;
+                }
+                try {
+                  await object.body.pipeTo(writable, { preventClose: true });
+                } catch (error) {
+                  c.get("log").warn("archive response ended early", {
+                    repoId: repo.id,
+                    key,
+                    error,
+                  });
+                  throw error;
+                }
+              }
+              await writable.close();
+            } catch (error) {
+              await writable.abort(error).catch(() => {});
+            }
+          })().finally(release),
+        );
+        return new Response(body, { headers });
       });
     }
   }
