@@ -5590,8 +5590,29 @@ export class RepoDO extends MigratingDO {
    * Throws when its restore generation cannot be read: a refusal would let
    * the network undo a start a later delivery could still accept.
    */
-  async beginDetach(newNetworkId: string, operation?: DetachOperation): Promise<BeginDetachResult> {
+  async beginDetachOperation(
+    newNetworkId: string,
+    operation: DetachOperation,
+  ): Promise<BeginDetachResult> {
     await this.#epochFirst();
+    return this.#beginDetach(newNetworkId, operation);
+  }
+
+  /**
+   * `beginDetachOperation` without an operation, for a network object
+   * deployed before starts were saved: it keeps no intent, so a start it
+   * cannot make is refused for it to undo, never thrown.
+   */
+  async beginDetach(newNetworkId: string): Promise<BeginDetachResult> {
+    try {
+      await this.#epochFirst();
+    } catch {
+      return { ok: false, error: "the repository's restore generation could not be read" };
+    }
+    return this.#beginDetach(newNetworkId);
+  }
+
+  #beginDetach(newNetworkId: string, operation?: DetachOperation): BeginDetachResult {
     const network = this.#network();
     const decided = network.startedDetach(newNetworkId, operation);
     if (decided) return decided;

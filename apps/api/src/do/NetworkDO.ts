@@ -469,11 +469,15 @@ export class NetworkDO extends MigratingDO {
     if (started === "bad_state")
       return { ok: false, code: "bad_state", error: "The repository is not an active member." };
     await this.hooks.beforeBeginDetach?.(input.repoId);
-    const begun = await this.env.REPO.getByName(input.repoId).beginDetach(started.newNetworkId, {
-      id: started.operationId,
-      oldNetworkId: started.oldNetworkId,
-      seq: started.seq,
-    });
+    // An older repository object has no such method: the call throws, accepting nothing.
+    const begun = await this.env.REPO.getByName(input.repoId).beginDetachOperation(
+      started.newNetworkId,
+      {
+        id: started.operationId,
+        oldNetworkId: started.oldNetworkId,
+        seq: started.seq,
+      },
+    );
     await this.hooks.afterBeginDetach?.(input.repoId);
     if (!begun.ok) {
       // Any other refusal is final for this operation (a later delivery of it is refused too);

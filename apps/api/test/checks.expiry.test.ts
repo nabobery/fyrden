@@ -1078,7 +1078,6 @@ describe("the upgrade's backfill", () => {
       for (const table of ["commit_statuses", "check_summaries", "check_attempts"])
         sql.exec(`ALTER TABLE ${table} DROP COLUMN gen`);
       sql.exec("ALTER TABLE acl_snapshot DROP COLUMN ci_retention");
-      // And of the versions after it.
       sql.exec("DROP TABLE detach_intent");
       sql.exec("DROP TABLE detach_fence");
       sql.exec("UPDATE _fyrden_schema_version SET version = 58");
