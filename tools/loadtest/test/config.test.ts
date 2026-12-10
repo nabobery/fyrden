@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { tokenFor, tokenList } from "../api/tokens.js";
-import { count, redactTokens, target } from "../git/lib/config.ts";
+import { count, redactedMessage, redactTokens, target } from "../git/lib/config.ts";
 
 describe("count", () => {
   it("takes the default when the variable is unset or empty", () => {
@@ -127,5 +127,21 @@ describe("redactTokens", () => {
       expect(redacted).not.toContain(t);
       expect(redacted).not.toContain(basic(t));
     }
+  });
+});
+
+describe("redactedMessage", () => {
+  it("is an error's message without any token, plain or Basic", () => {
+    const tokens = new Set(["fyd_first_secret", "fyd_minted_mid_run"]);
+    const basic = Buffer.from("x-access-token:fyd_minted_mid_run").toString("base64");
+    const message = redactedMessage(
+      new Error(`creating x: HTTP 500 {"echo":"fyd_first_secret ${basic}"}`),
+      tokens,
+    );
+    expect(message).toBe('creating x: HTTP 500 {"echo":"<token> <credentials>"}');
+  });
+
+  it("prints a thrown value that is not an Error", () => {
+    expect(redactedMessage("fyd_first_secret", ["fyd_first_secret"])).toBe("<token>");
   });
 });

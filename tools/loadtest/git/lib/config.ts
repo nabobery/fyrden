@@ -2,7 +2,6 @@ import { redactCredentials } from "../../../ci/src/push-load.ts";
 import { checkOrigin } from "../../api/origin.js";
 import { tokenList } from "../../api/tokens.js";
 
-/** Where a request goes and the token it carries. */
 export interface Caller {
   /** The API Worker's origin, without a trailing slash. */
   readonly origin: string;
@@ -48,4 +47,8 @@ export function redactTokens(text: string, tokens: Iterable<string>): string {
   let redacted = text;
   for (const token of tokens) redacted = redactCredentials(redacted, token);
   return redacted;
+}
+
+export function redactedMessage(error: unknown, tokens: Iterable<string>): string {
+  return redactTokens(error instanceof Error ? error.message : String(error), tokens);
 }

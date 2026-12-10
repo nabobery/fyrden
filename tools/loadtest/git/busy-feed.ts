@@ -2,12 +2,12 @@ import { join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { tokenFor } from "../api/tokens.js";
 import { count } from "./lib/config.ts";
-import { addReader, call, json, watch } from "./lib/forge.ts";
-import { pollUntilSeen, realClock } from "./lib/poll.ts";
+import { addReader, call, json, WATCHERS_TOLD_AT_ONCE, watch } from "./lib/forge.ts";
+import { type Look, pollUntilSeen, realClock } from "./lib/poll.ts";
 import { Reads } from "./lib/reads.ts";
 import type { Threshold } from "./lib/report.ts";
 import { inBatches, pushWhile, runScenario, seedMain, type User } from "./lib/scenario.ts";
-import { summarize } from "./lib/stats.ts";
+import { percentiles, summarize } from "./lib/stats.ts";
 
 const SETUP_BATCH = 10;
 const FEED_PAGE = 100;
@@ -22,6 +22,8 @@ const settings = {
   pollRate: count(process.env, "FYRDEN_LOADTEST_POLL_RATE", 5),
   deadlineS: count(process.env, "FYRDEN_LOADTEST_DEADLINE_S", 120),
 };
+if (settings.readers > WATCHERS_TOLD_AT_ONCE)
+  throw new Error(`FYRDEN_LOADTEST_READERS must be at most ${WATCHERS_TOLD_AT_ONCE}`);
 
 const thresholds: readonly Threshold[] = [
   {
@@ -36,6 +38,7 @@ const thresholds: readonly Threshold[] = [
     atMost: 0.01,
     source: "starting value to tune: a pack-count merge may ask a push to try again",
   },
+  { metric: "push.during_measure", atLeast: 1, source: "the pushes overlap what is measured" },
   { metric: "read.p95_ms", below: 1000, source: "starting value to tune" },
   { metric: "freshness.p95_ms", below: 60_000, source: "starting value to tune" },
 ];
@@ -79,8 +82,13 @@ await runScenario("busy-feed", thresholds, async (context) => {
   const writeErrors: string[] = [];
   let writeFailed = 0;
   let writing = true;
+  let writesSettledAt: number | undefined;
+  const deadline = () =>
+    writesSettledAt === undefined
+      ? Number.POSITIVE_INFINITY
+      : writesSettledAt + settings.deadlineS * 1000;
   const gapMs = 60_000 / settings.writeRate;
-  const writeAll = async () => {
+  const writeEach = async () => {
     let issue = 0;
     for (let n = 0; n < settings.feedWrites; n++) {
       if (n > 0) await wait(gapMs);
@@ -104,44 +112,56 @@ await runScenario("busy-feed", thresholds, async (context) => {
         at: performance.now(),
       });
     }
-    writing = false;
+  };
+  const writeAll = async () => {
+    try {
+      await writeEach();
+    } finally {
+      writing = false;
+      writesSettledAt = performance.now();
+    }
   };
 
   const firstSeen = new Map<User, Map<string, number>>(readers.map((r) => [r, new Map()]));
   let degraded = false;
-  const writeSpanMs = (settings.feedWrites - 1) * gapMs;
-  const [pushes, , polled] = await Promise.all([
-    pushWhile(
-      context,
-      repo,
-      { agents: settings.agents, pushes: settings.pushes, perMinute: settings.pushRate },
-      () => writing,
-    ),
-    writeAll(),
-    pollUntilSeen(
-      readers,
-      async (reader) => {
-        const query = new URLSearchParams({
-          since: cursors.get(reader) as string,
-          limit: String(FEED_PAGE),
-        });
-        const page = await reads.get<FeedPage>(reader, `/feed?${query}`);
-        if (!page) return "unseen";
-        const at = performance.now();
-        degraded ||= page.delivery === "degraded";
-        cursors.set(reader, page.next_cursor);
-        const seen = firstSeen.get(reader) as Map<string, number>;
-        for (const item of page.items)
-          if (item.repo.full_name === repo)
-            for (const member of item.members) if (!seen.has(member)) seen.set(member, at);
-        return !writing && writes.every((w) => seen.has(w.member)) ? "seen" : "unseen";
-      },
-      {
-        perSecond: settings.pollRate,
-        deadline: performance.now() + writeSpanMs + settings.deadlineS * 1000,
-        clock: realClock,
-      },
-    ),
+  const pushes = pushWhile(
+    context,
+    repo,
+    { agents: settings.agents, pushes: settings.pushes, perMinute: settings.pushRate },
+    () => writing,
+  );
+  const look = async (reader: User): Promise<Look> => {
+    const query = new URLSearchParams({
+      since: cursors.get(reader) as string,
+      limit: String(FEED_PAGE),
+    });
+    const page = await reads.get<FeedPage>(reader, `/feed?${query}`);
+    if (!page) return "unseen";
+    const at = performance.now();
+    if (at >= deadline()) return "unseen";
+    degraded ||= page.delivery === "degraded";
+    cursors.set(reader, page.next_cursor);
+    const seen = firstSeen.get(reader) as Map<string, number>;
+    for (const item of page.items)
+      if (item.repo.full_name === repo)
+        for (const member of item.members) if (!seen.has(member)) seen.set(member, at);
+    return !writing && writes.every((w) => seen.has(w.member)) ? "seen" : "unseen";
+  };
+  const [pushed, { polled, pushedDuring }] = await Promise.all([
+    pushes.report,
+    (async () => {
+      await pushes.started;
+      const before = pushes.finished();
+      const [, polled] = await Promise.all([
+        writeAll(),
+        pollUntilSeen(readers, look, {
+          perSecond: settings.pollRate,
+          deadline,
+          clock: realClock,
+        }),
+      ]);
+      return { polled, pushedDuring: pushes.finished() - before };
+    })(),
   ]);
 
   const lags: number[] = [];
@@ -153,14 +173,12 @@ await runScenario("busy-feed", thresholds, async (context) => {
       else lags.push(Math.max(0, at - write.at));
     }
   const fresh = summarize(lags);
-  const written = summarize(writeMs);
   return {
     settings,
     values: {
       "write.count": writes.length + writeFailed,
       "write.failed": writeFailed,
-      "write.p50_ms": written.p50,
-      "write.p95_ms": written.p95,
+      ...percentiles("write", writeMs),
       ...reads.values("read"),
       "feed.pairs": writes.length * readers.length,
       "feed.unseen": unseen,
@@ -172,8 +190,9 @@ await runScenario("busy-feed", thresholds, async (context) => {
         "freshness.max_ms": fresh.max,
       }),
       "freshness.resolution_ms": (settings.readers * 1000) / settings.pollRate,
-      ...pushes.values,
+      ...pushed.values,
+      "push.during_measure": pushedDuring,
     },
-    errors: [...writeErrors, ...reads.errors, ...pushes.errors].slice(0, 5),
+    errors: [...writeErrors, ...reads.errors, ...pushed.errors].slice(0, 5),
   };
 });

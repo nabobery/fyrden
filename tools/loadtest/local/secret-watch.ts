@@ -1,3 +1,6 @@
+import { readFile } from "node:fs/promises";
+import { basicCredentials } from "../../ci/src/push-load.ts";
+
 /**
  * Whether any of several secrets ever appears in streamed output. A secret
  * can be logged before its creator returns it, so while holding (from the
@@ -58,4 +61,25 @@ export class SecretWatch {
     else if (!this.#holding)
       this.#held = this.#held.slice(Math.max(0, this.#held.length - this.#longest + 1));
   }
+}
+
+/**
+ * The forms of `token` to watch for: as is, and the Basic credentials git
+ * sends (`basicCredentials`). None for an empty token, whose Basic form
+ * would match every git request's.
+ */
+export function watchedForms(token: string): string[] {
+  return token === "" ? [] : [token, basicCredentials(token)];
+}
+
+/** The tokens in a minted file, one a line; none when the file does not exist. */
+export async function readMinted(file: string): Promise<string[]> {
+  let text: string;
+  try {
+    text = await readFile(file, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw error;
+  }
+  return text.split("\n").filter((token) => token !== "");
 }

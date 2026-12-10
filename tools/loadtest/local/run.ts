@@ -1,17 +1,17 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { auxiliaryApiConfig } from "../../ci/e2e/auxiliary-api-config.ts";
 import { startWranglerDev, type WranglerDev } from "../../ci/e2e/wrangler-dev.ts";
-import { proxyVariables } from "../api/origin.js";
 import { seedApiRepo } from "../api/seed.ts";
-import { count, type Target } from "../git/lib/config.ts";
+import { count, redactedMessage, type Target } from "../git/lib/config.ts";
 import { directRequest } from "../git/lib/direct.ts";
 import { mintOwnToken } from "../git/lib/forge.ts";
-import { SecretWatch } from "./secret-watch.ts";
+import { scenarioEnv } from "./scenario-env.ts";
+import { readMinted, SecretWatch, watchedForms } from "./secret-watch.ts";
 
 const here = import.meta.dirname;
 const root = resolve(here, "../../..");
@@ -56,7 +56,7 @@ const SMOKE_ENV: Record<string, string> = {
   FYRDEN_LOADTEST_COMMITS: "2",
   FYRDEN_LOADTEST_PR_FILES: "120",
   FYRDEN_LOADTEST_PR_PAGE_SIZE: "50",
-  FYRDEN_LOADTEST_RENDERS: "2",
+  FYRDEN_LOADTEST_TRAVERSALS: "2",
   FYRDEN_LOADTEST_WATCHERS: "3",
   FYRDEN_LOADTEST_READERS: "2",
   FYRDEN_LOADTEST_FEED_WRITES: "4",
@@ -124,29 +124,6 @@ function exitCode(
   });
 }
 
-/** Variables the launcher sets itself: an inherited one would mix with its own. */
-const OWN_VARIABLES = new Set([
-  "FYRDEN_LOADTEST_TOKEN",
-  "FYRDEN_LOADTEST_TOKENS",
-  "FYRDEN_LOADTEST_MINTED_FILE",
-]);
-
-/**
- * The environment a scenario runs in: no inherited k6 settings (K6_HTTP_DEBUG
- * prints the Authorization header, K6_OUT sends results elsewhere), no proxy
- * variables, k6's usage report off, and temporary files under the run's own
- * directory. git's traces are turned off where each scenario starts git
- * (`gitCredentialEnv`).
- */
-function scenarioEnv(base: NodeJS.ProcessEnv, tmp: string): NodeJS.ProcessEnv {
-  const proxies = new Set(proxyVariables(base));
-  const env: NodeJS.ProcessEnv = {};
-  for (const [name, value] of Object.entries(base))
-    if (!name.startsWith("K6_") && !proxies.has(name) && !OWN_VARIABLES.has(name))
-      env[name] = value;
-  return { ...env, K6_NO_USAGE_REPORT: "true", TMPDIR: tmp };
-}
-
 async function migrate(persist: string): Promise<void> {
   for (const db of ["DIRECTORY", "ORG_READ"]) {
     const code = await exitCode(
@@ -192,9 +169,21 @@ const tokenCount = count(process.env, "FYRDEN_LOADTEST_TOKEN_COUNT", 2);
 const scratch = await mkdtemp(join(tmpdir(), "fyrden-loadtest-local-"));
 const mintedFile = join(scratch, "minted");
 const workerOutput = new SecretWatch();
-/** Tokens the scenario running minted for its users: watched for in the Worker's output. */
-const learnMinted = async () =>
-  workerOutput.know(...(await readFile(mintedFile, "utf8").catch(() => "")).split("\n"));
+const knownTokens = new Set<string>();
+const learn = (token: string) => {
+  knownTokens.add(token);
+  workerOutput.know(...watchedForms(token));
+};
+const learnMinted = async () => {
+  try {
+    for (const token of await readMinted(mintedFile)) learn(token);
+  } catch (error) {
+    console.error(
+      `could not read the tokens a scenario minted, so its leaks are unchecked: ${(error as NodeJS.ErrnoException).code ?? "error"}`,
+    );
+    process.exitCode = 1;
+  }
+};
 let server: WranglerDev | undefined;
 const results: { scenario: string; code: number }[] = [];
 try {
@@ -231,12 +220,12 @@ try {
   const origin = `http://127.0.0.1:${server.port}`;
   stopIfAsked();
   const first = await bootstrap(origin, secret);
-  workerOutput.know(first);
+  learn(first);
   const tokens = [first];
   while (tokens.length < tokenCount) {
     stopIfAsked();
     const minted = await mintOwnToken({ origin, token: first });
-    workerOutput.know(minted);
+    learn(minted);
     tokens.push(minted);
   }
   workerOutput.settle();
@@ -279,10 +268,18 @@ try {
     results.push({ scenario, code });
   }
 } catch (error) {
-  if (!stopSignal) throw error;
+  if (!stopSignal) {
+    console.error(`the run failed: ${redactedMessage(error, knownTokens)}`);
+    process.exitCode = 1;
+  }
 } finally {
-  await Promise.all([...active].map((child) => new Promise((done) => child.once("close", done))));
-  await server?.stop();
+  try {
+    await Promise.all([...active].map((child) => new Promise((done) => child.once("close", done))));
+    await server?.stop();
+  } catch (error) {
+    console.error(`stopping the Worker failed: ${redactedMessage(error, knownTokens)}`);
+    process.exitCode = 1;
+  }
   await learnMinted();
   await rm(scratch, { recursive: true, force: true });
 }

@@ -39,7 +39,7 @@ await runScenario("clone-fetch-push", thresholds, async (context) => {
   if (clones.failed > 0) throw new Error(`clone failed: ${clones.errors[0]}`);
   const { promise: pushesStarted, resolve: startFetches } = Promise.withResolvers<void>();
   const [pushes, fetchRuns] = await Promise.all([
-    pushLoad(context, repo, settings.agents, settings.pushes, startFetches),
+    pushLoad(context, repo, settings.agents, settings.pushes, { onStart: startFetches }),
     Promise.all(
       Array.from({ length: settings.clients }, async (_, i) => {
         const client = await context.gitAt(i);

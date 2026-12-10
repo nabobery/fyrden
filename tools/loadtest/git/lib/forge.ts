@@ -126,7 +126,6 @@ export async function deleteUser(admin: Caller, handle: string): Promise<number>
   return (await setup(admin, "DELETE", `/admin/users/${handle}`)).status;
 }
 
-/** Lets `handle` read the repository (`pull`). */
 export async function addReader(owner: Caller, fullName: string, handle: string): Promise<void> {
   await expect(
     setup(owner, "PUT", `/repos/${fullName}/collaborators/${handle}`, { permission: "pull" }),
@@ -134,6 +133,12 @@ export async function addReader(owner: Caller, fullName: string, handle: string)
     `adding ${handle} as a collaborator`,
   );
 }
+
+/**
+ * Watchers an event tells at once (`WATCH_POLICY.pushed` in
+ * `apps/api/src/do/repo/watching.ts`); the rest hear once a window, in digests.
+ */
+export const WATCHERS_TOLD_AT_ONCE = 100;
 
 export async function watch(caller: Caller, fullName: string): Promise<void> {
   await expect(
@@ -143,6 +148,12 @@ export async function watch(caller: Caller, fullName: string): Promise<void> {
   );
 }
 
-export async function cancelRun(caller: Caller, fullName: string, runId: string): Promise<number> {
-  return (await call(caller, "POST", `/repos/${fullName}/actions/runs/${runId}/cancel`)).status;
+/**
+ * Cancels a run, a setup call (a 429 waited out). Throws unless the cancel
+ * is accepted (2xx) or the run already completed (409).
+ */
+export async function cancelRun(caller: Caller, fullName: string, runId: string): Promise<void> {
+  const res = await setup(caller, "POST", `/repos/${fullName}/actions/runs/${runId}/cancel`);
+  if ((res.status < 200 || res.status >= 300) && res.status !== 409)
+    throw refused(res, "cancelling the run");
 }

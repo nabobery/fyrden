@@ -104,6 +104,45 @@ describe("pollUntilSeen", () => {
     expect(polled).toMatchObject({ asks: 1, unseen: [] });
   });
 
+  it("does not count an answer that arrives after the deadline", async () => {
+    let now = 0;
+    const clock: Clock = {
+      now: () => now,
+      wait: async (ms) => {
+        now += ms;
+      },
+    };
+    const { promise: answered, resolve: answer } = Promise.withResolvers<Look>();
+    const polling = pollUntilSeen(["late"], () => answered, {
+      perSecond: 1,
+      deadline: 5_000,
+      clock,
+    });
+    await Promise.resolve();
+    now = 5_001;
+    answer("seen");
+    const polled = await polling;
+    expect(polled.unseen).toEqual(["late"]);
+    expect(polled.seenAt.size).toBe(0);
+  });
+
+  it("reads a deadline given as a function each time, for one set later", async () => {
+    const clock = fakeClock();
+    let deadline = Number.POSITIVE_INFINITY;
+    let asks = 0;
+    const polled = await pollUntilSeen(
+      ["a"],
+      async (): Promise<Look> => {
+        asks++;
+        if (asks === 3) deadline = clock.now() + 1_500;
+        return "unseen";
+      },
+      { perSecond: 1, deadline: () => deadline, clock },
+    );
+    expect(polled.unseen).toEqual(["a"]);
+    expect(asks).toBe(4);
+  });
+
   it("asks nothing when there is nothing to look for", async () => {
     const clock = fakeClock();
     const polled = await pollUntilSeen([], async (): Promise<Look> => "seen", {

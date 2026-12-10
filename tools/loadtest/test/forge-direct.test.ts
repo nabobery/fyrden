@@ -4,6 +4,8 @@ import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
+import { basicCredentials } from "../../ci/src/push-load.ts";
+import { cancelRun } from "../git/lib/forge.ts";
 
 const servers: Server[] = [];
 
@@ -61,5 +63,49 @@ describe("the forge's authenticated requests", () => {
       `DELETE /api/repos/load/direct ${bearer}`,
     ]);
     expect(stdout.trim()).toBe("204");
+  });
+});
+
+describe("cancelRun", () => {
+  it.each([202, 204, 409])("takes %d: accepted, or the run already completed", async (status) => {
+    const origin = await listen((_req, res) => res.writeHead(status).end());
+    await expect(
+      cancelRun({ origin, token: "fyd_synthetic_cancel" }, "load/x", "7"),
+    ).resolves.toBeUndefined();
+  });
+
+  it("throws on any other answer", async () => {
+    const origin = await listen((_req, res) => res.writeHead(500).end("broken"));
+    await expect(
+      cancelRun({ origin, token: "fyd_synthetic_cancel" }, "load/x", "7"),
+    ).rejects.toThrow("cancelling the run: HTTP 500 broken");
+  });
+});
+
+describe("seed.ts run on its own", () => {
+  it("prints a refusal whose body echoes the tokens with every token redacted", async () => {
+    const tokens = ["fyd_synthetic_seed_first", "fyd_synthetic_seed_second"];
+    const origin = await listen((_req, res) => {
+      res
+        .writeHead(500, { "Content-Type": "application/json" })
+        .end(JSON.stringify({ echo: tokens.flatMap((t) => [t, basicCredentials(t)]) }));
+    });
+    const failed = await promisify(execFile)(
+      process.execPath,
+      [join(import.meta.dirname, "../api/seed.ts"), "loadtest-seed"],
+      {
+        env: {
+          ...process.env,
+          FYRDEN_LOADTEST_ORIGIN: origin,
+          FYRDEN_LOADTEST_TOKENS: tokens.join(","),
+        },
+      },
+    ).catch((error: { code: number; stderr: string }) => error);
+    expect("code" in failed && failed.code).toBe(1);
+    expect(failed.stderr).toMatch(/^seeding failed: creating loadtest-seed: HTTP 500 /);
+    for (const token of tokens) {
+      expect(failed.stderr).not.toContain(token);
+      expect(failed.stderr).not.toContain(basicCredentials(token));
+    }
   });
 });

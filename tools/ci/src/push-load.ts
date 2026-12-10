@@ -25,6 +25,8 @@ export interface PushLoadOptions {
   readonly prefix?: string;
   /** Called once, every agent's clone made, as the timed pushes start. */
   readonly onStart?: () => void;
+  /** Called as each timed push finishes, whatever its outcome. */
+  readonly onPush?: () => void;
 }
 
 export interface PushLoadReport {
@@ -47,15 +49,19 @@ interface Run {
   readonly stderr: string;
 }
 
+/** The credentials git sends for `token`: `x-access-token:<token>` in base64. */
+export function basicCredentials(token: string): string {
+  return Buffer.from(`x-access-token:${token}`).toString("base64");
+}
+
 /** The `Authorization` header value git sends: Basic `x-access-token:<token>`. */
 export function basicAuthorization(token: string): string {
-  return `Basic ${Buffer.from(`x-access-token:${token}`).toString("base64")}`;
+  return `Basic ${basicCredentials(token)}`;
 }
 
 /** `text` without the token in any form git or curl could print it. */
 export function redactCredentials(text: string, token: string): string {
-  const encoded = Buffer.from(`x-access-token:${token}`).toString("base64");
-  return text.split(token).join("<token>").split(encoded).join("<credentials>");
+  return text.split(token).join("<token>").split(basicCredentials(token)).join("<credentials>");
 }
 
 /** The proxy variables git (curl) reads; the Authorization header must reach no proxy. */
@@ -250,7 +256,6 @@ export async function runPushLoad(options: PushLoadOptions): Promise<PushLoadRep
     let failed503 = 0;
     const prefix =
       options.prefix ?? `load/${Date.now().toString(36)}-${crypto.randomUUID().slice(0, 8)}`;
-    /** Runs git as `agent` and throws (the tokens redacted) unless it succeeds. */
     const must = async (args: readonly string[], cwd: string, agent: number) => {
       const result = await runGit(args, cwd, envOf(agent));
       if (result.code !== 0)
@@ -287,6 +292,7 @@ export async function runPushLoad(options: PushLoadOptions): Promise<PushLoadRep
             envOf(i),
           );
           latencies.push(performance.now() - at);
+          options.onPush?.();
           if (pushed.code !== 0) {
             failed++;
             const status = gitHttpStatus(pushed.stderr);
