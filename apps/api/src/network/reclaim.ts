@@ -33,10 +33,11 @@ const NETWORKS_PER_SLICE = 10;
 const RETRY_MS = 30_000;
 const RETRY_MAX_MS = 60 * 60_000;
 
-/** The networks asked so far (ids in order) and the failures since the last answer. */
 interface ReclaimCursor {
   readonly after: string;
   readonly failures: number;
+  /** The restore generation the job was queued for: kept as its cursor, even once it is done. */
+  readonly epochGen?: number;
 }
 
 /** What a restored repository asks of a fork network's object (its stub, or a stand-in in tests). */
@@ -55,9 +56,40 @@ export interface ReclaimDeps {
   readonly log: () => Logger;
 }
 
-/** In the transaction taking a new restore generation: the packs are claimed again, from the start. */
-export function reclaimAfterRestore(git: RepoGitStorage): void {
-  git.jobs.restart("network_reclaim", NETWORK_RECLAIM_JOB);
+/** In the transaction taking restore generation `epochGen`: the packs are claimed again, from the start. */
+export function reclaimAfterRestore(git: RepoGitStorage, epochGen: number): void {
+  const cursor: ReclaimCursor = { after: "", failures: 0, epochGen };
+  git.jobs.restart("network_reclaim", NETWORK_RECLAIM_JOB, { cursor: encodeJson(cursor) });
+}
+
+export interface ReclaimProgress {
+  readonly state: string;
+  readonly attempts: number;
+  /** When a queued job runs next; null otherwise. */
+  readonly nextRunAt: number | null;
+  /** Networks that could not be asked in a row, the one it waits for included; 0 once done. */
+  readonly failures: number;
+  /** The restore generation the job was queued for; null for one queued before it was recorded. */
+  readonly epochGen: number | null;
+}
+
+/** Where the reclaim job stands; undefined when the repository never took a restore generation. */
+export function reclaimProgress(git: RepoGitStorage): ReclaimProgress | undefined {
+  const row = git.context.storage.sql
+    .exec<{ state: string; attempts: number; next_run_at: number; cursor: ArrayBuffer | null }>(
+      "SELECT state, attempts, next_run_at, cursor FROM jobs WHERE job_id = ?",
+      NETWORK_RECLAIM_JOB,
+    )
+    .toArray()[0];
+  if (!row) return undefined;
+  const cursor = decodeJson<ReclaimCursor>(row.cursor ? new Uint8Array(row.cursor) : null);
+  return {
+    state: row.state,
+    attempts: row.attempts,
+    nextRunAt: row.state === "queued" ? row.next_run_at : null,
+    failures: row.state === "done" ? 0 : (cursor?.failures ?? 0),
+    epochGen: cursor?.epochGen ?? null,
+  };
 }
 
 /**
@@ -118,7 +150,7 @@ export function networkReclaimHandler(deps: ReclaimDeps): JobHandler {
               packs: gone,
             });
         }
-        cursor = { after: networkId, failures: 0 };
+        cursor = { ...cursor, after: networkId, failures: 0 };
       }
       return networks.length > NETWORKS_PER_SLICE
         ? { done: false, cursor: encodeJson(cursor), runAfterMs: 0 }

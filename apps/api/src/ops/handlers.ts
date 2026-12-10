@@ -378,6 +378,13 @@ import {
   setRepoSubscriptionOperation,
 } from "../repos/watching.js";
 import {
+  advanceRestoreGenerationOperation,
+  getRestoreNetworkGcOperation,
+  getRestoreReconciliationOperation,
+  pauseRestoreNetworkGcOperation,
+  resumeRestoreNetworkGcOperation,
+} from "../restore/operations.js";
+import {
   addRunnerRepoOperation,
   cancelRunnerRegistrationTokensOperation,
   createRunnerRegistrationTokenOperation,
@@ -843,6 +850,12 @@ export const handlers: Handlers = {
   "admin.read_model.recovery.step": stepReadModelRecoveryOperation,
   "admin.read_model.export": getReadModelExportOperation,
   "admin.read_model.export_page": getReadModelExportPageOperation,
+
+  "admin.restore.generation.advance": advanceRestoreGenerationOperation,
+  "admin.restore.network_gc.pause": pauseRestoreNetworkGcOperation,
+  "admin.restore.network_gc.resume": resumeRestoreNetworkGcOperation,
+  "admin.restore.network_gc.status": getRestoreNetworkGcOperation,
+  "admin.restore.reconciliation": getRestoreReconciliationOperation,
 
   "admin.search.backfill": backfillSearchOperation,
   "admin.search.indexing": setSearchIndexingOperation,

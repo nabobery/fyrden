@@ -458,6 +458,20 @@ export function condemnShared(
   });
 }
 
+/** The packs the view holds (as `heldPacks`, every network), by pack id after `after`, `limit` at most. */
+export function heldPacksPage(git: RepoGitStorage, after: string, limit: number) {
+  return git.context.storage.sql
+    .exec<{ pack_id: string; network_id: string; state: string; origin: string }>(
+      `SELECT pack_id, network_id, state, origin FROM packs
+       WHERE state IN (${HOLDING_STATES.map(() => "?").join(", ")}) AND pack_id > ?
+       ORDER BY pack_id LIMIT ?`,
+      ...HOLDING_STATES,
+      after,
+      limit,
+    )
+    .toArray();
+}
+
 /** Of `packIds`, the ones this repository's registry names (in any state). */
 export function registeredPacks(git: RepoGitStorage, packIds: readonly string[]): string[] {
   const out: string[] = [];
