@@ -182,7 +182,7 @@ async function startSession(): Promise<HighlighterChoice> {
       }
     },
   });
-  // Chosen before any pool is built. The import is the one the renderer makes (one chunk).
+  // Chosen before any pool is built. The import loads the engine chunk the renderer loads too.
   choice.choose(canUseWASM() && (await within(import("@pierre/highlights"), STEP_TIMEOUT_MS)));
   stepDownOnFailure(DiffHunksRenderer as unknown as HighlightingRenderer, choice);
   stepDownOnFailure(FileRenderer as unknown as HighlightingRenderer, choice);

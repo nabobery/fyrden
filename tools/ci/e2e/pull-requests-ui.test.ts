@@ -351,17 +351,22 @@ describe("pull requests in the web UI", () => {
     const number = await openPull(await pushTopic(), "Drawn by Shiki");
     const files = `${stack.origin}/${handle}/${name}/pull/${number}/files`;
     const file = page.locator("section.file", { hasText: "src/app.ts" });
-    const blocked = /\/assets\/default-[^/]+\.js$/;
+    const blocked = /\/assets\/pierre-highlights-[^/]+\.js$/;
+    const aborted = new Set<string>();
     await withRoute(
       page,
       blocked,
-      (route) => route.abort(),
+      (route) => {
+        aborted.add(new URL(route.request().url()).pathname);
+        return route.abort();
+      },
       async () => {
         await visit(page, files);
         await highlightedWith(file, "shiki-js", "workers");
         await accessible(page, "files drawn by Shiki");
       },
     );
+    expect(aborted.size).toBe(1);
     const other = await page.context().newPage();
     try {
       await other.addInitScript(() => {

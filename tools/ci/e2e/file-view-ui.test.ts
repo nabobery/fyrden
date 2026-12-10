@@ -681,7 +681,7 @@ describe("the highlighting limits", () => {
 });
 
 describe("a line over 64 KiB", () => {
-  it("is cut and marked as plain text, and whole and scrolled sideways once drawn", async () => {
+  it("is cut and marked as plain text, and shown whole on request and scrolled sideways once drawn", async () => {
     await stack.withoutScript(async (plain) => {
       await plain.goto(`${blob("long-line.ts")}?line=2`);
       await see(plain.getByText("This line is cut at 64 KiB")).toBeVisible();
@@ -696,6 +696,11 @@ describe("a line over 64 KiB", () => {
     await see(view.locator("[data-line]")).toHaveCount(3);
     await see(page.getByText("This line is cut at 64 KiB")).toHaveCount(0);
     await coloured(view, FJORD.light);
+    const showWhole = view.getByRole("button", { name: "Show full line" });
+    await see(showWhole).toHaveCount(1);
+    await showWhole.click();
+    await see(showWhole).toHaveCount(0);
+    await see(view.locator("[data-line]").nth(1)).toContainText(`"${"x".repeat(70_000)}"`);
     const scrolled = await view
       .locator("code")
       .first()

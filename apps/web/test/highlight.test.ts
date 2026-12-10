@@ -28,7 +28,7 @@ function contrast(a: string, b: string): number {
 }
 
 describe("the fence labels highlighted", () => {
-  it("are every language the highlighter knows, plain text aside, and only those", () => {
+  it("are every language the highlighter knows, plain text and diagrams aside, and only those", () => {
     // The package's own map of names and aliases (not exported): an upgrade that adds or drops
     // one fails here until the list follows.
     const dist = dirname(createRequire(import.meta.url).resolve("@pierre/highlights/package.json"));
@@ -36,12 +36,12 @@ describe("the fence labels highlighted", () => {
     const map = source.slice(source.indexOf("const languages = {"), source.indexOf("};"));
     const known = [...map.matchAll(/^\s*(?:"([^"]+)"|([A-Za-z0-9_$]+)):\s*\d+,?$/gm)]
       .map((m) => m[1] ?? m[2])
-      .filter((name) => !["plain", "plaintext", "text", "txt"].includes(name as string));
+      .filter((name) => !["plain", "plaintext", "text", "txt", "mermaid"].includes(name as string));
     expect(known.length).toBeGreaterThan(150);
     expect([...HIGHLIGHT_LANGUAGES].sort()).toEqual(known.sort());
     for (const lang of HIGHLIGHT_LANGUAGES) expect(isSupportedLanguage(lang), lang).toBe(true);
-    for (const plain of ["plain", "text", "txt", "plaintext"])
-      expect(HIGHLIGHT_LANGUAGES.has(plain)).toBe(false);
+    for (const unhighlighted of ["plain", "text", "txt", "plaintext", "mermaid"])
+      expect(HIGHLIGHT_LANGUAGES.has(unhighlighted)).toBe(false);
   });
 
   it("are read from a rendered block's class, ignoring case; others are not highlighted", () => {
