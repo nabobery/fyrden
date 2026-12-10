@@ -16,6 +16,11 @@
  * - `do_requests`: billed requests, incoming WebSocket messages counted at
  *   Cloudflare's 20:1 ratio (https://developers.cloudflare.com/durable-objects/platform/pricing/#compute-billing,
  *   fetched 2026-12-04).
+ * - `observability_ingest_bytes`: Workers Logs and Traces received, as
+ *   uncompressed bytes; `observability_storage_byte_months`: those bytes kept
+ *   queryable, one GB-month being 1 GB kept 30 days. Logs and traces share one
+ *   allowance of each (https://developers.cloudflare.com/observability/pricing/,
+ *   fetched 2026-12-10).
  * - everything else: operations, rows, requests, points or messages.
  * Names shared with CI's admission ledger mean the same units.
  */
@@ -37,6 +42,8 @@ export const COST_RESOURCES = [
   "ae_points",
   "ae_reads",
   "cloudflare_email_quota_sends",
+  "observability_ingest_bytes",
+  "observability_storage_byte_months",
 ] as const;
 export type CostResource = (typeof COST_RESOURCES)[number];
 

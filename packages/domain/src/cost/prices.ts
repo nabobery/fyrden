@@ -65,6 +65,15 @@ const EMAIL_SERVICE: PriceSource = {
   fetched: FETCHED,
 };
 
+/**
+ * Workers Logs and Traces, priced from 2026-12-01; Free stops ingesting at
+ * its daily allowance until 00:00 UTC.
+ */
+const OBSERVABILITY: PriceSource = {
+  url: "https://developers.cloudflare.com/observability/pricing/",
+  fetched: "2026-12-10",
+};
+
 const MILLION = 1_000_000;
 /** The pages do not define a GB; taken as 10^9 bytes (unverified). */
 const GB = 1_000_000_000;
@@ -143,6 +152,8 @@ export const PLAN_TERMS: Readonly<
     ae_points: metered(10 * MILLION, "0.25", MILLION, ANALYTICS_ENGINE, "none", "not_yet_billed"),
     ae_reads: metered(MILLION, "1.00", MILLION, ANALYTICS_ENGINE, "none", "not_yet_billed"),
     cloudflare_email_quota_sends: metered(3_000, "0.35", 1_000, EMAIL_SERVICE),
+    observability_ingest_bytes: metered(50 * GB, "0.25", GB, OBSERVABILITY),
+    observability_storage_byte_months: metered(10 * GB, "0.10", GB, OBSERVABILITY),
   },
   free: {
     worker_requests: daily(100_000, WORKERS),
@@ -166,6 +177,9 @@ export const PLAN_TERMS: Readonly<
     ae_reads: daily(10_000, ANALYTICS_ENGINE),
     /** Free sends only to the account's verified destination addresses. */
     cloudflare_email_quota_sends: { kind: "unavailable", source: EMAIL_SERVICE },
+    observability_ingest_bytes: daily(GB / 2, OBSERVABILITY),
+    /** Free keeps seven days of what it ingested, unpriced. */
+    observability_storage_byte_months: { kind: "not_metered", source: OBSERVABILITY },
   },
 };
 
