@@ -6,8 +6,8 @@ packages:
 # Exact pins for test and deploy tooling: upgrade in dedicated PRs.
 catalog:
   "@biomejs/biome": 2.6.10
-  "@cloudflare/vite-plugin": 1.67.0
-  "@cloudflare/vitest-plugin": 1.4.12
+  "@cloudflare/vite-plugin": 1.72.1
+  "@cloudflare/vitest-plugin": 1.10.3
   "@modelcontextprotocol/server": 2.4.0
   "@msw/cloudflare": 0.2.0
   # Opening libsodium sealed boxes (XSalsa20-Poly1305, HSalsa20, BLAKE2b) for CI
@@ -55,7 +55,7 @@ catalog:
   # 1,400 and a full revocation page 604 against 603. Shuffled (seed 1, shard
   # 1/4 of the API suite), one told revocation is also left unreaped. Taking
   # it means finding out why before changing those prices or bounds.
-  wrangler: 4.156.1
+  wrangler: 4.171.0
   yaml: 2.9.1
   zod: 4.6.7
 
