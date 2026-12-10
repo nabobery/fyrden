@@ -1,14 +1,16 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { auxiliaryApiConfig } from "../../ci/e2e/auxiliary-api-config.ts";
 import { startWranglerDev, type WranglerDev } from "../../ci/e2e/wrangler-dev.ts";
 import { proxyVariables } from "../api/origin.js";
 import { seedApiRepo } from "../api/seed.ts";
-import type { Target } from "../git/lib/config.ts";
+import { count, type Target } from "../git/lib/config.ts";
 import { directRequest } from "../git/lib/direct.ts";
+import { mintOwnToken } from "../git/lib/forge.ts";
 import { SecretWatch } from "./secret-watch.ts";
 
 const here = import.meta.dirname;
@@ -32,6 +34,10 @@ const GIT_SCENARIOS = [
   "git/many-refs.ts",
   "git/large-repo.ts",
   "git/push-burst.ts",
+  "git/pull-files.ts",
+  "git/notify-fanout.ts",
+  "git/busy-feed.ts",
+  "git/ci-matrix.ts",
 ];
 
 const SMOKE_ENV: Record<string, string> = {
@@ -48,7 +54,24 @@ const SMOKE_ENV: Record<string, string> = {
   FYRDEN_LOADTEST_FILES: "40",
   FYRDEN_LOADTEST_FILE_KB: "4",
   FYRDEN_LOADTEST_COMMITS: "2",
+  FYRDEN_LOADTEST_PR_FILES: "120",
+  FYRDEN_LOADTEST_PR_PAGE_SIZE: "50",
+  FYRDEN_LOADTEST_RENDERS: "2",
+  FYRDEN_LOADTEST_WATCHERS: "3",
+  FYRDEN_LOADTEST_READERS: "2",
+  FYRDEN_LOADTEST_FEED_WRITES: "4",
+  FYRDEN_LOADTEST_MATRIX_JOBS: "10",
 };
+
+/**
+ * Deployment switches the fan-out, feed and CI scenarios need: watchers
+ * added to events' audiences, and CI runs recorded (off by default on a
+ * Worker without `FYRDEN_PLAN=paid`). Set as the Worker's variables in a
+ * copy of its configuration: `wrangler dev` reads only the listed secrets
+ * from an env file (measured with wrangler 4.156.1: switches set there had
+ * no effect).
+ */
+const SWITCHES = { FYRDEN_WATCH_AUDIENCES: "on", FYRDEN_CI_RUNNERS: "on" };
 
 const ENDING_SIGNALS = { SIGHUP: 129, SIGINT: 130, SIGTERM: 143 } as const;
 let stopSignal: keyof typeof ENDING_SIGNALS | undefined;
@@ -101,6 +124,13 @@ function exitCode(
   });
 }
 
+/** Variables the launcher sets itself: an inherited one would mix with its own. */
+const OWN_VARIABLES = new Set([
+  "FYRDEN_LOADTEST_TOKEN",
+  "FYRDEN_LOADTEST_TOKENS",
+  "FYRDEN_LOADTEST_MINTED_FILE",
+]);
+
 /**
  * The environment a scenario runs in: no inherited k6 settings (K6_HTTP_DEBUG
  * prints the Authorization header, K6_OUT sends results elsewhere), no proxy
@@ -112,7 +142,8 @@ function scenarioEnv(base: NodeJS.ProcessEnv, tmp: string): NodeJS.ProcessEnv {
   const proxies = new Set(proxyVariables(base));
   const env: NodeJS.ProcessEnv = {};
   for (const [name, value] of Object.entries(base))
-    if (!name.startsWith("K6_") && !proxies.has(name)) env[name] = value;
+    if (!name.startsWith("K6_") && !proxies.has(name) && !OWN_VARIABLES.has(name))
+      env[name] = value;
   return { ...env, K6_NO_USAGE_REPORT: "true", TMPDIR: tmp };
 }
 
@@ -157,10 +188,14 @@ const serve = args.length === 1 && args[0] === "serve";
 const scenarios = serve ? [] : scenariosFrom(args);
 const smoke = args[0] === "smoke";
 
+const tokenCount = count(process.env, "FYRDEN_LOADTEST_TOKEN_COUNT", 2);
 const scratch = await mkdtemp(join(tmpdir(), "fyrden-loadtest-local-"));
-let server: WranglerDev | undefined;
+const mintedFile = join(scratch, "minted");
 const workerOutput = new SecretWatch();
-let token = "";
+/** Tokens the scenario running minted for its users: watched for in the Worker's output. */
+const learnMinted = async () =>
+  workerOutput.know(...(await readFile(mintedFile, "utf8").catch(() => "")).split("\n"));
+let server: WranglerDev | undefined;
 const results: { scenario: string; code: number }[] = [];
 try {
   const persist = join(scratch, "state");
@@ -180,17 +215,33 @@ try {
   );
   await migrate(persist);
   stopIfAsked();
+  const config = await auxiliaryApiConfig(
+    join(apiDir, "wrangler.jsonc"),
+    join(scratch, "api"),
+    envFile,
+    {
+      vars: SWITCHES,
+    },
+  );
   server = await startWranglerDev({
-    args: ["-c", join(apiDir, "wrangler.jsonc"), "--persist-to", persist, "--env-file", envFile],
+    args: ["-c", config, "--persist-to", persist, "--env-file", envFile],
     cwd: apiDir,
     onOutput: (text) => workerOutput.add(text),
   });
   const origin = `http://127.0.0.1:${server.port}`;
   stopIfAsked();
-  token = await bootstrap(origin, secret);
-  workerOutput.know(token);
+  const first = await bootstrap(origin, secret);
+  workerOutput.know(first);
+  const tokens = [first];
+  while (tokens.length < tokenCount) {
+    stopIfAsked();
+    const minted = await mintOwnToken({ origin, token: first });
+    workerOutput.know(minted);
+    tokens.push(minted);
+  }
+  workerOutput.settle();
   stopIfAsked();
-  const target: Target = { origin, token };
+  const target: Target = { origin, token: first, tokens };
   const repo = await seedApiRepo(target, scratch, "loadtest-api");
   stopIfAsked();
   const k6Config = join(scratch, "k6.json");
@@ -201,14 +252,15 @@ try {
     ...scenarioEnv(process.env, tmp),
     ...(smoke && SMOKE_ENV),
     FYRDEN_LOADTEST_ORIGIN: origin,
-    FYRDEN_LOADTEST_TOKEN: token,
+    FYRDEN_LOADTEST_TOKENS: tokens.join(","),
     FYRDEN_LOADTEST_REPO: repo,
+    FYRDEN_LOADTEST_MINTED_FILE: mintedFile,
   };
   if (serve) {
     const file = join(scratch, "loadtest.env");
     await writeFile(
       file,
-      `FYRDEN_LOADTEST_ORIGIN=${origin}\nFYRDEN_LOADTEST_TOKEN=${token}\nFYRDEN_LOADTEST_REPO=${repo}\n`,
+      `FYRDEN_LOADTEST_ORIGIN=${origin}\nFYRDEN_LOADTEST_TOKENS=${tokens.join(",")}\nFYRDEN_LOADTEST_REPO=${repo}\n`,
       { mode: 0o600 },
     );
     console.log(`serving ${origin}; variables in ${file} (removed on exit). Ctrl-C stops.`);
@@ -216,10 +268,14 @@ try {
   }
   for (const scenario of scenarios) {
     console.log(`\n=== ${scenario}`);
+    await writeFile(mintedFile, "", { mode: 0o600 });
+    workerOutput.hold();
     const path = join(here, "..", scenario);
     const code = scenario.endsWith(".js")
       ? await exitCode("k6", ["run", "--quiet", "--config", k6Config, path], env)
       : await exitCode(process.execPath, [path], env);
+    await learnMinted();
+    workerOutput.settle();
     results.push({ scenario, code });
   }
 } catch (error) {
@@ -227,10 +283,11 @@ try {
 } finally {
   await Promise.all([...active].map((child) => new Promise((done) => child.once("close", done))));
   await server?.stop();
+  await learnMinted();
   await rm(scratch, { recursive: true, force: true });
 }
 if (workerOutput.seen) {
-  console.error("the Worker's output shows the token");
+  console.error("the Worker's output shows a token");
   process.exitCode = 1;
 }
 for (const { scenario, code } of results)

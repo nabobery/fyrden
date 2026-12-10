@@ -1,8 +1,15 @@
 import { join } from "node:path";
-import { runPushLoad } from "../../ci/src/push-load.ts";
 import { count } from "./lib/config.ts";
 import type { Threshold } from "./lib/report.ts";
-import { runScenario, seedMain, tally, timeAll, timedValues } from "./lib/scenario.ts";
+import {
+  pushLoad,
+  pushValues,
+  runScenario,
+  seedMain,
+  tally,
+  timeAll,
+  timedValues,
+} from "./lib/scenario.ts";
 
 const settings = {
   clients: count(process.env, "FYRDEN_LOADTEST_CLIENTS", 2),
@@ -32,20 +39,14 @@ await runScenario("clone-fetch-push", thresholds, async (context) => {
   if (clones.failed > 0) throw new Error(`clone failed: ${clones.errors[0]}`);
   const { promise: pushesStarted, resolve: startFetches } = Promise.withResolvers<void>();
   const [pushes, fetchRuns] = await Promise.all([
-    runPushLoad({
-      origin: context.target.origin,
-      token: context.target.token,
-      repo,
-      agents: settings.agents,
-      pushesPerAgent: settings.pushes,
-      onStart: startFetches,
-    }),
+    pushLoad(context, repo, settings.agents, settings.pushes, startFetches),
     Promise.all(
       Array.from({ length: settings.clients }, async (_, i) => {
+        const client = await context.gitAt(i);
         await pushesStarted;
         const runs = [];
         for (let n = 0; n < settings.fetches; n++)
-          runs.push(await git.run(["fetch", "-q", "origin"], clientDir(i)));
+          runs.push(await client.run(["fetch", "-q", "origin"], clientDir(i)));
         return runs;
       }),
     ),
@@ -56,14 +57,7 @@ await runScenario("clone-fetch-push", thresholds, async (context) => {
     values: {
       ...timedValues("clone", clones),
       ...timedValues("fetch", fetches),
-      "push.count": pushes.pushes,
-      "push.failed": pushes.failed,
-      "push.failed_429": pushes.failed429,
-      "push.failed_503": pushes.failed503,
-      "push.p50_ms": pushes.latencyMs.p50,
-      "push.p95_ms": pushes.latencyMs.p95,
-      "push.max_ms": pushes.latencyMs.max,
-      "push.per_second": pushes.pushesPerSecond,
+      ...pushValues(pushes),
     },
     errors: [...clones.errors, ...fetches.errors, ...pushes.errors],
   };
