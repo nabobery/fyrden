@@ -277,6 +277,32 @@ describe("RepoArchiveValidator", () => {
         // earlier heads, reviewed and threaded commits, merge results; present ones excluded
         historical: [oid(6), oid(7), oid(9)].sort(),
         missing: [oid(7)],
+        currentHeads: [oid(2), oid(3)],
+      },
+    });
+  });
+
+  it("lists each current head once, apart from bases and earlier heads, also among those required", () => {
+    const { result } = run({
+      pulls: [
+        pull(1, { baseSha: oid(1), headSha: oid(2) }),
+        pull(2, { baseSha: oid(2), headSha: oid(3) }),
+        pull(3, { baseSha: oid(1), headSha: oid(3) }),
+      ],
+      pullHeads: [
+        { number: 1, sha: oid(2) },
+        { number: 2, sha: oid(1) },
+        { number: 2, sha: oid(3) },
+        { number: 3, sha: oid(3) },
+      ],
+    });
+    expect(result).toEqual({
+      ok: true,
+      value: {
+        mustHave: [oid(1), oid(2), oid(3)],
+        historical: [],
+        missing: [],
+        currentHeads: [oid(2), oid(3)],
       },
     });
   });
@@ -526,11 +552,12 @@ describe("RepoArchiveValidator", () => {
       ],
     };
     const { result, v, entry } = run(files);
-    expect(validationKeysOf(entry)).toBe(237);
+    expect(validationKeysOf(entry)).toBe(238);
     expect(result).toMatchObject({ ok: true });
     // State 218 (100 asset ids, 100 asset names, 4 current objects, 11 in the history set including
-    // the current head, a pull, a tag, the last key), then the result: 4 required and 10 historical.
-    expect(v.retainedKeys).toBe(232);
+    // the current head, a pull, a tag, the last key), then the result: 4 required, 10 historical
+    // and the current head again.
+    expect(v.retainedKeys).toBe(233);
   });
 
   it("refuses a pull request whose head is not among its heads", () => {
