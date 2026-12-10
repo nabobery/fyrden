@@ -4,6 +4,7 @@ import { applyDoMigrations } from "@fyrden/adapters-cloudflare/migrations";
 import {
   createIdFactory,
   type DomainEvent,
+  ENVELOPE_FORMAT,
   type Envelope,
   GITHUB_DEFAULT_LABELS,
   parseEnvelope,
@@ -132,6 +133,27 @@ describe("Outbox", () => {
     );
     // 5 is large: the batch it would overflow ends before it, and it goes alone.
     expect(result).toEqual([[1, 2, 3], [4], [5], [6, 7]]);
+  });
+
+  it("sends each batch in the format consumers read, its format counted in the bytes", async () => {
+    const drained = (maxBytes: number) =>
+      withOutbox(
+        async ({ outbox, sent }) => {
+          for (let seq = 1; seq <= 2; seq++) outbox.append(id(seq), activity({ pad: "x" }));
+          await outbox.drain(SOURCE);
+          return sent;
+        },
+        { maxBytes },
+      );
+    const [together] = await drained(MAX_MESSAGE_BYTES);
+    expect(together?.v).toBe(ENVELOPE_FORMAT);
+    expect(parseEnvelope(JSON.parse(JSON.stringify(together)))).toEqual({
+      ok: true,
+      envelope: together,
+    });
+    const bytes = new TextEncoder().encode(JSON.stringify(together)).length;
+    expect(keys(await drained(bytes))).toEqual([[1, 2]]);
+    expect(keys(await drained(bytes - 1))).toEqual([[1], [2]]);
   });
 
   it("keeps rows on a failed send, backs off, and resends the same ids", async () => {

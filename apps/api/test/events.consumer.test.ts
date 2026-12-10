@@ -8,8 +8,10 @@ import { env, exports } from "cloudflare:workers";
 import {
   createIdFactory,
   type DomainEvent,
+  ENVELOPE_FORMAT,
   type EntitySnapshot,
   type Envelope,
+  eventEnvelope,
   type RepoRow,
   secureRandomBytes,
 } from "@fyrden/domain";
@@ -18,6 +20,7 @@ import { describe, expect, it } from "vitest";
 import type { RepoDO } from "../src/do/RepoDO.js";
 import {
   applyEnvelope,
+  CALLS_PER_MESSAGE,
   consumeEvents,
   EVENTS_QUEUE,
   UNLISTED_GRACE_MS,
@@ -25,6 +28,7 @@ import {
 import { ORIGIN } from "./helpers/git-http.js";
 import { principalWithToken } from "./helpers/principals.js";
 import { admitted } from "./helpers/read-model.js";
+import { logs } from "./setup/log-capture.js";
 
 const newId = createIdFactory(Date.now, secureRandomBytes);
 const OWNER = "usr_01K742SG00NAWD8WB4RTMJF8H7";
@@ -89,10 +93,7 @@ function snapshot(
   };
 }
 
-const envelope = (repoId: string, events: DomainEvent[]): Envelope => ({
-  sourceId: repoId,
-  events,
-});
+const envelope = (repoId: string, events: DomainEvent[]): Envelope => eventEnvelope(repoId, events);
 
 /** A snapshot that travels without its row, which the repository keeps by event key. */
 function storedSnapshot(repoId: string, version: number, epochGen = 1): DomainEvent {
@@ -370,6 +371,73 @@ describe("events consumer", () => {
       ]),
     ]);
     expect(result.retryMessages.map((m) => m.msgId)).toEqual(["m0", "m1"]);
+  });
+
+  describe("across envelope formats", () => {
+    it("applies an envelope that names no format, as one written before formats were numbered", async () => {
+      const repoId = await listedRepo();
+      const result = await deliver([{ sourceId: repoId, events: [snapshot(repoId, 1)] }]);
+      expect(result.explicitAcks).toEqual(["m0"]);
+      expect(await readRow(repoId)).toMatchObject({ name: "consumed", version: 1 });
+    });
+
+    it("applies an envelope of the format producers write", async () => {
+      const repoId = await listedRepo();
+      const written = JSON.parse(JSON.stringify(envelope(repoId, [snapshot(repoId, 1)])));
+      expect(written).toMatchObject({ v: ENVELOPE_FORMAT });
+      const result = await deliver([written]);
+      expect(result.explicitAcks).toEqual(["m0"]);
+      expect(await readRow(repoId)).toMatchObject({ name: "consumed", version: 1 });
+    });
+
+    it("retries an envelope of a format it does not read, applying none of it", async () => {
+      const repoId = await listedRepo();
+      const result = await deliver([
+        { v: ENVELOPE_FORMAT + 1, sourceId: repoId, events: [snapshot(repoId, 1)] },
+      ]);
+      expect(result.retryMessages.map((m) => m.msgId)).toEqual(["m0"]);
+      expect(result.explicitAcks).toEqual([]);
+      expect(await readRow(repoId)).toBeNull();
+      expect(logs.lines.some((line) => line.includes("unsupported envelope format"))).toBe(true);
+    });
+
+    it("reads a body naming a format as an envelope, whatever wrapper it looks like", async () => {
+      const repoId = await listedRepo();
+      const unread = ENVELOPE_FORMAT + 1;
+      const result = await deliver([
+        { v: unread, type: "search.continue", sourceId: repoId, events: [snapshot(repoId, 1)] },
+        {
+          v: unread,
+          waitingSince: 0,
+          envelope: envelope(repoId, [snapshot(repoId, 1)]),
+        },
+      ]);
+      expect(result.retryMessages.map((m) => m.msgId)).toEqual(["m0", "m1"]);
+      expect(await readRow(repoId)).toBeNull();
+    });
+
+    it("keeps no calls for an envelope of a format it does not read", async () => {
+      const [first, second, unread] = [await listedRepo(), await listedRepo(), await listedRepo()];
+      const batch = createMessageBatch(
+        EVENTS_QUEUE,
+        [
+          envelope(first, [snapshot(first, 1)]),
+          envelope(second, [snapshot(second, 1)]),
+          { v: ENVELOPE_FORMAT + 1, sourceId: unread, events: [storedSnapshot(unread, 1)] },
+        ].map((body, i) => ({ id: `m${i}`, timestamp: new Date(), attempts: 1, body })),
+      );
+      const ctx = createExecutionContext();
+      // Calls for the two it reads and no more.
+      await consumeEvents(batch, env, {
+        calls: { left: 2 * CALLS_PER_MESSAGE, reserved: 0, applied: false },
+      });
+      const result = await getQueueResult(batch, ctx);
+      expect(result.explicitAcks).toEqual(["m0", "m1"]);
+      expect(result.retryMessages.map((m) => m.msgId)).toEqual(["m2"]);
+      expect(await readRow(first)).toMatchObject({ version: 1 });
+      expect(await readRow(second)).toMatchObject({ version: 1 });
+      expect(await readRow(unread)).toBeNull();
+    });
   });
 
   it("fetches a stored snapshot's row from the repository", async () => {
