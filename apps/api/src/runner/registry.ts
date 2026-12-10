@@ -479,12 +479,17 @@ export function runnerAuthQuery(kind: "runner" | "task" | "fetch"): string {
            AND o.offered_version = ?3 AND ?3 <> 0 ORDER BY o.id DESC LIMIT 1)`
       : kind === "task"
         ? "LEFT JOIN ci_tasks t ON t.id = ?2"
-        : "LEFT JOIN ci_tasks t ON 0";
+        : "";
+  const taskColumns =
+    kind === "runner"
+      ? `NULL AS task_id, NULL AS task_run_id, NULL AS task_job_id, NULL AS task_task,
+              NULL AS task_runner_id, NULL AS task_offered_version, NULL AS task_superseded_at`
+      : `t.id AS task_id, t.run_id AS task_run_id, t.job_id AS task_job_id, t.task AS task_task,
+              t.runner_id AS task_runner_id, t.offered_version AS task_offered_version,
+              t.superseded_at AS task_superseded_at`;
   return `SELECT r.id, r.uuid, r.account_id, r.token_hash, r.name, r.version, r.labels, r.ephemeral,
               r.revoked_at, r.expires_at, ${tookItsTask("r")} AS took_task,
-              t.id AS task_id, t.run_id AS task_run_id, t.job_id AS task_job_id, t.task AS task_task,
-              t.runner_id AS task_runner_id, t.offered_version AS task_offered_version,
-              t.superseded_at AS task_superseded_at${dispatch}
+              ${taskColumns}${dispatch}
        FROM ci_runners r ${taskJoin}
        WHERE r.uuid = ?1`;
 }

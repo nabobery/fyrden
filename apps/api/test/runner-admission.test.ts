@@ -19,11 +19,13 @@ import {
   POLLS_UNACCOUNTED,
   RUNNER_PAST_FLEET,
   RUNNER_POLLED_TOO_OFTEN,
+  RUNNER_SPENT,
 } from "../src/runner/errors.js";
 import {
   fleetRoom,
   LEASE_POLLS_SQL,
   REGISTER_RUNNER_SQL,
+  runnerAuthQuery,
   stampSpentRunners,
 } from "../src/runner/registry.js";
 import { user, type Who } from "./helpers/api.js";
@@ -558,6 +560,70 @@ describe("a FetchTask on Free", () => {
     const off = { ...on, FYRDEN_CI_RUNNERS: undefined } as unknown as Partial<Env>;
     expect(await polled(runner, off)).toEqual({ tasksVersion: 0 });
     expect(await meterOf(runner.id)).toMatchObject({ poll_used: CI_POLL_LEASE });
+  });
+
+  it("authenticates only the runner while the switch is off, echoing its version", async () => {
+    const clock = { now: noonOf(testDay(23)) };
+    const on = free((await serving()) + 1, clock);
+    const { owner, org } = await owned();
+    const runner = await register(await token(org.login, owner, on), on);
+    await env.DIRECTORY.prepare("INSERT INTO ci_dispatch (account_id, tasks_version) VALUES (?, 8)")
+      .bind(org.id)
+      .run();
+    const unrelatedTaskCount = 200;
+    await env.DIRECTORY.prepare(
+      `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?2)
+       INSERT INTO ci_tasks (run_id, job_id, runner_id, offered_version, created_at)
+       SELECT ?1 || i, i, -1, 1, 0 FROM n`,
+    )
+      .bind(uniqueId("run"), unrelatedTaskCount)
+      .run();
+    const rows = { read: 0, written: 0, statements: [] as string[] };
+    const off = {
+      ...on,
+      FYRDEN_CI_RUNNERS: "off",
+      DIRECTORY: rowCountingD1(clockedD1(env.DIRECTORY, CI_NOW, clock), rows),
+    } as Partial<Env>;
+    const answer = await runnerCall("FetchTask", encodeFetchTaskRequest({ tasksVersion: 7 }), {
+      credentials: runner,
+      overrides: off,
+    });
+    expect(decodeFetchTaskResponse(await proto(answer))).toEqual({ tasksVersion: 7 });
+    expect(rows.statements).toContain(runnerAuthQuery("runner"));
+    expect(rows.statements).not.toContain(runnerAuthQuery("fetch"));
+    expect(rows.read).toBeLessThan(unrelatedTaskCount);
+    expect(await meterOf(runner.id)).toMatchObject({ poll_used: CI_POLL_LEASE });
+
+    const read = async (query: string, ...binds: number[]) =>
+      (
+        await env.DIRECTORY.withSession("first-primary")
+          .prepare(query)
+          .bind(runner.uuid, ...binds)
+          .all()
+      ).meta.rows_read;
+    expect(await read(runnerAuthQuery("runner"))).toBeLessThan(
+      await read(runnerAuthQuery("fetch"), clock.now, 7),
+    );
+  });
+
+  it("refuses bad credentials and a spent runner while the switch is off", async () => {
+    const clock = { now: noonOf(testDay(24)) };
+    const on = free((await serving()) + 2, clock);
+    const off = { ...on, FYRDEN_CI_RUNNERS: "off" } as Partial<Env>;
+    const { owner, org } = await owned();
+    const runner = await register(await token(org.login, owner, on), on);
+    const wrong = {
+      ...runner,
+      token: (await register(await token(org.login, owner, on), on)).token,
+    };
+    expect(await connectError(await poll(wrong, off), "unauthenticated", 401)).toBe(
+      CREDENTIALS_REFUSED,
+    );
+    await env.DIRECTORY.prepare("UPDATE ci_runners SET expires_at = ? WHERE id = ?")
+      .bind(Date.now() + DAY, runner.id)
+      .run();
+    expect(await connectError(await poll(runner, off), "unauthenticated", 401)).toBe(RUNNER_SPENT);
+    expect(await meterOf(runner.id)).toMatchObject({ poll_used: 0 });
   });
 });
 

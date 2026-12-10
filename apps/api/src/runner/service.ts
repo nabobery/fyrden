@@ -348,7 +348,6 @@ async function declare(call: CallContext): Promise<Response> {
 }
 
 async function fetchTask(call: CallContext): Promise<Response> {
-  // The version is read before authenticating, which reads the account's state with the runner.
   let request: ReturnType<typeof decodeFetchTaskRequest>;
   try {
     request = decodeFetchTaskRequest(await smallBody(call));
@@ -357,7 +356,11 @@ async function fetchTask(call: CallContext): Promise<Response> {
     await authenticate(call);
     throw error;
   }
-  const { runner, dispatch } = await authenticate(call, { fetchVersion: request.tasksVersion });
+  const on = runnersOn(call.env);
+  const { runner, dispatch } = await authenticate(
+    call,
+    on ? { fetchVersion: request.tasksVersion } : {},
+  );
   notSpent(runner);
   // Metered whether or not the switch is on: runners poll either way.
   const admitted = await call.admission.onFetch(runner, call.now, call.log);
@@ -366,7 +369,7 @@ async function fetchTask(call: CallContext): Promise<Response> {
     throw new Refusal("unauthenticated", FETCH_REFUSALS[admitted]);
   }
   // Off: no task, with the runner's own version, so it keeps polling idle.
-  if (!runnersOn(call.env) || !dispatch)
+  if (!on || !dispatch)
     return protoResponse(encodeFetchTaskResponse({ tasksVersion: request.tasksVersion }));
   return protoResponse(
     await dispatchTask(
