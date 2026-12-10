@@ -28,6 +28,8 @@ function highlightRequests(file: ReturnType<typeof rendererFile>): number {
       baseThemeType: undefined,
     }),
     highlightFileAST,
+    didHighlightFail: () => false,
+    cancelLocalThemeRender: () => {},
     cleanUpTasks: () => {},
   };
   const renderer = new FileRenderer(undefined, undefined, undefined, pool as never);

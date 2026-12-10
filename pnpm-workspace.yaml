@@ -80,12 +80,12 @@ trustPolicyExclude:
   # an npm CLI maintainer without provenance, three days after 7.5.4 shipped
   # with it. Pulled in by @babel/core (via @react-router/dev). Exact version only.
   - semver@6.3.1
-  # Reviewed 2026-10-16: theme data (frozen JSON objects, no scripts) for the
+  # Reviewed 2026-12-10: theme data (frozen JSON objects, no scripts) for the
   # web app's diff renderer. Versions before 1.1.0 were published from CI with
   # provenance; 1.1.0 on are published by hand by a listed maintainer of the
-  # same monorepo, who also publishes @pierre/diffs (which never had
-  # provenance). Exact version only.
-  - "@pierre/theme@2.0.0"
+  # same monorepo, who also publishes @pierre/diffs and @pierre/highlights
+  # (which never had provenance). Exact version only.
+  - "@pierre/theme@2.1.0"
 # Only direct dependencies may come from git or tarball URLs.
 blockExoticSubdeps: true
 # Install fails on any dependency build script not reviewed below.

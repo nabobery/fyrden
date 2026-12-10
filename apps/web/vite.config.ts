@@ -9,4 +9,24 @@ export default defineConfig({
   // its own, loaded only on demand, instead of being inlined (measured: 836
   // KB inlined, 214 KB as a module worker).
   worker: { format: "es" },
+  // The page's one Highlights engine (its WebAssembly with the code around it),
+  // which both the page's highlighter and the diff renderer load, gets a name
+  // of its own: the end-to-end suite fails exactly this chunk to prove the
+  // renderer falls back to Shiki.
+  environments: {
+    client: {
+      build: {
+        rolldownOptions: {
+          output: {
+            chunkFileNames: (chunk) =>
+              chunk.moduleIds.some((id) =>
+                id.endsWith("/@pierre/highlights/dist/highlights.wasm.mjs"),
+              )
+                ? "assets/pierre-highlights-[hash].js"
+                : "assets/[name]-[hash].js",
+          },
+        },
+      },
+    },
+  },
 });

@@ -5,7 +5,7 @@ interface ScrollAnchor {
   fileElement: HTMLElement;
 }
 
-/** The renderer's own steps, internal to @pierre/diffs 1.6.2 (a test pins them). */
+/** The renderer's own steps, internal to @pierre/diffs 1.7.2 (a test pins them). */
 interface Internal {
   getScrollAnchor?: (viewportHeight: number) => ScrollAnchor | undefined;
   applyScrollFix?: (scrollOffset: number) => void;
