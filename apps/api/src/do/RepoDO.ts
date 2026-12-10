@@ -705,6 +705,7 @@ export class RepoDO extends MigratingDO {
       bucket: () => this.assetBucket,
       repoId: () => this.#repoId(),
       writeRefusal: () => this.#captureRefusal(),
+      assetsHeldUntil: () => this.exportHolds.assetsHeldUntil(),
       state: async (input) => {
         const account = this.events.account();
         if (!account) return "not_here";
@@ -5495,7 +5496,10 @@ export class RepoDO extends MigratingDO {
     if (this.#gone()) return Promise.resolve({ ok: false, code: "not_found" });
     return this.#measured("releaseExport", async () => {
       await this.checkEpoch();
-      return this.exportHolds.release(input.exportId);
+      const released = this.exportHolds.release(input.exportId);
+      // Retained objects due meanwhile go now.
+      if (released.ok) this.git.jobs.ensure("release_assets", RELEASE_ASSETS_JOB);
+      return released;
     });
   }
 

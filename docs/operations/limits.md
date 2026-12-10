@@ -869,13 +869,15 @@ with each one's settings pages (its owners').
 ## Repository export holds (nothing exposes them yet)
 
 While an organization export captures a repository, the repository holds
-its refs and entities still with a write fence.
+its refs and entities still with a write fence, and keeps its release
+assets' objects with an asset hold until the export has copied them.
 
 | What | Value |
 |---|---|
 | Fence | One export at a time; up to 10 minutes a begin or renewal, at most 1 hour from its begin. Pushes, ref changes, file writes, merges, issue, pull request, comment, review, label, milestone, reaction and release changes, release asset uploads, deletions and purges, settings and imports are refused (409 `repo_exporting`, or "being exported" to git), and a transfer started meanwhile waits for the fence to end; reads, CI, webhooks, rulesets and maintenance (which moves no ref) go on. It lifts at its bound with nothing to run, or when the export is sealed or released (all Proposed) |
-| Seal | The export's cutoff: taken only while its fence stands; ends the fence. A repository deleted after its seal stays in that export |
-| Deletion and restore | A deletion's start, and a restore of the repository's object, cancel every export not yet sealed and end its fence; such an export is never published |
+| Asset hold | Up to 1 hour a begin or renewal, at most 24 hours from its begin. No release asset's object is purged or deleted while it stands, a deletion's included; it ends when the export is released or cancelled (all Proposed) |
+| Seal | The export's cutoff: taken only while its fence stands; ends the fence and keeps the hold. A repository deleted after its seal stays in that export, and its deletion's asset sweep waits for the hold |
+| Deletion and restore | A deletion's start, and a restore of the repository's object, cancel every export not yet sealed and end its fence and hold; such an export is never published |
 | Kept | An export's record answers for it for 7 days (Proposed) |
 
 ## Repository transfer

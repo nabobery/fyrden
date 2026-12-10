@@ -201,6 +201,8 @@ export class RepoReleaseAssets {
       readonly repoId: () => string;
       /** Why no change is taken now, or undefined. */
       readonly writeRefusal: () => { status: 404 | 409; code: string; error: string } | undefined;
+      /** Until when an export holds the objects (none is deleted before), or null. */
+      readonly assetsHeldUntil: () => number | null;
       /** States the total to the account the repository belongs to now. */
       readonly state: (input: {
         readonly bytes: number;
@@ -962,6 +964,8 @@ export class RepoReleaseAssets {
       retainUntil - RELEASE_ASSET_POLICY.retainMs + RELEASE_ASSET_POLICY.settleMs > now
     )
       return "wait";
+    // An export copying the assets: their objects stay until it is done or its hold lapses.
+    if (this.deps.assetsHeldUntil() !== null) return "wait";
     const ended = this.#exec<UploadRow>(
       "SELECT * FROM release_asset_uploads WHERE state IN ('completing', 'aborted')",
     );
@@ -986,14 +990,14 @@ export class RepoReleaseAssets {
 
   /**
    * One slice: expired sessions ended, ended ones cleared once nothing can
-   * land, due retained objects purged (not while frozen), and the total
-   * told if it isn't; then when to run again, read with no await before
-   * the job records it.
+   * land, due retained objects purged (not while frozen or held for an
+   * export), and the total told if it isn't; then when to run again, read
+   * with no await before the job records it.
    */
   async slice(): Promise<{ done: true } | { done: false; runAfterMs: number }> {
     await this.#expire();
     await this.#clear();
-    if (!this.#frozen()) await this.#purge();
+    if (!this.#frozen() && this.deps.assetsHeldUntil() === null) await this.#purge();
     if (this.#untold()) await this.#stateTotal({ mustFit: false });
     const next = this.#nextRun();
     if (next === null) return { done: true };
@@ -1161,7 +1165,8 @@ export class RepoReleaseAssets {
       return Math.min(...future);
     }
     const purge = this.#nextPurgeAt();
-    if (purge !== null) times.push(purge);
+    const held = this.deps.assetsHeldUntil();
+    if (purge !== null) times.push(held === null ? purge : Math.max(purge, held));
     return times.length === 0 ? null : Math.min(...times);
   }
 
