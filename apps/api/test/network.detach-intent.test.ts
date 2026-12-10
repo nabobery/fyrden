@@ -5,12 +5,13 @@
 
 import { newUlid } from "@fyrden/adapters-cloudflare/git";
 import { beforeAll, describe, expect, inject, it } from "vitest";
+import type { DetachOperation } from "../src/network/detach.js";
 import { isDetaching } from "../src/network/view-cap.js";
 import { loadFixture } from "./helpers/fetch-repo.js";
 import { createRepo, type TestRepo } from "./helpers/git-http.js";
 import { fork, inNetwork, type Owner, runDetach } from "./helpers/network.js";
 import { principalWithToken } from "./helpers/principals.js";
-import { inRepo, newNetworkId } from "./helpers/repo-git.js";
+import { inRepo, newNetworkId, signal } from "./helpers/repo-git.js";
 
 const fx = inject("gcFixtures");
 
@@ -40,6 +41,35 @@ const loseOnce = (networkId: string, at: "beforeBeginDetach" | "afterBeginDetach
         throw new Error(`lost ${at}`);
       },
     };
+  });
+
+/**
+ * Takes the start the network is about to send, then loses it: its
+ * request is still on its way (delivered by the test, later).
+ */
+async function sendLater(networkId: string, repoId: string) {
+  const sent: { start?: DetachOperation & { newNetworkId: string } } = {};
+  await inNetwork(networkId, (n) => {
+    n.hooks = {
+      beforeBeginDetach: () => {
+        n.hooks = {};
+        const intent = n.registry.detachIntent(repoId);
+        if (!intent) throw new Error("no saved start");
+        sent.start = { id: intent.operationId, ...intent };
+        throw new Error("lost on the way");
+      },
+    };
+  });
+  await expect(detach(networkId, repoId)).rejects.toThrow(/lost on the way/);
+  if (!sent.start) throw new Error("nothing sent");
+  return sent.start;
+}
+
+const tooLarge = (repo: TestRepo, large: boolean) =>
+  inRepo(repo.stub, (r) => {
+    r.detachLimits = large
+      ? { packBytes: 0, objects: 0, commits: 0 }
+      : { packBytes: 1 << 30, objects: 1 << 20, commits: 1 << 20 };
   });
 
 const memberOf = (networkId: string, repoId: string) =>
@@ -131,7 +161,7 @@ describe("detach intent", () => {
 
   it("the repository answers ok for an operation it already has and refuses another while it is unresolved", async () => {
     const { f, networkId } = await forked();
-    const operation = { id: newUlid(), oldNetworkId: networkId };
+    const operation = { id: newUlid(), oldNetworkId: networkId, seq: 1 };
     const target = newNetworkId();
     expect(await inRepo(f.stub, (r) => r.beginDetach(target, operation))).toEqual({ ok: true });
     const begun = await repoState(f);
@@ -140,7 +170,7 @@ describe("detach intent", () => {
     expect(await inRepo(f.stub, (r) => r.beginDetach(target, operation))).toEqual({ ok: true });
     expect(await repoState(f)).toEqual(begun);
 
-    const other = { id: newUlid(), oldNetworkId: networkId };
+    const other = { id: newUlid(), oldNetworkId: networkId, seq: 2 };
     expect(await inRepo(f.stub, (r) => r.beginDetach(newNetworkId(), other))).toMatchObject({
       ok: false,
       code: "detach_conflict",
@@ -161,7 +191,7 @@ describe("detach intent", () => {
 
   it("a repository leaving another network than the operation names refuses it", async () => {
     const { f } = await forked();
-    const operation = { id: newUlid(), oldNetworkId: newNetworkId() };
+    const operation = { id: newUlid(), oldNetworkId: newNetworkId(), seq: 1 };
     const before = await repoState(f);
     expect(await inRepo(f.stub, (r) => r.beginDetach(newNetworkId(), operation))).toMatchObject({
       ok: false,
@@ -238,5 +268,96 @@ describe("detach intent", () => {
     expect(await runDetach(f.stub)).toBe("done");
     expect(await memberOf(networkId, f.id)).toEqual({ state: "detached", intent: null });
     expect(await detach(networkId, f.id)).toMatchObject({ ok: false, code: "bad_state" });
+  });
+
+  it("concurrent starts of one repository share one delivery and one answer", async () => {
+    const { f, networkId } = await forked();
+    const paused = signal();
+    const release = signal();
+    const deliveries: string[] = [];
+    await inNetwork(networkId, (n) => {
+      n.hooks = {
+        beforeBeginDetach: async () => {
+          paused.open();
+          await release.wait();
+        },
+        afterBeginDetach: (repoId) => {
+          deliveries.push(repoId);
+        },
+      };
+    });
+    const first = detach(networkId, f.id);
+    await paused.wait();
+    const second = detach(networkId, f.id);
+    release.open();
+    const [a, b] = await Promise.all([first, second]);
+    expect(a.ok).toBe(true);
+    expect(b).toEqual(a);
+    expect(deliveries).toEqual([f.id]);
+    expect(await repoState(f)).toMatchObject({ jobs: 1, detaching: true });
+  });
+
+  it("a refusal shared by concurrent starts is undone once, and the repository stays where it was", async () => {
+    const { f, networkId } = await forked();
+    await tooLarge(f, true);
+    const paused = signal();
+    const release = signal();
+    await inNetwork(networkId, (n) => {
+      n.hooks = {
+        beforeBeginDetach: async () => {
+          paused.open();
+          await release.wait();
+        },
+      };
+    });
+    const before = await repoState(f);
+    const first = detach(networkId, f.id);
+    await paused.wait();
+    const second = detach(networkId, f.id);
+    release.open();
+    const [a, b] = await Promise.all([first, second]);
+    expect(a).toMatchObject({ ok: false, code: "too_large" });
+    expect(b).toEqual(a);
+    expect(await memberOf(networkId, f.id)).toEqual({ state: "active", intent: null });
+    expect(await repoState(f)).toEqual(before);
+  });
+
+  it("a start delivered after the network undid its operation is refused and starts nothing", async () => {
+    const { f, networkId } = await forked();
+    const late = await sendLater(networkId, f.id);
+    await tooLarge(f, true);
+    expect(await detach(networkId, f.id)).toMatchObject({ ok: false, code: "too_large" });
+    expect(await memberOf(networkId, f.id)).toEqual({ state: "active", intent: null });
+
+    await tooLarge(f, false);
+    const before = await repoState(f);
+    expect(await inRepo(f.stub, (r) => r.beginDetach(late.newNetworkId, late))).toMatchObject({
+      ok: false,
+      code: "detach_stale",
+    });
+    expect(await repoState(f)).toEqual(before);
+    expect(before).toMatchObject({ networkId, jobs: 0, detaching: false });
+
+    // The next start is a new operation, past the refused one.
+    const next = await detach(networkId, f.id);
+    expect(next.ok).toBe(true);
+    if (next.ok) expect(next.operationId).not.toBe(late.id);
+  });
+
+  it("a start delivered before a retry is refused keeps the network's intent: the retry is answered ok", async () => {
+    const { f, networkId } = await forked();
+    const late = await sendLater(networkId, f.id);
+    expect(await inRepo(f.stub, (r) => r.beginDetach(late.newNetworkId, late))).toEqual({
+      ok: true,
+    });
+    await tooLarge(f, true);
+    const saved = await memberOf(networkId, f.id);
+    expect(await detach(networkId, f.id)).toEqual({
+      ok: true,
+      operationId: late.id,
+      newNetworkId: late.newNetworkId,
+    });
+    expect(await memberOf(networkId, f.id)).toEqual(saved);
+    expect(await repoState(f)).toMatchObject({ networkId: late.newNetworkId, detaching: true });
   });
 });

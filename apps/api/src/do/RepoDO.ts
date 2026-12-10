@@ -5587,27 +5587,24 @@ export class RepoDO extends MigratingDO {
    * again, another refused while it is unresolved (`detach_conflict`).
    * Refused (`too_large`) before anything changes when the repository is
    * over `detachLimits`, or has more objects than a rewrite may scan.
+   * Throws when its restore generation cannot be read: a refusal would let
+   * the network undo a start a later delivery could still accept.
    */
   async beginDetach(newNetworkId: string, operation?: DetachOperation): Promise<BeginDetachResult> {
-    try {
-      await this.#epochFirst();
-    } catch (error) {
-      // The network undoes its own step for a refusal: only while nothing was accepted.
-      if (this.#network().hasUnresolvedDetach()) throw error;
-      return { ok: false, error: "the repository's restore generation could not be read" };
-    }
-    const decided = this.#network().startedDetach(newNetworkId, operation);
+    await this.#epochFirst();
+    const network = this.#network();
+    const decided = network.startedDetach(newNetworkId, operation);
     if (decided) return decided;
-    const tooLarge = this.#network().detachTooLarge({
+    const tooLarge = network.detachTooLarge({
       ...this.detachLimits,
       objects: Math.min(this.detachLimits.objects, this.maintenance.maxRewriteObjects),
     });
-    if (tooLarge) return tooLarge;
+    if (tooLarge) return network.refuseDetach(tooLarge, operation);
     const now = this.git.context.now();
     // The one it leaves too (an object older than the history has no record of it).
     if (this.#hasGitStorage()) recordNetwork(this.ctx.storage, this.git.networkId(), now);
     if (isNetworkId(newNetworkId)) recordNetwork(this.ctx.storage, newNetworkId, now);
-    return this.#network().beginDetach(newNetworkId, operation);
+    return network.beginDetach(newNetworkId, operation);
   }
 
   /** Writes and reads back one value in this object's SQLite storage (used by /healthz). */

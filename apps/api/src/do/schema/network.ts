@@ -26,9 +26,11 @@ import type { DoMigration } from "@fyrden/adapters-cloudflare/migrations";
  * - `jobs`: this object's background work (the same table the repository
  *   objects use, so the same job queue runs it).
  * - `members.detach_operation_id`, `detach_old_network_id`,
- *   `detach_network_id` (v5): the operation a `detaching` member's detach
- *   started as, the network it leaves and the one it moves to, saved with
- *   the state so a retried start sends the same ones.
+ *   `detach_network_id`, `detach_seq` (v5): the operation a `detaching`
+ *   member's detach started as, the network it leaves, the one it moves to
+ *   and the membership version its start set (the repository refuses a
+ *   start at or below one it answered), saved with the state so a retried
+ *   start sends the same ones.
  */
 export const networkSchema: readonly DoMigration[] = [
   {
@@ -132,6 +134,7 @@ export const networkSchema: readonly DoMigration[] = [
       ALTER TABLE members ADD COLUMN detach_operation_id TEXT;
       ALTER TABLE members ADD COLUMN detach_old_network_id TEXT;
       ALTER TABLE members ADD COLUMN detach_network_id TEXT;
+      ALTER TABLE members ADD COLUMN detach_seq INTEGER;
     `,
   },
 ];

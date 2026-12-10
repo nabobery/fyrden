@@ -521,6 +521,10 @@ CREATE TABLE cursor_keys (
         id INTEGER PRIMARY KEY CHECK (id = 1),
         key BLOB NOT NULL CHECK (length(key) = 32)
       ) STRICT;
+CREATE TABLE detach_fence (
+        network_id TEXT PRIMARY KEY,
+        seq INTEGER NOT NULL
+      ) STRICT, WITHOUT ROWID;
 CREATE TABLE detach_intent (
         id INTEGER PRIMARY KEY CHECK (id = 1),
         operation_id TEXT NOT NULL,

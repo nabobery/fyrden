@@ -233,7 +233,7 @@ describe("a deleted repository's object restored from before its deletion", () =
     expect(await job(repo.id)).toMatchObject({ step: "prepare", gen: 1 });
   });
 
-  it("refuses to begin a detach, rather than failing, while the directory cannot be asked", async () => {
+  it("throws, rather than refusing, a detach start while the directory cannot be asked", async () => {
     const repo = await repoWithData();
     await allocateEpoch(env.DIRECTORY, repo.id);
     await runInDurableObject(repo.stub, (_: RepoDO, state) => state.abort("restore")).catch(
@@ -241,9 +241,13 @@ describe("a deleted repository's object restored from before its deletion", () =
     );
     epochHooks.beforeRead = () => Promise.reject(new Error("the directory is down"));
     const fresh = env.REPO.getByName(repo.id);
-    expect(await inRepo(fresh, (r) => r.beginDetach("net_elsewhere"))).toMatchObject({
-      ok: false,
-    });
+    const answer = await inRepo(fresh, (r) =>
+      r.beginDetach(newNetworkId()).then(
+        (answer) => ({ answer }),
+        (error: unknown) => ({ threw: String(error) }),
+      ),
+    );
+    expect(answer).toEqual({ threw: expect.stringMatching(/directory is down/) });
   });
 
   it("throws, rather than refusing, a retried detach start it accepted while the directory cannot be asked", async () => {

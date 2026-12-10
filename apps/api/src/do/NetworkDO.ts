@@ -39,6 +39,10 @@ const FENCE_POLL_MS = 50;
 
 const allocateNetworkId = () => createIdFactory(Date.now, secureRandomBytes)("net");
 
+export type DetachAnswer =
+  | { readonly ok: true; readonly operationId: string; readonly newNetworkId: string }
+  | NetworkFailure;
+
 export type BeginForkResult = { readonly ok: true; readonly export: ForkExport } | NetworkFailure;
 
 /**
@@ -409,11 +413,22 @@ export class NetworkDO extends MigratingDO {
    * the member is `detaching`, it sends the saved operation again, which the
    * repository accepts once; a call that throws leaves the member
    * `detaching`, to be retried. A start the repository refused is undone.
+   * Calls for one repository while one is under way share its answer, so
+   * one call's undo never races another's delivery.
    */
-  async detach(input: {
-    networkId: string;
-    repoId: string;
-  }): Promise<{ ok: true; operationId: string; newNetworkId: string } | NetworkFailure> {
+  detach(input: { networkId: string; repoId: string }): Promise<DetachAnswer> {
+    const running = this.#detachStarts.get(input.repoId);
+    if (running) return running;
+    const started = this.#detach(input).finally(() => {
+      this.#detachStarts.delete(input.repoId);
+    });
+    this.#detachStarts.set(input.repoId, started);
+    return started;
+  }
+
+  readonly #detachStarts = new Map<string, Promise<DetachAnswer>>();
+
+  async #detach(input: { networkId: string; repoId: string }): Promise<DetachAnswer> {
     const bad = this.#ensure(input.networkId);
     if (bad) return bad;
     if (!(await this.#passFence()))
@@ -434,12 +449,13 @@ export class NetworkDO extends MigratingDO {
           unclaimed.push(...reapJoining(runtime, fork.repoId));
           reaped++;
         }
-        const intent = {
-          operationId: newUlid(),
-          oldNetworkId: input.networkId,
-          newNetworkId: allocateNetworkId(),
-        };
-        return registry.startDetach(input.repoId, intent) ? intent : "bad_state";
+        return (
+          registry.startDetach(input.repoId, {
+            operationId: newUlid(),
+            oldNetworkId: input.networkId,
+            newNetworkId: allocateNetworkId(),
+          }) ?? "bad_state"
+        );
       },
     );
     if (unclaimed.length > 0) scheduleDeletions(runtime);
@@ -456,10 +472,12 @@ export class NetworkDO extends MigratingDO {
     const begun = await this.env.REPO.getByName(input.repoId).beginDetach(started.newNetworkId, {
       id: started.operationId,
       oldNetworkId: started.oldNetworkId,
+      seq: started.seq,
     });
     await this.hooks.afterBeginDetach?.(input.repoId);
     if (!begun.ok) {
-      // A conflict means the repository runs another detach: this start must not undo it.
+      // Any other refusal is final for this operation (a later delivery of it is refused too);
+      // a conflict means the repository runs another detach, which this start must not undo.
       if (begun.code !== "detach_conflict")
         registry.endDetach(input.repoId, "active", started.operationId);
       return {

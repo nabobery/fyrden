@@ -29,6 +29,8 @@ export interface DetachIntent {
   readonly operationId: string;
   readonly oldNetworkId: string;
   readonly newNetworkId: string;
+  /** The membership version its start set: larger than that of any start before it. */
+  readonly seq: number;
 }
 
 export interface GcState {
@@ -231,37 +233,42 @@ export class NetworkRegistry {
       operation_id: string | null;
       old_network_id: string | null;
       network_id: string | null;
+      seq: number | null;
     }>(
       this.#sql,
       `SELECT detach_operation_id AS operation_id, detach_old_network_id AS old_network_id,
-         detach_network_id AS network_id
+         detach_network_id AS network_id, detach_seq AS seq
        FROM members WHERE repo_id = ? AND state = 'detaching'`,
       repoId,
     )[0];
-    return row?.operation_id && row.old_network_id && row.network_id
+    return row?.operation_id && row.old_network_id && row.network_id && row.seq !== null
       ? {
           operationId: row.operation_id,
           oldNetworkId: row.old_network_id,
           newNetworkId: row.network_id,
+          seq: row.seq,
         }
       : undefined;
   }
 
-  /** An `active` member starts detaching as `intent`; false (nothing written) for one in another state. */
-  startDetach(repoId: string, intent: DetachIntent): boolean {
+  /** An `active` member starts detaching as `start`; undefined (nothing written) for one in another state. */
+  startDetach(repoId: string, start: Omit<DetachIntent, "seq">): DetachIntent | undefined {
+    const seq = this.membershipVersion() + 1;
     const written = exec(
       this.#sql,
       `UPDATE members SET state = 'detaching', detach_operation_id = ?,
-         detach_old_network_id = ?, detach_network_id = ?, updated_at = ?
+         detach_old_network_id = ?, detach_network_id = ?, detach_seq = ?, updated_at = ?
        WHERE repo_id = ? AND state = 'active'`,
-      intent.operationId,
-      intent.oldNetworkId,
-      intent.newNetworkId,
+      start.operationId,
+      start.oldNetworkId,
+      start.newNetworkId,
+      seq,
       this.context.now(),
       repoId,
     );
-    if (written > 0) this.#bumpMembership();
-    return written > 0;
+    if (written === 0) return undefined;
+    this.#bumpMembership();
+    return { ...start, seq };
   }
 
   /**
@@ -272,7 +279,7 @@ export class NetworkRegistry {
     const written = exec(
       this.#sql,
       `UPDATE members SET state = ?, detach_operation_id = NULL, detach_old_network_id = NULL,
-         detach_network_id = NULL, updated_at = ?
+         detach_network_id = NULL, detach_seq = NULL, updated_at = ?
        WHERE repo_id = ? AND state = 'detaching'
          ${operationId === undefined ? "" : "AND detach_operation_id = ?"}`,
       to,
