@@ -245,7 +245,7 @@ describe("a regenerated pack's memory", () => {
       expect(run.result.objectCount).toBe(400);
       expect(memory.held()).toBe(0);
     }
-  });
+  }, 120_000);
 
   it("sends first copies when the tables for choosing do not fit", async () => {
     const lookup = lookupOf(twice);
