@@ -10,6 +10,7 @@ import {
   createIdFactory,
   type DomainEvent,
   type Envelope,
+  eventEnvelope,
   FEED_HORIZON_MS,
   type FeedBlock,
   type FeedEntry,
@@ -93,10 +94,7 @@ function event(repoId: string, seq: number, feed: FeedBlock): DomainEvent {
   };
 }
 
-const envelope = (repoId: string, events: DomainEvent[]): Envelope => ({
-  sourceId: repoId,
-  events,
-});
+const envelope = (repoId: string, events: DomainEvent[]): Envelope => eventEnvelope(repoId, events);
 
 /** Feeds recording each call; `vars` the deployment's (its plan and allowance). */
 function deployment(vars: Record<string, string>, failing = new Set<string>()) {
