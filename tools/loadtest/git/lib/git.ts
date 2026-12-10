@@ -3,11 +3,10 @@ import { join } from "node:path";
 import {
   basicAuthorization,
   gitCredentialEnv,
-  redactCredentials,
   requireGitVersion,
   runGit,
 } from "../../../ci/src/push-load.ts";
-import type { Target } from "./config.ts";
+import { redactTokens, type Target } from "./config.ts";
 
 export interface GitResult {
   readonly code: number | null;
@@ -17,7 +16,7 @@ export interface GitResult {
 }
 
 export interface Git {
-  /** Runs git; what it printed to stderr comes back with the token removed. */
+  /** Runs git; what it printed to stderr comes back with every token of the run removed. */
   run(args: readonly string[], cwd: string, input?: string): Promise<GitResult>;
   must(args: readonly string[], cwd: string, input?: string): Promise<GitResult>;
   /** The repository's smart HTTP URL, with no credentials in it. */
@@ -26,19 +25,22 @@ export interface Git {
   readonly authorization: string;
 }
 
-/** git as push-load runs it (`gitCredentialEnv`), with a home of its own under `scratch`. */
-export async function gitFor(target: Target, scratch: string): Promise<Git> {
+/**
+ * git as push-load runs it (`gitCredentialEnv`) with `token` (the target's
+ * first by default), and a home of its own under `scratch`.
+ */
+export async function gitFor(target: Target, scratch: string, token = target.token): Promise<Git> {
   const home = join(scratch, "home");
   await mkdir(home, { recursive: true });
   await writeFile(join(home, ".gitconfig"), "");
-  const env = gitCredentialEnv(process.env, home, target.token);
+  const env = gitCredentialEnv(process.env, home, token);
   await requireGitVersion(env, scratch);
   const run = async (args: readonly string[], cwd: string, input?: string) => {
     const started = performance.now();
     const result = await runGit(args, cwd, env, input);
     return {
       ...result,
-      stderr: redactCredentials(result.stderr, target.token),
+      stderr: redactTokens(result.stderr, [token, ...target.tokens]),
       ms: performance.now() - started,
     };
   };
@@ -50,6 +52,6 @@ export async function gitFor(target: Target, scratch: string): Promise<Git> {
       return result;
     },
     url: (fullName) => new URL(`/${fullName}.git`, target.origin).href,
-    authorization: basicAuthorization(target.token),
+    authorization: basicAuthorization(token),
   };
 }

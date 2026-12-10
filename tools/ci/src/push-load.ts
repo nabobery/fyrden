@@ -4,7 +4,7 @@
 // workloads is a measured number (locally, or against a deployment):
 //   node tools/ci/src/push-load.ts <git-base-url> <token> <owner>/<repo> [agents] [pushes]
 // <git-base-url> is the Worker's origin (git URLs are <origin>/<owner>/<repo>.git).
-// A <token> of `-` reads it from FYRDEN_LOADTEST_TOKEN instead. Needs git 2.32 or later.
+// A <token> of `-` reads it from FYRDEN_LOADTEST_TOKEN, else the first of FYRDEN_LOADTEST_TOKENS. Needs git 2.32 or later.
 // The repository must exist and have a `main` branch; the token must push to it.
 import { type ChildProcess, spawn } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -15,6 +15,8 @@ import { pathToFileURL } from "node:url";
 export interface PushLoadOptions {
   readonly origin: string;
   readonly token: string;
+  /** Agent `i` pushes with `tokens[i % tokens.length]`; only `token` when absent. */
+  readonly tokens?: readonly string[];
   readonly repo: string;
   readonly agents: number;
   readonly pushesPerAgent: number;
@@ -137,9 +139,18 @@ export function roundedReport(report: PushLoadReport): PushLoadReport {
   };
 }
 
-/** The CLI's token: its argument, or FYRDEN_LOADTEST_TOKEN when the argument is `-`. */
+/**
+ * The CLI's token: its argument, or when the argument is `-`,
+ * FYRDEN_LOADTEST_TOKEN, else the first of FYRDEN_LOADTEST_TOKENS (commas or
+ * whitespace between them).
+ */
 export function cliToken(arg: string | undefined, env: NodeJS.ProcessEnv): string | undefined {
-  if (arg === "-") return env.FYRDEN_LOADTEST_TOKEN || undefined;
+  if (arg === "-")
+    return (
+      env.FYRDEN_LOADTEST_TOKEN ||
+      env.FYRDEN_LOADTEST_TOKENS?.split(/[\s,]+/).find((t) => t !== "") ||
+      undefined
+    );
   return arg || undefined;
 }
 
@@ -216,13 +227,17 @@ function quantile(sorted: readonly number[], q: number): number {
   return sorted[Math.min(sorted.length - 1, Math.ceil(q * sorted.length) - 1)] as number;
 }
 
-/** Runs the load and reports it; the token never appears in what it returns. */
+/** Runs the load and reports it; no token appears in what it returns. */
 export async function runPushLoad(options: PushLoadOptions): Promise<PushLoadReport> {
   const scratch = await mkdtemp(join(tmpdir(), "fyrden-push-load-"));
   const home = join(scratch, "home");
-  const env = gitCredentialEnv(process.env, home, options.token);
-  const redact = (text: string) => redactCredentials(text, options.token);
+  const tokens = options.tokens?.length ? options.tokens : [options.token];
+  const envs = tokens.map((token) => gitCredentialEnv(process.env, home, token));
+  const envOf = (agent: number) => envs[agent % envs.length] as NodeJS.ProcessEnv;
+  const redact = (text: string) =>
+    tokens.reduce((redacted, token) => redactCredentials(redacted, token), text);
   try {
+    const env = envOf(0);
     await requireGitVersion(env, scratch);
     const init = await runGit(["init", "-q", home], scratch, env);
     if (init.code !== 0) throw new Error(`git init failed: ${redact(init.stderr).trim()}`);
@@ -234,9 +249,9 @@ export async function runPushLoad(options: PushLoadOptions): Promise<PushLoadRep
     let failed503 = 0;
     const prefix =
       options.prefix ?? `load/${Date.now().toString(36)}-${crypto.randomUUID().slice(0, 8)}`;
-    /** Runs git and throws (the token redacted) unless it succeeds. */
-    const must = async (args: readonly string[], cwd: string) => {
-      const result = await runGit(args, cwd, env);
+    /** Runs git as `agent` and throws (the tokens redacted) unless it succeeds. */
+    const must = async (args: readonly string[], cwd: string, agent: number) => {
+      const result = await runGit(args, cwd, envOf(agent));
       if (result.code !== 0)
         throw new Error(`git ${args[0]} failed: ${redact(result.stderr).trim()}`);
     };
@@ -245,9 +260,9 @@ export async function runPushLoad(options: PushLoadOptions): Promise<PushLoadRep
     const prepared = await Promise.allSettled(
       Array.from({ length: options.agents }, async (_, i) => {
         const work = join(scratch, `agent-${i}`);
-        await must(["clone", "-q", "--branch", "main", url.href, work], scratch);
+        await must(["clone", "-q", "--branch", "main", url.href, work], scratch, i);
         const branch = `${prefix}/agent-${i}`;
-        await must(["checkout", "-q", "-b", branch], work);
+        await must(["checkout", "-q", "-b", branch], work, i);
         return { work, branch };
       }),
     );
@@ -262,13 +277,13 @@ export async function runPushLoad(options: PushLoadOptions): Promise<PushLoadRep
       agents.map(async ({ work, branch }, i) => {
         for (let n = 0; n < options.pushesPerAgent; n++) {
           await writeFile(join(work, `agent-${i}.txt`), `push ${n}\n`);
-          await must(["add", "-A"], work);
-          await must(["commit", "-q", "-m", `agent ${i} push ${n}`], work);
+          await must(["add", "-A"], work, i);
+          await must(["commit", "-q", "-m", `agent ${i} push ${n}`], work, i);
           const at = performance.now();
           const pushed = await runGit(
             ["push", "-q", "origin", `HEAD:refs/heads/${branch}`],
             work,
-            env,
+            envOf(i),
           );
           latencies.push(performance.now() - at);
           if (pushed.code !== 0) {

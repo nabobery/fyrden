@@ -21,6 +21,8 @@ import {
 
 const token = `fyd_synthetic_${crypto.randomUUID().replaceAll("-", "")}`;
 const encoded = Buffer.from(`x-access-token:${token}`).toString("base64");
+const secondToken = `fyd_synthetic_${crypto.randomUUID().replaceAll("-", "")}`;
+const secondEncoded = Buffer.from(`x-access-token:${secondToken}`).toString("base64");
 
 describe("gitCredentialEnv", () => {
   const inherited = {
@@ -175,6 +177,11 @@ describe("cliToken", () => {
     expect(cliToken("-", {})).toBeUndefined();
     expect(cliToken(undefined, { FYRDEN_LOADTEST_TOKEN: "fyd_env" })).toBeUndefined();
   });
+
+  it("takes the first of FYRDEN_LOADTEST_TOKENS for - when FYRDEN_LOADTEST_TOKEN is unset", () => {
+    expect(cliToken("-", { FYRDEN_LOADTEST_TOKENS: " fyd_a, fyd_b" })).toBe("fyd_a");
+    expect(cliToken("-", { FYRDEN_LOADTEST_TOKENS: " , " })).toBeUndefined();
+  });
 });
 
 describe("redactCredentials", () => {
@@ -219,7 +226,10 @@ describe("runPushLoad against git http-backend", () => {
 
     server = createServer((req, res) => {
       authorizations.push(req.headers.authorization);
-      if (req.headers.authorization !== basicAuthorization(token)) {
+      if (
+        req.headers.authorization !== basicAuthorization(token) &&
+        req.headers.authorization !== basicAuthorization(secondToken)
+      ) {
         res.writeHead(401, { "WWW-Authenticate": 'Basic realm="load"' }).end();
         return;
       }
@@ -327,5 +337,25 @@ describe("runPushLoad against git http-backend", () => {
     expect(log).not.toContain(encoded);
     for (const trace of ["trace.log", "curl.log", "trace2.json"])
       expect(existsSync(join(scratch, trace)), trace).toBe(false);
+  }, 60_000);
+
+  it("spreads its agents over several tokens, each in no argument or config", async () => {
+    authorizations.length = 0;
+    const report = await runPushLoad({
+      origin,
+      token,
+      tokens: [token, secondToken],
+      repo: "load/repo",
+      agents: 3,
+      pushesPerAgent: 1,
+      prefix: "load/several",
+    });
+    expect(report).toMatchObject({ pushes: 3, failed: 0, errors: [] });
+    const sent = new Set(authorizations);
+    expect(sent).toEqual(new Set([basicAuthorization(token), basicAuthorization(secondToken)]));
+
+    const log = await readFile(join(scratch, "git.log"), "utf8");
+    for (const secret of [token, encoded, secondToken, secondEncoded])
+      expect(log).not.toContain(secret);
   }, 60_000);
 });
