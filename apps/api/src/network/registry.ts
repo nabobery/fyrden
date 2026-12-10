@@ -50,6 +50,27 @@ export interface Deletion {
   readonly deletingSince: number | null;
 }
 
+export interface GcPause {
+  readonly repoId: string;
+  readonly pausedAt: number;
+}
+
+export interface DeletionSummary {
+  readonly count: number;
+  readonly fencedCount: number;
+  /** Past the deletion fence: their bytes are being deleted, and nothing saves them. */
+  readonly fenced: readonly string[];
+  readonly pending: readonly string[];
+  /** Whether either list was cut short. */
+  readonly truncated: boolean;
+}
+
+export interface PackClaimFact {
+  readonly state: "shared" | "condemned" | "deleted";
+  readonly claimed: boolean;
+  readonly deletion: null | "pending" | "fenced";
+}
+
 type Sql = GitStorageContext["storage"];
 
 /** Durable Object SQLite binds at most 100 parameters per query (as the git adapters chunk). */
@@ -104,6 +125,8 @@ const toMember = (r: MemberRow): Member => ({
 });
 
 export class NetworkRegistry {
+  #holdsPlaced = 0;
+
   constructor(private readonly context: Pick<GitStorageContext, "storage" | "now">) {}
 
   get #sql(): Sql {
@@ -657,6 +680,117 @@ export class NetworkRegistry {
       this.context.now(),
       packId,
     );
+  }
+
+  /** Places `repoId`'s hold on the network's collection and deletions; one already held keeps its time. */
+  addGcPause(repoId: string): void {
+    this.#holdsPlaced++;
+    exec(
+      this.#sql,
+      "INSERT INTO gc_pauses (repo_id, paused_at) VALUES (?, ?) ON CONFLICT (repo_id) DO NOTHING",
+      repoId,
+      this.context.now(),
+    );
+  }
+
+  /** Lifts `repoId`'s hold; false when it held none. */
+  removeGcPause(repoId: string): boolean {
+    return exec(this.#sql, "DELETE FROM gc_pauses WHERE repo_id = ?", repoId) > 0;
+  }
+
+  /** Whether any hold stands: the collection and the deletions do no work. */
+  paused(): boolean {
+    return all(this.#sql, "SELECT 1 AS one FROM gc_pauses LIMIT 1").length > 0;
+  }
+
+  /**
+   * A check that stays true while no hold stands and none was placed in
+   * this instance since it was taken, lifted again or not. A slice of the
+   * network's jobs takes one as it starts and checks it after each await,
+   * before it acts on what it awaited. (A slice in flight ends with its
+   * instance, so counting in memory is enough.)
+   */
+  unheldSince(): () => boolean {
+    const placed = this.#holdsPlaced;
+    return () => this.#holdsPlaced === placed && !this.paused();
+  }
+
+  /** The first `limit` holds, oldest first, and how many there are. */
+  gcPauses(limit: number): { holds: GcPause[]; count: number } {
+    const holds = all<{ repo_id: string; paused_at: number }>(
+      this.#sql,
+      "SELECT repo_id, paused_at FROM gc_pauses ORDER BY paused_at, repo_id LIMIT ?",
+      limit,
+    ).map((r) => ({ repoId: r.repo_id, pausedAt: r.paused_at }));
+    const count =
+      holds.length < limit
+        ? holds.length
+        : (all<{ n: number }>(this.#sql, "SELECT count(*) AS n FROM gc_pauses")[0]?.n ?? 0);
+    return { holds, count };
+  }
+
+  /**
+   * The pending deletions, counted, and the first `limit` pack ids of those
+   * past their deletion fence and of those not yet past it.
+   */
+  deletionSummary(limit: number): DeletionSummary {
+    const ids = (fenced: boolean) =>
+      all<{ pack_id: string }>(
+        this.#sql,
+        `SELECT pack_id FROM deletions WHERE deleting_since IS ${fenced ? "NOT NULL" : "NULL"}
+         ORDER BY pack_id LIMIT ?`,
+        limit + 1,
+      ).map((r) => r.pack_id);
+    const fenced = ids(true);
+    const pending = ids(false);
+    const counts = all<{ n: number; f: number }>(
+      this.#sql,
+      "SELECT count(*) AS n, count(deleting_since) AS f FROM deletions",
+    )[0];
+    return {
+      count: counts?.n ?? 0,
+      fencedCount: counts?.f ?? 0,
+      fenced: fenced.slice(0, limit),
+      pending: pending.slice(0, limit),
+      truncated: fenced.length > limit || pending.length > limit,
+    };
+  }
+
+  hasDeletions(): boolean {
+    return all(this.#sql, "SELECT 1 AS one FROM deletions LIMIT 1").length > 0;
+  }
+
+  /**
+   * What the network holds of `packIds` for `repoId`: each known pack's
+   * state, whether `repoId` claims it, and its deletion, if any. A pack
+   * missing from the answer is unknown to the network.
+   */
+  claimFacts(repoId: string, packIds: readonly string[]): Map<string, PackClaimFact> {
+    const out = new Map<string, PackClaimFact>();
+    for (const batch of chunks(packIds))
+      for (const row of all<{
+        pack_id: string;
+        state: string;
+        claimed: number;
+        deletion: number;
+        deleting_since: number | null;
+      }>(
+        this.#sql,
+        `SELECT p.pack_id, p.state,
+           EXISTS (SELECT 1 FROM pack_claims c WHERE c.pack_id = p.pack_id AND c.repo_id = ?)
+             AS claimed,
+           d.pack_id IS NOT NULL AS deletion, d.deleting_since
+         FROM network_packs p LEFT JOIN deletions d ON d.pack_id = p.pack_id
+         WHERE p.pack_id IN (${placeholders(batch.length)})`,
+        repoId,
+        ...batch,
+      ))
+        out.set(row.pack_id, {
+          state: row.state as PackClaimFact["state"],
+          claimed: row.claimed === 1,
+          deletion: row.deletion === 0 ? null : row.deleting_since === null ? "pending" : "fenced",
+        });
+    return out;
   }
 
   gcState(): GcState {

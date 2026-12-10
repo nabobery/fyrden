@@ -12,6 +12,14 @@ import { deletionHandler } from "../network/deletion.js";
 import { fenced, joinExpiresAt, networkGcHandler, reapJoining, wakeGc } from "../network/gc.js";
 import { isForkTooManyRefs } from "../network/member.js";
 import {
+  type GcPauseAnswer,
+  type MemberClaimsAnswer,
+  memberClaims,
+  pauseGc,
+  readGcPauseStatus,
+  resumeGc,
+} from "../network/pause.js";
+import {
   type DetachIntent,
   type GcState,
   type Member,
@@ -505,6 +513,36 @@ export class NetworkDO extends MigratingDO {
     if (!this.registry.member(input.repoId)) this.registry.addMember(input.repoId, null, "active");
   }
 
+  /**
+   * Places `repoId`'s restore hold: the network's collection and deletions
+   * do no work until every hold is lifted, and a collection in progress is
+   * dropped, its fence lifted (see pause.ts). Answers where the network
+   * stands, deletions already past their fence (which the hold cannot
+   * save) among it.
+   */
+  pauseGc(input: { networkId: string; repoId: string }): GcPauseAnswer {
+    return pauseGc(this.runtime, input, this.#alarmRunsInFlight === 0);
+  }
+
+  /** Lifts `repoId`'s restore hold; lifting the last one starts a new collection now. */
+  resumeGc(input: { networkId: string; repoId: string }): GcPauseAnswer {
+    return resumeGc(this.runtime, input, this.#alarmRunsInFlight === 0);
+  }
+
+  gcPauseStatus(input: { networkId: string; repoId: string }): GcPauseAnswer {
+    return readGcPauseStatus(this.runtime, input, this.#alarmRunsInFlight === 0);
+  }
+
+  memberClaims(input: {
+    networkId: string;
+    repoId: string;
+    packIds: readonly string[];
+  }): MemberClaimsAnswer {
+    return memberClaims(this.runtime, input);
+  }
+
+  #alarmRunsInFlight = 0;
+
   /** Starts a network collection now (or keeps the one in progress). */
   startGc(): void {
     this.jobs.ensure("network_gc", NETWORK_GC_JOB_ID, { runAt: this.context.now() });
@@ -545,15 +583,20 @@ export class NetworkDO extends MigratingDO {
    */
   override async alarm(): Promise<void> {
     const runtime = this.runtime;
-    await measureInvocation(
-      this.context.metrics,
-      { where: "do", op: "alarm", doClass: "NetworkDO" },
-      () =>
-        this.jobs.runDue(
-          { network_gc: networkGcHandler(runtime), network_delete: deletionHandler(runtime) },
-          this.#memory,
-          this.context.now() + ALARM_BUDGET_MS,
-        ),
-    );
+    this.#alarmRunsInFlight++;
+    try {
+      await measureInvocation(
+        this.context.metrics,
+        { where: "do", op: "alarm", doClass: "NetworkDO" },
+        () =>
+          this.jobs.runDue(
+            { network_gc: networkGcHandler(runtime), network_delete: deletionHandler(runtime) },
+            this.#memory,
+            this.context.now() + ALARM_BUDGET_MS,
+          ),
+      );
+    } finally {
+      this.#alarmRunsInFlight--;
+    }
   }
 }

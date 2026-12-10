@@ -1,6 +1,6 @@
 import { type JobHandler, packObjectKey, type SliceResult } from "@fyrden/adapters-cloudflare/git";
 import type { RepoDO } from "../do/RepoDO.js";
-import { type NetworkRuntime, SliceCalls } from "./runtime.js";
+import { type NetworkRuntime, PAUSED_RECHECK_MS, SliceCalls } from "./runtime.js";
 
 /*
  * Two-phase deletion of shared packs, as the network
@@ -30,6 +30,14 @@ import { type NetworkRuntime, SliceCalls } from "./runtime.js";
  * members in id order, asking each member once. A slice makes at most the
  * policy's `sliceCalls` calls and saves where it stopped, so a member that
  * did not answer is asked again next pass, not by the next slice.
+ *
+ * While a restore hold stands (`gc_pauses`) it does nothing, a deletion
+ * already past its fence included, and keeps its place. A slice checks as
+ * it starts, and then that no hold was placed since it started (lifted
+ * again or not) before each member is asked, before it records a member's
+ * answer, as the fence goes up and before any byte is deleted. An answer
+ * that arrives after a hold was placed is dropped: that member is asked
+ * again.
  */
 
 /** Where a pass stopped: at the deletion of `pack`, its members up to `asked` asked. */
@@ -51,8 +59,19 @@ function decode(bytes: Uint8Array | null): DeletionCursor | undefined {
 }
 
 export function deletionHandler(runtime: NetworkRuntime): JobHandler {
-  return { runSlice: (job) => deletionSlice(runtime, decode(job.cursor)) };
+  return {
+    runSlice: (job) =>
+      runtime.registry.paused()
+        ? Promise.resolve(held(runtime, job.cursor))
+        : deletionSlice(runtime, decode(job.cursor)),
+  };
 }
+
+const held = (runtime: NetworkRuntime, cursor: Uint8Array | null): SliceResult => ({
+  done: false,
+  cursor,
+  runAfterMs: runtime.registry.paused() ? PAUSED_RECHECK_MS : 0,
+});
 
 async function deletionSlice(
   runtime: NetworkRuntime,
@@ -61,6 +80,7 @@ async function deletionSlice(
   const { registry, env, hooks, policy, context } = runtime;
   const networkId = registry.networkId();
   if (!networkId) return { done: true };
+  const unheld = registry.unheldSince();
   const deadline = context.now() + policy.sliceMs;
   const calls = new SliceCalls(policy.sliceCalls, context.metrics);
   const deletions = registry
@@ -70,33 +90,34 @@ async function deletionSlice(
   for (const deletion of deletions) {
     const { packId } = deletion;
     let asked = saved?.pack === packId ? saved.asked : undefined;
-    const paused = (): SliceResult => ({
-      done: false,
-      cursor: encode({ v: 1, pack: packId, ...(asked === undefined ? {} : { asked }) }),
-      runAfterMs: 0,
-    });
-    if (context.now() >= deadline) return paused();
+    const place = () => encode({ v: 1, pack: packId, ...(asked === undefined ? {} : { asked }) });
+    const yielded = (): SliceResult => ({ done: false, cursor: place(), runAfterMs: 0 });
+    if (context.now() >= deadline) return yielded();
     if (deletion.deletingSince !== null) {
       // Fenced by an earlier run that did not finish: finish it.
-      if (!calls.fits(1)) return paused();
-      await deleteBytes(runtime, calls, networkId, packId);
+      if (!calls.fits(1)) return yielded();
+      if (!(await deleteBytes(runtime, calls, networkId, packId, unheld)))
+        return held(runtime, place());
       continue;
     }
     for (const repoId of [...deletion.acksPending].sort()) {
       if (asked !== undefined && repoId <= asked) continue;
+      if (!unheld()) return held(runtime, place());
       if (!registry.member(repoId)) {
         registry.acknowledge(packId, repoId, 0);
         asked = repoId;
         continue;
       }
-      if (context.now() >= deadline || !calls.fits(1)) return paused();
+      if (context.now() >= deadline || !calls.fits(1)) return yielded();
       calls.count("do.request", { class: "RepoDO", method: "condemnShared" });
       let answer: Awaited<ReturnType<DurableObjectStub<RepoDO>["condemnShared"]>>;
       // A refusal's claim is made at this sequence, which the member learns as it refuses.
       const seq = registry.nextClaimSeq();
       try {
         await hooks.beforeAck?.(repoId, [packId]);
+        if (!unheld()) return held(runtime, place());
         answer = await env.REPO.getByName(repoId).condemnShared([packId], { networkId, seq });
+        await hooks.afterAck?.(repoId, [packId]);
       } catch (error) {
         runtime.log.warn("a member did not acknowledge a condemned pack", {
           repoId,
@@ -106,6 +127,7 @@ async function deletionSlice(
         asked = repoId;
         continue;
       }
+      if (!unheld()) return held(runtime, place());
       asked = repoId;
       if (!answer.ok) {
         // Still in that member's view: it claims the pack after all.
@@ -120,11 +142,12 @@ async function deletionSlice(
     if (!current || current.acksPending.length > 0) continue;
     const now = context.now();
     if (now < current.notBefore || now < current.leasesUntil) continue;
-    if (!calls.fits(1)) return paused();
+    if (!calls.fits(1)) return yielded();
     await hooks.beforeDelete?.(packId);
     // Checked again after the pause: a claim made meanwhile keeps the pack.
     // Otherwise the fence goes up in the same transaction, before any byte goes.
     const fenced = context.storage.transactionSync(() => {
+      if (!unheld()) return "held";
       if (!registry.deletion(packId)) return false;
       if (registry.claimants(packId).length > 0) {
         registry.reprieve(packId);
@@ -133,20 +156,27 @@ async function deletionSlice(
       }
       return registry.fence(packId);
     });
-    if (fenced) await deleteBytes(runtime, calls, networkId, packId);
+    if (fenced === "held") return held(runtime, place());
+    if (fenced && !(await deleteBytes(runtime, calls, networkId, packId, unheld)))
+      return held(runtime, place());
   }
   return next(runtime);
 }
 
-/** Phase 2 behind the fence: the R2 objects, then the row recording them deleted. */
+/**
+ * Phase 2 behind the fence: the R2 objects, then the row recording them
+ * deleted. False, deleting nothing, once `unheld` is not true any more.
+ */
 async function deleteBytes(
   runtime: NetworkRuntime,
   calls: SliceCalls,
   networkId: string,
   packId: string,
-) {
+  unheld: () => boolean,
+): Promise<boolean> {
   const { env, hooks, registry } = runtime;
   await hooks.whileDeleting?.(packId);
+  if (!unheld()) return false;
   calls.count("r2.class_a", { bucket: "fyrden-git", op: "delete" });
   await env.GIT.delete([
     packObjectKey(networkId, packId, "pack"),
@@ -154,6 +184,7 @@ async function deleteBytes(
   ]);
   registry.markDeleted(packId);
   count(runtime, "deleted");
+  return true;
 }
 
 /** When the next deletion step is due; done when nothing is condemned. */
