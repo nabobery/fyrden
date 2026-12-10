@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { isId } from "../ids.js";
 import {
+  EXPORT_PLANS,
   type ImportLimits,
   type RecordedPlan,
   type RecordedRepoReason,
@@ -101,14 +102,22 @@ export const ExportManifestSchema = z.strictObject({
     assets: safe,
     assetBytes: safe,
   }),
-  /** The exporter's judgement, per plan it knows; an importer judges again with its own limits. */
+  /**
+   * The exporter's judgement for each plan it knows, `EXPORT_PLANS` always
+   * among them, in the order it recorded them: each repository entry's
+   * `eligibility` follows that order. An importer judges again with its
+   * own limits.
+   */
   eligibility: z
     .array(RecordedPlanSchema)
-    .min(1)
     .max(MAX_EXPORT_PLANS)
     .refine(
       (plans) => new Set(plans.map((p) => p.plan)).size === plans.length,
       "a plan appears twice",
+    )
+    .refine(
+      (plans) => EXPORT_PLANS.every((plan) => plans.some((p) => p.plan === plan)),
+      `must record every plan of ${EXPORT_PLANS.join(", ")}`,
     ),
 });
 
