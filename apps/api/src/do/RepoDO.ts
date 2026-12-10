@@ -117,6 +117,7 @@ import { type NoticeAnswer, PullSource, type RevisionNotice } from "../network/p
 import { networkReclaimHandler, reclaimAfterRestore } from "../network/reclaim.js";
 import { networkMembersAfter, soleNetworkMember } from "../network/repo-client.js";
 import { type CopyStep, type CopyStepInput, RepoNetwork } from "../network/repo-network.js";
+import { type Reconciliation, restoreReconciliation } from "../network/restore-check.js";
 import type {
   CommitPage,
   CondemnAnswer,
@@ -634,7 +635,7 @@ export class RepoDO extends MigratingDO {
       () => this.#repoId(),
       () => {
         this.pullSource.restored();
-        reclaimAfterRestore(this.git);
+        reclaimAfterRestore(this.git, this.events.epochGen());
         // An ownership repaired may leave team requests of another owner to settle.
         this.#scheduleReviewTeams();
         // Code owners shown for pairs the restored state may not have: checked again.
@@ -5573,6 +5574,49 @@ export class RepoDO extends MigratingDO {
   ): Promise<CondemnAnswer> {
     await this.#epochFirst();
     return this.#network().condemnShared(packIds, claim);
+  }
+
+  /**
+   * Every fork network the repository was ever in, as this storage records
+   * them (nothing forgets one): a restore of the repository affects each.
+   */
+  async restoreNetworks(): Promise<string[]> {
+    await this.#epochFirst();
+    const ids = this.ctx.storage.sql
+      .exec<{ network_id: string }>(
+        "SELECT network_id FROM networks UNION SELECT DISTINCT network_id FROM packs",
+      )
+      .toArray()
+      .map((r) => r.network_id);
+    if (this.#hasGitStorage()) ids.push(this.git.networkId());
+    return [...new Set(ids)].sort();
+  }
+
+  /**
+   * A page of the restored pack view checked against its networks and the
+   * bucket (see restore-check.ts), with the reclaim job's progress;
+   * verified only at the generation `expectedEpoch`.
+   */
+  restoreReconciliation(input: {
+    expectedEpoch: number;
+    directoryDeleted?: boolean;
+    after?: string;
+    limit: number;
+  }): Promise<Reconciliation> {
+    return this.#measured("restoreReconciliation", async () => {
+      await this.#epochFirst();
+      return restoreReconciliation(
+        {
+          git: this.git,
+          bucket: this.env.GIT,
+          network: (networkId) => this.env.NETWORK.getByName(networkId),
+          repoId: this.#repoId(),
+          epochGen: this.events.epochGen(),
+          deleted: () => this.events.isDeleted(),
+        },
+        input,
+      );
+    });
   }
 
   /** Of `packIds`, those this registry names (the network's orphan sweep asks every member). */

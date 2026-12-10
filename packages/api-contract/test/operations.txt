@@ -132,6 +132,11 @@ admin.read_model.recovery.get  GET /admin/read-model/recovery  200  instance:rea
 admin.read_model.recovery.step  POST /admin/read-model/recovery/step  200  instance:admin  user
 admin.read_model.export  GET /admin/read-model/export  200  instance:read  user
 admin.read_model.export_page  GET /admin/read-model/export/pages  200  instance:read  user
+admin.restore.generation.advance  POST /admin/repos/{repo_id}/restore/generation  200  instance:admin  user
+admin.restore.network_gc.pause  POST /admin/repos/{repo_id}/restore/network-gc/pause  200  instance:admin  user
+admin.restore.network_gc.resume  POST /admin/repos/{repo_id}/restore/network-gc/resume  200  instance:admin  user
+admin.restore.network_gc.status  GET /admin/repos/{repo_id}/restore/networks/{network_id}  200  instance:read  user
+admin.restore.reconciliation  GET /admin/repos/{repo_id}/restore/reconciliation  200  instance:read  user
 pulls.list  GET /repos/{owner}/{repo}/pulls  200  pull_requests:read  user,agent
 pulls.create  POST /repos/{owner}/{repo}/pulls  201  pull_requests:write  user,agent
 pulls.get  GET /repos/{owner}/{repo}/pulls/{pull_number}  200  pull_requests:read  user,agent

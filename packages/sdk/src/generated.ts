@@ -3369,6 +3369,242 @@ export type AdminReadModelExportPageOutput = {
   next_cursor: string | null;
 };
 
+/** Input of `admin.restore.generation.advance`: Advance a repository's restore generation. */
+export type AdminRestoreGenerationAdvanceInput = {
+  /** The repository's id (`rep_…`). */
+  repo_id: string;
+  /** The generation the directory holds now; advanced only from it. */
+  expected: number;
+};
+
+/** Output of `admin.restore.generation.advance`. */
+export type AdminRestoreGenerationAdvanceOutput = {
+  repo_id: string;
+  epoch_gen: number;
+};
+
+/** Input of `admin.restore.network_gc.pause`: Hold network GC for a repository's restore. */
+export type AdminRestoreNetworkGcPauseInput = {
+  /** The repository's id (`rep_…`). */
+  repo_id: string;
+};
+
+/** Output of `admin.restore.network_gc.pause`. */
+export type AdminRestoreNetworkGcPauseOutput = {
+  repo_id: string;
+  /** Whether the repository's object answered which networks it was in and every network answered ok. */
+  complete: boolean;
+  /** Whether the repository's object answered which networks it was in. When false, only the directory's network (and `network_ids`) were asked. */
+  discovered: boolean;
+  networks: ({
+    network_id: string;
+    ok: true;
+    status: {
+      network_id: string;
+      /** Whether the network object records this id: false for a network never forked. */
+      recorded: boolean;
+      /** The repository's membership here, or null. */
+      member: "joining" | "active" | "detaching" | "detached" | null;
+      /** Whether any restore hold stands. */
+      paused: boolean;
+      hold_count: number;
+      /** Whether no slice of the network's jobs runs now (in its current instance). */
+      settled: boolean;
+      gc: {
+        epoch: number;
+        phase: "idle" | "mark" | "sweep";
+        fence: boolean;
+      };
+      jobs: {
+        gc: {
+          state: string;
+          /** When a queued job runs next; Unix ms. */
+          next_run_at: number | null;
+        } | null;
+        delete: {
+          state: string;
+          /** When a queued job runs next; Unix ms. */
+          next_run_at: number | null;
+        } | null;
+      };
+      deletions: {
+        count: number;
+        /** Deletions past their fence: their bytes are being deleted, and nothing saves them. */
+        fenced_count: number;
+      };
+    };
+  } | {
+    network_id: string;
+    ok: false;
+    error: {
+      code: string;
+      message: string;
+    };
+    /** True when the network's object could not be asked: call the operation again. */
+    retryable: boolean;
+  })[];
+};
+
+/** Input of `admin.restore.network_gc.resume`: Lift a repository's restore hold on network GC. */
+export type AdminRestoreNetworkGcResumeInput = {
+  /** The repository's id (`rep_…`). */
+  repo_id: string;
+  network_ids?: string[];
+};
+
+/** Output of `admin.restore.network_gc.resume`. */
+export type AdminRestoreNetworkGcResumeOutput = {
+  repo_id: string;
+  /** Whether the repository's object answered which networks it was in and every network answered ok. */
+  complete: boolean;
+  /** Whether the repository's object answered which networks it was in. When false, only the directory's network (and `network_ids`) were asked. */
+  discovered: boolean;
+  networks: ({
+    network_id: string;
+    ok: true;
+    status: {
+      network_id: string;
+      /** Whether the network object records this id: false for a network never forked. */
+      recorded: boolean;
+      /** The repository's membership here, or null. */
+      member: "joining" | "active" | "detaching" | "detached" | null;
+      /** Whether any restore hold stands. */
+      paused: boolean;
+      hold_count: number;
+      /** Whether no slice of the network's jobs runs now (in its current instance). */
+      settled: boolean;
+      gc: {
+        epoch: number;
+        phase: "idle" | "mark" | "sweep";
+        fence: boolean;
+      };
+      jobs: {
+        gc: {
+          state: string;
+          /** When a queued job runs next; Unix ms. */
+          next_run_at: number | null;
+        } | null;
+        delete: {
+          state: string;
+          /** When a queued job runs next; Unix ms. */
+          next_run_at: number | null;
+        } | null;
+      };
+      deletions: {
+        count: number;
+        /** Deletions past their fence: their bytes are being deleted, and nothing saves them. */
+        fenced_count: number;
+      };
+    };
+  } | {
+    network_id: string;
+    ok: false;
+    error: {
+      code: string;
+      message: string;
+    };
+    /** True when the network's object could not be asked: call the operation again. */
+    retryable: boolean;
+  })[];
+};
+
+/** Input of `admin.restore.network_gc.status`: Get a fork network's restore holds and deletions. */
+export type AdminRestoreNetworkGcStatusInput = {
+  /** The repository's id (`rep_…`). */
+  repo_id: string;
+  /** A fork network's id (`net_…`). */
+  network_id: string;
+};
+
+/** Output of `admin.restore.network_gc.status`. */
+export type AdminRestoreNetworkGcStatusOutput = {
+  network_id: string;
+  /** Whether the network object records this id: false for a network never forked. */
+  recorded: boolean;
+  /** The repository's membership here, or null. */
+  member: "joining" | "active" | "detaching" | "detached" | null;
+  /** Whether any restore hold stands. */
+  paused: boolean;
+  hold_count: number;
+  /** Whether no slice of the network's jobs runs now (in its current instance). */
+  settled: boolean;
+  gc: {
+    epoch: number;
+    phase: "idle" | "mark" | "sweep";
+    fence: boolean;
+  };
+  jobs: {
+    gc: {
+      state: string;
+      /** When a queued job runs next; Unix ms. */
+      next_run_at: number | null;
+    } | null;
+    delete: {
+      state: string;
+      /** When a queued job runs next; Unix ms. */
+      next_run_at: number | null;
+    } | null;
+  };
+  deletions: {
+    count: number;
+    fenced_count: number;
+    /** Packs past their deletion fence: their bytes are being deleted, nothing saves them. */
+    fenced: string[];
+    /** Packs condemned, not yet past their fence. */
+    pending: string[];
+    /** Whether either list stops at 200. */
+    truncated: boolean;
+  };
+  /** The first 200 holds, oldest first. */
+  holds: {
+    repo_id: string;
+    paused_at: number;
+  }[];
+};
+
+/** Input of `admin.restore.reconciliation`: Verify a restored repository's packs against its networks and storage. */
+export type AdminRestoreReconciliationInput = {
+  /** The repository's id (`rep_…`). */
+  repo_id: string;
+  /** The restore generation the advance answered (`epoch_gen`). */
+  expected_epoch: number;
+  /** A page's `next`. */
+  after?: string;
+  limit?: number;
+};
+
+/** Output of `admin.restore.reconciliation`. */
+export type AdminRestoreReconciliationOutput = {
+  repo_id: string;
+  epoch_gen: number;
+  reclaim: {
+    state: string;
+    attempts: number;
+    next_run_at: number | null;
+    failures: number;
+    /** The restore generation the job was queued for. */
+    epoch_gen: number | null;
+  } | null;
+  networks: ({
+    network_id: string;
+    available: boolean;
+    recorded: boolean;
+    member: "joining" | "active" | "detaching" | "detached" | null;
+    paused: boolean;
+  })[];
+  packs: ({
+    pack_id: string;
+    network_id: string;
+    origin: string;
+    state: string;
+    ok: boolean;
+    problems: ("pack_missing" | "idx_missing" | "network_deleted" | "deletion_pending" | "deletion_fenced" | "not_claimed" | "not_member" | "borrowed_unknown" | "network_unavailable")[];
+  })[];
+  next: string | null;
+  verified: boolean;
+  unverified: ("epoch_mismatch" | "repository_deleted" | "reclaim_unfinished" | "pack_problems")[];
+};
+
 /** Input of `pulls.list`: List pull requests. */
 export type PullsListInput = {
   /** The owner's handle. */
@@ -11143,6 +11379,11 @@ export const OPERATIONS = {
   "admin.read_model.recovery.step": { method: "POST", path: "/admin/read-model/recovery/step", pathParams: [], idempotent: true },
   "admin.read_model.export": { method: "GET", path: "/admin/read-model/export", pathParams: [], idempotent: false },
   "admin.read_model.export_page": { method: "GET", path: "/admin/read-model/export/pages", pathParams: [], idempotent: false, items: "rows" },
+  "admin.restore.generation.advance": { method: "POST", path: "/admin/repos/{repo_id}/restore/generation", pathParams: ["repo_id"], idempotent: true },
+  "admin.restore.network_gc.pause": { method: "POST", path: "/admin/repos/{repo_id}/restore/network-gc/pause", pathParams: ["repo_id"], idempotent: true },
+  "admin.restore.network_gc.resume": { method: "POST", path: "/admin/repos/{repo_id}/restore/network-gc/resume", pathParams: ["repo_id"], idempotent: true },
+  "admin.restore.network_gc.status": { method: "GET", path: "/admin/repos/{repo_id}/restore/networks/{network_id}", pathParams: ["repo_id","network_id"], idempotent: false },
+  "admin.restore.reconciliation": { method: "GET", path: "/admin/repos/{repo_id}/restore/reconciliation", pathParams: ["repo_id"], idempotent: false },
   "pulls.list": { method: "GET", path: "/repos/{owner}/{repo}/pulls", pathParams: ["owner","repo"], idempotent: false, items: "pull_requests" },
   "pulls.create": { method: "POST", path: "/repos/{owner}/{repo}/pulls", pathParams: ["owner","repo"], idempotent: true },
   "pulls.get": { method: "GET", path: "/repos/{owner}/{repo}/pulls/{pull_number}", pathParams: ["owner","repo","pull_number"], idempotent: false },
@@ -11603,6 +11844,16 @@ export interface Operations {
   "admin.read_model.export": { input: AdminReadModelExportInput; output: AdminReadModelExportOutput };
   /** Get a page of the read model export. Fyrden: a page of a coherent export of the org read model, paused at `generation`: rows of one table in key order (200 rows or 2 MiB of JSON at most; one larger row is a page of its own), from `cursor` (the first page without one). Call again with `next_cursor` until it is null; every table follows the one before. Refused as the manifest is. Instance administrators only. */
   "admin.read_model.export_page": { input: AdminReadModelExportPageInput; output: AdminReadModelExportPageOutput };
+  /** Advance a repository's restore generation. Fyrden: raises the repository's restore generation in the directory from `expected` by one, for a restore of its object: the restored object takes it, and runs its restore steps, on its first call. Do it before that call: an instance that has already checked does not see it until it restarts. Never calls the object. Any repository in the directory, a deleted one too (whose deletion the restored object then starts again). Refused (404 `repo_not_found`) for an unknown id, and (409 `generation_changed`, with the current one) when the generation is not `expected`. Instance administrators only. */
+  "admin.restore.generation.advance": { input: AdminRestoreGenerationAdvanceInput; output: AdminRestoreGenerationAdvanceOutput };
+  /** Hold network GC for a repository's restore. Fyrden: places the repository's restore hold in every fork network it was ever in, as its object records them, and the one the directory names. The network's collection and its deletion of shared packs do no work while any hold stands (one per repository, so restores of two members do not lift each other's). A collection in progress is dropped and its fence lifted, so forks and claims go on; deletions keep their place. Each network's `deletions.fenced_count` counts the deletions already past their fence, which nothing saves: read their pack ids with the network's status. Each network answers on its own (`ok`, with a summary of its status, or an error); one that fails does not stop the others. The answer is 200 either way, and an `Idempotency-Key` replays it as it was: unless `complete` is true, call it again with a fresh key (or none). Refused (409 `too_many_networks`), asking none, when the repository and `network_ids` name more than 200 networks. Call it before restoring the object, and keep the list of networks for the resume. Holding again changes nothing. Instance administrators only. */
+  "admin.restore.network_gc.pause": { input: AdminRestoreNetworkGcPauseInput; output: AdminRestoreNetworkGcPauseOutput };
+  /** Lift a repository's restore hold on network GC. Fyrden: lifts the repository's restore hold in `network_ids` (pass the pause's list: a restored object may record fewer networks), in every network its object records and in the one the directory names. The network's collection and its deletion of shared packs do no work while any hold stands (one per repository, so restores of two members do not lift each other's). Lifting the last hold of a network starts a new collection there at once, which asks every member for its view and renews its claims, and runs the pending deletions. Lifting a hold not held changes nothing. Each network answers on its own (`ok`, with a summary of its status, or an error); one that fails does not stop the others. The answer is 200 either way, and an `Idempotency-Key` replays it as it was: unless `complete` is true, call it again with a fresh key (or none). Refused (409 `too_many_networks`), asking none, when the repository and `network_ids` name more than 200 networks. `discovered` false with every named network `ok`: those holds are lifted, and only the networks the restored object records could not be read. Instance administrators only. */
+  "admin.restore.network_gc.resume": { input: AdminRestoreNetworkGcResumeInput; output: AdminRestoreNetworkGcResumeOutput };
+  /** Get a fork network's restore holds and deletions. Fyrden: where a fork network stands for the repository's restore: its holds, whether its jobs have settled, its collection, and its pending deletions (those past their fence apart). The network's collection and its deletion of shared packs do no work while any hold stands (one per repository, so restores of two members do not lift each other's). Refused (404 `repo_not_found`, `network_not_found`) for an unknown repository or an id that is not a network's. Instance administrators only. */
+  "admin.restore.network_gc.status": { input: AdminRestoreNetworkGcStatusInput; output: AdminRestoreNetworkGcStatusOutput };
+  /** Verify a restored repository's packs against its networks and storage. Fyrden: a page of the packs the repository's view holds, in pack id order, each checked from live state: its bytes and index are in storage (`pack_missing`, `idx_missing`), and in a fork network that knows it, the network has not deleted it (`network_deleted`) and is not deleting it (`deletion_pending`; past its fence, `deletion_fenced`, which nothing saves), the repository claims it (`not_claimed`) and is a member there (`not_member`). A pack the repository borrows must be known to its network (`borrowed_unknown`); one it wrote need not be. `network_unavailable`: the network could not be asked. `reclaim`: the restore's job claiming the packs again (null when the repository never took a restore generation). `verified` is true only when the repository's object runs at `expected_epoch` (pass the generation the advance answered; an earlier restore's finished reclaim proves nothing), the repository is not being deleted, the reclaim job queued for that generation is done and every pack of the page is ok; `unverified` says why not (`epoch_mismatch`, `repository_deleted`: a restored deleted repository is reopened into its deletion, never reconciled; `reclaim_unfinished`, `pack_problems`). Call again with `after` set to `next` until it is null; every page must verify. Instance administrators only. */
+  "admin.restore.reconciliation": { input: AdminRestoreReconciliationInput; output: AdminRestoreReconciliationOutput };
   /** List pull requests. The repository's pull requests, newest first. */
   "pulls.list": { input: PullsListInput; output: PullsListOutput };
   /** Create a pull request. Proposes merging one branch of the repository into another. Anyone who can read the repository may open one. Refused when the head has no commits the base lacks, or when a pull request between the two branches is already open. While open, `refs/pull/{number}/head` follows the head branch. The head may be a branch of a fork in the same network (`owner:branch`): its revision is imported first, and later pushes to it reach the pull request shortly after. */
