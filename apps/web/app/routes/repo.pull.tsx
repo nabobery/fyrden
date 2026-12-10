@@ -92,10 +92,10 @@ function withoutPermalink(url: URL): URL {
 
 export async function loader({ request, context, params }: Route.LoaderArgs) {
   const url = new URL(request.url);
-  const { number, pull, viewer, viewerKnown } = await loadPull(context, request, params);
+  const number = pullNumber(params.number);
+  const loaded = loadPull(context, request, params);
   const api = pullApiOf(params);
   const repoApi = repoApiPath(params.owner, params.repo);
-  const open = pull.state === "open";
   const commentsAt = readContinuation(url.searchParams.get("comments"));
   // A comment's permalink (when no page of comments is named): the page that starts with it.
   const named = commentsAt.cursor !== null || commentsAt.after !== null;
@@ -114,7 +114,37 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
     commentsAt.after ?? (linked !== null && linked > 1 ? linked - 1 : null),
   );
   const reviewsAt = readContinuation(url.searchParams.get("reviews"));
-  const [comments, reviews, repo, rulesets, requiredChecks] = await Promise.all([
+  const headReads = loaded.then(({ pull }) => {
+    const head = encodeURIComponent(pull.head.sha);
+    return Promise.all([
+      optionalRead(() =>
+        apiCall<CheckRunsPage>(
+          context,
+          request,
+          "GET",
+          `${repoApi}/commits/${head}/check-runs?per_page=100`,
+        ),
+      ),
+      optionalRead(() =>
+        apiCall<CombinedStatus>(
+          context,
+          request,
+          "GET",
+          `${repoApi}/commits/${head}/status?per_page=100`,
+        ),
+      ),
+    ]);
+  });
+  const [
+    { pull, viewer, viewerKnown },
+    comments,
+    reviews,
+    repo,
+    rulesets,
+    requiredChecks,
+    [checkRuns, statuses],
+  ] = await Promise.all([
+    loaded,
     apiCall<IssueCommentsPage>(
       context,
       request,
@@ -126,28 +156,18 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
     // reactions) and, for the merge box, the default branch.
     apiCall<Repo>(context, request, "GET", repoApi),
     // For the merge box only: what the base branch's rulesets ask of a merge.
-    open ? apiCall<RulesetsPage>(context, request, "GET", `${repoApi}/rulesets`) : null,
+    loaded.then(({ pull }) =>
+      pull.state === "open"
+        ? apiCall<RulesetsPage>(context, request, "GET", `${repoApi}/rulesets`)
+        : null,
+    ),
     // For the merge box only: where the required checks stand on the head.
-    open ? apiCall<RequiredChecks>(context, request, "GET", `${api}/required-checks`) : null,
-  ]);
-  const head = encodeURIComponent(pull.head.sha);
-  const [checkRuns, statuses] = await Promise.all([
-    optionalRead(() =>
-      apiCall<CheckRunsPage>(
-        context,
-        request,
-        "GET",
-        `${repoApi}/commits/${head}/check-runs?per_page=100`,
-      ),
+    loaded.then(({ pull }) =>
+      pull.state === "open"
+        ? apiCall<RequiredChecks>(context, request, "GET", `${api}/required-checks`)
+        : null,
     ),
-    optionalRead(() =>
-      apiCall<CombinedStatus>(
-        context,
-        request,
-        "GET",
-        `${repoApi}/commits/${head}/status?per_page=100`,
-      ),
-    ),
+    headReads,
   ]);
   const rules =
     repo.status === 200 && rulesets?.status === 200

@@ -244,25 +244,39 @@ function sessionCookieHeader(request: Request): string | null {
   return names.includes(SESSION_COOKIE) ? cookie : null;
 }
 
+interface ParsedSession {
+  readonly status: number;
+  readonly ok: boolean;
+  readonly body: unknown;
+}
+
+const sessions = new WeakMap<Request, Promise<ParsedSession | null>>();
+
 function fetchSession(
   context: Readonly<RouterContextProvider>,
   request: Request,
-  cookie: string,
-): Promise<Response> {
-  return binding(context).fetch(
-    new Request(`${new URL(request.url).origin}/auth/session`, { headers: { Cookie: cookie } }),
-  );
+): Promise<ParsedSession | null> {
+  const cached = sessions.get(request);
+  if (cached) return cached;
+  const lookup = (async () => {
+    const cookie = sessionCookieHeader(request);
+    if (!cookie) return null;
+    const res = await binding(context).fetch(
+      new Request(`${new URL(request.url).origin}/auth/session`, { headers: { Cookie: cookie } }),
+    );
+    return { status: res.status, ok: res.ok, body: res.ok ? await res.json() : null };
+  })();
+  sessions.set(request, lookup);
+  return lookup;
 }
 
 export async function signedInUser(
   context: Readonly<RouterContextProvider>,
   request: Request,
 ): Promise<SessionUser | null> {
-  const cookie = sessionCookieHeader(request);
-  if (!cookie) return null;
-  const res = await fetchSession(context, request, cookie);
-  if (!res.ok) return null;
-  return ((await res.json()) as { user: SessionUser }).user;
+  const res = await fetchSession(context, request);
+  if (!res?.ok) return null;
+  return (res.body as { user: SessionUser }).user;
 }
 
 /** Who the session is: a user, no one (as the API says), or not known (the check failed). */
@@ -279,16 +293,14 @@ export async function checkSession(
   context: Readonly<RouterContextProvider>,
   request: Request,
 ): Promise<SessionCheck> {
-  const cookie = sessionCookieHeader(request);
-  if (!cookie) return { state: "signed-out" };
-  let res: Response;
+  let res: ParsedSession | null;
   try {
-    res = await fetchSession(context, request, cookie);
+    res = await fetchSession(context, request);
   } catch {
     return { state: "unknown" };
   }
-  if (res.status === 401) return { state: "signed-out" };
-  const body: unknown = res.ok ? await res.json().catch(() => null) : null;
+  if (res === null || res.status === 401) return { state: "signed-out" };
+  const body = res.body;
   const user = typeof body === "object" && body !== null && "user" in body ? body.user : null;
   return typeof user === "object" &&
     user !== null &&
