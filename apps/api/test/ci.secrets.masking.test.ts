@@ -5,7 +5,6 @@
 // computed from stored crossing lengths, so masks added while its chunk is
 // written count. A log request reserves its body's work and a fixed mask
 // headroom at once. Interleavings are driven by hooks, never by time.
-
 import {
   createExecutionContext,
   runInDurableObject,

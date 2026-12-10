@@ -4,7 +4,6 @@
 // resets. A log that closes drops its masks: at once when it completes, 10
 // minutes after the task ended when it ends incomplete, after which its rows
 // are refused.
-
 import { runDurableObjectAlarm } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { buildVariants } from "@fyrden/domain/ci";

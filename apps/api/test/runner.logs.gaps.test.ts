@@ -11,9 +11,8 @@ import type { LogRow } from "../src/runner/proto/messages.js";
 import { decodeUpdateLogResponse, encodeUpdateLogRequest } from "./helpers/runner-proto.js";
 import { reset, withTask } from "./helpers/runner-tasks.js";
 import { type Credentials, connectError, proto, runnerCall } from "./helpers/runners.js";
-import { inRun, job, workflow } from "./helpers/runs.js";
+import { inRun } from "./helpers/runs.js";
 
-const _one = workflow(job("a"));
 const row = (content: string): LogRow => ({ content });
 const huge = () => row("x".repeat(4 * 1024 * 1024));
 const emptyRows = (count: number): LogRow[] => Array.from({ length: count }, () => row(""));

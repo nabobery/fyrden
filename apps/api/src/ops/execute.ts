@@ -268,7 +268,8 @@ export async function executeOperation(
       { retryAfter: MAINTENANCE_RETRY_MS / 1000 },
     );
 
-  // Limited by token (or its source) id before re-verification can drive D1 primary lookups.
+  // Keyed by token (or its source) id, which re-verification cannot change, so
+  // a flood is limited before it drives D1 primary lookups.
   const limiter = op.rateLimit === "read" ? ctx.env.RATE_LIMIT_READ : ctx.env.RATE_LIMIT_WRITE;
   if (!(await limiter.limit({ key: rateLimitKey(ctx.auth) })).success) {
     return fail(ctx, 429, "rate_limited", "Too many requests for this token.");

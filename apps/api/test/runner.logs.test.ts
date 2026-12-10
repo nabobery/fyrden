@@ -6,7 +6,6 @@
 // full memory pool or a reset only means the runner sends them again. A row
 // too large for any request is the one exception: proven so, it is stored as
 // an omission record, and the log after it keeps flowing but never completes.
-
 import { env } from "cloudflare:workers";
 import { LOG_ROW_TOO_LARGE } from "@fyrden/domain/ci";
 import { describe, expect, it } from "vitest";

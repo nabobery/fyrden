@@ -1,5 +1,3 @@
-export { reset } from "./runner-tasks.js";
-
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { expect } from "vitest";
@@ -17,6 +15,8 @@ import {
   tasksOfRun,
 } from "./runners.js";
 import { advance, expr, inRun, job, jobNamed, workflow } from "./runs.js";
+
+export { reset } from "./runner-tasks.js";
 
 export type Hooks = RunDO["hooks"];
 

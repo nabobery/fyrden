@@ -5,7 +5,6 @@
 // once 60 s have passed, within a window of unacknowledged frames, and ending
 // once the log is closed. Interleavings are driven by hooks on the object's
 // module (an R2 read held, a clock moved before a send), never by time.
-
 import {
   createExecutionContext,
   evictDurableObject,
