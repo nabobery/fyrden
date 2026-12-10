@@ -26,6 +26,7 @@ import { feedEpochSource } from "../src/do/user/feed.js";
 import { threadId } from "../src/do/user/inbox.js";
 import { LIVE_POLICY, LIVE_TICKET_PRUNE, Live } from "../src/do/user/live.js";
 import { LiveBudget } from "../src/do/user/live-budget.js";
+import { NOTIFICATION_THROTTLES } from "../src/do/user/throttles.js";
 import type { TurnRows } from "../src/do/user/turn-meter.js";
 import {
   canonicalVector,
@@ -255,6 +256,8 @@ const change = (who: Who, repo: { id: string; conversation: string }, version: n
     conversation: repo.conversation,
     kind: "mention",
     reasons: ["mentioned"],
+    // Each by an actor of its own: what a feed hears here is not limited by the mention throttle.
+    actorRoot: uniqueId("usr"),
     member: null,
     eventKey: `${repo.id}:${uniqueId("ev")}`,
   });
@@ -4671,6 +4674,7 @@ describe("live work's rows in a feed's object", () => {
         conversation: `cause${i}`,
         kind: "mention",
         reasons: ["mentioned"],
+        actorRoot: uniqueId("usr"),
         member: null,
         eventKey: `${repo.id}:${uniqueId("ev")}`,
       });
@@ -5072,5 +5076,72 @@ describe("the revocation sweep", () => {
         .bind(seq, feeds.at(-1))
         .first<{ n: number }>(),
     ).toEqual({ n: 0 });
+  });
+});
+
+describe("a feed's push window", () => {
+  const meta = (who: Who) =>
+    runInDurableObject(
+      feedOf(who),
+      (_: UserDO, state) =>
+        state.storage.sql
+          .exec<{ seq: number; push_sent: number }>("SELECT seq, push_sent FROM live_meta")
+          .toArray()[0] ?? { seq: 0, push_sent: 0 },
+    );
+  const marksLeft = (who: Who, units: number) =>
+    runInDurableObject(feedOf(who), (_: UserDO, state) => {
+      const left = Object.fromEntries(
+        Object.entries(liveBlockUnit("mark")).map(([r, v]) => [r, (v as number) * units]),
+      );
+      state.storage.sql.exec(
+        "UPDATE live_budget_balances SET remaining = ? WHERE kind = 'mark'",
+        JSON.stringify(canonicalVector(left as never)),
+      );
+    });
+
+  it("counts a push only for a hint whose mark was paid for", async () => {
+    const owner = await user();
+    const repo = await repoWithIssue(owner);
+    const socket = await open(owner.token);
+    await marksLeft(owner, 2);
+    const before = await meta(owner);
+    await feedOf(owner).applyFeed([1, 2, 3, 4].map((v) => change(owner, repo, v)));
+    expect(await meta(owner)).toEqual({ seq: before.seq + 2, push_sent: before.push_sent + 2 });
+    socket.ws?.close(1000, "done");
+  });
+
+  it("counts the one unpaid mark written when the pool has nothing left", async () => {
+    const owner = await user();
+    const repo = await repoWithIssue(owner);
+    const socket = await open(owner.token);
+    await marksLeft(owner, 0);
+    const before = await meta(owner);
+    await feedOf(owner).applyFeed([1, 2, 3].map((v) => change(owner, repo, v)));
+    expect(await meta(owner)).toEqual({ seq: before.seq + 1, push_sent: before.push_sent + 1 });
+    socket.ws?.close(1000, "done");
+  });
+
+  it("holds back hints past the window, but never a P0 one", async () => {
+    const owner = await user();
+    const repo = await repoWithIssue(owner);
+    const socket = await open(owner.token);
+    await marksLeft(owner, 4);
+    await runInDurableObject(feedOf(owner), (_: UserDO, state) =>
+      state.storage.sql.exec(
+        `INSERT INTO live_meta (id, seq, gen, push_window, push_sent) VALUES (1, 0, 0, ?1, ?2)
+         ON CONFLICT (id) DO UPDATE SET push_window = ?1, push_sent = ?2`,
+        Date.now(),
+        NOTIFICATION_THROTTLES.pushesPerRecipient,
+      ),
+    );
+    const full = await meta(owner);
+    await feedOf(owner).applyFeed([change(owner, repo, 1)]);
+    expect(await meta(owner)).toEqual(full);
+    const urgent = change(owner, repo, 2);
+    await feedOf(owner).applyFeed([
+      { ...urgent, recipient: { ...urgent.recipient, priority: "P0" } },
+    ]);
+    expect(await meta(owner)).toEqual({ ...full, seq: full.seq + 1 });
+    socket.ws?.close(1000, "done");
   });
 });

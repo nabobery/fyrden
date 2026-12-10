@@ -18,12 +18,13 @@ import {
   eventKey,
   FEED_HORIZON_MS,
   type FeedBlock,
+  type FeedRecipient,
   MAX_FEED_AUDIENCE,
 } from "@fyrden/domain";
 import { uniqueId } from "@fyrden/testing";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RepoDO } from "../src/do/RepoDO.js";
-import { FEED_PAGE_GRACE_MS } from "../src/do/repo/feed.js";
+import { carriedCount, FEED_PAGE_GRACE_MS, withCompanions } from "../src/do/repo/feed.js";
 import type { UserDO } from "../src/do/UserDO.js";
 import { deliverEffects, invocationBudget } from "../src/effects/dispatcher.js";
 import { EFFECT_POLICY, effectCalls, INLINE_RECIPIENTS } from "../src/effects/journal.js";
@@ -553,5 +554,86 @@ describe("audience pages", () => {
       expect((await effects()).map((e) => [e.target, e.state])).toEqual([["feed", "done"]]);
       expect(await items(names[0] as string)).toEqual(["issue/1"]);
     });
+  });
+});
+
+describe("a mention's companion", () => {
+  const recipient = (
+    principal: string,
+    kind: FeedRecipient["kind"],
+    reasons = ["commenter"],
+  ): FeedRecipient => ({ principal, kind, reasons, priority: "P1", state: "open", silent: false });
+
+  it("follows its mention, and is never carried apart from it", () => {
+    const others = Array.from({ length: 150 }, (_, i) => recipient(`usr_${i}`, "activity"));
+    const audience = [
+      ...others.slice(0, 99),
+      recipient("usr_x", "mention", ["mentioned"]),
+      ...others.slice(99),
+      recipient("usr_x", "activity", ["mentioned"]),
+    ];
+    const ordered = withCompanions(audience);
+    expect(ordered.slice(99, 101).map((r) => [r.principal, r.kind])).toEqual([
+      ["usr_x", "mention"],
+      ["usr_x", "activity"],
+    ]);
+    expect(ordered).toHaveLength(audience.length);
+    expect(carriedCount(ordered)).toBe(MAX_FEED_AUDIENCE - 1);
+    const commenter = [
+      recipient("usr_y", "mention", ["mentioned"]),
+      ...others,
+      recipient("usr_y", "activity"),
+    ];
+    expect(withCompanions(commenter)).toEqual(commenter);
+    expect(carriedCount(commenter)).toBe(MAX_FEED_AUDIENCE);
+  });
+
+  it("is carried with its mention however late it joined", async () => {
+    const commenter = await user();
+    const mentioned = await user();
+    for (const who of [commenter, mentioned])
+      expect(
+        (
+          await api("PUT", `${path}/collaborators/${who.handle}`, owner.token, {
+            permission: "pull",
+          })
+        ).status,
+      ).toBe(200);
+    await participants(150);
+    await inRepo(stub(), (r: RepoDO) => {
+      const sql = r.git.context.storage.sql;
+      const { next_seq } = sql
+        .exec<{ next_seq: number }>("SELECT next_seq FROM feed_participation WHERE number = 1")
+        .one();
+      sql.exec(
+        `INSERT INTO feed_participants (number, principal, root, reason, joined_seq)
+         VALUES (1, ?1, ?1, 'mentioned', ?2)`,
+        mentioned.principalId,
+        next_seq,
+      );
+      sql.exec(
+        "UPDATE feed_participation SET participants = participants + 1, next_seq = ?1 WHERE number = 1",
+        next_seq + 1,
+      );
+    });
+    const from = await seq();
+    expect(
+      (
+        await api("POST", `${path}/issues/1/comments`, commenter.token, {
+          body: `@${mentioned.handle} look`,
+        })
+      ).status,
+    ).toBe(201);
+    const [event] = await fed(from);
+    const block = event?.feed as FeedBlock;
+    const theirs = block.audience
+      .map((r, i) => [i, r.kind, r.reasons, r.priority] as const)
+      .filter((_, i) => block.audience[i]?.principal === mentioned.principalId);
+    expect(theirs.map(([, kind, reasons, priority]) => [kind, reasons, priority])).toEqual([
+      ["mention", ["mentioned"], "P1"],
+      ["activity", ["mentioned"], "P1"],
+    ]);
+    expect((theirs[1]?.[0] ?? 0) - (theirs[0]?.[0] ?? 0)).toBe(1);
+    expect(block.pages?.length).toBeGreaterThan(0);
   });
 });

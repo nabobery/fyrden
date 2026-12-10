@@ -700,4 +700,21 @@ export const userSchema: readonly DoMigration[] = [
       ALTER TABLE live_budget_fence ADD COLUMN turn_from INTEGER NOT NULL DEFAULT 0;
     `,
   },
+  {
+    version: 15,
+    name: "notification_throttles",
+    // Mentions notified of in each actor root's current window; and pushes in the feed's current
+    // window, counted on the row every landed mark already writes.
+    sql: `
+      CREATE TABLE mention_throttles (
+        actor TEXT PRIMARY KEY,
+        window_start INTEGER NOT NULL,
+        sent INTEGER NOT NULL CHECK (sent >= 1)
+      ) STRICT, WITHOUT ROWID;
+      CREATE INDEX mention_throttles_window ON mention_throttles (window_start);
+
+      ALTER TABLE live_meta ADD COLUMN push_window INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE live_meta ADD COLUMN push_sent INTEGER NOT NULL DEFAULT 0;
+    `,
+  },
 ];

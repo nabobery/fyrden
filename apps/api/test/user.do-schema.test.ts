@@ -25,6 +25,7 @@ import userV11 from "./fixtures/do-schemas/UserDO/v11.sql?raw";
 import userV12 from "./fixtures/do-schemas/UserDO/v12.sql?raw";
 import userV13 from "./fixtures/do-schemas/UserDO/v13.sql?raw";
 import userV14 from "./fixtures/do-schemas/UserDO/v14.sql?raw";
+import userV15 from "./fixtures/do-schemas/UserDO/v15.sql?raw";
 
 const versions: Record<number, string> = {
   0: userV0,
@@ -41,6 +42,7 @@ const versions: Record<number, string> = {
   12: userV12,
   13: userV13,
   14: userV14,
+  15: userV15,
 };
 
 describe("UserDO schema", () => {
