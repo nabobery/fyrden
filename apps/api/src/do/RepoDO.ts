@@ -226,6 +226,12 @@ import {
   type RepoUpdate,
 } from "./repo/events.js";
 import { type ExportPage, type ExportPageRequest, readExportPage } from "./repo/export.js";
+import {
+  type CapturePage,
+  type CapturePageRequest,
+  RepoCapture,
+  readCapturePage,
+} from "./repo/export-capture.js";
 import { FEED_PAGE_GRACE_MS, type FeedPageAsk, type FeedPageRead, RepoFeed } from "./repo/feed.js";
 import { type FeedMember, type FeedViewAnswer, RepoFeedView } from "./repo/feed-view.js";
 import {
@@ -5402,6 +5408,18 @@ export class RepoDO extends MigratingDO {
       },
       request,
     );
+  }
+
+  /**
+   * A page of the repository's entities for an org export
+   * (`repo/export-capture.ts`), read once the epoch is checked: `gone`
+   * without an identity, once erased or while being deleted; `stale` under
+   * another epoch or ownership than the export's.
+   */
+  async capturePage(request: CapturePageRequest): Promise<CapturePage | "stale" | "gone"> {
+    if (this.#gone()) return "gone";
+    await this.checkEpoch();
+    return readCapturePage(new RepoCapture(this.git), request);
   }
 
   /** The tombstone the deletion puts into the read model (null without an identity). */
