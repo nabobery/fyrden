@@ -1409,4 +1409,26 @@ describe("consecutive failures", () => {
     expect(result.ran).toEqual({ slices: 0, state: "busy" });
     expect(result.state).toBe("queued");
   });
+
+  it("restarts a job from the cursor it is given, a new job and a finished one alike", async () => {
+    const { stub } = await newProbe();
+    const result = await inProbe(stub, async ({ git }) => {
+      const jobs = new JobQueue(git.context, () => {}, policy);
+      const seen: (string | null)[] = [];
+      const handler = {
+        async runSlice(job: { cursor: Uint8Array | null }) {
+          seen.push(job.cursor ? new TextDecoder().decode(job.cursor) : null);
+          return { done: true as const };
+        },
+      };
+      jobs.restart("archive", "seeded", { cursor: new TextEncoder().encode("first") });
+      await jobs.runJob("seeded", handler, memory(), Date.now() + 60_000);
+      jobs.restart("archive", "seeded", { cursor: new TextEncoder().encode("second") });
+      await jobs.runJob("seeded", handler, memory(), Date.now() + 60_000);
+      jobs.restart("archive", "seeded");
+      await jobs.runJob("seeded", handler, memory(), Date.now() + 60_000);
+      return seen;
+    });
+    expect(result).toEqual(["first", "second", null]);
+  });
 });

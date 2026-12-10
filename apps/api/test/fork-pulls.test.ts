@@ -2053,7 +2053,7 @@ describe("the base's view", () => {
     // The base claims its registry's packs again after a restore; while its claim is on the way,
     // the retire job drops the pack's row (released, bounded by the sequence the base knew then).
     await inRepo(stub, (r: RepoDO) => {
-      r.git.context.storage.transactionSync(() => reclaimAfterRestore(r.git));
+      r.git.context.storage.transactionSync(() => reclaimAfterRestore(r.git, r.events.epochGen()));
     });
     expect(
       await runReclaim((r) => (id) => ({

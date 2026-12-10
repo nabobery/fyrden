@@ -290,6 +290,13 @@ import {
   updateRepo,
 } from "../ops/repos.js";
 import {
+  advanceRestoreGeneration,
+  getRestoreNetworkGc,
+  getRestoreReconciliation,
+  pauseRestoreNetworkGc,
+  resumeRestoreNetworkGc,
+} from "../ops/restore.js";
+import {
   applySuggestions,
   createReviewComment,
   deleteReviewComment,
@@ -497,6 +504,11 @@ export const registry = defineRegistry([
   stepReadModelRecovery,
   getReadModelExport,
   getReadModelExportPage,
+  advanceRestoreGeneration,
+  pauseRestoreNetworkGc,
+  resumeRestoreNetworkGc,
+  getRestoreNetworkGc,
+  getRestoreReconciliation,
   listPulls,
   createPull,
   getPull,

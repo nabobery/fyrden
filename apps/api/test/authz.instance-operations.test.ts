@@ -19,7 +19,8 @@ beforeAll(async () => {
 /**
  * The reads among them, with an input and what an administrator gets: the
  * read model has no restore floor and no recovery in this file, so an
- * export and a recovery are refused after authorization, with their own codes.
+ * export and a recovery are refused after authorization, with their own codes,
+ * as a restore's reads are for a repository that does not exist.
  */
 const ADMIN_READS: Record<string, { input: Record<string, unknown>; expected: Outcome }> = {
   "admin.ci.data_key.get": { input: {}, expected: { status: 200 } },
@@ -33,10 +34,26 @@ const ADMIN_READS: Record<string, { input: Record<string, unknown>; expected: Ou
     input: { generation: 1 },
     expected: { status: 409, code: "no_restore_floor" },
   },
+  "admin.restore.network_gc.status": {
+    input: {},
+    expected: { status: 404, code: "repo_not_found" },
+  },
+  "admin.restore.reconciliation": {
+    input: { expected_epoch: 1 },
+    expected: { status: 404, code: "repo_not_found" },
+  },
 };
 
 function params(handle: string) {
-  return { account: handle, id: "1", org: handle, username: handle, user_id: "usr_checked" };
+  return {
+    account: handle,
+    id: "1",
+    org: handle,
+    username: handle,
+    user_id: "usr_checked",
+    repo_id: "rep_checked",
+    network_id: "net_checked",
+  };
 }
 
 describe("instance operations", () => {
