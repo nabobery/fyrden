@@ -1,7 +1,9 @@
+import { scenario } from "k6/execution";
 import http from "k6/http";
 import { Rate } from "k6/metrics";
 import { isCpuLimitError } from "./classify.js";
 import { checkOrigin, proxyVariables } from "./origin.js";
+import { tokenFor, tokenList } from "./tokens.js";
 
 /** Unexpected answers: anything but the scenario's expected status or a 429. */
 export const errors = new Rate("fyrden_errors");
@@ -20,8 +22,20 @@ export function origin() {
   return checkOrigin(__ENV.FYRDEN_LOADTEST_ORIGIN, __ENV.FYRDEN_LOADTEST_ALLOW_REMOTE === "1");
 }
 
+let tokens;
+
+/**
+ * Headers with this iteration's token, the run's tokens taken in turn.
+ * `iterationInTest` is unique per scenario (verified:
+ * https://grafana.com/docs/k6/latest/examples/data-parameterization/), and
+ * each script has one, so it counts every iteration of the run.
+ */
 export function authHeaders(extra = {}) {
-  return { Authorization: `Bearer ${required("FYRDEN_LOADTEST_TOKEN")}`, ...extra };
+  tokens ??= tokenList(__ENV);
+  return {
+    Authorization: `Bearer ${tokenFor(tokens, scenario.iterationInTest)}`,
+    ...extra,
+  };
 }
 
 /**

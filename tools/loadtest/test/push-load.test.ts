@@ -1,4 +1,5 @@
 import { execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
 import { existsSync } from "node:fs";
 import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
@@ -21,6 +22,8 @@ import {
 
 const token = `fyd_synthetic_${crypto.randomUUID().replaceAll("-", "")}`;
 const encoded = Buffer.from(`x-access-token:${token}`).toString("base64");
+const secondToken = `fyd_synthetic_${crypto.randomUUID().replaceAll("-", "")}`;
+const secondEncoded = Buffer.from(`x-access-token:${secondToken}`).toString("base64");
 
 describe("gitCredentialEnv", () => {
   const inherited = {
@@ -169,11 +172,44 @@ describe("roundedReport", () => {
 });
 
 describe("cliToken", () => {
-  it("takes the positional token, or FYRDEN_LOADTEST_TOKEN for -", () => {
-    expect(cliToken("fyd_given", {})).toBe("fyd_given");
+  it("takes FYRDEN_LOADTEST_TOKEN for -, and nothing for any other argument", () => {
     expect(cliToken("-", { FYRDEN_LOADTEST_TOKEN: "fyd_env" })).toBe("fyd_env");
     expect(cliToken("-", {})).toBeUndefined();
+    expect(cliToken("fyd_given", {})).toBeUndefined();
+    expect(cliToken("fyd_given", { FYRDEN_LOADTEST_TOKEN: "fyd_env" })).toBeUndefined();
     expect(cliToken(undefined, { FYRDEN_LOADTEST_TOKEN: "fyd_env" })).toBeUndefined();
+  });
+
+  it("refuses a token given as an argument with a usage that does not repeat it", async () => {
+    const reached: string[] = [];
+    const server = createServer((req, res) => {
+      reached.push(`${req.method} ${req.url}`);
+      res.writeHead(500).end();
+    });
+    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+    const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const pushLoad = join(import.meta.dirname, "../../ci/src/push-load.ts");
+    const child = spawn(process.execPath, [pushLoad, origin, token, "load/x", "1", "1"], {
+      env: { ...process.env, FYRDEN_LOADTEST_TOKEN: secondToken },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let output = "";
+    const collect = (chunk: string) => {
+      output += chunk;
+    };
+    child.stdout?.setEncoding("utf8").on("data", collect);
+    child.stderr?.setEncoding("utf8").on("data", collect);
+    const [code] = (await once(child, "close")) as [number | null];
+    await new Promise<void>((done) => server.close(() => done()));
+    expect(code).toBe(2);
+    expect(output).toMatch(/^usage: push-load\.ts <git-base-url> - /);
+    expect(output.includes(token), "the argument was repeated").toBe(false);
+    expect(reached).toEqual([]);
+  }, 30_000);
+
+  it("takes the first of FYRDEN_LOADTEST_TOKENS for - when FYRDEN_LOADTEST_TOKEN is unset", () => {
+    expect(cliToken("-", { FYRDEN_LOADTEST_TOKENS: " fyd_a, fyd_b" })).toBe("fyd_a");
+    expect(cliToken("-", { FYRDEN_LOADTEST_TOKENS: " , " })).toBeUndefined();
   });
 });
 
@@ -193,6 +229,7 @@ describe("runPushLoad against git http-backend", () => {
   let server: Server | undefined;
   let origin = "";
   const authorizations: (string | undefined)[] = [];
+  const pushAuthorizations: (string | undefined)[] = [];
   const pushesBeforeStart: string[] = [];
   let started = false;
   let proxy: Server | undefined;
@@ -219,13 +256,18 @@ describe("runPushLoad against git http-backend", () => {
 
     server = createServer((req, res) => {
       authorizations.push(req.headers.authorization);
-      if (req.headers.authorization !== basicAuthorization(token)) {
+      if (
+        req.headers.authorization !== basicAuthorization(token) &&
+        req.headers.authorization !== basicAuthorization(secondToken)
+      ) {
         res.writeHead(401, { "WWW-Authenticate": 'Basic realm="load"' }).end();
         return;
       }
       const url = new URL(req.url ?? "/", "http://local");
-      if (req.method === "POST" && url.pathname.endsWith("/git-receive-pack") && !started)
-        pushesBeforeStart.push(url.pathname);
+      if (req.method === "POST" && url.pathname.endsWith("/git-receive-pack")) {
+        pushAuthorizations.push(req.headers.authorization);
+        if (!started) pushesBeforeStart.push(url.pathname);
+      }
       const child = spawn(backend, [], {
         env: {
           PATH: process.env.PATH,
@@ -301,6 +343,7 @@ describe("runPushLoad against git http-backend", () => {
 
   it("pushes with the token in no argument, config, trace or message", async () => {
     let starts = 0;
+    let pushed = 0;
     const report = await runPushLoad({
       origin,
       token,
@@ -312,9 +355,13 @@ describe("runPushLoad against git http-backend", () => {
         starts++;
         started = true;
       },
+      onPush: () => {
+        pushed++;
+      },
     });
     expect(report).toMatchObject({ pushes: 4, failed: 0, failed429: 0, failed503: 0, errors: [] });
     expect(starts).toBe(1);
+    expect(pushed).toBe(4);
     expect(pushesBeforeStart).toEqual([]);
     expect(authorizations.length).toBeGreaterThan(0);
     expect(authorizations.every((a) => a === basicAuthorization(token))).toBe(true);
@@ -327,5 +374,30 @@ describe("runPushLoad against git http-backend", () => {
     expect(log).not.toContain(encoded);
     for (const trace of ["trace.log", "curl.log", "trace2.json"])
       expect(existsSync(join(scratch, trace)), trace).toBe(false);
+  }, 60_000);
+
+  it("spreads its agents over several tokens, each in no argument or config", async () => {
+    authorizations.length = 0;
+    pushAuthorizations.length = 0;
+    const report = await runPushLoad({
+      origin,
+      token,
+      tokens: [token, secondToken],
+      repo: "load/repo",
+      agents: 3,
+      pushesPerAgent: 1,
+      prefix: "load/several",
+    });
+    expect(report).toMatchObject({ pushes: 3, failed: 0, errors: [] });
+    const sent = new Set(authorizations);
+    expect(sent).toEqual(new Set([basicAuthorization(token), basicAuthorization(secondToken)]));
+    const pushesWith = (t: string) =>
+      pushAuthorizations.filter((a) => a === basicAuthorization(t)).length;
+    expect(pushAuthorizations).toHaveLength(3);
+    expect([pushesWith(token), pushesWith(secondToken)]).toEqual([2, 1]);
+
+    const log = await readFile(join(scratch, "git.log"), "utf8");
+    for (const secret of [token, encoded, secondToken, secondEncoded])
+      expect(log).not.toContain(secret);
   }, 60_000);
 });

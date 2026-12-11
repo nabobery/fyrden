@@ -2,19 +2,23 @@
 // repository, all at once, with stock git. Reports pushes per second,
 // latency percentiles and failures, so push throughput under agent
 // workloads is a measured number (locally, or against a deployment):
-//   node tools/ci/src/push-load.ts <git-base-url> <token> <owner>/<repo> [agents] [pushes]
+//   node tools/ci/src/push-load.ts <git-base-url> - <owner>/<repo> [agents] [pushes]
 // <git-base-url> is the Worker's origin (git URLs are <origin>/<owner>/<repo>.git).
-// A <token> of `-` reads it from FYRDEN_LOADTEST_TOKEN instead. Needs git 2.32 or later.
+// The `-` stands for the token, read from FYRDEN_LOADTEST_TOKEN, else the first of
+// FYRDEN_LOADTEST_TOKENS, so it is never in the process's arguments. Needs git 2.32 or later.
 // The repository must exist and have a `main` branch; the token must push to it.
 import { type ChildProcess, spawn } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { debuglog } from "node:util";
 
 export interface PushLoadOptions {
   readonly origin: string;
   readonly token: string;
+  /** Agent `i` pushes with `tokens[i % tokens.length]`; only `token` when absent. */
+  readonly tokens?: readonly string[];
   readonly repo: string;
   readonly agents: number;
   readonly pushesPerAgent: number;
@@ -22,6 +26,8 @@ export interface PushLoadOptions {
   readonly prefix?: string;
   /** Called once, every agent's clone made, as the timed pushes start. */
   readonly onStart?: () => void;
+  /** Called as each timed push finishes, whatever its outcome. */
+  readonly onPush?: () => void;
 }
 
 export interface PushLoadReport {
@@ -44,15 +50,19 @@ interface Run {
   readonly stderr: string;
 }
 
+/** The credentials git sends for `token`: `x-access-token:<token>` in base64. */
+export function basicCredentials(token: string): string {
+  return Buffer.from(`x-access-token:${token}`).toString("base64");
+}
+
 /** The `Authorization` header value git sends: Basic `x-access-token:<token>`. */
 export function basicAuthorization(token: string): string {
-  return `Basic ${Buffer.from(`x-access-token:${token}`).toString("base64")}`;
+  return `Basic ${basicCredentials(token)}`;
 }
 
 /** `text` without the token in any form git or curl could print it. */
 export function redactCredentials(text: string, token: string): string {
-  const encoded = Buffer.from(`x-access-token:${token}`).toString("base64");
-  return text.split(token).join("<token>").split(encoded).join("<credentials>");
+  return text.split(token).join("<token>").split(basicCredentials(token)).join("<credentials>");
 }
 
 /** The proxy variables git (curl) reads; the Authorization header must reach no proxy. */
@@ -137,11 +147,35 @@ export function roundedReport(report: PushLoadReport): PushLoadReport {
   };
 }
 
-/** The CLI's token: its argument, or FYRDEN_LOADTEST_TOKEN when the argument is `-`. */
+/**
+ * The CLI's token, for an argument of `-` only: FYRDEN_LOADTEST_TOKEN, else
+ * the first of FYRDEN_LOADTEST_TOKENS (commas or whitespace between them).
+ * Undefined for any other argument, so a token is never taken from the
+ * process's arguments, where other users of the machine can read it.
+ */
 export function cliToken(arg: string | undefined, env: NodeJS.ProcessEnv): string | undefined {
-  if (arg === "-") return env.FYRDEN_LOADTEST_TOKEN || undefined;
-  return arg || undefined;
+  if (arg !== "-") return undefined;
+  return (
+    env.FYRDEN_LOADTEST_TOKEN ||
+    env.FYRDEN_LOADTEST_TOKENS?.split(/[\s,]+/).find((t) => t !== "") ||
+    undefined
+  );
 }
+
+/**
+ * Node debug output that can print a credential, from NODE_DEBUG as Node read
+ * it at start. Measured on Node 26.15.0: `net` printed a request's
+ * Authorization header and `child_process` a spawned process's environment.
+ * `http`, `https`, `http2` and `tls` are refused as a precaution (unverified).
+ */
+const CREDENTIAL_DEBUG_SECTIONS = ["http", "https", "http2", "net", "tls", "child_process"];
+
+export function credentialDebugOn(): boolean {
+  return CREDENTIAL_DEBUG_SECTIONS.some((section) => debuglog(section).enabled);
+}
+
+export const CREDENTIAL_DEBUG_REFUSAL =
+  "NODE_DEBUG turns on Node debug output that can print a credential (a request's headers or a spawned process's environment): unset it";
 
 /** Running git processes, each the leader of its own process group. */
 const gitChildren = new Set<ChildProcess>();
@@ -173,7 +207,10 @@ export async function stopGit(graceMs = 5_000): Promise<void> {
   await within(1_000);
 }
 
-/** Runs git in a process group of its own, so `stopGit` ends its helpers too. */
+/**
+ * Runs git in a process group of its own, so `stopGit` ends its helpers too.
+ * Refuses while `credentialDebugOn()`: git's environment carries the token.
+ */
 export function runGit(
   args: readonly string[],
   cwd: string,
@@ -183,6 +220,10 @@ export function runGit(
   return new Promise((done, fail) => {
     if (gitStopped) {
       fail(new Error(`git ${args[0]}: stopping`));
+      return;
+    }
+    if (credentialDebugOn()) {
+      fail(new Error(CREDENTIAL_DEBUG_REFUSAL));
       return;
     }
     const child = spawn("git", args, { cwd, env, detached: true });
@@ -216,13 +257,17 @@ function quantile(sorted: readonly number[], q: number): number {
   return sorted[Math.min(sorted.length - 1, Math.ceil(q * sorted.length) - 1)] as number;
 }
 
-/** Runs the load and reports it; the token never appears in what it returns. */
+/** Runs the load and reports it; no token appears in what it returns. */
 export async function runPushLoad(options: PushLoadOptions): Promise<PushLoadReport> {
   const scratch = await mkdtemp(join(tmpdir(), "fyrden-push-load-"));
   const home = join(scratch, "home");
-  const env = gitCredentialEnv(process.env, home, options.token);
-  const redact = (text: string) => redactCredentials(text, options.token);
+  const tokens = options.tokens?.length ? options.tokens : [options.token];
+  const envs = tokens.map((token) => gitCredentialEnv(process.env, home, token));
+  const envOf = (agent: number) => envs[agent % envs.length] as NodeJS.ProcessEnv;
+  const redact = (text: string) =>
+    tokens.reduce((redacted, token) => redactCredentials(redacted, token), text);
   try {
+    const env = envOf(0);
     await requireGitVersion(env, scratch);
     const init = await runGit(["init", "-q", home], scratch, env);
     if (init.code !== 0) throw new Error(`git init failed: ${redact(init.stderr).trim()}`);
@@ -234,9 +279,8 @@ export async function runPushLoad(options: PushLoadOptions): Promise<PushLoadRep
     let failed503 = 0;
     const prefix =
       options.prefix ?? `load/${Date.now().toString(36)}-${crypto.randomUUID().slice(0, 8)}`;
-    /** Runs git and throws (the token redacted) unless it succeeds. */
-    const must = async (args: readonly string[], cwd: string) => {
-      const result = await runGit(args, cwd, env);
+    const must = async (args: readonly string[], cwd: string, agent: number) => {
+      const result = await runGit(args, cwd, envOf(agent));
       if (result.code !== 0)
         throw new Error(`git ${args[0]} failed: ${redact(result.stderr).trim()}`);
     };
@@ -245,9 +289,9 @@ export async function runPushLoad(options: PushLoadOptions): Promise<PushLoadRep
     const prepared = await Promise.allSettled(
       Array.from({ length: options.agents }, async (_, i) => {
         const work = join(scratch, `agent-${i}`);
-        await must(["clone", "-q", "--branch", "main", url.href, work], scratch);
+        await must(["clone", "-q", "--branch", "main", url.href, work], scratch, i);
         const branch = `${prefix}/agent-${i}`;
-        await must(["checkout", "-q", "-b", branch], work);
+        await must(["checkout", "-q", "-b", branch], work, i);
         return { work, branch };
       }),
     );
@@ -262,15 +306,16 @@ export async function runPushLoad(options: PushLoadOptions): Promise<PushLoadRep
       agents.map(async ({ work, branch }, i) => {
         for (let n = 0; n < options.pushesPerAgent; n++) {
           await writeFile(join(work, `agent-${i}.txt`), `push ${n}\n`);
-          await must(["add", "-A"], work);
-          await must(["commit", "-q", "-m", `agent ${i} push ${n}`], work);
+          await must(["add", "-A"], work, i);
+          await must(["commit", "-q", "-m", `agent ${i} push ${n}`], work, i);
           const at = performance.now();
           const pushed = await runGit(
             ["push", "-q", "origin", `HEAD:refs/heads/${branch}`],
             work,
-            env,
+            envOf(i),
           );
           latencies.push(performance.now() - at);
+          options.onPush?.();
           if (pushed.code !== 0) {
             failed++;
             const status = gitHttpStatus(pushed.stderr);
@@ -316,8 +361,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const count = (text: string) => (/^[1-9][0-9]{0,4}$/.test(text) ? Number(text) : Number.NaN);
   if (!origin || !token || !repo || Number.isNaN(count(agents)) || Number.isNaN(count(pushes))) {
     console.error(
-      "usage: push-load.ts <git-base-url> <token | -> <owner>/<repo> [agents] [pushes]\n" +
-        "a token of - is read from FYRDEN_LOADTEST_TOKEN",
+      "usage: push-load.ts <git-base-url> - <owner>/<repo> [agents] [pushes]\n" +
+        "the token is read from FYRDEN_LOADTEST_TOKEN, else the first of FYRDEN_LOADTEST_TOKENS",
     );
     process.exit(2);
   }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { evaluate, type Threshold } from "../git/lib/report.ts";
-import { forDisplay, quantile, splitEvenly, summarize } from "../git/lib/stats.ts";
+import { forDisplay, percentiles, quantile, splitEvenly, summarize } from "../git/lib/stats.ts";
 
 describe("quantile", () => {
   it("is 0 for no values", () => {
@@ -58,6 +58,27 @@ describe("evaluate", () => {
   it("describes each limit the way it is checked", () => {
     const verdicts = evaluate({ "clone.p95_ms": 1, "push.failed_share": 0 }, thresholds);
     expect(verdicts.map((v) => v.limit)).toEqual(["< 1000", "<= 0"]);
+  });
+
+  it("checks an at-least limit inclusively, and fails it when unmeasured", () => {
+    const atLeast: Threshold = { metric: "reads.ok", atLeast: 10, source: "every read" };
+    expect(evaluate({ "reads.ok": 10 }, [atLeast])[0]).toMatchObject({ ok: true, limit: ">= 10" });
+    expect(evaluate({ "reads.ok": 9 }, [atLeast])[0]?.ok).toBe(false);
+    expect(evaluate({}, [atLeast])[0]?.ok).toBe(false);
+  });
+});
+
+describe("percentiles", () => {
+  it("gives p50, p95 and max of the samples", () => {
+    expect(percentiles("page", [30, 10, 20])).toEqual({
+      "page.p50_ms": 20,
+      "page.p95_ms": 30,
+      "page.max_ms": 30,
+    });
+  });
+
+  it("gives nothing without a sample, so a threshold on one fails as unmeasured", () => {
+    expect(percentiles("page", [])).toEqual({});
   });
 });
 

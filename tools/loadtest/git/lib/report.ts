@@ -1,7 +1,8 @@
-/** A limit on one measured value: strictly `below`, or `atMost`. `source` says why. */
+/** A limit on one measured value: strictly `below`, `atMost` or `atLeast`. `source` says why. */
 export type Threshold =
   | { readonly metric: string; readonly below: number; readonly source: string }
-  | { readonly metric: string; readonly atMost: number; readonly source: string };
+  | { readonly metric: string; readonly atMost: number; readonly source: string }
+  | { readonly metric: string; readonly atLeast: number; readonly source: string };
 
 export interface Verdict {
   readonly metric: string;
@@ -21,7 +22,9 @@ export function evaluate(
     const [limit, within] =
       "below" in t
         ? [`< ${t.below}`, (v: number) => v < t.below]
-        : [`<= ${t.atMost}`, (v: number) => v <= t.atMost];
+        : "atMost" in t
+          ? [`<= ${t.atMost}`, (v: number) => v <= t.atMost]
+          : [`>= ${t.atLeast}`, (v: number) => v >= t.atLeast];
     return {
       metric: t.metric,
       value,

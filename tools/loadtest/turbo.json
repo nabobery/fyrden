@@ -2,28 +2,34 @@
   "$schema": "../../node_modules/turbo/schema.json",
   "extends": ["//"],
   // The git scenarios and their tests import push-load and the wrangler dev
-  // launcher from tools/ci, which is not a dependency of this package, so
-  // Turbo reads neither unless it is named here.
+  // launcher (and its config copy) from tools/ci, which is not a dependency
+  // of this package, so Turbo reads none of them unless it is named here.
   "tasks": {
     "typecheck": {
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/tools/ci/src/push-load.ts",
-        "$TURBO_ROOT$/tools/ci/e2e/wrangler-dev.ts"
+        "$TURBO_ROOT$/tools/ci/e2e/wrangler-dev.ts",
+        "$TURBO_ROOT$/tools/ci/e2e/auxiliary-api-config.ts",
+        "$TURBO_ROOT$/packages/cli/src/jsonc.ts"
       ]
     },
     "test": {
       "inputs": [
         "$TURBO_EXTENDS$",
         "$TURBO_ROOT$/tools/ci/src/push-load.ts",
-        "$TURBO_ROOT$/tools/ci/e2e/wrangler-dev.ts"
+        "$TURBO_ROOT$/tools/ci/e2e/wrangler-dev.ts",
+        "$TURBO_ROOT$/tools/ci/e2e/auxiliary-api-config.ts",
+        "$TURBO_ROOT$/packages/cli/src/jsonc.ts"
       ]
     },
     "test:coverage": {
       "inputs": [
         "$TURBO_EXTENDS$",
         "$TURBO_ROOT$/tools/ci/src/push-load.ts",
-        "$TURBO_ROOT$/tools/ci/e2e/wrangler-dev.ts"
+        "$TURBO_ROOT$/tools/ci/e2e/wrangler-dev.ts",
+        "$TURBO_ROOT$/tools/ci/e2e/auxiliary-api-config.ts",
+        "$TURBO_ROOT$/packages/cli/src/jsonc.ts"
       ]
     }
   }

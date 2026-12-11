@@ -2,7 +2,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { type Target, target } from "../git/lib/config.ts";
+import { redactedMessage, type Target, target } from "../git/lib/config.ts";
 import { createRepo, openPull } from "../git/lib/forge.ts";
 import { gitFor } from "../git/lib/git.ts";
 
@@ -28,10 +28,14 @@ export async function seedApiRepo(to: Target, scratch: string, name: string): Pr
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const to = target(process.env);
   const name = process.argv[2] ?? `loadtest-api-${Date.now().toString(36)}`;
   const scratch = await mkdtemp(join(tmpdir(), "fyrden-loadtest-seed-"));
   try {
-    console.log(`FYRDEN_LOADTEST_REPO=${await seedApiRepo(target(process.env), scratch, name)}`);
+    console.log(`FYRDEN_LOADTEST_REPO=${await seedApiRepo(to, scratch, name)}`);
+  } catch (error) {
+    console.error(`seeding failed: ${redactedMessage(error, to.tokens)}`);
+    process.exitCode = 1;
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }
