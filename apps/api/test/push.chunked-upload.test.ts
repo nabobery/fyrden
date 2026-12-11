@@ -10,10 +10,12 @@ import { env } from "cloudflare:workers";
 import { ORPHAN_REAPER_JOB_ID, UPLOAD_TTL_MS } from "@fyrden/adapters-cloudflare/git";
 import { hashToken } from "@fyrden/domain";
 import { oidToHex } from "@fyrden/git-core";
+import { uniqueId } from "@fyrden/testing";
 import { afterEach, describe, expect, inject, it, vi } from "vitest";
 import { createApp } from "../src/app.js";
 import { PART_RESERVATION_MS } from "../src/git/chunked/session.js";
 import { CHUNKED_TUNING_DEFAULTS } from "../src/git/chunked/tuning.js";
+import { beginRepoExport, releaseRepoExport } from "../src/repos/exports.js";
 import { agentFor, delegate, exchange } from "./helpers/agents.js";
 import { handleOf, type Who } from "./helpers/api.js";
 import { basic, ORIGIN } from "./helpers/git-http.js";
@@ -997,6 +999,168 @@ describe("chunked upload", () => {
     const done = await api(target, "POST", `/${session.json.id}/complete`);
     expect(done.status).toBe(401);
     expect(await repoState(target)).toMatchObject({ refs: {} });
+  });
+
+  describe("under an export's fence", () => {
+    const completeWith = (target: PushTarget, id: string, key: string, base: Env = env) =>
+      call(
+        new Request(apiPath(target, `/${id}/complete`), {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${target.owner.token}`,
+            "Content-Type": "application/json",
+            "Idempotency-Key": key,
+          },
+        }),
+        {},
+        base,
+      );
+
+    /** A repository made through the API (an export needs its identity), with a git token. */
+    const exportable = async (): Promise<PushTarget> => {
+      const owner = await principalWithToken("user", "git");
+      const made = await call(
+        new Request(`${ORIGIN}/api/user/repos`, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${owner.token}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ name: uniqueId("r") }),
+        }),
+      );
+      expect(made.status).toBe(201);
+      const { id, name } = made.json as { id: string; name: string };
+      return {
+        repo: { id, name, stub: env.REPO.getByName(id) },
+        owner,
+        path: `/${handleOf(owner.principalId)}/${name}.git`,
+      };
+    };
+
+    const fence = async (target: PushTarget) => {
+      const exportId = uniqueId("exp");
+      const begun = await beginRepoExport(env, target.repo.id, {
+        exportId,
+        fenceMs: 60_000,
+        assetHoldMs: 60_000,
+      });
+      if (!begun.ok) throw new Error(JSON.stringify(begun));
+      return () => releaseRepoExport(env, target.repo.id, exportId);
+    };
+
+    /** An environment whose repository stubs begin an export once a completion assembled the parts. */
+    const fencedAfterAssembly = (target: PushTarget) => {
+      let release: (() => Promise<unknown>) | undefined;
+      const REPO = new Proxy(env.REPO, {
+        get(namespace, property) {
+          if (property === "getByName")
+            return (name: string) => {
+              const stub = namespace.getByName(name);
+              return new Proxy(stub, {
+                get(inner, key) {
+                  const value: unknown = Reflect.get(inner, key);
+                  if (typeof value !== "function") return value;
+                  if (key !== "completeChunked")
+                    return (...args: unknown[]) => Reflect.apply(value, inner, args);
+                  return async (...args: unknown[]) => {
+                    const out = await Reflect.apply(value, inner, args);
+                    release ??= await fence(target);
+                    return out;
+                  };
+                },
+              });
+            };
+          const value = (namespace as unknown as Record<PropertyKey, unknown>)[property];
+          return typeof value === "function" ? value.bind(namespace) : value;
+        },
+      });
+      return { env: { ...env, REPO }, release: async () => release?.() };
+    };
+
+    it("refuses a completion before assembling, keeping the session for the same request after", async () => {
+      const target = await exportable();
+      const pack = fromHex(fx.packC2);
+      const session = await create(target, pack, [{ ref: MAIN, old: null, new: fx.c2 }]);
+      expect((await putPart(target, session.json.parts_url, 1, pack)).status).toBe(200);
+      const release = await fence(target);
+      const key = crypto.randomUUID();
+      const refused = await completeWith(target, session.json.id, key);
+      expect([refused.status, refused.json.code]).toEqual([409, "repo_exporting"]);
+      expect((await api(target, "GET", `/${session.json.id}`)).json).toMatchObject({
+        state: "receiving",
+        parts_received: [1],
+      });
+      expect((await repoState(target)).refs).toEqual({});
+      await release();
+      const done = await completeWith(target, session.json.id, key);
+      expect(done.status).toBe(200);
+      expect(done.json).toMatchObject({ state: "committed", refs: [{ ref: MAIN, status: "ok" }] });
+      expect(await repoState(target)).toEqual({ refs: { [MAIN]: fx.c2 }, scratch: [] });
+    });
+
+    it("keeps an assembled session the fence refused at its commit, for the same request after", async () => {
+      const target = await exportable();
+      const pack = fromHex(fx.packC2);
+      const session = await create(target, pack, [{ ref: MAIN, old: null, new: fx.c2 }]);
+      expect((await putPart(target, session.json.parts_url, 1, pack)).status).toBe(200);
+      const fenced = fencedAfterAssembly(target);
+      const key = crypto.randomUUID();
+      const refused = await completeWith(target, session.json.id, key, fenced.env);
+      expect([refused.status, refused.json.code]).toEqual([409, "repo_exporting"]);
+      expect((await api(target, "GET", `/${session.json.id}`)).json).toMatchObject({
+        state: "indexing",
+      });
+      expect((await repoState(target)).refs).toEqual({});
+      await fenced.release();
+      const done = await completeWith(target, session.json.id, key);
+      expect(done.status).toBe(200);
+      expect(done.json).toMatchObject({ state: "committed", refs: [{ ref: MAIN, status: "ok" }] });
+      expect(await repoState(target)).toEqual({ refs: { [MAIN]: fx.c2 }, scratch: [] });
+    });
+
+    it("leaves a session the fence refused at its commit to be aborted, or reaped once it expires", async () => {
+      const target = await exportable();
+      const pack = fromHex(fx.packC2);
+      const sessions = [];
+      for (let i = 0; i < 2; i++) {
+        const session = await create(target, pack, [{ ref: MAIN, old: null, new: fx.c2 }]);
+        expect((await putPart(target, session.json.parts_url, 1, pack)).status).toBe(200);
+        const fenced = fencedAfterAssembly(target);
+        const refused = await completeWith(
+          target,
+          session.json.id,
+          crypto.randomUUID(),
+          fenced.env,
+        );
+        expect(refused.json.code).toBe("repo_exporting");
+        await fenced.release();
+        sessions.push(session.json.id as string);
+      }
+      const [aborted, expiring] = sessions as [string, string];
+      expect((await api(target, "DELETE", `/${aborted}`)).json).toMatchObject({
+        state: "rejected",
+      });
+      let now = Date.now() + UPLOAD_TTL_MS + 1_000;
+      vi.setSystemTime(now);
+      for (let i = 0; i < 50; i++) {
+        await runDurableObjectAlarm(target.repo.stub);
+        const state = await inRepo(
+          target.repo.stub,
+          ({ git }) => git.jobs.get(ORPHAN_REAPER_JOB_ID)?.state,
+        );
+        if (state === "done") break;
+        now += 2_000;
+        vi.setSystemTime(now);
+      }
+      const left = await inRepo(target.repo.stub, ({ git }) =>
+        git.context.storage.sql
+          .exec("SELECT count(*) AS n FROM uploads WHERE upload_id = ?", expiring)
+          .one(),
+      );
+      expect(left.n).toBe(0);
+      expect(await repoState(target)).toEqual({ refs: {}, scratch: [] });
+    });
   });
 
   it("rejects a pack that fails the push checks, and cleans up", async () => {

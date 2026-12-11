@@ -4205,6 +4205,7 @@ export class RepoDO extends MigratingDO {
     };
     this.#pushes.frozen = () =>
       this.events.frozen() ?? this.#exportFenced() ?? this.#generation.abandoned();
+    this.#pushes.passing = (refusal) => refusal === REPO_EXPORTING;
     this.#pushes.rules = this.#authority.pushRules();
     this.#pushes.storage = this.#storageCharges.quota();
     return this.#pushes;
@@ -4267,6 +4268,7 @@ export class RepoDO extends MigratingDO {
       this.#push(),
       this.git.context.metrics,
       this.#log(),
+      () => this.#exportFenced(),
     );
     return this.#chunkedUploads;
   }
