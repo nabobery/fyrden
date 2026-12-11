@@ -972,6 +972,7 @@ export class RepoDO extends MigratingDO {
           this.#armOutbox();
           this.#ensureAuditArchive();
         },
+        exportFenced: () => this.#exportFenced() !== undefined,
         policy: () => this.rebasePolicy,
         hooks: () => this.rebaseHooks,
         feedActor: (actor) => this.#merging.feedActor(actor),
@@ -984,6 +985,7 @@ export class RepoDO extends MigratingDO {
       events: this.events,
       feed: this.feed,
       pulls: this.pulls,
+      writable: () => this.#captureRefusal() === undefined && this.events.canEmit(),
       schedule: () => this.#scheduleReviewTeams(),
       freed: (number) => this.#codeOwnerRequests.freed(number),
     });
@@ -1168,7 +1170,7 @@ export class RepoDO extends MigratingDO {
         await this.feed.prepare();
       },
       withFeed: (actor, change) => this.feed.within(actor, change),
-      writable: () => this.#writeRefusal() === undefined && this.events.canEmit(),
+      writable: () => this.#captureRefusal() === undefined && this.events.canEmit(),
       committed: () => {
         this.#armOutbox();
         this.#ensureAuditArchive();
@@ -4553,6 +4555,9 @@ export class RepoDO extends MigratingDO {
       review_teams: {
         runSlice: async () => {
           await this.checkEpoch();
+          // Left queued while an export's fence stands: what it settles is captured.
+          if (this.#exportFenced())
+            return { done: false, cursor: null, runAfterMs: REVIEW_TEAMS_RETRY_MS };
           if (this.teamRequests.settleSlice()) {
             this.#armOutbox();
             return { done: false, cursor: null };

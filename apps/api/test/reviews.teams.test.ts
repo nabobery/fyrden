@@ -784,6 +784,44 @@ describe("team review requests, when things go wrong", () => {
     expect(await kept()).toEqual({ requests: 0, pages: 0 });
   });
 
+  it("settle nothing while an export's fence starts as the requested teams are checked, and settle them after", async () => {
+    const core = await team("Core", [alice]);
+    await ok(request({ team_reviewers: [core.slug] }));
+    const epoch = await restoredWithout(core);
+    const proto = await runInDurableObject(orgStub(), (o: OrgDO) => Object.getPrototypeOf(o));
+    const present = proto.teamsPresent;
+    const repoId = repo.id;
+    const exportId = uniqueId("exp");
+    proto.teamsPresent = async function (this: OrgDO, ...args: Parameters<OrgDO["teamsPresent"]>) {
+      proto.teamsPresent = present;
+      const begun = await env.REPO.getByName(repoId).beginExport({
+        exportId,
+        fenceMs: 60_000,
+        assetHoldMs: 60_000,
+      });
+      if (!begun.ok) throw new Error(JSON.stringify(begun));
+      return present.apply(this, args);
+    };
+    const from = await seq();
+    try {
+      await stub().invalidateAcl(org.id, epoch.epoch, epoch.version);
+      for (let i = 0; i < 4; i++) {
+        await dueNow();
+        await runJobs();
+      }
+    } finally {
+      proto.teamsPresent = present;
+    }
+    expect(ofType(await events(from), "pull_request.review_requests_settled")).toEqual([]);
+    expect((await requested()).teams).toEqual([core]);
+    expect(await reviewTeamsJob()).toMatchObject({ state: "queued" });
+    await stub().releaseExport({ exportId });
+    await dueNow();
+    await runJobs();
+    const settling = ofType(await events(from), "pull_request.review_requests_settled");
+    expect(settling.flatMap((e) => settled(e))).toEqual([entry(alice, "resolved")]);
+  });
+
   it("complete a team's request when a member's agent reviews for them", async () => {
     const core = await team("Core", [alice, bob]);
     await ok(request({ team_reviewers: [core.slug] }));
