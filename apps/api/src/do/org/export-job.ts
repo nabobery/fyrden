@@ -1099,7 +1099,7 @@ export class OrgExports {
       .toArray()
       .map((r) => r.object_key);
     if (keys.length === 0) return;
-    const purge = () => deleteObjects(this.host.env.ASSETS, keys, this.host.metrics);
+    const purge = () => deleteObjects(this.host.env.ASSETS, keys);
     if (job) await this.#effect(job, "purge", repoId, purge);
     else await purge();
     const forget = () =>
