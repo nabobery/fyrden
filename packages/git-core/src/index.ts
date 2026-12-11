@@ -301,6 +301,7 @@ export {
   type PackBuilderOptions,
   type PackBuilderResumeOptions,
   type PackSink,
+  packBuilderPeakBytes,
 } from "./pack-write/pack-builder.js";
 export {
   DEFAULT_FRAMED_OUTPUT_BYTES,
