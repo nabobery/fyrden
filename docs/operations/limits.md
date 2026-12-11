@@ -881,6 +881,27 @@ assets' objects with an asset hold until the export has copied them.
 | Deletion and restore | Deleting a repository cancels its export: a deletion's start cancels every export not released, sealed or not, and ends its fence and hold, so the deletion's asset sweep does not wait; the directory's marker is cleared after. A restore of the repository's object cancels every export it does not show as sealed (see [Restore](restore.md)); their markers lapse at their bound. A cancelled export is never published |
 | Kept | An export's record answers for it for 7 days (Proposed) |
 
+## Organization exports (nothing exposes them yet)
+
+An organization's export runs as a job of its account object, one bounded
+step a slice, each step recorded before its effect, so a slice that lost
+its claim on the job records and writes nothing, and the job resumes from
+the last recorded step. The archive is written to the assets bucket under
+`org-exports/<org>/<export>/`, one object per archive path; `manifest.json`
+is written last.
+
+| What | Value |
+|---|---|
+| Per repository | Begun under a fresh export id each attempt (`<export>.<repository>.<attempt>`); fence asked for 5 minutes a begin or renewal, renewed with each capture slice; asset hold asked for 1 hour, renewed before each asset's copy. At most 5 attempts, 30 seconds apart; past them the export fails. A repository found deleted before its begin, or answered as gone, is left out (`repo_deleted`); one whose owner is no longer the organization is left out (`repo_moved`). A transfer, conflict, stale epoch or lapsed fence ends the attempt: its hold and lease are released and what it staged is dropped, then it is begun again (all Proposed) |
+| Capture | 10 pages a slice, 200 entities a page (the repository's own bound). Lines are staged in the account's storage in chunks of whole lines of at most 1 MiB (Proposed) |
+| Validation | Each repository is validated in one slice, twice: before its bundle is planned (release assets carry a stand-in digest of the same length) and as its files are written. More than 2,000,000 validation keys refuses the export (Proposed) |
+| Bundle | A full clone of every ref and every object the entities name, so each bundle stands alone. A pull request's current head that is not a commit, or a required object that is gone, refuses the export. A pack that has to be regenerated is refused when its peak memory (`packBuilderPeakBytes` over the live packs' objects, plus the fetch plan's own) passes the repository's operation memory pool (Proposed; the estimate is not measured) |
+| Copies | One object a slice: the bundle, then each release asset, hashed with SHA-256 as they are written. An asset whose object is gone or of another size fails the export |
+| Cutoff | Once every repository is sealed, copied and released, the export records its cutoff and reads the directory's primary: a repository deleted since is left out (`repo_deleted`) and its objects deleted. A rename or transfer after the seal does not change the archive |
+| Failure | Every repository the export still holds is released, every object it wrote deleted, and its staged rows dropped |
+| Plans recorded | `free`: 30 MiB pack, 100,000 objects, 10,000 header entries, 1 MiB of header, 500,000 validation keys per repository, 50,000 rows in all. `paid`: 2 GiB, 5,000,000, 100,000, 16 MiB, 2,000,000 and 5,000,000 rows (all Proposed). Rows are estimated as one per entity line, subject label or assignee, release asset and pack object (Proposed) |
+| Principals and repositories | Read from the directory's primary in lookups of 90 ids; `principals.jsonl` and `repos.jsonl` are each built in one slice (Proposed) |
+
 ## Repository transfer
 
 `POST /repos/{owner}/{repo}/transfer` moves a repository to the caller or to

@@ -293,6 +293,18 @@ that is gone, possible only after an early purge and a restore, logs
 `release asset object missing` at error level and answers 404
 `asset_missing`.
 
+Organization exports write to the `fyrden-assets` bucket too, under
+`org-exports/<org>/<export>/`. Their `r2.class_a` `op` is `put_export` (one
+archive object: an entity file, a bundle, an asset's copy,
+`principals.jsonl`, `repos.jsonl` or `manifest.json`); their `r2.class_b`
+`op` values are `get_export_source` (a release asset's object read for its
+copy) and, in `fyrden-git`, `get_range` (a bundle's pack bytes, one per
+stored pack). The objects of a repository the export leaves out, or of an
+export that fails, are deleted (not counted, as R2 deletes are free). Each
+step runs as an `org_export` job of the account's `OrgDO`, so its alarm's
+`invocation` points (`op` `alarm`, `class` `OrgDO`) and the `jobs.*`
+metrics cover it.
+
 CI artifacts are in the `fyrden-ci` bucket too. Their `r2.class_a` `op`
 values are `artifact_create` (a multipart upload begun), `artifact_part` (a
 Put Block's part) and `artifact_complete`; their `r2.class_b` `op` values are
