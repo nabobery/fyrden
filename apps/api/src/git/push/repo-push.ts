@@ -235,6 +235,12 @@ export interface PushLogMeta {
    * then left as it is, for that run.
    */
   readonly yields?: () => boolean;
+  /**
+   * A chunked session's commit: an upload refused only for a reason that
+   * passes on its own (`RepoPush.passing`) stays indexed, for a later
+   * completion of the session to commit.
+   */
+  readonly resumable?: boolean;
 }
 
 export class RepoPush {
@@ -301,6 +307,9 @@ export class RepoPush {
 
   /** Why the repository takes no change now (deleted, being transferred), checked in each commit. */
   frozen: (() => string | undefined) | undefined;
+
+  /** Whether a commit's refusal passes on its own (an export's fence), for `PushLogMeta.resumable`. */
+  passing: ((refusal: string) => boolean) | undefined;
 
   /**
    * The account's storage quota: at the commit point, after the access
@@ -747,7 +756,7 @@ export class RepoPush {
         uploadId,
         cursorObject ? [cursorObject] : [],
       ).catch(() => {});
-    } else if (!meta.yields?.()) {
+    } else if (!meta.yields?.() && !(meta.resumable && this.#passes(result.report))) {
       await this.#discard(uploadId);
     }
     this.#report(meta, uploadId, record.bodyBytes, decision, indexed, result, committed, merged);
@@ -784,6 +793,15 @@ export class RepoPush {
         this.log.error("tail merge failed", { uploadId, error });
       },
     };
+  }
+
+  #passes(report: PushResult["report"]): boolean {
+    const refusals = report.commands.flatMap((c) => (c.error === undefined ? [] : [c.error]));
+    return (
+      report.unpackError === undefined &&
+      refusals.length > 0 &&
+      refusals.every((refusal) => this.passing?.(refusal) ?? false)
+    );
   }
 
   /** Aborts an upload that will not commit and deletes what it stored (the reaper retries what fails). */
