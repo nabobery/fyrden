@@ -716,7 +716,6 @@ export class RebaseSagas {
     return this.#later(row, 0);
   }
 
-  /** Forgets the saga's settled final push (`failures` more failures), under the job's claim. */
   #detach(job: Job, row: SagaRow, upload: StoredUpload, failures: 0 | 1): void {
     const { storage } = this.git.context;
     storage.transactionSync(() => {

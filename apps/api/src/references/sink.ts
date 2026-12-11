@@ -123,6 +123,7 @@ export const referenceSink: EffectSink = {
             tokenId: payload.tokenId,
             actChain: payload.actChain,
           });
-    if (outcome === "retry") throw new Error(`repository ${payload.repoId} is being transferred`);
+    if (outcome === "retry")
+      throw new Error(`repository ${payload.repoId} takes no change for now; tried again later`);
   },
 };
