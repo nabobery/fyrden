@@ -7,6 +7,7 @@ import { reauthorizeByToken } from "../../git/push/reauthorize-token.js";
 import { PUSH_BUSY, PUSH_CANCELLED, PUSH_EXPIRED } from "../../git/push/repo-push.js";
 import { type Browsed, type BrowseFailure, fail } from "./browse.js";
 import { d1Room } from "./directory-budget.js";
+import { REPO_EXPORTING } from "./export-holds.js";
 import type { FeedActor } from "./feed.js";
 import {
   exportRefused,
@@ -194,6 +195,8 @@ const ABANDONED = fail(
   "too_expensive",
   "The rebase took too long to make here; rebase locally and push.",
 );
+/** A saga that ran out of time while an export's fence stood: a later request starts again. */
+export const EXPORTING = fail(409, "repo_exporting", REPO_EXPORTING);
 const BROKEN = fail(
   422,
   "rebase_failed",
@@ -374,8 +377,9 @@ export class RebaseSagas {
 
   async #slice(job: Job, row: SagaRow, mode: "request" | "alarm"): Promise<SliceResult> {
     const number = row.pr_number;
+    // Out of time while an export's fence stands: the fence passes, so the merge may be asked again.
     if (this.git.context.now() - row.started_at > this.policy.maxAgeMs)
-      return this.#fail(job, row, ABANDONED);
+      return this.#fail(job, row, this.deps.exportFenced() ? EXPORTING : ABANDONED);
     const pull = JSON.parse(row.pull_json) as PullRecord;
     if (!this.deps.pulls.mergeFence(number, pull)) return this.#fail(job, row, CHANGED);
     const baseTip = this.deps.pulls.branchTip(row.base_ref.slice("refs/heads/".length));
