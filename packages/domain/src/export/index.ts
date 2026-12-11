@@ -80,6 +80,7 @@ export {
   planBundleRefs,
   SYNTHETIC_PREFIX_BASE,
 } from "./refs.js";
+export { estimateRowsWritten, type RowCounts as ExportRowCounts } from "./rows.js";
 export {
   ENTITY_LINE_SCHEMAS as EXPORT_LINE_SCHEMAS,
   type EntityLine as ExportLine,
