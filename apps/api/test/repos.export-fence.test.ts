@@ -11,7 +11,7 @@ import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { oidToHex } from "@fyrden/git-core";
 import { uniqueId } from "@fyrden/testing";
-import { beforeEach, describe, expect, inject, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, inject, it, vi } from "vitest";
 import type { RepoDO } from "../src/do/RepoDO.js";
 import { EXPORT_HOLD_POLICY } from "../src/do/repo/export-holds.js";
 import { allocateEpoch } from "../src/events/epochs.js";
@@ -19,6 +19,7 @@ import { advanceDeletion, markDeletions } from "../src/repos/deletion.js";
 import { renameRepo } from "../src/repos/directory.js";
 import {
   beginRepoExport,
+  exportHooks,
   releaseRepoExport,
   renewRepoExport,
   sealRepoExport,
@@ -206,6 +207,25 @@ async function names() {
   );
   return { directory: directory?.name, redirects: redirects?.n, object };
 }
+
+let objectClock: (() => number) | undefined;
+
+/** Sets the repository object's clock apart from the Worker's (which `clockAt` moves). */
+const objectClockAt = (at: number) =>
+  inRepo(r.stub, (repo: RepoDO) => {
+    const context = repo.git.context as { now: () => number };
+    objectClock ??= context.now;
+    context.now = () => at;
+  });
+
+afterEach(async () => {
+  const original = objectClock;
+  if (!original) return;
+  objectClock = undefined;
+  await inRepo(r.stub, (repo: RepoDO) => {
+    (repo.git.context as { now: () => number }).now = original;
+  });
+});
 
 /** The template flag and expiry the directory holds. */
 const directorySettings = () =>
@@ -524,9 +544,9 @@ describe("settings under the fence", () => {
   it("refuses a rename that reaches the directory once an export began, and takes it with the same key after", async () => {
     const before = await names();
     const id = exportId();
-    updateHooks.beforeDirectory = async (write) => {
+    updateHooks.beforeWrite = async (write) => {
       if (write !== "rename") return;
-      delete updateHooks.beforeDirectory;
+      delete updateHooks.beforeWrite;
       await begun(id);
     };
     const name = uniqueId("renamed");
@@ -535,7 +555,7 @@ describe("settings under the fence", () => {
       const first = await json(withKey("PATCH", r.path, owner.token, key, { name }));
       expect(refused(first)).toEqual(EXPORTING);
     } finally {
-      delete updateHooks.beforeDirectory;
+      delete updateHooks.beforeWrite;
     }
     expect(await names()).toEqual(before);
     await release(id);
@@ -551,9 +571,9 @@ describe("settings under the fence", () => {
   it("refuses a template and expiry change that reaches the directory once an export began, and takes it with the same key after", async () => {
     const before = await directorySettings();
     const id = exportId();
-    updateHooks.beforeDirectory = async (write) => {
+    updateHooks.beforeWrite = async (write) => {
       if (write !== "settings") return;
-      delete updateHooks.beforeDirectory;
+      delete updateHooks.beforeWrite;
       await begun(id);
     };
     const change = { is_template: true, expires_at: Date.now() + 30 * 24 * 60 * MINUTE };
@@ -562,7 +582,7 @@ describe("settings under the fence", () => {
       const first = await json(withKey("PATCH", r.path, owner.token, key, change));
       expect(refused(first)).toEqual(EXPORTING);
     } finally {
-      delete updateHooks.beforeDirectory;
+      delete updateHooks.beforeWrite;
     }
     expect(await directorySettings()).toEqual(before);
     await release(id);
@@ -625,6 +645,33 @@ describe("settings under the fence", () => {
     expect(await names()).toMatchObject({ directory: name, object: name });
   });
 
+  it("converges on the same request after an export began between its rename and the rest", async () => {
+    const id = exportId();
+    updateHooks.beforeWrite = async (write) => {
+      if (write !== "repository") return;
+      delete updateHooks.beforeWrite;
+      await begun(id);
+    };
+    const name = uniqueId("renamed");
+    const key = crypto.randomUUID();
+    const change = { name, description: "described" };
+    try {
+      const first = await json(withKey("PATCH", r.path, owner.token, key, change));
+      expect(refused(first)).toEqual(EXPORTING);
+    } finally {
+      delete updateHooks.beforeWrite;
+    }
+    // The rename landed before the export's marker, and the export's begin recorded it.
+    expect(await names()).toMatchObject({ directory: name, object: name });
+    await release(id);
+    const again = await json<{ name: string; description: string | null }>(
+      withKey("PATCH", r.path, owner.token, key, change),
+    );
+    expect(again.status).toBe(200);
+    expect(again.body).toMatchObject({ name, description: "described" });
+    expect(await names()).toMatchObject({ directory: name, object: name });
+  });
+
   it("clears the directory's marker once a deletion's start cancels the export", async () => {
     const id = exportId();
     await begun(id);
@@ -652,9 +699,180 @@ describe("settings under the fence", () => {
     expect(await marker()).toEqual({ export_id: null, export_fenced_until: null });
     // Kept refused: a later begin of the same export raises no fence.
     expect(await beginExport(refusedBegin)).toMatchObject({
-      ok: true,
+      ok: false,
+      code: "cancelled",
       hold: { state: "cancelled" },
     });
+    expect(await marker()).toEqual({ export_id: null, export_fenced_until: null });
+  });
+});
+
+describe("the directory's marker at the clocks' edge", () => {
+  // The Worker's clock reaches the bound while the repository object's, behind it, still fences.
+  async function atEdge() {
+    stopClockAt(Date.now());
+    const id = exportId();
+    const hold = await begun(id);
+    clockAt(hold.fencedUntil);
+    await objectClockAt(hold.fencedUntil - 10_000);
+    return { id, hold };
+  }
+  const rename = (name = uniqueId("edge")) => json(api("PATCH", r.path, owner.token, { name }));
+  /**
+   * A rename the directory takes past the lapsed marker. The object, still
+   * fencing by its own clock, records it only once its fence ends (409 until
+   * then), as for any update that raced an export.
+   */
+  async function renamedInDirectory() {
+    const name = uniqueId("edge");
+    await rename(name);
+    expect((await names()).directory).toBe(name);
+  }
+  const NO_MARKER = { export_id: null, export_fenced_until: null };
+
+  it("lands a rename that takes the lapse, and refuses the seal after it", async () => {
+    const { id } = await atEdge();
+    await renamedInDirectory();
+    expect(await marker()).toEqual(NO_MARKER);
+    expect(await seal(id)).toMatchObject({ ok: false, code: "lapsed" });
+    expect(await r.stub.exportHold({ exportId: id })).toMatchObject({ state: "fenced" });
+  });
+
+  it("refuses a rename once the seal pinned the marker", async () => {
+    const { id } = await atEdge();
+    const before = await names();
+    let during: Awaited<ReturnType<typeof rename>> | undefined;
+    exportHooks.afterPin = async () => {
+      delete exportHooks.afterPin;
+      during = await rename();
+    };
+    try {
+      expect(await seal(id)).toMatchObject({ ok: true, hold: { state: "sealed" } });
+    } finally {
+      delete exportHooks.afterPin;
+    }
+    expect(during && refused(during)).toEqual(EXPORTING);
+    expect(await names()).toEqual(before);
+    expect(await marker()).toEqual(NO_MARKER);
+  });
+
+  it("bounds the pin of a seal that never finished", async () => {
+    const { id, hold } = await atEdge();
+    exportHooks.afterPin = async () => {
+      delete exportHooks.afterPin;
+      throw new Error("the seal stopped");
+    };
+    try {
+      await expect(seal(id)).rejects.toThrow("the seal stopped");
+    } finally {
+      delete exportHooks.afterPin;
+    }
+    const pinned = hold.createdAt + 2 * EXPORT_HOLD_POLICY.fenceLifetimeMs;
+    expect(await marker()).toEqual({ export_id: id, export_fenced_until: pinned });
+    clockAt(pinned - 1);
+    expect(refused(await rename())).toEqual(EXPORTING);
+    clockAt(pinned);
+    await renamedInDirectory();
+    expect(await marker()).toEqual(NO_MARKER);
+  });
+
+  it("seals on a retry after a seal that stopped past its pin", async () => {
+    const { id } = await atEdge();
+    exportHooks.afterPin = async () => {
+      delete exportHooks.afterPin;
+      throw new Error("the seal stopped");
+    };
+    try {
+      await expect(seal(id)).rejects.toThrow("the seal stopped");
+    } finally {
+      delete exportHooks.afterPin;
+    }
+    expect(await seal(id)).toMatchObject({ ok: true, hold: { state: "sealed" } });
+    expect(await marker()).toEqual(NO_MARKER);
+  });
+
+  it("refuses a renewal once a rename took the lapse, extending nothing", async () => {
+    const { id, hold } = await atEdge();
+    await renamedInDirectory();
+    expect(await renew({ exportId: id, fenceMs: MINUTE })).toMatchObject({
+      ok: false,
+      code: "lapsed",
+    });
+    expect(await r.stub.exportHold({ exportId: id })).toMatchObject({
+      state: "fenced",
+      fencedUntil: hold.fencedUntil,
+    });
+    expect(await marker()).toEqual(NO_MARKER);
+  });
+
+  it("clears the pinned marker when the object refuses the seal", async () => {
+    const { id, hold } = await atEdge();
+    exportHooks.afterPin = async () => {
+      delete exportHooks.afterPin;
+      await objectClockAt(hold.fencedUntil);
+    };
+    try {
+      expect(await seal(id)).toMatchObject({
+        ok: false,
+        code: "lapsed",
+        hold: { state: "lapsed" },
+      });
+    } finally {
+      delete exportHooks.afterPin;
+    }
+    expect(await marker()).toEqual(NO_MARKER);
+  });
+
+  it("refuses a begin again once a rename took the lapse, and the seal after it", async () => {
+    const { id } = await atEdge();
+    await renamedInDirectory();
+    expect(await beginExport(id)).toMatchObject({
+      ok: false,
+      code: "marker_lapsed",
+      hold: { state: "fenced" },
+    });
+    expect(await marker()).toEqual(NO_MARKER);
+    expect(await seal(id)).toMatchObject({ ok: false, code: "lapsed" });
+  });
+
+  it("refuses a seal and a renewal under a marker another begin armed again", async () => {
+    stopClockAt(Date.now());
+    const id = exportId();
+    const hold = await begun(id);
+    await env.DIRECTORY.prepare("UPDATE repos SET export_token = ? WHERE id = ?")
+      .bind(crypto.randomUUID(), r.id)
+      .run();
+    expect(await seal(id)).toMatchObject({ ok: false, code: "lapsed" });
+    expect(await renew({ exportId: id, fenceMs: MINUTE })).toMatchObject({
+      ok: false,
+      code: "lapsed",
+    });
+    expect(await r.stub.exportHold({ exportId: id })).toMatchObject({
+      state: "fenced",
+      fencedUntil: hold.fencedUntil,
+    });
+    expect(await marker()).toEqual({ export_id: id, export_fenced_until: hold.fencedUntil });
+  });
+
+  it("refuses a begin of an export the repository already knows, by its state", async () => {
+    stopClockAt(Date.now());
+    const sealed = exportId();
+    await begun(sealed);
+    await seal(sealed);
+    const released = exportId();
+    await begun(released);
+    await release(released);
+    const lapsed = exportId();
+    const hold = await begun(lapsed);
+    clockAt(hold.fencedUntil);
+    for (const [id, state] of [
+      [sealed, "sealed"],
+      [released, "released"],
+      [lapsed, "lapsed"],
+    ] as const) {
+      expect(await beginExport(id)).toMatchObject({ ok: false, code: state, hold: { state } });
+      expect(await marker()).toEqual(NO_MARKER);
+    }
   });
 });
 

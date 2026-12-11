@@ -577,6 +577,15 @@ export const NOT_TRANSFERRING = `NOT EXISTS (SELECT 1 FROM repo_transfers
  */
 export const notExporting = (n: number) => `(export_id IS NULL OR export_fenced_until <= ?${n})`;
 
+/**
+ * Bound to the repository's id as ?1 and the caller's clock as ?2: clears
+ * an export's marker whose bound has passed, in the batch of the change
+ * that lands past it, so that export can no longer be sealed or renewed.
+ */
+export const CLEAR_LAPSED_EXPORT = `UPDATE repos
+  SET export_id = NULL, export_token = NULL, export_fenced_until = NULL
+  WHERE id = ?1 AND export_id IS NOT NULL AND export_fenced_until <= ?2`;
+
 /** Bound to the repository's id as ?1 and the caller's clock as ?2: whether an export holds it. */
 export const EXPORTING = `SELECT EXISTS (SELECT 1 FROM repos
   WHERE id = ?1 AND NOT ${notExporting(2)}) AS exporting`;
@@ -614,7 +623,7 @@ export async function renameRepo(
 > {
   const db = env.DIRECTORY;
   const now = clock();
-  options.metrics?.count("d1.query", { db: "directory", op: "repo_rename" }, 8);
+  options.metrics?.count("d1.query", { db: "directory", op: "repo_rename" }, 9);
   // Only while it belongs to the owner the caller was authorized for (parameter `?n`) and no
   // export holds it (the caller's clock as `?t`).
   const active = (n: number, t: number) =>
@@ -680,6 +689,7 @@ export async function renameRepo(
           "UPDATE ci_dispatch SET tasks_version = tasks_version + 1 WHERE account_id = ? AND changes() > 0",
         )
         .bind(repo.ownerId),
+      db.prepare(CLEAR_LAPSED_EXPORT).bind(repo.id, now),
       db.prepare(EXPORTING).bind(repo.id, now),
     ]);
   } catch (error) {
@@ -688,7 +698,7 @@ export async function renameRepo(
     throw error;
   }
   if (results[0]?.results[0]?.transferring) return "transferring";
-  if (results[7]?.results[0]?.exporting) return "exporting";
+  if (results[8]?.results[0]?.exporting) return "exporting";
   const previous = results[3]?.results[0]?.old_name ?? repo.name;
   for (const forgotten of [previous, repo.name, name, options.alias ?? name])
     forgetResolved(repo.ownerHandle, forgotten);
@@ -902,8 +912,8 @@ export async function updateDirectorySettings(
   const nextExpiry = `CASE WHEN ?3 THEN ?4 ELSE expires_at END`;
   // ?8: the owner the caller was authorized for; ?5: the caller's clock, for the export marker.
   const active = `state = 'active' AND ${NOT_TRANSFERRING} AND owner_id = ?8 AND ${notExporting(5)}`;
-  options.metrics?.count("d1.query", { db: "directory", op: "repo_settings" }, 4);
-  const [pending, , updated, exporting] = await db.batch<{
+  options.metrics?.count("d1.query", { db: "directory", op: "repo_settings" }, 5);
+  const [pending, , updated, , exporting] = await db.batch<{
     is_template: number;
     expires_at: number | null;
     transferring: number;
@@ -937,6 +947,7 @@ export async function updateDirectorySettings(
          WHERE id = ?1 AND ${active} RETURNING is_template, expires_at`,
       )
       .bind(repo.id, template, expiry, change.expiresAt ?? null, now, null, null, repo.ownerId),
+    db.prepare(CLEAR_LAPSED_EXPORT).bind(repo.id, now),
     db.prepare(EXPORTING).bind(repo.id, now),
   ]);
   if (pending?.results[0]?.transferring) return "transferring";

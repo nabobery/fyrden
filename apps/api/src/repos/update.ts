@@ -21,9 +21,9 @@ const transferring = () =>
     "The repository is being transferred; its settings change once it lands.",
   );
 
-/** Hooks into an update, before each of its directory writes. For tests. */
+/** Hooks into an update, before each of its writes. For tests. */
 export const updateHooks: {
-  beforeDirectory?: (write: "rename" | "settings") => Promise<void>;
+  beforeWrite?: (write: "rename" | "repository" | "settings") => Promise<void>;
 } = {};
 
 /**
@@ -63,7 +63,7 @@ export async function updateRepoOperation(
       metrics.count("do.request", { class: "RepoDO", method: "hasBranch" });
       if (!(await stub.hasBranch(input.default_branch))) throw branchNotFound(input.default_branch);
     }
-    await updateHooks.beforeDirectory?.("rename");
+    await updateHooks.beforeWrite?.("rename");
     const renamed = await renameRepo(env, entry, input.name, {
       actorId: auth.principalId,
       act: auth.act,
@@ -87,6 +87,7 @@ export async function updateRepoOperation(
       );
     name = renamed;
   }
+  await updateHooks.beforeWrite?.("repository");
   metrics.count("do.request", { class: "RepoDO", method: "updateSettings" });
   const result = await stub.updateSettings({
     name,
@@ -116,7 +117,7 @@ export async function updateRepoOperation(
     expiresAt: entry.expiresAt,
   };
   if (input.is_template !== undefined || expiresAt !== undefined) {
-    await updateHooks.beforeDirectory?.("settings");
+    await updateHooks.beforeWrite?.("settings");
     const updated = await updateDirectorySettings(
       env,
       { ...entry, name: name.value },

@@ -14,12 +14,18 @@ import { NOT_TRANSFERRING, notExporting } from "./directory.js";
 
 /*
  * An export's hold on a repository spans the directory and the repository
- * object. The directory's marker (`repos.export_id`, `export_fenced_until`)
- * holds the settings the directory owns: a rename or settings change lands
- * only while no marker stands. The object's fence holds the rest. The marker
- * is written before the fence rises or is extended, to the bound the fence
- * then takes, and cleared after the fence ends, so it never ends before the
- * fence. Every begin, renewal, seal and release goes through here.
+ * object. The directory's marker (`repos.export_id`, `export_token`,
+ * `export_fenced_until`) holds the settings the directory owns; the
+ * object's fence holds the rest. Only the directory decides whether the
+ * marker has lapsed: a rename or settings change lands only while no marker
+ * stands, and one that lands past a lapsed marker clears it in its batch.
+ * The object keeps the token of the marker its fence rose under, and a
+ * renewal or seal holds only while that marker is still the directory's,
+ * so no export is sealed or renewed after a directory change took its lapse,
+ * whatever the two clocks say. A seal pins the marker first, so no change
+ * lands between the pin and the object's seal. The marker is written before
+ * the fence rises or is extended and cleared after the fence ends. Every
+ * begin, renewal, seal and release goes through here.
  */
 
 /** The settings the directory owns, as they were when the export's marker was set. */
@@ -35,14 +41,24 @@ export type BeginRepoExportAnswer =
   | Exclude<BeginExportAnswer, { ok: true }>
   | { ok: false; code: "repo_not_found" };
 
+/** Hooks into a seal, after its pin. For tests. */
+export const exportHooks: { afterPin?: () => Promise<void> } = {};
+
+/**
+ * How long a seal's pin holds the marker past the export's begin: past any
+ * fence the export can have (`fenceLifetimeMs`), by as much again, so a
+ * seal that stopped after its pin lets the directory go at that bound.
+ */
+const pinnedUntil = (hold: ExportHold) => hold.createdAt + 2 * EXPORT_HOLD_POLICY.fenceLifetimeMs;
+
 /**
  * Begins export `exportId` of repository `repoId`: sets the directory's
  * marker (refused while another export's stands, a transfer moves the
  * repository or it is not active), then raises the object's fence to the
- * marker's bound, the object recording the directory's name first. The
- * marker is cleared again when the object refuses (it keeps the export
- * cancelled, so no later begin of it raises a fence) or answers a hold that
- * no longer fences (the same export, sealed or released before).
+ * marker's bound under the marker's token, the object recording the
+ * directory's name first. The marker is cleared again when the object
+ * refuses: an export it already knows answers its state, and one it
+ * refuses now it keeps cancelled, so no later begin of it raises a fence.
  */
 export async function beginRepoExport(
   env: Env,
@@ -64,7 +80,8 @@ export async function beginRepoExport(
     active: number;
     transferring: number;
     export_id: string | null;
-    export_fenced_until: number | null;
+    export_token: string;
+    export_fenced_until: number;
     name: string;
     name_gen: number;
     is_template: number;
@@ -77,17 +94,20 @@ export async function beginRepoExport(
          FROM repos WHERE id = ?1`,
       )
       .bind(repoId),
-    // The same export again keeps its standing bound: its fence may already have taken it.
+    // The same export's standing marker is kept as it is: its fence may already stand under it.
     db
       .prepare(
-        `UPDATE repos SET export_id = ?2,
+        `UPDATE repos SET
+           export_token = CASE WHEN export_id = ?2 AND export_fenced_until > ?3
+             THEN export_token ELSE ?5 END,
            export_fenced_until = CASE WHEN export_id = ?2 AND export_fenced_until > ?3
-             THEN export_fenced_until ELSE ?4 END
+             THEN export_fenced_until ELSE ?4 END,
+           export_id = ?2
          WHERE id = ?1 AND state = 'active' AND ${NOT_TRANSFERRING}
            AND (export_id = ?2 OR ${notExporting(3)})
-         RETURNING name, name_gen, is_template, expires_at, export_fenced_until`,
+         RETURNING name, name_gen, is_template, expires_at, export_token, export_fenced_until`,
       )
-      .bind(repoId, input.exportId, now, fencedUntil),
+      .bind(repoId, input.exportId, now, fencedUntil, crypto.randomUUID()),
   ]);
   const row = marked?.results[0];
   if (!row) {
@@ -101,28 +121,34 @@ export async function beginRepoExport(
       fencedUntil: found.export_fenced_until ?? now,
     };
   }
-  const directory: DirectorySettings = {
-    name: row.name,
-    nameGen: row.name_gen,
-    isTemplate: row.is_template === 1,
-    expiresAt: row.expires_at,
-  };
   metrics?.count("do.request", { class: "RepoDO", method: "beginExport" });
   const begun = await env.REPO.getByName(repoId).beginExport({
     exportId: input.exportId,
-    fencedUntil: row.export_fenced_until ?? fencedUntil,
+    fencedUntil: row.export_fenced_until,
     assetHoldMs: input.assetHoldMs,
+    directoryToken: row.export_token,
     name: { value: row.name, gen: row.name_gen },
   });
-  if (!begun.ok) await clearMarker(env, repoId, input.exportId, metrics);
-  else await settled(env, repoId, input.exportId, begun.hold, metrics);
-  return begun.ok ? { ...begun, directory } : begun;
+  if (!begun.ok) {
+    await clearMarker(env, repoId, input.exportId, row.export_token, metrics);
+    return begun;
+  }
+  return {
+    ...begun,
+    directory: {
+      name: row.name,
+      nameGen: row.name_gen,
+      isTemplate: row.is_template === 1,
+      expiresAt: row.expires_at,
+    },
+  };
 }
 
 /**
- * Renews export `exportId`: a fence by `fenceMs` (to the same bound on the
- * marker first, which must still stand), an asset hold by `assetHoldMs`.
- * The marker is cleared once the export no longer fences.
+ * Renews export `exportId`: a fence by `fenceMs`, extending the export's
+ * own marker first (refused, extending nothing, once a directory change
+ * took its lapse), an asset hold by `assetHoldMs`. The marker is cleared
+ * once the export no longer fences.
  */
 export async function renewRepoExport(
   env: Env,
@@ -142,24 +168,22 @@ export async function renewRepoExport(
     metrics?.count("do.request", { class: "RepoDO", method: "exportHold" });
     const hold = await stub.exportHold({ exportId: input.exportId });
     if (!hold) return { ok: false, code: "not_found" };
-    const now = clock();
     fencedUntil = Math.max(
       hold.fencedUntil,
       Math.min(
-        now + Math.min(input.fenceMs, EXPORT_HOLD_POLICY.fenceMaxMs),
+        clock() + Math.min(input.fenceMs, EXPORT_HOLD_POLICY.fenceMaxMs),
         hold.createdAt + EXPORT_HOLD_POLICY.fenceLifetimeMs,
       ),
     );
     metrics?.count("d1.query", { db: "directory", op: "repo_export_renew" });
     const extended = await env.DIRECTORY.prepare(
-      `UPDATE repos SET export_fenced_until = max(export_fenced_until, ?3)
-       WHERE id = ?1 AND export_id = ?2 AND NOT ${notExporting(4)} RETURNING 1 AS extended`,
+      `UPDATE repos SET export_fenced_until = max(export_fenced_until, ?4)
+       WHERE id = ?1 AND export_id = ?2 AND export_token = ?3 RETURNING 1 AS extended`,
     )
-      .bind(repoId, input.exportId, fencedUntil, now)
+      .bind(repoId, input.exportId, hold.directoryToken, fencedUntil)
       .first<{ extended: number }>();
     if (!extended) {
-      // The marker lapsed with the fence, or the export no longer fences.
-      await clearMarker(env, repoId, input.exportId, metrics);
+      await settled(env, repoId, hold, metrics);
       return { ok: false, code: notFencing(hold), hold };
     }
   }
@@ -169,20 +193,40 @@ export async function renewRepoExport(
     ...(fencedUntil !== undefined && { fencedUntil }),
     ...(input.assetHoldMs !== undefined && { assetHoldMs: input.assetHoldMs }),
   });
-  await settled(env, repoId, input.exportId, "hold" in renewed ? renewed.hold : undefined, metrics);
+  if ("hold" in renewed) await settled(env, repoId, renewed.hold, metrics);
   return renewed;
 }
 
-/** Seals export `exportId` (see `RepoDO.sealExport`), then clears its marker. */
+/**
+ * Seals export `exportId`: pins its marker in the directory, so no change
+ * lands until the object's seal, then seals the object (see
+ * `RepoDO.sealExport`), then clears the marker. Refused as `lapsed`, with
+ * nothing sealed, once a directory change took the marker's lapse.
+ */
 export async function sealRepoExport(
   env: Env,
   repoId: string,
   exportId: string,
   metrics?: Metrics,
 ): Promise<SealExportAnswer> {
+  const stub = env.REPO.getByName(repoId);
+  metrics?.count("do.request", { class: "RepoDO", method: "exportHold" });
+  const hold = await stub.exportHold({ exportId });
+  if (!hold) return { ok: false, code: "not_found" };
+  if (hold.state === "fenced") {
+    metrics?.count("d1.query", { db: "directory", op: "repo_export_pin" });
+    const pinned = await env.DIRECTORY.prepare(
+      `UPDATE repos SET export_fenced_until = max(export_fenced_until, ?4)
+       WHERE id = ?1 AND export_id = ?2 AND export_token = ?3 RETURNING 1 AS pinned`,
+    )
+      .bind(repoId, exportId, hold.directoryToken, pinnedUntil(hold))
+      .first<{ pinned: number }>();
+    if (!pinned) return { ok: false, code: "lapsed", hold };
+    await exportHooks.afterPin?.();
+  }
   metrics?.count("do.request", { class: "RepoDO", method: "sealExport" });
-  const sealed = await env.REPO.getByName(repoId).sealExport({ exportId });
-  await settled(env, repoId, exportId, "hold" in sealed ? sealed.hold : undefined, metrics);
+  const sealed = await stub.sealExport({ exportId });
+  if ("hold" in sealed) await settled(env, repoId, sealed.hold, metrics);
   return sealed;
 }
 
@@ -195,7 +239,7 @@ export async function releaseRepoExport(
 ): Promise<ReleaseExportAnswer> {
   metrics?.count("do.request", { class: "RepoDO", method: "releaseExport" });
   const released = await env.REPO.getByName(repoId).releaseExport({ exportId });
-  await settled(env, repoId, exportId, "hold" in released ? released.hold : undefined, metrics);
+  if (released.ok) await settled(env, repoId, released.hold, metrics);
   return released;
 }
 
@@ -207,7 +251,7 @@ export async function clearExportMarkers(
 ): Promise<void> {
   metrics?.count("d1.query", { db: "directory", op: "repo_export_clear" });
   await env.DIRECTORY.prepare(
-    `UPDATE repos SET export_id = NULL, export_fenced_until = NULL
+    `UPDATE repos SET export_id = NULL, export_token = NULL, export_fenced_until = NULL
      WHERE id = ?1 AND export_id IS NOT NULL`,
   )
     .bind(repoId)
@@ -217,35 +261,35 @@ export async function clearExportMarkers(
 /**
  * Clears the export's marker once its `hold` no longer fences: sealed,
  * released, cancelled and lapsed are final, so no later call raises its
- * fence again. An answer with no hold (no such export) leaves the marker:
- * a begin of the export may be on its way to the repository object.
+ * fence again.
  */
 async function settled(
   env: Env,
   repoId: string,
-  exportId: string,
-  hold: ExportHold | undefined,
+  hold: ExportHold,
   metrics?: Metrics,
 ): Promise<void> {
-  if (hold && hold.state !== "fenced") await clearMarker(env, repoId, exportId, metrics);
+  if (hold.state !== "fenced" && hold.directoryToken !== null)
+    await clearMarker(env, repoId, hold.exportId, hold.directoryToken, metrics);
 }
 
 async function clearMarker(
   env: Env,
   repoId: string,
   exportId: string,
+  token: string,
   metrics?: Metrics,
 ): Promise<void> {
   metrics?.count("d1.query", { db: "directory", op: "repo_export_clear" });
   await env.DIRECTORY.prepare(
-    `UPDATE repos SET export_id = NULL, export_fenced_until = NULL
-     WHERE id = ?1 AND export_id = ?2`,
+    `UPDATE repos SET export_id = NULL, export_token = NULL, export_fenced_until = NULL
+     WHERE id = ?1 AND export_id = ?2 AND export_token = ?3`,
   )
-    .bind(repoId, exportId)
+    .bind(repoId, exportId, token)
     .run();
 }
 
-/** A renewal's refusal of a fence the marker no longer holds, in `RepoExportHolds.renew`'s order. */
+/** A renewal's refusal of a fence its marker no longer holds, in `RepoExportHolds.renew`'s order. */
 const notFencing = (hold: ExportHold): "sealed" | "released" | "cancelled" | "lapsed" =>
   hold.cancelledAt !== null
     ? "cancelled"
