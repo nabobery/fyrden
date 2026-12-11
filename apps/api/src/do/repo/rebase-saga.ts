@@ -7,9 +7,9 @@ import { reauthorizeByToken } from "../../git/push/reauthorize-token.js";
 import { PUSH_BUSY, PUSH_CANCELLED, PUSH_EXPIRED } from "../../git/push/repo-push.js";
 import { type Browsed, type BrowseFailure, fail } from "./browse.js";
 import { d1Room } from "./directory-budget.js";
-import { REPO_EXPORTING } from "./export-holds.js";
 import type { FeedActor } from "./feed.js";
 import {
+  exportRefused,
   FILE_WRITE_POLICY,
   type FileWriteDeps,
   packOf,
@@ -164,9 +164,6 @@ type SagaRow = {
   started_at: number;
   updated_at: number;
 };
-
-const exportRefused = (report: PushReportSummary): boolean =>
-  !report.ok && report.refs.some((r) => r.reason === REPO_EXPORTING);
 
 /** A refusal as a saga records it. */
 const asFailure = (refusal: Browsed<never>): BrowseFailure =>
