@@ -129,7 +129,6 @@ export class RepoImports {
       /** The default branch the import sets as it commits. */
       head: string | undefined,
     ) => Promise<string | undefined>,
-    /** Whether an export's fence stands: the import's commit waits for it to end. */
     private readonly exportFenced: () => boolean,
   ) {}
 
