@@ -1054,6 +1054,34 @@ describe("what a request job is fenced by", () => {
     expect(await reasons()).toEqual([`${alice.principalId}:${OWNERS | MANUAL}`]);
   });
 
+  it("waits, applying nothing, while an export's fence starts as the owners are read", async () => {
+    await pullChanging({ "src/a.ts": "b\n" }, { settle: false });
+    const exportId = uniqueId("exp");
+    await inRepo(stub(), (r: RepoDO) => {
+      r.codeOwnerRequestHooks = {
+        beforeApply: async () => {
+          r.codeOwnerRequestHooks = {};
+          const begun = await r.beginExport({ exportId, fenceMs: 60_000, assetHoldMs: 60_000 });
+          if (!begun.ok) throw new Error(JSON.stringify(begun));
+        },
+      };
+    });
+    const from = await seq();
+    await runJobs();
+    expect(asks(await events(from))).toEqual([]);
+    expect(await requested()).toEqual({ users: [], teams: [] });
+    const queued = await inRepo(
+      stub(),
+      (r: RepoDO) =>
+        r.git.context.storage.sql.exec("SELECT pr_number FROM code_owner_request_jobs").toArray()
+          .length,
+    );
+    expect(queued).toBe(1);
+    await stub().releaseExport({ exportId });
+    await runJobs();
+    expect(asks(await events(from))).toEqual([`${alice.principalId} by ${owner.principalId}`]);
+  });
+
   it("applies nothing for a head moved while the owners are read", async () => {
     await pullChanging({ "src/a.ts": "b\n" }, { settle: false });
     let moved = false;

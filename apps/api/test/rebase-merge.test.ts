@@ -401,6 +401,40 @@ describe("rebase merges", () => {
       expect((await commitAt("main")).sha).toBe(merged.body.sha);
     });
 
+  it("waits out an export's fence that started before its commit, then merges", async () => {
+    await commitOn("feature", [{ path: "c.txt", content: "c\n" }], "Add c");
+    await open();
+    const tip = await commitOn("main", [{ path: "b.txt", content: "BEE\n" }], "Shout bee");
+    const exportId = uniqueId("exp");
+    await inRepo(stub(), (r: RepoDO) => {
+      r.rebaseHooks = {
+        beforeFinalize: async () => {
+          r.rebaseHooks = {};
+          const begun = await r.beginExport({ exportId, fenceMs: 60_000, assetHoldMs: 60_000 });
+          if (!begun.ok) throw new Error(JSON.stringify(begun));
+        },
+      };
+    });
+    const first = await rebase();
+    expect(first.body).toMatchObject({ code: "merge_in_progress" });
+    for (let i = 0; i < 4; i++)
+      await inRepo(stub(), async (r: RepoDO) => {
+        r.git.context.storage.sql.exec(
+          "UPDATE jobs SET next_run_at = ? WHERE state = 'queued'",
+          r.git.context.now(),
+        );
+        await r.alarm();
+      });
+    expect(await saga()).toMatchObject({ state: "running" });
+    expect((await commitAt("main")).sha).toBe(tip);
+    await stub().releaseExport({ exportId });
+    await drive();
+    expect(await saga()).toMatchObject({ state: "done", kept: 0 });
+    const merged = await rebase();
+    expect(merged.status).toBe(200);
+    expect((await commitAt("main")).sha).toBe(merged.body.sha);
+  });
+
   it("leaves its push to the runner that took the job over during its commit", async () => {
     await commitOn("feature", [{ path: "c.txt", content: "c\n" }], "Add c");
     await open();

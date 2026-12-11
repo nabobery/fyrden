@@ -7,6 +7,7 @@ import { reauthorizeByToken } from "../../git/push/reauthorize-token.js";
 import { PUSH_BUSY, PUSH_CANCELLED, PUSH_EXPIRED } from "../../git/push/repo-push.js";
 import { type Browsed, type BrowseFailure, fail } from "./browse.js";
 import { d1Room } from "./directory-budget.js";
+import { REPO_EXPORTING } from "./export-holds.js";
 import type { FeedActor } from "./feed.js";
 import {
   FILE_WRITE_POLICY,
@@ -81,6 +82,8 @@ export interface RebaseDeps {
   ) => { readonly queries: number; readonly codeOwners: string };
   /** After a commit: what the object does after any commit it makes (outbox, audit). */
   readonly committed: () => void;
+  /** Whether an export's fence stands: the saga's commit waits for it to end. */
+  readonly exportFenced: () => boolean;
   readonly policy: () => RebasePolicy;
   /** `actor` as activity feeds see the merge it makes, and the merge's commit made with it. */
   readonly feedActor: (actor: Pick<RefActor, "principal" | "grantId">) => Promise<FeedActor>;
@@ -161,6 +164,9 @@ type SagaRow = {
   started_at: number;
   updated_at: number;
 };
+
+const exportRefused = (report: PushReportSummary): boolean =>
+  !report.ok && report.refs.some((r) => r.reason === REPO_EXPORTING);
 
 /** A refusal as a saga records it. */
 const asFailure = (refusal: Browsed<never>): BrowseFailure =>
@@ -383,6 +389,7 @@ export class RebaseSagas {
     // The key changed: nothing was published, so the saga starts again under the new one.
     if (keyId !== row.key_id) return this.#restart(job, row, keyId);
     if (row.next < row.commits.byteLength / 20) return this.#replay(job, row, writeDeps, mode);
+    if (this.deps.exportFenced()) return this.#later(row, this.policy.retryMs);
     return this.#finish(job, row, writeDeps, mode);
   }
 
@@ -630,6 +637,7 @@ export class RebaseSagas {
     if ([PUSH_CANCELLED, PUSH_EXPIRED, PUSH_BUSY].some((m) => report.error.includes(m)))
       return this.#pushSettled(job, row, upload, report);
     // Refused at the commit point: the push has settled its upload.
+    if (exportRefused(report)) return this.#pushSettled(job, row, upload, report);
     return this.#fail(job, row, asFailure(mergeRefused(report)), true);
   }
 
@@ -696,20 +704,26 @@ export class RebaseSagas {
     upload: StoredUpload,
     report: PushReportSummary,
   ): Promise<SliceResult> | SliceResult {
+    // Refused by an export's fence: made again once it ends, not counted as a failure.
+    if (exportRefused(report)) {
+      this.#detach(job, row, upload, 0);
+      return this.#later(row, this.policy.retryMs);
+    }
     const refusal = asFailure(mergeRefused(report));
     if (row.failures + 1 >= this.policy.maxFailures) return this.#fail(job, row, refusal, true);
-    this.#detach(job, row, upload);
+    this.#detach(job, row, upload, 1);
     return this.#later(row, 0);
   }
 
-  /** Forgets the saga's settled final push (counted as a failure), under the job's claim. */
-  #detach(job: Job, row: SagaRow, upload: StoredUpload): void {
+  /** Forgets the saga's settled final push (`failures` more failures), under the job's claim. */
+  #detach(job: Job, row: SagaRow, upload: StoredUpload, failures: 0 | 1): void {
     const { storage } = this.git.context;
     storage.transactionSync(() => {
       if (!this.git.jobs.checkpoint(job, this.#cursor(row))) return;
       storage.sql.exec(
-        `UPDATE merge_sagas SET upload_json = NULL, failures = failures + 1, updated_at = ?
+        `UPDATE merge_sagas SET upload_json = NULL, failures = failures + ?, updated_at = ?
          WHERE saga_id = ? AND generation = ? AND state = 'running' AND upload_json = ?`,
+        failures,
         this.git.context.now(),
         row.saga_id,
         row.generation,
