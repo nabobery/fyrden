@@ -1,0 +1,508 @@
+// An organization's export runs as the account's job: each repository is
+// begun under a fresh export id per attempt, captured, validated, bundled,
+// sealed, copied and released; repositories deleted by the cutoff are left
+// out; principals.jsonl, repos.jsonl and finally manifest.json publish the
+// archive. A slice records each step under the job's claim before its
+// effect, so one that lost its claim writes nothing.
+import { runInDurableObject } from "cloudflare:test";
+import { env } from "cloudflare:workers";
+import {
+  ArchiveEntriesCheck,
+  checkBundleRefs,
+  EXPORT_VALIDATION_ORDER,
+  type ExportManifest,
+  type ExportRepoEntry,
+  PrincipalCatalog,
+  parseExportLine,
+  parseExportManifest,
+  RepoArchiveValidator,
+} from "@fyrden/domain";
+import { decodePackHeader, isValidRefname, oidToHex, readBundle } from "@fyrden/git-core";
+import { uniqueId } from "@fyrden/testing";
+import { afterEach, describe, expect, inject, it, vi } from "vitest";
+import type { OrgDO } from "../src/do/OrgDO.js";
+import { type ExportEffect, type ExportStatus, orgExportHooks } from "../src/do/org/export-job.js";
+import type { RepoDO } from "../src/do/RepoDO.js";
+import { advanceDeletion, markDeletions } from "../src/repos/deletion.js";
+import { renameRepo } from "../src/repos/directory.js";
+import { beginRepoExport, exportHooks } from "../src/repos/exports.js";
+import { api, json, user, type Who } from "./helpers/api.js";
+import { scopedToken } from "./helpers/principals.js";
+import { type PushTarget, postPush } from "./helpers/push.js";
+import { pushBody, ZERO } from "./helpers/push-fixtures.js";
+import { bytesOf, draft, objectIds, upload } from "./helpers/release-assets.js";
+import type { ReleaseRepo } from "./helpers/releases.js";
+import { newOrg } from "./helpers/runners.js";
+
+const fx = inject("pushFixtures");
+
+afterEach(() => {
+  delete orgExportHooks.beforeEffect;
+  delete exportHooks.afterMark;
+  vi.useRealTimers();
+});
+
+type OrgStub = DurableObjectStub<OrgDO>;
+type Repo = { id: string; name: string; path: string; stub: DurableObjectStub<RepoDO> };
+
+async function call<T = { number?: number; id?: number }>(
+  who: Who,
+  method: string,
+  route: string,
+  body?: unknown,
+): Promise<T> {
+  const res = await json<T>(api(method, route, who.token, body));
+  expect(res.status, `${method} ${route}: ${JSON.stringify(res.body)}`).toBeLessThan(300);
+  return res.body;
+}
+
+async function orgRepo(owner: Who, login: string): Promise<Repo> {
+  const made = await call<{ id: string; name: string }>(owner, "POST", `/orgs/${login}/repos`, {
+    name: uniqueId("r"),
+  });
+  return {
+    id: made.id,
+    name: made.name,
+    path: `/repos/${login}/${made.name}`,
+    stub: env.REPO.getByName(made.id),
+  };
+}
+
+/**
+ * An organization with two repositories: one with branches, a tag, a pull
+ * request from a fork and a published release holding an asset; one with
+ * a single commit.
+ */
+async function seed() {
+  const owner = await user();
+  const contributor = await user();
+  const org = await newOrg(owner);
+  const rich = await orgRepo(owner, org.login);
+  const plain = await orgRepo(owner, org.login);
+  const target: PushTarget = {
+    repo: { id: rich.id, name: rich.name, stub: rich.stub },
+    owner: {
+      principalId: owner.principalId,
+      token: await scopedToken(owner.principalId, [], "git"),
+    },
+    path: `/${org.login}/${rich.name}.git`,
+  };
+  const push = async (refs: { old: string; new: string; ref: string }[], pack: string) => {
+    const pushed = await postPush(target, pushBody(refs, { pack }));
+    expect(pushed.status).toBe(200);
+  };
+  await push(
+    [
+      { old: ZERO, new: fx.c1, ref: "refs/heads/main" },
+      { old: ZERO, new: fx.c2, ref: "refs/heads/feature" },
+    ],
+    fx.packC2,
+  );
+  await push([{ old: ZERO, new: fx.tag, ref: "refs/tags/v1" }], fx.packTagOnC2);
+  await call(owner, "PUT", `${rich.path}/collaborators/${contributor.handle}`, {
+    permission: "pull",
+  });
+  await call(owner, "POST", `${rich.path}/issues`, { title: "One", body: "First" });
+  await call(contributor, "POST", `${rich.path}/forks`, { name: uniqueId("fork") });
+  const forked = (
+    await call<{ number: number }>(contributor, "POST", `${rich.path}/pulls`, {
+      title: "From a fork",
+      head: `${contributor.handle}:feature`,
+      base: "main",
+    })
+  ).number;
+  const r: ReleaseRepo = { owner, id: rich.id, name: rich.name, path: rich.path, stub: rich.stub };
+  const release = await draft(r, "v1");
+  const asset = bytesOf(1000, 7);
+  const uploaded = await upload(r, release, "build.bin", asset);
+  expect(uploaded.status, JSON.stringify(uploaded.body)).toBeLessThan(300);
+  await call(owner, "PATCH", `${rich.path}/releases/${release}`, { draft: false });
+  await call(owner, "POST", `${plain.path}/file-commits`, {
+    branch: "main",
+    message: "one",
+    changes: [{ path: "a.txt", content: "one\n" }],
+  });
+  const stub = env.ORG.getByName(org.id) as OrgStub;
+  const at = await runInDurableObject(stub, () => Date.now());
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(at);
+  return { owner, contributor, org, rich, plain, forked, asset, stub };
+}
+
+const start = (stub: OrgStub, owner: Who) =>
+  runInDurableObject(stub, (i: OrgDO) => {
+    const started = i.startExport({
+      deploymentId: "test-deployment",
+      requestedBy: owner.principalId,
+    });
+    if (!started.ok) throw new Error(started.code);
+    return started.exportId;
+  });
+
+const statusOf = (stub: OrgStub, exportId: string) =>
+  runInDurableObject(stub, (i: OrgDO) => i.exportStatus(exportId) as ExportStatus);
+
+/** Runs the account's alarm until the export finishes, moving the clock to each next due time. */
+async function drive(stub: OrgStub, exportId: string): Promise<ExportStatus> {
+  for (let n = 0; n < 60; n++) {
+    await runInDurableObject(stub, (i: OrgDO) => i.alarm());
+    const status = await statusOf(stub, exportId);
+    if (status.phase === "finished") return status;
+    const next = await runInDurableObject(stub, (i: OrgDO) => i.jobs.nextAt());
+    if (next !== null && next > Date.now()) vi.setSystemTime(next);
+  }
+  throw new Error(`export ${exportId} did not finish`);
+}
+
+/** Calls `fn` once at the pause point of `effect` (of `repoId` when given), the slice waiting on it. */
+function at(effect: ExportEffect, repoId: string | null, fn: () => Promise<void>) {
+  orgExportHooks.beforeEffect = async (seen, repo) => {
+    if (seen !== effect || (repoId !== null && repo !== repoId)) return;
+    delete orgExportHooks.beforeEffect;
+    await fn();
+  };
+}
+
+const text = async (key: string) => {
+  const object = await env.ASSETS.get(key);
+  if (!object) throw new Error(`no object at ${key}`);
+  return new Uint8Array(await object.arrayBuffer());
+};
+const decoder = new TextDecoder();
+const linesOf = (bytes: Uint8Array) => {
+  const all = decoder.decode(bytes);
+  return all === "" ? [] : all.slice(0, -1).split("\n");
+};
+const hex = (bytes: ArrayBuffer) =>
+  [...new Uint8Array(bytes)].map((b) => b.toString(16).padStart(2, "0")).join("");
+const sha256 = async (bytes: Uint8Array) => hex(await crypto.subtle.digest("SHA-256", bytes));
+
+async function described(key: string, d: { bytes: number; sha256: string }) {
+  const bytes = await text(key);
+  expect(bytes.length, key).toBe(d.bytes);
+  expect(await sha256(bytes), key).toBe(d.sha256);
+  return bytes;
+}
+
+async function keysUnder(prefix: string): Promise<string[]> {
+  const listed = await env.ASSETS.list({ prefix });
+  return listed.objects.map((o) => o.key);
+}
+
+/** Reads the published archive back and checks it as an importer would. */
+async function readArchive(prefix: string) {
+  const manifestText = decoder.decode(await text(`${prefix}manifest.json`));
+  const parsed = parseExportManifest(manifestText);
+  if (!parsed.ok) throw new Error(parsed.error.message);
+  const manifest: ExportManifest = parsed.value;
+  const catalog = new PrincipalCatalog(manifest.principals);
+  for (const line of linesOf(
+    await described(`${prefix}${manifest.principals.path}`, manifest.principals),
+  ))
+    expect(catalog.add(line)).toBeUndefined();
+  expect(catalog.finish()).toEqual([]);
+  const check = new ArchiveEntriesCheck(manifest);
+  const entries: ExportRepoEntry[] = [];
+  for (const line of linesOf(await described(`${prefix}${manifest.repos.path}`, manifest.repos))) {
+    const entry = parseExportLine("repoEntry", line);
+    if (!entry.ok) throw new Error(entry.error.message);
+    expect(check.add(entry.value)).toBeUndefined();
+    entries.push(entry.value);
+  }
+  expect(check.finish()).toEqual([]);
+  for (const entry of entries) {
+    const validator = new RepoArchiveValidator(entry, { hasPrincipal: (id) => catalog.has(id) });
+    for (const file of EXPORT_VALIDATION_ORDER) {
+      const d = file === "missingObjects" ? entry.git.missingObjects : entry.files[file];
+      for (const line of linesOf(await described(`${prefix}${d.path}`, d)))
+        expect(validator.add(file, line)).toBeUndefined();
+    }
+    const checked = validator.finish();
+    if (!checked.ok) throw new Error(JSON.stringify(checked.errors));
+    if (entry.git.bundle) {
+      const bundle = readBundle(
+        await described(`${prefix}${entry.git.bundle.path}`, entry.git.bundle),
+      );
+      const header = bundle.references.map((r) => ({ name: r.name, oid: oidToHex(r.oid) }));
+      expect(
+        checkBundleRefs({
+          git: entry.git,
+          defaultBranch: entry.repo.defaultBranch,
+          header,
+          mustHave: new Set(checked.value.mustHave),
+          historical: new Set(checked.value.historical),
+          missing: new Set(checked.value.missing),
+          isValidRefName: (name) => isValidRefname(new TextEncoder().encode(name)),
+        }),
+      ).toEqual([]);
+      const pack = bundle.pack;
+      expect(decodePackHeader(pack.subarray(0, 12)).objectCount).toBe(
+        entry.measures.declaredObjects,
+      );
+      const trailer = hex(await crypto.subtle.digest("SHA-1", pack.subarray(0, pack.length - 20)));
+      expect(hex(pack.subarray(pack.length - 20).slice().buffer)).toBe(trailer);
+    }
+  }
+  return { manifest, entries };
+}
+
+async function assetsOf(prefix: string, entry: ExportRepoEntry) {
+  const releases = linesOf(await text(`${prefix}${entry.files.releases.path}`)).map((l) => {
+    const parsed = parseExportLine("release", l);
+    if (!parsed.ok) throw new Error(parsed.error.message);
+    return parsed.value;
+  });
+  const out: { id: number; bytes: Uint8Array }[] = [];
+  for (const asset of releases.flatMap((r) => r.assets)) {
+    const bytes = await described(`${prefix}repos/${entry.sourceRepoId}/assets/${asset.id}`, asset);
+    out.push({ id: asset.id, bytes });
+  }
+  return out;
+}
+
+const marker = (repoId: string) =>
+  env.DIRECTORY.prepare("SELECT export_id FROM repos WHERE id = ?")
+    .bind(repoId)
+    .first<{ export_id: string | null }>();
+
+describe("an organization's export", () => {
+  it("publishes every repository with its bundle, fork-headed pull request and release asset, which validate end to end", async () => {
+    const s = await seed();
+    const exportId = await start(s.stub, s.owner);
+    const status = await drive(s.stub, exportId);
+    expect(status).toMatchObject({ state: "published", error: null });
+    expect(status.repos.map((r) => r.outcome)).toEqual(["kept", "kept"]);
+    const prefix = status.prefix as string;
+    const { manifest, entries } = await readArchive(prefix);
+    expect(manifest.source).toEqual({
+      deploymentId: "test-deployment",
+      orgId: s.org.id,
+      orgHandle: s.org.login,
+    });
+    expect(manifest.eligibility.map((p) => p.plan)).toEqual(["free", "paid"]);
+    expect(entries.map((e) => e.sourceRepoId).sort()).toEqual([s.rich.id, s.plain.id].sort());
+    const rich = entries.find((e) => e.sourceRepoId === s.rich.id) as ExportRepoEntry;
+    expect(rich.git.state).toBe("bundle");
+    expect(rich.files.pulls.count).toBe(1);
+    expect(rich.git.syntheticRefs).toBeGreaterThan(0);
+    expect(rich.eligibility.map((e) => e.plan)).toEqual(["free", "paid"]);
+    const assets = await assetsOf(prefix, rich);
+    expect(assets).toHaveLength(1);
+    expect(assets[0]?.bytes).toEqual(s.asset);
+    expect(manifest.totals.assets).toBe(1);
+    for (const repo of [s.rich, s.plain]) {
+      expect(await marker(repo.id)).toEqual({ export_id: null });
+      const hold = await runInDurableObject(repo.stub, (i) =>
+        i.exportHolds.get(`${exportId}.${repo.id}.1`),
+      );
+      expect(hold?.releasedAt).toEqual(expect.any(Number));
+    }
+    const staged = await runInDurableObject(s.stub, (_, state) =>
+      ["export_chunks", "export_assets", "export_actors"].map(
+        (t) => state.storage.sql.exec(`SELECT count(*) AS n FROM ${t}`).one().n,
+      ),
+    );
+    expect(staged).toEqual([0, 0, 0]);
+  });
+
+  it("captures a rename the directory took before its begin, with no stale answer and one attempt", async () => {
+    const s = await seed();
+    const name = uniqueId("renamed");
+    // The rename stopped after the directory, before the repository object recorded it.
+    await renameRepo(
+      env,
+      { id: s.plain.id, ownerId: s.org.id, ownerHandle: s.org.login, name: s.plain.name },
+      name,
+      { actorId: s.owner.principalId },
+    );
+    const exportId = await start(s.stub, s.owner);
+    const status = await drive(s.stub, exportId);
+    expect(status.state).toBe("published");
+    expect(status.repos.every((r) => r.reason === null)).toBe(true);
+    const { entries } = await readArchive(status.prefix as string);
+    expect(entries.find((e) => e.sourceRepoId === s.plain.id)?.repo.name).toBe(name);
+    const attempts = await runInDurableObject(s.stub, (_, state) =>
+      state.storage.sql
+        .exec<{ attempt: number }>("SELECT attempt FROM export_repos WHERE export_id = ?", exportId)
+        .toArray()
+        .map((r) => r.attempt),
+    );
+    expect(attempts).toEqual([1, 1]);
+  });
+
+  it("writes nothing from a slice that lost its claim, and resumes from what was recorded", async () => {
+    const s = await seed();
+    const exportId = await start(s.stub, s.owner);
+    const prefix = `org-exports/${s.org.id}/${exportId}/`;
+    const seen = await runInDurableObject(s.stub, async (i: OrgDO) => {
+      let lost: string[] | undefined;
+      let next: string[] | undefined;
+      orgExportHooks.beforeEffect = async (effect) => {
+        if (effect !== "write") return;
+        // The job is queued afresh: the slice paused here no longer holds its claim.
+        i.jobs.restart("org_export", exportId);
+        lost = await keysUnder(prefix);
+        orgExportHooks.beforeEffect = async () => {
+          delete orgExportHooks.beforeEffect;
+          next = await keysUnder(prefix);
+        };
+      };
+      await i.alarm();
+      return { lost, next };
+    });
+    expect(seen.lost?.length).toBeGreaterThan(0);
+    expect(seen.next).toEqual(seen.lost);
+    const status = await drive(s.stub, exportId);
+    expect(status.state).toBe("published");
+    await readArchive(status.prefix as string);
+  });
+
+  it("resumes a repository from its recorded step after the slice died, without a new attempt", async () => {
+    const s = await seed();
+    const exportId = await start(s.stub, s.owner);
+    at("seal", s.rich.id, async () => {
+      throw new Error("the invocation died");
+    });
+    const status = await drive(s.stub, exportId);
+    expect(status.state).toBe("published");
+    const attempts = await runInDurableObject(
+      s.stub,
+      (_, state) =>
+        state.storage.sql
+          .exec<{ attempt: number }>(
+            "SELECT attempt FROM export_repos WHERE export_id = ? AND repo_id = ?",
+            exportId,
+            s.rich.id,
+          )
+          .one().attempt,
+    );
+    expect(attempts).toBe(1);
+    await readArchive(status.prefix as string);
+  });
+
+  it("leaves out a repository deleted after its seal, deleting what it wrote", async () => {
+    const s = await seed();
+    const exportId = await start(s.stub, s.owner);
+    at("release", s.rich.id, async () => {
+      const marked = await markDeletions(
+        env,
+        [{ id: s.rich.id, ownerHandle: s.org.login, name: s.rich.name }],
+        { actorId: s.owner.principalId },
+      );
+      expect(marked).toEqual(new Set([s.rich.id]));
+      await advanceDeletion(env, s.rich.id);
+    });
+    const status = await drive(s.stub, exportId);
+    expect(status.state).toBe("published");
+    expect(status.repos.find((r) => r.repoId === s.rich.id)).toMatchObject({
+      outcome: "excluded",
+      reason: "repo_deleted",
+    });
+    const { manifest, entries } = await readArchive(status.prefix as string);
+    expect(entries.map((e) => e.sourceRepoId)).toEqual([s.plain.id]);
+    expect(manifest.totals.assets).toBe(0);
+    expect(await keysUnder(`${status.prefix}repos/${s.rich.id}/`)).toEqual([]);
+  });
+
+  it("leaves out a repository a transfer moved between its marker and its fence, as repo_moved", async () => {
+    const s = await seed();
+    const other = await newOrg(s.owner);
+    exportHooks.afterMark = async () => {
+      delete exportHooks.afterMark;
+      const moved = await api("POST", `${s.plain.path}/transfer`, s.owner.token, {
+        new_owner: other.login,
+      });
+      expect(moved.status).toBe(200);
+    };
+    const exportId = await start(s.stub, s.owner);
+    const status = await drive(s.stub, exportId);
+    expect(status.state).toBe("published");
+    expect(status.repos.find((r) => r.repoId === s.plain.id)).toMatchObject({
+      outcome: "excluded",
+      reason: "repo_moved",
+    });
+    const { entries } = await readArchive(status.prefix as string);
+    expect(entries.map((e) => e.sourceRepoId)).toEqual([s.rich.id]);
+  });
+
+  it("fails when a release asset's object cannot be read, releasing its holds and deleting what it wrote", async () => {
+    const s = await seed();
+    const exportId = await start(s.stub, s.owner);
+    const [objectId] = (await objectIds(s.rich.stub)).assets;
+    at("copy", s.rich.id, async () => {
+      // The bundle's copy; the asset's comes next.
+      at("copy", s.rich.id, async () => {
+        await env.ASSETS.delete(`release-assets/${s.rich.id}/${objectId}`);
+      });
+    });
+    const status = await drive(s.stub, exportId);
+    expect(status).toMatchObject({ state: "failed", prefix: null });
+    expect(status.error).toContain("gone");
+    expect(await keysUnder(`org-exports/${s.org.id}/${exportId}/`)).toEqual([]);
+    for (const repo of [s.rich, s.plain])
+      expect(await marker(repo.id)).toEqual({ export_id: null });
+    const hold = await runInDurableObject(s.rich.stub, (i) =>
+      i.exportHolds.get(`${exportId}.${s.rich.id}.1`),
+    );
+    expect(hold?.releasedAt).toEqual(expect.any(Number));
+  });
+
+  it("is refused when a pull request's current head is not a commit", async () => {
+    const s = await seed();
+    await runInDurableObject(s.rich.stub, (_, state) => {
+      state.storage.sql.exec(
+        "UPDATE pull_requests SET head_sha = ? WHERE number = ?",
+        fx.tag,
+        s.forked,
+      );
+      state.storage.sql.exec(
+        "INSERT OR IGNORE INTO pull_heads (pr_number, sha) VALUES (?, ?)",
+        s.forked,
+        fx.tag,
+      );
+    });
+    const exportId = await start(s.stub, s.owner);
+    const status = await drive(s.stub, exportId);
+    expect(status.state).toBe("failed");
+    expect(status.error).toContain("not a commit");
+    expect(await keysUnder(`org-exports/${s.org.id}/${exportId}/`)).toEqual([]);
+  });
+
+  it("is refused when a regenerated bundle would pass its memory bound", async () => {
+    const s = await seed();
+    await runInDurableObject(s.rich.stub, (i) => {
+      i.exportBundlePolicy = { fallbackMemoryBytes: 1 };
+    });
+    const exportId = await start(s.stub, s.owner);
+    const status = await drive(s.stub, exportId);
+    expect(status.state).toBe("failed");
+    expect(status.error).toContain("bytes to build");
+    expect(await marker(s.rich.id)).toEqual({ export_id: null });
+  });
+
+  it("retries a repository whose fence another export holds, under a fresh export id", async () => {
+    const s = await seed();
+    const held = await beginRepoExport(env, s.plain.id, {
+      exportId: uniqueId("other"),
+      fenceMs: 60_000,
+      assetHoldMs: 60_000,
+    });
+    expect(held.ok).toBe(true);
+    const exportId = await start(s.stub, s.owner);
+    const status = await drive(s.stub, exportId);
+    expect(status.state).toBe("published");
+    const attempt = await runInDurableObject(
+      s.stub,
+      (_, state) =>
+        state.storage.sql
+          .exec<{ attempt: number }>(
+            "SELECT attempt FROM export_repos WHERE export_id = ? AND repo_id = ?",
+            exportId,
+            s.plain.id,
+          )
+          .one().attempt,
+    );
+    expect(attempt).toBeGreaterThan(1);
+    await readArchive(status.prefix as string);
+  });
+});

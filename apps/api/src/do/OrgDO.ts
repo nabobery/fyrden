@@ -62,6 +62,7 @@ import {
   type CiSecretsDelivery,
   type CiVariableItem,
 } from "./org/ci-secrets.js";
+import { type ExportStatus, OrgExports, type StartExportAnswer } from "./org/export-job.js";
 import {
   AccountQuotas,
   CONFIRMED_KEEP_MS,
@@ -419,7 +420,34 @@ export class OrgDO extends MigratingDO {
 
   /** The handler of each job kind the account runs. */
   #jobHandlers(): Partial<Record<JobKind, JobHandler>> {
-    return {};
+    return { org_export: this.exports.handler() };
+  }
+
+  #exports: OrgExports | undefined;
+  /** The organization's exports (`org/export-job.ts`). */
+  get exports(): OrgExports {
+    this.#exports ??= new OrgExports({
+      env: this.env,
+      storage: this.ctx.storage,
+      jobs: this.jobs,
+      metrics: this.context.metrics,
+      now: () => this.#now(),
+      orgId: () => {
+        const meta = this.#meta();
+        return meta?.kind === "org" ? meta.account_id : null;
+      },
+    });
+    return this.#exports;
+  }
+
+  /** Starts an export of the organization's repositories; `deploymentId` names this deployment in the archive. */
+  startExport(input: { deploymentId: string; requestedBy: string | null }): StartExportAnswer {
+    return this.exports.start(input);
+  }
+
+  /** Where export `exportId` stands; null when the account has none by that id. */
+  exportStatus(exportId: string): ExportStatus | null {
+    return this.exports.status(exportId);
   }
 
   #outboxOf: Outbox | undefined;
