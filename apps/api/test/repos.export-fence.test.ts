@@ -596,6 +596,63 @@ describe("renewing", () => {
   });
 });
 
+describe("renewing an asset hold", () => {
+  it("refuses to revive one whose bound has passed, while the fence still renews", async () => {
+    const id = exportId();
+    const hold = await begun(id, 5 * MINUTE, MINUTE);
+    stopClockAt(hold.assetsUntil);
+    expect(await r.stub.renewExport({ exportId: id, assetHoldMs: MINUTE })).toMatchObject({
+      ok: false,
+      code: "assets_lapsed",
+      hold: { state: "fenced", assetsHeld: false },
+    });
+    expect(await r.stub.renewExport({ exportId: id, fenceMs: MINUTE })).toMatchObject({
+      ok: true,
+      hold: { assetsHeld: false, assetsUntil: hold.assetsUntil },
+    });
+  });
+
+  it("renews a sealed export's asset hold up to its lifetime, but not its fence", async () => {
+    const id = exportId();
+    const hold = await begun(id, MINUTE, EXPORT_HOLD_POLICY.assetHoldMaxMs);
+    await r.stub.sealExport({ exportId: id });
+    expect(await r.stub.renewExport({ exportId: id, fenceMs: MINUTE })).toMatchObject({
+      ok: false,
+      code: "sealed",
+    });
+    let until = hold.assetsUntil;
+    while (until < hold.createdAt + EXPORT_HOLD_POLICY.assetLifetimeMs) {
+      stopClockAt(until - 1000);
+      const next = await r.stub.renewExport({
+        exportId: id,
+        assetHoldMs: EXPORT_HOLD_POLICY.assetHoldMaxMs,
+      });
+      if (!next.ok) throw new Error(JSON.stringify(next));
+      expect(next.hold).toMatchObject({ state: "sealed", assetsHeld: true });
+      until = next.hold.assetsUntil;
+    }
+    expect(until).toBe(hold.createdAt + EXPORT_HOLD_POLICY.assetLifetimeMs);
+  });
+
+  it("refuses an asset renewal once the export is released or its unsealed fence lapsed", async () => {
+    const released = exportId();
+    await begun(released);
+    await r.stub.sealExport({ exportId: released });
+    await r.stub.releaseExport({ exportId: released });
+    expect(await r.stub.renewExport({ exportId: released, assetHoldMs: MINUTE })).toMatchObject({
+      ok: false,
+      code: "released",
+    });
+    const lapsed = exportId();
+    const hold = await begun(lapsed, MINUTE, 30 * MINUTE);
+    clockAt(hold.fencedUntil);
+    expect(await r.stub.renewExport({ exportId: lapsed, assetHoldMs: MINUTE })).toMatchObject({
+      ok: false,
+      code: "lapsed",
+    });
+  });
+});
+
 describe("sealing and releasing", () => {
   it("seals once, ends the fence and keeps the asset hold until the release", async () => {
     const id = exportId();
@@ -717,6 +774,47 @@ describe("the asset hold", () => {
     await r.stub.releaseExport({ exportId: id });
     await assetSlice(r.stub);
     expect(await objectOf(r.id, object)).toBeNull();
+  });
+
+  it("holds every live asset's object for an export begun while a purge deletes", async () => {
+    const retained = await retainedDue();
+    const release = await draft(r, "v-live");
+    const live = await upload(r, release, "b", bytesOf(10, 2));
+    expect(live.body.state).toBe("completed");
+    const kept = (await objectIds(r.stub)).assets;
+    expect(kept).toHaveLength(1);
+    const id = exportId();
+    const begunDuringDelete = await inRepo(r.stub, async (repo: RepoDO) => {
+      const bucket = repo.assetBucket;
+      let answer: Awaited<ReturnType<RepoDO["beginExport"]>> | undefined;
+      repo.assetBucket = new Proxy(bucket, {
+        get(target, property) {
+          if (property === "delete")
+            return async (keys: string | string[]) => {
+              if ([keys].flat().some((key) => key.endsWith(retained)))
+                answer = await repo.beginExport({
+                  exportId: id,
+                  fenceMs: MINUTE,
+                  assetHoldMs: MINUTE,
+                });
+              return target.delete(keys);
+            };
+          const value: unknown = Reflect.get(target, property);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
+      try {
+        await repo.releaseAssets.slice();
+      } finally {
+        repo.assetBucket = bucket;
+      }
+      return answer;
+    });
+    expect(begunDuringDelete).toMatchObject({ ok: true, hold: { assetsHeld: true } });
+    expect(await objectOf(r.id, retained)).toBeNull();
+    for (const object of kept) expect(await objectOf(r.id, object)).not.toBeNull();
+    // Held from then on: nothing the export captured is purged.
+    expect((await objectIds(r.stub)).assets).toEqual(kept);
   });
 
   it("lets the purge go once the hold's bound has passed", async () => {

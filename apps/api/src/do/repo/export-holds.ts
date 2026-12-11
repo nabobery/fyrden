@@ -62,7 +62,12 @@ export type SettingsChangeAnswer = { ok: true } | { ok: false; code: "repo_expor
 export type RenewExportAnswer =
   | { ok: true; hold: ExportHold }
   | { ok: false; code: "invalid_request" | "not_found" }
-  | { ok: false; code: "sealed" | "released" | "cancelled" | "lapsed"; hold: ExportHold };
+  /** `sealed`: a fence asked of a sealed export. `assets_lapsed`: its asset hold's bound passed. */
+  | {
+      ok: false;
+      code: "sealed" | "released" | "cancelled" | "lapsed" | "assets_lapsed";
+      hold: ExportHold;
+    };
 
 export type SealExportAnswer =
   | { ok: true; hold: ExportHold }
@@ -188,7 +193,9 @@ export class RepoExportHolds {
 
   /**
    * Extends a standing fence and asset hold (each bound left out is kept),
-   * never shortening either, nor past the export's lifetime.
+   * never shortening either, nor past the export's lifetime. A sealed
+   * export's asset hold renews, its fence does not; neither revives once
+   * its bound has passed.
    */
   renew(input: {
     readonly exportId: string;
@@ -205,7 +212,13 @@ export class RepoExportHolds {
       const row = this.#row(input.exportId);
       if (!row) return { ok: false, code: "not_found" };
       const hold = this.#hold(row);
-      if (hold.state !== "fenced") return { ok: false, code: hold.state, hold };
+      if (row.cancelled_at !== null) return { ok: false, code: "cancelled", hold };
+      if (row.released_at !== null) return { ok: false, code: "released", hold };
+      if (hold.state === "lapsed") return { ok: false, code: "lapsed", hold };
+      if (input.fenceMs !== undefined && hold.state === "sealed")
+        return { ok: false, code: "sealed", hold };
+      if (input.assetHoldMs !== undefined && !hold.assetsHeld)
+        return { ok: false, code: "assets_lapsed", hold };
       const now = this.#now();
       const bound = (current: number, ms: number | undefined, max: number, lifetime: number) =>
         ms === undefined

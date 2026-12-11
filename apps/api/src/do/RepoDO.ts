@@ -5492,8 +5492,9 @@ export class RepoDO extends MigratingDO {
 
   /**
    * Extends a standing export's fence and asset hold (a bound left out is
-   * kept), never past the export's lifetime; refused once it is sealed,
-   * released, cancelled or its fence lapsed.
+   * kept), never past the export's lifetime; refused once it is released,
+   * cancelled or its fence lapsed unsealed, for a fence once it is sealed,
+   * and for an asset hold whose bound has passed (`assets_lapsed`).
    */
   renewExport(input: {
     readonly exportId: string;
