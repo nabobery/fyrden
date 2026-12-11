@@ -239,7 +239,7 @@ interface RepoState {
   bundle?: StoredBundle;
   bundleFile?: { bytes: number; sha256: string };
   /** Why an unwinding repository unwinds, and what follows. */
-  unwind?: { next: "retry" | "exclude"; reason: string };
+  unwind?: { next: "retry" | "exclude"; reason: string; retryAt?: number };
   /** The validated entry (eligibility recorded at publication). */
   entry?: Omit<ExportRepoEntry, "eligibility">;
 }
@@ -613,10 +613,11 @@ export class OrgExports {
       case "repo_not_found":
       case "repo_deleted":
         return this.#endAttempt(job, ex, now, fresh, "exclude", "repo_deleted");
+      case "export_conflict":
+        return this.#endAttempt(job, ex, now, fresh, "retry", begun.code, begun.fencedUntil);
       case "repo_moved":
       case "repo_transferring":
       case "repo_not_ready":
-      case "export_conflict":
       case "sealed":
       case "released":
       case "cancelled":
@@ -1040,8 +1041,10 @@ export class OrgExports {
     state: RepoState,
     next: "retry" | "exclude",
     reason: string,
+    notBefore = 0,
   ): Promise<void> {
-    const unwinding = { ...state, unwind: { next, reason } };
+    const retryAt = Math.max(this.host.now() + ORG_EXPORT_POLICY.retryMs, notBefore);
+    const unwinding = { ...state, unwind: { next, reason, retryAt } };
     this.#saveRepo(job, ex, repo, "unwinding", unwinding);
     await this.#finishUnwind(job, ex, repo, unwinding);
   }
@@ -1066,7 +1069,7 @@ export class OrgExports {
           `UPDATE export_repos SET phase = 'pending', reason = ?, state = NULL, run_after = ?
            WHERE export_id = ? AND repo_id = ?`,
           unwind.reason,
-          this.host.now() + ORG_EXPORT_POLICY.retryMs,
+          unwind.retryAt ?? this.host.now() + ORG_EXPORT_POLICY.retryMs,
           ex.export_id,
           repo.repo_id,
         );
