@@ -227,6 +227,14 @@ import {
 } from "./repo/events.js";
 import { type ExportPage, type ExportPageRequest, readExportPage } from "./repo/export.js";
 import {
+  type ExportAssetObject,
+  type ExportBundleAnswer,
+  type ExportBundlePolicy,
+  type ExportBundleRequest,
+  exportAssetObjects,
+  planExportBundle,
+} from "./repo/export-bundle.js";
+import {
   type CapturePage,
   type CapturePageRequest,
   RepoCapture,
@@ -5570,6 +5578,51 @@ export class RepoDO extends MigratingDO {
     if (this.#gone()) return "gone";
     await this.checkEpoch();
     return readCapturePage(new RepoCapture(this.git), request);
+  }
+
+  /** The bound on an export bundle's fallback (see `repo/export-bundle.ts`). Tests may replace it. */
+  exportBundlePolicy: ExportBundlePolicy = {};
+
+  /**
+   * The bundle export `exportId` gets, planned while its fence stands
+   * (`repo/export-bundle.ts`): its header and the stored pack bytes, read-
+   * leased for the exporter; refused while the fence does not stand, for a
+   * current pull request head that is not a commit, a required object that
+   * is gone, or a fallback past its memory bound.
+   */
+  async planExportBundle(request: ExportBundleRequest): Promise<ExportBundleAnswer | "gone"> {
+    if (this.#gone()) return "gone";
+    const memoryBlocks = this.#memoryBlocks();
+    return this.#measured("planExportBundle", async () => {
+      await this.checkEpoch();
+      return planExportBundle(
+        {
+          git: this.git,
+          memoryBlocks,
+          repoId: this.#repoId(),
+          fenced: (exportId) => this.exportHolds.get(exportId)?.state === "fenced",
+          policy: this.exportBundlePolicy,
+        },
+        request,
+      );
+    });
+  }
+
+  /**
+   * The stored objects of release assets `ids`, for export `exportId` while
+   * its fence stands (null otherwise): the export copies them under its
+   * asset hold, after its seal.
+   */
+  async exportAssetObjects(input: {
+    readonly exportId: string;
+    readonly ids: readonly number[];
+  }): Promise<ExportAssetObject[] | null> {
+    if (this.#gone()) return null;
+    return this.#measured("exportAssetObjects", async () => {
+      await this.checkEpoch();
+      if (this.exportHolds.get(input.exportId)?.state !== "fenced") return null;
+      return exportAssetObjects(this.#repoId(), (id) => this.releaseAssets.get(id), input.ids);
+    });
   }
 
   /** The tombstone the deletion puts into the read model (null without an identity). */
