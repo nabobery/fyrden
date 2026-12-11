@@ -191,10 +191,6 @@ CREATE TABLE export_holds (
         cancelled_at INTEGER,
         created_at INTEGER NOT NULL
       ) STRICT, WITHOUT ROWID;
-CREATE TABLE export_settings_leases (
-        lease_id TEXT PRIMARY KEY,
-        until INTEGER NOT NULL
-      ) STRICT, WITHOUT ROWID;
 CREATE TABLE feed_audience_pages (
         event_key TEXT NOT NULL,
         page INTEGER NOT NULL CHECK (page >= 1),

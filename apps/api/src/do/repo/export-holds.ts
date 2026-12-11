@@ -24,8 +24,6 @@ export const EXPORT_HOLD_POLICY = {
   /** How long an export's row answers for it; a later begin deletes older rows. */
   keepMs: 7 * 24 * 60 * 60 * 1000,
   maxExportIdLength: 128,
-  /** The most a settings change in flight holds a begin off for. */
-  settingsLeaseMs: 60 * 1000,
 };
 
 export const REPO_EXPORTING = "the repository is being exported; try again in a moment";
@@ -53,11 +51,7 @@ export interface ExportHold {
 export type BeginExportAnswer =
   | { ok: true; hold: ExportHold }
   | { ok: false; code: "invalid_request" | "repo_deleted" | "repo_transferring" | "repo_not_ready" }
-  | { ok: false; code: "export_conflict"; holder: string; fencedUntil: number }
-  /** A settings change is in flight: try again once it ends, `until` at the latest. */
-  | { ok: false; code: "settings_changing"; until: number };
-
-export type SettingsChangeAnswer = { ok: true } | { ok: false; code: "repo_exporting" };
+  | { ok: false; code: "export_conflict"; holder: string; fencedUntil: number };
 
 export type RenewExportAnswer =
   | { ok: true; hold: ExportHold }
@@ -88,10 +82,11 @@ type HoldRow = {
 
 const STANDING = "sealed_at IS NULL AND released_at IS NULL AND cancelled_at IS NULL";
 
-const validId = (id: unknown): id is string =>
+export const validExportId = (id: unknown): id is string =>
   typeof id === "string" && id.length > 0 && id.length <= EXPORT_HOLD_POLICY.maxExportIdLength;
 
-const validMs = (ms: unknown): ms is number => Number.isSafeInteger(ms) && (ms as number) > 0;
+export const validExportMs = (ms: unknown): ms is number =>
+  Number.isSafeInteger(ms) && (ms as number) > 0;
 
 export class RepoExportHolds {
   constructor(
@@ -127,41 +122,61 @@ export class RepoExportHolds {
   }
 
   /**
-   * Starts export `exportId`'s fence and asset hold; the same export again
-   * answers its hold as it stands. `refusal` says why the repository takes
-   * no export now, read in the same transaction.
+   * Starts export `exportId`'s fence, until `fencedUntil` (at most the
+   * policy's maximum from now; one already past starts it lapsed), and its
+   * asset hold; the same export again answers its hold as it stands.
+   * `refusal` says why the repository takes no export now, read in the
+   * same transaction; `adopt` runs in it before the fence rises. A refused
+   * export is kept cancelled, so no later begin of it raises a fence: its
+   * directory marker may be cleared once it is refused.
    */
   begin(
-    input: { readonly exportId: string; readonly fenceMs: number; readonly assetHoldMs: number },
+    input: {
+      readonly exportId: string;
+      readonly fencedUntil: number;
+      readonly assetHoldMs: number;
+    },
     refusal: () => "repo_deleted" | "repo_transferring" | "repo_not_ready" | undefined,
+    adopt: () => void,
   ): BeginExportAnswer {
-    if (!validId(input.exportId) || !validMs(input.fenceMs) || !validMs(input.assetHoldMs))
+    if (
+      !validExportId(input.exportId) ||
+      !Number.isSafeInteger(input.fencedUntil) ||
+      !validExportMs(input.assetHoldMs)
+    )
       return { ok: false, code: "invalid_request" };
     return this.#storage().transactionSync((): BeginExportAnswer => {
       const existing = this.#row(input.exportId);
       if (existing) return { ok: true, hold: this.#hold(existing) };
-      const refused = refusal();
-      if (refused) return { ok: false, code: refused };
-      const holder = this.fencing();
-      if (holder)
-        return {
-          ok: false,
-          code: "export_conflict",
-          holder: holder.exportId,
-          fencedUntil: holder.fencedUntil,
-        };
       const now = this.#now();
-      this.#exec("DELETE FROM export_settings_leases WHERE until <= ?", now);
-      const [changing] = this.#exec<{ until: number | null }>(
-        "SELECT max(until) AS until FROM export_settings_leases",
-      );
-      if (changing?.until) return { ok: false, code: "settings_changing", until: changing.until };
       this.#exec("DELETE FROM export_holds WHERE created_at < ?", now - EXPORT_HOLD_POLICY.keepMs);
+      const refused = refusal();
+      const holder = refused ? undefined : this.fencing();
+      if (refused || holder) {
+        this.#exec(
+          `INSERT INTO export_holds (export_id, fenced_until, assets_until, cancelled_at, created_at)
+           VALUES (?, ?, ?, ?, ?)`,
+          input.exportId,
+          now,
+          now,
+          now,
+          now,
+        );
+        return holder
+          ? {
+              ok: false,
+              code: "export_conflict",
+              holder: holder.exportId,
+              fencedUntil: holder.fencedUntil,
+            }
+          : { ok: false, code: refused ?? "repo_not_ready" };
+      }
+      adopt();
       this.#exec(
         `INSERT INTO export_holds (export_id, fenced_until, assets_until, created_at)
          VALUES (?, ?, ?, ?)`,
         input.exportId,
-        now + Math.min(input.fenceMs, EXPORT_HOLD_POLICY.fenceMaxMs),
+        Math.min(input.fencedUntil, now + EXPORT_HOLD_POLICY.fenceMaxMs),
         now + Math.min(input.assetHoldMs, EXPORT_HOLD_POLICY.assetHoldMaxMs),
         now,
       );
@@ -170,42 +185,21 @@ export class RepoExportHolds {
   }
 
   /**
-   * Admits settings change `leaseId` unless a fence stands, and holds every
-   * begin off until it ends or its bound passes: the change writes the
-   * directory before the repository, so a fence must not start between.
-   */
-  beginSettingsChange(leaseId: string): SettingsChangeAnswer {
-    return this.#storage().transactionSync((): SettingsChangeAnswer => {
-      if (this.fencing()) return { ok: false, code: "repo_exporting" };
-      this.#exec(
-        `INSERT INTO export_settings_leases (lease_id, until) VALUES (?, ?)
-         ON CONFLICT (lease_id) DO UPDATE SET until = excluded.until`,
-        leaseId,
-        this.#now() + EXPORT_HOLD_POLICY.settingsLeaseMs,
-      );
-      return { ok: true };
-    });
-  }
-
-  endSettingsChange(leaseId: string): void {
-    this.#exec("DELETE FROM export_settings_leases WHERE lease_id = ?", leaseId);
-  }
-
-  /**
-   * Extends a standing fence and asset hold (each bound left out is kept),
-   * never shortening either, nor past the export's lifetime. A sealed
-   * export's asset hold renews, its fence does not; neither revives once
-   * its bound has passed.
+   * Extends a standing fence to `fencedUntil` and the asset hold by
+   * `assetHoldMs` (each left out is kept), never shortening either, nor
+   * past the policy's maximum or the export's lifetime. A sealed export's
+   * asset hold renews, its fence does not; neither revives once its bound
+   * has passed.
    */
   renew(input: {
     readonly exportId: string;
-    readonly fenceMs?: number;
+    readonly fencedUntil?: number;
     readonly assetHoldMs?: number;
   }): RenewExportAnswer {
     if (
-      !validId(input.exportId) ||
-      (input.fenceMs !== undefined && !validMs(input.fenceMs)) ||
-      (input.assetHoldMs !== undefined && !validMs(input.assetHoldMs))
+      !validExportId(input.exportId) ||
+      (input.fencedUntil !== undefined && !Number.isSafeInteger(input.fencedUntil)) ||
+      (input.assetHoldMs !== undefined && !validExportMs(input.assetHoldMs))
     )
       return { ok: false, code: "invalid_request" };
     return this.#storage().transactionSync((): RenewExportAnswer => {
@@ -215,26 +209,26 @@ export class RepoExportHolds {
       if (row.cancelled_at !== null) return { ok: false, code: "cancelled", hold };
       if (row.released_at !== null) return { ok: false, code: "released", hold };
       if (hold.state === "lapsed") return { ok: false, code: "lapsed", hold };
-      if (input.fenceMs !== undefined && hold.state === "sealed")
+      if (input.fencedUntil !== undefined && hold.state === "sealed")
         return { ok: false, code: "sealed", hold };
       if (input.assetHoldMs !== undefined && !hold.assetsHeld)
         return { ok: false, code: "assets_lapsed", hold };
       const now = this.#now();
-      const bound = (current: number, ms: number | undefined, max: number, lifetime: number) =>
-        ms === undefined
+      const bound = (current: number, until: number | undefined, max: number, lifetime: number) =>
+        until === undefined
           ? current
-          : Math.max(current, Math.min(now + Math.min(ms, max), row.created_at + lifetime));
+          : Math.max(current, Math.min(until, now + max, row.created_at + lifetime));
       this.#exec(
         "UPDATE export_holds SET fenced_until = ?, assets_until = ? WHERE export_id = ?",
         bound(
           row.fenced_until,
-          input.fenceMs,
+          input.fencedUntil,
           EXPORT_HOLD_POLICY.fenceMaxMs,
           EXPORT_HOLD_POLICY.fenceLifetimeMs,
         ),
         bound(
           row.assets_until,
-          input.assetHoldMs,
+          input.assetHoldMs === undefined ? undefined : now + input.assetHoldMs,
           EXPORT_HOLD_POLICY.assetHoldMaxMs,
           EXPORT_HOLD_POLICY.assetLifetimeMs,
         ),
@@ -251,7 +245,7 @@ export class RepoExportHolds {
    * A sealed export answers sealed again.
    */
   seal(exportId: string): SealExportAnswer {
-    if (!validId(exportId)) return { ok: false, code: "not_found" };
+    if (!validExportId(exportId)) return { ok: false, code: "not_found" };
     return this.#storage().transactionSync((): SealExportAnswer => {
       const row = this.#row(exportId);
       if (!row) return { ok: false, code: "not_found" };
@@ -269,7 +263,7 @@ export class RepoExportHolds {
 
   /** Ends the export's fence and asset hold, whatever state it is in. */
   release(exportId: string): ReleaseExportAnswer {
-    if (!validId(exportId)) return { ok: false, code: "not_found" };
+    if (!validExportId(exportId)) return { ok: false, code: "not_found" };
     return this.#storage().transactionSync((): ReleaseExportAnswer => {
       const row = this.#row(exportId);
       if (!row) return { ok: false, code: "not_found" };

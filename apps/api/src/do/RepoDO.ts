@@ -234,7 +234,6 @@ import {
   type RenewExportAnswer,
   RepoExportHolds,
   type SealExportAnswer,
-  type SettingsChangeAnswer,
 } from "./repo/export-holds.js";
 import { FEED_PAGE_GRACE_MS, type FeedPageAsk, type FeedPageRead, RepoFeed } from "./repo/feed.js";
 import { type FeedMember, type FeedViewAnswer, RepoFeedView } from "./repo/feed-view.js";
@@ -474,7 +473,6 @@ export class RepoDO extends MigratingDO {
   /** The repository's generation from a template, while it is pending. */
   readonly #generation: TemplateGeneration;
 
-  /** Its exports' write fences and asset holds. */
   readonly exportHolds: RepoExportHolds;
 
   /** Changes only an administrator may make: settings, rulesets, webhooks. */
@@ -5445,64 +5443,54 @@ export class RepoDO extends MigratingDO {
 
   /**
    * Starts export `exportId`: until it is sealed, released or cancelled, or
-   * `fenceMs` passes, no change to what it captures is taken (409
+   * `fencedUntil` passes, no change to what it captures is taken (409
    * `repo_exporting`); until it is released or cancelled, or `assetHoldMs`
    * passes, no release asset's object is deleted. Each bound is capped
-   * (`EXPORT_HOLD_POLICY`). The same export again answers its hold as it
-   * stands. Refused for a repository being deleted, transferred, still
-   * generated or importing (`repo_not_ready`), while another export's fence
-   * stands, and while a settings change is in flight (`settings_changing`).
+   * (`EXPORT_HOLD_POLICY`). `name` is the directory's, recorded first in
+   * the same transaction (a rename the directory took before the export's
+   * marker). The same export again answers its hold as it stands. Refused
+   * for a repository being deleted, transferred, still generated or
+   * importing (`repo_not_ready`), and while another export's fence stands.
+   * Only through `repos/exports.ts`, which holds the directory first.
    */
   beginExport(input: {
     readonly exportId: string;
-    readonly fenceMs: number;
+    readonly fencedUntil: number;
     readonly assetHoldMs: number;
+    readonly name: NonNullable<RepoUpdate["name"]>;
   }): Promise<BeginExportAnswer> {
     if (this.#gone()) return Promise.resolve({ ok: false, code: "repo_deleted" });
     return this.#measured("beginExport", async () => {
       await this.checkEpoch();
-      return this.exportHolds.begin(input, () => {
-        if (this.#gone() || this.events.isDeleted()) return "repo_deleted";
-        if (this.events.isTransferring()) return "repo_transferring";
-        if (this.#writeRefusal() || !this.events.hasIdentity()) return "repo_not_ready";
-        // An import's commit would wait for the fence, and its refs are not the repository's yet.
-        if (this.#importRunning()) return "repo_not_ready";
-        return undefined;
-      });
+      const begun = this.exportHolds.begin(
+        input,
+        () => {
+          if (this.#gone() || this.events.isDeleted()) return "repo_deleted";
+          if (this.events.isTransferring()) return "repo_transferring";
+          if (this.#writeRefusal() || !this.events.hasIdentity()) return "repo_not_ready";
+          // An import's commit would wait for the fence, and its refs are not the repository's yet.
+          if (this.#importRunning()) return "repo_not_ready";
+          return undefined;
+        },
+        () => this.events.update({ name: input.name, actor: null }),
+      );
+      // An adopted rename's event and audit row.
+      this.#armOutbox();
+      this.#ensureAuditArchive();
+      return begun;
     });
   }
 
   /**
-   * Admits a settings change (`repos.update`) before it writes the
-   * directory: refused (`repo_exporting`) while an export's fence stands;
-   * else no export begins until `endSettingsChange(leaseId)`, or a minute
-   * at most (`EXPORT_HOLD_POLICY.settingsLeaseMs`).
-   */
-  beginSettingsChange(input: { readonly leaseId: string }): Promise<SettingsChangeAnswer> {
-    if (this.#gone()) return Promise.resolve({ ok: true });
-    return this.#measured("beginSettingsChange", async () => {
-      await this.checkEpoch();
-      return this.exportHolds.beginSettingsChange(input.leaseId);
-    });
-  }
-
-  endSettingsChange(input: { readonly leaseId: string }): Promise<void> {
-    if (this.#gone()) return Promise.resolve();
-    return this.#measured("endSettingsChange", async () => {
-      await this.checkEpoch();
-      this.exportHolds.endSettingsChange(input.leaseId);
-    });
-  }
-
-  /**
-   * Extends a standing export's fence and asset hold (a bound left out is
-   * kept), never past the export's lifetime; refused once it is released,
-   * cancelled or its fence lapsed unsealed, for a fence once it is sealed,
-   * and for an asset hold whose bound has passed (`assets_lapsed`).
+   * Extends a standing export's fence to `fencedUntil` and its asset hold
+   * (a bound left out is kept), never past the export's lifetime; refused
+   * once it is released, cancelled or its fence lapsed unsealed, for a
+   * fence once it is sealed, and for an asset hold whose bound has passed
+   * (`assets_lapsed`). Only through `repos/exports.ts`.
    */
   renewExport(input: {
     readonly exportId: string;
-    readonly fenceMs?: number;
+    readonly fencedUntil?: number;
     readonly assetHoldMs?: number;
   }): Promise<RenewExportAnswer> {
     if (this.#gone()) return Promise.resolve({ ok: false, code: "not_found" });

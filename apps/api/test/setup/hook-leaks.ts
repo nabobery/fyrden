@@ -27,6 +27,7 @@ import { deletionHooks } from "../../src/repos/deletion.js";
 import { publishHooks } from "../../src/repos/directory.js";
 import { dispatchHooks as runDispatchHooks } from "../../src/repos/runs.js";
 import { transferHooks } from "../../src/repos/transfer.js";
+import { updateHooks } from "../../src/repos/update.js";
 import { dispatchHooks as runnerDispatchHooks } from "../../src/runner/dispatch.js";
 
 /** Every object of test hooks a module of `src` exports, by its path under `src`. */
@@ -57,6 +58,7 @@ export const MODULE_HOOKS: Readonly<Record<string, Readonly<Record<string, objec
   "repos/directory.ts": { publishHooks },
   "repos/runs.ts": { dispatchHooks: runDispatchHooks },
   "repos/transfer.ts": { transferHooks },
+  "repos/update.ts": { updateHooks },
   "runner/dispatch.ts": { dispatchHooks: runnerDispatchHooks },
 };
 

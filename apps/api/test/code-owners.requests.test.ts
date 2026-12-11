@@ -18,6 +18,7 @@ import type { RepoDO } from "../src/do/RepoDO.js";
 import { CODE_OWNER_REQUEST_POLICY, sliceQueries } from "../src/do/repo/code-owner-requests.js";
 import { allocateEpoch } from "../src/events/epochs.js";
 import { FREE_INTERNAL_CALLS } from "../src/invocation-calls.js";
+import { beginRepoExport, releaseRepoExport } from "../src/repos/exports.js";
 import { agentFor } from "./helpers/agents.js";
 import { api, json, user, type Who } from "./helpers/api.js";
 import { countingD1 } from "./helpers/d1.js";
@@ -1061,7 +1062,11 @@ describe("what a request job is fenced by", () => {
       r.codeOwnerRequestHooks = {
         beforeApply: async () => {
           r.codeOwnerRequestHooks = {};
-          const begun = await r.beginExport({ exportId, fenceMs: 60_000, assetHoldMs: 60_000 });
+          const begun = await beginRepoExport(env, repo.id, {
+            exportId,
+            fenceMs: 60_000,
+            assetHoldMs: 60_000,
+          });
           if (!begun.ok) throw new Error(JSON.stringify(begun));
         },
       };
@@ -1077,7 +1082,7 @@ describe("what a request job is fenced by", () => {
           .length,
     );
     expect(queued).toBe(1);
-    await stub().releaseExport({ exportId });
+    await releaseRepoExport(env, repo.id, exportId);
     await runJobs();
     expect(asks(await events(from))).toEqual([`${alice.principalId} by ${owner.principalId}`]);
   });

@@ -21,6 +21,7 @@ import type { RepoDO } from "../src/do/RepoDO.js";
 import { type EffectSink, planEffects } from "../src/effects/journal.js";
 import { allocateEpoch } from "../src/events/epochs.js";
 import { feedSink } from "../src/feed/sink.js";
+import { beginRepoExport, releaseRepoExport } from "../src/repos/exports.js";
 import { entityBody } from "../src/webhooks/events.js";
 import { agentFor } from "./helpers/agents.js";
 import { api, user, type Who } from "./helpers/api.js";
@@ -794,7 +795,7 @@ describe("team review requests, when things go wrong", () => {
     const exportId = uniqueId("exp");
     proto.teamsPresent = async function (this: OrgDO, ...args: Parameters<OrgDO["teamsPresent"]>) {
       proto.teamsPresent = present;
-      const begun = await env.REPO.getByName(repoId).beginExport({
+      const begun = await beginRepoExport(env, repoId, {
         exportId,
         fenceMs: 60_000,
         assetHoldMs: 60_000,
@@ -815,7 +816,7 @@ describe("team review requests, when things go wrong", () => {
     expect(ofType(await events(from), "pull_request.review_requests_settled")).toEqual([]);
     expect((await requested()).teams).toEqual([core]);
     expect(await reviewTeamsJob()).toMatchObject({ state: "queued" });
-    await stub().releaseExport({ exportId });
+    await releaseRepoExport(env, repo.id, exportId);
     await dueNow();
     await runJobs();
     const settling = ofType(await events(from), "pull_request.review_requests_settled");

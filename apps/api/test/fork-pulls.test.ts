@@ -49,6 +49,7 @@ import {
   VIEW_COMPACT_JOB,
   viewCompactionHandler,
 } from "../src/network/view-cap.js";
+import { beginRepoExport, releaseRepoExport } from "../src/repos/exports.js";
 import { api, json, user, type Who } from "./helpers/api.js";
 import { DAY } from "./helpers/gc.js";
 import { packStates, runJob } from "./helpers/maintenance.js";
@@ -2563,7 +2564,7 @@ describe("a head branch in a fork, written from the base", () => {
       r.headWriteHooks = {
         beforeFinish: async () => {
           r.headWriteHooks = {};
-          const begun = await env.REPO.getByName(baseId).beginExport({
+          const begun = await beginRepoExport(env, baseId, {
             exportId,
             fenceMs: 60_000,
             assetHoldMs: 60_000,
@@ -2584,6 +2585,6 @@ describe("a head branch in a fork, written from the base", () => {
       api("GET", `${base.path}/pulls/1/threads`, owner.token),
     );
     expect(threads.body.threads.map((t) => t.resolved)).toEqual([false]);
-    await env.REPO.getByName(base.id).releaseExport({ exportId });
+    await releaseRepoExport(env, base.id, exportId);
   });
 });
