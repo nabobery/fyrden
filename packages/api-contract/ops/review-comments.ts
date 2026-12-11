@@ -274,8 +274,9 @@ export const applySuggestions = defineOperation({
     files: z.array(z.object({ path: z.string(), sha: z.string().nullable() })),
     threads_resolved: z
       .boolean()
+      .optional()
       .describe(
-        "Whether the suggestions' threads were resolved. False when the commit was made in a fork but the pull request or its comments changed meanwhile, or the repository is being exported: the commit stands and the threads stay open.",
+        "Whether this request resolved the suggestions' threads. False when it skipped that step: the commit was made in a fork but the pull request or its comments changed meanwhile, or the repository is being exported. The commit stands either way; the threads may have been resolved already. Absent from an answer replayed for a request made before this field was answered.",
       ),
   }),
   permission: "contents:write",

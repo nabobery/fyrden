@@ -1,11 +1,13 @@
 // Comments on a pull request's diff: threads anchored to lines of a file
 // at a head the pull request has had, replies, who may edit, delete and
 // resolve, and a ruleset that needs every thread resolved before a merge.
-import { env } from "cloudflare:workers";
+import { env, exports } from "cloudflare:workers";
+import { applySuggestions } from "@fyrden/api-contract";
 import { uniqueId } from "@fyrden/testing";
 import { beforeEach, describe, expect, inject, it } from "vitest";
 import type { RepoDO } from "../src/do/RepoDO.js";
 import { api, json, user, type Who } from "./helpers/api.js";
+import { ORIGIN } from "./helpers/git-http.js";
 import { scopedToken } from "./helpers/principals.js";
 import { type PushTarget, postPush } from "./helpers/push.js";
 import { pushBody, ZERO } from "./helpers/push-fixtures.js";
@@ -400,6 +402,39 @@ describe("suggestions", () => {
         )
       ).body.content.replace(/\n/g, ""),
     );
+
+  it("replay an answer kept before it told whether the threads were resolved, as the contract allows", async () => {
+    const id = (await suggest(owner, "TWO", { line: 2 })).body.id;
+    const key = crypto.randomUUID();
+    const send = async () => {
+      const res = await exports.default.fetch(`${ORIGIN}/api${path}/pulls/1/suggestions/apply`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${owner.token}`,
+          "Content-Type": "application/json",
+          "Idempotency-Key": key,
+        },
+        body: JSON.stringify({ comment_ids: [id] }),
+      });
+      return {
+        status: res.status,
+        replayed: res.headers.get("Idempotent-Replayed"),
+        body: await res.json<Record<string, unknown>>(),
+      };
+    };
+    const first = await send();
+    expect(first).toMatchObject({ status: 201, body: { threads_resolved: true } });
+    // As a release before kept it.
+    await env.DIRECTORY.prepare(
+      "UPDATE idempotency_keys SET response = json_remove(response, '$.threads_resolved') WHERE key = ?",
+    )
+      .bind(key)
+      .run();
+    const replayed = await send();
+    expect(replayed).toMatchObject({ status: 201, replayed: "true" });
+    expect(replayed.body).not.toHaveProperty("threads_resolved");
+    expect(applySuggestions.output.safeParse(replayed.body).success).toBe(true);
+  });
 
   it("are applied as one commit on the head, crediting their authors, and resolve their threads", async () => {
     const reviewer = await collaborator("pull");
