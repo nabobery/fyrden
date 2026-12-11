@@ -96,11 +96,24 @@ export async function openPull(
   return json<{ number: number }>(res).number;
 }
 
-/** A minted token's answer: refused by status alone, since its body may hold the token. */
-async function mintedToken(res: Promise<DirectResponse>, what: string): Promise<string> {
-  const answer = await res;
+/**
+ * The token a 201 answer holds. Refused by status, or as not JSON with a
+ * token, and never with any of the body or of a parse error, which can quote
+ * the body: the token is in it, and not yet known to redact.
+ */
+export function tokenFrom(answer: DirectResponse, what: string): string {
   if (answer.status !== 201) throw new Error(`${what}: HTTP ${answer.status}`);
-  return json<{ token: string }>(answer).token;
+  let token: unknown;
+  try {
+    token = (JSON.parse(answer.body.toString("utf8")) as { token?: unknown } | null)?.token;
+  } catch {}
+  if (typeof token !== "string" || token === "")
+    throw new Error(`${what}: HTTP 201, the answer is not JSON with a token`);
+  return token;
+}
+
+async function mintedToken(res: Promise<DirectResponse>, what: string): Promise<string> {
+  return tokenFrom(await res, what);
 }
 
 /** A personal access token of the caller's own, with its rights, for a day. */

@@ -20,6 +20,17 @@ describe("allPages", () => {
     expect(pages).toHaveLength(1);
   });
 
+  it.each([undefined, 2, {}])("throws on a next_cursor of %j instead of using it", async (bad) => {
+    const asked: (string | undefined)[] = [];
+    await expect(
+      allPages(async (cursor) => {
+        asked.push(cursor);
+        return { n: 0, next_cursor: bad } as unknown as Page;
+      }),
+    ).rejects.toThrow(/page 1 of the listing has no next_cursor string or null/);
+    expect(asked).toEqual([undefined]);
+  });
+
   it("is undefined when a page could not be read", async () => {
     const pages = await allPages(
       async (cursor): Promise<Page | undefined> =>

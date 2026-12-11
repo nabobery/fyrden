@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { firstRunId, listsRun, uniqueJobCount } from "../git/lib/listings.ts";
+import { completeJobCount, firstRunId, listsRun } from "../git/lib/listings.ts";
 
 describe("firstRunId", () => {
   it("is the first listed run's id, a number read as text", () => {
@@ -29,21 +29,43 @@ describe("listsRun", () => {
   );
 });
 
-describe("uniqueJobCount", () => {
-  it("counts each job id once over every page", () => {
+describe("completeJobCount", () => {
+  it("counts the jobs of a traversal that ends on a null cursor", () => {
     expect(
-      uniqueJobCount([
+      completeJobCount([
+        { jobs: [{ id: 1 }, { id: 2 }], next_cursor: "c" },
+        { jobs: [{ id: 3 }], next_cursor: null },
+      ]),
+    ).toBe(3);
+    expect(completeJobCount([{ jobs: [], next_cursor: null }])).toBe(0);
+  });
+
+  it("fails a job listed again on a later page", () => {
+    expect(
+      completeJobCount([
         { jobs: [{ id: 1 }, { id: 2 }], next_cursor: "c" },
         { jobs: [{ id: 2 }, { id: 3 }], next_cursor: null },
       ]),
-    ).toBe(3);
-    expect(uniqueJobCount([{ jobs: [], next_cursor: null }])).toBe(0);
+    ).toBeUndefined();
   });
 
-  it.each([[[{}]], [[{ jobs: "x" }]], [[{ jobs: [{ name: "build" }] }]], [[null]]])(
-    "is undefined for a malformed traversal: %j",
-    (pages) => {
-      expect(uniqueJobCount(pages)).toBeUndefined();
-    },
-  );
+  it.each([
+    ["a page with no next_cursor", [{ jobs: [{ id: 1 }] }]],
+    [
+      "a non-string cursor",
+      [
+        { jobs: [{ id: 1 }], next_cursor: 2 },
+        { jobs: [], next_cursor: null },
+      ],
+    ],
+    ["a last page with a cursor", [{ jobs: [{ id: 1 }], next_cursor: "c" }]],
+    ["an empty cursor", [{ jobs: [{ id: 1 }], next_cursor: "" }]],
+    ["no pages", []],
+    ["a page without jobs", [{ next_cursor: null }]],
+    ["jobs that are not a list", [{ jobs: "x", next_cursor: null }]],
+    ["a job without an id", [{ jobs: [{ name: "build" }], next_cursor: null }]],
+    ["a page that is null", [null]],
+  ])("fails %s", (_, pages) => {
+    expect(completeJobCount(pages)).toBeUndefined();
+  });
 });

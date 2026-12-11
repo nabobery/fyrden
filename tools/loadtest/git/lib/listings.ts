@@ -19,19 +19,23 @@ export function listsRun(page: unknown, runId: string): boolean {
 }
 
 /**
- * How many different jobs the pages of one `GET …/runs/{id}/jobs` traversal
- * list; undefined when a page has no `jobs` list or a job no id.
+ * How many jobs one complete `GET …/runs/{id}/jobs` traversal lists.
+ * Undefined unless every page has a `jobs` list whose jobs have ids, every
+ * page but the last a string `next_cursor` and the last `next_cursor: null`,
+ * and no job is listed twice.
  */
-export function uniqueJobCount(pages: readonly unknown[]): number | undefined {
+export function completeJobCount(pages: readonly unknown[]): number | undefined {
   const ids = new Set<string>();
-  for (const page of pages) {
-    const jobs = (page as { jobs?: unknown } | null)?.jobs;
+  for (const [i, page] of pages.entries()) {
+    const { jobs, next_cursor: cursor } = (page ?? {}) as { jobs?: unknown; next_cursor?: unknown };
     if (!Array.isArray(jobs)) return undefined;
+    const last = i === pages.length - 1;
+    if (last ? cursor !== null : typeof cursor !== "string" || cursor === "") return undefined;
     for (const job of jobs) {
       const id = idOf(job);
-      if (id === undefined) return undefined;
+      if (id === undefined || ids.has(id)) return undefined;
       ids.add(id);
     }
   }
-  return ids.size;
+  return pages.length === 0 ? undefined : ids.size;
 }

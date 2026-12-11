@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
 import { basicCredentials } from "../../ci/src/push-load.ts";
-import { cancelRun } from "../git/lib/forge.ts";
+import { cancelRun, mintOwnToken, tokenFrom } from "../git/lib/forge.ts";
 
 const servers: Server[] = [];
 
@@ -93,6 +93,53 @@ describe("cancelRun", () => {
     await expect(
       cancelRun({ origin, token: "fyd_synthetic_cancel" }, "load/x", "7"),
     ).rejects.toThrow(/^cancelling the run: HTTP 500$/);
+  });
+});
+
+const MINTED = "fyd_synthetic_minted_secret";
+const MALFORMED_201S = [
+  MINTED,
+  `"${MINTED}`,
+  `{"token":"${MINTED}`,
+  `{"token":"${MINTED}",}`,
+  `{"token":5}`,
+  `{"token":""}`,
+  `{"other":"${MINTED}"}`,
+  "null",
+  "",
+];
+
+function rejectionOf(work: () => unknown): Promise<string> {
+  return Promise.resolve()
+    .then(work)
+    .then(
+      () => "",
+      (error: Error) => error.message,
+    );
+}
+
+describe("a minted token's answer", () => {
+  it.each(MALFORMED_201S)("refuses a 201 of %j with no part of its body", async (body) => {
+    const origin = await listen((_req, res) => res.writeHead(201).end(body));
+    const message = await rejectionOf(() =>
+      mintOwnToken({ origin, token: "fyd_synthetic_caller" }),
+    );
+    expect(message).toBe("minting a token: HTTP 201, the answer is not JSON with a token");
+  });
+
+  it.each(MALFORMED_201S)(
+    "refuses a bootstrap 201 of %j with no part of its body",
+    async (body) => {
+      const message = await rejectionOf(() =>
+        tokenFrom({ status: 201, headers: {}, body: Buffer.from(body) }, "bootstrap"),
+      );
+      expect(message).toBe("bootstrap: HTTP 201, the answer is not JSON with a token");
+    },
+  );
+
+  it("takes the token of a well-formed 201", async () => {
+    const origin = await listen((_req, res) => res.writeHead(201).end(`{"token":"${MINTED}"}`));
+    await expect(mintOwnToken({ origin, token: "fyd_synthetic_caller" })).resolves.toBe(MINTED);
   });
 });
 
