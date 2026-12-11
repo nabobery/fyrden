@@ -1842,10 +1842,6 @@
     },
     {
       "path": "apps/api/src/do/repo/rebase-saga.ts",
-      "snippet": "#detach(job: Job, row: SagaRow, upload: StoredUpload, failures: 0 | 1): void {"
-    },
-    {
-      "path": "apps/api/src/do/repo/rebase-saga.ts",
       "snippet": "async #restart(job: Job, row: SagaRow, keyId: string): Promise<SliceResult> {"
     },
     {
