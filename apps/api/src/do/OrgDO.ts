@@ -1,4 +1,11 @@
 import {
+  createDoMemoryBudget,
+  type GitStorageContext,
+  type JobHandler,
+  type JobKind,
+  JobQueue,
+} from "@fyrden/adapters-cloudflare/git";
+import {
   countedD1,
   createLogger,
   createMetrics,
@@ -20,6 +27,7 @@ import {
 import type { SecretReferences } from "@fyrden/domain/ci";
 import { recordAllMembers, recordMembers } from "../accounts/memberships.js";
 import { ciEnv } from "../ci/budget.js";
+import { jobPolicy } from "../invocation-calls.js";
 import { MigratingDO } from "./base/MigratingDO.js";
 import { Outbox } from "./base/outbox.js";
 import {
@@ -352,6 +360,9 @@ const RECORD_OWED = "memberships.record_owed";
 /** Wait before the alarm retries a delivery that failed. Proposed. */
 export const AUDIT_RETRY_MS = 60_000;
 
+/** Wall-clock budget for the account's jobs in one alarm run. Proposed. */
+const JOBS_BUDGET_MS = 5_000;
+
 /**
  * One account (an organization, or a user's own namespace): the source of
  * truth for access to its repositories. Every change of access is checked
@@ -369,6 +380,46 @@ export class OrgDO extends MigratingDO {
 
   #now(): number {
     return Date.now();
+  }
+
+  #context: GitStorageContext | undefined;
+  get context(): GitStorageContext {
+    this.#context ??= {
+      storage: this.ctx.storage,
+      now: () => this.#now(),
+      metrics: createMetrics(this.env.METRICS),
+      doClass: "OrgDO",
+    };
+    return this.#context;
+  }
+
+  #jobs: JobQueue | undefined;
+  /** The account's background work. Its alarm is armed earliest-wins with the object's others. */
+  get jobs(): JobQueue {
+    this.#jobs ??= new JobQueue(
+      this.context,
+      (at) => {
+        void this.#armBy(at);
+      },
+      jobPolicy(this.env),
+      undefined,
+      undefined,
+      () => this.ctx.storage.sync(),
+    );
+    return this.#jobs;
+  }
+
+  readonly #memory = createDoMemoryBudget(16 * 1024 * 1024);
+
+  /** When the alarm rings next, once every arming started so far has settled. */
+  async nextAlarm(): Promise<number | null> {
+    await this.#arming;
+    return this.ctx.storage.getAlarm();
+  }
+
+  /** The handler of each job kind the account runs. */
+  #jobHandlers(): Partial<Record<JobKind, JobHandler>> {
+    return {};
   }
 
   #outboxOf: Outbox | undefined;
@@ -434,9 +485,21 @@ export class OrgDO extends MigratingDO {
     if (due !== null) await this.#armBy(due);
   }
 
-  async #armBy(at: number): Promise<void> {
-    const current = await this.ctx.storage.getAlarm();
-    if (current === null || current > at) await this.ctx.storage.setAlarm(at);
+  #arming: Promise<void> = Promise.resolve();
+
+  /**
+   * Sets the alarm to `at` unless it is set sooner. Every user of the one
+   * alarm (events, audit delivery, reconciliation, the job queue) arms
+   * through here, one call after another, so none moves another's sooner
+   * alarm later.
+   */
+  #armBy(at: number): Promise<void> {
+    const arming = this.#arming.then(async () => {
+      const current = await this.ctx.storage.getAlarm();
+      if (current === null || current > at) await this.ctx.storage.setAlarm(at);
+    });
+    this.#arming = arming.catch(() => {});
+    return arming;
   }
 
   #meta(): Meta | undefined {
@@ -1646,10 +1709,7 @@ export class OrgDO extends MigratingDO {
         audit.actor.requestId ?? null,
       ),
     );
-    void this.ctx.storage.getAlarm().then((current) => {
-      const at = this.#now() + AUDIT_RETRY_MS;
-      if (current === null || current > at) return this.ctx.storage.setAlarm(at);
-    });
+    void this.#armBy(this.#now() + AUDIT_RETRY_MS);
     return limits;
   }
 
@@ -1707,10 +1767,7 @@ export class OrgDO extends MigratingDO {
       return undefined;
     });
     if (refused) return { ok: false, code: refused.code, error: refused.error };
-    void this.ctx.storage.getAlarm().then((current) => {
-      const at = this.#now() + AUDIT_RETRY_MS;
-      if (current === null || current > at) return this.ctx.storage.setAlarm(at);
-    });
+    void this.#armBy(this.#now() + AUDIT_RETRY_MS);
     return { ok: true, labels: this.defaultLabels() };
   }
 
@@ -2540,7 +2597,26 @@ export class OrgDO extends MigratingDO {
     return recordMembers(this.env.DIRECTORY, meta.account_id, principals, members);
   }
 
+  /**
+   * Runs as a measured invocation: the job queue starts no slice once its
+   * calls near the invocation's budget. Every arming the run started is
+   * settled before it ends.
+   */
   override async alarm(): Promise<void> {
+    await measureInvocation(
+      createMetrics(this.env.METRICS),
+      { where: "do", op: "alarm", doClass: "OrgDO" },
+      async () => {
+        try {
+          await this.#alarm();
+        } finally {
+          await this.#arming;
+        }
+      },
+    );
+  }
+
+  async #alarm(): Promise<void> {
     // The restore generation first (a restored object's first call may be its alarm): nothing
     // runs before it is taken; unknown (the directory unreachable), tried again later.
     try {
@@ -2594,6 +2670,12 @@ export class OrgDO extends MigratingDO {
       createLogger({ op: "org.audit", doClass: "OrgDO" }).warn("delivering audit rows failed", {
         error,
       });
+      await this.#armBy(this.#now() + AUDIT_RETRY_MS);
+    }
+    try {
+      await this.jobs.runDue(this.#jobHandlers(), this.#memory, this.#now() + JOBS_BUDGET_MS);
+    } catch (error) {
+      createLogger({ op: "org.jobs", doClass: "OrgDO" }).warn("running jobs failed", { error });
       await this.#armBy(this.#now() + AUDIT_RETRY_MS);
     }
     if (outboxUnscheduled) throw outboxUnscheduled.error;
@@ -2819,10 +2901,7 @@ export class OrgDO extends MigratingDO {
   }
 
   #scheduleAudit(): void {
-    const at = this.#now() + AUDIT_RETRY_MS;
-    void this.ctx.storage.getAlarm().then((current) => {
-      if (current === null || current > at) return this.ctx.storage.setAlarm(at);
-    });
+    void this.#armBy(this.#now() + AUDIT_RETRY_MS);
   }
 }
 
