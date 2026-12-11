@@ -11,6 +11,7 @@ import {
   waitOnExecutionContext,
 } from "cloudflare:test";
 import { env } from "cloudflare:workers";
+import { oidToHex } from "@fyrden/git-core";
 import { uniqueId } from "@fyrden/testing";
 import { beforeEach, describe, expect, inject, it, vi } from "vitest";
 import { createApp } from "../src/app.js";
@@ -28,9 +29,11 @@ import {
   begin,
   bytesOf,
   clockOf,
+  complete,
   draft,
   objectIds,
   objectOf,
+  putPart,
   upload,
 } from "./helpers/release-assets.js";
 import { type ReleaseRepo, withKey } from "./helpers/releases.js";
@@ -152,6 +155,31 @@ async function pushBranch(name: string) {
 }
 
 const refs = () => inRepo(r.stub, ({ git }) => [...git.refStore.readRefsSync().refs.keys()].sort());
+const refsAt = () =>
+  inRepo(r.stub, ({ git }) =>
+    Object.fromEntries(
+      [...git.refStore.readRefsSync().refs].map(([name, oid]) => [name, oidToHex(oid)]),
+    ),
+  );
+
+/** What an export captures, as the repository and the directory hold it. */
+async function captured() {
+  const rows = await inRepo(r.stub, ({ git }) => {
+    const sql = git.context.storage.sql;
+    const count = (table: string) =>
+      sql.exec<{ n: number }>(`SELECT count(*) AS n FROM ${table}`).one().n;
+    return {
+      issues: count("issues"),
+      comments: count("comments"),
+      labels: count("labels"),
+      releases: count("releases"),
+      assets: count("release_assets"),
+      pulls: sql.exec("SELECT number, state, head_sha FROM pull_requests").toArray(),
+      meta: sql.exec("SELECT name, description, version FROM repo_meta").toArray(),
+    };
+  });
+  return { ...rows, refs: await refsAt(), names: await names() };
+}
 
 /** The repository's name as the directory and the repository object each have it. */
 async function names() {
@@ -295,8 +323,14 @@ describe("beginning an export", () => {
 });
 
 describe("writes under the fence", () => {
-  it("are refused with repo_exporting on every path, while reads go on", async () => {
+  it("are refused with repo_exporting on every path, changing nothing, while reads go on", async () => {
     const release = await draft(r);
+    // An asset upload begun and sent before the fence, completed under it.
+    const started = await begin(r, release, { name: "pre", size: 10 });
+    expect(started.status).toBe(201);
+    const part = await putPart(started.body.parts_url, 1, bytesOf(10), owner.token);
+    expect(part.status).toBe(200);
+    const before = await captured();
     await begun();
     expect(refused(await writes.issue())).toEqual(EXPORTING);
     expect(refused(await writes.comment())).toEqual(EXPORTING);
@@ -304,13 +338,21 @@ describe("writes under the fence", () => {
     expect(refused(await writes.release())).toEqual(EXPORTING);
     expect(refused(await writes.fileCommit())).toEqual(EXPORTING);
     expect(refused(await writes.settings())).toEqual(EXPORTING);
+    expect(
+      refused(await json(api("PATCH", r.path, owner.token, { name: uniqueId("renamed") }))),
+    ).toEqual(EXPORTING);
     expect(refused(await begin(r, release, { name: "a", size: 10 }))).toEqual(EXPORTING);
+    expect(
+      refused(
+        await complete(r, started.body.id, [{ part_number: 1, etag: part.body.etag as string }]),
+      ),
+    ).toEqual(EXPORTING);
     expect(refused(await json(api("PUT", `${r.path}/pulls/1/merge`, owner.token, {})))).toEqual(
       EXPORTING,
     );
     const pushed = await pushBranch("fenced");
     expect(new TextDecoder().decode(pushed.bytes)).toContain("exported");
-    expect(await refs()).not.toContain("refs/heads/fenced");
+    expect(await captured()).toEqual(before);
 
     expect((await api("GET", `${r.path}/issues`, owner.token)).status).toBe(200);
     expect((await api("GET", `${r.path}/pulls/1`, owner.token)).status).toBe(200);
@@ -348,14 +390,15 @@ describe("writes under the fence", () => {
   });
 
   it("refuses a push accepted before the fence at its commit", async () => {
+    // A ref to a commit the repository has: nothing to index, so the Worker finalizes at once.
+    const main = (await refsAt())["refs/heads/main"];
     const hold = holdAfterRunPush();
     const reply = postPush(
       push,
-      pushBody([{ old: ZERO, new: fx.c2, ref: "refs/heads/late" }], { pack: fx.packC2 }),
-      {
-        vars: { GIT_PUSH_INDEX_BUDGET_MS: "0", GIT_PUSH_POLL_MS: "20", GIT_PUSH_MAX_POLL_MS: "20" },
-        bindings: { REPO: hold.REPO },
-      },
+      pushBody([{ old: ZERO, new: main as string, ref: "refs/heads/late" }], {
+        pack: fx.packEmpty,
+      }),
+      { bindings: { REPO: hold.REPO } },
     );
     await hold.accepted();
     try {
