@@ -160,14 +160,7 @@ export async function* bundleBytes(
   );
 }
 
-/** Deletes `keys` from the assets bucket, up to 1,000 a call. */
-export async function deleteObjects(
-  bucket: R2Bucket,
-  keys: readonly string[],
-  metrics: Metrics,
-): Promise<void> {
-  for (let at = 0; at < keys.length; at += 1000) {
-    metrics.count("r2.class_a", { bucket: ASSETS_BUCKET, op: "delete_export" });
-    await bucket.delete(keys.slice(at, at + 1000));
-  }
+/** Deletes `keys` from the assets bucket, up to 1,000 a call (R2 deletes are not billed). */
+export async function deleteObjects(bucket: R2Bucket, keys: readonly string[]): Promise<void> {
+  for (let at = 0; at < keys.length; at += 1000) await bucket.delete(keys.slice(at, at + 1000));
 }
