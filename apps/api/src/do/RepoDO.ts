@@ -671,7 +671,7 @@ export class RepoDO extends MigratingDO {
       // export it may have been taking from before the restore holds anything.
       () => {
         this.releaseAssets.restored();
-        this.exportHolds.cancelUnsealed("restored");
+        this.exportHolds.cancelUnsealed();
       },
     );
     this.exportHolds = new RepoExportHolds({ git: this.git, log: () => this.#log() });
@@ -5509,16 +5509,17 @@ export class RepoDO extends MigratingDO {
 
   /**
    * The export's cutoff: sealed while its fence stands, the export may be
-   * published as captured, whatever happens to the repository after; the
-   * fence ends and the asset hold stays. `cancelled` (a deletion or a
-   * restore came first), `released` or `lapsed`: it must not be published.
+   * published as captured, whatever happens to the repository after but
+   * its deletion; the fence ends and the asset hold stays. `cancelled` (a
+   * deletion, before or after the seal, or a restore came first),
+   * `released` or `lapsed`: it must not be published.
    */
   sealExport(input: { readonly exportId: string }): Promise<SealExportAnswer> {
     if (this.#gone()) return Promise.resolve({ ok: false, code: "not_found" });
     return this.#measured("sealExport", async () => {
       await this.checkEpoch();
-      // A deletion's start cancels every export not sealed in its own transaction: none is left
-      // to seal once the repository is being deleted.
+      // A deletion's start cancels every export in its own transaction: none is left to seal
+      // once the repository is being deleted.
       return this.exportHolds.seal(input.exportId);
     });
   }
@@ -5568,10 +5569,11 @@ export class RepoDO extends MigratingDO {
     if (this.#closed) return Promise.resolve({ ready: true, events: 0, auditRows: 0 });
     return this.#measured("prepareDeletion", async () => {
       await this.checkEpoch();
-      // An export not sealed yet is cancelled as the deletion starts: nothing waits on it.
+      // Every export not released is cancelled as the deletion starts, a sealed one too:
+      // deleting a repository cancels its export.
       this.ctx.storage.transactionSync(() => {
         this.events.markDeleted(actor);
-        if (this.events.isDeleted()) this.exportHolds.cancelUnsealed("deleted");
+        if (this.events.isDeleted()) this.exportHolds.cancelForDeletion();
       });
       this.#parkJobs();
       const deadline = this.git.context.now() + budgetMs;

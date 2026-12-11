@@ -8,7 +8,7 @@ import type { Logger } from "@fyrden/adapters-cloudflare/obs";
  * released or cancelled. Its asset hold keeps release assets' objects in R2
  * until the export has copied them. A seal is the export's cutoff: the
  * export may be published as captured, whatever happens to the repository
- * after it.
+ * after it but a deletion, which cancels it.
  */
 
 /** Proposed values. */
@@ -233,8 +233,9 @@ export class RepoExportHolds {
 
   /**
    * Seals the export while its fence stands: its capture is the
-   * repository's as of now, published whatever happens after; the fence
-   * ends and the asset hold stays. A sealed export answers sealed again.
+   * repository's as of now, published whatever happens after but a
+   * deletion (which cancels it); the fence ends and the asset hold stays.
+   * A sealed export answers sealed again.
    */
   seal(exportId: string): SealExportAnswer {
     if (!validId(exportId)) return { ok: false, code: "not_found" };
@@ -270,13 +271,26 @@ export class RepoExportHolds {
   }
 
   /**
-   * In the transaction of a deletion's start or of a new restore
-   * generation: every export not sealed is cancelled, its fence and asset
-   * hold ended, so nothing waits on it.
+   * In the transaction of a deletion's start: every export not released is
+   * cancelled, a sealed one too, its fence and asset hold ended, so nothing
+   * waits on it and none is published.
    */
-  cancelUnsealed(reason: "deleted" | "restored"): void {
+  cancelForDeletion(): void {
+    this.#cancel("released_at IS NULL", "deleted");
+  }
+
+  /**
+   * In the transaction of a new restore generation: every export not
+   * sealed is cancelled, its fence and asset hold ended, so nothing waits
+   * on it.
+   */
+  cancelUnsealed(): void {
+    this.#cancel("sealed_at IS NULL", "restored");
+  }
+
+  #cancel(which: string, reason: "deleted" | "restored"): void {
     const cancelled = this.#exec<{ export_id: string }>(
-      `UPDATE export_holds SET cancelled_at = ? WHERE sealed_at IS NULL AND cancelled_at IS NULL
+      `UPDATE export_holds SET cancelled_at = ? WHERE ${which} AND cancelled_at IS NULL
        RETURNING export_id`,
       this.#now(),
     );

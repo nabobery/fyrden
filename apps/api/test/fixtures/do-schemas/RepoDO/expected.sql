@@ -589,8 +589,7 @@ CREATE TABLE export_holds (
         sealed_at INTEGER,
         released_at INTEGER,
         cancelled_at INTEGER,
-        created_at INTEGER NOT NULL,
-        CHECK (sealed_at IS NULL OR cancelled_at IS NULL)
+        created_at INTEGER NOT NULL
       ) STRICT, WITHOUT ROWID;
 CREATE TABLE export_settings_leases (
         lease_id TEXT PRIMARY KEY,

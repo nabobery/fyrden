@@ -2,9 +2,9 @@
 // every change to what the export captures is refused (409
 // `repo_exporting`) and reads go on; the fence lapses at its bound, checked
 // at each write, or ends at the export's seal or release. Release assets'
-// objects outlive their purge while the hold stands. A deletion cancels an
-// export not sealed yet, a restore any not sealed, and a sealed export stays
-// sealed whatever comes after.
+// objects outlive their purge while the hold stands. A deletion cancels
+// every export not released, sealed ones included; a restore cancels any not
+// sealed, and leaves a sealed one sealed.
 import {
   createExecutionContext,
   runInDurableObject,
@@ -17,6 +17,7 @@ import { createApp } from "../src/app.js";
 import type { RepoDO } from "../src/do/RepoDO.js";
 import { EXPORT_HOLD_POLICY } from "../src/do/repo/export-holds.js";
 import { allocateEpoch } from "../src/events/epochs.js";
+import { markDeletions } from "../src/repos/deletion.js";
 import { api, json, user, type Who } from "./helpers/api.js";
 import { ORIGIN } from "./helpers/git-http.js";
 import { scopedToken } from "./helpers/principals.js";
@@ -547,16 +548,35 @@ describe("sealing and releasing", () => {
     expect(await r.stub.releaseExport({ exportId: id })).toEqual(released);
   });
 
-  it("leaves a sealed export sealed through a later deletion", async () => {
+  it("cancels a sealed export at a later deletion", async () => {
     const id = exportId();
     await begun(id);
     await r.stub.sealExport({ exportId: id });
     await r.stub.prepareDeletion(null, 1_000);
     expect(await r.stub.exportHold({ exportId: id })).toMatchObject({
-      state: "sealed",
-      cancelledAt: null,
+      state: "cancelled",
+      assetsHeld: false,
     });
+    expect(await r.stub.sealExport({ exportId: id })).toMatchObject({
+      ok: false,
+      code: "cancelled",
+    });
+  });
+
+  it("cancels an export sealed after the directory marked the repository for deletion", async () => {
+    const id = exportId();
+    await begun(id);
+    expect(
+      await markDeletions(env, [{ id: r.id, ownerHandle: owner.handle, name: r.name }], {
+        actorId: owner.principalId,
+      }),
+    ).toEqual(new Set([r.id]));
     expect(await r.stub.sealExport({ exportId: id })).toMatchObject({ ok: true });
+    await r.stub.prepareDeletion(null, 1_000);
+    expect(await r.stub.exportHold({ exportId: id })).toMatchObject({
+      state: "cancelled",
+      assetsHeld: false,
+    });
   });
 
   it("answers cancelled for an export the deletion found unsealed, which is released all the same", async () => {
@@ -661,14 +681,12 @@ describe("the asset hold", () => {
     expect(await r.stub.settleReleaseUploads()).toBe("settled");
   });
 
-  it("of a sealed export holds a deletion's sweep until it is released", async () => {
+  it("of a sealed export is let go by a deletion too", async () => {
     await retainedDue();
     const id = exportId();
     await begun(id);
     await r.stub.sealExport({ exportId: id });
     await r.stub.prepareDeletion(null, 1_000);
-    expect(await r.stub.settleReleaseUploads()).toBe("wait");
-    await r.stub.releaseExport({ exportId: id });
     expect(await r.stub.settleReleaseUploads()).toBe("settled");
   });
 });

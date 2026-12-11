@@ -2098,10 +2098,11 @@ export const repoSchema: readonly DoMigration[] = [
     version: 61,
     // Each export of the repository (src/do/repo/export-holds.ts): its write
     // fence's and asset hold's bounds, and when it was sealed (its cutoff),
-    // released or cancelled. A fence stands while none of the three is set
-    // and its bound has not passed; a hold while it was neither released nor
-    // cancelled and its bound has not passed. And the settings changes in
-    // flight, each until its bound: no export begins while one stands.
+    // released or cancelled (a deletion cancels a sealed one too). A fence
+    // stands while none of the three is set and its bound has not passed; a
+    // hold while it was neither released nor cancelled and its bound has not
+    // passed. And the settings changes in flight, each until its bound: no
+    // export begins while one stands.
     name: "export_holds",
     sql: `
       CREATE TABLE export_holds (
@@ -2111,8 +2112,7 @@ export const repoSchema: readonly DoMigration[] = [
         sealed_at INTEGER,
         released_at INTEGER,
         cancelled_at INTEGER,
-        created_at INTEGER NOT NULL,
-        CHECK (sealed_at IS NULL OR cancelled_at IS NULL)
+        created_at INTEGER NOT NULL
       ) STRICT, WITHOUT ROWID;
       CREATE TABLE export_settings_leases (
         lease_id TEXT PRIMARY KEY,
