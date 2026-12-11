@@ -46,12 +46,23 @@ export interface ExportHold {
   readonly sealedAt: number | null;
   readonly releasedAt: number | null;
   readonly cancelledAt: number | null;
+  /** The token of the directory marker its begin set (see `repos/exports.ts`). */
+  readonly directoryToken: string | null;
 }
 
 export type BeginExportAnswer =
   | { ok: true; hold: ExportHold }
   | { ok: false; code: "invalid_request" | "repo_deleted" | "repo_transferring" | "repo_not_ready" }
-  | { ok: false; code: "export_conflict"; holder: string; fencedUntil: number };
+  | { ok: false; code: "export_conflict"; holder: string; fencedUntil: number }
+  /**
+   * The export was begun before: no longer fencing (its state), or fencing
+   * under a directory marker that is gone (`marker_lapsed`).
+   */
+  | {
+      ok: false;
+      code: "sealed" | "released" | "cancelled" | "lapsed" | "marker_lapsed";
+      hold: ExportHold;
+    };
 
 export type RenewExportAnswer =
   | { ok: true; hold: ExportHold }
@@ -78,6 +89,7 @@ type HoldRow = {
   released_at: number | null;
   cancelled_at: number | null;
   created_at: number;
+  directory_token: string | null;
 };
 
 const STANDING = "sealed_at IS NULL AND released_at IS NULL AND cancelled_at IS NULL";
@@ -124,17 +136,19 @@ export class RepoExportHolds {
   /**
    * Starts export `exportId`'s fence, until `fencedUntil` (at most the
    * policy's maximum from now; one already past starts it lapsed), and its
-   * asset hold; the same export again answers its hold as it stands.
-   * `refusal` says why the repository takes no export now, read in the
-   * same transaction; `adopt` runs in it before the fence rises. A refused
-   * export is kept cancelled, so no later begin of it raises a fence: its
-   * directory marker may be cleared once it is refused.
+   * asset hold, under the directory marker `directoryToken`. The same
+   * export again answers its hold while it fences under that marker, and
+   * is refused otherwise. `refusal` says why the repository takes no
+   * export now, read in the same transaction; `adopt` runs in it before the
+   * fence rises. A refused export is kept cancelled, so no later begin of
+   * it raises a fence: its directory marker may be cleared once refused.
    */
   begin(
     input: {
       readonly exportId: string;
       readonly fencedUntil: number;
       readonly assetHoldMs: number;
+      readonly directoryToken: string;
     },
     refusal: () => "repo_deleted" | "repo_transferring" | "repo_not_ready" | undefined,
     adopt: () => void,
@@ -147,20 +161,28 @@ export class RepoExportHolds {
       return { ok: false, code: "invalid_request" };
     return this.#storage().transactionSync((): BeginExportAnswer => {
       const existing = this.#row(input.exportId);
-      if (existing) return { ok: true, hold: this.#hold(existing) };
+      if (existing) {
+        const hold = this.#hold(existing);
+        if (hold.state !== "fenced") return { ok: false, code: hold.state, hold };
+        return existing.directory_token === input.directoryToken
+          ? { ok: true, hold }
+          : { ok: false, code: "marker_lapsed", hold };
+      }
       const now = this.#now();
       this.#exec("DELETE FROM export_holds WHERE created_at < ?", now - EXPORT_HOLD_POLICY.keepMs);
       const refused = refusal();
       const holder = refused ? undefined : this.fencing();
       if (refused || holder) {
         this.#exec(
-          `INSERT INTO export_holds (export_id, fenced_until, assets_until, cancelled_at, created_at)
-           VALUES (?, ?, ?, ?, ?)`,
+          `INSERT INTO export_holds (export_id, fenced_until, assets_until, cancelled_at,
+             created_at, directory_token)
+           VALUES (?, ?, ?, ?, ?, ?)`,
           input.exportId,
           now,
           now,
           now,
           now,
+          input.directoryToken,
         );
         return holder
           ? {
@@ -173,12 +195,14 @@ export class RepoExportHolds {
       }
       adopt();
       this.#exec(
-        `INSERT INTO export_holds (export_id, fenced_until, assets_until, created_at)
-         VALUES (?, ?, ?, ?)`,
+        `INSERT INTO export_holds (export_id, fenced_until, assets_until, created_at,
+           directory_token)
+         VALUES (?, ?, ?, ?, ?)`,
         input.exportId,
         Math.min(input.fencedUntil, now + EXPORT_HOLD_POLICY.fenceMaxMs),
         now + Math.min(input.assetHoldMs, EXPORT_HOLD_POLICY.assetHoldMaxMs),
         now,
+        input.directoryToken,
       );
       return { ok: true, hold: this.#hold(this.#row(input.exportId) as HoldRow) };
     });
@@ -327,6 +351,7 @@ export class RepoExportHolds {
       sealedAt: row.sealed_at,
       releasedAt: row.released_at,
       cancelledAt: row.cancelled_at,
+      directoryToken: row.directory_token,
     };
   }
 

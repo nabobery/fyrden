@@ -2101,7 +2101,8 @@ export const repoSchema: readonly DoMigration[] = [
     // released or cancelled (a deletion cancels a sealed one too; a refused
     // begin is kept cancelled). A fence stands while none of the three is set
     // and its bound has not passed; a hold while it was neither released nor
-    // cancelled and its bound has not passed.
+    // cancelled and its bound has not passed. The token of the directory
+    // marker its begin set: a seal or renewal holds only while that marker does.
     name: "export_holds",
     sql: `
       CREATE TABLE export_holds (
@@ -2111,7 +2112,8 @@ export const repoSchema: readonly DoMigration[] = [
         sealed_at INTEGER,
         released_at INTEGER,
         cancelled_at INTEGER,
-        created_at INTEGER NOT NULL
+        created_at INTEGER NOT NULL,
+        directory_token TEXT
       ) STRICT, WITHOUT ROWID;
     `,
   },

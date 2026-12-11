@@ -25,6 +25,7 @@ import { handshakeHooks } from "../../src/read-model/restore-token.js";
 import { actionsAccessHooks } from "../../src/repos/actions-access.js";
 import { deletionHooks } from "../../src/repos/deletion.js";
 import { publishHooks } from "../../src/repos/directory.js";
+import { exportHooks } from "../../src/repos/exports.js";
 import { dispatchHooks as runDispatchHooks } from "../../src/repos/runs.js";
 import { transferHooks } from "../../src/repos/transfer.js";
 import { updateHooks } from "../../src/repos/update.js";
@@ -56,6 +57,7 @@ export const MODULE_HOOKS: Readonly<Record<string, Readonly<Record<string, objec
   "repos/actions-access.ts": { actionsAccessHooks },
   "repos/deletion.ts": { deletionHooks },
   "repos/directory.ts": { publishHooks },
+  "repos/exports.ts": { exportHooks },
   "repos/runs.ts": { dispatchHooks: runDispatchHooks },
   "repos/transfer.ts": { transferHooks },
   "repos/update.ts": { updateHooks },

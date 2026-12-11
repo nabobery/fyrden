@@ -5450,7 +5450,9 @@ export class RepoDO extends MigratingDO {
    * passes, no release asset's object is deleted. Each bound is capped
    * (`EXPORT_HOLD_POLICY`). `name` is the directory's, recorded first in
    * the same transaction (a rename the directory took before the export's
-   * marker). The same export again answers its hold as it stands. Refused
+   * marker). The same export again answers its hold while it fences under
+   * the same marker (`directoryToken`), and is refused by its state
+   * otherwise. Refused
    * for a repository being deleted, transferred, still generated or
    * importing (`repo_not_ready`), and while another export's fence stands.
    * Only through `repos/exports.ts`, which holds the directory first.
@@ -5459,6 +5461,7 @@ export class RepoDO extends MigratingDO {
     readonly exportId: string;
     readonly fencedUntil: number;
     readonly assetHoldMs: number;
+    readonly directoryToken: string;
     readonly name: NonNullable<RepoUpdate["name"]>;
   }): Promise<BeginExportAnswer> {
     if (this.#gone()) return Promise.resolve({ ok: false, code: "repo_deleted" });

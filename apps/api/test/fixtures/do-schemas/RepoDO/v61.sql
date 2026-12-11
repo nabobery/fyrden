@@ -189,7 +189,8 @@ CREATE TABLE export_holds (
         sealed_at INTEGER,
         released_at INTEGER,
         cancelled_at INTEGER,
-        created_at INTEGER NOT NULL
+        created_at INTEGER NOT NULL,
+        directory_token TEXT
       ) STRICT, WITHOUT ROWID;
 CREATE TABLE feed_audience_pages (
         event_key TEXT NOT NULL,
