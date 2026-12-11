@@ -5452,16 +5452,19 @@ export class RepoDO extends MigratingDO {
    * the same transaction (a rename the directory took before the export's
    * marker). The same export again answers its hold while it fences under
    * the same marker (`directoryToken`), and is refused by its state
-   * otherwise. Refused
-   * for a repository being deleted, transferred, still generated or
-   * importing (`repo_not_ready`), and while another export's fence stands.
-   * Only through `repos/exports.ts`, which holds the directory first.
+   * otherwise. Refused for a repository being deleted, transferred, still
+   * generated or importing (`repo_not_ready`), one no longer `ownerId`'s
+   * under a name no newer than `name`'s (`repo_moved`: a transfer or rename
+   * landed after the directory's marker was read), and while another
+   * export's fence stands. Only through `repos/exports.ts`, which holds
+   * the directory first.
    */
   beginExport(input: {
     readonly exportId: string;
     readonly fencedUntil: number;
     readonly assetHoldMs: number;
     readonly directoryToken: string;
+    readonly ownerId: string;
     readonly name: NonNullable<RepoUpdate["name"]>;
   }): Promise<BeginExportAnswer> {
     if (this.#gone()) return Promise.resolve({ ok: false, code: "repo_deleted" });
@@ -5473,6 +5476,7 @@ export class RepoDO extends MigratingDO {
           if (this.#gone() || this.events.isDeleted()) return "repo_deleted";
           if (this.events.isTransferring()) return "repo_transferring";
           if (this.#writeRefusal() || !this.events.hasIdentity()) return "repo_not_ready";
+          if (!this.events.ownedAsRead(input.ownerId, input.name.gen)) return "repo_moved";
           // An import's commit would wait for the fence, and its refs are not the repository's yet.
           if (this.#importRunning()) return "repo_not_ready";
           return undefined;
@@ -5522,12 +5526,19 @@ export class RepoDO extends MigratingDO {
     });
   }
 
-  /** Ends the export's fence and asset hold, whatever state it is in (also while being deleted). */
-  releaseExport(input: { readonly exportId: string }): Promise<ReleaseExportAnswer> {
+  /**
+   * Ends the export's fence and asset hold, whatever state it is in (also
+   * while being deleted). An export not begun here whose directory marker
+   * `directoryToken` stands is kept cancelled (see `RepoExportHolds.release`).
+   */
+  releaseExport(input: {
+    readonly exportId: string;
+    readonly directoryToken: string | null;
+  }): Promise<ReleaseExportAnswer> {
     if (this.#gone()) return Promise.resolve({ ok: false, code: "not_found" });
     return this.#measured("releaseExport", async () => {
       await this.checkEpoch();
-      const released = this.exportHolds.release(input.exportId);
+      const released = this.exportHolds.release(input.exportId, input.directoryToken);
       // Retained objects due meanwhile go now.
       if (released.ok) this.git.jobs.ensure("release_assets", RELEASE_ASSETS_JOB);
       return released;

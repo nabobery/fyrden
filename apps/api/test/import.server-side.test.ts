@@ -441,7 +441,7 @@ describe("server-side import", () => {
     }
     expect(await target.repo.stub.importRecord()).toMatchObject({ state: "committing" });
     expect((await repoState(target)).refs).toEqual({});
-    await target.repo.stub.releaseExport({ exportId: "fenced" });
+    await target.repo.stub.releaseExport({ exportId: "fenced", directoryToken: null });
     expect(await untilImported(target)).toMatchObject({ state: "committed" });
     expect((await repoState(target)).refs).toEqual(cx.source.refs);
   });

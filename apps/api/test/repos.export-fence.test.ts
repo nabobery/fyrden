@@ -16,7 +16,7 @@ import type { RepoDO } from "../src/do/RepoDO.js";
 import { EXPORT_HOLD_POLICY } from "../src/do/repo/export-holds.js";
 import { allocateEpoch } from "../src/events/epochs.js";
 import { advanceDeletion, markDeletions } from "../src/repos/deletion.js";
-import { renameRepo } from "../src/repos/directory.js";
+import { renameRepo, updateDirectorySettings } from "../src/repos/directory.js";
 import {
   beginRepoExport,
   exportHooks,
@@ -43,6 +43,7 @@ import {
 } from "./helpers/release-assets.js";
 import { type ReleaseRepo, withKey } from "./helpers/releases.js";
 import { inRepo } from "./helpers/repo-git.js";
+import { newOrg } from "./helpers/runners.js";
 
 const fx = inject("pushFixtures");
 const MINUTE = 60 * 1000;
@@ -854,6 +855,39 @@ describe("the directory's marker at the clocks' edge", () => {
     expect(await marker()).toEqual({ export_id: id, export_fenced_until: hold.fencedUntil });
   });
 
+  it("keeps the marker when a queued transfer holds back a rename or a settings change", async () => {
+    const { id, hold } = await atEdge();
+    await env.DIRECTORY.prepare(
+      `INSERT INTO repo_transfers (repo_id, transfer_id, from_owner, from_name, to_owner, to_name,
+         step, requested_by, created_at, updated_at)
+       VALUES (?1, ?2, ?3, ?4, ?3, ?4, 'freeze', ?3, 1, 1)`,
+    )
+      .bind(r.id, uniqueId("trf"), owner.principalId, r.name)
+      .run();
+    const entry = { id: r.id, ownerId: owner.principalId, ownerHandle: owner.handle, name: r.name };
+    const by = { actorId: owner.principalId };
+    expect(await renameRepo(env, entry, uniqueId("edge"), by)).toBe("transferring");
+    expect(await updateDirectorySettings(env, entry, { isTemplate: true }, by)).toBe(
+      "transferring",
+    );
+    expect(await marker()).toEqual({ export_id: id, export_fenced_until: hold.fencedUntil });
+    await env.DIRECTORY.prepare("DELETE FROM repo_transfers WHERE repo_id = ?").bind(r.id).run();
+    expect(await seal(id)).toMatchObject({ ok: true, hold: { state: "sealed" } });
+  });
+
+  it("refuses an unsealed export's asset renewal once a rename took the lapse", async () => {
+    const { id, hold } = await atEdge();
+    await renamedInDirectory();
+    expect(await renew({ exportId: id, assetHoldMs: MINUTE })).toMatchObject({
+      ok: false,
+      code: "lapsed",
+    });
+    expect(await r.stub.exportHold({ exportId: id })).toMatchObject({
+      state: "fenced",
+      assetsUntil: hold.assetsUntil,
+    });
+  });
+
   it("refuses a begin of an export the repository already knows, by its state", async () => {
     stopClockAt(Date.now());
     const sealed = exportId();
@@ -1000,6 +1034,146 @@ describe("renewing an asset hold", () => {
       ok: false,
       code: "lapsed",
     });
+  });
+});
+
+describe("renewing a fence with its asset hold", () => {
+  it("refuses an asset hold already lapsed before it extends the marker", async () => {
+    const id = exportId();
+    const hold = await begun(id, 5 * MINUTE, MINUTE);
+    stopClockAt(hold.assetsUntil);
+    expect(await renew({ exportId: id, fenceMs: 5 * MINUTE, assetHoldMs: MINUTE })).toMatchObject({
+      ok: false,
+      code: "assets_lapsed",
+    });
+    expect(await marker()).toEqual({ export_id: id, export_fenced_until: hold.fencedUntil });
+    expect(await r.stub.exportHold({ exportId: id })).toMatchObject({
+      fencedUntil: hold.fencedUntil,
+    });
+  });
+
+  it("keeps the marker and the fence alike when the asset hold lapses after the marker's extension", async () => {
+    const id = exportId();
+    const hold = await begun(id, 5 * MINUTE, MINUTE);
+    stopClockAt(hold.createdAt + 30 * 1000);
+    exportHooks.afterExtend = async () => {
+      delete exportHooks.afterExtend;
+      await objectClockAt(hold.assetsUntil);
+    };
+    try {
+      expect(await renew({ exportId: id, fenceMs: 5 * MINUTE, assetHoldMs: MINUTE })).toMatchObject(
+        { ok: false, code: "assets_lapsed" },
+      );
+    } finally {
+      delete exportHooks.afterExtend;
+    }
+    const fenced = await r.stub.exportHold({ exportId: id });
+    expect(fenced?.fencedUntil).toBe(hold.createdAt + 30 * 1000 + 5 * MINUTE);
+    expect(await marker()).toEqual({ export_id: id, export_fenced_until: fenced?.fencedUntil });
+  });
+
+  it("answers by the export's state when a seal took its marker after the renewal read it", async () => {
+    const assets = exportId();
+    await begun(assets);
+    exportHooks.afterRead = async () => {
+      delete exportHooks.afterRead;
+      await seal(assets);
+    };
+    try {
+      expect(await renew({ exportId: assets, assetHoldMs: MINUTE })).toMatchObject({
+        ok: true,
+        hold: { state: "sealed" },
+      });
+      const fence = exportId();
+      await begun(fence);
+      exportHooks.afterRead = async () => {
+        delete exportHooks.afterRead;
+        await seal(fence);
+      };
+      expect(await renew({ exportId: fence, fenceMs: MINUTE })).toMatchObject({
+        ok: false,
+        code: "sealed",
+      });
+    } finally {
+      delete exportHooks.afterRead;
+    }
+  });
+});
+
+describe("a begin stopped between its marker and its fence", () => {
+  const NO_MARKER = { export_id: null, export_fenced_until: null };
+
+  it("is refused once a transfer landed meanwhile, the landing clearing its marker", async () => {
+    const org = await newOrg(owner);
+    const id = exportId();
+    exportHooks.afterMark = async () => {
+      delete exportHooks.afterMark;
+      const moved = await api("POST", `${r.path}/transfer`, owner.token, {
+        new_owner: org.login,
+      });
+      expect(moved.status).toBe(200);
+      expect(await marker()).toEqual(NO_MARKER);
+    };
+    try {
+      expect(await beginExport(id)).toMatchObject({ ok: false, code: "repo_moved" });
+    } finally {
+      delete exportHooks.afterMark;
+    }
+    expect(await r.stub.exportHold({ exportId: id })).toMatchObject({ state: "cancelled" });
+    expect(await marker()).toEqual(NO_MARKER);
+    const issue = await api("POST", `/repos/${org.login}/${r.name}/issues`, owner.token, {
+      title: uniqueId("t"),
+    });
+    expect(issue.status).toBe(201);
+  });
+
+  it("is refused by the object once its name is newer than the marker's, its owner the same", async () => {
+    const before = await env.DIRECTORY.prepare("SELECT name, name_gen FROM repos WHERE id = ?")
+      .bind(r.id)
+      .first<{ name: string; name_gen: number }>();
+    if (!before) throw new Error("no directory row");
+    expect((await api("PATCH", r.path, owner.token, { name: uniqueId("moved") })).status).toBe(200);
+    const id = exportId();
+    expect(
+      await r.stub.beginExport({
+        exportId: id,
+        fencedUntil: Date.now() + MINUTE,
+        assetHoldMs: MINUTE,
+        directoryToken: crypto.randomUUID(),
+        ownerId: owner.principalId,
+        name: { value: before.name, gen: before.name_gen },
+      }),
+    ).toEqual({ ok: false, code: "repo_moved" });
+    expect(await r.stub.exportHold({ exportId: id })).toMatchObject({ state: "cancelled" });
+  });
+
+  it("is unwound by a release, which a delayed begin cannot outrun", async () => {
+    const id = exportId();
+    exportHooks.afterMark = async () => {
+      delete exportHooks.afterMark;
+      expect(await release(id)).toMatchObject({ ok: true, hold: { state: "cancelled" } });
+      expect(await marker()).toEqual(NO_MARKER);
+    };
+    try {
+      expect(await beginExport(id)).toMatchObject({
+        ok: false,
+        code: "cancelled",
+        hold: { state: "cancelled" },
+      });
+    } finally {
+      delete exportHooks.afterMark;
+    }
+    expect(await marker()).toEqual(NO_MARKER);
+    expect((await writes.issue()).status).toBe(201);
+  });
+
+  it("leaves an export it does not know unknown", async () => {
+    const other = exportId();
+    await begun(other);
+    const unknown = exportId();
+    expect(await release(unknown)).toEqual({ ok: false, code: "not_found" });
+    expect(await r.stub.exportHold({ exportId: unknown })).toBeNull();
+    expect((await marker())?.export_id).toBe(other);
   });
 });
 
