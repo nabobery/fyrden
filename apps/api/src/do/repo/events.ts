@@ -518,6 +518,17 @@ export class RepoEvents {
     return this.#meta() !== undefined;
   }
 
+  /**
+   * Whether the repository still belongs to `ownerId` with no name newer
+   * than `nameGen`, the directory's as a caller read it: a transfer since
+   * (each adds a name generation, so one away and back is seen) or a
+   * rename since makes it false.
+   */
+  ownedAsRead(ownerId: string, nameGen: number): boolean {
+    const meta = this.#meta();
+    return meta !== undefined && meta.owner_id === ownerId && meta.name_gen <= nameGen;
+  }
+
   /** Whether the deletion froze the repository (its tombstone was emitted). */
   isDeleted(): boolean {
     return (this.#meta()?.deleting_at ?? null) !== null;

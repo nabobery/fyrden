@@ -11,6 +11,7 @@ import { spentStatement } from "../search/admission.js";
 import { REQUEST_ROWS, repairStatement, searchIndexing } from "../search/repairs.js";
 import { clock, newId } from "../services.js";
 import {
+  CLEAR_EXPORT_MARKER,
   checkNewRepo,
   defaultBranchOf,
   findReposById,
@@ -487,7 +488,8 @@ async function moveInDirectory(
       .bind(...args, transfer.requested_by, transfer.request_id),
     db
       .prepare(
-        `UPDATE repos SET owner_id = ?2, name = ?3, name_gen = name_gen + 1, updated_at = ?5
+        `UPDATE repos SET owner_id = ?2, name = ?3, name_gen = name_gen + 1, updated_at = ?5,
+           ${CLEAR_EXPORT_MARKER}
          WHERE ${eligible}`,
       )
       .bind(...args),

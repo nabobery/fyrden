@@ -52,7 +52,16 @@ export interface ExportHold {
 
 export type BeginExportAnswer =
   | { ok: true; hold: ExportHold }
-  | { ok: false; code: "invalid_request" | "repo_deleted" | "repo_transferring" | "repo_not_ready" }
+  /** `repo_moved`: a transfer or rename landed since the directory's marker was set. */
+  | {
+      ok: false;
+      code:
+        | "invalid_request"
+        | "repo_deleted"
+        | "repo_transferring"
+        | "repo_not_ready"
+        | "repo_moved";
+    }
   | { ok: false; code: "export_conflict"; holder: string; fencedUntil: number }
   /**
    * The export was begun before: no longer fencing (its state), or fencing
@@ -150,7 +159,12 @@ export class RepoExportHolds {
       readonly assetHoldMs: number;
       readonly directoryToken: string;
     },
-    refusal: () => "repo_deleted" | "repo_transferring" | "repo_not_ready" | undefined,
+    refusal: () =>
+      | "repo_deleted"
+      | "repo_transferring"
+      | "repo_not_ready"
+      | "repo_moved"
+      | undefined,
     adopt: () => void,
   ): BeginExportAnswer {
     if (
@@ -285,11 +299,31 @@ export class RepoExportHolds {
     });
   }
 
-  /** Ends the export's fence and asset hold, whatever state it is in. */
-  release(exportId: string): ReleaseExportAnswer {
+  /**
+   * Ends the export's fence and asset hold, whatever state it is in. An
+   * export this repository does not know, whose directory marker
+   * `directoryToken` stands (a begin stopped before its fence rose), is
+   * kept cancelled under it, so that begin, arriving late, raises no fence.
+   */
+  release(exportId: string, directoryToken: string | null): ReleaseExportAnswer {
     if (!validExportId(exportId)) return { ok: false, code: "not_found" };
     return this.#storage().transactionSync((): ReleaseExportAnswer => {
       const row = this.#row(exportId);
+      if (!row && directoryToken !== null) {
+        const now = this.#now();
+        this.#exec(
+          `INSERT INTO export_holds (export_id, fenced_until, assets_until, cancelled_at,
+             created_at, directory_token)
+           VALUES (?, ?, ?, ?, ?, ?)`,
+          exportId,
+          now,
+          now,
+          now,
+          now,
+          directoryToken,
+        );
+        return { ok: true, hold: this.#hold(this.#row(exportId) as HoldRow) };
+      }
       if (!row) return { ok: false, code: "not_found" };
       if (row.released_at === null)
         this.#exec(
