@@ -24,6 +24,8 @@ export const EXPORT_HOLD_POLICY = {
   /** How long an export's row answers for it; a later begin deletes older rows. */
   keepMs: 7 * 24 * 60 * 60 * 1000,
   maxExportIdLength: 128,
+  /** The most a settings change in flight holds a begin off for. */
+  settingsLeaseMs: 60 * 1000,
 };
 
 export const REPO_EXPORTING = "the repository is being exported; try again in a moment";
@@ -51,7 +53,11 @@ export interface ExportHold {
 export type BeginExportAnswer =
   | { ok: true; hold: ExportHold }
   | { ok: false; code: "invalid_request" | "repo_deleted" | "repo_transferring" | "repo_not_ready" }
-  | { ok: false; code: "export_conflict"; holder: string; fencedUntil: number };
+  | { ok: false; code: "export_conflict"; holder: string; fencedUntil: number }
+  /** A settings change is in flight: try again once it ends, `until` at the latest. */
+  | { ok: false; code: "settings_changing"; until: number };
+
+export type SettingsChangeAnswer = { ok: true } | { ok: false; code: "repo_exporting" };
 
 export type RenewExportAnswer =
   | { ok: true; hold: ExportHold }
@@ -140,6 +146,11 @@ export class RepoExportHolds {
           fencedUntil: holder.fencedUntil,
         };
       const now = this.#now();
+      this.#exec("DELETE FROM export_settings_leases WHERE until <= ?", now);
+      const [changing] = this.#exec<{ until: number | null }>(
+        "SELECT max(until) AS until FROM export_settings_leases",
+      );
+      if (changing?.until) return { ok: false, code: "settings_changing", until: changing.until };
       this.#exec("DELETE FROM export_holds WHERE created_at < ?", now - EXPORT_HOLD_POLICY.keepMs);
       this.#exec(
         `INSERT INTO export_holds (export_id, fenced_until, assets_until, created_at)
@@ -151,6 +162,28 @@ export class RepoExportHolds {
       );
       return { ok: true, hold: this.#hold(this.#row(input.exportId) as HoldRow) };
     });
+  }
+
+  /**
+   * Admits settings change `leaseId` unless a fence stands, and holds every
+   * begin off until it ends or its bound passes: the change writes the
+   * directory before the repository, so a fence must not start between.
+   */
+  beginSettingsChange(leaseId: string): SettingsChangeAnswer {
+    return this.#storage().transactionSync((): SettingsChangeAnswer => {
+      if (this.fencing()) return { ok: false, code: "repo_exporting" };
+      this.#exec(
+        `INSERT INTO export_settings_leases (lease_id, until) VALUES (?, ?)
+         ON CONFLICT (lease_id) DO UPDATE SET until = excluded.until`,
+        leaseId,
+        this.#now() + EXPORT_HOLD_POLICY.settingsLeaseMs,
+      );
+      return { ok: true };
+    });
+  }
+
+  endSettingsChange(leaseId: string): void {
+    this.#exec("DELETE FROM export_settings_leases WHERE lease_id = ?", leaseId);
   }
 
   /**

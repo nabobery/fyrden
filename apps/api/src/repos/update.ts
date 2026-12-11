@@ -22,8 +22,10 @@ const transferring = () =>
   );
 
 /**
- * The `repos.update` operation. A rename goes to the directory first (it
- * owns names and refuses a taken one); then the repository object records
+ * The `repos.update` operation. The repository object admits the change
+ * first (no export's fence stands, and none starts until it ends). A
+ * rename goes to the directory next (it owns names and refuses a taken
+ * one); then the repository object records
  * the directory's name with the other settings and emits one snapshot.
  * Every update hands the object the directory's current name, so one that
  * missed a rename (a failure in between) catches up on the next update;
@@ -47,6 +49,30 @@ export async function updateRepoOperation(
     input.expires_at === undefined || input.expires_at === null
       ? input.expires_at
       : checkedExpiry(input.expires_at);
+  const stub = env.REPO.getByName(entry.id);
+  // Admitted by the repository before the directory changes: no export's fence stands, and
+  // none starts until the change ends.
+  const leaseId = `settings:${crypto.randomUUID()}`;
+  metrics.count("do.request", { class: "RepoDO", method: "beginSettingsChange" });
+  const admitted = await stub.beginSettingsChange({ leaseId });
+  if (!admitted.ok) throw repoExporting();
+  try {
+    return await updateAdmitted(ctx, input, entry, expiresAt);
+  } finally {
+    metrics.count("do.request", { class: "RepoDO", method: "endSettingsChange" });
+    await stub.endSettingsChange({ leaseId }).catch((error: unknown) => {
+      ctx.log.warn("ending a settings change failed", { error });
+    });
+  }
+}
+
+async function updateAdmitted(
+  ctx: OpContext,
+  input: Input<typeof updateRepo>,
+  entry: RepoEntry,
+  expiresAt: number | null | undefined,
+): Promise<Output<typeof updateRepo>> {
+  const { env, auth, metrics } = ctx;
   const stub = env.REPO.getByName(entry.id);
   let name = { value: entry.name, gen: entry.nameGen };
   if (input.name !== undefined && input.name !== entry.name) {
