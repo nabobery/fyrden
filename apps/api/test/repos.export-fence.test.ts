@@ -5,14 +5,20 @@
 // objects outlive their purge while the hold stands. A deletion cancels an
 // export not sealed yet, a restore any not sealed, and a sealed export stays
 // sealed whatever comes after.
-import { runInDurableObject } from "cloudflare:test";
+import {
+  createExecutionContext,
+  runInDurableObject,
+  waitOnExecutionContext,
+} from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { uniqueId } from "@fyrden/testing";
 import { beforeEach, describe, expect, inject, it, vi } from "vitest";
+import { createApp } from "../src/app.js";
 import type { RepoDO } from "../src/do/RepoDO.js";
 import { EXPORT_HOLD_POLICY } from "../src/do/repo/export-holds.js";
 import { allocateEpoch } from "../src/events/epochs.js";
 import { api, json, user, type Who } from "./helpers/api.js";
+import { ORIGIN } from "./helpers/git-http.js";
 import { scopedToken } from "./helpers/principals.js";
 import { holdAfterRunPush, type PushTarget, postPush } from "./helpers/push.js";
 import { pushBody, ZERO } from "./helpers/push-fixtures.js";
@@ -27,7 +33,7 @@ import {
   upload,
 } from "./helpers/release-assets.js";
 import { type ReleaseRepo, withKey } from "./helpers/releases.js";
-import { inRepo } from "./helpers/repo-git.js";
+import { inRepo, signal } from "./helpers/repo-git.js";
 
 const fx = inject("pushFixtures");
 const MINUTE = 60 * 1000;
@@ -145,6 +151,78 @@ async function pushBranch(name: string) {
 }
 
 const refs = () => inRepo(r.stub, ({ git }) => [...git.refStore.readRefsSync().refs.keys()].sort());
+
+/** The repository's name as the directory and the repository object each have it. */
+async function names() {
+  const directory = await env.DIRECTORY.prepare("SELECT name FROM repos WHERE id = ?")
+    .bind(r.id)
+    .first<{ name: string }>();
+  const redirects = await env.DIRECTORY.prepare(
+    "SELECT count(*) AS n FROM repo_redirects WHERE repo_id = ?",
+  )
+    .bind(r.id)
+    .first<{ n: number }>();
+  const object = await inRepo(
+    r.stub,
+    ({ git }) =>
+      git.context.storage.sql.exec<{ name: string | null }>("SELECT name FROM repo_meta").one()
+        .name,
+  );
+  return { directory: directory?.name, redirects: redirects?.n, object };
+}
+
+/**
+ * A REST request through a Worker whose repository stubs pause once
+ * `method` answered, until the test resumes them.
+ */
+function pausedAfter(method: keyof RepoDO, request: { method: string; path: string; body: unknown }) {
+  const answered = signal();
+  const resumed = signal();
+  const REPO = new Proxy(env.REPO, {
+    get(target, property) {
+      if (property === "getByName")
+        return (name: string) => {
+          const stub = target.getByName(name);
+          return new Proxy(stub, {
+            get(inner, key) {
+              // An RPC stub answers any property, `bind` included, as a remote method.
+              const value: unknown = Reflect.get(inner, key);
+              if (typeof value !== "function") return value;
+              if (key !== method) return (...args: unknown[]) => Reflect.apply(value, inner, args);
+              return async (...args: unknown[]) => {
+                const out = await Reflect.apply(value, inner, args);
+                answered.open();
+                await resumed.wait();
+                return out;
+              };
+            },
+          });
+        };
+      const value = (target as unknown as Record<PropertyKey, unknown>)[property];
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  const ctx = createExecutionContext();
+  const reply = (async () => {
+    const response = await createApp().fetch(
+      new Request(`${ORIGIN}/api${request.path}`, {
+        method: request.method,
+        headers: {
+          Authorization: `Bearer ${owner.token}`,
+          "Content-Type": "application/json",
+          "Idempotency-Key": crypto.randomUUID(),
+        },
+        body: JSON.stringify(request.body),
+      }),
+      { ...env, REPO },
+      ctx,
+    );
+    const body = await response.json<{ code?: string; name?: string }>();
+    await waitOnExecutionContext(ctx);
+    return { status: response.status, body };
+  })();
+  return { reply, answered: () => answered.wait(), resume: resumed.open };
+}
 
 describe("beginning an export", () => {
   it("is idempotent for its export, refuses another while its fence stands, and allows one after", async () => {
@@ -323,6 +401,67 @@ describe("writes under the fence", () => {
     await r.stub.releaseExport({ exportId: id });
     const again = await withKey("POST", `${r.path}/issues`, owner.token, key, body);
     expect(again.status).toBe(201);
+  });
+});
+
+describe("settings under the fence", () => {
+  it("refuses a rename before the directory renames it", async () => {
+    const before = await names();
+    await begun();
+    const renamed = await json(api("PATCH", r.path, owner.token, { name: uniqueId("renamed") }));
+    expect(refused(renamed)).toEqual(EXPORTING);
+    expect(await names()).toEqual(before);
+    expect((await api("GET", r.path, owner.token)).status).toBe(200);
+  });
+
+  it("refuses a template or expiry change before the directory takes it", async () => {
+    await begun();
+    const changed = await json(api("PATCH", r.path, owner.token, { is_template: true }));
+    expect(refused(changed)).toEqual(EXPORTING);
+    const row = await env.DIRECTORY.prepare("SELECT is_template FROM repos WHERE id = ?")
+      .bind(r.id)
+      .first<{ is_template: number }>();
+    expect(row?.is_template).toBe(0);
+  });
+
+  it("holds an export's begin while a settings change is in flight, and lets it go after", async () => {
+    const name = uniqueId("renamed");
+    const change = pausedAfter("beginSettingsChange", {
+      method: "PATCH",
+      path: r.path,
+      body: { name, is_template: true },
+    });
+    await change.answered();
+    try {
+      expect(await beginExport(exportId())).toMatchObject({ ok: false, code: "settings_changing" });
+    } finally {
+      change.resume();
+    }
+    const { status, body } = await change.reply;
+    expect(status).toBe(200);
+    expect(body.name).toBe(name);
+    expect(await names()).toMatchObject({ directory: name, object: name });
+    expect(await beginExport(exportId())).toMatchObject({ ok: true });
+  });
+
+  it("lets an export begin once a refused settings change ends", async () => {
+    const other = await json<{ name: string }>(
+      api("POST", "/user/repos", owner.token, { name: uniqueId("taken") }),
+    );
+    const taken = await json(api("PATCH", r.path, owner.token, { name: other.body.name }));
+    expect(taken.status).toBe(409);
+    expect(taken.body.code).toBe("name_taken");
+    expect(await beginExport(exportId())).toMatchObject({ ok: true });
+  });
+
+  it("bounds a settings change's hold on a begin, so one that never ends does not stop exports", async () => {
+    const leaseId = uniqueId("lease");
+    expect(await r.stub.beginSettingsChange({ leaseId })).toEqual({ ok: true });
+    const held = await beginExport(exportId());
+    expect(held).toMatchObject({ ok: false, code: "settings_changing" });
+    if (held.ok || held.code !== "settings_changing") return;
+    clockAt(held.until);
+    expect(await beginExport(exportId())).toMatchObject({ ok: true });
   });
 });
 

@@ -234,6 +234,7 @@ import {
   type RenewExportAnswer,
   RepoExportHolds,
   type SealExportAnswer,
+  type SettingsChangeAnswer,
 } from "./repo/export-holds.js";
 import { FEED_PAGE_GRACE_MS, type FeedPageAsk, type FeedPageRead, RepoFeed } from "./repo/feed.js";
 import { type FeedMember, type FeedViewAnswer, RepoFeedView } from "./repo/feed-view.js";
@@ -5455,6 +5456,28 @@ export class RepoDO extends MigratingDO {
         if (this.#writeRefusal() || !this.events.hasIdentity()) return "repo_not_ready";
         return undefined;
       });
+    });
+  }
+
+  /**
+   * Admits a settings change (`repos.update`) before it writes the
+   * directory: refused (`repo_exporting`) while an export's fence stands;
+   * else no export begins until `endSettingsChange(leaseId)`, or a minute
+   * at most (`EXPORT_HOLD_POLICY.settingsLeaseMs`).
+   */
+  beginSettingsChange(input: { readonly leaseId: string }): Promise<SettingsChangeAnswer> {
+    if (this.#gone()) return Promise.resolve({ ok: true });
+    return this.#measured("beginSettingsChange", async () => {
+      await this.checkEpoch();
+      return this.exportHolds.beginSettingsChange(input.leaseId);
+    });
+  }
+
+  endSettingsChange(input: { readonly leaseId: string }): Promise<void> {
+    if (this.#gone()) return Promise.resolve();
+    return this.#measured("endSettingsChange", async () => {
+      await this.checkEpoch();
+      this.exportHolds.endSettingsChange(input.leaseId);
     });
   }
 
