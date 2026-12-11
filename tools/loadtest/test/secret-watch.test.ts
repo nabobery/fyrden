@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { basicAuthorization, basicCredentials } from "../../ci/src/push-load.ts";
-import { readMinted, SecretWatch, watchedForms } from "../local/secret-watch.ts";
+import { OutputWatch, readMinted, SecretWatch, watchedForms } from "../local/secret-watch.ts";
 
 const secret = "fyd_synthetic_0123456789";
 const second = "fyd_synthetic_second_abcdefghij";
@@ -148,5 +148,26 @@ describe("readMinted", () => {
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("OutputWatch", () => {
+  it("finds Basic credentials split on stdout around a stderr chunk", () => {
+    const header = `Authorization: ${basicAuthorization(secret)}`;
+    const watch = new OutputWatch();
+    watch.know(...watchedForms(secret));
+    watch.settle();
+    watch.add(header.slice(0, 30), "stdout");
+    watch.add("[wrangler:info] GET /api/user 200\n", "stderr");
+    watch.add(`${header.slice(30)}\n`, "stdout");
+    expect(watch.seen).toBe(true);
+  });
+
+  it("finds a secret learned later in either stream while holding", () => {
+    const watch = new OutputWatch();
+    watch.add(`minted ${second}\n`, "stderr");
+    expect(watch.seen).toBe(false);
+    watch.know(...watchedForms(second));
+    expect(watch.seen).toBe(true);
   });
 });

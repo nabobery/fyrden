@@ -45,8 +45,19 @@ async function setup(caller: Caller, method: string, path: string, body?: unknow
   }
 }
 
+const MAX_PROBLEM_CODE = 100;
+
+/**
+ * The status and, from a problem-details body, its `code`, whole or not at
+ * all: a body cut short could cut a token short, past what redaction finds.
+ */
 function refused(res: DirectResponse, what: string): Error {
-  return new Error(`${what}: HTTP ${res.status} ${res.body.toString("utf8", 0, 300)}`);
+  let code: unknown;
+  try {
+    code = (JSON.parse(res.body.toString("utf8")) as { code?: unknown }).code;
+  } catch {}
+  const shown = typeof code === "string" && code.length <= MAX_PROBLEM_CODE ? ` ${code}` : "";
+  return new Error(`${what}: HTTP ${res.status}${shown}`);
 }
 
 export function json<T>(res: DirectResponse): T {

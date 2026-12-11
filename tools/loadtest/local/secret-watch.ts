@@ -83,3 +83,32 @@ export async function readMinted(file: string): Promise<string[]> {
   }
   return text.split("\n").filter((token) => token !== "");
 }
+
+/**
+ * A `SecretWatch` for each of a process's output streams, all knowing the
+ * same secrets: a chunk of one stream can fall between two chunks of the
+ * other that split a secret. Seen when either sees one.
+ */
+export class OutputWatch {
+  readonly #streams = { stdout: new SecretWatch(), stderr: new SecretWatch() };
+
+  add(text: string, stream: "stdout" | "stderr"): void {
+    this.#streams[stream].add(text);
+  }
+
+  know(...secrets: string[]): void {
+    for (const watch of Object.values(this.#streams)) watch.know(...secrets);
+  }
+
+  hold(): void {
+    for (const watch of Object.values(this.#streams)) watch.hold();
+  }
+
+  settle(): void {
+    for (const watch of Object.values(this.#streams)) watch.settle();
+  }
+
+  get seen(): boolean {
+    return Object.values(this.#streams).some((watch) => watch.seen);
+  }
+}

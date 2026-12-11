@@ -77,6 +77,73 @@ describe("runScenario stopped by a signal", () => {
   );
 });
 
+describe("runScenario's work before cleaning up", () => {
+  const cancel = "POST /api/repos/load/loadtest-cancel/actions/runs/7/cancel";
+  const remove = "DELETE /api/repos/load/loadtest-cancel";
+
+  async function serve(cancelStatus: number, onHeld: () => void): Promise<string[]> {
+    const events: string[] = [];
+    server = createServer((req, res) => {
+      events.push(`${req.method} ${req.url}`);
+      if (req.method === "POST" && req.url === "/api/user/repos") {
+        res
+          .writeHead(201, { "Content-Type": "application/json" })
+          .end(JSON.stringify({ full_name: "load/loadtest-cancel" }));
+        return;
+      }
+      if (req.url === "/api/held") {
+        onHeld();
+        return;
+      }
+      res.writeHead(req.url?.endsWith("/cancel") ? cancelStatus : 204).end();
+    });
+    await new Promise<void>((done) => server?.listen(0, "127.0.0.1", done));
+    return events;
+  }
+
+  function start(env: Record<string, string>): Promise<[number | null]> {
+    const origin = `http://127.0.0.1:${((server as Server).address() as AddressInfo).port}`;
+    child = spawn(process.execPath, [join(import.meta.dirname, "fixtures/cancel-scenario.ts")], {
+      env: {
+        ...process.env,
+        FYRDEN_LOADTEST_ORIGIN: origin,
+        FYRDEN_LOADTEST_TOKEN: "fyd_synthetic_cancel",
+        FYRDEN_LOADTEST_KEEP: "0",
+        CANCEL_TEST_RUN: "1",
+        ...env,
+      },
+      stdio: ["ignore", "ignore", "ignore"],
+    });
+    return once(child, "close") as Promise<[number | null]>;
+  }
+
+  it.each(["SIGTERM", "SIGHUP"] as const)(
+    "on %s while an answer is held, cancels the run before deleting the repository",
+    async (signal) => {
+      const events = await serve(202, () => child?.kill(signal));
+      const [code] = await start({ CANCEL_TEST_HELD: "1" });
+      expect(events).toEqual(["POST /api/user/repos", "GET /api/held", cancel, remove]);
+      expect(code).toBe(signal === "SIGTERM" ? 143 : 129);
+    },
+    30_000,
+  );
+
+  it.each([
+    [202, 0],
+    [409, 0],
+    [500, 2],
+  ])(
+    "at the end, cancels before deleting; a cancel answered %d exits %d",
+    async (status, exit) => {
+      const events = await serve(status, () => {});
+      const [code] = await start({ CANCEL_TEST_HOLD: "0" });
+      expect(events).toEqual(["POST /api/user/repos", cancel, remove]);
+      expect(code).toBe(exit);
+    },
+    30_000,
+  );
+});
+
 describe("runScenario finishing normally", () => {
   it.each([
     ["nothing", 0],

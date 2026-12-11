@@ -243,12 +243,13 @@ function wranglerDevEnv(args: readonly string[], cwd: string): NodeJS.ProcessEnv
 /**
  * Starts `wrangler dev <args>` on 127.0.0.1 with an HTTP and an inspector
  * port of its own, resolving once it says it is ready. Everything it
- * writes (a failed start's output included) goes to `onOutput`.
+ * writes (a failed start's output included) goes to `onOutput`, with the
+ * stream it came on.
  */
 export async function startWranglerDev(options: {
   readonly args: readonly string[];
   readonly cwd: string;
-  readonly onOutput: (text: string) => void;
+  readonly onOutput: (text: string, stream: "stdout" | "stderr") => void;
   readonly timeoutMs?: number;
   /** The address it listens on: `127.0.0.1` unless a test's containers must reach it from a bridge network. */
   readonly ip?: string;
@@ -282,9 +283,9 @@ export async function startWranglerDev(options: {
         () => settle(new Error(`wrangler dev did not start:\n${output}`)),
         options.timeoutMs ?? 60_000,
       );
-      const onData = (d: Buffer) => {
+      const onData = (stream: "stdout" | "stderr") => (d: Buffer) => {
         const text = String(d);
-        options.onOutput(text);
+        options.onOutput(text, stream);
         if (ready) return;
         output += text;
         if (/Ready on/.test(output)) {
@@ -293,8 +294,8 @@ export async function startWranglerDev(options: {
           settle("ready");
         }
       };
-      child.stdout?.on("data", onData);
-      child.stderr?.on("data", onData);
+      child.stdout?.on("data", onData("stdout"));
+      child.stderr?.on("data", onData("stderr"));
       // On `close`, not `exit`: the last of its output (the bind error) can come after `exit`.
       child.once("close", (code) => {
         clearTimeout(timer);

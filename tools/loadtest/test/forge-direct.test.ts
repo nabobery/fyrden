@@ -74,21 +74,38 @@ describe("cancelRun", () => {
     ).resolves.toBeUndefined();
   });
 
-  it("throws on any other answer", async () => {
-    const origin = await listen((_req, res) => res.writeHead(500).end("broken"));
+  it("throws on any other answer, with its status and problem code", async () => {
+    const origin = await listen((_req, res) =>
+      res
+        .writeHead(500, { "Content-Type": "application/problem+json" })
+        .end('{"status":500,"code":"internal","detail":"broken"}'),
+    );
     await expect(
       cancelRun({ origin, token: "fyd_synthetic_cancel" }, "load/x", "7"),
-    ).rejects.toThrow("cancelling the run: HTTP 500 broken");
+    ).rejects.toThrow(/^cancelling the run: HTTP 500 internal$/);
+  });
+
+  it("leaves out a body that is not a problem, so no part of a token in it is shown", async () => {
+    const token = "fyd_synthetic_straddling_the_old_cut";
+    const origin = await listen((_req, res) =>
+      res.writeHead(500).end(`${"x".repeat(290)}${token} and more`),
+    );
+    await expect(
+      cancelRun({ origin, token: "fyd_synthetic_cancel" }, "load/x", "7"),
+    ).rejects.toThrow(/^cancelling the run: HTTP 500$/);
   });
 });
 
 describe("seed.ts run on its own", () => {
-  it("prints a refusal whose body echoes the tokens with every token redacted", async () => {
+  it("prints a refusal whose problem code is a token with every token redacted", async () => {
     const tokens = ["fyd_synthetic_seed_first", "fyd_synthetic_seed_second"];
     const origin = await listen((_req, res) => {
-      res
-        .writeHead(500, { "Content-Type": "application/json" })
-        .end(JSON.stringify({ echo: tokens.flatMap((t) => [t, basicCredentials(t)]) }));
+      res.writeHead(500, { "Content-Type": "application/json" }).end(
+        JSON.stringify({
+          code: tokens[0],
+          detail: tokens.flatMap((t) => [t, basicCredentials(t)]).join(" "),
+        }),
+      );
     });
     const failed = await promisify(execFile)(
       process.execPath,
@@ -102,7 +119,7 @@ describe("seed.ts run on its own", () => {
       },
     ).catch((error: { code: number; stderr: string }) => error);
     expect("code" in failed && failed.code).toBe(1);
-    expect(failed.stderr).toMatch(/^seeding failed: creating loadtest-seed: HTTP 500 /);
+    expect(failed.stderr).toMatch(/^seeding failed: creating loadtest-seed: HTTP 500 <token>\n/);
     for (const token of tokens) {
       expect(failed.stderr).not.toContain(token);
       expect(failed.stderr).not.toContain(basicCredentials(token));
