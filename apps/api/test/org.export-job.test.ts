@@ -21,11 +21,16 @@ import { decodePackHeader, isValidRefname, oidToHex, readBundle } from "@fyrden/
 import { uniqueId } from "@fyrden/testing";
 import { afterEach, describe, expect, inject, it, vi } from "vitest";
 import type { OrgDO } from "../src/do/OrgDO.js";
-import { type ExportEffect, type ExportStatus, orgExportHooks } from "../src/do/org/export-job.js";
+import {
+  type ExportEffect,
+  type ExportStatus,
+  ORG_EXPORT_POLICY,
+  orgExportHooks,
+} from "../src/do/org/export-job.js";
 import type { RepoDO } from "../src/do/RepoDO.js";
 import { advanceDeletion, markDeletions } from "../src/repos/deletion.js";
 import { renameRepo } from "../src/repos/directory.js";
-import { beginRepoExport, exportHooks } from "../src/repos/exports.js";
+import { beginRepoExport, exportHooks, releaseRepoExport } from "../src/repos/exports.js";
 import { api, json, user, type Who } from "./helpers/api.js";
 import { scopedToken } from "./helpers/principals.js";
 import { type PushTarget, postPush } from "./helpers/push.js";
@@ -103,7 +108,22 @@ async function seed() {
     permission: "pull",
   });
   await call(owner, "POST", `${rich.path}/issues`, { title: "One", body: "First" });
-  await call(contributor, "POST", `${rich.path}/forks`, { name: uniqueId("fork") });
+  const fork = await call<{ id: string; name: string }>(contributor, "POST", `${rich.path}/forks`, {
+    name: uniqueId("fork"),
+  });
+  // A commit only the fork holds becomes the pull request's head.
+  const forkPushed = await postPush(
+    {
+      repo: { id: fork.id, name: fork.name, stub: env.REPO.getByName(fork.id) },
+      owner: {
+        principalId: contributor.principalId,
+        token: await scopedToken(contributor.principalId, [], "git"),
+      },
+      path: `/${contributor.handle}/${fork.name}.git`,
+    },
+    pushBody([{ old: fx.c2, new: fx.c3, ref: "refs/heads/feature" }], { pack: fx.packC3ThinOnC2 }),
+  );
+  expect(forkPushed.status).toBe(200);
   const forked = (
     await call<{ number: number }>(contributor, "POST", `${rich.path}/pulls`, {
       title: "From a fork",
@@ -480,11 +500,11 @@ describe("an organization's export", () => {
     expect(await marker(s.rich.id)).toEqual({ export_id: null });
   });
 
-  it("retries a repository whose fence another export holds, under a fresh export id", async () => {
+  it("waits for the fence another export holds, then begins under a fresh export id", async () => {
     const s = await seed();
     const held = await beginRepoExport(env, s.plain.id, {
       exportId: uniqueId("other"),
-      fenceMs: 60_000,
+      fenceMs: 10 * 60_000,
       assetHoldMs: 60_000,
     });
     expect(held.ok).toBe(true);
@@ -502,7 +522,123 @@ describe("an organization's export", () => {
           )
           .one().attempt,
     );
-    expect(attempt).toBeGreaterThan(1);
+    expect(attempt).toBe(2);
+    await readArchive(status.prefix as string);
+  });
+
+  it("records nothing of a slice whose claim was lost during its begin, and begins again", async () => {
+    const s = await seed();
+    const exportId = await start(s.stub, s.owner);
+    const after = await runInDurableObject(s.stub, async (i: OrgDO, state) => {
+      let next: { effect: string; row: unknown } | undefined;
+      exportHooks.afterMark = async () => {
+        delete exportHooks.afterMark;
+        // The job is queued afresh while the begin is under way.
+        i.jobs.restart("org_export", exportId);
+        orgExportHooks.beforeEffect = async (effect, repo) => {
+          delete orgExportHooks.beforeEffect;
+          next = {
+            effect,
+            row: state.storage.sql
+              .exec(
+                "SELECT phase, attempt, state FROM export_repos WHERE export_id = ? AND repo_id = ?",
+                exportId,
+                repo,
+              )
+              .one(),
+          };
+        };
+      };
+      await i.alarm();
+      return next;
+    });
+    // The begin's answer was not recorded: the next run finds the attempt unanswered and ends it.
+    if (!after) throw new Error("no run reached an effect after the claim was lost");
+    expect(after.effect).toBe("release");
+    expect(after.row).toMatchObject({ phase: "unwinding", attempt: 1 });
+    expect(JSON.parse((after.row as { state: string }).state).unwind.reason).toBe(
+      "begin_interrupted",
+    );
+    const status = await drive(s.stub, exportId);
+    expect(status.state).toBe("published");
+    await readArchive(status.prefix as string);
+  });
+
+  it("begins again when the fence lapsed before the bundle was planned", async () => {
+    const s = await seed();
+    const exportId = await start(s.stub, s.owner);
+    at("plan", s.plain.id, async () => {
+      await releaseRepoExport(env, s.plain.id, `${exportId}.${s.plain.id}.1`);
+    });
+    const status = await drive(s.stub, exportId);
+    expect(status.state).toBe("published");
+    expect(status.repos.find((r) => r.repoId === s.plain.id)).toMatchObject({
+      outcome: "kept",
+      reason: "not_fenced",
+    });
+    await readArchive(status.prefix as string);
+  });
+
+  it("fails once a repository's attempts are spent", async () => {
+    const s = await seed();
+    const attempts = ORG_EXPORT_POLICY.maxRepoAttempts;
+    ORG_EXPORT_POLICY.maxRepoAttempts = 1;
+    try {
+      await beginRepoExport(env, s.plain.id, {
+        exportId: uniqueId("other"),
+        fenceMs: 60_000,
+        assetHoldMs: 60_000,
+      });
+      const exportId = await start(s.stub, s.owner);
+      const status = await drive(s.stub, exportId);
+      expect(status.state).toBe("failed");
+      expect(status.error).toContain("could not be exported");
+    } finally {
+      ORG_EXPORT_POLICY.maxRepoAttempts = attempts;
+    }
+  });
+
+  it("is refused for a repository past the validation keys one step may hold", async () => {
+    const s = await seed();
+    const keys = ORG_EXPORT_POLICY.maxValidationKeys;
+    ORG_EXPORT_POLICY.maxValidationKeys = 1;
+    try {
+      const exportId = await start(s.stub, s.owner);
+      const status = await drive(s.stub, exportId);
+      expect(status.state).toBe("failed");
+      expect(status.error).toContain("too large to validate");
+      expect(await keysUnder(`org-exports/${s.org.id}/${exportId}/`)).toEqual([]);
+    } finally {
+      ORG_EXPORT_POLICY.maxValidationKeys = keys;
+    }
+  });
+
+  it("joins several live packs into one bundle pack when they can be sent as they are", async () => {
+    const s = await seed();
+    await call(s.owner, "POST", `${s.plain.path}/file-commits`, {
+      branch: "main",
+      message: "two",
+      changes: [{ path: "b.txt", content: "two\n" }],
+    });
+    const packs = await runInDurableObject(s.plain.stub, (_, state) => {
+      state.storage.sql.exec("UPDATE packs SET all_reachable = 1 WHERE state = 'live'");
+      return state.storage.sql.exec("SELECT count(*) AS n FROM packs WHERE state = 'live'").one().n;
+    });
+    expect(packs).toBeGreaterThan(1);
+    const exportId = await start(s.stub, s.owner);
+    const status = await drive(s.stub, exportId);
+    expect(status.state).toBe("published");
+    const part = await runInDurableObject(s.stub, (_, state) => {
+      const row = state.storage.sql
+        .exec<{ state: string }>(
+          "SELECT state FROM export_repos WHERE export_id = ? AND repo_id = ?",
+          exportId,
+          s.plain.id,
+        )
+        .one();
+      return JSON.parse(row.state).bundle.pack.part.kind;
+    });
+    expect(part).toBe("stitched");
     await readArchive(status.prefix as string);
   });
 });
