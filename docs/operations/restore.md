@@ -285,6 +285,15 @@ every location (see
 An object running older code takes a generation without recording it on
 its reclaim job. That job can never pass the check in step 6.
 
+Before step 1, drain or cancel the repository's exports in flight: let
+each finish and be released, or release it. A restored object keeps only
+the export holds its bookmark has (`export_holds`), and on adoption it
+cancels every export the restored state does not show as sealed. So an
+export sealed after the bookmark, or begun after it, loses its fence and
+its asset hold, and the purge may then delete release asset objects it is
+still copying. A copy in flight across a restore must be restarted from a
+new export. Nothing calls the export methods outside tests yet.
+
 1. **Quiesce the repository.** **Not built yet.** No command freezes one
    repository for a restore, and it has to stop every RPC and alarm (see
    [how a restored object is adopted](#how-a-restored-object-is-adopted)).
