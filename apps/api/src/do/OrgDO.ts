@@ -418,7 +418,6 @@ export class OrgDO extends MigratingDO {
     return this.ctx.storage.getAlarm();
   }
 
-  /** The handler of each job kind the account runs. */
   #jobHandlers(): Partial<Record<JobKind, JobHandler>> {
     return { org_export: this.exports.handler() };
   }
@@ -515,12 +514,6 @@ export class OrgDO extends MigratingDO {
 
   #arming: Promise<void> = Promise.resolve();
 
-  /**
-   * Sets the alarm to `at` unless it is set sooner. Every user of the one
-   * alarm (events, audit delivery, reconciliation, the job queue) arms
-   * through here, one call after another, so none moves another's sooner
-   * alarm later.
-   */
   #armBy(at: number): Promise<void> {
     const arming = this.#arming.then(async () => {
       const current = await this.ctx.storage.getAlarm();

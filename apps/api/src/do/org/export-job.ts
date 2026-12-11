@@ -53,7 +53,10 @@ import {
  * bundle and the release assets (hashing each), release. Then the cutoff
  * drops the repositories deleted since, `principals.jsonl` is read from the
  * directory, each repository's files are written and validated again, and
- * `repos.jsonl` and finally `manifest.json` publish the archive.
+ * `repos.jsonl` and finally `manifest.json` publish the archive. Assignees
+ * that are not principals (an earlier import's external authors) are
+ * dropped from the lines; release assets carry a stand-in digest of the
+ * same length until their objects are copied and hashed.
  */
 
 /** Proposed. Tests may replace fields. */
@@ -330,7 +333,7 @@ export class OrgExports {
             this.host.now(),
             job.jobId,
           );
-        await this.#unwindAll(job.jobId, null);
+        await this.#releaseAllAndPurge(job.jobId, null);
       },
     };
   }
@@ -373,8 +376,7 @@ export class OrgExports {
     return encoder.encode(phase);
   }
 
-  /** Records `write` under the job's claim, or throws `ClaimLost` writing nothing. */
-  #commit(job: Job, phase: string, write: () => void): void {
+  #recordUnderClaim(job: Job, phase: string, write: () => void): void {
     const kept = this.host.storage.transactionSync(() => {
       if (!this.host.jobs.checkpoint(job, this.#cursor(phase))) return false;
       write();
@@ -383,8 +385,7 @@ export class OrgExports {
     if (!kept) throw new ClaimLost();
   }
 
-  /** Runs an effect once its pause point passed and the claim is still the job's. */
-  async #effect<T>(
+  async #effectUnderClaim<T>(
     job: Job,
     effect: ExportEffect,
     repoId: string | null,
@@ -402,7 +403,7 @@ export class OrgExports {
   }
 
   #fail(job: Job, message: string): void {
-    this.#commit(job, "failing", () =>
+    this.#recordUnderClaim(job, "failing", () =>
       this.#exec(
         `UPDATE exports SET state = 'failed', phase = 'failing', error = ?, updated_at = ?
          WHERE export_id = ? AND state = 'running'`,
@@ -414,7 +415,7 @@ export class OrgExports {
   }
 
   #setPhase(job: Job, phase: ExportPhase, extra = "", ...bindings: unknown[]): void {
-    this.#commit(job, phase, () =>
+    this.#recordUnderClaim(job, phase, () =>
       this.#exec(
         `UPDATE exports SET phase = ?, updated_at = ?${extra} WHERE export_id = ?`,
         phase,
@@ -456,7 +457,7 @@ export class OrgExports {
         await this.#publish(job, ex);
         return { done: true as const };
       case "failing":
-        await this.#unwindAll(ex.export_id, job);
+        await this.#releaseAllAndPurge(ex.export_id, job);
         return { done: true as const };
       case "finished":
         return { done: true as const };
@@ -476,7 +477,7 @@ export class OrgExports {
       .all<{ id: string }>();
     const last = results.at(-1)?.id ?? ex.list_after;
     const done = results.length < ORG_EXPORT_POLICY.listBatch;
-    this.#commit(job, "listing", () => {
+    this.#recordUnderClaim(job, "listing", () => {
       for (const { id } of results)
         this.#exec(
           "INSERT OR IGNORE INTO export_repos (export_id, repo_id, phase) VALUES (?, ?, 'pending')",
@@ -530,7 +531,7 @@ export class OrgExports {
     state: RepoState | null,
     more?: () => void,
   ) {
-    this.#commit(job, `repo:${phase}`, () => {
+    this.#recordUnderClaim(job, `repo:${phase}`, () => {
       this.#exec(
         "UPDATE export_repos SET phase = ?, state = ? WHERE export_id = ? AND repo_id = ?",
         phase,
@@ -548,7 +549,7 @@ export class OrgExports {
         return this.#begin(job, ex, repo);
       case "beginning":
         // A begin that a lost slice issued: its answer is unknown, so the attempt is unwound.
-        return this.#unwind(job, ex, repo, state, "retry", "begin_interrupted");
+        return this.#endAttempt(job, ex, repo, state, "retry", "begin_interrupted");
       case "capturing":
         return this.#capture(job, ex, repo, state);
       case "planning":
@@ -556,7 +557,7 @@ export class OrgExports {
       case "sealing":
         return this.#seal(job, ex, repo, state);
       case "copying":
-        return this.#copy(job, ex, repo, state);
+        return this.#copyNextObject(job, ex, repo, state);
       case "releasing":
         return this.#release(job, ex, repo, state);
       case "unwinding":
@@ -574,14 +575,14 @@ export class OrgExports {
       .prepare("SELECT owner_id, state FROM repos WHERE id = ?")
       .bind(repo.repo_id)
       .first<{ owner_id: string; state: string }>();
-    if (!row || row.state !== "active") return this.#exclude(job, ex, repo, "repo_deleted");
+    if (row?.state !== "active") return this.#exclude(job, ex, repo, "repo_deleted");
     if (row.owner_id !== orgId) return this.#exclude(job, ex, repo, "repo_moved");
     if (repo.attempt >= ORG_EXPORT_POLICY.maxRepoAttempts)
       throw new ExportRefused(`repository ${repo.repo_id} could not be exported`);
     const attempt = repo.attempt + 1;
     const attemptId = `${ex.export_id}.${repo.repo_id}.${attempt}`;
     const fresh: RepoState = { kind: 0, after: null, subjectLinks: 0 };
-    this.#commit(job, "repo:beginning", () =>
+    this.#recordUnderClaim(job, "repo:beginning", () =>
       this.#exec(
         `UPDATE export_repos SET phase = 'beginning', attempt = ?, attempt_id = ?, state = ?
          WHERE export_id = ? AND repo_id = ?`,
@@ -592,7 +593,7 @@ export class OrgExports {
         repo.repo_id,
       ),
     );
-    const begun = await this.#effect(job, "begin", repo.repo_id, () =>
+    const begun = await this.#effectUnderClaim(job, "begin", repo.repo_id, () =>
       beginRepoExport(
         this.host.env,
         repo.repo_id,
@@ -611,7 +612,7 @@ export class OrgExports {
         throw new ExportRefused(`a begin was refused as invalid: ${attemptId}`);
       case "repo_not_found":
       case "repo_deleted":
-        return this.#unwind(job, ex, now, fresh, "exclude", "repo_deleted");
+        return this.#endAttempt(job, ex, now, fresh, "exclude", "repo_deleted");
       case "repo_moved":
       case "repo_transferring":
       case "repo_not_ready":
@@ -621,13 +622,13 @@ export class OrgExports {
       case "cancelled":
       case "lapsed":
       case "marker_lapsed":
-        return this.#unwind(job, ex, now, fresh, "retry", begun.code);
+        return this.#endAttempt(job, ex, now, fresh, "retry", begun.code);
     }
   }
 
   async #capture(job: Job, ex: ExportRow, repo: RepoRow, state: RepoState): Promise<void> {
     const attemptId = repo.attempt_id as string;
-    const renewed = await this.#effect(job, "renew", repo.repo_id, () =>
+    const renewed = await this.#effectUnderClaim(job, "renew", repo.repo_id, () =>
       renewRepoExport(
         this.host.env,
         repo.repo_id,
@@ -635,7 +636,8 @@ export class OrgExports {
         this.host.metrics,
       ),
     );
-    if (!renewed.ok) return this.#unwind(job, ex, repo, state, "retry", `renew_${renewed.code}`);
+    if (!renewed.ok)
+      return this.#endAttempt(job, ex, repo, state, "retry", `renew_${renewed.code}`);
     const stub = this.host.env.REPO.getByName(repo.repo_id);
     for (let page = 0; page < ORG_EXPORT_POLICY.pagesPerSlice; page++) {
       const file = state.kind === 0 ? null : (CAPTURE_FILES[state.kind - 1] as ExportEntityFile);
@@ -643,29 +645,30 @@ export class OrgExports {
         epochGen: state.captured.consistency.epochGen,
         ownerGen: state.captured.consistency.ownerGen,
       };
-      const answer = await this.#effect(job, "capture", repo.repo_id, () =>
+      const answer = await this.#effectUnderClaim(job, "capture", repo.repo_id, () =>
         stub.capturePage(
           file === null
             ? { kind: "repo", after: null, limit: 1 }
             : { kind: file, after: state.after, limit: 200, ...(expected && { expected }) },
         ),
       );
-      if (answer === "gone") return this.#unwind(job, ex, repo, state, "exclude", "repo_deleted");
-      if (answer === "stale") return this.#unwind(job, ex, repo, state, "retry", "stale");
+      if (answer === "gone")
+        return this.#endAttempt(job, ex, repo, state, "exclude", "repo_deleted");
+      if (answer === "stale") return this.#endAttempt(job, ex, repo, state, "retry", "stale");
       const next: RepoState = { ...state };
       let lines: string[] = [];
       let assets: { id: number; key: string; bytes: number }[] = [];
       if (file === null) next.captured = answer.entities[0] as CapturedRepo;
       else {
-        lines = answer.entities.map((e) => this.#line(file, e, next));
+        lines = answer.entities.map((e) => this.#archiveLine(file, e, next));
         if (file === "releases") {
           const ids = answer.entities.flatMap((r) => (r as ExportRelease).assets.map((a) => a.id));
           if (ids.length > 0) {
-            const found = await this.#effect(job, "capture", repo.repo_id, () =>
+            const found = await this.#effectUnderClaim(job, "capture", repo.repo_id, () =>
               stub.exportAssetObjects({ exportId: attemptId, ids }),
             );
             if (found === null || found.length !== ids.length)
-              return this.#unwind(job, ex, repo, state, "retry", "assets_changed");
+              return this.#endAttempt(job, ex, repo, state, "retry", "assets_changed");
             assets = found;
           }
         }
@@ -677,7 +680,7 @@ export class OrgExports {
       } else next.after = answer.next;
       const finished = next.kind > CAPTURE_FILES.length;
       this.#saveRepo(job, ex, repo, finished ? "planning" : "capturing", next, () => {
-        if (file !== null) this.#stage(ex.export_id, repo.repo_id, file, lines);
+        if (file !== null) this.#stageLines(ex.export_id, repo.repo_id, file, lines);
         for (const a of assets)
           this.#exec(
             `INSERT OR REPLACE INTO export_assets (export_id, repo_id, asset_id, object_key, bytes)
@@ -694,12 +697,7 @@ export class OrgExports {
     }
   }
 
-  /**
-   * An entity as its archive line. Assignees that are not principals (an
-   * earlier import's external authors) are dropped; release assets get a
-   * stand-in digest of the same length until their objects are copied.
-   */
-  #line(file: ExportEntityFile, entity: CapturedEntity, state: RepoState): string {
+  #archiveLine(file: ExportEntityFile, entity: CapturedEntity, state: RepoState): string {
     let value: unknown = entity;
     if (file === "issues" || file === "pulls") {
       const subject = entity as { labels: unknown[]; assignees: { principal: string }[] };
@@ -716,8 +714,7 @@ export class OrgExports {
     return encodeExportLine(EXPORT_FILE_LINE_KIND[file], value);
   }
 
-  /** Appends `lines` to the staged file, in chunks of whole lines. */
-  #stage(exportId: string, repoId: string, file: string, lines: readonly string[]): void {
+  #stageLines(exportId: string, repoId: string, file: string, lines: readonly string[]): void {
     let seq =
       (this.#sql
         .exec<{ seq: number | null }>(
@@ -797,8 +794,7 @@ export class OrgExports {
     return { count: row.count, bytes: row.bytes ?? 0 };
   }
 
-  /** The repository's entry as far as its capture and `bundle` know it; digests are stand-ins. */
-  #entry(
+  #draftEntry(
     exportId: string,
     repoId: string,
     state: RepoState,
@@ -855,7 +851,7 @@ export class OrgExports {
   }
 
   async #plan(job: Job, ex: ExportRow, repo: RepoRow, state: RepoState): Promise<void> {
-    const entry = this.#entry(ex.export_id, repo.repo_id, state, null, { count: 0, bytes: 0 });
+    const entry = this.#draftEntry(ex.export_id, repo.repo_id, state, null, { count: 0, bytes: 0 });
     if (validationKeysOf(entry) > ORG_EXPORT_POLICY.maxValidationKeys)
       throw new ExportRefused(`repository ${repo.repo_id} is too large to validate in one step`);
     const actors = new Set<string>();
@@ -873,7 +869,7 @@ export class OrgExports {
         `repository ${repo.repo_id} does not validate: ${checked.errors[0]?.message ?? ""}`,
       );
     const required = checked.value;
-    const answer = await this.#effect(job, "plan", repo.repo_id, () =>
+    const answer = await this.#effectUnderClaim(job, "plan", repo.repo_id, () =>
       this.host.env.REPO.getByName(repo.repo_id).planExportBundle({
         exportId: repo.attempt_id as string,
         mustHave: required.mustHave,
@@ -881,11 +877,11 @@ export class OrgExports {
         currentHeads: required.currentHeads,
       }),
     );
-    if (answer === "gone") return this.#unwind(job, ex, repo, state, "exclude", "repo_deleted");
+    if (answer === "gone") return this.#endAttempt(job, ex, repo, state, "exclude", "repo_deleted");
     if (!answer.ok)
       switch (answer.code) {
         case "not_fenced":
-          return this.#unwind(job, ex, repo, state, "retry", "not_fenced");
+          return this.#endAttempt(job, ex, repo, state, "retry", "not_fenced");
         case "head_not_commit":
           throw new ExportRefused(
             `repository ${repo.repo_id}: a pull request's head is not a commit (${answer.oids.join(", ")})`,
@@ -929,22 +925,23 @@ export class OrgExports {
   }
 
   async #seal(job: Job, ex: ExportRow, repo: RepoRow, state: RepoState): Promise<void> {
-    const sealed = await this.#effect(job, "seal", repo.repo_id, () =>
+    const sealed = await this.#effectUnderClaim(job, "seal", repo.repo_id, () =>
       sealRepoExport(this.host.env, repo.repo_id, repo.attempt_id as string, this.host.metrics),
     );
-    if (!sealed.ok) return this.#unwind(job, ex, repo, state, "retry", `seal_${sealed.code}`);
+    if (!sealed.ok) return this.#endAttempt(job, ex, repo, state, "retry", `seal_${sealed.code}`);
     this.#saveRepo(job, ex, repo, "copying", state);
   }
 
-  /** Copies one object a step: the bundle, then each release asset. */
-  async #copy(job: Job, ex: ExportRow, repo: RepoRow, state: RepoState): Promise<void> {
+  async #copyNextObject(job: Job, ex: ExportRow, repo: RepoRow, state: RepoState): Promise<void> {
     const bundle = state.bundle as StoredBundle;
     const stub = this.host.env.REPO.getByName(repo.repo_id);
     if (bundle.pack && !state.bundleFile) {
       const pack = bundle.pack;
       const key = this.#key(ex.export_id, exportPaths.bundle(repo.repo_id));
-      this.#commit(job, "repo:copying", () => this.#object(ex.export_id, key, repo.repo_id));
-      const file = await this.#effect(job, "copy", repo.repo_id, async () => {
+      this.#recordUnderClaim(job, "repo:copying", () =>
+        this.#object(ex.export_id, key, repo.repo_id),
+      );
+      const file = await this.#effectUnderClaim(job, "copy", repo.repo_id, async () => {
         if (pack.leaseId !== null && (await stub.renewFetchLease(pack.leaseId)) === null)
           return null;
         const header = fromBase64(bundle.headerBytes);
@@ -956,7 +953,7 @@ export class OrgExports {
           this.host.metrics,
         );
       });
-      if (file === null) return this.#unwind(job, ex, repo, state, "retry", "lease_lapsed");
+      if (file === null) return this.#endAttempt(job, ex, repo, state, "retry", "lease_lapsed");
       return this.#saveRepo(job, ex, repo, "copying", { ...state, bundleFile: file });
     }
     const asset = this.#sql
@@ -969,8 +966,10 @@ export class OrgExports {
       .toArray()[0];
     if (!asset) return this.#saveRepo(job, ex, repo, "releasing", state);
     const key = this.#key(ex.export_id, exportPaths.asset(repo.repo_id, asset.asset_id));
-    this.#commit(job, "repo:copying", () => this.#object(ex.export_id, key, repo.repo_id));
-    const copied = await this.#effect(job, "copy", repo.repo_id, async () => {
+    this.#recordUnderClaim(job, "repo:copying", () =>
+      this.#object(ex.export_id, key, repo.repo_id),
+    );
+    const copied = await this.#effectUnderClaim(job, "copy", repo.repo_id, async () => {
       const held = await renewRepoExport(
         this.host.env,
         repo.repo_id,
@@ -987,8 +986,8 @@ export class OrgExports {
       return putHashed(this.host.env.ASSETS, key, asset.bytes, source, this.host.metrics);
     });
     if (typeof copied === "string")
-      return this.#unwind(job, ex, repo, state, "retry", `assets_${copied}`);
-    this.#commit(job, "repo:copying", () =>
+      return this.#endAttempt(job, ex, repo, state, "retry", `assets_${copied}`);
+    this.#recordUnderClaim(job, "repo:copying", () =>
       this.#exec(
         "UPDATE export_assets SET sha256 = ? WHERE export_id = ? AND repo_id = ? AND asset_id = ?",
         copied.sha256,
@@ -1008,19 +1007,23 @@ export class OrgExports {
     );
   }
 
-  /** Lets the repository go: its bundle's lease, then the export's hold. */
-  async #letGo(job: Job | null, repoId: string, attemptId: string, state: RepoState | null) {
+  async #releaseHoldAndLease(
+    job: Job | null,
+    repoId: string,
+    attemptId: string,
+    state: RepoState | null,
+  ) {
     const leaseId = state?.bundle?.pack?.leaseId ?? null;
     const go = async () => {
       if (leaseId !== null) await this.host.env.REPO.getByName(repoId).releaseFetchLease(leaseId);
       await releaseRepoExport(this.host.env, repoId, attemptId, this.host.metrics);
     };
-    if (job) await this.#effect(job, "release", repoId, go);
+    if (job) await this.#effectUnderClaim(job, "release", repoId, go);
     else await go();
   }
 
   async #release(job: Job, ex: ExportRow, repo: RepoRow, state: RepoState): Promise<void> {
-    await this.#letGo(job, repo.repo_id, repo.attempt_id as string, state);
+    await this.#releaseHoldAndLease(job, repo.repo_id, repo.attempt_id as string, state);
     this.#saveRepo(job, ex, repo, "done", state, () =>
       this.#exec(
         "UPDATE export_repos SET outcome = 'kept' WHERE export_id = ? AND repo_id = ?",
@@ -1030,8 +1033,7 @@ export class OrgExports {
     );
   }
 
-  /** Ends the attempt: records why, then lets the repository go and drops what it staged. */
-  async #unwind(
+  async #endAttempt(
     job: Job,
     ex: ExportRow,
     repo: RepoRow,
@@ -1045,10 +1047,11 @@ export class OrgExports {
   }
 
   async #finishUnwind(job: Job, ex: ExportRow, repo: RepoRow, state: RepoState): Promise<void> {
-    if (repo.attempt_id !== null) await this.#letGo(job, repo.repo_id, repo.attempt_id, state);
-    await this.#purge(job, ex.export_id, repo.repo_id);
+    if (repo.attempt_id !== null)
+      await this.#releaseHoldAndLease(job, repo.repo_id, repo.attempt_id, state);
+    await this.#deleteWrittenObjects(job, ex.export_id, repo.repo_id);
     const unwind = state.unwind ?? { next: "retry", reason: "unknown" };
-    this.#commit(job, "repo:unwound", () => {
+    this.#recordUnderClaim(job, "repo:unwound", () => {
       this.#dropStaged(ex.export_id, repo.repo_id);
       if (unwind.next === "exclude")
         this.#exec(
@@ -1071,7 +1074,7 @@ export class OrgExports {
   }
 
   #exclude(job: Job, ex: ExportRow, repo: RepoRow, reason: string): void {
-    this.#commit(job, "repo:excluded", () =>
+    this.#recordUnderClaim(job, "repo:excluded", () =>
       this.#exec(
         `UPDATE export_repos SET phase = 'excluded', outcome = 'excluded', reason = ?, state = NULL
          WHERE export_id = ? AND repo_id = ?`,
@@ -1087,8 +1090,11 @@ export class OrgExports {
       this.#exec(`DELETE FROM ${table} WHERE export_id = ? AND repo_id = ?`, exportId, repoId);
   }
 
-  /** Deletes the objects written for `repoId` (every repository's when null). */
-  async #purge(job: Job | null, exportId: string, repoId: string | null): Promise<void> {
+  async #deleteWrittenObjects(
+    job: Job | null,
+    exportId: string,
+    repoId: string | null,
+  ): Promise<void> {
     const keys = this.#sql
       .exec<{ object_key: string }>(
         `SELECT object_key FROM export_objects WHERE export_id = ?
@@ -1100,7 +1106,7 @@ export class OrgExports {
       .map((r) => r.object_key);
     if (keys.length === 0) return;
     const purge = () => deleteObjects(this.host.env.ASSETS, keys);
-    if (job) await this.#effect(job, "purge", repoId, purge);
+    if (job) await this.#effectUnderClaim(job, "purge", repoId, purge);
     else await purge();
     const forget = () =>
       this.#exec(
@@ -1108,7 +1114,7 @@ export class OrgExports {
         exportId,
         repoId,
       );
-    if (job) this.#commit(job, "purged", forget);
+    if (job) this.#recordUnderClaim(job, "purged", forget);
     else forget();
   }
 
@@ -1116,7 +1122,7 @@ export class OrgExports {
 
   async #cutoff(job: Job, ex: ExportRow): Promise<void> {
     if (ex.cutoff_at === null)
-      this.#commit(job, "cutoff", () =>
+      this.#recordUnderClaim(job, "cutoff", () =>
         this.#exec(
           "UPDATE exports SET cutoff_at = ? WHERE export_id = ?",
           this.host.now(),
@@ -1138,7 +1144,7 @@ export class OrgExports {
       for (const r of results) active.add(r.id);
     }
     const deleted = kept.filter((id) => !active.has(id));
-    this.#commit(job, "cutoff", () => {
+    this.#recordUnderClaim(job, "cutoff", () => {
       for (const id of deleted) {
         this.#exec(
           `UPDATE export_repos SET phase = 'excluded', outcome = 'excluded', reason = 'repo_deleted',
@@ -1150,7 +1156,7 @@ export class OrgExports {
       }
     });
     for (const id of this.#excludedWithObjects(ex.export_id))
-      await this.#purge(job, ex.export_id, id);
+      await this.#deleteWrittenObjects(job, ex.export_id, id);
     this.#setPhase(job, "principals");
   }
 
@@ -1212,12 +1218,12 @@ export class OrgExports {
         handle: principal.type === "installation" ? null : principal.handle,
       });
     });
-    this.#commit(job, "principals", () => {
+    this.#recordUnderClaim(job, "principals", () => {
       this.#exec(
         "DELETE FROM export_chunks WHERE export_id = ? AND repo_id = '' AND file = 'principals'",
         ex.export_id,
       );
-      this.#stage(ex.export_id, "", "principals", lines);
+      this.#stageLines(ex.export_id, "", "principals", lines);
       this.#exec(
         "UPDATE exports SET phase = 'assembling', updated_at = ? WHERE export_id = ?",
         this.host.now(),
@@ -1246,7 +1252,7 @@ export class OrgExports {
       count: missingLines.length,
       bytes: missingLines.reduce((n, l) => n + utf8(l) + 1, 0),
     };
-    const entry = this.#entry(ex.export_id, repoId, state, bundle, missing);
+    const entry = this.#draftEntry(ex.export_id, repoId, state, bundle, missing);
     const sha = new Map(
       this.#sql
         .exec<{ asset_id: number; sha256: string }>(
@@ -1283,13 +1289,13 @@ export class OrgExports {
     };
     const files = { ...entry.files };
     let missingFile = entry.git.missingObjects;
-    this.#commit(job, "assembling", () => {
+    this.#recordUnderClaim(job, "assembling", () => {
       for (const file of EXPORT_VALIDATION_ORDER)
         this.#object(ex.export_id, this.#key(ex.export_id, pathOf(repoId, file)), repoId);
     });
     for (const file of EXPORT_VALIDATION_ORDER) {
       const declared = file === "missingObjects" ? missingFile : files[file];
-      const written = await this.#effect(job, "write", repoId, () =>
+      const written = await this.#effectUnderClaim(job, "write", repoId, () =>
         putHashed(
           this.host.env.ASSETS,
           this.#key(ex.export_id, declared.path),
@@ -1373,11 +1379,11 @@ export class OrgExports {
       .bind(orgId)
       .first<{ handle: string | null }>();
     const paths = [exportPaths.principals, exportPaths.repos, exportPaths.manifest];
-    this.#commit(job, "publishing", () => {
+    this.#recordUnderClaim(job, "publishing", () => {
       for (const path of paths) this.#object(ex.export_id, this.#key(ex.export_id, path), "");
     });
     const write = (path: string, bytes: number, lines: Iterable<string>) =>
-      this.#effect(job, "write", null, () =>
+      this.#effectUnderClaim(job, "write", null, () =>
         putHashed(
           this.host.env.ASSETS,
           this.#key(ex.export_id, path),
@@ -1428,7 +1434,7 @@ export class OrgExports {
     if (errors.length > 0)
       throw new ExportRefused(`the archive's entries disagree: ${errors[0]?.message}`);
     const text = encodeExportManifest(manifest);
-    await this.#effect(job, "write", null, () =>
+    await this.#effectUnderClaim(job, "write", null, () =>
       putHashed(
         this.host.env.ASSETS,
         this.#key(ex.export_id, exportPaths.manifest),
@@ -1439,7 +1445,7 @@ export class OrgExports {
         this.host.metrics,
       ),
     );
-    this.#commit(job, "published", () => {
+    this.#recordUnderClaim(job, "published", () => {
       this.#exec(
         `UPDATE exports SET state = 'published', phase = 'finished', summary = ?, updated_at = ?
          WHERE export_id = ?`,
@@ -1457,12 +1463,7 @@ export class OrgExports {
     if (objects) this.#exec("DELETE FROM export_objects WHERE export_id = ?", exportId);
   }
 
-  /**
-   * After a failure: lets go of every repository the export still holds
-   * and deletes what it wrote. Under `job`'s claim, or (exhausted) outside
-   * any slice.
-   */
-  async #unwindAll(exportId: string, job: Job | null): Promise<void> {
+  async #releaseAllAndPurge(exportId: string, job: Job | null): Promise<void> {
     const holding = this.#sql
       .exec<RepoRow>(
         `SELECT repo_id, phase, attempt, attempt_id, run_after, state FROM export_repos
@@ -1473,7 +1474,7 @@ export class OrgExports {
       )
       .toArray();
     for (const repo of holding) {
-      await this.#letGo(
+      await this.#releaseHoldAndLease(
         job,
         repo.repo_id,
         repo.attempt_id as string,
@@ -1485,10 +1486,10 @@ export class OrgExports {
           exportId,
           repo.repo_id,
         );
-      if (job) this.#commit(job, "failing", settle);
+      if (job) this.#recordUnderClaim(job, "failing", settle);
       else settle();
     }
-    await this.#purge(job, exportId, null);
+    await this.#deleteWrittenObjects(job, exportId, null);
     const finish = () => {
       this.#dropExport(exportId, true);
       this.#exec(
@@ -1497,7 +1498,7 @@ export class OrgExports {
         exportId,
       );
     };
-    if (job) this.#commit(job, "failed", finish);
+    if (job) this.#recordUnderClaim(job, "failed", finish);
     else finish();
   }
 }
