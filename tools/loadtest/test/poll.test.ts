@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { type Clock, type Look, pollUntilSeen } from "../git/lib/poll.ts";
 
-/** A clock that moves only when the code under test waits. */
 function fakeClock(): Clock & { waited: number[] } {
   let now = 0;
   const waited: number[] = [];

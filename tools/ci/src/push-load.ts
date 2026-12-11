@@ -11,6 +11,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { debuglog } from "node:util";
 
 export interface PushLoadOptions {
   readonly origin: string;
@@ -160,6 +161,21 @@ export function cliToken(arg: string | undefined, env: NodeJS.ProcessEnv): strin
   return arg || undefined;
 }
 
+/**
+ * Node debug output that can print a credential, from NODE_DEBUG as Node read
+ * it at start. Measured on Node 26.15.0: `net` printed a request's
+ * Authorization header and `child_process` a spawned process's environment.
+ * `http`, `https`, `http2` and `tls` are refused as a precaution (unverified).
+ */
+const CREDENTIAL_DEBUG_SECTIONS = ["http", "https", "http2", "net", "tls", "child_process"];
+
+export function credentialDebugOn(): boolean {
+  return CREDENTIAL_DEBUG_SECTIONS.some((section) => debuglog(section).enabled);
+}
+
+export const CREDENTIAL_DEBUG_REFUSAL =
+  "NODE_DEBUG turns on Node debug output that can print a credential (a request's headers or a spawned process's environment): unset it";
+
 /** Running git processes, each the leader of its own process group. */
 const gitChildren = new Set<ChildProcess>();
 let gitStopped = false;
@@ -190,7 +206,10 @@ export async function stopGit(graceMs = 5_000): Promise<void> {
   await within(1_000);
 }
 
-/** Runs git in a process group of its own, so `stopGit` ends its helpers too. */
+/**
+ * Runs git in a process group of its own, so `stopGit` ends its helpers too.
+ * Refuses while `credentialDebugOn()`: git's environment carries the token.
+ */
 export function runGit(
   args: readonly string[],
   cwd: string,
@@ -200,6 +219,10 @@ export function runGit(
   return new Promise((done, fail) => {
     if (gitStopped) {
       fail(new Error(`git ${args[0]}: stopping`));
+      return;
+    }
+    if (credentialDebugOn()) {
+      fail(new Error(CREDENTIAL_DEBUG_REFUSAL));
       return;
     }
     const child = spawn("git", args, { cwd, env, detached: true });

@@ -10,8 +10,7 @@ const OWN_VARIABLES = new Set([
 /**
  * The environment a scenario runs in: no inherited k6 settings (K6_HTTP_DEBUG
  * prints the Authorization header, K6_OUT sends results elsewhere), no
- * NODE_DEBUG (Node's http, https, http2, net and tls debug output can print
- * request headers), no proxy variables, k6's usage report off, and temporary
+ * NODE_DEBUG (see `credentialDebugOn`), no proxy variables, k6's usage report off, and temporary
  * files under the run's own directory. git's traces are turned off where each
  * scenario starts git (`gitCredentialEnv`).
  */

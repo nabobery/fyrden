@@ -54,10 +54,18 @@ Some settings would write the token somewhere. The scripts handle them:
   through `directRequest` (`git/lib/direct.ts`), which uses `node:http` on
   a connection of its own. It uses no proxy, whatever `NODE_USE_ENV_PROXY`,
   `NODE_OPTIONS` or a preloaded global `fetch` dispatcher says, and follows
-  no redirect. Node's debug output for `http`, `https`, `http2`, `net` or
-  `tls` can print request headers, so `directRequest` refuses to send such a
-  request while `NODE_DEBUG` names one of them (comma-separated, any case,
-  `*` wildcards included, as Node reads it). The launcher passes scenarios no
+  no redirect.
+- Node's debug output (`NODE_DEBUG`) can print a credential. Measured on
+  Node 26.15.0: `net` printed a request's Authorization header, and
+  `child_process` printed a spawned process's environment from the parent,
+  which for git holds the token's `http.extraHeader` and for a scenario the
+  launcher starts holds `FYRDEN_LOADTEST_TOKENS`. `http`, `https`, `http2`
+  and `tls` are refused too, as a precaution (unverified). While any of the
+  six is on, as Node reads `NODE_DEBUG` at start (`util.debuglog(...).enabled`,
+  so any case and `*` wildcards), `directRequest` refuses a request carrying a
+  credential, `runGit` (push-load's and the scenarios' git) refuses to start
+  git, and the launcher refuses to start (`credentialDebugOn` in
+  `tools/ci/src/push-load.ts`). The launcher also passes scenarios no
   `NODE_DEBUG`.
 - k6: every request sets `redirects: 0`, which a `--max-redirects` flag
   does not override. The scripts refuse to start with `K6_HTTP_DEBUG` set.
@@ -127,10 +135,11 @@ Tokens stay secret as one token does. The variable is read from the
 environment and never printed. Errors name the variable, not a value. git
 gets each token through `gitCredentialEnv`, Node through `directRequest`.
 Reports and error messages are redacted for every token of the run and every
-token a scenario mints, in plain and in Basic form. That includes a refused
-request's error, which quotes the first 300 bytes of the answer: a scenario,
-the launcher and `api/seed.ts` run on its own each print errors redacted
-for every token they know.
+token a scenario mints, in plain and in Basic form. A refused request's error
+gives the status and, from a problem-details answer, its `code` whole, never
+the rest of the body: a cut-short body could cut a token short, past what
+redaction finds. A scenario, the launcher and `api/seed.ts` run on its own
+each print errors redacted for every token they know.
 
 ## Scenarios
 
@@ -225,7 +234,7 @@ passed but a repository or user it made could not be deleted. Run one with
 | `git/pull-files.ts` | A REST traversal of a wide pull request. Pushes `main` with `PR_FILES` files, then a branch changing one line of each, and opens a pull request. Then traverses it `TRAVERSALS` times, one after another, each with the next token: `GET …/pulls/{number}`, `GET …/pulls/{number}/commits`, then every page of `GET …/pulls/{number}/files` at `PR_PAGE_SIZE` a page, following `next_cursor`. A cursor that comes back fails the traversal instead of looping. This is what an API client listing every file does, not what the web does: the web reads one files page and the pull request's review threads. Reports each traversal's total time and pages, the latency of each files page answered with JSON, files missing from the listing, whether the listing was cut off (`truncated`), files listed without a patch, and failed traversals. The full scenario is `PR_FILES=3000`, the most `pulls.files.list` lists | `PR_FILES` 300, `PR_PAGE_SIZE` 100, `TRAVERSALS` 3 |
 | `git/notify-fanout.ts` | Notification fan-out. Creates `WATCHERS` users, each with a token of its own, gives each read access to a repository (`PUT …/collaborators/{user}`, `pull`) and has each watch it (`PUT …/subscription`). Then opens one issue and polls each watcher's `GET …/repos/{owner}/{repo}/notifications` until the issue shows, at most `POLL_RATE` requests a second in all, until `DEADLINE_S` after the issue opened. Reports the time from the issue's 201 to each watcher's first answer that shows it, watchers never told, and the poll latency. A watcher polls every `WATCHERS / POLL_RATE` seconds, reported as `notify.resolution_ms`: no latency is finer than that. The full scenario is `WATCHERS=100`; an event tells only its first 100 watchers at once (`watching.put`), so more are refused | `WATCHERS` 5, `POLL_RATE` 5, `DEADLINE_S` 120 |
 | `git/busy-feed.ts` | Reading a busy repository's activity. Creates `READERS` users who can read and watch the repository, each starting from its own `GET /feed/sync`; at most 100, since an event tells only its first 100 watchers at once (`watching.put`). Then push-load pushes `AGENTS × PUSHES` commits a round, rounds paced to `PUSH_RATE` pushes a minute, until the writes end. Once the first round's pushes start, it makes `FEED_WRITES` writes at `WRITE_RATE` a minute, turn about opening an issue and commenting on the latest one. Meanwhile each reader polls `GET /feed?since=<cursor>`, at most `POLL_RATE` requests a second in all, until it has seen every write or `DEADLINE_S` has passed after the last write answered. An answer that arrives after that does not count. A write is seen when a feed item of the repository lists its member (`issue/7`, `comment/12`). Reports feed read latency, each write's freshness (from its 201 to a reader's first answer showing it, for every reader), writes never seen, the pushes, and how many pushes finished while it measured (`push.during_measure`). Fyrden has no per-repository events listing, so the feed of a watcher is what this reads. Pushes add no feed items; they load the repository. A client following `poll_after_ms` polls again at once after a full page (`poll_after_ms` is 0, as more may follow), but otherwise waits 30 s or more, so freshness here is the pipeline's delay, not what such a client sees | `READERS` 3, `FEED_WRITES` 10, `WRITE_RATE` 30, `AGENTS` 2, `PUSHES` 2, `PUSH_RATE` 20, `POLL_RATE` 5, `DEADLINE_S` 120 |
-| `git/ci-matrix.ts` | A wide CI matrix on a busy repository. Pushes `main` with a README, then starts push-load pushing to other branches (rounds as in `git/busy-feed.ts`). Once the first round's pushes start, it pushes `.github/workflows/matrix.yml` to `main`: one job whose matrix has `MATRIX_JOBS` combinations, started only by pushes to `main`, that runs on `[self-hosted, fyrden-loadtest-<random>]`, a label no runner has, so no runner on the deployment takes a job. Then it polls `GET …/actions/runs?head_sha=<sha>` until the run is listed, then every page of `GET …/actions/runs/{id}/jobs` until all the jobs are, then reads both listings `LIST_READS` more times. Jobs are counted by unique id, and a jobs listing that gives a cursor again fails instead of looping. Reports the time from the push to the run listed and to every job listed, listing latency, jobs listed and missing, follow-up reads that succeeded, the run's workflow errors, and how many pushes finished while it measured (`push.during_measure`). Before the repository is deleted, and even when measuring failed, it cancels the run unless `FYRDEN_LOADTEST_KEEP` is `1`; an answer other than 2xx or 409 (already completed) counts as `run.cancel_failed`. It measures run creation and job expansion only. No runner takes a job, so job pickup, running, logs, checks and the run finishing are not measured. The full scenario is `MATRIX_JOBS=200`; a matrix has at most 256 combinations, Fyrden's limit (`MAX_MATRIX_COMBINATIONS` in `packages/domain/src/ci/matrix.ts`), the same as GitHub's ([limits](https://docs.github.com/en/actions/reference/limits#existing-system-limits), verified) | `MATRIX_JOBS` 20, `AGENTS` 2, `PUSHES` 2, `PUSH_RATE` 20, `POLL_RATE` 5, `LIST_READS` 10, `DEADLINE_S` 120 |
+| `git/ci-matrix.ts` | A wide CI matrix on a busy repository. Pushes `main` with a README, then starts push-load pushing to other branches (rounds as in `git/busy-feed.ts`). Once the first round's pushes start, it pushes `.github/workflows/matrix.yml` to `main`: one job whose matrix has `MATRIX_JOBS` combinations, started only by pushes to `main`, that runs on `[self-hosted, fyrden-loadtest-<random>]`, a label no runner has, so no runner on the deployment takes a job. Then it polls `GET …/actions/runs?head_sha=<sha>` until the run is listed, then every page of `GET …/actions/runs/{id}/jobs` until all the jobs are, then reads both listings `LIST_READS` more times. The workflow commit is made before the pushes start; only its push waits for them. Jobs are counted by unique id, and a jobs listing that gives a cursor again, or a page without jobs and their ids, fails instead of counting. A follow-up read counts only when the runs listing lists the run and the jobs listing lists exactly `MATRIX_JOBS` jobs. `jobs.listed` is the fewest any complete listing gave from expansion on (before expansion, the most seen). Reports the time from the push to the run listed and to every job listed, listing latency, jobs listed and missing, follow-up reads that counted, the run's workflow errors, and how many pushes finished from the workflow push's start to the last measured read (`push.during_measure`). Once the run is listed, cancelling it is registered to happen before the repository is deleted: at the end, after a failure, or on SIGINT, SIGTERM or SIGHUP, unless `FYRDEN_LOADTEST_KEEP` is `1`. An answer other than 2xx or 409 (already completed) counts as `run.cancel_failed` and fails the cleanup. A signal before the run is listed cannot cancel it; deleting the repository then removes it. It measures run creation and job expansion only. No runner takes a job, so job pickup, running, logs, checks and the run finishing are not measured. The full scenario is `MATRIX_JOBS=200`; a matrix has at most 256 combinations, Fyrden's limit (`MAX_MATRIX_COMBINATIONS` in `packages/domain/src/ci/matrix.ts`), the same as GitHub's ([limits](https://docs.github.com/en/actions/reference/limits#existing-system-limits), verified) | `MATRIX_JOBS` 20, `AGENTS` 2, `PUSHES` 2, `PUSH_RATE` 20, `POLL_RATE` 5, `LIST_READS` 10, `DEADLINE_S` 120 |
 
 Each setting is the variable `FYRDEN_LOADTEST_<NAME>`, for example
 `FYRDEN_LOADTEST_REFS=10000`.
@@ -283,7 +292,7 @@ answer would fail to parse rather than be measured.
 | `git/busy-feed.ts`, `git/ci-matrix.ts` | `push.during_measure` ≥ 1 | The background pushes must overlap what is measured. A run that finished measuring before any push finished measured an idle repository |
 | `git/busy-feed.ts` | p95 < 1000 ms a feed read, p95 < 60,000 ms freshness | Starting values to tune |
 | `git/ci-matrix.ts` | `jobs.missing`, `run.errors`, `list.failed` ≤ 0, `jobs.listed` ≤ `MATRIX_JOBS` | The workflow is valid and its matrix expands to one job a combination, no fewer and no more (unique job ids). A 429 counts apart |
-| `git/ci-matrix.ts` | `runs_list.repeats_ok`, `jobs_list.repeats_ok` ≥ `LIST_READS` | Every follow-up read of both listings must succeed |
+| `git/ci-matrix.ts` | `runs_list.repeats_ok`, `jobs_list.repeats_ok` ≥ `LIST_READS` | Every follow-up read must list the run, and every job exactly once |
 | `git/ci-matrix.ts` | `run.cancel_failed` ≤ 0 | The run is cancelled before its repository is deleted |
 | `git/ci-matrix.ts` | `push.failed_share` ≤ 0.01 | Starting value to tune, as for `git/push-burst.ts` |
 | `git/ci-matrix.ts` | < 30,000 ms to the run listed, < 60,000 ms to every job listed, p95 < 1000 ms each listing | Starting values to tune |
@@ -327,8 +336,9 @@ as `FYRDEN_LOADTEST_TOKENS`, and seeds `FYRDEN_LOADTEST_REPO`. Then it runs
 each scenario in turn. At the end it stops the Worker and removes the state.
 
 The launcher watches the Worker's output for every token it minted, as is
-and in the Basic form git sends (`x-access-token:<token>` in base64), and
-fails the run if any shows. It keeps all the output until it knows the
+and in the Basic form git sends (`x-access-token:<token>` in base64), in its
+stdout and its stderr apart (a chunk of one could split a token in the
+other), and fails the run if any shows. It keeps all the output until it knows the
 tokens, since a token can be logged before the request minting it answers.
 A scenario that mints tokens for its users appends each to the file
 `FYRDEN_LOADTEST_MINTED_FILE` names, which the launcher sets and reads after

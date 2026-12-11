@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { count } from "./lib/config.ts";
 import { cancelRun } from "./lib/forge.ts";
+import { firstRunId, listsRun, uniqueJobCount } from "./lib/listings.ts";
 import { allPages } from "./lib/pager.ts";
 import { pollUntilSeen, realClock } from "./lib/poll.ts";
 import { Reads } from "./lib/reads.ts";
@@ -33,7 +34,7 @@ const thresholds: readonly Threshold[] = [
   {
     metric: "jobs.listed",
     atMost: settings.matrixJobs,
-    source: "the matrix expands to one job a combination, and no more",
+    source: "the matrix expands to one job a combination, and no more (unique ids)",
   },
   { metric: "run.errors", atMost: 0, source: "the workflow is valid" },
   { metric: "list.failed", atMost: 0, source: "every request must succeed; 429s count apart" },
@@ -51,12 +52,12 @@ const thresholds: readonly Threshold[] = [
   {
     metric: "runs_list.repeats_ok",
     atLeast: settings.listReads,
-    source: "every follow-up read must succeed",
+    source: "every follow-up read must list the run",
   },
   {
     metric: "jobs_list.repeats_ok",
     atLeast: settings.listReads,
-    source: "every follow-up read must succeed",
+    source: "every follow-up read must list every job, once",
   },
   { metric: "run.listed_ms", below: 30_000, source: "starting value to tune" },
   { metric: "jobs.expanded_ms", below: 60_000, source: "starting value to tune" },
@@ -88,11 +89,7 @@ function workflow(jobs: number, label: string): string {
   ].join("\n");
 }
 
-interface RunPage {
-  readonly workflow_runs: readonly { id: string }[];
-}
 interface JobPage {
-  readonly jobs: readonly { id: number }[];
   readonly next_cursor: string | null;
 }
 
@@ -102,31 +99,57 @@ await runScenario("ci-matrix", thresholds, async (context) => {
   const repo = await context.repo("matrix");
   const work = join(context.scratch, "work");
   await seedMain(context, repo, work);
+  await mkdir(join(work, ".github/workflows"), { recursive: true });
+  await writeFile(
+    join(work, ".github/workflows/matrix.yml"),
+    workflow(settings.matrixJobs, `fyrden-loadtest-${crypto.randomUUID().slice(0, 8)}`),
+  );
+  await git.must(["add", "-A"], work);
+  await git.must(["commit", "-q", "-m", "matrix workflow"], work);
+  const sha = (await git.must(["rev-parse", "HEAD"], work)).stdout.trim();
 
   const runsList = new Reads();
   const jobsList = new Reads();
   let runId: string | undefined;
-  let jobs = 0;
-  let runsRepeated = 0;
-  let jobsRepeated = 0;
-  let measuring = true;
-  const listJobs = async (): Promise<number | undefined> => {
-    let pages: JobPage[] | undefined;
+  let cancelled: Promise<string | undefined> | undefined;
+  const cancel = (id: string) =>
+    (cancelled ??= cancelRun(target, repo, id).then(
+      () => undefined,
+      (error: Error) => error.message,
+    ));
+  const learnRun = (id: string) => {
+    if (runId !== undefined) return;
+    runId = id;
+    if (keep) return;
+    context.beforeCleanup(async () => {
+      const failure = await cancel(id);
+      if (failure !== undefined) throw new Error(failure);
+    });
+  };
+  const listJobs = async (id: string): Promise<number | undefined> => {
+    const path = `/repos/${repo}/actions/runs/${id}/jobs`;
+    let pages: unknown[] | undefined;
     try {
       pages = await allPages((cursor) => {
         const query = new URLSearchParams({ per_page: String(JOBS_PAGE) });
         if (cursor) query.set("cursor", cursor);
-        return jobsList.get<JobPage>(target, `/repos/${repo}/actions/runs/${runId}/jobs?${query}`);
+        return jobsList.get<JobPage>(target, `${path}?${query}`);
       });
     } catch (error) {
-      jobsList.fail(`GET /repos/${repo}/actions/runs/${runId}/jobs: ${(error as Error).message}`);
+      jobsList.fail(`GET ${path}: ${(error as Error).message}`);
       return undefined;
     }
     if (!pages) return undefined;
-    const listed = new Set(pages.flatMap((page) => page.jobs.map((job) => job.id))).size;
-    jobs = Math.max(jobs, listed);
+    const listed = uniqueJobCount(pages);
+    if (listed === undefined) jobsList.fail(`GET ${path}: a page without jobs and their ids`);
     return listed;
   };
+
+  let mostJobsWhileExpanding = 0;
+  const jobsOnceExpanded: number[] = [];
+  let runsRepeated = 0;
+  let jobsRepeated = 0;
+  let measuring = true;
   const pushes = pushWhile(
     context,
     repo,
@@ -137,14 +160,6 @@ await runScenario("ci-matrix", thresholds, async (context) => {
     try {
       await pushes.started;
       const before = pushes.finished();
-      await mkdir(join(work, ".github/workflows"), { recursive: true });
-      await writeFile(
-        join(work, ".github/workflows/matrix.yml"),
-        workflow(settings.matrixJobs, `fyrden-loadtest-${crypto.randomUUID().slice(0, 8)}`),
-      );
-      await git.must(["add", "-A"], work);
-      await git.must(["commit", "-q", "-m", "matrix workflow"], work);
-      const sha = (await git.must(["rev-parse", "HEAD"], work)).stdout.trim();
       await git.must(["push", "-q", git.url(repo), "main:main"], work);
       const pushedAt = performance.now();
       const poll = {
@@ -155,65 +170,65 @@ await runScenario("ci-matrix", thresholds, async (context) => {
       const listed = await pollUntilSeen(
         ["run"],
         async () => {
-          const page = await runsList.get<RunPage>(
+          const page = await runsList.get<unknown>(
             target,
             `/repos/${repo}/actions/runs?head_sha=${sha}&per_page=10`,
           );
-          runId = page?.workflow_runs[0]?.id;
-          return runId ? "seen" : "unseen";
+          const id = firstRunId(page);
+          if (id === undefined) return "unseen";
+          learnRun(id);
+          return "seen";
         },
         poll,
       );
+      const id = runId;
       const expanded = await pollUntilSeen(
         ["jobs"],
-        async () => (((await listJobs()) ?? 0) >= settings.matrixJobs ? "seen" : "unseen"),
-        runId ? poll : { ...poll, deadline: 0 },
+        async () => {
+          const jobs = id === undefined ? undefined : await listJobs(id);
+          if (jobs === undefined) return "unseen";
+          if (jobs !== settings.matrixJobs) {
+            mostJobsWhileExpanding = Math.max(mostJobsWhileExpanding, jobs);
+            return "unseen";
+          }
+          jobsOnceExpanded.push(jobs);
+          return "seen";
+        },
+        id === undefined ? { ...poll, deadline: 0 } : poll,
       );
-      for (let n = 0; runId && n < settings.listReads; n++) {
-        await wait(1000 / settings.pollRate);
-        if (await runsList.get(target, `/repos/${repo}/actions/runs?per_page=30`)) runsRepeated++;
-        if ((await listJobs()) !== undefined) jobsRepeated++;
+      let run: { errors: readonly { message: string }[] } | undefined;
+      if (id !== undefined) {
+        for (let n = 0; n < settings.listReads; n++) {
+          await wait(1000 / settings.pollRate);
+          const runs = await runsList.get<unknown>(
+            target,
+            `/repos/${repo}/actions/runs?per_page=30`,
+          );
+          if (runs !== undefined && listsRun(runs, id)) runsRepeated++;
+          const jobs = await listJobs(id);
+          if (jobs !== undefined) jobsOnceExpanded.push(jobs);
+          if (jobs === settings.matrixJobs) jobsRepeated++;
+        }
+        run = await runsList.get(target, `/repos/${repo}/actions/runs/${id}`);
       }
       return {
         pushedAt,
         listedAt: listed.seenAt.get("run"),
         expandedAt: expanded.seenAt.get("jobs"),
         pushedDuring: pushes.finished() - before,
+        run,
       };
     } finally {
       measuring = false;
     }
   };
-  const measureAll = async () => {
-    const [pushed, measured] = await Promise.all([pushes.report, measure()]);
-    const run = runId
-      ? await runsList.get<{ errors: readonly { message: string }[] }>(
-          target,
-          `/repos/${repo}/actions/runs/${runId}`,
-        )
-      : undefined;
-    return { pushed, measured, run };
-  };
-  const cancelUnlessKept = async (): Promise<string | undefined> => {
-    if (!runId || keep) return undefined;
-    try {
-      await cancelRun(target, repo, runId);
-      return undefined;
-    } catch (error) {
-      return (error as Error).message;
-    }
-  };
-
-  let result: Awaited<ReturnType<typeof measureAll>>;
-  try {
-    result = await measureAll();
-  } catch (error) {
-    const cancelFailure = await cancelUnlessKept();
-    if (cancelFailure === undefined) throw error;
-    throw new Error(`${(error as Error).message}; ${cancelFailure}`);
-  }
-  const cancelFailure = await cancelUnlessKept();
-  const { pushed, measured, run } = result;
+  const [pushedResult, measuredResult] = await Promise.allSettled([pushes.report, measure()]);
+  if (pushedResult.status === "rejected") throw pushedResult.reason;
+  if (measuredResult.status === "rejected") throw measuredResult.reason;
+  const pushed = pushedResult.value;
+  const measured = measuredResult.value;
+  const cancelFailure = runId !== undefined && !keep ? await cancel(runId) : undefined;
+  const jobs = jobsOnceExpanded.length > 0 ? Math.min(...jobsOnceExpanded) : mostJobsWhileExpanding;
   return {
     settings,
     values: {
@@ -225,7 +240,7 @@ await runScenario("ci-matrix", thresholds, async (context) => {
       }),
       "jobs.listed": jobs,
       "jobs.missing": Math.max(0, settings.matrixJobs - jobs),
-      ...(run && { "run.errors": run.errors.length }),
+      ...(measured.run && { "run.errors": measured.run.errors.length }),
       "run.cancel_failed": cancelFailure === undefined ? 0 : 1,
       ...runsList.values("runs_list"),
       ...jobsList.values("jobs_list"),
@@ -237,7 +252,7 @@ await runScenario("ci-matrix", thresholds, async (context) => {
     },
     errors: [
       ...(cancelFailure === undefined ? [] : [cancelFailure]),
-      ...(run?.errors.map((e) => e.message) ?? []),
+      ...(measured.run?.errors.map((e) => e.message) ?? []),
       ...runsList.errors,
       ...jobsList.errors,
       ...pushed.errors,

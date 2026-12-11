@@ -42,6 +42,12 @@ export interface Context {
    * administrator's). Deleted afterwards unless FYRDEN_LOADTEST_KEEP=1.
    */
   user(label: string): Promise<User>;
+  /**
+   * Work to finish before the run's repositories and users are deleted, at
+   * the end or on a signal, in the order registered. One that throws fails
+   * the run as a failed delete does.
+   */
+  beforeCleanup(work: () => Promise<unknown>): void;
 }
 
 export interface Outcome {
@@ -55,10 +61,11 @@ export interface Outcome {
  * Runs one git scenario against FYRDEN_LOADTEST_ORIGIN and prints a JSON
  * report: its settings, what it measured, and each threshold's verdict. Exits
  * 1 when a threshold fails, 2 when the run itself could not finish or, every
- * threshold met, a repository or user it made could not be deleted. SIGINT,
- * SIGTERM or SIGHUP ends the run's git processes, then deletes its
- * repositories (one still being created included), its users and its
- * directory, before exiting 130, 143 or 129. A token minted for a user is
+ * threshold met, its `beforeCleanup` work failed or a repository or user it
+ * made could not be deleted. SIGINT, SIGTERM or SIGHUP ends the run's git
+ * processes, then does its `beforeCleanup` work and deletes its repositories
+ * (one still being created included), its users and its directory, before
+ * exiting 130, 143 or 129. A token minted for a user is
  * appended to the file FYRDEN_LOADTEST_MINTED_FILE names, when set, so the
  * local launcher can look for it in the Worker's output.
  */
@@ -78,20 +85,26 @@ export async function runScenario(
   const creating = new Set<Promise<unknown>>();
   const made: string[] = [];
   const users: string[] = [];
+  const beforeCleanup: (() => Promise<unknown>)[] = [];
   let stopping = false;
-  let allDeleted: Promise<boolean> | undefined;
+  let cleanedUp: Promise<boolean> | undefined;
   const cleanUp = () => {
     stopping = true;
-    allDeleted ??= (async () => {
-      let deleted = true;
+    cleanedUp ??= (async () => {
+      let clean = true;
       const check = (what: string, status: number) => {
         if (status >= 200 && status < 300) return;
-        deleted = false;
+        clean = false;
         console.error(`could not delete ${what}: ${status}`);
       };
       try {
         await stopGit();
         await Promise.allSettled(creating);
+        for (const work of beforeCleanup)
+          await work().catch((error: unknown) => {
+            clean = false;
+            console.error(`${name}: before cleaning up: ${redactedMessage(error, secrets)}`);
+          });
         for (const fullName of keep ? [] : made)
           check(fullName, await deleteRepo(target, fullName).catch(() => 0));
         await inBatches(keep ? 0 : users.length, target.tokens.length, async (i) => {
@@ -101,12 +114,12 @@ export async function runScenario(
         });
         await rm(scratch, { recursive: true, force: true });
       } catch (error) {
-        deleted = false;
+        clean = false;
         console.error(`${name}: cleaning up: ${redactedMessage(error, secrets)}`);
       }
-      return deleted;
+      return clean;
     })();
-    return allDeleted;
+    return cleanedUp;
   };
   for (const [signal, exitCode] of Object.entries(SIGNAL_EXIT_CODES))
     process.on(signal, () => {
@@ -146,6 +159,9 @@ export async function runScenario(
           }),
         );
       },
+      beforeCleanup(work) {
+        beforeCleanup.push(work);
+      },
       user(label) {
         if (stopping) return Promise.reject(new Error("stopping"));
         const n = userCount++;
@@ -178,8 +194,8 @@ export async function runScenario(
   }
   // A signal during the run ends the process from its own handler instead.
   if (stopping) return;
-  const deleted = await cleanUp();
-  process.exit(code === 0 && !deleted ? 2 : code);
+  const clean = await cleanUp();
+  process.exit(code === 0 && !clean ? 2 : code);
 }
 
 const SIGNAL_EXIT_CODES = { SIGINT: 130, SIGTERM: 143, SIGHUP: 129 } as const;

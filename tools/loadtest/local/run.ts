@@ -6,12 +6,18 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { auxiliaryApiConfig } from "../../ci/e2e/auxiliary-api-config.ts";
 import { startWranglerDev, type WranglerDev } from "../../ci/e2e/wrangler-dev.ts";
+import { CREDENTIAL_DEBUG_REFUSAL, credentialDebugOn } from "../../ci/src/push-load.ts";
 import { seedApiRepo } from "../api/seed.ts";
 import { count, redactedMessage, type Target } from "../git/lib/config.ts";
 import { directRequest } from "../git/lib/direct.ts";
 import { mintOwnToken } from "../git/lib/forge.ts";
 import { scenarioEnv } from "./scenario-env.ts";
-import { readMinted, SecretWatch, watchedForms } from "./secret-watch.ts";
+import { OutputWatch, readMinted, watchedForms } from "./secret-watch.ts";
+
+if (credentialDebugOn()) {
+  console.error(CREDENTIAL_DEBUG_REFUSAL);
+  process.exit(2);
+}
 
 const here = import.meta.dirname;
 const root = resolve(here, "../../..");
@@ -168,7 +174,7 @@ const smoke = args[0] === "smoke";
 const tokenCount = count(process.env, "FYRDEN_LOADTEST_TOKEN_COUNT", 2);
 const scratch = await mkdtemp(join(tmpdir(), "fyrden-loadtest-local-"));
 const mintedFile = join(scratch, "minted");
-const workerOutput = new SecretWatch();
+const workerOutput = new OutputWatch();
 const knownTokens = new Set<string>();
 const learn = (token: string) => {
   knownTokens.add(token);
@@ -215,7 +221,7 @@ try {
   server = await startWranglerDev({
     args: ["-c", config, "--persist-to", persist, "--env-file", envFile],
     cwd: apiDir,
-    onOutput: (text) => workerOutput.add(text),
+    onOutput: (text, stream) => workerOutput.add(text, stream),
   });
   const origin = `http://127.0.0.1:${server.port}`;
   stopIfAsked();
