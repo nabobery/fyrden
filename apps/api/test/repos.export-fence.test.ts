@@ -4,23 +4,27 @@
 // at each write, or ends at the export's seal or release. Release assets'
 // objects outlive their purge while the hold stands. A deletion cancels
 // every export not released, sealed ones included; a restore cancels any not
-// sealed, and leaves a sealed one sealed.
-import {
-  createExecutionContext,
-  runInDurableObject,
-  waitOnExecutionContext,
-} from "cloudflare:test";
+// sealed, and leaves a sealed one sealed. The directory's settings (name,
+// redirects, template flag, expiry) are held by the export's marker there,
+// set before the fence rises and cleared after it ends.
+import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { oidToHex } from "@fyrden/git-core";
 import { uniqueId } from "@fyrden/testing";
 import { beforeEach, describe, expect, inject, it, vi } from "vitest";
-import { createApp } from "../src/app.js";
 import type { RepoDO } from "../src/do/RepoDO.js";
 import { EXPORT_HOLD_POLICY } from "../src/do/repo/export-holds.js";
 import { allocateEpoch } from "../src/events/epochs.js";
-import { markDeletions } from "../src/repos/deletion.js";
+import { advanceDeletion, markDeletions } from "../src/repos/deletion.js";
+import { renameRepo } from "../src/repos/directory.js";
+import {
+  beginRepoExport,
+  releaseRepoExport,
+  renewRepoExport,
+  sealRepoExport,
+} from "../src/repos/exports.js";
+import { updateHooks } from "../src/repos/update.js";
 import { api, json, user, type Who } from "./helpers/api.js";
-import { ORIGIN } from "./helpers/git-http.js";
 import { scopedToken } from "./helpers/principals.js";
 import { holdAfterRunPush, type PushTarget, postPush } from "./helpers/push.js";
 import { pushBody, ZERO } from "./helpers/push-fixtures.js";
@@ -37,7 +41,7 @@ import {
   upload,
 } from "./helpers/release-assets.js";
 import { type ReleaseRepo, withKey } from "./helpers/releases.js";
-import { inRepo, signal } from "./helpers/repo-git.js";
+import { inRepo } from "./helpers/repo-git.js";
 
 const fx = inject("pushFixtures");
 const MINUTE = 60 * 1000;
@@ -95,7 +99,10 @@ beforeEach(async () => {
 const exportId = () => uniqueId("exp");
 
 const beginExport = (id: string, fenceMs = 5 * MINUTE, assetHoldMs = 30 * MINUTE) =>
-  r.stub.beginExport({ exportId: id, fenceMs, assetHoldMs });
+  beginRepoExport(env, r.id, { exportId: id, fenceMs, assetHoldMs });
+const renew = (input: Parameters<typeof renewRepoExport>[2]) => renewRepoExport(env, r.id, input);
+const seal = (id: string) => sealRepoExport(env, r.id, id);
+const release = (id: string) => releaseRepoExport(env, r.id, id);
 
 async function begun(id = exportId(), fenceMs?: number, assetHoldMs?: number) {
   const answer = await beginExport(id, fenceMs, assetHoldMs);
@@ -200,69 +207,26 @@ async function names() {
   return { directory: directory?.name, redirects: redirects?.n, object };
 }
 
-/**
- * A REST request through a Worker whose repository stubs pause once
- * `method` answered, until the test resumes them.
- */
-function pausedAfter(
-  method: keyof RepoDO,
-  request: { method: string; path: string; body: unknown },
-) {
-  const answered = signal();
-  const resumed = signal();
-  const REPO = new Proxy(env.REPO, {
-    get(target, property) {
-      if (property === "getByName")
-        return (name: string) => {
-          const stub = target.getByName(name);
-          return new Proxy(stub, {
-            get(inner, key) {
-              // An RPC stub answers any property, `bind` included, as a remote method.
-              const value: unknown = Reflect.get(inner, key);
-              if (typeof value !== "function") return value;
-              if (key !== method) return (...args: unknown[]) => Reflect.apply(value, inner, args);
-              return async (...args: unknown[]) => {
-                const out = await Reflect.apply(value, inner, args);
-                answered.open();
-                await resumed.wait();
-                return out;
-              };
-            },
-          });
-        };
-      const value = (target as unknown as Record<PropertyKey, unknown>)[property];
-      return typeof value === "function" ? value.bind(target) : value;
-    },
-  });
-  const ctx = createExecutionContext();
-  const reply = (async () => {
-    const response = await createApp().fetch(
-      new Request(`${ORIGIN}/api${request.path}`, {
-        method: request.method,
-        headers: {
-          Authorization: `Bearer ${owner.token}`,
-          "Content-Type": "application/json",
-          "Idempotency-Key": crypto.randomUUID(),
-        },
-        body: JSON.stringify(request.body),
-      }),
-      { ...env, REPO },
-      ctx,
-    );
-    const body = await response.json<{ code?: string; name?: string }>();
-    await waitOnExecutionContext(ctx);
-    return { status: response.status, body };
-  })();
-  return { reply, answered: () => answered.wait(), resume: resumed.open };
-}
+/** The template flag and expiry the directory holds. */
+const directorySettings = () =>
+  env.DIRECTORY.prepare("SELECT is_template, expires_at FROM repos WHERE id = ?")
+    .bind(r.id)
+    .first<{ is_template: number; expires_at: number | null }>();
+
+/** The directory's export marker. */
+const marker = () =>
+  env.DIRECTORY.prepare("SELECT export_id, export_fenced_until FROM repos WHERE id = ?")
+    .bind(r.id)
+    .first<{ export_id: string | null; export_fenced_until: number | null }>();
 
 describe("beginning an export", () => {
   it("is idempotent for its export, refuses another while its fence stands, and allows one after", async () => {
+    stopClockAt(Date.now());
     const first = exportId();
     const hold = await begun(first);
     expect(hold).toMatchObject({ exportId: first, state: "fenced", assetsHeld: true });
     expect(hold.fencedUntil).toBe(hold.createdAt + 5 * MINUTE);
-    expect(await beginExport(first)).toEqual({ ok: true, hold });
+    expect(await beginExport(first)).toMatchObject({ ok: true, hold });
 
     const second = exportId();
     expect(await beginExport(second)).toEqual({
@@ -277,6 +241,7 @@ describe("beginning an export", () => {
   });
 
   it("bounds the fence and the hold by their maximum", async () => {
+    stopClockAt(Date.now());
     const hold = await begun(
       exportId(),
       10 * EXPORT_HOLD_POLICY.fenceMaxMs,
@@ -298,7 +263,10 @@ describe("beginning an export", () => {
       { exportId: exportId(), fenceMs: MINUTE, assetHoldMs: -1 },
       { exportId: exportId(), fenceMs: 1.5, assetHoldMs: MINUTE },
     ])
-      expect(await r.stub.beginExport(input)).toEqual({ ok: false, code: "invalid_request" });
+      expect(await beginRepoExport(env, r.id, input)).toEqual({
+        ok: false,
+        code: "invalid_request",
+      });
   });
 
   it("is refused for a repository being deleted", async () => {
@@ -379,7 +347,7 @@ describe("writes under the fence", () => {
     const id = exportId();
     await begun(id);
     expect(refused(await writes.issue())).toEqual(EXPORTING);
-    expect(await r.stub.releaseExport({ exportId: id })).toMatchObject({
+    expect(await release(id)).toMatchObject({
       ok: true,
       hold: { state: "released", assetsHeld: false },
     });
@@ -391,7 +359,7 @@ describe("writes under the fence", () => {
   it("are taken again once the export is sealed", async () => {
     const id = exportId();
     await begun(id);
-    expect((await r.stub.sealExport({ exportId: id })).ok).toBe(true);
+    expect((await seal(id)).ok).toBe(true);
     expect((await writes.issue()).status).toBe(201);
     expect((await writes.label()).status).toBe(201);
   });
@@ -434,7 +402,7 @@ describe("writes under the fence", () => {
       repo.mergeHooks = {
         beforeFinish: async () => {
           repo.mergeHooks = {};
-          const answer = await repo.beginExport({ exportId: id, fenceMs: MINUTE, assetHoldMs: 1 });
+          const answer = await beginExport(id, MINUTE, 1);
           if (!answer.ok) throw new Error(JSON.stringify(answer));
         },
       };
@@ -445,7 +413,7 @@ describe("writes under the fence", () => {
     expect(
       (await json<{ state: string }>(api("GET", `${r.path}/pulls/1`, owner.token))).body.state,
     ).toBe("open");
-    await r.stub.releaseExport({ exportId: id });
+    await release(id);
     const again = await json(withKey("PUT", `${r.path}/pulls/1/merge`, owner.token, key, {}));
     expect(again.status).toBe(200);
   });
@@ -468,7 +436,7 @@ describe("writes under the fence", () => {
       repo.suggestionHooks = {
         beforeWrite: async () => {
           repo.suggestionHooks = {};
-          const answer = await repo.beginExport({ exportId: id, fenceMs: MINUTE, assetHoldMs: 1 });
+          const answer = await beginExport(id, MINUTE, 1);
           if (!answer.ok) throw new Error(JSON.stringify(answer));
         },
       };
@@ -481,7 +449,7 @@ describe("writes under the fence", () => {
       (await json<{ head: { sha: string } }>(api("GET", `${r.path}/pulls/1`, owner.token))).body
         .head.sha,
     ).toBe(head.body.head.sha);
-    await r.stub.releaseExport({ exportId: id });
+    await release(id);
     expect((await json(withKey("POST", path, owner.token, key, body))).status).toBe(201);
   });
 
@@ -517,7 +485,7 @@ describe("writes under the fence", () => {
     const body = { title: "Kept for later" };
     const first = await withKey("POST", `${r.path}/issues`, owner.token, key, body);
     expect(first.status).toBe(409);
-    await r.stub.releaseExport({ exportId: id });
+    await release(id);
     const again = await withKey("POST", `${r.path}/issues`, owner.token, key, body);
     expect(again.status).toBe(201);
   });
@@ -543,46 +511,6 @@ describe("settings under the fence", () => {
     expect(row?.is_template).toBe(0);
   });
 
-  it("holds an export's begin while a settings change is in flight, and lets it go after", async () => {
-    const name = uniqueId("renamed");
-    const change = pausedAfter("beginSettingsChange", {
-      method: "PATCH",
-      path: r.path,
-      body: { name, is_template: true },
-    });
-    await change.answered();
-    try {
-      expect(await beginExport(exportId())).toMatchObject({ ok: false, code: "settings_changing" });
-    } finally {
-      change.resume();
-    }
-    const { status, body } = await change.reply;
-    expect(status).toBe(200);
-    expect(body.name).toBe(name);
-    expect(await names()).toMatchObject({ directory: name, object: name });
-    expect(await beginExport(exportId())).toMatchObject({ ok: true });
-  });
-
-  it("holds an export's begin until a settings change's last directory write is done", async () => {
-    const change = pausedAfter("updateSettings", {
-      method: "PATCH",
-      path: r.path,
-      body: { is_template: true },
-    });
-    await change.answered();
-    try {
-      expect(await beginExport(exportId())).toMatchObject({ ok: false, code: "settings_changing" });
-    } finally {
-      change.resume();
-    }
-    expect((await change.reply).status).toBe(200);
-    const row = await env.DIRECTORY.prepare("SELECT is_template FROM repos WHERE id = ?")
-      .bind(r.id)
-      .first<{ is_template: number }>();
-    expect(row?.is_template).toBe(1);
-    expect(await beginExport(exportId())).toMatchObject({ ok: true });
-  });
-
   it("lets an export begin once a refused settings change ends", async () => {
     const other = await json<{ name: string }>(
       api("POST", "/user/repos", owner.token, { name: uniqueId("taken") }),
@@ -593,14 +521,140 @@ describe("settings under the fence", () => {
     expect(await beginExport(exportId())).toMatchObject({ ok: true });
   });
 
-  it("bounds a settings change's hold on a begin, so one that never ends does not stop exports", async () => {
-    const leaseId = uniqueId("lease");
-    expect(await r.stub.beginSettingsChange({ leaseId })).toEqual({ ok: true });
-    const held = await beginExport(exportId());
-    expect(held).toMatchObject({ ok: false, code: "settings_changing" });
-    if (held.ok || held.code !== "settings_changing") return;
-    clockAt(held.until);
-    expect(await beginExport(exportId())).toMatchObject({ ok: true });
+  it("refuses a rename that reaches the directory once an export began, and takes it with the same key after", async () => {
+    const before = await names();
+    const id = exportId();
+    updateHooks.beforeDirectory = async (write) => {
+      if (write !== "rename") return;
+      delete updateHooks.beforeDirectory;
+      await begun(id);
+    };
+    const name = uniqueId("renamed");
+    const key = crypto.randomUUID();
+    try {
+      const first = await json(withKey("PATCH", r.path, owner.token, key, { name }));
+      expect(refused(first)).toEqual(EXPORTING);
+    } finally {
+      delete updateHooks.beforeDirectory;
+    }
+    expect(await names()).toEqual(before);
+    await release(id);
+    const again = await json(withKey("PATCH", r.path, owner.token, key, { name }));
+    expect(again.status).toBe(200);
+    expect(await names()).toEqual({
+      directory: name,
+      redirects: (before.redirects ?? 0) + 1,
+      object: name,
+    });
+  });
+
+  it("refuses a template and expiry change that reaches the directory once an export began, and takes it with the same key after", async () => {
+    const before = await directorySettings();
+    const id = exportId();
+    updateHooks.beforeDirectory = async (write) => {
+      if (write !== "settings") return;
+      delete updateHooks.beforeDirectory;
+      await begun(id);
+    };
+    const change = { is_template: true, expires_at: Date.now() + 30 * 24 * 60 * MINUTE };
+    const key = crypto.randomUUID();
+    try {
+      const first = await json(withKey("PATCH", r.path, owner.token, key, change));
+      expect(refused(first)).toEqual(EXPORTING);
+    } finally {
+      delete updateHooks.beforeDirectory;
+    }
+    expect(await directorySettings()).toEqual(before);
+    await release(id);
+    const again = await json(withKey("PATCH", r.path, owner.token, key, change));
+    expect(again.status).toBe(200);
+    expect(await directorySettings()).toEqual({
+      is_template: 1,
+      expires_at: change.expires_at,
+    });
+  });
+
+  it("records a rename the directory took before the export's begin, so the rest of that update changes nothing", async () => {
+    const name = uniqueId("renamed");
+    // The update stopped after the directory's rename, before the repository object recorded it.
+    const renamed = await renameRepo(
+      env,
+      { id: r.id, ownerId: owner.principalId, ownerHandle: owner.handle, name: r.name },
+      name,
+      { actorId: owner.principalId },
+    );
+    expect(renamed).toMatchObject({ value: name });
+    expect(await names()).toMatchObject({ directory: name, object: r.name });
+    const answer = await beginExport(exportId());
+    expect(answer).toMatchObject({
+      ok: true,
+      hold: { state: "fenced" },
+      directory: { name, isTemplate: false, expiresAt: null },
+    });
+    expect(await names()).toMatchObject({ directory: name, object: name });
+    const path = `/repos/${owner.handle}/${name}`;
+    const retried = await json<{ name: string }>(api("PATCH", path, owner.token, { name }));
+    expect(retried.status).toBe(200);
+    expect(retried.body.name).toBe(name);
+    const described = await json(api("PATCH", path, owner.token, { name, description: "x" }));
+    expect(refused(described)).toEqual(EXPORTING);
+  });
+
+  it("lapses the directory's marker with the fence, at the bound both hold", async () => {
+    stopClockAt(Date.now());
+    const id = exportId();
+    const hold = await begun(id);
+    expect(await marker()).toEqual({ export_id: id, export_fenced_until: hold.fencedUntil });
+    clockAt(hold.createdAt + MINUTE);
+    const renewed = await renew({ exportId: id, fenceMs: 10 * MINUTE });
+    if (!renewed.ok) throw new Error(JSON.stringify(renewed));
+    expect(await marker()).toEqual({
+      export_id: id,
+      export_fenced_until: renewed.hold.fencedUntil,
+    });
+    const before = await names();
+    clockAt(renewed.hold.fencedUntil - 1);
+    const early = await json(api("PATCH", r.path, owner.token, { name: uniqueId("early") }));
+    expect(refused(early)).toEqual(EXPORTING);
+    expect(await names()).toEqual(before);
+    clockAt(renewed.hold.fencedUntil);
+    expect(await r.stub.exportHold({ exportId: id })).toMatchObject({ state: "lapsed" });
+    const name = uniqueId("late");
+    const late = await json(api("PATCH", r.path, owner.token, { name }));
+    expect(late.status).toBe(200);
+    expect(await names()).toMatchObject({ directory: name, object: name });
+  });
+
+  it("clears the directory's marker once a deletion's start cancels the export", async () => {
+    const id = exportId();
+    await begun(id);
+    expect(
+      await markDeletions(env, [{ id: r.id, ownerHandle: owner.handle, name: r.name }], {
+        actorId: owner.principalId,
+      }),
+    ).toEqual(new Set([r.id]));
+    await advanceDeletion(env, r.id);
+    expect(await marker()).toEqual({ export_id: null, export_fenced_until: null });
+  });
+
+  it("clears the directory's marker as the export is sealed, released or refused", async () => {
+    const sealed = exportId();
+    await begun(sealed);
+    await seal(sealed);
+    expect(await marker()).toEqual({ export_id: null, export_fenced_until: null });
+    const released = exportId();
+    await begun(released);
+    await release(released);
+    expect(await marker()).toEqual({ export_id: null, export_fenced_until: null });
+    await r.stub.prepareDeletion(null, 1_000);
+    const refusedBegin = exportId();
+    expect(await beginExport(refusedBegin)).toEqual({ ok: false, code: "repo_deleted" });
+    expect(await marker()).toEqual({ export_id: null, export_fenced_until: null });
+    // Kept refused: a later begin of the same export raises no fence.
+    expect(await beginExport(refusedBegin)).toMatchObject({
+      ok: true,
+      hold: { state: "cancelled" },
+    });
   });
 });
 
@@ -609,7 +663,7 @@ describe("renewing", () => {
     const id = exportId();
     const hold = await begun(id, MINUTE, MINUTE);
     stopClockAt(hold.createdAt + 30 * 1000);
-    const renewed = await r.stub.renewExport({
+    const renewed = await renew({
       exportId: id,
       fenceMs: 2 * MINUTE,
       assetHoldMs: 10 * MINUTE,
@@ -619,13 +673,13 @@ describe("renewing", () => {
     expect(renewed.hold.fencedUntil).toBe(hold.createdAt + 30 * 1000 + 2 * MINUTE);
     expect(renewed.hold.assetsUntil).toBe(hold.createdAt + 30 * 1000 + 10 * MINUTE);
     // Kept, never shortened.
-    const kept = await r.stub.renewExport({ exportId: id, fenceMs: 1 });
+    const kept = await renew({ exportId: id, fenceMs: 1 });
     expect(kept).toMatchObject({ ok: true, hold: { fencedUntil: renewed.hold.fencedUntil } });
     // Renewed up to its lifetime, and no further.
     let until = renewed.hold.fencedUntil;
     while (until < hold.createdAt + EXPORT_HOLD_POLICY.fenceLifetimeMs) {
       clockAt(until - 1000);
-      const next = await r.stub.renewExport({
+      const next = await renew({
         exportId: id,
         fenceMs: EXPORT_HOLD_POLICY.fenceMaxMs,
       });
@@ -638,16 +692,16 @@ describe("renewing", () => {
   it("is refused once the export is sealed, released, cancelled or its fence lapsed", async () => {
     const sealed = exportId();
     await begun(sealed);
-    await r.stub.sealExport({ exportId: sealed });
-    expect(await r.stub.renewExport({ exportId: sealed, fenceMs: MINUTE })).toMatchObject({
+    await seal(sealed);
+    expect(await renew({ exportId: sealed, fenceMs: MINUTE })).toMatchObject({
       ok: false,
       code: "sealed",
     });
 
     const released = exportId();
     await begun(released);
-    await r.stub.releaseExport({ exportId: released });
-    expect(await r.stub.renewExport({ exportId: released, fenceMs: MINUTE })).toMatchObject({
+    await release(released);
+    expect(await renew({ exportId: released, fenceMs: MINUTE })).toMatchObject({
       ok: false,
       code: "released",
     });
@@ -655,7 +709,7 @@ describe("renewing", () => {
     const lapsed = exportId();
     const hold = await begun(lapsed);
     clockAt(hold.fencedUntil);
-    expect(await r.stub.renewExport({ exportId: lapsed, fenceMs: MINUTE })).toMatchObject({
+    expect(await renew({ exportId: lapsed, fenceMs: MINUTE })).toMatchObject({
       ok: false,
       code: "lapsed",
     });
@@ -663,11 +717,11 @@ describe("renewing", () => {
     const cancelled = exportId();
     await begun(cancelled);
     await r.stub.prepareDeletion(null, 1_000);
-    expect(await r.stub.renewExport({ exportId: cancelled, fenceMs: MINUTE })).toMatchObject({
+    expect(await renew({ exportId: cancelled, fenceMs: MINUTE })).toMatchObject({
       ok: false,
       code: "cancelled",
     });
-    expect(await r.stub.renewExport({ exportId: exportId(), fenceMs: MINUTE })).toEqual({
+    expect(await renew({ exportId: exportId(), fenceMs: MINUTE })).toEqual({
       ok: false,
       code: "not_found",
     });
@@ -679,12 +733,12 @@ describe("renewing an asset hold", () => {
     const id = exportId();
     const hold = await begun(id, 5 * MINUTE, MINUTE);
     stopClockAt(hold.assetsUntil);
-    expect(await r.stub.renewExport({ exportId: id, assetHoldMs: MINUTE })).toMatchObject({
+    expect(await renew({ exportId: id, assetHoldMs: MINUTE })).toMatchObject({
       ok: false,
       code: "assets_lapsed",
       hold: { state: "fenced", assetsHeld: false },
     });
-    expect(await r.stub.renewExport({ exportId: id, fenceMs: MINUTE })).toMatchObject({
+    expect(await renew({ exportId: id, fenceMs: MINUTE })).toMatchObject({
       ok: true,
       hold: { assetsHeld: false, assetsUntil: hold.assetsUntil },
     });
@@ -693,15 +747,15 @@ describe("renewing an asset hold", () => {
   it("renews a sealed export's asset hold up to its lifetime, but not its fence", async () => {
     const id = exportId();
     const hold = await begun(id, MINUTE, EXPORT_HOLD_POLICY.assetHoldMaxMs);
-    await r.stub.sealExport({ exportId: id });
-    expect(await r.stub.renewExport({ exportId: id, fenceMs: MINUTE })).toMatchObject({
+    await seal(id);
+    expect(await renew({ exportId: id, fenceMs: MINUTE })).toMatchObject({
       ok: false,
       code: "sealed",
     });
     let until = hold.assetsUntil;
     while (until < hold.createdAt + EXPORT_HOLD_POLICY.assetLifetimeMs) {
       stopClockAt(until - 1000);
-      const next = await r.stub.renewExport({
+      const next = await renew({
         exportId: id,
         assetHoldMs: EXPORT_HOLD_POLICY.assetHoldMaxMs,
       });
@@ -715,16 +769,16 @@ describe("renewing an asset hold", () => {
   it("refuses an asset renewal once the export is released or its unsealed fence lapsed", async () => {
     const released = exportId();
     await begun(released);
-    await r.stub.sealExport({ exportId: released });
-    await r.stub.releaseExport({ exportId: released });
-    expect(await r.stub.renewExport({ exportId: released, assetHoldMs: MINUTE })).toMatchObject({
+    await seal(released);
+    await release(released);
+    expect(await renew({ exportId: released, assetHoldMs: MINUTE })).toMatchObject({
       ok: false,
       code: "released",
     });
     const lapsed = exportId();
     const hold = await begun(lapsed, MINUTE, 30 * MINUTE);
     clockAt(hold.fencedUntil);
-    expect(await r.stub.renewExport({ exportId: lapsed, assetHoldMs: MINUTE })).toMatchObject({
+    expect(await renew({ exportId: lapsed, assetHoldMs: MINUTE })).toMatchObject({
       ok: false,
       code: "lapsed",
     });
@@ -735,24 +789,24 @@ describe("sealing and releasing", () => {
   it("seals once, ends the fence and keeps the asset hold until the release", async () => {
     const id = exportId();
     await begun(id);
-    const sealed = await r.stub.sealExport({ exportId: id });
+    const sealed = await seal(id);
     expect(sealed).toMatchObject({ ok: true, hold: { state: "sealed", assetsHeld: true } });
-    expect(await r.stub.sealExport({ exportId: id })).toEqual(sealed);
-    const released = await r.stub.releaseExport({ exportId: id });
+    expect(await seal(id)).toEqual(sealed);
+    const released = await release(id);
     expect(released).toMatchObject({ ok: true, hold: { state: "sealed", assetsHeld: false } });
-    expect(await r.stub.releaseExport({ exportId: id })).toEqual(released);
+    expect(await release(id)).toEqual(released);
   });
 
   it("cancels a sealed export at a later deletion", async () => {
     const id = exportId();
     await begun(id);
-    await r.stub.sealExport({ exportId: id });
+    await seal(id);
     await r.stub.prepareDeletion(null, 1_000);
     expect(await r.stub.exportHold({ exportId: id })).toMatchObject({
       state: "cancelled",
       assetsHeld: false,
     });
-    expect(await r.stub.sealExport({ exportId: id })).toMatchObject({
+    expect(await seal(id)).toMatchObject({
       ok: false,
       code: "cancelled",
     });
@@ -766,7 +820,7 @@ describe("sealing and releasing", () => {
         actorId: owner.principalId,
       }),
     ).toEqual(new Set([r.id]));
-    expect(await r.stub.sealExport({ exportId: id })).toMatchObject({ ok: true });
+    expect(await seal(id)).toMatchObject({ ok: true });
     await r.stub.prepareDeletion(null, 1_000);
     expect(await r.stub.exportHold({ exportId: id })).toMatchObject({
       state: "cancelled",
@@ -778,12 +832,12 @@ describe("sealing and releasing", () => {
     const id = exportId();
     await begun(id);
     await r.stub.prepareDeletion(null, 1_000);
-    expect(await r.stub.sealExport({ exportId: id })).toMatchObject({
+    expect(await seal(id)).toMatchObject({
       ok: false,
       code: "cancelled",
       hold: { state: "cancelled", assetsHeld: false },
     });
-    expect(await r.stub.releaseExport({ exportId: id })).toMatchObject({
+    expect(await release(id)).toMatchObject({
       ok: true,
       hold: { state: "cancelled" },
     });
@@ -793,18 +847,18 @@ describe("sealing and releasing", () => {
     const lapsed = exportId();
     const hold = await begun(lapsed);
     clockAt(hold.fencedUntil);
-    expect(await r.stub.sealExport({ exportId: lapsed })).toMatchObject({
+    expect(await seal(lapsed)).toMatchObject({
       ok: false,
       code: "lapsed",
     });
     const released = exportId();
     await begun(released);
-    await r.stub.releaseExport({ exportId: released });
-    expect(await r.stub.sealExport({ exportId: released })).toMatchObject({
+    await release(released);
+    expect(await seal(released)).toMatchObject({
       ok: false,
       code: "released",
     });
-    expect(await r.stub.sealExport({ exportId: exportId() })).toEqual({
+    expect(await seal(exportId())).toEqual({
       ok: false,
       code: "not_found",
     });
@@ -842,14 +896,14 @@ describe("the asset hold", () => {
     expect(refused(await earlyPurge())).toEqual(EXPORTING);
     await assetSlice(r.stub);
     expect(await objectOf(r.id, object)).not.toBeNull();
-    await r.stub.sealExport({ exportId: id });
+    await seal(id);
     expect((await earlyPurge()).status).toBe(202);
     const next = await assetSlice(r.stub);
     expect(await objectOf(r.id, object)).not.toBeNull();
     // It wakes when the hold ends, not before.
     expect(next).toMatchObject({ done: false });
     expect((next as { runAfterMs: number }).runAfterMs).toBeGreaterThan(0);
-    await r.stub.releaseExport({ exportId: id });
+    await release(id);
     await assetSlice(r.stub);
     expect(await objectOf(r.id, object)).toBeNull();
   });
@@ -864,17 +918,13 @@ describe("the asset hold", () => {
     const id = exportId();
     const begunDuringDelete = await inRepo(r.stub, async (repo: RepoDO) => {
       const bucket = repo.assetBucket;
-      let answer: Awaited<ReturnType<RepoDO["beginExport"]>> | undefined;
+      let answer: Awaited<ReturnType<typeof beginRepoExport>> | undefined;
       repo.assetBucket = new Proxy(bucket, {
         get(target, property) {
           if (property === "delete")
             return async (keys: string | string[]) => {
               if ([keys].flat().some((key) => key.endsWith(retained)))
-                answer = await repo.beginExport({
-                  exportId: id,
-                  fenceMs: MINUTE,
-                  assetHoldMs: MINUTE,
-                });
+                answer = await beginExport(id, MINUTE, MINUTE);
               return target.delete(keys);
             };
           const value: unknown = Reflect.get(target, property);
@@ -921,7 +971,7 @@ describe("the asset hold", () => {
     await retainedDue();
     const id = exportId();
     await begun(id);
-    await r.stub.sealExport({ exportId: id });
+    await seal(id);
     await r.stub.prepareDeletion(null, 1_000);
     expect(await r.stub.settleReleaseUploads()).toBe("settled");
   });
@@ -942,7 +992,7 @@ describe("transfers and restores", () => {
       code: "repo_exporting",
     });
     expect(await r.stub.exportHold({ exportId: id })).toMatchObject({ state: "fenced" });
-    await r.stub.sealExport({ exportId: id });
+    await seal(id);
     expect(await r.stub.freezeForTransfer(transfer)).toEqual({ ok: true });
     await r.stub.unfreezeTransfer(transfer.transferId);
     expect(await r.stub.exportHold({ exportId: id })).toMatchObject({
@@ -954,7 +1004,7 @@ describe("transfers and restores", () => {
   it("cancels an unsealed export on a restore, keeps a sealed one, and leaves no fence", async () => {
     const sealed = exportId();
     await begun(sealed);
-    await r.stub.sealExport({ exportId: sealed });
+    await seal(sealed);
     const open = exportId();
     await begun(open);
     await allocateEpoch(env.DIRECTORY, r.id);
@@ -969,7 +1019,7 @@ describe("transfers and restores", () => {
       assetsHeld: true,
     });
     expect((await writes.issue()).status).toBe(201);
-    expect(await r.stub.sealExport({ exportId: open })).toMatchObject({
+    expect(await seal(open)).toMatchObject({
       ok: false,
       code: "cancelled",
     });

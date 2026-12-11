@@ -743,6 +743,17 @@ export class RepoEvents {
     this.onPushed(refUpdates, actor, updated.source_seq);
   }
 
+  /** Whether `update` would change the settings, HEAD or the recorded name. */
+  changes(update: Omit<RepoUpdate, "actor">): boolean {
+    if (update.head !== undefined && update.head !== this.git.refStore.head()) return true;
+    const meta = this.#meta();
+    if (!meta) return false;
+    return (
+      (update.name !== undefined && update.name.gen > meta.name_gen) ||
+      (update.description !== undefined && update.description !== meta.description)
+    );
+  }
+
   /**
    * Applies an update in one transaction: the new settings and HEAD, one
    * snapshot and the audit row of what changed; nothing when nothing

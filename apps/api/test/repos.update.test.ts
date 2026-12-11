@@ -120,6 +120,14 @@ describe("repos.update", () => {
     expect(await res.json()).toMatchObject({ code: "name_taken" });
     expect(await get(a.name)).toMatchObject({ id: a.id, name: a.name, description: null });
     expect(await snapshot(a.id)).toMatchObject({ version: 1 });
+    // The batch's redirect and audit rows, written before its rename failed, went with it.
+    const left = await env.DIRECTORY.prepare(
+      `SELECT (SELECT count(*) FROM repo_redirects WHERE repo_id = ?1) AS redirects,
+         (SELECT count(*) FROM audit_log WHERE action = 'repo.rename' AND target_id = ?1) AS audits`,
+    )
+      .bind(a.id)
+      .first<{ redirects: number; audits: number }>();
+    expect(left).toEqual({ redirects: 0, audits: 0 });
   });
 
   it("gives an old name up to a repository created with it", async () => {

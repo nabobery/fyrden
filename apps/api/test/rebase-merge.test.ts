@@ -10,6 +10,7 @@ import { beforeEach, describe, expect, inject, it } from "vitest";
 import type { RepoDO } from "../src/do/RepoDO.js";
 import { REBASE_POLICY, type RebasePolicy } from "../src/do/repo/rebase-replay.js";
 import { rebaseJobId } from "../src/do/repo/rebase-saga.js";
+import { beginRepoExport, releaseRepoExport } from "../src/repos/exports.js";
 import { api, json, user, type Who } from "./helpers/api.js";
 import { ORIGIN } from "./helpers/git-http.js";
 import { scopedToken } from "./helpers/principals.js";
@@ -410,7 +411,11 @@ describe("rebase merges", () => {
       r.rebaseHooks = {
         beforeFinalize: async () => {
           r.rebaseHooks = {};
-          const begun = await r.beginExport({ exportId, fenceMs: 60_000, assetHoldMs: 60_000 });
+          const begun = await beginRepoExport(env, repo.id, {
+            exportId,
+            fenceMs: 60_000,
+            assetHoldMs: 60_000,
+          });
           if (!begun.ok) throw new Error(JSON.stringify(begun));
         },
       };
@@ -427,7 +432,7 @@ describe("rebase merges", () => {
       });
     expect(await saga()).toMatchObject({ state: "running" });
     expect((await commitAt("main")).sha).toBe(tip);
-    await stub().releaseExport({ exportId });
+    await releaseRepoExport(env, repo.id, exportId);
     await drive();
     expect(await saga()).toMatchObject({ state: "done", kept: 0 });
     const merged = await rebase();

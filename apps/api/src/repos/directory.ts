@@ -571,6 +571,16 @@ export const actChain = (act: readonly string[] | undefined): string | null =>
 export const NOT_TRANSFERRING = `NOT EXISTS (SELECT 1 FROM repo_transfers
   WHERE repo_transfers.repo_id = repos.id AND repo_transfers.step NOT IN ('done', 'failed'))`;
 
+/**
+ * In a statement on `repos`, with the caller's clock bound as `?n`: no
+ * export holds the repository's directory settings (see `repos/exports.ts`).
+ */
+export const notExporting = (n: number) => `(export_id IS NULL OR export_fenced_until <= ?${n})`;
+
+/** Bound to the repository's id as ?1 and the caller's clock as ?2: whether an export holds it. */
+export const EXPORTING = `SELECT EXISTS (SELECT 1 FROM repos
+  WHERE id = ?1 AND NOT ${notExporting(2)}) AS exporting`;
+
 /** Bound to the repository's id as ?1: whether a transfer is moving it. */
 export const TRANSFERRING = `SELECT EXISTS (SELECT 1 FROM repo_transfers
   WHERE repo_id = ?1 AND step NOT IN ('done', 'failed')) AS transferring`;
@@ -580,7 +590,8 @@ export const TRANSFERRING = `SELECT EXISTS (SELECT 1 FROM repo_transfers
  * name becomes a redirect to it, a redirect holding the new name goes, and
  * the rename is audited. Returns the name and the rename count to record
  * in the repository object, `"name_taken"` when another repository of the
- * owner has the name, `"transferring"` while a transfer moves it, or
+ * owner has the name, `"transferring"` while a transfer moves it,
+ * `"exporting"` while an export holds it (nothing renamed), or
  * undefined when the repository is not active or no longer belongs to
  * `repo.ownerId` (the owner the caller was authorized for). This
  * isolate forgets the old and new names, and `alias` (the name the caller
@@ -598,17 +609,22 @@ export async function renameRepo(
     alias?: string;
     metrics?: Metrics;
   },
-): Promise<{ value: string; gen: number } | "name_taken" | "transferring" | undefined> {
+): Promise<
+  { value: string; gen: number } | "name_taken" | "transferring" | "exporting" | undefined
+> {
   const db = env.DIRECTORY;
   const now = clock();
-  options.metrics?.count("d1.query", { db: "directory", op: "repo_rename" }, 7);
-  // Only while it belongs to the owner the caller was authorized for (parameter `?n`).
-  const active = (n: number) => `state = 'active' AND ${NOT_TRANSFERRING} AND owner_id = ?${n}`;
+  options.metrics?.count("d1.query", { db: "directory", op: "repo_rename" }, 8);
+  // Only while it belongs to the owner the caller was authorized for (parameter `?n`) and no
+  // export holds it (the caller's clock as `?t`).
+  const active = (n: number, t: number) =>
+    `state = 'active' AND ${NOT_TRANSFERRING} AND owner_id = ?${n} AND ${notExporting(t)}`;
   let results: D1Result<{
     name: string;
     name_gen: number;
     old_name: string;
     transferring: number;
+    exporting: number;
   }>[];
   try {
     results = await db.batch([
@@ -617,15 +633,15 @@ export async function renameRepo(
       db
         .prepare(
           `DELETE FROM repo_redirects WHERE owner_id = ?2 AND name = ?3
-           AND EXISTS (SELECT 1 FROM repos WHERE id = ?1 AND ${active(2)})`,
+           AND EXISTS (SELECT 1 FROM repos WHERE id = ?1 AND ${active(2, 4)})`,
         )
-        .bind(repo.id, repo.ownerId, name),
+        .bind(repo.id, repo.ownerId, name, now),
       // The old name, read in the batch: a concurrent rename cannot make it stale.
       db
         .prepare(
           `INSERT INTO repo_redirects (owner_id, name, repo_id, created_at)
            SELECT owner_id, name, id, ?3 FROM repos
-           WHERE id = ?1 AND ${active(4)} AND name <> ?2 COLLATE NOCASE
+           WHERE id = ?1 AND ${active(4, 3)} AND name <> ?2 COLLATE NOCASE
            ON CONFLICT (owner_id, name) DO UPDATE SET repo_id = excluded.repo_id,
              created_at = excluded.created_at`,
         )
@@ -634,7 +650,7 @@ export async function renameRepo(
         .prepare(
           `INSERT INTO audit_log (at, actor_id, act_chain, action, target_id, details, request_id)
            SELECT ?3, ?4, ?7, 'repo.rename', id, json_object('from', name, 'to', ?2), ?5 FROM repos
-           WHERE id = ?1 AND ${active(6)}
+           WHERE id = ?1 AND ${active(6, 3)}
            RETURNING json_extract(details, '$.from') AS old_name`,
         )
         .bind(
@@ -649,21 +665,22 @@ export async function renameRepo(
       db
         .prepare(
           `UPDATE repos SET name = ?2, name_gen = name_gen + 1, updated_at = ?3
-           WHERE id = ?1 AND ${active(4)} RETURNING name, name_gen`,
+           WHERE id = ?1 AND ${active(4, 3)} RETURNING name, name_gen`,
         )
         .bind(repo.id, name, now, repo.ownerId),
       db
         .prepare(
           `UPDATE ci_pending_jobs SET dedicated_until = NULL
            WHERE account_id = ?3 AND repo_id = ?1 AND dedicated_until IS NOT NULL
-             AND EXISTS (SELECT 1 FROM repos WHERE id = ?1 AND name = ?2 AND ${active(3)})`,
+             AND EXISTS (SELECT 1 FROM repos WHERE id = ?1 AND name = ?2 AND ${active(3, 4)})`,
         )
-        .bind(repo.id, name, repo.ownerId),
+        .bind(repo.id, name, repo.ownerId, now),
       db
         .prepare(
           "UPDATE ci_dispatch SET tasks_version = tasks_version + 1 WHERE account_id = ? AND changes() > 0",
         )
         .bind(repo.ownerId),
+      db.prepare(EXPORTING).bind(repo.id, now),
     ]);
   } catch (error) {
     if (error instanceof Error && /UNIQUE constraint failed/i.test(error.message))
@@ -671,6 +688,7 @@ export async function renameRepo(
     throw error;
   }
   if (results[0]?.results[0]?.transferring) return "transferring";
+  if (results[7]?.results[0]?.exporting) return "exporting";
   const previous = results[3]?.results[0]?.old_name ?? repo.name;
   for (const forgotten of [previous, repo.name, name, options.alias ?? name])
     forgetResolved(repo.ownerHandle, forgotten);
@@ -858,7 +876,8 @@ export async function ownershipChange(
  * Changes the settings the directory holds for an active repository
  * (whether it is a template, when it expires) in one batch, auditing a
  * change. Returns the settings it now has, `"transferring"` while a
- * transfer moves it, or undefined when the repository is not active or no
+ * transfer moves it, `"exporting"` while an export holds it (nothing
+ * changed), or undefined when the repository is not active or no
  * longer belongs to `repo.ownerId` (the owner the caller was authorized for). This isolate forgets the repository's name at
  * once; others see the change within the cache's bound.
  */
@@ -873,7 +892,7 @@ export async function updateDirectorySettings(
     requestId?: string;
     metrics?: Metrics;
   },
-): Promise<Pick<RepoEntry, "isTemplate" | "expiresAt"> | "transferring" | undefined> {
+): Promise<Pick<RepoEntry, "isTemplate" | "expiresAt"> | "transferring" | "exporting" | undefined> {
   const db = env.DIRECTORY;
   const now = clock();
   // ?2 and ?3 are the new values, or null and 0 to keep the column.
@@ -881,13 +900,14 @@ export async function updateDirectorySettings(
   const expiry = change.expiresAt === undefined ? 0 : 1;
   const next = `coalesce(?2, is_template)`;
   const nextExpiry = `CASE WHEN ?3 THEN ?4 ELSE expires_at END`;
-  // ?8: the owner the caller was authorized for.
-  const active = `state = 'active' AND ${NOT_TRANSFERRING} AND owner_id = ?8`;
-  options.metrics?.count("d1.query", { db: "directory", op: "repo_settings" }, 3);
-  const [pending, , updated] = await db.batch<{
+  // ?8: the owner the caller was authorized for; ?5: the caller's clock, for the export marker.
+  const active = `state = 'active' AND ${NOT_TRANSFERRING} AND owner_id = ?8 AND ${notExporting(5)}`;
+  options.metrics?.count("d1.query", { db: "directory", op: "repo_settings" }, 4);
+  const [pending, , updated, exporting] = await db.batch<{
     is_template: number;
     expires_at: number | null;
     transferring: number;
+    exporting: number;
   }>([
     db.prepare(TRANSFERRING).bind(repo.id),
     db
@@ -917,8 +937,10 @@ export async function updateDirectorySettings(
          WHERE id = ?1 AND ${active} RETURNING is_template, expires_at`,
       )
       .bind(repo.id, template, expiry, change.expiresAt ?? null, now, null, null, repo.ownerId),
+    db.prepare(EXPORTING).bind(repo.id, now),
   ]);
   if (pending?.results[0]?.transferring) return "transferring";
+  if (exporting?.results[0]?.exporting) return "exporting";
   forgetResolved(repo.ownerHandle, repo.name);
   const row = updated?.results[0];
   return row && { isTemplate: row.is_template === 1, expiresAt: row.expires_at };

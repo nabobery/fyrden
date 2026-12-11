@@ -21,15 +21,21 @@ const transferring = () =>
     "The repository is being transferred; its settings change once it lands.",
   );
 
+/** Hooks into an update, before each of its directory writes. For tests. */
+export const updateHooks: {
+  beforeDirectory?: (write: "rename" | "settings") => Promise<void>;
+} = {};
+
 /**
- * The `repos.update` operation. The repository object admits the change
- * first (no export's fence stands, and none starts until it ends). A
- * rename goes to the directory next (it owns names and refuses a taken
- * one); then the repository object records
- * the directory's name with the other settings and emits one snapshot.
- * Every update hands the object the directory's current name, so one that
- * missed a rename (a failure in between) catches up on the next update;
- * the old name redirects, so a retry still finds the repository.
+ * The `repos.update` operation. A rename goes to the directory first (it
+ * owns names and refuses a taken one); then the repository object records
+ * the directory's name with the other settings and emits one snapshot;
+ * then the directory takes the template flag and expiry. Every update hands
+ * the object the directory's current name, so one that missed a rename (a
+ * failure in between) catches up on the next update; the old name
+ * redirects, so a retry still finds the repository. While an export holds
+ * the repository, each write is refused (409 `repo_exporting`) with nothing
+ * changed by it; see `repos/exports.ts`.
  */
 export async function updateRepoOperation(
   ctx: OpContext,
@@ -50,30 +56,6 @@ export async function updateRepoOperation(
       ? input.expires_at
       : checkedExpiry(input.expires_at);
   const stub = env.REPO.getByName(entry.id);
-  // Admitted by the repository before the directory changes: no export's fence stands, and
-  // none starts until the change ends.
-  const leaseId = `settings:${crypto.randomUUID()}`;
-  metrics.count("do.request", { class: "RepoDO", method: "beginSettingsChange" });
-  const admitted = await stub.beginSettingsChange({ leaseId });
-  if (!admitted.ok) throw repoExporting();
-  try {
-    return await updateAdmitted(ctx, input, entry, expiresAt);
-  } finally {
-    metrics.count("do.request", { class: "RepoDO", method: "endSettingsChange" });
-    await stub.endSettingsChange({ leaseId }).catch((error: unknown) => {
-      ctx.log.warn("ending a settings change failed", { error });
-    });
-  }
-}
-
-async function updateAdmitted(
-  ctx: OpContext,
-  input: Input<typeof updateRepo>,
-  entry: RepoEntry,
-  expiresAt: number | null | undefined,
-): Promise<Output<typeof updateRepo>> {
-  const { env, auth, metrics } = ctx;
-  const stub = env.REPO.getByName(entry.id);
   let name = { value: entry.name, gen: entry.nameGen };
   if (input.name !== undefined && input.name !== entry.name) {
     // Checked first, so a missing branch leaves the name as it was.
@@ -81,6 +63,7 @@ async function updateAdmitted(
       metrics.count("do.request", { class: "RepoDO", method: "hasBranch" });
       if (!(await stub.hasBranch(input.default_branch))) throw branchNotFound(input.default_branch);
     }
+    await updateHooks.beforeDirectory?.("rename");
     const renamed = await renameRepo(env, entry, input.name, {
       actorId: auth.principalId,
       act: auth.act,
@@ -95,6 +78,7 @@ async function updateAdmitted(
         `You already have a repository named ${input.name}.`,
       );
     if (renamed === "transferring") throw transferring();
+    if (renamed === "exporting") throw repoExporting();
     if (!renamed)
       throw new OperationError(
         404,
@@ -132,6 +116,7 @@ async function updateAdmitted(
     expiresAt: entry.expiresAt,
   };
   if (input.is_template !== undefined || expiresAt !== undefined) {
+    await updateHooks.beforeDirectory?.("settings");
     const updated = await updateDirectorySettings(
       env,
       { ...entry, name: name.value },
@@ -142,6 +127,7 @@ async function updateAdmitted(
       { actorId: auth.principalId, act: auth.act, requestId: ctx.requestId, metrics },
     );
     if (updated === "transferring") throw transferring();
+    if (updated === "exporting") throw repoExporting();
     if (updated === undefined)
       throw new OperationError(
         404,
