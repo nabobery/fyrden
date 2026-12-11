@@ -280,5 +280,6 @@ export async function applySuggestionsOperation(
     branch: result.value.branch,
     commit: await resolveOne(ctx, result.value.commit),
     files: result.value.paths.map((path, i) => ({ path, sha: result.value.blobs[i] ?? null })),
+    threads_resolved: result.value.threadsResolved,
   };
 }

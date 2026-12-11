@@ -2545,4 +2545,45 @@ describe("a head branch in a fork, written from the base", () => {
     );
     expect(threads.body.threads.every((t) => t.resolved)).toBe(true);
   });
+
+  it("keeps suggestions committed in the fork when the base's export fence starts meanwhile, its threads left open", async () => {
+    const made = await opened({ maintainer_can_modify: true });
+    const suggested = await json<{ id: number }>(
+      api("POST", `${base.path}/pulls/1/comments`, owner.token, {
+        body: "Better:\n```suggestion\nFROM THE FORK\n```",
+        commit_id: made.head.sha,
+        path: "b.txt",
+        line: 1,
+      }),
+    );
+    expect(suggested.status).toBe(201);
+    const baseId = base.id;
+    const exportId = uniqueId("exp");
+    await inRepo(env.REPO.getByName(fork.id), (r: RepoDO) => {
+      r.headWriteHooks = {
+        beforeFinish: async () => {
+          r.headWriteHooks = {};
+          const begun = await env.REPO.getByName(baseId).beginExport({
+            exportId,
+            fenceMs: 60_000,
+            assetHoldMs: 60_000,
+          });
+          if (!begun.ok) throw new Error(JSON.stringify(begun));
+        },
+      };
+    });
+    const applied = await json<{ commit: { sha: string }; threads_resolved: boolean }>(
+      api("POST", `${base.path}/pulls/1/suggestions/apply`, owner.token, {
+        comment_ids: [suggested.body.id],
+      }),
+    );
+    expect(applied.status).toBe(201);
+    expect(applied.body.threads_resolved).toBe(false);
+    expect(await forkTip()).toBe(applied.body.commit.sha);
+    const threads = await json<{ threads: { resolved: boolean }[] }>(
+      api("GET", `${base.path}/pulls/1/threads`, owner.token),
+    );
+    expect(threads.body.threads.map((t) => t.resolved)).toEqual([false]);
+    await env.REPO.getByName(base.id).releaseExport({ exportId });
+  });
 });

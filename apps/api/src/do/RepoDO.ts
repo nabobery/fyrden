@@ -3641,7 +3641,11 @@ export class RepoDO extends MigratingDO {
   applySuggestions(
     input: ApplySuggestionsInput,
     actor: RefActor,
-  ): Promise<Browsed<FileWriteResult & { readonly paths: readonly string[] }>> {
+  ): Promise<
+    Browsed<
+      FileWriteResult & { readonly paths: readonly string[]; readonly threadsResolved: boolean }
+    >
+  > {
     return this.#measured("applySuggestions", () =>
       this.#headWrites.applySuggestions(input, actor),
     );
