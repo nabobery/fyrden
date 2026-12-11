@@ -50,6 +50,11 @@ export {
   writeBundle,
 } from "./bundle/bundle.js";
 export {
+  type CommitTipFinding,
+  checkCommitTips,
+  MAX_COMMIT_TIP_FINDINGS,
+} from "./bundle/commit-tips.js";
+export {
   DEFAULT_FETCH_CLIENT_LIMITS,
   FetchClientError,
   type FetchClientErrorCode,
