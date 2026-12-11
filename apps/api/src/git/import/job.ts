@@ -129,6 +129,8 @@ export class RepoImports {
       /** The default branch the import sets as it commits. */
       head: string | undefined,
     ) => Promise<string | undefined>,
+    /** Whether an export's fence stands: the import's commit waits for it to end. */
+    private readonly exportFenced: () => boolean,
   ) {}
 
   async record(): Promise<ImportRecord | undefined> {
@@ -220,6 +222,7 @@ export class RepoImports {
       case "indexing":
         return this.#indexing(record);
       case "committing":
+        if (this.exportFenced()) return { state: "committing", retryMs: BUSY_RETRY_MS };
         return { state: (await this.#commit(record)).state };
       default:
         return { state: record.state };
@@ -365,6 +368,7 @@ export class RepoImports {
       };
     }
     const committing = await this.#save({ ...record, state: "committing" });
+    if (this.exportFenced()) return { state: "committing", retryMs: BUSY_RETRY_MS };
     return { state: (await this.#commit(committing)).state };
   }
 

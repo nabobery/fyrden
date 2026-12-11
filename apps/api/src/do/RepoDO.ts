@@ -4375,6 +4375,7 @@ export class RepoDO extends MigratingDO {
       () => this.events.account()?.ownerGen,
       (principal, updates, grantId, head) =>
         this.#authority.precheckUpdates(principal, updates, grantId, head),
+      () => this.#exportFenced() !== undefined,
     );
     return this.#importer;
   }
@@ -5448,8 +5449,9 @@ export class RepoDO extends MigratingDO {
    * `repo_exporting`); until it is released or cancelled, or `assetHoldMs`
    * passes, no release asset's object is deleted. Each bound is capped
    * (`EXPORT_HOLD_POLICY`). The same export again answers its hold as it
-   * stands. Refused for a repository being deleted, transferred or still
-   * generated, and while another export's fence stands.
+   * stands. Refused for a repository being deleted, transferred, still
+   * generated or importing (`repo_not_ready`), while another export's fence
+   * stands, and while a settings change is in flight (`settings_changing`).
    */
   beginExport(input: {
     readonly exportId: string;
@@ -5463,6 +5465,8 @@ export class RepoDO extends MigratingDO {
         if (this.#gone() || this.events.isDeleted()) return "repo_deleted";
         if (this.events.isTransferring()) return "repo_transferring";
         if (this.#writeRefusal() || !this.events.hasIdentity()) return "repo_not_ready";
+        // An import's commit would wait for the fence, and its refs are not the repository's yet.
+        if (this.#importRunning()) return "repo_not_ready";
         return undefined;
       });
     });
@@ -5666,6 +5670,14 @@ export class RepoDO extends MigratingDO {
     if (refused) return refused;
     const fenced = this.#exportFenced();
     return fenced ? { status: 409, code: "repo_exporting", error: fenced } : undefined;
+  }
+
+  #importRunning(): boolean {
+    return (
+      this.ctx.storage.sql
+        .exec("SELECT 1 FROM jobs WHERE kind = 'import' AND state IN ('queued', 'running') LIMIT 1")
+        .toArray().length > 0
+    );
   }
 
   #exportFenced(): string | undefined {

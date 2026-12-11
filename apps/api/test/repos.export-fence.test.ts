@@ -306,6 +306,21 @@ describe("beginning an export", () => {
     expect(await beginExport(exportId())).toEqual({ ok: false, code: "repo_deleted" });
   });
 
+  it("is refused while an import into the repository runs", async () => {
+    const job = uniqueId("import");
+    await inRepo(r.stub, ({ git }) => {
+      git.jobs.ensure("import", `import:${job}`);
+    });
+    expect(await beginExport(exportId())).toEqual({ ok: false, code: "repo_not_ready" });
+    await inRepo(r.stub, ({ git }) => {
+      git.context.storage.sql.exec(
+        "UPDATE jobs SET state = 'done' WHERE job_id = ?",
+        `import:${job}`,
+      );
+    });
+    expect(await beginExport(exportId())).toMatchObject({ ok: true });
+  });
+
   it("is refused while a transfer moves the repository, and taken once it is called off", async () => {
     const transferId = uniqueId("trf");
     const other = await user();
@@ -545,6 +560,26 @@ describe("settings under the fence", () => {
     expect(status).toBe(200);
     expect(body.name).toBe(name);
     expect(await names()).toMatchObject({ directory: name, object: name });
+    expect(await beginExport(exportId())).toMatchObject({ ok: true });
+  });
+
+  it("holds an export's begin until a settings change's last directory write is done", async () => {
+    const change = pausedAfter("updateSettings", {
+      method: "PATCH",
+      path: r.path,
+      body: { is_template: true },
+    });
+    await change.answered();
+    try {
+      expect(await beginExport(exportId())).toMatchObject({ ok: false, code: "settings_changing" });
+    } finally {
+      change.resume();
+    }
+    expect((await change.reply).status).toBe(200);
+    const row = await env.DIRECTORY.prepare("SELECT is_template FROM repos WHERE id = ?")
+      .bind(r.id)
+      .first<{ is_template: number }>();
+    expect(row?.is_template).toBe(1);
     expect(await beginExport(exportId())).toMatchObject({ ok: true });
   });
 
