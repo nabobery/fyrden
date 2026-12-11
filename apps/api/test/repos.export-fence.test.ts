@@ -176,7 +176,10 @@ async function names() {
  * A REST request through a Worker whose repository stubs pause once
  * `method` answered, until the test resumes them.
  */
-function pausedAfter(method: keyof RepoDO, request: { method: string; path: string; body: unknown }) {
+function pausedAfter(
+  method: keyof RepoDO,
+  request: { method: string; path: string; body: unknown },
+) {
   const answered = signal();
   const resumed = signal();
   const REPO = new Proxy(env.REPO, {
@@ -365,6 +368,63 @@ describe("writes under the fence", () => {
       report.some((line) => line.startsWith("ng refs/heads/late") && line.includes("exported")),
     ).toBe(true);
     expect(await refs()).not.toContain("refs/heads/late");
+  });
+
+  it("answers a merge the fence refused at its commit as repo_exporting, keeping no answer for its key", async () => {
+    const id = exportId();
+    await inRepo(r.stub, (repo: RepoDO) => {
+      repo.mergeHooks = {
+        beforeFinish: async () => {
+          repo.mergeHooks = {};
+          const answer = await repo.beginExport({ exportId: id, fenceMs: MINUTE, assetHoldMs: 1 });
+          if (!answer.ok) throw new Error(JSON.stringify(answer));
+        },
+      };
+    });
+    const key = crypto.randomUUID();
+    const first = await json(withKey("PUT", `${r.path}/pulls/1/merge`, owner.token, key, {}));
+    expect(refused(first)).toEqual(EXPORTING);
+    expect(
+      (await json<{ state: string }>(api("GET", `${r.path}/pulls/1`, owner.token))).body.state,
+    ).toBe("open");
+    await r.stub.releaseExport({ exportId: id });
+    const again = await json(withKey("PUT", `${r.path}/pulls/1/merge`, owner.token, key, {}));
+    expect(again.status).toBe(200);
+  });
+
+  it("answers suggestions the fence refused at their commit as repo_exporting", async () => {
+    const head = await json<{ head: { sha: string } }>(
+      api("GET", `${r.path}/pulls/1`, owner.token),
+    );
+    const suggested = await json<{ id: number }>(
+      api("POST", `${r.path}/pulls/1/comments`, owner.token, {
+        body: "Better:\n```suggestion\nTWO\n```",
+        commit_id: head.body.head.sha,
+        path: "b.txt",
+        line: 1,
+      }),
+    );
+    expect(suggested.status).toBe(201);
+    const id = exportId();
+    await inRepo(r.stub, (repo: RepoDO) => {
+      repo.suggestionHooks = {
+        beforeWrite: async () => {
+          repo.suggestionHooks = {};
+          const answer = await repo.beginExport({ exportId: id, fenceMs: MINUTE, assetHoldMs: 1 });
+          if (!answer.ok) throw new Error(JSON.stringify(answer));
+        },
+      };
+    });
+    const key = crypto.randomUUID();
+    const body = { comment_ids: [suggested.body.id] };
+    const path = `${r.path}/pulls/1/suggestions/apply`;
+    expect(refused(await json(withKey("POST", path, owner.token, key, body)))).toEqual(EXPORTING);
+    expect(
+      (await json<{ head: { sha: string } }>(api("GET", `${r.path}/pulls/1`, owner.token))).body
+        .head.sha,
+    ).toBe(head.body.head.sha);
+    await r.stub.releaseExport({ exportId: id });
+    expect((await json(withKey("POST", path, owner.token, key, body))).status).toBe(201);
   });
 
   it("refuses a ref change made past the write paths' checks, in its commit", async () => {
