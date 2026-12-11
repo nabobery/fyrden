@@ -1,0 +1,1537 @@
+import { type Job, type JobHandler, type JobQueue, newUlid } from "@fyrden/adapters-cloudflare/git";
+import type { Metrics } from "@fyrden/adapters-cloudflare/obs";
+import { FYRDEN_RELEASE } from "@fyrden/api-contract";
+import {
+  ArchiveEntriesCheck,
+  checkBundleRefs,
+  EXPORT_FILE_LINE_KIND,
+  EXPORT_FORMAT_MAJOR,
+  EXPORT_FORMAT_MINOR,
+  EXPORT_FORMAT_NAME,
+  EXPORT_VALIDATION_ORDER,
+  ExportEligibility,
+  type ExportEntityFile,
+  type ExportManifest,
+  type ExportRelease,
+  type ExportRepoEntry,
+  type ExportValidatedFile,
+  encodeExportLine,
+  encodeExportManifest,
+  estimateRowsWritten,
+  exportPaths,
+  type ImportLimits,
+  isPrincipalId,
+  RepoArchiveValidator,
+  validationKeysOf,
+} from "@fyrden/domain";
+import { isValidRefname } from "@fyrden/git-core";
+import {
+  beginRepoExport,
+  releaseRepoExport,
+  renewRepoExport,
+  sealRepoExport,
+} from "../../repos/exports.js";
+import type { ExportPackPart, PlannedBundle } from "../repo/export-bundle.js";
+import type { CapturedEntity, CapturedRepo, CaptureKey } from "../repo/export-capture.js";
+import {
+  bundleBytes,
+  deleteObjects,
+  exportPrefix,
+  openStoredObject,
+  putHashed,
+  UnreadableObjectError,
+} from "./export-objects.js";
+
+/*
+ * An organization export, run as the account's `org_export` job (its id is
+ * the export's). Its state lives in the account's tables, each step
+ * recorded under the job's claim before the effect it leads to, so a slice
+ * that lost its claim records nothing and its successor resumes from the
+ * last recorded step. Per repository: begin under a fresh export id per
+ * attempt (the repository's write fence and asset hold), capture its
+ * entities page by page, validate them, plan its bundle, seal, copy the
+ * bundle and the release assets (hashing each), release. Then the cutoff
+ * drops the repositories deleted since, `principals.jsonl` is read from the
+ * directory, each repository's files are written and validated again, and
+ * `repos.jsonl` and finally `manifest.json` publish the archive.
+ */
+
+/** Proposed. Tests may replace fields. */
+export const ORG_EXPORT_POLICY = {
+  /** The write fence a begin or renewal asks for. */
+  fenceMs: 5 * 60_000,
+  /** The asset hold a begin or renewal asks for. */
+  assetHoldMs: 60 * 60_000,
+  /** Capture pages read per slice. */
+  pagesPerSlice: 10,
+  /** Attempts at one repository before the export fails. */
+  maxRepoAttempts: 5,
+  /** Wait before a repository's next attempt. */
+  retryMs: 30_000,
+  /** Repositories listed per directory read. */
+  listBatch: 100,
+  /** Ids per directory lookup (D1 binds at most 100 parameters). */
+  lookupBatch: 90,
+  /** Bytes of lines per staged chunk row (one line always fits). */
+  chunkBytes: 1024 * 1024,
+  /** Validation keys one repository may hold in a slice; past it the export is refused. */
+  maxValidationKeys: 2_000_000,
+};
+
+/**
+ * What the archive records for each plan. Free: the format note's example
+ * values. Paid: Proposed. Neither is an importer's real limit yet.
+ */
+export const EXPORT_IMPORT_LIMITS: readonly ImportLimits[] = [
+  {
+    plan: "free",
+    maxPackBytesPerRepo: 30 * 1024 * 1024,
+    maxDeclaredObjectsPerRepo: 100_000,
+    maxHeaderEntriesPerRepo: 10_000,
+    maxHeaderBytesPerRepo: 1024 * 1024,
+    maxValidationKeysPerRepo: 500_000,
+    maxRowsWritten: 50_000,
+  },
+  {
+    plan: "paid",
+    maxPackBytesPerRepo: 2 * 1024 * 1024 * 1024,
+    maxDeclaredObjectsPerRepo: 5_000_000,
+    maxHeaderEntriesPerRepo: 100_000,
+    maxHeaderBytesPerRepo: 16 * 1024 * 1024,
+    maxValidationKeysPerRepo: 2_000_000,
+    maxRowsWritten: 5_000_000,
+  },
+];
+
+export type ExportEffect =
+  | "begin"
+  | "renew"
+  | "capture"
+  | "plan"
+  | "seal"
+  | "copy"
+  | "release"
+  | "purge"
+  | "write";
+
+/** Pause points before each effect, for tests. */
+export const orgExportHooks: {
+  beforeEffect?: (effect: ExportEffect, repoId: string | null) => Promise<void>;
+} = {};
+
+export interface OrgExportHost {
+  readonly env: Env;
+  readonly storage: DurableObjectStorage;
+  readonly jobs: JobQueue;
+  readonly metrics: Metrics;
+  now(): number;
+  /** The organization's id; null for a user's account or one not set up. */
+  orgId(): string | null;
+}
+
+export type StartExportAnswer =
+  | { ok: true; exportId: string }
+  | { ok: false; code: "not_an_org" | "invalid_request" };
+
+export interface ExportStatus {
+  readonly exportId: string;
+  readonly state: "running" | "published" | "failed";
+  readonly phase: string;
+  readonly error: string | null;
+  readonly prefix: string | null;
+  readonly repos: readonly {
+    readonly repoId: string;
+    readonly phase: string;
+    readonly outcome: "kept" | "excluded" | null;
+    readonly reason: string | null;
+  }[];
+}
+
+type ExportPhase =
+  | "listing"
+  | "repos"
+  | "cutoff"
+  | "principals"
+  | "assembling"
+  | "publishing"
+  | "failing"
+  | "finished";
+
+type RepoPhase =
+  | "pending"
+  | "beginning"
+  | "capturing"
+  | "planning"
+  | "sealing"
+  | "copying"
+  | "releasing"
+  | "unwinding"
+  | "done"
+  | "assembled"
+  | "excluded";
+
+/** Phases in which the repository's current attempt may hold a fence, an asset hold or a lease. */
+const HOLDING: readonly RepoPhase[] = [
+  "beginning",
+  "capturing",
+  "planning",
+  "sealing",
+  "copying",
+  "releasing",
+  "unwinding",
+];
+
+type ExportRow = {
+  export_id: string;
+  state: "running" | "published" | "failed";
+  phase: ExportPhase;
+  deployment_id: string;
+  requested_by: string | null;
+  list_after: string | null;
+  cutoff_at: number | null;
+  error: string | null;
+  created_at: number;
+};
+
+type RepoRow = {
+  repo_id: string;
+  phase: RepoPhase;
+  attempt: number;
+  attempt_id: string | null;
+  run_after: number;
+  state: string | null;
+};
+
+const CAPTURE_FILES = EXPORT_VALIDATION_ORDER.filter(
+  (f): f is ExportEntityFile => f !== "missingObjects",
+);
+
+/** A bundle as recorded between its plan and its copy (bytes as base64). */
+interface StoredBundle {
+  readonly state: PlannedBundle["state"];
+  readonly head: PlannedBundle["head"];
+  readonly prefix: string;
+  readonly refs: number;
+  readonly header: PlannedBundle["header"];
+  readonly missing: readonly string[];
+  readonly headerBytes: string;
+  readonly pack: {
+    readonly part: StoredPart;
+    readonly length: number;
+    readonly objectCount: number;
+    readonly leaseId: string | null;
+  } | null;
+}
+
+type StoredPart =
+  | Extract<ExportPackPart, { kind: "stored" }>
+  | (Omit<Extract<ExportPackPart, { kind: "stitched" }>, "header"> & { readonly header: string });
+
+interface RepoState {
+  /** Index into `["repo", ...CAPTURE_FILES]` of the kind being captured. */
+  kind: number;
+  after: CaptureKey | null;
+  captured?: CapturedRepo;
+  subjectLinks: number;
+  bundle?: StoredBundle;
+  bundleFile?: { bytes: number; sha256: string };
+  /** Why an unwinding repository unwinds, and what follows. */
+  unwind?: { next: "retry" | "exclude"; reason: string };
+  /** The validated entry (eligibility recorded at publication). */
+  entry?: Omit<ExportRepoEntry, "eligibility">;
+}
+
+const STAND_IN_SHA256 = "0".repeat(64);
+const encoder = new TextEncoder();
+const utf8 = (text: string) => encoder.encode(text).length;
+
+function toBase64(bytes: Uint8Array): string {
+  let text = "";
+  for (let at = 0; at < bytes.length; at += 0x8000)
+    text += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
+  return btoa(text);
+}
+const fromBase64 = (text: string) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+
+/** The slice's claim is no longer the job's: nothing more of it is recorded. */
+class ClaimLost extends Error {}
+/** A refusal no retry mends: the export fails with this message. */
+class ExportRefused extends Error {}
+
+export class OrgExports {
+  constructor(private readonly host: OrgExportHost) {}
+
+  get #sql() {
+    return this.host.storage.sql;
+  }
+
+  #exec(query: string, ...bindings: unknown[]) {
+    return this.#sql.exec(query, ...bindings);
+  }
+
+  /** Starts an export of the organization's repositories, as deployment `deploymentId` names itself. */
+  start(input: { deploymentId: string; requestedBy: string | null }): StartExportAnswer {
+    if (typeof input.deploymentId !== "string" || input.deploymentId.length > 128)
+      return { ok: false, code: "invalid_request" };
+    if (this.host.orgId() === null) return { ok: false, code: "not_an_org" };
+    const now = this.host.now();
+    const exportId = newUlid(now);
+    this.host.storage.transactionSync(() => {
+      this.#exec(
+        `INSERT INTO exports (export_id, state, phase, deployment_id, requested_by, created_at,
+           updated_at) VALUES (?, 'running', 'listing', ?, ?, ?, ?)`,
+        exportId,
+        input.deploymentId,
+        input.requestedBy,
+        now,
+        now,
+      );
+      this.host.jobs.ensure("org_export", exportId, { runAt: now });
+    });
+    return { ok: true, exportId };
+  }
+
+  status(exportId: string): ExportStatus | null {
+    const ex = this.#export(exportId);
+    if (!ex) return null;
+    const orgId = this.host.orgId();
+    return {
+      exportId,
+      state: ex.state,
+      phase: ex.phase,
+      error: ex.error,
+      prefix: ex.state === "published" && orgId ? exportPrefix(orgId, exportId) : null,
+      repos: this.#sql
+        .exec<{
+          repo_id: string;
+          phase: string;
+          outcome: "kept" | "excluded" | null;
+          reason: string | null;
+        }>(
+          `SELECT repo_id, phase, outcome, reason FROM export_repos WHERE export_id = ?
+           ORDER BY repo_id`,
+          exportId,
+        )
+        .toArray()
+        .map((r) => ({ repoId: r.repo_id, phase: r.phase, outcome: r.outcome, reason: r.reason })),
+    };
+  }
+
+  handler(): JobHandler {
+    return {
+      runSlice: (job) => this.#slice(job),
+      exhausted: async (job) => {
+        const ex = this.#export(job.jobId);
+        if (!ex || ex.phase === "finished") return;
+        if (ex.state === "running")
+          this.#exec(
+            "UPDATE exports SET state = 'failed', phase = 'failing', error = ?, updated_at = ? WHERE export_id = ?",
+            "the export stopped too many times",
+            this.host.now(),
+            job.jobId,
+          );
+        await this.#unwindAll(job.jobId, null);
+      },
+    };
+  }
+
+  #export(exportId: string): ExportRow | undefined {
+    return this.#sql
+      .exec<ExportRow>(
+        `SELECT export_id, state, phase, deployment_id, requested_by, list_after, cutoff_at, error,
+           created_at FROM exports WHERE export_id = ?`,
+        exportId,
+      )
+      .toArray()[0];
+  }
+
+  async #slice(job: Job) {
+    try {
+      const ex = this.#export(job.jobId);
+      if (!ex || ex.phase === "finished") return { done: true as const };
+      return await this.#step(job, ex);
+    } catch (error) {
+      if (error instanceof ClaimLost) return { done: false as const, cursor: null };
+      if (
+        error instanceof ExportRefused ||
+        error instanceof UnreadableObjectError ||
+        job.lastAttempt
+      ) {
+        try {
+          this.#fail(job, error instanceof Error ? error.message : String(error));
+        } catch (lost) {
+          if (lost instanceof ClaimLost) return { done: false as const, cursor: null };
+          throw lost;
+        }
+        return { done: false as const, cursor: this.#cursor("failing"), progress: true };
+      }
+      throw error;
+    }
+  }
+
+  #cursor(phase: string): Uint8Array {
+    return encoder.encode(phase);
+  }
+
+  /** Records `write` under the job's claim, or throws `ClaimLost` writing nothing. */
+  #commit(job: Job, phase: string, write: () => void): void {
+    const kept = this.host.storage.transactionSync(() => {
+      if (!this.host.jobs.checkpoint(job, this.#cursor(phase))) return false;
+      write();
+      return true;
+    });
+    if (!kept) throw new ClaimLost();
+  }
+
+  /** Runs an effect once its pause point passed and the claim is still the job's. */
+  async #effect<T>(
+    job: Job,
+    effect: ExportEffect,
+    repoId: string | null,
+    run: () => T,
+  ): Promise<Awaited<T>> {
+    await orgExportHooks.beforeEffect?.(effect, repoId);
+    const row = this.#sql
+      .exec<{ claim: number; state: string }>(
+        "SELECT claim, state FROM jobs WHERE job_id = ?",
+        job.jobId,
+      )
+      .toArray()[0];
+    if (row?.claim !== job.claim || row.state !== "running") throw new ClaimLost();
+    return await run();
+  }
+
+  #fail(job: Job, message: string): void {
+    this.#commit(job, "failing", () =>
+      this.#exec(
+        `UPDATE exports SET state = 'failed', phase = 'failing', error = ?, updated_at = ?
+         WHERE export_id = ? AND state = 'running'`,
+        message.slice(0, 500),
+        this.host.now(),
+        job.jobId,
+      ),
+    );
+  }
+
+  #setPhase(job: Job, phase: ExportPhase, extra = "", ...bindings: unknown[]): void {
+    this.#commit(job, phase, () =>
+      this.#exec(
+        `UPDATE exports SET phase = ?, updated_at = ?${extra} WHERE export_id = ?`,
+        phase,
+        this.host.now(),
+        ...bindings,
+        job.jobId,
+      ),
+    );
+  }
+
+  #orgId(): string {
+    const orgId = this.host.orgId();
+    if (!orgId) throw new ExportRefused("the account is not an organization");
+    return orgId;
+  }
+
+  #key(exportId: string, path: string): string {
+    return `${exportPrefix(this.#orgId(), exportId)}${path}`;
+  }
+
+  async #step(job: Job, ex: ExportRow) {
+    const progress = { done: false as const, cursor: this.#cursor(ex.phase), progress: true };
+    switch (ex.phase) {
+      case "listing":
+        await this.#list(job, ex);
+        return progress;
+      case "repos":
+        return this.#repos(job, ex);
+      case "cutoff":
+        await this.#cutoff(job, ex);
+        return progress;
+      case "principals":
+        await this.#principals(job, ex);
+        return progress;
+      case "assembling":
+        await this.#assemble(job, ex);
+        return progress;
+      case "publishing":
+        await this.#publish(job, ex);
+        return { done: true as const };
+      case "failing":
+        await this.#unwindAll(ex.export_id, job);
+        return { done: true as const };
+      case "finished":
+        return { done: true as const };
+    }
+  }
+
+  // Listing.
+
+  async #list(job: Job, ex: ExportRow): Promise<void> {
+    const orgId = this.#orgId();
+    const { results } = await this.host.env.DIRECTORY.withSession("first-primary")
+      .prepare(
+        `SELECT id FROM repos WHERE owner_id = ?1 AND state = 'active' AND id > ?2
+         ORDER BY id LIMIT ?3`,
+      )
+      .bind(orgId, ex.list_after ?? "", ORG_EXPORT_POLICY.listBatch)
+      .all<{ id: string }>();
+    const last = results.at(-1)?.id ?? ex.list_after;
+    const done = results.length < ORG_EXPORT_POLICY.listBatch;
+    this.#commit(job, "listing", () => {
+      for (const { id } of results)
+        this.#exec(
+          "INSERT OR IGNORE INTO export_repos (export_id, repo_id, phase) VALUES (?, ?, 'pending')",
+          ex.export_id,
+          id,
+        );
+      this.#exec(
+        "UPDATE exports SET list_after = ?, phase = ?, updated_at = ? WHERE export_id = ?",
+        last,
+        done ? "repos" : "listing",
+        this.host.now(),
+        ex.export_id,
+      );
+    });
+  }
+
+  // Repositories, one step of one at a time.
+
+  async #repos(job: Job, ex: ExportRow) {
+    const now = this.host.now();
+    const repo = this.#sql
+      .exec<RepoRow>(
+        `SELECT repo_id, phase, attempt, attempt_id, run_after, state FROM export_repos
+         WHERE export_id = ? AND phase NOT IN ('done', 'excluded') ORDER BY run_after, repo_id
+         LIMIT 1`,
+        ex.export_id,
+      )
+      .toArray()[0];
+    if (!repo) {
+      this.#setPhase(job, "cutoff");
+      return { done: false as const, cursor: this.#cursor("cutoff"), progress: true };
+    }
+    if (repo.run_after > now)
+      return {
+        done: false as const,
+        cursor: this.#cursor("repos"),
+        runAfterMs: repo.run_after - now,
+      };
+    const state: RepoState = repo.state
+      ? (JSON.parse(repo.state) as RepoState)
+      : { kind: 0, after: null, subjectLinks: 0 };
+    await this.#repoStep(job, ex, repo, state);
+    return { done: false as const, cursor: this.#cursor("repos"), progress: true };
+  }
+
+  #saveRepo(
+    job: Job,
+    ex: ExportRow,
+    repo: RepoRow,
+    phase: RepoPhase,
+    state: RepoState | null,
+    more?: () => void,
+  ) {
+    this.#commit(job, `repo:${phase}`, () => {
+      this.#exec(
+        "UPDATE export_repos SET phase = ?, state = ? WHERE export_id = ? AND repo_id = ?",
+        phase,
+        state && JSON.stringify(state),
+        ex.export_id,
+        repo.repo_id,
+      );
+      more?.();
+    });
+  }
+
+  async #repoStep(job: Job, ex: ExportRow, repo: RepoRow, state: RepoState): Promise<void> {
+    switch (repo.phase) {
+      case "pending":
+        return this.#begin(job, ex, repo);
+      case "beginning":
+        // A begin that a lost slice issued: its answer is unknown, so the attempt is unwound.
+        return this.#unwind(job, ex, repo, state, "retry", "begin_interrupted");
+      case "capturing":
+        return this.#capture(job, ex, repo, state);
+      case "planning":
+        return this.#plan(job, ex, repo, state);
+      case "sealing":
+        return this.#seal(job, ex, repo, state);
+      case "copying":
+        return this.#copy(job, ex, repo, state);
+      case "releasing":
+        return this.#release(job, ex, repo, state);
+      case "unwinding":
+        return this.#finishUnwind(job, ex, repo, state);
+      case "done":
+      case "assembled":
+      case "excluded":
+        return;
+    }
+  }
+
+  async #begin(job: Job, ex: ExportRow, repo: RepoRow): Promise<void> {
+    const orgId = this.#orgId();
+    const row = await this.host.env.DIRECTORY.withSession("first-primary")
+      .prepare("SELECT owner_id, state FROM repos WHERE id = ?")
+      .bind(repo.repo_id)
+      .first<{ owner_id: string; state: string }>();
+    if (!row || row.state !== "active") return this.#exclude(job, ex, repo, "repo_deleted");
+    if (row.owner_id !== orgId) return this.#exclude(job, ex, repo, "repo_moved");
+    if (repo.attempt >= ORG_EXPORT_POLICY.maxRepoAttempts)
+      throw new ExportRefused(`repository ${repo.repo_id} could not be exported`);
+    const attempt = repo.attempt + 1;
+    const attemptId = `${ex.export_id}.${repo.repo_id}.${attempt}`;
+    const fresh: RepoState = { kind: 0, after: null, subjectLinks: 0 };
+    this.#commit(job, "repo:beginning", () =>
+      this.#exec(
+        `UPDATE export_repos SET phase = 'beginning', attempt = ?, attempt_id = ?, state = ?
+         WHERE export_id = ? AND repo_id = ?`,
+        attempt,
+        attemptId,
+        JSON.stringify(fresh),
+        ex.export_id,
+        repo.repo_id,
+      ),
+    );
+    const begun = await this.#effect(job, "begin", repo.repo_id, () =>
+      beginRepoExport(
+        this.host.env,
+        repo.repo_id,
+        {
+          exportId: attemptId,
+          fenceMs: ORG_EXPORT_POLICY.fenceMs,
+          assetHoldMs: ORG_EXPORT_POLICY.assetHoldMs,
+        },
+        this.host.metrics,
+      ),
+    );
+    const now = { ...repo, phase: "beginning" as const, attempt, attempt_id: attemptId };
+    if (begun.ok) return this.#saveRepo(job, ex, now, "capturing", fresh);
+    switch (begun.code) {
+      case "invalid_request":
+        throw new ExportRefused(`a begin was refused as invalid: ${attemptId}`);
+      case "repo_not_found":
+      case "repo_deleted":
+        return this.#unwind(job, ex, now, fresh, "exclude", "repo_deleted");
+      case "repo_moved":
+      case "repo_transferring":
+      case "repo_not_ready":
+      case "export_conflict":
+      case "sealed":
+      case "released":
+      case "cancelled":
+      case "lapsed":
+      case "marker_lapsed":
+        return this.#unwind(job, ex, now, fresh, "retry", begun.code);
+    }
+  }
+
+  async #capture(job: Job, ex: ExportRow, repo: RepoRow, state: RepoState): Promise<void> {
+    const attemptId = repo.attempt_id as string;
+    const renewed = await this.#effect(job, "renew", repo.repo_id, () =>
+      renewRepoExport(
+        this.host.env,
+        repo.repo_id,
+        { exportId: attemptId, fenceMs: ORG_EXPORT_POLICY.fenceMs },
+        this.host.metrics,
+      ),
+    );
+    if (!renewed.ok) return this.#unwind(job, ex, repo, state, "retry", `renew_${renewed.code}`);
+    const stub = this.host.env.REPO.getByName(repo.repo_id);
+    for (let page = 0; page < ORG_EXPORT_POLICY.pagesPerSlice; page++) {
+      const file = state.kind === 0 ? null : (CAPTURE_FILES[state.kind - 1] as ExportEntityFile);
+      const expected = state.captured && {
+        epochGen: state.captured.consistency.epochGen,
+        ownerGen: state.captured.consistency.ownerGen,
+      };
+      const answer = await this.#effect(job, "capture", repo.repo_id, () =>
+        stub.capturePage(
+          file === null
+            ? { kind: "repo", after: null, limit: 1 }
+            : { kind: file, after: state.after, limit: 200, ...(expected && { expected }) },
+        ),
+      );
+      if (answer === "gone") return this.#unwind(job, ex, repo, state, "exclude", "repo_deleted");
+      if (answer === "stale") return this.#unwind(job, ex, repo, state, "retry", "stale");
+      const next: RepoState = { ...state };
+      let lines: string[] = [];
+      let assets: { id: number; key: string; bytes: number }[] = [];
+      if (file === null) next.captured = answer.entities[0] as CapturedRepo;
+      else {
+        lines = answer.entities.map((e) => this.#line(file, e, next));
+        if (file === "releases") {
+          const ids = answer.entities.flatMap((r) => (r as ExportRelease).assets.map((a) => a.id));
+          if (ids.length > 0) {
+            const found = await this.#effect(job, "capture", repo.repo_id, () =>
+              stub.exportAssetObjects({ exportId: attemptId, ids }),
+            );
+            if (found === null || found.length !== ids.length)
+              return this.#unwind(job, ex, repo, state, "retry", "assets_changed");
+            assets = found;
+          }
+        }
+      }
+      const done = file === null || answer.next === null;
+      if (done) {
+        next.kind = state.kind + 1;
+        next.after = null;
+      } else next.after = answer.next;
+      const finished = next.kind > CAPTURE_FILES.length;
+      this.#saveRepo(job, ex, repo, finished ? "planning" : "capturing", next, () => {
+        if (file !== null) this.#stage(ex.export_id, repo.repo_id, file, lines);
+        for (const a of assets)
+          this.#exec(
+            `INSERT OR REPLACE INTO export_assets (export_id, repo_id, asset_id, object_key, bytes)
+             VALUES (?, ?, ?, ?, ?)`,
+            ex.export_id,
+            repo.repo_id,
+            a.id,
+            a.key,
+            a.bytes,
+          );
+      });
+      if (finished) return;
+      Object.assign(state, next);
+    }
+  }
+
+  /**
+   * An entity as its archive line. Assignees that are not principals (an
+   * earlier import's external authors) are dropped; release assets get a
+   * stand-in digest of the same length until their objects are copied.
+   */
+  #line(file: ExportEntityFile, entity: CapturedEntity, state: RepoState): string {
+    let value: unknown = entity;
+    if (file === "issues" || file === "pulls") {
+      const subject = entity as { labels: unknown[]; assignees: { principal: string }[] };
+      const assignees = subject.assignees.filter((a) => isPrincipalId(a.principal));
+      state.subjectLinks += subject.labels.length + assignees.length;
+      value = { ...subject, assignees };
+    } else if (file === "releases") {
+      const release = entity as ExportRelease;
+      value = {
+        ...release,
+        assets: release.assets.map((a) => ({ ...a, sha256: STAND_IN_SHA256 })),
+      };
+    }
+    return encodeExportLine(EXPORT_FILE_LINE_KIND[file], value);
+  }
+
+  /** Appends `lines` to the staged file, in chunks of whole lines. */
+  #stage(exportId: string, repoId: string, file: string, lines: readonly string[]): void {
+    let seq =
+      (this.#sql
+        .exec<{ seq: number | null }>(
+          "SELECT max(seq) AS seq FROM export_chunks WHERE export_id = ? AND repo_id = ? AND file = ?",
+          exportId,
+          repoId,
+          file,
+        )
+        .one().seq ?? -1) + 1;
+    let chunk: string[] = [];
+    let bytes = 0;
+    const flush = () => {
+      if (chunk.length === 0) return;
+      this.#exec(
+        `INSERT INTO export_chunks (export_id, repo_id, file, seq, lines, bytes, text)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        exportId,
+        repoId,
+        file,
+        seq++,
+        chunk.length,
+        bytes,
+        chunk.join("\n"),
+      );
+      chunk = [];
+      bytes = 0;
+    };
+    for (const line of lines) {
+      const size = utf8(line) + 1;
+      if (bytes + size > ORG_EXPORT_POLICY.chunkBytes) flush();
+      chunk.push(line);
+      bytes += size;
+    }
+    flush();
+  }
+
+  *#lines(exportId: string, repoId: string, file: string): Generator<string> {
+    let seq = -1;
+    for (;;) {
+      const row = this.#sql
+        .exec<{ seq: number; text: string }>(
+          `SELECT seq, text FROM export_chunks WHERE export_id = ? AND repo_id = ? AND file = ?
+             AND seq > ? ORDER BY seq LIMIT 1`,
+          exportId,
+          repoId,
+          file,
+          seq,
+        )
+        .toArray()[0];
+      if (!row) return;
+      seq = row.seq;
+      yield* row.text.split("\n");
+    }
+  }
+
+  #staged(exportId: string, repoId: string, file: string): { count: number; bytes: number } {
+    const row = this.#sql
+      .exec<{ count: number | null; bytes: number | null }>(
+        `SELECT sum(lines) AS count, sum(bytes) AS bytes FROM export_chunks
+         WHERE export_id = ? AND repo_id = ? AND file = ?`,
+        exportId,
+        repoId,
+        file,
+      )
+      .one();
+    return { count: row.count ?? 0, bytes: row.bytes ?? 0 };
+  }
+
+  #assetTotals(exportId: string, repoId: string) {
+    const row = this.#sql
+      .exec<{ count: number; bytes: number | null }>(
+        "SELECT count(*) AS count, sum(bytes) AS bytes FROM export_assets WHERE export_id = ? AND repo_id = ?",
+        exportId,
+        repoId,
+      )
+      .one();
+    return { count: row.count, bytes: row.bytes ?? 0 };
+  }
+
+  /** The repository's entry as far as its capture and `bundle` know it; digests are stand-ins. */
+  #entry(
+    exportId: string,
+    repoId: string,
+    state: RepoState,
+    bundle: StoredBundle | null,
+    missing: { count: number; bytes: number },
+  ): ExportRepoEntry {
+    const captured = state.captured as CapturedRepo;
+    const descriptor = (path: string, counted: { count: number; bytes: number }) => ({
+      path,
+      count: counted.count,
+      bytes: counted.bytes,
+      sha256: STAND_IN_SHA256,
+    });
+    const header = bundle?.header ?? [];
+    const prefix = bundle?.prefix ?? "refs/fyrden-export/";
+    return {
+      sourceRepoId: captured.sourceRepoId,
+      repo: captured.repo,
+      sequences: captured.sequences,
+      consistency: captured.consistency,
+      git: {
+        state: bundle?.state ?? "empty",
+        bundle:
+          bundle?.state === "bundle"
+            ? {
+                path: exportPaths.bundle(repoId),
+                bytes: state.bundleFile?.bytes ?? 0,
+                sha256: state.bundleFile?.sha256 ?? STAND_IN_SHA256,
+              }
+            : null,
+        head: bundle?.head ?? (captured.repo.defaultBranch === null ? "none" : "unborn"),
+        refs: bundle?.refs ?? 0,
+        syntheticPrefix: prefix,
+        syntheticRefs: header.filter((r) => r.name.startsWith(prefix)).length,
+        missingObjects: descriptor(exportPaths.missingObjects(repoId), missing),
+      },
+      files: Object.fromEntries(
+        CAPTURE_FILES.map((f) => [
+          f,
+          descriptor(exportPaths.entities(repoId, f), this.#staged(exportId, repoId, f)),
+        ]),
+      ) as ExportRepoEntry["files"],
+      assets: this.#assetTotals(exportId, repoId),
+      measures: {
+        packBytes: 0,
+        declaredObjects: 0,
+        headerEntries: 0,
+        headerBytes: 0,
+        validationKeys: 0,
+        estimatedRowsWritten: 0,
+      },
+      eligibility: [],
+    };
+  }
+
+  async #plan(job: Job, ex: ExportRow, repo: RepoRow, state: RepoState): Promise<void> {
+    const entry = this.#entry(ex.export_id, repo.repo_id, state, null, { count: 0, bytes: 0 });
+    if (validationKeysOf(entry) > ORG_EXPORT_POLICY.maxValidationKeys)
+      throw new ExportRefused(`repository ${repo.repo_id} is too large to validate in one step`);
+    const actors = new Set<string>();
+    const validator = new RepoArchiveValidator(entry, {
+      hasPrincipal: (id) => {
+        actors.add(id);
+        return true;
+      },
+    });
+    for (const file of CAPTURE_FILES)
+      for (const line of this.#lines(ex.export_id, repo.repo_id, file)) validator.add(file, line);
+    const checked = validator.finish();
+    if (!checked.ok)
+      throw new ExportRefused(
+        `repository ${repo.repo_id} does not validate: ${checked.errors[0]?.message ?? ""}`,
+      );
+    const required = checked.value;
+    const answer = await this.#effect(job, "plan", repo.repo_id, () =>
+      this.host.env.REPO.getByName(repo.repo_id).planExportBundle({
+        exportId: repo.attempt_id as string,
+        mustHave: required.mustHave,
+        historical: required.historical,
+        currentHeads: required.currentHeads,
+      }),
+    );
+    if (answer === "gone") return this.#unwind(job, ex, repo, state, "exclude", "repo_deleted");
+    if (!answer.ok)
+      switch (answer.code) {
+        case "not_fenced":
+          return this.#unwind(job, ex, repo, state, "retry", "not_fenced");
+        case "head_not_commit":
+          throw new ExportRefused(
+            `repository ${repo.repo_id}: a pull request's head is not a commit (${answer.oids.join(", ")})`,
+          );
+        case "required_object_missing":
+          throw new ExportRefused(
+            `repository ${repo.repo_id}: required objects are gone (${answer.oids.join(", ")})`,
+          );
+        case "bundle_too_large":
+          throw new ExportRefused(
+            `repository ${repo.repo_id}: its bundle needs ${answer.neededBytes} bytes to build, past ${answer.limitBytes}`,
+          );
+        case "bundle_refused":
+          throw new ExportRefused(`repository ${repo.repo_id}: ${answer.message}`);
+      }
+    const b = answer.bundle;
+    const bundle: StoredBundle = {
+      state: b.state,
+      head: b.head,
+      prefix: b.prefix,
+      refs: b.refs,
+      header: b.header,
+      missing: [...b.missing].sort(),
+      headerBytes: toBase64(b.headerBytes),
+      pack: b.pack && {
+        part: storedPart(b.pack.parts[0] as ExportPackPart),
+        length: b.pack.length,
+        objectCount: b.pack.objectCount,
+        leaseId: b.pack.leaseId,
+      },
+    };
+    this.#saveRepo(job, ex, repo, "sealing", { ...state, bundle }, () => {
+      for (const actor of actors)
+        this.#exec(
+          "INSERT OR IGNORE INTO export_actors (export_id, actor_id, repo_id) VALUES (?, ?, ?)",
+          ex.export_id,
+          actor,
+          repo.repo_id,
+        );
+    });
+  }
+
+  async #seal(job: Job, ex: ExportRow, repo: RepoRow, state: RepoState): Promise<void> {
+    const sealed = await this.#effect(job, "seal", repo.repo_id, () =>
+      sealRepoExport(this.host.env, repo.repo_id, repo.attempt_id as string, this.host.metrics),
+    );
+    if (!sealed.ok) return this.#unwind(job, ex, repo, state, "retry", `seal_${sealed.code}`);
+    this.#saveRepo(job, ex, repo, "copying", state);
+  }
+
+  /** Copies one object a step: the bundle, then each release asset. */
+  async #copy(job: Job, ex: ExportRow, repo: RepoRow, state: RepoState): Promise<void> {
+    const bundle = state.bundle as StoredBundle;
+    const stub = this.host.env.REPO.getByName(repo.repo_id);
+    if (bundle.pack && !state.bundleFile) {
+      const pack = bundle.pack;
+      const key = this.#key(ex.export_id, exportPaths.bundle(repo.repo_id));
+      this.#commit(job, "repo:copying", () => this.#object(ex.export_id, key, repo.repo_id));
+      const file = await this.#effect(job, "copy", repo.repo_id, async () => {
+        if (pack.leaseId !== null && (await stub.renewFetchLease(pack.leaseId)) === null)
+          return null;
+        const header = fromBase64(bundle.headerBytes);
+        return putHashed(
+          this.host.env.ASSETS,
+          key,
+          header.length + pack.length,
+          bundleBytes(header, packPart(pack.part), this.host.env.GIT, this.host.metrics),
+          this.host.metrics,
+        );
+      });
+      if (file === null) return this.#unwind(job, ex, repo, state, "retry", "lease_lapsed");
+      return this.#saveRepo(job, ex, repo, "copying", { ...state, bundleFile: file });
+    }
+    const asset = this.#sql
+      .exec<{ asset_id: number; object_key: string; bytes: number }>(
+        `SELECT asset_id, object_key, bytes FROM export_assets
+         WHERE export_id = ? AND repo_id = ? AND sha256 IS NULL ORDER BY asset_id LIMIT 1`,
+        ex.export_id,
+        repo.repo_id,
+      )
+      .toArray()[0];
+    if (!asset) return this.#saveRepo(job, ex, repo, "releasing", state);
+    const key = this.#key(ex.export_id, exportPaths.asset(repo.repo_id, asset.asset_id));
+    this.#commit(job, "repo:copying", () => this.#object(ex.export_id, key, repo.repo_id));
+    const copied = await this.#effect(job, "copy", repo.repo_id, async () => {
+      const held = await renewRepoExport(
+        this.host.env,
+        repo.repo_id,
+        { exportId: repo.attempt_id as string, assetHoldMs: ORG_EXPORT_POLICY.assetHoldMs },
+        this.host.metrics,
+      );
+      if (!held.ok) return held.code;
+      const source = await openStoredObject(
+        this.host.env.ASSETS,
+        asset.object_key,
+        asset.bytes,
+        this.host.metrics,
+      );
+      return putHashed(this.host.env.ASSETS, key, asset.bytes, source, this.host.metrics);
+    });
+    if (typeof copied === "string")
+      return this.#unwind(job, ex, repo, state, "retry", `assets_${copied}`);
+    this.#commit(job, "repo:copying", () =>
+      this.#exec(
+        "UPDATE export_assets SET sha256 = ? WHERE export_id = ? AND repo_id = ? AND asset_id = ?",
+        copied.sha256,
+        ex.export_id,
+        repo.repo_id,
+        asset.asset_id,
+      ),
+    );
+  }
+
+  #object(exportId: string, key: string, repoId: string): void {
+    this.#exec(
+      "INSERT OR IGNORE INTO export_objects (export_id, object_key, repo_id) VALUES (?, ?, ?)",
+      exportId,
+      key,
+      repoId,
+    );
+  }
+
+  /** Lets the repository go: its bundle's lease, then the export's hold. */
+  async #letGo(job: Job | null, repoId: string, attemptId: string, state: RepoState | null) {
+    const leaseId = state?.bundle?.pack?.leaseId ?? null;
+    const go = async () => {
+      if (leaseId !== null) await this.host.env.REPO.getByName(repoId).releaseFetchLease(leaseId);
+      await releaseRepoExport(this.host.env, repoId, attemptId, this.host.metrics);
+    };
+    if (job) await this.#effect(job, "release", repoId, go);
+    else await go();
+  }
+
+  async #release(job: Job, ex: ExportRow, repo: RepoRow, state: RepoState): Promise<void> {
+    await this.#letGo(job, repo.repo_id, repo.attempt_id as string, state);
+    this.#saveRepo(job, ex, repo, "done", state, () =>
+      this.#exec(
+        "UPDATE export_repos SET outcome = 'kept' WHERE export_id = ? AND repo_id = ?",
+        ex.export_id,
+        repo.repo_id,
+      ),
+    );
+  }
+
+  /** Ends the attempt: records why, then lets the repository go and drops what it staged. */
+  async #unwind(
+    job: Job,
+    ex: ExportRow,
+    repo: RepoRow,
+    state: RepoState,
+    next: "retry" | "exclude",
+    reason: string,
+  ): Promise<void> {
+    const unwinding = { ...state, unwind: { next, reason } };
+    this.#saveRepo(job, ex, repo, "unwinding", unwinding);
+    await this.#finishUnwind(job, ex, repo, unwinding);
+  }
+
+  async #finishUnwind(job: Job, ex: ExportRow, repo: RepoRow, state: RepoState): Promise<void> {
+    if (repo.attempt_id !== null) await this.#letGo(job, repo.repo_id, repo.attempt_id, state);
+    await this.#purge(job, ex.export_id, repo.repo_id);
+    const unwind = state.unwind ?? { next: "retry", reason: "unknown" };
+    this.#commit(job, "repo:unwound", () => {
+      this.#dropStaged(ex.export_id, repo.repo_id);
+      if (unwind.next === "exclude")
+        this.#exec(
+          `UPDATE export_repos SET phase = 'excluded', outcome = 'excluded', reason = ?, state = NULL
+           WHERE export_id = ? AND repo_id = ?`,
+          unwind.reason,
+          ex.export_id,
+          repo.repo_id,
+        );
+      else
+        this.#exec(
+          `UPDATE export_repos SET phase = 'pending', reason = ?, state = NULL, run_after = ?
+           WHERE export_id = ? AND repo_id = ?`,
+          unwind.reason,
+          this.host.now() + ORG_EXPORT_POLICY.retryMs,
+          ex.export_id,
+          repo.repo_id,
+        );
+    });
+  }
+
+  #exclude(job: Job, ex: ExportRow, repo: RepoRow, reason: string): void {
+    this.#commit(job, "repo:excluded", () =>
+      this.#exec(
+        `UPDATE export_repos SET phase = 'excluded', outcome = 'excluded', reason = ?, state = NULL
+         WHERE export_id = ? AND repo_id = ?`,
+        reason,
+        ex.export_id,
+        repo.repo_id,
+      ),
+    );
+  }
+
+  #dropStaged(exportId: string, repoId: string): void {
+    for (const table of ["export_chunks", "export_assets", "export_actors"])
+      this.#exec(`DELETE FROM ${table} WHERE export_id = ? AND repo_id = ?`, exportId, repoId);
+  }
+
+  /** Deletes the objects written for `repoId` (every repository's when null). */
+  async #purge(job: Job | null, exportId: string, repoId: string | null): Promise<void> {
+    const keys = this.#sql
+      .exec<{ object_key: string }>(
+        `SELECT object_key FROM export_objects WHERE export_id = ?
+           AND (?2 IS NULL OR repo_id = ?2)`,
+        exportId,
+        repoId,
+      )
+      .toArray()
+      .map((r) => r.object_key);
+    if (keys.length === 0) return;
+    const purge = () => deleteObjects(this.host.env.ASSETS, keys, this.host.metrics);
+    if (job) await this.#effect(job, "purge", repoId, purge);
+    else await purge();
+    const forget = () =>
+      this.#exec(
+        "DELETE FROM export_objects WHERE export_id = ? AND (?2 IS NULL OR repo_id = ?2)",
+        exportId,
+        repoId,
+      );
+    if (job) this.#commit(job, "purged", forget);
+    else forget();
+  }
+
+  // The cutoff: repositories deleted since their capture are left out.
+
+  async #cutoff(job: Job, ex: ExportRow): Promise<void> {
+    if (ex.cutoff_at === null)
+      this.#commit(job, "cutoff", () =>
+        this.#exec(
+          "UPDATE exports SET cutoff_at = ? WHERE export_id = ?",
+          this.host.now(),
+          ex.export_id,
+        ),
+      );
+    const kept = this.#keptRepos(ex.export_id, "done");
+    const active = new Set<string>();
+    const db = this.host.env.DIRECTORY.withSession("first-primary");
+    for (let at = 0; at < kept.length; at += ORG_EXPORT_POLICY.lookupBatch) {
+      const batch = kept.slice(at, at + ORG_EXPORT_POLICY.lookupBatch);
+      const { results } = await db
+        .prepare(
+          `SELECT id FROM repos WHERE id IN (${batch.map(() => "?").join(", ")})
+             AND state = 'active'`,
+        )
+        .bind(...batch)
+        .all<{ id: string }>();
+      for (const r of results) active.add(r.id);
+    }
+    const deleted = kept.filter((id) => !active.has(id));
+    this.#commit(job, "cutoff", () => {
+      for (const id of deleted) {
+        this.#exec(
+          `UPDATE export_repos SET phase = 'excluded', outcome = 'excluded', reason = 'repo_deleted',
+             state = NULL WHERE export_id = ? AND repo_id = ?`,
+          ex.export_id,
+          id,
+        );
+        this.#dropStaged(ex.export_id, id);
+      }
+    });
+    for (const id of this.#excludedWithObjects(ex.export_id))
+      await this.#purge(job, ex.export_id, id);
+    this.#setPhase(job, "principals");
+  }
+
+  #keptRepos(exportId: string, phase: RepoPhase): string[] {
+    return this.#sql
+      .exec<{ repo_id: string }>(
+        `SELECT repo_id FROM export_repos WHERE export_id = ? AND outcome = 'kept' AND phase = ?
+         ORDER BY repo_id`,
+        exportId,
+        phase,
+      )
+      .toArray()
+      .map((r) => r.repo_id);
+  }
+
+  #excludedWithObjects(exportId: string): string[] {
+    return this.#sql
+      .exec<{ repo_id: string }>(
+        `SELECT DISTINCT o.repo_id FROM export_objects o JOIN export_repos r
+           ON r.export_id = o.export_id AND r.repo_id = o.repo_id
+         WHERE o.export_id = ? AND r.outcome = 'excluded'`,
+        exportId,
+      )
+      .toArray()
+      .map((r) => r.repo_id);
+  }
+
+  // Principals.
+
+  async #principals(job: Job, ex: ExportRow): Promise<void> {
+    const ids = this.#sql
+      .exec<{ actor_id: string }>(
+        `SELECT DISTINCT a.actor_id FROM export_actors a JOIN export_repos r
+           ON r.export_id = a.export_id AND r.repo_id = a.repo_id
+         WHERE a.export_id = ? AND r.outcome = 'kept' ORDER BY a.actor_id`,
+        ex.export_id,
+      )
+      .toArray()
+      .map((r) => r.actor_id);
+    const found = new Map<string, { type: string; handle: string | null }>();
+    const db = this.host.env.DIRECTORY.withSession("first-primary");
+    for (let at = 0; at < ids.length; at += ORG_EXPORT_POLICY.lookupBatch) {
+      const batch = ids.slice(at, at + ORG_EXPORT_POLICY.lookupBatch);
+      const { results } = await db
+        .prepare(
+          `SELECT id, type, handle FROM principals WHERE id IN (${batch.map(() => "?").join(", ")})`,
+        )
+        .bind(...batch)
+        .all<{ id: string; type: string; handle: string | null }>();
+      for (const r of results) found.set(r.id, r);
+    }
+    const lines = ids.map((id) => {
+      const principal = found.get(id);
+      if (!principal) throw new ExportRefused(`principal ${id} the archive names is gone`);
+      return encodeExportLine("principal", {
+        kind: "principal",
+        id,
+        type: principal.type,
+        handle: principal.type === "installation" ? null : principal.handle,
+      });
+    });
+    this.#commit(job, "principals", () => {
+      this.#exec(
+        "DELETE FROM export_chunks WHERE export_id = ? AND repo_id = '' AND file = 'principals'",
+        ex.export_id,
+      );
+      this.#stage(ex.export_id, "", "principals", lines);
+      this.#exec(
+        "UPDATE exports SET phase = 'assembling', updated_at = ? WHERE export_id = ?",
+        this.host.now(),
+        ex.export_id,
+      );
+    });
+  }
+
+  // Assembly: one repository's files a step, validated as they are written.
+
+  async #assemble(job: Job, ex: ExportRow): Promise<void> {
+    const [repoId] = this.#keptRepos(ex.export_id, "done");
+    if (repoId === undefined) return this.#setPhase(job, "publishing");
+    const row = this.#sql
+      .exec<RepoRow>(
+        `SELECT repo_id, phase, attempt, attempt_id, run_after, state FROM export_repos
+         WHERE export_id = ? AND repo_id = ?`,
+        ex.export_id,
+        repoId,
+      )
+      .one();
+    const state = JSON.parse(row.state as string) as RepoState;
+    const bundle = state.bundle as StoredBundle;
+    const missingLines = bundle.missing.map((oid) => encodeExportLine("missingObject", { oid }));
+    const missing = {
+      count: missingLines.length,
+      bytes: missingLines.reduce((n, l) => n + utf8(l) + 1, 0),
+    };
+    const entry = this.#entry(ex.export_id, repoId, state, bundle, missing);
+    const sha = new Map(
+      this.#sql
+        .exec<{ asset_id: number; sha256: string }>(
+          "SELECT asset_id, sha256 FROM export_assets WHERE export_id = ? AND repo_id = ?",
+          ex.export_id,
+          repoId,
+        )
+        .toArray()
+        .map((a) => [a.asset_id, a.sha256]),
+    );
+    const validator = new RepoArchiveValidator(entry, {
+      hasPrincipal: (id) =>
+        this.#sql
+          .exec(
+            "SELECT 1 FROM export_actors WHERE export_id = ? AND actor_id = ? LIMIT 1",
+            ex.export_id,
+            id,
+          )
+          .toArray().length > 0,
+    });
+    const linesOf = (file: ExportValidatedFile): Iterable<string> => {
+      if (file === "missingObjects") return missingLines;
+      const staged = this.#lines(ex.export_id, repoId, file);
+      if (file !== "releases") return staged;
+      return (function* () {
+        for (const line of staged) {
+          const release = JSON.parse(line) as ExportRelease;
+          yield encodeExportLine("release", {
+            ...release,
+            assets: release.assets.map((a) => ({ ...a, sha256: sha.get(a.id) })),
+          });
+        }
+      })();
+    };
+    const files = { ...entry.files };
+    let missingFile = entry.git.missingObjects;
+    this.#commit(job, "assembling", () => {
+      for (const file of EXPORT_VALIDATION_ORDER)
+        this.#object(ex.export_id, this.#key(ex.export_id, pathOf(repoId, file)), repoId);
+    });
+    for (const file of EXPORT_VALIDATION_ORDER) {
+      const declared = file === "missingObjects" ? missingFile : files[file];
+      const written = await this.#effect(job, "write", repoId, () =>
+        putHashed(
+          this.host.env.ASSETS,
+          this.#key(ex.export_id, declared.path),
+          declared.bytes,
+          feeding(linesOf(file), (line) => validator.add(file, line)),
+          this.host.metrics,
+        ),
+      );
+      if (file === "missingObjects") missingFile = { ...declared, sha256: written.sha256 };
+      else files[file] = { ...declared, sha256: written.sha256 };
+    }
+    const checked = validator.finish();
+    if (!checked.ok)
+      throw new ExportRefused(
+        `repository ${repoId} does not validate: ${checked.errors[0]?.message ?? ""}`,
+      );
+    const required = checked.value;
+    const refErrors = checkBundleRefs({
+      git: entry.git,
+      defaultBranch: entry.repo.defaultBranch,
+      header: bundle.header,
+      mustHave: new Set(required.mustHave),
+      historical: new Set(required.historical),
+      missing: new Set(required.missing),
+      isValidRefName: (name) => isValidRefname(encoder.encode(name)),
+    });
+    if (refErrors.length > 0)
+      throw new ExportRefused(`repository ${repoId}: bundle refs refused (${refErrors[0]?.code})`);
+    const headerBytes = fromBase64(bundle.headerBytes).length;
+    const entityLines = CAPTURE_FILES.reduce((n, f) => n + files[f].count, 0);
+    const final: ExportRepoEntry = {
+      ...entry,
+      files,
+      git: { ...entry.git, missingObjects: missingFile },
+    };
+    const measures = {
+      packBytes: bundle.pack?.length ?? 0,
+      declaredObjects: bundle.pack?.objectCount ?? 0,
+      headerEntries: bundle.header.length,
+      headerBytes,
+      validationKeys: validationKeysOf(final),
+      estimatedRowsWritten: estimateRowsWritten({
+        entityLines,
+        subjectLinks: state.subjectLinks,
+        assets: final.assets.count,
+        packObjects: bundle.pack?.objectCount ?? 0,
+      }),
+    };
+    const { eligibility: _, ...recorded } = { ...final, measures };
+    this.#saveRepo(job, ex, row, "assembled", { ...state, entry: recorded });
+  }
+
+  // Publication: repos.jsonl, then the manifest.
+
+  async #publish(job: Job, ex: ExportRow): Promise<void> {
+    const orgId = this.#orgId();
+    const eligibility = new ExportEligibility(EXPORT_IMPORT_LIMITS);
+    const entries = this.#keptRepos(ex.export_id, "assembled").map((repoId) => {
+      const { state } = this.#sql
+        .exec<{ state: string }>(
+          "SELECT state FROM export_repos WHERE export_id = ? AND repo_id = ?",
+          ex.export_id,
+          repoId,
+        )
+        .one();
+      const recorded = (JSON.parse(state) as RepoState).entry as Omit<
+        ExportRepoEntry,
+        "eligibility"
+      >;
+      return {
+        ...recorded,
+        eligibility: eligibility.entry({ repo: repoId, ...recorded.measures }),
+      } as ExportRepoEntry;
+    });
+    const judged = eligibility.finish();
+    if (!judged.ok) throw new ExportRefused("the rows the archive writes pass the safe range");
+    const repoLines = entries.map((e) => encodeExportLine("repoEntry", e));
+    const principals = this.#staged(ex.export_id, "", "principals");
+    const handle = await this.host.env.DIRECTORY.withSession("first-primary")
+      .prepare("SELECT handle FROM principals WHERE id = ?")
+      .bind(orgId)
+      .first<{ handle: string | null }>();
+    const paths = [exportPaths.principals, exportPaths.repos, exportPaths.manifest];
+    this.#commit(job, "publishing", () => {
+      for (const path of paths) this.#object(ex.export_id, this.#key(ex.export_id, path), "");
+    });
+    const write = (path: string, bytes: number, lines: Iterable<string>) =>
+      this.#effect(job, "write", null, () =>
+        putHashed(
+          this.host.env.ASSETS,
+          this.#key(ex.export_id, path),
+          bytes,
+          feeding(lines, () => undefined),
+          this.host.metrics,
+        ),
+      );
+    const principalsFile = await write(
+      exportPaths.principals,
+      principals.bytes,
+      this.#lines(ex.export_id, "", "principals"),
+    );
+    const reposBytes = repoLines.reduce((n, l) => n + utf8(l) + 1, 0);
+    const reposFile = await write(exportPaths.repos, reposBytes, repoLines);
+    const manifest: ExportManifest = {
+      format: { name: EXPORT_FORMAT_NAME, major: EXPORT_FORMAT_MAJOR, minor: EXPORT_FORMAT_MINOR },
+      producer: { release: String(FYRDEN_RELEASE) },
+      source: { deploymentId: ex.deployment_id, orgId, orgHandle: handle?.handle ?? "" },
+      createdAt: ex.created_at,
+      principals: {
+        path: exportPaths.principals,
+        count: principals.count,
+        bytes: principalsFile.bytes,
+        sha256: principalsFile.sha256,
+      },
+      repos: {
+        path: exportPaths.repos,
+        count: entries.length,
+        bytes: reposFile.bytes,
+        sha256: reposFile.sha256,
+      },
+      totals: {
+        packBytes: sum(entries, (e) => e.measures.packBytes),
+        declaredObjects: sum(entries, (e) => e.measures.declaredObjects),
+        estimatedRowsWritten: sum(entries, (e) => e.measures.estimatedRowsWritten),
+        assets: sum(entries, (e) => e.assets.count),
+        assetBytes: sum(entries, (e) => e.assets.bytes),
+      },
+      eligibility: judged.eligibility,
+    };
+    const check = new ArchiveEntriesCheck(manifest);
+    for (const entry of entries) {
+      const error = check.add(entry);
+      if (error) throw new ExportRefused(`the archive's entries disagree: ${error.message}`);
+    }
+    const errors = check.finish();
+    if (errors.length > 0)
+      throw new ExportRefused(`the archive's entries disagree: ${errors[0]?.message}`);
+    const text = encodeExportManifest(manifest);
+    await this.#effect(job, "write", null, () =>
+      putHashed(
+        this.host.env.ASSETS,
+        this.#key(ex.export_id, exportPaths.manifest),
+        utf8(text),
+        (async function* () {
+          yield encoder.encode(text);
+        })(),
+        this.host.metrics,
+      ),
+    );
+    this.#commit(job, "published", () => {
+      this.#exec(
+        `UPDATE exports SET state = 'published', phase = 'finished', summary = ?, updated_at = ?
+         WHERE export_id = ?`,
+        JSON.stringify({ repos: entries.length, totals: manifest.totals }),
+        this.host.now(),
+        ex.export_id,
+      );
+      this.#dropExport(ex.export_id, false);
+    });
+  }
+
+  #dropExport(exportId: string, objects: boolean): void {
+    for (const table of ["export_chunks", "export_assets", "export_actors"])
+      this.#exec(`DELETE FROM ${table} WHERE export_id = ?`, exportId);
+    if (objects) this.#exec("DELETE FROM export_objects WHERE export_id = ?", exportId);
+  }
+
+  /**
+   * After a failure: lets go of every repository the export still holds
+   * and deletes what it wrote. Under `job`'s claim, or (exhausted) outside
+   * any slice.
+   */
+  async #unwindAll(exportId: string, job: Job | null): Promise<void> {
+    const holding = this.#sql
+      .exec<RepoRow>(
+        `SELECT repo_id, phase, attempt, attempt_id, run_after, state FROM export_repos
+         WHERE export_id = ? AND attempt_id IS NOT NULL
+           AND phase IN (${HOLDING.map(() => "?").join(", ")})`,
+        exportId,
+        ...HOLDING,
+      )
+      .toArray();
+    for (const repo of holding) {
+      await this.#letGo(
+        job,
+        repo.repo_id,
+        repo.attempt_id as string,
+        repo.state ? (JSON.parse(repo.state) as RepoState) : null,
+      );
+      const settle = () =>
+        this.#exec(
+          "UPDATE export_repos SET phase = 'excluded', reason = coalesce(reason, 'export_failed') WHERE export_id = ? AND repo_id = ?",
+          exportId,
+          repo.repo_id,
+        );
+      if (job) this.#commit(job, "failing", settle);
+      else settle();
+    }
+    await this.#purge(job, exportId, null);
+    const finish = () => {
+      this.#dropExport(exportId, true);
+      this.#exec(
+        "UPDATE exports SET phase = 'finished', updated_at = ? WHERE export_id = ?",
+        this.host.now(),
+        exportId,
+      );
+    };
+    if (job) this.#commit(job, "failed", finish);
+    else finish();
+  }
+}
+
+const sum = <T>(items: readonly T[], of: (item: T) => number) =>
+  items.reduce((n, item) => n + of(item), 0);
+
+function pathOf(repoId: string, file: ExportValidatedFile): string {
+  return file === "missingObjects"
+    ? exportPaths.missingObjects(repoId)
+    : exportPaths.entities(repoId, file);
+}
+
+/** `lines` as newline-ended UTF-8, each handed to `see` as it passes. */
+async function* feeding(
+  lines: Iterable<string>,
+  see: (line: string) => unknown,
+): AsyncGenerator<Uint8Array> {
+  let batch = "";
+  for (const line of lines) {
+    see(line);
+    batch += `${line}\n`;
+    if (batch.length >= ORG_EXPORT_POLICY.chunkBytes) {
+      yield encoder.encode(batch);
+      batch = "";
+    }
+  }
+  if (batch.length > 0) yield encoder.encode(batch);
+}
+
+function storedPart(part: ExportPackPart): StoredPart {
+  return part.kind === "stored" ? part : { ...part, header: toBase64(part.header) };
+}
+
+function packPart(part: StoredPart): ExportPackPart {
+  return part.kind === "stored" ? part : { ...part, header: fromBase64(part.header) };
+}
