@@ -4604,8 +4604,8 @@ export type PullsSuggestionsApplyOutput = {
     path: string;
     sha: string | null;
   })[];
-  /** Whether the suggestions' threads were resolved. False when the commit was made in a fork but the pull request or its comments changed meanwhile, or the repository is being exported: the commit stands and the threads stay open. */
-  threads_resolved: boolean;
+  /** Whether this request resolved the suggestions' threads. False when it skipped that step: the commit was made in a fork but the pull request or its comments changed meanwhile, or the repository is being exported. The commit stands either way; the threads may have been resolved already. Absent from an answer replayed for a request made before this field was answered. */
+  threads_resolved?: boolean;
 };
 
 /** Input of `pulls.reviews.list`: List reviews. */
