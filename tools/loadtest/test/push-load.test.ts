@@ -1,4 +1,5 @@
 import { execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
 import { existsSync } from "node:fs";
 import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
@@ -171,12 +172,40 @@ describe("roundedReport", () => {
 });
 
 describe("cliToken", () => {
-  it("takes the positional token, or FYRDEN_LOADTEST_TOKEN for -", () => {
-    expect(cliToken("fyd_given", {})).toBe("fyd_given");
+  it("takes FYRDEN_LOADTEST_TOKEN for -, and nothing for any other argument", () => {
     expect(cliToken("-", { FYRDEN_LOADTEST_TOKEN: "fyd_env" })).toBe("fyd_env");
     expect(cliToken("-", {})).toBeUndefined();
+    expect(cliToken("fyd_given", {})).toBeUndefined();
+    expect(cliToken("fyd_given", { FYRDEN_LOADTEST_TOKEN: "fyd_env" })).toBeUndefined();
     expect(cliToken(undefined, { FYRDEN_LOADTEST_TOKEN: "fyd_env" })).toBeUndefined();
   });
+
+  it("refuses a token given as an argument with a usage that does not repeat it", async () => {
+    const reached: string[] = [];
+    const server = createServer((req, res) => {
+      reached.push(`${req.method} ${req.url}`);
+      res.writeHead(500).end();
+    });
+    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+    const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const pushLoad = join(import.meta.dirname, "../../ci/src/push-load.ts");
+    const child = spawn(process.execPath, [pushLoad, origin, token, "load/x", "1", "1"], {
+      env: { ...process.env, FYRDEN_LOADTEST_TOKEN: secondToken },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let output = "";
+    const collect = (chunk: string) => {
+      output += chunk;
+    };
+    child.stdout?.setEncoding("utf8").on("data", collect);
+    child.stderr?.setEncoding("utf8").on("data", collect);
+    const [code] = (await once(child, "close")) as [number | null];
+    await new Promise<void>((done) => server.close(() => done()));
+    expect(code).toBe(2);
+    expect(output).toMatch(/^usage: push-load\.ts <git-base-url> - /);
+    expect(output.includes(token), "the argument was repeated").toBe(false);
+    expect(reached).toEqual([]);
+  }, 30_000);
 
   it("takes the first of FYRDEN_LOADTEST_TOKENS for - when FYRDEN_LOADTEST_TOKEN is unset", () => {
     expect(cliToken("-", { FYRDEN_LOADTEST_TOKENS: " fyd_a, fyd_b" })).toBe("fyd_a");

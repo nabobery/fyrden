@@ -147,11 +147,9 @@ await runScenario("busy-feed", thresholds, async (context) => {
         for (const member of item.members) if (!seen.has(member)) seen.set(member, at);
     return !writing && writes.every((w) => seen.has(w.member)) ? "seen" : "unseen";
   };
-  const [pushed, { polled, pushedDuring }] = await Promise.all([
+  const [pushed, { result: polled, pushedDuring }] = await Promise.all([
     pushes.report,
-    (async () => {
-      await pushes.started;
-      const before = pushes.finished();
+    pushes.during(async () => {
       const [, polled] = await Promise.all([
         writeAll(),
         pollUntilSeen(readers, look, {
@@ -160,8 +158,8 @@ await runScenario("busy-feed", thresholds, async (context) => {
           clock: realClock,
         }),
       ]);
-      return { polled, pushedDuring: pushes.finished() - before };
-    })(),
+      return polled;
+    }),
   ]);
 
   const lags: number[] = [];

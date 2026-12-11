@@ -10,7 +10,7 @@ import { CREDENTIAL_DEBUG_REFUSAL, credentialDebugOn } from "../../ci/src/push-l
 import { seedApiRepo } from "../api/seed.ts";
 import { count, redactedMessage, type Target } from "../git/lib/config.ts";
 import { directRequest } from "../git/lib/direct.ts";
-import { mintOwnToken } from "../git/lib/forge.ts";
+import { mintOwnToken, tokenFrom } from "../git/lib/forge.ts";
 import { scenarioEnv } from "./scenario-env.ts";
 import { OutputWatch, readMinted, watchedForms } from "./secret-watch.ts";
 
@@ -149,8 +149,7 @@ async function bootstrap(origin: string, secret: string): Promise<string> {
     body: JSON.stringify({ handle: `loadtest${Date.now().toString(36)}` }),
     timeoutMs: 30_000,
   });
-  if (res.status !== 201) throw new Error(`bootstrap: HTTP ${res.status}`);
-  return (JSON.parse(res.body.toString("utf8")) as { token: string }).token;
+  return tokenFrom(res, "bootstrap");
 }
 
 function scenariosFrom(args: readonly string[]): string[] {

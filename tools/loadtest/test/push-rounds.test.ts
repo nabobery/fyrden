@@ -105,4 +105,57 @@ describe("pushRounds", () => {
     expect(rounds.finished()).toBe(3);
     expect(values).toMatchObject({ "push.rounds": 3, "push.count": 3 });
   });
+
+  it("counts, for work done under the pushes, only the pushes that finish while it runs", async () => {
+    const round = Promise.withResolvers<PushLoadReport>();
+    let hooks: { onStart: () => void; onPush: () => void } | undefined;
+    const rounds = pushRounds(
+      (given) => {
+        hooks = given;
+        return round.promise;
+      },
+      1_000,
+      () => false,
+      fakeClock(),
+    );
+    const work = Promise.withResolvers<string>();
+    let workStarted = false;
+    const during = rounds.during(() => {
+      workStarted = true;
+      return work.promise;
+    });
+    hooks?.onPush();
+    await flush();
+    expect(workStarted).toBe(false);
+    hooks?.onStart();
+    await flush();
+    expect(workStarted).toBe(true);
+    hooks?.onPush();
+    hooks?.onPush();
+    work.resolve("measured");
+    const result = await during;
+    hooks?.onPush();
+    expect(result).toEqual({ result: "measured", pushedDuring: 2 });
+    round.resolve(report(4));
+    await rounds.report;
+  });
+
+  it("does no work when the pushes never start", async () => {
+    const rounds = pushRounds(
+      async () => {
+        throw new Error("clone failed");
+      },
+      1_000,
+      () => true,
+      fakeClock(),
+    );
+    let workStarted = false;
+    await expect(
+      rounds.during(async () => {
+        workStarted = true;
+      }),
+    ).rejects.toThrow("clone failed");
+    expect(workStarted).toBe(false);
+    await expect(rounds.report).rejects.toThrow("clone failed");
+  });
 });

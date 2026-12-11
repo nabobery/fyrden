@@ -3,7 +3,8 @@ import { join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { count } from "./lib/config.ts";
 import { cancelRun } from "./lib/forge.ts";
-import { firstRunId, listsRun, uniqueJobCount } from "./lib/listings.ts";
+import { completeJobCount, firstRunId, listsRun } from "./lib/listings.ts";
+import { MatrixRun } from "./lib/matrix-run.ts";
 import { allPages } from "./lib/pager.ts";
 import { pollUntilSeen, realClock } from "./lib/poll.ts";
 import { Reads } from "./lib/reads.ts";
@@ -95,7 +96,6 @@ interface JobPage {
 
 await runScenario("ci-matrix", thresholds, async (context) => {
   const { git, target } = context;
-  const keep = process.env.FYRDEN_LOADTEST_KEEP === "1";
   const repo = await context.repo("matrix");
   const work = join(context.scratch, "work");
   await seedMain(context, repo, work);
@@ -110,22 +110,11 @@ await runScenario("ci-matrix", thresholds, async (context) => {
 
   const runsList = new Reads();
   const jobsList = new Reads();
-  let runId: string | undefined;
-  let cancelled: Promise<string | undefined> | undefined;
-  const cancel = (id: string) =>
-    (cancelled ??= cancelRun(target, repo, id).then(
-      () => undefined,
-      (error: Error) => error.message,
-    ));
-  const learnRun = (id: string) => {
-    if (runId !== undefined) return;
-    runId = id;
-    if (keep) return;
-    context.beforeCleanup(async () => {
-      const failure = await cancel(id);
-      if (failure !== undefined) throw new Error(failure);
-    });
-  };
+  const matrixRun = new MatrixRun({
+    cancel: (id) => cancelRun(target, repo, id),
+    beforeCleanup: (work) => context.beforeCleanup(work),
+    keep: process.env.FYRDEN_LOADTEST_KEEP === "1",
+  });
   const listJobs = async (id: string): Promise<number | undefined> => {
     const path = `/repos/${repo}/actions/runs/${id}/jobs`;
     let pages: unknown[] | undefined;
@@ -140,8 +129,9 @@ await runScenario("ci-matrix", thresholds, async (context) => {
       return undefined;
     }
     if (!pages) return undefined;
-    const listed = uniqueJobCount(pages);
-    if (listed === undefined) jobsList.fail(`GET ${path}: a page without jobs and their ids`);
+    const listed = completeJobCount(pages);
+    if (listed === undefined)
+      jobsList.fail(`GET ${path}: a page without jobs and their ids, a job twice, or no last page`);
     return listed;
   };
 
@@ -156,78 +146,76 @@ await runScenario("ci-matrix", thresholds, async (context) => {
     { agents: settings.agents, pushes: settings.pushes, perMinute: settings.pushRate },
     () => measuring,
   );
-  const measure = async () => {
-    try {
-      await pushes.started;
-      const before = pushes.finished();
-      await git.must(["push", "-q", git.url(repo), "main:main"], work);
-      const pushedAt = performance.now();
-      const poll = {
-        perSecond: settings.pollRate,
-        deadline: pushedAt + settings.deadlineS * 1000,
-        clock: realClock,
-      };
-      const listed = await pollUntilSeen(
-        ["run"],
-        async () => {
-          const page = await runsList.get<unknown>(
-            target,
-            `/repos/${repo}/actions/runs?head_sha=${sha}&per_page=10`,
-          );
-          const id = firstRunId(page);
-          if (id === undefined) return "unseen";
-          learnRun(id);
-          return "seen";
-        },
-        poll,
-      );
-      const id = runId;
-      const expanded = await pollUntilSeen(
-        ["jobs"],
-        async () => {
-          const jobs = id === undefined ? undefined : await listJobs(id);
-          if (jobs === undefined) return "unseen";
-          if (jobs !== settings.matrixJobs) {
-            mostJobsWhileExpanding = Math.max(mostJobsWhileExpanding, jobs);
-            return "unseen";
+  const measure = () =>
+    pushes
+      .during(async () => {
+        await git.must(["push", "-q", git.url(repo), "main:main"], work);
+        const pushedAt = performance.now();
+        const poll = {
+          perSecond: settings.pollRate,
+          deadline: pushedAt + settings.deadlineS * 1000,
+          clock: realClock,
+        };
+        const listed = await pollUntilSeen(
+          ["run"],
+          async () => {
+            const page = await runsList.get<unknown>(
+              target,
+              `/repos/${repo}/actions/runs?head_sha=${sha}&per_page=10`,
+            );
+            const id = firstRunId(page);
+            if (id === undefined) return "unseen";
+            matrixRun.learn(id);
+            return "seen";
+          },
+          poll,
+        );
+        const id = matrixRun.id;
+        const expanded = await pollUntilSeen(
+          ["jobs"],
+          async () => {
+            const jobs = id === undefined ? undefined : await listJobs(id);
+            if (jobs === undefined) return "unseen";
+            if (jobs !== settings.matrixJobs) {
+              mostJobsWhileExpanding = Math.max(mostJobsWhileExpanding, jobs);
+              return "unseen";
+            }
+            jobsOnceExpanded.push(jobs);
+            return "seen";
+          },
+          id === undefined ? { ...poll, deadline: 0 } : poll,
+        );
+        let run: { errors: readonly { message: string }[] } | undefined;
+        if (id !== undefined) {
+          for (let n = 0; n < settings.listReads; n++) {
+            await wait(1000 / settings.pollRate);
+            const runs = await runsList.get<unknown>(
+              target,
+              `/repos/${repo}/actions/runs?per_page=30`,
+            );
+            if (runs !== undefined && listsRun(runs, id)) runsRepeated++;
+            const jobs = await listJobs(id);
+            if (jobs !== undefined) jobsOnceExpanded.push(jobs);
+            if (jobs === settings.matrixJobs) jobsRepeated++;
           }
-          jobsOnceExpanded.push(jobs);
-          return "seen";
-        },
-        id === undefined ? { ...poll, deadline: 0 } : poll,
-      );
-      let run: { errors: readonly { message: string }[] } | undefined;
-      if (id !== undefined) {
-        for (let n = 0; n < settings.listReads; n++) {
-          await wait(1000 / settings.pollRate);
-          const runs = await runsList.get<unknown>(
-            target,
-            `/repos/${repo}/actions/runs?per_page=30`,
-          );
-          if (runs !== undefined && listsRun(runs, id)) runsRepeated++;
-          const jobs = await listJobs(id);
-          if (jobs !== undefined) jobsOnceExpanded.push(jobs);
-          if (jobs === settings.matrixJobs) jobsRepeated++;
+          run = await runsList.get(target, `/repos/${repo}/actions/runs/${id}`);
         }
-        run = await runsList.get(target, `/repos/${repo}/actions/runs/${id}`);
-      }
-      return {
-        pushedAt,
-        listedAt: listed.seenAt.get("run"),
-        expandedAt: expanded.seenAt.get("jobs"),
-        pushedDuring: pushes.finished() - before,
-        run,
-      };
-    } finally {
-      measuring = false;
-    }
-  };
+        return {
+          pushedAt,
+          listedAt: listed.seenAt.get("run"),
+          expandedAt: expanded.seenAt.get("jobs"),
+          run,
+        };
+      })
+      .finally(() => {
+        measuring = false;
+      });
   const [pushedResult, measuredResult] = await Promise.allSettled([pushes.report, measure()]);
   if (pushedResult.status === "rejected") throw pushedResult.reason;
   if (measuredResult.status === "rejected") throw measuredResult.reason;
   const pushed = pushedResult.value;
-  const measured = measuredResult.value;
-  const cancelFailure = runId !== undefined && !keep ? await cancel(runId) : undefined;
+  const { result: measured, pushedDuring } = measuredResult.value;
+  const cancelFailure = await matrixRun.cancelled();
   const jobs = jobsOnceExpanded.length > 0 ? Math.min(...jobsOnceExpanded) : mostJobsWhileExpanding;
   return {
     settings,
@@ -248,7 +236,7 @@ await runScenario("ci-matrix", thresholds, async (context) => {
       "jobs_list.repeats_ok": jobsRepeated,
       "list.failed": runsList.failed + jobsList.failed,
       ...pushed.values,
-      "push.during_measure": measured.pushedDuring,
+      "push.during_measure": pushedDuring,
     },
     errors: [
       ...(cancelFailure === undefined ? [] : [cancelFailure]),

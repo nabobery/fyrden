@@ -299,6 +299,11 @@ export interface PushRounds {
   readonly started: Promise<void>;
   /** Timed pushes finished so far, whatever their outcome. */
   finished(): number;
+  /**
+   * Runs `work` once the first round's timed pushes start, giving its result
+   * and how many timed pushes finished from its start until it settled.
+   */
+  during<T>(work: () => Promise<T>): Promise<{ result: T; pushedDuring: number }>;
   /** Each latency is the worst round's. */
   readonly report: Promise<{ values: Record<string, number>; errors: readonly string[] }>;
 }
@@ -337,7 +342,13 @@ export function pushRounds(
     () => neverStarted(new Error("the background pushes ended before any started")),
     neverStarted,
   );
-  return { started, finished: () => finished, report };
+  const during = async <T>(work: () => Promise<T>) => {
+    await started;
+    const before = finished;
+    const result = await work();
+    return { result, pushedDuring: finished - before };
+  };
+  return { started, finished: () => finished, during, report };
 }
 
 /** Background pushes on `repo`: push-load rounds paced to `perMinute` pushes (see `pushRounds`). */

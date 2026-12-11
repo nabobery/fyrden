@@ -2,9 +2,10 @@
 // repository, all at once, with stock git. Reports pushes per second,
 // latency percentiles and failures, so push throughput under agent
 // workloads is a measured number (locally, or against a deployment):
-//   node tools/ci/src/push-load.ts <git-base-url> <token> <owner>/<repo> [agents] [pushes]
+//   node tools/ci/src/push-load.ts <git-base-url> - <owner>/<repo> [agents] [pushes]
 // <git-base-url> is the Worker's origin (git URLs are <origin>/<owner>/<repo>.git).
-// A <token> of `-` reads it from FYRDEN_LOADTEST_TOKEN, else the first of FYRDEN_LOADTEST_TOKENS. Needs git 2.32 or later.
+// The `-` stands for the token, read from FYRDEN_LOADTEST_TOKEN, else the first of
+// FYRDEN_LOADTEST_TOKENS, so it is never in the process's arguments. Needs git 2.32 or later.
 // The repository must exist and have a `main` branch; the token must push to it.
 import { type ChildProcess, spawn } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -147,18 +148,18 @@ export function roundedReport(report: PushLoadReport): PushLoadReport {
 }
 
 /**
- * The CLI's token: its argument, or when the argument is `-`,
- * FYRDEN_LOADTEST_TOKEN, else the first of FYRDEN_LOADTEST_TOKENS (commas or
- * whitespace between them).
+ * The CLI's token, for an argument of `-` only: FYRDEN_LOADTEST_TOKEN, else
+ * the first of FYRDEN_LOADTEST_TOKENS (commas or whitespace between them).
+ * Undefined for any other argument, so a token is never taken from the
+ * process's arguments, where other users of the machine can read it.
  */
 export function cliToken(arg: string | undefined, env: NodeJS.ProcessEnv): string | undefined {
-  if (arg === "-")
-    return (
-      env.FYRDEN_LOADTEST_TOKEN ||
-      env.FYRDEN_LOADTEST_TOKENS?.split(/[\s,]+/).find((t) => t !== "") ||
-      undefined
-    );
-  return arg || undefined;
+  if (arg !== "-") return undefined;
+  return (
+    env.FYRDEN_LOADTEST_TOKEN ||
+    env.FYRDEN_LOADTEST_TOKENS?.split(/[\s,]+/).find((t) => t !== "") ||
+    undefined
+  );
 }
 
 /**
@@ -360,8 +361,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const count = (text: string) => (/^[1-9][0-9]{0,4}$/.test(text) ? Number(text) : Number.NaN);
   if (!origin || !token || !repo || Number.isNaN(count(agents)) || Number.isNaN(count(pushes))) {
     console.error(
-      "usage: push-load.ts <git-base-url> <token | -> <owner>/<repo> [agents] [pushes]\n" +
-        "a token of - is read from FYRDEN_LOADTEST_TOKEN",
+      "usage: push-load.ts <git-base-url> - <owner>/<repo> [agents] [pushes]\n" +
+        "the token is read from FYRDEN_LOADTEST_TOKEN, else the first of FYRDEN_LOADTEST_TOKENS",
     );
     process.exit(2);
   }

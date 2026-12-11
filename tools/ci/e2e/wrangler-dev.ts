@@ -240,6 +240,17 @@ function wranglerDevEnv(args: readonly string[], cwd: string): NodeJS.ProcessEnv
   return env;
 }
 
+export type OutputStream = "stdout" | "stderr";
+
+/** Hands `onChunk` each chunk `child` writes, as text, with the stream it came on. */
+export function forwardOutput(
+  child: Pick<ChildProcess, "stdout" | "stderr">,
+  onChunk: (text: string, stream: OutputStream) => void,
+): void {
+  child.stdout?.on("data", (d: Buffer) => onChunk(String(d), "stdout"));
+  child.stderr?.on("data", (d: Buffer) => onChunk(String(d), "stderr"));
+}
+
 /**
  * Starts `wrangler dev <args>` on 127.0.0.1 with an HTTP and an inspector
  * port of its own, resolving once it says it is ready. Everything it
@@ -249,7 +260,7 @@ function wranglerDevEnv(args: readonly string[], cwd: string): NodeJS.ProcessEnv
 export async function startWranglerDev(options: {
   readonly args: readonly string[];
   readonly cwd: string;
-  readonly onOutput: (text: string, stream: "stdout" | "stderr") => void;
+  readonly onOutput: (text: string, stream: OutputStream) => void;
   readonly timeoutMs?: number;
   /** The address it listens on: `127.0.0.1` unless a test's containers must reach it from a bridge network. */
   readonly ip?: string;
@@ -283,8 +294,7 @@ export async function startWranglerDev(options: {
         () => settle(new Error(`wrangler dev did not start:\n${output}`)),
         options.timeoutMs ?? 60_000,
       );
-      const onData = (stream: "stdout" | "stderr") => (d: Buffer) => {
-        const text = String(d);
+      forwardOutput(child, (text, stream) => {
         options.onOutput(text, stream);
         if (ready) return;
         output += text;
@@ -293,9 +303,7 @@ export async function startWranglerDev(options: {
           clearTimeout(timer);
           settle("ready");
         }
-      };
-      child.stdout?.on("data", onData("stdout"));
-      child.stderr?.on("data", onData("stderr"));
+      });
       // On `close`, not `exit`: the last of its output (the bind error) can come after `exit`.
       child.once("close", (code) => {
         clearTimeout(timer);
