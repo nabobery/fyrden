@@ -43,6 +43,7 @@ const fx = inject("pushFixtures");
 
 afterEach(() => {
   delete orgExportHooks.beforeEffect;
+  delete orgExportHooks.afterEffect;
   delete exportHooks.afterMark;
   vi.useRealTimers();
 });
@@ -280,6 +281,23 @@ async function assetsOf(prefix: string, entry: ExportRepoEntry) {
   return out;
 }
 
+async function deleteRepo(s: { org: { login: string }; owner: Who }, repo: Repo) {
+  const marked = await markDeletions(
+    env,
+    [{ id: repo.id, ownerHandle: s.org.login, name: repo.name }],
+    { actorId: s.owner.principalId },
+  );
+  expect(marked).toEqual(new Set([repo.id]));
+  await advanceDeletion(env, repo.id);
+}
+
+const cutoffRows = async (exportId: string) =>
+  (
+    await env.DIRECTORY.prepare("SELECT count(*) AS n FROM export_cutoffs WHERE export_id = ?")
+      .bind(exportId)
+      .first<{ n: number }>()
+  )?.n;
+
 const marker = (repoId: string) =>
   env.DIRECTORY.prepare("SELECT export_id FROM repos WHERE id = ?")
     .bind(repoId)
@@ -422,6 +440,59 @@ describe("an organization's export", () => {
     expect(entries.map((e) => e.sourceRepoId)).toEqual([s.plain.id]);
     expect(manifest.totals.assets).toBe(0);
     expect(await keysUnder(`${status.prefix}repos/${s.rich.id}/`)).toEqual([]);
+  });
+
+  it("publishes a repository deleted after its cutoff and leaves out one deleted before", async () => {
+    const s = await seed();
+    const [first, second] = [s.rich, s.plain].sort((a, b) => (a.id < b.id ? -1 : 1)) as [
+      Repo,
+      Repo,
+    ];
+    const batch = ORG_EXPORT_POLICY.lookupBatch;
+    ORG_EXPORT_POLICY.lookupBatch = 1;
+    try {
+      at("cutoff", second.id, async () => {
+        await deleteRepo(s, first);
+        await deleteRepo(s, second);
+      });
+      const exportId = await start(s.stub, s.owner);
+      const status = await drive(s.stub, exportId);
+      expect(status.state).toBe("published");
+      expect(status.repos.find((r) => r.repoId === first.id)).toMatchObject({ outcome: "kept" });
+      expect(status.repos.find((r) => r.repoId === second.id)).toMatchObject({
+        outcome: "excluded",
+        reason: "repo_deleted",
+      });
+      const { entries } = await readArchive(status.prefix as string);
+      expect(entries.map((e) => e.sourceRepoId)).toEqual([first.id]);
+      expect(await keysUnder(`${status.prefix}repos/${second.id}/`)).toEqual([]);
+      expect(await cutoffRows(exportId)).toBe(0);
+    } finally {
+      ORG_EXPORT_POLICY.lookupBatch = batch;
+    }
+  });
+
+  it("keeps a cutoff decision a crash cut short, even after the repository's deletion", async () => {
+    const s = await seed();
+    const [first] = [s.rich, s.plain].sort((a, b) => (a.id < b.id ? -1 : 1)) as [Repo];
+    const batch = ORG_EXPORT_POLICY.lookupBatch;
+    ORG_EXPORT_POLICY.lookupBatch = 1;
+    try {
+      orgExportHooks.afterEffect = async (effect, repo) => {
+        if (effect !== "cutoff" || repo !== first.id) return;
+        delete orgExportHooks.afterEffect;
+        await deleteRepo(s, first);
+        throw new Error("the invocation died");
+      };
+      const exportId = await start(s.stub, s.owner);
+      const status = await drive(s.stub, exportId);
+      expect(status.state).toBe("published");
+      expect(status.repos.find((r) => r.repoId === first.id)).toMatchObject({ outcome: "kept" });
+      const { entries } = await readArchive(status.prefix as string);
+      expect(entries.map((e) => e.sourceRepoId).sort()).toEqual([s.rich.id, s.plain.id].sort());
+    } finally {
+      ORG_EXPORT_POLICY.lookupBatch = batch;
+    }
   });
 
   it("leaves out a repository a transfer moved between its marker and its fence, as repo_moved", async () => {

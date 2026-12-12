@@ -115,11 +115,13 @@ export type ExportEffect =
   | "copy"
   | "release"
   | "purge"
+  | "cutoff"
   | "write";
 
-/** Pause points before each effect, for tests. */
+/** Pause points before each effect, and after a cutoff decision, for tests. */
 export const orgExportHooks: {
   beforeEffect?: (effect: ExportEffect, repoId: string | null) => Promise<void>;
+  afterEffect?: (effect: ExportEffect, repoId: string | null) => Promise<void>;
 } = {};
 
 export interface OrgExportHost {
@@ -170,6 +172,7 @@ type RepoPhase =
   | "releasing"
   | "unwinding"
   | "done"
+  | "cut"
   | "assembled"
   | "excluded";
 
@@ -563,6 +566,7 @@ export class OrgExports {
       case "unwinding":
         return this.#finishUnwind(job, ex, repo, state);
       case "done":
+      case "cut":
       case "assembled":
       case "excluded":
         return;
@@ -1125,6 +1129,12 @@ export class OrgExports {
   // The cutoff: repositories deleted since their capture are left out.
 
   async #cutoff(job: Job, ex: ExportRow): Promise<void> {
+    // One batch of decisions a slice, each written once to the directory in the statement that
+    // reads the repository's state (so a deletion is ordered against it) and read back as it was.
+    for (const id of this.#excludedWithObjects(ex.export_id))
+      await this.#deleteWrittenObjects(job, ex.export_id, id);
+    const batch = this.#keptRepos(ex.export_id, "done").slice(0, ORG_EXPORT_POLICY.lookupBatch);
+    if (batch.length === 0) return this.#setPhase(job, "principals");
     if (ex.cutoff_at === null)
       this.#recordUnderClaim(job, "cutoff", () =>
         this.#exec(
@@ -1133,23 +1143,38 @@ export class OrgExports {
           ex.export_id,
         ),
       );
-    const kept = this.#keptRepos(ex.export_id, "done");
-    const active = new Set<string>();
-    const db = this.host.env.DIRECTORY.withSession("first-primary");
-    for (let at = 0; at < kept.length; at += ORG_EXPORT_POLICY.lookupBatch) {
-      const batch = kept.slice(at, at + ORG_EXPORT_POLICY.lookupBatch);
-      const { results } = await db
-        .prepare(
-          `SELECT id FROM repos WHERE id IN (${batch.map(() => "?").join(", ")})
-             AND state = 'active'`,
-        )
-        .bind(...batch)
-        .all<{ id: string }>();
-      for (const r of results) active.add(r.id);
-    }
-    const deleted = kept.filter((id) => !active.has(id));
+    const decided = await this.#effectUnderClaim(job, "cutoff", batch[0] ?? null, async () => {
+      const db = this.host.env.DIRECTORY;
+      const ids = JSON.stringify(batch);
+      const [, read] = await db.batch<{ repo_id: string; kept: number }>([
+        db
+          .prepare(
+            `INSERT INTO export_cutoffs (export_id, repo_id, kept, decided_at)
+             SELECT ?1, j.value, EXISTS (SELECT 1 FROM repos WHERE id = j.value AND state = 'active'),
+               ?3 FROM json_each(?2) j WHERE true
+             ON CONFLICT (export_id, repo_id) DO NOTHING`,
+          )
+          .bind(ex.export_id, ids, this.host.now()),
+        db
+          .prepare(
+            `SELECT repo_id, kept FROM export_cutoffs
+             WHERE export_id = ?1 AND repo_id IN (SELECT value FROM json_each(?2))`,
+          )
+          .bind(ex.export_id, ids),
+      ]);
+      return new Map((read?.results ?? []).map((r) => [r.repo_id, r.kept === 1]));
+    });
+    await orgExportHooks.afterEffect?.("cutoff", batch[0] ?? null);
     this.#recordUnderClaim(job, "cutoff", () => {
-      for (const id of deleted) {
+      for (const id of batch) {
+        if (decided.get(id) === true) {
+          this.#exec(
+            "UPDATE export_repos SET phase = 'cut' WHERE export_id = ? AND repo_id = ?",
+            ex.export_id,
+            id,
+          );
+          continue;
+        }
         this.#exec(
           `UPDATE export_repos SET phase = 'excluded', outcome = 'excluded', reason = 'repo_deleted',
              state = NULL WHERE export_id = ? AND repo_id = ?`,
@@ -1159,9 +1184,6 @@ export class OrgExports {
         this.#dropStaged(ex.export_id, id);
       }
     });
-    for (const id of this.#excludedWithObjects(ex.export_id))
-      await this.#deleteWrittenObjects(job, ex.export_id, id);
-    this.#setPhase(job, "principals");
   }
 
   #keptRepos(exportId: string, phase: RepoPhase): string[] {
@@ -1239,7 +1261,7 @@ export class OrgExports {
   // Assembly: one repository's files a step, validated as they are written.
 
   async #assemble(job: Job, ex: ExportRow): Promise<void> {
-    const [repoId] = this.#keptRepos(ex.export_id, "done");
+    const [repoId] = this.#keptRepos(ex.export_id, "cut");
     if (repoId === undefined) return this.#setPhase(job, "publishing");
     const row = this.#sql
       .exec<RepoRow>(
@@ -1449,6 +1471,7 @@ export class OrgExports {
         this.host.metrics,
       ),
     );
+    await this.#effectUnderClaim(job, "write", null, () => this.#forgetCutoffs(ex.export_id));
     this.#recordUnderClaim(job, "published", () => {
       this.#exec(
         `UPDATE exports SET state = 'published', phase = 'finished', summary = ?, updated_at = ?
@@ -1459,6 +1482,12 @@ export class OrgExports {
       );
       this.#dropExport(ex.export_id, false);
     });
+  }
+
+  async #forgetCutoffs(exportId: string): Promise<void> {
+    await this.host.env.DIRECTORY.prepare("DELETE FROM export_cutoffs WHERE export_id = ?")
+      .bind(exportId)
+      .run();
   }
 
   #dropExport(exportId: string, objects: boolean): void {
@@ -1494,6 +1523,7 @@ export class OrgExports {
       else settle();
     }
     await this.#deleteWrittenObjects(job, exportId, null);
+    await this.#forgetCutoffs(exportId);
     const finish = () => {
       this.#dropExport(exportId, true);
       this.#exec(

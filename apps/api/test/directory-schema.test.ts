@@ -51,6 +51,7 @@ describe("D1 directory schema", () => {
       "email_spend",
       "email_suppressions",
       "email_unsubscribes",
+      "export_cutoffs",
       "grants",
       "handle_reservations",
       "idempotency_keys",
