@@ -21,7 +21,7 @@ const ExportState = z
   );
 
 const OWNERS =
-  "Owners only. The archive holds every repository of the organization, private ones included, and the principals its content names, by id, type and handle. It leaves out the records the platform manages: webhooks and their secrets, CI secrets and variables, tokens, grants, sessions, SSH signing keys, members, collaborators, email addresses, display names, audit logs and internal ids. Repository content is preserved as written: git objects (commit and tag author and committer names and emails among them), issue, pull request, review and comment text, and release assets are exported as they are, so whatever was committed, written or uploaded to a repository is in the archive.";
+  "Owners only. The archive holds every repository of the organization, private ones included, but those it leaves out: one deleted before its cutoff (`repo_deleted`) and one that is no longer the organization's (`repo_moved`), each listed with its reason in the export's `repositories`. It holds the principals its content names, by id, type and handle. It leaves out the records the platform manages: webhooks and their secrets, CI secrets and variables, tokens, grants, sessions, SSH signing keys, members, collaborators, email addresses, display names, audit logs and internal ids. Repository content is preserved as written: git objects (commit and tag author and committer names and emails among them), issue, pull request, review and comment text, and release assets are exported as they are, so whatever was committed, written or uploaded to a repository is in the archive.";
 
 export const ExportStarted = z.object({
   id: ExportId,
@@ -61,7 +61,11 @@ const Totals = z.object({
 
 const PlanEligibility = z.object({
   plan: z.string().describe("A deployment plan the archive was judged for (`free`, `paid`)."),
-  eligible: z.boolean().describe("Whether a deployment of that plan can import the archive."),
+  eligible: z
+    .boolean()
+    .describe(
+      "The exporter's judgment of whether a deployment of that plan could import the archive, against proposed limits that are not yet any importer's; an importer evaluates the archive again and decides for itself.",
+    ),
   repositories_with_reasons: z
     .number()
     .int()
