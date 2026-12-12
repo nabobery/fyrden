@@ -114,6 +114,7 @@ export type ExportEffect =
   | "seal"
   | "copy"
   | "release"
+  | "recheck"
   | "purge"
   | "cutoff"
   | "write";
@@ -520,8 +521,42 @@ export class OrgExports {
     const state: RepoState = repo.state
       ? (JSON.parse(repo.state) as RepoState)
       : { kind: 0, after: null, subjectLinks: 0 };
-    await this.#repoStep(job, ex, repo, state);
+    try {
+      await this.#repoStep(job, ex, repo, state);
+    } catch (error) {
+      if (!(error instanceof ExportRefused || error instanceof UnreadableObjectError)) throw error;
+      const instead = await this.#passingCauseOf(job, repo, state);
+      if (!instead) throw error;
+      await this.#endAttempt(job, ex, repo, state, instead.next, instead.reason);
+    }
     return { done: false as const, cursor: this.#cursor("repos"), progress: true };
+  }
+
+  async #passingCauseOf(
+    job: Job,
+    repo: RepoRow,
+    state: RepoState,
+  ): Promise<{ next: "retry" | "exclude"; reason: string } | null> {
+    const held = repo.phase === "planning" ? "fenced" : repo.phase === "copying" ? "sealed" : null;
+    if (held === null || repo.attempt_id === null) return null;
+    const attemptId = repo.attempt_id;
+    return this.#effectUnderClaim(job, "recheck", repo.repo_id, async () => {
+      const row = await this.host.env.DIRECTORY.withSession("first-primary")
+        .prepare("SELECT owner_id, state FROM repos WHERE id = ?")
+        .bind(repo.repo_id)
+        .first<{ owner_id: string; state: string }>();
+      if (row?.state !== "active") return { next: "exclude", reason: "repo_deleted" };
+      if (row.owner_id !== this.#orgId()) return { next: "retry", reason: "repo_moved" };
+      const stub = this.host.env.REPO.getByName(repo.repo_id);
+      const hold = await stub.exportHold({ exportId: attemptId });
+      if (!hold) return { next: "exclude", reason: "repo_deleted" };
+      if (hold.state !== held) return { next: "retry", reason: "not_fenced" };
+      if (held === "sealed" && !hold.assetsHeld) return { next: "retry", reason: "assets_lapsed" };
+      const leaseId = state.bundleFile ? null : (state.bundle?.pack?.leaseId ?? null);
+      if (held === "sealed" && leaseId !== null && (await stub.renewFetchLease(leaseId)) === null)
+        return { next: "retry", reason: "lease_lapsed" };
+      return null;
+    });
   }
 
   #saveRepo(
@@ -946,10 +981,14 @@ export class OrgExports {
       this.#recordUnderClaim(job, "repo:copying", () =>
         this.#object(ex.export_id, key, repo.repo_id),
       );
-      const file = await this.#effectUnderClaim(job, "copy", repo.repo_id, async () => {
-        if (pack.leaseId !== null && (await stub.renewFetchLease(pack.leaseId)) === null)
-          return null;
-        this.#assertClaim(job);
+      const leased = await this.#effectUnderClaim(
+        job,
+        "renew",
+        repo.repo_id,
+        async () => pack.leaseId === null || (await stub.renewFetchLease(pack.leaseId)) !== null,
+      );
+      if (!leased) return this.#endAttempt(job, ex, repo, state, "retry", "lease_lapsed");
+      const file = await this.#effectUnderClaim(job, "copy", repo.repo_id, () => {
         const header = fromBase64(bundle.headerBytes);
         return putHashed(
           this.host.env.ASSETS,
@@ -959,7 +998,6 @@ export class OrgExports {
           this.host.metrics,
         );
       });
-      if (file === null) return this.#endAttempt(job, ex, repo, state, "retry", "lease_lapsed");
       return this.#saveRepo(job, ex, repo, "copying", { ...state, bundleFile: file });
     }
     const asset = this.#sql
@@ -975,15 +1013,16 @@ export class OrgExports {
     this.#recordUnderClaim(job, "repo:copying", () =>
       this.#object(ex.export_id, key, repo.repo_id),
     );
-    const copied = await this.#effectUnderClaim(job, "copy", repo.repo_id, async () => {
-      const held = await renewRepoExport(
+    const held = await this.#effectUnderClaim(job, "renew", repo.repo_id, () =>
+      renewRepoExport(
         this.host.env,
         repo.repo_id,
         { exportId: repo.attempt_id as string, assetHoldMs: ORG_EXPORT_POLICY.assetHoldMs },
         this.host.metrics,
-      );
-      if (!held.ok) return held.code;
-      this.#assertClaim(job);
+      ),
+    );
+    if (!held.ok) return this.#endAttempt(job, ex, repo, state, "retry", `assets_${held.code}`);
+    const copied = await this.#effectUnderClaim(job, "copy", repo.repo_id, async () => {
       const source = await openStoredObject(
         this.host.env.ASSETS,
         asset.object_key,
@@ -992,8 +1031,6 @@ export class OrgExports {
       );
       return putHashed(this.host.env.ASSETS, key, asset.bytes, source, this.host.metrics);
     });
-    if (typeof copied === "string")
-      return this.#endAttempt(job, ex, repo, state, "retry", `assets_${copied}`);
     this.#recordUnderClaim(job, "repo:copying", () =>
       this.#exec(
         "UPDATE export_assets SET sha256 = ? WHERE export_id = ? AND repo_id = ? AND asset_id = ?",
