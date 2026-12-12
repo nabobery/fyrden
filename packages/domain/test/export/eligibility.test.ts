@@ -1,6 +1,8 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import {
+  EXPORT_PLANS,
+  ExportEligibility,
   type ImportLimits,
   type ImportReason,
   type ImportReasonCode,
@@ -10,6 +12,7 @@ import {
   recordEligibility,
   recordRepoReasons,
 } from "../../src/export/eligibility.js";
+import { MAX_EXPORT_PLANS } from "../../src/export/format.js";
 
 const LIMITS: ImportLimits = {
   plan: "free",
@@ -20,6 +23,8 @@ const LIMITS: ImportLimits = {
   maxValidationKeysPerRepo: 70,
   maxRowsWritten: 50,
 };
+
+const recordedLimits = ({ plan: _, ...limits }: ImportLimits) => limits;
 
 const repo = (id: string, m: Partial<RepoImportMeasures> = {}): RepoImportMeasures => ({
   repo: id,
@@ -225,6 +230,87 @@ describe("recordEligibility", () => {
   });
 });
 
+describe("rows written summed past the safe-integer range", () => {
+  const MAX = Number.MAX_SAFE_INTEGER;
+  const rows = fc.oneof(
+    fc.integer({ min: 0, max: 100 }),
+    fc.integer({ min: 0, max: MAX }),
+    fc.integer({ min: MAX - 1000, max: MAX }),
+    fc.constant(MAX),
+  );
+  const measure = fc.oneof(fc.integer({ min: 0, max: 2000 }), fc.integer({ min: 0, max: MAX }));
+  const repos = fc
+    .array(fc.tuple(measure, measure, measure, measure, measure, rows), { maxLength: 8 })
+    .map((tuples) =>
+      tuples.map(([p, d, e, h, v, w], i) =>
+        repo(`rep_${i}`, {
+          packBytes: p,
+          declaredObjects: d,
+          headerEntries: e,
+          headerBytes: h,
+          validationKeys: v,
+          estimatedRowsWritten: w,
+        }),
+      ),
+    );
+  const limits = fc
+    .oneof(fc.integer({ min: 0, max: 100 }), fc.constant(MAX))
+    .map((maxRowsWritten): ImportLimits => ({ ...LIMITS, maxRowsWritten }));
+  const exactSum = (rs: readonly RepoImportMeasures[]) =>
+    rs.reduce((n, r) => n + BigInt(r.estimatedRowsWritten), 0n);
+
+  it("judges without throwing: refused exactly past the range, else the exact sum", () => {
+    fc.assert(
+      fc.property(repos, limits, (rs, l) => {
+        const sum = exactSum(rs);
+        const verdict = judgeImportEligibility(rs, l);
+        const archive = verdict.eligible ? [] : verdict.reasons.filter((r) => r.repo === null);
+        if (sum > BigInt(MAX))
+          expect(archive).toEqual([
+            {
+              code: "sum_unrepresentable",
+              repo: null,
+              quantity: "estimatedRowsWritten",
+              limit: l.maxRowsWritten,
+            },
+          ]);
+        else if (sum > BigInt(l.maxRowsWritten))
+          expect(archive).toEqual([
+            { code: "rows_written", repo: null, measured: Number(sum), limit: l.maxRowsWritten },
+          ]);
+        else expect(archive).toEqual([]);
+      }),
+    );
+  });
+
+  it("records without throwing: refused exactly past the range, else the exact sum", () => {
+    fc.assert(
+      fc.property(repos, limits, (rs, l) => {
+        const sum = exactSum(rs);
+        const recorded = recordEligibility(rs, l);
+        if (sum > BigInt(MAX)) {
+          expect(recorded).toEqual({
+            ok: false,
+            refusal: {
+              code: "sum_unrepresentable",
+              repo: null,
+              quantity: "estimatedRowsWritten",
+              limit: l.maxRowsWritten,
+            },
+          });
+          return;
+        }
+        if (!recorded.ok) throw new Error("refused a representable sum");
+        expect(recorded.plan.rowsWritten).toEqual({
+          measured: Number(sum),
+          limit: l.maxRowsWritten,
+          over: sum > BigInt(l.maxRowsWritten),
+        });
+      }),
+    );
+  });
+});
+
 describe("recordRepoReasons", () => {
   it("refuses limits that are not non-negative safe integers", () => {
     expect(() =>
@@ -256,5 +342,148 @@ describe("ImportReasonCode", () => {
         limit: 1,
       }),
     ).toBe(true);
+  });
+});
+
+describe("ExportEligibility", () => {
+  const PAID: ImportLimits = { ...LIMITS, plan: "paid", maxPackBytesPerRepo: 5000 };
+
+  it("records the plans the exporter knows, free and paid", () => {
+    expect(EXPORT_PLANS).toEqual(["free", "paid"]);
+  });
+
+  it("refuses limits missing or doubling a plan it must record, or more plans than a manifest holds", () => {
+    const other = (i: number): ImportLimits => ({ ...LIMITS, plan: `other-${i}` });
+    for (const limits of [
+      [],
+      [LIMITS],
+      [PAID],
+      [LIMITS, PAID, LIMITS],
+      [LIMITS, PAID, PAID],
+      [LIMITS, PAID, other(0), other(0)],
+      [LIMITS, PAID, ...Array.from({ length: MAX_EXPORT_PLANS - 1 }, (_, i) => other(i))],
+      [LIMITS, { ...PAID, maxRowsWritten: -1 }],
+      [LIMITS, { ...PAID, plan: "" }],
+    ])
+      expect(() => new ExportEligibility(limits), JSON.stringify(limits)).toThrow(RangeError);
+    const most = [
+      PAID,
+      LIMITS,
+      ...Array.from({ length: MAX_EXPORT_PLANS - 2 }, (_, i) => other(i)),
+    ];
+    expect(() => new ExportEligibility(most)).not.toThrow();
+  });
+
+  it("gives each repository's reasons per plan, in the order the limits were given", () => {
+    const e = new ExportEligibility([PAID, LIMITS]);
+    expect(e.entry(repo("rep_a", { packBytes: 2000, estimatedRowsWritten: 30 }))).toEqual([
+      { plan: "paid", reasons: [] },
+      { plan: "free", reasons: [{ code: "pack_bytes", measured: 2000, limit: 1000 }] },
+    ]);
+    expect(e.entry(repo("rep_b", { estimatedRowsWritten: 30 }))).toEqual([
+      { plan: "paid", reasons: [] },
+      { plan: "free", reasons: [] },
+    ]);
+    expect(e.finish()).toEqual({
+      ok: true,
+      eligibility: [
+        {
+          plan: "paid",
+          limits: recordedLimits(PAID),
+          eligible: false,
+          reposWithReasons: 0,
+          rowsWritten: { measured: 60, limit: 50, over: true },
+        },
+        {
+          plan: "free",
+          limits: recordedLimits(LIMITS),
+          eligible: false,
+          reposWithReasons: 1,
+          rowsWritten: { measured: 60, limit: 50, over: true },
+        },
+      ],
+    });
+  });
+
+  it("refuses a measure that is not a non-negative safe integer, counting nothing of it", () => {
+    const e = new ExportEligibility([LIMITS, PAID]);
+    for (const bad of [-1, 0.5, Number.NaN, Number.MAX_SAFE_INTEGER + 1])
+      for (const m of [{ estimatedRowsWritten: bad }, { packBytes: bad }])
+        expect(() => e.entry(repo("rep_a", m)), JSON.stringify(m)).toThrow(RangeError);
+    e.entry(repo("rep_b", { estimatedRowsWritten: 7 }));
+    const finished = e.finish();
+    expect(finished.ok && finished.eligibility.map((p) => p.rowsWritten.measured)).toEqual([7, 7]);
+    expect(finished.ok && finished.eligibility.map((p) => p.reposWithReasons)).toEqual([0, 0]);
+  });
+
+  it("refuses for every plan, without throwing, rows that sum past the safe-integer range", () => {
+    const e = new ExportEligibility([LIMITS, { ...PAID, maxRowsWritten: 70 }]);
+    e.entry(repo("rep_a", { estimatedRowsWritten: Number.MAX_SAFE_INTEGER }));
+    e.entry(repo("rep_b", { estimatedRowsWritten: 1 }));
+    const refusal = { code: "sum_unrepresentable", repo: null, quantity: "estimatedRowsWritten" };
+    expect(e.finish()).toEqual({
+      ok: false,
+      refusals: [
+        { ...refusal, limit: 50 },
+        { ...refusal, limit: 70 },
+      ],
+    });
+  });
+
+  it("records, one repository at a time, what recordEligibility records of all of them", () => {
+    const quantity = fc.oneof(
+      fc.integer({ min: 0, max: 2000 }),
+      fc.integer({ min: 0, max: Number.MAX_SAFE_INTEGER }),
+      fc.integer({ min: Number.MAX_SAFE_INTEGER - 1000, max: Number.MAX_SAFE_INTEGER }),
+    );
+    const limits = (plan: string) =>
+      fc.tuple(quantity, quantity, quantity, quantity, quantity, quantity).map(
+        ([p, d, e, h, v, w]): ImportLimits => ({
+          plan,
+          maxPackBytesPerRepo: p,
+          maxDeclaredObjectsPerRepo: d,
+          maxHeaderEntriesPerRepo: e,
+          maxHeaderBytesPerRepo: h,
+          maxValidationKeysPerRepo: v,
+          maxRowsWritten: w,
+        }),
+      );
+    const plans = fc
+      .tuple(limits("free"), limits("paid"), fc.option(limits("business"), { nil: undefined }))
+      .chain(([free, paid, business]) => {
+        const all = business ? [free, paid, business] : [free, paid];
+        return fc.shuffledSubarray(all, { minLength: all.length });
+      });
+    const repos = fc
+      .array(fc.tuple(quantity, quantity, quantity, quantity, quantity, quantity), {
+        maxLength: 6,
+      })
+      .map((rows) =>
+        rows.map(([p, d, e, h, v, w], i) =>
+          repo(`rep_${i}`, {
+            packBytes: p,
+            declaredObjects: d,
+            headerEntries: e,
+            headerBytes: h,
+            validationKeys: v,
+            estimatedRowsWritten: w,
+          }),
+        ),
+      );
+    fc.assert(
+      fc.property(plans, repos, (ls, rs) => {
+        const e = new ExportEligibility(ls);
+        rs.forEach((r) => {
+          expect(e.entry(r)).toEqual(
+            ls.map((l) => ({ plan: l.plan, reasons: recordRepoReasons(r, l) })),
+          );
+        });
+        const finished = e.finish();
+        const each = ls.map((l) => recordEligibility(rs, l));
+        if (finished.ok)
+          expect(finished.eligibility).toEqual(each.map((r) => (r.ok ? r.plan : undefined)));
+        else expect(finished.refusals).toEqual(each.map((r) => (r.ok ? undefined : r.refusal)));
+      }),
+    );
   });
 });
