@@ -608,6 +608,52 @@ describe("an organization's export", () => {
     expect(hold?.releasedAt).toEqual(expect.any(Number));
   });
 
+  it("begins again when its asset hold lapsed before an asset's object could be read", async () => {
+    const s = await seed();
+    const exportId = await start(s.stub, s.owner);
+    const [objectId] = (await objectIds(s.rich.stub)).assets;
+    const key = `release-assets/${s.rich.id}/${objectId}`;
+    at("copy", s.rich.id, async () => {
+      // The bundle's copy; the asset's comes next, after its hold's renewal.
+      at("copy", s.rich.id, async () => {
+        const kept = await text(key);
+        await env.ASSETS.delete(key);
+        vi.setSystemTime(Date.now() + ORG_EXPORT_POLICY.assetHoldMs + 1);
+        at("begin", s.rich.id, async () => {
+          await env.ASSETS.put(key, kept);
+        });
+      });
+    });
+    const status = await drive(s.stub, exportId);
+    expect(status.state).toBe("published");
+    expect(status.repos.find((r) => r.repoId === s.rich.id)).toMatchObject({
+      outcome: "kept",
+      reason: "assets_lapsed",
+    });
+    await readArchive(status.prefix as string);
+  });
+
+  it("leaves out a repository deleted while an asset's object was being read", async () => {
+    const s = await seed();
+    const exportId = await start(s.stub, s.owner);
+    const [objectId] = (await objectIds(s.rich.stub)).assets;
+    at("copy", s.rich.id, async () => {
+      at("copy", s.rich.id, async () => {
+        await deleteRepo(s, s.rich);
+        await env.ASSETS.delete(`release-assets/${s.rich.id}/${objectId}`);
+      });
+    });
+    const status = await drive(s.stub, exportId);
+    expect(status.state).toBe("published");
+    expect(status.repos.find((r) => r.repoId === s.rich.id)).toMatchObject({
+      outcome: "excluded",
+      reason: "repo_deleted",
+    });
+    const { entries } = await readArchive(status.prefix as string);
+    expect(entries.map((e) => e.sourceRepoId)).toEqual([s.plain.id]);
+    expect(await keysUnder(`${status.prefix}repos/${s.rich.id}/`)).toEqual([]);
+  });
+
   it("is refused when a pull request's current head is not a commit", async () => {
     const s = await seed();
     await runInDurableObject(s.rich.stub, (_, state) => {
