@@ -451,6 +451,34 @@ describe("an organization's export", () => {
     expect(staged).toEqual([0, 0, 0]);
   });
 
+  it("catalogs its repositories a page a slice in staged chunks, and writes repos.jsonl from them", async () => {
+    const s = await seed();
+    const exportId = await start(s.stub, s.owner);
+    const chunks = await withPolicy("catalogBatch", 1, () =>
+      runInDurableObject(s.stub, async (i: OrgDO, state) => {
+        let staged = -1;
+        orgExportHooks.beforeEffect = async (effect, repo) => {
+          if (effect !== "write" || repo !== null || staged >= 0) return;
+          staged = state.storage.sql
+            .exec<{ n: number }>(
+              `SELECT count(*) AS n FROM export_chunks
+               WHERE export_id = ? AND repo_id = '' AND file = 'repos'`,
+              exportId,
+            )
+            .one().n;
+        };
+        await driveIn(i, exportId);
+        return staged;
+      }),
+    );
+    // Two repositories, one a slice: each slice's line staged in a chunk of its own.
+    expect(chunks).toBe(2);
+    const status = await statusOf(s.stub, exportId);
+    expect(status.state).toBe("published");
+    const { manifest } = await readArchive(status.prefix as string);
+    expect(manifest.repos.count).toBe(2);
+  });
+
   it("bundles a published release's annotated tag after its ref moved", async () => {
     const s = await seed();
     await moveRef(s.rich.stub, "refs/tags/v1", fx.tag, fx.c1);

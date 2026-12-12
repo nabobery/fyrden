@@ -251,6 +251,7 @@ CREATE TABLE exports (
         cutoff_at INTEGER,
         verified_after TEXT,
         swept_after TEXT,
+        catalog TEXT,
         summary TEXT,
         error TEXT,
         created_at INTEGER NOT NULL,
