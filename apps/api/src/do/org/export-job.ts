@@ -283,6 +283,10 @@ interface RepoState {
   subjectLinks: number;
   bundle?: StoredBundle;
   bundleFile?: { bytes: number; sha256: string };
+  /** The last of the repository's copied objects checked before its release. */
+  checkedAfter?: string;
+  /** Times the repository's copies were made again because a stale put overwrote one. */
+  recopies?: number;
   /** Why an unwinding repository unwinds, and what follows. */
   unwind?: { next: "retry" | "exclude"; reason: string; retryAt?: number };
   /** The validated entry (eligibility recorded at publication). */
@@ -1166,7 +1170,7 @@ export class OrgExports {
         repo.repo_id,
       )
       .toArray()[0];
-    if (!asset) return this.#saveRepo(job, ex, repo, "releasing", state);
+    if (!asset) return this.#checkCopies(job, ex, repo, state);
     const key = this.#key(ex.export_id, exportPaths.asset(repo.repo_id, asset.asset_id));
     let writer: ObjectWriter | undefined;
     this.#recordUnderClaim(job, "repo:copying", () => {
@@ -1207,6 +1211,64 @@ export class OrgExports {
         asset.asset_id,
       );
     });
+  }
+
+  async #checkCopies(job: Job, ex: ExportRow, repo: RepoRow, state: RepoState): Promise<void> {
+    const objects = this.#recordedObjects(
+      `export_id = ? AND repo_id = ? AND object_key > ?`,
+      ex.export_id,
+      repo.repo_id,
+      state.checkedAfter ?? "",
+    );
+    const last = objects.at(-1)?.key;
+    if (last === undefined) {
+      const { checkedAfter: _, ...checked } = state;
+      return this.#saveRepo(job, ex, repo, "releasing", checked);
+    }
+    const overwritten = await this.#effectUnderClaim(job, "verify", repo.repo_id, () =>
+      this.#overwritten(objects),
+    );
+    if (overwritten.size === 0)
+      return this.#saveRepo(job, ex, repo, "copying", { ...state, checkedAfter: last });
+    const recopies = (state.recopies ?? 0) + 1;
+    if (recopies > ORG_EXPORT_POLICY.rewrites)
+      return this.#endAttempt(job, ex, repo, state, "retry", "copies_overwritten");
+    const bundleKey = this.#key(ex.export_id, exportPaths.bundle(repo.repo_id));
+    const { checkedAfter: _, bundleFile, ...unchecked } = state;
+    const again: RepoState = { ...unchecked, recopies };
+    if (bundleFile && !overwritten.has(bundleKey)) again.bundleFile = bundleFile;
+    const assetIds = this.#sql
+      .exec<{ asset_id: number }>(
+        "SELECT asset_id FROM export_assets WHERE export_id = ? AND repo_id = ?",
+        ex.export_id,
+        repo.repo_id,
+      )
+      .toArray()
+      .map((a) => a.asset_id)
+      .filter((id) =>
+        overwritten.has(this.#key(ex.export_id, exportPaths.asset(repo.repo_id, id))),
+      );
+    this.#saveRepo(job, ex, repo, "copying", again, () =>
+      this.#exec(
+        `UPDATE export_assets SET sha256 = NULL WHERE export_id = ? AND repo_id = ?
+           AND asset_id IN (SELECT value FROM json_each(?))`,
+        ex.export_id,
+        repo.repo_id,
+        JSON.stringify(assetIds),
+      ),
+    );
+  }
+
+  #recordedObjects(where: string, ...bindings: unknown[]): RecordedObject[] {
+    return this.#sql
+      .exec<{ object_key: string; token: string | null; bytes: number | null; md5: string | null }>(
+        `SELECT object_key, token, bytes, md5 FROM export_objects WHERE ${where}
+         ORDER BY object_key LIMIT ?`,
+        ...bindings,
+        ORG_EXPORT_POLICY.verifyBatch,
+      )
+      .toArray()
+      .map((o) => ({ key: o.object_key, token: o.token ?? "", bytes: o.bytes, md5: o.md5 }));
   }
 
   #object(job: Job, exportId: string, key: string, repoId: string, attempt: string): ObjectWriter {
@@ -1686,17 +1748,12 @@ export class OrgExports {
   // Verification: every kept repository's objects, read back before anything is published.
 
   async #verify(job: Job, ex: ExportRow): Promise<void> {
-    const objects = this.#sql
-      .exec<{ object_key: string; token: string | null; bytes: number | null; md5: string | null }>(
-        `SELECT o.object_key, o.token, o.bytes, o.md5 FROM export_objects o JOIN export_repos r
-           ON r.export_id = o.export_id AND r.repo_id = o.repo_id
-         WHERE o.export_id = ? AND r.outcome = 'kept' AND o.verified = 0
-         ORDER BY o.object_key LIMIT ?`,
-        ex.export_id,
-        ORG_EXPORT_POLICY.verifyBatch,
-      )
-      .toArray()
-      .map((o) => ({ key: o.object_key, token: o.token ?? "", bytes: o.bytes, md5: o.md5 }));
+    const objects = this.#recordedObjects(
+      `export_id = ? AND verified = 0 AND repo_id IN
+         (SELECT repo_id FROM export_repos WHERE export_id = ? AND outcome = 'kept')`,
+      ex.export_id,
+      ex.export_id,
+    );
     if (objects.length === 0) return this.#setPhase(job, "publishing");
     const overwritten = await this.#effectUnderClaim(job, "verify", null, () =>
       this.#overwritten(objects),

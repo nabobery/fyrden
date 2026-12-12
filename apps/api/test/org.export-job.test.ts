@@ -1236,39 +1236,82 @@ describe("an organization's export", () => {
     await readArchive(status.prefix as string);
   });
 
-  it("refuses to publish a bundle a stale put overwrote after its copy was recorded", async () => {
+  const stalePut = async (key: string) => {
+    const copied = await text(key);
+    const stale = copied.slice();
+    stale[stale.length - 1] = (stale.at(-1) ?? 0) ^ 0xff;
+    await env.ASSETS.put(key, stale, { customMetadata: { attempt: "stale", token: "stale" } });
+  };
+
+  for (const verifyBatch of [ORG_EXPORT_POLICY.verifyBatch, 3])
+    it(`refuses to publish a bundle a stale put overwrote after its release, checking ${verifyBatch} objects a slice`, async () => {
+      const s = await seed();
+      const exportId = await start(s.stub, s.owner);
+      const prefix = `org-exports/${s.org.id}/${exportId}/`;
+      let staled = false;
+      let manifests = 0;
+      orgExportHooks.beforeEffect = async (effect) => {
+        if (await env.ASSETS.head(`${prefix}manifest.json`)) manifests++;
+        if (effect !== "cutoff" || staled) return;
+        staled = true;
+        await stalePut(`${prefix}${exportPaths.bundle(s.rich.id)}`);
+      };
+      const status = await withPolicy("verifyBatch", verifyBatch, () => drive(s.stub, exportId));
+      expect(staled).toBe(true);
+      expect(manifests).toBe(0);
+      expect(status.state).toBe("failed");
+      expect(status.error).toContain("overwritten");
+      expect(await keysUnder(prefix)).toEqual([]);
+    });
+
+  it("publishes every object checked a few a slice", async () => {
     const s = await seed();
     const exportId = await start(s.stub, s.owner);
-    const prefix = `org-exports/${s.org.id}/${exportId}/`;
-    const key = `${prefix}${exportPaths.bundle(s.rich.id)}`;
-    let written: number | undefined;
-    at("cutoff", null, async () => {
-      const copied = await text(key);
-      written = copied.length;
-      const stale = copied.slice();
-      stale[stale.length - 1] = (stale.at(-1) ?? 0) ^ 0xff;
-      await env.ASSETS.put(key, stale, { customMetadata: { attempt: "stale", token: "stale" } });
-    });
-    let manifests = 0;
-    orgExportHooks.afterEffect = async () => {
-      if (await env.ASSETS.head(`${prefix}manifest.json`)) manifests++;
-    };
+    const status = await withPolicy("verifyBatch", 3, () => drive(s.stub, exportId));
+    expect(status.state).toBe("published");
+    await readArchive(status.prefix as string);
+  });
+
+  it("copies a bundle again when a stale put overwrote it before its release", async () => {
+    const s = await seed();
+    const exportId = await start(s.stub, s.owner);
+    const key = `org-exports/${s.org.id}/${exportId}/${exportPaths.bundle(s.rich.id)}`;
+    at("verify", s.rich.id, () => stalePut(key));
     const status = await drive(s.stub, exportId);
-    expect(written).toBeGreaterThan(0);
+    expect(status.state).toBe("published");
+    expect(status.repos.find((r) => r.repoId === s.rich.id)?.reason ?? null).toBeNull();
+    await readArchive(status.prefix as string);
+  });
+
+  it("begins a repository again once stale puts overwrote its copies more times than it copies them", async () => {
+    const s = await seed();
+    const exportId = await start(s.stub, s.owner);
+    const key = `org-exports/${s.org.id}/${exportId}/${exportPaths.bundle(s.rich.id)}`;
+    let staled = 0;
+    orgExportHooks.beforeEffect = async (effect, repo) => {
+      if (effect !== "verify" || repo !== s.rich.id || !(await env.ASSETS.head(key))) return;
+      staled++;
+      await stalePut(key);
+    };
+    const status = await withPolicy("maxRepoAttempts", 1, () => drive(s.stub, exportId));
+    expect(staled).toBe(ORG_EXPORT_POLICY.rewrites + 1);
     expect(status.state).toBe("failed");
-    expect(status.error).toContain("overwritten");
-    expect(manifests).toBe(0);
-    expect(await keysUnder(prefix)).toEqual([]);
+    expect(status.repos.find((r) => r.repoId === s.rich.id)?.reason).toBe("copies_overwritten");
   });
 
   it("writes a repository's file again when a stale put overwrote it during assembly", async () => {
     const s = await seed();
     const exportId = await start(s.stub, s.owner);
     const key = `org-exports/${s.org.id}/${exportId}/${exportPaths.entities(s.rich.id, "pulls")}`;
-    at("verify", s.rich.id, async () => {
+    let staled = false;
+    orgExportHooks.beforeEffect = async (effect, repo) => {
+      if (staled || effect !== "verify" || repo !== s.rich.id) return;
+      if (!(await env.ASSETS.head(key))) return;
+      staled = true;
       await env.ASSETS.put(key, "{}\n", { customMetadata: { attempt: "stale", token: "stale" } });
-    });
+    };
     const status = await drive(s.stub, exportId);
+    expect(staled).toBe(true);
     expect(status.state).toBe("published");
     await readArchive(status.prefix as string);
   });
@@ -1296,19 +1339,17 @@ describe("an organization's export", () => {
     let publishing = false;
     let manifests = 0;
     orgExportHooks.beforeEffect = async (effect, repo) => {
+      if (await env.ASSETS.head(`${prefix}manifest.json`)) manifests++;
       if (effect === "write" && repo === null) publishing = true;
       if (effect !== "verify" || !publishing) return;
       await env.ASSETS.put(`${prefix}${exportPaths.principals}`, "{}\n", {
         customMetadata: { attempt: "stale", token: "stale" },
       });
     };
-    orgExportHooks.afterEffect = async () => {
-      if (await env.ASSETS.head(`${prefix}manifest.json`)) manifests++;
-    };
     const status = await drive(s.stub, exportId);
+    expect(manifests).toBe(0);
     expect(status.state).toBe("failed");
     expect(status.error).toContain("overwritten");
-    expect(manifests).toBe(0);
   });
 
   it("fails once a repository's attempts are spent", async () => {
