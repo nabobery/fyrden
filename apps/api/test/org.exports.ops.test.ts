@@ -358,6 +358,24 @@ describe("downloading an organization's export", () => {
     expect(unchanged.status).toBe(304);
   });
 
+  it("asks that no proxy transform a download, whole, ranged, unchanged or by HEAD", async () => {
+    const p = await published();
+    const url = `${p.status.archive_url}manifest.json`;
+    const etag = (await get(url, p.owner.token)).headers.get("ETag") as string;
+    const answers = [
+      await get(url, p.owner.token),
+      await get(url, p.owner.token, { Range: "bytes=0-9" }),
+      await get(url, p.owner.token, { "If-None-Match": etag }),
+      await get(url, p.owner.token, {}, "HEAD"),
+    ];
+    expect(answers.map((res) => [res.status, res.headers.get("Cache-Control")])).toEqual([
+      [200, "private, no-store, no-transform"],
+      [206, "private, no-store, no-transform"],
+      [304, "private, no-store, no-transform"],
+      [200, "private, no-store, no-transform"],
+    ]);
+  });
+
   it("sends a whole file through a stream fixed at its recorded length", async () => {
     const p = await published();
     const fixed = vi.spyOn(
