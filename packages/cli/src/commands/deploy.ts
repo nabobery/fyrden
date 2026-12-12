@@ -242,6 +242,14 @@ const CI_SINCE_MAX_LEAD_MS = 5 * 60_000;
  */
 export async function deploy(deps: DeployDeps): Promise<DeployResult> {
   const { log } = deps;
+  if (
+    deps.presetBootstrapSecret !== undefined &&
+    Buffer.byteLength(deps.presetBootstrapSecret, "utf8") < 32
+  ) {
+    throw new Error(
+      "FYRDEN_BOOTSTRAP_SECRET must be randomly generated and contain at least 32 UTF-8 bytes.",
+    );
+  }
   const ci = ciVariables(deps);
   const apiDir = join(deps.repoRoot, "apps", "api");
   const webDir = join(deps.repoRoot, "apps", "web");
