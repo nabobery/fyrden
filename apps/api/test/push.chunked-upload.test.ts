@@ -18,6 +18,7 @@ import { CHUNKED_TUNING_DEFAULTS } from "../src/git/chunked/tuning.js";
 import { beginRepoExport, releaseRepoExport } from "../src/repos/exports.js";
 import { agentFor, delegate, exchange } from "./helpers/agents.js";
 import { handleOf, type Who } from "./helpers/api.js";
+import { repoOwnerId } from "./helpers/d1.js";
 import { basic, ORIGIN } from "./helpers/git-http.js";
 import { fromHex } from "./helpers/git-oracle.js";
 import { principalWithToken, scopedToken } from "./helpers/principals.js";
@@ -1041,6 +1042,7 @@ describe("chunked upload", () => {
     const fence = async (target: PushTarget) => {
       const exportId = uniqueId("exp");
       const begun = await beginRepoExport(env, target.repo.id, {
+        ownerId: await repoOwnerId(target.repo.id),
         exportId,
         fenceMs: 60_000,
         assetHoldMs: 60_000,

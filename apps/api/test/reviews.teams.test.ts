@@ -25,6 +25,7 @@ import { beginRepoExport, releaseRepoExport } from "../src/repos/exports.js";
 import { entityBody } from "../src/webhooks/events.js";
 import { agentFor } from "./helpers/agents.js";
 import { api, user, type Who } from "./helpers/api.js";
+import { repoOwnerId } from "./helpers/d1.js";
 import { scopedToken } from "./helpers/principals.js";
 import { type PushTarget, postPush } from "./helpers/push.js";
 import { pushBody, ZERO } from "./helpers/push-fixtures.js";
@@ -796,6 +797,7 @@ describe("team review requests, when things go wrong", () => {
     proto.teamsPresent = async function (this: OrgDO, ...args: Parameters<OrgDO["teamsPresent"]>) {
       proto.teamsPresent = present;
       const begun = await beginRepoExport(env, repoId, {
+        ownerId: await repoOwnerId(repoId),
         exportId,
         fenceMs: 60_000,
         assetHoldMs: 60_000,

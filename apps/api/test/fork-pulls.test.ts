@@ -51,6 +51,7 @@ import {
 } from "../src/network/view-cap.js";
 import { beginRepoExport, releaseRepoExport } from "../src/repos/exports.js";
 import { api, json, user, type Who } from "./helpers/api.js";
+import { repoOwnerId } from "./helpers/d1.js";
 import { DAY } from "./helpers/gc.js";
 import { packStates, runJob } from "./helpers/maintenance.js";
 import { advanceNetwork, runNetworkJob, testLog } from "./helpers/network.js";
@@ -2565,6 +2566,7 @@ describe("a head branch in a fork, written from the base", () => {
         beforeFinish: async () => {
           r.headWriteHooks = {};
           const begun = await beginRepoExport(env, baseId, {
+            ownerId: await repoOwnerId(baseId),
             exportId,
             fenceMs: 60_000,
             assetHoldMs: 60_000,

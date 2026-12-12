@@ -21,7 +21,7 @@ import { FREE_INTERNAL_CALLS } from "../src/invocation-calls.js";
 import { beginRepoExport, releaseRepoExport } from "../src/repos/exports.js";
 import { agentFor } from "./helpers/agents.js";
 import { api, json, user, type Who } from "./helpers/api.js";
-import { countingD1 } from "./helpers/d1.js";
+import { countingD1, repoOwnerId } from "./helpers/d1.js";
 import { scopedToken } from "./helpers/principals.js";
 import { type PushTarget, postPush } from "./helpers/push.js";
 import { pushBody, ZERO } from "./helpers/push-fixtures.js";
@@ -1063,6 +1063,7 @@ describe("what a request job is fenced by", () => {
         beforeApply: async () => {
           r.codeOwnerRequestHooks = {};
           const begun = await beginRepoExport(env, repo.id, {
+            ownerId: await repoOwnerId(repo.id),
             exportId,
             fenceMs: 60_000,
             assetHoldMs: 60_000,
