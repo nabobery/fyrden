@@ -187,12 +187,19 @@ export async function beginRepoExport(
  * refusal of it ends the fence and clears the marker; the asset hold comes
  * last. A refused asset hold may so leave the fence extended, alike in the
  * directory and the object. The marker is cleared once the export no
- * longer fences.
+ * longer fences. `beforeMutation`, when given, is called right before
+ * each extension: a throw stops the renewal there and is passed on (a
+ * caller that no longer owns its work).
  */
 export async function renewRepoExport(
   env: Env,
   repoId: string,
-  input: { readonly exportId: string; readonly fenceMs?: number; readonly assetHoldMs?: number },
+  input: {
+    readonly exportId: string;
+    readonly fenceMs?: number;
+    readonly assetHoldMs?: number;
+    readonly beforeMutation?: () => void;
+  },
   metrics?: Metrics,
 ): Promise<RenewExportAnswer> {
   if (
@@ -218,6 +225,7 @@ export async function renewRepoExport(
               hold.createdAt + EXPORT_HOLD_POLICY.fenceLifetimeMs,
             ),
           );
+    input.beforeMutation?.();
     metrics?.count("d1.query", { db: "directory", op: "repo_export_renew" });
     const marked = await env.DIRECTORY.prepare(
       `UPDATE repos SET export_fenced_until = max(export_fenced_until, coalesce(?4, 0))
@@ -232,6 +240,7 @@ export async function renewRepoExport(
       refused = hold.state === "fenced" ? "lapsed" : renewalRefusal(hold, input);
     } else if (fencedUntil !== undefined) {
       await exportHooks.afterExtend?.();
+      input.beforeMutation?.();
       metrics?.count("do.request", { class: "RepoDO", method: "renewExport" });
       const renewed = await stub.renewExport({ exportId: input.exportId, fencedUntil });
       if (!renewed.ok || input.assetHoldMs === undefined) {
@@ -244,6 +253,7 @@ export async function renewRepoExport(
     await settled(env, repoId, hold, metrics);
     return { ok: false, code: refused, hold };
   }
+  input.beforeMutation?.();
   metrics?.count("do.request", { class: "RepoDO", method: "renewExport" });
   const renewed = await stub.renewExport({
     exportId: input.exportId,
@@ -258,18 +268,22 @@ export async function renewRepoExport(
  * lands until the object's seal, then seals the object (see
  * `RepoDO.sealExport`), then clears the marker. Refused as `lapsed`, with
  * nothing sealed, once a directory change took the marker's lapse.
+ * `options.beforeMutation` is called right before the pin and the seal, as
+ * in `renewRepoExport`.
  */
 export async function sealRepoExport(
   env: Env,
   repoId: string,
   exportId: string,
   metrics?: Metrics,
+  options: { readonly beforeMutation?: () => void } = {},
 ): Promise<SealExportAnswer> {
   const stub = env.REPO.getByName(repoId);
   metrics?.count("do.request", { class: "RepoDO", method: "exportHold" });
   const hold = await stub.exportHold({ exportId });
   if (!hold) return { ok: false, code: "not_found" };
   if (hold.state === "fenced") {
+    options.beforeMutation?.();
     metrics?.count("d1.query", { db: "directory", op: "repo_export_pin" });
     const pinned = await env.DIRECTORY.prepare(
       `UPDATE repos SET export_fenced_until = max(export_fenced_until, ?4)
@@ -280,6 +294,7 @@ export async function sealRepoExport(
     if (!pinned) return { ok: false, code: "lapsed", hold };
     await exportHooks.afterPin?.();
   }
+  options.beforeMutation?.();
   metrics?.count("do.request", { class: "RepoDO", method: "sealExport" });
   const sealed = await stub.sealExport({ exportId });
   if ("hold" in sealed) await settled(env, repoId, sealed.hold, metrics);
@@ -290,13 +305,15 @@ export async function sealRepoExport(
  * Releases export `exportId` (see `RepoDO.releaseExport`), then clears its
  * marker. A begin stopped after its marker is unwound: the object keeps the
  * export cancelled under that marker's token first, so the begin cannot
- * raise its fence after.
+ * raise its fence after. `options.beforeMutation` is called right before
+ * the release, as in `renewRepoExport`.
  */
 export async function releaseRepoExport(
   env: Env,
   repoId: string,
   exportId: string,
   metrics?: Metrics,
+  options: { readonly beforeMutation?: () => void } = {},
 ): Promise<ReleaseExportAnswer> {
   if (!validExportId(exportId)) return { ok: false, code: "not_found" };
   metrics?.count("d1.query", { db: "directory", op: "repo_export_marker" });
@@ -305,6 +322,7 @@ export async function releaseRepoExport(
   )
     .bind(repoId, exportId)
     .first<{ export_token: string }>();
+  options.beforeMutation?.();
   metrics?.count("do.request", { class: "RepoDO", method: "releaseExport" });
   const released = await env.REPO.getByName(repoId).releaseExport({
     exportId,

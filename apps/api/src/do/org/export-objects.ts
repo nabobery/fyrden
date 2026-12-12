@@ -191,20 +191,26 @@ async function* bodyChunks(body: ReadableStream<Uint8Array>): AsyncGenerator<Uin
   }
 }
 
+/** An opened object's bytes, and `cancel` for one that will not be read. */
+export interface StoredObjectSource {
+  readonly chunks: AsyncIterable<Uint8Array>;
+  cancel(): Promise<void>;
+}
+
 /** A stored object's bytes, opened before any is written; `UnreadableObjectError` when it is gone. */
 export async function openStoredObject(
   bucket: R2Bucket,
   key: string,
   bytes: number,
   metrics: Metrics,
-): Promise<AsyncIterable<Uint8Array>> {
+): Promise<StoredObjectSource> {
   metrics.count("r2.class_b", { bucket: ASSETS_BUCKET, op: "get_export_source" });
   const object = await bucket.get(key);
   if (!object || object.size !== bytes) {
     await object?.body.cancel();
     throw new UnreadableObjectError(`a release asset's object is ${object ? "altered" : "gone"}`);
   }
-  return bodyChunks(object.body);
+  return { chunks: bodyChunks(object.body), cancel: () => object.body.cancel() };
 }
 
 async function* storedRange(
