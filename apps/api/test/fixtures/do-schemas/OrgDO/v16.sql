@@ -270,6 +270,11 @@ CREATE TABLE export_repos (
         reason TEXT,
         PRIMARY KEY (export_id, repo_id)
       ) STRICT;
+CREATE INDEX export_repos_due ON export_repos (export_id, run_after, repo_id)
+        WHERE phase NOT IN ('done', 'excluded');
+CREATE INDEX export_repos_phase ON export_repos (export_id, phase, repo_id);
+CREATE INDEX export_repos_staged ON export_repos (export_id, repo_id)
+        WHERE state IS NOT NULL;
 CREATE TABLE export_chunks (
         export_id TEXT NOT NULL,
         repo_id TEXT NOT NULL,
@@ -289,6 +294,8 @@ CREATE TABLE export_assets (
         sha256 TEXT,
         PRIMARY KEY (export_id, repo_id, asset_id)
       ) STRICT;
+CREATE INDEX export_assets_pending ON export_assets (export_id, repo_id, asset_id)
+        WHERE sha256 IS NULL;
 CREATE TABLE export_actors (
         export_id TEXT NOT NULL,
         actor_id TEXT NOT NULL,

@@ -1303,17 +1303,14 @@ export class OrgExports {
     const { checkedAfter: _, bundleFile, ...unchecked } = state;
     const again: RepoState = { ...unchecked, recopies };
     if (bundleFile && !overwritten.has(bundleKey)) again.bundleFile = bundleFile;
-    const assetIds = this.#sql
-      .exec<{ asset_id: number }>(
-        "SELECT asset_id FROM export_assets WHERE export_id = ? AND repo_id = ?",
-        ex.export_id,
-        repo.repo_id,
-      )
-      .toArray()
-      .map((a) => a.asset_id)
-      .filter((id) =>
-        overwritten.has(this.#key(ex.export_id, exportPaths.asset(repo.repo_id, id))),
-      );
+    const assetIds = [...overwritten].flatMap((key) => {
+      const id = Number(/\/(\d+)$/.exec(key)?.[1]);
+      return Number.isSafeInteger(id) &&
+        id >= 1 &&
+        key === this.#key(ex.export_id, exportPaths.asset(repo.repo_id, id))
+        ? [id]
+        : [];
+    });
     this.#saveRepo(job, ex, repo, "copying", again, () =>
       this.#exec(
         `UPDATE export_assets SET sha256 = NULL WHERE export_id = ? AND repo_id = ?
@@ -2048,7 +2045,7 @@ export class OrgExports {
       .exec<RepoRow>(
         `SELECT repo_id, phase, attempt, attempt_id, run_after, state FROM export_repos
          WHERE export_id = ? AND attempt_id IS NOT NULL
-           AND phase IN (${HOLDING.map(() => "?").join(", ")}) ORDER BY repo_id LIMIT ?`,
+           AND phase IN (${HOLDING.map(() => "?").join(", ")}) LIMIT ?`,
         exportId,
         ...HOLDING,
         ORG_EXPORT_POLICY.releaseBatch,
