@@ -66,8 +66,11 @@ import {
  * drops the repositories deleted since, `principals.jsonl` is read from the
  * directory, each repository's files are written and validated again, every
  * object is checked to hold what its put wrote (its writer's token, length
- * and MD5, read back with a HEAD), and `repos.jsonl` and finally
- * `manifest.json` publish the archive. Assignees
+ * and MD5, read back with a HEAD), the repositories' entries are cataloged
+ * a page a slice, and `repos.jsonl` and finally `manifest.json` publish
+ * the archive. Nothing is deleted while the export runs: once it is
+ * published (or has failed), the `org_export_cleanup` job deletes every
+ * key under its prefix the archive does not name (or every key). Assignees
  * that are not principals (an earlier import's external authors) are
  * dropped from the lines; release assets carry a stand-in digest of the
  * same length until their objects are copied and hashed.
@@ -1262,11 +1265,14 @@ export class OrgExports {
   }
 
   async #checkCopies(job: Job, ex: ExportRow, repo: RepoRow, state: RepoState): Promise<void> {
+    const bundleKey = this.#key(ex.export_id, exportPaths.bundle(repo.repo_id));
+    const repoPrefix = bundleKey.slice(0, bundleKey.lastIndexOf("/") + 1);
     const objects = this.#recordedObjects(
-      `export_id = ? AND repo_id = ? AND object_key > ?`,
+      `export_id = ? AND repo_id = ? AND object_key > ? AND object_key < ?`,
       ex.export_id,
       repo.repo_id,
-      state.checkedAfter ?? "",
+      state.checkedAfter ?? repoPrefix,
+      `${repoPrefix}\uffff`,
     );
     const last = objects.at(-1)?.key;
     if (last === undefined) {
@@ -1281,7 +1287,6 @@ export class OrgExports {
     const recopies = (state.recopies ?? 0) + 1;
     if (recopies > ORG_EXPORT_POLICY.rewrites)
       return this.#endAttempt(job, ex, repo, state, "retry", "copies_overwritten");
-    const bundleKey = this.#key(ex.export_id, exportPaths.bundle(repo.repo_id));
     const { checkedAfter: _, bundleFile, ...unchecked } = state;
     const again: RepoState = { ...unchecked, recopies };
     if (bundleFile && !overwritten.has(bundleKey)) again.bundleFile = bundleFile;
@@ -1559,7 +1564,6 @@ export class OrgExports {
   }
 
   async #principals(job: Job, ex: ExportRow): Promise<void> {
-    // A page of ids a slice, after the last one staged.
     const ids = this.#sql
       .exec<{ actor_id: string }>(
         `SELECT DISTINCT a.actor_id FROM export_actors a JOIN export_repos r
