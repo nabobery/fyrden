@@ -251,19 +251,34 @@ export type RecordedExportEligibility =
   | { readonly ok: false; readonly refusals: readonly ImportSumRefusal[] };
 
 /**
+ * What an `ExportEligibility` counted so far, as JSON can hold it: the
+ * repositories with reasons per plan, in the order its limits were given,
+ * and the rows written summed (a decimal string, as it may pass the
+ * safe-integer range).
+ */
+export interface ExportEligibilityTally {
+  readonly reposWithReasons: readonly number[];
+  readonly rowsWritten: string;
+}
+
+/**
  * The exporter's judgement, recorded one repository at a time: `entry`
  * gives a repository's own reasons per plan before its entry is encoded,
  * and `finish` the manifest's plan records, in the order the limits were
  * given, or a refusal when the rows written sum past the safe-integer
- * range. Holds one count per plan and the rows sum.
+ * range. Holds one count per plan and the rows sum; `tally` gives them, so
+ * a judgement spread over several steps resumes from where it was.
  */
 export class ExportEligibility {
   readonly #limits: readonly ImportLimits[];
-  readonly #reposWithReasons: number[];
+  #reposWithReasons: number[];
   #rows = 0n;
 
-  /** Throws `RangeError` unless `limits` holds each of `EXPORT_PLANS`, no plan twice, and fits a manifest. */
-  constructor(limits: readonly ImportLimits[]) {
+  /**
+   * Throws `RangeError` unless `limits` holds each of `EXPORT_PLANS`, no plan twice, and fits a
+   * manifest, and unless `from`, when given, holds a count for each plan and a rows sum.
+   */
+  constructor(limits: readonly ImportLimits[], from?: ExportEligibilityTally) {
     if (limits.length > MAX_EXPORT_PLANS) throw new RangeError(`at most ${MAX_EXPORT_PLANS} plans`);
     for (const l of limits) checkLimits(l);
     const plans = new Set(limits.map((l) => l.plan));
@@ -272,6 +287,19 @@ export class ExportEligibility {
       if (!plans.has(plan)) throw new RangeError(`no limits for the ${plan} plan`);
     this.#limits = limits.map((l) => ({ plan: l.plan, ...recordedLimits(l) }));
     this.#reposWithReasons = limits.map(() => 0);
+    if (from === undefined) return;
+    if (
+      from.reposWithReasons.length !== limits.length ||
+      !from.reposWithReasons.every((n) => Number.isSafeInteger(n) && n >= 0) ||
+      !/^(0|[1-9][0-9]*)$/.test(from.rowsWritten)
+    )
+      throw new RangeError("not a tally of these plans");
+    this.#reposWithReasons = [...from.reposWithReasons];
+    this.#rows = BigInt(from.rowsWritten);
+  }
+
+  tally(): ExportEligibilityTally {
+    return { reposWithReasons: [...this.#reposWithReasons], rowsWritten: this.#rows.toString() };
   }
 
   /** Throws `RangeError`, counting nothing, for a measure that is not a non-negative safe integer. */
