@@ -337,6 +337,22 @@ export const PERMISSIONS = {
     implies: ["organization_administration:read"],
     writes: true,
   },
+  "organization_exports:read": {
+    resource: "account",
+    minAccountRole: "owner",
+    summary: "See an organization's exports and download their archives.",
+    principals: ["user"],
+    implies: [],
+    writes: false,
+  },
+  "organization_exports:write": {
+    resource: "account",
+    minAccountRole: "owner",
+    summary: "Start an export of every repository of an organization.",
+    principals: ["user"],
+    implies: ["organization_exports:read"],
+    writes: true,
+  },
   "metadata:read": {
     resource: "repo",
     minRole: "read",
