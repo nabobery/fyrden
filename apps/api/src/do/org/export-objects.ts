@@ -25,6 +25,28 @@ export interface HashedObject {
   readonly sha256: string;
 }
 
+/** A put's result: its length and SHA-256, and the MD5 R2 answered with (null when it gave none). */
+export interface WrittenObject extends HashedObject {
+  readonly md5: string | null;
+}
+
+/**
+ * Who wrote an object, stored as its custom metadata: the writer's attempt,
+ * and the token recorded for this put before it was made.
+ */
+export interface ObjectWriter {
+  readonly attempt: string;
+  readonly token: string;
+}
+
+/** What the export recorded of an object it wrote; `bytes` is null until the put's result is recorded. */
+export interface RecordedObject {
+  readonly key: string;
+  readonly token: string;
+  readonly bytes: number | null;
+  readonly md5: string | null;
+}
+
 /**
  * The most one put writes: R2's single-part upload, 5 GiB
  * (https://developers.cloudflare.com/r2/platform/limits/, read
@@ -86,8 +108,8 @@ function streamOf(chunks: AsyncIterable<Uint8Array>): ReadableStream<Uint8Array>
 
 /**
  * Writes exactly `length` bytes of `chunks` to `key` in `bucket`, hashing
- * them on the way; throws (nothing complete is written) when the chunks
- * come to another length.
+ * them on the way and naming `writer` in the object's metadata; throws
+ * (nothing complete is written) when the chunks come to another length.
  */
 export async function putHashed(
   bucket: R2Bucket,
@@ -95,32 +117,59 @@ export async function putHashed(
   length: number,
   chunks: AsyncIterable<Uint8Array>,
   metrics: Metrics,
-): Promise<HashedObject> {
+  writer: ObjectWriter,
+): Promise<WrittenObject> {
   if (length > EXPORT_PUT_LIMITS.singlePartBytes)
     throw new ObjectTooLargeError(
       `${key} needs ${length} bytes, past the single-part put of ${EXPORT_PUT_LIMITS.singlePartBytes}`,
     );
   const digest = new crypto.DigestStream("SHA-256");
-  const writer = digest.getWriter();
+  const hashWriter = digest.getWriter();
   const hashing = new TransformStream<Uint8Array, Uint8Array>({
     async transform(chunk, controller) {
-      await writer.write(chunk);
+      await hashWriter.write(chunk);
       controller.enqueue(chunk);
     },
     async flush() {
-      await writer.close();
+      await hashWriter.close();
     },
   });
   metrics.count("r2.class_a", { bucket: ASSETS_BUCKET, op: "put_export" });
   const body = streamOf(chunks).pipeThrough(hashing).pipeThrough(new FixedLengthStream(length));
+  let put: R2Object | null;
   try {
-    await bucket.put(key, body);
+    put = await bucket.put(key, body, {
+      customMetadata: { attempt: writer.attempt, token: writer.token },
+    });
   } catch (error) {
     digest.digest.catch(() => undefined);
-    await writer.abort(error).catch(() => undefined);
+    await hashWriter.abort(error).catch(() => undefined);
     throw error;
   }
-  return { bytes: length, sha256: hex(new Uint8Array(await digest.digest)) };
+  const md5 = put?.checksums.md5;
+  return {
+    bytes: length,
+    sha256: hex(new Uint8Array(await digest.digest)),
+    md5: md5 ? hex(new Uint8Array(md5)) : null,
+  };
+}
+
+/**
+ * Whether `recorded.key` still holds the object the export wrote there: one
+ * HEAD, matched on the writer's token, the length and (when recorded) the MD5.
+ */
+export async function holdsRecorded(
+  bucket: R2Bucket,
+  recorded: RecordedObject,
+  metrics: Metrics,
+): Promise<boolean> {
+  metrics.count("r2.class_b", { bucket: ASSETS_BUCKET, op: "head_export" });
+  const head = await bucket.head(recorded.key);
+  if (head === null || head.customMetadata?.token !== recorded.token) return false;
+  if (head.size !== recorded.bytes) return false;
+  if (recorded.md5 === null) return true;
+  const md5 = head.checksums.md5;
+  return md5 !== undefined && hex(new Uint8Array(md5)) === recorded.md5;
 }
 
 async function* bodyChunks(body: ReadableStream<Uint8Array>): AsyncGenerator<Uint8Array> {

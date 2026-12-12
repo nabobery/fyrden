@@ -143,6 +143,11 @@ CREATE TABLE export_objects (
         export_id TEXT NOT NULL,
         object_key TEXT NOT NULL,
         repo_id TEXT NOT NULL,
+        token TEXT,
+        bytes INTEGER,
+        sha256 TEXT,
+        md5 TEXT,
+        verified INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (export_id, object_key)
       ) STRICT;
 CREATE TABLE export_repos (

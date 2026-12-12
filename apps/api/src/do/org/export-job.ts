@@ -39,13 +39,16 @@ import {
   bundleBytes,
   deleteObjects,
   exportPrefix,
-  type HashedObject,
+  holdsRecorded,
   LeaseLapsedError,
   ObjectTooLargeError,
+  type ObjectWriter,
   openStoredObject,
   putHashed,
+  type RecordedObject,
   renewingWhile,
   UnreadableObjectError,
+  type WrittenObject,
 } from "./export-objects.js";
 
 /*
@@ -58,8 +61,10 @@ import {
  * entities page by page, validate them, plan its bundle, seal, copy the
  * bundle and the release assets (hashing each), release. Then the cutoff
  * drops the repositories deleted since, `principals.jsonl` is read from the
- * directory, each repository's files are written and validated again, and
- * `repos.jsonl` and finally `manifest.json` publish the archive. Assignees
+ * directory, each repository's files are written and validated again, every
+ * object is checked to hold what its put wrote (its writer's token, length
+ * and MD5, read back with a HEAD), and `repos.jsonl` and finally
+ * `manifest.json` publish the archive. Assignees
  * that are not principals (an earlier import's external authors) are
  * dropped from the lines; release assets carry a stand-in digest of the
  * same length until their objects are copied and hashed.
@@ -89,7 +94,18 @@ export const ORG_EXPORT_POLICY = {
   chunkBytes: 1024 * 1024,
   /** Validation keys one repository may hold in a slice; past it the export is refused. */
   maxValidationKeys: 2_000_000,
+  /** Objects checked a slice before publication, one HEAD each. */
+  verifyBatch: 100,
+  /** Times a file a stale put overwrote is written again before the export is refused. */
+  rewrites: 2,
 };
+
+/** A file an export writes and then checks, `chunks(first)` giving its bytes for each write. */
+interface CheckedWrite {
+  readonly key: string;
+  readonly bytes: number;
+  readonly chunks: (first: boolean) => AsyncIterable<Uint8Array>;
+}
 
 /**
  * What the archive records for each plan. Free: the format note's example
@@ -128,7 +144,8 @@ export type ExportEffect =
   | "principals"
   | "purge"
   | "cutoff"
-  | "write";
+  | "write"
+  | "verify";
 
 /** Pause points before each effect, and after a cutoff decision, for tests. */
 export const orgExportHooks: {
@@ -170,6 +187,7 @@ type ExportPhase =
   | "cutoff"
   | "principals"
   | "assembling"
+  | "verifying"
   | "publishing"
   | "failing"
   | "finished";
@@ -526,6 +544,9 @@ export class OrgExports {
         return progress;
       case "assembling":
         await this.#assemble(job, ex);
+        return progress;
+      case "verifying":
+        await this.#verify(job, ex);
         return progress;
       case "publishing":
         await this.#publish(job, ex);
@@ -1074,9 +1095,10 @@ export class OrgExports {
     if (bundle.pack && !state.bundleFile) {
       const pack = bundle.pack;
       const key = this.#key(ex.export_id, exportPaths.bundle(repo.repo_id));
-      this.#recordUnderClaim(job, "repo:copying", () =>
-        this.#object(ex.export_id, key, repo.repo_id),
-      );
+      let writer: ObjectWriter | undefined;
+      this.#recordUnderClaim(job, "repo:copying", () => {
+        writer = this.#object(job, ex.export_id, key, repo.repo_id, repo.attempt_id as string);
+      });
       const leased = await this.#effectUnderClaim(
         job,
         "renew",
@@ -1110,7 +1132,7 @@ export class OrgExports {
           throw error;
         }
       };
-      let file: HashedObject;
+      let file: WrittenObject;
       try {
         file = await this.#effectUnderClaim(job, "copy", repo.repo_id, () =>
           putHashed(
@@ -1123,6 +1145,7 @@ export class OrgExports {
               renew,
             ),
             this.host.metrics,
+            writer as ObjectWriter,
           ),
         );
       } catch (error) {
@@ -1130,7 +1153,10 @@ export class OrgExports {
           return this.#endAttempt(job, ex, repo, state, "retry", "lease_lapsed");
         throw stopped ?? error;
       }
-      return this.#saveRepo(job, ex, repo, "copying", { ...state, bundleFile: file });
+      const bundleFile = { bytes: file.bytes, sha256: file.sha256 };
+      return this.#saveRepo(job, ex, repo, "copying", { ...state, bundleFile }, () =>
+        this.#written(ex.export_id, key, writer as ObjectWriter, file),
+      );
     }
     const asset = this.#sql
       .exec<{ asset_id: number; object_key: string; bytes: number }>(
@@ -1142,9 +1168,10 @@ export class OrgExports {
       .toArray()[0];
     if (!asset) return this.#saveRepo(job, ex, repo, "releasing", state);
     const key = this.#key(ex.export_id, exportPaths.asset(repo.repo_id, asset.asset_id));
-    this.#recordUnderClaim(job, "repo:copying", () =>
-      this.#object(ex.export_id, key, repo.repo_id),
-    );
+    let writer: ObjectWriter | undefined;
+    this.#recordUnderClaim(job, "repo:copying", () => {
+      writer = this.#object(job, ex.export_id, key, repo.repo_id, repo.attempt_id as string);
+    });
     const held = await this.#effectUnderClaim(job, "renew", repo.repo_id, () =>
       renewRepoExport(
         this.host.env,
@@ -1161,26 +1188,115 @@ export class OrgExports {
         asset.bytes,
         this.host.metrics,
       );
-      return putHashed(this.host.env.ASSETS, key, asset.bytes, source, this.host.metrics);
+      return putHashed(
+        this.host.env.ASSETS,
+        key,
+        asset.bytes,
+        source,
+        this.host.metrics,
+        writer as ObjectWriter,
+      );
     });
-    this.#recordUnderClaim(job, "repo:copying", () =>
+    this.#recordUnderClaim(job, "repo:copying", () => {
+      this.#written(ex.export_id, key, writer as ObjectWriter, copied);
       this.#exec(
         "UPDATE export_assets SET sha256 = ? WHERE export_id = ? AND repo_id = ? AND asset_id = ?",
         copied.sha256,
         ex.export_id,
         repo.repo_id,
         asset.asset_id,
-      ),
-    );
+      );
+    });
   }
 
-  #object(exportId: string, key: string, repoId: string): void {
+  #object(job: Job, exportId: string, key: string, repoId: string, attempt: string): ObjectWriter {
+    const writer = { attempt: `${attempt}:${job.claim}`, token: crypto.randomUUID() };
     this.#exec(
-      "INSERT OR IGNORE INTO export_objects (export_id, object_key, repo_id) VALUES (?, ?, ?)",
+      `INSERT INTO export_objects (export_id, object_key, repo_id, token) VALUES (?, ?, ?, ?)
+       ON CONFLICT (export_id, object_key) DO UPDATE SET token = excluded.token,
+         bytes = NULL, sha256 = NULL, md5 = NULL, verified = 0`,
       exportId,
       key,
       repoId,
+      writer.token,
     );
+    return writer;
+  }
+
+  #written(exportId: string, key: string, writer: ObjectWriter, written: WrittenObject): void {
+    this.#exec(
+      `UPDATE export_objects SET bytes = ?, sha256 = ?, md5 = ?
+       WHERE export_id = ? AND object_key = ? AND token = ?`,
+      written.bytes,
+      written.sha256,
+      written.md5,
+      exportId,
+      key,
+      writer.token,
+    );
+  }
+
+  async #overwritten(objects: readonly RecordedObject[]): Promise<Set<string>> {
+    const overwritten = new Set<string>();
+    for (const object of objects)
+      if (!(await holdsRecorded(this.host.env.ASSETS, object, this.host.metrics)))
+        overwritten.add(object.key);
+    return overwritten;
+  }
+
+  async #writeChecked(
+    job: Job,
+    ex: ExportRow,
+    phase: ExportPhase,
+    repoId: string | null,
+    files: readonly CheckedWrite[],
+  ): Promise<Map<string, WrittenObject>> {
+    const written = new Map<string, WrittenObject>();
+    let pending = files;
+    for (let rewrites = 0; pending.length > 0; rewrites++) {
+      if (rewrites > ORG_EXPORT_POLICY.rewrites)
+        throw new ExportRefused(
+          `${pending[0]?.key ?? ""} was overwritten by another put each time it was written`,
+        );
+      const writers = new Map<string, ObjectWriter>();
+      this.#recordUnderClaim(job, phase, () => {
+        for (const file of pending)
+          writers.set(
+            file.key,
+            this.#object(job, ex.export_id, file.key, repoId ?? "", ex.export_id),
+          );
+      });
+      const recorded: RecordedObject[] = [];
+      for (const file of pending) {
+        const writer = writers.get(file.key) as ObjectWriter;
+        const put = await this.#effectUnderClaim(job, "write", repoId, () =>
+          putHashed(
+            this.host.env.ASSETS,
+            file.key,
+            file.bytes,
+            file.chunks(rewrites === 0),
+            this.host.metrics,
+            writer,
+          ),
+        );
+        written.set(file.key, put);
+        recorded.push({ key: file.key, token: writer.token, bytes: put.bytes, md5: put.md5 });
+      }
+      this.#recordUnderClaim(job, phase, () => {
+        for (const file of pending)
+          this.#written(
+            ex.export_id,
+            file.key,
+            writers.get(file.key) as ObjectWriter,
+            written.get(file.key) as WrittenObject,
+          );
+      });
+      const overwritten = await this.#effectUnderClaim(job, "verify", repoId, () =>
+        this.#overwritten(recorded),
+      );
+      pending = pending.filter((file) => overwritten.has(file.key));
+    }
+    return written;
   }
 
   async #releaseHoldAndLease(job: Job, repoId: string, attemptId: string, state: RepoState | null) {
@@ -1447,7 +1563,7 @@ export class OrgExports {
 
   async #assemble(job: Job, ex: ExportRow): Promise<void> {
     const [repoId] = this.#keptRepos(ex.export_id, "cut", 1);
-    if (repoId === undefined) return this.#setPhase(job, "publishing");
+    if (repoId === undefined) return this.#setPhase(job, "verifying");
     const row = this.#sql
       .exec<RepoRow>(
         `SELECT repo_id, phase, attempt, attempt_id, run_after, state FROM export_repos
@@ -1494,23 +1610,25 @@ export class OrgExports {
     };
     const files = { ...entry.files };
     let missingFile = entry.git.missingObjects;
-    this.#recordUnderClaim(job, "assembling", () => {
-      for (const file of EXPORT_VALIDATION_ORDER)
-        this.#object(ex.export_id, this.#key(ex.export_id, pathOf(repoId, file)), repoId);
-    });
+    const declaredOf = (file: ExportValidatedFile) =>
+      file === "missingObjects" ? missingFile : files[file];
+    const written = await this.#writeChecked(
+      job,
+      ex,
+      "assembling",
+      repoId,
+      EXPORT_VALIDATION_ORDER.map((file) => ({
+        key: this.#key(ex.export_id, declaredOf(file).path),
+        bytes: declaredOf(file).bytes,
+        chunks: (first) =>
+          feeding(linesOf(file), first ? (line) => validator.add(file, line) : () => undefined),
+      })),
+    );
     for (const file of EXPORT_VALIDATION_ORDER) {
-      const declared = file === "missingObjects" ? missingFile : files[file];
-      const written = await this.#effectUnderClaim(job, "write", repoId, () =>
-        putHashed(
-          this.host.env.ASSETS,
-          this.#key(ex.export_id, declared.path),
-          declared.bytes,
-          feeding(linesOf(file), (line) => validator.add(file, line)),
-          this.host.metrics,
-        ),
-      );
-      if (file === "missingObjects") missingFile = { ...declared, sha256: written.sha256 };
-      else files[file] = { ...declared, sha256: written.sha256 };
+      const declared = declaredOf(file);
+      const { sha256 } = written.get(this.#key(ex.export_id, declared.path)) as WrittenObject;
+      if (file === "missingObjects") missingFile = { ...declared, sha256 };
+      else files[file] = { ...declared, sha256 };
     }
     const checked = validator.finish();
     if (!checked.ok)
@@ -1565,7 +1683,40 @@ export class OrgExports {
     });
   }
 
-  // Publication: repos.jsonl, then the manifest.
+  // Verification: every kept repository's objects, read back before anything is published.
+
+  async #verify(job: Job, ex: ExportRow): Promise<void> {
+    const objects = this.#sql
+      .exec<{ object_key: string; token: string | null; bytes: number | null; md5: string | null }>(
+        `SELECT o.object_key, o.token, o.bytes, o.md5 FROM export_objects o JOIN export_repos r
+           ON r.export_id = o.export_id AND r.repo_id = o.repo_id
+         WHERE o.export_id = ? AND r.outcome = 'kept' AND o.verified = 0
+         ORDER BY o.object_key LIMIT ?`,
+        ex.export_id,
+        ORG_EXPORT_POLICY.verifyBatch,
+      )
+      .toArray()
+      .map((o) => ({ key: o.object_key, token: o.token ?? "", bytes: o.bytes, md5: o.md5 }));
+    if (objects.length === 0) return this.#setPhase(job, "publishing");
+    const overwritten = await this.#effectUnderClaim(job, "verify", null, () =>
+      this.#overwritten(objects),
+    );
+    const [key] = overwritten;
+    if (key !== undefined)
+      throw new ExportRefused(
+        `${key.slice(exportPrefix(this.#orgId(), ex.export_id).length)} was overwritten after it was written`,
+      );
+    this.#recordUnderClaim(job, "verifying", () =>
+      this.#exec(
+        `UPDATE export_objects SET verified = 1 WHERE export_id = ?
+           AND object_key IN (SELECT value FROM json_each(?))`,
+        ex.export_id,
+        JSON.stringify(objects.map((o) => o.key)),
+      ),
+    );
+  }
+
+  // Publication: principals.jsonl and repos.jsonl, each checked, then the manifest.
 
   async #publish(job: Job, ex: ExportRow): Promise<void> {
     const orgId = this.#orgId();
@@ -1595,27 +1746,22 @@ export class OrgExports {
       .prepare("SELECT handle FROM principals WHERE id = ?")
       .bind(orgId)
       .first<{ handle: string | null }>();
-    const paths = [exportPaths.principals, exportPaths.repos, exportPaths.manifest];
-    this.#recordUnderClaim(job, "publishing", () => {
-      for (const path of paths) this.#object(ex.export_id, this.#key(ex.export_id, path), "");
-    });
-    const write = (path: string, bytes: number, lines: Iterable<string>) =>
-      this.#effectUnderClaim(job, "write", null, () =>
-        putHashed(
-          this.host.env.ASSETS,
-          this.#key(ex.export_id, path),
-          bytes,
-          feeding(lines, () => undefined),
-          this.host.metrics,
-        ),
-      );
-    const principalsFile = await write(
-      exportPaths.principals,
-      principals.bytes,
-      this.#lines(ex.export_id, "", "principals"),
-    );
-    const reposBytes = repoLines.reduce((n, l) => n + utf8(l) + 1, 0);
-    const reposFile = await write(exportPaths.repos, reposBytes, repoLines);
+    const principalsKey = this.#key(ex.export_id, exportPaths.principals);
+    const reposKey = this.#key(ex.export_id, exportPaths.repos);
+    const written = await this.#writeChecked(job, ex, "publishing", null, [
+      {
+        key: principalsKey,
+        bytes: principals.bytes,
+        chunks: () => feeding(this.#lines(ex.export_id, "", "principals"), () => undefined),
+      },
+      {
+        key: reposKey,
+        bytes: repoLines.reduce((n, l) => n + utf8(l) + 1, 0),
+        chunks: () => feeding(repoLines, () => undefined),
+      },
+    ]);
+    const principalsFile = written.get(principalsKey) as WrittenObject;
+    const reposFile = written.get(reposKey) as WrittenObject;
     const manifest: ExportManifest = {
       format: { name: EXPORT_FORMAT_NAME, major: EXPORT_FORMAT_MAJOR, minor: EXPORT_FORMAT_MINOR },
       producer: { release: String(FYRDEN_RELEASE) },
@@ -1651,15 +1797,21 @@ export class OrgExports {
     if (errors.length > 0)
       throw new ExportRefused(`the archive's entries disagree: ${errors[0]?.message}`);
     const text = encodeExportManifest(manifest);
+    const manifestKey = this.#key(ex.export_id, exportPaths.manifest);
+    let writer: ObjectWriter | undefined;
+    this.#recordUnderClaim(job, "publishing", () => {
+      writer = this.#object(job, ex.export_id, manifestKey, "", ex.export_id);
+    });
     await this.#effectUnderClaim(job, "write", null, () =>
       putHashed(
         this.host.env.ASSETS,
-        this.#key(ex.export_id, exportPaths.manifest),
+        manifestKey,
         utf8(text),
         (async function* () {
           yield encoder.encode(text);
         })(),
         this.host.metrics,
+        writer as ObjectWriter,
       ),
     );
     await this.#effectUnderClaim(job, "write", null, () => this.#forgetCutoffs(ex.export_id));
@@ -1731,12 +1883,6 @@ export class OrgExports {
 
 const sum = <T>(items: readonly T[], of: (item: T) => number) =>
   items.reduce((n, item) => n + of(item), 0);
-
-function pathOf(repoId: string, file: ExportValidatedFile): string {
-  return file === "missingObjects"
-    ? exportPaths.missingObjects(repoId)
-    : exportPaths.entities(repoId, file);
-}
 
 /** `lines` as newline-ended UTF-8, each handed to `see` as it passes. */
 async function* feeding(
