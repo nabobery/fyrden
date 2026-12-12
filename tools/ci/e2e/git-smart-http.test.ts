@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { mentionsToken } from "@fyrden/domain";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { gitHttpRemote } from "../src/git-remote.ts";
 import { uniqueHandle } from "./forge.js";
 import { startWranglerDev, type WranglerDev } from "./wrangler-dev.js";
 
@@ -77,7 +78,7 @@ function git(args: string[], cwd = scratch): Promise<Run> {
 
 /** The repository URL with the token as the Basic password (git sends it after the 401). */
 const repoUrl = (name: string, secret = token) =>
-  `http://x-access-token:${secret}@127.0.0.1:${port}/${handle}/${name}.git`;
+  gitHttpRemote(`http://x-access-token:${secret}@127.0.0.1:${port}/${handle}/${name}.git`);
 
 async function api(path: string, init: RequestInit = {}): Promise<Response> {
   return fetch(`${origin}${path}`, init);
@@ -157,20 +158,20 @@ afterAll(async () => {
 describe("stock git against fyrden-api (wrangler dev)", () => {
   it("lists an empty repository with git ls-remote over protocol v2", async () => {
     await createRepo("empty");
-    const listed = await git(["ls-remote", repoUrl("empty")]);
+    const listed = await git(["ls-remote", "--", repoUrl("empty")]);
     expect(listed.code, listed.stderr).toBe(0);
     expect(listed.stdout).toBe("");
 
     // As against git's own server: an unborn HEAD is listed only to clients
     // that ask for it (git clone does), not by ls-remote.
-    const symref = await git(["ls-remote", "--symref", repoUrl("empty"), "HEAD"]);
+    const symref = await git(["ls-remote", "--symref", "--", repoUrl("empty"), "HEAD"]);
     expect(symref.code, symref.stderr).toBe(0);
     expect(symref.stdout).toBe("");
   });
 
   it("clones an empty repository and learns its default branch", async () => {
     await createRepo("clone-me");
-    const cloned = await git(["clone", repoUrl("clone-me"), "clone-me"]);
+    const cloned = await git(["clone", "--", repoUrl("clone-me"), "clone-me"]);
     expect(cloned.code, cloned.stderr).toBe(0);
     expect(cloned.stderr).toMatch(/cloned an empty repository/);
     const head = await git(["symbolic-ref", "HEAD"], join(scratch, "clone-me"));
@@ -182,17 +183,17 @@ describe("stock git against fyrden-api (wrangler dev)", () => {
     const work = join(scratch, "work");
     expect((await git(["init", "-q", "-b", "main", work])).code).toBe(0);
     expect((await git(["commit", "-q", "--allow-empty", "-m", "first"], work)).code).toBe(0);
-    const dry = await git(["push", "--dry-run", repoUrl("push-target"), "main"], work);
+    const dry = await git(["push", "--dry-run", "--", repoUrl("push-target"), "main"], work);
     expect(dry.code, dry.stderr).toBe(0);
     expect(dry.stderr).toMatch(/\* \[new branch\]\s+main -> main/);
 
-    const push = await git(["push", repoUrl("push-target"), "main"], work);
+    const push = await git(["push", "--", repoUrl("push-target"), "main"], work);
     expect(push.code, push.stderr).toBe(0);
   });
 
   it("names protocol v2 when a client asks for v0", async () => {
     await createRepo("v0");
-    const res = await git(["-c", "protocol.version=0", "ls-remote", repoUrl("v0")]);
+    const res = await git(["-c", "protocol.version=0", "ls-remote", "--", repoUrl("v0")]);
     expect(res.code).not.toBe(0);
     expect(res.stderr).toMatch(
       /remote error: Fyrden serves fetch and clone over git protocol version 2 only/,
@@ -201,11 +202,11 @@ describe("stock git against fyrden-api (wrangler dev)", () => {
 
   it("fails authentication with a bad token and hides repositories it cannot see", async () => {
     await createRepo("private");
-    const bad = await git(["ls-remote", repoUrl("private", "fyrden_git_not-a-real-token")]);
+    const bad = await git(["ls-remote", "--", repoUrl("private", "fyrden_git_not-a-real-token")]);
     expect(bad.code).not.toBe(0);
     expect(bad.stderr).toMatch(/Authentication failed/);
 
-    const missing = await git(["ls-remote", repoUrl("does-not-exist")]);
+    const missing = await git(["ls-remote", "--", repoUrl("does-not-exist")]);
     expect(missing.code).not.toBe(0);
     expect(missing.stderr).toMatch(/remote: Repository not found\./);
     expect(missing.stderr).toMatch(/repository '.*' not found/);

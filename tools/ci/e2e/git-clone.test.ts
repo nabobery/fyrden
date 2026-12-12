@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { mentionsToken } from "@fyrden/domain";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { gitHttpRemote } from "../src/git-remote.ts";
 import { uniqueHandle } from "./forge.js";
 import { startWranglerDev, type WranglerDev } from "./wrangler-dev.js";
 
@@ -86,12 +87,12 @@ describe.each(["free", "paid"] as const)("stock git clones and fetches (plan %s)
   };
   const ok = async (args: string[], cwd = scratch) => {
     const result = await git(args, cwd);
-    expect(result.code, `git ${args.join(" ")}\n${result.stderr}`).toBe(0);
+    expect(result.code, `git ${args[0]}\n${result.stderr}`).toBe(0);
     return result.stdout;
   };
 
   const repoUrl = (name: string) =>
-    `http://x-access-token:${token}@127.0.0.1:${port}/${handle}/${name}.git`;
+    gitHttpRemote(`http://x-access-token:${token}@127.0.0.1:${port}/${handle}/${name}.git`);
 
   async function createRepo(name: string): Promise<void> {
     const res = await fetch(`${origin}/api/user/repos`, {
@@ -166,7 +167,7 @@ describe.each(["free", "paid"] as const)("stock git clones and fetches (plan %s)
     await commit(source, { "src/a.txt": null, "big.txt": "x".repeat(200_000) }, "four");
     await createRepo(name);
     await ok(
-      ["push", "-q", repoUrl(name), "refs/heads/*:refs/heads/*", "refs/tags/*:refs/tags/*"],
+      ["push", "-q", "--", repoUrl(name), "refs/heads/*:refs/heads/*", "refs/tags/*:refs/tags/*"],
       source,
     );
     return source;
@@ -227,7 +228,7 @@ describe.each(["free", "paid"] as const)("stock git clones and fetches (plan %s)
     await ok(["init", "-q", "-b", "main", probe]);
     await commit(probe, { "probe.txt": "probe\n" }, "probe");
     await createRepo("probe");
-    const pushed = await git(["push", "-q", repoUrl("probe"), "main"], probe);
+    const pushed = await git(["push", "-q", "--", repoUrl("probe"), "main"], probe);
     expect(pushed.code, `the setup push failed:\n${pushed.stderr}`).toBe(0);
   }, 120_000);
 
@@ -242,28 +243,28 @@ describe.each(["free", "paid"] as const)("stock git clones and fetches (plan %s)
 
   it("refuses protocol v0 for clone with a message naming protocol v2", async () => {
     await createRepo("v0");
-    const res = await git(["-c", "protocol.version=0", "clone", repoUrl("v0"), "v0"]);
+    const res = await git(["-c", "protocol.version=0", "clone", "--", repoUrl("v0"), "v0"]);
     expect(res.code).not.toBe(0);
     expect(res.stderr).toMatch(/protocol version 2 only/);
   });
 
   it("push, then clone: same refs and objects, and fsck passes", async () => {
     const source = await pushedSource("round-trip");
-    await ok(["clone", "-q", repoUrl("round-trip"), "round-trip"]);
+    await ok(["clone", "-q", "--", repoUrl("round-trip"), "round-trip"]);
     const clone = join(scratch, "round-trip");
     await fsck(clone);
     expect(await objects(clone)).toEqual(await objects(source));
-    await oracle((url) => ["clone", "-q", url, "round-trip-oracle"], source);
+    await oracle((url) => ["clone", "-q", "--", url, "round-trip-oracle"], source);
     expect(await refs(clone)).toEqual(await refs(join(scratch, "round-trip-oracle")));
   });
 
   it("fetches new commits and follows a new annotated tag", async () => {
     const source = await pushedSource("fetch-new");
-    await ok(["clone", "-q", repoUrl("fetch-new"), "fetch-new"]);
+    await ok(["clone", "-q", "--", repoUrl("fetch-new"), "fetch-new"]);
     const clone = join(scratch, "fetch-new");
     await commit(source, { "src/b.txt": "b3\n", "big.txt": `${"x".repeat(199_000)}y\n` }, "five");
     await ok(["tag", "-a", "v2", "-m", "release two"], source);
-    await ok(["push", "-q", repoUrl("fetch-new"), "main", "v2"], source);
+    await ok(["push", "-q", "--", repoUrl("fetch-new"), "main", "v2"], source);
     await ok(["fetch", "-q", "origin"], clone);
     await fsck(clone);
     expect(await objects(clone)).toEqual(await objects(source));
@@ -288,9 +289,9 @@ describe.each(["free", "paid"] as const)("stock git clones and fetches (plan %s)
       const name = `shallow-${label.replace(/[^a-z0-9]/g, "")}`;
       const source = await pushedSource(name);
       const flags = await flagsFor(source);
-      await ok(["clone", "-q", ...flags, "--no-single-branch", repoUrl(name), name]);
+      await ok(["clone", "-q", ...flags, "--no-single-branch", "--", repoUrl(name), name]);
       await oracle(
-        (url) => ["clone", "-q", ...flags, "--no-single-branch", url, `${name}-oracle`],
+        (url) => ["clone", "-q", ...flags, "--no-single-branch", "--", url, `${name}-oracle`],
         source,
       );
       const clone = join(scratch, name);
@@ -303,8 +304,8 @@ describe.each(["free", "paid"] as const)("stock git clones and fetches (plan %s)
 
   it("deepens and then unshallows a depth-1 clone", async () => {
     const source = await pushedSource("deepen");
-    await ok(["clone", "-q", "--depth", "1", repoUrl("deepen"), "deepen"]);
-    await oracle((url) => ["clone", "-q", "--depth", "1", url, "deepen-oracle"], source);
+    await ok(["clone", "-q", "--depth", "1", "--", repoUrl("deepen"), "deepen"]);
+    await oracle((url) => ["clone", "-q", "--depth", "1", "--", url, "deepen-oracle"], source);
     const clone = join(scratch, "deepen");
     const expected = join(scratch, "deepen-oracle");
 
