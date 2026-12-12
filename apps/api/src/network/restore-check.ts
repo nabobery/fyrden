@@ -56,7 +56,7 @@ export type UnverifiedReason =
   | "pack_problems";
 
 export interface Reconciliation {
-  /** The generation the repository's object runs at. */
+  /** The repository's generation, or zero when no identity is available during erase. */
   readonly epochGen: number;
   readonly reclaim: ReclaimProgress | null;
   readonly networks: readonly ReconciledNetwork[];
@@ -84,7 +84,7 @@ export interface RestoreCheckDeps {
   };
   readonly repoId: string;
   readonly epochGen: number;
-  /** Whether the repository is frozen for its deletion now (asked again after every await). */
+  /** Whether the repository is frozen for deletion after the network and bucket calls. */
   readonly deleted: () => boolean;
 }
 

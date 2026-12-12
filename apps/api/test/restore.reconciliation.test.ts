@@ -90,6 +90,48 @@ const problemsOf = (page: Reconciliation) =>
   Object.fromEntries(page.packs.map((p) => [p.packId, p.problems]));
 
 describe("restore reconciliation", () => {
+  it("reports deletion without reading an erased object's storage", async () => {
+    const repo = await createRepo(owner.principalId);
+    await env.DIRECTORY.prepare("UPDATE repos SET state = 'deleting' WHERE id = ?")
+      .bind(repo.id)
+      .run();
+    expect(await repo.stub.eraseForDeletion()).toBe("erased");
+    const path = `/admin/repos/${repo.id}/restore/reconciliation?expected_epoch=1`;
+    expect(await json(api("GET", path, admin.token))).toMatchObject({
+      status: 200,
+      body: {
+        verified: false,
+        unverified: ["repository_deleted"],
+        epoch_gen: 0,
+        reclaim: null,
+        next: null,
+        packs: [],
+        networks: [],
+      },
+    });
+  });
+
+  it("rechecks the directory if deletion begins during the repository call", async () => {
+    const { f } = await sharedNetwork();
+    const epoch = await takeRestoreGeneration(f);
+    expect(await runReclaim(f)).toBe("done");
+    expect((await reconcile(f, epoch)).verified).toBe(true);
+    await inRepo(env.REPO.getByName(f.id), (repo) => {
+      const check = repo.checkEpoch.bind(repo);
+      repo.checkEpoch = async () => {
+        await check();
+        await env.DIRECTORY.prepare("UPDATE repos SET state = 'deleting' WHERE id = ?")
+          .bind(f.id)
+          .run();
+      };
+    });
+    const path = `/admin/repos/${f.id}/restore/reconciliation?expected_epoch=${epoch}`;
+    expect(await json(api("GET", path, admin.token))).toMatchObject({
+      status: 200,
+      body: { verified: false, unverified: ["repository_deleted"] },
+    });
+  });
+
   it("verifies a restored fork only once its reclaim job has run", async () => {
     const { f, networkId, shared } = await sharedNetwork();
     const never = await reconcile(f, 1);

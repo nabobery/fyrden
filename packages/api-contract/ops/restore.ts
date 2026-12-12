@@ -57,7 +57,7 @@ const NetworkGcStatus = NetworkGcSummary.extend({
 
 /** Networks one pause or resume asks at most, so its answer always fits an idempotent replay. */
 export const RESTORE_NETWORKS_MAX = 200;
-const NETWORKS_MAX = RESTORE_NETWORKS_MAX;
+const NetworkIds = z.array(NetworkId).max(RESTORE_NETWORKS_MAX).optional();
 
 const NetworkGcOutcome = z.discriminatedUnion("ok", [
   z.object({ network_id: z.string(), ok: z.literal(true), status: NetworkGcSummary }),
@@ -76,20 +76,20 @@ const NetworkGcOutcomes = z.object({
   complete: z
     .boolean()
     .describe(
-      "Whether the repository's object answered which networks it was in and every network answered ok.",
+      "Whether discovery succeeded and every named or discovered network answered ok. The object cannot discover memberships lost to an earlier restore.",
     ),
   discovered: z
     .boolean()
     .describe(
       "Whether the repository's object answered which networks it was in. When false, only the directory's network (and `network_ids`) were asked.",
     ),
-  networks: z.array(NetworkGcOutcome).max(NETWORKS_MAX),
+  networks: z.array(NetworkGcOutcome).max(RESTORE_NETWORKS_MAX),
 });
 
 const NETWORK_GC =
   "The network's collection and its deletion of shared packs do no work while any hold stands (one per repository, so restores of two members do not lift each other's).";
 
-const OUTCOMES = `Each network answers on its own (\`ok\`, with a summary of its status, or an error); one that fails does not stop the others. The answer is 200 either way, and an \`Idempotency-Key\` replays it as it was: unless \`complete\` is true, call it again with a fresh key (or none). Refused (409 \`too_many_networks\`), asking none, when the repository and \`network_ids\` name more than ${NETWORKS_MAX} networks.`;
+const OUTCOMES = `Each network answers on its own (\`ok\`, with a summary of its status, or an error); one that fails does not stop the others. The answer is 200 either way, and an \`Idempotency-Key\` replays it as it was: unless \`complete\` is true, call it again with a fresh key (or none). Refused (409 \`too_many_networks\`), asking none, when the repository and \`network_ids\` name more than ${RESTORE_NETWORKS_MAX} networks.`;
 
 export const advanceRestoreGeneration = defineOperation({
   id: "admin.restore.generation.advance",
@@ -119,8 +119,13 @@ export const pauseRestoreNetworkGc = defineOperation({
   method: "POST",
   path: "/admin/repos/{repo_id}/restore/network-gc/pause",
   summary: "Hold network GC for a repository's restore",
-  description: `Fyrden: places the repository's restore hold in every fork network it was ever in, as its object records them, and the one the directory names. ${NETWORK_GC} A collection in progress is dropped and its fence lifted, so forks and claims go on; deletions keep their place. Each network's \`deletions.fenced_count\` counts the deletions already past their fence, which nothing saves: read their pack ids with the network's status. ${OUTCOMES} Call it before restoring the object, and keep the list of networks for the resume. Holding again changes nothing. Instance administrators only.`,
-  input: z.object({ repo_id: RepoId }),
+  description: `Fyrden: places the repository's restore hold in the networks named in \`network_ids\`, those its object records and the one the directory names. Before an undo, supply the network list saved with the undo bookmark. If the list is missing, stop: the current object may have lost memberships. ${NETWORK_GC} A collection in progress is dropped and its fence lifted, so forks and claims go on; deletions keep their place. Each network's \`deletions.fenced_count\` counts the deletions already past their fence, which nothing saves: read their pack ids with the network's status. ${OUTCOMES} Call it before restoring the object, and keep the list of networks for the resume. Holding again changes nothing. Instance administrators only.`,
+  input: z.object({
+    repo_id: RepoId,
+    network_ids: NetworkIds.describe(
+      "For an undo, pass the network list saved before the original restore.",
+    ),
+  }),
   output: NetworkGcOutcomes,
   permission: INSTANCE_ADMIN,
   principals: ["user"],
@@ -137,7 +142,7 @@ export const resumeRestoreNetworkGc = defineOperation({
   description: `Fyrden: lifts the repository's restore hold in \`network_ids\` (pass the pause's list: a restored object may record fewer networks), in every network its object records and in the one the directory names. ${NETWORK_GC} Lifting the last hold of a network starts a new collection there at once, which asks every member for its view and renews its claims, and runs the pending deletions. Lifting a hold not held changes nothing. ${OUTCOMES} \`discovered\` false with every named network \`ok\`: those holds are lifted, and only the networks the restored object records could not be read. Instance administrators only.`,
   input: z.object({
     repo_id: RepoId,
-    network_ids: z.array(NetworkId).max(100).optional(),
+    network_ids: NetworkIds,
   }),
   output: NetworkGcOutcomes,
   permission: INSTANCE_ADMIN,
@@ -193,7 +198,12 @@ export const getRestoreReconciliation = defineOperation({
   }),
   output: z.object({
     repo_id: z.string(),
-    epoch_gen: z.number().int(),
+    epoch_gen: z
+      .number()
+      .int()
+      .describe(
+        "The repository's generation, or zero when its identity is unavailable during erase.",
+      ),
     reclaim: z
       .object({
         state: z.string(),

@@ -14,7 +14,7 @@ import { loadFixture } from "./helpers/fetch-repo.js";
 import { createRepo, ORIGIN } from "./helpers/git-http.js";
 import { fork, inNetwork, type Owner } from "./helpers/network.js";
 import { principalWithToken } from "./helpers/principals.js";
-import { inRepo } from "./helpers/repo-git.js";
+import { inRepo, newNetworkId } from "./helpers/repo-git.js";
 
 const fx = inject("gcFixtures");
 
@@ -112,6 +112,42 @@ describe("admin.restore.generation.advance", () => {
 });
 
 describe("admin.restore.network_gc", () => {
+  it("holds the networks saved with an undo bookmark even when the restored object lost them", async () => {
+    const repo = await createRepo(owner.principalId);
+    const current = await inRepo(repo.stub, ({ git }) => git.networkId());
+    const saved = newNetworkId();
+    const path = `/admin/repos/${repo.id}/restore/network-gc`;
+    const pause = (network_ids: string[]) =>
+      json<Outcomes>(api("POST", `${path}/pause`, admin.token, { network_ids }));
+    expect(await pause([saved, "invalid"])).toMatchObject({ status: 404 });
+    expect(await inNetwork(current, (n) => n.registry.paused())).toBe(false);
+    const result = await pause([saved, current]);
+    expect(result).toMatchObject({ status: 200, body: { complete: true } });
+    expect(result.body.networks.map((n) => n.network_id)).toEqual([current, saved].sort());
+    expect(await inNetwork(saved, (n) => n.registry.paused())).toBe(true);
+  });
+
+  it("accepts the full list of paused networks when resuming", async () => {
+    const repo = await createRepo(owner.principalId);
+    const current = await inRepo(repo.stub, ({ git }) => git.networkId());
+    const saved = Array.from({ length: RESTORE_NETWORKS_MAX - 1 }, newNetworkId);
+    const path = `/admin/repos/${repo.id}/restore/network-gc`;
+    const paused = await json<Outcomes>(
+      api("POST", `${path}/pause`, admin.token, { network_ids: saved }),
+    );
+    expect(paused.status).toBe(200);
+    expect(paused.body.complete).toBe(true);
+    const networkIds = paused.body.networks.map((n) => n.network_id);
+    expect(networkIds).toEqual([...saved, current].sort());
+    const resumed = await json<Outcomes>(
+      api("POST", `${path}/resume`, admin.token, { network_ids: networkIds }),
+    );
+    expect(resumed.status).toBe(200);
+    expect(resumed.body.complete).toBe(true);
+    expect(resumed.body.networks.map((n) => n.network_id)).toEqual(networkIds);
+    expect(resumed.body.networks.every((n) => n.ok && !n.status.paused)).toBe(true);
+  });
+
   it("holds every network a repository was in, reports each, and lifts the holds", async () => {
     const p = await createRepo(owner.principalId);
     await loadFixture(p.stub, fx.repo);

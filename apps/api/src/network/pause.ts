@@ -9,11 +9,11 @@ import {
 import type { NetworkFailure } from "./types.js";
 
 /*
- * Restore holds on a fork network's collection and deletions. Before a
- * repository object is restored, an operator holds every network it was
- * ever in (one hold per repository, so restores of two members do not lift
- * each other's), and lifts the holds once the restored repository has
- * claimed its packs again and that was verified.
+ * Before a restore, hold the networks recorded by the repository and the
+ * directory. Before an undo, include the list saved with the undo bookmark:
+ * an earlier restore can remove networks from the repository's records.
+ * Holds are per repository so restoring one member cannot release another
+ * member's hold. Lift them once the restored pack claims have been verified.
  *
  * Placing a hold drops a collection in progress (its fence lifted, its job
  * queued afresh), so forks, shares, detaches and claims go on meanwhile.

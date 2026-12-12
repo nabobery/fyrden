@@ -3387,12 +3387,14 @@ export type AdminRestoreGenerationAdvanceOutput = {
 export type AdminRestoreNetworkGcPauseInput = {
   /** The repository's id (`rep_…`). */
   repo_id: string;
+  /** For an undo, pass the network list saved before the original restore. */
+  network_ids?: string[];
 };
 
 /** Output of `admin.restore.network_gc.pause`. */
 export type AdminRestoreNetworkGcPauseOutput = {
   repo_id: string;
-  /** Whether the repository's object answered which networks it was in and every network answered ok. */
+  /** Whether discovery succeeded and every named or discovered network answered ok. The object cannot discover memberships lost to an earlier restore. */
   complete: boolean;
   /** Whether the repository's object answered which networks it was in. When false, only the directory's network (and `network_ids`) were asked. */
   discovered: boolean;
@@ -3455,7 +3457,7 @@ export type AdminRestoreNetworkGcResumeInput = {
 /** Output of `admin.restore.network_gc.resume`. */
 export type AdminRestoreNetworkGcResumeOutput = {
   repo_id: string;
-  /** Whether the repository's object answered which networks it was in and every network answered ok. */
+  /** Whether discovery succeeded and every named or discovered network answered ok. The object cannot discover memberships lost to an earlier restore. */
   complete: boolean;
   /** Whether the repository's object answered which networks it was in. When false, only the directory's network (and `network_ids`) were asked. */
   discovered: boolean;
@@ -3576,6 +3578,7 @@ export type AdminRestoreReconciliationInput = {
 /** Output of `admin.restore.reconciliation`. */
 export type AdminRestoreReconciliationOutput = {
   repo_id: string;
+  /** The repository's generation, or zero when its identity is unavailable during erase. */
   epoch_gen: number;
   reclaim: {
     state: string;
@@ -11846,7 +11849,7 @@ export interface Operations {
   "admin.read_model.export_page": { input: AdminReadModelExportPageInput; output: AdminReadModelExportPageOutput };
   /** Advance a repository's restore generation. Fyrden: raises the repository's restore generation in the directory from `expected` by one, for a restore of its object: the restored object takes it, and runs its restore steps, on its first call. Do it before that call: an instance that has already checked does not see it until it restarts. Never calls the object. Any repository in the directory, a deleted one too (whose deletion the restored object then starts again). Refused (404 `repo_not_found`) for an unknown id, and (409 `generation_changed`, with the current one) when the generation is not `expected`. Instance administrators only. */
   "admin.restore.generation.advance": { input: AdminRestoreGenerationAdvanceInput; output: AdminRestoreGenerationAdvanceOutput };
-  /** Hold network GC for a repository's restore. Fyrden: places the repository's restore hold in every fork network it was ever in, as its object records them, and the one the directory names. The network's collection and its deletion of shared packs do no work while any hold stands (one per repository, so restores of two members do not lift each other's). A collection in progress is dropped and its fence lifted, so forks and claims go on; deletions keep their place. Each network's `deletions.fenced_count` counts the deletions already past their fence, which nothing saves: read their pack ids with the network's status. Each network answers on its own (`ok`, with a summary of its status, or an error); one that fails does not stop the others. The answer is 200 either way, and an `Idempotency-Key` replays it as it was: unless `complete` is true, call it again with a fresh key (or none). Refused (409 `too_many_networks`), asking none, when the repository and `network_ids` name more than 200 networks. Call it before restoring the object, and keep the list of networks for the resume. Holding again changes nothing. Instance administrators only. */
+  /** Hold network GC for a repository's restore. Fyrden: places the repository's restore hold in the networks named in `network_ids`, those its object records and the one the directory names. Before an undo, supply the network list saved with the undo bookmark. If the list is missing, stop: the current object may have lost memberships. The network's collection and its deletion of shared packs do no work while any hold stands (one per repository, so restores of two members do not lift each other's). A collection in progress is dropped and its fence lifted, so forks and claims go on; deletions keep their place. Each network's `deletions.fenced_count` counts the deletions already past their fence, which nothing saves: read their pack ids with the network's status. Each network answers on its own (`ok`, with a summary of its status, or an error); one that fails does not stop the others. The answer is 200 either way, and an `Idempotency-Key` replays it as it was: unless `complete` is true, call it again with a fresh key (or none). Refused (409 `too_many_networks`), asking none, when the repository and `network_ids` name more than 200 networks. Call it before restoring the object, and keep the list of networks for the resume. Holding again changes nothing. Instance administrators only. */
   "admin.restore.network_gc.pause": { input: AdminRestoreNetworkGcPauseInput; output: AdminRestoreNetworkGcPauseOutput };
   /** Lift a repository's restore hold on network GC. Fyrden: lifts the repository's restore hold in `network_ids` (pass the pause's list: a restored object may record fewer networks), in every network its object records and in the one the directory names. The network's collection and its deletion of shared packs do no work while any hold stands (one per repository, so restores of two members do not lift each other's). Lifting the last hold of a network starts a new collection there at once, which asks every member for its view and renews its claims, and runs the pending deletions. Lifting a hold not held changes nothing. Each network answers on its own (`ok`, with a summary of its status, or an error); one that fails does not stop the others. The answer is 200 either way, and an `Idempotency-Key` replays it as it was: unless `complete` is true, call it again with a fresh key (or none). Refused (409 `too_many_networks`), asking none, when the repository and `network_ids` name more than 200 networks. `discovered` false with every named network `ok`: those holds are lifted, and only the networks the restored object records could not be read. Instance administrators only. */
   "admin.restore.network_gc.resume": { input: AdminRestoreNetworkGcResumeInput; output: AdminRestoreNetworkGcResumeOutput };

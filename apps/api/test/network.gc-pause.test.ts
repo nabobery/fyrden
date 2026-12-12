@@ -40,9 +40,12 @@ beforeAll(async () => {
   owner = await principalWithToken("user", "git");
 });
 
-const stored = async (networkId: string, packId: string) =>
-  (await env.GIT.head(`net/${networkId}/p/${packId}.pack`)) !== null &&
-  (await env.GIT.head(`net/${networkId}/p/${packId}.idx`)) !== null;
+async function expectStored(networkId: string, packId: string, present: boolean) {
+  for (const suffix of ["pack", "idx"]) {
+    const key = `net/${networkId}/p/${packId}.${suffix}`;
+    expect((await env.GIT.head(key)) !== null, key).toBe(present);
+  }
+}
 
 /** P (three packs) and its fork F sharing them, every clock far ahead (only the test runs jobs). */
 async function sharedNetwork() {
@@ -167,7 +170,7 @@ describe("restore holds on a fork network", () => {
     // The phantom nobody claims stays shared: no epoch decided anything.
     expect(after.packs.find((x) => x.packId === phantom)?.state).toBe("shared");
     for (const d of after.deletions) expect(d.deletingSince).toBeNull();
-    for (const id of shared) expect(await stored(networkId, id)).toBe(true);
+    for (const id of shared) await expectStored(networkId, id, true);
     for (const jobId of [NETWORK_GC_JOB_ID, NETWORK_DELETE_JOB_ID]) {
       const { now, row } = await jobRow(networkId, jobId);
       expect(row?.state).toBe("queued");
@@ -180,7 +183,7 @@ describe("restore holds on a fork network", () => {
       n.hooks = {};
     });
     expect(await runNetworkJob(networkId, "delete")).toBe("done");
-    for (const id of shared) expect(await stored(networkId, id)).toBe(false);
+    for (const id of shared) await expectStored(networkId, id, false);
     await runNetworkJob(networkId, "gc");
     const done = await inNetwork(networkId, (n) => n.status());
     expect(done.gc.epoch).toBe(1);
@@ -193,9 +196,13 @@ describe("restore holds on a fork network", () => {
     const [first] = [...shared].sort() as [string];
     const entered = signal();
     const release = signal();
+    const swept: string[] = [];
     let suspended = false;
     await inNetwork(networkId, (n) => {
       n.hooks = {
+        beforeSweepDelete: (keys) => {
+          swept.push(...keys);
+        },
         whileDeleting: async (packId) => {
           if (suspended || packId !== first) return;
           suspended = true;
@@ -213,14 +220,16 @@ describe("restore holds on a fork network", () => {
     release.open();
     await deletion.settled;
     expect(deletion.state.error).toBeUndefined();
-    expect(await stored(networkId, first)).toBe(true);
+    await expectStored(networkId, first, true);
     const held = await inNetwork(networkId, (n) => n.status());
     expect(held.packs.find((x) => x.packId === first)?.state).toBe("condemned");
     expect(held.deletions.find((d) => d.packId === first)?.deletingSince).not.toBeNull();
 
     await lift(networkId, holder);
     await inNetwork(networkId, (n) => n.alarm());
-    expect(await stored(networkId, first)).toBe(false);
+    await expectStored(networkId, first, false);
+    for (const suffix of ["pack", "idx"])
+      expect(swept).not.toContain(`net/${networkId}/p/${first}.${suffix}`);
     const lifted = await inNetwork(networkId, (n) => n.status());
     expect(lifted.packs.find((x) => x.packId === first)?.state).toBe("deleted");
     expect(lifted.deletions.find((d) => d.packId === first)).toBeUndefined();
@@ -327,7 +336,7 @@ describe("restore holds on a fork network", () => {
     const status = await inNetwork(networkId, (n) => n.status());
     expect(status.deletions.map((d) => d.packId).sort()).toEqual([...shared].sort());
     for (const d of status.deletions) expect(d.deletingSince).toBeNull();
-    for (const id of shared) expect(await stored(networkId, id)).toBe(true);
+    for (const id of shared) await expectStored(networkId, id, true);
     const [kept] = shared as [string];
     expect(
       await inNetwork(networkId, (n) => n.claim({ networkId, repoId: p.id, packIds: [kept] })),

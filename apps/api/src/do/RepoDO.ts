@@ -5577,8 +5577,8 @@ export class RepoDO extends MigratingDO {
   }
 
   /**
-   * Every fork network the repository was ever in, as this storage records
-   * them (nothing forgets one): a restore of the repository affects each.
+   * Fork networks recorded in this version of the repository. Restoring
+   * an earlier bookmark can remove later memberships from this view.
    */
   async restoreNetworks(): Promise<string[]> {
     await this.#epochFirst();
@@ -5603,6 +5603,16 @@ export class RepoDO extends MigratingDO {
     after?: string;
     limit: number;
   }): Promise<Reconciliation> {
+    if (this.#closed)
+      return Promise.resolve({
+        epochGen: 0,
+        reclaim: null,
+        networks: [],
+        packs: [],
+        next: null,
+        verified: false,
+        unverified: ["repository_deleted"],
+      });
     return this.#measured("restoreReconciliation", async () => {
       await this.#epochFirst();
       return restoreReconciliation(

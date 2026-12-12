@@ -283,8 +283,7 @@ operations runs on every instance: a deployment takes time to reach
 every location (see
 [deployment still spreading](upgrades.md#deployment-still-spreading)).
 An object running older code takes a generation without recording it on
-its reclaim job, and its reconciliation then never verifies; see
-[step 6](#the-restore-sequence-for-a-repository) for the way out.
+its reclaim job. That job can never pass the check in step 6.
 
 1. **Quiesce the repository.** **Not built yet.** No command freezes one
    repository for a restore, and it has to stop every RPC and alarm (see
@@ -293,12 +292,16 @@ its reclaim job, and its reconciliation then never verifies; see
    read model's writers.
 2. **Hold network GC in every affected fork network**, before the
    restore: `POST /api/admin/repos/{repo_id}/restore/network-gc/pause`.
-   It asks the repository's object for every network it was ever in (its
-   `networks` table and the networks its packs are stored under; nothing
-   forgets one), adds the one the directory names, and places the
-   repository's hold in each. The reclaim in step 5 asks every network the
-   restored registry stores packs under, so a repository that has since
-   detached still affects its old network as well as its current one.
+   It places a hold in each network recorded by the repository's object
+   (its `networks` table and the networks its packs are stored under),
+   the directory's network and any networks you name in `network_ids`.
+   **Before an undo**, pass `{"network_ids": [...]}` with the complete
+   list saved before the original restore. Stop if that list is missing.
+   A rollback can remove a network from the object's records even though
+   the undo bookmark still needs it. `complete` covers only the networks
+   named or discovered in this call. The reclaim in step 5 asks every
+   network the restored registry stores packs under, so a repository
+   that has since detached still affects its old and current networks.
    - While any hold stands in a network, its two jobs start no new work:
      `network_gc`, the collection, and `network_delete`, which asks
      members to acknowledge condemned packs and then deletes their bytes
@@ -330,16 +333,17 @@ its reclaim job, and its reconciliation then never verifies; see
      or an error.
      A network whose object could not be asked (`retryable`) does not
      stop the others. `discovered` is false when the repository's object
-     could not say which networks it was in; then only the directory's
-     network was held. Unless `complete` is true, call it again until it
-     is. The answer is 200 even when it is not complete, and the
+     could not report its networks. In that case the call only asks the
+     directory's network and those you named. Retry until `complete` is
+     true. The answer is 200 even when it is incomplete, and the
      operation stores it under its `Idempotency-Key`: a retry with the
      same key replays that answer and asks no network. Retry with a fresh
      key, or none.
    - One call asks at most 200 networks. A repository whose networks,
      with `network_ids`, number more is refused
      (409 `too_many_networks`) before any network is asked.
-   - Keep the answer's list of networks for step 7.
+   - Save the full list of `network_id` values for step 7. Keep the list
+     with the undo bookmark returned by step 3, even after releasing the holds.
    - Before restoring, read each network with
      `GET /api/admin/repos/{repo_id}/restore/networks/{network_id}` until
      `settled` is true: no slice of the network's jobs is running in the
@@ -400,9 +404,12 @@ its reclaim job, and its reconciliation then never verifies; see
    `unverified` says why not:
    - `epoch_mismatch`: the object has not taken that generation.
    - `repository_deleted`: the directory marks the repository deleted or
-     being deleted, or its object is frozen for its deletion (checked
-     again after the page's network and bucket calls). A restored
-     repository the directory had deleted, or was deleting, is reopened
+     being deleted, or its object is frozen for deletion. Before reporting
+     success the API rechecks the directory after the object's network
+     and bucket calls. During erase the object returns an empty,
+     unverified page with `epoch_gen` zero because it cannot read its
+     identity. A restored repository the directory had deleted, or was
+     deleting, is reopened
      into its deletion, which starts again from the beginning. Its packs
      are not claimed again, and it never verifies.
    - `reclaim_unfinished`: the reclaim job queued for `expected_epoch`
@@ -413,13 +420,11 @@ its reclaim job, and its reconciliation then never verifies; see
 
    A page showing `reclaim.state` `done` with `reclaim.epoch_gen` null
    comes from a job queued by older code, which recorded no generation:
-   it never verifies. To recover, with the holds still in place, advance
-   the generation again (step 4, `expected` set to the page's
-   `epoch_gen`). The object takes the new generation, runs its restore
-   steps again and queues a reclaim recorded for it, but only on an
-   instance that has not checked yet: one already running keeps the old
-   generation until it restarts. Read the reconciliation until its
-   `epoch_gen` is the new value, then verify against that value.
+   it never verifies. **Stop and keep the holds in place.** Fyrden has
+   no operator command to restart an instance that already checked its
+   generation. Advancing the generation again and polling cannot force a
+   fresh check. Recovery is unavailable until an operator can ensure a
+   new instance takes the generation and queues a reclaim for it.
 
    Call again with `after` set to `next` until `next` is
    null. The repository is verified only if every page was.

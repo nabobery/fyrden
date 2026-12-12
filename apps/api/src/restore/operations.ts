@@ -73,6 +73,9 @@ async function repoNetworks(
   repo: { id: string; networkId: string },
   named: readonly string[] = [],
 ): Promise<{ networkIds: string[]; discovered: boolean }> {
+  const unknown = named.find((id) => !isNetworkId(id));
+  if (unknown !== undefined)
+    throw new OperationError(404, "network_not_found", `${unknown} is not a fork network's id.`);
   ctx.metrics.count("do.request", { class: "RepoDO", method: "restoreNetworks" });
   let recorded: string[] = [];
   let discovered = true;
@@ -172,7 +175,7 @@ export async function pauseRestoreNetworkGcOperation(
   input: Input<typeof pauseRestoreNetworkGc>,
 ): Promise<Output<typeof pauseRestoreNetworkGc>> {
   const repo = await repoRow(ctx, input.repo_id);
-  return eachNetwork(ctx, repo.id, await repoNetworks(ctx, repo), "pauseGc");
+  return eachNetwork(ctx, repo.id, await repoNetworks(ctx, repo, input.network_ids), "pauseGc");
 }
 
 export async function resumeRestoreNetworkGcOperation(
@@ -180,11 +183,7 @@ export async function resumeRestoreNetworkGcOperation(
   input: Input<typeof resumeRestoreNetworkGc>,
 ): Promise<Output<typeof resumeRestoreNetworkGc>> {
   const repo = await repoRow(ctx, input.repo_id);
-  const named = input.network_ids ?? [];
-  const unknown = named.find((id) => !isNetworkId(id));
-  if (unknown !== undefined)
-    throw new OperationError(404, "network_not_found", `${unknown} is not a fork network's id.`);
-  return eachNetwork(ctx, repo.id, await repoNetworks(ctx, repo, named), "resumeGc");
+  return eachNetwork(ctx, repo.id, await repoNetworks(ctx, repo, input.network_ids), "resumeGc");
 }
 
 export async function getRestoreNetworkGcOperation(
@@ -219,6 +218,9 @@ export async function getRestoreReconciliationOperation(
     ...(input.after === undefined ? {} : { after: input.after }),
     limit: input.limit,
   });
+  const unverified = [...page.unverified];
+  if (!unverified.includes("repository_deleted") && !(await repoRow(ctx, repo.id)).active)
+    unverified.push("repository_deleted");
   return {
     repo_id: repo.id,
     epoch_gen: page.epochGen,
@@ -245,7 +247,7 @@ export async function getRestoreReconciliationOperation(
       problems: [...p.problems],
     })),
     next: page.next,
-    verified: page.verified,
-    unverified: [...page.unverified],
+    verified: page.verified && unverified.length === 0,
+    unverified,
   };
 }
