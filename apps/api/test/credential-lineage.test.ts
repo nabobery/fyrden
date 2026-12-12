@@ -5,6 +5,7 @@ import { uniqueId } from "@fyrden/testing";
 import { expect, it, vi } from "vitest";
 import { createApp } from "../src/app.js";
 import { ACCESS_TOKEN_TYPE, TOKEN_EXCHANGE } from "../src/oauth/exchange.js";
+import { issueHooks } from "../src/oauth/issue.js";
 import { api, json, user } from "./helpers/api.js";
 import { ORIGIN } from "./helpers/git-http.js";
 import { code, form, REDIRECT, registered, signedIn, tokens } from "./helpers/oauth.js";
@@ -83,6 +84,33 @@ it("lets a passkey session issue an independent personal token", async () => {
     .first<number>("expires_at");
   expect(issued.body.expires_at).toBeGreaterThan(sessionEnd as number);
   expect((await details(issued.body.token)).source_id).toBeNull();
+});
+
+it("refuses rotation when the source expires between refresh validation and claim", async () => {
+  const owner = await user();
+  const source = await details(owner.token);
+  const clientId = await registered();
+  const { refresh_token } = await tokens(clientId, await login(owner.token));
+  issueHooks.beforeClaim = async () => {
+    vi.setSystemTime(source.expires_at);
+  };
+  try {
+    const response = await form("/oauth/token", {
+      grant_type: "refresh_token",
+      refresh_token,
+      client_id: clientId,
+    });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: "invalid_grant" });
+  } finally {
+    delete issueHooks.beforeClaim;
+  }
+  const family = await env.DIRECTORY.prepare(
+    "SELECT used_at, replaced_by, revoked_at FROM refresh_tokens WHERE client_id = ?",
+  )
+    .bind(clientId)
+    .all();
+  expect(family.results).toEqual([{ used_at: null, replaced_by: null, revoked_at: null }]);
 });
 
 it("bounds a PAT session, its descendants and its OAuth family to its source", async () => {

@@ -391,13 +391,17 @@ export async function refreshGrant(
     },
     `EXISTS (SELECT 1 FROM refresh_tokens WHERE replaced_by = ?10)`,
   );
+  await issueHooks.beforeClaim?.();
+  const claimAt = clock();
+  if (row.expires_at <= claimAt)
+    return refuse(c, "invalid_grant", "The refresh token is revoked or expired.");
   const [claimed] = await db.batch([
     db
       .prepare(
         `UPDATE refresh_tokens SET used_at = ?1, replaced_by = ?2
          WHERE id = ?3 AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?1`,
       )
-      .bind(now, refreshId, row.id),
+      .bind(claimAt, refreshId, row.id),
     ...statements,
     // In use: kept past the pruning of registrations nobody uses (at most one write an hour).
     db
