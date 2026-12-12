@@ -384,6 +384,19 @@ async function withPolicy<T>(
   }
 }
 
+/** Names `n` objects `repo` does not hold as past heads of its first pull request: each is a missing object. */
+function nameMissingObjects(repo: Repo, n: number): Promise<string[]> {
+  return runInDurableObject(repo.stub, (_, state) => {
+    const { number } = state.storage.sql
+      .exec<{ number: number }>("SELECT number FROM pull_requests ORDER BY number LIMIT 1")
+      .one();
+    const oids = Array.from({ length: n }, (_, k) => k.toString(16).padStart(40, "e"));
+    for (const oid of oids)
+      state.storage.sql.exec("INSERT INTO pull_heads (pr_number, sha) VALUES (?, ?)", number, oid);
+    return oids;
+  });
+}
+
 /** Stops the export's slice at `effect` of `repoId`, its job left running with a lapsed lease at its last attempt. */
 async function exhaustAt(stub: OrgStub, exportId: string, effect: ExportEffect, repoId: string) {
   at(effect, repoId, async () => {
@@ -752,7 +765,14 @@ describe("an organization's export", () => {
     const s = await seed();
     const exportId = await start(s.stub, s.owner);
     const seen: { counting: string | undefined; internal: number }[] = [];
+    let lookup: { tally: object; d1: number; internal: number } | undefined;
+    const lookups: { d1: number; internal: number }[] = [];
     orgExportHooks.beforeEffect = async (effect, repo) => {
+      const tally = currentInvocation()?.tally;
+      if (lookup && tally === lookup.tally && lookups.length === 0)
+        lookups.push({ d1: tally.d1 - lookup.d1, internal: tally.internal - lookup.internal });
+      if (effect === "principals" && tally && !lookup)
+        lookup = { tally, d1: tally.d1, internal: tally.internal };
       if (effect !== "capture" || repo !== s.plain.id || seen.length === 2) return;
       const invocation = currentInvocation();
       seen.push({ counting: invocation?.d1Counting, internal: invocation?.tally.internal ?? 0 });
@@ -761,6 +781,8 @@ describe("an organization's export", () => {
     expect(seen.map((x) => x.counting)).toEqual(["binding", "binding"]);
     // Between two pages: the one page's call to the repository object.
     expect((seen[1]?.internal ?? 0) - (seen[0]?.internal ?? 0)).toBe(1);
+    // The principal lookup's one directory query, counted by the binding as a statement and a call.
+    expect(lookups).toEqual([{ d1: 1, internal: 1 }]);
   });
 
   it("pages its principal catalog a lookup a slice, staging no page twice after a lost claim", async () => {
@@ -907,21 +929,25 @@ describe("an organization's export", () => {
       });
       if (!result.ok) throw new Error(JSON.stringify(result));
     });
+    const missing = await nameMissingObjects(s.rich, 100);
     const exportId = await start(s.stub, s.owner);
     const bound = 4096;
     const seen = await withPolicy("chunkBytes", bound, () =>
       runInDurableObject(s.stub, async (i: OrgDO, state) => {
-        const sizes = { state: 0, chunk: 0 };
+        const sizes = { state: 0, chunk: 0, missingChunks: 0 };
         orgExportHooks.beforeEffect = async () => {
           const [row] = state.storage.sql
-            .exec<{ state: number | null; chunk: number | null }>(
+            .exec<{ state: number | null; chunk: number | null; missing: number }>(
               `SELECT (SELECT max(length(state)) FROM export_repos WHERE export_id = ?1) AS state,
-                 (SELECT max(length(text)) FROM export_chunks WHERE export_id = ?1) AS chunk`,
+                 (SELECT max(length(text)) FROM export_chunks WHERE export_id = ?1) AS chunk,
+                 (SELECT count(*) FROM export_chunks
+                   WHERE export_id = ?1 AND file = 'missingObjects') AS missing`,
               exportId,
             )
             .toArray();
           sizes.state = Math.max(sizes.state, row?.state ?? 0);
           sizes.chunk = Math.max(sizes.chunk, row?.chunk ?? 0);
+          sizes.missingChunks = Math.max(sizes.missingChunks, row?.missing ?? 0);
         };
         await driveIn(i, exportId);
         const left = state.storage.sql
@@ -938,12 +964,16 @@ describe("an organization's export", () => {
     expect(names.length * 60).toBeGreaterThan(4 * bound);
     expect(seen.state).toBeLessThan(bound);
     expect(seen.chunk).toBeLessThanOrEqual(bound);
+    // The missing objects' lines are past the bound too: staged in more than one chunk.
+    expect(missing.length * 60).toBeGreaterThan(bound);
+    expect(seen.missingChunks).toBeGreaterThan(1);
     expect(seen.left).toBe(0);
     const status = await statusOf(s.stub, exportId);
     expect(status.state).toBe("published");
     const { entries } = await readArchive(status.prefix as string);
     const rich = entries.find((e) => e.sourceRepoId === s.rich.id) as ExportRepoEntry;
     expect(rich.measures.headerEntries).toBeGreaterThan(names.length);
+    expect(rich.git.missingObjects.count).toBe(missing.length);
   });
 
   it("renews a bundle's read lease while it streams, and begins again once the lease lapsed", async () => {
