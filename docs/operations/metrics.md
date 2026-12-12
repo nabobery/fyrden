@@ -299,8 +299,13 @@ archive object: an entity file, a bundle, an asset's copy,
 `principals.jsonl`, `repos.jsonl` or `manifest.json`); their `r2.class_b`
 `op` values are `get_export_source` (a release asset's object read for its
 copy) and, in `fyrden-git`, `get_range` (a bundle's pack bytes, one per
-stored pack). The objects of a repository the export leaves out, or of an
-export that fails, are deleted (not counted, as R2 deletes are free). Each
+stored pack, and one more when the bundle is planned, for the 12-byte
+header of a pack sent as it is stored, to read its object count). The
+objects of a repository the export leaves out, or of an export that fails,
+are deleted; R2 deletes are free (verified:
+[R2 pricing](https://developers.cloudflare.com/r2/pricing/), read
+2026-12-12), so they are not counted as `r2.class_a`, only against the
+invocation's `internal` budget. Each
 step runs as an `org_export` job of the account's `OrgDO`, so its alarm's
 `invocation` points (`op` `alarm`, `class` `OrgDO`) and the `jobs.*`
 metrics cover it.
