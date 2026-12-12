@@ -78,7 +78,7 @@ export async function getOrgExportOperation(
         }
       : null,
     eligibility:
-      status.summary?.eligibility.map((p) => ({
+      status.summary?.eligibility?.map((p) => ({
         plan: p.plan,
         eligible: p.eligible,
         repositories_with_reasons: p.reposWithReasons,

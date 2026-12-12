@@ -2032,7 +2032,7 @@ describe("an export's account", () => {
     const status = await drive(s.stub, exportId);
     expect(status.counts).toEqual({ repos: 2, kept: 2, excluded: 0, pending: 0 });
     expect(status.updatedAt).toBeGreaterThanOrEqual(status.createdAt);
-    expect(status.summary?.eligibility.map((p) => p.plan)).toEqual(["free", "paid"]);
+    expect(status.summary?.eligibility?.map((p) => p.plan)).toEqual(["free", "paid"]);
     expect(status.summary?.totals.assets).toBe(1);
     const { manifest } = await readArchive(status.prefix as string);
     expect(status.summary?.eligibility).toEqual(manifest.eligibility);

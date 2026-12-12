@@ -201,7 +201,8 @@ export type ArmedStartAnswer =
 export interface ExportSummary {
   readonly repos: number;
   readonly totals: ExportManifest["totals"];
-  readonly eligibility: ExportManifest["eligibility"];
+  /** Null for an export published before its eligibility was recorded. */
+  readonly eligibility: ExportManifest["eligibility"] | null;
 }
 
 export interface ExportStatus {
@@ -448,7 +449,15 @@ export class OrgExports {
       .toArray();
     const counted = (outcome: "kept" | "excluded" | null) =>
       outcomes.find((o) => o.outcome === outcome)?.n ?? 0;
-    const summary = ex.summary === null ? null : (JSON.parse(ex.summary) as ExportSummary);
+    const stored = ex.summary === null ? null : (JSON.parse(ex.summary) as Partial<ExportSummary>);
+    const summary: ExportSummary | null =
+      stored === null
+        ? null
+        : {
+            repos: stored.repos as number,
+            totals: stored.totals as ExportSummary["totals"],
+            eligibility: stored.eligibility ?? null,
+          };
     return {
       exportId,
       state: ex.state,
