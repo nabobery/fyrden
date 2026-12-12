@@ -298,7 +298,12 @@ Organization exports write to the `fyrden-assets` bucket too, under
 archive object: an entity file, a bundle, an asset's copy,
 `principals.jsonl`, `repos.jsonl` or `manifest.json`); their `r2.class_b`
 `op` values are `get_export_source` (a release asset's object read for its
-copy) and, in `fyrden-git`, `get_range` (a bundle's pack bytes, one per
+copy), `head_export` (an archive object read back to check it still holds
+what its put wrote: each of a repository's files as it is assembled,
+`principals.jsonl` and `repos.jsonl` as they are published, and every kept
+repository's objects once before publication; HEAD is class B, verified:
+[R2 pricing](https://developers.cloudflare.com/r2/pricing/), read
+2026-12-12) and, in `fyrden-git`, `get_range` (a bundle's pack bytes, one per
 stored pack, and one more when the bundle is planned, for the 12-byte
 header of a pack sent as it is stored, to read its object count). The
 objects of a repository the export leaves out, or of an export that fails,

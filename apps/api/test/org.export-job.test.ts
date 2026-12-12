@@ -15,6 +15,7 @@ import {
   EXPORT_VALIDATION_ORDER,
   type ExportManifest,
   type ExportRepoEntry,
+  exportPaths,
   PrincipalCatalog,
   parseExportLine,
   parseExportManifest,
@@ -37,7 +38,7 @@ import {
   ORG_EXPORT_POLICY,
   orgExportHooks,
 } from "../src/do/org/export-job.js";
-import { EXPORT_PUT_LIMITS, putHashed } from "../src/do/org/export-objects.js";
+import { EXPORT_PUT_LIMITS, holdsRecorded, putHashed } from "../src/do/org/export-objects.js";
 import type { RepoDO } from "../src/do/RepoDO.js";
 import { FETCH_LEASE_TTL_MS } from "../src/git/fetch/plan.js";
 import { advanceDeletion, markDeletions } from "../src/repos/deletion.js";
@@ -1235,6 +1236,81 @@ describe("an organization's export", () => {
     await readArchive(status.prefix as string);
   });
 
+  it("refuses to publish a bundle a stale put overwrote after its copy was recorded", async () => {
+    const s = await seed();
+    const exportId = await start(s.stub, s.owner);
+    const prefix = `org-exports/${s.org.id}/${exportId}/`;
+    const key = `${prefix}${exportPaths.bundle(s.rich.id)}`;
+    let written: number | undefined;
+    at("cutoff", null, async () => {
+      const copied = await text(key);
+      written = copied.length;
+      const stale = copied.slice();
+      stale[stale.length - 1] = (stale.at(-1) ?? 0) ^ 0xff;
+      await env.ASSETS.put(key, stale, { customMetadata: { attempt: "stale", token: "stale" } });
+    });
+    let manifests = 0;
+    orgExportHooks.afterEffect = async () => {
+      if (await env.ASSETS.head(`${prefix}manifest.json`)) manifests++;
+    };
+    const status = await drive(s.stub, exportId);
+    expect(written).toBeGreaterThan(0);
+    expect(status.state).toBe("failed");
+    expect(status.error).toContain("overwritten");
+    expect(manifests).toBe(0);
+    expect(await keysUnder(prefix)).toEqual([]);
+  });
+
+  it("writes a repository's file again when a stale put overwrote it during assembly", async () => {
+    const s = await seed();
+    const exportId = await start(s.stub, s.owner);
+    const key = `org-exports/${s.org.id}/${exportId}/${exportPaths.entities(s.rich.id, "pulls")}`;
+    at("verify", s.rich.id, async () => {
+      await env.ASSETS.put(key, "{}\n", { customMetadata: { attempt: "stale", token: "stale" } });
+    });
+    const status = await drive(s.stub, exportId);
+    expect(status.state).toBe("published");
+    await readArchive(status.prefix as string);
+  });
+
+  it("writes principals.jsonl again when a stale put overwrote it before the manifest", async () => {
+    const s = await seed();
+    const exportId = await start(s.stub, s.owner);
+    const key = `org-exports/${s.org.id}/${exportId}/${exportPaths.principals}`;
+    let publishing = false;
+    orgExportHooks.beforeEffect = async (effect, repo) => {
+      if (effect === "write" && repo === null) publishing = true;
+      if (effect !== "verify" || !publishing) return;
+      delete orgExportHooks.beforeEffect;
+      await env.ASSETS.put(key, "{}\n", { customMetadata: { attempt: "stale", token: "stale" } });
+    };
+    const status = await drive(s.stub, exportId);
+    expect(status.state).toBe("published");
+    await readArchive(status.prefix as string);
+  });
+
+  it("fails rather than publish a file stale puts keep overwriting", async () => {
+    const s = await seed();
+    const exportId = await start(s.stub, s.owner);
+    const prefix = `org-exports/${s.org.id}/${exportId}/`;
+    let publishing = false;
+    let manifests = 0;
+    orgExportHooks.beforeEffect = async (effect, repo) => {
+      if (effect === "write" && repo === null) publishing = true;
+      if (effect !== "verify" || !publishing) return;
+      await env.ASSETS.put(`${prefix}${exportPaths.principals}`, "{}\n", {
+        customMetadata: { attempt: "stale", token: "stale" },
+      });
+    };
+    orgExportHooks.afterEffect = async () => {
+      if (await env.ASSETS.head(`${prefix}manifest.json`)) manifests++;
+    };
+    const status = await drive(s.stub, exportId);
+    expect(status.state).toBe("failed");
+    expect(status.error).toContain("overwritten");
+    expect(manifests).toBe(0);
+  });
+
   it("fails once a repository's attempts are spent", async () => {
     const s = await seed();
     const attempts = ORG_EXPORT_POLICY.maxRepoAttempts;
@@ -1305,6 +1381,56 @@ describe("an organization's export", () => {
   });
 });
 
+describe("an export object's check", () => {
+  const metrics = { count() {} };
+  const written = async (bytes: string) => {
+    const key = `probe/${uniqueId("check")}`;
+    const writer = { attempt: "attempt", token: uniqueId("token") };
+    const body = new TextEncoder().encode(bytes);
+    const put = await putHashed(
+      env.ASSETS,
+      key,
+      body.length,
+      (async function* () {
+        yield body;
+      })(),
+      metrics,
+      writer,
+    );
+    return { key, token: writer.token, bytes: put.bytes, md5: put.md5 };
+  };
+
+  it("holds the object its writer recorded", async () => {
+    const recorded = await written("one\n");
+    expect(recorded.md5).toMatch(/^[0-9a-f]{32}$/);
+    expect(await holdsRecorded(env.ASSETS, recorded, metrics)).toBe(true);
+  });
+
+  it("does not hold the same bytes another writer's put left", async () => {
+    const recorded = await written("one\n");
+    await env.ASSETS.put(recorded.key, "one\n", { customMetadata: { token: "stale" } });
+    expect(await holdsRecorded(env.ASSETS, recorded, metrics)).toBe(false);
+  });
+
+  it("does not hold other bytes of the same length under its token", async () => {
+    const recorded = await written("one\n");
+    await env.ASSETS.put(recorded.key, "two\n", { customMetadata: { token: recorded.token } });
+    expect(await holdsRecorded(env.ASSETS, recorded, metrics)).toBe(false);
+  });
+
+  it("does not hold another length under its token, with no MD5 recorded", async () => {
+    const recorded = { ...(await written("one\n")), md5: null };
+    await env.ASSETS.put(recorded.key, "three\n", { customMetadata: { token: recorded.token } });
+    expect(await holdsRecorded(env.ASSETS, recorded, metrics)).toBe(false);
+  });
+
+  it("does not hold a key with nothing at it", async () => {
+    const recorded = await written("one\n");
+    await env.ASSETS.delete(recorded.key);
+    expect(await holdsRecorded(env.ASSETS, recorded, metrics)).toBe(false);
+  });
+});
+
 describe("an export object's put", () => {
   it("rejects with its source's error, writes nothing and leaves no rejection unobserved", async () => {
     const unobserved: unknown[] = [];
@@ -1322,6 +1448,7 @@ describe("an export object's put", () => {
           throw new Error("the source stopped");
         })(),
         metrics,
+        { attempt: "attempt", token: "token" },
       ).then(
         () => "written",
         (error: Error) => error.message,
