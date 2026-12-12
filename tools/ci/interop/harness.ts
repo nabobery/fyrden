@@ -181,7 +181,7 @@ export async function createInterop(
     },
     async lsRemote(url) {
       const out: Record<string, string> = {};
-      for (const line of lines(await ok(["ls-remote", url]))) {
+      for (const line of lines(await ok(["ls-remote", "--", url]))) {
         const [oid, ref] = line.split("\t") as [string, string];
         out[ref] = oid;
       }

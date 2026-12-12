@@ -11,6 +11,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { loadRepoUrl } from "./git-remote.ts";
 
 export interface PushLoadOptions {
   readonly origin: string;
@@ -218,6 +219,7 @@ function quantile(sorted: readonly number[], q: number): number {
 
 /** Runs the load and reports it; the token never appears in what it returns. */
 export async function runPushLoad(options: PushLoadOptions): Promise<PushLoadReport> {
+  const url = loadRepoUrl(options.origin, options.repo);
   const scratch = await mkdtemp(join(tmpdir(), "fyrden-push-load-"));
   const home = join(scratch, "home");
   const env = gitCredentialEnv(process.env, home, options.token);
@@ -226,7 +228,6 @@ export async function runPushLoad(options: PushLoadOptions): Promise<PushLoadRep
     await requireGitVersion(env, scratch);
     const init = await runGit(["init", "-q", home], scratch, env);
     if (init.code !== 0) throw new Error(`git init failed: ${redact(init.stderr).trim()}`);
-    const url = new URL(`/${options.repo}.git`, options.origin);
     const latencies: number[] = [];
     const errors: string[] = [];
     let failed = 0;
@@ -245,7 +246,7 @@ export async function runPushLoad(options: PushLoadOptions): Promise<PushLoadRep
     const prepared = await Promise.allSettled(
       Array.from({ length: options.agents }, async (_, i) => {
         const work = join(scratch, `agent-${i}`);
-        await must(["clone", "-q", "--branch", "main", url.href, work], scratch);
+        await must(["clone", "-q", "--branch", "main", "--", url, work], scratch);
         const branch = `${prefix}/agent-${i}`;
         await must(["checkout", "-q", "-b", branch], work);
         return { work, branch };
@@ -266,7 +267,7 @@ export async function runPushLoad(options: PushLoadOptions): Promise<PushLoadRep
           await must(["commit", "-q", "-m", `agent ${i} push ${n}`], work);
           const at = performance.now();
           const pushed = await runGit(
-            ["push", "-q", "origin", `HEAD:refs/heads/${branch}`],
+            ["push", "-q", "--", "origin", `HEAD:refs/heads/${branch}`],
             work,
             env,
           );

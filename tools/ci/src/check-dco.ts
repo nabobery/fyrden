@@ -19,7 +19,13 @@ const RECORD = "\x1e";
 export function readCommits(range: string, cwd = process.cwd()): Commit[] {
   const out = execFileSync(
     "git",
-    ["log", `--format=%H${FIELD}%an${FIELD}%ae${FIELD}%P${FIELD}%B${RECORD}`, range],
+    [
+      "log",
+      `--format=%H${FIELD}%an${FIELD}%ae${FIELD}%P${FIELD}%B${RECORD}`,
+      "--end-of-options",
+      range,
+      "--",
+    ],
     {
       cwd,
       encoding: "utf8",

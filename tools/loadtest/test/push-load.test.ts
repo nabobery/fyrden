@@ -321,7 +321,10 @@ describe("runPushLoad against git http-backend", () => {
     expect(proxied).toBe(0);
 
     const log = await readFile(join(scratch, "git.log"), "utf8");
-    expect(log).toMatch(/argv: clone -q --branch main http:\/\/127\.0\.0\.1:\d+\/load\/repo\.git /);
+    expect(log).toContain("argv: push -q -- origin HEAD:refs/heads/load/test/agent-0");
+    expect(log).toMatch(
+      /argv: clone -q --branch main -- http:\/\/127\.0\.0\.1:\d+\/load\/repo\.git /,
+    );
     expect(log).toMatch(/url = http:\/\/127\.0\.0\.1:\d+\/load\/repo\.git\n/);
     expect(log).not.toContain(token);
     expect(log).not.toContain(encoded);

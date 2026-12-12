@@ -26,7 +26,7 @@ await runScenario("clone-fetch-push", thresholds, async (context) => {
   await seedMain(context, repo, join(context.scratch, "seed"));
   const clientDir = (i: number) => join(context.scratch, `client-${i}`);
   const clones = await timeAll(context, settings.clients, (i) => ({
-    args: ["clone", "-q", "--no-checkout", git.url(repo), clientDir(i)],
+    args: ["clone", "-q", "--no-checkout", "--", git.url(repo), clientDir(i)],
     cwd: context.scratch,
   }));
   if (clones.failed > 0) throw new Error(`clone failed: ${clones.errors[0]}`);

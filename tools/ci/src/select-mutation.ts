@@ -65,11 +65,15 @@ export interface ChangedEntry {
 
 /** Changed paths between two commits, noting deletions (a rename is a delete plus an add). */
 export function changedEntries(base: string, head: string, cwd = process.cwd()): ChangedEntry[] {
-  const out = execFileSync("git", ["diff", "--name-status", "--no-renames", "-z", base, head], {
-    cwd,
-    encoding: "utf8",
-    maxBuffer: 64 * 1024 * 1024,
-  });
+  const out = execFileSync(
+    "git",
+    ["diff", "--name-status", "--no-renames", "-z", "--end-of-options", base, head, "--"],
+    {
+      cwd,
+      encoding: "utf8",
+      maxBuffer: 64 * 1024 * 1024,
+    },
+  );
   const tokens = out.split("\0");
   if (tokens.at(-1) === "") tokens.pop();
   if (tokens.length % 2 !== 0)

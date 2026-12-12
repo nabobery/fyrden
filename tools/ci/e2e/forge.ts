@@ -19,6 +19,7 @@ import {
 } from "@fyrden/sdk";
 import { uniqueId } from "@fyrden/testing";
 import { expect } from "vitest";
+import { gitHttpRemote } from "../src/git-remote.ts";
 import { auxiliaryApiConfig } from "./auxiliary-api-config.js";
 import { startWranglerDev, type WranglerDev } from "./wrangler-dev.js";
 
@@ -515,7 +516,9 @@ export class Git {
   ) {}
 
   url(owner: string, repo: string): string {
-    return `http://x-access-token:${this.account.token}@127.0.0.1:${this.forge.port}/${owner}/${repo}.git`;
+    return gitHttpRemote(
+      `http://x-access-token:${this.account.token}@127.0.0.1:${this.forge.port}/${owner}/${repo}.git`,
+    );
   }
 
   /** git's result; a failure's message without the token of a remote's URL. */
@@ -554,7 +557,7 @@ export class Git {
   /** A clone of `owner/repo` in a new directory named `dir`, its remote `origin`. */
   async clone(owner: string, repo: string, dir: string): Promise<string> {
     const work = join(this.forge.scratch, dir);
-    await this.ok(["clone", "-q", this.url(owner, repo), work]);
+    await this.ok(["clone", "-q", "--", this.url(owner, repo), work]);
     return work;
   }
 
@@ -572,9 +575,9 @@ export class Git {
 
   async remoteRefs(owner: string, repo: string, ...patterns: string[]) {
     const out: Record<string, string> = {};
-    for (const line of (await this.ok(["ls-remote", this.url(owner, repo), ...patterns])).split(
-      "\n",
-    )) {
+    for (const line of (
+      await this.ok(["ls-remote", "--", this.url(owner, repo), ...patterns])
+    ).split("\n")) {
       if (!line) continue;
       const [oid, ref] = line.split("\t") as [string, string];
       out[ref] = oid;
@@ -594,7 +597,7 @@ export async function seededRepo(
   await owner.api.call("repos.create", { name });
   const work = join(forge.scratch, `${owner.handle}-${name}`);
   await git.ok(["init", "-q", "-b", "main", work]);
-  await git.ok(["remote", "add", "origin", git.url(owner.handle, name)], work);
+  await git.ok(["remote", "add", "--", "origin", git.url(owner.handle, name)], work);
   await git.commit(work, files, "first");
   await git.ok(["push", "-q", "origin", "main"], work);
   return work;

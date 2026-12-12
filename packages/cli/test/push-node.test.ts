@@ -25,6 +25,40 @@ const git = (args: string[], cwd = repo) =>
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 describe("node git runner", () => {
+  it("resolves the push destination and source and sends the named branch", () => {
+    const work = join(root, "sender");
+    const bare = join(root, "destination.git");
+    git(["init", "-q", "-b", "main", work], root);
+    git(["init", "-q", "--bare", bare], root);
+    git(["commit", "-q", "--allow-empty", "-m", "first"], work);
+    git(["remote", "add", "--", "origin", bare], work);
+    expect(git(["remote", "get-url", "--push", "--all", "--", "origin"], work)).toBe(bare);
+    const head = git(["rev-parse", "--verify", "--quiet", "main"], work);
+    expect(git(["rev-parse", "--verify", "--quiet", "--symbolic-full-name", "main"], work)).toBe(
+      "refs/heads/main",
+    );
+    const remote = "https://fyrden.invalid/owner/repo.git";
+    git(["config", `url.${bare}.insteadOf`, remote], work);
+    execFileSync(
+      process.execPath,
+      [join(import.meta.dirname, "../src/index.ts"), "push", remote, "main"],
+      {
+        cwd: work,
+        env: {
+          ...env,
+          FYRDEN_TOKEN: "",
+          FYRDEN_PUSH_BODY_LIMIT: "",
+          GIT_ALLOW_PROTOCOL: "file",
+          GIT_TERMINAL_PROMPT: "0",
+        },
+        stdio: "pipe",
+      },
+    );
+    expect(git(["ls-remote", "--", bare, "refs/heads/main"], work)).toBe(
+      `${head}\trefs/heads/main`,
+    );
+  });
+
   it("writes the pack git pack-objects makes to a temporary file and reads it by range", async () => {
     execFileSync("git", ["init", "-q", "-b", "main", repo], { env });
     writeFileSync(join(repo, "a.txt"), "hello\n");
