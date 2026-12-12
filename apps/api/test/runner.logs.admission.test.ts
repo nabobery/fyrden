@@ -1,7 +1,7 @@
 // Each test sets D1's ledger clock and the run's clock to the same instant.
 // No runner is registered here, so the fleet stays within its cap.
 import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
-import { env } from "cloudflare:workers";
+import { env, waitUntil } from "cloudflare:workers";
 import { D1TokenStore } from "@fyrden/adapters-cloudflare/auth";
 import { createLogger } from "@fyrden/adapters-cloudflare/obs";
 import { createIdFactory, secureRandomBytes } from "@fyrden/domain";
@@ -302,6 +302,7 @@ describe("a live log ticket's redemption window as answered", () => {
   /** Admission moves the operation's frozen clock (`Date`) `ms` on before admitting. */
   async function issuedAfterAdmissionTakes(q: Queued, ms: number) {
     const store = new D1TokenStore(env.DIRECTORY, {
+      defer: waitUntil,
       clock: () => Date.now(),
       newId: createIdFactory(() => Date.now(), secureRandomBytes),
       randomBytes: secureRandomBytes,

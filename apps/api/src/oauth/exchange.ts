@@ -63,10 +63,7 @@ export async function tokenExchange(
     );
 
   const metrics = c.get("metrics");
-  const store = tokenStore(c.env, { metrics });
-  // On the primary: a revoked agent token exchanges for nothing. A git token is git's alone
-  // (and keeps a token's lineage to the two steps its revocation check follows); a CI job's
-  // token reads its repository over git and lives only as long as its task.
+  const store = tokenStore(c.env, { metrics, defer: (p) => c.executionCtx.waitUntil(p) });
   const subject = await store.verify(subjectToken, "write");
   if (
     !subject.ok ||

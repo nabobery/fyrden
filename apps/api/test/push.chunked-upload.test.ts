@@ -6,7 +6,7 @@ import {
   runDurableObjectAlarm,
   waitOnExecutionContext,
 } from "cloudflare:test";
-import { env } from "cloudflare:workers";
+import { env, waitUntil } from "cloudflare:workers";
 import { ORPHAN_REAPER_JOB_ID, UPLOAD_TTL_MS } from "@fyrden/adapters-cloudflare/git";
 import { hashToken } from "@fyrden/domain";
 import { oidToHex } from "@fyrden/git-core";
@@ -518,6 +518,7 @@ describe("chunked upload", () => {
     const store = (await import("@fyrden/adapters-cloudflare/auth")).D1TokenStore;
     const { createIdFactory, secureRandomBytes } = await import("@fyrden/domain");
     const second = await new store(env.DIRECTORY, {
+      defer: waitUntil,
       clock: () => Date.now(),
       newId: createIdFactory(() => Date.now(), secureRandomBytes),
       randomBytes: secureRandomBytes,

@@ -3,7 +3,7 @@
 // sends to the real webhooks queue; every test here replaces that send
 // with a spy (below), so the queue's consumer never makes an attempt behind
 // a test's back, in this test or a later one.
-import { env } from "cloudflare:workers";
+import { env, waitUntil } from "cloudflare:workers";
 import { D1TokenStore } from "@fyrden/adapters-cloudflare/auth";
 import type { Metrics } from "@fyrden/adapters-cloudflare/obs";
 import { createIdFactory, secureRandomBytes } from "@fyrden/domain";
@@ -86,6 +86,7 @@ describe("redelivery", () => {
   it("counts the message it sends, and none it could not send", async () => {
     const { hook, id } = await delivered(400);
     const checked = await new D1TokenStore(env.DIRECTORY, {
+      defer: waitUntil,
       clock: () => Date.now(),
       newId: createIdFactory(() => Date.now(), secureRandomBytes),
       randomBytes: secureRandomBytes,

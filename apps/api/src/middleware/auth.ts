@@ -66,6 +66,7 @@ async function sessionCredential(
       ok: true,
       record: {
         id: user.sessionId,
+        sourceId: user.sourceTokenId,
         type: "ses",
         principalId: user.userId,
         principalType: "user",

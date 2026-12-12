@@ -5,7 +5,7 @@
 // they solely own), deletes their stars, retires their feeds, and finishes
 // once every repository is gone.
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
-import { env } from "cloudflare:workers";
+import { env, waitUntil } from "cloudflare:workers";
 import { D1TokenStore } from "@fyrden/adapters-cloudflare/auth";
 import { createIdFactory, secureRandomBytes } from "@fyrden/domain";
 import { uniqueId } from "@fyrden/testing";
@@ -328,6 +328,7 @@ describe("a user's deletion", () => {
     const org = await newOrg(alice);
     // Alice's request, checked before her deletion began, lands while it waits.
     const checked = await new D1TokenStore(env.DIRECTORY, {
+      defer: waitUntil,
       clock: () => Date.now(),
       newId: createIdFactory(() => Date.now(), secureRandomBytes),
       randomBytes: secureRandomBytes,
