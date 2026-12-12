@@ -31,6 +31,12 @@ intermediate versions and use the latest version when it wakes"
 
 ## `fyrden upgrade`
 
+Before deploying an upgrade, replace any short `FYRDEN_BOOTSTRAP_SECRET` in
+your environment or CI with a randomly generated value of at least 32 UTF-8
+bytes, or unset it if your workflow allows. The CLI validates every supplied
+preset even when the Worker already has a bootstrap secret. Changing the
+preset does not replace that stored secret.
+
 Run it from the checkout of the release you are installing, with the same
 deploy flags you deploy with:
 
@@ -93,8 +99,9 @@ report. `upgrade` prints its release as unknown, and redeploys it with the API.
 With `--check`, `upgrade` prints the release deployed, the target and its
 decision, then stops. It only runs `wrangler whoami` and
 `wrangler deployments status`, reads no secrets file and calls no email
-provider. It checks the release order and the account, not everything a
-deploy needs: a later deploy step can still fail.
+provider. It checks the release order and the account. The deployment step
+validates the bootstrap preset, so a short preset can still stop an upgrade
+after a successful `--check`.
 
 Exit codes: 0 when the check passed, the deploy finished or help was printed, 1 when the upgrade
 is refused or a deploy step fails, 2 for a usage error.

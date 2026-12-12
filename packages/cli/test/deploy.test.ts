@@ -197,23 +197,48 @@ describe("fyrden deploy", () => {
     expect(generated).toEqual(["s3cret-value"]);
   });
 
-  it("uses a preset secret without reporting it", async () => {
+  it.each(["a".repeat(31), `${"é".repeat(15)}a`])(
+    "refuses a short bootstrap preset before running wrangler (case %#)",
+    async (presetBootstrapSecret) => {
+      const fake = fakeWrangler();
+      const { d, lines } = deps(fake.runner, { presetBootstrapSecret });
+      await expect(deploy(d)).rejects.toThrow(/FYRDEN_BOOTSTRAP_SECRET.*32 UTF-8 bytes/);
+      expect(fake.calls).toEqual([]);
+      expect(lines.join("\n")).not.toContain(presetBootstrapSecret);
+    },
+  );
+
+  it.each(["é".repeat(16), "a".repeat(32), "a".repeat(33)])(
+    "uses a preset secret without reporting it (case %#)",
+    async (presetBootstrapSecret) => {
+      const fake = fakeWrangler();
+      const { d, generated, lines } = deps(fake.runner, { presetBootstrapSecret });
+      await deploy(d);
+      expect(fake.state.secrets.get("BOOTSTRAP_SECRET")).toBe(presetBootstrapSecret);
+      expect(generated).toEqual([]);
+      expect(lines.join("\n")).not.toContain(presetBootstrapSecret);
+    },
+  );
+
+  it("rejects a short preset even when the Worker already has a bootstrap secret", async () => {
     const fake = fakeWrangler();
-    const { d, generated, lines } = deps(fake.runner, { presetBootstrapSecret: "from-ci" });
-    await deploy(d);
-    expect(fake.state.secrets.get("BOOTSTRAP_SECRET")).toBe("from-ci");
-    expect(generated).toEqual([]);
-    expect(lines.join("\n")).not.toContain("from-ci");
+    await deploy(deps(fake.runner).d);
+    const before = fake.calls.length;
+    const { d } = deps(fake.runner, { presetBootstrapSecret: "too-short" });
+    await expect(deploy(d)).rejects.toThrow(/FYRDEN_BOOTSTRAP_SECRET.*32 UTF-8 bytes/);
+    expect(fake.calls).toHaveLength(before);
+    expect(fake.state.secrets.get("BOOTSTRAP_SECRET")).toBe("s3cret-value");
   });
 
   it("says so when a preset secret is not uploaded because one is already set", async () => {
     const fake = fakeWrangler();
     await deploy(deps(fake.runner).d);
-    const { d, lines } = deps(fake.runner, { presetBootstrapSecret: "from-ci" });
+    const presetBootstrapSecret = "from-ci-".repeat(4);
+    const { d, lines } = deps(fake.runner, { presetBootstrapSecret });
     await deploy(d);
     expect(fake.state.secrets.get("BOOTSTRAP_SECRET")).toBe("s3cret-value");
     expect(lines.join("\n")).toContain("already has a BOOTSTRAP_SECRET");
-    expect(lines.join("\n")).not.toContain("from-ci");
+    expect(lines.join("\n")).not.toContain(presetBootstrapSecret);
   });
 
   it("fails without deploying when no secret is preset and generating one is disabled (CI)", async () => {

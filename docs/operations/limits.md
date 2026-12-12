@@ -955,6 +955,7 @@ limits), which is how the first passkey is added.
 |---|---|
 | Passkeys | WebAuthn, attestation `none`, discoverable credentials, user verification required; ES256, EdDSA or RS256 keys; at most 20 per user; a signature counter that does not move forward is refused |
 | Challenges | Single use, 5 minutes |
+| Admin bootstrap | `POST /v0/admin/bootstrap` shares the per-address sign-in budget (`RATE_LIMIT_AUTH`, 1,200 attempts per minute). Excess requests return 429 `rate_limited` with `Retry-After: 60`. |
 | Requests | Every change (sign in, sign out, add or remove a passkey) only from this origin's own pages (`Origin`); sign-in attempts rate limited per client address |
 | Audit | `session.start` (with how), `passkey.add`, `passkey.remove` |
 

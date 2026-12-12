@@ -6,6 +6,7 @@ import {
   secureRandomBytes,
 } from "@fyrden/domain";
 import { Hono } from "hono";
+import { NO_STORE } from "../../http/cache.js";
 import { problem } from "../../http/problem.js";
 import type { ObsVariables } from "../../middleware/obs.js";
 import { clock, newId } from "../../services.js";
@@ -29,6 +30,13 @@ async function sameSecret(a: string, b: string): Promise<boolean> {
 export const bootstrap = new Hono<{ Bindings: Env; Variables: ObsVariables }>().post(
   "/",
   async (c) => {
+    const client = c.req.header("CF-Connecting-IP") ?? "unknown";
+    if (!(await c.env.RATE_LIMIT_AUTH.limit({ key: client })).success) {
+      return problem(c, 429, "rate_limited", "Too many attempts. Wait a minute.", {
+        ...NO_STORE,
+        "Retry-After": "60",
+      });
+    }
     const provided = c.req.header("X-Fyrden-Bootstrap-Secret") ?? "";
     if (!c.env.BOOTSTRAP_SECRET || !(await sameSecret(provided, c.env.BOOTSTRAP_SECRET))) {
       return problem(c, 403, "bootstrap_forbidden", "The bootstrap secret is missing or wrong.");
