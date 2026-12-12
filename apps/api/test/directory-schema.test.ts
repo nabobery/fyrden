@@ -103,6 +103,18 @@ describe("D1 directory schema", () => {
     expect(results).toEqual([{ name: "source_id", required: 0 }]);
   });
 
+  it("leaves repositories without an export marker until an export begins", async () => {
+    const { results } = await env.DIRECTORY.prepare(
+      `SELECT name, "notnull" AS required, dflt_value FROM pragma_table_info('repos')
+       WHERE name IN ('export_id', 'export_token', 'export_fenced_until') ORDER BY name`,
+    ).all<{ name: string; required: number; dflt_value: string | null }>();
+    expect(results).toEqual([
+      { name: "export_fenced_until", required: 0, dflt_value: null },
+      { name: "export_id", required: 0, dflt_value: null },
+      { name: "export_token", required: 0, dflt_value: null },
+    ]);
+  });
+
   it("keeps handles unique regardless of case", async () => {
     await insertPrincipal("usr_A1", "user", "Alice");
     await expect(insertPrincipal("org_A2", "org", "alice")).rejects.toThrow(/UNIQUE/);
