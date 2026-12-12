@@ -929,6 +929,63 @@ describe("an organization's export", () => {
     expect(await cutoffRows(exportId)).toBe(0);
   });
 
+  it("keeps a published archive whose staged rows could not be deleted, deleting them later a page a slice", async () => {
+    const s = await seed();
+    const exportId = await start(s.stub, s.owner);
+    const manifestKey = `org-exports/${s.org.id}/${exportId}/${exportPaths.manifest}`;
+    const deletes = await withPolicy("deleteBatch", 1, () =>
+      runInDurableObject(s.stub, async (i: OrgDO, state) => {
+        const exec = state.storage.sql.exec.bind(state.storage.sql);
+        const put = env.ASSETS.put.bind(env.ASSETS);
+        let manifests = 0;
+        let refused = 0;
+        let pages = 0;
+        const puts = vi.spyOn(env.ASSETS, "put").mockImplementation(((
+          key: string,
+          ...rest: Parameters<R2Bucket["put"]> extends [string, ...infer R] ? R : never
+        ) => {
+          if (key === manifestKey) manifests++;
+          return put(key, ...rest);
+        }) as R2Bucket["put"]);
+        const spy = vi.spyOn(state.storage.sql, "exec").mockImplementation(((
+          query: string,
+          ...bindings: unknown[]
+        ) => {
+          if (manifests > 0 && query.startsWith("DELETE FROM export_chunks")) {
+            if (refused < 12) {
+              refused++;
+              throw new Error("the storage is unavailable");
+            }
+            pages++;
+          }
+          return exec(query, ...bindings);
+        }) as SqlStorage["exec"]);
+        try {
+          await driveIn(i, exportId);
+        } finally {
+          spy.mockRestore();
+          puts.mockRestore();
+        }
+        return {
+          manifests,
+          refused,
+          pages,
+          staged: ["export_chunks", "export_assets", "export_actors"].map(
+            (t) => exec(`SELECT count(*) AS n FROM ${t}`).one().n,
+          ),
+        };
+      }),
+    );
+    expect(deletes.refused).toBe(12);
+    // Published once, by the one put of its manifest; no refusal rolled it back to write it again.
+    expect(deletes.manifests).toBe(1);
+    expect(deletes.pages).toBeGreaterThan(2);
+    expect(deletes.staged).toEqual([0, 0, 0]);
+    const status = await statusOf(s.stub, exportId);
+    expect(status.state).toBe("published");
+    await readArchive(status.prefix as string);
+  });
+
   it("leaves out a repository deleted while an asset's object was being read", async () => {
     const s = await seed();
     const exportId = await start(s.stub, s.owner);
