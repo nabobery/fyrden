@@ -14,6 +14,7 @@ export interface KeyringKey<K> {
 
 /** The keys values are sealed with: the current one (if set), and every one that opens. */
 export interface Keyring<K> {
+  /** The `<PREFIX>_KEY` binding when configured correctly. Use `current` to seal new values. */
   readonly primary: KeyringKey<K> | undefined;
   readonly current: KeyringKey<K> | undefined;
   readonly byId: ReadonlyMap<string, KeyringKey<K>>;
