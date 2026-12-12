@@ -582,6 +582,16 @@ CREATE TABLE event_payloads (
         payload TEXT NOT NULL CHECK (json_valid(payload)),
         created_at INTEGER NOT NULL
       , sent_at INTEGER) STRICT;
+CREATE TABLE export_holds (
+        export_id TEXT PRIMARY KEY,
+        fenced_until INTEGER NOT NULL,
+        assets_until INTEGER NOT NULL,
+        sealed_at INTEGER,
+        released_at INTEGER,
+        cancelled_at INTEGER,
+        created_at INTEGER NOT NULL,
+        directory_token TEXT
+      ) STRICT, WITHOUT ROWID;
 CREATE TABLE feed_audience_pages (
         event_key TEXT NOT NULL,
         page INTEGER NOT NULL CHECK (page >= 1),

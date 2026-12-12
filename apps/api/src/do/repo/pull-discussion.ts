@@ -42,7 +42,11 @@ import type { RepoReviews, ReviewFailure } from "./reviews.js";
  */
 
 /** Why a change of pull requests or reviews was not attempted. */
-export type PullChangeRefusal = "repo_not_found" | "repo_transferring" | "access_lost";
+export type PullChangeRefusal =
+  | "repo_not_found"
+  | "repo_transferring"
+  | "repo_exporting"
+  | "access_lost";
 
 /**
  * Runs a change of pull requests or reviews for `actor`, as one measured

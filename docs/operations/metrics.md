@@ -287,7 +287,8 @@ deleted objects), `cleanup_list_assets` and `cleanup_delete_assets` (a
 repository's deletion); their `r2.class_b` `op` values are `get_asset` (a
 download; a 304, 412, 416 or `HEAD` reads nothing) and `head_asset` (a
 completion R2 no longer knew). Their rows count under `do.rows_written`
-`op` `release_assets.write`. A download whose asset row names an object
+`op` `release_assets.write`; a repository's export fences and asset holds
+count under `op` `export_holds.write`. A download whose asset row names an object
 that is gone, possible only after an early purge and a restore, logs
 `release asset object missing` at error level and answers 404
 `asset_missing`.

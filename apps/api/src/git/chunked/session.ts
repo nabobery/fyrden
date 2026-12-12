@@ -178,6 +178,7 @@ export class ChunkedUploads {
     private readonly push: RepoPush,
     private readonly metrics: Metrics,
     private readonly log: Logger,
+    private readonly exportFenced: () => string | undefined,
   ) {}
 
   async begin(input: BeginChunked): Promise<{ ok: true; view: ChunkedView } | ChunkedFailure> {
@@ -356,7 +357,8 @@ export class ChunkedUploads {
 
   /**
    * Assembles the parts (once) and continues as a push: indexing runs for
-   * up to `budgetMs` here, then in the alarm. Only the token that started
+   * up to `budgetMs` here, then in the alarm. Refused, with the session
+   * kept, while an export's fence stands. Only the token that started
    * the session may complete it, since the commit re-authorizes that token.
    * A caller under another grant (`grantId`) finds no session; a Worker of
    * the release before sends none, and is checked by principal alone.
@@ -373,6 +375,10 @@ export class ChunkedUploads {
     if (grantId !== undefined && upload.grantId !== grantId) return notFound;
     if (upload.tokenId !== tokenId)
       return fail(409, "wrong_token", "Complete the upload with the token that started it.");
+    if (upload.state === "open" || upload.state === "indexing" || upload.state === "indexed") {
+      const fenced = this.exportFenced();
+      if (fenced) return fail(409, "repo_exporting", fenced);
+    }
     if (upload.state === "open") {
       const lock = this.git.locks.tryAcquire(
         `chunked-complete:${uploadId}`,

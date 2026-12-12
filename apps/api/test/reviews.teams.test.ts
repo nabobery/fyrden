@@ -21,9 +21,11 @@ import type { RepoDO } from "../src/do/RepoDO.js";
 import { type EffectSink, planEffects } from "../src/effects/journal.js";
 import { allocateEpoch } from "../src/events/epochs.js";
 import { feedSink } from "../src/feed/sink.js";
+import { beginRepoExport, releaseRepoExport } from "../src/repos/exports.js";
 import { entityBody } from "../src/webhooks/events.js";
 import { agentFor } from "./helpers/agents.js";
 import { api, user, type Who } from "./helpers/api.js";
+import { repoOwnerId } from "./helpers/d1.js";
 import { scopedToken } from "./helpers/principals.js";
 import { type PushTarget, postPush } from "./helpers/push.js";
 import { pushBody, ZERO } from "./helpers/push-fixtures.js";
@@ -782,6 +784,45 @@ describe("team review requests, when things go wrong", () => {
     const settling = ofType(await events(from), "pull_request.review_requests_settled");
     expect(settling.flatMap((e) => settled(e))).toEqual([entry(alice, "resolved")]);
     expect(await kept()).toEqual({ requests: 0, pages: 0 });
+  });
+
+  it("settle nothing while an export's fence starts as the requested teams are checked, and settle them after", async () => {
+    const core = await team("Core", [alice]);
+    await ok(request({ team_reviewers: [core.slug] }));
+    const epoch = await restoredWithout(core);
+    const proto = await runInDurableObject(orgStub(), (o: OrgDO) => Object.getPrototypeOf(o));
+    const present = proto.teamsPresent;
+    const repoId = repo.id;
+    const exportId = uniqueId("exp");
+    proto.teamsPresent = async function (this: OrgDO, ...args: Parameters<OrgDO["teamsPresent"]>) {
+      proto.teamsPresent = present;
+      const begun = await beginRepoExport(env, repoId, {
+        ownerId: await repoOwnerId(repoId),
+        exportId,
+        fenceMs: 60_000,
+        assetHoldMs: 60_000,
+      });
+      if (!begun.ok) throw new Error(JSON.stringify(begun));
+      return present.apply(this, args);
+    };
+    const from = await seq();
+    try {
+      await stub().invalidateAcl(org.id, epoch.epoch, epoch.version);
+      for (let i = 0; i < 4; i++) {
+        await dueNow();
+        await runJobs();
+      }
+    } finally {
+      proto.teamsPresent = present;
+    }
+    expect(ofType(await events(from), "pull_request.review_requests_settled")).toEqual([]);
+    expect((await requested()).teams).toEqual([core]);
+    expect(await reviewTeamsJob()).toMatchObject({ state: "queued" });
+    await releaseRepoExport(env, repo.id, exportId);
+    await dueNow();
+    await runJobs();
+    const settling = ofType(await events(from), "pull_request.review_requests_settled");
+    expect(settling.flatMap((e) => settled(e))).toEqual([entry(alice, "resolved")]);
   });
 
   it("complete a team's request when a member's agent reviews for them", async () => {

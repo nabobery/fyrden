@@ -2094,4 +2094,27 @@ export const repoSchema: readonly DoMigration[] = [
       ) STRICT, WITHOUT ROWID;
     `,
   },
+  {
+    version: 61,
+    // Each export of the repository (src/do/repo/export-holds.ts): its write
+    // fence's and asset hold's bounds, and when it was sealed (its cutoff),
+    // released or cancelled (a deletion cancels a sealed one too; a refused
+    // begin is kept cancelled). A fence stands while none of the three is set
+    // and its bound has not passed; a hold while it was neither released nor
+    // cancelled and its bound has not passed. The token of the directory
+    // marker its begin set: a seal or renewal holds only while that marker does.
+    name: "export_holds",
+    sql: `
+      CREATE TABLE export_holds (
+        export_id TEXT PRIMARY KEY,
+        fenced_until INTEGER NOT NULL,
+        assets_until INTEGER NOT NULL,
+        sealed_at INTEGER,
+        released_at INTEGER,
+        cancelled_at INTEGER,
+        created_at INTEGER NOT NULL,
+        directory_token TEXT
+      ) STRICT, WITHOUT ROWID;
+    `,
+  },
 ];

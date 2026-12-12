@@ -745,6 +745,14 @@ CREATE TABLE repo_redirects (
   PRIMARY KEY (owner_id, name)
 ) STRICT;
 
+-- table repo_settings_writes
+CREATE TABLE repo_settings_writes (
+  repo_id TEXT NOT NULL REFERENCES repos (id),
+  expires_at INTEGER NOT NULL,
+  token TEXT NOT NULL,
+  PRIMARY KEY (repo_id, expires_at, token)
+) STRICT;
+
 -- table repo_transfers
 CREATE TABLE repo_transfers (
   repo_id TEXT PRIMARY KEY REFERENCES repos (id),
@@ -777,7 +785,7 @@ CREATE TABLE repos (
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
 , name_gen INTEGER NOT NULL DEFAULT 0, parent_id TEXT, is_template INTEGER NOT NULL DEFAULT 0 CHECK (is_template IN (0, 1)), generating_since INTEGER, created_by TEXT, actions_access TEXT NOT NULL DEFAULT 'none'
-  CHECK (actions_access IN ('none', 'user', 'organization'))) STRICT;
+  CHECK (actions_access IN ('none', 'user', 'organization')), export_id TEXT, export_token TEXT, export_fenced_until INTEGER) STRICT;
 
 -- table revocation_targets
 CREATE TABLE revocation_targets (
