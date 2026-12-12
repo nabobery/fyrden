@@ -125,13 +125,19 @@ export async function putHashed(
 
 async function* bodyChunks(body: ReadableStream<Uint8Array>): AsyncGenerator<Uint8Array> {
   const reader = body.getReader();
+  let read = false;
   try {
     for (;;) {
       const { value, done } = await reader.read();
-      if (done) return;
+      if (done) {
+        read = true;
+        return;
+      }
       yield value;
     }
   } finally {
+    // A body left part read (its copy stopped) is cancelled, not left open.
+    if (!read) await reader.cancel().catch(() => undefined);
     reader.releaseLock();
   }
 }
