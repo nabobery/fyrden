@@ -79,16 +79,24 @@ const signingKeys = keyring("CI_SECRETS", async (raw): Promise<CiSigningKey> => 
   };
 });
 
-export function ciSigningKeys(env: object): Promise<CiSigningKeys> {
+export async function ciSigningKeys(env: object): Promise<CiSigningKeys> {
   const vars = env as Readonly<Record<string, unknown>>;
   const current = vars.CI_SECRETS_KEY;
   const next = vars.CI_SECRETS_KEY_NEXT;
-  const stage = vars.CI_SECRETS_SIGN_WITH_CURRENT === "1" && next !== undefined;
+  const flag = vars.CI_SECRETS_SIGN_WITH_CURRENT;
+  const stage = typeof flag === "string" && flag.trim() === "1";
   // Only the two active keys enter the signing ring. During staging the old key still issues.
-  return signingKeys({
+  const keys = await signingKeys({
     CI_SECRETS_KEY: stage ? next : current,
     CI_SECRETS_KEY_NEXT: stage ? (current ?? "") : next,
   });
+  if (flag !== undefined && !stage)
+    return {
+      ...keys,
+      current: undefined,
+      misconfigured: "CI_SECRETS_SIGN_WITH_CURRENT must be 1 or absent",
+    };
+  return keys;
 }
 
 interface Sealed {

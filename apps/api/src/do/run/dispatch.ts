@@ -512,7 +512,8 @@ export class RunDispatch {
     const signing = await ciSigningKeys(host.env);
     const signingKey = signing.current;
     if (!keys.current || !signingKey) {
-      host.log.warn("task withheld: there is no CI master key to seal its masks", {
+      host.log.warn("task withheld: CI sealing or signing key unavailable", {
+        reason: keys.misconfigured ?? signing.misconfigured ?? "missing CI master key",
         taskId: wireId,
         jobId,
       });

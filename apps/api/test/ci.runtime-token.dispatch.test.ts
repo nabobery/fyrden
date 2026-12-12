@@ -374,6 +374,28 @@ describe("a task's runtime token", () => {
     expect((await taskRow(lost.id))?.superseded_at).toBeNull();
   });
 
+  it("signs a staged assignment with the current key and seals its masks with the next", async () => {
+    const f = await orgRepo();
+    const runner = await registerRunner(f.org.login, f.owner);
+    const version = await primed(f);
+    const runId = await started(f, one);
+    const next = newKey();
+    const keys = await ciSigningKeys(env);
+    const maskKey = await ciSigningKeys({ CI_SECRETS_KEY: next });
+    const task = await withVars(
+      runId,
+      { CI_SECRETS_KEY_NEXT: next, CI_SECRETS_SIGN_WITH_CURRENT: "1\n" },
+      async () => (await fetchTask(runner, version)).task,
+    );
+    if (!task) throw new Error("no staged task");
+    expect((await runtimeRowOf(runId, task.id))?.runtime_kid).toBe(keys.current?.id);
+    expect((await verifyRuntimeToken(runtimeTokenOf(task), keys, T0)).ok).toBe(true);
+    const row = await taskRow(task.id);
+    if (typeof row?.task !== "number") throw new Error("no recorded task");
+    const masks = await storedMasksOf(runId, row.task);
+    expect(masks.map((m) => m.key_id)).toEqual([maskKey.current?.id, maskKey.current?.id]);
+  });
+
   it("is the same across a rotation that keeps the old key", async () => {
     const { runId, runner, lost, version } = await lostAnswer();
     const token = runtimeTokenOf(lost);

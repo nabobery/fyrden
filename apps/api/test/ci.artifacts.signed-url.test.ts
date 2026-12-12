@@ -178,7 +178,7 @@ describe("signed artifact URLs", () => {
           NOW,
         );
       expect((await check(exp)).ok).toBe(true);
-      expect((await check(exp + 1)).ok).toBe(false);
+      expect(await check(exp + 1)).toEqual({ ok: false, reason: "lifetime" });
       const other = await ciSigningKeys({
         CI_SECRETS_KEY: newKey(),
         CI_SECRETS_KEYS_RETIRED: vars.CI_SECRETS_KEY,

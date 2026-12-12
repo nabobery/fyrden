@@ -13,7 +13,6 @@
 import { fromBase64Url, toBase64Url } from "../../crypto/bytes.js";
 import type { KeyringKey } from "../../crypto/keyring.js";
 import type { CiSigningKey, CiSigningKeys } from "../envelope.js";
-
 import { MAX_RUNTIME_TTL_S } from "./runtime-token.js";
 
 export const ARTIFACT_BLOB_PREFIX = "/api/ci/artifact-blobs/";
@@ -34,7 +33,7 @@ export type ArtifactUrlCheck =
   | { readonly ok: true; readonly grant: ArtifactUrlGrant }
   | {
       readonly ok: false;
-      readonly reason: "malformed" | "purpose" | "kid" | "signature" | "expired";
+      readonly reason: "malformed" | "purpose" | "kid" | "signature" | "expired" | "lifetime";
     };
 
 const encoder = new TextEncoder();
@@ -133,6 +132,6 @@ export async function verifyArtifactUrl(
   if (grant.purpose !== purpose) return { ok: false, reason: "purpose" };
   if (now >= grant.exp * 1000) return { ok: false, reason: "expired" };
   const ttl = purpose === "download" ? DOWNLOAD_URL_TTL_S : MAX_RUNTIME_TTL_S;
-  if (grant.exp - Math.floor(now / 1000) > ttl) return { ok: false, reason: "malformed" };
+  if (grant.exp - Math.floor(now / 1000) > ttl) return { ok: false, reason: "lifetime" };
   return { ok: true, grant };
 }

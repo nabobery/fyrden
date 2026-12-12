@@ -64,12 +64,17 @@ An upload URL inherits the runtime token deadline. A download URL is a
 one-hour bearer URL. Verification allows no extra clock skew. Complete the
 steps in order so old and new Workers can verify every unexpired credential.
 Before upgrading a deployment mid-rotation, keep both keys active until
-all credentials issued under the old key have expired.
+all credentials issued under the old key have expired. If the previous
+version already retired the old key, wait until 24 hours after its last
+possible use for signing before upgrading. Count from when the version
+signing with `_NEXT` served all traffic plus the 5 minutes in step 2.
 
 1. Generate a new key with `openssl rand -base64 32` and keep it. Set
    `CI_SECRETS_SIGN_WITH_CURRENT` to the text `1` with
    `wrangler secret put CI_SECRETS_SIGN_WITH_CURRENT` on `fyrden-api`.
-   This keeps new signatures on the current key during staging.
+   This keeps new signatures on the current key during staging. Surrounding
+   whitespace is ignored. Any other value stops new signatures while active
+   keys still verify existing credentials.
 2. Add the new key to `CI_SECRETS_KEYS_RETIRED` (base64 keys, one per
    line; keep any lines already there). A key is identified by its bytes,
    so once every object has this version, each one can open what the new
@@ -132,7 +137,8 @@ all credentials issued under the old key have expired.
    log.
 6. Keep both active keys for at least **24 hours after the signing cutoff**
    from step 3, even if rewrapping finished sooner. If signing switches back,
-   restart the wait from the last switch to the new key. Once this wait and
+   restart the wait from the last switch to the new key. Confirm that
+   `CI_SECRETS_SIGN_WITH_CURRENT` is absent. Once this wait and
    steps 4 and 5 are complete, set the new key as `CI_SECRETS_KEY`, then delete
    `CI_SECRETS_KEY_NEXT` (`wrangler secret delete CI_SECRETS_KEY_NEXT`).
    You may then remove the new key's line from `CI_SECRETS_KEYS_RETIRED`:

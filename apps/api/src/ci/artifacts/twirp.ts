@@ -308,7 +308,8 @@ const busy = () => twirpError("unavailable", "The artifact service is busy; try 
 async function blobUrl(call: Call, grant: ArtifactUrlGrant): Promise<string | undefined> {
   const key = call.keys.current;
   if (!key) {
-    call.log.warn("an artifact URL was not signed: no current CI master key", {
+    call.log.warn("an artifact URL was not signed: no active signing key", {
+      reason: call.keys.misconfigured ?? "missing CI master key",
       run: call.claims.run,
       task: call.claims.task,
       artifact: grant.id,

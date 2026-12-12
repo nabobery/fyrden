@@ -14,6 +14,7 @@ import type { CiSigningKey, CiSigningKeys } from "../envelope.js";
 /** A token's length at its claims' maxima stays within this; the log mask reserve counts on it. */
 export const MAX_RUNTIME_TOKEN_BYTES = 512;
 
+/** The rotation overlap must cover this lifetime and every upload URL it authorizes. */
 export const MAX_RUNTIME_TTL_S = 24 * 60 * 60;
 
 /** What a runtime token says; `iat` and `exp` in seconds, and `nbf` is `iat`. */

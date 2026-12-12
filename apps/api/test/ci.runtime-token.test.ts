@@ -149,6 +149,8 @@ describe("the runtime token", () => {
     const overlap = { CI_SECRETS_KEY: old, CI_SECRETS_KEY_NEXT: next };
     const staged = await keysOf({ ...overlap, CI_SECRETS_SIGN_WITH_CURRENT: "1" });
     expect(staged.current.id).toBe(before.current.id);
+    const padded = await keysOf({ ...overlap, CI_SECRETS_SIGN_WITH_CURRENT: "1\n" });
+    expect(padded.current.id).toBe(before.current.id);
     const rotating = await keysOf(overlap);
     const fresh = await runtimeToken(claims, rotating.current);
     expect(fresh).not.toBe(token);
@@ -164,6 +166,21 @@ describe("the runtime token", () => {
       reason: "kid",
     });
     expect(await verifyRuntimeToken(fresh, retired, T * 1000)).toEqual({ ok: true, claims });
+  });
+
+  it("withholds signatures for a malformed staging setting but still verifies active credentials", async () => {
+    const key = newKey();
+    const before = await keysOf({ CI_SECRETS_KEY: key });
+    const token = await runtimeToken(claims, before.current);
+    for (const flag of ["", "0", true]) {
+      const ring = await ciSigningKeys({
+        CI_SECRETS_KEY: key,
+        CI_SECRETS_KEY_NEXT: newKey(),
+        CI_SECRETS_SIGN_WITH_CURRENT: flag,
+      });
+      expect(ring.current).toBeUndefined();
+      expect((await verifyRuntimeToken(token, ring, T * 1000)).ok).toBe(true);
+    }
   });
 
   it("limits the entire signed lifetime to 24 hours", async () => {
