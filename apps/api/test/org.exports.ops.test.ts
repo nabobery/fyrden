@@ -3,9 +3,11 @@
 // published archive a file at a time, at the paths the archive names.
 import { runInDurableObject } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
+import { getOrgExport } from "@fyrden/api-contract";
 import { exportPaths, parseExportLine, parseExportManifest } from "@fyrden/domain";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { EXPORT_PUT_LIMITS } from "../src/do/org/export-objects.js";
+import { pageLinks } from "../src/rest/links.js";
 import { api, json, type Who } from "./helpers/api.js";
 import { ORIGIN } from "./helpers/git-http.js";
 import { drive, type OrgStub, seed } from "./helpers/org-exports.js";
@@ -254,6 +256,30 @@ describe("an organization's export's status", () => {
       [s.rich.id, s.plain.id].sort(),
     );
     expect(page2.total_count).toBe(2);
+  });
+
+  it("takes every page its links name, a page a repository of any number of them", async () => {
+    for (const total of [1_001, 100_000, 1_000_000]) {
+      const url = new URL(`${ORIGIN}/api/orgs/acme/exports/01J0000000000000000000CHEC?per_page=1`);
+      const last = /<([^>]+)>; rel="last"/.exec(pageLinks(url, 1, 1, total) ?? "")?.[1] as string;
+      const query = Object.fromEntries(new URL(last).searchParams);
+      expect(
+        getOrgExport.input.safeParse({
+          org: "acme",
+          export_id: "01J0000000000000000000CHEC",
+          ...query,
+        }).success,
+        String(total),
+      ).toBe(true);
+      expect(query.page).toBe(String(total));
+    }
+    const s = await seed();
+    const start = await started(s);
+    for (const query of ["per_page=1&page=1001", `per_page=100&page=${Number.MAX_SAFE_INTEGER}`]) {
+      const past = await json<Status>(get(`${start.url}?${query}`, s.owner.token));
+      expect(past.status, query).toBe(200);
+      expect(past.body.repositories, query).toEqual([]);
+    }
   });
 
   it("answers 404 for an export the organization does not have", async () => {
