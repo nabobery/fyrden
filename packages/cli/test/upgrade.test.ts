@@ -780,6 +780,17 @@ describe("fyrden upgrade from the command line", () => {
     expect(fake.state.migrated).toEqual([]);
   });
 
+  it("refuses a short bootstrap preset after checking the upgrade and before deploying", async () => {
+    const fake = await deployed();
+    const run = io(fake, healthz(200, apiHealth(200)).fetcher);
+    const cli = {
+      ...run.io,
+      open: () => ({ ...run.io.open(), env: { FYRDEN_BOOTSTRAP_SECRET: "a".repeat(31) } }),
+    };
+    await expect(runUpgrade(["--url", ORIGIN], cli)).rejects.toThrow(/32 UTF-8 bytes/);
+    expect(commands(fake)).toEqual(["whoami --json", "deployments status"]);
+  });
+
   it("deploys with the deploy's flags once the order is right", async () => {
     const fake = await deployed();
     const run = io(fake, healthz(200, apiHealth(200)).fetcher);
