@@ -1928,7 +1928,6 @@ export class OrgExports {
         this.host.now(),
         ex.export_id,
       );
-      this.#dropExport(ex.export_id, false);
     });
     this.host.jobs.ensure("org_export_cleanup", cleanupJobId(ex.export_id));
   }
@@ -1939,11 +1938,32 @@ export class OrgExports {
       .run();
   }
 
-  #dropExport(exportId: string, objects: boolean): void {
-    for (const table of ["export_chunks", "export_assets", "export_actors"])
-      this.#exec(`DELETE FROM ${table} WHERE export_id = ?`, exportId);
-    this.#exec("UPDATE export_repos SET state = NULL WHERE export_id = ?", exportId);
-    if (objects) this.#exec("DELETE FROM export_objects WHERE export_id = ?", exportId);
+  #dropStagedBatch(job: Job, ex: ExportRow): "done" | "more" {
+    const limit = ORG_EXPORT_POLICY.deleteBatch;
+    const tables = ["export_chunks", "export_assets", "export_actors"];
+    if (ex.state !== "published") tables.push("export_objects");
+    let more = false;
+    this.#recordUnderClaim(job, ex.phase, () => {
+      for (const table of tables) {
+        const dropped = this.#exec(
+          `DELETE FROM ${table} WHERE rowid IN
+             (SELECT rowid FROM ${table} WHERE export_id = ? LIMIT ?) RETURNING 1`,
+          ex.export_id,
+          limit,
+        ).toArray().length;
+        if (dropped === limit) more = true;
+      }
+      const cleared = this.#exec(
+        `UPDATE export_repos SET state = NULL WHERE export_id = ? AND repo_id IN
+           (SELECT repo_id FROM export_repos WHERE export_id = ? AND state IS NOT NULL LIMIT ?)
+         RETURNING 1`,
+        ex.export_id,
+        ex.export_id,
+        limit,
+      ).toArray().length;
+      if (cleared === limit) more = true;
+    });
+    return more ? "more" : "done";
   }
 
   async #sweepBatch(job: Job, exportId: string): Promise<"done" | "more"> {
@@ -2036,10 +2056,10 @@ export class OrgExports {
       );
     }
     if (holding.length === ORG_EXPORT_POLICY.releaseBatch) return "more";
+    if (this.#dropStagedBatch(job, this.#export(exportId) as ExportRow) === "more") return "more";
     if ((await this.#sweepBatch(job, exportId)) === "more") return "more";
     await this.#effectUnderClaim(job, "write", null, () => this.#forgetCutoffs(exportId));
     this.#recordUnderClaim(job, "finished", () => {
-      this.#dropExport(exportId, this.#export(exportId)?.state !== "published");
       this.#exec(
         "UPDATE exports SET phase = 'finished', updated_at = ? WHERE export_id = ?",
         this.host.now(),
