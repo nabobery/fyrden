@@ -126,12 +126,12 @@ async function* storedRange(
 
 /** A bundle's bytes: its header, then its pack read from the git bucket (a stitched pack gets its new trailer). */
 export async function* bundleBytes(
-  header: Uint8Array,
+  header: Iterable<Uint8Array>,
   part: ExportPackPart,
   git: R2Bucket,
   metrics: Metrics,
 ): AsyncGenerator<Uint8Array> {
-  yield header;
+  yield* header;
   if (part.kind === "stored") {
     yield* storedRange(git, part, metrics);
     return;

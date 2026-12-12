@@ -217,19 +217,26 @@ type RepoRow = {
   state: string | null;
 };
 
+/** Staged files of a planned bundle: its header's refs, its header's bytes (base64 slices). */
+const BUNDLE_REFS = "bundleRefs";
+const BUNDLE_HEADER = "bundleHeader";
+
 const CAPTURE_FILES = EXPORT_VALIDATION_ORDER.filter(
   (f): f is ExportEntityFile => f !== "missingObjects",
 );
 
-/** A bundle as recorded between its plan and its copy (bytes as base64). */
+/**
+ * A bundle as recorded between its plan and its copy; its header's refs,
+ * its header's bytes and its missing objects are staged lines.
+ */
 interface StoredBundle {
   readonly state: PlannedBundle["state"];
   readonly head: PlannedBundle["head"];
   readonly prefix: string;
   readonly refs: number;
-  readonly header: PlannedBundle["header"];
-  readonly missing: readonly string[];
-  readonly headerBytes: string;
+  readonly headerEntries: number;
+  readonly syntheticRefs: number;
+  readonly headerBytes: number;
   readonly pack: {
     readonly part: StoredPart;
     readonly length: number;
@@ -267,6 +274,21 @@ function toBase64(bytes: Uint8Array): string {
   return btoa(text);
 }
 const fromBase64 = (text: string) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+
+/** `bytes` as base64 lines of at most `lineBytes` characters. */
+function base64Slices(bytes: Uint8Array, lineBytes: number): string[] {
+  const step = Math.max(3, Math.floor((lineBytes - 1) / 4) * 3);
+  const lines: string[] = [];
+  for (let at = 0; at < bytes.length; at += step)
+    lines.push(toBase64(bytes.subarray(at, at + step)));
+  return lines;
+}
+
+function* mapLines<T>(lines: Iterable<string>, of: (line: string) => T): Generator<T> {
+  for (const line of lines) yield of(line);
+}
+
+const parseRef = (line: string) => JSON.parse(line) as PlannedBundle["header"][number];
 
 /** The slice's claim is no longer the job's: nothing more of it is recorded. */
 class ClaimLost extends Error {}
@@ -862,7 +884,6 @@ export class OrgExports {
     repoId: string,
     state: RepoState,
     bundle: StoredBundle | null,
-    missing: { count: number; bytes: number },
   ): ExportRepoEntry {
     const captured = state.captured as CapturedRepo;
     const descriptor = (path: string, counted: { count: number; bytes: number }) => ({
@@ -871,7 +892,6 @@ export class OrgExports {
       bytes: counted.bytes,
       sha256: STAND_IN_SHA256,
     });
-    const header = bundle?.header ?? [];
     const prefix = bundle?.prefix ?? "refs/fyrden-export/";
     return {
       sourceRepoId: captured.sourceRepoId,
@@ -891,8 +911,11 @@ export class OrgExports {
         head: bundle?.head ?? (captured.repo.defaultBranch === null ? "none" : "unborn"),
         refs: bundle?.refs ?? 0,
         syntheticPrefix: prefix,
-        syntheticRefs: header.filter((r) => r.name.startsWith(prefix)).length,
-        missingObjects: descriptor(exportPaths.missingObjects(repoId), missing),
+        syntheticRefs: bundle?.syntheticRefs ?? 0,
+        missingObjects: descriptor(
+          exportPaths.missingObjects(repoId),
+          this.#staged(exportId, repoId, "missingObjects"),
+        ),
       },
       files: Object.fromEntries(
         CAPTURE_FILES.map((f) => [
@@ -914,7 +937,7 @@ export class OrgExports {
   }
 
   async #plan(job: Job, ex: ExportRow, repo: RepoRow, state: RepoState): Promise<void> {
-    const entry = this.#draftEntry(ex.export_id, repo.repo_id, state, null, { count: 0, bytes: 0 });
+    const entry = this.#draftEntry(ex.export_id, repo.repo_id, state, null);
     if (validationKeysOf(entry) > ORG_EXPORT_POLICY.maxValidationKeys)
       throw new ExportRefused(`repository ${repo.repo_id} is too large to validate in one step`);
     const actors = new Set<string>();
@@ -966,9 +989,9 @@ export class OrgExports {
       head: b.head,
       prefix: b.prefix,
       refs: b.refs,
-      header: b.header,
-      missing: [...b.missing].sort(),
-      headerBytes: toBase64(b.headerBytes),
+      headerEntries: b.header.length,
+      syntheticRefs: b.header.filter((r) => r.name.startsWith(b.prefix)).length,
+      headerBytes: b.headerBytes.length,
       pack: b.pack && {
         part: storedPart(b.pack.parts[0] as ExportPackPart),
         length: b.pack.length,
@@ -977,6 +1000,17 @@ export class OrgExports {
       },
     };
     this.#saveRepo(job, ex, repo, "sealing", { ...state, bundle }, () => {
+      const stage = (file: string, lines: readonly string[]) =>
+        this.#stageLines(ex.export_id, repo.repo_id, file, lines);
+      stage(
+        BUNDLE_REFS,
+        b.header.map((r) => JSON.stringify(r)),
+      );
+      stage(BUNDLE_HEADER, base64Slices(b.headerBytes, ORG_EXPORT_POLICY.chunkBytes));
+      stage(
+        "missingObjects",
+        [...b.missing].sort().map((oid) => encodeExportLine("missingObject", { oid })),
+      );
       for (const actor of actors)
         this.#exec(
           "INSERT OR IGNORE INTO export_actors (export_id, actor_id, repo_id) VALUES (?, ?, ?)",
@@ -1014,16 +1048,16 @@ export class OrgExports {
           )) !== null,
       );
       if (!leased) return this.#endAttempt(job, ex, repo, state, "retry", "lease_lapsed");
-      const file = await this.#effectUnderClaim(job, "copy", repo.repo_id, () => {
-        const header = fromBase64(bundle.headerBytes);
-        return putHashed(
+      const header = mapLines(this.#lines(ex.export_id, repo.repo_id, BUNDLE_HEADER), fromBase64);
+      const file = await this.#effectUnderClaim(job, "copy", repo.repo_id, () =>
+        putHashed(
           this.host.env.ASSETS,
           key,
-          header.length + pack.length,
+          bundle.headerBytes + pack.length,
           bundleBytes(header, packPart(pack.part), this.host.env.GIT, this.host.metrics),
           this.host.metrics,
-        );
-      });
+        ),
+      );
       return this.#saveRepo(job, ex, repo, "copying", { ...state, bundleFile: file });
     }
     const asset = this.#sql
@@ -1354,12 +1388,7 @@ export class OrgExports {
       .one();
     const state = JSON.parse(row.state as string) as RepoState;
     const bundle = state.bundle as StoredBundle;
-    const missingLines = bundle.missing.map((oid) => encodeExportLine("missingObject", { oid }));
-    const missing = {
-      count: missingLines.length,
-      bytes: missingLines.reduce((n, l) => n + utf8(l) + 1, 0),
-    };
-    const entry = this.#draftEntry(ex.export_id, repoId, state, bundle, missing);
+    const entry = this.#draftEntry(ex.export_id, repoId, state, bundle);
     const sha = new Map(
       this.#sql
         .exec<{ asset_id: number; sha256: string }>(
@@ -1381,7 +1410,6 @@ export class OrgExports {
           .toArray().length > 0,
     });
     const linesOf = (file: ExportValidatedFile): Iterable<string> => {
-      if (file === "missingObjects") return missingLines;
       const staged = this.#lines(ex.export_id, repoId, file);
       if (file !== "releases") return staged;
       return (function* () {
@@ -1423,7 +1451,7 @@ export class OrgExports {
     const refErrors = checkBundleRefs({
       git: entry.git,
       defaultBranch: entry.repo.defaultBranch,
-      header: bundle.header,
+      header: [...mapLines(this.#lines(ex.export_id, repoId, BUNDLE_REFS), parseRef)],
       mustHave: new Set(required.mustHave),
       historical: new Set(required.historical),
       missing: new Set(required.missing),
@@ -1431,7 +1459,6 @@ export class OrgExports {
     });
     if (refErrors.length > 0)
       throw new ExportRefused(`repository ${repoId}: bundle refs refused (${refErrors[0]?.code})`);
-    const headerBytes = fromBase64(bundle.headerBytes).length;
     const entityLines = CAPTURE_FILES.reduce((n, f) => n + files[f].count, 0);
     const final: ExportRepoEntry = {
       ...entry,
@@ -1441,8 +1468,8 @@ export class OrgExports {
     const measures = {
       packBytes: bundle.pack?.length ?? 0,
       declaredObjects: bundle.pack?.objectCount ?? 0,
-      headerEntries: bundle.header.length,
-      headerBytes,
+      headerEntries: bundle.headerEntries,
+      headerBytes: bundle.headerBytes,
       validationKeys: validationKeysOf(final),
       estimatedRowsWritten: estimateRowsWritten({
         entityLines,
@@ -1452,7 +1479,20 @@ export class OrgExports {
       }),
     };
     const { eligibility: _, ...recorded } = { ...final, measures };
-    this.#saveRepo(job, ex, row, "assembled", { ...state, entry: recorded });
+    const assembled: RepoState = {
+      kind: state.kind,
+      after: null,
+      subjectLinks: 0,
+      entry: recorded,
+    };
+    this.#saveRepo(job, ex, row, "assembled", assembled, () => {
+      for (const table of ["export_chunks", "export_assets"])
+        this.#exec(
+          `DELETE FROM ${table} WHERE export_id = ? AND repo_id = ?`,
+          ex.export_id,
+          repoId,
+        );
+    });
   }
 
   // Publication: repos.jsonl, then the manifest.
@@ -1574,6 +1614,7 @@ export class OrgExports {
   #dropExport(exportId: string, objects: boolean): void {
     for (const table of ["export_chunks", "export_assets", "export_actors"])
       this.#exec(`DELETE FROM ${table} WHERE export_id = ?`, exportId);
+    this.#exec("UPDATE export_repos SET state = NULL WHERE export_id = ?", exportId);
     if (objects) this.#exec("DELETE FROM export_objects WHERE export_id = ?", exportId);
   }
 
