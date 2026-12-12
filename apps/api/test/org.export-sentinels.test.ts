@@ -103,18 +103,24 @@ describe("an organization export's whole archive", () => {
       events: ["push"],
     });
     expect(hook.status, await hook.clone().text()).toBe(201);
+    const ciName = (name: string) => {
+      const value = `SENTINEL_${name}_${crypto.randomUUID().replaceAll("-", "").toUpperCase()}`;
+      excluded.set(`${name.toLowerCase()}_name`, value);
+      return value;
+    };
+    const secretNames = { repo: ciName("SECRET_REPO"), org: ciName("SECRET_ORG") };
     for (const path of [rich.path, `/orgs/${s.org.login}`]) {
       const scope = path === rich.path ? "repo" : "org";
       const secret = await putSecret(
         owner,
         path,
-        `SECRET_${scope.toUpperCase()}`,
+        secretNames[scope],
         sentinel(`ci_secret_${scope}`),
         scope === "org" ? { visibility: "all" } : {},
       );
       expect(secret.status, await secret.clone().text()).toBeLessThan(300);
       const variable = await api("POST", `${path}/actions/variables`, owner.token, {
-        name: `VARIABLE_${scope.toUpperCase()}`,
+        name: ciName(`VARIABLE_${scope.toUpperCase()}`),
         value: sentinel(`ci_variable_${scope}`),
         ...(scope === "org" && { visibility: "all" }),
       });
@@ -360,10 +366,12 @@ describe("an organization export's whole archive", () => {
         )
         .toArray(),
     }));
-    expect(stored.secrets.map((row) => [row.scope, row.name])).toEqual([
-      ["org", "SECRET_ORG"],
-      [rich.id, "SECRET_REPO"],
-    ]);
+    expect(stored.secrets.map((row) => [row.scope, row.name]).sort()).toEqual(
+      [
+        ["org", secretNames.org],
+        [rich.id, secretNames.repo],
+      ].sort(),
+    );
     expect(stored.keys.length).toBeGreaterThan(0);
     for (const row of stored.secrets) {
       excluded.set(`ci_secret_nonce_${row.name}`, row.nonce);
