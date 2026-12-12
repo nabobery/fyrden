@@ -1429,3 +1429,93 @@ describe("transfers and restores", () => {
     });
   });
 });
+
+describe("a renewal, seal or release stopped right before a change", () => {
+  class Stopped extends Error {}
+  /** Stops at the `at`th change (from 1), recording how many it was asked about. */
+  const stopAt = (at: number) => {
+    const asked = { n: 0 };
+    return {
+      asked,
+      beforeMutation: () => {
+        asked.n++;
+        if (asked.n === at) throw new Stopped();
+      },
+    };
+  };
+
+  it("extends nothing of a renewal stopped before its first change", async () => {
+    const id = exportId();
+    const hold = await begun(id, MINUTE, MINUTE);
+    const before = await marker();
+    const stop = stopAt(1);
+    await expect(
+      renew({
+        exportId: id,
+        fenceMs: 5 * MINUTE,
+        assetHoldMs: 30 * MINUTE,
+        beforeMutation: stop.beforeMutation,
+      }),
+    ).rejects.toBeInstanceOf(Stopped);
+    expect(await marker()).toEqual(before);
+    expect(await r.stub.exportHold({ exportId: id })).toMatchObject({
+      fencedUntil: hold.fencedUntil,
+      assetsUntil: hold.assetsUntil,
+    });
+  });
+
+  it("extends only the directory's marker of a renewal stopped before the object's fence", async () => {
+    const id = exportId();
+    const hold = await begun(id, MINUTE, MINUTE);
+    const stop = stopAt(2);
+    await expect(
+      renew({ exportId: id, fenceMs: 5 * MINUTE, beforeMutation: stop.beforeMutation }),
+    ).rejects.toBeInstanceOf(Stopped);
+    expect((await marker())?.export_fenced_until).toBeGreaterThan(hold.fencedUntil);
+    expect(await r.stub.exportHold({ exportId: id })).toMatchObject({
+      fencedUntil: hold.fencedUntil,
+    });
+  });
+
+  it("asks before each change of a renewal that takes them all", async () => {
+    const id = exportId();
+    await begun(id, MINUTE, MINUTE);
+    const stop = stopAt(0);
+    const renewed = await renew({
+      exportId: id,
+      fenceMs: 5 * MINUTE,
+      assetHoldMs: 30 * MINUTE,
+      beforeMutation: stop.beforeMutation,
+    });
+    expect(renewed.ok).toBe(true);
+    // The marker, the object's fence, then its asset hold.
+    expect(stop.asked.n).toBe(3);
+  });
+
+  it("pins nothing of a seal stopped before its pin, and seals nothing stopped after it", async () => {
+    const id = exportId();
+    const hold = await begun(id);
+    const before = await marker();
+    await expect(sealRepoExport(env, r.id, id, undefined, stopAt(1))).rejects.toBeInstanceOf(
+      Stopped,
+    );
+    expect(await marker()).toEqual(before);
+    await expect(sealRepoExport(env, r.id, id, undefined, stopAt(2))).rejects.toBeInstanceOf(
+      Stopped,
+    );
+    expect((await marker())?.export_fenced_until).toBeGreaterThan(hold.fencedUntil);
+    expect(await r.stub.exportHold({ exportId: id })).toMatchObject({ state: "fenced" });
+  });
+
+  it("releases nothing of a release stopped before it", async () => {
+    const id = exportId();
+    await begun(id);
+    await expect(releaseRepoExport(env, r.id, id, undefined, stopAt(1))).rejects.toBeInstanceOf(
+      Stopped,
+    );
+    expect(await r.stub.exportHold({ exportId: id })).toMatchObject({
+      state: "fenced",
+      assetsHeld: true,
+    });
+  });
+});
