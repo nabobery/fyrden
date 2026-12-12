@@ -87,7 +87,8 @@ describe.each(["free", "paid"] as const)("stock git clones and fetches (plan %s)
   };
   const ok = async (args: string[], cwd = scratch) => {
     const result = await git(args, cwd);
-    expect(result.code, `git ${args[0]}\n${result.stderr}`).toBe(0);
+    const command = args[0] === "-c" ? args[2] : args[0];
+    expect(result.code, `git ${command}\n${result.stderr}`).toBe(0);
     return result.stdout;
   };
 
