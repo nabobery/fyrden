@@ -101,7 +101,7 @@ beforeEach(async () => {
 const exportId = () => uniqueId("exp");
 
 const beginExport = (id: string, fenceMs = 5 * MINUTE, assetHoldMs = 30 * MINUTE) =>
-  beginRepoExport(env, r.id, { exportId: id, fenceMs, assetHoldMs });
+  beginRepoExport(env, r.id, { exportId: id, ownerId: owner.principalId, fenceMs, assetHoldMs });
 const renew = (input: Parameters<typeof renewRepoExport>[2]) => renewRepoExport(env, r.id, input);
 const seal = (id: string) => sealRepoExport(env, r.id, id);
 const release = (id: string) => releaseRepoExport(env, r.id, id);
@@ -284,7 +284,7 @@ describe("beginning an export", () => {
       { exportId: exportId(), fenceMs: MINUTE, assetHoldMs: -1 },
       { exportId: exportId(), fenceMs: 1.5, assetHoldMs: MINUTE },
     ])
-      expect(await beginRepoExport(env, r.id, input)).toEqual({
+      expect(await beginRepoExport(env, r.id, { ...input, ownerId: owner.principalId })).toEqual({
         ok: false,
         code: "invalid_request",
       });
@@ -1097,6 +1097,18 @@ describe("renewing a fence with its asset hold", () => {
     } finally {
       delete exportHooks.afterRead;
     }
+  });
+});
+
+describe("a begin for an owner the repository no longer has", () => {
+  it("is refused as repo_moved, setting no marker and raising no fence", async () => {
+    const org = await newOrg(owner);
+    const moved = await api("POST", `${r.path}/transfer`, owner.token, { new_owner: org.login });
+    expect(moved.status).toBe(200);
+    const id = exportId();
+    expect(await beginExport(id)).toEqual({ ok: false, code: "repo_moved" });
+    expect(await marker()).toEqual({ export_id: null, export_fenced_until: null });
+    expect(await r.stub.exportHold({ exportId: id })).toBeNull();
   });
 });
 

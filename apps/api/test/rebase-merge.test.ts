@@ -12,6 +12,7 @@ import { REBASE_POLICY, type RebasePolicy } from "../src/do/repo/rebase-replay.j
 import { rebaseJobId } from "../src/do/repo/rebase-saga.js";
 import { beginRepoExport, releaseRepoExport } from "../src/repos/exports.js";
 import { api, json, user, type Who } from "./helpers/api.js";
+import { repoOwnerId } from "./helpers/d1.js";
 import { ORIGIN } from "./helpers/git-http.js";
 import { scopedToken } from "./helpers/principals.js";
 import { type PushTarget, postPush } from "./helpers/push.js";
@@ -416,6 +417,7 @@ describe("rebase merges", () => {
         beforeFinalize: async () => {
           r.rebaseHooks = {};
           const begun = await beginRepoExport(env, repo.id, {
+            ownerId: await repoOwnerId(repo.id),
             exportId,
             fenceMs: 60_000,
             assetHoldMs: 60_000,
@@ -459,6 +461,7 @@ describe("rebase merges", () => {
         beforeFinalize: async () => {
           r.rebaseHooks = {};
           const begun = await beginRepoExport(env, repo.id, {
+            ownerId: await repoOwnerId(repo.id),
             exportId,
             fenceMs: 10 * 60_000,
             assetHoldMs: 60_000,

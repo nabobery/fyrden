@@ -61,9 +61,10 @@ export const exportHooks: {
 const pinnedUntil = (hold: ExportHold) => hold.createdAt + 2 * EXPORT_HOLD_POLICY.fenceLifetimeMs;
 
 /**
- * Begins export `exportId` of repository `repoId`: sets the directory's
- * marker (refused while another export's stands, a transfer moves the
- * repository or it is not active), then raises the object's fence to the
+ * Begins export `exportId` of repository `repoId` for its owner `ownerId`:
+ * sets the directory's marker (refused while another export's stands, a
+ * transfer moves the repository or it is not active; `repo_moved` when
+ * the repository is no longer `ownerId`'s), then raises the object's fence to the
  * marker's bound under the marker's token, the object recording the
  * directory's name first; refused (`repo_moved`) when a transfer or rename
  * landed in between. The marker is cleared again when the object
@@ -73,7 +74,12 @@ const pinnedUntil = (hold: ExportHold) => hold.createdAt + 2 * EXPORT_HOLD_POLIC
 export async function beginRepoExport(
   env: Env,
   repoId: string,
-  input: { readonly exportId: string; readonly fenceMs: number; readonly assetHoldMs: number },
+  input: {
+    readonly exportId: string;
+    readonly ownerId: string;
+    readonly fenceMs: number;
+    readonly assetHoldMs: number;
+  },
   metrics?: Metrics,
 ): Promise<BeginRepoExportAnswer> {
   if (
@@ -89,6 +95,7 @@ export async function beginRepoExport(
   const [state, marked] = await db.batch<{
     active: number;
     transferring: number;
+    owned: number;
     export_id: string | null;
     export_token: string;
     export_fenced_until: number;
@@ -101,10 +108,10 @@ export async function beginRepoExport(
     db
       .prepare(
         `SELECT state = 'active' AS active, NOT ${NOT_TRANSFERRING} AS transferring,
-           export_id, export_fenced_until
+           owner_id = ?2 AS owned, export_id, export_fenced_until
          FROM repos WHERE id = ?1`,
       )
-      .bind(repoId),
+      .bind(repoId, input.ownerId),
     // The same export's standing marker is kept as it is: its fence may already stand under it.
     db
       .prepare(
@@ -114,18 +121,19 @@ export async function beginRepoExport(
            export_fenced_until = CASE WHEN export_id = ?2 AND export_fenced_until > ?3
              THEN export_fenced_until ELSE ?4 END,
            export_id = ?2
-         WHERE id = ?1 AND state = 'active' AND ${NOT_TRANSFERRING}
+         WHERE id = ?1 AND state = 'active' AND ${NOT_TRANSFERRING} AND owner_id = ?6
            AND (export_id = ?2 OR ${notExporting(3)})
          RETURNING owner_id, name, name_gen, is_template, expires_at, export_token,
            export_fenced_until`,
       )
-      .bind(repoId, input.exportId, now, fencedUntil, crypto.randomUUID()),
+      .bind(repoId, input.exportId, now, fencedUntil, crypto.randomUUID(), input.ownerId),
   ]);
   const row = marked?.results[0];
   if (!row) {
     const found = state?.results[0];
     if (!found?.active) return { ok: false, code: "repo_not_found" };
     if (found.transferring) return { ok: false, code: "repo_transferring" };
+    if (!found.owned) return { ok: false, code: "repo_moved" };
     return {
       ok: false,
       code: "export_conflict",
