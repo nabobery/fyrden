@@ -15,7 +15,7 @@ import { NOT_TRANSFERRING, notExporting } from "./directory.js";
 /*
  * An export's hold on a repository spans the directory and the repository
  * object. The directory's marker (`repos.export_id`, `export_token`,
- * `export_fenced_until`) holds the settings the directory owns; the
+ * `export_fenced_until`) holds the name, template flag and expiry. The
  * object's fence holds the rest. Only the directory decides whether the
  * marker has lapsed: a rename or settings change lands only while no marker
  * stands, and one that lands past a lapsed marker clears it in its batch.
@@ -80,9 +80,9 @@ export async function beginRepoExport(
     readonly fenceMs: number;
     readonly assetHoldMs: number;
     /**
-     * Called once the marker is set, before the fence rises: a throw stops
-     * the begin, its marker cleared, and is passed on (a caller that no
-     * longer owns its work).
+     * Throw to stop before raising the fence if the caller lost ownership.
+     * Another attempt may already rely on the same marker, even to seal.
+     * The current owner can release it or let it expire.
      */
     readonly beforeFence?: () => void;
   },
@@ -148,12 +148,7 @@ export async function beginRepoExport(
     };
   }
   await exportHooks.afterMark?.();
-  try {
-    input.beforeFence?.();
-  } catch (stopped) {
-    await clearMarker(env, repoId, input.exportId, row.export_token, metrics);
-    throw stopped;
-  }
+  input.beforeFence?.();
   metrics?.count("do.request", { class: "RepoDO", method: "beginExport" });
   const begun = await env.REPO.getByName(repoId).beginExport({
     exportId: input.exportId,
@@ -347,11 +342,6 @@ export async function clearExportMarkers(
     .run();
 }
 
-/**
- * Clears the export's marker once its `hold` no longer fences: sealed,
- * released, cancelled and lapsed are final, so no later call raises its
- * fence again.
- */
 async function settled(
   env: Env,
   repoId: string,

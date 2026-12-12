@@ -1,4 +1,4 @@
--- The export whose fence holds the repository's directory settings (its name, redirects, template
+-- The export whose fence holds the repository's directory settings (its name, template
 -- flag and expiry), the token of the begin that set it (the repository object keeps the same one
 -- with its fence), and until when, by the clock of the Worker that wrote it. A rename or settings
 -- change lands only while no export holds the repository (none named, or its bound passed), and a

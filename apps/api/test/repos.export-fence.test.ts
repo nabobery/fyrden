@@ -5,7 +5,7 @@
 // objects outlive their purge while the hold stands. A deletion cancels
 // every export not released, sealed ones included; a restore cancels any not
 // sealed, and leaves a sealed one sealed. The directory's settings (name,
-// redirects, template flag, expiry) are held by the export's marker there,
+// template flag, expiry) are held by the export's marker there,
 // set before the fence rises and cleared after it ends.
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
@@ -757,6 +757,25 @@ describe("the directory's marker at the clocks' edge", () => {
     expect(await marker()).toEqual(NO_MARKER);
   });
 
+  it("keeps a seal's pin when a duplicate begin loses ownership", async () => {
+    const { id } = await atEdge();
+    const before = await names();
+    exportHooks.afterPin = async () => {
+      delete exportHooks.afterPin;
+      const pinned = await marker();
+      await expect(stoppedBegin(id)).rejects.toThrow("ownership lost");
+      expect(refused(await rename())).toEqual(EXPORTING);
+      expect(await marker()).toEqual(pinned);
+    };
+    try {
+      expect(await seal(id)).toMatchObject({ ok: true, hold: { state: "sealed" } });
+    } finally {
+      delete exportHooks.afterPin;
+    }
+    expect(await names()).toEqual(before);
+    expect(await marker()).toEqual(NO_MARKER);
+  });
+
   it("bounds the pin of a seal that never finished", async () => {
     const { id, hold } = await atEdge();
     exportHooks.afterPin = async () => {
@@ -1112,8 +1131,29 @@ describe("a begin for an owner the repository no longer has", () => {
   });
 });
 
+function stoppedBegin(id: string) {
+  return beginRepoExport(env, r.id, {
+    exportId: id,
+    ownerId: owner.principalId,
+    fenceMs: MINUTE,
+    assetHoldMs: MINUTE,
+    beforeFence: () => {
+      throw new Error("ownership lost");
+    },
+  });
+}
+
 describe("a begin stopped between its marker and its fence", () => {
   const NO_MARKER = { export_id: null, export_fenced_until: null };
+
+  it("leaves a stopped begin's marker for the owner to release without raising a fence", async () => {
+    const id = exportId();
+    await expect(stoppedBegin(id)).rejects.toThrow("ownership lost");
+    expect(await r.stub.exportHold({ exportId: id })).toBeNull();
+    expect((await marker())?.export_id).toBe(id);
+    expect(await release(id)).toMatchObject({ ok: true, hold: { state: "cancelled" } });
+    expect(await marker()).toEqual(NO_MARKER);
+  });
 
   it("is refused once a transfer landed meanwhile, the landing clearing its marker", async () => {
     const org = await newOrg(owner);

@@ -195,7 +195,6 @@ const ABANDONED = fail(
   "too_expensive",
   "The rebase took too long to make here; rebase locally and push.",
 );
-/** A saga that ran out of time while an export's fence stood: a later request starts again. */
 export const EXPORTING = fail(409, "repo_exporting", REPO_EXPORTING);
 const BROKEN = fail(
   422,
@@ -377,7 +376,6 @@ export class RebaseSagas {
 
   async #slice(job: Job, row: SagaRow, mode: "request" | "alarm"): Promise<SliceResult> {
     const number = row.pr_number;
-    // Out of time while an export's fence stands: the fence passes, so the merge may be asked again.
     if (this.git.context.now() - row.started_at > this.policy.maxAgeMs)
       return this.#fail(job, row, this.deps.exportFenced() ? EXPORTING : ABANDONED);
     const pull = JSON.parse(row.pull_json) as PullRecord;

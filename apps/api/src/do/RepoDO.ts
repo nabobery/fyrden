@@ -5502,7 +5502,6 @@ export class RepoDO extends MigratingDO {
         },
         () => this.events.update({ name: input.name, actor: null }),
       );
-      // An adopted rename's event and audit row.
       this.#armOutbox();
       this.#ensureAuditArchive();
       return begun;
