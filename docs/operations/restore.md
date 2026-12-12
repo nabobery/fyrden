@@ -374,6 +374,8 @@ its reclaim job, and its reconciliation then never verifies; see
    page of the packs the restored view holds, in pack id order, from live
    state, and reports the reclaim job (`reclaim`: its state, attempts and
    failures; null when the repository never took a restore generation).
+   Each page counts against the [expensive rate limit](limits.md#request-rates).
+   On a 429, wait for the interval in `Retry-After` and retry the same page.
    Each pack lists its problems:
    - `pack_missing`, `idx_missing`: its bytes, or its index, are not in
      `fyrden-git`.
