@@ -299,7 +299,8 @@ archive object: an entity file, a bundle, an asset's copy,
 `principals.jsonl`, `repos.jsonl` or `manifest.json`); their `r2.class_b`
 `op` values are `get_export_source` (a release asset's object read for its
 copy), `head_export` (an archive object read back to check it still holds
-what its put wrote: each of a repository's files as it is assembled,
+what its put wrote: a repository's bundle and assets before its release,
+each of its files as it is assembled,
 `principals.jsonl` and `repos.jsonl` as they are published, and every kept
 repository's objects once before publication; HEAD is class B, verified:
 [R2 pricing](https://developers.cloudflare.com/r2/pricing/), read
