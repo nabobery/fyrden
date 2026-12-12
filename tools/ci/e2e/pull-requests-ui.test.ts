@@ -217,7 +217,7 @@ async function openLineComment(file: Locator): Promise<void> {
 }
 
 beforeAll(async () => {
-  stack = await startWebStack(handle);
+  stack = await startWebStack(handle, { rateLimits: { RATE_LIMIT_EXPENSIVE: 1_000 } });
   page = stack.page;
   await stack.rest("POST", "/user/repos", { name });
   const { token } = await stack.rest<{ token: string }>("POST", "/user/git-tokens", {});

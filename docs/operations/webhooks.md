@@ -21,7 +21,10 @@ still opens them, and only then replaces the old one:
    `POST /api/admin/webhooks/reseal` as an instance administrator, passing
    the `next_cursor` it answers as `cursor`, until a pass ends with
    `next_cursor` null, `remaining` 0 and `unreadable` 0. (A delivery attempt
-   also seals its hook's secrets again as it reads them.)
+   also seals its hook's secrets again as it reads them.) Reseals take the
+   expensive rate class (20 calls a minute a token): a call answered 429
+   `rate_limited` did nothing, so wait its `Retry-After` and send the same
+   `cursor` again.
 4. Set the same new key as `WEBHOOKS_KEY`, then delete
    `WEBHOOKS_KEY_NEXT` (`wrangler secret delete WEBHOOKS_KEY_NEXT`).
 

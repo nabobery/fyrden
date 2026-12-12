@@ -380,7 +380,12 @@ async function asType(o: OperationDef, type: "org" | "installation") {
     expiresAt: Date.now() + 60_000,
   } as unknown as TokenRecord;
   const ctx: OpContext = {
-    env: { ...env, RATE_LIMIT_READ: allow, RATE_LIMIT_WRITE: allow } as unknown as Env,
+    env: {
+      ...env,
+      RATE_LIMIT_READ: allow,
+      RATE_LIMIT_WRITE: allow,
+      RATE_LIMIT_EXPENSIVE: allow,
+    } as unknown as Env,
     auth: record,
     authState: { record, mode: "read", verifyForWrite: async () => ({ ok: true, record }) },
     log: createLogger({}, () => {}),

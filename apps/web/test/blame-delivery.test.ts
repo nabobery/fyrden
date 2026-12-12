@@ -258,6 +258,21 @@ describe("whole-file delivery", () => {
     expect(h.budget.used).toBe(2);
   });
 
+  it("waits out a rate limit as it waits out a busy answer, keeping what it has", async () => {
+    const h = harness();
+    h.delivery.start();
+    (await h.calls.next()).answer(
+      ok({ ranges: [range(1)], resolved_lines: 5, next_continuation: "t1" }),
+    );
+    (await h.calls.next()).answer(problem(429, "rate_limited", 60));
+    const wait = await h.sleeps.next();
+    expect(wait.seconds).toBe(60);
+    expect(h.delivery.snapshot()).toMatchObject({ status: "waiting", ranges: [range(1)] });
+    expect(h.budget.used).toBe(2);
+    wait.wake();
+    expect((await h.calls.next()).query.get("continuation")).toBe("t1");
+  });
+
   it("counts a busy answer to a request that only paged", async () => {
     const h = harness();
     h.delivery.start();
@@ -425,6 +440,33 @@ describe("whole-file delivery", () => {
     expect(second.calls.pending).toBe(0);
     expect(first.calls.pending).toBe(0);
   });
+
+  it.each([
+    ["busy", problem(503, "blame_busy", 60)],
+    ["rate-limited", problem(429, "rate_limited", 60)],
+  ])(
+    "owes a %s answer's wait while waiting it out, so a delivery replacing it waits the rest",
+    async (_, answer) => {
+      const budget = new Budget();
+      const first = harness({ kind: "whole" }, undefined, budget);
+      first.clock.now = 1_000;
+      first.delivery.start();
+      (await first.calls.next()).answer(answer);
+      expect((await first.sleeps.next()).seconds).toBe(60);
+      const handed = first.delivery.snapshot();
+      expect(handed.owedUntil).toBe(61_000);
+      first.delivery.stop();
+      const second = harness(
+        { kind: "window", start: 1, end: 10 },
+        { lines: 10, resolved: 0, unresolved: 0, state: "partial", owedUntil: handed.owedUntil },
+        budget,
+      );
+      second.clock.now = 31_000;
+      second.delivery.start();
+      expect((await second.sleeps.next()).seconds).toBe(30);
+      expect(second.calls.pending).toBe(0);
+    },
+  );
 
   it("waits retry_after_seconds before asking again", async () => {
     const h = harness();
