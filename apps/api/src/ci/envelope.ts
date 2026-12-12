@@ -28,6 +28,9 @@ const EMPTY_SALT = new Uint8Array(0);
 export interface MasterKey {
   readonly wrap: CryptoKey;
   readonly mask: CryptoKey;
+}
+
+export interface CiSigningKey {
   readonly runtime: CryptoKey;
   readonly artifactUrl: CryptoKey;
 }
@@ -63,10 +66,30 @@ export const ciSecretKeys = keyring("CI_SECRETS", async (raw): Promise<MasterKey
   return {
     wrap: await aesKey(base, "fyrden-ci-wrap:v1"),
     mask: await aesKey(base, "fyrden-ci-mask:v1"),
+  };
+});
+
+export type CiSigningKeys = Keyring<CiSigningKey>;
+
+const signingKeys = keyring("CI_SECRETS", async (raw): Promise<CiSigningKey> => {
+  const base = await hkdfBase(raw);
+  return {
     runtime: await hmacKey(base, "fyrden-ci-runtime:v1"),
     artifactUrl: await hmacKey(base, "fyrden-ci-artifact-url:v1"),
   };
 });
+
+export function ciSigningKeys(env: object): Promise<CiSigningKeys> {
+  const vars = env as Readonly<Record<string, unknown>>;
+  const current = vars.CI_SECRETS_KEY;
+  const next = vars.CI_SECRETS_KEY_NEXT;
+  const stage = vars.CI_SECRETS_SIGN_WITH_CURRENT === "1" && next !== undefined;
+  // Only the two active keys enter the signing ring. During staging the old key still issues.
+  return signingKeys({
+    CI_SECRETS_KEY: stage ? next : current,
+    CI_SECRETS_KEY_NEXT: stage ? (current ?? "") : next,
+  });
+}
 
 interface Sealed {
   readonly nonce: string;

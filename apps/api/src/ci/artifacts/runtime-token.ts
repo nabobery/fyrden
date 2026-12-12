@@ -3,16 +3,18 @@
  * `ACTIONS_RUNTIME_TOKEN` (from the task context's `gitea_runtime_token`),
  * which the artifact actions send to this forge. HS256 under the CI master
  * key's `runtime` key (HKDF, `fyrden-ci-runtime:v1`), the master key's id as
- * `kid`, so a token signed before a rotation verifies while its key stays in
- * the keyring. The artifact client reads only `scp`, unverified, splitting
+ * `kid`, so a token signed before a rotation verifies while its key stays
+ * active. The artifact client reads only `scp`, unverified, splitting
  * it on spaces and then on `:` (measured), so a run id never holds either.
  */
 import { fromBase64Url, toBase64Url } from "../../crypto/bytes.js";
 import type { KeyringKey } from "../../crypto/keyring.js";
-import type { CiKeyring, MasterKey } from "../envelope.js";
+import type { CiSigningKey, CiSigningKeys } from "../envelope.js";
 
 /** A token's length at its claims' maxima stays within this; the log mask reserve counts on it. */
 export const MAX_RUNTIME_TOKEN_BYTES = 512;
+
+export const MAX_RUNTIME_TTL_S = 24 * 60 * 60;
 
 /** What a runtime token says; `iat` and `exp` in seconds, and `nbf` is `iat`. */
 export interface RuntimeTokenClaims {
@@ -82,7 +84,7 @@ function claimsOf(payload: Record<string, unknown>): RuntimeTokenClaims | undefi
 /** Signs `claims` under `key`: the same claims and key always give the same token. */
 export async function runtimeToken(
   claims: RuntimeTokenClaims,
-  key: KeyringKey<MasterKey>,
+  key: KeyringKey<CiSigningKey>,
 ): Promise<string> {
   const payload = {
     iat: claims.iat,
@@ -106,7 +108,7 @@ export async function runtimeToken(
  */
 export async function verifyRuntimeToken(
   token: string,
-  keys: CiKeyring,
+  keys: CiSigningKeys,
   now: number,
 ): Promise<RuntimeTokenCheck> {
   const parts = token.split(".");
@@ -127,7 +129,8 @@ export async function verifyRuntimeToken(
   );
   if (!signed) return { ok: false, reason: "signature" };
   const claims = claimsOf(payload);
-  if (!claims) return { ok: false, reason: "claims" };
+  if (!claims || claims.exp - claims.iat > MAX_RUNTIME_TTL_S)
+    return { ok: false, reason: "claims" };
   if (now < claims.iat * 1000) return { ok: false, reason: "not_yet_valid" };
   if (now >= claims.exp * 1000) return { ok: false, reason: "expired" };
   return { ok: true, claims };

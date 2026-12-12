@@ -1,7 +1,7 @@
 // A CI task's runtime token: an HS256 JWT the artifact actions carry, signed
 // under a key HKDF derives from the CI master key for `fyrden-ci-runtime:v1`,
 // its `kid` naming that master key. Verification checks the algorithm, the
-// signature under any key in the keyring, `nbf` and `exp` against the given
+// signature under an active key, `nbf` and `exp` against the given
 // time, and the claims' shape.
 import { tokenLength } from "@fyrden/domain";
 import { describe, expect, it } from "vitest";
@@ -11,7 +11,7 @@ import {
   runtimeToken,
   verifyRuntimeToken,
 } from "../src/ci/artifacts/runtime-token.js";
-import { ciSecretKeys } from "../src/ci/envelope.js";
+import { ciSigningKeys } from "../src/ci/envelope.js";
 import { toBase64Url } from "../src/crypto/bytes.js";
 import { jobTokenCap, tokenReserve } from "../src/do/run/logs.js";
 
@@ -30,7 +30,7 @@ const claims: RuntimeTokenClaims = {
 };
 
 async function keysOf(vars: Record<string, string>) {
-  const keys = await ciSecretKeys(vars);
+  const keys = await ciSigningKeys(vars);
   if (!keys.current) throw new Error("no current key");
   return { keys, current: keys.current };
 }
@@ -141,16 +141,39 @@ describe("the runtime token", () => {
     });
   });
 
-  it("verifies under a retired key, and signs under whichever key it is given", async () => {
+  it("accepts both active keys through rotation and excludes unwrap-only keys", async () => {
     const old = newKey();
+    const next = newKey();
     const before = await keysOf({ CI_SECRETS_KEY: old });
     const token = await runtimeToken(claims, before.current);
-    const rotated = await ciSecretKeys({ CI_SECRETS_KEY: newKey(), CI_SECRETS_KEYS_RETIRED: old });
-    expect(rotated.current?.id).not.toBe(before.current.id);
-    expect(await verifyRuntimeToken(token, rotated, T * 1000)).toEqual({ ok: true, claims });
-    const retired = rotated.byId.get(before.current.id);
-    if (!retired) throw new Error("the retired key is not in the keyring");
-    expect(await runtimeToken(claims, retired)).toBe(token);
+    const overlap = { CI_SECRETS_KEY: old, CI_SECRETS_KEY_NEXT: next };
+    const staged = await keysOf({ ...overlap, CI_SECRETS_SIGN_WITH_CURRENT: "1" });
+    expect(staged.current.id).toBe(before.current.id);
+    const rotating = await keysOf(overlap);
+    const fresh = await runtimeToken(claims, rotating.current);
+    expect(fresh).not.toBe(token);
+    expect((await verifyRuntimeToken(fresh, staged.keys, T * 1000)).ok).toBe(true);
+    for (const value of [fresh, token])
+      expect(await verifyRuntimeToken(value, rotating.keys, T * 1000)).toEqual({
+        ok: true,
+        claims,
+      });
+    const retired = await ciSigningKeys({ CI_SECRETS_KEY: next, CI_SECRETS_KEYS_RETIRED: old });
+    expect(await verifyRuntimeToken(token, retired, T * 1000)).toEqual({
+      ok: false,
+      reason: "kid",
+    });
+    expect(await verifyRuntimeToken(fresh, retired, T * 1000)).toEqual({ ok: true, claims });
+  });
+
+  it("limits the entire signed lifetime to 24 hours", async () => {
+    const { keys, current } = await keysOf({ CI_SECRETS_KEY: newKey() });
+    const exp = T + 86_400;
+    const atLimit = await runtimeToken({ ...claims, exp }, current);
+    expect((await verifyRuntimeToken(atLimit, keys, T * 1000)).ok).toBe(true);
+    const over = await runtimeToken({ ...claims, exp: exp + 1 }, current);
+    for (const now of [T, T + 10])
+      expect((await verifyRuntimeToken(over, keys, now * 1000)).ok).toBe(false);
   });
 
   it("refuses a tampered payload, header or signature", async () => {

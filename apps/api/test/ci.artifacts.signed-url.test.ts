@@ -12,7 +12,7 @@ import {
   signArtifactUrl,
   verifyArtifactUrl,
 } from "../src/ci/artifacts/signed-url.js";
-import { ciSecretKeys } from "../src/ci/envelope.js";
+import { ciSigningKeys } from "../src/ci/envelope.js";
 
 const newKey = () => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))));
 const RUN = "01JDQ7Z8X9Y0ABCDEFGHJKMNPQ";
@@ -32,7 +32,7 @@ const upload: ArtifactUrlGrant = {
 const download: ArtifactUrlGrant = { run: RUN, id: 3, task: 7, exp: EXP, purpose: "download" };
 
 async function ring(vars: Record<string, string>) {
-  const keys = await ciSecretKeys(vars);
+  const keys = await ciSigningKeys(vars);
   if (!keys.current) throw new Error("no current key");
   return { keys, current: keys.current };
 }
@@ -165,7 +165,31 @@ describe("signed artifact URLs", () => {
     expect(DOWNLOAD_URL_TTL_S).toBe(3_600);
   });
 
-  it("verify under a key rotated out of current while it stays in the keyring", async () => {
+  for (const grant of [upload, download]) {
+    it(`limits the remaining lifetime of each ${grant.purpose} URL`, async () => {
+      const vars = { CI_SECRETS_KEY: newKey() };
+      const { keys } = await ring(vars);
+      const exp = NOW / 1000 + (grant.purpose === "download" ? 3600 : 86400);
+      const check = async (deadline: number) =>
+        verifyArtifactUrl(
+          await signed({ ...grant, exp: deadline }, vars),
+          grant.purpose,
+          keys,
+          NOW,
+        );
+      expect((await check(exp)).ok).toBe(true);
+      expect((await check(exp + 1)).ok).toBe(false);
+      const other = await ciSigningKeys({
+        CI_SECRETS_KEY: newKey(),
+        CI_SECRETS_KEYS_RETIRED: vars.CI_SECRETS_KEY,
+      });
+      expect(
+        (await verifyArtifactUrl(await signed(grant, vars), grant.purpose, other, NOW)).ok,
+      ).toBe(false);
+    });
+  }
+
+  it("accept both active keys during rotation and reject retired keys", async () => {
     const old = newKey();
     const next = newKey();
     const before = await signed(upload, { CI_SECRETS_KEY: old });
@@ -177,7 +201,8 @@ describe("signed artifact URLs", () => {
     expect(after.searchParams.get("kid")).not.toBe(before.searchParams.get("kid"));
     const retired = await ring({ CI_SECRETS_KEY: next, CI_SECRETS_KEYS_RETIRED: old });
     expect(await verifyArtifactUrl(before, "upload", retired.keys, NOW)).toMatchObject({
-      ok: true,
+      ok: false,
+      reason: "kid",
     });
     const gone = await ring({ CI_SECRETS_KEY: next });
     expect(await verifyArtifactUrl(before, "upload", gone.keys, NOW)).toEqual({

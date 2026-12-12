@@ -3,7 +3,7 @@ import { registerSecretValue } from "@fyrden/testing/log-capture";
 import { expect } from "vitest";
 import { runtimeToken } from "../../src/ci/artifacts/runtime-token.js";
 import { ARTIFACT_TWIRP_PREFIX } from "../../src/ci/artifacts/twirp.js";
-import { ciSecretKeys } from "../../src/ci/envelope.js";
+import { ciSigningKeys } from "../../src/ci/envelope.js";
 import type { ArtifactCaller } from "../../src/do/run/artifacts.js";
 import { blockId, blockList, EMPTY_LIST, sha256 } from "./artifacts.js";
 import { call } from "./runners.js";
@@ -21,7 +21,7 @@ export async function tokenFor(
   caller: ArtifactCaller,
   options: { iat?: number; exp?: number } = {},
 ): Promise<string> {
-  const keys = await ciSecretKeys(env);
+  const keys = await ciSigningKeys(env);
   if (!keys.current) throw new Error("the test env has no CI master key");
   const iat = options.iat ?? Math.floor(Date.now() / 1000) - 60;
   const token = await runtimeToken(

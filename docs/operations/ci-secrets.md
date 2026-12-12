@@ -12,9 +12,12 @@ never shows it (Cloudflare never shows a secret's value either);
 There are three layers of keys:
 
 - **The master key**, `CI_SECRETS_KEY`. It never encrypts a secret itself.
-  Two keys are derived from it: one that encrypts account data keys, and
-  one that encrypts the masks Fyrden keeps while a job runs, so that a
-  delivered secret is replaced by `***` in its logs.
+  Two encryption keys are derived from it. One encrypts account data keys, and
+  the other encrypts the masks Fyrden keeps while a job runs, so that a
+  delivered secret is replaced by `***` in its logs. Active master keys also
+  derive separate HMAC keys for task runtime tokens and artifact URLs.
+  A master key listed only in `CI_SECRETS_KEYS_RETIRED` can open stored
+  material but cannot sign or verify either credential.
 - **One data key per account**, made at random when the account's first
   secret is written. It is stored encrypted under the master key. A data
   key belongs to a *generation*: a new generation gets a new data key.
@@ -47,7 +50,7 @@ For a local drill under `wrangler dev`, use freshly generated throwaway keys,
 a scratch API config and a dedicated state directory. Pass that directory as
 `--persist-to` to every `wrangler dev` start and to any other Wrangler command
 that writes local data, so the drill never touches your usual
-`.wrangler/state`. When supplying `CI_SECRETS_KEY_NEXT` or
+`.wrangler/state`. When supplying `CI_SECRETS_SIGN_WITH_CURRENT`, `CI_SECRETS_KEY_NEXT` or
 `CI_SECRETS_KEYS_RETIRED` through an env file, list each supplied name in
 that copy's `secrets.required`; unlisted names do not reach the local Worker
 (measured in [#90](https://github.com/nabobery/fyrden/issues/90)). Write a
@@ -56,7 +59,17 @@ reports `rewrapped` greater than 0 before trusting zero `remaining` counts;
 later confirming sweeps can report zero moved. Delete the scratch config,
 env files and that state directory afterwards.
 
-1. Make a new key and keep it: `openssl rand -base64 32`.
+Runtime tokens last for the job timeout plus ten minutes, capped at 24 hours.
+An upload URL inherits the runtime token deadline. A download URL is a
+one-hour bearer URL. Verification allows no extra clock skew. Complete the
+steps in order so old and new Workers can verify every unexpired credential.
+Before upgrading a deployment mid-rotation, keep both keys active until
+all credentials issued under the old key have expired.
+
+1. Generate a new key with `openssl rand -base64 32` and keep it. Set
+   `CI_SECRETS_SIGN_WITH_CURRENT` to the text `1` with
+   `wrangler secret put CI_SECRETS_SIGN_WITH_CURRENT` on `fyrden-api`.
+   This keeps new signatures on the current key during staging.
 2. Add the new key to `CI_SECRETS_KEYS_RETIRED` (base64 keys, one per
    line; keep any lines already there). A key is identified by its bytes,
    so once every object has this version, each one can open what the new
@@ -74,7 +87,13 @@ env files and that state directory afterwards.
    (`wrangler secret put CI_SECRETS_KEY_NEXT`). From then on new data keys
    are encrypted with it, and `CI_SECRETS_KEY` still opens the others. The
    key is in both `CI_SECRETS_KEYS_RETIRED` and `CI_SECRETS_KEY_NEXT` now,
-   which works: it opens once and encrypts as `_NEXT`.
+   which works because it opens once and encrypts as `_NEXT`. Both active
+   keys verify signatures. Wait until this version serves all traffic plus
+   the 5 minutes from step 2. Then run
+   `wrangler secret delete CI_SECRETS_SIGN_WITH_CURRENT` to start signing
+   new credentials with `_NEXT`. Record when that deployment serves all
+   traffic plus 5 minutes as the **signing cutoff**. A task retry keeps its
+   original signature and expiry.
 4. Encrypt every data key again with it: call
    `POST /api/admin/ci/secrets/rewrap` as an instance administrator,
    starting with no `cursor` and passing the `next_cursor` it answers as
@@ -111,7 +130,10 @@ env files and that state directory afterwards.
    every job assigned before the cutoff has finished, and
    10 more minutes, the time a finished job's runner may still upload its
    log.
-6. Set the same new key as `CI_SECRETS_KEY`, then delete
+6. Keep both active keys for at least **24 hours after the signing cutoff**
+   from step 3, even if rewrapping finished sooner. If signing switches back,
+   restart the wait from the last switch to the new key. Once this wait and
+   steps 4 and 5 are complete, set the new key as `CI_SECRETS_KEY`, then delete
    `CI_SECRETS_KEY_NEXT` (`wrangler secret delete CI_SECRETS_KEY_NEXT`).
    You may then remove the new key's line from `CI_SECRETS_KEYS_RETIRED`:
    as `CI_SECRETS_KEY` it opens and encrypts. Leave the old key's line.

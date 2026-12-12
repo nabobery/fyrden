@@ -12,7 +12,9 @@
  */
 import { fromBase64Url, toBase64Url } from "../../crypto/bytes.js";
 import type { KeyringKey } from "../../crypto/keyring.js";
-import type { CiKeyring, MasterKey } from "../envelope.js";
+import type { CiSigningKey, CiSigningKeys } from "../envelope.js";
+
+import { MAX_RUNTIME_TTL_S } from "./runtime-token.js";
 
 export const ARTIFACT_BLOB_PREFIX = "/api/ci/artifact-blobs/";
 /** How long a download URL lives (Gitea's 60 minutes). */
@@ -64,7 +66,7 @@ function message(grant: ArtifactUrlGrant, kid: string): Uint8Array<ArrayBuffer> 
 /** The path and signed query of `grant`, under `key`: append it to an origin. */
 export async function signArtifactUrl(
   grant: ArtifactUrlGrant,
-  key: KeyringKey<MasterKey>,
+  key: KeyringKey<CiSigningKey>,
 ): Promise<string> {
   if (
     !RUN_ID.test(grant.run) ||
@@ -94,7 +96,7 @@ export async function signArtifactUrl(
 export async function verifyArtifactUrl(
   url: URL,
   purpose: ArtifactUrlPurpose,
-  keys: CiKeyring,
+  keys: CiSigningKeys,
   now: number,
 ): Promise<ArtifactUrlCheck> {
   if (!url.pathname.startsWith(ARTIFACT_BLOB_PREFIX)) return { ok: false, reason: "malformed" };
@@ -130,5 +132,7 @@ export async function verifyArtifactUrl(
   if (!signed) return { ok: false, reason: "signature" };
   if (grant.purpose !== purpose) return { ok: false, reason: "purpose" };
   if (now >= grant.exp * 1000) return { ok: false, reason: "expired" };
+  const ttl = purpose === "download" ? DOWNLOAD_URL_TTL_S : MAX_RUNTIME_TTL_S;
+  if (grant.exp - Math.floor(now / 1000) > ttl) return { ok: false, reason: "malformed" };
   return { ok: true, grant };
 }

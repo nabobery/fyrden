@@ -12,7 +12,7 @@ import type {
 import { gitRouter } from "../../git/router.js";
 import { readPrefix } from "../../runner/connect.js";
 import { clock } from "../../services.js";
-import { type CiKeyring, ciSecretKeys } from "../envelope.js";
+import { type CiSigningKeys, ciSigningKeys } from "../envelope.js";
 import { artifactCallAdmitted } from "./rate-limit.js";
 import { type RuntimeTokenClaims, verifyRuntimeToken } from "./runtime-token.js";
 import { type ArtifactUrlGrant, DOWNLOAD_URL_TTL_S, signArtifactUrl } from "./signed-url.js";
@@ -87,7 +87,7 @@ interface Call {
   readonly method: string;
   readonly claims: RuntimeTokenClaims;
   readonly caller: ArtifactCaller;
-  readonly keys: CiKeyring;
+  readonly keys: CiSigningKeys;
   readonly body: Body;
   readonly now: number;
   readonly log: Logger;
@@ -140,7 +140,7 @@ async function serve(c: Context<AppEnv>): Promise<Response> {
   const log = c.get("log");
   const bearer = BEARER.exec(c.req.header("Authorization") ?? "")?.[1];
   const now = clock();
-  const keys = await ciSecretKeys(c.env);
+  const keys = await ciSigningKeys(c.env);
   const verified = bearer
     ? await verifyRuntimeToken(bearer, keys, now)
     : ({ ok: false, reason: "malformed" } as const);

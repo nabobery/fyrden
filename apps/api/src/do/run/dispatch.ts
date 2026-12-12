@@ -14,9 +14,13 @@ import {
 } from "@fyrden/domain/ci";
 import { SHOWN_HANDLE } from "../../accounts/handles.js";
 import { forgeActionsSettings, resolveActions } from "../../ci/action-bindings.js";
-import { type RuntimeTokenClaims, runtimeToken } from "../../ci/artifacts/runtime-token.js";
+import {
+  MAX_RUNTIME_TTL_S,
+  type RuntimeTokenClaims,
+  runtimeToken,
+} from "../../ci/artifacts/runtime-token.js";
 import { ciEnv } from "../../ci/budget.js";
-import { ciSecretKeys } from "../../ci/envelope.js";
+import { ciSecretKeys, ciSigningKeys } from "../../ci/envelope.js";
 import { holdStillNeeded, tookItsTask } from "../../runner/access.js";
 import type { ConnectCode } from "../../runner/connect.js";
 import {
@@ -339,12 +343,10 @@ const RECOVERY_PAGE = 100;
 
 /** A job token outlives its job's timeout by this. Proposed. */
 const JOB_TOKEN_GRACE_MS = 10 * 60_000;
-/** GitHub's ceiling for a self-hosted job's token (unverified). */
-const JOB_TOKEN_MAX_MS = 24 * 60 * 60_000;
 
 /** How long a job token lives, and a task's runtime token from its first assignment. */
 const jobTokenTtlMs = (timeoutMinutes: number): number =>
-  Math.min(timeoutMinutes * 60_000 + JOB_TOKEN_GRACE_MS, JOB_TOKEN_MAX_MS);
+  Math.min(timeoutMinutes * 60_000 + JOB_TOKEN_GRACE_MS, MAX_RUNTIME_TTL_S * 1000);
 /**
  * While the run has jobs in the dispatch index, it checks them again this
  * often, so a change nothing tells it of (its repository moving to another
@@ -507,8 +509,9 @@ export class RunDispatch {
     // Without a CI master key no mask can be sealed: refused before the job is assigned or a
     // token minted, so the job stays queued and an earlier answer's token stays valid.
     const keys = await ciSecretKeys(host.env);
-    const signingKey = keys.current;
-    if (!signingKey) {
+    const signing = await ciSigningKeys(host.env);
+    const signingKey = signing.current;
+    if (!keys.current || !signingKey) {
       host.log.warn("task withheld: there is no CI master key to seal its masks", {
         taskId: wireId,
         jobId,
@@ -641,7 +644,7 @@ export class RunDispatch {
     }
     // Every offer of a task carries the same runtime token, signed under its recorded key: with
     // that key gone, none can be signed, and none other is.
-    if (earlierRow && reserve === 1 && !keys.byId.has(earlierRow.runtime_kid ?? "")) {
+    if (earlierRow && reserve === 1 && !signing.byId.has(earlierRow.runtime_kid ?? "")) {
       host.log.warn("task withheld: its runtime token's key is gone from the keyring", {
         taskId: wireId,
         task: ref.task,
@@ -886,7 +889,7 @@ export class RunDispatch {
       }
       // The runtime token is masked before the job token, and like it, never handed out unmasked.
       if (runtime) {
-        const key = keys.byId.get(runtime.kid);
+        const key = signing.byId.get(runtime.kid);
         if (!key) {
           await revokeOwn();
           host.log.warn("assignment withheld before its answer: the runtime token's key is gone", {
