@@ -341,10 +341,45 @@ describe("an organization export's whole archive", () => {
         )
         .run();
       excluded.set(`token_${tag}`, who.token);
-      const tokens = await env.DIRECTORY.prepare("SELECT id FROM tokens WHERE principal_id = ?")
+    }
+    for (const who of [owner, s.contributor, agent]) {
+      const tokens = await env.DIRECTORY.prepare(
+        "SELECT id, token_hash FROM tokens WHERE principal_id = ?",
+      )
         .bind(who.principalId)
-        .all<{ id: string }>();
-      for (const { id } of tokens.results) excluded.set(`token_id_${id}`, id);
+        .all<{ id: string; token_hash: string }>();
+      expect(tokens.results.length, who.principalId).toBeGreaterThan(0);
+      for (const { id, token_hash } of tokens.results) {
+        excluded.set(`token_id_${id}`, id);
+        excluded.set(`token_hash_${id}`, token_hash);
+      }
+    }
+
+    // The CI secrets as stored: each sealed value, its nonce and its data key wrapped.
+    const stored = await runInDurableObject(s.stub, (_, state) => ({
+      secrets: state.storage.sql
+        .exec<{ scope: string; name: string; nonce: string; ciphertext: string }>(
+          "SELECT scope, name, nonce, ciphertext FROM ci_secrets ORDER BY name",
+        )
+        .toArray(),
+      keys: state.storage.sql
+        .exec<{ generation: number; wrapped: string; nonce: string }>(
+          "SELECT generation, wrapped, nonce FROM ci_data_keys",
+        )
+        .toArray(),
+    }));
+    expect(stored.secrets.map((row) => [row.scope, row.name])).toEqual([
+      ["org", "SECRET_ORG"],
+      [rich.id, "SECRET_REPO"],
+    ]);
+    expect(stored.keys.length).toBeGreaterThan(0);
+    for (const row of stored.secrets) {
+      excluded.set(`ci_secret_nonce_${row.name}`, row.nonce);
+      excluded.set(`ci_secret_ciphertext_${row.name}`, row.ciphertext);
+    }
+    for (const row of stored.keys) {
+      excluded.set(`ci_data_key_wrapped_${row.generation}`, row.wrapped);
+      excluded.set(`ci_data_key_nonce_${row.generation}`, row.nonce);
     }
 
     const started = await json<{ id: string }>(
