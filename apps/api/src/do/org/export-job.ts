@@ -592,8 +592,6 @@ export class OrgExports {
     });
   }
 
-  // Repositories, one step of one at a time.
-
   async #repos(job: Job, ex: ExportRow) {
     const now = this.host.now();
     const repo = this.#sql
@@ -1470,8 +1468,6 @@ export class OrgExports {
     return keys.length < ORG_EXPORT_POLICY.deleteBatch ? "done" : "more";
   }
 
-  // The cutoff: repositories deleted since their capture are left out.
-
   async #cutoff(job: Job, ex: ExportRow): Promise<void> {
     // One batch of decisions a slice, each written once to the directory in the statement that
     // reads the repository's state (so a deletion is ordered against it) and read back as it was.
@@ -1621,8 +1617,6 @@ export class OrgExports {
     return last === undefined ? null : (JSON.parse(last) as { id: string }).id;
   }
 
-  // Assembly: one repository's files a step, validated as they are written.
-
   async #assemble(job: Job, ex: ExportRow): Promise<void> {
     const [repoId] = this.#keptRepos(ex.export_id, "cut", 1);
     if (repoId === undefined) return this.#setPhase(job, "verifying");
@@ -1745,8 +1739,6 @@ export class OrgExports {
     });
   }
 
-  // Verification: every kept repository's objects, read back before anything is published.
-
   async #verify(job: Job, ex: ExportRow): Promise<void> {
     const objects = this.#recordedObjects(
       `export_id = ? AND verified = 0 AND repo_id IN
@@ -1772,8 +1764,6 @@ export class OrgExports {
       ),
     );
   }
-
-  // Publication: principals.jsonl and repos.jsonl, each checked, then the manifest.
 
   async #publish(job: Job, ex: ExportRow): Promise<void> {
     const orgId = this.#orgId();
