@@ -1798,6 +1798,46 @@ describe("an organization's export", () => {
     expect(await keysUnder(`org-exports/${s.org.id}/${exportId}/`)).toEqual([]);
   });
 
+  const pastCeilingOncePlanned = async () => {
+    const s = await seed();
+    const first = await drive(s.stub, await start(s.stub, s.owner));
+    const { entries } = await readArchive(first.prefix as string);
+    const keys = (entries.find((e) => e.sourceRepoId === s.rich.id) as ExportRepoEntry).measures
+      .validationKeys;
+    const missing = await nameMissingObjects(s.rich, 10);
+    return { s, ceiling: keys + 3 * missing.length };
+  };
+
+  it("leaves out a repository past the validation keys once planned that was deleted before its seal", async () => {
+    const { s, ceiling } = await pastCeilingOncePlanned();
+    const exportId = await start(s.stub, s.owner);
+    at("recheck", s.rich.id, () => deleteRepo(s, s.rich));
+    const status = await withPolicy("maxValidationKeys", ceiling, () => drive(s.stub, exportId));
+    expect(status.state).toBe("published");
+    expect(status.repos.find((r) => r.repoId === s.rich.id)).toMatchObject({
+      outcome: "excluded",
+      reason: "repo_deleted",
+    });
+    const { entries } = await readArchive(status.prefix as string);
+    expect(entries.map((e) => e.sourceRepoId)).toEqual([s.plain.id]);
+  });
+
+  it("begins again a repository past the validation keys once planned whose fence lapsed before its seal", async () => {
+    const { s, ceiling } = await pastCeilingOncePlanned();
+    const exportId = await start(s.stub, s.owner);
+    at("recheck", s.rich.id, async () => {
+      await releaseRepoExport(env, s.rich.id, `${exportId}.${s.rich.id}.1`);
+    });
+    const status = await withPolicy("maxValidationKeys", ceiling, () => drive(s.stub, exportId));
+    // Its second attempt, its fence held, is refused past the ceiling as the first was.
+    expect(status.state).toBe("failed");
+    expect(status.error).toContain("too large to validate");
+    const holds = await runInDurableObject(s.rich.stub, (i) =>
+      [1, 2, 3].map((n) => i.exportHolds.get(`${exportId}.${s.rich.id}.${n}`) !== null),
+    );
+    expect(holds).toEqual([true, true, false]);
+  });
+
   it("joins several live packs into one bundle pack when they can be sent as they are", async () => {
     const s = await seed();
     await call(s.owner, "POST", `${s.plain.path}/file-commits`, {

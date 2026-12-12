@@ -679,7 +679,12 @@ export class OrgExports {
     repo: RepoRow,
     state: RepoState,
   ): Promise<{ next: "retry" | "exclude"; reason: string } | null> {
-    const held = repo.phase === "planning" ? "fenced" : repo.phase === "copying" ? "sealed" : null;
+    const held =
+      repo.phase === "planning" || repo.phase === "sealing"
+        ? "fenced"
+        : repo.phase === "copying"
+          ? "sealed"
+          : null;
     if (held === null || repo.attempt_id === null) return null;
     const attemptId = repo.attempt_id;
     return this.#effectUnderClaim(job, "recheck", repo.repo_id, async () => {
