@@ -46,6 +46,12 @@ export interface UploadPackRepository {
    * rows count. The caller decides who may have them.
    */
   readonly extraTips?: readonly Oid[];
+  /**
+   * Objects of any type a want may also name, with what they reach, though
+   * no ref names them (a published release's tag object after its ref
+   * moved): never advertised; the caller vouches for them.
+   */
+  readonly extraRoots?: readonly Oid[];
   /** Read with the verified view only. */
   readonly commitGraph: CommitGraph;
   readonly view: RepoView;
@@ -160,7 +166,7 @@ export async function planFetch(
     stats: options.stats ?? createReadStats(),
   });
   try {
-    const tips = new RefTips(repo.refs, graph, reader, repo.extraTips);
+    const tips = new RefTips(repo.refs, graph, reader, repo.extraTips, repo.extraRoots);
     const wanted = await validateWants(args.wants, tips, graph, reader, limits.wantWalkCommits);
     const common = await commonCommits(graph, args.haves);
     const parts: FetchResponsePart[] = [];
@@ -247,6 +253,7 @@ async function regenerate(
     includeTag: args.includeTag,
     framedPayload: framed,
     ...(repo.extraTips ? { extraTips: repo.extraTips } : {}),
+    ...(repo.extraRoots ? { extraRoots: repo.extraRoots } : {}),
   });
   const found = await repo.materialised.find(key);
   if (found) return packPart(found.packId, found.bytes, framed, { cached: true });
