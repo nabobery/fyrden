@@ -37,7 +37,23 @@ describe("node git runner", () => {
     expect(git(["rev-parse", "--verify", "--quiet", "--symbolic-full-name", "main"], work)).toBe(
       "refs/heads/main",
     );
-    expect(git(["push", "-q", "--", "origin", "main"], work)).toBe("");
+    const remote = "https://fyrden.invalid/owner/repo.git";
+    git(["config", `url.${bare}.insteadOf`, remote], work);
+    execFileSync(
+      process.execPath,
+      [join(import.meta.dirname, "../src/index.ts"), "push", remote, "main"],
+      {
+        cwd: work,
+        env: {
+          ...env,
+          FYRDEN_TOKEN: "",
+          FYRDEN_PUSH_BODY_LIMIT: "",
+          GIT_ALLOW_PROTOCOL: "file",
+          GIT_TERMINAL_PROMPT: "0",
+        },
+        stdio: "pipe",
+      },
+    );
     expect(git(["ls-remote", "--", bare, "refs/heads/main"], work)).toBe(
       `${head}\trefs/heads/main`,
     );
