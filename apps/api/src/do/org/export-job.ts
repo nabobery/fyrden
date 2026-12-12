@@ -26,6 +26,7 @@ import {
   validationKeysOf,
 } from "@fyrden/domain";
 import { isValidRefname } from "@fyrden/git-core";
+import { FETCH_LEASE_TTL_MS } from "../../git/fetch/plan.js";
 import {
   beginRepoExport,
   releaseRepoExport,
@@ -38,8 +39,12 @@ import {
   bundleBytes,
   deleteObjects,
   exportPrefix,
+  type HashedObject,
+  LeaseLapsedError,
+  ObjectTooLargeError,
   openStoredObject,
   putHashed,
+  renewingWhile,
   UnreadableObjectError,
 } from "./export-objects.js";
 
@@ -225,6 +230,9 @@ const CAPTURE_FILES = EXPORT_VALIDATION_ORDER.filter(
   (f): f is ExportEntityFile => f !== "missingObjects",
 );
 
+/** How often a streaming bundle's read lease is renewed: as a fetch renews its own. */
+const LEASE_RENEW_MS = Math.floor(FETCH_LEASE_TTL_MS / 3);
+
 /**
  * A bundle as recorded between its plan and its copy; its header's refs,
  * its header's bytes and its missing objects are staged lines.
@@ -388,6 +396,7 @@ export class OrgExports {
       if (
         error instanceof ExportRefused ||
         error instanceof UnreadableObjectError ||
+        error instanceof ObjectTooLargeError ||
         job.lastAttempt
       ) {
         try {
@@ -562,7 +571,14 @@ export class OrgExports {
     try {
       await this.#repoStep(job, ex, repo, state);
     } catch (error) {
-      if (!(error instanceof ExportRefused || error instanceof UnreadableObjectError)) throw error;
+      if (
+        !(
+          error instanceof ExportRefused ||
+          error instanceof UnreadableObjectError ||
+          error instanceof ObjectTooLargeError
+        )
+      )
+        throw error;
       const instead = await this.#passingCauseOf(job, repo, state);
       if (!instead) throw error;
       await this.#endAttempt(job, ex, repo, state, instead.next, instead.reason);
@@ -1048,16 +1064,48 @@ export class OrgExports {
           )) !== null,
       );
       if (!leased) return this.#endAttempt(job, ex, repo, state, "retry", "lease_lapsed");
+      const renewal = {
+        since: this.host.now(),
+        everyMs: LEASE_RENEW_MS,
+        now: () => this.host.now(),
+      };
       const header = mapLines(this.#lines(ex.export_id, repo.repo_id, BUNDLE_HEADER), fromBase64);
-      const file = await this.#effectUnderClaim(job, "copy", repo.repo_id, () =>
-        putHashed(
-          this.host.env.ASSETS,
-          key,
-          bundle.headerBytes + pack.length,
-          bundleBytes(header, packPart(pack.part), this.host.env.GIT, this.host.metrics),
-          this.host.metrics,
-        ),
-      );
+      let stopped: ClaimLost | LeaseLapsedError | undefined;
+      const renew = async () => {
+        try {
+          this.#assertClaim(job);
+          if (
+            pack.leaseId !== null &&
+            (await this.#repoObject(repo.repo_id, "renewFetchLease").renewFetchLease(
+              pack.leaseId,
+            )) === null
+          )
+            throw new LeaseLapsedError("the bundle's read lease lapsed while it streamed");
+        } catch (error) {
+          if (error instanceof ClaimLost || error instanceof LeaseLapsedError) stopped = error;
+          throw error;
+        }
+      };
+      let file: HashedObject;
+      try {
+        file = await this.#effectUnderClaim(job, "copy", repo.repo_id, () =>
+          putHashed(
+            this.host.env.ASSETS,
+            key,
+            bundle.headerBytes + pack.length,
+            renewingWhile(
+              bundleBytes(header, packPart(pack.part), this.host.env.GIT, this.host.metrics),
+              renewal,
+              renew,
+            ),
+            this.host.metrics,
+          ),
+        );
+      } catch (error) {
+        if (stopped instanceof LeaseLapsedError)
+          return this.#endAttempt(job, ex, repo, state, "retry", "lease_lapsed");
+        throw stopped ?? error;
+      }
       return this.#saveRepo(job, ex, repo, "copying", { ...state, bundleFile: file });
     }
     const asset = this.#sql
