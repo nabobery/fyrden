@@ -445,7 +445,8 @@ export class OrgExports {
             : { done: false, cursor: this.#cursor("failing"), progress: true };
         } catch (error) {
           if (error instanceof ClaimLost) return { done: false, cursor: null };
-          // Never failed for good: what the export holds and wrote is cleaned up in the end.
+          // Never failed for good: its holds are released and its sweep finishes in the end,
+          // though a sweep whose restarts ran out leaves the keys it could not list.
           createLogger({ op: "org.export_cleanup" }).warn("an export's cleanup failed", { error });
           return {
             done: false,
