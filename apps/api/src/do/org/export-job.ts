@@ -1,5 +1,5 @@
 import { type Job, type JobHandler, type JobQueue, newUlid } from "@fyrden/adapters-cloudflare/git";
-import type { Metrics } from "@fyrden/adapters-cloudflare/obs";
+import { createLogger, type Metrics } from "@fyrden/adapters-cloudflare/obs";
 import { FYRDEN_RELEASE } from "@fyrden/api-contract";
 import {
   ArchiveEntriesCheck,
@@ -300,6 +300,9 @@ const parseRef = (line: string) => JSON.parse(line) as PlannedBundle["header"][n
 
 /** The slice's claim is no longer the job's: nothing more of it is recorded. */
 class ClaimLost extends Error {}
+
+const CLEANUP_SUFFIX = ".cleanup";
+const cleanupJobId = (exportId: string) => `${exportId}${CLEANUP_SUFFIX}`;
 /** A refusal no retry mends: the export fails with this message. */
 class ExportRefused extends Error {}
 
@@ -369,9 +372,32 @@ export class OrgExports {
         const ex = this.#export(job.jobId);
         if (!ex || ex.phase === "finished") return;
         if (ex.state === "running") this.#fail(job, "the export stopped too many times");
-        // Called again, never the slice, until it returns.
-        if ((await this.#cleanUpBatch(job.jobId, job)) === "more")
-          throw new Error("the export's cleanup continues");
+        this.host.jobs.ensure("org_export_cleanup", cleanupJobId(job.jobId));
+      },
+    };
+  }
+
+  /** The `org_export_cleanup` job: a failed export's cleanup after its own job was exhausted, a batch a slice. */
+  cleanupHandler(): JobHandler {
+    return {
+      runSlice: async (job) => {
+        const exportId = job.jobId.slice(0, -CLEANUP_SUFFIX.length);
+        const ex = this.#export(exportId);
+        if (!ex || ex.phase === "finished") return { done: true };
+        try {
+          return (await this.#cleanUpBatch(exportId, job)) === "done"
+            ? { done: true }
+            : { done: false, cursor: this.#cursor("failing"), progress: true };
+        } catch (error) {
+          if (error instanceof ClaimLost) return { done: false, cursor: null };
+          // Never failed for good: what the export holds and wrote is cleaned up in the end.
+          createLogger({ op: "org.export_cleanup" }).warn("an export's cleanup failed", { error });
+          return {
+            done: false,
+            cursor: this.#cursor("failing"),
+            runAfterMs: ORG_EXPORT_POLICY.retryMs,
+          };
+        }
       },
     };
   }

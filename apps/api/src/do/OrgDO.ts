@@ -429,7 +429,10 @@ export class OrgDO extends MigratingDO {
   }
 
   #jobHandlers(): Partial<Record<JobKind, JobHandler>> {
-    return { org_export: this.exports.handler() };
+    return {
+      org_export: this.exports.handler(),
+      org_export_cleanup: this.exports.cleanupHandler(),
+    };
   }
 
   #exports: OrgExports | undefined;
