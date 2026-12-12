@@ -1001,8 +1001,7 @@ export class OrgExports {
 
   async #plan(job: Job, ex: ExportRow, repo: RepoRow, state: RepoState): Promise<void> {
     const entry = this.#draftEntry(ex.export_id, repo.repo_id, state, null);
-    if (validationKeysOf(entry) > ORG_EXPORT_POLICY.maxValidationKeys)
-      throw new ExportRefused(`repository ${repo.repo_id} is too large to validate in one step`);
+    this.#refuseUnvalidatable(repo.repo_id, entry);
     const actors = new Set<string>();
     const validator = new RepoArchiveValidator(entry, {
       hasPrincipal: (id) => {
@@ -1084,7 +1083,17 @@ export class OrgExports {
     });
   }
 
+  #refuseUnvalidatable(repoId: string, entry: ExportRepoEntry): void {
+    if (validationKeysOf(entry) > ORG_EXPORT_POLICY.maxValidationKeys)
+      throw new ExportRefused(`repository ${repoId} is too large to validate in one step`);
+  }
+
   async #seal(job: Job, ex: ExportRow, repo: RepoRow, state: RepoState): Promise<void> {
+    // The plan's missing objects are staged now: the ceiling is applied again with them.
+    this.#refuseUnvalidatable(
+      repo.repo_id,
+      this.#draftEntry(ex.export_id, repo.repo_id, state, state.bundle ?? null),
+    );
     const sealed = await this.#effectUnderClaim(job, "seal", repo.repo_id, () =>
       sealRepoExport(this.host.env, repo.repo_id, repo.attempt_id as string, this.host.metrics),
     );
