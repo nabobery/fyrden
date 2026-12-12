@@ -2,6 +2,7 @@ import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import {
   externalAuthorId,
+  externalAuthorSource,
   firstFreeNumbered,
   freeExternalAuthorId,
   IdMap,
@@ -98,6 +99,35 @@ describe("external-author ids", () => {
     expect(isExternalAuthorId("ext_github_01")).toBe(false);
     expect(isExternalAuthorId("ext_gitlab_1")).toBe(false);
     expect(isExternalAuthorId(`ext_fyrden_tok_${"0".repeat(26)}`)).toBe(false);
+  });
+});
+
+describe("externalAuthorSource", () => {
+  it("names the author an external id, usual or numbered, was made from", () => {
+    const usr = `usr_${"0".repeat(26)}`;
+    expect(externalAuthorSource("ext_github_583231")).toEqual({ system: "github", id: "583231" });
+    expect(externalAuthorSource("ext_github_583231_2")).toEqual({ system: "github", id: "583231" });
+    expect(externalAuthorSource(`ext_fyrden_${usr}`)).toEqual({ system: "fyrden", id: usr });
+    expect(externalAuthorSource(`ext_fyrden_${usr}_7`)).toEqual({ system: "fyrden", id: usr });
+  });
+
+  it("is null for anything not an external author id", () => {
+    for (const id of [`usr_${"0".repeat(26)}`, "ext_github_01", "ext_gitlab_1", "ext_github_1_0"])
+      expect(externalAuthorSource(id)).toBeNull();
+  });
+
+  it("gives back the source every free id was made from", () => {
+    fc.assert(
+      fc.property(fc.bigInt({ min: 1n, max: 10n ** 19n }), fc.nat(5), (n, k) => {
+        const source = { system: "github" as const, id: n.toString() };
+        const taken = new Set(
+          Array.from({ length: k }, (_, i) =>
+            i === 0 ? externalAuthorId(source) : `${externalAuthorId(source)}_${i}`,
+          ),
+        );
+        expect(externalAuthorSource(freeExternalAuthorId(source, taken))).toEqual(source);
+      }),
+    );
   });
 });
 
