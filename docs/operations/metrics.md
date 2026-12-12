@@ -305,9 +305,10 @@ repository's objects once before publication; HEAD is class B, verified:
 [R2 pricing](https://developers.cloudflare.com/r2/pricing/), read
 2026-12-12) and, in `fyrden-git`, `get_range` (a bundle's pack bytes, one per
 stored pack, and one more when the bundle is planned, for the 12-byte
-header of a pack sent as it is stored, to read its object count). The
-objects of a repository the export leaves out, or of an export that fails,
-are deleted; R2 deletes are free (verified:
+header of a pack sent as it is stored, to read its object count). Once
+an export ends, its prefix is listed (`r2.class_a` `op` `list_export`, a
+page of up to 1,000 keys) and every key its archive does not name, or
+every key of an export that failed, is deleted; R2 deletes are free (verified:
 [R2 pricing](https://developers.cloudflare.com/r2/pricing/), read
 2026-12-12), so they are not counted as `r2.class_a`, only against the
 invocation's `internal` budget. Each

@@ -790,6 +790,79 @@ describe("an organization's export", () => {
     await readArchive(status.prefix as string);
   });
 
+  it("keeps a successor's copy that a delayed delete of an unwound attempt lands after", async () => {
+    const s = await seed();
+    const exportId = await start(s.stub, s.owner);
+    const prefix = `org-exports/${s.org.id}/${exportId}/`;
+    const [objectId] = (await objectIds(s.rich.stub)).assets;
+    const key = `release-assets/${s.rich.id}/${objectId}`;
+    at("copy", s.rich.id, async () => {
+      at("copy", s.rich.id, async () => {
+        const kept = await text(key);
+        await env.ASSETS.delete(key);
+        vi.setSystemTime(Date.now() + ORG_EXPORT_POLICY.assetHoldMs + 1);
+        at("begin", s.rich.id, async () => {
+          await env.ASSETS.put(key, kept);
+        });
+      });
+    });
+    // Every delete of the archive's keys lands only once the export is over.
+    const remove = env.ASSETS.delete.bind(env.ASSETS);
+    const held: (string | string[])[] = [];
+    const deletes = vi.spyOn(env.ASSETS, "delete").mockImplementation(async (keys) => {
+      const under = [keys].flat().some((k) => k.startsWith(prefix));
+      if (under) held.push(keys);
+      else await remove(keys);
+    });
+    let status: ExportStatus;
+    try {
+      status = await drive(s.stub, exportId);
+    } finally {
+      deletes.mockRestore();
+    }
+    expect(status.repos.find((r) => r.repoId === s.rich.id)?.reason).toBe("assets_lapsed");
+    for (const keys of held) await remove(keys);
+    expect(status.state).toBe("published");
+    await readArchive(status.prefix as string);
+  });
+
+  it("deletes what the archive does not name once it is published, and nothing it names", async () => {
+    const s = await seed();
+    const exportId = await start(s.stub, s.owner);
+    const prefix = `org-exports/${s.org.id}/${exportId}/`;
+    at("cutoff", null, async () => {
+      await env.ASSETS.put(`${prefix}stray`, "left by no recorded put");
+    });
+    const status = await withPolicy("deleteBatch", 3, () => drive(s.stub, exportId));
+    expect(status.state).toBe("published");
+    expect(await env.ASSETS.head(`${prefix}stray`)).toBeNull();
+    await readArchive(status.prefix as string);
+  });
+
+  it("keeps a published archive whose cutoff decisions could not be deleted, deleting them later", async () => {
+    const s = await seed();
+    const exportId = await start(s.stub, s.owner);
+    const prepare = env.DIRECTORY.prepare.bind(env.DIRECTORY);
+    let refused = 0;
+    const statements = vi.spyOn(env.DIRECTORY, "prepare").mockImplementation((query: string) => {
+      if (query.startsWith("DELETE FROM export_cutoffs") && refused < 12) {
+        refused++;
+        throw new Error("the directory is unavailable");
+      }
+      return prepare(query);
+    });
+    let status: ExportStatus;
+    try {
+      status = await drive(s.stub, exportId);
+    } finally {
+      statements.mockRestore();
+    }
+    expect(refused).toBe(12);
+    expect(status.state).toBe("published");
+    await readArchive(status.prefix as string);
+    expect(await cutoffRows(exportId)).toBe(0);
+  });
+
   it("leaves out a repository deleted while an asset's object was being read", async () => {
     const s = await seed();
     const exportId = await start(s.stub, s.owner);
@@ -869,13 +942,16 @@ describe("an organization's export", () => {
     orgExportHooks.beforeEffect = async (effect, repo) => {
       if (effect === "purge") purges++;
       // The bundle's copy; the asset's comes next, its source gone.
-      if (effect === "copy" && repo === s.rich.id && ++copies === 2)
+      if (effect === "copy" && repo === s.rich.id && ++copies === 2) {
         await env.ASSETS.delete(`release-assets/${s.rich.id}/${objectId}`);
+        for (const stray of ["stray-1", "stray-2"])
+          await env.ASSETS.put(`${prefix}${stray}`, "left by no recorded put");
+      }
     };
     const status = await withPolicy("deleteBatch", 1, () => drive(s.stub, exportId));
     expect(status.state).toBe("failed");
-    // The bundle's object and the asset's key it recorded, one a purge.
-    expect(purges).toBeGreaterThan(1);
+    // The bundle's object and two keys no put recorded: every key under the prefix, one a page.
+    expect(purges).toBeGreaterThanOrEqual(3);
     expect(await keysUnder(prefix)).toEqual([]);
   });
 

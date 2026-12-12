@@ -262,6 +262,19 @@ export async function* bundleBytes(
   );
 }
 
+/** One page of the keys under `prefix`, in key order, after `after` when given. */
+export async function listObjects(
+  bucket: R2Bucket,
+  prefix: string,
+  after: string | null,
+  limit: number,
+  metrics: Metrics,
+): Promise<{ readonly keys: readonly string[]; readonly truncated: boolean }> {
+  metrics.count("r2.class_a", { bucket: ASSETS_BUCKET, op: "list_export" });
+  const listed = await bucket.list({ prefix, limit, ...(after !== null && { startAfter: after }) });
+  return { keys: listed.objects.map((o) => o.key), truncated: listed.truncated };
+}
+
 /** Deletes `keys` from the assets bucket, up to 1,000 a call (R2 deletes are not billed). */
 export async function deleteObjects(bucket: R2Bucket, keys: readonly string[]): Promise<void> {
   for (let at = 0; at < keys.length; at += 1000) {
