@@ -147,7 +147,6 @@ CREATE TABLE export_objects (
         bytes INTEGER,
         sha256 TEXT,
         md5 TEXT,
-        verified INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (export_id, object_key)
       ) STRICT;
 CREATE TABLE export_repos (
@@ -170,6 +169,7 @@ CREATE TABLE exports (
         requested_by TEXT,
         list_after TEXT,
         cutoff_at INTEGER,
+        verified_after TEXT,
         summary TEXT,
         error TEXT,
         created_at INTEGER NOT NULL,

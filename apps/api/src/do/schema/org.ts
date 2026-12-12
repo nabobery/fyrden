@@ -55,9 +55,8 @@ import type { DoMigration } from "@fyrden/adapters-cloudflare/migrations";
  *   repository's progress and outcome in one, the archive's JSON Lines
  *   staged until written, the release assets to copy with their digests,
  *   the actors each repository's lines name, and the archive objects
- *   written so far, each with the token its last put was recorded under,
- *   that put's length, SHA-256 and MD5, and whether the check before
- *   publication found it unchanged.
+ *   written so far, each with the token its last put was recorded under
+ *   and that put's length, SHA-256 and MD5.
  * - `pending_audit`: audit rows of access changes, written in the change's
  *   transaction and delivered to the directory's `audit_log` (then
  *   deleted); the alarm retries what could not be delivered.
@@ -460,6 +459,7 @@ export const orgSchema: readonly DoMigration[] = [
         requested_by TEXT,
         list_after TEXT,
         cutoff_at INTEGER,
+        verified_after TEXT,
         summary TEXT,
         error TEXT,
         created_at INTEGER NOT NULL,
@@ -510,7 +510,6 @@ export const orgSchema: readonly DoMigration[] = [
         bytes INTEGER,
         sha256 TEXT,
         md5 TEXT,
-        verified INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (export_id, object_key)
       ) STRICT;
     `,

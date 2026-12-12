@@ -227,6 +227,7 @@ type ExportRow = {
   requested_by: string | null;
   list_after: string | null;
   cutoff_at: number | null;
+  verified_after: string | null;
   error: string | null;
   created_at: number;
 };
@@ -427,8 +428,8 @@ export class OrgExports {
   #export(exportId: string): ExportRow | undefined {
     return this.#sql
       .exec<ExportRow>(
-        `SELECT export_id, state, phase, deployment_id, requested_by, list_after, cutoff_at, error,
-           created_at FROM exports WHERE export_id = ?`,
+        `SELECT export_id, state, phase, deployment_id, requested_by, list_after, cutoff_at,
+           verified_after, error, created_at FROM exports WHERE export_id = ?`,
         exportId,
       )
       .toArray()[0];
@@ -1294,7 +1295,7 @@ export class OrgExports {
     this.#exec(
       `INSERT INTO export_objects (export_id, object_key, repo_id, token) VALUES (?, ?, ?, ?)
        ON CONFLICT (export_id, object_key) DO UPDATE SET token = excluded.token,
-         bytes = NULL, sha256 = NULL, md5 = NULL, verified = 0`,
+         bytes = NULL, sha256 = NULL, md5 = NULL`,
       exportId,
       key,
       repoId,
@@ -1763,12 +1764,12 @@ export class OrgExports {
 
   async #verify(job: Job, ex: ExportRow): Promise<void> {
     const objects = this.#recordedObjects(
-      `export_id = ? AND verified = 0 AND repo_id IN
-         (SELECT repo_id FROM export_repos WHERE export_id = ? AND outcome = 'kept')`,
+      "export_id = ? AND object_key > ? AND repo_id != ''",
       ex.export_id,
-      ex.export_id,
+      ex.verified_after ?? "",
     );
-    if (objects.length === 0) return this.#setPhase(job, "publishing");
+    const last = objects.at(-1)?.key;
+    if (last === undefined) return this.#setPhase(job, "publishing");
     const overwritten = await this.#effectUnderClaim(job, "verify", null, () =>
       this.#overwritten(objects),
     );
@@ -1778,12 +1779,7 @@ export class OrgExports {
         `${key.slice(exportPrefix(this.#orgId(), ex.export_id).length)} was overwritten after it was written`,
       );
     this.#recordUnderClaim(job, "verifying", () =>
-      this.#exec(
-        `UPDATE export_objects SET verified = 1 WHERE export_id = ?
-           AND object_key IN (SELECT value FROM json_each(?))`,
-        ex.export_id,
-        JSON.stringify(objects.map((o) => o.key)),
-      ),
+      this.#exec("UPDATE exports SET verified_after = ? WHERE export_id = ?", last, ex.export_id),
     );
   }
 
