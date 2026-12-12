@@ -168,6 +168,18 @@ describe("the runtime token", () => {
     expect(await verifyRuntimeToken(fresh, retired, T * 1000)).toEqual({ ok: true, claims });
   });
 
+  it("identifies the misconfigured key even when staging", async () => {
+    for (const name of ["CI_SECRETS_KEY", "CI_SECRETS_KEY_NEXT"]) {
+      const vars = { CI_SECRETS_KEY: newKey(), CI_SECRETS_KEY_NEXT: newKey(), [name]: "" };
+      const staged = await ciSigningKeys({ ...vars, CI_SECRETS_SIGN_WITH_CURRENT: "1" });
+      expect(staged.current).toBeUndefined();
+      expect(staged.misconfigured).toContain(`${name} is`);
+      const invalid = await ciSigningKeys({ ...vars, CI_SECRETS_SIGN_WITH_CURRENT: "bad" });
+      expect(invalid.misconfigured).toContain(`${name} is`);
+      expect(invalid.misconfigured).toContain("CI_SECRETS_SIGN_WITH_CURRENT");
+    }
+  });
+
   it("withholds signatures for a malformed staging setting but still verifies active credentials", async () => {
     const key = newKey();
     const before = await keysOf({ CI_SECRETS_KEY: key });
