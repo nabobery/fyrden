@@ -752,12 +752,19 @@ describe("an organization's export", () => {
       const put = env.ASSETS.put.bind(env.ASSETS);
       let restarted = false;
       let staleAssetPuts = 0;
+      let cancelled: ReturnType<typeof vi.fn> | undefined;
       const gets = vi.spyOn(env.ASSETS, "get").mockImplementation((async (
         key: string,
         options?: R2GetOptions,
       ) => {
         if (!restarted && !key.startsWith("org-exports/")) {
           restarted = true;
+          const read = await get(key, options);
+          if (read && "body" in read) {
+            const cancel = read.body.cancel.bind(read.body);
+            cancelled = vi.fn(cancel);
+            Object.defineProperty(read.body, "cancel", { value: cancelled });
+          }
           i.jobs.restart("org_export", exportId);
           // Its successor waits, so any put that follows is the old slice's.
           state.storage.sql.exec(
@@ -765,6 +772,7 @@ describe("an organization's export", () => {
             Date.now() + 3_600_000,
             exportId,
           );
+          return read;
         }
         return get(key, options);
       }) as R2Bucket["get"]);
@@ -785,9 +793,10 @@ describe("an organization's export", () => {
         gets.mockRestore();
         puts.mockRestore();
       }
-      return { restarted, staleAssetPuts };
+      return { restarted, staleAssetPuts, cancels: cancelled?.mock.calls.length };
     });
-    expect(seen).toEqual({ restarted: true, staleAssetPuts: 0 });
+    // The opened body is cancelled, not left open.
+    expect(seen).toEqual({ restarted: true, staleAssetPuts: 0, cancels: 1 });
     const status = await drive(s.stub, exportId);
     expect(status.state).toBe("published");
     await readArchive(status.prefix as string);
