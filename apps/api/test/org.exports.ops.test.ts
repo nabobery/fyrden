@@ -358,6 +358,43 @@ describe("downloading an organization's export", () => {
     expect(unchanged.status).toBe(304);
   });
 
+  it("reads a file from R2 only on the condition of its published etag, with the range asked", async () => {
+    const p = await published();
+    const url = `${p.status.archive_url}manifest.json`;
+    const key = `org-exports/${p.org.id}/${p.exportId}/manifest.json`;
+    const etag = (await env.ASSETS.head(key))?.etag;
+    const read = vi.spyOn(env.ASSETS, "get");
+    expect((await get(url, p.owner.token)).status).toBe(200);
+    expect((await get(url, p.owner.token, { Range: "bytes=2-5" })).status).toBe(206);
+    expect(read.mock.calls).toEqual([
+      [key, { onlyIf: { etagMatches: etag } }],
+      [key, { onlyIf: { etagMatches: etag }, range: { offset: 2, length: 4 } }],
+    ]);
+  });
+
+  it("answers 412 and 416 for an unchanged file", async () => {
+    const p = await published();
+    const url = `${p.status.archive_url}manifest.json`;
+    const failed = await get(url, p.owner.token, { "If-Match": '"another"' });
+    const unsatisfiable = await get(url, p.owner.token, { Range: "bytes=1000000-" });
+    expect([failed.status, unsatisfiable.status]).toEqual([412, 416]);
+    expect(unsatisfiable.headers.get("Content-Range")).toMatch(/^bytes \*\/\d+$/);
+  });
+
+  it("refuses another organization's export by its id under the caller's organization, saying nothing of it", async () => {
+    const own = await published();
+    const other = await published();
+    const res = await get(
+      `${ORIGIN}/api/orgs/${own.org.login}/exports/${other.exportId}/archive/manifest.json`,
+      own.owner.token,
+    );
+    const text = await res.text();
+    expect(res.status).toBe(404);
+    expect((JSON.parse(text) as { code: string }).code).toBe("export_not_found");
+    for (const leaked of [other.org.id, other.org.login, "org-exports/", "sha256"])
+      expect(text, leaked).not.toContain(leaked);
+  });
+
   it("asks that no proxy transform a download, whole, ranged, unchanged or by HEAD", async () => {
     const p = await published();
     const url = `${p.status.archive_url}manifest.json`;
@@ -402,6 +439,8 @@ describe("downloading an organization's export", () => {
         await get(url, p.owner.token, {}, "HEAD"),
         await get(url, p.owner.token, { "If-None-Match": etag }),
         await get(url, p.owner.token, { Range: "bytes=0-3" }),
+        await get(url, p.owner.token, { "If-Match": '"another"' }),
+        await get(url, p.owner.token, { Range: "bytes=1000000-" }),
       ];
       return Promise.all(
         answers.map(async (res) => ({
@@ -422,7 +461,7 @@ describe("downloading an organization's export", () => {
             bytes.map((b) => (b === 0x7b ? 0x5b : b)),
           );
         }),
-      ).toEqual([refusedGet, refusedHead, refusedGet, refusedGet]);
+      ).toEqual([refusedGet, refusedHead, refusedGet, refusedGet, refusedGet, refusedGet]);
     });
 
     it("refuses one deleted", async () => {
@@ -431,6 +470,37 @@ describe("downloading an organization's export", () => {
         refusedHead,
         refusedGet,
         refusedGet,
+        refusedGet,
+        refusedGet,
+      ]);
+    });
+
+    it("refuses other bytes R2 answers with a body despite the read's condition", async () => {
+      const p = await published();
+      const url = `${p.status.archive_url}manifest.json`;
+      const key = `org-exports/${p.org.id}/${p.exportId}/manifest.json`;
+      const bytes = new Uint8Array(await (await get(url, p.owner.token)).arrayBuffer());
+      await env.ASSETS.put(
+        key,
+        bytes.map((b) => (b === 0x7b ? 0x5b : b)),
+      );
+      const bucket = env.ASSETS;
+      const unconditional = bucket.get.bind(bucket);
+      vi.spyOn(bucket, "get").mockImplementation(((k: string, options: R2GetOptions = {}) => {
+        const { onlyIf: _ignored, ...rest } = options;
+        return unconditional(k, rest);
+      }) as typeof bucket.get);
+      const answers = [
+        await get(url, p.owner.token),
+        await get(url, p.owner.token, { Range: "bytes=0-3" }),
+      ];
+      expect(
+        await Promise.all(
+          answers.map(async (res) => [res.status, ((await res.json()) as { code: string }).code]),
+        ),
+      ).toEqual([
+        [409, "archive_changed"],
+        [409, "archive_changed"],
       ]);
     });
 
@@ -439,7 +509,7 @@ describe("downloading an organization's export", () => {
         await changed(async (key) => {
           await env.ASSETS.put(key, "{}");
         }),
-      ).toEqual([refusedGet, refusedHead, refusedGet, refusedGet]);
+      ).toEqual([refusedGet, refusedHead, refusedGet, refusedGet, refusedGet, refusedGet]);
     });
   });
 
