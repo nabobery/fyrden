@@ -10,6 +10,7 @@ import {
   EXPORT_FORMAT_NAME,
   EXPORT_VALIDATION_ORDER,
   ExportEligibility,
+  type ExportEligibilityTally,
   type ExportEntityFile,
   type ExportManifest,
   type ExportRelease,
@@ -22,6 +23,7 @@ import {
   externalAuthorSource,
   type ImportLimits,
   isPrincipalId,
+  parseExportLine,
   RepoArchiveValidator,
   validationKeysOf,
 } from "@fyrden/domain";
@@ -95,11 +97,23 @@ export const ORG_EXPORT_POLICY = {
   chunkBytes: 1024 * 1024,
   /** Validation keys one repository may hold in a slice; past it the export is refused. */
   maxValidationKeys: 2_000_000,
+  /** Repositories whose entries are cataloged a slice before publication. */
+  catalogBatch: 50,
   /** Objects checked a slice before publication, one HEAD each. */
   verifyBatch: 100,
   /** Times a file a stale put overwrote is written again before the export is refused. */
   rewrites: 2,
 };
+
+/**
+ * The repositories' entries cataloged so far: the last repository staged,
+ * the eligibility counted over them and the manifest's totals they sum to.
+ */
+interface RepoCatalog {
+  readonly after: string;
+  readonly tally: ExportEligibilityTally | null;
+  readonly totals: ExportManifest["totals"];
+}
 
 /** A file an export writes and then checks, `chunks(first)` giving its bytes for each write. */
 interface CheckedWrite {
@@ -189,6 +203,7 @@ type ExportPhase =
   | "principals"
   | "assembling"
   | "verifying"
+  | "cataloging"
   | "publishing"
   | "sweeping"
   | "failing"
@@ -231,6 +246,7 @@ type ExportRow = {
   cutoff_at: number | null;
   verified_after: string | null;
   swept_after: string | null;
+  catalog: string | null;
   error: string | null;
   created_at: number;
 };
@@ -436,7 +452,7 @@ export class OrgExports {
     return this.#sql
       .exec<ExportRow>(
         `SELECT export_id, state, phase, deployment_id, requested_by, list_after, cutoff_at,
-           verified_after, swept_after, error, created_at FROM exports WHERE export_id = ?`,
+           verified_after, swept_after, catalog, error, created_at FROM exports WHERE export_id = ?`,
         exportId,
       )
       .toArray()[0];
@@ -559,6 +575,9 @@ export class OrgExports {
         return progress;
       case "verifying":
         await this.#verify(job, ex);
+        return progress;
+      case "cataloging":
+        this.#catalog(job, ex);
         return progress;
       case "publishing":
         await this.#publish(job, ex);
@@ -1731,7 +1750,7 @@ export class OrgExports {
       ex.verified_after ?? "",
     );
     const last = objects.at(-1)?.key;
-    if (last === undefined) return this.#setPhase(job, "publishing");
+    if (last === undefined) return this.#setPhase(job, "cataloging");
     const overwritten = await this.#effectUnderClaim(job, "verify", null, () =>
       this.#overwritten(objects),
     );
@@ -1745,34 +1764,108 @@ export class OrgExports {
     );
   }
 
-  async #publish(job: Job, ex: ExportRow): Promise<void> {
-    const orgId = this.#orgId();
-    const eligibility = new ExportEligibility(EXPORT_IMPORT_LIMITS);
-    const entries = this.#keptRepos(ex.export_id, "assembled").map((repoId) => {
-      const { state } = this.#sql
-        .exec<{ state: string }>(
-          "SELECT state FROM export_repos WHERE export_id = ? AND repo_id = ?",
-          ex.export_id,
-          repoId,
-        )
-        .one();
-      const recorded = (JSON.parse(state) as RepoState).entry as Omit<
+  #catalogOf(ex: ExportRow): RepoCatalog {
+    return ex.catalog === null
+      ? {
+          after: "",
+          tally: null,
+          totals: {
+            packBytes: 0,
+            declaredObjects: 0,
+            estimatedRowsWritten: 0,
+            assets: 0,
+            assetBytes: 0,
+          },
+        }
+      : (JSON.parse(ex.catalog) as RepoCatalog);
+  }
+
+  #catalog(job: Job, ex: ExportRow): void {
+    const catalog = this.#catalogOf(ex);
+    const rows = this.#sql
+      .exec<{ repo_id: string; state: string }>(
+        `SELECT repo_id, state FROM export_repos
+         WHERE export_id = ? AND outcome = 'kept' AND phase = 'assembled' AND repo_id > ?
+         ORDER BY repo_id LIMIT ?`,
+        ex.export_id,
+        catalog.after,
+        ORG_EXPORT_POLICY.catalogBatch,
+      )
+      .toArray();
+    const last = rows.at(-1)?.repo_id;
+    if (last === undefined) {
+      this.#setPhase(job, "publishing");
+      return;
+    }
+    const eligibility = new ExportEligibility(EXPORT_IMPORT_LIMITS, catalog.tally ?? undefined);
+    const totals = { ...catalog.totals };
+    const lines = rows.map((row) => {
+      const recorded = (JSON.parse(row.state) as RepoState).entry as Omit<
         ExportRepoEntry,
         "eligibility"
       >;
-      return {
+      const entry: ExportRepoEntry = {
         ...recorded,
-        eligibility: eligibility.entry({ repo: repoId, ...recorded.measures }),
-      } as ExportRepoEntry;
+        eligibility: eligibility.entry({ repo: row.repo_id, ...recorded.measures }),
+      };
+      totals.packBytes += entry.measures.packBytes;
+      totals.declaredObjects += entry.measures.declaredObjects;
+      totals.estimatedRowsWritten += entry.measures.estimatedRowsWritten;
+      totals.assets += entry.assets.count;
+      totals.assetBytes += entry.assets.bytes;
+      return encodeExportLine("repoEntry", entry);
     });
-    const judged = eligibility.finish();
+    const next: RepoCatalog = { after: last, tally: eligibility.tally(), totals };
+    this.#recordUnderClaim(job, "cataloging", () => {
+      this.#stageLines(ex.export_id, "", "repos", lines);
+      this.#exec(
+        "UPDATE exports SET catalog = ? WHERE export_id = ?",
+        JSON.stringify(next),
+        ex.export_id,
+      );
+    });
+  }
+
+  async #publish(job: Job, ex: ExportRow): Promise<void> {
+    const orgId = this.#orgId();
+    const catalog = this.#catalogOf(ex);
+    const judged = new ExportEligibility(EXPORT_IMPORT_LIMITS, catalog.tally ?? undefined).finish();
     if (!judged.ok) throw new ExportRefused("the rows the archive writes pass the safe range");
-    const repoLines = entries.map((e) => encodeExportLine("repoEntry", e));
     const principals = this.#staged(ex.export_id, "", "principals");
+    const repos = this.#staged(ex.export_id, "", "repos");
     const handle = await this.host.env.DIRECTORY.withSession("first-primary")
       .prepare("SELECT handle FROM principals WHERE id = ?")
       .bind(orgId)
       .first<{ handle: string | null }>();
+    const draft: ExportManifest = {
+      format: { name: EXPORT_FORMAT_NAME, major: EXPORT_FORMAT_MAJOR, minor: EXPORT_FORMAT_MINOR },
+      producer: { release: String(FYRDEN_RELEASE) },
+      source: { deploymentId: ex.deployment_id, orgId, orgHandle: handle?.handle ?? "" },
+      createdAt: ex.created_at,
+      principals: {
+        path: exportPaths.principals,
+        count: principals.count,
+        bytes: principals.bytes,
+        sha256: STAND_IN_SHA256,
+      },
+      repos: {
+        path: exportPaths.repos,
+        count: repos.count,
+        bytes: repos.bytes,
+        sha256: STAND_IN_SHA256,
+      },
+      totals: catalog.totals,
+      eligibility: judged.eligibility,
+    };
+    const check = new ArchiveEntriesCheck(draft);
+    for (const line of this.#lines(ex.export_id, "", "repos")) {
+      const entry = parseExportLine("repoEntry", line);
+      const error = entry.ok ? check.add(entry.value) : entry.error;
+      if (error) throw new ExportRefused(`the archive's entries disagree: ${error.message}`);
+    }
+    const errors = check.finish();
+    if (errors.length > 0)
+      throw new ExportRefused(`the archive's entries disagree: ${errors[0]?.message}`);
     const principalsKey = this.#key(ex.export_id, exportPaths.principals);
     const reposKey = this.#key(ex.export_id, exportPaths.repos);
     const written = await this.#writeChecked(job, ex, "publishing", null, [
@@ -1783,46 +1876,21 @@ export class OrgExports {
       },
       {
         key: reposKey,
-        bytes: repoLines.reduce((n, l) => n + utf8(l) + 1, 0),
-        chunks: () => feeding(repoLines, () => undefined),
+        bytes: repos.bytes,
+        chunks: () => feeding(this.#lines(ex.export_id, "", "repos"), () => undefined),
       },
     ]);
     const principalsFile = written.get(principalsKey) as WrittenObject;
     const reposFile = written.get(reposKey) as WrittenObject;
     const manifest: ExportManifest = {
-      format: { name: EXPORT_FORMAT_NAME, major: EXPORT_FORMAT_MAJOR, minor: EXPORT_FORMAT_MINOR },
-      producer: { release: String(FYRDEN_RELEASE) },
-      source: { deploymentId: ex.deployment_id, orgId, orgHandle: handle?.handle ?? "" },
-      createdAt: ex.created_at,
+      ...draft,
       principals: {
-        path: exportPaths.principals,
-        count: principals.count,
+        ...draft.principals,
         bytes: principalsFile.bytes,
         sha256: principalsFile.sha256,
       },
-      repos: {
-        path: exportPaths.repos,
-        count: entries.length,
-        bytes: reposFile.bytes,
-        sha256: reposFile.sha256,
-      },
-      totals: {
-        packBytes: sum(entries, (e) => e.measures.packBytes),
-        declaredObjects: sum(entries, (e) => e.measures.declaredObjects),
-        estimatedRowsWritten: sum(entries, (e) => e.measures.estimatedRowsWritten),
-        assets: sum(entries, (e) => e.assets.count),
-        assetBytes: sum(entries, (e) => e.assets.bytes),
-      },
-      eligibility: judged.eligibility,
+      repos: { ...draft.repos, bytes: reposFile.bytes, sha256: reposFile.sha256 },
     };
-    const check = new ArchiveEntriesCheck(manifest);
-    for (const entry of entries) {
-      const error = check.add(entry);
-      if (error) throw new ExportRefused(`the archive's entries disagree: ${error.message}`);
-    }
-    const errors = check.finish();
-    if (errors.length > 0)
-      throw new ExportRefused(`the archive's entries disagree: ${errors[0]?.message}`);
     const text = encodeExportManifest(manifest);
     const manifestKey = this.#key(ex.export_id, exportPaths.manifest);
     let writer: ObjectWriter | undefined;
@@ -1845,7 +1913,7 @@ export class OrgExports {
       this.#exec(
         `UPDATE exports SET state = 'published', phase = 'sweeping', summary = ?, updated_at = ?
          WHERE export_id = ?`,
-        JSON.stringify({ repos: entries.length, totals: manifest.totals }),
+        JSON.stringify({ repos: manifest.repos.count, totals: manifest.totals }),
         this.host.now(),
         ex.export_id,
       );
@@ -1944,9 +2012,6 @@ export class OrgExports {
     return "done";
   }
 }
-
-const sum = <T>(items: readonly T[], of: (item: T) => number) =>
-  items.reduce((n, item) => n + of(item), 0);
 
 /** `lines` as newline-ended UTF-8, each handed to `see` as it passes. */
 async function* feeding(
