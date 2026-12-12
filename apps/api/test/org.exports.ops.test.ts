@@ -250,6 +250,27 @@ describe("an organization's export's status", () => {
     }
   });
 
+  it("reads an export published before its eligibility was recorded, with none", async () => {
+    const s = await seed();
+    const start = await started(s);
+    await drive(s.stub, start.id);
+    await runInDurableObject(s.stub, (_, state) => {
+      const { summary } = state.storage.sql
+        .exec<{ summary: string }>("SELECT summary FROM exports WHERE export_id = ?", start.id)
+        .one();
+      const { repos, totals } = JSON.parse(summary) as { repos: number; totals: unknown };
+      state.storage.sql.exec(
+        "UPDATE exports SET summary = ? WHERE export_id = ?",
+        JSON.stringify({ repos, totals }),
+        start.id,
+      );
+    });
+    const res = await json<Status>(get(start.url, s.owner.token));
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ state: "published", eligibility: null });
+    expect(res.body.totals).toEqual(expect.objectContaining({ assets: expect.any(Number) }));
+  });
+
   it("pages its repositories, linking the next page", async () => {
     const s = await seed();
     const start = await started(s);
