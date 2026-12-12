@@ -22,6 +22,7 @@ import {
 import {
   decodePackHeader,
   isValidRefname,
+  oidFromHex,
   oidToHex,
   parsePack,
   readBundle,
@@ -46,6 +47,7 @@ import { type PushTarget, postPush } from "./helpers/push.js";
 import { pushBody, ZERO } from "./helpers/push-fixtures.js";
 import { bytesOf, draft, objectIds, upload } from "./helpers/release-assets.js";
 import type { ReleaseRepo } from "./helpers/releases.js";
+import { inRepo } from "./helpers/repo-git.js";
 import { newOrg } from "./helpers/runners.js";
 
 const fx = inject("pushFixtures");
@@ -182,6 +184,15 @@ async function drive(stub: OrgStub, exportId: string): Promise<ExportStatus> {
     if (next !== null && next > Date.now()) vi.setSystemTime(next);
   }
   throw new Error(`export ${exportId} did not finish`);
+}
+
+/** `drive`, from within the account's object (so hooks may use its instance and storage). */
+async function driveIn(i: OrgDO, exportId: string): Promise<void> {
+  for (let n = 0; n < 60 && i.exportStatus(exportId)?.phase !== "finished"; n++) {
+    await i.alarm();
+    const next = i.jobs.nextAt();
+    if (next !== null && next > Date.now()) vi.setSystemTime(next);
+  }
 }
 
 /** Calls `fn` once at the pause point of `effect` (of `repoId` when given), the slice waiting on it. */
@@ -756,11 +767,7 @@ describe("an organization's export", () => {
           // The job is queued afresh: the slice paused at the second page no longer holds its claim.
           if (staged.length === 2) i.jobs.restart("org_export", exportId);
         };
-        for (let n = 0; n < 60 && i.exportStatus(exportId)?.phase !== "finished"; n++) {
-          await i.alarm();
-          const next = i.jobs.nextAt();
-          if (next !== null && next > Date.now()) vi.setSystemTime(next);
-        }
+        await driveIn(i, exportId);
         return staged;
       }),
     );
@@ -839,6 +846,60 @@ describe("an organization's export", () => {
     });
     expect(seen.lost?.length).toBeGreaterThan(0);
     expect(seen.next).toEqual(seen.lost);
+  });
+
+  it("stages a large ref set's header and missing objects in bounded rows, kept out of its state", async () => {
+    const s = await seed();
+    const names = Array.from(
+      { length: 300 },
+      (_, k) => `refs/heads/many-${String(k).padStart(4, "0")}`,
+    );
+    await inRepo(s.rich.stub, ({ git }) => {
+      const result = git.refStore.commitSync({
+        addPacks: [],
+        removePacks: [],
+        refUpdates: names.map((name) => ({ name, oldOid: null, newOid: oidFromHex(fx.c1) })),
+        expectedVersion: git.refStore.state().version,
+      });
+      if (!result.ok) throw new Error(JSON.stringify(result));
+    });
+    const exportId = await start(s.stub, s.owner);
+    const bound = 4096;
+    const seen = await withPolicy("chunkBytes", bound, () =>
+      runInDurableObject(s.stub, async (i: OrgDO, state) => {
+        const sizes = { state: 0, chunk: 0 };
+        orgExportHooks.beforeEffect = async () => {
+          const [row] = state.storage.sql
+            .exec<{ state: number | null; chunk: number | null }>(
+              `SELECT (SELECT max(length(state)) FROM export_repos WHERE export_id = ?1) AS state,
+                 (SELECT max(length(text)) FROM export_chunks WHERE export_id = ?1) AS chunk`,
+              exportId,
+            )
+            .toArray();
+          sizes.state = Math.max(sizes.state, row?.state ?? 0);
+          sizes.chunk = Math.max(sizes.chunk, row?.chunk ?? 0);
+        };
+        await driveIn(i, exportId);
+        const left = state.storage.sql
+          .exec<{ n: number }>(
+            `SELECT (SELECT count(*) FROM export_chunks WHERE export_id = ?1)
+               + (SELECT count(*) FROM export_repos WHERE export_id = ?1 AND state IS NOT NULL) AS n`,
+            exportId,
+          )
+          .one().n;
+        return { ...sizes, left };
+      }),
+    );
+    // The header alone is past the bound many times over.
+    expect(names.length * 60).toBeGreaterThan(4 * bound);
+    expect(seen.state).toBeLessThan(bound);
+    expect(seen.chunk).toBeLessThanOrEqual(bound);
+    expect(seen.left).toBe(0);
+    const status = await statusOf(s.stub, exportId);
+    expect(status.state).toBe("published");
+    const { entries } = await readArchive(status.prefix as string);
+    const rich = entries.find((e) => e.sourceRepoId === s.rich.id) as ExportRepoEntry;
+    expect(rich.measures.headerEntries).toBeGreaterThan(names.length);
   });
 
   it("is refused when a pull request's current head is not a commit", async () => {
@@ -1058,19 +1119,24 @@ describe("an organization's export", () => {
     });
     expect(packs).toBeGreaterThan(1);
     const exportId = await start(s.stub, s.owner);
-    const status = await drive(s.stub, exportId);
-    expect(status.state).toBe("published");
-    const part = await runInDurableObject(s.stub, (_, state) => {
-      const row = state.storage.sql
-        .exec<{ state: string }>(
-          "SELECT state FROM export_repos WHERE export_id = ? AND repo_id = ?",
-          exportId,
-          s.plain.id,
-        )
-        .one();
-      return JSON.parse(row.state).bundle.pack.part.kind;
+    const part = await runInDurableObject(s.stub, async (i: OrgDO, state) => {
+      let kind: string | undefined;
+      at("copy", s.plain.id, async () => {
+        const row = state.storage.sql
+          .exec<{ state: string }>(
+            "SELECT state FROM export_repos WHERE export_id = ? AND repo_id = ?",
+            exportId,
+            s.plain.id,
+          )
+          .one();
+        kind = JSON.parse(row.state).bundle.pack.part.kind;
+      });
+      await driveIn(i, exportId);
+      return kind;
     });
     expect(part).toBe("stitched");
+    const status = await statusOf(s.stub, exportId);
+    expect(status.state).toBe("published");
     await readArchive(status.prefix as string);
   });
 });
