@@ -778,7 +778,11 @@ export class OrgExports {
       renewRepoExport(
         this.host.env,
         repo.repo_id,
-        { exportId: attemptId, fenceMs: ORG_EXPORT_POLICY.fenceMs },
+        {
+          exportId: attemptId,
+          fenceMs: ORG_EXPORT_POLICY.fenceMs,
+          beforeMutation: () => this.#assertClaim(job),
+        },
         this.host.metrics,
       ),
     );
@@ -1095,7 +1099,9 @@ export class OrgExports {
       this.#draftEntry(ex.export_id, repo.repo_id, state, state.bundle ?? null),
     );
     const sealed = await this.#effectUnderClaim(job, "seal", repo.repo_id, () =>
-      sealRepoExport(this.host.env, repo.repo_id, repo.attempt_id as string, this.host.metrics),
+      sealRepoExport(this.host.env, repo.repo_id, repo.attempt_id as string, this.host.metrics, {
+        beforeMutation: () => this.#assertClaim(job),
+      }),
     );
     if (!sealed.ok) return this.#endAttempt(job, ex, repo, state, "retry", `seal_${sealed.code}`);
     this.#saveRepo(job, ex, repo, "copying", state);
@@ -1187,27 +1193,32 @@ export class OrgExports {
       renewRepoExport(
         this.host.env,
         repo.repo_id,
-        { exportId: repo.attempt_id as string, assetHoldMs: ORG_EXPORT_POLICY.assetHoldMs },
+        {
+          exportId: repo.attempt_id as string,
+          assetHoldMs: ORG_EXPORT_POLICY.assetHoldMs,
+          beforeMutation: () => this.#assertClaim(job),
+        },
         this.host.metrics,
       ),
     );
     if (!held.ok) return this.#endAttempt(job, ex, repo, state, "retry", `assets_${held.code}`);
-    const copied = await this.#effectUnderClaim(job, "copy", repo.repo_id, async () => {
-      const source = await openStoredObject(
-        this.host.env.ASSETS,
-        asset.object_key,
-        asset.bytes,
-        this.host.metrics,
-      );
-      return putHashed(
-        this.host.env.ASSETS,
-        key,
-        asset.bytes,
-        source,
-        this.host.metrics,
-        writer as ObjectWriter,
-      );
-    });
+    const source = await this.#effectUnderClaim(job, "copy", repo.repo_id, () =>
+      openStoredObject(this.host.env.ASSETS, asset.object_key, asset.bytes, this.host.metrics),
+    );
+    try {
+      this.#assertClaim(job);
+    } catch (lost) {
+      await source.cancel().catch(() => undefined);
+      throw lost;
+    }
+    const copied = await putHashed(
+      this.host.env.ASSETS,
+      key,
+      asset.bytes,
+      source.chunks,
+      this.host.metrics,
+      writer as ObjectWriter,
+    );
     this.#recordUnderClaim(job, "repo:copying", () => {
       this.#written(ex.export_id, key, writer as ObjectWriter, copied);
       this.#exec(
@@ -1373,7 +1384,9 @@ export class OrgExports {
     await this.#effectUnderClaim(job, "release", repoId, async () => {
       if (leaseId !== null)
         await this.#repoObject(repoId, "releaseFetchLease").releaseFetchLease(leaseId);
-      await releaseRepoExport(this.host.env, repoId, attemptId, this.host.metrics);
+      await releaseRepoExport(this.host.env, repoId, attemptId, this.host.metrics, {
+        beforeMutation: () => this.#assertClaim(job),
+      });
     });
   }
 

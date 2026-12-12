@@ -715,6 +715,56 @@ describe("an organization's export", () => {
     expect(hold?.releasedAt).toEqual(expect.any(Number));
   });
 
+  it("puts nothing from a slice whose claim was lost while it read an asset's object", async () => {
+    const s = await seed();
+    const exportId = await start(s.stub, s.owner);
+    const assets = `org-exports/${s.org.id}/${exportId}/${exportPaths.asset(s.rich.id, 1).replace(/1$/, "")}`;
+    const seen = await runInDurableObject(s.stub, async (i: OrgDO, state) => {
+      const get = env.ASSETS.get.bind(env.ASSETS);
+      const put = env.ASSETS.put.bind(env.ASSETS);
+      let restarted = false;
+      let staleAssetPuts = 0;
+      const gets = vi.spyOn(env.ASSETS, "get").mockImplementation((async (
+        key: string,
+        options?: R2GetOptions,
+      ) => {
+        if (!restarted && !key.startsWith("org-exports/")) {
+          restarted = true;
+          i.jobs.restart("org_export", exportId);
+          // Its successor waits, so any put that follows is the old slice's.
+          state.storage.sql.exec(
+            "UPDATE jobs SET next_run_at = ? WHERE job_id = ?",
+            Date.now() + 3_600_000,
+            exportId,
+          );
+        }
+        return get(key, options);
+      }) as R2Bucket["get"]);
+      const puts = vi.spyOn(env.ASSETS, "put").mockImplementation(((
+        key: string,
+        ...rest: Parameters<R2Bucket["put"]> extends [string, ...infer R] ? R : never
+      ) => {
+        if (restarted && key.startsWith(assets)) staleAssetPuts++;
+        return put(key, ...rest);
+      }) as R2Bucket["put"]);
+      try {
+        for (let n = 0; n < 30 && !restarted; n++) {
+          await i.alarm();
+          const next = i.jobs.nextAt();
+          if (next !== null && next > Date.now()) vi.setSystemTime(next);
+        }
+      } finally {
+        gets.mockRestore();
+        puts.mockRestore();
+      }
+      return { restarted, staleAssetPuts };
+    });
+    expect(seen).toEqual({ restarted: true, staleAssetPuts: 0 });
+    const status = await drive(s.stub, exportId);
+    expect(status.state).toBe("published");
+    await readArchive(status.prefix as string);
+  });
+
   it("begins again when its asset hold lapsed before an asset's object could be read", async () => {
     const s = await seed();
     const exportId = await start(s.stub, s.owner);
