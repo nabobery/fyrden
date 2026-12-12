@@ -127,7 +127,7 @@ export const getOrgExport = defineOperation({
     org: OrgParam,
     export_id: ExportId,
     per_page: z.coerce.number().int().min(1).max(100).default(30).describe("Page size, 1-100."),
-    page: z.coerce.number().int().min(1).max(1_000).default(1).describe("The page, from 1."),
+    page: z.coerce.number().int().min(1).default(1).describe("The page, from 1."),
   }),
   output: OrgExport,
   permission: "organization_exports:read",
