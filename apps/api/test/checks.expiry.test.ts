@@ -1080,6 +1080,7 @@ describe("the upgrade's backfill", () => {
       sql.exec("ALTER TABLE acl_snapshot DROP COLUMN ci_retention");
       sql.exec("DROP TABLE detach_intent");
       sql.exec("DROP TABLE detach_fence");
+      sql.exec("DROP TABLE export_holds");
       sql.exec("UPDATE _fyrden_schema_version SET version = 58");
     });
     await evictDurableObject(stub());
