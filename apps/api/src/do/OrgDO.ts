@@ -395,17 +395,27 @@ export class OrgDO extends MigratingDO {
   }
 
   #jobs: JobQueue | undefined;
-  /** The account's background work. Its alarm is armed earliest-wins with the object's others. */
+  #lastJobArming: Promise<void> = Promise.resolve();
+  /**
+   * The account's background work. Its alarm is armed earliest-wins with the
+   * object's others; a claim is durable only once its lease's alarm is armed
+   * too, so no slice runs that a reset would strand.
+   */
   get jobs(): JobQueue {
     this.#jobs ??= new JobQueue(
       this.context,
       (at) => {
-        void this.#armBy(at);
+        const armed = this.#armBy(at);
+        armed.catch(() => {});
+        this.#lastJobArming = armed;
       },
       jobPolicy(this.env),
       undefined,
       undefined,
-      () => this.ctx.storage.sync(),
+      async () => {
+        await this.ctx.storage.sync();
+        await this.#lastJobArming;
+      },
     );
     return this.#jobs;
   }
@@ -439,9 +449,19 @@ export class OrgDO extends MigratingDO {
     return this.#exports;
   }
 
-  /** Starts an export of the organization's repositories; `deploymentId` names this deployment in the archive. */
-  startExport(input: { deploymentId: string; requestedBy: string | null }): StartExportAnswer {
-    return this.exports.start(input);
+  /**
+   * Starts an export of the organization's repositories; `deploymentId`
+   * names this deployment in the archive. Answered once the alarm that runs
+   * it is armed; throws when arming failed (the export stays queued, run by
+   * the account's next alarm).
+   */
+  async startExport(input: {
+    deploymentId: string;
+    requestedBy: string | null;
+  }): Promise<StartExportAnswer> {
+    const started = this.exports.start(input);
+    if (started.ok) await this.#lastJobArming;
+    return started;
   }
 
   /** Where export `exportId` stands; null when the account has none by that id. */
@@ -2621,7 +2641,7 @@ export class OrgDO extends MigratingDO {
   /**
    * Runs as a measured invocation, its D1 counted by the bindings: the job
    * queue starts no slice once its calls near the invocation's budget. Every arming the run started is
-   * settled before it ends.
+   * settled before it ends, and the jobs' next run is armed or the alarm fails.
    */
   override async alarm(): Promise<void> {
     await measureInvocation(
@@ -2633,6 +2653,9 @@ export class OrgDO extends MigratingDO {
         } finally {
           await this.#arming;
         }
+        // Awaited, so a failed arming fails the alarm, which the platform runs again.
+        const due = this.jobs.nextAt();
+        if (due !== null) await this.#armBy(due);
       },
     );
   }

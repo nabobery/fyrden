@@ -167,8 +167,8 @@ async function seed() {
 }
 
 const start = (stub: OrgStub, owner: Who) =>
-  runInDurableObject(stub, (i: OrgDO) => {
-    const started = i.startExport({
+  runInDurableObject(stub, async (i: OrgDO) => {
+    const started = await i.startExport({
       deploymentId: "test-deployment",
       requestedBy: owner.principalId,
     });
@@ -983,6 +983,51 @@ describe("an organization's export", () => {
     const status = await drive(s.stub, exportId);
     expect(status.state).toBe("failed");
     expect(status.error).toContain("bytes to build");
+  });
+
+  it("answers a start only once its alarm is armed, and refuses it when arming fails", async () => {
+    const s = await seed();
+    const failed = await runInDurableObject(s.stub, async (i: OrgDO, state) => {
+      await state.storage.deleteAlarm();
+      const setAlarm = state.storage.setAlarm;
+      state.storage.setAlarm = () => Promise.reject(new Error("arming failed"));
+      try {
+        await i.startExport({ deploymentId: "test-deployment", requestedBy: s.owner.principalId });
+        return null;
+      } catch (error) {
+        return (error as Error).message;
+      } finally {
+        state.storage.setAlarm = setAlarm;
+      }
+    });
+    expect(failed).toBe("arming failed");
+  });
+
+  it("runs no slice whose claim's alarm could not be armed, and fails the alarm so it runs again", async () => {
+    const s = await seed();
+    const exportId = await start(s.stub, s.owner);
+    const seen = await runInDurableObject(s.stub, async (i: OrgDO, state) => {
+      await state.storage.deleteAlarm();
+      const setAlarm = state.storage.setAlarm;
+      let effects = 0;
+      orgExportHooks.beforeEffect = async () => {
+        effects++;
+      };
+      state.storage.setAlarm = () => Promise.reject(new Error("arming failed"));
+      let thrown: string | null = null;
+      try {
+        await i.alarm();
+      } catch (error) {
+        thrown = (error as Error).message;
+      } finally {
+        state.storage.setAlarm = setAlarm;
+        delete orgExportHooks.beforeEffect;
+      }
+      return { thrown, effects, phase: i.exportStatus(exportId)?.phase };
+    });
+    expect(seen).toEqual({ thrown: "arming failed", effects: 0, phase: "listing" });
+    const status = await drive(s.stub, exportId);
+    expect(status.state).toBe("published");
   });
 
   it("is refused when a pull request's current head is not a commit", async () => {
