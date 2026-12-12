@@ -121,7 +121,7 @@ export async function putHashed(
 ): Promise<WrittenObject> {
   if (length > EXPORT_PUT_LIMITS.singlePartBytes)
     throw new ObjectTooLargeError(
-      `${key} needs ${length} bytes, past the single-part put of ${EXPORT_PUT_LIMITS.singlePartBytes}`,
+      `an archive object needs ${length} bytes, past the single-part put of ${EXPORT_PUT_LIMITS.singlePartBytes}`,
     );
   const digest = new crypto.DigestStream("SHA-256");
   const hashWriter = digest.getWriter();

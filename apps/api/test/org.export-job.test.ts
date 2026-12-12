@@ -1767,7 +1767,9 @@ describe("an organization's export", () => {
     const status = await drive(s.stub, exportId);
     expect(manifests).toBe(0);
     expect(status.state).toBe("failed");
-    expect(status.error).toContain("overwritten");
+    expect(status.error).toBe(
+      `${exportPaths.principals} was overwritten by another put each time it was written`,
+    );
   });
 
   it("fails once a repository's attempts are spent", async () => {

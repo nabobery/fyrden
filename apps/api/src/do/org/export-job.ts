@@ -1470,7 +1470,7 @@ export class OrgExports {
     for (let rewrites = 0; pending.length > 0; rewrites++) {
       if (rewrites > ORG_EXPORT_POLICY.rewrites)
         throw new ExportRefused(
-          `${pending[0]?.key ?? ""} was overwritten by another put each time it was written`,
+          `${(pending[0]?.key ?? "").slice(exportPrefix(this.#orgId(), ex.export_id).length)} was overwritten by another put each time it was written`,
         );
       const writers = new Map<string, ObjectWriter>();
       this.#recordUnderClaim(job, phase, () => {
