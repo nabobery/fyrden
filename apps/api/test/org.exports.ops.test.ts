@@ -13,6 +13,7 @@ import { principalWithToken, scopedToken } from "./helpers/principals.js";
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.restoreAllMocks();
 });
 
 type Started = { id: string; state: string; url: string };
@@ -43,8 +44,16 @@ function post(path: string, token: string, key: string) {
   });
 }
 
-function get(url: string, token: string, headers: Record<string, string> = {}) {
-  return exports.default.fetch(url, { headers: { Authorization: `Bearer ${token}`, ...headers } });
+function get(
+  url: string,
+  token: string,
+  headers: Record<string, string> = {},
+  method: "GET" | "HEAD" = "GET",
+) {
+  return exports.default.fetch(url, {
+    method,
+    headers: { Authorization: `Bearer ${token}`, ...headers },
+  });
 }
 
 const exportRows = (stub: OrgStub) =>
@@ -290,6 +299,70 @@ describe("downloading an organization's export", () => {
     expect(await ranged.text()).toBe(text.slice(0, 10));
     const unchanged = await get(url, p.owner.token, { "If-None-Match": etag });
     expect(unchanged.status).toBe(304);
+  });
+
+  it("sends a whole file through a stream fixed at its recorded length", async () => {
+    const p = await published();
+    const fixed = vi.spyOn(globalThis, "FixedLengthStream");
+    const res = await get(`${p.status.archive_url}manifest.json`, p.owner.token);
+    const length = (await res.arrayBuffer()).byteLength;
+    expect(res.headers.get("Content-Length")).toBe(String(length));
+    expect(fixed.mock.calls).toEqual([[length]]);
+  });
+
+  describe("of a file changed or gone after publication", () => {
+    async function changed(change: (key: string, bytes: Uint8Array) => Promise<void>) {
+      const p = await published();
+      const url = `${p.status.archive_url}manifest.json`;
+      const whole = await get(url, p.owner.token);
+      expect(whole.status).toBe(200);
+      const etag = whole.headers.get("ETag") as string;
+      const bytes = new Uint8Array(await whole.arrayBuffer());
+      await change(`org-exports/${p.org.id}/${p.exportId}/manifest.json`, bytes);
+      const answers = [
+        await get(url, p.owner.token),
+        await get(url, p.owner.token, {}, "HEAD"),
+        await get(url, p.owner.token, { "If-None-Match": etag }),
+        await get(url, p.owner.token, { Range: "bytes=0-3" }),
+      ];
+      return Promise.all(
+        answers.map(async (res) => ({
+          status: res.status,
+          code:
+            res.status === 409 && res.body ? ((await res.json()) as { code: string }).code : null,
+        })),
+      );
+    }
+    const refusedGet = { status: 409, code: "archive_changed" };
+    const refusedHead = { status: 409, code: null };
+
+    it("refuses one replaced by the same number of other bytes", async () => {
+      expect(
+        await changed(async (key, bytes) => {
+          await env.ASSETS.put(
+            key,
+            bytes.map((b) => (b === 0x7b ? 0x5b : b)),
+          );
+        }),
+      ).toEqual([refusedGet, refusedHead, refusedGet, refusedGet]);
+    });
+
+    it("refuses one deleted", async () => {
+      expect(await changed((key) => env.ASSETS.delete(key))).toEqual([
+        refusedGet,
+        refusedHead,
+        refusedGet,
+        refusedGet,
+      ]);
+    });
+
+    it("refuses a short replacement read by a range", async () => {
+      expect(
+        await changed(async (key) => {
+          await env.ASSETS.put(key, "{}");
+        }),
+      ).toEqual([refusedGet, refusedHead, refusedGet, refusedGet]);
+    });
   });
 
   it("refuses a path the archive does not name, though its key is under the export's prefix", async () => {

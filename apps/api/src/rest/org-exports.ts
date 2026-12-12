@@ -91,11 +91,32 @@ async function downloadArchiveFile(c: AppContext): Promise<Response> {
     return problem(c, refusal.status, named.code, refusal.detail);
   }
   const etag = `"${named.sha256}"`;
+  const changed = (object: R2Object | null) => {
+    c.get("log").error("an export's archive file is gone or changed", {
+      orgId,
+      exportId,
+      path,
+      size: object?.size ?? null,
+    });
+    return problem(
+      c,
+      409,
+      "archive_changed",
+      "The archive's file is gone or no longer holds the bytes the export published.",
+    );
+  };
+  const holdsPublished = (object: R2Object | null): object is R2Object =>
+    object !== null && object.etag === named.etag && object.size === named.bytes;
   const plan = downloadPlan(
     withoutDateConditions(c.req.raw),
     { etag, lastModified: 0, size: named.bytes },
     Date.now(),
   );
+  if (c.req.method === "HEAD" || (plan.status !== 200 && plan.status !== 206)) {
+    ctx.metrics.count("r2.class_b", { bucket: "fyrden-assets", op: "head_export_download" });
+    const head = await c.env.ASSETS.head(named.key);
+    if (!holdsPublished(head)) return changed(head);
+  }
   if (plan.status === 304 || plan.status === 412)
     return new Response(null, {
       status: plan.status,
@@ -106,31 +127,29 @@ async function downloadArchiveFile(c: AppContext): Promise<Response> {
       status: 416,
       headers: { ...DOWNLOAD_HEADERS, ETag: etag, "Content-Range": plan.contentRange },
     });
+  const length = plan.status === 206 ? plan.length : named.bytes;
   const headers: Record<string, string> = {
     ...DOWNLOAD_HEADERS,
     ETag: etag,
     "Content-Type": contentTypeOf(path),
     "Content-Disposition": contentDispositionFor(path.slice(path.lastIndexOf("/") + 1)),
-    "Content-Length": String(plan.status === 206 ? plan.length : named.bytes),
+    "Content-Length": String(length),
     ...(plan.status === 206 && { "Content-Range": plan.contentRange }),
   };
   if (c.req.method === "HEAD") return new Response(null, { status: plan.status, headers });
   ctx.metrics.count("r2.class_b", { bucket: "fyrden-assets", op: "get_export" });
-  const object = await c.env.ASSETS.get(
-    named.key,
-    plan.status === 206 ? { range: { offset: plan.offset, length: plan.length } } : {},
-  );
-  if (!object || object.size !== named.bytes) {
-    c.get("log").error("an export's archive file is gone or changed", {
-      orgId,
-      exportId,
-      path,
-      size: object?.size ?? null,
-    });
-    await object?.body.cancel();
-    return problem(c, 404, "file_missing", "The archive's file is gone.");
+  const object = await c.env.ASSETS.get(named.key, {
+    onlyIf: { etagMatches: named.etag },
+    ...(plan.status === 206 && { range: { offset: plan.offset, length: plan.length } }),
+  });
+  if (object === null || !("body" in object) || !holdsPublished(object)) {
+    if (object && "body" in object) await object.body.cancel();
+    return changed(object);
   }
-  return new Response(object.body, { status: plan.status, headers });
+  return new Response(object.body.pipeThrough(new FixedLengthStream(length)), {
+    status: plan.status,
+    headers,
+  });
 }
 
 export function mountOrgExports(app: Hono<{ Bindings: Env; Variables: AuthVariables }>): void {
