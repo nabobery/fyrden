@@ -7,16 +7,17 @@ import { createApp } from "../src/app.js";
 import { ACCESS_TOKEN_TYPE, TOKEN_EXCHANGE } from "../src/oauth/exchange.js";
 import { api, json, user } from "./helpers/api.js";
 import { ORIGIN } from "./helpers/git-http.js";
-import { code, form, REDIRECT, registered, tokens } from "./helpers/oauth.js";
+import { code, form, REDIRECT, registered, signedIn, tokens } from "./helpers/oauth.js";
 import { scopedToken } from "./helpers/principals.js";
 
 async function details(token: string) {
   const row = await env.DIRECTORY.prepare(
-    "SELECT id, expires_at, last_used_at, revoked_at FROM tokens WHERE token_hash=?",
+    "SELECT id, source_id, expires_at, last_used_at, revoked_at FROM tokens WHERE token_hash=?",
   )
     .bind(await hashToken(token))
     .first<{
       id: string;
+      source_id: string | null;
       expires_at: number;
       last_used_at: number | null;
       revoked_at: number | null;
@@ -49,6 +50,40 @@ function sessionPost(cookie: string, path: string, body: unknown = {}) {
 }
 
 type Minted = { id: string; token: string; expires_at: number };
+
+it("keeps administrative self-issuance and PAT session provisioning tied to the issuer", async () => {
+  const admin = await user(true);
+  const other = await user();
+  const source = await details(admin.token);
+  const self = await json<Minted>(
+    api("POST", `/admin/users/${admin.principalId}/tokens`, admin.token, {}),
+  );
+  const provisioned = await json<Minted>(
+    sessionPost(await login(admin.token), `/admin/users/${other.principalId}/tokens`),
+  );
+  for (const result of [self, provisioned]) {
+    expect(result.status).toBe(201);
+    expect(await details(result.body.token)).toMatchObject({
+      source_id: source.id,
+      expires_at: source.expires_at,
+      revoked_at: null,
+    });
+  }
+  expect((await api("DELETE", `/user/tokens/${source.id}`, admin.token)).status).toBe(200);
+  for (const result of [self, provisioned])
+    expect((await details(result.body.token)).revoked_at).not.toBeNull();
+});
+
+it("lets a passkey session issue an independent personal token", async () => {
+  const { cookie, userId } = await signedIn();
+  const issued = await json<Minted>(sessionPost(cookie, "/user/tokens", { expires_in_days: 365 }));
+  expect(issued.status).toBe(201);
+  const sessionEnd = await env.DIRECTORY.prepare("SELECT expires_at FROM sessions WHERE user_id=?")
+    .bind(userId)
+    .first<number>("expires_at");
+  expect(issued.body.expires_at).toBeGreaterThan(sessionEnd as number);
+  expect((await details(issued.body.token)).source_id).toBeNull();
+});
 
 it("bounds a PAT session, its descendants and its OAuth family to its source", async () => {
   const owner = await user();

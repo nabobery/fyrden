@@ -157,7 +157,7 @@ authRouter.post("/token", async (c) => {
     token: record,
     ...(c.get("requestId") !== undefined && { requestId: c.get("requestId") }),
   });
-  if (!session) return refuse(c, 401, "invalid_token", "The user is suspended.");
+  if (!session) return refuse(c, 401, "invalid_token", "This token can no longer start a session.");
   setSession(c, session.cookie, session.expiresAt);
   return c.json(
     { user: { id: record.principalId, handle: record.principalHandle } },
