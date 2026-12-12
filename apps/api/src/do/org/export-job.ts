@@ -19,6 +19,7 @@ import {
   encodeExportManifest,
   estimateRowsWritten,
   exportPaths,
+  externalAuthorSource,
   type ImportLimits,
   isPrincipalId,
   RepoArchiveValidator,
@@ -1262,8 +1263,9 @@ export class OrgExports {
       .map((r) => r.actor_id);
     const found = new Map<string, { type: string; handle: string | null }>();
     const db = this.host.env.DIRECTORY.withSession("first-primary");
-    for (let at = 0; at < ids.length; at += ORG_EXPORT_POLICY.lookupBatch) {
-      const batch = ids.slice(at, at + ORG_EXPORT_POLICY.lookupBatch);
+    const principalIds = ids.filter(isPrincipalId);
+    for (let at = 0; at < principalIds.length; at += ORG_EXPORT_POLICY.lookupBatch) {
+      const batch = principalIds.slice(at, at + ORG_EXPORT_POLICY.lookupBatch);
       const { results } = await db
         .prepare(
           `SELECT id, type, handle FROM principals WHERE id IN (${batch.map(() => "?").join(", ")})`,
@@ -1273,6 +1275,15 @@ export class OrgExports {
       for (const r of results) found.set(r.id, r);
     }
     const lines = ids.map((id) => {
+      const external = externalAuthorSource(id);
+      if (external)
+        return encodeExportLine("principal", {
+          kind: "external",
+          id,
+          system: external.system,
+          sourceId: external.id,
+          login: null,
+        });
       const principal = found.get(id);
       if (!principal) throw new ExportRefused(`principal ${id} the archive names is gone`);
       return encodeExportLine("principal", {

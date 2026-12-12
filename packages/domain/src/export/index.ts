@@ -45,6 +45,7 @@ export {
   type Destination as IdMapDestination,
   type ExternalSystem,
   externalAuthorId,
+  externalAuthorSource,
   freeExternalAuthorId,
   IdMap,
   type IdMapRefusal,

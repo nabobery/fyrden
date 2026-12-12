@@ -392,6 +392,42 @@ describe("an organization's export", () => {
     expect(await objectsOfPack(bundle.pack)).toContain(fx.tag);
   });
 
+  it("catalogs an issue's external author as external, and drops an external assignee", async () => {
+    const s = await seed();
+    const author = "ext_github_583231";
+    await runInDurableObject(s.rich.stub, (_, state) => {
+      state.storage.sql.exec(
+        "UPDATE issues SET author_id = ?, author_root = ?, author_act = NULL WHERE number = 1",
+        author,
+        author,
+      );
+      state.storage.sql.exec(
+        "INSERT INTO subject_assignees (number, principal, root, assigned_at) VALUES (1, ?, ?, 1)",
+        author,
+        author,
+      );
+    });
+    const exportId = await start(s.stub, s.owner);
+    const status = await drive(s.stub, exportId);
+    expect(status.state).toBe("published");
+    const { manifest, entries } = await readArchive(status.prefix as string);
+    const principals = linesOf(await text(`${status.prefix}${manifest.principals.path}`)).map(
+      (l) => JSON.parse(l) as { id: string },
+    );
+    expect(principals.find((p) => p.id === author)).toEqual({
+      kind: "external",
+      id: author,
+      system: "github",
+      sourceId: "583231",
+      login: null,
+    });
+    const rich = entries.find((e) => e.sourceRepoId === s.rich.id) as ExportRepoEntry;
+    const [issue] = linesOf(await text(`${status.prefix}${rich.files.issues.path}`)).map(
+      (l) => JSON.parse(l) as { authorId: string; assignees: unknown[] },
+    );
+    expect(issue).toMatchObject({ authorId: author, assignees: [] });
+  });
+
   it("captures a rename the directory took before its begin, with no stale answer and one attempt", async () => {
     const s = await seed();
     const name = uniqueId("renamed");
