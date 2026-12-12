@@ -1605,23 +1605,44 @@ describe("an organization's export", () => {
     await readArchive(status.prefix as string);
   });
 
-  it("records nothing of a slice whose claim was lost during its begin, and begins again", async () => {
+  it("retries past an abandoned mixed settings registration before exhausting its attempts", async () => {
+    const s = await seed();
+    const exportId = await start(s.stub, s.owner);
+    at("begin", s.plain.id, async () => {
+      await env.DIRECTORY.prepare(
+        "INSERT INTO repo_settings_writes (repo_id, expires_at, token) VALUES (?, ?, ?)",
+      )
+        .bind(s.plain.id, Date.now() + 60_000, uniqueId("write"))
+        .run();
+    });
+    const status = await drive(s.stub, exportId);
+    expect(status.state).toBe("published");
+    expect(status.repos.find((r) => r.repoId === s.plain.id)).toMatchObject({
+      outcome: "kept",
+      reason: "repo_not_ready",
+    });
+    const { entries } = await readArchive(status.prefix as string);
+    expect(entries.map((e) => e.sourceRepoId)).toContain(s.plain.id);
+  });
+
+  it("leaves a stopped begin's marker for the next claim to cancel before retrying", async () => {
     const s = await seed();
     const exportId = await start(s.stub, s.owner);
     const after = await runInDurableObject(s.stub, async (i: OrgDO, state) => {
-      let next: { effect: string; row: unknown; hold: unknown; marker: unknown } | undefined;
+      let next: { repo: string; row: unknown; hold: unknown; marker: unknown } | undefined;
       exportHooks.afterMark = async () => {
         delete exportHooks.afterMark;
         // The job is queued afresh while the begin is under way.
         i.jobs.restart("org_export", exportId);
         orgExportHooks.beforeEffect = async (effect, repo) => {
           delete orgExportHooks.beforeEffect;
+          if (effect !== "release" || !repo) throw new Error(`unexpected effect: ${effect}`);
           next = {
-            effect,
-            hold: await env.REPO.getByName(repo as string).exportHold({
+            repo,
+            hold: await env.REPO.getByName(repo).exportHold({
               exportId: `${exportId}.${repo}.1`,
             }),
-            marker: await marker(repo as string),
+            marker: await marker(repo),
             row: state.storage.sql
               .exec(
                 "SELECT phase, attempt, state FROM export_repos WHERE export_id = ? AND repo_id = ?",
@@ -1635,18 +1656,20 @@ describe("an organization's export", () => {
       await i.alarm();
       return next;
     });
-    // The begin's answer was not recorded: the next run finds the attempt unanswered and ends it.
     if (!after) throw new Error("no run reached an effect after the claim was lost");
-    expect(after.effect).toBe("release");
+    const attempt = `${exportId}.${after.repo}.1`;
     expect(after.row).toMatchObject({ phase: "unwinding", attempt: 1 });
-    // The slice that lost its claim raised no fence, and cleared its marker.
     expect(after.hold).toBeNull();
-    expect(after.marker).toEqual({ export_id: null });
+    expect(after.marker).toEqual({ export_id: attempt });
     expect(JSON.parse((after.row as { state: string }).state).unwind.reason).toBe(
       "begin_interrupted",
     );
     const status = await drive(s.stub, exportId);
     expect(status.state).toBe("published");
+    expect(await env.REPO.getByName(after.repo).exportHold({ exportId: attempt })).toMatchObject({
+      state: "cancelled",
+    });
+    expect(await marker(after.repo)).toEqual({ export_id: null });
     await readArchive(status.prefix as string);
   });
 

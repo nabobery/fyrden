@@ -887,10 +887,12 @@ assets' objects with an asset hold until the export has copied them.
 
 ## Organization exports (nothing exposes them yet)
 
-An organization's export runs as a job of its account object, one bounded
-step a slice, each step recorded before its effect, so a slice that lost
-its claim on the job records and writes nothing, and the job resumes from
-the last recorded step. The archive is written to the assets bucket under
+An organization's export runs as a job of its account object. Each slice
+records its step before starting work and checks its claim before each
+change. An operation already in flight can still finish after the claim
+changes. If a begin stops after setting the directory marker, the next
+claim cancels that attempt and clears its marker before retrying.
+The archive is written to the assets bucket under
 `org-exports/<org>/<export>/`, one object per archive path; `manifest.json`
 is written last.
 
