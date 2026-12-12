@@ -460,6 +460,7 @@ export const orgSchema: readonly DoMigration[] = [
         list_after TEXT,
         cutoff_at INTEGER,
         verified_after TEXT,
+        swept_after TEXT,
         summary TEXT,
         error TEXT,
         created_at INTEGER NOT NULL,

@@ -41,6 +41,7 @@ import {
   exportPrefix,
   holdsRecorded,
   LeaseLapsedError,
+  listObjects,
   ObjectTooLargeError,
   type ObjectWriter,
   openStoredObject,
@@ -189,6 +190,7 @@ type ExportPhase =
   | "assembling"
   | "verifying"
   | "publishing"
+  | "sweeping"
   | "failing"
   | "finished";
 
@@ -228,6 +230,7 @@ type ExportRow = {
   list_after: string | null;
   cutoff_at: number | null;
   verified_after: string | null;
+  swept_after: string | null;
   error: string | null;
   created_at: number;
 };
@@ -400,7 +403,11 @@ export class OrgExports {
     };
   }
 
-  /** The `org_export_cleanup` job: a failed export's cleanup after its own job was exhausted, a batch a slice. */
+  /**
+   * The `org_export_cleanup` job, a batch a slice: a published export's
+   * deletion of what its archive does not name, or a failed export's
+   * cleanup after its own job was exhausted.
+   */
   cleanupHandler(): JobHandler {
     return {
       runSlice: async (job) => {
@@ -429,7 +436,7 @@ export class OrgExports {
     return this.#sql
       .exec<ExportRow>(
         `SELECT export_id, state, phase, deployment_id, requested_by, list_after, cutoff_at,
-           verified_after, error, created_at FROM exports WHERE export_id = ?`,
+           verified_after, swept_after, error, created_at FROM exports WHERE export_id = ?`,
         exportId,
       )
       .toArray()[0];
@@ -555,6 +562,9 @@ export class OrgExports {
         return progress;
       case "publishing":
         await this.#publish(job, ex);
+        return { done: true as const };
+      case "sweeping":
+        this.host.jobs.ensure("org_export_cleanup", cleanupJobId(ex.export_id));
         return { done: true as const };
       case "failing":
         return (await this.#cleanUpBatch(ex.export_id, job)) === "done"
@@ -1420,7 +1430,6 @@ export class OrgExports {
   async #finishUnwind(job: Job, ex: ExportRow, repo: RepoRow, state: RepoState): Promise<void> {
     if (repo.attempt_id !== null)
       await this.#releaseHoldAndLease(job, repo.repo_id, repo.attempt_id, state);
-    if ((await this.#deleteWrittenBatch(job, ex.export_id, repo.repo_id)) === "more") return;
     const unwind = state.unwind ?? { next: "retry", reason: "unknown" };
     this.#recordUnderClaim(job, "repo:unwound", () => {
       this.#dropStaged(ex.export_id, repo.repo_id);
@@ -1457,48 +1466,13 @@ export class OrgExports {
   }
 
   #dropStaged(exportId: string, repoId: string): void {
-    for (const table of ["export_chunks", "export_assets", "export_actors"])
+    for (const table of ["export_chunks", "export_assets", "export_actors", "export_objects"])
       this.#exec(`DELETE FROM ${table} WHERE export_id = ? AND repo_id = ?`, exportId, repoId);
-  }
-
-  async #deleteWrittenBatch(
-    job: Job,
-    exportId: string,
-    repoId: string | null,
-  ): Promise<"done" | "more"> {
-    const keys = this.#sql
-      .exec<{ object_key: string }>(
-        `SELECT object_key FROM export_objects WHERE export_id = ?1
-           AND (?2 IS NULL OR repo_id = ?2) ORDER BY object_key LIMIT ?3`,
-        exportId,
-        repoId,
-        ORG_EXPORT_POLICY.deleteBatch,
-      )
-      .toArray()
-      .map((r) => r.object_key);
-    if (keys.length === 0) return "done";
-    await this.#effectUnderClaim(job, "purge", repoId, () =>
-      deleteObjects(this.host.env.ASSETS, keys),
-    );
-    this.#recordUnderClaim(job, "purged", () =>
-      this.#exec(
-        `DELETE FROM export_objects WHERE export_id = ?
-           AND object_key IN (SELECT value FROM json_each(?))`,
-        exportId,
-        JSON.stringify(keys),
-      ),
-    );
-    return keys.length < ORG_EXPORT_POLICY.deleteBatch ? "done" : "more";
   }
 
   async #cutoff(job: Job, ex: ExportRow): Promise<void> {
     // One batch of decisions a slice, each written once to the directory in the statement that
     // reads the repository's state (so a deletion is ordered against it) and read back as it was.
-    const [excluded] = this.#excludedWithObjects(ex.export_id);
-    if (excluded !== undefined) {
-      await this.#deleteWrittenBatch(job, ex.export_id, excluded);
-      return;
-    }
     const batch = this.#keptRepos(ex.export_id, "done", ORG_EXPORT_POLICY.lookupBatch);
     if (batch.length === 0) return this.#setPhase(job, "principals");
     if (ex.cutoff_at === null)
@@ -1560,18 +1534,6 @@ export class OrgExports {
         exportId,
         phase,
         limit,
-      )
-      .toArray()
-      .map((r) => r.repo_id);
-  }
-
-  #excludedWithObjects(exportId: string): string[] {
-    return this.#sql
-      .exec<{ repo_id: string }>(
-        `SELECT DISTINCT o.repo_id FROM export_objects o JOIN export_repos r
-           ON r.export_id = o.export_id AND r.repo_id = o.repo_id
-         WHERE o.export_id = ? AND r.outcome = 'excluded' LIMIT 1`,
-        exportId,
       )
       .toArray()
       .map((r) => r.repo_id);
@@ -1879,10 +1841,9 @@ export class OrgExports {
         writer as ObjectWriter,
       ),
     );
-    await this.#effectUnderClaim(job, "write", null, () => this.#forgetCutoffs(ex.export_id));
     this.#recordUnderClaim(job, "published", () => {
       this.#exec(
-        `UPDATE exports SET state = 'published', phase = 'finished', summary = ?, updated_at = ?
+        `UPDATE exports SET state = 'published', phase = 'sweeping', summary = ?, updated_at = ?
          WHERE export_id = ?`,
         JSON.stringify({ repos: entries.length, totals: manifest.totals }),
         this.host.now(),
@@ -1890,6 +1851,7 @@ export class OrgExports {
       );
       this.#dropExport(ex.export_id, false);
     });
+    this.host.jobs.ensure("org_export_cleanup", cleanupJobId(ex.export_id));
   }
 
   async #forgetCutoffs(exportId: string): Promise<void> {
@@ -1903,6 +1865,43 @@ export class OrgExports {
       this.#exec(`DELETE FROM ${table} WHERE export_id = ?`, exportId);
     this.#exec("UPDATE export_repos SET state = NULL WHERE export_id = ?", exportId);
     if (objects) this.#exec("DELETE FROM export_objects WHERE export_id = ?", exportId);
+  }
+
+  async #sweepBatch(job: Job, exportId: string): Promise<"done" | "more"> {
+    const ex = this.#export(exportId) as ExportRow;
+    const listed = await this.#effectUnderClaim(job, "purge", null, () =>
+      listObjects(
+        this.host.env.ASSETS,
+        exportPrefix(this.#orgId(), exportId),
+        ex.swept_after,
+        ORG_EXPORT_POLICY.deleteBatch,
+        this.host.metrics,
+      ),
+    );
+    const named = new Set(
+      ex.state === "published"
+        ? this.#sql
+            .exec<{ object_key: string }>(
+              `SELECT object_key FROM export_objects
+               WHERE export_id = ? AND object_key IN (SELECT value FROM json_each(?))`,
+              exportId,
+              JSON.stringify(listed.keys),
+            )
+            .toArray()
+            .map((r) => r.object_key)
+        : [],
+    );
+    const unnamed = listed.keys.filter((key) => !named.has(key));
+    if (unnamed.length > 0) {
+      this.#assertClaim(job);
+      await deleteObjects(this.host.env.ASSETS, unnamed);
+    }
+    const last = listed.keys.at(-1);
+    if (last !== undefined)
+      this.#recordUnderClaim(job, ex.phase, () =>
+        this.#exec("UPDATE exports SET swept_after = ? WHERE export_id = ?", last, exportId),
+      );
+    return listed.truncated ? "more" : "done";
   }
 
   async #cleanUpBatch(exportId: string, job: Job): Promise<"done" | "more"> {
@@ -1932,10 +1931,10 @@ export class OrgExports {
       );
     }
     if (holding.length === ORG_EXPORT_POLICY.releaseBatch) return "more";
-    if ((await this.#deleteWrittenBatch(job, exportId, null)) === "more") return "more";
+    if ((await this.#sweepBatch(job, exportId)) === "more") return "more";
     await this.#effectUnderClaim(job, "write", null, () => this.#forgetCutoffs(exportId));
-    this.#recordUnderClaim(job, "failed", () => {
-      this.#dropExport(exportId, true);
+    this.#recordUnderClaim(job, "finished", () => {
+      this.#dropExport(exportId, this.#export(exportId)?.state !== "published");
       this.#exec(
         "UPDATE exports SET phase = 'finished', updated_at = ? WHERE export_id = ?",
         this.host.now(),
