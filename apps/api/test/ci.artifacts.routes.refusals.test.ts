@@ -9,7 +9,7 @@ import { describe, expect, it } from "vitest";
 import { runtimeToken } from "../src/ci/artifacts/runtime-token.js";
 import { UPLOADS_NOT_ENABLED } from "../src/ci/artifacts/twirp.js";
 import { ciVariableOverrides } from "../src/ci/budget.js";
-import { ciSecretKeys } from "../src/ci/envelope.js";
+import { ciSigningKeys } from "../src/ci/envelope.js";
 import {
   azureCode,
   getAt,
@@ -185,7 +185,7 @@ describe("runtime tokens", () => {
     const body = { ...ids(runId, caller.jobId) };
     await twirpError(await twirp("ListArtifacts", undefined, body), "unauthenticated", 401);
     await twirpError(await twirp("ListArtifacts", "not.a-jwt", body), "unauthenticated", 401);
-    const foreignKeys = await ciSecretKeys({
+    const foreignKeys = await ciSigningKeys({
       CI_SECRETS_KEY: btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))),
     });
     if (!foreignKeys.current) throw new Error("no key");

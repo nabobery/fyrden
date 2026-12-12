@@ -28,6 +28,9 @@ const EMPTY_SALT = new Uint8Array(0);
 export interface MasterKey {
   readonly wrap: CryptoKey;
   readonly mask: CryptoKey;
+}
+
+export interface CiSigningKey {
   readonly runtime: CryptoKey;
   readonly artifactUrl: CryptoKey;
 }
@@ -63,10 +66,44 @@ export const ciSecretKeys = keyring("CI_SECRETS", async (raw): Promise<MasterKey
   return {
     wrap: await aesKey(base, "fyrden-ci-wrap:v1"),
     mask: await aesKey(base, "fyrden-ci-mask:v1"),
+  };
+});
+
+export type CiSigningKeys = Keyring<CiSigningKey>;
+
+const signingKeys = keyring("CI_SECRETS", async (raw): Promise<CiSigningKey> => {
+  const base = await hkdfBase(raw);
+  return {
     runtime: await hmacKey(base, "fyrden-ci-runtime:v1"),
     artifactUrl: await hmacKey(base, "fyrden-ci-artifact-url:v1"),
   };
 });
+
+export async function ciSigningKeys(env: object): Promise<CiSigningKeys> {
+  const vars = env as Readonly<Record<string, unknown>>;
+  const current = vars.CI_SECRETS_KEY;
+  const next = vars.CI_SECRETS_KEY_NEXT;
+  const flag = vars.CI_SECRETS_SIGN_WITH_CURRENT;
+  const stage = typeof flag === "string" && flag.trim() === "1";
+  const keys = await signingKeys({ CI_SECRETS_KEY: current, CI_SECRETS_KEY_NEXT: next });
+  if (flag !== undefined && !stage) {
+    const reason = "CI_SECRETS_SIGN_WITH_CURRENT must be 1 or absent";
+    return {
+      ...keys,
+      current: undefined,
+      primary: undefined,
+      misconfigured: [keys.misconfigured, reason].filter(Boolean).join(". "),
+    };
+  }
+  if (!stage || keys.misconfigured) return keys;
+  if (!keys.primary)
+    return {
+      ...keys,
+      current: undefined,
+      misconfigured: "CI_SECRETS_KEY is required during signing rotation",
+    };
+  return { ...keys, current: keys.primary };
+}
 
 interface Sealed {
   readonly nonce: string;
