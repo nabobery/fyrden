@@ -2619,14 +2619,14 @@ export class OrgDO extends MigratingDO {
   }
 
   /**
-   * Runs as a measured invocation: the job queue starts no slice once its
-   * calls near the invocation's budget. Every arming the run started is
+   * Runs as a measured invocation, its D1 counted by the bindings: the job
+   * queue starts no slice once its calls near the invocation's budget. Every arming the run started is
    * settled before it ends.
    */
   override async alarm(): Promise<void> {
     await measureInvocation(
       createMetrics(this.env.METRICS),
-      { where: "do", op: "alarm", doClass: "OrgDO" },
+      { where: "do", op: "alarm", doClass: "OrgDO", d1Counting: "binding" },
       async () => {
         try {
           await this.#alarm();
