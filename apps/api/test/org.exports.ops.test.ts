@@ -6,6 +6,7 @@ import { env, exports } from "cloudflare:workers";
 import { getOrgExport } from "@fyrden/api-contract";
 import { exportPaths, parseExportLine, parseExportManifest } from "@fyrden/domain";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { exportDeploymentId } from "../src/accounts/exports.js";
 import { EXPORT_PUT_LIMITS } from "../src/do/org/export-objects.js";
 import { pageLinks } from "../src/rest/links.js";
 import { api, json, type Who } from "./helpers/api.js";
@@ -94,6 +95,16 @@ describe("starting an organization's export", () => {
     const again = await json<Started>(post(`/orgs/${s.org.login}/exports`, s.owner.token, key));
     expect(again).toEqual(first);
     expect(await exportRows(s.stub)).toBe(1);
+  });
+
+  it("names the deployment by its public host name, without a port", () => {
+    expect(
+      [
+        [{ FYRDEN_PUBLIC_ORIGIN: "https://fyrden.example:8443" }, "http://127.0.0.1:8787"],
+        [{}, "http://127.0.0.1:8787"],
+        [{}, "https://fyrden.test"],
+      ].map(([env, origin]) => exportDeploymentId(env as object, origin as string)),
+    ).toEqual(["fyrden.example", "127.0.0.1", "fyrden.test"]);
   });
 
   it("starts no second export when a start whose arming failed is sent again, with its key or another", async () => {
