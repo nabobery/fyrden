@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { FetchArgs } from "../../src/protocol/v2-command.js";
-import { planFetch } from "../../src/upload-pack/fetch.js";
+import { RegenerationTooLargeError } from "../../src/upload-pack/errors.js";
+import { fetchPlanMemoryBytes, planFetch } from "../../src/upload-pack/fetch.js";
 import type { FetchResponsePart } from "../../src/upload-pack/response.js";
 import { materialisedKeys } from "../../testing/ext-transport/upload-pack-repo.js";
 import {
@@ -48,6 +49,24 @@ async function repoWithHistory() {
 }
 
 describe("upload-pack.regen-materialised", () => {
+  it("refuses a pack to regenerate past its bound before writing it, and serves one within it", async () => {
+    const { source, second, tip } = await repoWithHistory();
+    const dir = await serve(scratch, source);
+    const loaded = await openUploadPackRepo(dir);
+    const args = fetchArgs({ wants: [hexOid(tip)], haves: [hexOid(second)] });
+    const before = (await materialisedKeys(dir)).length;
+    const bound = fetchPlanMemoryBytes();
+    await expect(
+      planFetch(loaded.repository, args, { framing: "transport", regenerationPeakBytes: bound }),
+    ).rejects.toBeInstanceOf(RegenerationTooLargeError);
+    expect(await materialisedKeys(dir)).toHaveLength(before);
+    const plan = await planFetch(loaded.repository, args, {
+      framing: "transport",
+      regenerationPeakBytes: 2 * bound,
+    });
+    expect(plan.pack?.kind).toBe("regenerated");
+  });
+
   it.each(["transport", "stored"] as const)(
     "a regenerated pack is materialised before the plan returns (%s framing)",
     async (framing) => {

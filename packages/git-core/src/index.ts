@@ -542,7 +542,11 @@ export {
   type RegeneratedKeyInput,
   regeneratedPackKey,
 } from "./upload-pack/cache-key.js";
-export { UploadPackError, type UploadPackErrorCode } from "./upload-pack/errors.js";
+export {
+  RegenerationTooLargeError,
+  UploadPackError,
+  type UploadPackErrorCode,
+} from "./upload-pack/errors.js";
 export {
   DEFAULT_FETCH_PLAN_LIMITS,
   type FetchPlan,

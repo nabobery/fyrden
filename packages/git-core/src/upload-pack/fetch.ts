@@ -1,7 +1,7 @@
 import { WalkLimitError } from "../graph/errors.js";
 import { OidTable } from "../graph/oid-table.js";
 import { type Oid, oidToHex } from "../object/oid.js";
-import { DEFAULT_PACK_CHUNK_BYTES } from "../pack-write/pack-builder.js";
+import { DEFAULT_PACK_CHUNK_BYTES, packBuilderPeakBytes } from "../pack-write/pack-builder.js";
 import type { BlockCache } from "../ports/block-cache.js";
 import type { CommitGraph } from "../ports/commit-graph.js";
 import type { HasherFactory } from "../ports/hasher.js";
@@ -18,7 +18,7 @@ import type { RepoView } from "../reader/view.js";
 import { regeneratedPackKey } from "./cache-key.js";
 import { selectCommits } from "./commits.js";
 import { resolveDeepenNot } from "./deepen-not.js";
-import { UploadPackError } from "./errors.js";
+import { RegenerationTooLargeError, UploadPackError } from "./errors.js";
 import { framingSink, type MaterialisedPackStore, materialise } from "./materialise.js";
 import { commonCommits, readyToSend } from "./negotiate.js";
 import { selectObjects } from "./objects.js";
@@ -122,6 +122,14 @@ export interface FetchPlanOptions {
   readonly limits?: Partial<FetchPlanLimits>;
   /** Read counts for this request's metrics; added to. */
   readonly stats?: ReadStats;
+  /**
+   * The most a pack this plan regenerates may hold while it is built
+   * (`packBuilderPeakBytes` of its objects and the plan's own share); past
+   * it the plan throws `RegenerationTooLargeError` before writing. A
+   * regenerated pack found again by key, or one sent as it is stored, is
+   * not bounded. Unset: no bound but the memory budget's.
+   */
+  readonly regenerationPeakBytes?: number;
 }
 
 export interface FetchPlan {
@@ -199,7 +207,15 @@ export async function planFetch(
     parts.push({ kind: "bytes", bytes: packfileHeader() });
     const payloadBytes = options.payloadBytes ?? SIDEBAND_64K_MAX_PAYLOAD;
     const framed = options.framing === "stored" ? payloadBytes : undefined;
-    const context: PackContext = { repo, args, limits, reader, stats: options.stats, framed };
+    const context: PackContext = {
+      repo,
+      args,
+      limits,
+      reader,
+      stats: options.stats,
+      framed,
+      regenerationPeakBytes: options.regenerationPeakBytes,
+    };
 
     const verbatim =
       common.length === 0 && !shallow.active
@@ -221,6 +237,7 @@ interface PackContext {
   readonly stats: ReadStats | undefined;
   /** Payload size of stored framed copies, or undefined for transport framing. */
   readonly framed: number | undefined;
+  readonly regenerationPeakBytes: number | undefined;
 }
 
 export interface PlannedPack {
@@ -259,6 +276,11 @@ async function regenerate(
   if (found) return packPart(found.packId, found.bytes, framed, { cached: true });
 
   const { objects, held } = await selectAll(context, await wanted(), common, shallow);
+  if (context.regenerationPeakBytes !== undefined) {
+    const needed = packBuilderPeakBytes(objects.size, 0) + fetchPlanMemoryBytes(limits);
+    if (needed > context.regenerationPeakBytes)
+      throw new RegenerationTooLargeError(needed, context.regenerationPeakBytes);
+  }
   const tables = await reserveTables(repo.memory, objects.byteLength);
   try {
     let objectCount = 0;
