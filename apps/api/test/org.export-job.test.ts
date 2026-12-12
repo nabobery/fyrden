@@ -1352,6 +1352,36 @@ describe("an organization's export", () => {
     await readArchive(status.prefix as string);
   });
 
+  it("reads a bounded number of object rows for each page of its checks", async () => {
+    const s = await seed();
+    const exportId = await start(s.stub, s.owner);
+    const batch = 3;
+    const reads = await withPolicy("verifyBatch", batch, () =>
+      runInDurableObject(s.stub, async (i: OrgDO, state) => {
+        const cursors: SqlStorageCursor<Record<string, SqlStorageValue>>[] = [];
+        const exec = state.storage.sql.exec.bind(state.storage.sql);
+        const spy = vi.spyOn(state.storage.sql, "exec").mockImplementation(((
+          query: string,
+          ...bindings: unknown[]
+        ) => {
+          const cursor = exec(query, ...bindings);
+          if (/FROM export_objects[\s\S]*ORDER BY object_key LIMIT/.test(query))
+            cursors.push(cursor);
+          return cursor;
+        }) as SqlStorage["exec"]);
+        try {
+          await driveIn(i, exportId);
+        } finally {
+          spy.mockRestore();
+        }
+        return { pages: cursors.length, most: Math.max(...cursors.map((c) => c.rowsRead)) };
+      }),
+    );
+    expect((await statusOf(s.stub, exportId)).state).toBe("published");
+    expect(reads.pages).toBeGreaterThan(4);
+    expect(reads.most).toBeLessThanOrEqual(batch + 1);
+  });
+
   it("copies a bundle again when a stale put overwrote it before its release", async () => {
     const s = await seed();
     const exportId = await start(s.stub, s.owner);
