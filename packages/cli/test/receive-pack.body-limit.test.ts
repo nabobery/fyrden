@@ -67,7 +67,7 @@ describe("fyrden push preflight (receive-pack.body-limit)", () => {
       d,
     );
     expect(code).toBe(0);
-    expect(git.passthroughs).toEqual([["push", "origin", "main"]]);
+    expect(git.passthroughs).toEqual([["push", "--", "origin", "main"]]);
     expect(files.data.size).toBe(0);
   });
 
@@ -80,7 +80,7 @@ describe("fyrden push preflight (receive-pack.body-limit)", () => {
     expect(code).toBe(0);
     const [call] = git.passthroughs as [string[]];
     expect(call.slice(0, 2)).toEqual(["-c", "credential.helper="]);
-    expect(call.slice(4)).toEqual(["push", "origin", "main"]);
+    expect(call.slice(4)).toEqual(["push", "--", "origin", "main"]);
     expect(git.envs.at(-1)).toEqual({ FYRDEN_GIT_CREDENTIAL: "env-token" });
     expect(git.calls.flat().join(" ")).not.toContain("env-token");
   });
@@ -98,7 +98,7 @@ describe("fyrden push preflight (receive-pack.body-limit)", () => {
       d,
     );
     expect(code).toBe(0);
-    expect((git.passthroughs[0] as string[]).slice(4)).toEqual(["push", REMOTE, "main"]);
+    expect((git.passthroughs[0] as string[]).slice(4)).toEqual(["push", "--", REMOTE, "main"]);
     expect(git.envs.at(-1)).toEqual({ FYRDEN_GIT_CREDENTIAL: "s3cret" });
     expect(git.calls.flat().join(" ")).not.toContain("s3cret");
   });

@@ -106,7 +106,7 @@ export async function seedMain(context: Context, fullName: string, dir: string):
   await writeFile(join(dir, "README.md"), `# ${fullName}\n`);
   await git.must(["add", "-A"], dir);
   await git.must(["commit", "-q", "-m", "first"], dir);
-  await git.must(["push", "-q", git.url(fullName), "main:main"], dir);
+  await git.must(["push", "-q", "--", git.url(fullName), "main:main"], dir);
 }
 
 export interface Timed {

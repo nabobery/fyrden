@@ -24,6 +24,12 @@ describe("check-dco", () => {
   let sandbox: GitSandbox | undefined;
   afterEach(() => sandbox?.dispose());
 
+  it("does not accept an option in place of a revision range", async () => {
+    sandbox = await repoWith([]);
+    const dir = sandbox.dir;
+    expect(() => readCommits("--all", dir)).toThrow();
+  });
+
   it("passes when every commit is signed off by its author", async () => {
     sandbox = await repoWith([
       `feat: a\n\nSigned-off-by: ${author}`,

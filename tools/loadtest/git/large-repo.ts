@@ -36,11 +36,18 @@ await runScenario("large-repo", thresholds, async (context) => {
       await writeFile(join(dir, `file-${f}.bin`), randomBytes(settings.fileKb * 1024));
     await git.must(["add", "-A"], work);
     await git.must(["commit", "-q", "-m", `part ${c}`], work);
-    pushes.push(await git.run(["push", "-q", git.url(repo), "main:main"], work));
+    pushes.push(await git.run(["push", "-q", "--", git.url(repo), "main:main"], work));
   }
   const pushed = tally(pushes);
   const clones = await timeAll(context, settings.clients, (i) => ({
-    args: ["clone", "-q", "--no-checkout", git.url(repo), join(context.scratch, `clone-${i}`)],
+    args: [
+      "clone",
+      "-q",
+      "--no-checkout",
+      "--",
+      git.url(repo),
+      join(context.scratch, `clone-${i}`),
+    ],
     cwd: context.scratch,
   }));
   return {

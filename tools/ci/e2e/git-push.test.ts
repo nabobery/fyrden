@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { mentionsToken } from "@fyrden/domain";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { gitHttpRemote } from "../src/git-remote.ts";
 import { uniqueHandle } from "./forge.js";
 import { startWranglerDev, type WranglerDev } from "./wrangler-dev.js";
 
@@ -86,12 +87,12 @@ function git(args: string[], cwd = scratch): Promise<Run> {
 
 async function ok(args: string[], cwd = scratch): Promise<string> {
   const result = await git(args, cwd);
-  expect(result.code, `git ${args.join(" ")}\n${result.stderr}`).toBe(0);
+  expect(result.code, `git ${args[0]}\n${result.stderr}`).toBe(0);
   return result.stdout;
 }
 
 const repoUrl = (name: string) =>
-  `http://x-access-token:${token}@127.0.0.1:${port}/${handle}/${name}.git`;
+  gitHttpRemote(`http://x-access-token:${token}@127.0.0.1:${port}/${handle}/${name}.git`);
 
 async function createRepo(name: string): Promise<void> {
   const res = await fetch(`${origin}/api/user/repos`, {
@@ -116,7 +117,7 @@ async function commit(cwd: string, file: string, content: string, message: strin
 
 async function remoteRefs(name: string): Promise<Record<string, string>> {
   const out: Record<string, string> = {};
-  for (const line of (await ok(["ls-remote", repoUrl(name)])).split("\n")) {
+  for (const line of (await ok(["ls-remote", "--", repoUrl(name)])).split("\n")) {
     if (!line) continue;
     const [oid, ref] = line.split("\t") as [string, string];
     out[ref] = oid;
@@ -128,7 +129,7 @@ async function remoteRefs(name: string): Promise<Record<string, string>> {
 async function workspace(name: string): Promise<string> {
   const work = join(scratch, name);
   await ok(["init", "-q", "-b", "main", work]);
-  await ok(["remote", "add", "origin", repoUrl(name)], work);
+  await ok(["remote", "add", "--", "origin", repoUrl(name)], work);
   await commit(work, "README.md", "hello\n", "first");
   await createRepo(name);
   return work;
