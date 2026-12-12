@@ -11,6 +11,10 @@ const exportUrl = (ctx: OpContext, orgHandle: string, exportId: string) =>
 export const archiveUrl = (ctx: OpContext, orgHandle: string, exportId: string) =>
   `${exportUrl(ctx, orgHandle, exportId)}/archive/`;
 
+/** The deployment an archive names: its public origin's host name, else the request's, without a port. */
+export const exportDeploymentId = (env: object, requestOrigin: string) =>
+  new URL(publicOrigin(env) ?? requestOrigin).hostname;
+
 export async function startOrgExportOperation(
   ctx: OpContext,
   input: Input<typeof startOrgExport>,
@@ -18,7 +22,7 @@ export async function startOrgExportOperation(
   const org = await orgFor(ctx, input.org, "organization_exports:write");
   ctx.metrics.count("do.request", { class: "OrgDO", method: "startExport" });
   const started = await ctx.env.ORG.getByName(org.id).startExport({
-    deploymentId: new URL(publicOrigin(ctx.env) ?? ctx.requestOrigin).host,
+    deploymentId: exportDeploymentId(ctx.env, ctx.requestOrigin),
     requestedBy: ctx.auth.principalId,
   });
   if (!started.ok) {
