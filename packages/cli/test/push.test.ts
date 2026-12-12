@@ -60,23 +60,23 @@ describe("parsePushArgs", () => {
 });
 
 describe("fyrden push --chunked", () => {
+  it("rejects an option-like source after the force prefix before resolving it", async () => {
+    const { git, d } = setup();
+    expect(await push(args({ refspecs: ["+--help:main"] }), d)).toBe(1);
+    expect(git.calls.some(([command]) => command === "rev-parse")).toBe(false);
+    expect(git.passthroughs).toEqual([]);
+  });
+
   it("packs against the remote's refs, uploads every part and completes", async () => {
     const { git, srv, d } = setup();
     expect(await push(args(), d)).toBe(0);
 
-    expect(git.calls).toContainEqual([
-      "rev-parse",
-      "--verify",
-      "--quiet",
-      "--end-of-options",
-      "main",
-    ]);
+    expect(git.calls).toContainEqual(["rev-parse", "--verify", "--quiet", "main"]);
     expect(git.calls).toContainEqual([
       "rev-parse",
       "--verify",
       "--quiet",
       "--symbolic-full-name",
-      "--end-of-options",
       "main",
     ]);
     expect(git.packInputs).toEqual([`${OID.b}\n^${OID.a}\n`]);

@@ -264,18 +264,12 @@ async function resolveSpec(
   let newOid: string | null = null;
   let srcFull = "";
   if (src !== "") {
-    const rev = await git.tryRun(["rev-parse", "--verify", "--quiet", "--end-of-options", src]);
+    if (src.startsWith("-")) throw new PushError("a source ref cannot start with a dash");
+    const rev = await git.tryRun(["rev-parse", "--verify", "--quiet", src]);
     newOid = rev.stdout.trim();
     if (!rev.ok || !OID.test(newOid)) throw new PushError(`src refspec ${src} does not match any`);
     srcFull = (
-      await git.tryRun([
-        "rev-parse",
-        "--verify",
-        "--quiet",
-        "--symbolic-full-name",
-        "--end-of-options",
-        src,
-      ])
+      await git.tryRun(["rev-parse", "--verify", "--quiet", "--symbolic-full-name", src])
     ).stdout.trim();
   }
   if (dst === "") {
