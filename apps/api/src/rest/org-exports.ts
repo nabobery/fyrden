@@ -105,8 +105,8 @@ async function downloadArchiveFile(c: AppContext): Promise<Response> {
       "The archive's file is gone or no longer holds the bytes the export published.",
     );
   };
-  const holdsPublished = (object: R2Object | null): object is R2Object =>
-    object !== null && object.etag === named.etag && object.size === named.bytes;
+  const holdsPublished = (object: R2Object) =>
+    object.etag === named.etag && object.size === named.bytes;
   const plan = downloadPlan(
     withoutDateConditions(c.req.raw),
     { etag, lastModified: 0, size: named.bytes },
@@ -115,7 +115,7 @@ async function downloadArchiveFile(c: AppContext): Promise<Response> {
   if (c.req.method === "HEAD" || (plan.status !== 200 && plan.status !== 206)) {
     ctx.metrics.count("r2.class_b", { bucket: "fyrden-assets", op: "head_export_download" });
     const head = await c.env.ASSETS.head(named.key);
-    if (!holdsPublished(head)) return changed(head);
+    if (head === null || !holdsPublished(head)) return changed(head);
   }
   if (plan.status === 304 || plan.status === 412)
     return new Response(null, {
@@ -142,8 +142,9 @@ async function downloadArchiveFile(c: AppContext): Promise<Response> {
     onlyIf: { etagMatches: named.etag },
     ...(plan.status === 206 && { range: { offset: plan.offset, length: plan.length } }),
   });
-  if (object === null || !("body" in object) || !holdsPublished(object)) {
-    if (object && "body" in object) await object.body.cancel();
+  if (object === null || !("body" in object)) return changed(object);
+  if (!holdsPublished(object)) {
+    await object.body.cancel();
     return changed(object);
   }
   return new Response(object.body.pipeThrough(new FixedLengthStream(length)), {
