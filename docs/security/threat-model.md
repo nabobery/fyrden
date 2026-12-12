@@ -37,7 +37,7 @@ email provider.
 | 4. Agents and delegated `act` chains | OAuth token exchange (`apps/api/src/oauth/exchange.ts`), grants | The agent's own token and a grant id, exchanged for a delegated token carrying the acting agents | Unfilled |
 | 5. Runners and CI jobs | `/api/actions/*`, `/twirp/...`, `/api/ci/artifact-blobs/*` | Registration token, runner credentials, CI runtime token, signed artifact URLs | Unfilled |
 | 6. Outbound fetches | Webhooks, imports, OAuth client metadata | `guardedFetch` in `@fyrden/adapters-cloudflare/net` (the SSRF guard) | Unfilled |
-| 7. Instance administration | `/admin/*` operations, suspending and unsuspending under `/users/{username}/suspended`, `/v0/admin/bootstrap` | `instance:admin` / `instance:read`; the bootstrap secret | `authz.instance-operations.test.ts`, `bootstrap.test.ts` |
+| 7. Instance administration | `/admin/*` operations, suspending and unsuspending under `/users/{username}/suspended`, `/v0/admin/bootstrap` | `instance:admin` / `instance:read`; the bootstrap secret and a per-address rate limit | `authz.instance-operations.test.ts`, `bootstrap.test.ts`, `limits.test.ts` |
 
 ## 1. Client to API operations
 
