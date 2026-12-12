@@ -144,7 +144,7 @@ export class RepoExportHolds {
 
   /**
    * Starts export `exportId`'s fence, until `fencedUntil` (at most the
-   * policy's maximum from now; one already past starts it lapsed), and its
+   * policy's maximum from now; an expired begin is refused), and its
    * asset hold, under the directory marker `directoryToken`. The same
    * export again answers its hold while it fences under that marker, and
    * is refused otherwise. `refusal` says why the repository takes no
@@ -207,18 +207,20 @@ export class RepoExportHolds {
             }
           : { ok: false, code: refused ?? "repo_not_ready" };
       }
-      adopt();
+      const expired = input.fencedUntil <= now;
+      if (!expired) adopt();
       this.#exec(
         `INSERT INTO export_holds (export_id, fenced_until, assets_until, created_at,
            directory_token)
          VALUES (?, ?, ?, ?, ?)`,
         input.exportId,
         Math.min(input.fencedUntil, now + EXPORT_HOLD_POLICY.fenceMaxMs),
-        now + Math.min(input.assetHoldMs, EXPORT_HOLD_POLICY.assetHoldMaxMs),
+        expired ? now : now + Math.min(input.assetHoldMs, EXPORT_HOLD_POLICY.assetHoldMaxMs),
         now,
         input.directoryToken,
       );
-      return { ok: true, hold: this.#hold(this.#row(input.exportId) as HoldRow) };
+      const hold = this.#hold(this.#row(input.exportId) as HoldRow);
+      return expired ? { ok: false, code: "lapsed", hold } : { ok: true, hold };
     });
   }
 

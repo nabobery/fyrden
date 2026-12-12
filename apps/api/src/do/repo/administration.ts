@@ -90,12 +90,21 @@ export class RepoAdministration {
     if (events.isDeleted()) return { ok: false as const, code: "repo_deleted" as const };
     // The directory refuses a rename while a transfer moves it: no name to record.
     if (events.isTransferring()) return { ok: false as const, code: "repo_transferring" as const };
+    const fenced = this.deps.exportFenced();
+    if (principal && ![principal, ...ceilings].every((p) => acl.allows(p, "admin"))) {
+      if (input.name && !fenced) {
+        events.update({ name: input.name, actor: input.actor });
+        this.deps.armOutbox();
+        this.deps.ensureAuditArchive();
+      }
+      return { ok: false as const, code: "access_lost" as const };
+    }
     const head =
       input.defaultBranch === undefined ? undefined : `refs/heads/${input.defaultBranch}`;
     // The export captures the repository as it is: only an update that changes nothing (the
     // export's begin recorded the directory's name already) goes on.
     if (
-      this.deps.exportFenced() &&
+      fenced &&
       events.changes({
         ...(input.name && { name: input.name }),
         ...(input.description !== undefined && { description: input.description }),
@@ -103,13 +112,6 @@ export class RepoAdministration {
       })
     )
       return { ok: false as const, code: "repo_exporting" as const };
-    if (principal && ![principal, ...ceilings].every((p) => acl.allows(p, "admin"))) {
-      // The directory's name is recorded even so: a rename already happened there.
-      if (input.name) events.update({ name: input.name, actor: input.actor });
-      this.deps.armOutbox();
-      this.deps.ensureAuditArchive();
-      return { ok: false as const, code: "access_lost" as const };
-    }
     if (head !== undefined && !this.deps.git.refStore.hasRef(head)) {
       // The directory's name is recorded even so: it is already in use.
       if (input.name) events.update({ name: input.name, actor: input.actor });

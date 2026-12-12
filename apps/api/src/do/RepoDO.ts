@@ -5548,14 +5548,23 @@ export class RepoDO extends MigratingDO {
    * Ends the export's fence and asset hold, whatever state it is in (also
    * while being deleted). An export not begun here whose directory marker
    * `directoryToken` stands is kept cancelled (see `RepoExportHolds.release`).
+   * When reconciling a lost marker, `onlyUnsealed` preserves a concurrent
+   * seal and its asset hold and requires the original marker token.
    */
   releaseExport(input: {
     readonly exportId: string;
     readonly directoryToken: string | null;
+    readonly onlyUnsealed?: boolean;
   }): Promise<ReleaseExportAnswer> {
     if (this.#gone()) return Promise.resolve({ ok: false, code: "not_found" });
     return this.#measured("releaseExport", async () => {
       await this.checkEpoch();
+      if (input.onlyUnsealed) {
+        const hold = this.exportHolds.get(input.exportId);
+        if (!hold || hold.directoryToken !== input.directoryToken)
+          return { ok: false as const, code: "not_found" as const };
+        if (hold.state === "sealed") return { ok: true as const, hold };
+      }
       const released = this.exportHolds.release(input.exportId, input.directoryToken);
       // Retained objects due meanwhile go now.
       if (released.ok) this.git.jobs.ensure("release_assets", RELEASE_ASSETS_JOB);

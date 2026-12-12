@@ -909,10 +909,11 @@ export async function updateDirectorySettings(
   const expiry = change.expiresAt === undefined ? 0 : 1;
   const next = `coalesce(?2, is_template)`;
   const nextExpiry = `CASE WHEN ?3 THEN ?4 ELSE expires_at END`;
+  const changed = `(is_template <> ${next} OR expires_at IS NOT ${nextExpiry})`;
   // ?8: the owner the caller was authorized for; ?5: the caller's clock, for the export marker.
   const active = `state = 'active' AND ${NOT_TRANSFERRING} AND owner_id = ?8 AND ${notExporting(5)}`;
   options.metrics?.count("d1.query", { db: "directory", op: "repo_settings" }, 4);
-  const [pending, , updated, exporting] = await db.batch<{
+  const [pending, , , current] = await db.batch<{
     is_template: number;
     expires_at: number | null;
     transferring: number;
@@ -924,8 +925,7 @@ export async function updateDirectorySettings(
         `INSERT INTO audit_log (at, actor_id, act_chain, action, target_id, details, request_id)
          SELECT ?5, ?6, ?9, 'repo.settings', id,
            json_object('is_template', ${next}, 'expires_at', ${nextExpiry}), ?7 FROM repos
-         WHERE id = ?1 AND ${active}
-           AND (is_template <> ${next} OR expires_at IS NOT ${nextExpiry})`,
+         WHERE id = ?1 AND ${active} AND ${changed}`,
       )
       .bind(
         repo.id,
@@ -941,17 +941,21 @@ export async function updateDirectorySettings(
     db
       .prepare(
         `UPDATE repos SET is_template = ${next}, expires_at = ${nextExpiry},
-           updated_at = CASE WHEN is_template <> ${next} OR expires_at IS NOT ${nextExpiry}
-             THEN ?5 ELSE updated_at END, ${CLEAR_EXPORT_MARKER}
-         WHERE id = ?1 AND ${active} RETURNING is_template, expires_at`,
+           updated_at = ?5, ${CLEAR_EXPORT_MARKER}
+         WHERE id = ?1 AND ${active} AND ${changed}`,
       )
       .bind(repo.id, template, expiry, change.expiresAt ?? null, now, null, null, repo.ownerId),
-    db.prepare(EXPORTING).bind(repo.id, now),
+    db
+      .prepare(
+        `SELECT is_template, expires_at, ${changed} AND NOT ${notExporting(5)} AS exporting
+         FROM repos WHERE id = ?1 AND state = 'active' AND owner_id = ?6`,
+      )
+      .bind(repo.id, template, expiry, change.expiresAt ?? null, now, repo.ownerId),
   ]);
   if (pending?.results[0]?.transferring) return "transferring";
-  if (exporting?.results[0]?.exporting) return "exporting";
+  const row = current?.results[0];
+  if (row?.exporting) return "exporting";
   forgetResolved(repo.ownerHandle, repo.name);
-  const row = updated?.results[0];
   return row && { isTemplate: row.is_template === 1, expiresAt: row.expires_at };
 }
 

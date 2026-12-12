@@ -45,10 +45,11 @@ export type BeginRepoExportAnswer =
 export const exportHooks: {
   /** A begin, after the directory's marker is set and before the object's fence rises. */
   afterMark?: () => Promise<void>;
-  /** A renewal, after it read the export's hold. */
+  /** A renewal or seal, after it read the export's hold. */
   afterRead?: () => Promise<void>;
   /** A renewal, after it extended the directory's marker. */
   afterExtend?: () => Promise<void>;
+  afterRenew?: () => Promise<void>;
   /** A seal, after its pin. */
   afterPin?: () => Promise<void>;
 } = {};
@@ -233,14 +234,15 @@ export async function renewRepoExport(
       metrics?.count("do.request", { class: "RepoDO", method: "exportHold" });
       hold = (await stub.exportHold({ exportId: input.exportId })) ?? hold;
       refused = hold.state === "fenced" ? "lapsed" : renewalRefusal(hold, input);
-    } else if (fencedUntil !== undefined) {
+    } else {
       await exportHooks.afterExtend?.();
+    }
+    if (marked && fencedUntil !== undefined) {
       input.beforeMutation?.();
       metrics?.count("do.request", { class: "RepoDO", method: "renewExport" });
       const renewed = await stub.renewExport({ exportId: input.exportId, fencedUntil });
       if (!renewed.ok || input.assetHoldMs === undefined) {
-        if ("hold" in renewed) await settled(env, repoId, renewed.hold, metrics);
-        return renewed;
+        return finishRenewal(renewed);
       }
     }
   }
@@ -254,8 +256,36 @@ export async function renewRepoExport(
     exportId: input.exportId,
     ...(input.assetHoldMs !== undefined && { assetHoldMs: input.assetHoldMs }),
   });
-  if ("hold" in renewed) await settled(env, repoId, renewed.hold, metrics);
-  return renewed;
+  return finishRenewal(renewed);
+
+  async function finishRenewal(answer: RenewExportAnswer): Promise<RenewExportAnswer> {
+    if (!answer.ok || answer.hold.state !== "fenced") {
+      if ("hold" in answer) await settled(env, repoId, answer.hold, metrics);
+      return answer;
+    }
+    await exportHooks.afterRenew?.();
+    metrics?.count("d1.query", { db: "directory", op: "repo_export_marker" });
+    const token = answer.hold.directoryToken;
+    const current = await env.DIRECTORY.withSession("first-primary")
+      .prepare("SELECT 1 FROM repos WHERE id = ? AND export_id = ? AND export_token = ?")
+      .bind(repoId, input.exportId, token)
+      .first();
+    if (current) return answer;
+    // A seal may have removed the marker. Only an unsealed export lost its cutoff.
+    input.beforeMutation?.();
+    metrics?.count("do.request", { class: "RepoDO", method: "releaseExport" });
+    const result = await stub.releaseExport({
+      exportId: input.exportId,
+      directoryToken: token,
+      onlyUnsealed: true,
+    });
+    if (!result.ok) return result;
+    if (result.hold.state === "sealed") {
+      const code = renewalRefusal(result.hold, input);
+      return code ? { ok: false, code, hold: result.hold } : result;
+    }
+    return { ok: false, code: "lapsed", hold: result.hold };
+  }
 }
 
 /**
@@ -277,6 +307,7 @@ export async function sealRepoExport(
   metrics?.count("do.request", { class: "RepoDO", method: "exportHold" });
   const hold = await stub.exportHold({ exportId });
   if (!hold) return { ok: false, code: "not_found" };
+  await exportHooks.afterRead?.();
   if (hold.state === "fenced") {
     options.beforeMutation?.();
     metrics?.count("d1.query", { db: "directory", op: "repo_export_pin" });
@@ -286,7 +317,17 @@ export async function sealRepoExport(
     )
       .bind(repoId, exportId, hold.directoryToken, pinnedUntil(hold))
       .first<{ pinned: number }>();
-    if (!pinned) return { ok: false, code: "lapsed", hold };
+    if (!pinned) {
+      metrics?.count("do.request", { class: "RepoDO", method: "exportHold" });
+      const current = await stub.exportHold({ exportId });
+      if (!current) return { ok: false, code: "not_found" };
+      if (current.state === "sealed") return { ok: true, hold: current };
+      return {
+        ok: false,
+        code: current.state === "fenced" ? "lapsed" : current.state,
+        hold: current,
+      };
+    }
     await exportHooks.afterPin?.();
   }
   options.beforeMutation?.();
@@ -323,7 +364,11 @@ export async function releaseRepoExport(
     exportId,
     directoryToken: marker?.export_token ?? null,
   });
-  if (released.ok) await settled(env, repoId, released.hold, metrics);
+  if (released.ok) {
+    await settled(env, repoId, released.hold, metrics);
+    if (marker && marker.export_token !== released.hold.directoryToken)
+      await clearMarker(env, repoId, exportId, marker.export_token, metrics);
+  }
   return released;
 }
 
