@@ -28,6 +28,19 @@ export class UploadPackError extends Error {
   }
 }
 
+/** A regenerated pack whose builder would hold more than the plan's bound (`FetchPlanOptions.regenerationPeakBytes`). */
+export class RegenerationTooLargeError extends UploadPackError {
+  constructor(
+    readonly neededBytes: number,
+    readonly limitBytes: number,
+  ) {
+    super(
+      "too-large",
+      `upload-pack: the pack needs ${neededBytes} bytes to build, past ${limitBytes}`,
+    );
+  }
+}
+
 export function notOurRef(oid: Oid): UploadPackError {
   return new UploadPackError("not-our-ref", `upload-pack: not our ref ${oidToHex(oid)}`, oid);
 }
