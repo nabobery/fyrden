@@ -112,6 +112,8 @@ repos.actions.retention.delete  DELETE /repos/{owner}/{repo}/actions/permissions
 orgs.actions.retention.get  GET /orgs/{org}/actions/permissions/artifact-and-log-retention  200  organization_administration:read  user,agent
 orgs.actions.retention.set  PUT /orgs/{org}/actions/permissions/artifact-and-log-retention  204  organization_administration:write  user,agent
 orgs.actions.retention.delete  DELETE /orgs/{org}/actions/permissions/artifact-and-log-retention  204  organization_administration:write  user,agent
+orgs.exports.create  POST /orgs/{org}/exports  202  organization_exports:write  user
+orgs.exports.get  GET /orgs/{org}/exports/{export_id}  200  organization_exports:read  user
 admin.ci.secrets.rewrap  POST /admin/ci/secrets/rewrap  200  instance:admin  user
 admin.ci.data_key.get  GET /admin/accounts/{account}/ci/data-key  200  instance:read  user
 admin.ci.data_key.replace  POST /admin/accounts/{account}/ci/data-key/replace  200  instance:admin  user

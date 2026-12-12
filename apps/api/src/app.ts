@@ -23,6 +23,7 @@ import { mountArchives } from "./rest/archive.js";
 import { mountArtifactZip } from "./rest/artifact-zip.js";
 import { mountJobLogs } from "./rest/job-logs.js";
 import { mountRest } from "./rest/mount.js";
+import { mountOrgExports } from "./rest/org-exports.js";
 import { mountRaw } from "./rest/raw.js";
 import { mountReleaseAssets } from "./rest/release-assets.js";
 import { bootstrap } from "./routes/admin/bootstrap.js";
@@ -87,6 +88,7 @@ export function createApp() {
   mountArtifactZip(app);
   mountReleaseAssets(app);
   mountArchives(app);
+  mountOrgExports(app);
   mountMcp(app);
   mountUnsubscribe(app);
   app.route("/", gitRouter);
