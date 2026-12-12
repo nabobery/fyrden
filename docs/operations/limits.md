@@ -1452,7 +1452,7 @@ not spent. Counts are approximate and per Cloudflare location (verified:
 |---|---|---|---|
 | `read` | 600 a minute (`RATE_LIMIT_READ`) | Most GETs | Default |
 | `write` | 120 a minute (`RATE_LIMIT_WRITE`) | Most writes, issue and comment creates among them, and job log pages | Default |
-| `expensive` | 20 a minute (`RATE_LIMIT_EXPENSIVE`) | Opening a pull request, dispatching a workflow, merging, reading and resolving conflicts, updating a branch, blame, imports, generating from a template, transfers, deleting repositories in bulk, and the administrators' repairs, replays, rewraps and search rebuilds | Proposed |
+| `expensive` | 20 a minute (`RATE_LIMIT_EXPENSIVE`) | Opening a pull request, dispatching a workflow, merging, reading and resolving conflicts, updating a branch, blame, imports, generating from a template, transfers, deleting repositories in bulk, and the administrators' repairs, replays, restore reconciliation, rewraps and search rebuilds | Proposed |
 
 ## Idempotent requests
 

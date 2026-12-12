@@ -15,6 +15,7 @@ describe("the expensive rate class", () => {
         "admin.ci.secrets.rewrap",
         "admin.effects.repair",
         "admin.events.replay",
+        "admin.restore.reconciliation",
         "admin.search.backfill",
         "admin.search.check_index",
         "admin.search.rebuild_index",

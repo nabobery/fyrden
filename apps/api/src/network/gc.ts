@@ -10,6 +10,7 @@ import {
   NETWORK_GC_JOB_ID,
   type NetworkPolicy,
   type NetworkRuntime,
+  PAUSED_RECHECK_MS,
   SliceCalls,
   scheduleDeletions,
   scheduleNetworkGc,
@@ -49,6 +50,15 @@ import type { MemberPack } from "./types.js";
  * is then released). So a shared pack is condemned once no member reaches
  * anything in it. Rewriting partly reachable shared packs (network repack)
  * is not done yet.
+ *
+ * A restore hold (`gc_pauses`) stops it: a run in progress is dropped when
+ * the hold is placed (pause.ts), and a slice does nothing while one stands.
+ * The object serves other calls while a slice awaits, so before each call
+ * out, before it records a member's answer (claims, or a deleted member
+ * removed), the decision, each sweep delete and the run's end, a slice
+ * checks synchronously that its run is still the current one: no hold was
+ * placed since it started, lifted again or not, and its epoch and phase are
+ * the collection's.
  */
 
 /** A member's place in the order members joined: `[joinedAt, repoId]`. */
@@ -136,6 +146,12 @@ export function fenced(runtime: NetworkRuntime): boolean {
   return false;
 }
 
+const stopped = (runtime: NetworkRuntime): SliceResult => ({
+  done: false,
+  cursor: null,
+  runAfterMs: runtime.registry.paused() ? PAUSED_RECHECK_MS : 0,
+});
+
 async function gcSlice(
   runtime: NetworkRuntime,
   saved: GcCursor | GcWait | undefined,
@@ -143,6 +159,17 @@ async function gcSlice(
   const { env, registry, context, policy } = runtime;
   const networkId = registry.networkId();
   if (!networkId) return { done: true };
+  const unheld = registry.unheldSince();
+  const current = (run: GcCursor) => {
+    if (!unheld()) return false;
+    const state = registry.gcState();
+    return state.epoch === run.epoch && state.phase === run.phase;
+  };
+  if (registry.paused()) {
+    const state = registry.gcState();
+    if (state.phase !== "idle" || state.fence) registry.setGcState({ phase: "idle", fence: false });
+    return stopped(runtime);
+  }
   const deadline = context.now() + policy.sliceMs;
   const calls = new SliceCalls(policy.sliceCalls, context.metrics);
   let cursor: GcCursor;
@@ -163,37 +190,51 @@ async function gcSlice(
     registry.setGcState({ phase: "idle", fence: false });
     return { done: false, cursor: null, runAfterMs: 0 };
   }
-  const paused = (): SliceResult => ({ done: false, cursor: encode(cursor), runAfterMs: 0 });
+  const yielded = (): SliceResult => ({ done: false, cursor: encode(cursor), runAfterMs: 0 });
+  const stillCurrent = () => current(cursor);
   if (cursor.phase === "mark") {
     for (;;) {
       const member = registry.memberAfter(cursor.marked, MARKED);
       if (!member) break;
-      if (context.now() >= deadline || !calls.fits(MEMBER_CALLS)) return paused();
+      if (!current(cursor)) return stopped(runtime);
+      if (context.now() >= deadline || !calls.fits(MEMBER_CALLS)) return yielded();
       const { repoId } = member;
       await runtime.hooks.onMarkMember?.(cursor.epoch, repoId);
+      if (!current(cursor)) return stopped(runtime);
       // Its claims are made at a sequence it learns as it reports its view (see claim-releases.ts).
       const seq = registry.nextClaimSeq();
       // A member deleted meanwhile holds nothing (its storage may be gone).
       const view: MemberPack[] = registry.member(repoId)
-        ? await askMember<MemberPack[]>(runtime, calls, repoId, "networkSnapshot", [], (stub) =>
-            stub.networkSnapshot(networkId, seq),
+        ? await askMember<MemberPack[]>(
+            runtime,
+            calls,
+            repoId,
+            "networkSnapshot",
+            [],
+            (stub) => stub.networkSnapshot(networkId, seq),
+            stillCurrent,
           )
         : [];
+      await runtime.hooks.onMemberView?.(cursor.epoch, repoId);
       const { startedAt } = cursor;
-      context.storage.transactionSync(() => {
+      const recorded = context.storage.transactionSync(() => {
+        if (!stillCurrent()) return false;
         if (registry.member(repoId))
           registry.hold(repoId, holdings(runtime, repoId, view), startedAt, seq);
+        return true;
       });
+      if (!recorded) return stopped(runtime);
       cursor = { ...cursor, marked: [member.joinedAt, repoId] };
     }
-    decide(runtime, cursor.startedAt);
+    if (!decide(runtime, cursor, current)) return stopped(runtime);
     cursor = { v: 2, epoch: cursor.epoch, phase: "sweep", startedAt: cursor.startedAt };
   }
   for (;;) {
-    if (context.now() >= deadline) return paused();
+    if (!current(cursor)) return stopped(runtime);
+    if (context.now() >= deadline) return yielded();
     const { page } = cursor;
     if (!page) {
-      if (!calls.fits(1)) return paused();
+      if (!calls.fits(1)) return yielded();
       const listed = await listPackPrefix({
         bucket: env.GIT,
         networkId,
@@ -210,12 +251,19 @@ async function gcSlice(
     // asked too; one deleted meanwhile registers nothing any more.
     const member = page.unnamed.length > 0 ? registry.memberAfter(page.asked) : undefined;
     if (member) {
-      if (!calls.fits(MEMBER_CALLS)) return paused();
+      if (!calls.fits(MEMBER_CALLS)) return yielded();
       const named = new Set<string>(
-        await askMember<string[]>(runtime, calls, member.repoId, "registeredPacks", [], (stub) =>
-          stub.registeredPacks(page.unnamed),
+        await askMember<string[]>(
+          runtime,
+          calls,
+          member.repoId,
+          "registeredPacks",
+          [],
+          (stub) => stub.registeredPacks(page.unnamed),
+          stillCurrent,
         ),
       );
+      if (!current(cursor)) return stopped(runtime);
       cursor = {
         ...cursor,
         page: {
@@ -233,7 +281,9 @@ async function gcSlice(
       .filter((o) => o.packId === undefined || doomed.includes(o.packId))
       .map((o) => o.key);
     if (keys.length > 0) {
-      if (!calls.fits(1)) return paused();
+      if (!calls.fits(1)) return yielded();
+      await runtime.hooks.beforeSweepDelete?.(keys);
+      if (!current(cursor)) return stopped(runtime);
       calls.count("r2.class_a", { bucket: "fyrden-git", op: "delete" });
       await env.GIT.delete(keys);
       context.metrics.count("git.maintenance", { job: "network-gc", what: "swept" }, keys.length);
@@ -242,6 +292,7 @@ async function gcSlice(
     const { page: _swept, ...rest } = cursor;
     cursor = { ...rest, list: page.next };
   }
+  if (!current(cursor)) return stopped(runtime);
   registry.setGcState({ phase: "idle", fence: false });
   context.metrics.count("git.maintenance", { job: "network-gc", what: "epochs" }, 1);
   if (registry.members(undefined, 2).length > 1)
@@ -311,6 +362,7 @@ function notHeld(registry: NetworkRegistry, page: PackPrefixPage): string[] {
 /**
  * Asks member `repoId` (its `method`), counting the call first. A member
  * deleted meanwhile answers `gone`; any other failure is thrown.
+ * `current` is the slice's check that its run is still the collection's.
  */
 async function askMember<R>(
   runtime: NetworkRuntime,
@@ -319,12 +371,13 @@ async function askMember<R>(
   method: "networkSnapshot" | "registeredPacks",
   gone: R,
   ask: (member: DurableObjectStub<RepoDO>) => Promise<R>,
+  current: () => boolean,
 ): Promise<R> {
   calls.count("do.request", { class: "RepoDO", method });
   try {
     return await ask(runtime.env.REPO.getByName(repoId));
   } catch (error) {
-    if (await forgetIfDeleted(runtime, calls, repoId)) return gone;
+    if (await forgetIfDeleted(runtime, calls, repoId, current)) return gone;
     throw error;
   }
 }
@@ -358,13 +411,19 @@ function holdings(runtime: NetworkRuntime, repoId: string, view: readonly Member
 
 /**
  * Every member has claimed what its view holds: releases the claims they
- * did not renew in the epoch begun at `startedAt`; condemns what nobody
- * claims; lifts the fence.
+ * did not renew in `cursor`'s epoch; condemns what nobody claims; lifts the
+ * fence. False, deciding nothing, once the run is not the current one (a
+ * restore hold dropped it, or a newer run began).
  */
-function decide(runtime: NetworkRuntime, startedAt: number): void {
+function decide(
+  runtime: NetworkRuntime,
+  cursor: GcCursor,
+  current: (run: GcCursor) => boolean,
+): boolean {
   const { registry, context, policy } = runtime;
-  context.storage.transactionSync(() => {
-    registry.releaseUnrenewed(startedAt);
+  return context.storage.transactionSync(() => {
+    if (!current(cursor)) return false;
+    registry.releaseUnrenewed(cursor.startedAt);
     const unclaimed = registry.allUnclaimed();
     registry.condemn(unclaimed, policy.retentionMs);
     if (unclaimed.length > 0) {
@@ -376,6 +435,7 @@ function decide(runtime: NetworkRuntime, startedAt: number): void {
       );
     }
     registry.setGcState({ phase: "sweep", fence: false });
+    return true;
   });
 }
 
@@ -383,21 +443,26 @@ function decide(runtime: NetworkRuntime, startedAt: number): void {
  * After a call to member `repoId` failed: true when it is no longer a member
  * (deleted meanwhile), or the directory says it is deleted. Such a member is
  * removed here with its claims: its deletion left it behind (a network it
- * was in before it recorded its networks), and its storage is gone.
+ * was in before it recorded its networks), and its storage is gone. Once
+ * the run is no longer `current` (checked before the directory is asked
+ * and again before removing), nothing is asked or removed and the answer
+ * is true all the same: the caller stops at its next check.
  */
 async function forgetIfDeleted(
   runtime: NetworkRuntime,
   calls: SliceCalls,
   repoId: string,
+  current: () => boolean,
 ): Promise<boolean> {
   const { registry, env, context, policy } = runtime;
-  if (!registry.member(repoId)) return true;
+  if (!registry.member(repoId) || !current()) return true;
   calls.count("d1.query", { db: "directory", op: "member_state" });
   const row = await env.DIRECTORY.prepare("SELECT state FROM repos WHERE id = ?")
     .bind(repoId)
     .first<{ state: string }>();
   if (row?.state !== "deleted") return false;
   const unclaimed = context.storage.transactionSync(() => {
+    if (!current()) return [];
     const left = registry.removeMember(repoId);
     registry.condemn(left, policy.retentionMs);
     return left;
