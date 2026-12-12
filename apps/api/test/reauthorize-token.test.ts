@@ -2,7 +2,7 @@
 // import, a file write): a token stops with any token it was minted from,
 // two steps back included (an agent's own token, the delegated token
 // exchanged for it, a git token minted from that).
-import { env } from "cloudflare:workers";
+import { env, waitUntil } from "cloudflare:workers";
 import { D1TokenStore } from "@fyrden/adapters-cloudflare/auth";
 import { createIdFactory, secureRandomBytes } from "@fyrden/domain";
 import { uniqueId } from "@fyrden/testing";
@@ -12,6 +12,7 @@ import { reauthorizeByToken } from "../src/git/push/reauthorize-token.js";
 import { api, json, user } from "./helpers/api.js";
 
 const store = new D1TokenStore(env.DIRECTORY, {
+  defer: waitUntil,
   clock: () => Date.now(),
   newId: createIdFactory(() => Date.now(), secureRandomBytes),
   randomBytes: secureRandomBytes,

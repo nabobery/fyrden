@@ -11,7 +11,7 @@ import {
   runInDurableObject,
   waitOnExecutionContext,
 } from "cloudflare:test";
-import { env } from "cloudflare:workers";
+import { env, waitUntil } from "cloudflare:workers";
 import { D1TokenStore } from "@fyrden/adapters-cloudflare/auth";
 import type { FeedEntry } from "@fyrden/domain";
 import { hashToken, secureRandomBytes } from "@fyrden/domain";
@@ -4886,6 +4886,7 @@ describe("a live socket's authority", () => {
   it("rests on the token it was minted from", async () => {
     const owner = await user();
     const store = new D1TokenStore(env.DIRECTORY, {
+      defer: waitUntil,
       clock: () => Date.now(),
       newId,
       randomBytes: secureRandomBytes,
@@ -4904,6 +4905,7 @@ describe("a live socket's authority", () => {
       scopes: [],
       ttlMs: 3_600_000,
       sourceId: source.id,
+      notAfter: source.expiresAt,
       audit,
     });
     const socket = await open(minted.token);

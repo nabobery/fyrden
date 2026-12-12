@@ -71,6 +71,9 @@ describe("signing in", () => {
       publicKey: { challenge: string; rp: { id: string }; user: { id: string } };
     }>();
     expect(options.publicKey.rp.id).toBe(new URL(ORIGIN).hostname);
+    const parallel = await (
+      await post("/auth/passkeys/registration-options", {}, { Cookie: cookie })
+    ).json<typeof options>();
     const added = await post(
       "/auth/passkeys/registration",
       {
@@ -81,6 +84,30 @@ describe("signing in", () => {
       { Cookie: cookie },
     );
     expect(added.status).toBe(201);
+    const second = await authenticator();
+    expect(
+      (
+        await post(
+          "/auth/passkeys/registration",
+          {
+            challenge_id: parallel.challenge_id,
+            credential: await second.register(parallel.publicKey, ORIGIN),
+          },
+          { Cookie: cookie },
+        )
+      ).status,
+    ).toBe(403);
+    expect((await post("/auth/passkeys/registration-options", {}, { Cookie: cookie })).status).toBe(
+      403,
+    );
+    expect(
+      (
+        await call(`/auth/passkeys/${key.credentialId}`, {
+          method: "DELETE",
+          headers: { Cookie: cookie, Origin: ORIGIN },
+        })
+      ).status,
+    ).toBe(403);
     // Signed out, the passkey alone signs in.
     const signIn = async (tweak?: Parameters<typeof key.signIn>[2], origin = ORIGIN) => {
       const opts = await (await post("/auth/passkeys/sign-in-options", {})).json<{
@@ -100,6 +127,9 @@ describe("signing in", () => {
     ).toMatchObject({
       user: { id: who.principalId },
     });
+    expect((await post("/auth/passkeys/registration-options", {}, { Cookie: fresh })).status).toBe(
+      200,
+    );
     // A signature changed after signing, or made by another key: refused.
     const other = (await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, [
       "sign",

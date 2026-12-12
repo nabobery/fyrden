@@ -90,6 +90,12 @@ export async function listTokensOf(
   };
 }
 
+export function mintSource(auth: OpContext["auth"]): string | null {
+  if (auth.type !== "ses") return auth.id;
+  if (auth.sourceId === undefined) throw issuerRefused();
+  return auth.sourceId;
+}
+
 export async function createUserTokenOperation(
   ctx: OpContext,
   input: Input<typeof createUserToken>,
@@ -107,8 +113,6 @@ export async function createUserTokenOperation(
       scopes,
       repoIds: ctx.auth.repoIds,
       ttlMs: input.expires_in_days * DAY_MS,
-      // Never past the token making it (a session is the user itself, signed in).
-      ...(ctx.auth.type !== "ses" && { notAfter: ctx.auth.expiresAt }),
       audit: {
         actorId: ctx.auth.principalId,
         ...(ctx.requestId !== undefined && { requestId: ctx.requestId }),
@@ -135,14 +139,19 @@ export async function createUserTokenOperation(
  */
 export async function mintAs(
   ctx: OpContext,
-  input: Omit<MintInput, "issuer">,
+  input: Omit<MintInput, "issuer" | "notAfter" | "sourceId">,
   disabled: () => OperationError,
 ): Promise<{ token: string; id: string; expiresAt: number }> {
   try {
-    return await tokenStore(ctx.env, { metrics: ctx.metrics }).mint({
-      ...input,
-      issuer: { principalId: ctx.auth.principalId, gen: ctx.auth.lifecycleGen },
-    });
+    const sourceId = mintSource(ctx.auth);
+    return await tokenStore(ctx.env, { defer: (p) => ctx.waitUntil(p), metrics: ctx.metrics }).mint(
+      {
+        ...input,
+        sourceId,
+        ...(sourceId !== null && { notAfter: ctx.auth.expiresAt }),
+        issuer: { principalId: ctx.auth.principalId, gen: ctx.auth.lifecycleGen },
+      },
+    );
   } catch (error) {
     if (error instanceof TokenExpiredError)
       throw new OperationError(401, "token_expired", "Your token expired.");
@@ -165,7 +174,6 @@ export async function createGitTokenOperation(
       : null;
   if (!scopes)
     throw new OperationError(403, "scope_exceeds_token", "Your token cannot read contents.");
-  // One step from a token its holder chose: a git token mints no other.
   if (ctx.auth.type === "git")
     throw new OperationError(403, "forbidden", "A git token cannot mint another token.");
   const delegated = ctx.auth.grantId !== null;
@@ -177,13 +185,10 @@ export async function createGitTokenOperation(
       scopes,
       repoIds: ctx.auth.repoIds,
       ttlMs: input.expires_in_minutes * 60_000,
-      ...(ctx.auth.type !== "ses" && { notAfter: ctx.auth.expiresAt }),
       // The grant and the agents acting stay: revoking the grant stops it.
       ...(delegated && {
         delegation: { grantId: ctx.auth.grantId as string, act: ctx.auth.act },
       }),
-      // So does revoking the token minting it (a session ends on its own).
-      ...(ctx.auth.type !== "ses" && { sourceId: ctx.auth.id }),
       audit: {
         actorId: delegated ? (ctx.auth.act[0] as string) : ctx.auth.principalId,
         ...(delegated && { act: ctx.auth.act }),
@@ -227,9 +232,12 @@ export async function revokeTokenOf(
     .first<{ revoked_at: number | null }>();
   if (!row) throw new OperationError(404, "token_not_found", `There is no token ${tokenId}.`);
   if (row.revoked_at === null)
-    await tokenStore(ctx.env, { metrics: ctx.metrics }).revoke(tokenId, {
-      actorId: ctx.auth.principalId,
-      ...(ctx.requestId !== undefined && { requestId: ctx.requestId }),
-    });
+    await tokenStore(ctx.env, { defer: (p) => ctx.waitUntil(p), metrics: ctx.metrics }).revoke(
+      tokenId,
+      {
+        actorId: ctx.auth.principalId,
+        ...(ctx.requestId !== undefined && { requestId: ctx.requestId }),
+      },
+    );
   return { id: tokenId, revoked: true };
 }

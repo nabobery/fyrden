@@ -191,7 +191,7 @@ export interface TokenStoreDeps {
   newId: IdFactory;
   randomBytes: RandomBytes;
   /** Defers best-effort writes past the response (ExecutionContext.waitUntil). */
-  defer?: (promise: Promise<unknown>) => void;
+  defer: (promise: Promise<unknown>) => void;
   cache?: TokenCache<TokenRecord>;
   /** Shared per isolate, like the cache. */
   ledger?: TouchLedger;
@@ -400,6 +400,7 @@ export class D1TokenStore {
            SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13
            WHERE EXISTS (SELECT 1 FROM principals p LEFT JOIN principals o ON o.id = p.owner_id
                WHERE p.id = ?4 AND p.disabled_at IS NULL AND o.disabled_at IS NULL)
+             AND (?13 IS NULL OR EXISTS (SELECT 1 FROM tokens WHERE id = ?13 AND revoked_at IS NULL AND expires_at >= ?7))
              AND (?14 IS NULL OR ${issuerHolds("?14", "?15")})`,
         )
         .bind(
@@ -456,7 +457,7 @@ export class D1TokenStore {
 
     if (mode === "read") {
       const cached = this.cache.get(hash);
-      if (cached)
+      if (cached && !cached.sourceId)
         return cached.expiresAt > now
           ? this.touch(hash, cached, now)
           : { ok: false, reason: "expired" };
@@ -564,8 +565,7 @@ export class D1TokenStore {
         )
         .bind(now, record.id, now - LAST_USED_INTERVAL_MS + 1)
         .run();
-      if (this.deps.defer) this.deps.defer(write);
-      else void write.catch(() => {});
+      this.deps.defer(write);
       return { ok: true, record: touched };
     }
     return { ok: true, record };

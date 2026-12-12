@@ -3,7 +3,7 @@
 // released handle or the user's id, it answers the same), and the
 // deletions' health.
 import { runInDurableObject } from "cloudflare:test";
-import { env, exports } from "cloudflare:workers";
+import { env, exports, waitUntil } from "cloudflare:workers";
 import { D1TokenStore } from "@fyrden/adapters-cloudflare/auth";
 import { createIdFactory, secureRandomBytes } from "@fyrden/domain";
 import { uniqueId } from "@fyrden/testing";
@@ -131,6 +131,7 @@ describe("DELETE /admin/users/{username}", () => {
       .run();
     // `other`'s request was checked before `admin` deleted them, and lands after.
     const checked = await new D1TokenStore(env.DIRECTORY, {
+      defer: waitUntil,
       clock: () => Date.now(),
       newId: createIdFactory(() => Date.now(), secureRandomBytes),
       randomBytes: secureRandomBytes,

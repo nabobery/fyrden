@@ -13,6 +13,7 @@ import { type OpContext, OperationError } from "../ops/execute.js";
 import { authorize, resolveRepo } from "../repos/directory.js";
 import { clock, newId } from "../services.js";
 import { issuerRefused } from "./lifecycle.js";
+import { mintSource } from "./tokens.js";
 
 /**
  * Delegation grants: a user lets an agent act for it (RFC 8693 token
@@ -219,9 +220,8 @@ export async function createGrantOperation(
       "repositories_exceed_parent",
       "The repositories exceed the parent grant's.",
     );
-  // Never longer (a signed-in session aside: it is the user itself), nor wider, than the token
-  // making it: a narrow token cannot hand out more than it holds.
-  if (auth.type !== "ses") expiresAt = Math.min(expiresAt, auth.expiresAt);
+  const sourceId = mintSource(auth);
+  if (sourceId !== null) expiresAt = Math.min(expiresAt, auth.expiresAt);
   if (expiresAt <= clock())
     throw new OperationError(409, "grant_inactive", "Your token or the parent grant has expired.");
   if (!within(input.scopes, auth.scopes))
@@ -251,9 +251,11 @@ export async function createGrantOperation(
     db
       .prepare(
         `INSERT INTO grants (id, grantor_id, agent_id, parent_id, root_id, depth, scopes, repo_ids,
-           expires_at, created_by, created_at)
-         SELECT ?1, ?2, ?3, ?4, coalesce(?5, ?1), ?6, ?7, ?8, ?9, ?10, ?11
-         WHERE (?4 IS NULL OR EXISTS (SELECT 1 FROM grants WHERE id = ?4 AND revoked_at IS NULL
+           expires_at, created_by, created_at, source_token_id)
+         SELECT ?1, ?2, ?3, ?4, coalesce(?5, ?1), ?6, ?7, ?8, ?9, ?10, ?11, ?13
+         WHERE (?13 IS NULL OR EXISTS (SELECT 1 FROM tokens WHERE id = ?13
+           AND revoked_at IS NULL AND expires_at >= ?9))
+           AND (?4 IS NULL OR EXISTS (SELECT 1 FROM grants WHERE id = ?4 AND revoked_at IS NULL
            AND expires_at > ?11)) AND ${issuerHolds("?10", "?12")}
            AND EXISTS (SELECT 1 FROM principals WHERE id = ?2 AND disabled_at IS NULL)
            AND ${agentEnabled("?3")}`,
@@ -271,6 +273,7 @@ export async function createGrantOperation(
         auth.principalId,
         now,
         auth.lifecycleGen,
+        sourceId,
       ),
     db
       .prepare(
@@ -301,7 +304,7 @@ export async function createGrantOperation(
     throw new OperationError(
       409,
       "grant_inactive",
-      `The grant ${input.parent} was revoked meanwhile.`,
+      "The parent grant or issuing credential is no longer active.",
     );
   return output(made);
 }

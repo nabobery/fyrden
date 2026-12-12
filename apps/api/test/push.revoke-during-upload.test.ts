@@ -4,7 +4,7 @@
 // (during upload or indexing) or one that lost its write scope aborts the push
 // with refs unchanged; a token that merely expired after the upload was
 // accepted does not.
-import { env } from "cloudflare:workers";
+import { env, waitUntil } from "cloudflare:workers";
 import { D1TokenStore } from "@fyrden/adapters-cloudflare/auth";
 import { createIdFactory, hashToken, secureRandomBytes } from "@fyrden/domain";
 import { oidToHex } from "@fyrden/git-core";
@@ -99,6 +99,7 @@ describe("push: re-authorization at the commit point", () => {
   it("aborts the push when the token two steps before its git token is revoked during indexing", async () => {
     const target = await pushTarget();
     const store = new D1TokenStore(env.DIRECTORY, {
+      defer: waitUntil,
       clock: () => Date.now(),
       newId: createIdFactory(() => Date.now(), secureRandomBytes),
       randomBytes: secureRandomBytes,

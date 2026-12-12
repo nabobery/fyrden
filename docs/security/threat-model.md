@@ -80,6 +80,21 @@ flowchart LR
 ### Denial of service
 ### Elevation of privilege
 
+A full-rights personal access token (PAT) can start a session and enroll the
+account's first passkey. Adding another passkey or removing any passkey
+requires signing in with a passkey. The registration write checks the limit
+again so only one first enrollment can succeed.
+
+A PAT session ends at the earlier of the normal session deadline and the
+PAT's expiry. Tokens, OAuth families and grants issued through it inherit
+that deadline. Revoking the PAT revokes its descendants, including sessions.
+A passkey session can issue credentials with their own lifetimes. Signing
+out ends the browser session without revoking credentials it issued.
+
+The directory migration ends existing sessions because they did not record
+the sign-in method. Deploy the updated API before resuming sign-in. Previously
+issued credentials without a recorded source retain their existing lifetimes.
+
 ## 3. Web Worker to API Worker
 
 ```mermaid

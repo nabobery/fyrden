@@ -6,7 +6,7 @@
 // result; a named repository the caller may read nothing of is not found.
 
 import { runInDurableObject } from "cloudflare:test";
-import { env } from "cloudflare:workers";
+import { env, waitUntil } from "cloudflare:workers";
 import { D1TokenStore } from "@fyrden/adapters-cloudflare/auth";
 import { createMetrics } from "@fyrden/adapters-cloudflare/obs";
 import { createIdFactory, secureRandomBytes } from "@fyrden/domain";
@@ -30,6 +30,7 @@ beforeAll(async () => {
 /** The operation context a request with `token` has, its credential verified on the primary. */
 async function contextOf(token: string, using: Env = env): Promise<OpContext> {
   const verified = await new D1TokenStore(env.DIRECTORY, {
+    defer: waitUntil,
     clock: Date.now,
     newId,
     randomBytes: secureRandomBytes,
