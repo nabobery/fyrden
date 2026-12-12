@@ -36,6 +36,15 @@ describe("upload-pack.cache-key", () => {
     expect(regeneratedPackKey({ ...input, extraTips: [] })).toBe(before);
   });
 
+  it("separates requests by the roots vouched for, from tips and from none", () => {
+    const c = [oidFromHex(hex("c"))];
+    const plain = regeneratedPackKey(input);
+    expect(regeneratedPackKey({ ...input, extraRoots: [] })).toBe(plain);
+    const rooted = regeneratedPackKey({ ...input, extraRoots: c });
+    expect(rooted).not.toBe(plain);
+    expect(rooted).not.toBe(regeneratedPackKey({ ...input, extraTips: c }));
+  });
+
   it("separates requests by the extra tips vouched for, whatever their order or repeats", () => {
     const plain = regeneratedPackKey(input);
     const c = regeneratedPackKey({ ...input, extraTips: [oidFromHex(hex("c"))] });
