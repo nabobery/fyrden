@@ -163,7 +163,7 @@ const MOUNTS: readonly Mount[] = [
   },
   {
     routes: ["GET /api/orgs/:org/exports/:export_id/archive/:path{.+}"],
-    handlers: 2,
+    handlers: 3,
     auth: "a bearer token of a user, and the organization's organization_exports:read permission (owners)",
     test: "org.exports.ops.test.ts",
   },
