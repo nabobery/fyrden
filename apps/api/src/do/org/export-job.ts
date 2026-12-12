@@ -4,6 +4,7 @@ import { FYRDEN_RELEASE } from "@fyrden/api-contract";
 import {
   ArchiveEntriesCheck,
   checkBundleRefs,
+  EXPORT_BOUNDS,
   EXPORT_FILE_LINE_KIND,
   EXPORT_FORMAT_MAJOR,
   EXPORT_FORMAT_MINOR,
@@ -397,7 +398,10 @@ export class OrgExports {
 
   /** Starts an export of the organization's repositories, as deployment `deploymentId` names itself. */
   start(input: { deploymentId: string; requestedBy: string | null }): StartExportAnswer {
-    if (typeof input.deploymentId !== "string" || input.deploymentId.length > 128)
+    if (
+      typeof input.deploymentId !== "string" ||
+      input.deploymentId.length > EXPORT_BOUNDS.deploymentId
+    )
       return { ok: false, code: "invalid_request" };
     if (this.host.orgId() === null) return { ok: false, code: "not_an_org" };
     const now = this.host.now();
