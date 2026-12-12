@@ -1327,15 +1327,19 @@ describe("an organization's export", () => {
       const setAlarm = state.storage.setAlarm;
       state.storage.setAlarm = () => Promise.reject(new Error("arming failed"));
       try {
-        await i.startExport({ deploymentId: "test-deployment", requestedBy: s.owner.principalId });
-        return null;
-      } catch (error) {
-        return (error as Error).message;
+        return await i.startExport({
+          deploymentId: "test-deployment",
+          requestedBy: s.owner.principalId,
+        });
       } finally {
         state.storage.setAlarm = setAlarm;
       }
     });
-    expect(failed).toBe("arming failed");
+    expect(failed).toEqual({
+      ok: false,
+      code: "arming_failed",
+      exportId: expect.stringMatching(/^[0-9A-Z]{26}$/),
+    });
   });
 
   it("runs no slice whose claim's alarm could not be armed, and fails the alarm so it runs again", async () => {

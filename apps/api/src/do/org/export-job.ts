@@ -192,6 +192,11 @@ export type StartExportAnswer =
   | { ok: false; code: "not_an_org" | "invalid_request" }
   | { ok: false; code: "export_running"; exportId: string };
 
+/** A start as the account answers it: an export inserted whose alarm could not be armed is `arming_failed`. */
+export type ArmedStartAnswer =
+  | StartExportAnswer
+  | { ok: false; code: "arming_failed"; exportId: string };
+
 /** What a published export recorded of its archive: as its manifest says. */
 export interface ExportSummary {
   readonly repos: number;

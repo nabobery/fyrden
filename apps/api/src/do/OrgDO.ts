@@ -64,9 +64,9 @@ import {
 } from "./org/ci-secrets.js";
 import {
   type ArchiveObjectAnswer,
+  type ArmedStartAnswer,
   type ExportStatus,
   OrgExports,
-  type StartExportAnswer,
 } from "./org/export-job.js";
 import {
   AccountQuotas,
@@ -460,15 +460,26 @@ export class OrgDO extends MigratingDO {
   /**
    * Starts an export of the organization's repositories; `deploymentId`
    * names this deployment in the archive. Answered once the alarm that runs
-   * it is armed; throws when arming failed (the export stays queued, run by
-   * the account's next alarm).
+   * it is armed; `arming_failed` when arming failed (the export stays
+   * queued, run by the account's next alarm). A start refused while another
+   * export runs is refused whether or not that export's alarm could be armed
+   * again.
    */
   async startExport(input: {
     deploymentId: string;
     requestedBy: string | null;
-  }): Promise<StartExportAnswer> {
+  }): Promise<ArmedStartAnswer> {
     const started = this.exports.start(input);
-    if (started.ok || started.code === "export_running") await this.#lastJobArming;
+    if (!started.ok && started.code !== "export_running") return started;
+    try {
+      await this.#lastJobArming;
+    } catch (error) {
+      createLogger({ op: "org.export", doClass: "OrgDO" }).warn("arming an export's alarm failed", {
+        exportId: started.exportId,
+        error,
+      });
+      if (started.ok) return { ok: false, code: "arming_failed", exportId: started.exportId };
+    }
     return started;
   }
 

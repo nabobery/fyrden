@@ -327,6 +327,11 @@ the one published logs `an export's archive file is gone or changed` at
 error level and answers 409 `archive_changed`. An export that stopped on an unexpected error
 logs `an export stopped on an unexpected error` (`op` `org.export`) with the
 error, and records only that it stopped so.
+A start whose alarm could not be armed logs `arming an export's alarm
+failed` (`op` `org.export`) with the export's id and the error; a new
+export's start then answers 500 (its idempotency key's outcome unknown,
+the export run by the account's next alarm), while a start refused because
+another export runs still answers 409 `export_running`.
 
 CI artifacts are in the `fyrden-ci` bucket too. Their `r2.class_a` `op`
 values are `artifact_create` (a multipart upload begun), `artifact_part` (a

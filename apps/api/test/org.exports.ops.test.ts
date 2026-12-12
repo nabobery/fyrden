@@ -120,6 +120,29 @@ describe("starting an organization's export", () => {
     expect(await runInDurableObject(s.stub, (_, state) => state.storage.getAlarm())).not.toBeNull();
   });
 
+  it("refuses a start while an export runs though arming the running export's alarm failed, and takes its key later", async () => {
+    const s = await seed();
+    const first = await started(s);
+    const key = crypto.randomUUID();
+    const restore = await runInDurableObject(s.stub, async (_, state) => {
+      await state.storage.deleteAlarm();
+      const setAlarm = state.storage.setAlarm;
+      state.storage.setAlarm = () => Promise.reject(new Error("arming failed"));
+      return () => {
+        state.storage.setAlarm = setAlarm;
+      };
+    });
+    const refused = await json<{ code: string }>(
+      post(`/orgs/${s.org.login}/exports`, s.owner.token, key),
+    );
+    await runInDurableObject(s.stub, () => restore());
+    expect(refused).toMatchObject({ status: 409, body: { code: "export_running" } });
+    await drive(s.stub, first.id);
+    const taken = await json<Started>(post(`/orgs/${s.org.login}/exports`, s.owner.token, key));
+    expect(taken.status).toBe(202);
+    expect(taken.body.id).not.toBe(first.id);
+  });
+
   it("takes a start refused while another export ran when it is sent again with its key", async () => {
     const s = await seed();
     const first = await started(s);
