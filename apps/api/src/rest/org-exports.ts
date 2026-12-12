@@ -58,11 +58,6 @@ function withoutDateConditions(request: Request) {
   return { method: request.method, headers };
 }
 
-/**
- * `GET /api/orgs/{org}/exports/{export_id}/archive/{path}`: one file of a
- * published export's archive, streamed from the assets bucket, at a path
- * the archive names. Owners only (`organization_exports:read`), as users.
- */
 async function downloadArchiveFile(c: AppContext): Promise<Response> {
   const ctx = opContext(c);
   if (!(await c.env.RATE_LIMIT_READ.limit({ key: rateLimitKey(ctx.auth) })).success)

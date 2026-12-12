@@ -488,7 +488,6 @@ export class OrgDO extends MigratingDO {
     return this.exports.status(exportId, page);
   }
 
-  /** The object of a published export's archive at `path`, or why there is none. */
   exportArchiveObject(exportId: string, path: string): ArchiveObjectAnswer {
     return this.exports.archiveObject(exportId, path);
   }
