@@ -217,6 +217,9 @@ export class RepoEvents {
    */
   onHeadMoved: (head: string, actor: RefActor) => void = () => {};
 
+  /** Why an export's fence refuses a ref change now, if it does (read in the commit's transaction). */
+  exportFence: () => string | undefined = () => undefined;
+
   /**
    * Text values already encoded and hashed in the change being made (equal
    * text in its events, such as an issue's body in each of its label
@@ -515,6 +518,17 @@ export class RepoEvents {
     return this.#meta() !== undefined;
   }
 
+  /**
+   * Whether the repository still belongs to `ownerId` with no name newer
+   * than `nameGen`, the directory's as a caller read it: a transfer since
+   * (each adds a name generation, so one away and back is seen) or a
+   * rename since makes it false.
+   */
+  ownedAsRead(ownerId: string, nameGen: number): boolean {
+    const meta = this.#meta();
+    return meta !== undefined && meta.owner_id === ownerId && meta.name_gen <= nameGen;
+  }
+
   /** Whether the deletion froze the repository (its tombstone was emitted). */
   isDeleted(): boolean {
     return (this.#meta()?.deleting_at ?? null) !== null;
@@ -702,6 +716,8 @@ export class RepoEvents {
     const current = this.#meta();
     this.#assertWritable(current);
     if (!current) return;
+    const fenced = this.exportFence();
+    if (fenced) throw new Error(fenced);
     if (!this.#epochChecked)
       throw new Error("the repository's epoch must be checked before it commits");
     const refUpdates = context.request.refUpdates.filter(
@@ -736,6 +752,17 @@ export class RepoEvents {
       refs: refUpdates.length,
     });
     this.onPushed(refUpdates, actor, updated.source_seq);
+  }
+
+  /** Whether `update` would change the settings, HEAD or the recorded name. */
+  changes(update: Omit<RepoUpdate, "actor">): boolean {
+    if (update.head !== undefined && update.head !== this.git.refStore.head()) return true;
+    const meta = this.#meta();
+    if (!meta) return false;
+    return (
+      (update.name !== undefined && update.name.gen > meta.name_gen) ||
+      (update.description !== undefined && update.description !== meta.description)
+    );
   }
 
   /**

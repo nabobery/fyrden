@@ -9,6 +9,7 @@ import {
   updateDirectorySettings,
 } from "./directory.js";
 import { repoOutput, starCounts, visibleParents } from "./output.js";
+import { repoExporting } from "./pulls.js";
 
 const branchNotFound = (branch: string) =>
   new OperationError(422, "branch_not_found", `The repository has no branch ${branch}.`);
@@ -20,13 +21,21 @@ const transferring = () =>
     "The repository is being transferred; its settings change once it lands.",
   );
 
+/** Hooks into an update, before each of its writes. For tests. */
+export const updateHooks: {
+  beforeWrite?: (write: "rename" | "repository" | "settings") => Promise<void>;
+} = {};
+
 /**
  * The `repos.update` operation. A rename goes to the directory first (it
  * owns names and refuses a taken one); then the repository object records
- * the directory's name with the other settings and emits one snapshot.
- * Every update hands the object the directory's current name, so one that
- * missed a rename (a failure in between) catches up on the next update;
- * the old name redirects, so a retry still finds the repository.
+ * the directory's name with the other settings and emits one snapshot;
+ * then the directory takes the template flag and expiry. Every update hands
+ * the object the directory's current name, so one that missed a rename (a
+ * failure in between) catches up on the next update; the old name
+ * redirects, so a retry still finds the repository. While an export holds
+ * the repository, each write is refused (409 `repo_exporting`) with nothing
+ * changed by it; see `repos/exports.ts`.
  */
 export async function updateRepoOperation(
   ctx: OpContext,
@@ -54,6 +63,7 @@ export async function updateRepoOperation(
       metrics.count("do.request", { class: "RepoDO", method: "hasBranch" });
       if (!(await stub.hasBranch(input.default_branch))) throw branchNotFound(input.default_branch);
     }
+    await updateHooks.beforeWrite?.("rename");
     const renamed = await renameRepo(env, entry, input.name, {
       actorId: auth.principalId,
       act: auth.act,
@@ -68,6 +78,7 @@ export async function updateRepoOperation(
         `You already have a repository named ${input.name}.`,
       );
     if (renamed === "transferring") throw transferring();
+    if (renamed === "exporting") throw repoExporting();
     if (!renamed)
       throw new OperationError(
         404,
@@ -76,6 +87,7 @@ export async function updateRepoOperation(
       );
     name = renamed;
   }
+  await updateHooks.beforeWrite?.("repository");
   metrics.count("do.request", { class: "RepoDO", method: "updateSettings" });
   const result = await stub.updateSettings({
     name,
@@ -91,6 +103,7 @@ export async function updateRepoOperation(
     },
   });
   if (!result.ok && result.code === "repo_transferring") throw transferring();
+  if (!result.ok && result.code === "repo_exporting") throw repoExporting();
   if (!result.ok && (result.code === "repo_deleted" || result.code === "access_lost"))
     throw new OperationError(
       404,
@@ -104,6 +117,7 @@ export async function updateRepoOperation(
     expiresAt: entry.expiresAt,
   };
   if (input.is_template !== undefined || expiresAt !== undefined) {
+    await updateHooks.beforeWrite?.("settings");
     const updated = await updateDirectorySettings(
       env,
       { ...entry, name: name.value },
@@ -114,6 +128,7 @@ export async function updateRepoOperation(
       { actorId: auth.principalId, act: auth.act, requestId: ctx.requestId, metrics },
     );
     if (updated === "transferring") throw transferring();
+    if (updated === "exporting") throw repoExporting();
     if (updated === undefined)
       throw new OperationError(
         404,

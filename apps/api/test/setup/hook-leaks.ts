@@ -8,6 +8,7 @@ import { orgHooks } from "../../src/accounts/orgs.js";
 import { passkeyHooks } from "../../src/auth/login.js";
 import { ciScopeHooks } from "../../src/ci/secrets-ops.js";
 import { accountHooks } from "../../src/do/OrgDO.js";
+import { orgExportHooks } from "../../src/do/org/export-job.js";
 import { epochHooks } from "../../src/do/repo/epoch.js";
 import { logPageHooks } from "../../src/do/run/log-pages.js";
 import { viewerHooks } from "../../src/do/run/viewers.js";
@@ -25,8 +26,10 @@ import { handshakeHooks } from "../../src/read-model/restore-token.js";
 import { actionsAccessHooks } from "../../src/repos/actions-access.js";
 import { deletionHooks } from "../../src/repos/deletion.js";
 import { publishHooks } from "../../src/repos/directory.js";
+import { exportHooks } from "../../src/repos/exports.js";
 import { dispatchHooks as runDispatchHooks } from "../../src/repos/runs.js";
 import { transferHooks } from "../../src/repos/transfer.js";
+import { updateHooks } from "../../src/repos/update.js";
 import { dispatchHooks as runnerDispatchHooks } from "../../src/runner/dispatch.js";
 
 /** Every object of test hooks a module of `src` exports, by its path under `src`. */
@@ -38,6 +41,7 @@ export const MODULE_HOOKS: Readonly<Record<string, Readonly<Record<string, objec
   "auth/login.ts": { passkeyHooks },
   "ci/secrets-ops.ts": { ciScopeHooks },
   "do/OrgDO.ts": { accountHooks },
+  "do/org/export-job.ts": { orgExportHooks },
   "do/UserDO.ts": { feedHooks },
   "do/repo/epoch.ts": { epochHooks },
   "do/run/log-pages.ts": { logPageHooks },
@@ -55,8 +59,10 @@ export const MODULE_HOOKS: Readonly<Record<string, Readonly<Record<string, objec
   "repos/actions-access.ts": { actionsAccessHooks },
   "repos/deletion.ts": { deletionHooks },
   "repos/directory.ts": { publishHooks },
+  "repos/exports.ts": { exportHooks },
   "repos/runs.ts": { dispatchHooks: runDispatchHooks },
   "repos/transfer.ts": { transferHooks },
+  "repos/update.ts": { updateHooks },
   "runner/dispatch.ts": { dispatchHooks: runnerDispatchHooks },
 };
 

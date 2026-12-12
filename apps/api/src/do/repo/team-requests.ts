@@ -80,6 +80,8 @@ export interface TeamRequestsDeps {
   readonly events: RepoEvents;
   readonly feed: RepoFeed;
   readonly pulls: RepoPulls;
+  /** Whether a settlement may be written now: no export's fence stands, and an event may be emitted. */
+  readonly writable: () => boolean;
   /** Queues the job that settles requests no longer standing (see `settleSlice`). */
   readonly schedule: () => void;
   /** In the transaction of a request's end: pull request `number` has room it did not have. */
@@ -293,7 +295,7 @@ export class RepoTeamRequests {
    */
   settleSlice(): boolean {
     const gen = this.liveGen();
-    if (gen === null || !this.deps.events.canEmit()) return false;
+    if (gen === null || !this.deps.writable()) return false;
     const stale = this.#rows(
       "SELECT * FROM review_team_requests WHERE owner_gen <> ? ORDER BY request_id LIMIT 50",
       gen,
@@ -434,7 +436,7 @@ export class RepoTeamRequests {
       this.observe(row.account_id, answer.epochGen);
       return true;
     }
-    if (!this.deps.events.canEmit()) throw new Error("the repository takes no changes now");
+    if (!this.deps.writable()) throw new Error("the repository takes no changes now");
     const present = new Set(answer.present);
     const gone = batch.filter((r) => !present.has(r.team.id));
     this.deps.git.context.storage.transactionSync(() => {

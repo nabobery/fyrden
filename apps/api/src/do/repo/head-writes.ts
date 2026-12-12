@@ -108,7 +108,11 @@ export class HeadBranchWrites {
   async applySuggestions(
     input: ApplySuggestionsInput,
     actor: RefActor,
-  ): Promise<Browsed<FileWriteResult & { readonly paths: readonly string[] }>> {
+  ): Promise<
+    Browsed<
+      FileWriteResult & { readonly paths: readonly string[]; readonly threadsResolved: boolean }
+    >
+  > {
     const { git, pulls, reviewComments, authority } = this.deps;
     await this.deps.checkEpoch();
     const ceilings = await authority.rolesPulled(actor.principal, actor.grantId ?? null);
@@ -198,13 +202,20 @@ export class HeadBranchWrites {
       },
     );
     if (!written.ok) return written;
-    // Committed there: the threads resolved here after, while the comments are unchanged.
-    if (pull.headRepoId)
+    // Committed there: the threads resolved here after, while the comments are unchanged and no
+    // export's fence stands (the commit stays either way).
+    const threadsResolved =
+      !pull.headRepoId ||
       git.context.storage.transactionSync(() => {
-        if (unchanged()) resolveThreads();
+        if (!unchanged() || this.deps.writeRefusal()) return false;
+        resolveThreads();
+        return true;
       });
     this.deps.committed();
-    return { ok: true, value: { ...written.value, paths: changes.value.map((c) => c.path) } };
+    return {
+      ok: true,
+      value: { ...written.value, paths: changes.value.map((c) => c.path), threadsResolved },
+    };
   }
 
   /**

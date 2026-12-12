@@ -20,7 +20,8 @@ export interface WantedObjects {
  * their targets. Extra commits are tips no ref names, which a caller
  * vouches for (never advertised): they count as commit tips, so they and
  * their history are acceptable wants; one without a verified commit row
- * is ignored.
+ * is ignored. Extra roots are objects of any type a caller vouches for:
+ * they count as tips, as though a ref named them.
  */
 export class RefTips {
   /** What the refs name. */
@@ -36,8 +37,11 @@ export class RefTips {
     graph: CommitGraph,
     reader: PeelReader,
     extraCommits: readonly Oid[] = [],
+    extraRoots: readonly Oid[] = [],
   ) {
-    const byHex = new Map([...refs.refs.values()].map((oid) => [oidToHex(oid), oid]));
+    const byHex = new Map(
+      [...refs.refs.values(), ...extraRoots].map((oid) => [oidToHex(oid), oid]),
+    );
     this.oids = [...byHex.values()];
     this.#extra = extraCommits.filter((oid) => {
       const hex = oidToHex(oid);

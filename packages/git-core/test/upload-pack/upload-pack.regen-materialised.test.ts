@@ -1,8 +1,11 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { packBuilderPeakBytes } from "../../src/pack-write/pack-builder.js";
 import type { FetchArgs } from "../../src/protocol/v2-command.js";
-import { planFetch } from "../../src/upload-pack/fetch.js";
+import { RegenerationTooLargeError } from "../../src/upload-pack/errors.js";
+import { fetchPlanMemoryBytes, planFetch } from "../../src/upload-pack/fetch.js";
 import type { FetchResponsePart } from "../../src/upload-pack/response.js";
 import { materialisedKeys } from "../../testing/ext-transport/upload-pack-repo.js";
+import { parseBytes } from "../pack/parse-helpers.js";
 import {
   commit,
   fetchArgs,
@@ -48,6 +51,65 @@ async function repoWithHistory() {
 }
 
 describe("upload-pack.regen-materialised", () => {
+  it("refuses a pack to regenerate past its bound before writing it, and serves one within it", async () => {
+    const { source, second, tip } = await repoWithHistory();
+    const dir = await serve(scratch, source);
+    const loaded = await openUploadPackRepo(dir);
+    const args = fetchArgs({ wants: [hexOid(tip)], haves: [hexOid(second)] });
+    const before = (await materialisedKeys(dir)).length;
+    const bound = fetchPlanMemoryBytes();
+    await expect(
+      planFetch(loaded.repository, args, { framing: "transport", regenerationPeakBytes: bound }),
+    ).rejects.toBeInstanceOf(RegenerationTooLargeError);
+    expect(await materialisedKeys(dir)).toHaveLength(before);
+    const plan = await planFetch(loaded.repository, args, {
+      framing: "transport",
+      regenerationPeakBytes: 2 * bound,
+    });
+    expect(plan.pack?.kind).toBe("regenerated");
+  });
+
+  it("bounds a regenerated pack with the REF_DELTAs its builder lists, refusing one at the bound without them", async () => {
+    const source = await sourceRepo(scratch);
+    const lines = (changed: number) =>
+      Array.from({ length: 400 }, (_, i) => `line ${i}${i === changed ? " changed" : ""}\n`).join(
+        "",
+      );
+    await commit(source, { "a.txt": lines(-1) }, "one");
+    const tip = await commit(source, { "a.txt": lines(200) }, "two");
+    await source.git(["repack", "-adq"]);
+    // Without OFS_DELTA, every delta the pack keeps is written as a REF_DELTA.
+    const args = fetchArgs({ wants: [hexOid(tip)], ofsDelta: false });
+    const unbounded = await planAndRender(
+      await openUploadPackRepo(await serve(scratch, source)),
+      args,
+    );
+    const objectCount = unbounded.plan.pack?.objectCount as number;
+    const { pack } = await parseBytes(parseFetchResponse(unbounded.bytes).pack as Uint8Array);
+    let refDeltas = 0;
+    try {
+      for (let i = 0; i < pack.entries.count; i++)
+        if (pack.entries.kind(i) === "ref-delta") refDeltas++;
+    } finally {
+      pack.release();
+    }
+    expect(refDeltas).toBeGreaterThan(0);
+
+    const loaded = await openUploadPackRepo(await serve(scratch, source));
+    const plan = fetchPlanMemoryBytes();
+    await expect(
+      planFetch(loaded.repository, args, {
+        framing: "transport",
+        regenerationPeakBytes: packBuilderPeakBytes(objectCount, 0) + plan,
+      }),
+    ).rejects.toBeInstanceOf(RegenerationTooLargeError);
+    const bounded = await planFetch(loaded.repository, args, {
+      framing: "transport",
+      regenerationPeakBytes: packBuilderPeakBytes(objectCount, objectCount) + plan,
+    });
+    expect(bounded.pack?.kind).toBe("regenerated");
+  });
+
   it.each(["transport", "stored"] as const)(
     "a regenerated pack is materialised before the plan returns (%s framing)",
     async (framing) => {

@@ -1,5 +1,6 @@
 import type { completeUpload, createUpload, getUpload, Input, Output } from "@fyrden/api-contract";
 import { PERMISSIONS, type RepoPermission } from "@fyrden/domain";
+import { REPO_EXPORTING } from "../../do/repo/export-holds.js";
 import { type OpContext, OperationError } from "../../ops/execute.js";
 import { authorize, type RepoEntry, resolveRepo } from "../../repos/directory.js";
 import { reserveUpload } from "../push/quota.js";
@@ -175,8 +176,16 @@ export async function completeUploadSession(
     const response = await stub.finalizePush(input.upload_id, decision, {
       requestId: ctx.requestId,
       repoId: repo.id,
+      resumable: true,
     });
     report = readPushReport(response);
+    // Refused only by an export's fence: the session stays indexed for the same request again.
+    if (
+      !report.ok &&
+      report.refs.length > 0 &&
+      report.refs.every((r) => r.reason === REPO_EXPORTING)
+    )
+      throw new OperationError(409, "repo_exporting", REPO_EXPORTING);
   } else if (progress.state === "done") {
     report = readPushReport(progress.response);
   }

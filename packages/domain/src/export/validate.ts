@@ -90,7 +90,8 @@ export function validationKeysOf(entry: ExportRepoEntry): number {
     entry.assets.count + // asset ids
     EXPORT_BOUNDS.releaseAssets + // one release's asset names
     1 + // the last key, for order
-    2 * objects;
+    2 * objects +
+    n("pulls"); // current heads, listed twice in the result
   return Math.min(keys, Number.MAX_SAFE_INTEGER);
 }
 
@@ -102,6 +103,12 @@ export interface RequiredObjects {
   readonly historical: readonly string[];
   /** What `missing-objects.jsonl` lists. */
   readonly missing: readonly string[];
+  /**
+   * Each pull request's current head (`headSha`), also in `mustHave`: the
+   * objects the bundle must hold as commits, since each becomes a ref the
+   * import rebuilds. Other required objects may be of any type.
+   */
+  readonly currentHeads: readonly string[];
 }
 
 export type RepoValidation =
@@ -147,6 +154,7 @@ export class RepoArchiveValidator {
   #assets = 0;
   #assetBytes = 0n;
   readonly #present = new Set<string>();
+  readonly #currentHeads = new Set<string>();
   readonly #historical = new Set<string>();
   readonly #missing: string[] = [];
   #peak = 0;
@@ -229,6 +237,7 @@ export class RepoArchiveValidator {
       this.#assetIds.size +
       this.#releaseAssetNames.size +
       this.#present.size +
+      this.#currentHeads.size +
       this.#historical.size +
       this.#missing.length +
       (this.#lastKey === undefined ? 0 : 1);
@@ -342,7 +351,7 @@ export class RepoArchiveValidator {
           this.#pendingCutoffCount++;
         }
         this.#present.add(r.baseSha);
-        this.#present.add(r.headSha);
+        this.#currentHeads.add(r.headSha);
         if (r.mergeCommitSha !== null) this.#historical.add(r.mergeCommitSha);
         return;
       }
@@ -527,15 +536,19 @@ export class RepoArchiveValidator {
     if (this.#assetBytes !== BigInt(this.#entry.assets.bytes))
       this.#report("inconsistent", `${this.#assetBytes} asset bytes`, ["assets", "bytes"]);
     if (this.#errors.length > 0) return { ok: false, errors: [...this.#errors] };
-    const mustHave = [...this.#present].sort();
+    const mustHave = [...this.#present];
+    for (const oid of this.#currentHeads) if (!this.#present.has(oid)) mustHave.push(oid);
+    mustHave.sort();
     const historical: string[] = [];
-    for (const oid of this.#historical) if (!this.#present.has(oid)) historical.push(oid);
+    for (const oid of this.#historical)
+      if (!this.#present.has(oid) && !this.#currentHeads.has(oid)) historical.push(oid);
     historical.sort();
     const missing = [...this.#missing];
+    const currentHeads = [...this.#currentHeads].sort();
     // The result is built while the state is still held, with no other copy: both count at the peak.
-    this.#measure(mustHave.length + historical.length + missing.length);
+    this.#measure(mustHave.length + historical.length + missing.length + currentHeads.length);
     if (this.#errors.length > 0) return { ok: false, errors: [...this.#errors] };
-    return { ok: true, value: { mustHave, historical, missing } };
+    return { ok: true, value: { mustHave, historical, missing, currentHeads } };
   }
 }
 

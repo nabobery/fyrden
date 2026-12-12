@@ -417,6 +417,34 @@ describe("server-side import", () => {
     expect(again.status).toBe(409);
     expect(again.json.code).toBe("repo_not_empty");
   });
+
+  it("waits to commit while an export's fence stands, then commits", async () => {
+    const target = await pushTarget();
+    await useNetwork(target, replay(cx.source.exchanges, []));
+    expect((await call(target, "POST", { url: SOURCE })).status).toBe(201);
+    // An export admitted as the import began, before its job was queued.
+    await inRepo(target.repo.stub, ({ git }) => {
+      const now = git.context.now();
+      git.context.storage.sql.exec(
+        `INSERT INTO export_holds (export_id, fenced_until, assets_until, created_at)
+         VALUES ('fenced', ?, ?, ?)`,
+        now + 60 * 60_000,
+        now + 60 * 60_000,
+        now,
+      );
+    });
+    let now = Date.now();
+    for (let i = 0; i < 12; i++) {
+      await runDurableObjectAlarm(target.repo.stub);
+      now += 2_000;
+      vi.setSystemTime(now);
+    }
+    expect(await target.repo.stub.importRecord()).toMatchObject({ state: "committing" });
+    expect((await repoState(target)).refs).toEqual({});
+    await target.repo.stub.releaseExport({ exportId: "fenced", directoryToken: null });
+    expect(await untilImported(target)).toMatchObject({ state: "committed" });
+    expect((await repoState(target)).refs).toEqual(cx.source.refs);
+  });
 });
 
 /** A clock the test moves by hand: each timer due on the way runs as it passes. */

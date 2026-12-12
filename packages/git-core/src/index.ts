@@ -50,6 +50,11 @@ export {
   writeBundle,
 } from "./bundle/bundle.js";
 export {
+  type CommitTipFinding,
+  checkCommitTips,
+  MAX_COMMIT_TIP_FINDINGS,
+} from "./bundle/commit-tips.js";
+export {
   DEFAULT_FETCH_CLIENT_LIMITS,
   FetchClientError,
   type FetchClientErrorCode,
@@ -296,6 +301,7 @@ export {
   type PackBuilderOptions,
   type PackBuilderResumeOptions,
   type PackSink,
+  packBuilderPeakBytes,
 } from "./pack-write/pack-builder.js";
 export {
   DEFAULT_FRAMED_OUTPUT_BYTES,
@@ -536,7 +542,11 @@ export {
   type RegeneratedKeyInput,
   regeneratedPackKey,
 } from "./upload-pack/cache-key.js";
-export { UploadPackError, type UploadPackErrorCode } from "./upload-pack/errors.js";
+export {
+  RegenerationTooLargeError,
+  UploadPackError,
+  type UploadPackErrorCode,
+} from "./upload-pack/errors.js";
 export {
   DEFAULT_FETCH_PLAN_LIMITS,
   type FetchPlan,

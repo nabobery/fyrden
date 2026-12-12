@@ -277,6 +277,15 @@ CREATE TABLE email_unsubscribes (
   PRIMARY KEY (email_id, scope)
 ) STRICT, WITHOUT ROWID;
 
+-- table export_cutoffs
+CREATE TABLE export_cutoffs (
+  export_id TEXT NOT NULL,
+  repo_id TEXT NOT NULL,
+  kept INTEGER NOT NULL CHECK (kept IN (0, 1)),
+  decided_at INTEGER NOT NULL,
+  PRIMARY KEY (export_id, repo_id)
+) STRICT;
+
 -- table grants
 CREATE TABLE grants (
   id TEXT PRIMARY KEY,
@@ -777,7 +786,7 @@ CREATE TABLE repos (
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
 , name_gen INTEGER NOT NULL DEFAULT 0, parent_id TEXT, is_template INTEGER NOT NULL DEFAULT 0 CHECK (is_template IN (0, 1)), generating_since INTEGER, created_by TEXT, actions_access TEXT NOT NULL DEFAULT 'none'
-  CHECK (actions_access IN ('none', 'user', 'organization'))) STRICT;
+  CHECK (actions_access IN ('none', 'user', 'organization')), export_id TEXT, export_token TEXT, export_fenced_until INTEGER) STRICT;
 
 -- table revocation_targets
 CREATE TABLE revocation_targets (

@@ -1,7 +1,7 @@
 import { WalkLimitError } from "../graph/errors.js";
 import { OidTable } from "../graph/oid-table.js";
 import { type Oid, oidToHex } from "../object/oid.js";
-import { DEFAULT_PACK_CHUNK_BYTES } from "../pack-write/pack-builder.js";
+import { DEFAULT_PACK_CHUNK_BYTES, packBuilderPeakBytes } from "../pack-write/pack-builder.js";
 import type { BlockCache } from "../ports/block-cache.js";
 import type { CommitGraph } from "../ports/commit-graph.js";
 import type { HasherFactory } from "../ports/hasher.js";
@@ -18,7 +18,7 @@ import type { RepoView } from "../reader/view.js";
 import { regeneratedPackKey } from "./cache-key.js";
 import { selectCommits } from "./commits.js";
 import { resolveDeepenNot } from "./deepen-not.js";
-import { UploadPackError } from "./errors.js";
+import { RegenerationTooLargeError, UploadPackError } from "./errors.js";
 import { framingSink, type MaterialisedPackStore, materialise } from "./materialise.js";
 import { commonCommits, readyToSend } from "./negotiate.js";
 import { selectObjects } from "./objects.js";
@@ -46,6 +46,12 @@ export interface UploadPackRepository {
    * rows count. The caller decides who may have them.
    */
   readonly extraTips?: readonly Oid[];
+  /**
+   * Objects of any type a want may also name, with what they reach, though
+   * no ref names them (a published release's tag object after its ref
+   * moved): never advertised; the caller vouches for them.
+   */
+  readonly extraRoots?: readonly Oid[];
   /** Read with the verified view only. */
   readonly commitGraph: CommitGraph;
   readonly view: RepoView;
@@ -116,6 +122,14 @@ export interface FetchPlanOptions {
   readonly limits?: Partial<FetchPlanLimits>;
   /** Read counts for this request's metrics; added to. */
   readonly stats?: ReadStats;
+  /**
+   * The most a pack this plan regenerates may hold while it is built
+   * (`packBuilderPeakBytes` of its objects and the plan's own share); past
+   * it the plan throws `RegenerationTooLargeError` before writing. A
+   * regenerated pack found again by key, or one sent as it is stored, is
+   * not bounded. Unset: no bound but the memory budget's.
+   */
+  readonly regenerationPeakBytes?: number;
 }
 
 export interface FetchPlan {
@@ -160,7 +174,7 @@ export async function planFetch(
     stats: options.stats ?? createReadStats(),
   });
   try {
-    const tips = new RefTips(repo.refs, graph, reader, repo.extraTips);
+    const tips = new RefTips(repo.refs, graph, reader, repo.extraTips, repo.extraRoots);
     const wanted = await validateWants(args.wants, tips, graph, reader, limits.wantWalkCommits);
     const common = await commonCommits(graph, args.haves);
     const parts: FetchResponsePart[] = [];
@@ -193,7 +207,15 @@ export async function planFetch(
     parts.push({ kind: "bytes", bytes: packfileHeader() });
     const payloadBytes = options.payloadBytes ?? SIDEBAND_64K_MAX_PAYLOAD;
     const framed = options.framing === "stored" ? payloadBytes : undefined;
-    const context: PackContext = { repo, args, limits, reader, stats: options.stats, framed };
+    const context: PackContext = {
+      repo,
+      args,
+      limits,
+      reader,
+      stats: options.stats,
+      framed,
+      regenerationPeakBytes: options.regenerationPeakBytes,
+    };
 
     const verbatim =
       common.length === 0 && !shallow.active
@@ -215,6 +237,7 @@ interface PackContext {
   readonly stats: ReadStats | undefined;
   /** Payload size of stored framed copies, or undefined for transport framing. */
   readonly framed: number | undefined;
+  readonly regenerationPeakBytes: number | undefined;
 }
 
 export interface PlannedPack {
@@ -247,11 +270,18 @@ async function regenerate(
     includeTag: args.includeTag,
     framedPayload: framed,
     ...(repo.extraTips ? { extraTips: repo.extraTips } : {}),
+    ...(repo.extraRoots ? { extraRoots: repo.extraRoots } : {}),
   });
   const found = await repo.materialised.find(key);
   if (found) return packPart(found.packId, found.bytes, framed, { cached: true });
 
   const { objects, held } = await selectAll(context, await wanted(), common, shallow);
+  if (context.regenerationPeakBytes !== undefined) {
+    // Which objects go out as REF_DELTAs is known only once copies are chosen: count each one.
+    const needed = packBuilderPeakBytes(objects.size, objects.size) + fetchPlanMemoryBytes(limits);
+    if (needed > context.regenerationPeakBytes)
+      throw new RegenerationTooLargeError(needed, context.regenerationPeakBytes);
+  }
   const tables = await reserveTables(repo.memory, objects.byteLength);
   try {
     let objectCount = 0;
