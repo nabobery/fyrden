@@ -198,7 +198,7 @@ describe("fyrden deploy", () => {
   });
 
   it.each(["a".repeat(31), `${"é".repeat(15)}a`])(
-    "refuses a short bootstrap preset before contacting the provider (case %#)",
+    "refuses a short bootstrap preset before running wrangler (case %#)",
     async (presetBootstrapSecret) => {
       const fake = fakeWrangler();
       const { d, lines } = deps(fake.runner, { presetBootstrapSecret });
