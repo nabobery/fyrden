@@ -745,6 +745,14 @@ CREATE TABLE repo_redirects (
   PRIMARY KEY (owner_id, name)
 ) STRICT;
 
+-- table repo_settings_writes
+CREATE TABLE repo_settings_writes (
+  repo_id TEXT NOT NULL REFERENCES repos (id),
+  expires_at INTEGER NOT NULL,
+  token TEXT NOT NULL,
+  PRIMARY KEY (repo_id, expires_at, token)
+) STRICT;
+
 -- table repo_transfers
 CREATE TABLE repo_transfers (
   repo_id TEXT PRIMARY KEY REFERENCES repos (id),

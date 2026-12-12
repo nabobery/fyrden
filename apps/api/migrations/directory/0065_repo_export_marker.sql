@@ -8,3 +8,10 @@
 ALTER TABLE repos ADD COLUMN export_id TEXT;
 ALTER TABLE repos ADD COLUMN export_token TEXT;
 ALTER TABLE repos ADD COLUMN export_fenced_until INTEGER;
+
+CREATE TABLE repo_settings_writes (
+  repo_id TEXT NOT NULL REFERENCES repos (id),
+  expires_at INTEGER NOT NULL,
+  token TEXT NOT NULL,
+  PRIMARY KEY (repo_id, expires_at, token)
+) STRICT;

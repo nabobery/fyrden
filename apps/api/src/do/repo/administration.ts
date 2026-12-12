@@ -65,7 +65,7 @@ export class RepoAdministration {
     defaultBranch?: string;
     actor: RefActor | null;
   }): Promise<
-    | { ok: true; details: RepoDetails }
+    | { ok: true; details: RepoDetails; changed: boolean }
     | {
         ok: false;
         code:
@@ -101,17 +101,13 @@ export class RepoAdministration {
     }
     const head =
       input.defaultBranch === undefined ? undefined : `refs/heads/${input.defaultBranch}`;
-    // The export captures the repository as it is: only an update that changes nothing (the
-    // export's begin recorded the directory's name already) goes on.
-    if (
-      fenced &&
-      events.changes({
-        ...(input.name && { name: input.name }),
-        ...(input.description !== undefined && { description: input.description }),
-        ...(head !== undefined && { head }),
-      })
-    )
-      return { ok: false as const, code: "repo_exporting" as const };
+    const update = {
+      ...(input.name && { name: input.name }),
+      ...(input.description !== undefined && { description: input.description }),
+      ...(head !== undefined && { head }),
+    };
+    const changed = events.changes(update);
+    if (fenced && changed) return { ok: false as const, code: "repo_exporting" as const };
     if (head !== undefined && !this.deps.git.refStore.hasRef(head)) {
       // The directory's name is recorded even so: it is already in use.
       if (input.name) events.update({ name: input.name, actor: input.actor });
@@ -119,15 +115,10 @@ export class RepoAdministration {
       this.deps.ensureAuditArchive();
       return { ok: false as const, code: "branch_not_found" as const };
     }
-    events.update({
-      ...(input.name && { name: input.name }),
-      ...(input.description !== undefined && { description: input.description }),
-      ...(head !== undefined && { head }),
-      actor: input.actor,
-    });
+    events.update({ ...update, actor: input.actor });
     this.deps.armOutbox();
     this.deps.ensureAuditArchive();
-    return { ok: true as const, details: this.deps.details() };
+    return { ok: true as const, details: this.deps.details(), changed };
   }
 
   /**

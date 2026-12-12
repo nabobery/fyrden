@@ -1458,7 +1458,7 @@ export class RepoDO extends MigratingDO {
     defaultBranch?: string;
     actor: RefActor | null;
   }): Promise<
-    | { ok: true; details: RepoDetails }
+    | { ok: true; details: RepoDetails; changed: boolean }
     | {
         ok: false;
         code:

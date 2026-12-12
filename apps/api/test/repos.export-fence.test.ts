@@ -693,31 +693,128 @@ describe("settings under the fence", () => {
     expect(await names()).toMatchObject({ directory: name, object: name });
   });
 
-  it("converges on the same request after an export began between its rename and the rest", async () => {
+  it("keeps a keyed rename and description together even after the old name is reused", async () => {
     const id = exportId();
+    let attempt: Awaited<ReturnType<typeof beginExport>> | undefined;
     updateHooks.beforeWrite = async (write) => {
       if (write !== "repository") return;
       delete updateHooks.beforeWrite;
-      await begun(id);
+      attempt = await beginExport(id);
     };
     const name = uniqueId("renamed");
     const key = crypto.randomUUID();
     const change = { name, description: "described" };
+    const patch = () => json(withKey("PATCH", r.path, owner.token, key, change));
+    let first: Awaited<ReturnType<typeof patch>>;
     try {
-      const first = await json(withKey("PATCH", r.path, owner.token, key, change));
-      expect(refused(first)).toEqual(EXPORTING);
+      first = await patch();
     } finally {
       delete updateHooks.beforeWrite;
     }
-    // The rename landed before the export's marker, and the export's begin recorded it.
-    expect(await names()).toMatchObject({ directory: name, object: name });
+    expect(attempt).toMatchObject({ ok: false, code: "repo_not_ready" });
+    const path = `/repos/${owner.handle}/${name}`;
+    expect((await api("PATCH", path, owner.token, { name: uniqueId("later") })).status).toBe(200);
+    const replacement = await json(api("POST", "/user/repos", owner.token, { name: r.name }));
+    expect(replacement.status).toBe(201);
+    const again = await patch();
+    expect(again.body.id).toBe(r.id);
+    expect(again).toEqual(first);
+    expect(first.body).toMatchObject({ name, description: "described" });
+    expect((await json(api("GET", r.path, owner.token))).body).toMatchObject({
+      id: replacement.body.id,
+      name: r.name,
+      description: null,
+    });
+  });
+
+  it("keeps the description and template together and preserves an intervening edit on replay", async () => {
+    const id = exportId();
+    let attempt: Awaited<ReturnType<typeof beginExport>> | undefined;
+    updateHooks.beforeWrite = async (write) => {
+      if (write !== "settings") return;
+      delete updateHooks.beforeWrite;
+      attempt = await beginExport(id);
+    };
+    const key = crypto.randomUUID();
+    const patch = () =>
+      json(
+        withKey("PATCH", r.path, owner.token, key, {
+          description: "first",
+          is_template: true,
+        }),
+      );
+    let first: Awaited<ReturnType<typeof patch>>;
+    try {
+      first = await patch();
+    } finally {
+      delete updateHooks.beforeWrite;
+    }
+    expect(attempt).toMatchObject({ ok: false, code: "repo_not_ready" });
+    expect((await api("PATCH", r.path, owner.token, { description: "later" })).status).toBe(200);
+    const again = await patch();
+    expect((await json(api("GET", r.path, owner.token))).body).toMatchObject({
+      description: "later",
+      is_template: true,
+    });
+    expect(first.status).toBe(200);
+    expect(again).toEqual(first);
+    expect((await beginExport(exportId())).ok).toBe(true);
+  });
+
+  it("refuses a mixed PATCH before its first write even when only the marker stands", async () => {
+    const id = exportId();
+    const key = crypto.randomUUID();
+    const change = { description: "later", is_template: true };
+    const patch = () => json(withKey("PATCH", r.path, owner.token, key, change));
+    const before = await captured();
+    let refusal: Awaited<ReturnType<typeof patch>> | undefined;
+    exportHooks.afterMark = async () => {
+      delete exportHooks.afterMark;
+      refusal = await patch();
+    };
+    try {
+      await begun(id);
+    } finally {
+      delete exportHooks.afterMark;
+    }
+    expect(refusal).toMatchObject({ status: 409, body: { code: "repo_exporting" } });
+    expect(await captured()).toEqual(before);
+    expect((await directorySettings())?.is_template).toBe(0);
     await release(id);
-    const again = await json<{ name: string; description: string | null }>(
-      withKey("PATCH", r.path, owner.token, key, change),
-    );
-    expect(again.status).toBe(200);
-    expect(again.body).toMatchObject({ name, description: "described" });
-    expect(await names()).toMatchObject({ directory: name, object: name });
+    expect(await patch()).toMatchObject({ status: 200, body: change });
+  });
+
+  it("keeps the key if an export takes over after the mixed update's deadline", async () => {
+    const now = Date.now();
+    stopClockAt(now);
+    const id = exportId();
+    const key = crypto.randomUUID();
+    const change = { description: "first", is_template: true };
+    const patch = () => json(withKey("PATCH", r.path, owner.token, key, change));
+    updateHooks.beforeWrite = async (write) => {
+      if (write !== "settings") return;
+      delete updateHooks.beforeWrite;
+      clockAt(now + MINUTE);
+      await begun(id);
+    };
+    let first: Awaited<ReturnType<typeof patch>>;
+    try {
+      first = await patch();
+    } finally {
+      delete updateHooks.beforeWrite;
+    }
+    expect(refused(first)).toEqual([409, "update_partly_applied"]);
+    expect((await json(api("GET", r.path, owner.token))).body).toMatchObject({
+      description: "first",
+      is_template: false,
+    });
+    await release(id);
+    expect((await api("PATCH", r.path, owner.token, { description: "later" })).status).toBe(200);
+    expect(await patch()).toEqual(first);
+    expect((await json(api("GET", r.path, owner.token))).body).toMatchObject({
+      description: "later",
+      is_template: false,
+    });
   });
 
   it("clears the directory's marker once a deletion's start cancels the export", async () => {
@@ -777,6 +874,22 @@ describe("the directory's marker at the clocks' edge", () => {
     expect((await names()).directory).toBe(name);
   }
   const NO_MARKER = { export_id: null, export_fenced_until: null };
+
+  it("keeps a partial rename's answer if the object still fences after the directory lapse", async () => {
+    const { id, hold } = await atEdge();
+    const key = crypto.randomUUID();
+    const name = uniqueId("partial");
+    const patch = () => json(withKey("PATCH", r.path, owner.token, key, { name }));
+    const first = await patch();
+    expect(refused(first)).toEqual([409, "update_partly_applied"]);
+    expect(await names()).toMatchObject({ directory: name, object: r.name });
+    expect(await seal(id)).toMatchObject({ ok: false, code: "lapsed" });
+    await objectClockAt(hold.fencedUntil);
+    expect(await patch()).toEqual(first);
+    expect((await names()).object).toBe(r.name);
+    expect((await rename(name)).status).toBe(200);
+    expect(await names()).toMatchObject({ directory: name, object: name });
+  });
 
   it("ends the unsealed asset hold if the directory changes during renewal", async () => {
     const { id } = await atEdge();

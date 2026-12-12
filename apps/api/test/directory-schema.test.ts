@@ -78,6 +78,7 @@ describe("D1 directory schema", () => {
       "repo_deletion_cleanups",
       "repo_deletions",
       "repo_redirects",
+      "repo_settings_writes",
       "repo_transfers",
       "repos",
       "revocation_targets",

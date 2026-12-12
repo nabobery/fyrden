@@ -103,6 +103,7 @@ export async function beginRepoExport(
     active: number;
     transferring: number;
     owned: number;
+    updating: number;
     export_id: string | null;
     export_token: string;
     export_fenced_until: number;
@@ -115,10 +116,11 @@ export async function beginRepoExport(
     db
       .prepare(
         `SELECT state = 'active' AS active, NOT ${NOT_TRANSFERRING} AS transferring,
-           owner_id = ?2 AS owned, export_id, export_fenced_until
+           owner_id = ?2 AS owned, export_id, export_fenced_until,
+           EXISTS (SELECT 1 FROM repo_settings_writes WHERE repo_id = ?1 AND expires_at > ?3) AS updating
          FROM repos WHERE id = ?1`,
       )
-      .bind(repoId, input.ownerId),
+      .bind(repoId, input.ownerId, now),
     // The same export's standing marker is kept as it is: its fence may already stand under it.
     db
       .prepare(
@@ -129,6 +131,7 @@ export async function beginRepoExport(
              THEN export_fenced_until ELSE ?4 END,
            export_id = ?2
          WHERE id = ?1 AND state = 'active' AND ${NOT_TRANSFERRING} AND owner_id = ?6
+           AND NOT EXISTS (SELECT 1 FROM repo_settings_writes WHERE repo_id = ?1 AND expires_at > ?3)
            AND (export_id = ?2 OR ${notExporting(3)})
          RETURNING owner_id, name, name_gen, is_template, expires_at, export_token,
            export_fenced_until`,
@@ -141,6 +144,7 @@ export async function beginRepoExport(
     if (!found?.active) return { ok: false, code: "repo_not_found" };
     if (found.transferring) return { ok: false, code: "repo_transferring" };
     if (!found.owned) return { ok: false, code: "repo_moved" };
+    if (found.updating) return { ok: false, code: "repo_not_ready" };
     return {
       ok: false,
       code: "export_conflict",
