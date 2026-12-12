@@ -97,6 +97,21 @@ describe("scopesAllow", () => {
     expect(PERMISSIONS["administration:read"].writes).toBe(false);
   });
 
+  it("keeps an organization's exports to its owners as users, apart from its other settings", () => {
+    for (const name of ["organization_exports:read", "organization_exports:write"] as const)
+      expect(permissionDef(name)).toMatchObject({
+        resource: "account",
+        minAccountRole: "owner",
+        principals: ["user"],
+      });
+    expect(scopesAllow(["organization_exports:write"], "organization_exports:read")).toBe(true);
+    expect(scopesAllow(["organization_exports:read"], "organization_exports:write")).toBe(false);
+    expect(scopesAllow(["organization_administration:write"], "organization_exports:read")).toBe(
+      false,
+    );
+    expect(PERMISSIONS["organization_exports:write"].writes).toBe(true);
+  });
+
   it("keeps commit statuses apart from contents, as GitHub's fine-grained tokens do", () => {
     expect(scopesAllow(["statuses:write"], "statuses:read")).toBe(true);
     expect(scopesAllow(["statuses:write"], "metadata:read")).toBe(true);
