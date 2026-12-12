@@ -1417,6 +1417,24 @@ describe("an organization's export", () => {
     }
   });
 
+  it("is refused for a repository whose missing objects take it past the validation keys", async () => {
+    const s = await seed();
+    const first = await drive(s.stub, await start(s.stub, s.owner));
+    const { entries } = await readArchive(first.prefix as string);
+    const keysOf = (id: string) =>
+      (entries.find((e) => e.sourceRepoId === id) as ExportRepoEntry).measures.validationKeys;
+    const missing = await nameMissingObjects(s.rich, 10);
+    // Each named object adds 2 keys as a pull request head and 2 more once found missing: the
+    // repository is under the ceiling as captured (its planning's check), past it once planned.
+    const ceiling = keysOf(s.rich.id) + 3 * missing.length;
+    expect(keysOf(s.plain.id)).toBeLessThanOrEqual(ceiling);
+    const exportId = await start(s.stub, s.owner);
+    const status = await withPolicy("maxValidationKeys", ceiling, () => drive(s.stub, exportId));
+    expect(status.state).toBe("failed");
+    expect(status.error).toContain("too large to validate");
+    expect(await keysUnder(`org-exports/${s.org.id}/${exportId}/`)).toEqual([]);
+  });
+
   it("joins several live packs into one bundle pack when they can be sent as they are", async () => {
     const s = await seed();
     await call(s.owner, "POST", `${s.plain.path}/file-commits`, {
