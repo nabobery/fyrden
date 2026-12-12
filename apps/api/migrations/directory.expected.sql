@@ -859,7 +859,7 @@ CREATE TABLE "tokens" (
   last_used_at INTEGER,
   revoked_at INTEGER,
   grant_id TEXT REFERENCES grants (id),
-  act_chain TEXT CHECK (act_chain IS NULL OR json_valid(act_chain)), audience TEXT, client_id TEXT, dpop_jkt TEXT, family_id TEXT, source_id TEXT,
+  act_chain TEXT CHECK (act_chain IS NULL OR json_valid(act_chain)), audience TEXT, client_id TEXT, dpop_jkt TEXT, family_id TEXT, source_id TEXT, root_source_id TEXT,
   CHECK ((grant_id IS NULL) = (act_chain IS NULL))
 ) STRICT;
 
@@ -1318,6 +1318,15 @@ CREATE TRIGGER sessions_unknown_source AFTER INSERT ON sessions
 WHEN NEW.source_token_id = ''
 BEGIN
   UPDATE sessions SET revoked_at = NEW.created_at WHERE id = NEW.id;
+END;
+
+-- trigger tokens_record_root
+CREATE TRIGGER tokens_record_root AFTER INSERT ON tokens
+WHEN NEW.source_id IS NOT NULL
+BEGIN
+  UPDATE tokens SET root_source_id = (
+    SELECT coalesce(root_source_id, source_id, id) FROM tokens WHERE id = NEW.source_id
+  ) WHERE id = NEW.id;
 END;
 
 -- trigger tokens_revoke_dependents

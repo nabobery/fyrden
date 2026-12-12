@@ -65,6 +65,8 @@ export interface TokenRecord {
    * one's rate limits. Absent or null otherwise.
    */
   sourceId?: string | null;
+  /** The immediate PAT behind a session, or null for passkey sign-in. */
+  sessionSourceId?: string | null;
 }
 
 export type VerifyFailure =
@@ -434,17 +436,23 @@ export class D1TokenStore {
         "tokens",
       ),
     ]);
-    if ((stored?.meta.changes ?? 0) === 0) throw new MintRefusedError(await this.refusedBy(issuer));
+    if ((stored?.meta.changes ?? 0) === 0)
+      throw new MintRefusedError(await this.refusedBy(issuer, input.sourceId ?? null, expiresAt));
     return { token, id, expiresAt };
   }
 
-  private async refusedBy(issuer: Issuer | undefined): Promise<"issuer" | "principal"> {
+  private async refusedBy(
+    issuer: Issuer | undefined,
+    sourceId: string | null,
+    expiresAt: number,
+  ): Promise<"issuer" | "principal"> {
     if (!issuer) return "principal";
     this.countQuery("token_issuer");
     const row = await this.db
       .withSession("first-primary")
-      .prepare(`SELECT ${issuerHolds("?1", "?2")} AS holds`)
-      .bind(issuer.principalId, issuer.gen)
+      .prepare(`SELECT ${issuerHolds("?1", "?2")} AND
+          (?3 IS NULL OR EXISTS (SELECT 1 FROM tokens WHERE id = ?3 AND revoked_at IS NULL AND expires_at >= ?4)) AS holds`)
+      .bind(issuer.principalId, issuer.gen, sourceId, expiresAt)
       .first<{ holds: number }>();
     return row?.holds === 1 ? "principal" : "issuer";
   }
@@ -457,7 +465,7 @@ export class D1TokenStore {
 
     if (mode === "read") {
       const cached = this.cache.get(hash);
-      if (cached && !cached.sourceId)
+      if (cached)
         return cached.expiresAt > now
           ? this.touch(hash, cached, now)
           : { ok: false, reason: "expired" };
@@ -473,7 +481,7 @@ export class D1TokenStore {
                 o.require_dpop AS owner_require_dpop, t.scopes,
                 t.repo_ids, t.expires_at, t.last_used_at,
                 coalesce(t.revoked_at, s.revoked_at, f.revoked_at) AS revoked_at, t.grant_id,
-                t.act_chain, t.audience, t.dpop_jkt, coalesce(s.source_id, t.source_id) AS source_id
+                t.act_chain, t.audience, t.dpop_jkt, coalesce(t.root_source_id, s.source_id, t.source_id) AS source_id
          FROM tokens t JOIN principals p ON p.id = t.principal_id
          LEFT JOIN principals o ON o.id = p.owner_id
          -- A token minted from another stops with it, and with the one that one came from.
@@ -518,7 +526,7 @@ export class D1TokenStore {
 
     const record = toRecord(row, restrictions, delegation);
     // Freshness counts from `now`, when this lookup started.
-    this.cache.set(hash, record, now);
+    if (!record.sourceId) this.cache.set(hash, record, now);
     return this.touch(hash, record, answeredAt);
   }
 

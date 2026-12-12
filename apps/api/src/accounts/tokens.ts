@@ -92,8 +92,8 @@ export async function listTokensOf(
 
 export function mintSource(auth: OpContext["auth"]): string | null {
   if (auth.type !== "ses") return auth.id;
-  if (auth.sourceId === undefined) throw issuerRefused();
-  return auth.sourceId;
+  if (auth.sessionSourceId === undefined) throw issuerRefused();
+  return auth.sessionSourceId;
 }
 
 export async function createUserTokenOperation(
@@ -141,9 +141,14 @@ export async function mintAs(
   ctx: OpContext,
   input: Omit<MintInput, "issuer" | "notAfter" | "sourceId">,
   disabled: () => OperationError,
+  purpose: "derive" | "provision" = "derive",
 ): Promise<{ token: string; id: string; expiresAt: number }> {
   try {
-    const sourceId = mintSource(ctx.auth);
+    const provisionOther =
+      purpose === "provision" &&
+      ctx.auth.type !== "ses" &&
+      input.principalId !== ctx.auth.principalId;
+    const sourceId = provisionOther ? null : mintSource(ctx.auth);
     return await tokenStore(ctx.env, { defer: (p) => ctx.waitUntil(p), metrics: ctx.metrics }).mint(
       {
         ...input,

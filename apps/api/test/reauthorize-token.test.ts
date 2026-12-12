@@ -25,18 +25,18 @@ describe("reauthorizeByToken", () => {
       api("POST", "/user/repos", owner.token, { name: uniqueId("r") }),
     );
     expect(repo.status).toBe(201);
-    const mint = (sourceId?: string) =>
+    const mint = (source?: { id: string; expiresAt: number }) =>
       store.mint({
         principalId: owner.principalId,
-        type: sourceId ? "git" : "pat",
+        type: source ? "git" : "pat",
         scopes: [],
         ttlMs: 60 * 60 * 1000,
-        ...(sourceId && { sourceId }),
+        ...(source && { sourceId: source.id, notAfter: source.expiresAt }),
         audit: { actorId: owner.principalId },
       });
     const first = await mint();
-    const second = await mint(first.id);
-    const third = await mint(second.id);
+    const second = await mint(first);
+    const third = await mint(second);
     const decide = () =>
       reauthorizeByToken(
         env.DIRECTORY,

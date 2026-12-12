@@ -184,8 +184,8 @@ describe("D1TokenStore", () => {
     expect(await store.verify(derived.token, "write")).toEqual({ ok: false, reason: "revoked" });
   });
 
-  it("stops a token two steps from a revoked one, and keys all three by the first", async () => {
-    const { store } = setup();
+  it("keys descendants by the root and checks their revocation on each read", async () => {
+    const { store, sql } = setup();
     const mint = (sourceId?: string) =>
       store.mint({
         principalId: "usr_owner",
@@ -199,6 +199,14 @@ describe("D1TokenStore", () => {
     const first = await mint();
     const second = await mint(first.id);
     const third = await mint(second.id);
+    const fourth = await mint(third.id);
+    expect(await store.verify(fourth.token, "read")).toMatchObject({
+      ok: true,
+      record: { sourceId: first.id },
+    });
+    sql.length = 0;
+    expect((await store.verify(fourth.token, "read")).ok).toBe(true);
+    expect(sql).toHaveLength(1);
     expect(await store.verify(third.token, "write")).toMatchObject({
       ok: true,
       record: { sourceId: first.id },
@@ -208,6 +216,7 @@ describe("D1TokenStore", () => {
       record: { sourceId: first.id },
     });
     await store.revoke(first.id, audit);
+    expect(await store.verify(fourth.token, "read")).toEqual({ ok: false, reason: "revoked" });
     expect(await store.verify(second.token, "write")).toEqual({ ok: false, reason: "revoked" });
     expect(await store.verify(third.token, "write")).toEqual({ ok: false, reason: "revoked" });
   });

@@ -461,7 +461,7 @@ export const LIVE_TURN_STEPS = {
   end: { do_rows_read: 278, do_rows_written: 7, d1_rows_read: 305, d1_rows_written: 28 },
   housekeep: { do_rows_read: 120, do_rows_written: 0, d1_rows_read: 0, d1_rows_written: 0 },
   forget: { do_rows_read: 7, do_rows_written: 6, d1_rows_read: 17, d1_rows_written: 6 },
-  renewal: { do_rows_read: 23, do_rows_written: 2, d1_rows_read: 5, d1_rows_written: 2 },
+  renewal: { do_rows_read: 31, do_rows_written: 2, d1_rows_read: 7, d1_rows_written: 2 },
   // Its D1 over a midnight (a two-day block) at its worst: see above.
   refill: { do_rows_read: 43, do_rows_written: 15, d1_rows_read: 92, d1_rows_written: 10 },
   // Its D1 at its worst: its confirmation's grant (a minute) past a midnight, reading both days'

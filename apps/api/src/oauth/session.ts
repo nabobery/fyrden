@@ -20,6 +20,7 @@ export const SESSION_POLICY = {
 
 export interface SessionUser {
   readonly sessionId: string;
+  readonly rootTokenId: string | null;
   readonly sourceTokenId: string | null;
   readonly userId: string;
   readonly handle: string;
@@ -35,14 +36,17 @@ export async function sessionUser(c: OAuthContext): Promise<SessionUser | undefi
   if (!cookie || !parseToken(cookie).ok || !cookie.startsWith("fyrden_ses_")) return undefined;
   const row = await c.env.DIRECTORY.withSession("first-primary")
     .prepare(
-      `SELECT s.id, s.source_token_id, s.user_id, p.handle, p.is_instance_admin, p.lifecycle_gen, s.expires_at
+      `SELECT s.id, s.source_token_id, coalesce(t.root_source_id, s.source_token_id) AS root_id,
+              s.user_id, p.handle, p.is_instance_admin, p.lifecycle_gen, s.expires_at
        FROM sessions s JOIN principals p ON p.id = s.user_id
+       LEFT JOIN tokens t ON t.id = s.source_token_id
        WHERE s.token_hash = ? AND s.revoked_at IS NULL AND s.expires_at > ?
          AND p.type = 'user' AND p.disabled_at IS NULL`,
     )
     .bind(await hashToken(cookie), clock())
     .first<{
       id: string;
+      root_id: string | null;
       source_token_id: string | null;
       user_id: string;
       handle: string;
@@ -54,6 +58,7 @@ export async function sessionUser(c: OAuthContext): Promise<SessionUser | undefi
     ? {
         sessionId: row.id,
         sourceTokenId: row.source_token_id,
+        rootTokenId: row.root_id,
         userId: row.user_id,
         handle: row.handle,
         isInstanceAdmin: row.is_instance_admin === 1,

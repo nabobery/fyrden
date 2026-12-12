@@ -529,6 +529,7 @@ export const handlers: Handlers = {
         audit: { actorId: auth.principalId, requestId },
       },
       () => new OperationError(409, "user_disabled", "The user is disabled."),
+      "provision",
     );
     return {
       id: minted.id,
