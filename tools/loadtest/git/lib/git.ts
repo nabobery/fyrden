@@ -1,5 +1,6 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { loadRepoUrl } from "../../../ci/src/git-remote.ts";
 import {
   basicAuthorization,
   gitCredentialEnv,
@@ -49,7 +50,7 @@ export async function gitFor(target: Target, scratch: string): Promise<Git> {
       if (result.code !== 0) throw new Error(`git ${args[0]} failed: ${result.stderr.trim()}`);
       return result;
     },
-    url: (fullName) => new URL(`/${fullName}.git`, target.origin).href,
+    url: (fullName) => loadRepoUrl(target.origin, fullName),
     authorization: basicAuthorization(target.token),
   };
 }

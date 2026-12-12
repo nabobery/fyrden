@@ -172,6 +172,7 @@ async function run(args: PushArgs, deps: PushDeps): Promise<number> {
         ...(auth?.config ?? []),
         "push",
         ...(args.force ? ["--force"] : []),
+        "--",
         destination,
         ...args.refspecs,
       ],
@@ -213,7 +214,7 @@ async function run(args: PushArgs, deps: PushDeps): Promise<number> {
 async function pushUrl(git: GitRunner, remote: string): Promise<URL> {
   let text = remote;
   if (!remote.includes("://")) {
-    const configured = await git.tryRun(["remote", "get-url", "--push", "--all", remote]);
+    const configured = await git.tryRun(["remote", "get-url", "--push", "--all", "--", remote]);
     if (!configured.ok) throw new PushError(`no remote named ${remote}`);
     const urls = configured.stdout.split("\n").filter((line) => line.trim() !== "");
     if (urls.length !== 1)
@@ -222,12 +223,10 @@ async function pushUrl(git: GitRunner, remote: string): Promise<URL> {
       );
     text = (urls[0] as string).trim();
   }
-  let url: URL;
-  try {
-    url = new URL(text);
-  } catch {
+  const scheme = text.toLowerCase();
+  if (!(scheme.startsWith("http://") || scheme.startsWith("https://")) || !URL.canParse(text))
     throw new PushError("the remote must be an https:// URL to a Fyrden repository");
-  }
+  const url = new URL(text);
   if (url.protocol !== "https:" && url.protocol !== "http:")
     throw new PushError("the remote must be an https:// URL to a Fyrden repository");
   return url;
@@ -239,7 +238,11 @@ async function lsRemote(
   auth: GitAuth | undefined,
 ): Promise<Map<string, string>> {
   const refs = new Map<string, string>();
-  const out = await git.run([...(auth?.config ?? []), "ls-remote", url], undefined, auth?.env);
+  const out = await git.run(
+    [...(auth?.config ?? []), "ls-remote", "--", url],
+    undefined,
+    auth?.env,
+  );
   for (const line of out.split("\n")) {
     const [oid, name] = line.split("\t");
     if (oid && name && OID.test(oid)) refs.set(name, oid);
@@ -261,10 +264,13 @@ async function resolveSpec(
   let newOid: string | null = null;
   let srcFull = "";
   if (src !== "") {
+    if (src.startsWith("-")) throw new PushError("a source ref cannot start with a dash");
     const rev = await git.tryRun(["rev-parse", "--verify", "--quiet", src]);
     newOid = rev.stdout.trim();
     if (!rev.ok || !OID.test(newOid)) throw new PushError(`src refspec ${src} does not match any`);
-    srcFull = (await git.tryRun(["rev-parse", "--symbolic-full-name", src])).stdout.trim();
+    srcFull = (
+      await git.tryRun(["rev-parse", "--verify", "--quiet", "--symbolic-full-name", src])
+    ).stdout.trim();
   }
   if (dst === "") {
     if (!srcFull.startsWith("refs/"))

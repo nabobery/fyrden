@@ -60,10 +60,25 @@ describe("parsePushArgs", () => {
 });
 
 describe("fyrden push --chunked", () => {
+  it("rejects an option-like source after the force prefix before resolving it", async () => {
+    const { git, d } = setup();
+    expect(await push(args({ refspecs: ["+--help:main"] }), d)).toBe(1);
+    expect(git.calls.some(([command]) => command === "rev-parse")).toBe(false);
+    expect(git.passthroughs).toEqual([]);
+  });
+
   it("packs against the remote's refs, uploads every part and completes", async () => {
     const { git, srv, d } = setup();
     expect(await push(args(), d)).toBe(0);
 
+    expect(git.calls).toContainEqual(["rev-parse", "--verify", "--quiet", "main"]);
+    expect(git.calls).toContainEqual([
+      "rev-parse",
+      "--verify",
+      "--quiet",
+      "--symbolic-full-name",
+      "main",
+    ]);
     expect(git.packInputs).toEqual([`${OID.b}\n^${OID.a}\n`]);
     const packCall = git.calls.find((c) => c[0] === "pack-objects") as string[];
     expect(packCall).toEqual(expect.arrayContaining(["--revs", "--thin", "--delta-base-offset"]));
@@ -195,9 +210,9 @@ describe("fyrden push --chunked", () => {
       pushUrls: { origin: [REMOTE] },
     });
     expect(await push(args(), d)).toBe(0);
-    expect(git.calls).toContainEqual(["remote", "get-url", "--push", "--all", "origin"]);
+    expect(git.calls).toContainEqual(["remote", "get-url", "--push", "--all", "--", "origin"]);
     const lsRemote = git.calls.map(withoutConfig).filter((c) => c[0] === "ls-remote");
-    expect(lsRemote).toEqual([["ls-remote", REMOTE]]);
+    expect(lsRemote).toEqual([["ls-remote", "--", REMOTE]]);
     expect(srv.requests.map((r) => r.path)).toContain("/api/repos/alice/proj/uploads");
     expect(srv.requests.every((r) => !r.path.includes("mirror"))).toBe(true);
     expect(d.out[0]).toBe(`To ${REMOTE}`);
@@ -235,7 +250,7 @@ describe("fyrden push --chunked", () => {
     const { git, d } = setup({ remotes: {} });
     expect(await push(args({ remote: url }), d)).toBe(0);
     const index = git.calls.findIndex((c) => withoutConfig(c)[0] === "ls-remote");
-    expect(withoutConfig(git.calls[index] as string[])).toEqual(["ls-remote", REMOTE]);
+    expect(withoutConfig(git.calls[index] as string[])).toEqual(["ls-remote", "--", REMOTE]);
     expect(git.envs[index]).toEqual({ FYRDEN_GIT_CREDENTIAL: "url+token" });
     expect(git.calls.flat().join(" ")).not.toContain("token");
   });
@@ -244,7 +259,7 @@ describe("fyrden push --chunked", () => {
     const { git, d } = setup();
     expect(await push(args(), d)).toBe(0);
     const index = git.calls.findIndex((c) => withoutConfig(c)[0] === "ls-remote");
-    expect(git.calls[index]).toEqual(["ls-remote", REMOTE]);
+    expect(git.calls[index]).toEqual(["ls-remote", "--", REMOTE]);
     expect(git.envs[index]).toBeUndefined();
   });
 
@@ -327,10 +342,15 @@ describe("fyrden push --chunked", () => {
     expect(srv.requests).toEqual([]);
   });
 
-  it("refuses a remote that is not an http(s) URL", async () => {
-    const { d } = setup({ remotes: { origin: "git@example.com:a/b.git" } });
+  it.each([
+    "git@example.com:a/b.git",
+    "https:example.com/a/b.git",
+    "https://example.com:invalid/a/b.git",
+  ])("refuses a malformed or non-HTTP remote (case %#)", async (origin) => {
+    const { d, git } = setup({ remotes: { origin } });
     expect(await push(args(), d)).toBe(1);
     expect(d.err.join("\n")).toMatch(/https/);
+    expect(git.calls.map(withoutConfig).some((c) => c[0] === "ls-remote")).toBe(false);
   });
 
   it("removes the pack file whatever happens", async () => {

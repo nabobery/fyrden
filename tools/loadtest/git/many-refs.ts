@@ -93,7 +93,10 @@ await runScenario("many-refs", thresholds, async (context) => {
     await git.must(["update-ref", "--stdin"], work, input);
     const prefix = `refs/heads/load/${n}`;
     pushes.push(
-      await git.run(["push", "-q", "--atomic", git.url(repo), `${prefix}/*:${prefix}/*`], work),
+      await git.run(
+        ["push", "-q", "--atomic", "--", git.url(repo), `${prefix}/*:${prefix}/*`],
+        work,
+      ),
     );
   }
   const branches = batches.flat();

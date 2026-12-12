@@ -29,7 +29,16 @@ export function changedMigrations(
 ): ChangedMigration[] {
   const out = execFileSync(
     "git",
-    ["diff", "--name-status", "--no-renames", "-z", `${base}...${head}`, "--", MIGRATIONS],
+    [
+      "diff",
+      "--name-status",
+      "--no-renames",
+      "-z",
+      "--end-of-options",
+      `${base}...${head}`,
+      "--",
+      MIGRATIONS,
+    ],
     { cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
   );
   const fields = out.split("\0").filter((f) => f !== "");

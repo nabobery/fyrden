@@ -6,6 +6,7 @@ import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { mentionsToken } from "@fyrden/domain";
 import { startWranglerDev } from "../e2e/wrangler-dev.ts";
+import { gitHttpRemote } from "../src/git-remote.ts";
 
 /**
  * The checkout whose Worker is served. FYRDEN_INTEROP_ROOT points the suite
@@ -168,7 +169,7 @@ export async function startServer(options: ServerOptions): Promise<Server> {
     return {
       origin,
       handle,
-      repoUrl: (name) => `${origin}/${handle}/${name}.git`,
+      repoUrl: (name) => gitHttpRemote(`${origin}/${handle}/${name}.git`),
       async mintToken() {
         // wrangler dev occasionally drops a request under load ("Network
         // connection lost"); a fresh idempotency key per attempt, because a
