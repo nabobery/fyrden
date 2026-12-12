@@ -315,7 +315,6 @@ CREATE TABLE export_objects (
         bytes INTEGER,
         sha256 TEXT,
         md5 TEXT,
-        etag TEXT,
         PRIMARY KEY (export_id, object_key)
       ) STRICT;
 CREATE INDEX export_objects_repo ON export_objects (export_id, repo_id);
