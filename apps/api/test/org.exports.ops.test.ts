@@ -1,6 +1,3 @@
-// An organization's export through the API: its owner starts it (once per
-// idempotency key, one at a time), reads where it stands, and downloads its
-// published archive a file at a time, at the paths the archive names.
 import { runInDurableObject } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
 import { getOrgExport } from "@fyrden/api-contract";

@@ -1,10 +1,3 @@
-// The whole-archive sentinel scan: distinct sentinel values in every column
-// the export format excludes (credentials, grants, sessions, emails, private
-// principal data, internal ids and work state), set through the API where
-// one exists and in storage where none does; then an export to publication,
-// and every byte of every object left under its prefix searched for each,
-// every bundle's git objects inflated too. Values the format exports are
-// planted beside them and must be found, so a scan that cannot see is caught.
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { createWorkersZlib } from "@fyrden/adapters-cloudflare";
@@ -36,7 +29,6 @@ function contains(haystack: Uint8Array, needle: Uint8Array): boolean {
   return false;
 }
 
-/** A bundle's git objects, inflated. */
 async function packObjects(bundle: Uint8Array): Promise<Uint8Array[]> {
   const { pack } = readBundle(bundle);
   const objects: Uint8Array[] = [];
