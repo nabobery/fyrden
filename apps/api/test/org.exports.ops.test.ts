@@ -5,6 +5,7 @@ import { runInDurableObject } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
 import { exportPaths, parseExportLine, parseExportManifest } from "@fyrden/domain";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { EXPORT_PUT_LIMITS } from "../src/do/org/export-objects.js";
 import { api, json, type Who } from "./helpers/api.js";
 import { ORIGIN } from "./helpers/git-http.js";
 import { drive, type OrgStub, seed } from "./helpers/org-exports.js";
@@ -84,6 +85,44 @@ describe("starting an organization's export", () => {
     expect(await exportRows(s.stub)).toBe(1);
   });
 
+  it("starts no second export when a start whose arming failed is sent again, with its key or another", async () => {
+    const s = await seed();
+    const key = crypto.randomUUID();
+    const restore = await runInDurableObject(s.stub, async (_, state) => {
+      await state.storage.deleteAlarm();
+      const setAlarm = state.storage.setAlarm;
+      state.storage.setAlarm = () => Promise.reject(new Error("arming failed"));
+      return () => {
+        state.storage.setAlarm = setAlarm;
+      };
+    });
+    const failed = await post(`/orgs/${s.org.login}/exports`, s.owner.token, key);
+    await runInDurableObject(s.stub, () => restore());
+    expect(failed.status).toBe(500);
+    const again = await json<{ code: string }>(
+      post(`/orgs/${s.org.login}/exports`, s.owner.token, key),
+    );
+    expect(again).toMatchObject({ status: 409, body: { code: "idempotent_outcome_unknown" } });
+    const other = await json<{ code: string }>(
+      post(`/orgs/${s.org.login}/exports`, s.owner.token, crypto.randomUUID()),
+    );
+    expect(other).toMatchObject({ status: 409, body: { code: "export_running" } });
+    expect(await exportRows(s.stub)).toBe(1);
+    expect(await runInDurableObject(s.stub, (_, state) => state.storage.getAlarm())).not.toBeNull();
+  });
+
+  it("takes a start refused while another export ran when it is sent again with its key", async () => {
+    const s = await seed();
+    const first = await started(s);
+    const key = crypto.randomUUID();
+    const refused = await post(`/orgs/${s.org.login}/exports`, s.owner.token, key);
+    expect(refused.status).toBe(409);
+    await drive(s.stub, first.id);
+    const taken = await json<Started>(post(`/orgs/${s.org.login}/exports`, s.owner.token, key));
+    expect(taken.status).toBe(202);
+    expect(taken.body.id).not.toBe(first.id);
+  });
+
   it("refuses a start while an export runs, with another key or none", async () => {
     const s = await seed();
     const first = await started(s);
@@ -147,6 +186,26 @@ describe("an organization's export's status", () => {
     // No bucket key, and no attempt's id, is shown.
     expect(text).not.toContain("org-exports/");
     expect(text).not.toContain(`${start.id}.`);
+  });
+
+  it("answers a failed export's reason without a bucket key", async () => {
+    const s = await seed();
+    const was = EXPORT_PUT_LIMITS.singlePartBytes;
+    EXPORT_PUT_LIMITS.singlePartBytes = 100;
+    try {
+      const start = await started(s);
+      await drive(s.stub, start.id);
+      const res = await get(start.url, s.owner.token);
+      const text = await res.text();
+      const status = JSON.parse(text) as Status;
+      expect(status.state).toBe("failed");
+      expect(status.failure_reason).toContain("single-part put");
+      expect(status.archive_url).toBeNull();
+      expect(text).not.toContain("org-exports/");
+      expect(text).not.toContain(s.org.id);
+    } finally {
+      EXPORT_PUT_LIMITS.singlePartBytes = was;
+    }
   });
 
   it("pages its repositories, linking the next page", async () => {
