@@ -505,8 +505,9 @@ Fyrden and against an oracle, a bare repository served by the same git's own
 `upload-pack` and `receive-pack` over `file://` and configured like Fyrden
 (push options advertised, `refs/pull/` hidden, fsck on receive), and compares
 refs, objects, shallow boundaries and `--porcelain` output, with `git fsck`
-on everything fetched. Every case gets its own token (rate limits count per
-token) and repositories.
+on everything fetched. The bootstrap admin provisions a separate token for
+the repository owner for each case. This gives each case its own write
+budget and repositories.
 
 The catalogue (`tools/ci/interop/cases/`) cites the script and test name of
 each case. Every test of the cited scripts is either ported or listed as not

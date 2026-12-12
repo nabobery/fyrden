@@ -19,6 +19,7 @@ import {
 
 let stack: WebStack;
 let page: Page;
+let readerToken: string;
 const handle = "ada";
 const name = "issues";
 const HOSTILE = "<img src=x onerror=window.pwned=1> crash";
@@ -29,6 +30,18 @@ beforeAll(async () => {
   stack = await startWebStack(handle);
   page = stack.page;
   await stack.rest("POST", "/user/repos", { name });
+  const reader = await stack.rest<{ id: string }>("POST", "/admin/users", { handle: "bo" });
+  const { token } = await stack.rest<{ token: string }>(
+    "POST",
+    `/admin/users/${reader.id}/tokens`,
+    {
+      type: "pat",
+      scopes: [],
+      expires_in_days: 1,
+    },
+  );
+  await stack.rest("PUT", `/repos/${handle}/${name}/collaborators/bo`, { permission: "pull" });
+  readerToken = token;
 }, 180_000);
 
 afterAll(async () => {
@@ -406,18 +419,7 @@ describe("issues in the web UI", () => {
   });
 
   it("keeps a reader's unsent text to copy once the conversation is locked", async () => {
-    const reader = await stack.rest<{ id: string }>("POST", "/admin/users", { handle: "bo" });
-    const { token } = await stack.rest<{ token: string }>(
-      "POST",
-      `/admin/users/${reader.id}/tokens`,
-      {
-        type: "pat",
-        scopes: [],
-        expires_in_days: 1,
-      },
-    );
-    await stack.rest("PUT", `/repos/${handle}/${name}/collaborators/bo`, { permission: "pull" });
-    const { page: theirs, close } = await stack.signedIn(token);
+    const { page: theirs, close } = await stack.signedIn(readerToken);
     try {
       const issuePage = `${stack.origin}/${handle}/${name}/issues/1`;
       await visit(theirs, issuePage);
@@ -548,7 +550,7 @@ describe("issues in the web UI", () => {
       body: Array.from({ length: 120 }, (_, i) => `Paragraph ${i + 1}.`).join("\n\n"),
     });
     for (let i = 1; i <= 29; i++)
-      await stack.rest("POST", `${path}/${number}/comments`, { body: `comment ${i}` });
+      await stack.rest("POST", `${path}/${number}/comments`, { body: `comment ${i}` }, readerToken);
     const naming = await stack.rest<{ id: number }>("POST", `${path}/${number}/comments`, {
       body: "this is about #1",
     });
@@ -724,7 +726,12 @@ describe("issues in the web UI", () => {
       ),
     });
     for (let i = 1; i <= 25; i++)
-      await stack.rest("POST", `${path}/${paged.number}/comments`, { body: `plain ${i}` });
+      await stack.rest(
+        "POST",
+        `${path}/${paged.number}/comments`,
+        { body: `plain ${i}` },
+        readerToken,
+      );
     await stack.rest("POST", `${path}/${paged.number}/comments`, {
       body: "```ts\nconst later = 1;\n```",
     });
