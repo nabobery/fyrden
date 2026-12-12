@@ -188,7 +188,15 @@ export interface OrgExportHost {
 
 export type StartExportAnswer =
   | { ok: true; exportId: string }
-  | { ok: false; code: "not_an_org" | "invalid_request" };
+  | { ok: false; code: "not_an_org" | "invalid_request" }
+  | { ok: false; code: "export_running"; exportId: string };
+
+/** What a published export recorded of its archive: as its manifest says. */
+export interface ExportSummary {
+  readonly repos: number;
+  readonly totals: ExportManifest["totals"];
+  readonly eligibility: ExportManifest["eligibility"];
+}
 
 export interface ExportStatus {
   readonly exportId: string;
@@ -196,6 +204,17 @@ export interface ExportStatus {
   readonly phase: string;
   readonly error: string | null;
   readonly prefix: string | null;
+  readonly requestedBy: string | null;
+  readonly createdAt: number;
+  readonly updatedAt: number;
+  /** Null until published. */
+  readonly summary: ExportSummary | null;
+  readonly counts: {
+    readonly repos: number;
+    readonly kept: number;
+    readonly excluded: number;
+    readonly pending: number;
+  };
   readonly repos: readonly {
     readonly repoId: string;
     readonly phase: string;
@@ -256,8 +275,10 @@ type ExportRow = {
   sweep_cursor: string | null;
   sweep_restarts: number;
   catalog: string | null;
+  summary: string | null;
   error: string | null;
   created_at: number;
+  updated_at: number;
 };
 
 type RepoRow = {
@@ -349,6 +370,12 @@ function* mapLines<T>(lines: Iterable<string>, of: (line: string) => T): Generat
 
 const parseRef = (line: string) => JSON.parse(line) as PlannedBundle["header"][number];
 
+export type ArchiveObjectAnswer =
+  | { ok: true; key: string; bytes: number; sha256: string }
+  | { ok: false; code: "export_not_found" | "export_not_published" | "file_not_found" };
+
+const UNEXPECTED_FAILURE = "the export stopped on an unexpected error";
+
 /** The slice's claim is no longer the job's: nothing more of it is recorded. */
 class ClaimLost extends Error {}
 
@@ -375,7 +402,16 @@ export class OrgExports {
     if (this.host.orgId() === null) return { ok: false, code: "not_an_org" };
     const now = this.host.now();
     const exportId = newUlid(now);
-    this.host.storage.transactionSync(() => {
+    return this.host.storage.transactionSync((): StartExportAnswer => {
+      const running = this.#sql
+        .exec<{ export_id: string }>(
+          "SELECT export_id FROM exports WHERE state = 'running' LIMIT 1",
+        )
+        .toArray()[0];
+      if (running) {
+        this.host.jobs.rearm();
+        return { ok: false, code: "export_running", exportId: running.export_id };
+      }
       this.#exec(
         `INSERT INTO exports (export_id, state, phase, deployment_id, requested_by, created_at,
            updated_at) VALUES (?, 'running', 'listing', ?, ?, ?, ?)`,
@@ -386,20 +422,40 @@ export class OrgExports {
         now,
       );
       this.host.jobs.ensure("org_export", exportId, { runAt: now });
+      return { ok: true, exportId };
     });
-    return { ok: true, exportId };
   }
 
-  status(exportId: string): ExportStatus | null {
+  /** Where an export stands; its repositories in id order, a page of them when `page` is given. */
+  status(exportId: string, page?: { offset: number; limit: number }): ExportStatus | null {
     const ex = this.#export(exportId);
     if (!ex) return null;
     const orgId = this.host.orgId();
+    const outcomes = this.#sql
+      .exec<{ outcome: "kept" | "excluded" | null; n: number }>(
+        "SELECT outcome, count(*) AS n FROM export_repos WHERE export_id = ? GROUP BY outcome",
+        exportId,
+      )
+      .toArray();
+    const counted = (outcome: "kept" | "excluded" | null) =>
+      outcomes.find((o) => o.outcome === outcome)?.n ?? 0;
+    const summary = ex.summary === null ? null : (JSON.parse(ex.summary) as ExportSummary);
     return {
       exportId,
       state: ex.state,
       phase: ex.phase,
       error: ex.error,
       prefix: ex.state === "published" && orgId ? exportPrefix(orgId, exportId) : null,
+      requestedBy: ex.requested_by,
+      createdAt: ex.created_at,
+      updatedAt: ex.updated_at,
+      summary,
+      counts: {
+        repos: outcomes.reduce((sum, o) => sum + o.n, 0),
+        kept: counted("kept"),
+        excluded: counted("excluded"),
+        pending: counted(null),
+      },
       repos: this.#sql
         .exec<{
           repo_id: string;
@@ -408,12 +464,36 @@ export class OrgExports {
           reason: string | null;
         }>(
           `SELECT repo_id, phase, outcome, reason FROM export_repos WHERE export_id = ?
-           ORDER BY repo_id`,
+           ORDER BY repo_id LIMIT ? OFFSET ?`,
           exportId,
+          page?.limit ?? -1,
+          page?.offset ?? 0,
         )
         .toArray()
         .map((r) => ({ repoId: r.repo_id, phase: r.phase, outcome: r.outcome, reason: r.reason })),
     };
+  }
+
+  /**
+   * The object at archive path `path` of a published export: only a path
+   * its archive names, never another key under its prefix.
+   */
+  archiveObject(exportId: string, path: string): ArchiveObjectAnswer {
+    const ex = this.#export(exportId);
+    const orgId = this.host.orgId();
+    if (!ex || orgId === null) return { ok: false, code: "export_not_found" };
+    if (ex.state !== "published") return { ok: false, code: "export_not_published" };
+    const key = `${exportPrefix(orgId, exportId)}${path}`;
+    const named = this.#sql
+      .exec<{ bytes: number | null; sha256: string | null }>(
+        "SELECT bytes, sha256 FROM export_objects WHERE export_id = ? AND object_key = ?",
+        exportId,
+        key,
+      )
+      .toArray()[0];
+    if (!named || named.bytes === null || named.sha256 === null)
+      return { ok: false, code: "file_not_found" };
+    return { ok: true, key, bytes: named.bytes, sha256: named.sha256 };
   }
 
   handler(): JobHandler {
@@ -462,7 +542,8 @@ export class OrgExports {
     return this.#sql
       .exec<ExportRow>(
         `SELECT export_id, state, phase, deployment_id, requested_by, list_after, cutoff_at,
-           verified_after, sweep_cursor, sweep_restarts, catalog, error, created_at
+           verified_after, sweep_cursor, sweep_restarts, catalog, summary, error, created_at,
+           updated_at
          FROM exports WHERE export_id = ?`,
         exportId,
       )
@@ -482,8 +563,16 @@ export class OrgExports {
         error instanceof ObjectTooLargeError ||
         job.lastAttempt
       ) {
+        const refused =
+          error instanceof ExportRefused ||
+          error instanceof UnreadableObjectError ||
+          error instanceof ObjectTooLargeError;
+        if (!refused)
+          createLogger({ op: "org.export" }).error("an export stopped on an unexpected error", {
+            error,
+          });
         try {
-          this.#fail(job, error instanceof Error ? error.message : String(error));
+          this.#fail(job, refused ? error.message : UNEXPECTED_FAILURE);
         } catch (lost) {
           if (lost instanceof ClaimLost) return { done: false as const, cursor: null };
           throw lost;
@@ -800,7 +889,7 @@ export class OrgExports {
     if (begun.ok) return this.#saveRepo(job, ex, now, "capturing", fresh);
     switch (begun.code) {
       case "invalid_request":
-        throw new ExportRefused(`a begin was refused as invalid: ${attemptId}`);
+        throw new ExportRefused(`repository ${repo.repo_id}: its begin was refused as invalid`);
       case "repo_not_found":
       case "repo_deleted":
         return this.#endAttempt(job, ex, now, fresh, "exclude", "repo_deleted");
@@ -1911,7 +2000,7 @@ export class OrgExports {
     this.#recordUnderClaim(job, "publishing", () => {
       writer = this.#object(job, ex.export_id, manifestKey, "", ex.export_id);
     });
-    await this.#effectUnderClaim(job, "write", null, () =>
+    const manifestFile = await this.#effectUnderClaim(job, "write", null, () =>
       putHashed(
         this.host.env.ASSETS,
         manifestKey,
@@ -1924,10 +2013,15 @@ export class OrgExports {
       ),
     );
     this.#recordUnderClaim(job, "published", () => {
+      this.#written(ex.export_id, manifestKey, writer as ObjectWriter, manifestFile);
       this.#exec(
         `UPDATE exports SET state = 'published', phase = 'sweeping', summary = ?, updated_at = ?
          WHERE export_id = ?`,
-        JSON.stringify({ repos: manifest.repos.count, totals: manifest.totals }),
+        JSON.stringify({
+          repos: manifest.repos.count,
+          totals: manifest.totals,
+          eligibility: manifest.eligibility,
+        } satisfies ExportSummary),
         this.host.now(),
         ex.export_id,
       );

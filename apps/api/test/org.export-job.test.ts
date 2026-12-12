@@ -2079,6 +2079,108 @@ describe("an export object's check", () => {
   });
 });
 
+describe("an export's account", () => {
+  it("refuses a start while an export runs, naming it, and arms the running export's alarm again", async () => {
+    const s = await seed();
+    const exportId = await start(s.stub, s.owner);
+    await runInDurableObject(s.stub, (_, state) => state.storage.deleteAlarm());
+    const refused = await runInDurableObject(s.stub, (i: OrgDO) =>
+      i.startExport({ deploymentId: "test-deployment", requestedBy: s.owner.principalId }),
+    );
+    expect(refused).toEqual({ ok: false, code: "export_running", exportId });
+    expect(await runInDurableObject(s.stub, (i: OrgDO) => i.nextAlarm())).not.toBeNull();
+    const exports = await runInDurableObject(
+      s.stub,
+      (_, state) => state.storage.sql.exec("SELECT count(*) AS n FROM exports").one().n,
+    );
+    expect(exports).toBe(1);
+    expect((await drive(s.stub, exportId)).state).toBe("published");
+    const next = await start(s.stub, s.owner);
+    expect(next).not.toBe(exportId);
+  });
+
+  it("answers its status with its times, its counts, a page of its repositories and, once published, its plans' eligibility", async () => {
+    const s = await seed();
+    const created = Date.now();
+    const exportId = await start(s.stub, s.owner);
+    const running = await statusOf(s.stub, exportId);
+    expect(running).toMatchObject({
+      state: "running",
+      createdAt: created,
+      requestedBy: s.owner.principalId,
+      summary: null,
+    });
+    const status = await drive(s.stub, exportId);
+    expect(status.counts).toEqual({ repos: 2, kept: 2, excluded: 0, pending: 0 });
+    expect(status.updatedAt).toBeGreaterThanOrEqual(status.createdAt);
+    expect(status.summary?.eligibility.map((p) => p.plan)).toEqual(["free", "paid"]);
+    expect(status.summary?.totals.assets).toBe(1);
+    const { manifest } = await readArchive(status.prefix as string);
+    expect(status.summary?.eligibility).toEqual(manifest.eligibility);
+    const ids = [s.rich.id, s.plain.id].sort();
+    const pages = await runInDurableObject(s.stub, (i: OrgDO) => [
+      i.exportStatus(exportId, { offset: 0, limit: 1 })?.repos.map((r) => r.repoId),
+      i.exportStatus(exportId, { offset: 1, limit: 1 })?.repos.map((r) => r.repoId),
+      i.exportStatus(exportId, { offset: 2, limit: 1 })?.repos.map((r) => r.repoId),
+    ]);
+    expect(pages).toEqual([[ids[0]], [ids[1]], []]);
+  });
+
+  it("names an archive's object only once it is published, and only at a path the archive names", async () => {
+    const s = await seed();
+    const exportId = await start(s.stub, s.owner);
+    const objectAt = (path: string, id = exportId) =>
+      runInDurableObject(s.stub, (i: OrgDO) => i.exportArchiveObject(id, path));
+    expect(await objectAt("manifest.json")).toEqual({ ok: false, code: "export_not_published" });
+    expect(await objectAt("manifest.json", uniqueId("none"))).toEqual({
+      ok: false,
+      code: "export_not_found",
+    });
+    const status = await drive(s.stub, exportId);
+    const prefix = status.prefix as string;
+    const manifest = await objectAt("manifest.json");
+    expect(manifest).toEqual({
+      ok: true,
+      key: `${prefix}manifest.json`,
+      bytes: (await text(`${prefix}manifest.json`)).length,
+      sha256: await sha256(await text(`${prefix}manifest.json`)),
+    });
+    const issues = exportPaths.entities(s.rich.id, "issues");
+    expect(await objectAt(issues)).toMatchObject({ ok: true, key: `${prefix}${issues}` });
+    for (const path of [
+      issues.replace(s.rich.id, `rep_${"0".repeat(26)}`),
+      `${issues}.bak`,
+      `../${exportId}/manifest.json`,
+      "repos",
+      "",
+    ])
+      expect(await objectAt(path), path).toEqual({ ok: false, code: "file_not_found" });
+  });
+
+  it("records an unexpected error's failure without its text", async () => {
+    const s = await seed();
+    const exportId = await start(s.stub, s.owner);
+    at("capture", s.rich.id, async () => {
+      throw new Error("the slice stops here");
+    });
+    await runInDurableObject(s.stub, (i: OrgDO) => i.alarm());
+    await runInDurableObject(s.stub, (_, state) => {
+      state.storage.sql.exec(
+        "UPDATE jobs SET state = 'running', attempts = 8, lease_expires_at = 0 WHERE job_id = ?",
+        exportId,
+      );
+    });
+    at("capture", s.rich.id, async () => {
+      throw new Error(`unreadable org-exports/${s.org.id}/${exportId}/internal`);
+    });
+    const status = await drive(s.stub, exportId);
+    expect(status).toMatchObject({
+      state: "failed",
+      error: "the export stopped on an unexpected error",
+    });
+  });
+});
+
 describe("an export object's put", () => {
   it("rejects with its source's error, writes nothing and leaves no rejection unobserved", async () => {
     const unobserved: unknown[] = [];
