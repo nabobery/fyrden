@@ -100,6 +100,11 @@ export const ORG_EXPORT_POLICY = {
   chunkBytes: 1024 * 1024,
   /** Validation keys one repository may hold in a slice; past it the export is refused. */
   maxValidationKeys: 2_000_000,
+  /**
+   * Times a sweep whose listing cursor R2 refused starts again from the
+   * prefix's first key; past them it stops, its leftovers logged.
+   */
+  sweepRestarts: 3,
   /** Repositories whose entries are cataloged a slice before publication. */
   catalogBatch: 50,
   /** Objects checked a slice before publication, one HEAD each. */
@@ -248,7 +253,8 @@ type ExportRow = {
   list_after: string | null;
   cutoff_at: number | null;
   verified_after: string | null;
-  swept_after: string | null;
+  sweep_cursor: string | null;
+  sweep_restarts: number;
   catalog: string | null;
   error: string | null;
   created_at: number;
@@ -455,7 +461,8 @@ export class OrgExports {
     return this.#sql
       .exec<ExportRow>(
         `SELECT export_id, state, phase, deployment_id, requested_by, list_after, cutoff_at,
-           verified_after, swept_after, catalog, error, created_at FROM exports WHERE export_id = ?`,
+           verified_after, sweep_cursor, sweep_restarts, catalog, error, created_at
+         FROM exports WHERE export_id = ?`,
         exportId,
       )
       .toArray()[0];
@@ -1941,15 +1948,21 @@ export class OrgExports {
 
   async #sweepBatch(job: Job, exportId: string): Promise<"done" | "more"> {
     const ex = this.#export(exportId) as ExportRow;
-    const listed = await this.#effectUnderClaim(job, "purge", null, () =>
-      listObjects(
-        this.host.env.ASSETS,
-        exportPrefix(this.#orgId(), exportId),
-        ex.swept_after,
-        ORG_EXPORT_POLICY.deleteBatch,
-        this.host.metrics,
-      ),
-    );
+    let listed: Awaited<ReturnType<typeof listObjects>>;
+    try {
+      listed = await this.#effectUnderClaim(job, "purge", null, () =>
+        listObjects(
+          this.host.env.ASSETS,
+          exportPrefix(this.#orgId(), exportId),
+          ex.sweep_cursor,
+          ORG_EXPORT_POLICY.deleteBatch,
+          this.host.metrics,
+        ),
+      );
+    } catch (error) {
+      if (ex.sweep_cursor === null || error instanceof ClaimLost) throw error;
+      return this.#restartSweep(job, ex, error);
+    }
     const named = new Set(
       ex.state === "published"
         ? this.#sql
@@ -1968,12 +1981,32 @@ export class OrgExports {
       this.#assertClaim(job);
       await deleteObjects(this.host.env.ASSETS, unnamed);
     }
-    const last = listed.keys.at(-1);
-    if (last !== undefined)
-      this.#recordUnderClaim(job, ex.phase, () =>
-        this.#exec("UPDATE exports SET swept_after = ? WHERE export_id = ?", last, exportId),
-      );
-    return listed.truncated ? "more" : "done";
+    if (listed.cursor === null) return "done";
+    this.#recordUnderClaim(job, ex.phase, () =>
+      this.#exec(
+        "UPDATE exports SET sweep_cursor = ? WHERE export_id = ?",
+        listed.cursor,
+        exportId,
+      ),
+    );
+    return "more";
+  }
+
+  #restartSweep(job: Job, ex: ExportRow, error: unknown): "done" | "more" {
+    const log = createLogger({ op: "org.export_cleanup" });
+    if (ex.sweep_restarts >= ORG_EXPORT_POLICY.sweepRestarts) {
+      log.warn("an export's sweep stopped with keys under its prefix left unlisted", { error });
+      return "done";
+    }
+    log.warn("an export's sweep starts again: its listing cursor was refused", { error });
+    this.#recordUnderClaim(job, ex.phase, () =>
+      this.#exec(
+        `UPDATE exports SET sweep_cursor = NULL, sweep_restarts = sweep_restarts + 1
+         WHERE export_id = ?`,
+        ex.export_id,
+      ),
+    );
+    return "more";
   }
 
   async #cleanUpBatch(exportId: string, job: Job): Promise<"done" | "more"> {
