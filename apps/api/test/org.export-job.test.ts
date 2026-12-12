@@ -1731,6 +1731,96 @@ describe("an organization's export", () => {
     expect(reads.most).toBeLessThanOrEqual(batch + 1);
   });
 
+  it("reads a bounded number of rows to pick its next repository and its next asset, past what it finished", async () => {
+    const s = await seed();
+    const exportId = await start(s.stub, s.owner);
+    const finished = 300;
+    const reads = await runInDurableObject(s.stub, async (i: OrgDO, state) => {
+      const exec = state.storage.sql.exec.bind(state.storage.sql);
+      for (let n = 0; n < finished; n++)
+        exec(
+          `INSERT INTO export_repos (export_id, repo_id, phase, outcome, reason)
+           VALUES (?, ?, 'excluded', 'excluded', 'repo_deleted')`,
+          exportId,
+          `rep_${String(n).padStart(26, "0")}`,
+        );
+      orgExportHooks.beforeEffect = async (effect, repo) => {
+        if (repo !== s.rich.id) return;
+        // Copied assets ahead of the one left: none of them is read to find it.
+        if (effect === "copy")
+          for (let n = 1; n <= finished; n++)
+            exec(
+              `INSERT OR IGNORE INTO export_assets (export_id, repo_id, asset_id, object_key, bytes, sha256)
+               VALUES (?, ?, ?, 'copied', 0, 'copied')`,
+              exportId,
+              s.rich.id,
+              1000 + n,
+            );
+        if (effect === "release")
+          exec("DELETE FROM export_assets WHERE export_id = ? AND asset_id > 1000", exportId);
+      };
+      const picks: Record<string, SqlStorageCursor<Record<string, SqlStorageValue>>[]> = {
+        repo: [],
+        kept: [],
+        asset: [],
+        holding: [],
+        staged: [],
+      };
+      const spy = vi.spyOn(state.storage.sql, "exec").mockImplementation(((
+        query: string,
+        ...bindings: unknown[]
+      ) => {
+        const cursor = exec(query, ...bindings);
+        if (/phase NOT IN \('done', 'excluded'\) ORDER BY run_after/.test(query))
+          picks.repo?.push(cursor);
+        if (/outcome = 'kept' AND phase = /.test(query)) picks.kept?.push(cursor);
+        if (/FROM export_assets\s+WHERE[\s\S]*sha256 IS NULL/.test(query))
+          picks.asset?.push(cursor);
+        if (/attempt_id IS NOT NULL/.test(query)) picks.holding?.push(cursor);
+        if (/state IS NOT NULL/.test(query)) picks.staged?.push(cursor);
+        return cursor;
+      }) as SqlStorage["exec"]);
+      try {
+        await driveIn(i, exportId);
+      } finally {
+        spy.mockRestore();
+      }
+      return Object.fromEntries(
+        Object.entries(picks).map(([k, cursors]) => [
+          k,
+          { pages: cursors.length, most: Math.max(...cursors.map((c) => c.rowsRead)) },
+        ]),
+      );
+    });
+    expect((await statusOf(s.stub, exportId)).state).toBe("published");
+    for (const [name, pick] of Object.entries(reads)) {
+      // The cleanup's picks run once a slice of its own; the export's, many times.
+      expect(pick.pages).toBeGreaterThanOrEqual(name === "holding" || name === "staged" ? 1 : 2);
+      // A few seeks and the rows it changes, none of the rows it finished.
+      expect(pick.most, name).toBeLessThanOrEqual(20);
+    }
+  });
+
+  it("copies only an asset again when a stale put overwrote it before its release", async () => {
+    const s = await seed();
+    const exportId = await start(s.stub, s.owner);
+    const key = `org-exports/${s.org.id}/${exportId}/${exportPaths.asset(s.rich.id, 1)}`;
+    let copies = 0;
+    orgExportHooks.beforeEffect = async (effect, repo) => {
+      if (repo !== s.rich.id) return;
+      if (effect === "copy") copies++;
+      if (effect === "verify" && copies === 2) await stalePut(key);
+    };
+    const status = await drive(s.stub, exportId);
+    expect(status.state).toBe("published");
+    expect(status.repos.find((r) => r.repoId === s.rich.id)?.reason ?? null).toBeNull();
+    // The bundle's copy and the asset's, then the asset's again.
+    expect(copies).toBe(3);
+    const { entries } = await readArchive(status.prefix as string);
+    const rich = entries.find((e) => e.sourceRepoId === s.rich.id) as ExportRepoEntry;
+    expect((await assetsOf(status.prefix as string, rich))[0]?.bytes).toEqual(s.asset);
+  });
+
   it("copies a bundle again when a stale put overwrote it before its release", async () => {
     const s = await seed();
     const exportId = await start(s.stub, s.owner);
