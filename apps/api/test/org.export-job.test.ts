@@ -711,6 +711,55 @@ describe("an organization's export", () => {
     expect(await keysUnder(`org-exports/${s.org.id}/${exportId}/`)).toEqual([]);
   });
 
+  it("begins again when a planner's refusal finds the fence lapsed", async () => {
+    const s = await seed();
+    const swapHead = (sha: string) =>
+      runInDurableObject(s.rich.stub, (_, state) => {
+        const [row] = state.storage.sql
+          .exec<{ head_sha: string }>(
+            "SELECT head_sha FROM pull_requests WHERE number = ?",
+            s.forked,
+          )
+          .toArray();
+        state.storage.sql.exec(
+          "UPDATE pull_requests SET head_sha = ? WHERE number = ?",
+          sha,
+          s.forked,
+        );
+        state.storage.sql.exec(
+          "INSERT OR IGNORE INTO pull_heads (pr_number, sha) VALUES (?, ?)",
+          s.forked,
+          sha,
+        );
+        return row?.head_sha as string;
+      });
+    const head = await swapHead(fx.tag);
+    const exportId = await start(s.stub, s.owner);
+    let rechecked = false;
+    at("recheck", s.rich.id, async () => {
+      await releaseRepoExport(env, s.rich.id, `${exportId}.${s.rich.id}.1`);
+      rechecked = true;
+    });
+    for (let n = 0; n < 20 && !rechecked; n++)
+      await runInDurableObject(s.stub, (i: OrgDO) => i.alarm());
+    expect(rechecked).toBe(true);
+    await swapHead(head);
+    await runInDurableObject(s.rich.stub, (_, state) => {
+      state.storage.sql.exec(
+        "DELETE FROM pull_heads WHERE pr_number = ? AND sha = ?",
+        s.forked,
+        fx.tag,
+      );
+    });
+    const status = await drive(s.stub, exportId);
+    expect(status.state).toBe("published");
+    expect(status.repos.find((r) => r.repoId === s.rich.id)).toMatchObject({
+      outcome: "kept",
+      reason: "not_fenced",
+    });
+    await readArchive(status.prefix as string);
+  });
+
   it("is refused when a regenerated bundle would pass its memory bound", async () => {
     const s = await seed();
     await runInDurableObject(s.rich.stub, (i) => {
