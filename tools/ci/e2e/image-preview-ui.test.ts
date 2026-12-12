@@ -251,8 +251,9 @@ describe("another origin's page", () => {
         `<!doctype html><title>Other</title><img alt="taken" src="${target}"><iframe title="framed"></iframe>`,
       );
     });
-    await new Promise<void>((done) => other.listen(0, "localhost", done));
+    await new Promise<void>((done) => other.listen(0, "127.0.0.1", done));
     const { port } = other.address() as AddressInfo;
+    expect(port).not.toBe(stack.port);
 
     const previewPath = new URL(target).pathname.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     const answered = new RegExp(`^\\[wrangler:info\\] GET ${previewPath} 200 `);
