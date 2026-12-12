@@ -2023,25 +2023,16 @@ export class OrgExports {
       repos: { ...draft.repos, bytes: reposFile.bytes, sha256: reposFile.sha256 },
     };
     const text = encodeExportManifest(manifest);
-    const manifestKey = this.#key(ex.export_id, exportPaths.manifest);
-    let writer: ObjectWriter | undefined;
-    this.#recordUnderClaim(job, "publishing", () => {
-      writer = this.#object(job, ex.export_id, manifestKey, "", ex.export_id);
-    });
-    const manifestFile = await this.#effectUnderClaim(job, "write", null, () =>
-      putHashed(
-        this.host.env.ASSETS,
-        manifestKey,
-        utf8(text),
-        (async function* () {
+    await this.#writeChecked(job, ex, "publishing", null, [
+      {
+        key: this.#key(ex.export_id, exportPaths.manifest),
+        bytes: utf8(text),
+        chunks: async function* () {
           yield encoder.encode(text);
-        })(),
-        this.host.metrics,
-        writer as ObjectWriter,
-      ),
-    );
+        },
+      },
+    ]);
     this.#recordUnderClaim(job, "published", () => {
-      this.#written(ex.export_id, manifestKey, writer as ObjectWriter, manifestFile);
       this.#exec(
         `UPDATE exports SET state = 'published', phase = 'sweeping', summary = ?, updated_at = ?
          WHERE export_id = ?`,

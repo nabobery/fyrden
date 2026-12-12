@@ -1776,6 +1776,43 @@ describe("an organization's export", () => {
     );
   });
 
+  it("writes manifest.json again when a stale put overwrote it before its check", async () => {
+    const s = await seed();
+    const exportId = await start(s.stub, s.owner);
+    const key = `org-exports/${s.org.id}/${exportId}/${exportPaths.manifest}`;
+    let overwritten = false;
+    orgExportHooks.beforeEffect = async (effect) => {
+      if (effect !== "verify" || overwritten || !(await env.ASSETS.head(key))) return;
+      overwritten = true;
+      delete orgExportHooks.beforeEffect;
+      await env.ASSETS.put(key, "{}", { customMetadata: { attempt: "stale", token: "stale" } });
+    };
+    const status = await drive(s.stub, exportId);
+    expect(overwritten).toBe(true);
+    expect(status.state).toBe("published");
+    expect((await env.ASSETS.head(key))?.customMetadata?.token).not.toBe("stale");
+    await readArchive(status.prefix as string);
+  });
+
+  it("fails rather than publish a manifest stale puts keep overwriting", async () => {
+    const s = await seed();
+    const exportId = await start(s.stub, s.owner);
+    const key = `org-exports/${s.org.id}/${exportId}/${exportPaths.manifest}`;
+    let overwrites = 0;
+    orgExportHooks.beforeEffect = async (effect) => {
+      if (effect !== "verify" || !(await env.ASSETS.head(key))) return;
+      overwrites++;
+      await env.ASSETS.put(key, "{}", { customMetadata: { attempt: "stale", token: "stale" } });
+    };
+    const status = await drive(s.stub, exportId);
+    expect(overwrites).toBeGreaterThan(0);
+    expect(status.state).toBe("failed");
+    expect(status.error).toBe(
+      `${exportPaths.manifest} was overwritten by another put each time it was written`,
+    );
+    expect(await env.ASSETS.head(key)).toBeNull();
+  });
+
   it("fails once a repository's attempts are spent", async () => {
     const s = await seed();
     const attempts = ORG_EXPORT_POLICY.maxRepoAttempts;
