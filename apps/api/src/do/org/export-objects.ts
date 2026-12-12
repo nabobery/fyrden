@@ -60,10 +60,10 @@ export class ObjectTooLargeError extends Error {
   override readonly name = "ObjectTooLargeError";
 }
 
-function checkPutSize(key: string, length: number): void {
+function checkPutSize(length: number): void {
   if (length > EXPORT_PUT_LIMITS.singlePartBytes)
     throw new ObjectTooLargeError(
-      `${key} needs ${length} bytes, past the single-part put of ${EXPORT_PUT_LIMITS.singlePartBytes}`,
+      `an archive object needs ${length} bytes, past the single-part put of ${EXPORT_PUT_LIMITS.singlePartBytes}`,
     );
 }
 
@@ -126,7 +126,7 @@ export async function putHashed(
   metrics: Metrics,
   writer: ObjectWriter,
 ): Promise<WrittenObject> {
-  checkPutSize(key, length);
+  checkPutSize(length);
   const digest = new crypto.DigestStream("SHA-256");
   const hashWriter = digest.getWriter();
   const hashing = new TransformStream<Uint8Array, Uint8Array>({
@@ -208,7 +208,7 @@ export async function openStoredObject(
   bytes: number,
   metrics: Metrics,
 ): Promise<StoredObjectSource> {
-  checkPutSize(key, bytes);
+  checkPutSize(bytes);
   metrics.count("r2.class_b", { bucket: ASSETS_BUCKET, op: "get_export_source" });
   const object = await bucket.get(key);
   if (!object || object.size !== bytes) {
