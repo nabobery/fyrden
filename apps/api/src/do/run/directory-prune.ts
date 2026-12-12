@@ -45,7 +45,8 @@ export function decodePruneCursor(bytes: Uint8Array | null): Cursor {
 
 const encode = (cursor: Cursor) => new TextEncoder().encode(JSON.stringify(cursor));
 
-const pageOfTasks = `SELECT id FROM ci_tasks WHERE run_id = ?1 AND id > ?2 ORDER BY id LIMIT ${DIRECTORY_PRUNE_PAGE}`;
+const taskPage = `FROM ci_tasks WHERE run_id = ?1 AND id > ?2 ORDER BY id LIMIT ${DIRECTORY_PRUNE_PAGE}`;
+const pageOfTasks = `SELECT id ${taskPage}`;
 
 /**
  * One page of an erased run's directory prune. Pending jobs go first and at
@@ -108,7 +109,7 @@ export async function directoryPruneSlice(input: {
     db
       .prepare(
         `UPDATE ci_runners SET expires_at = ?3 WHERE ephemeral = 1 AND expires_at IS NULL
-           AND id IN (SELECT runner_id FROM ci_tasks WHERE id IN (${pageOfTasks}) AND task IS NOT NULL)`,
+           AND id IN (SELECT runner_id FROM (SELECT runner_id, task ${taskPage}) WHERE task IS NOT NULL)`,
       )
       .bind(runId, cursor.after, now + EPHEMERAL_REPORT_MS),
     db

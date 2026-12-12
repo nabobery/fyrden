@@ -211,6 +211,29 @@ describe("an erased run's directory rows", () => {
     expect((await runnerRow(runner.id))?.expires_at).toBe(T0 + LOG_LATE_MS + EPHEMERAL_REPORT_MS);
   });
 
+  it("expires only assigned ephemeral runners on the page being pruned", async () => {
+    const { f, runId, runner } = await runningAndQueued();
+    await seed(runId, f.org.id, runner.id, f.owner.principalId, DIRECTORY_PRUNE_PAGE - 2);
+    const unassigned = await registerRunner(f.org.login, f.owner, { ephemeral: true });
+    const assigned = await registerRunner(f.org.login, f.owner, { ephemeral: true });
+    await env.DIRECTORY.prepare(
+      `INSERT INTO ci_tasks (run_id, job_id, task, runner_id, offered_version, created_at)
+       VALUES (?1, 2000, NULL, ?2, 1, 0), (?1, 2001, 2001, ?3, 1, 0)`,
+    )
+      .bind(runId, unassigned.id, assigned.id)
+      .run();
+    expect(await runStub(runId).erase(f.repo.id)).toBe(true);
+    const beforePages: (number | null | undefined)[] = [];
+    await drainAt(runId, T0 + LOG_LATE_MS, (run) => {
+      run.hooks.beforeDirectoryPrune = async (phase) => {
+        if (phase === "tasks") beforePages.push((await runnerRow(assigned.id))?.expires_at);
+      };
+    });
+    expect(beforePages).toEqual([null, null]);
+    expect((await runnerRow(unassigned.id))?.expires_at).toBeNull();
+    expect((await runnerRow(assigned.id))?.expires_at).toBe(T0 + LOG_LATE_MS + EPHEMERAL_REPORT_MS);
+  });
+
   it("keeps an ephemeral runner's end already written", async () => {
     const { f, runId, runner } = await runningAndQueued({ ephemeral: true });
     await env.DIRECTORY.prepare("UPDATE ci_runners SET expires_at = ? WHERE id = ?")
@@ -248,9 +271,8 @@ describe("an erased run's directory rows", () => {
       ["tasks", 51],
     ]);
     expect(await rowsOf(runId)).toEqual({ pending: 0, tasks: 0, tokens: 0 });
-    // Bounded by the page, whatever else the directory holds (measured: about 3,300 rows read and
-    // 900 written for a full page of offers with two job tokens each; an offer has at most
-    // `MAX_JOB_TOKEN_MASKS` tokens, 8).
+    // Measured in local D1 for this fixture (one live and one revoked token per seeded offer):
+    // about 3,800 reads and 900 writes per full page.
     for (const page of pages) {
       expect(page.rowsWritten).toBeLessThanOrEqual(10 * DIRECTORY_PRUNE_PAGE);
       expect(page.rowsRead).toBeLessThanOrEqual(40 * DIRECTORY_PRUNE_PAGE);
