@@ -1968,20 +1968,28 @@ export class OrgExports {
 
   async #sweepBatch(job: Job, exportId: string): Promise<"done" | "more"> {
     const ex = this.#export(exportId) as ExportRow;
+    const prefix = exportPrefix(this.#orgId(), exportId);
+    const page = () =>
+      listObjects(
+        this.host.env.ASSETS,
+        prefix,
+        ex.sweep_cursor,
+        ORG_EXPORT_POLICY.deleteBatch,
+        this.host.metrics,
+      );
     let listed: Awaited<ReturnType<typeof listObjects>>;
     try {
-      listed = await this.#effectUnderClaim(job, "purge", null, () =>
-        listObjects(
-          this.host.env.ASSETS,
-          exportPrefix(this.#orgId(), exportId),
-          ex.sweep_cursor,
-          ORG_EXPORT_POLICY.deleteBatch,
-          this.host.metrics,
-        ),
-      );
+      listed = await this.#effectUnderClaim(job, "purge", null, page);
     } catch (error) {
       if (ex.sweep_cursor === null || error instanceof ClaimLost) throw error;
-      return this.#restartSweep(job, ex, error);
+      // The cursor is taken as refused only when it fails again while R2 answers the prefix
+      // without it; when R2 does not, the job's back-off tries the same cursor later.
+      await listObjects(this.host.env.ASSETS, prefix, null, 1, this.host.metrics);
+      try {
+        listed = await page();
+      } catch (again) {
+        return this.#restartSweep(job, ex, again);
+      }
     }
     const named = new Set(
       ex.state === "published"

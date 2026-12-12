@@ -899,10 +899,94 @@ describe("an organization's export", () => {
     } finally {
       lists.mockRestore();
     }
-    expect(refused).toBe(ORG_EXPORT_POLICY.sweepRestarts + 1);
+    // Each refusal is a cursor's listing failing twice, R2 answering the prefix between them.
+    expect(refused).toBe(2 * (ORG_EXPORT_POLICY.sweepRestarts + 1));
     expect(status.state).toBe("published");
     expect(await env.ASSETS.head(`${prefix}0-stray`)).toBeNull();
     await readArchive(status.prefix as string);
+  });
+
+  it("lists a continuation page again after one failed listing, using up no restart", async () => {
+    const s = await seed();
+    const exportId = await start(s.stub, s.owner);
+    const prefix = `org-exports/${s.org.id}/${exportId}/`;
+    const strays = ["0-stray", "n-stray", "z-stray"].map((k) => `${prefix}${k}`);
+    at("cutoff", null, async () => {
+      for (const key of strays) await env.ASSETS.put(key, "left by no recorded put");
+    });
+    const list = env.ASSETS.list.bind(env.ASSETS);
+    let refused = 0;
+    const lists = vi.spyOn(env.ASSETS, "list").mockImplementation(async (options) => {
+      if (options?.prefix === prefix && options.cursor !== undefined && refused === 0) {
+        refused++;
+        throw new Error("R2 is unavailable");
+      }
+      return list(options);
+    });
+    let status: ExportStatus;
+    try {
+      status = await withPolicy("deleteBatch", 3, () => drive(s.stub, exportId));
+    } finally {
+      lists.mockRestore();
+    }
+    expect(refused).toBe(1);
+    expect(status.state).toBe("published");
+    for (const key of strays) expect(await env.ASSETS.head(key)).toBeNull();
+    await readArchive(status.prefix as string);
+    const restarts = await runInDurableObject(s.stub, (_, state) =>
+      state.storage.sql
+        .exec<{ n: number }>(
+          "SELECT sweep_restarts AS n FROM exports WHERE export_id = ?",
+          exportId,
+        )
+        .one(),
+    );
+    expect(restarts.n).toBe(0);
+  });
+
+  it("waits out a listing outage on its continuation pages from the recorded cursor, using up no restart", async () => {
+    const s = await seed();
+    const exportId = await start(s.stub, s.owner);
+    const prefix = `org-exports/${s.org.id}/${exportId}/`;
+    const strays = ["0-stray", "n-stray", "z-stray"].map((k) => `${prefix}${k}`);
+    at("cutoff", null, async () => {
+      for (const key of strays) await env.ASSETS.put(key, "left by no recorded put");
+    });
+    const list = env.ASSETS.list.bind(env.ASSETS);
+    let continuations = 0;
+    let downUntil = 0;
+    let refused = 0;
+    const lists = vi.spyOn(env.ASSETS, "list").mockImplementation(async (options) => {
+      if (options?.prefix === prefix) {
+        // Each outage starts at a continuation page and lasts through two of the cleanup's retries.
+        if (options.cursor !== undefined && ++continuations % 2 === 1 && continuations <= 3)
+          downUntil = Date.now() + 2 * ORG_EXPORT_POLICY.retryMs;
+        if (Date.now() <= downUntil) {
+          refused++;
+          throw new Error("R2 is unavailable");
+        }
+      }
+      return list(options);
+    });
+    let status: ExportStatus;
+    try {
+      status = await withPolicy("deleteBatch", 3, () => drive(s.stub, exportId));
+    } finally {
+      lists.mockRestore();
+    }
+    expect(refused).toBeGreaterThan(4);
+    expect(status.state).toBe("published");
+    for (const key of strays) expect(await env.ASSETS.head(key)).toBeNull();
+    await readArchive(status.prefix as string);
+    const restarts = await runInDurableObject(s.stub, (_, state) =>
+      state.storage.sql
+        .exec<{ n: number }>(
+          "SELECT sweep_restarts AS n FROM exports WHERE export_id = ?",
+          exportId,
+        )
+        .one(),
+    );
+    expect(restarts.n).toBe(0);
   });
 
   it("keeps a published archive whose cutoff decisions could not be deleted, deleting them later", async () => {
