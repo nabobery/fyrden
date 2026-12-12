@@ -42,7 +42,9 @@ For unattended setup, set `FYRDEN_BOOTSTRAP_SECRET` to a randomly generated
 value of at least 32 UTF-8 bytes. Use a generator such as `openssl rand -hex 32`
 and store the result as a secret. The CLI checks length only. It cannot tell
 whether a value is random. Local deploys generate a secret from 32 random
-bytes by default.
+bytes by default. Both `deploy` and `upgrade` reject a short preset even when
+the Worker already has a bootstrap secret. Updating the preset in CI leaves
+the stored secret unchanged.
 
 To move an existing deployment to a newer release, use `upgrade` instead: it
 refuses to skip a release or go back to an older one

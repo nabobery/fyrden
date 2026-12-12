@@ -220,6 +220,16 @@ describe("fyrden deploy", () => {
     },
   );
 
+  it("rejects a short preset even when the Worker already has a bootstrap secret", async () => {
+    const fake = fakeWrangler();
+    await deploy(deps(fake.runner).d);
+    const before = fake.calls.length;
+    const { d } = deps(fake.runner, { presetBootstrapSecret: "too-short" });
+    await expect(deploy(d)).rejects.toThrow(/FYRDEN_BOOTSTRAP_SECRET.*32 UTF-8 bytes/);
+    expect(fake.calls).toHaveLength(before);
+    expect(fake.state.secrets.get("BOOTSTRAP_SECRET")).toBe("s3cret-value");
+  });
+
   it("says so when a preset secret is not uploaded because one is already set", async () => {
     const fake = fakeWrangler();
     await deploy(deps(fake.runner).d);
