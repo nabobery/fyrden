@@ -1,6 +1,7 @@
 export {
   EXPORT_PLANS,
   ExportEligibility,
+  type ExportEligibilityTally,
   type ImportLimits,
   type ImportReason,
   type ImportReasonCode,
