@@ -181,15 +181,13 @@ export async function beginRepoExport(
 /**
  * Renews export `exportId`: a fence by `fenceMs` and an asset hold by
  * `assetHoldMs`. An export that does not fence answers its state. While it
- * fences unsealed, its own marker must stand (refused as `lapsed`,
- * extending nothing, once a directory change took its lapse); a fence
- * extends the marker first, then the object's fence alone, so any later
- * refusal of it ends the fence and clears the marker; the asset hold comes
- * last. A refused asset hold may so leave the fence extended, alike in the
- * directory and the object. The marker is cleared once the export no
- * longer fences. `beforeMutation`, when given, is called right before
- * each extension: a throw stops the renewal there and is passed on (a
- * caller that no longer owns its work).
+ * fences unsealed, the marker is checked before and after renewal. A
+ * missing marker prevents an extension. A marker lost during renewal
+ * causes the matching unsealed hold to be released if the final check
+ * observes the loss. A later change can still prevent sealing.
+ * The directory and object extend the fence before the asset hold, so
+ * an asset refusal can leave both fences extended. A throw from
+ * `beforeMutation` stops the next extension or conditional release.
  */
 export async function renewRepoExport(
   env: Env,
@@ -275,7 +273,6 @@ export async function renewRepoExport(
       .bind(repoId, input.exportId, token)
       .first();
     if (current) return answer;
-    // A seal may have removed the marker. Only an unsealed export lost its cutoff.
     input.beforeMutation?.();
     metrics?.count("do.request", { class: "RepoDO", method: "releaseExport" });
     const result = await stub.releaseExport({
@@ -296,7 +293,8 @@ export async function renewRepoExport(
  * Seals export `exportId`: pins its marker in the directory, so no change
  * lands until the object's seal, then seals the object (see
  * `RepoDO.sealExport`), then clears the marker. Refused as `lapsed`, with
- * nothing sealed, once a directory change took the marker's lapse.
+ * nothing sealed, once a directory change took the marker's lapse. If
+ * another caller already sealed and cleared it, returns that seal.
  * `options.beforeMutation` is called right before the pin and the seal, as
  * in `renewRepoExport`.
  */
