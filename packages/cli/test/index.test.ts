@@ -233,6 +233,11 @@ describe("envDeployOptions", () => {
     );
   });
 
+  it("encodes 32 random bytes for the default bootstrap secret", () => {
+    const secret = envDeployOptions({}).randomSecret?.();
+    expect(Buffer.from(secret ?? "", "base64url")).toHaveLength(32);
+  });
+
   it("generates one locally, where the operator sees it", () => {
     const options = envDeployOptions({}, () => "generated");
     expect(options.randomSecret?.()).toBe("generated");

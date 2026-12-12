@@ -39,6 +39,8 @@ const USAGE = `usage:
                 [--ci-run-retention-days N] [--ci-forge-actions on|off]
                 [--ci-forge-actions-delivery on|off]
                                      create resources, migrate and deploy both Workers;
+                                     a preset FYRDEN_BOOTSTRAP_SECRET must be randomly
+                                     generated and contain at least 32 UTF-8 bytes.
                                      Paid: N calls to D1, R2 and Durable Objects an invocation
                                      (1,000 to 10,000,000; default 1,000);
                                      a daily allowance for watched activity per resource

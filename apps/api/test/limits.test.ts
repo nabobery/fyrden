@@ -65,6 +65,38 @@ const mcpCall = (
 });
 
 describe("rate limits", () => {
+  it("limits bootstrap attempts by client address before setup", async () => {
+    const attempts = new Map<string, number>();
+    const limiter: RateLimit = {
+      limit: async ({ key }) => {
+        const count = (attempts.get(key) ?? 0) + 1;
+        attempts.set(key, count);
+        return { success: count <= 2 };
+      },
+    };
+    const attempt = (ip: string, secret = "wrong") =>
+      call(
+        "/v0/admin/bootstrap",
+        {
+          method: "POST",
+          headers: { "CF-Connecting-IP": ip, "X-Fyrden-Bootstrap-Secret": secret },
+        },
+        { RATE_LIMIT_AUTH: limiter },
+      );
+    const ip = "203.0.113.42";
+    for (const secret of ["wrong", "also-wrong"])
+      expect((await attempt(ip, secret)).res.status).toBe(403);
+    const { res, statements } = await attempt(ip);
+    expect(res.status).toBe(429);
+    expect(res.headers.get("Retry-After")).toBe("60");
+    expect(res.headers.get("Cache-Control")).toBe("no-store");
+    expect(await res.json()).toMatchObject({ code: "rate_limited" });
+    expect(statements).toEqual([]);
+    expect((await attempt(ip, env.BOOTSTRAP_SECRET)).res.status).toBe(429);
+    expect((await attempt("203.0.113.43")).res.status).toBe(403);
+    expect(attempts.get(ip)).toBe(4);
+  });
+
   it("limits authentication attempts per client before any token lookup", async () => {
     const { res, statements } = await call(
       "/api/user",
