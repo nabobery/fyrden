@@ -14,6 +14,8 @@ export interface KeyringKey<K> {
 
 /** The keys values are sealed with: the current one (if set), and every one that opens. */
 export interface Keyring<K> {
+  /** The `<PREFIX>_KEY` binding when configured correctly. Use `current` to seal new values. */
+  readonly primary: KeyringKey<K> | undefined;
   readonly current: KeyringKey<K> | undefined;
   readonly byId: ReadonlyMap<string, KeyringKey<K>>;
   /** A key variable that is set but is not a 32-byte key: nothing is sealed until it is fixed. */
@@ -66,6 +68,7 @@ export function keyring<K>(
       if (k && !byId.has(k.id)) byId.set(k.id, k);
     }
     return {
+      primary: misconfigured ? undefined : current,
       current: misconfigured ? undefined : (upcoming ?? current),
       byId,
       ...(misconfigured && { misconfigured }),

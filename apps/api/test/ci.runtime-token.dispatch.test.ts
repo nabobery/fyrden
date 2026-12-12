@@ -7,7 +7,7 @@
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import { verifyRuntimeToken } from "../src/ci/artifacts/runtime-token.js";
-import { ciSecretKeys } from "../src/ci/envelope.js";
+import { ciSigningKeys } from "../src/ci/envelope.js";
 import type { RunDO } from "../src/do/RunDO.js";
 import { openedMasksOf, storedMasksOf } from "./helpers/log-masks.js";
 import {
@@ -127,7 +127,7 @@ describe("a task's runtime token", () => {
   it("is in the task's context, a JWT of its run, attempt, task and job that verifies, its claims and key recorded with the task", async () => {
     const { runId, runner, lost, number, jobId } = await lostAnswer();
     const token = runtimeTokenOf(lost);
-    const keys = await ciSecretKeys(env);
+    const keys = await ciSigningKeys(env);
     const row = await runtimeRowOf(runId, lost.id);
     expect(row).toEqual({
       token_reserve: 1,
@@ -219,7 +219,7 @@ describe("a task's runtime token", () => {
       expect(runtimeTokenOf(answered.task)).toBe(token);
       const row = await runtimeRowOf(runId, second.task.id);
       expect(row?.runtime_iat).toBe(T0 / 1000 + 5);
-      const verified = await verifyRuntimeToken(token, await ciSecretKeys(env), T0 + 5_000);
+      const verified = await verifyRuntimeToken(token, await ciSigningKeys(env), T0 + 5_000);
       expect(verified).toMatchObject({ ok: true, claims: { iat: T0 / 1000 + 5 } });
       const number = (await taskRow(second.task.id))?.task as number;
       const masks = await openedMasksOf(runId, number);
@@ -374,11 +374,33 @@ describe("a task's runtime token", () => {
     expect((await taskRow(lost.id))?.superseded_at).toBeNull();
   });
 
+  it("signs a staged assignment with the current key and seals its masks with the next", async () => {
+    const f = await orgRepo();
+    const runner = await registerRunner(f.org.login, f.owner);
+    const version = await primed(f);
+    const runId = await started(f, one);
+    const next = newKey();
+    const keys = await ciSigningKeys(env);
+    const maskKey = await ciSigningKeys({ CI_SECRETS_KEY: next });
+    const task = await withVars(
+      runId,
+      { CI_SECRETS_KEY_NEXT: next, CI_SECRETS_SIGN_WITH_CURRENT: "1\n" },
+      async () => (await fetchTask(runner, version)).task,
+    );
+    if (!task) throw new Error("no staged task");
+    expect((await runtimeRowOf(runId, task.id))?.runtime_kid).toBe(keys.current?.id);
+    expect((await verifyRuntimeToken(runtimeTokenOf(task), keys, T0)).ok).toBe(true);
+    const row = await taskRow(task.id);
+    if (typeof row?.task !== "number") throw new Error("no recorded task");
+    const masks = await storedMasksOf(runId, row.task);
+    expect(masks.map((m) => m.key_id)).toEqual([maskKey.current?.id, maskKey.current?.id]);
+  });
+
   it("is the same across a rotation that keeps the old key", async () => {
     const { runId, runner, lost, version } = await lostAnswer();
     const token = runtimeTokenOf(lost);
     const old = env.CI_SECRETS_KEY;
-    const rotated = { CI_SECRETS_KEY: newKey(), CI_SECRETS_KEYS_RETIRED: old };
+    const rotated = { CI_SECRETS_KEY: old, CI_SECRETS_KEY_NEXT: newKey() };
     const again = await withVars(
       runId,
       rotated,
@@ -386,9 +408,20 @@ describe("a task's runtime token", () => {
     );
     if (!again) throw new Error("no task across the rotation");
     expect(runtimeTokenOf(again)).toBe(token);
-    expect(await verifyRuntimeToken(token, await ciSecretKeys(rotated), T0)).toMatchObject({
+    expect(await verifyRuntimeToken(token, await ciSigningKeys(rotated), T0)).toMatchObject({
       ok: true,
     });
+  });
+
+  it("does not re-sign a task under an unwrap-only key", async () => {
+    const { runId, runner, version } = await lostAnswer();
+    await withVars(
+      runId,
+      { CI_SECRETS_KEY: newKey(), CI_SECRETS_KEYS_RETIRED: env.CI_SECRETS_KEY },
+      async () => {
+        expect((await fetchTask(runner, version)).task === undefined).toBe(true);
+      },
+    );
   });
 
   it("whose key is removed refuses the re-offer retryably: nothing is minted, and the offer and its token stand", async () => {
@@ -501,7 +534,7 @@ describe("a task's runtime token", () => {
     expect(replacement.id).not.toBe(first.id);
     const number = (await taskRow(replacement.id))?.task;
     expect(number).not.toBe(old.task);
-    const keys = await ciSecretKeys(env);
+    const keys = await ciSigningKeys(env);
     expect(await runtimeRowOf(runId, replacement.id)).toEqual({
       token_reserve: 1,
       runtime_iat: T0 / 1000 + 60,

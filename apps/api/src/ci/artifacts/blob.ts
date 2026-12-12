@@ -11,7 +11,7 @@ import {
 import { contentDispositionFor } from "../../http/content-disposition.js";
 import { readPrefix } from "../../runner/connect.js";
 import { clock } from "../../services.js";
-import { ciSecretKeys } from "../envelope.js";
+import { ciSigningKeys } from "../envelope.js";
 import { artifactCallAdmitted } from "./rate-limit.js";
 import {
   ARTIFACT_BLOB_PREFIX,
@@ -90,7 +90,7 @@ async function serve(c: Context<AppEnv>): Promise<Response> {
     return azureError(400, "InvalidQueryParameterValue", "comp must be block or blocklist.");
   else return azureError(405, "UnsupportedHttpVerb", "The resource does not support this method.");
   const url = new URL(c.req.url);
-  const checked = await verifyArtifactUrl(url, purpose, await ciSecretKeys(c.env), clock());
+  const checked = await verifyArtifactUrl(url, purpose, await ciSigningKeys(c.env), clock());
   if (!checked.ok) {
     c.get("log").info("an artifact blob URL was refused", {
       reason: checked.reason,
