@@ -5612,6 +5612,7 @@ export class RepoDO extends MigratingDO {
           memoryBlocks,
           repoId: this.#repoId(),
           fenced: (exportId) => this.exportHolds.get(exportId)?.state === "fenced",
+          releaseRoots: () => this.releases.roots(),
           policy: this.exportBundlePolicy,
         },
         request,

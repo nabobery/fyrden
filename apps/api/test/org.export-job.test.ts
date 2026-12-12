@@ -6,6 +6,7 @@
 // effect, so one that lost its claim writes nothing.
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
+import { createWorkersZlib } from "@fyrden/adapters-cloudflare";
 import {
   ArchiveEntriesCheck,
   checkBundleRefs,
@@ -17,7 +18,13 @@ import {
   parseExportManifest,
   RepoArchiveValidator,
 } from "@fyrden/domain";
-import { decodePackHeader, isValidRefname, oidToHex, readBundle } from "@fyrden/git-core";
+import {
+  decodePackHeader,
+  isValidRefname,
+  oidToHex,
+  parsePack,
+  readBundle,
+} from "@fyrden/git-core";
 import { uniqueId } from "@fyrden/testing";
 import { afterEach, describe, expect, inject, it, vi } from "vitest";
 import type { OrgDO } from "../src/do/OrgDO.js";
@@ -32,6 +39,7 @@ import { advanceDeletion, markDeletions } from "../src/repos/deletion.js";
 import { renameRepo } from "../src/repos/directory.js";
 import { beginRepoExport, exportHooks, releaseRepoExport } from "../src/repos/exports.js";
 import { api, json, user, type Who } from "./helpers/api.js";
+import { moveRef } from "./helpers/gc.js";
 import { scopedToken } from "./helpers/principals.js";
 import { type PushTarget, postPush } from "./helpers/push.js";
 import { pushBody, ZERO } from "./helpers/push-fixtures.js";
@@ -260,11 +268,40 @@ async function readArchive(prefix: string) {
       expect(decodePackHeader(pack.subarray(0, 12)).objectCount).toBe(
         entry.measures.declaredObjects,
       );
-      const trailer = hex(await crypto.subtle.digest("SHA-1", pack.subarray(0, pack.length - 20)));
-      expect(hex(pack.subarray(pack.length - 20).slice().buffer)).toBe(trailer);
+      const held = await objectsOfPack(pack);
+      for (const ref of header) expect(held.has(ref.oid), ref.name).toBe(true);
+      for (const oid of [...checked.value.mustHave, ...checked.value.historical])
+        if (!checked.value.missing.includes(oid)) expect(held.has(oid), oid).toBe(true);
     }
   }
   return { manifest, entries };
+}
+
+/**
+ * The objects of a bundle's pack, parsed and indexed by git-core: its
+ * trailer checks, and with no outside base every delta resolves within it.
+ */
+async function objectsOfPack(pack: Uint8Array): Promise<Set<string>> {
+  const held = new Set<string>();
+  const parsed = await parsePack(
+    (async function* () {
+      yield pack;
+    })(),
+    {
+      zlib: createWorkersZlib(),
+      memory: {
+        reserve: async (bytes) => ({ bytes, release() {} }),
+        tryReserve: (bytes) => ({ bytes, release() {} }),
+      },
+      readRange: async (offset, length) => pack.subarray(offset, offset + length),
+      onObject: (object) => {
+        held.add(oidToHex(object.oid));
+      },
+    },
+  );
+  expect(parsed.thinBases).toEqual([]);
+  parsed.release();
+  return held;
 }
 
 async function assetsOf(prefix: string, entry: ExportRepoEntry) {
@@ -341,6 +378,18 @@ describe("an organization's export", () => {
       ),
     );
     expect(staged).toEqual([0, 0, 0]);
+  });
+
+  it("bundles a published release's annotated tag after its ref moved", async () => {
+    const s = await seed();
+    await moveRef(s.rich.stub, "refs/tags/v1", fx.tag, fx.c1);
+    const exportId = await start(s.stub, s.owner);
+    const status = await drive(s.stub, exportId);
+    expect(status).toMatchObject({ state: "published", error: null });
+    const { entries } = await readArchive(status.prefix as string);
+    const rich = entries.find((e) => e.sourceRepoId === s.rich.id) as ExportRepoEntry;
+    const bundle = readBundle(await text(`${status.prefix}${rich.git.bundle?.path}`));
+    expect(await objectsOfPack(bundle.pack)).toContain(fx.tag);
   });
 
   it("captures a rename the directory took before its begin, with no stale answer and one attempt", async () => {

@@ -22,6 +22,8 @@ export interface FetchPlanRequest {
    * reaches them: a CI job token's run commit, from its verified task.
    */
   readonly extraTips?: readonly string[];
+  /** Objects (hex) of any type a want may also name, with what they reach: an export's release tags. */
+  readonly extraRoots?: readonly string[];
   /**
    * For a path a CI job token reads by its action grant: the owner and last transfer id the
    * grant was minted under. The plan reads nothing unless the repository object still has them.

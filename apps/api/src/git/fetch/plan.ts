@@ -137,6 +137,7 @@ async function plan(
         {
           refs,
           ...(request.extraTips && { extraTips: request.extraTips.map(oidFromHex) }),
+          ...(request.extraRoots && { extraRoots: request.extraRoots.map(oidFromHex) }),
           commitGraph: git.commitGraph,
           view: { scope, packs: view },
           packStore: countingStore(git.packStore, calls),
