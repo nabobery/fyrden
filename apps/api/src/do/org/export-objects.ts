@@ -1,5 +1,5 @@
 import { createDigestStreamHasher } from "@fyrden/adapters-cloudflare";
-import type { Metrics } from "@fyrden/adapters-cloudflare/obs";
+import { countSubrequests, type Metrics } from "@fyrden/adapters-cloudflare/obs";
 import { asPackId, type PackRangeStream, streamVerbatimPack } from "@fyrden/git-core";
 import type { ExportPackPart } from "../repo/export-bundle.js";
 
@@ -162,5 +162,9 @@ export async function* bundleBytes(
 
 /** Deletes `keys` from the assets bucket, up to 1,000 a call (R2 deletes are not billed). */
 export async function deleteObjects(bucket: R2Bucket, keys: readonly string[]): Promise<void> {
-  for (let at = 0; at < keys.length; at += 1000) await bucket.delete(keys.slice(at, at + 1000));
+  for (let at = 0; at < keys.length; at += 1000) {
+    // Free, so no class A metric; still one of the invocation's internal calls.
+    countSubrequests("internal");
+    await bucket.delete(keys.slice(at, at + 1000));
+  }
 }

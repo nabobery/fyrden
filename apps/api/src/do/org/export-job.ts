@@ -74,8 +74,12 @@ export const ORG_EXPORT_POLICY = {
   retryMs: 30_000,
   /** Repositories listed per directory read. */
   listBatch: 100,
-  /** Ids per directory lookup (D1 binds at most 100 parameters). */
+  /** Ids per directory lookup (D1 binds at most 100 parameters), one lookup a slice. */
   lookupBatch: 90,
+  /** Keys per delete from the assets bucket (R2 takes at most 1,000), one delete a slice. */
+  deleteBatch: 1000,
+  /** Holds a failed export's cleanup releases a slice. */
+  releaseBatch: 10,
   /** Bytes of lines per staged chunk row (one line always fits). */
   chunkBytes: 1024 * 1024,
   /** Validation keys one repository may hold in a slice; past it the export is refused. */
@@ -116,6 +120,7 @@ export type ExportEffect =
   | "copy"
   | "release"
   | "recheck"
+  | "principals"
   | "purge"
   | "cutoff"
   | "write";
@@ -188,6 +193,8 @@ const HOLDING: readonly RepoPhase[] = [
   "releasing",
   "unwinding",
 ];
+
+type PrincipalRow = { id: string; type: string; handle: string | null };
 
 type ExportRow = {
   export_id: string;
@@ -332,7 +339,9 @@ export class OrgExports {
         const ex = this.#export(job.jobId);
         if (!ex || ex.phase === "finished") return;
         if (ex.state === "running") this.#fail(job, "the export stopped too many times");
-        await this.#releaseAllAndPurge(job.jobId, job);
+        // Called again, never the slice, until it returns.
+        if ((await this.#cleanUpBatch(job.jobId, job)) === "more")
+          throw new Error("the export's cleanup continues");
       },
     };
   }
@@ -429,6 +438,11 @@ export class OrgExports {
     );
   }
 
+  #repoObject(repoId: string, method: string) {
+    this.host.metrics.count("do.request", { class: "RepoDO", method });
+    return this.host.env.REPO.getByName(repoId);
+  }
+
   #orgId(): string {
     const orgId = this.host.orgId();
     if (!orgId) throw new ExportRefused("the account is not an organization");
@@ -460,8 +474,9 @@ export class OrgExports {
         await this.#publish(job, ex);
         return { done: true as const };
       case "failing":
-        await this.#releaseAllAndPurge(ex.export_id, job);
-        return { done: true as const };
+        return (await this.#cleanUpBatch(ex.export_id, job)) === "done"
+          ? { done: true as const }
+          : progress;
       case "finished":
         return { done: true as const };
     }
@@ -548,13 +563,18 @@ export class OrgExports {
         .first<{ owner_id: string; state: string }>();
       if (row?.state !== "active") return { next: "exclude", reason: "repo_deleted" };
       if (row.owner_id !== this.#orgId()) return { next: "retry", reason: "repo_moved" };
-      const stub = this.host.env.REPO.getByName(repo.repo_id);
-      const hold = await stub.exportHold({ exportId: attemptId });
+      const hold = await this.#repoObject(repo.repo_id, "exportHold").exportHold({
+        exportId: attemptId,
+      });
       if (!hold) return { next: "exclude", reason: "repo_deleted" };
       if (hold.state !== held) return { next: "retry", reason: "not_fenced" };
       if (held === "sealed" && !hold.assetsHeld) return { next: "retry", reason: "assets_lapsed" };
       const leaseId = state.bundleFile ? null : (state.bundle?.pack?.leaseId ?? null);
-      if (held === "sealed" && leaseId !== null && (await stub.renewFetchLease(leaseId)) === null)
+      if (
+        held === "sealed" &&
+        leaseId !== null &&
+        (await this.#repoObject(repo.repo_id, "renewFetchLease").renewFetchLease(leaseId)) === null
+      )
         return { next: "retry", reason: "lease_lapsed" };
       return null;
     });
@@ -679,7 +699,6 @@ export class OrgExports {
     );
     if (!renewed.ok)
       return this.#endAttempt(job, ex, repo, state, "retry", `renew_${renewed.code}`);
-    const stub = this.host.env.REPO.getByName(repo.repo_id);
     for (let page = 0; page < ORG_EXPORT_POLICY.pagesPerSlice; page++) {
       const file = state.kind === 0 ? null : (CAPTURE_FILES[state.kind - 1] as ExportEntityFile);
       const expected = state.captured && {
@@ -687,7 +706,7 @@ export class OrgExports {
         ownerGen: state.captured.consistency.ownerGen,
       };
       const answer = await this.#effectUnderClaim(job, "capture", repo.repo_id, () =>
-        stub.capturePage(
+        this.#repoObject(repo.repo_id, "capturePage").capturePage(
           file === null
             ? { kind: "repo", after: null, limit: 1 }
             : { kind: file, after: state.after, limit: 200, ...(expected && { expected }) },
@@ -706,7 +725,10 @@ export class OrgExports {
           const ids = answer.entities.flatMap((r) => (r as ExportRelease).assets.map((a) => a.id));
           if (ids.length > 0) {
             const found = await this.#effectUnderClaim(job, "capture", repo.repo_id, () =>
-              stub.exportAssetObjects({ exportId: attemptId, ids }),
+              this.#repoObject(repo.repo_id, "exportAssetObjects").exportAssetObjects({
+                exportId: attemptId,
+                ids,
+              }),
             );
             if (found === null || found.length !== ids.length)
               return this.#endAttempt(job, ex, repo, state, "retry", "assets_changed");
@@ -911,7 +933,7 @@ export class OrgExports {
       );
     const required = checked.value;
     const answer = await this.#effectUnderClaim(job, "plan", repo.repo_id, () =>
-      this.host.env.REPO.getByName(repo.repo_id).planExportBundle({
+      this.#repoObject(repo.repo_id, "planExportBundle").planExportBundle({
         exportId: repo.attempt_id as string,
         mustHave: required.mustHave,
         historical: required.historical,
@@ -975,7 +997,6 @@ export class OrgExports {
 
   async #copyNextObject(job: Job, ex: ExportRow, repo: RepoRow, state: RepoState): Promise<void> {
     const bundle = state.bundle as StoredBundle;
-    const stub = this.host.env.REPO.getByName(repo.repo_id);
     if (bundle.pack && !state.bundleFile) {
       const pack = bundle.pack;
       const key = this.#key(ex.export_id, exportPaths.bundle(repo.repo_id));
@@ -986,7 +1007,11 @@ export class OrgExports {
         job,
         "renew",
         repo.repo_id,
-        async () => pack.leaseId === null || (await stub.renewFetchLease(pack.leaseId)) !== null,
+        async () =>
+          pack.leaseId === null ||
+          (await this.#repoObject(repo.repo_id, "renewFetchLease").renewFetchLease(
+            pack.leaseId,
+          )) !== null,
       );
       if (!leased) return this.#endAttempt(job, ex, repo, state, "retry", "lease_lapsed");
       const file = await this.#effectUnderClaim(job, "copy", repo.repo_id, () => {
@@ -1052,19 +1077,13 @@ export class OrgExports {
     );
   }
 
-  async #releaseHoldAndLease(
-    job: Job | null,
-    repoId: string,
-    attemptId: string,
-    state: RepoState | null,
-  ) {
+  async #releaseHoldAndLease(job: Job, repoId: string, attemptId: string, state: RepoState | null) {
     const leaseId = state?.bundle?.pack?.leaseId ?? null;
-    const go = async () => {
-      if (leaseId !== null) await this.host.env.REPO.getByName(repoId).releaseFetchLease(leaseId);
+    await this.#effectUnderClaim(job, "release", repoId, async () => {
+      if (leaseId !== null)
+        await this.#repoObject(repoId, "releaseFetchLease").releaseFetchLease(leaseId);
       await releaseRepoExport(this.host.env, repoId, attemptId, this.host.metrics);
-    };
-    if (job) await this.#effectUnderClaim(job, "release", repoId, go);
-    else await go();
+    });
   }
 
   async #release(job: Job, ex: ExportRow, repo: RepoRow, state: RepoState): Promise<void> {
@@ -1096,7 +1115,7 @@ export class OrgExports {
   async #finishUnwind(job: Job, ex: ExportRow, repo: RepoRow, state: RepoState): Promise<void> {
     if (repo.attempt_id !== null)
       await this.#releaseHoldAndLease(job, repo.repo_id, repo.attempt_id, state);
-    await this.#deleteWrittenObjects(job, ex.export_id, repo.repo_id);
+    if ((await this.#deleteWrittenBatch(job, ex.export_id, repo.repo_id)) === "more") return;
     const unwind = state.unwind ?? { next: "retry", reason: "unknown" };
     this.#recordUnderClaim(job, "repo:unwound", () => {
       this.#dropStaged(ex.export_id, repo.repo_id);
@@ -1137,32 +1156,34 @@ export class OrgExports {
       this.#exec(`DELETE FROM ${table} WHERE export_id = ? AND repo_id = ?`, exportId, repoId);
   }
 
-  async #deleteWrittenObjects(
-    job: Job | null,
+  async #deleteWrittenBatch(
+    job: Job,
     exportId: string,
     repoId: string | null,
-  ): Promise<void> {
+  ): Promise<"done" | "more"> {
     const keys = this.#sql
       .exec<{ object_key: string }>(
-        `SELECT object_key FROM export_objects WHERE export_id = ?
-           AND (?2 IS NULL OR repo_id = ?2)`,
+        `SELECT object_key FROM export_objects WHERE export_id = ?1
+           AND (?2 IS NULL OR repo_id = ?2) ORDER BY object_key LIMIT ?3`,
         exportId,
         repoId,
+        ORG_EXPORT_POLICY.deleteBatch,
       )
       .toArray()
       .map((r) => r.object_key);
-    if (keys.length === 0) return;
-    const purge = () => deleteObjects(this.host.env.ASSETS, keys);
-    if (job) await this.#effectUnderClaim(job, "purge", repoId, purge);
-    else await purge();
-    const forget = () =>
+    if (keys.length === 0) return "done";
+    await this.#effectUnderClaim(job, "purge", repoId, () =>
+      deleteObjects(this.host.env.ASSETS, keys),
+    );
+    this.#recordUnderClaim(job, "purged", () =>
       this.#exec(
-        "DELETE FROM export_objects WHERE export_id = ? AND (?2 IS NULL OR repo_id = ?2)",
+        `DELETE FROM export_objects WHERE export_id = ?
+           AND object_key IN (SELECT value FROM json_each(?))`,
         exportId,
-        repoId,
-      );
-    if (job) this.#recordUnderClaim(job, "purged", forget);
-    else forget();
+        JSON.stringify(keys),
+      ),
+    );
+    return keys.length < ORG_EXPORT_POLICY.deleteBatch ? "done" : "more";
   }
 
   // The cutoff: repositories deleted since their capture are left out.
@@ -1170,9 +1191,12 @@ export class OrgExports {
   async #cutoff(job: Job, ex: ExportRow): Promise<void> {
     // One batch of decisions a slice, each written once to the directory in the statement that
     // reads the repository's state (so a deletion is ordered against it) and read back as it was.
-    for (const id of this.#excludedWithObjects(ex.export_id))
-      await this.#deleteWrittenObjects(job, ex.export_id, id);
-    const batch = this.#keptRepos(ex.export_id, "done").slice(0, ORG_EXPORT_POLICY.lookupBatch);
+    const [excluded] = this.#excludedWithObjects(ex.export_id);
+    if (excluded !== undefined) {
+      await this.#deleteWrittenBatch(job, ex.export_id, excluded);
+      return;
+    }
+    const batch = this.#keptRepos(ex.export_id, "done", ORG_EXPORT_POLICY.lookupBatch);
     if (batch.length === 0) return this.#setPhase(job, "principals");
     if (ex.cutoff_at === null)
       this.#recordUnderClaim(job, "cutoff", () =>
@@ -1225,13 +1249,14 @@ export class OrgExports {
     });
   }
 
-  #keptRepos(exportId: string, phase: RepoPhase): string[] {
+  #keptRepos(exportId: string, phase: RepoPhase, limit = -1): string[] {
     return this.#sql
       .exec<{ repo_id: string }>(
         `SELECT repo_id FROM export_repos WHERE export_id = ? AND outcome = 'kept' AND phase = ?
-         ORDER BY repo_id`,
+         ORDER BY repo_id LIMIT ?`,
         exportId,
         phase,
+        limit,
       )
       .toArray()
       .map((r) => r.repo_id);
@@ -1242,7 +1267,7 @@ export class OrgExports {
       .exec<{ repo_id: string }>(
         `SELECT DISTINCT o.repo_id FROM export_objects o JOIN export_repos r
            ON r.export_id = o.export_id AND r.repo_id = o.repo_id
-         WHERE o.export_id = ? AND r.outcome = 'excluded'`,
+         WHERE o.export_id = ? AND r.outcome = 'excluded' LIMIT 1`,
         exportId,
       )
       .toArray()
@@ -1252,28 +1277,32 @@ export class OrgExports {
   // Principals.
 
   async #principals(job: Job, ex: ExportRow): Promise<void> {
+    // A page of ids a slice, after the last one staged.
     const ids = this.#sql
       .exec<{ actor_id: string }>(
         `SELECT DISTINCT a.actor_id FROM export_actors a JOIN export_repos r
            ON r.export_id = a.export_id AND r.repo_id = a.repo_id
-         WHERE a.export_id = ? AND r.outcome = 'kept' ORDER BY a.actor_id`,
+         WHERE a.export_id = ? AND r.outcome = 'kept' AND a.actor_id > ?
+         ORDER BY a.actor_id LIMIT ?`,
         ex.export_id,
+        this.#lastStagedPrincipal(ex.export_id) ?? "",
+        ORG_EXPORT_POLICY.lookupBatch,
       )
       .toArray()
       .map((r) => r.actor_id);
-    const found = new Map<string, { type: string; handle: string | null }>();
-    const db = this.host.env.DIRECTORY.withSession("first-primary");
+    if (ids.length === 0) return this.#setPhase(job, "assembling");
     const principalIds = ids.filter(isPrincipalId);
-    for (let at = 0; at < principalIds.length; at += ORG_EXPORT_POLICY.lookupBatch) {
-      const batch = principalIds.slice(at, at + ORG_EXPORT_POLICY.lookupBatch);
-      const { results } = await db
+    const found = await this.#effectUnderClaim(job, "principals", null, async () => {
+      if (principalIds.length === 0) return new Map<string, PrincipalRow>();
+      const { results } = await this.host.env.DIRECTORY.withSession("first-primary")
         .prepare(
-          `SELECT id, type, handle FROM principals WHERE id IN (${batch.map(() => "?").join(", ")})`,
+          `SELECT id, type, handle FROM principals
+           WHERE id IN (${principalIds.map(() => "?").join(", ")})`,
         )
-        .bind(...batch)
-        .all<{ id: string; type: string; handle: string | null }>();
-      for (const r of results) found.set(r.id, r);
-    }
+        .bind(...principalIds)
+        .all<PrincipalRow>();
+      return new Map(results.map((r) => [r.id, r]));
+    });
     const lines = ids.map((id) => {
       const external = externalAuthorSource(id);
       if (external)
@@ -1293,24 +1322,27 @@ export class OrgExports {
         handle: principal.type === "installation" ? null : principal.handle,
       });
     });
-    this.#recordUnderClaim(job, "principals", () => {
-      this.#exec(
-        "DELETE FROM export_chunks WHERE export_id = ? AND repo_id = '' AND file = 'principals'",
-        ex.export_id,
-      );
-      this.#stageLines(ex.export_id, "", "principals", lines);
-      this.#exec(
-        "UPDATE exports SET phase = 'assembling', updated_at = ? WHERE export_id = ?",
-        this.host.now(),
-        ex.export_id,
-      );
-    });
+    this.#recordUnderClaim(job, "principals", () =>
+      this.#stageLines(ex.export_id, "", "principals", lines),
+    );
+  }
+
+  #lastStagedPrincipal(exportId: string): string | null {
+    const row = this.#sql
+      .exec<{ text: string }>(
+        `SELECT text FROM export_chunks WHERE export_id = ? AND repo_id = '' AND file = 'principals'
+         ORDER BY seq DESC LIMIT 1`,
+        exportId,
+      )
+      .toArray()[0];
+    const last = row?.text.slice(row.text.lastIndexOf("\n") + 1);
+    return last === undefined ? null : (JSON.parse(last) as { id: string }).id;
   }
 
   // Assembly: one repository's files a step, validated as they are written.
 
   async #assemble(job: Job, ex: ExportRow): Promise<void> {
-    const [repoId] = this.#keptRepos(ex.export_id, "cut");
+    const [repoId] = this.#keptRepos(ex.export_id, "cut", 1);
     if (repoId === undefined) return this.#setPhase(job, "publishing");
     const row = this.#sql
       .exec<RepoRow>(
@@ -1545,14 +1577,15 @@ export class OrgExports {
     if (objects) this.#exec("DELETE FROM export_objects WHERE export_id = ?", exportId);
   }
 
-  async #releaseAllAndPurge(exportId: string, job: Job | null): Promise<void> {
+  async #cleanUpBatch(exportId: string, job: Job): Promise<"done" | "more"> {
     const holding = this.#sql
       .exec<RepoRow>(
         `SELECT repo_id, phase, attempt, attempt_id, run_after, state FROM export_repos
          WHERE export_id = ? AND attempt_id IS NOT NULL
-           AND phase IN (${HOLDING.map(() => "?").join(", ")})`,
+           AND phase IN (${HOLDING.map(() => "?").join(", ")}) ORDER BY repo_id LIMIT ?`,
         exportId,
         ...HOLDING,
+        ORG_EXPORT_POLICY.releaseBatch,
       )
       .toArray();
     for (const repo of holding) {
@@ -1562,27 +1595,26 @@ export class OrgExports {
         repo.attempt_id as string,
         repo.state ? (JSON.parse(repo.state) as RepoState) : null,
       );
-      const settle = () =>
+      this.#recordUnderClaim(job, "failing", () =>
         this.#exec(
           "UPDATE export_repos SET phase = 'excluded', reason = coalesce(reason, 'export_failed') WHERE export_id = ? AND repo_id = ?",
           exportId,
           repo.repo_id,
-        );
-      if (job) this.#recordUnderClaim(job, "failing", settle);
-      else settle();
+        ),
+      );
     }
-    await this.#deleteWrittenObjects(job, exportId, null);
-    await this.#forgetCutoffs(exportId);
-    const finish = () => {
+    if (holding.length === ORG_EXPORT_POLICY.releaseBatch) return "more";
+    if ((await this.#deleteWrittenBatch(job, exportId, null)) === "more") return "more";
+    await this.#effectUnderClaim(job, "write", null, () => this.#forgetCutoffs(exportId));
+    this.#recordUnderClaim(job, "failed", () => {
       this.#dropExport(exportId, true);
       this.#exec(
         "UPDATE exports SET phase = 'finished', updated_at = ? WHERE export_id = ?",
         this.host.now(),
         exportId,
       );
-    };
-    if (job) this.#recordUnderClaim(job, "failed", finish);
-    else finish();
+    });
+    return "done";
   }
 }
 

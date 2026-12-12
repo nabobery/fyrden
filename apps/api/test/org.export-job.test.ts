@@ -7,6 +7,7 @@
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { createWorkersZlib } from "@fyrden/adapters-cloudflare";
+import { currentInvocation } from "@fyrden/adapters-cloudflare/obs";
 import {
   ArchiveEntriesCheck,
   checkBundleRefs,
@@ -339,6 +340,44 @@ const marker = (repoId: string) =>
   env.DIRECTORY.prepare("SELECT export_id FROM repos WHERE id = ?")
     .bind(repoId)
     .first<{ export_id: string | null }>();
+
+const stagedPrincipals = (state: DurableObjectState, exportId: string) =>
+  state.storage.sql
+    .exec<{ n: number }>(
+      `SELECT coalesce(sum(lines), 0) AS n FROM export_chunks
+       WHERE export_id = ? AND repo_id = '' AND file = 'principals'`,
+      exportId,
+    )
+    .one().n;
+
+/** Runs `fn` with `ORG_EXPORT_POLICY[key]` set to `value`, restoring it after. */
+async function withPolicy<T>(
+  key: keyof typeof ORG_EXPORT_POLICY,
+  value: number,
+  fn: () => Promise<T>,
+): Promise<T> {
+  const was = ORG_EXPORT_POLICY[key];
+  ORG_EXPORT_POLICY[key] = value;
+  try {
+    return await fn();
+  } finally {
+    ORG_EXPORT_POLICY[key] = was;
+  }
+}
+
+/** Stops the export's slice at `effect` of `repoId`, its job left running with a lapsed lease at its last attempt. */
+async function exhaustAt(stub: OrgStub, exportId: string, effect: ExportEffect, repoId: string) {
+  at(effect, repoId, async () => {
+    throw new Error("the slice stops here");
+  });
+  await runInDurableObject(stub, (i: OrgDO) => i.alarm());
+  await runInDurableObject(stub, (_, state) => {
+    state.storage.sql.exec(
+      "UPDATE jobs SET state = 'running', attempts = 9, lease_expires_at = 0 WHERE job_id = ?",
+      exportId,
+    );
+  });
+}
 
 describe("an organization's export", () => {
   it("publishes every repository with its bundle, fork-headed pull request and release asset, which validate end to end", async () => {
@@ -688,6 +727,118 @@ describe("an organization's export", () => {
     const { entries } = await readArchive(status.prefix as string);
     expect(entries.map((e) => e.sourceRepoId)).toEqual([s.plain.id]);
     expect(await keysUnder(`${status.prefix}repos/${s.rich.id}/`)).toEqual([]);
+  });
+
+  it("counts its D1 by binding, and each call to a repository object, against its invocation's calls", async () => {
+    const s = await seed();
+    const exportId = await start(s.stub, s.owner);
+    const seen: { counting: string | undefined; internal: number }[] = [];
+    orgExportHooks.beforeEffect = async (effect, repo) => {
+      if (effect !== "capture" || repo !== s.plain.id || seen.length === 2) return;
+      const invocation = currentInvocation();
+      seen.push({ counting: invocation?.d1Counting, internal: invocation?.tally.internal ?? 0 });
+    };
+    expect((await drive(s.stub, exportId)).state).toBe("published");
+    expect(seen.map((x) => x.counting)).toEqual(["binding", "binding"]);
+    // Between two pages: the one page's call to the repository object.
+    expect((seen[1]?.internal ?? 0) - (seen[0]?.internal ?? 0)).toBe(1);
+  });
+
+  it("pages its principal catalog a lookup a slice, staging no page twice after a lost claim", async () => {
+    const s = await seed();
+    const exportId = await start(s.stub, s.owner);
+    const counts = await withPolicy("lookupBatch", 1, () =>
+      runInDurableObject(s.stub, async (i: OrgDO, state) => {
+        const staged: number[] = [];
+        orgExportHooks.beforeEffect = async (effect) => {
+          if (effect !== "principals") return;
+          staged.push(stagedPrincipals(state, exportId));
+          // The job is queued afresh: the slice paused at the second page no longer holds its claim.
+          if (staged.length === 2) i.jobs.restart("org_export", exportId);
+        };
+        for (let n = 0; n < 60 && i.exportStatus(exportId)?.phase !== "finished"; n++) {
+          await i.alarm();
+          const next = i.jobs.nextAt();
+          if (next !== null && next > Date.now()) vi.setSystemTime(next);
+        }
+        return staged;
+      }),
+    );
+    const status = await statusOf(s.stub, exportId);
+    expect(status.state).toBe("published");
+    const { manifest } = await readArchive(status.prefix as string);
+    const n = manifest.principals.count;
+    expect(n).toBeGreaterThan(1);
+    expect(counts).toEqual([0, 1, ...Array.from({ length: n - 1 }, (_, k) => k + 1)]);
+  });
+
+  it("deletes a failed export's objects a batch a slice", async () => {
+    const s = await seed();
+    const exportId = await start(s.stub, s.owner);
+    const [objectId] = (await objectIds(s.rich.stub)).assets;
+    const prefix = `org-exports/${s.org.id}/${exportId}/`;
+    let copies = 0;
+    let purges = 0;
+    orgExportHooks.beforeEffect = async (effect, repo) => {
+      if (effect === "purge") purges++;
+      // The bundle's copy; the asset's comes next, its source gone.
+      if (effect === "copy" && repo === s.rich.id && ++copies === 2)
+        await env.ASSETS.delete(`release-assets/${s.rich.id}/${objectId}`);
+    };
+    const status = await withPolicy("deleteBatch", 1, () => drive(s.stub, exportId));
+    expect(status.state).toBe("failed");
+    // The bundle's object and the asset's key it recorded, one a purge.
+    expect(purges).toBeGreaterThan(1);
+    expect(await keysUnder(prefix)).toEqual([]);
+  });
+
+  it("cleans up an exhausted export a batch a run, releasing its holds", async () => {
+    const s = await seed();
+    const exportId = await start(s.stub, s.owner);
+    await exhaustAt(s.stub, exportId, "release", s.rich.id);
+    const prefix = `org-exports/${s.org.id}/${exportId}/`;
+    const written = (await keysUnder(prefix)).length;
+    expect(written).toBeGreaterThan(1);
+    const left: number[] = [];
+    orgExportHooks.beforeEffect = async (effect) => {
+      if (effect === "purge") left.push((await keysUnder(prefix)).length);
+    };
+    const status = await withPolicy("deleteBatch", 1, () => drive(s.stub, exportId));
+    // One key a purge, down to none.
+    expect(left).toEqual(Array.from({ length: written }, (_, k) => written - k));
+    expect(status).toMatchObject({ state: "failed", error: "the export stopped too many times" });
+    expect(await keysUnder(`org-exports/${s.org.id}/${exportId}/`)).toEqual([]);
+    for (const repo of [s.rich, s.plain])
+      expect(await marker(repo.id)).toEqual({ export_id: null });
+    const hold = await runInDurableObject(s.rich.stub, (i) =>
+      i.exportHolds.get(`${exportId}.${s.rich.id}.1`),
+    );
+    expect(hold?.releasedAt).toEqual(expect.any(Number));
+  });
+
+  it("deletes nothing from an exhausted export's cleanup that lost its claim", async () => {
+    const s = await seed();
+    const exportId = await start(s.stub, s.owner);
+    await exhaustAt(s.stub, exportId, "release", s.rich.id);
+    const prefix = `org-exports/${s.org.id}/${exportId}/`;
+    const seen = await runInDurableObject(s.stub, async (i: OrgDO) => {
+      let lost: string[] | undefined;
+      let next: string[] | undefined;
+      orgExportHooks.beforeEffect = async (effect) => {
+        if (effect !== "purge") return;
+        // The job is queued afresh: the cleanup paused here no longer holds its claim.
+        i.jobs.restart("org_export", exportId);
+        lost = await keysUnder(prefix);
+        orgExportHooks.beforeEffect = async () => {
+          delete orgExportHooks.beforeEffect;
+          next = await keysUnder(prefix);
+        };
+      };
+      await i.alarm();
+      return { lost, next };
+    });
+    expect(seen.lost?.length).toBeGreaterThan(0);
+    expect(seen.next).toEqual(seen.lost);
   });
 
   it("is refused when a pull request's current head is not a commit", async () => {
