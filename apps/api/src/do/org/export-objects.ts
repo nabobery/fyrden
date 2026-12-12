@@ -25,6 +25,43 @@ export interface HashedObject {
   readonly sha256: string;
 }
 
+/**
+ * The most one put writes: R2's single-part upload, 5 GiB
+ * (https://developers.cloudflare.com/r2/platform/limits/, read
+ * 2026-12-12). Larger objects need a multipart upload, which an export
+ * does not make yet. Tests may replace it.
+ */
+export const EXPORT_PUT_LIMITS = { singlePartBytes: 5 * 1024 ** 3 };
+
+/** An object past the single-part put, refused before any byte is read: the export fails. */
+export class ObjectTooLargeError extends Error {
+  override readonly name = "ObjectTooLargeError";
+}
+
+/** A read lease that lapsed while its bytes streamed: the attempt starts again. */
+export class LeaseLapsedError extends Error {
+  override readonly name = "LeaseLapsedError";
+}
+
+/**
+ * `chunks`, calling `renew` before a chunk once `everyMs` passed since
+ * `since` (and then since its last call); what `renew` throws ends the stream.
+ */
+export async function* renewingWhile(
+  chunks: AsyncIterable<Uint8Array>,
+  renewal: { readonly since: number; readonly everyMs: number; readonly now: () => number },
+  renew: () => Promise<void>,
+): AsyncGenerator<Uint8Array> {
+  let last = renewal.since;
+  for await (const chunk of chunks) {
+    if (renewal.now() - last >= renewal.everyMs) {
+      await renew();
+      last = renewal.now();
+    }
+    yield chunk;
+  }
+}
+
 /** An object that could not be read for the archive: the export fails. */
 export class UnreadableObjectError extends Error {
   override readonly name = "UnreadableObjectError";
@@ -59,6 +96,10 @@ export async function putHashed(
   chunks: AsyncIterable<Uint8Array>,
   metrics: Metrics,
 ): Promise<HashedObject> {
+  if (length > EXPORT_PUT_LIMITS.singlePartBytes)
+    throw new ObjectTooLargeError(
+      `${key} needs ${length} bytes, past the single-part put of ${EXPORT_PUT_LIMITS.singlePartBytes}`,
+    );
   const digest = new crypto.DigestStream("SHA-256");
   const writer = digest.getWriter();
   const hashing = new TransformStream<Uint8Array, Uint8Array>({
@@ -75,13 +116,13 @@ export async function putHashed(
   try {
     await bucket.put(key, body);
   } catch (error) {
+    digest.digest.catch(() => undefined);
     await writer.abort(error).catch(() => undefined);
     throw error;
   }
   return { bytes: length, sha256: hex(new Uint8Array(await digest.digest)) };
 }
 
-/** The bytes of `body`, in the chunks its stream gives. */
 async function* bodyChunks(body: ReadableStream<Uint8Array>): AsyncGenerator<Uint8Array> {
   const reader = body.getReader();
   try {

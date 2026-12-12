@@ -36,7 +36,9 @@ import {
   ORG_EXPORT_POLICY,
   orgExportHooks,
 } from "../src/do/org/export-job.js";
+import { EXPORT_PUT_LIMITS } from "../src/do/org/export-objects.js";
 import type { RepoDO } from "../src/do/RepoDO.js";
+import { FETCH_LEASE_TTL_MS } from "../src/git/fetch/plan.js";
 import { advanceDeletion, markDeletions } from "../src/repos/deletion.js";
 import { renameRepo } from "../src/repos/directory.js";
 import { beginRepoExport, exportHooks, releaseRepoExport } from "../src/repos/exports.js";
@@ -900,6 +902,54 @@ describe("an organization's export", () => {
     const { entries } = await readArchive(status.prefix as string);
     const rich = entries.find((e) => e.sourceRepoId === s.rich.id) as ExportRepoEntry;
     expect(rich.measures.headerEntries).toBeGreaterThan(names.length);
+  });
+
+  it("renews a bundle's read lease while it streams, and begins again once the lease lapsed", async () => {
+    const s = await seed();
+    const exportId = await start(s.stub, s.owner);
+    await runInDurableObject(s.stub, async (i: OrgDO, state) => {
+      at("copy", s.rich.id, async () => {
+        const row = state.storage.sql
+          .exec<{ state: string }>(
+            "SELECT state FROM export_repos WHERE export_id = ? AND repo_id = ?",
+            exportId,
+            s.rich.id,
+          )
+          .one();
+        const leaseId = JSON.parse(row.state).bundle.pack.leaseId as string;
+        // The stream outlives a renewal's interval; the lease is gone by its renewal.
+        await env.REPO.getByName(s.rich.id).releaseFetchLease(leaseId);
+        vi.setSystemTime(Date.now() + FETCH_LEASE_TTL_MS / 2);
+      });
+      await driveIn(i, exportId);
+    });
+    const status = await statusOf(s.stub, exportId);
+    expect(status.state).toBe("published");
+    expect(status.repos.find((r) => r.repoId === s.rich.id)).toMatchObject({
+      outcome: "kept",
+      reason: "lease_lapsed",
+    });
+    await readArchive(status.prefix as string);
+  });
+
+  it("is refused before copying an object past R2's single-part put", async () => {
+    const s = await seed();
+    const exportId = await start(s.stub, s.owner);
+    const was = EXPORT_PUT_LIMITS.singlePartBytes;
+    EXPORT_PUT_LIMITS.singlePartBytes = 16;
+    let copies = 0;
+    orgExportHooks.beforeEffect = async (effect) => {
+      if (effect === "copy") copies++;
+    };
+    try {
+      const status = await drive(s.stub, exportId);
+      expect(status.state).toBe("failed");
+      expect(status.error).toContain("single-part put");
+    } finally {
+      EXPORT_PUT_LIMITS.singlePartBytes = was;
+    }
+    expect(copies).toBe(1);
+    expect(await keysUnder(`org-exports/${s.org.id}/${exportId}/`)).toEqual([]);
   });
 
   it("is refused when a pull request's current head is not a commit", async () => {
