@@ -513,8 +513,6 @@ export class OrgExports {
     }
   }
 
-  // Listing.
-
   async #list(job: Job, ex: ExportRow): Promise<void> {
     const orgId = this.#orgId();
     const { results } = await this.host.env.DIRECTORY.withSession("first-primary")
@@ -1355,8 +1353,6 @@ export class OrgExports {
       .toArray()
       .map((r) => r.repo_id);
   }
-
-  // Principals.
 
   async #principals(job: Job, ex: ExportRow): Promise<void> {
     // A page of ids a slice, after the last one staged.
