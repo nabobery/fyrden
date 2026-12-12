@@ -46,14 +46,18 @@ retries (`max_retries` of the `fyrden-events` consumer in
 `malformed`, with a reason that includes `unsupported_format`: a
 repository's asks for its search repair, and none is replayed.
 
-A consumer from before envelopes named their format refuses one that names
-it. Rolling `fyrden-api` back past this change (in the dashboard, or with
-`wrangler rollback`) dead-letters every envelope that names its format and
-reaches the older consumer: those already queued or waiting for a retry,
-and those Durable Objects still running the newer code send meanwhile (up
-to 5 minutes, above). A repository's search projections come back from its
-repair, but the other effects of those events (webhooks, notifications,
-feeds) are not delivered, and an account's envelope cannot be replayed.
+If you roll `fyrden-api` back past this change in the dashboard or with
+`wrangler rollback`, the older consumer rejects envelopes with `v: 1` and
+requests a retry. This affects envelopes already queued or awaiting retry
+and those sent by Durable Objects still running the newer code for up to
+5 minutes. Restore the newer consumer while retries remain so it can
+process these envelopes on a later attempt.
+
+If the older consumer exhausts the retries, the envelope goes to the
+dead-letter queue. The older dead-letter consumer records it as
+`malformed`, which prevents replay even for an account. For a repository,
+it requests a search repair. That repair rebuilds search projections
+but does not deliver webhooks, notifications or feed updates.
 
 ## `fyrden upgrade`
 
