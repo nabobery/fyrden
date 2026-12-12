@@ -3,8 +3,8 @@ export type Outcome = { status: number; code?: string };
 /**
  * For each organization operation: an input beyond the path, and what the
  * organization's only owner gets once authorization has passed, in an
- * organization of its own with no secret, variable, team, runner or
- * repository named `checked`. A new operation needs an entry.
+ * organization of its own with no secret, variable, team, runner,
+ * repository named `checked` or export. A new operation needs an entry.
  */
 export const ORG_CASES: Record<string, { input: Record<string, unknown>; expected: Outcome }> = {
   "orgs.update": { input: { require_dpop: false }, expected: { status: 200 } },
@@ -89,6 +89,9 @@ export const ORG_CASES: Record<string, { input: Record<string, unknown>; expecte
   "orgs.actions.retention.get": { input: {}, expected: { status: 200 } },
   "orgs.actions.retention.set": { input: { days: 30 }, expected: { status: 204 } },
   "orgs.actions.retention.delete": { input: {}, expected: { status: 204 } },
+  "orgs.exports.create": { input: {}, expected: { status: 202 } },
+  // {export_id} names no export of the organization.
+  "orgs.exports.get": { input: {}, expected: { status: 404, code: "export_not_found" } },
   // Runners are off in this file: registering one is refused after authorization.
   "orgs.runners.registration_tokens.create": {
     input: {},

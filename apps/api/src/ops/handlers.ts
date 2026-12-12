@@ -25,6 +25,7 @@ import {
   requestUserEmailConfirmationOperation,
   setNotificationSettingsOperation,
 } from "../accounts/emails.js";
+import { getOrgExportOperation, startOrgExportOperation } from "../accounts/exports.js";
 import {
   createTeamOperation,
   listCollaboratorsOperation,
@@ -701,6 +702,8 @@ export const handlers: Handlers = {
   "orgs.actions.retention.get": getOrgRetentionOperation,
   "orgs.actions.retention.set": setOrgRetentionOperation,
   "orgs.actions.retention.delete": deleteOrgRetentionOperation,
+  "orgs.exports.create": startOrgExportOperation,
+  "orgs.exports.get": getOrgExportOperation,
   "orgs.actions.variables.repos.list": listOrgVariableReposOperation,
   "orgs.actions.variables.repos.set": setOrgVariableReposOperation,
   "orgs.actions.variables.repos.add": addOrgVariableRepoOperation,

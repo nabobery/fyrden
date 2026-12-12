@@ -11,6 +11,7 @@ export * from "../ops/comments.js";
 export * from "../ops/contents.js";
 export * from "../ops/emails.js";
 export * from "../ops/environments.js";
+export * from "../ops/exports.js";
 export * from "../ops/feed.js";
 export * from "../ops/file-writes.js";
 export * from "../ops/grants.js";

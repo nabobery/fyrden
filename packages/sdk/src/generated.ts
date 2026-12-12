@@ -152,7 +152,7 @@ export type UsersTokensListOutput = {
 export type UsersTokensCreateInput = {
   type?: "pat" | "git";
   /** Permissions it is limited to (and what they imply). Empty: your token's. */
-  scopes?: ("instance:admin" | "instance:read" | "repos:create" | "members:read" | "members:write" | "starring:read" | "starring:write" | "watching:read" | "watching:write" | "notifications:read" | "notifications:write" | "ssh_signing_keys:read" | "ssh_signing_keys:write" | "tokens:read" | "tokens:write" | "agents:read" | "agents:write" | "grants:read" | "grants:write" | "self_hosted_runners:read" | "self_hosted_runners:write" | "secrets:read" | "secrets:write" | "variables:read" | "variables:write" | "environments:read" | "environments:write" | "organization_secrets:read" | "organization_secrets:write" | "organization_variables:read" | "organization_variables:write" | "organization_administration:read" | "organization_administration:write" | "metadata:read" | "contents:read" | "contents:write" | "pull_requests:read" | "pull_requests:write" | "issues:read" | "issues:write" | "administration:read" | "administration:write" | "repository_hooks:read" | "repository_hooks:write" | "statuses:read" | "statuses:write" | "actions:read" | "actions:write")[];
+  scopes?: ("instance:admin" | "instance:read" | "repos:create" | "members:read" | "members:write" | "starring:read" | "starring:write" | "watching:read" | "watching:write" | "notifications:read" | "notifications:write" | "ssh_signing_keys:read" | "ssh_signing_keys:write" | "tokens:read" | "tokens:write" | "agents:read" | "agents:write" | "grants:read" | "grants:write" | "self_hosted_runners:read" | "self_hosted_runners:write" | "secrets:read" | "secrets:write" | "variables:read" | "variables:write" | "environments:read" | "environments:write" | "organization_secrets:read" | "organization_secrets:write" | "organization_variables:read" | "organization_variables:write" | "organization_administration:read" | "organization_administration:write" | "organization_exports:read" | "organization_exports:write" | "metadata:read" | "contents:read" | "contents:write" | "pull_requests:read" | "pull_requests:write" | "issues:read" | "issues:write" | "administration:read" | "administration:write" | "repository_hooks:read" | "repository_hooks:write" | "statuses:read" | "statuses:write" | "actions:read" | "actions:write")[];
   expires_in_days?: number;
 };
 
@@ -217,7 +217,7 @@ export type AdminTokensCreateInput = {
   user_id: string;
   type?: "pat" | "git";
   /** Permissions the token is limited to (and what they imply). Empty: the user's full rights. */
-  scopes?: ("instance:admin" | "instance:read" | "repos:create" | "members:read" | "members:write" | "starring:read" | "starring:write" | "watching:read" | "watching:write" | "notifications:read" | "notifications:write" | "ssh_signing_keys:read" | "ssh_signing_keys:write" | "tokens:read" | "tokens:write" | "agents:read" | "agents:write" | "grants:read" | "grants:write" | "self_hosted_runners:read" | "self_hosted_runners:write" | "secrets:read" | "secrets:write" | "variables:read" | "variables:write" | "environments:read" | "environments:write" | "organization_secrets:read" | "organization_secrets:write" | "organization_variables:read" | "organization_variables:write" | "organization_administration:read" | "organization_administration:write" | "metadata:read" | "contents:read" | "contents:write" | "pull_requests:read" | "pull_requests:write" | "issues:read" | "issues:write" | "administration:read" | "administration:write" | "repository_hooks:read" | "repository_hooks:write" | "statuses:read" | "statuses:write" | "actions:read" | "actions:write")[];
+  scopes?: ("instance:admin" | "instance:read" | "repos:create" | "members:read" | "members:write" | "starring:read" | "starring:write" | "watching:read" | "watching:write" | "notifications:read" | "notifications:write" | "ssh_signing_keys:read" | "ssh_signing_keys:write" | "tokens:read" | "tokens:write" | "agents:read" | "agents:write" | "grants:read" | "grants:write" | "self_hosted_runners:read" | "self_hosted_runners:write" | "secrets:read" | "secrets:write" | "variables:read" | "variables:write" | "environments:read" | "environments:write" | "organization_secrets:read" | "organization_secrets:write" | "organization_variables:read" | "organization_variables:write" | "organization_administration:read" | "organization_administration:write" | "organization_exports:read" | "organization_exports:write" | "metadata:read" | "contents:read" | "contents:write" | "pull_requests:read" | "pull_requests:write" | "issues:read" | "issues:write" | "administration:read" | "administration:write" | "repository_hooks:read" | "repository_hooks:write" | "statuses:read" | "statuses:write" | "actions:read" | "actions:write")[];
   expires_in_days?: number;
 };
 
@@ -373,7 +373,7 @@ export type AgentsTokensCreateInput = {
   agent: string;
   type?: "pat" | "git";
   /** Permissions the token is limited to (and what they imply), within your token's. Empty: your token's (for an unrestricted token, the agent's full rights, capped by its owner's). */
-  scopes?: ("instance:admin" | "instance:read" | "repos:create" | "members:read" | "members:write" | "starring:read" | "starring:write" | "watching:read" | "watching:write" | "notifications:read" | "notifications:write" | "ssh_signing_keys:read" | "ssh_signing_keys:write" | "tokens:read" | "tokens:write" | "agents:read" | "agents:write" | "grants:read" | "grants:write" | "self_hosted_runners:read" | "self_hosted_runners:write" | "secrets:read" | "secrets:write" | "variables:read" | "variables:write" | "environments:read" | "environments:write" | "organization_secrets:read" | "organization_secrets:write" | "organization_variables:read" | "organization_variables:write" | "organization_administration:read" | "organization_administration:write" | "metadata:read" | "contents:read" | "contents:write" | "pull_requests:read" | "pull_requests:write" | "issues:read" | "issues:write" | "administration:read" | "administration:write" | "repository_hooks:read" | "repository_hooks:write" | "statuses:read" | "statuses:write" | "actions:read" | "actions:write")[];
+  scopes?: ("instance:admin" | "instance:read" | "repos:create" | "members:read" | "members:write" | "starring:read" | "starring:write" | "watching:read" | "watching:write" | "notifications:read" | "notifications:write" | "ssh_signing_keys:read" | "ssh_signing_keys:write" | "tokens:read" | "tokens:write" | "agents:read" | "agents:write" | "grants:read" | "grants:write" | "self_hosted_runners:read" | "self_hosted_runners:write" | "secrets:read" | "secrets:write" | "variables:read" | "variables:write" | "environments:read" | "environments:write" | "organization_secrets:read" | "organization_secrets:write" | "organization_variables:read" | "organization_variables:write" | "organization_administration:read" | "organization_administration:write" | "organization_exports:read" | "organization_exports:write" | "metadata:read" | "contents:read" | "contents:write" | "pull_requests:read" | "pull_requests:write" | "issues:read" | "issues:write" | "administration:read" | "administration:write" | "repository_hooks:read" | "repository_hooks:write" | "statuses:read" | "statuses:write" | "actions:read" | "actions:write")[];
   expires_in_days?: number;
 };
 
@@ -441,7 +441,7 @@ export type GrantsCreateInput = {
   /** The agent's handle. */
   agent: string;
   /** Permissions the agent may use for you (and what they imply). */
-  scopes: ("instance:admin" | "instance:read" | "repos:create" | "members:read" | "members:write" | "starring:read" | "starring:write" | "watching:read" | "watching:write" | "notifications:read" | "notifications:write" | "ssh_signing_keys:read" | "ssh_signing_keys:write" | "tokens:read" | "tokens:write" | "agents:read" | "agents:write" | "grants:read" | "grants:write" | "self_hosted_runners:read" | "self_hosted_runners:write" | "secrets:read" | "secrets:write" | "variables:read" | "variables:write" | "environments:read" | "environments:write" | "organization_secrets:read" | "organization_secrets:write" | "organization_variables:read" | "organization_variables:write" | "organization_administration:read" | "organization_administration:write" | "metadata:read" | "contents:read" | "contents:write" | "pull_requests:read" | "pull_requests:write" | "issues:read" | "issues:write" | "administration:read" | "administration:write" | "repository_hooks:read" | "repository_hooks:write" | "statuses:read" | "statuses:write" | "actions:read" | "actions:write")[];
+  scopes: ("instance:admin" | "instance:read" | "repos:create" | "members:read" | "members:write" | "starring:read" | "starring:write" | "watching:read" | "watching:write" | "notifications:read" | "notifications:write" | "ssh_signing_keys:read" | "ssh_signing_keys:write" | "tokens:read" | "tokens:write" | "agents:read" | "agents:write" | "grants:read" | "grants:write" | "self_hosted_runners:read" | "self_hosted_runners:write" | "secrets:read" | "secrets:write" | "variables:read" | "variables:write" | "environments:read" | "environments:write" | "organization_secrets:read" | "organization_secrets:write" | "organization_variables:read" | "organization_variables:write" | "organization_administration:read" | "organization_administration:write" | "organization_exports:read" | "organization_exports:write" | "metadata:read" | "contents:read" | "contents:write" | "pull_requests:read" | "pull_requests:write" | "issues:read" | "issues:write" | "administration:read" | "administration:write" | "repository_hooks:read" | "repository_hooks:write" | "statuses:read" | "statuses:write" | "actions:read" | "actions:write")[];
   /** `owner/name` of each repository it is limited to; every one you can reach when absent. */
   repositories?: string[];
   expires_in_days?: number;
@@ -2951,6 +2951,93 @@ export type OrgsActionsRetentionDeleteInput = {
 
 /** Output of `orgs.actions.retention.delete`. */
 export type OrgsActionsRetentionDeleteOutput = null;
+
+/** Input of `orgs.exports.create`: Start an organization export. */
+export type OrgsExportsCreateInput = {
+  /** The organization's handle. */
+  org: string;
+};
+
+/** Output of `orgs.exports.create`. */
+export type OrgsExportsCreateOutput = {
+  /** The export's id, as its start answered. */
+  id: string;
+  /** `running` until its archive is published or it fails; only a published export's archive can be downloaded. */
+  state: "running" | "published" | "failed";
+  /** Its status (`GET /orgs/{org}/exports/{export_id}`). */
+  url: string;
+};
+
+/** Input of `orgs.exports.get`: Get an organization export. */
+export type OrgsExportsGetInput = {
+  /** The organization's handle. */
+  org: string;
+  /** The export's id, as its start answered. */
+  export_id: string;
+  /** Page size, 1-100. */
+  per_page?: number;
+  /** The page, from 1. */
+  page?: number;
+};
+
+/** Output of `orgs.exports.get`. */
+export type OrgsExportsGetOutput = {
+  /** The export's id, as its start answered. */
+  id: string;
+  /** `running` until its archive is published or it fails; only a published export's archive can be downloaded. */
+  state: "running" | "published" | "failed";
+  /** The step it is at; informational, its values may change. */
+  phase: string;
+  /** The principal that started it. */
+  requested_by: string | null;
+  /** Unix time in milliseconds. */
+  created_at: number;
+  /** Unix time in milliseconds. */
+  updated_at: number;
+  /** Why it failed; null unless `failed`. */
+  failure_reason: string | null;
+  counts: {
+    repositories: number;
+    kept: number;
+    excluded: number;
+    pending: number;
+  };
+  /** The archive's totals, once published. */
+  totals: {
+    pack_bytes: number;
+    declared_objects: number;
+    estimated_rows_written: number;
+    assets: number;
+    asset_bytes: number;
+  } | null;
+  /** The archive's import eligibility for each plan, once published. */
+  eligibility: {
+    /** A deployment plan the archive was judged for (`free`, `paid`). */
+    plan: string;
+    /** Whether a deployment of that plan can import the archive. */
+    eligible: boolean;
+    /** Repositories past one of the plan's limits (`repos.jsonl` gives each reason). */
+    repositories_with_reasons: number;
+    rows_written: {
+      measured: number;
+      limit: number;
+      over: boolean;
+    };
+  }[] | null;
+  /** Once published: each archive file is at this URL followed by its path (`manifest.json` first, then the paths it and `repos.jsonl` name), read with the same token. */
+  archive_url: string | null;
+  /** Repositories in the export. */
+  total_count: number;
+  repositories: ({
+    /** Repository id (rep_ prefix). */
+    id: string;
+    phase: string;
+    /** `kept` in the archive, `excluded` from it; null until decided. */
+    outcome: "kept" | "excluded" | null;
+    /** Why it was left out (`repo_deleted`, `repo_moved`), or why its last attempt ended. */
+    reason: string | null;
+  })[];
+};
 
 /** Input of `admin.ci.secrets.rewrap`: Wrap CI data keys with the current key. */
 export type AdminCiSecretsRewrapInput = {
@@ -11125,6 +11212,8 @@ export const OPERATIONS = {
   "orgs.actions.retention.get": { method: "GET", path: "/orgs/{org}/actions/permissions/artifact-and-log-retention", pathParams: ["org"], idempotent: false },
   "orgs.actions.retention.set": { method: "PUT", path: "/orgs/{org}/actions/permissions/artifact-and-log-retention", pathParams: ["org"], idempotent: true, noContent: [204] },
   "orgs.actions.retention.delete": { method: "DELETE", path: "/orgs/{org}/actions/permissions/artifact-and-log-retention", pathParams: ["org"], idempotent: true, noContent: [204] },
+  "orgs.exports.create": { method: "POST", path: "/orgs/{org}/exports", pathParams: ["org"], idempotent: true },
+  "orgs.exports.get": { method: "GET", path: "/orgs/{org}/exports/{export_id}", pathParams: ["org","export_id"], idempotent: false },
   "admin.ci.secrets.rewrap": { method: "POST", path: "/admin/ci/secrets/rewrap", pathParams: [], idempotent: true },
   "admin.ci.data_key.get": { method: "GET", path: "/admin/accounts/{account}/ci/data-key", pathParams: ["account"], idempotent: false },
   "admin.ci.data_key.replace": { method: "POST", path: "/admin/accounts/{account}/ci/data-key/replace", pathParams: ["account"], idempotent: true },
@@ -11565,6 +11654,10 @@ export interface Operations {
   "orgs.actions.retention.set": { input: OrgsActionsRetentionSetInput; output: OrgsActionsRetentionSetOutput };
   /** Clear artifact and log retention settings for an organization. Fyrden (GitHub has no such endpoint): clears the organization's value, so its new runs take the deployment's again. Clearing none answers 204 too. Organization owners only. A user's namespace has no account-wide value: its handle answers 404 `not_an_org`. */
   "orgs.actions.retention.delete": { input: OrgsActionsRetentionDeleteInput; output: OrgsActionsRetentionDeleteOutput };
+  /** Start an organization export. Starts an export of every repository of the organization: its git history as a bundle, its issues, pull requests, reviews, comments, labels, milestones and releases with their assets, as the Fyrden export format. It runs in the background; follow `url`. One export runs at a time: a start while one runs is refused (409 `export_running`, naming it). Owners only. The archive holds every repository of the organization, private ones included, but no secret, token, key, member list or email. */
+  "orgs.exports.create": { input: OrgsExportsCreateInput; output: OrgsExportsCreateOutput };
+  /** Get an organization export. Where an export stands: its state, counts and timestamps, a page of its repositories in id order with each one's outcome, and once published its totals, its import eligibility for each plan and the URL of its archive's files. Owners only. The archive holds every repository of the organization, private ones included, but no secret, token, key, member list or email. */
+  "orgs.exports.get": { input: OrgsExportsGetInput; output: OrgsExportsGetOutput };
   /** Wrap CI data keys with the current key. Fyrden: wraps again, with the current CI master key (`CI_SECRETS_KEY_NEXT` while a rotation is under way, else `CI_SECRETS_KEY`), every account's data keys wrapped with another, a batch of accounts at a time (call again with `cursor` until `next_cursor` is null). Secrets are not encrypted again. `remaining` counts data keys still under another key that open, `unreadable` those whose master key is gone, both for this call's accounts only: add them up over a whole sweep, and sweep again until the sum of `remaining` is 0. 503 `ci_key_unavailable` while the key is missing or misconfigured. Instance administrators only. */
   "admin.ci.secrets.rewrap": { input: AdminCiSecretsRewrapInput; output: AdminCiSecretsRewrapOutput };
   /** Get an account's CI data key status. Fyrden: the account's id and newest CI data key generation (null before any secret was set), how many Actions secrets it holds, and how many of them do not open (their generation was replaced, or its master key is gone). `unreadable` lists the first 100 of those by scope (`org` or a repository id) and name; `unreadable_truncated` is true when there are more. Never a value or a key. A suspended account is found. Instance administrators only. */

@@ -1,0 +1,288 @@
+// An organization's export through the API: its owner starts it (once per
+// idempotency key, one at a time), reads where it stands, and downloads its
+// published archive a file at a time, at the paths the archive names.
+import { runInDurableObject } from "cloudflare:test";
+import { env, exports } from "cloudflare:workers";
+import { exportPaths, parseExportLine, parseExportManifest } from "@fyrden/domain";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { api, json, type Who } from "./helpers/api.js";
+import { ORIGIN } from "./helpers/git-http.js";
+import { drive, type OrgStub, seed } from "./helpers/org-exports.js";
+import { principalWithToken, scopedToken } from "./helpers/principals.js";
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+type Started = { id: string; state: string; url: string };
+type Status = {
+  id: string;
+  state: string;
+  requested_by: string | null;
+  created_at: number;
+  updated_at: number;
+  failure_reason: string | null;
+  counts: { repositories: number; kept: number; excluded: number; pending: number };
+  totals: { assets: number } | null;
+  eligibility: { plan: string; eligible: boolean }[] | null;
+  archive_url: string | null;
+  total_count: number;
+  repositories: { id: string; outcome: string | null; reason: string | null }[];
+};
+
+function post(path: string, token: string, key: string) {
+  return exports.default.fetch(`${ORIGIN}/api${path}`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+      "Idempotency-Key": key,
+    },
+    body: "{}",
+  });
+}
+
+function get(url: string, token: string, headers: Record<string, string> = {}) {
+  return exports.default.fetch(url, { headers: { Authorization: `Bearer ${token}`, ...headers } });
+}
+
+const exportRows = (stub: OrgStub) =>
+  runInDurableObject(
+    stub,
+    (_, state) =>
+      state.storage.sql.exec<{ n: number }>("SELECT count(*) AS n FROM exports").one().n,
+  );
+
+async function started(s: { org: { login: string }; owner: Who }) {
+  const res = await json<Started>(api("POST", `/orgs/${s.org.login}/exports`, s.owner.token, {}));
+  expect(res.status, JSON.stringify(res.body)).toBe(202);
+  return res.body;
+}
+
+async function published() {
+  const s = await seed();
+  const start = await started(s);
+  await drive(s.stub, start.id);
+  const status = await json<Status>(get(start.url, s.owner.token));
+  expect(status.body.state).toBe("published");
+  return { ...s, exportId: start.id, status: status.body };
+}
+
+describe("starting an organization's export", () => {
+  it("answers its id and status URL once, for the same idempotency key", async () => {
+    const s = await seed();
+    const key = crypto.randomUUID();
+    const first = await json<Started>(post(`/orgs/${s.org.login}/exports`, s.owner.token, key));
+    expect(first.status).toBe(202);
+    expect(first.body).toEqual({
+      id: expect.stringMatching(/^[0-9A-Z]{26}$/),
+      state: "running",
+      url: `${ORIGIN}/api/orgs/${s.org.login}/exports/${first.body.id}`,
+    });
+    const again = await json<Started>(post(`/orgs/${s.org.login}/exports`, s.owner.token, key));
+    expect(again).toEqual(first);
+    expect(await exportRows(s.stub)).toBe(1);
+  });
+
+  it("refuses a start while an export runs, with another key or none", async () => {
+    const s = await seed();
+    const first = await started(s);
+    const refused = await json<{ code: string; detail: string }>(
+      api("POST", `/orgs/${s.org.login}/exports`, s.owner.token, {}),
+    );
+    expect(refused.status).toBe(409);
+    expect(refused.body.code).toBe("export_running");
+    expect(refused.body.detail).toContain(first.id);
+    expect(await exportRows(s.stub)).toBe(1);
+    await drive(s.stub, first.id);
+    const next = await started(s);
+    expect(next.id).not.toBe(first.id);
+  });
+
+  it("is refused to a member who is not an owner", async () => {
+    const s = await seed();
+    const member = await principalWithToken("user");
+    const handle = member.principalId.toLowerCase().replace("_", "-");
+    const added = await api("PUT", `/orgs/${s.org.login}/memberships/${handle}`, s.owner.token, {
+      role: "member",
+    });
+    expect(added.status).toBeLessThan(300);
+    const res = await json<{ code: string }>(
+      api("POST", `/orgs/${s.org.login}/exports`, member.token, {}),
+    );
+    expect(res).toMatchObject({ status: 403, body: { code: "forbidden" } });
+    expect(await exportRows(s.stub)).toBe(0);
+  });
+});
+
+describe("an organization's export's status", () => {
+  it("answers its state, counts and times, and once published its totals, eligibility and archive URL", async () => {
+    const s = await seed();
+    const start = await started(s);
+    const running = await json<Status>(get(start.url, s.owner.token));
+    expect(running.status).toBe(200);
+    expect(running.body).toMatchObject({
+      state: "running",
+      requested_by: s.owner.principalId,
+      failure_reason: null,
+      totals: null,
+      eligibility: null,
+      archive_url: null,
+    });
+    await drive(s.stub, start.id);
+    const res = await get(start.url, s.owner.token);
+    expect(res.headers.get("Cache-Control")).toContain("no-store");
+    const text = await res.text();
+    const status = JSON.parse(text) as Status;
+    expect(status).toMatchObject({
+      state: "published",
+      counts: { repositories: 2, kept: 2, excluded: 0, pending: 0 },
+      totals: { assets: 1 },
+      archive_url: `${start.url}/archive/`,
+      total_count: 2,
+    });
+    expect(status.eligibility?.map((p) => p.plan)).toEqual(["free", "paid"]);
+    expect(status.updated_at).toBeGreaterThanOrEqual(status.created_at);
+    expect(status.repositories.map((r) => r.id).sort()).toEqual([s.rich.id, s.plain.id].sort());
+    // No bucket key, and no attempt's id, is shown.
+    expect(text).not.toContain("org-exports/");
+    expect(text).not.toContain(`${start.id}.`);
+  });
+
+  it("pages its repositories, linking the next page", async () => {
+    const s = await seed();
+    const start = await started(s);
+    await drive(s.stub, start.id);
+    const first = await get(`${start.url}?per_page=1`, s.owner.token);
+    expect(first.headers.get("Link")).toContain('rel="next"');
+    const page1 = (await first.json()) as Status;
+    const page2 = (await (
+      await get(`${start.url}?per_page=1&page=2`, s.owner.token)
+    ).json()) as Status;
+    expect([...page1.repositories, ...page2.repositories].map((r) => r.id)).toEqual(
+      [s.rich.id, s.plain.id].sort(),
+    );
+    expect(page2.total_count).toBe(2);
+  });
+
+  it("answers 404 for an export the organization does not have", async () => {
+    const s = await seed();
+    const other = await seed();
+    const start = await started(other);
+    const res = await json<{ code: string }>(
+      api("GET", `/orgs/${s.org.login}/exports/${start.id}`, s.owner.token),
+    );
+    // Another organization's export, by its id under this one.
+    expect(res).toMatchObject({ status: 404, body: { code: "export_not_found" } });
+    const own = await json<{ code: string }>(
+      api("GET", `/orgs/${other.org.login}/exports/01J00000000000000000000000`, other.owner.token),
+    );
+    expect(own).toMatchObject({ status: 404, body: { code: "export_not_found" } });
+  });
+});
+
+describe("downloading an organization's export", () => {
+  it("streams each file the archive names, which match the manifest's lengths and digests", async () => {
+    const p = await published();
+    const base = p.status.archive_url as string;
+    const res = await get(`${base}manifest.json`, p.owner.token);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Content-Type")).toBe("application/json");
+    const manifestText = await res.text();
+    const manifest = parseExportManifest(manifestText);
+    if (!manifest.ok) throw new Error(manifest.error.message);
+    const digest = async (bytes: ArrayBuffer) =>
+      [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))]
+        .map((b) => b.toString(16).padStart(2, "0"))
+        .join("");
+    expect(res.headers.get("ETag")).toBe(
+      `"${await digest(new TextEncoder().encode(manifestText).buffer as ArrayBuffer)}"`,
+    );
+    const fetched = async (path: string, d: { bytes: number; sha256: string }) => {
+      const file = await get(`${base}${path}`, p.owner.token);
+      expect(file.status, path).toBe(200);
+      expect(file.headers.get("Content-Length"), path).toBe(String(d.bytes));
+      const bytes = await file.arrayBuffer();
+      expect(bytes.byteLength, path).toBe(d.bytes);
+      expect(await digest(bytes), path).toBe(d.sha256);
+      return new TextDecoder().decode(bytes);
+    };
+    await fetched(manifest.value.principals.path, manifest.value.principals);
+    const repos = await fetched(manifest.value.repos.path, manifest.value.repos);
+    for (const line of repos.split("\n").filter(Boolean)) {
+      const entry = parseExportLine("repoEntry", line);
+      if (!entry.ok) throw new Error(entry.error.message);
+      for (const d of Object.values(entry.value.files)) await fetched(d.path, d);
+      await fetched(entry.value.git.missingObjects.path, entry.value.git.missingObjects);
+      if (entry.value.git.bundle)
+        await fetched(entry.value.git.bundle.path, entry.value.git.bundle);
+    }
+  });
+
+  it("answers a range and a matching ETag as a download does", async () => {
+    const p = await published();
+    const url = `${p.status.archive_url}manifest.json`;
+    const whole = await get(url, p.owner.token);
+    const etag = whole.headers.get("ETag") as string;
+    const text = await whole.text();
+    const ranged = await get(url, p.owner.token, { Range: "bytes=0-9" });
+    expect(ranged.status).toBe(206);
+    expect(ranged.headers.get("Content-Range")).toBe(`bytes 0-9/${text.length}`);
+    expect(await ranged.text()).toBe(text.slice(0, 10));
+    const unchanged = await get(url, p.owner.token, { "If-None-Match": etag });
+    expect(unchanged.status).toBe(304);
+  });
+
+  it("refuses a path the archive does not name, though its key is under the export's prefix", async () => {
+    const p = await published();
+    const stray = `org-exports/${p.org.id}/${p.exportId}/stray.txt`;
+    await env.ASSETS.put(stray, "stray");
+    const issues = exportPaths.entities(p.rich.id, "issues");
+    for (const path of ["stray.txt", `${issues}.bak`, "repos"]) {
+      const res = await json<{ code: string }>(
+        get(`${p.status.archive_url}${path}`, p.owner.token),
+      );
+      expect(res, path).toMatchObject({ status: 404, body: { code: "file_not_found" } });
+    }
+  });
+
+  it("refuses an export not yet published", async () => {
+    const s = await seed();
+    const start = await started(s);
+    const res = await json<{ code: string }>(
+      get(`${start.url}/archive/manifest.json`, s.owner.token),
+    );
+    expect(res).toMatchObject({ status: 409, body: { code: "export_not_published" } });
+  });
+
+  it("is refused to a stranger, a member, an agent and a token without the permission", async () => {
+    const p = await published();
+    const url = `${p.status.archive_url}manifest.json`;
+    const stranger = await principalWithToken("user");
+    expect(await json(get(url, stranger.token))).toMatchObject({
+      status: 404,
+      body: { code: "org_not_found" },
+    });
+    const member = await principalWithToken("user");
+    const handle = member.principalId.toLowerCase().replace("_", "-");
+    await api("PUT", `/orgs/${p.org.login}/memberships/${handle}`, p.owner.token, {
+      role: "member",
+    });
+    expect(await json(get(url, member.token))).toMatchObject({
+      status: 403,
+      body: { code: "forbidden" },
+    });
+    const agent = await principalWithToken("agent", "pat", { owner: p.owner.principalId });
+    expect(await json(get(url, agent.token))).toMatchObject({
+      status: 403,
+      body: { code: "principal_type_not_allowed" },
+    });
+    const narrow = await scopedToken(p.owner.principalId, ["organization_administration:read"]);
+    expect(await json(get(url, narrow))).toMatchObject({
+      status: 403,
+      body: { code: "missing_permission" },
+    });
+    const scoped = await scopedToken(p.owner.principalId, ["organization_exports:read"]);
+    expect((await get(url, scoped)).status).toBe(200);
+  });
+});

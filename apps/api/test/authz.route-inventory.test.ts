@@ -162,6 +162,12 @@ const MOUNTS: readonly Mount[] = [
     test: "archives.test.ts",
   },
   {
+    routes: ["GET /api/orgs/:org/exports/:export_id/archive/:path{.+}"],
+    handlers: 2,
+    auth: "a bearer token of a user, and the organization's organization_exports:read permission (owners)",
+    test: "org.exports.ops.test.ts",
+  },
+  {
     routes: ["ALL /mcp"],
     handlers: 3,
     auth: "a bearer token; each tool is a registry operation run by the same executor as REST",

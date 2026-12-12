@@ -48,6 +48,7 @@ function params(org: string, username: string) {
     name: "CHECKED",
     runner_id: "1",
     repository_id: "repo_checked",
+    export_id: "01J0000000000000000000CHEC",
   };
 }
 
