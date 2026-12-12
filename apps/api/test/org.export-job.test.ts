@@ -38,7 +38,12 @@ import {
   ORG_EXPORT_POLICY,
   orgExportHooks,
 } from "../src/do/org/export-job.js";
-import { EXPORT_PUT_LIMITS, holdsRecorded, putHashed } from "../src/do/org/export-objects.js";
+import {
+  EXPORT_PUT_LIMITS,
+  holdsRecorded,
+  ObjectTooLargeError,
+  putHashed,
+} from "../src/do/org/export-objects.js";
 import type { RepoDO } from "../src/do/RepoDO.js";
 import { FETCH_LEASE_TTL_MS } from "../src/git/fetch/plan.js";
 import { advanceDeletion, markDeletions } from "../src/repos/deletion.js";
@@ -1334,6 +1339,67 @@ describe("an organization's export", () => {
       outcome: "kept",
       reason: "lease_lapsed",
     });
+    await readArchive(status.prefix as string);
+  });
+
+  it("renews no read lease from a refusal's recheck whose slice lost its claim", async () => {
+    const s = await seed();
+    const exportId = await start(s.stub, s.owner);
+    at("copy", s.rich.id, async () => {
+      throw new ObjectTooLargeError("the bundle is past the single-part put");
+    });
+    const seen = await runInDurableObject(s.stub, async (i: OrgDO, state) => {
+      const getByName = env.REPO.getByName.bind(env.REPO);
+      let restarted = false;
+      let staleRenewals = 0;
+      const repos = vi.spyOn(env.REPO, "getByName").mockImplementation(((name: string) => {
+        const stub = getByName(name);
+        return new Proxy(stub, {
+          get(target, property) {
+            if (property === "renewFetchLease")
+              return (leaseId: string) => {
+                if (restarted) staleRenewals++;
+                return target.renewFetchLease(leaseId);
+              };
+            const copying = () =>
+              state.storage.sql
+                .exec<{ phase: string }>(
+                  "SELECT phase FROM export_repos WHERE export_id = ? AND repo_id = ?",
+                  exportId,
+                  name,
+                )
+                .one().phase === "copying";
+            if (property === "exportHold" && !restarted && copying())
+              return async (input: { exportId: string }) => {
+                const hold = await target.exportHold(input);
+                restarted = true;
+                i.jobs.restart("org_export", exportId);
+                // Its successor waits, so any renewal that follows is the old slice's.
+                state.storage.sql.exec(
+                  "UPDATE jobs SET next_run_at = ? WHERE job_id = ?",
+                  Date.now() + 3_600_000,
+                  exportId,
+                );
+                return hold;
+              };
+            return Reflect.get(target, property);
+          },
+        });
+      }) as typeof env.REPO.getByName);
+      try {
+        for (let n = 0; n < 30 && !restarted; n++) {
+          await i.alarm();
+          const next = i.jobs.nextAt();
+          if (next !== null && next > Date.now()) vi.setSystemTime(next);
+        }
+      } finally {
+        repos.mockRestore();
+      }
+      return { restarted, staleRenewals };
+    });
+    expect(seen).toEqual({ restarted: true, staleRenewals: 0 });
+    const status = await drive(s.stub, exportId);
+    expect(status.state).toBe("published");
     await readArchive(status.prefix as string);
   });
 

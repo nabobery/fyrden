@@ -701,9 +701,9 @@ export class OrgExports {
       if (hold.state !== held) return { next: "retry", reason: "not_fenced" };
       if (held === "sealed" && !hold.assetsHeld) return { next: "retry", reason: "assets_lapsed" };
       const leaseId = state.bundleFile ? null : (state.bundle?.pack?.leaseId ?? null);
+      if (held !== "sealed" || leaseId === null) return null;
+      this.#assertClaim(job);
       if (
-        held === "sealed" &&
-        leaseId !== null &&
         (await this.#repoObject(repo.repo_id, "renewFetchLease").renewFetchLease(leaseId)) === null
       )
         return { next: "retry", reason: "lease_lapsed" };
