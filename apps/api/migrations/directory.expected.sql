@@ -277,6 +277,15 @@ CREATE TABLE email_unsubscribes (
   PRIMARY KEY (email_id, scope)
 ) STRICT, WITHOUT ROWID;
 
+-- table export_cutoffs
+CREATE TABLE export_cutoffs (
+  export_id TEXT NOT NULL,
+  repo_id TEXT NOT NULL,
+  kept INTEGER NOT NULL CHECK (kept IN (0, 1)),
+  decided_at INTEGER NOT NULL,
+  PRIMARY KEY (export_id, repo_id)
+) STRICT;
+
 -- table grants
 CREATE TABLE grants (
   id TEXT PRIMARY KEY,
