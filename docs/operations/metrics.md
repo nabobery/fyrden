@@ -318,12 +318,13 @@ step runs as an `org_export` job of the account's `OrgDO`, so its alarm's
 metrics cover it.
 A download of a published archive's file
 (`GET /api/orgs/{org}/exports/{export_id}/archive/{path}`) counts
-`r2.class_b` `op` `get_export` (a 304, 412, 416 or `HEAD` reads nothing) and
+`r2.class_b` `op` `get_export` (a body read) or `head_export_download` (a
+304, 412, 416 or `HEAD`, which checks the object before answering) and
 `do.request` (`class` `OrgDO`, `method` `exportArchiveObject`); starting an
 export and reading its status count `do.request` `method` `startExport` and
-`exportStatus`. A file the archive names whose object is gone or of another
-length logs `an export's archive file is gone or changed` at error level and
-answers 404 `file_missing`. An export that stopped on an unexpected error
+`exportStatus`. A file the archive names whose object is gone or no longer
+the one published logs `an export's archive file is gone or changed` at
+error level and answers 409 `archive_changed`. An export that stopped on an unexpected error
 logs `an export stopped on an unexpected error` (`op` `org.export`) with the
 error, and records only that it stopped so.
 

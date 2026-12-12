@@ -1916,7 +1916,7 @@ describe("an export object's check", () => {
       metrics,
       writer,
     );
-    return { key, token: writer.token, bytes: put.bytes, md5: put.md5 };
+    return { key, token: writer.token, bytes: put.bytes, md5: put.md5, etag: put.etag };
   };
 
   it("holds the object its writer recorded", async () => {
@@ -1933,6 +1933,13 @@ describe("an export object's check", () => {
 
   it("does not hold other bytes of the same length under its token", async () => {
     const recorded = await written("one\n");
+    await env.ASSETS.put(recorded.key, "two\n", { customMetadata: { token: recorded.token } });
+    expect(await holdsRecorded(env.ASSETS, recorded, metrics)).toBe(false);
+  });
+
+  it("does not hold other bytes of the same length under its token, with no MD5 recorded", async () => {
+    const recorded = { ...(await written("one\n")), md5: null };
+    expect(recorded.etag).toEqual(expect.any(String));
     await env.ASSETS.put(recorded.key, "two\n", { customMetadata: { token: recorded.token } });
     expect(await holdsRecorded(env.ASSETS, recorded, metrics)).toBe(false);
   });
@@ -2015,6 +2022,7 @@ describe("an export's account", () => {
       key: `${prefix}manifest.json`,
       bytes: (await text(`${prefix}manifest.json`)).length,
       sha256: await sha256(await text(`${prefix}manifest.json`)),
+      etag: (await env.ASSETS.head(`${prefix}manifest.json`))?.etag,
     });
     const issues = exportPaths.entities(s.rich.id, "issues");
     expect(await objectAt(issues)).toMatchObject({ ok: true, key: `${prefix}${issues}` });

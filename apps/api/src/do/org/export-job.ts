@@ -372,7 +372,7 @@ function* mapLines<T>(lines: Iterable<string>, of: (line: string) => T): Generat
 const parseRef = (line: string) => JSON.parse(line) as PlannedBundle["header"][number];
 
 export type ArchiveObjectAnswer =
-  | { ok: true; key: string; bytes: number; sha256: string }
+  | { ok: true; key: string; bytes: number; sha256: string; etag: string }
   | { ok: false; code: "export_not_found" | "export_not_published" | "file_not_found" };
 
 const UNEXPECTED_FAILURE = "the export stopped on an unexpected error";
@@ -489,15 +489,15 @@ export class OrgExports {
     if (ex.state !== "published") return { ok: false, code: "export_not_published" };
     const key = `${exportPrefix(orgId, exportId)}${path}`;
     const named = this.#sql
-      .exec<{ bytes: number | null; sha256: string | null }>(
-        "SELECT bytes, sha256 FROM export_objects WHERE export_id = ? AND object_key = ?",
+      .exec<{ bytes: number | null; sha256: string | null; etag: string | null }>(
+        "SELECT bytes, sha256, etag FROM export_objects WHERE export_id = ? AND object_key = ?",
         exportId,
         key,
       )
       .toArray()[0];
-    if (!named || named.bytes === null || named.sha256 === null)
+    if (!named || named.bytes === null || named.sha256 === null || named.etag === null)
       return { ok: false, code: "file_not_found" };
-    return { ok: true, key, bytes: named.bytes, sha256: named.sha256 };
+    return { ok: true, key, bytes: named.bytes, sha256: named.sha256, etag: named.etag };
   }
 
   handler(): JobHandler {
@@ -1417,14 +1417,26 @@ export class OrgExports {
 
   #recordedObjects(where: string, ...bindings: unknown[]): RecordedObject[] {
     return this.#sql
-      .exec<{ object_key: string; token: string | null; bytes: number | null; md5: string | null }>(
-        `SELECT object_key, token, bytes, md5 FROM export_objects WHERE ${where}
+      .exec<{
+        object_key: string;
+        token: string | null;
+        bytes: number | null;
+        md5: string | null;
+        etag: string | null;
+      }>(
+        `SELECT object_key, token, bytes, md5, etag FROM export_objects WHERE ${where}
          ORDER BY object_key LIMIT ?`,
         ...bindings,
         ORG_EXPORT_POLICY.verifyBatch,
       )
       .toArray()
-      .map((o) => ({ key: o.object_key, token: o.token ?? "", bytes: o.bytes, md5: o.md5 }));
+      .map((o) => ({
+        key: o.object_key,
+        token: o.token ?? "",
+        bytes: o.bytes,
+        md5: o.md5,
+        etag: o.etag,
+      }));
   }
 
   #object(job: Job, exportId: string, key: string, repoId: string, attempt: string): ObjectWriter {
@@ -1432,7 +1444,7 @@ export class OrgExports {
     this.#exec(
       `INSERT INTO export_objects (export_id, object_key, repo_id, token) VALUES (?, ?, ?, ?)
        ON CONFLICT (export_id, object_key) DO UPDATE SET token = excluded.token,
-         bytes = NULL, sha256 = NULL, md5 = NULL`,
+         bytes = NULL, sha256 = NULL, md5 = NULL, etag = NULL`,
       exportId,
       key,
       repoId,
@@ -1443,11 +1455,12 @@ export class OrgExports {
 
   #written(exportId: string, key: string, writer: ObjectWriter, written: WrittenObject): void {
     this.#exec(
-      `UPDATE export_objects SET bytes = ?, sha256 = ?, md5 = ?
+      `UPDATE export_objects SET bytes = ?, sha256 = ?, md5 = ?, etag = ?
        WHERE export_id = ? AND object_key = ? AND token = ?`,
       written.bytes,
       written.sha256,
       written.md5,
+      written.etag,
       exportId,
       key,
       writer.token,
@@ -1498,7 +1511,13 @@ export class OrgExports {
           ),
         );
         written.set(file.key, put);
-        recorded.push({ key: file.key, token: writer.token, bytes: put.bytes, md5: put.md5 });
+        recorded.push({
+          key: file.key,
+          token: writer.token,
+          bytes: put.bytes,
+          md5: put.md5,
+          etag: put.etag,
+        });
       }
       this.#recordUnderClaim(job, phase, () => {
         for (const file of pending)

@@ -310,5 +310,6 @@ CREATE TABLE export_objects (
         bytes INTEGER,
         sha256 TEXT,
         md5 TEXT,
+        etag TEXT,
         PRIMARY KEY (export_id, object_key)
       ) STRICT;

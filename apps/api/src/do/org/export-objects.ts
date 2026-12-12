@@ -25,9 +25,10 @@ export interface HashedObject {
   readonly sha256: string;
 }
 
-/** A put's result: its length and SHA-256, and the MD5 R2 answered with (null when it gave none). */
+/** A put's result: its length and SHA-256, and the MD5 and etag R2 answered with (null when it gave none). */
 export interface WrittenObject extends HashedObject {
   readonly md5: string | null;
+  readonly etag: string | null;
 }
 
 /**
@@ -45,6 +46,7 @@ export interface RecordedObject {
   readonly token: string;
   readonly bytes: number | null;
   readonly md5: string | null;
+  readonly etag: string | null;
 }
 
 /**
@@ -151,12 +153,14 @@ export async function putHashed(
     bytes: length,
     sha256: hex(new Uint8Array(await digest.digest)),
     md5: md5 ? hex(new Uint8Array(md5)) : null,
+    etag: put?.etag ?? null,
   };
 }
 
 /**
  * Whether `recorded.key` still holds the object the export wrote there: one
- * HEAD, matched on the writer's token, the length and (when recorded) the MD5.
+ * HEAD, matched on the writer's token, the length and (when recorded) the
+ * MD5 and etag.
  */
 export async function holdsRecorded(
   bucket: R2Bucket,
@@ -167,6 +171,7 @@ export async function holdsRecorded(
   const head = await bucket.head(recorded.key);
   if (head === null || head.customMetadata?.token !== recorded.token) return false;
   if (head.size !== recorded.bytes) return false;
+  if (recorded.etag !== null && head.etag !== recorded.etag) return false;
   if (recorded.md5 === null) return true;
   const md5 = head.checksums.md5;
   return md5 !== undefined && hex(new Uint8Array(md5)) === recorded.md5;
