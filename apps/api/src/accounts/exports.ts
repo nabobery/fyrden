@@ -28,7 +28,7 @@ export async function startOrgExportOperation(
         "export_running",
         `Export ${started.exportId} of ${org.handle} is still running; start another once it is published or has failed.`,
       );
-    throw new Error(`an organization export's start was refused: ${started.code}`);
+    throw new Error(`an organization export's start failed: ${started.code}`);
   }
   return {
     id: started.exportId,
