@@ -1,15 +1,16 @@
 // An account's job queue shares the object's one alarm with its events,
 // audit delivery and reconciliation: whoever arms it, the sooner time wins,
 // so no user of the alarm moves another's sooner alarm later.
-import { runInDurableObject } from "cloudflare:test";
+import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { uniqueId } from "@fyrden/testing";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { AUDIT_RETRY_MS, type OrgDO } from "../src/do/OrgDO.js";
+import { AUDIT_RETRY_MS, accountHooks, type OrgDO } from "../src/do/OrgDO.js";
 import { user } from "./helpers/api.js";
 import { newOrg } from "./helpers/runners.js";
 
 afterEach(() => {
+  delete accountHooks.beforeEpochRead;
   vi.useRealTimers();
 });
 
@@ -43,6 +44,26 @@ async function account() {
 }
 
 describe("an account's alarm", () => {
+  it("backs off a due export when the restored account cannot read its epoch", async () => {
+    const owner = await user();
+    const org = await newOrg(owner);
+    const stub = env.ORG.getByName(org.id) as DurableObjectStub<OrgDO>;
+    const started = await stub.startExport({
+      deploymentId: "test-deployment",
+      requestedBy: owner.principalId,
+    });
+    if (!started.ok) throw new Error(started.code);
+    await runInDurableObject(stub, (_, state) => state.abort("restore")).catch(() => {});
+    const restored = env.ORG.getByName(org.id) as DurableObjectStub<OrgDO>;
+    const now = await runInDurableObject(restored, () => Date.now());
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(now);
+    accountHooks.beforeEpochRead = () => Promise.reject(new Error("directory unavailable"));
+    expect(await runDurableObjectAlarm(restored)).toBe(true);
+    expect(await restored.exportStatus(started.exportId)).toMatchObject({ phase: "listing" });
+    expect(await restored.nextAlarm()).toBe(now + AUDIT_RETRY_MS);
+  });
+
   it("keeps the audit delivery's sooner alarm when a job is due later", async () => {
     const a = await account();
     await a.armAudit();

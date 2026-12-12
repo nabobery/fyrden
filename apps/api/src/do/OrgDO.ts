@@ -2656,9 +2656,6 @@ export class OrgDO extends MigratingDO {
         } finally {
           await this.#arming;
         }
-        // Awaited, so a failed arming fails the alarm, which the platform runs again.
-        const due = this.jobs.nextAt();
-        if (due !== null) await this.#armBy(due);
       },
     );
   }
@@ -2719,12 +2716,15 @@ export class OrgDO extends MigratingDO {
       });
       await this.#armBy(this.#now() + AUDIT_RETRY_MS);
     }
+    let due: number | null = null;
     try {
       await this.jobs.runDue(this.#jobHandlers(), this.#memory, this.#now() + JOBS_BUDGET_MS);
+      due = this.jobs.nextAt();
     } catch (error) {
       createLogger({ op: "org.jobs", doClass: "OrgDO" }).warn("running jobs failed", { error });
       await this.#armBy(this.#now() + AUDIT_RETRY_MS);
     }
+    if (due !== null) await this.#armBy(due);
     if (outboxUnscheduled) throw outboxUnscheduled.error;
   }
 
