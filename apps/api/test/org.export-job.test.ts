@@ -445,6 +445,27 @@ describe("an organization's export", () => {
     expect(entries.map((e) => e.sourceRepoId)).toEqual([s.rich.id]);
   });
 
+  it("leaves out a repository a transfer moved before its marker, as repo_moved", async () => {
+    const s = await seed();
+    const other = await newOrg(s.owner);
+    at("begin", s.plain.id, async () => {
+      const moved = await api("POST", `${s.plain.path}/transfer`, s.owner.token, {
+        new_owner: other.login,
+      });
+      expect(moved.status).toBe(200);
+    });
+    const exportId = await start(s.stub, s.owner);
+    const status = await drive(s.stub, exportId);
+    expect(status.state).toBe("published");
+    expect(status.repos.find((r) => r.repoId === s.plain.id)).toMatchObject({
+      outcome: "excluded",
+      reason: "repo_moved",
+    });
+    expect(await marker(s.plain.id)).toEqual({ export_id: null });
+    const { entries } = await readArchive(status.prefix as string);
+    expect(entries.map((e) => e.sourceRepoId)).toEqual([s.rich.id]);
+  });
+
   it("fails when a release asset's object cannot be read, releasing its holds and deleting what it wrote", async () => {
     const s = await seed();
     const exportId = await start(s.stub, s.owner);
@@ -503,6 +524,7 @@ describe("an organization's export", () => {
   it("waits for the fence another export holds, then begins under a fresh export id", async () => {
     const s = await seed();
     const held = await beginRepoExport(env, s.plain.id, {
+      ownerId: s.org.id,
       exportId: uniqueId("other"),
       fenceMs: 10 * 60_000,
       assetHoldMs: 60_000,
@@ -585,6 +607,7 @@ describe("an organization's export", () => {
     ORG_EXPORT_POLICY.maxRepoAttempts = 1;
     try {
       await beginRepoExport(env, s.plain.id, {
+        ownerId: s.org.id,
         exportId: uniqueId("other"),
         fenceMs: 60_000,
         assetHoldMs: 60_000,

@@ -599,6 +599,7 @@ export class OrgExports {
         repo.repo_id,
         {
           exportId: attemptId,
+          ownerId: orgId,
           fenceMs: ORG_EXPORT_POLICY.fenceMs,
           assetHoldMs: ORG_EXPORT_POLICY.assetHoldMs,
         },
