@@ -65,11 +65,9 @@ export async function updateRepoOperation(
       ? input.expires_at
       : checkedExpiry(input.expires_at);
   const renaming = input.name !== undefined && input.name !== entry.name;
-  const changingDirectory =
-    (input.is_template !== undefined && input.is_template !== entry.isTemplate) ||
-    (expiresAt !== undefined && expiresAt !== entry.expiresAt);
-  const changingObject = input.description !== undefined || input.default_branch !== undefined;
-  if ([renaming, changingDirectory, changingObject].filter(Boolean).length < 2)
+  const directorySettings = input.is_template !== undefined || expiresAt !== undefined;
+  const objectSettings = input.description !== undefined || input.default_branch !== undefined;
+  if ([renaming, directorySettings, objectSettings].filter(Boolean).length < 2)
     return applyUpdate(ctx, input, entry, expiresAt);
 
   const now = clock();
@@ -94,7 +92,10 @@ export async function updateRepoOperation(
   if (!state?.results[0])
     throw new OperationError(404, "repo_not_found", "The repository is no longer available.");
   if (state.results[0].transferring) throw transferring();
-  if (!admitted?.meta.changes) throw repoExporting();
+  if (!admitted?.meta.changes) {
+    if (renaming) throw repoExporting();
+    return applyUpdate(ctx, input, entry, expiresAt, "export_marked");
+  }
   try {
     return await applyUpdate(ctx, input, entry, expiresAt);
   } finally {
@@ -114,6 +115,7 @@ async function applyUpdate(
   input: Input<typeof updateRepo>,
   entry: RepoEntry,
   expiresAt: number | null | undefined,
+  mode: "normal" | "export_marked" = "normal",
 ): Promise<Output<typeof updateRepo>> {
   const { env, auth, metrics } = ctx;
   const stub = env.REPO.getByName(entry.id);
@@ -153,6 +155,7 @@ async function applyUpdate(
   metrics.count("do.request", { class: "RepoDO", method: "updateSettings" });
   const result = await stub.updateSettings({
     name,
+    exportMarked: mode === "export_marked",
     ...(input.description !== undefined && { description: input.description || null }),
     ...(input.default_branch !== undefined && { defaultBranch: input.default_branch }),
     actor: {

@@ -1454,6 +1454,8 @@ export class RepoDO extends MigratingDO {
    */
   updateSettings(input: {
     name?: RepoUpdate["name"];
+    /** The directory marker blocks changes even before the object fence rises. */
+    exportMarked?: boolean;
     description?: string | null;
     defaultBranch?: string;
     actor: RefActor | null;

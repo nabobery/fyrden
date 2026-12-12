@@ -61,6 +61,7 @@ export class RepoAdministration {
    */
   async updateSettings(input: {
     name?: RepoUpdate["name"];
+    exportMarked?: boolean;
     description?: string | null;
     defaultBranch?: string;
     actor: RefActor | null;
@@ -90,7 +91,7 @@ export class RepoAdministration {
     if (events.isDeleted()) return { ok: false as const, code: "repo_deleted" as const };
     // The directory refuses a rename while a transfer moves it: no name to record.
     if (events.isTransferring()) return { ok: false as const, code: "repo_transferring" as const };
-    const fenced = this.deps.exportFenced();
+    const fenced = input.exportMarked || this.deps.exportFenced();
     if (principal && ![principal, ...ceilings].every((p) => acl.allows(p, "admin"))) {
       if (input.name && !fenced) {
         events.update({ name: input.name, actor: input.actor });

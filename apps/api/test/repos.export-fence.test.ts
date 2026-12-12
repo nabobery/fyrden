@@ -761,6 +761,51 @@ describe("settings under the fence", () => {
     expect((await beginExport(exportId())).ok).toBe(true);
   });
 
+  it("protects a mixed PATCH when a matching template flag changes before the object write", async () => {
+    const id = exportId();
+    let attempt: Awaited<ReturnType<typeof beginExport>> | undefined;
+    updateHooks.beforeWrite = async (write) => {
+      if (write !== "repository") return;
+      delete updateHooks.beforeWrite;
+      expect((await api("PATCH", r.path, owner.token, { is_template: true })).status).toBe(200);
+      updateHooks.beforeWrite = async (stage) => {
+        if (stage === "settings") attempt = await beginExport(id);
+      };
+    };
+    const change = { description: "updated", is_template: false };
+    try {
+      const answer = await json(api("PATCH", r.path, owner.token, change));
+      expect(answer).toMatchObject({ status: 200, body: change });
+    } finally {
+      delete updateHooks.beforeWrite;
+    }
+    expect(attempt).toMatchObject({ ok: false, code: "repo_not_ready" });
+    expect((await json(api("GET", r.path, owner.token))).body).toMatchObject(change);
+    expect((await beginExport(id)).ok).toBe(true);
+  });
+
+  it("allows only unchanged mixed settings while the marker precedes the object fence", async () => {
+    const same = { description: null, expires_at: null };
+    const patch = (description: string | null) =>
+      json(api("PATCH", r.path, owner.token, { ...same, description }));
+    let refusal: Awaited<ReturnType<typeof patch>> | undefined;
+    exportHooks.afterMark = async () => {
+      delete exportHooks.afterMark;
+      expect(await patch(null)).toMatchObject({ status: 200, body: same });
+      refusal = await patch("changed");
+    };
+    try {
+      await begun();
+    } finally {
+      delete exportHooks.afterMark;
+    }
+    expect(refusal).toMatchObject({ status: 409, body: { code: "repo_exporting" } });
+    expect(await patch(null)).toMatchObject({ status: 200, body: same });
+    const template = await json(api("PATCH", r.path, owner.token, { ...same, is_template: true }));
+    expect(refused(template)).toEqual(EXPORTING);
+    expect((await json(api("GET", r.path, owner.token))).body).toMatchObject(same);
+  });
+
   it("refuses a mixed PATCH before its first write even when only the marker stands", async () => {
     const id = exportId();
     const key = crypto.randomUUID();
