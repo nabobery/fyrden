@@ -2028,6 +2028,19 @@ describe("an export's account", () => {
       expect(await objectAt(path), path).toEqual({ ok: false, code: "file_not_found" });
   });
 
+  it("takes any deployment id its manifest can record, a host name's 253 characters among them", async () => {
+    const s = await seed();
+    const host = `${"a".repeat(63)}.${"b".repeat(63)}.${"c".repeat(63)}.${"d".repeat(61)}`;
+    const started = await runInDurableObject(s.stub, (i: OrgDO) =>
+      i.startExport({ deploymentId: host, requestedBy: s.owner.principalId }),
+    );
+    expect(started.ok).toBe(true);
+    const refused = await runInDurableObject(s.stub, (i: OrgDO) =>
+      i.startExport({ deploymentId: "x".repeat(256), requestedBy: s.owner.principalId }),
+    );
+    expect(refused).toEqual({ ok: false, code: "invalid_request" });
+  });
+
   it("records an unexpected error's failure without its text", async () => {
     const s = await seed();
     const exportId = await start(s.stub, s.owner);
