@@ -2040,6 +2040,20 @@ describe("an export's account", () => {
       expect(await objectAt(path), path).toEqual({ ok: false, code: "file_not_found" });
   });
 
+  it("names no archive object whose etag was not recorded, as for a row written before the etag was", async () => {
+    const s = await seed();
+    const exportId = await start(s.stub, s.owner);
+    await drive(s.stub, exportId);
+    const answer = await runInDurableObject(s.stub, (i: OrgDO, state) => {
+      state.storage.sql.exec(
+        "UPDATE export_objects SET etag = NULL WHERE export_id = ? AND object_key LIKE '%/manifest.json'",
+        exportId,
+      );
+      return i.exportArchiveObject(exportId, "manifest.json");
+    });
+    expect(answer).toEqual({ ok: false, code: "file_not_found" });
+  });
+
   it("takes any deployment id its manifest can record, a host name's 253 characters among them", async () => {
     const s = await seed();
     const host = `${"a".repeat(63)}.${"b".repeat(63)}.${"c".repeat(63)}.${"d".repeat(61)}`;
