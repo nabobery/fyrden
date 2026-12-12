@@ -150,3 +150,12 @@ export function pinD1Clock(marker: string, clock: { now: number }): () => void {
     });
   };
 }
+
+/** The repository's owner in the directory, as an export's begin expects it. */
+export async function repoOwnerId(repoId: string): Promise<string> {
+  const row = await env.DIRECTORY.prepare("SELECT owner_id FROM repos WHERE id = ?")
+    .bind(repoId)
+    .first<{ owner_id: string }>();
+  if (!row) throw new Error(`no repository ${repoId}`);
+  return row.owner_id;
+}

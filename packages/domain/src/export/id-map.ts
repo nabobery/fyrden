@@ -58,6 +58,17 @@ export function isExternalAuthorId(value: string): boolean {
   return false;
 }
 
+/** The author external id `value` was made from (usual or numbered); null when it is not one. */
+export function externalAuthorSource(
+  value: string,
+): { readonly system: ExternalSystem; readonly id: string } | null {
+  if (!isExternalAuthorId(value)) return null;
+  if (value.startsWith("ext_github_"))
+    return { system: "github", id: value.slice("ext_github_".length).split("_")[0] as string };
+  const start = "ext_fyrden_".length;
+  return { system: "fyrden", id: value.slice(start, start + PRINCIPAL_ID_LENGTH) };
+}
+
 /**
  * The external id an unmatched author gets on a destination where some of
  * them are taken: the usual one, else the first of `<usual>_1`, `<usual>_2`,

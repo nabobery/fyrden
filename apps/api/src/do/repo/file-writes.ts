@@ -31,6 +31,7 @@ import { reauthorizeByToken } from "../../git/push/reauthorize-token.js";
 import type { PushLogMeta, RepoPush } from "../../git/push/repo-push.js";
 import { BUCKET_NAME, headKey, packKey } from "../../git/push/scratch.js";
 import { type Browsed, type CommitView, fail } from "./browse.js";
+import { REPO_EXPORTING } from "./export-holds.js";
 import { treeMemoryBytes } from "./held-reads.js";
 import { checkSignature, type SignatureCheck } from "./signature.js";
 
@@ -600,9 +601,14 @@ export async function packOf(
   return out;
 }
 
+/** Whether an export's fence refused the push at its commit (matched whole, as the fence words it). */
+export const exportRefused = (report: PushReportSummary): boolean =>
+  !report.ok && report.refs.some((r) => r.reason === REPO_EXPORTING);
+
 /** A push report's refusal, as the API answers it. */
 export function refused(report: PushReportSummary): Browsed<never> {
   const reason = report.ok ? "" : report.error;
+  if (exportRefused(report)) return fail(409, "repo_exporting", REPO_EXPORTING);
   // The branch is not where the commit was built: moved, created or deleted meanwhile.
   if (
     reason.includes("incorrect old value provided") ||

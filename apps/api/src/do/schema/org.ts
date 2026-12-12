@@ -48,6 +48,17 @@ import type { DoMigration } from "@fyrden/adapters-cloudflare/migrations";
  *   Its `generation`, drawn from the account's counter and never reused,
  *   changes when it is deleted and made again, so a write prepared, or a
  *   job admitted, against the one it read is refused at its commit.
+ * - `jobs` (v16): the account's background work, the table the repository
+ *   objects' job queue runs.
+ * - `exports`, `export_repos`, `export_chunks`, `export_assets`,
+ *   `export_actors`, `export_objects` (v16): organization exports, each
+ *   repository's progress and outcome in one, the archive's JSON Lines
+ *   staged until written, the release assets to copy with their digests,
+ *   the actors each repository's lines name, and the archive objects
+ *   written so far, each with the token its last put was recorded under
+ *   and that put's length, SHA-256 and MD5, and (v17) the R2 etag the put
+ *   answered, which a download reads the object on the condition of; a row
+ *   written before v17 has none, and its file is not downloaded.
  * - `pending_audit`: audit rows of access changes, written in the change's
  *   transaction and delivered to the directory's `audit_log` (then
  *   deleted); the alarm retries what could not be delivered.
@@ -421,5 +432,103 @@ export const orgSchema: readonly DoMigration[] = [
         updated_at INTEGER NOT NULL
       ) STRICT;
     `,
+  },
+  {
+    version: 16,
+    // The account's background work, run by the job queue the repository
+    // objects use, and its organization exports (src/do/org/export-job.ts).
+    name: "org_exports",
+    sql: `
+      CREATE TABLE jobs (
+        job_id TEXT PRIMARY KEY,
+        kind TEXT NOT NULL,
+        state TEXT NOT NULL CHECK (state IN ('queued', 'running', 'done', 'failed')),
+        cursor BLOB,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        next_run_at INTEGER NOT NULL,
+        lease_expires_at INTEGER,
+        claim INTEGER NOT NULL DEFAULT 0,
+        last_error TEXT,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      ) STRICT;
+      CREATE INDEX jobs_due ON jobs (state, next_run_at);
+      CREATE TABLE exports (
+        export_id TEXT PRIMARY KEY,
+        state TEXT NOT NULL CHECK (state IN ('running', 'published', 'failed')),
+        phase TEXT NOT NULL,
+        deployment_id TEXT NOT NULL,
+        requested_by TEXT,
+        list_after TEXT,
+        cutoff_at INTEGER,
+        verified_after TEXT,
+        sweep_cursor TEXT,
+        sweep_restarts INTEGER NOT NULL DEFAULT 0,
+        catalog TEXT,
+        summary TEXT,
+        error TEXT,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      ) STRICT;
+      CREATE TABLE export_repos (
+        export_id TEXT NOT NULL,
+        repo_id TEXT NOT NULL,
+        phase TEXT NOT NULL,
+        attempt INTEGER NOT NULL DEFAULT 0,
+        attempt_id TEXT,
+        run_after INTEGER NOT NULL DEFAULT 0,
+        state TEXT,
+        outcome TEXT CHECK (outcome IN ('kept', 'excluded')),
+        reason TEXT,
+        PRIMARY KEY (export_id, repo_id)
+      ) STRICT;
+      CREATE INDEX export_repos_due ON export_repos (export_id, run_after, repo_id)
+        WHERE phase NOT IN ('done', 'excluded');
+      CREATE INDEX export_repos_phase ON export_repos (export_id, phase, repo_id);
+      CREATE INDEX export_repos_staged ON export_repos (export_id, repo_id)
+        WHERE state IS NOT NULL;
+      CREATE TABLE export_chunks (
+        export_id TEXT NOT NULL,
+        repo_id TEXT NOT NULL,
+        file TEXT NOT NULL,
+        seq INTEGER NOT NULL,
+        lines INTEGER NOT NULL,
+        bytes INTEGER NOT NULL,
+        text TEXT NOT NULL,
+        PRIMARY KEY (export_id, repo_id, file, seq)
+      ) STRICT;
+      CREATE TABLE export_assets (
+        export_id TEXT NOT NULL,
+        repo_id TEXT NOT NULL,
+        asset_id INTEGER NOT NULL,
+        object_key TEXT NOT NULL,
+        bytes INTEGER NOT NULL,
+        sha256 TEXT,
+        PRIMARY KEY (export_id, repo_id, asset_id)
+      ) STRICT;
+      CREATE INDEX export_assets_pending ON export_assets (export_id, repo_id, asset_id)
+        WHERE sha256 IS NULL;
+      CREATE TABLE export_actors (
+        export_id TEXT NOT NULL,
+        actor_id TEXT NOT NULL,
+        repo_id TEXT NOT NULL,
+        PRIMARY KEY (export_id, actor_id, repo_id)
+      ) STRICT;
+      CREATE TABLE export_objects (
+        export_id TEXT NOT NULL,
+        object_key TEXT NOT NULL,
+        repo_id TEXT NOT NULL,
+        token TEXT,
+        bytes INTEGER,
+        sha256 TEXT,
+        md5 TEXT,
+        PRIMARY KEY (export_id, object_key)
+      ) STRICT;
+    `,
+  },
+  {
+    version: 17,
+    name: "export_object_etags",
+    sql: "ALTER TABLE export_objects ADD COLUMN etag TEXT;",
   },
 ];

@@ -15,6 +15,7 @@ const PAGED_BY_TOTAL = [
   "repos.actions.organization_variables.list",
   "orgs.actions.variables.list",
   "orgs.actions.variables.repos.list",
+  "orgs.exports.get",
   "repos.environments.list",
   "repos.environments.branch_policies.list",
   "repos.environments.secrets.list",

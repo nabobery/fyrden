@@ -71,6 +71,8 @@ export const JOB_KINDS = [
   "ci_approvals",
   "run_approval",
   "ci_schedule",
+  "org_export",
+  "org_export_cleanup",
 ] as const;
 export type JobKind = (typeof JOB_KINDS)[number];
 

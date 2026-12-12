@@ -18,9 +18,10 @@ import type { RepoDO } from "../src/do/RepoDO.js";
 import { CODE_OWNER_REQUEST_POLICY, sliceQueries } from "../src/do/repo/code-owner-requests.js";
 import { allocateEpoch } from "../src/events/epochs.js";
 import { FREE_INTERNAL_CALLS } from "../src/invocation-calls.js";
+import { beginRepoExport, releaseRepoExport } from "../src/repos/exports.js";
 import { agentFor } from "./helpers/agents.js";
 import { api, json, user, type Who } from "./helpers/api.js";
-import { countingD1 } from "./helpers/d1.js";
+import { countingD1, repoOwnerId } from "./helpers/d1.js";
 import { scopedToken } from "./helpers/principals.js";
 import { type PushTarget, postPush } from "./helpers/push.js";
 import { pushBody, ZERO } from "./helpers/push-fixtures.js";
@@ -1052,6 +1053,39 @@ describe("what a request job is fenced by", () => {
     await runJobs();
     expect(asks(await events(from))).toEqual([`${alice.principalId} by ${owner.principalId}`]);
     expect(await reasons()).toEqual([`${alice.principalId}:${OWNERS | MANUAL}`]);
+  });
+
+  it("waits, applying nothing, while an export's fence starts as the owners are read", async () => {
+    await pullChanging({ "src/a.ts": "b\n" }, { settle: false });
+    const exportId = uniqueId("exp");
+    await inRepo(stub(), (r: RepoDO) => {
+      r.codeOwnerRequestHooks = {
+        beforeApply: async () => {
+          r.codeOwnerRequestHooks = {};
+          const begun = await beginRepoExport(env, repo.id, {
+            ownerId: await repoOwnerId(repo.id),
+            exportId,
+            fenceMs: 60_000,
+            assetHoldMs: 60_000,
+          });
+          if (!begun.ok) throw new Error(JSON.stringify(begun));
+        },
+      };
+    });
+    const from = await seq();
+    await runJobs();
+    expect(asks(await events(from))).toEqual([]);
+    expect(await requested()).toEqual({ users: [], teams: [] });
+    const queued = await inRepo(
+      stub(),
+      (r: RepoDO) =>
+        r.git.context.storage.sql.exec("SELECT pr_number FROM code_owner_request_jobs").toArray()
+          .length,
+    );
+    expect(queued).toBe(1);
+    await releaseRepoExport(env, repo.id, exportId);
+    await runJobs();
+    expect(asks(await events(from))).toEqual([`${alice.principalId} by ${owner.principalId}`]);
   });
 
   it("applies nothing for a head moved while the owners are read", async () => {

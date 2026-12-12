@@ -206,6 +206,10 @@ const RETRYABLE_STATUSES: ReadonlySet<number> = new Set([401, 403, 408, 429]);
 // (the account unreachable, the repository moving); sent again, it states its total again. A code
 // of its own, so `repo_transferring` stays final for every other operation.
 // `artifact_unavailable`: an artifact delete refused before its run admitted it, nothing changed.
+// `repo_exporting`: a change refused while an export captures the repository; sent again once the
+// export's fence ends, it is taken.
+// `export_running`: an organization export's start refused, nothing written, while another runs;
+// sent again once that one ends, it starts.
 const RETRYABLE_CODES: ReadonlySet<string> = new Set([
   "busy",
   "network_busy",
@@ -218,6 +222,8 @@ const RETRYABLE_CODES: ReadonlySet<string> = new Set([
   "release_asset_transferring",
   "run_lookup_unavailable",
   "artifact_unavailable",
+  "repo_exporting",
+  "export_running",
 ]);
 
 /** Answers that are not final: the same request has more to do when it is sent again. */

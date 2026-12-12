@@ -287,10 +287,51 @@ deleted objects), `cleanup_list_assets` and `cleanup_delete_assets` (a
 repository's deletion); their `r2.class_b` `op` values are `get_asset` (a
 download; a 304, 412, 416 or `HEAD` reads nothing) and `head_asset` (a
 completion R2 no longer knew). Their rows count under `do.rows_written`
-`op` `release_assets.write`. A download whose asset row names an object
+`op` `release_assets.write`; a repository's export fences and asset holds
+count under `op` `export_holds.write`. A download whose asset row names an object
 that is gone, possible only after an early purge and a restore, logs
 `release asset object missing` at error level and answers 404
 `asset_missing`.
+
+Organization exports write to the `fyrden-assets` bucket too, under
+`org-exports/<org>/<export>/`. Their `r2.class_a` `op` is `put_export` (one
+archive object: an entity file, a bundle, an asset's copy,
+`principals.jsonl`, `repos.jsonl` or `manifest.json`); their `r2.class_b`
+`op` values are `get_export_source` (a release asset's object read for its
+copy), `head_export` (an archive object read back to check it still holds
+what its put wrote: a repository's bundle and assets before its release,
+each of its files as it is assembled,
+`principals.jsonl` and `repos.jsonl` as they are published, and every kept
+repository's objects once before publication; HEAD is class B, verified:
+[R2 pricing](https://developers.cloudflare.com/r2/pricing/), read
+2026-12-12) and, in `fyrden-git`, `get_range` (a bundle's pack bytes, one per
+stored pack, and one more when the bundle is planned, for the 12-byte
+header of a pack sent as it is stored, to read its object count). Once
+an export ends, its prefix is listed (`r2.class_a` `op` `list_export`, a
+page of up to 1,000 keys) and every key its archive does not name, or
+every key of an export that failed, is deleted; R2 deletes are free (verified:
+[R2 pricing](https://developers.cloudflare.com/r2/pricing/), read
+2026-12-12), so they are not counted as `r2.class_a`, only against the
+invocation's `internal` budget. Each
+step runs as an `org_export` job of the account's `OrgDO`, so its alarm's
+`invocation` points (`op` `alarm`, `class` `OrgDO`) and the `jobs.*`
+metrics cover it.
+A download of a published archive's file
+(`GET /api/orgs/{org}/exports/{export_id}/archive/{path}`) counts
+`r2.class_b` `op` `get_export` (a body read) or `head_export_download` (a
+304, 412, 416 or `HEAD`, which checks the object before answering) and
+`do.request` (`class` `OrgDO`, `method` `exportArchiveObject`); starting an
+export and reading its status count `do.request` `method` `startExport` and
+`exportStatus`. A file the archive names whose object is gone or no longer
+the one published logs `an export's archive file is gone or changed` at
+error level and answers 409 `archive_changed`. An export that stopped on an unexpected error
+logs `an export stopped on an unexpected error` (`op` `org.export`) with the
+error, and records only that it stopped so.
+A start whose alarm could not be armed logs `arming an export's alarm
+failed` (`op` `org.export`) with the export's id and the error; a new
+export's start then answers 500 (its idempotency key's outcome unknown,
+the export run by the account's next alarm), while a start refused because
+another export runs still answers 409 `export_running`.
 
 CI artifacts are in the `fyrden-ci` bucket too. Their `r2.class_a` `op`
 values are `artifact_create` (a multipart upload begun), `artifact_part` (a

@@ -5,6 +5,14 @@ CREATE INDEX collaborators_handle ON collaborators (repo_id, handle COLLATE NOCA
 CREATE INDEX collaborators_principal ON collaborators (principal_id);
 CREATE UNIQUE INDEX default_labels_name ON default_labels (name COLLATE NOCASE);
 CREATE INDEX event_payloads_sent ON event_payloads (sent_at) WHERE sent_at IS NOT NULL;
+CREATE INDEX export_assets_pending ON export_assets (export_id, repo_id, asset_id)
+        WHERE sha256 IS NULL;
+CREATE INDEX export_repos_due ON export_repos (export_id, run_after, repo_id)
+        WHERE phase NOT IN ('done', 'excluded');
+CREATE INDEX export_repos_phase ON export_repos (export_id, phase, repo_id);
+CREATE INDEX export_repos_staged ON export_repos (export_id, repo_id)
+        WHERE state IS NOT NULL;
+CREATE INDEX jobs_due ON jobs (state, next_run_at);
 CREATE INDEX members_handle ON members (handle COLLATE NOCASE);
 CREATE INDEX members_owners ON members (principal_id) WHERE role = 'owner';
 CREATE INDEX quota_confirmed_at ON quota_confirmed (confirmed_at);
@@ -113,9 +121,86 @@ CREATE TABLE event_payloads (
         created_at INTEGER NOT NULL,
         sent_at INTEGER
       ) STRICT;
+CREATE TABLE export_actors (
+        export_id TEXT NOT NULL,
+        actor_id TEXT NOT NULL,
+        repo_id TEXT NOT NULL,
+        PRIMARY KEY (export_id, actor_id, repo_id)
+      ) STRICT;
+CREATE TABLE export_assets (
+        export_id TEXT NOT NULL,
+        repo_id TEXT NOT NULL,
+        asset_id INTEGER NOT NULL,
+        object_key TEXT NOT NULL,
+        bytes INTEGER NOT NULL,
+        sha256 TEXT,
+        PRIMARY KEY (export_id, repo_id, asset_id)
+      ) STRICT;
+CREATE TABLE export_chunks (
+        export_id TEXT NOT NULL,
+        repo_id TEXT NOT NULL,
+        file TEXT NOT NULL,
+        seq INTEGER NOT NULL,
+        lines INTEGER NOT NULL,
+        bytes INTEGER NOT NULL,
+        text TEXT NOT NULL,
+        PRIMARY KEY (export_id, repo_id, file, seq)
+      ) STRICT;
+CREATE TABLE export_objects (
+        export_id TEXT NOT NULL,
+        object_key TEXT NOT NULL,
+        repo_id TEXT NOT NULL,
+        token TEXT,
+        bytes INTEGER,
+        sha256 TEXT,
+        md5 TEXT, etag TEXT,
+        PRIMARY KEY (export_id, object_key)
+      ) STRICT;
+CREATE TABLE export_repos (
+        export_id TEXT NOT NULL,
+        repo_id TEXT NOT NULL,
+        phase TEXT NOT NULL,
+        attempt INTEGER NOT NULL DEFAULT 0,
+        attempt_id TEXT,
+        run_after INTEGER NOT NULL DEFAULT 0,
+        state TEXT,
+        outcome TEXT CHECK (outcome IN ('kept', 'excluded')),
+        reason TEXT,
+        PRIMARY KEY (export_id, repo_id)
+      ) STRICT;
+CREATE TABLE exports (
+        export_id TEXT PRIMARY KEY,
+        state TEXT NOT NULL CHECK (state IN ('running', 'published', 'failed')),
+        phase TEXT NOT NULL,
+        deployment_id TEXT NOT NULL,
+        requested_by TEXT,
+        list_after TEXT,
+        cutoff_at INTEGER,
+        verified_after TEXT,
+        sweep_cursor TEXT,
+        sweep_restarts INTEGER NOT NULL DEFAULT 0,
+        catalog TEXT,
+        summary TEXT,
+        error TEXT,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      ) STRICT;
 CREATE TABLE forgotten_repos (
         repo_id TEXT PRIMARY KEY,
         forgotten_at INTEGER NOT NULL
+      ) STRICT;
+CREATE TABLE jobs (
+        job_id TEXT PRIMARY KEY,
+        kind TEXT NOT NULL,
+        state TEXT NOT NULL CHECK (state IN ('queued', 'running', 'done', 'failed')),
+        cursor BLOB,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        next_run_at INTEGER NOT NULL,
+        lease_expires_at INTEGER,
+        claim INTEGER NOT NULL DEFAULT 0,
+        last_error TEXT,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
       ) STRICT;
 CREATE TABLE members (
         principal_id TEXT PRIMARY KEY,
