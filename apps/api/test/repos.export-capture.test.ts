@@ -555,6 +555,7 @@ describe("an export's capture", () => {
         mustHave: [...present].sort(),
         historical: [...named].filter((oid) => !present.has(oid)).sort(),
         missing: [],
+        currentHeads: [...new Set(files.pulls.map((p) => p.headSha))].sort(),
       },
     });
   });
