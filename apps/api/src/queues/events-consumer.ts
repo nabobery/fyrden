@@ -2,6 +2,7 @@ import { createLogger, type Metrics } from "@fyrden/adapters-cloudflare/obs";
 import {
   type DomainEvent,
   type EntitySnapshot,
+  envelopeFormat,
   eventKey,
   ISSUE_ENTITY,
   isId,
@@ -82,10 +83,14 @@ export interface SearchContinuation {
   readonly events: readonly Snapshot[];
 }
 
+/** A body naming an envelope format (`v`) is an envelope, never a wrapper of the consumer's. */
+const namesFormat = (body: object) => Object.hasOwn(body, "v");
+
 export function isContinuation(body: unknown): body is SearchContinuation {
   return (
     typeof body === "object" &&
     body !== null &&
+    !namesFormat(body) &&
     (body as SearchContinuation).type === "search.continue" &&
     typeof (body as SearchContinuation).sourceId === "string" &&
     Array.isArray((body as SearchContinuation).events)
@@ -104,6 +109,7 @@ export function isWaiting(body: unknown): body is WaitingMessage {
   return (
     typeof body === "object" &&
     body !== null &&
+    !namesFormat(body) &&
     Number.isSafeInteger((body as WaitingMessage).waitingSince) &&
     "envelope" in body
   );
@@ -128,7 +134,7 @@ export const INVOCATION_CALLS = consumerCalls({});
  * lookup, its batch, a send back, and a lookup of the effects a first try
  * left unsent.
  */
-const CALLS_PER_MESSAGE = 4;
+export const CALLS_PER_MESSAGE = 4;
 /**
  * Calls the invocation keeps for sending its messages' effects: a send per
  * sink (three) and marking them sent, with room. Inline deliveries take
@@ -140,6 +146,7 @@ const SETTLE_CALLS = 1;
 
 /** The calls applying a message's envelope costs, its deliveries aside. */
 function messageCalls(body: unknown): number {
+  if (envelopeFormat(body) === undefined) return 0;
   const events = (body as { events?: unknown } | null)?.events;
   if (!Array.isArray(events)) return CALLS_PER_MESSAGE;
   return (

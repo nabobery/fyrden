@@ -15,6 +15,7 @@ import {
   createIdFactory,
   type DomainEvent,
   type Envelope,
+  eventEnvelope,
   type FeedBlock,
   type FeedEntry,
   secureRandomBytes,
@@ -96,10 +97,7 @@ function commentEvent(repoId: string, seq: number, feed?: FeedBlock): DomainEven
   };
 }
 
-const envelope = (repoId: string, events: DomainEvent[]): Envelope => ({
-  sourceId: repoId,
-  events,
-});
+const envelope = (repoId: string, events: DomainEvent[]): Envelope => eventEnvelope(repoId, events);
 
 /**
  * Feeds that record each call (the principal and its entries) instead of

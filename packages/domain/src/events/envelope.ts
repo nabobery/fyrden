@@ -113,8 +113,16 @@ export type DomainEvent = z.infer<typeof DomainEventSchema>;
  */
 export const MAX_ENVELOPE_EVENTS = 1_000;
 
+/**
+ * The envelope format producers write, named in its `v`. A consumer reads it, and an envelope
+ * that names no format as format 1 (written before formats were numbered: one still queued, or
+ * kept by the dead-letter queue and replayed); it refuses any other.
+ */
+export const ENVELOPE_FORMAT = 1;
+
 export const EnvelopeSchema = z
   .strictObject({
+    v: z.literal(ENVELOPE_FORMAT),
     sourceId,
     events: z.array(DomainEventSchema).min(1).max(MAX_ENVELOPE_EVENTS),
   })
@@ -130,13 +138,39 @@ export const EnvelopeSchema = z
   });
 export type Envelope = z.infer<typeof EnvelopeSchema>;
 
+export function eventEnvelope(sourceId: string, events: DomainEvent[]): Envelope {
+  return { v: ENVELOPE_FORMAT, sourceId, events };
+}
+
+/** The format `value` is in, if this release reads it: one naming none is format 1. */
+export function envelopeFormat(value: unknown): typeof ENVELOPE_FORMAT | undefined {
+  if (typeof value !== "object" || value === null || !Object.hasOwn(value, "v"))
+    return ENVELOPE_FORMAT;
+  return (value as { v: unknown }).v === ENVELOPE_FORMAT ? ENVELOPE_FORMAT : undefined;
+}
+
 /**
- * `EnvelopeSchema.safeParse`, its events validated one at a time first and
- * stopping at the first invalid one: what validating a malformed envelope
- * holds is one event's issues (bounded by the event's own limits), however
+ * `EnvelopeSchema.safeParse` of an envelope in a format this release reads (one naming none
+ * read as format 1), refusing any other format before reading anything else. Its events are
+ * validated one at a time first, stopping at the first invalid one: what validating a
+ * malformed envelope holds is one event's issues (bounded by the event's own limits), however
  * many invalid events it carries.
  */
 export function safeParseEnvelope(value: unknown): z.ZodSafeParseResult<Envelope> {
+  if (envelopeFormat(value) === undefined)
+    return {
+      success: false,
+      error: new z.ZodError([
+        { code: "custom", path: ["v"], message: "unsupported envelope format" },
+      ]) as z.ZodError<Envelope>,
+    };
+  if (
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value) &&
+    !Object.hasOwn(value, "v")
+  )
+    value = { v: ENVELOPE_FORMAT, ...value };
   const events = (value as { events?: unknown } | null)?.events;
   if (Array.isArray(events) && events.length <= MAX_ENVELOPE_EVENTS)
     for (const [i, event] of events.entries()) {

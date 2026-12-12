@@ -3,9 +3,12 @@ import { describe, expect, it } from "vitest";
 import {
   compareVersion,
   type DomainEvent,
+  ENVELOPE_FORMAT,
   type Envelope,
   EnvelopeSchema,
   envelopeBytes,
+  envelopeFormat,
+  eventEnvelope,
   eventKey,
   MAX_ENVELOPE_EVENTS,
   parseEnvelope,
@@ -39,7 +42,7 @@ function event(overrides: Partial<DomainEvent> = {}): DomainEvent {
   };
 }
 
-const envelope = (events: DomainEvent[]): Envelope => ({ sourceId: REPO, events });
+const envelope = (events: DomainEvent[]): Envelope => eventEnvelope(REPO, events);
 
 describe("event keys", () => {
   it("round-trip every id", () => {
@@ -147,6 +150,7 @@ describe("parseEnvelope", () => {
 
   it("refuses more events than an envelope carries without reading them", () => {
     const parsed = EnvelopeSchema.safeParse({
+      v: ENVELOPE_FORMAT,
       sourceId: REPO,
       events: Array.from({ length: MAX_ENVELOPE_EVENTS + 1 }, () => ({})),
     });
@@ -182,5 +186,84 @@ describe("envelopeBytes", () => {
     const value = envelope([event({ entity: null, data: { title: "ü" } })]);
     expect(envelopeBytes(value)).toBe(new TextEncoder().encode(JSON.stringify(value)).length);
     expect(envelopeBytes(value)).toBe(JSON.stringify(value).length + 1);
+  });
+});
+
+describe("envelope formats", () => {
+  const events = [event(), event({ id: { sourceId: REPO, epochGen: 1, sourceSeq: 2 } })];
+  const asSent = (value: unknown) => JSON.parse(JSON.stringify(value)) as unknown;
+  const notTheFormat = fc.anything().filter((v) => v !== ENVELOPE_FORMAT);
+
+  it("are written as format 1, named in `v`", () => {
+    expect(ENVELOPE_FORMAT).toBe(1);
+    const written = eventEnvelope(REPO, events);
+    expect(Object.keys(written)).toEqual(["v", "sourceId", "events"]);
+    expect(parseEnvelope(asSent(written))).toEqual({ ok: true, envelope: written });
+  });
+
+  it("read one that names no format, as written before formats were numbered, as format 1", () => {
+    const unversioned = { sourceId: REPO, events };
+    expect(envelopeFormat(asSent(unversioned))).toBe(1);
+    expect(parseEnvelope(asSent(unversioned))).toEqual({
+      ok: true,
+      envelope: eventEnvelope(REPO, events),
+    });
+  });
+
+  it("read an envelope the same whether it names format 1 or none", () => {
+    fc.assert(
+      fc.property(fc.subarray(events, { minLength: 1 }), (some) => {
+        const named = safeParseEnvelope(asSent(eventEnvelope(REPO, some)));
+        const unnamed = safeParseEnvelope(asSent({ sourceId: REPO, events: some }));
+        expect(named.success).toBe(true);
+        expect(unnamed).toEqual(named);
+      }),
+    );
+  });
+
+  it("refuse any other format before reading its events, with one issue at `v`", () => {
+    fc.assert(
+      fc.property(
+        notTheFormat,
+        fc.constantFrom<unknown[]>(
+          events,
+          [{}],
+          Array.from({ length: 5 }, () => ({ x: 1 })),
+        ),
+        (v, some) => {
+          const value = { v, sourceId: REPO, events: some };
+          expect(envelopeFormat(value)).toBeUndefined();
+          const parsed = safeParseEnvelope(value);
+          expect(parsed.success).toBe(false);
+          expect(parsed.error?.issues).toHaveLength(1);
+          expect(parsed.error?.issues[0]).toMatchObject({
+            path: ["v"],
+            message: "unsupported envelope format",
+          });
+          expect(parseEnvelope(value)).toMatchObject({ ok: false });
+        },
+      ),
+    );
+  });
+
+  it("refuse an array, whatever properties it carries", () => {
+    const array = Object.assign([], { sourceId: REPO, events });
+    expect(safeParseEnvelope(array).success).toBe(false);
+  });
+
+  it("name `v` as the envelope's own field, not one it inherits", () => {
+    const inherited = Object.assign(Object.create({ v: 2 }) as object, {
+      sourceId: REPO,
+      events,
+    });
+    expect(envelopeFormat(inherited)).toBe(1);
+  });
+
+  it("are required of every envelope produced", () => {
+    // @ts-expect-error an envelope names its format
+    const unnamed: Envelope = { sourceId: REPO, events };
+    // @ts-expect-error only the format this release writes
+    const other: Envelope = { v: 2, sourceId: REPO, events };
+    expect([unnamed, other]).toHaveLength(2);
   });
 });
