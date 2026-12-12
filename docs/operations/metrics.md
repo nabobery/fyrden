@@ -316,6 +316,16 @@ invocation's `internal` budget. Each
 step runs as an `org_export` job of the account's `OrgDO`, so its alarm's
 `invocation` points (`op` `alarm`, `class` `OrgDO`) and the `jobs.*`
 metrics cover it.
+A download of a published archive's file
+(`GET /api/orgs/{org}/exports/{export_id}/archive/{path}`) counts
+`r2.class_b` `op` `get_export` (a 304, 412, 416 or `HEAD` reads nothing) and
+`do.request` (`class` `OrgDO`, `method` `exportArchiveObject`); starting an
+export and reading its status count `do.request` `method` `startExport` and
+`exportStatus`. A file the archive names whose object is gone or of another
+length logs `an export's archive file is gone or changed` at error level and
+answers 404 `file_missing`. An export that stopped on an unexpected error
+logs `an export stopped on an unexpected error` (`op` `org.export`) with the
+error, and records only that it stopped so.
 
 CI artifacts are in the `fyrden-ci` bucket too. Their `r2.class_a` `op`
 values are `artifact_create` (a multipart upload begun), `artifact_part` (a
