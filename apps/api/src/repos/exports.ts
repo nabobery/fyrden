@@ -79,6 +79,12 @@ export async function beginRepoExport(
     readonly ownerId: string;
     readonly fenceMs: number;
     readonly assetHoldMs: number;
+    /**
+     * Called once the marker is set, before the fence rises: a throw stops
+     * the begin, its marker cleared, and is passed on (a caller that no
+     * longer owns its work).
+     */
+    readonly beforeFence?: () => void;
   },
   metrics?: Metrics,
 ): Promise<BeginRepoExportAnswer> {
@@ -142,6 +148,12 @@ export async function beginRepoExport(
     };
   }
   await exportHooks.afterMark?.();
+  try {
+    input.beforeFence?.();
+  } catch (stopped) {
+    await clearMarker(env, repoId, input.exportId, row.export_token, metrics);
+    throw stopped;
+  }
   metrics?.count("do.request", { class: "RepoDO", method: "beginExport" });
   const begun = await env.REPO.getByName(repoId).beginExport({
     exportId: input.exportId,
