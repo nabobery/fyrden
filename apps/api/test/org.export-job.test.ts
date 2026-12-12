@@ -37,7 +37,7 @@ import {
   ORG_EXPORT_POLICY,
   orgExportHooks,
 } from "../src/do/org/export-job.js";
-import { EXPORT_PUT_LIMITS } from "../src/do/org/export-objects.js";
+import { EXPORT_PUT_LIMITS, putHashed } from "../src/do/org/export-objects.js";
 import type { RepoDO } from "../src/do/RepoDO.js";
 import { FETCH_LEASE_TTL_MS } from "../src/git/fetch/plan.js";
 import { advanceDeletion, markDeletions } from "../src/repos/deletion.js";
@@ -1302,5 +1302,36 @@ describe("an organization's export", () => {
     const status = await statusOf(s.stub, exportId);
     expect(status.state).toBe("published");
     await readArchive(status.prefix as string);
+  });
+});
+
+describe("an export object's put", () => {
+  it("rejects with its source's error, writes nothing and leaves no rejection unobserved", async () => {
+    const unobserved: unknown[] = [];
+    const listen = (event: Event) => unobserved.push((event as PromiseRejectionEvent).reason);
+    globalThis.addEventListener("unhandledrejection", listen);
+    try {
+      const key = `probe/${uniqueId("put")}`;
+      const metrics = { count() {} };
+      const answer = await putHashed(
+        env.ASSETS,
+        key,
+        8,
+        (async function* () {
+          yield new Uint8Array(4);
+          throw new Error("the source stopped");
+        })(),
+        metrics,
+      ).then(
+        () => "written",
+        (error: Error) => error.message,
+      );
+      expect(answer).toBe("the source stopped");
+      // Its read is I/O: a rejection nothing observed is reported by the time it answers.
+      expect(await env.ASSETS.head(key)).toBeNull();
+      expect(unobserved).toEqual([]);
+    } finally {
+      globalThis.removeEventListener("unhandledrejection", listen);
+    }
   });
 });
