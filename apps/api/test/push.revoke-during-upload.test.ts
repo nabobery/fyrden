@@ -104,18 +104,18 @@ describe("push: re-authorization at the commit point", () => {
       newId: createIdFactory(() => Date.now(), secureRandomBytes),
       randomBytes: secureRandomBytes,
     });
-    const mint = (sourceId?: string) =>
+    const mint = (source?: { id: string; expiresAt: number }) =>
       store.mint({
         principalId: target.owner.principalId,
         type: "pat",
         scopes: [],
         ttlMs: DAY,
-        ...(sourceId && { sourceId }),
+        ...(source && { sourceId: source.id, notAfter: source.expiresAt }),
         audit: { actorId: target.owner.principalId },
       });
     // As an agent's own token, and the delegated token exchanged for it.
     const first = await mint();
-    const second = await mint(first.id);
+    const second = await mint(first);
     const minted = await api("POST", "/user/git-tokens", second.token, {});
     expect(minted.status).toBe(201);
     const git = {

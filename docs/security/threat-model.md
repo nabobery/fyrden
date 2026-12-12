@@ -91,8 +91,15 @@ that deadline. Revoking the PAT revokes its descendants, including sessions.
 A passkey session can issue credentials with their own lifetimes. Signing
 out ends the browser session without revoking credentials it issued.
 
+Derived tokens share their root token's rate limit. The API checks them
+against D1 on every read so revoking an issuer also stops cached clients.
+Independent tokens retain the normal read cache. An administrator using
+a bearer token to provision another user issues an independent credential.
+Self-issuance and PAT sessions always retain the issuer's restrictions.
+
 The directory migration ends existing sessions because they did not record
-the sign-in method. Deploy the updated API before resuming sign-in. Previously
+the sign-in method. Each sign-out queues a live revocation notice, so large
+installations should allow the queue to drain. Deploy the updated API before resuming sign-in. Previously
 issued credentials without a recorded source retain their existing lifetimes.
 
 ## 3. Web Worker to API Worker

@@ -1,4 +1,4 @@
--- Only explicit NULL identifies a passkey sign-in. Older sessions have no reliable provenance.
+-- Only explicit NULL identifies a passkey sign-in.
 ALTER TABLE sessions ADD COLUMN source_token_id TEXT DEFAULT '';
 UPDATE sessions SET revoked_at = unixepoch() * 1000 WHERE revoked_at IS NULL;
 CREATE TRIGGER sessions_unknown_source AFTER INSERT ON sessions
@@ -16,7 +16,15 @@ CREATE INDEX grants_source ON grants(source_token_id);
 CREATE INDEX refresh_tokens_source ON refresh_tokens(source_token_id);
 CREATE INDEX tokens_source ON tokens(source_id);
 
--- Follow every generation without relying on recursive trigger execution.
+ALTER TABLE tokens ADD COLUMN root_source_id TEXT;
+CREATE TRIGGER tokens_record_root AFTER INSERT ON tokens
+WHEN NEW.source_id IS NOT NULL
+BEGIN
+  UPDATE tokens SET root_source_id = (
+    SELECT coalesce(root_source_id, source_id, id) FROM tokens WHERE id = NEW.source_id
+  ) WHERE id = NEW.id;
+END;
+
 CREATE TRIGGER tokens_revoke_descendants AFTER UPDATE OF revoked_at ON tokens
 WHEN OLD.revoked_at IS NULL AND NEW.revoked_at IS NOT NULL
 BEGIN

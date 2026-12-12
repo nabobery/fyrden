@@ -4096,9 +4096,10 @@ describe("live work's rows in a feed's object", () => {
       );
       await turn(idle);
       expect(await idleSocket.closed).toEqual({ code: 4401 });
-      // A renewal of an agent's own credential (its owner a dependency too).
       const owner = await user();
-      const agent = await agentFor(owner, ["issues:read"]);
+      const issuer = await json<{ token: string }>(api("POST", "/user/tokens", owner.token, {}));
+      expect(issuer.status).toBe(201);
+      const agent = await agentFor({ ...owner, token: issuer.body.token }, ["issues:read"]);
       const bot: Who = { principalId: agent.id, token: agent.own, handle: agent.handle };
       const botSocket = await open(agent.own, ROOMY);
       vi.useFakeTimers({ toFake: ["Date"] });

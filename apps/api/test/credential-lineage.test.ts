@@ -7,7 +7,7 @@ import { createApp } from "../src/app.js";
 import { ACCESS_TOKEN_TYPE, TOKEN_EXCHANGE } from "../src/oauth/exchange.js";
 import { api, json, user } from "./helpers/api.js";
 import { ORIGIN } from "./helpers/git-http.js";
-import { form, registered, tokens } from "./helpers/oauth.js";
+import { code, form, REDIRECT, registered, tokens } from "./helpers/oauth.js";
 import { scopedToken } from "./helpers/principals.js";
 
 async function details(token: string) {
@@ -72,6 +72,7 @@ it("bounds a PAT session, its descendants and its OAuth family to its source", a
   const last = await json<Minted>(api("POST", "/user/tokens", grandchild.body.token, {}));
   expect(last.status).toBe(201);
   const client = await registered();
+  const pending = await code(client, cookie);
   const family = await tokens(client, cookie);
   const refresh = (token: string) =>
     form("/oauth/token", { client_id: client, grant_type: "refresh_token", refresh_token: token });
@@ -97,6 +98,17 @@ it("bounds a PAT session, its descendants and its OAuth family to its source", a
   ])
     expect((await details(token)).revoked_at).not.toBeNull();
   expect((await refresh(pair.refresh_token)).status).toBe(400);
+  expect(
+    (
+      await form("/oauth/token", {
+        grant_type: "authorization_code",
+        client_id: client,
+        code: pending.back.searchParams.get("code") ?? "",
+        code_verifier: pending.verifier,
+        redirect_uri: REDIRECT,
+      })
+    ).status,
+  ).toBe(400);
   expect(
     await env.DIRECTORY.prepare("SELECT revoked_at FROM grants WHERE id=?")
       .bind(grant.body.id)

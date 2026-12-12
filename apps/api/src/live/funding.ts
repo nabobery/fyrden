@@ -63,7 +63,7 @@ const DAY = 86_400_000;
  * priced from their real grants' and quarantines' D1; 5: a mark reads its push window), so a
  * funding in flight across a deploy never pays old prices for new work.
  */
-export const LIVE_MANIFEST_REVISION = 5;
+export const LIVE_MANIFEST_REVISION = 6;
 
 export type FundedResult<T> =
   | {
