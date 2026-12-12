@@ -21,6 +21,7 @@ import {
   PackIdx,
   type PackStore,
   planFetch,
+  RegenerationTooLargeError,
   UploadPackError,
   type VerbatimCandidate,
   type ViewPack,
@@ -155,9 +156,20 @@ async function plan(
           },
         },
         request.args,
-        { framing: request.plan === "paid" ? "transport" : "stored", stats: createReadStats() },
+        {
+          framing: request.plan === "paid" ? "transport" : "stored",
+          stats: createReadStats(),
+          ...(request.regenerationPeakBytes !== undefined && {
+            regenerationPeakBytes: request.regenerationPeakBytes,
+          }),
+        },
       );
     } catch (error) {
+      if (error instanceof RegenerationTooLargeError) {
+        const { neededBytes, limitBytes } = error;
+        const tooLarge = { neededBytes, limitBytes };
+        return { ok: false, message: error.message, calls, blocks: blockStats, tooLarge };
+      }
       if (error instanceof UploadPackError) {
         return { ok: false, message: error.message, calls, blocks: blockStats };
       }
