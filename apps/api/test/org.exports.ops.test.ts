@@ -360,7 +360,10 @@ describe("downloading an organization's export", () => {
 
   it("sends a whole file through a stream fixed at its recorded length", async () => {
     const p = await published();
-    const fixed = vi.spyOn(globalThis, "FixedLengthStream");
+    const fixed = vi.spyOn(
+      globalThis as unknown as { FixedLengthStream: typeof FixedLengthStream },
+      "FixedLengthStream",
+    );
     const res = await get(`${p.status.archive_url}manifest.json`, p.owner.token);
     const length = (await res.arrayBuffer()).byteLength;
     expect(res.headers.get("Content-Length")).toBe(String(length));
