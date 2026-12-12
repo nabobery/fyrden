@@ -7,6 +7,7 @@
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { createWorkersZlib } from "@fyrden/adapters-cloudflare";
+import { packObjectKey } from "@fyrden/adapters-cloudflare/git";
 import { currentInvocation } from "@fyrden/adapters-cloudflare/obs";
 import {
   ArchiveEntriesCheck,
@@ -43,6 +44,8 @@ import { advanceDeletion, markDeletions } from "../src/repos/deletion.js";
 import { renameRepo } from "../src/repos/directory.js";
 import { beginRepoExport, exportHooks, releaseRepoExport } from "../src/repos/exports.js";
 import { api, json, user, type Who } from "./helpers/api.js";
+import type { FetchFixtureRepo } from "./helpers/fetch-fixtures.js";
+import { storeFixture } from "./helpers/fetch-repo.js";
 import { moveRef } from "./helpers/gc.js";
 import { scopedToken } from "./helpers/principals.js";
 import { type PushTarget, postPush } from "./helpers/push.js";
@@ -216,6 +219,8 @@ const linesOf = (bytes: Uint8Array) => {
   const all = decoder.decode(bytes);
   return all === "" ? [] : all.slice(0, -1).split("\n");
 };
+const hexOf = (bytes: Uint8Array) =>
+  Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 const hex = (bytes: ArrayBuffer) =>
   [...new Uint8Array(bytes)].map((b) => b.toString(16).padStart(2, "0")).join("");
 const sha256 = async (bytes: Uint8Array) => hex(await crypto.subtle.digest("SHA-256", bytes));
@@ -950,6 +955,34 @@ describe("an organization's export", () => {
     }
     expect(copies).toBe(1);
     expect(await keysUnder(`org-exports/${s.org.id}/${exportId}/`)).toEqual([]);
+  });
+
+  it("is refused when overlapping all-reachable packs make it regenerate past its memory bound", async () => {
+    const s = await seed();
+    const packs = await inRepo(s.plain.stub, async ({ git }) => {
+      // A second copy of each live pack: every object is in two packs, so none is sent as it is.
+      const copies: string[] = [];
+      for (const pack of git.registry.liveForFetch()) {
+        const object = await git.bucket.get(packObjectKey(git.networkId(), pack.packId, "pack"));
+        if (!object) throw new Error("a live pack is gone");
+        copies.push(hexOf(new Uint8Array(await object.arrayBuffer())));
+      }
+      await storeFixture(git, {
+        packs: copies,
+        commits: [],
+        refs: [],
+      } as unknown as FetchFixtureRepo);
+      git.context.storage.sql.exec("UPDATE packs SET all_reachable = 1 WHERE state = 'live'");
+      return git.registry.liveForFetch().length;
+    });
+    expect(packs).toBeGreaterThan(1);
+    await runInDurableObject(s.plain.stub, (i) => {
+      i.exportBundlePolicy = { fallbackMemoryBytes: 1 };
+    });
+    const exportId = await start(s.stub, s.owner);
+    const status = await drive(s.stub, exportId);
+    expect(status.state).toBe("failed");
+    expect(status.error).toContain("bytes to build");
   });
 
   it("is refused when a pull request's current head is not a commit", async () => {

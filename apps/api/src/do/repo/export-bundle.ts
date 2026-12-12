@@ -3,16 +3,13 @@ import { type ExportHeadState, type BundleRef as PlannedRef, planBundleRefs } fr
 import {
   type BlockCache,
   checkCommitTips,
-  DEFAULT_FETCH_PLAN_LIMITS,
   decodePackHeader,
   encodeBundleHeader,
   type FetchArgs,
-  fetchPlanMemoryBytes,
   type Oid,
   oidFromHex,
   oidToHex,
   PACK_HEADER_BYTES,
-  packBuilderPeakBytes,
 } from "@fyrden/git-core";
 import { planFetchInRepo } from "../../git/fetch/plan.js";
 import type { FetchPlanReply, StoredRange, WirePart } from "../../git/fetch/wire.js";
@@ -36,8 +33,9 @@ export interface ExportBundlePolicy {
   /**
    * The most a regenerated pack (the fallback when the live packs cannot be
    * sent as they are) may need at its peak, by `packBuilderPeakBytes` over
-   * the live packs' objects; past it the export is refused. Absent: the
-   * repository's operation memory pool.
+   * the objects the planner selected, checked where the planner chooses to
+   * regenerate; past it the export is refused. Absent: the repository's
+   * operation memory pool.
    */
   readonly fallbackMemoryBytes?: number;
 }
@@ -158,8 +156,6 @@ export async function planExportBundle(
   if (planned.state === "empty")
     return { ok: true, bundle: { ...summary, headerBytes: new Uint8Array(), pack: null } };
 
-  const tooLarge = fallbackRefusal(deps);
-  if (tooLarge) return tooLarge;
   const wants = [...new Set(planned.header.map((r) => r.oid))].map(oidFromHex);
   const roots = new Set(deps.releaseRoots().map(oidToHex));
   const reply = await planFetchInRepo(
@@ -171,9 +167,13 @@ export async function planExportBundle(
       holder: `export:${request.exportId}`.slice(0, 100),
       extraTips: planned.synthetic.map((r) => r.oid),
       extraRoots: planned.synthetic.map((r) => r.oid).filter((oid) => roots.has(oid)),
+      regenerationPeakBytes: deps.policy.fallbackMemoryBytes ?? git.memory.stats().totalBytes,
     },
   );
-  if (!reply.ok) return { ok: false, code: "bundle_refused", message: reply.message };
+  if (!reply.ok)
+    return reply.tooLarge
+      ? { ok: false, code: "bundle_too_large", ...reply.tooLarge }
+      : { ok: false, code: "bundle_refused", message: reply.message };
   const leaseId = reply.lease?.leaseId ?? null;
   if (git.refStore.state().version !== before || !deps.fenced(request.exportId)) {
     if (leaseId !== null) git.leases.release(leaseId);
@@ -218,25 +218,6 @@ async function heldObjects(
     if (reader && (await reader.has(oidFromHex(oid)))) held.add(oid);
   }
   return held;
-}
-
-/**
- * The fallback's refusal: when the live packs cannot be copied as they are
- * (one holds objects outside this repository's closure, or there are more
- * than a verbatim plan stitches), the pack is regenerated, and its peak
- * memory is bounded first.
- */
-function fallbackRefusal(deps: ExportBundleDeps): ExportBundleAnswer | undefined {
-  const live = deps.git.registry.liveForFetch();
-  const verbatim =
-    live.length <= DEFAULT_FETCH_PLAN_LIMITS.maxVerbatimPacks && live.every((p) => p.allReachable);
-  if (verbatim) return undefined;
-  const objects = live.reduce((n, p) => n + (p.objectCount ?? 0), 0);
-  const neededBytes = packBuilderPeakBytes(objects, 0) + fetchPlanMemoryBytes();
-  const limitBytes = deps.policy.fallbackMemoryBytes ?? deps.git.memory.stats().totalBytes;
-  return neededBytes > limitBytes
-    ? { ok: false, code: "bundle_too_large", neededBytes, limitBytes }
-    : undefined;
 }
 
 function cloneArgs(wants: readonly Oid[]): FetchArgs {
