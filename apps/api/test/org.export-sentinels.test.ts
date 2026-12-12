@@ -252,9 +252,15 @@ describe("an organization export's whole archive", () => {
         .exec<{ object_id: string }>("SELECT object_id FROM release_assets")
         .toArray())
         excluded.set(`asset_object_id_${object_id}`, object_id);
-      for (const { secrets } of sql.exec<{ secrets: string }>("SELECT secrets FROM webhooks"))
-        for (const run of secrets.match(/[A-Za-z0-9+/=_-]{24,}/g) ?? [])
-          excluded.set(`webhook_sealed_${run}`, run);
+      const sealed = sql.exec<{ secrets: string }>("SELECT secrets FROM webhooks").toArray();
+      expect(sealed.length).toBeGreaterThan(0);
+      sealed.forEach(({ secrets }, row) => {
+        const runs = secrets.match(/[A-Za-z0-9+/=_-]{24,}/g) ?? [];
+        expect(runs.length, `webhook ${row}`).toBeGreaterThan(0);
+        runs.forEach((run, index) => {
+          excluded.set(`webhook_sealed_${row}_${index}`, run);
+        });
+      });
     });
 
     // The deployment's keys, as configured and as bytes.
