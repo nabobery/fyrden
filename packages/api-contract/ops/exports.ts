@@ -21,7 +21,7 @@ const ExportState = z
   );
 
 const OWNERS =
-  "Owners only. The archive holds every repository of the organization, private ones included, but no secret, token, key, member list or email.";
+  "Owners only. The archive holds every repository of the organization, private ones included, and the principals its content names, by id, type and handle. It leaves out the records the platform manages: webhooks and their secrets, CI secrets and variables, tokens, grants, sessions, SSH signing keys, members, collaborators, email addresses, display names, audit logs and internal ids. Repository content is preserved as written: git objects (commit and tag author and committer names and emails among them), issue, pull request, review and comment text, and release assets are exported as they are, so whatever was committed, written or uploaded to a repository is in the archive.";
 
 export const ExportStarted = z.object({
   id: ExportId,
@@ -79,7 +79,12 @@ export const OrgExport = z.object({
   phase: z.string().describe("The step it is at; informational, its values may change."),
   requested_by: z.string().nullable().describe("The principal that started it."),
   created_at: z.number().int().describe("Unix time in milliseconds."),
-  updated_at: z.number().int().describe("Unix time in milliseconds."),
+  updated_at: z
+    .number()
+    .int()
+    .describe(
+      "When the export itself last changed (its state, its step, or its listing of the organization's repositories), as Unix time in milliseconds. A repository's progress or outcome does not change it.",
+    ),
   failure_reason: z.string().nullable().describe("Why it failed; null unless `failed`."),
   counts: z.object({
     repositories: z.number().int(),
