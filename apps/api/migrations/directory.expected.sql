@@ -293,7 +293,7 @@ CREATE TABLE grants (
   expires_at INTEGER NOT NULL,
   created_by TEXT NOT NULL REFERENCES principals (id),
   created_at INTEGER NOT NULL,
-  revoked_at INTEGER,
+  revoked_at INTEGER, source_token_id TEXT,
   CHECK ((depth = 1) = (parent_id IS NULL)),
   CHECK ((depth = 1) = (root_id = id))
 ) STRICT;
@@ -606,7 +606,7 @@ CREATE TABLE oauth_requests (
   used_at INTEGER,
   used_by TEXT,
   family_id TEXT
-) STRICT;
+, source_token_id TEXT DEFAULT '', source_expires_at INTEGER) STRICT;
 
 -- table passkeys
 CREATE TABLE passkeys (
@@ -718,7 +718,7 @@ CREATE TABLE refresh_tokens (
   used_at INTEGER,
   replaced_by TEXT,
   revoked_at INTEGER
-) STRICT;
+, source_token_id TEXT) STRICT;
 
 -- table repo_deletion_cleanups
 CREATE TABLE repo_deletion_cleanups (
@@ -805,7 +805,7 @@ CREATE TABLE sessions (
   created_at INTEGER NOT NULL,
   expires_at INTEGER NOT NULL,
   revoked_at INTEGER
-) STRICT;
+, source_token_id TEXT DEFAULT '') STRICT;
 
 -- table source_epochs
 CREATE TABLE source_epochs (
@@ -859,7 +859,7 @@ CREATE TABLE "tokens" (
   last_used_at INTEGER,
   revoked_at INTEGER,
   grant_id TEXT REFERENCES grants (id),
-  act_chain TEXT CHECK (act_chain IS NULL OR json_valid(act_chain)), audience TEXT, client_id TEXT, dpop_jkt TEXT, family_id TEXT, source_id TEXT,
+  act_chain TEXT CHECK (act_chain IS NULL OR json_valid(act_chain)), audience TEXT, client_id TEXT, dpop_jkt TEXT, family_id TEXT, source_id TEXT, root_source_id TEXT,
   CHECK ((grant_id IS NULL) = (act_chain IS NULL))
 ) STRICT;
 
@@ -1035,6 +1035,9 @@ CREATE INDEX grants_grantor ON grants (grantor_id);
 -- index grants_parent
 CREATE INDEX grants_parent ON grants (parent_id) WHERE parent_id IS NOT NULL;
 
+-- index grants_source
+CREATE INDEX grants_source ON grants(source_token_id);
+
 -- index idempotency_keys_expiry
 CREATE INDEX idempotency_keys_expiry ON idempotency_keys (expires_at);
 
@@ -1123,6 +1126,9 @@ CREATE INDEX refresh_tokens_family ON refresh_tokens (family_id);
 -- index refresh_tokens_family_expiry
 CREATE INDEX refresh_tokens_family_expiry ON refresh_tokens (family_expires_at);
 
+-- index refresh_tokens_source
+CREATE INDEX refresh_tokens_source ON refresh_tokens(source_token_id);
+
 -- index refresh_tokens_user
 CREATE INDEX refresh_tokens_user ON refresh_tokens (user_id);
 
@@ -1174,6 +1180,9 @@ CREATE INDEX revocations_reap ON revocations (at, seq);
 -- index sessions_expiry
 CREATE INDEX sessions_expiry ON sessions (expires_at);
 
+-- index sessions_source
+CREATE INDEX sessions_source ON sessions(source_token_id);
+
 -- index sessions_user
 CREATE INDEX sessions_user ON sessions (user_id);
 
@@ -1204,6 +1213,9 @@ CREATE INDEX tokens_oat_expiry ON tokens (expires_at) WHERE type = 'oat';
 
 -- index tokens_principal
 CREATE INDEX tokens_principal ON tokens (principal_id);
+
+-- index tokens_source
+CREATE INDEX tokens_source ON tokens(source_id);
 
 -- index user_deletions_rearm
 CREATE INDEX user_deletions_rearm ON user_deletions (rearm_after, user_id) WHERE step <> 'done';
@@ -1299,6 +1311,45 @@ CREATE TRIGGER sessions_revoked AFTER UPDATE OF revoked_at ON sessions
 WHEN OLD.revoked_at IS NULL AND NEW.revoked_at IS NOT NULL
 BEGIN
   INSERT INTO revocations (subject, at) VALUES ('credential:' || NEW.id, NEW.revoked_at);
+END;
+
+-- trigger sessions_unknown_source
+CREATE TRIGGER sessions_unknown_source AFTER INSERT ON sessions
+WHEN NEW.source_token_id = ''
+BEGIN
+  UPDATE sessions SET revoked_at = NEW.created_at WHERE id = NEW.id;
+END;
+
+-- trigger tokens_record_root
+CREATE TRIGGER tokens_record_root AFTER INSERT ON tokens
+WHEN NEW.source_id IS NOT NULL
+BEGIN
+  UPDATE tokens SET root_source_id = (
+    SELECT coalesce(root_source_id, source_id, id) FROM tokens WHERE id = NEW.source_id
+  ) WHERE id = NEW.id;
+END;
+
+-- trigger tokens_revoke_dependents
+CREATE TRIGGER tokens_revoke_dependents AFTER UPDATE OF revoked_at ON tokens
+WHEN OLD.revoked_at IS NULL AND NEW.revoked_at IS NOT NULL
+BEGIN
+  UPDATE sessions SET revoked_at = NEW.revoked_at WHERE source_token_id = NEW.id AND revoked_at IS NULL;
+  UPDATE refresh_tokens SET revoked_at = NEW.revoked_at WHERE source_token_id = NEW.id AND revoked_at IS NULL;
+  UPDATE grants SET revoked_at = NEW.revoked_at WHERE revoked_at IS NULL AND
+    (source_token_id = NEW.id OR parent_id IN (SELECT id FROM grants WHERE source_token_id = NEW.id));
+END;
+
+-- trigger tokens_revoke_descendants
+CREATE TRIGGER tokens_revoke_descendants AFTER UPDATE OF revoked_at ON tokens
+WHEN OLD.revoked_at IS NULL AND NEW.revoked_at IS NOT NULL
+BEGIN
+  UPDATE tokens SET revoked_at = NEW.revoked_at WHERE revoked_at IS NULL AND id IN (
+    WITH RECURSIVE descendants(id) AS (
+      SELECT id FROM tokens WHERE source_id = NEW.id
+      UNION
+      SELECT t.id FROM tokens t JOIN descendants d ON t.source_id = d.id
+    ) SELECT id FROM descendants
+  );
 END;
 
 -- trigger tokens_revoked

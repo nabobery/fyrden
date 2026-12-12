@@ -43,6 +43,7 @@ async function issueStatements(
   db: D1Database,
   grant: {
     readonly user: string;
+    readonly sourceTokenId: string | null;
     readonly clientId: string;
     readonly scopes: readonly string[];
     readonly resource: string;
@@ -71,7 +72,7 @@ async function issueStatements(
   );
   // ?1 access id, ?2 its hash, ?3 user, ?4 scopes, ?5 its expiry, ?6 resource, ?7 client,
   // ?8 family, ?9 refresh hash, ?10 claim, ?11 now, ?12 refresh id, ?13 its expiry, ?14 request id,
-  // ?15 the family's end, ?16 the access token's DPoP key, ?17 the refresh token's.
+  // ?15 the family's end, ?16 the access token's DPoP key, ?17 the refresh token's, ?18 the source.
   const args = [
     accessId,
     await hashToken(access),
@@ -90,21 +91,21 @@ async function issueStatements(
     grant.familyExpiresAt,
     grant.accessJkt,
     grant.refreshJkt,
+    grant.sourceTokenId,
   ] as const;
   const statements = [
     db
       .prepare(
         `INSERT INTO tokens (id, token_hash, type, principal_id, scopes, expires_at, created_at,
-           audience, client_id, family_id, dpop_jkt)
-         SELECT ?1, ?2, 'oat', ?3, ?4, ?5, ?11, ?6, ?7, ?8, ?16 WHERE ${when}`,
+           audience, client_id, family_id, dpop_jkt, source_id)
+         SELECT ?1, ?2, 'oat', ?3, ?4, ?5, ?11, ?6, ?7, ?8, ?16, ?18 WHERE ${when}`,
       )
-      // Exactly as many as the statement numbers (D1 checks the count).
-      .bind(...args.slice(0, 16)),
+      .bind(...args),
     db
       .prepare(
         `INSERT INTO refresh_tokens (id, token_hash, family_id, user_id, client_id, scopes,
-           resource, created_at, expires_at, family_expires_at, dpop_jkt)
-         SELECT ?12, ?9, ?8, ?3, ?7, ?4, ?6, ?11, ?13, ?15, ?17 WHERE ${when}`,
+           resource, created_at, expires_at, family_expires_at, dpop_jkt, source_token_id)
+         SELECT ?12, ?9, ?8, ?3, ?7, ?4, ?6, ?11, ?13, ?15, ?17, ?18 WHERE ${when}`,
       )
       .bind(...args),
     db
@@ -203,7 +204,7 @@ export async function codeGrant(c: OAuthContext, params: Map<string, string>): P
     .withSession("first-primary")
     .prepare(
       `SELECT id, user_id, client_id, redirect_uri, code_challenge, scopes, resource,
-         code_expires_at, used_at, family_id, dpop_jkt
+         code_expires_at, used_at, family_id, dpop_jkt, source_token_id, source_expires_at
        FROM oauth_requests WHERE code_hash = ?`,
     )
     .bind(await sha256Hex(code))
@@ -216,8 +217,10 @@ export async function codeGrant(c: OAuthContext, params: Map<string, string>): P
       scopes: string;
       resource: string;
       code_expires_at: number;
+      source_expires_at: number | null;
       used_at: number | null;
       family_id: string | null;
+      source_token_id: string | null;
       dpop_jkt: string | null;
     }>();
   const now = clock();
@@ -251,11 +254,12 @@ export async function codeGrant(c: OAuthContext, params: Map<string, string>): P
     db,
     {
       user: row.user_id,
+      sourceTokenId: row.source_token_id,
       clientId,
       scopes: JSON.parse(row.scopes) as string[],
       resource: row.resource,
       family,
-      familyExpiresAt: now + ISSUE_POLICY.familyTtlMs,
+      familyExpiresAt: Math.min(now + ISSUE_POLICY.familyTtlMs, row.source_expires_at ?? Infinity),
       claim,
       refreshId: newId("tok"),
       now,
@@ -271,9 +275,11 @@ export async function codeGrant(c: OAuthContext, params: Map<string, string>): P
     db
       .prepare(
         `UPDATE oauth_requests SET used_at = ?1, used_by = ?2, family_id = ?3
-         WHERE id = ?4 AND used_at IS NULL AND code_expires_at > ?1`,
+         WHERE id = ?4 AND used_at IS NULL AND code_expires_at > ?1
+           AND (source_token_id IS NULL OR EXISTS (SELECT 1 FROM tokens
+             WHERE id = oauth_requests.source_token_id AND revoked_at IS NULL AND expires_at > ?1))`,
       )
-      .bind(now, claim, family, row.id),
+      .bind(clock(), claim, family, row.id),
     ...statements,
   ]);
   if ((claimed?.meta.changes ?? 0) === 0) {
@@ -306,7 +312,7 @@ export async function refreshGrant(
     .withSession("first-primary")
     .prepare(
       `SELECT id, family_id, user_id, client_id, scopes, resource, expires_at, used_at, revoked_at,
-         family_expires_at, dpop_jkt
+         family_expires_at, dpop_jkt, source_token_id
        FROM refresh_tokens WHERE token_hash = ?`,
     )
     .bind(await hashToken(token))
@@ -321,6 +327,7 @@ export async function refreshGrant(
       used_at: number | null;
       revoked_at: number | null;
       family_expires_at: number;
+      source_token_id: string | null;
       dpop_jkt: string | null;
     }>();
   const now = clock();
@@ -366,6 +373,7 @@ export async function refreshGrant(
     db,
     {
       user: row.user_id,
+      sourceTokenId: row.source_token_id,
       clientId,
       scopes,
       resource: row.resource,

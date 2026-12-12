@@ -5,7 +5,7 @@
 // searches rate limited across its tokens; its credential checked on the
 // primary for every search; a page past 1 MiB refused whole.
 
-import { env, exports } from "cloudflare:workers";
+import { env, exports, waitUntil } from "cloudflare:workers";
 import { D1TokenStore } from "@fyrden/adapters-cloudflare/auth";
 import { createMetrics } from "@fyrden/adapters-cloudflare/obs";
 import { createIdFactory, secureRandomBytes } from "@fyrden/domain";
@@ -259,6 +259,7 @@ describe("search.issues, while its repositories change", () => {
     const { owner, repo } = await searchable([{ title: t }]);
     const other = await user();
     const verified = await new D1TokenStore(env.DIRECTORY, {
+      defer: waitUntil,
       clock: Date.now,
       newId: createIdFactory(Date.now, secureRandomBytes),
       randomBytes: secureRandomBytes,

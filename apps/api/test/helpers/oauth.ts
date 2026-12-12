@@ -52,7 +52,7 @@ export async function testSession(userId: string): Promise<{ cookie: string; ses
   const row = await env.DIRECTORY.prepare("SELECT lifecycle_gen FROM principals WHERE id = ?")
     .bind(userId)
     .first<{ lifecycle_gen: number }>();
-  const session = await startSession(env, userId, row?.lifecycle_gen ?? 0, { via: "test" });
+  const session = await startSession(env, userId, row?.lifecycle_gen ?? 0, { via: "passkey" });
   if (!session) throw new Error(`no session could start for ${userId}`);
   return session;
 }

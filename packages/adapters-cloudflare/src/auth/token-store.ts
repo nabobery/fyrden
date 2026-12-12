@@ -65,6 +65,8 @@ export interface TokenRecord {
    * one's rate limits. Absent or null otherwise.
    */
   sourceId?: string | null;
+  /** The immediate PAT behind a session, or null for passkey sign-in. */
+  sessionSourceId?: string | null;
 }
 
 export type VerifyFailure =
@@ -191,7 +193,7 @@ export interface TokenStoreDeps {
   newId: IdFactory;
   randomBytes: RandomBytes;
   /** Defers best-effort writes past the response (ExecutionContext.waitUntil). */
-  defer?: (promise: Promise<unknown>) => void;
+  defer: (promise: Promise<unknown>) => void;
   cache?: TokenCache<TokenRecord>;
   /** Shared per isolate, like the cache. */
   ledger?: TouchLedger;
@@ -400,6 +402,7 @@ export class D1TokenStore {
            SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13
            WHERE EXISTS (SELECT 1 FROM principals p LEFT JOIN principals o ON o.id = p.owner_id
                WHERE p.id = ?4 AND p.disabled_at IS NULL AND o.disabled_at IS NULL)
+             AND (?13 IS NULL OR EXISTS (SELECT 1 FROM tokens WHERE id = ?13 AND revoked_at IS NULL AND expires_at >= ?7))
              AND (?14 IS NULL OR ${issuerHolds("?14", "?15")})`,
         )
         .bind(
@@ -433,17 +436,23 @@ export class D1TokenStore {
         "tokens",
       ),
     ]);
-    if ((stored?.meta.changes ?? 0) === 0) throw new MintRefusedError(await this.refusedBy(issuer));
+    if ((stored?.meta.changes ?? 0) === 0)
+      throw new MintRefusedError(await this.refusedBy(issuer, input.sourceId ?? null, expiresAt));
     return { token, id, expiresAt };
   }
 
-  private async refusedBy(issuer: Issuer | undefined): Promise<"issuer" | "principal"> {
+  private async refusedBy(
+    issuer: Issuer | undefined,
+    sourceId: string | null,
+    expiresAt: number,
+  ): Promise<"issuer" | "principal"> {
     if (!issuer) return "principal";
     this.countQuery("token_issuer");
     const row = await this.db
       .withSession("first-primary")
-      .prepare(`SELECT ${issuerHolds("?1", "?2")} AS holds`)
-      .bind(issuer.principalId, issuer.gen)
+      .prepare(`SELECT ${issuerHolds("?1", "?2")} AND
+          (?3 IS NULL OR EXISTS (SELECT 1 FROM tokens WHERE id = ?3 AND revoked_at IS NULL AND expires_at >= ?4)) AS holds`)
+      .bind(issuer.principalId, issuer.gen, sourceId, expiresAt)
       .first<{ holds: number }>();
     return row?.holds === 1 ? "principal" : "issuer";
   }
@@ -472,7 +481,7 @@ export class D1TokenStore {
                 o.require_dpop AS owner_require_dpop, t.scopes,
                 t.repo_ids, t.expires_at, t.last_used_at,
                 coalesce(t.revoked_at, s.revoked_at, f.revoked_at) AS revoked_at, t.grant_id,
-                t.act_chain, t.audience, t.dpop_jkt, coalesce(s.source_id, t.source_id) AS source_id
+                t.act_chain, t.audience, t.dpop_jkt, coalesce(t.root_source_id, s.source_id, t.source_id) AS source_id
          FROM tokens t JOIN principals p ON p.id = t.principal_id
          LEFT JOIN principals o ON o.id = p.owner_id
          -- A token minted from another stops with it, and with the one that one came from.
@@ -517,7 +526,7 @@ export class D1TokenStore {
 
     const record = toRecord(row, restrictions, delegation);
     // Freshness counts from `now`, when this lookup started.
-    this.cache.set(hash, record, now);
+    if (!record.sourceId) this.cache.set(hash, record, now);
     return this.touch(hash, record, answeredAt);
   }
 
@@ -564,8 +573,7 @@ export class D1TokenStore {
         )
         .bind(now, record.id, now - LAST_USED_INTERVAL_MS + 1)
         .run();
-      if (this.deps.defer) this.deps.defer(write);
-      else void write.catch(() => {});
+      this.deps.defer(write);
       return { ok: true, record: touched };
     }
     return { ok: true, record };

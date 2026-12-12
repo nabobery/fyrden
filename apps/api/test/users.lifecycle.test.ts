@@ -3,7 +3,7 @@
 // sessions and OAuth tokens are revoked for good, their other tokens work again
 // once unsuspended; their repositories stay their collaborators'. Each change
 // is one transaction, recorded with its generation.
-import { env, exports } from "cloudflare:workers";
+import { env, exports, waitUntil } from "cloudflare:workers";
 import { D1TokenStore, type TokenRecord } from "@fyrden/adapters-cloudflare/auth";
 import { createIdFactory, secureRandomBytes } from "@fyrden/domain";
 import { ed25519FromSeed, ed25519PublicKeyBlob } from "@fyrden/git-core";
@@ -183,8 +183,8 @@ describe("suspending a user", () => {
     const at = (await lifecycle(target.principalId))?.lifecycle_gen ?? -1;
     expect((await suspend(target)).status).toBe(204);
     expect((await unsuspend(target)).status).toBe(204);
-    expect(await startSession(env, target.principalId, at, { via: "test" })).toBeUndefined();
-    expect(await startSession(env, target.principalId, at + 2, { via: "test" })).toBeDefined();
+    expect(await startSession(env, target.principalId, at, { via: "passkey" })).toBeUndefined();
+    expect(await startSession(env, target.principalId, at + 2, { via: "passkey" })).toBeDefined();
   });
 
   it("refuses signing in with a suspended user's token", async () => {
@@ -407,6 +407,7 @@ describe("authority granted by a request checked before a suspension", () => {
    */
   const checkedThenCycled = async (): Promise<OpContext> => {
     const store = new D1TokenStore(env.DIRECTORY, {
+      defer: waitUntil,
       clock: () => Date.now(),
       newId: createIdFactory(() => Date.now(), secureRandomBytes),
       randomBytes: secureRandomBytes,

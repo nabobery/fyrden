@@ -108,6 +108,7 @@ describe("admin.tokens.create", () => {
     const stored = await env.DIRECTORY.prepare("SELECT * FROM tokens WHERE id = ?")
       .bind(minted.id)
       .first();
+    expect(stored).toMatchObject({ source_id: null });
     expect(JSON.stringify(stored)).not.toContain(minted.token);
     expect(logs.lines.filter(mentionsToken)).toEqual([]);
   });

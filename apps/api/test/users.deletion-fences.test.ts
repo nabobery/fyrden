@@ -2,7 +2,7 @@
 // itself (so a request checked before the deletion began adds nothing after
 // it), and handles released by a deletion, held for 90 days.
 import { runInDurableObject } from "cloudflare:test";
-import { env } from "cloudflare:workers";
+import { env, waitUntil } from "cloudflare:workers";
 import { D1TokenStore } from "@fyrden/adapters-cloudflare/auth";
 import { createIdFactory, secureRandomBytes } from "@fyrden/domain";
 import { uniqueId } from "@fyrden/testing";
@@ -265,6 +265,7 @@ describe("a user whose deletion began while a request was under way", () => {
     expect((await api("PUT", collaborator, owner.token, { permission: "pull" })).status).toBe(200);
     // The request was checked; then the deletion began.
     const checked = await new D1TokenStore(env.DIRECTORY, {
+      defer: waitUntil,
       clock: () => Date.now(),
       newId: createIdFactory(() => Date.now(), secureRandomBytes),
       randomBytes: secureRandomBytes,

@@ -1,3 +1,4 @@
+import { waitUntil } from "cloudflare:workers";
 import type { DoMemoryBudget, Job, SliceResult } from "@fyrden/adapters-cloudflare/git";
 import type { Logger, Metrics } from "@fyrden/adapters-cloudflare/obs";
 import {
@@ -415,7 +416,7 @@ export class RunDispatch {
   }
 
   #store() {
-    return tokenStore(this.host.env, { metrics: this.host.metrics });
+    return tokenStore(this.host.env, { defer: waitUntil, metrics: this.host.metrics });
   }
 
   /**
