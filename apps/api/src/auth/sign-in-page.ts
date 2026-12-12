@@ -62,7 +62,9 @@ document.getElementById("token-form").addEventListener("submit", async (event) =
 });
 document.getElementById("add").addEventListener("click", async () => {
   try {
-    const opts = await (await post("/auth/passkeys/registration-options")).json();
+    const options = await post("/auth/passkeys/registration-options");
+    const opts = await options.json();
+    if (!options.ok) { say(opts.detail); return; }
     const pk = opts.publicKey;
     const cred = await navigator.credentials.create({ publicKey: { ...pk, challenge: unb64(pk.challenge),
       user: { ...pk.user, id: unb64(pk.user.id) }, excludeCredentials: pk.excludeCredentials.map((c) => ({ ...c, id: unb64(c.id) })) } });

@@ -98,10 +98,9 @@ async function issueStatements(
       .prepare(
         `INSERT INTO tokens (id, token_hash, type, principal_id, scopes, expires_at, created_at,
            audience, client_id, family_id, dpop_jkt, source_id)
-         SELECT ?1, ?2, 'oat', ?3, ?4, ?5, ?11, ?6, ?7, ?8, ?16, ?17 WHERE ${when}`,
+         SELECT ?1, ?2, 'oat', ?3, ?4, ?5, ?11, ?6, ?7, ?8, ?16, ?18 WHERE ${when}`,
       )
-      // Exactly as many as the statement numbers (D1 checks the count).
-      .bind(...args.slice(0, 16), grant.sourceTokenId),
+      .bind(...args),
     db
       .prepare(
         `INSERT INTO refresh_tokens (id, token_hash, family_id, user_id, client_id, scopes,

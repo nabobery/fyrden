@@ -98,9 +98,10 @@ a bearer token to provision another user issues an independent credential.
 Self-issuance and PAT sessions always retain the issuer's restrictions.
 
 The directory migration ends existing sessions because they did not record
-the sign-in method. Each sign-out queues a live revocation notice, so large
-installations should allow the queue to drain. Deploy the updated API before resuming sign-in. Previously
-issued credentials without a recorded source retain their existing lifetimes.
+the sign-in method. Each session the migration ends queues a live revocation
+notice, so large installations should allow the queue to drain. Deploy the
+updated API before resuming sign-in. Previously issued credentials without
+a recorded source retain their existing lifetimes.
 
 ## 3. Web Worker to API Worker
 
