@@ -62,7 +62,12 @@ import {
   type CiSecretsDelivery,
   type CiVariableItem,
 } from "./org/ci-secrets.js";
-import { type ExportStatus, OrgExports, type StartExportAnswer } from "./org/export-job.js";
+import {
+  type ArchiveObjectAnswer,
+  type ExportStatus,
+  OrgExports,
+  type StartExportAnswer,
+} from "./org/export-job.js";
 import {
   AccountQuotas,
   CONFIRMED_KEEP_MS,
@@ -463,13 +468,18 @@ export class OrgDO extends MigratingDO {
     requestedBy: string | null;
   }): Promise<StartExportAnswer> {
     const started = this.exports.start(input);
-    if (started.ok) await this.#lastJobArming;
+    if (started.ok || started.code === "export_running") await this.#lastJobArming;
     return started;
   }
 
   /** Where export `exportId` stands; null when the account has none by that id. */
-  exportStatus(exportId: string): ExportStatus | null {
-    return this.exports.status(exportId);
+  exportStatus(exportId: string, page?: { offset: number; limit: number }): ExportStatus | null {
+    return this.exports.status(exportId, page);
+  }
+
+  /** The object of a published export's archive at `path`, or why there is none. */
+  exportArchiveObject(exportId: string, path: string): ArchiveObjectAnswer {
+    return this.exports.archiveObject(exportId, path);
   }
 
   #outboxOf: Outbox | undefined;
