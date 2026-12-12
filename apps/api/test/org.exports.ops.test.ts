@@ -413,6 +413,32 @@ describe("downloading an organization's export", () => {
     ]);
   });
 
+  it("asks that no answer of the archive route be stored or transformed, a refusal included", async () => {
+    const p = await published();
+    const url = `${p.status.archive_url}manifest.json`;
+    const stranger = await principalWithToken("user");
+    const agent = await principalWithToken("agent", "pat", { owner: p.owner.principalId });
+    const s = await seed();
+    const unpublished = (await started(s)).url;
+    const answers = [
+      await exports.default.fetch(url),
+      await get(url, stranger.token),
+      await get(url, agent.token),
+      await get(`${p.status.archive_url}stray.txt`, p.owner.token),
+      await get(`${unpublished}/archive/manifest.json`, s.owner.token),
+      await get(url, p.owner.token, { "If-Match": '"another"' }),
+      await get(url, p.owner.token, { Range: "bytes=1000000-" }),
+    ];
+    vi.spyOn(env.RATE_LIMIT_READ, "limit").mockResolvedValue({ success: false });
+    answers.push(await get(url, p.owner.token));
+    expect(answers.map((res) => [res.status, res.headers.get("Cache-Control")])).toEqual(
+      [401, 404, 403, 404, 409, 412, 416, 429].map((status) => [
+        status,
+        "private, no-store, no-transform",
+      ]),
+    );
+  });
+
   it("sends a whole file through a stream fixed at its recorded length", async () => {
     const p = await published();
     const fixed = vi.spyOn(

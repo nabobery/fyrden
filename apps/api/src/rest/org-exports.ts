@@ -1,4 +1,4 @@
-import type { Context, Hono } from "hono";
+import type { Context, Hono, MiddlewareHandler } from "hono";
 import { orgFor } from "../accounts/account.js";
 import type { ArchiveObjectAnswer } from "../do/org/export-job.js";
 import { contentDispositionFor } from "../http/content-disposition.js";
@@ -31,7 +31,13 @@ const DOWNLOAD_HEADERS = {
   "X-Content-Type-Options": "nosniff",
   "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'; sandbox",
   "Cross-Origin-Resource-Policy": "same-origin",
-  "Cache-Control": "private, no-store, no-transform",
+};
+
+const NOT_STORED = "private, no-store, no-transform";
+
+const notStored: MiddlewareHandler = async (c, next) => {
+  await next();
+  c.res.headers.set("Cache-Control", NOT_STORED);
 };
 
 const contentTypeOf = (path: string) =>
@@ -156,6 +162,7 @@ async function downloadArchiveFile(c: AppContext): Promise<Response> {
 export function mountOrgExports(app: Hono<{ Bindings: Env; Variables: AuthVariables }>): void {
   app.get(
     `${API_PREFIX}/orgs/:org/exports/:export_id/archive/:path{.+}`,
+    notStored,
     requireAuth("by-method"),
     downloadArchiveFile,
   );
