@@ -259,18 +259,23 @@ export async function authorizeDecision(c: OAuthContext): Promise<Response> {
   const code = randomSecret();
   await authorizeHooks.beforeWrite?.();
   const issued = await c.env.DIRECTORY.prepare(
-    `UPDATE oauth_requests SET code_hash = ?1, code_expires_at = ?2
+    `UPDATE oauth_requests SET code_hash = ?1, code_expires_at = ?2, source_token_id = ?7, source_expires_at = ?8
      WHERE id = ?3 AND user_id = ?4 AND code_hash IS NULL AND expires_at > ?5
        -- Only while the session consenting is live: a suspension since revoked it.
-       AND EXISTS (SELECT 1 FROM sessions WHERE id = ?6 AND revoked_at IS NULL)`,
+       AND EXISTS (SELECT 1 FROM sessions WHERE id = ?6 AND revoked_at IS NULL AND expires_at > ?5)`,
   )
     .bind(
       await sha256Hex(code),
-      now + AUTHORIZE_POLICY.codeTtlMs,
+      Math.min(
+        now + AUTHORIZE_POLICY.codeTtlMs,
+        user.sourceTokenId === null ? Infinity : user.expiresAt,
+      ),
       id,
       user.userId,
-      now,
+      clock(),
       user.sessionId,
+      user.sourceTokenId,
+      user.sourceTokenId === null ? null : user.expiresAt,
     )
     .run();
   if ((issued.meta.changes ?? 0) === 0)

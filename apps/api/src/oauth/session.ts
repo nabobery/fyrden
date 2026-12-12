@@ -20,6 +20,8 @@ export const SESSION_POLICY = {
 
 export interface SessionUser {
   readonly sessionId: string;
+  readonly rootTokenId: string | null;
+  readonly sourceTokenId: string | null;
   readonly userId: string;
   readonly handle: string;
   readonly isInstanceAdmin: boolean;
@@ -34,14 +36,18 @@ export async function sessionUser(c: OAuthContext): Promise<SessionUser | undefi
   if (!cookie || !parseToken(cookie).ok || !cookie.startsWith("fyrden_ses_")) return undefined;
   const row = await c.env.DIRECTORY.withSession("first-primary")
     .prepare(
-      `SELECT s.id, s.user_id, p.handle, p.is_instance_admin, p.lifecycle_gen, s.expires_at
+      `SELECT s.id, s.source_token_id, coalesce(t.root_source_id, s.source_token_id) AS root_id,
+              s.user_id, p.handle, p.is_instance_admin, p.lifecycle_gen, s.expires_at
        FROM sessions s JOIN principals p ON p.id = s.user_id
+       LEFT JOIN tokens t ON t.id = s.source_token_id
        WHERE s.token_hash = ? AND s.revoked_at IS NULL AND s.expires_at > ?
          AND p.type = 'user' AND p.disabled_at IS NULL`,
     )
     .bind(await hashToken(cookie), clock())
     .first<{
       id: string;
+      root_id: string | null;
+      source_token_id: string | null;
       user_id: string;
       handle: string;
       is_instance_admin: number;
@@ -51,6 +57,8 @@ export async function sessionUser(c: OAuthContext): Promise<SessionUser | undefi
   return row
     ? {
         sessionId: row.id,
+        sourceTokenId: row.source_token_id,
+        rootTokenId: row.root_id,
         userId: row.user_id,
         handle: row.handle,
         isInstanceAdmin: row.is_instance_admin === 1,
@@ -70,21 +78,37 @@ export async function startSession(
   env: Env,
   userId: string,
   lifecycleGen: number,
-  audit: { readonly requestId?: string; readonly via: string },
+  audit: { readonly requestId?: string } & (
+    | { readonly via: "passkey" }
+    | { readonly via: "token"; readonly token: { id: string; expiresAt: number } }
+  ),
 ): Promise<{ cookie: string; sessionId: string; expiresAt: number } | undefined> {
   const cookie = generateToken("ses", secureRandomBytes);
   const sessionId = newId("ses");
   const now = clock();
-  const expiresAt = now + SESSION_POLICY.ttlMs;
+  const source = audit.via === "token" ? audit.token : null;
+  const expiresAt = Math.min(now + SESSION_POLICY.ttlMs, source?.expiresAt ?? Infinity);
+  if (expiresAt <= now) return undefined;
   const db = env.DIRECTORY;
   const [started] = await db.batch([
     db
       .prepare(
-        `INSERT INTO sessions (id, token_hash, user_id, created_at, expires_at)
-         SELECT ?1, ?2, ?3, ?4, ?5 WHERE EXISTS (SELECT 1 FROM principals
+        `INSERT INTO sessions (id, token_hash, user_id, created_at, expires_at, source_token_id)
+         SELECT ?1, ?2, ?3, ?4, ?5, ?7
+         WHERE (?7 IS NULL OR EXISTS (SELECT 1 FROM tokens WHERE id = ?7 AND principal_id = ?3
+           AND type = 'pat' AND revoked_at IS NULL AND expires_at >= ?5))
+         AND EXISTS (SELECT 1 FROM principals
            WHERE id = ?3 AND type = 'user' AND lifecycle = 'active' AND lifecycle_gen = ?6)`,
       )
-      .bind(sessionId, await hashToken(cookie), userId, now, expiresAt, lifecycleGen),
+      .bind(
+        sessionId,
+        await hashToken(cookie),
+        userId,
+        now,
+        expiresAt,
+        lifecycleGen,
+        source?.id ?? null,
+      ),
     db
       .prepare(
         `INSERT INTO audit_log (at, actor_id, action, target_id, details, request_id)

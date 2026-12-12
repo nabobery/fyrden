@@ -4,7 +4,7 @@
 // (during upload or indexing) or one that lost its write scope aborts the push
 // with refs unchanged; a token that merely expired after the upload was
 // accepted does not.
-import { env } from "cloudflare:workers";
+import { env, waitUntil } from "cloudflare:workers";
 import { D1TokenStore } from "@fyrden/adapters-cloudflare/auth";
 import { createIdFactory, hashToken, secureRandomBytes } from "@fyrden/domain";
 import { oidToHex } from "@fyrden/git-core";
@@ -99,22 +99,23 @@ describe("push: re-authorization at the commit point", () => {
   it("aborts the push when the token two steps before its git token is revoked during indexing", async () => {
     const target = await pushTarget();
     const store = new D1TokenStore(env.DIRECTORY, {
+      defer: waitUntil,
       clock: () => Date.now(),
       newId: createIdFactory(() => Date.now(), secureRandomBytes),
       randomBytes: secureRandomBytes,
     });
-    const mint = (sourceId?: string) =>
+    const mint = (source?: { id: string; expiresAt: number }) =>
       store.mint({
         principalId: target.owner.principalId,
         type: "pat",
         scopes: [],
         ttlMs: DAY,
-        ...(sourceId && { sourceId }),
+        ...(source && { sourceId: source.id, notAfter: source.expiresAt }),
         audit: { actorId: target.owner.principalId },
       });
     // As an agent's own token, and the delegated token exchanged for it.
     const first = await mint();
-    const second = await mint(first.id);
+    const second = await mint(first);
     const minted = await api("POST", "/user/git-tokens", second.token, {});
     expect(minted.status).toBe(201);
     const git = {

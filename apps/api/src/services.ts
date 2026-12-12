@@ -17,7 +17,7 @@ export const newId = createIdFactory(clock, secureRandomBytes);
 
 export function tokenStore(
   env: Env,
-  options: { defer?: (p: Promise<unknown>) => void; metrics?: Metrics } = {},
+  options: { defer: (p: Promise<unknown>) => void; metrics?: Metrics },
 ): D1TokenStore {
   return new D1TokenStore(env.DIRECTORY, {
     clock,

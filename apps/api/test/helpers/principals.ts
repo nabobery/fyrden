@@ -1,4 +1,4 @@
-import { env } from "cloudflare:workers";
+import { env, waitUntil } from "cloudflare:workers";
 import { D1TokenStore } from "@fyrden/adapters-cloudflare/auth";
 import type { PrincipalType, TokenType } from "@fyrden/domain";
 import { createIdFactory, PRINCIPAL_ID_PREFIX, secureRandomBytes } from "@fyrden/domain";
@@ -41,6 +41,7 @@ export async function scopedToken(
   repoIds?: string[],
 ): Promise<string> {
   const store = new D1TokenStore(env.DIRECTORY, {
+    defer: waitUntil,
     clock: () => Date.now(),
     newId,
     randomBytes: secureRandomBytes,

@@ -134,7 +134,9 @@ authRouter.post("/token", async (c) => {
   const body = await jsonBody(c);
   if (body === "too_large") return refuse(c, 413, "body_too_large", "The body is too large.");
   const token = str(body?.token);
-  const verified = token ? await tokenStore(c.env).verify(token, "write") : undefined;
+  const verified = token
+    ? await tokenStore(c.env, { defer: (p) => c.executionCtx.waitUntil(p) }).verify(token, "write")
+    : undefined;
   const record = verified?.ok ? verified.record : undefined;
   // A session acts with the user's full rights: only a token with them starts one.
   if (
@@ -152,9 +154,10 @@ authRouter.post("/token", async (c) => {
     );
   const session = await startSession(c.env, record.principalId, record.lifecycleGen, {
     via: "token",
+    token: record,
     ...(c.get("requestId") !== undefined && { requestId: c.get("requestId") }),
   });
-  if (!session) return refuse(c, 401, "invalid_token", "The user is suspended.");
+  if (!session) return refuse(c, 401, "invalid_token", "This token can no longer start a session.");
   setSession(c, session.cookie, session.expiresAt);
   return c.json(
     { user: { id: record.principalId, handle: record.principalHandle } },
@@ -177,6 +180,15 @@ authRouter.post("/logout", async (c) => {
   return c.body(null, 204, NO_STORE);
 });
 
+function passkeyRequired(c: Ctx) {
+  return refuse(
+    c,
+    403,
+    "passkey_required",
+    "Sign in with a passkey to manage existing passkeys or add another.",
+  );
+}
+
 async function signedIn(c: Ctx): Promise<SessionUser | Response> {
   if (!sameOrigin(c)) return refuse(c, 403, "cross_origin", "Use Fyrden's own pages.");
   return (await sessionUser(c)) ?? refuse(c, 401, "unauthenticated", "Sign in first.");
@@ -189,6 +201,7 @@ authRouter.post("/passkeys/registration-options", async (c) => {
   const { results } = await c.env.DIRECTORY.prepare("SELECT id FROM passkeys WHERE user_id = ?")
     .bind(user.userId)
     .all<{ id: string }>();
+  if (user.sourceTokenId !== null && results.length > 0) return passkeyRequired(c);
   if (results.length >= LOGIN_POLICY.maxPasskeysPerUser)
     return refuse(
       c,
@@ -250,9 +263,9 @@ authRouter.post("/passkeys/registration", async (c) => {
     throw error;
   }
   const name = str(body?.name).slice(0, 100) || null;
+  await passkeyHooks.beforeInsert?.();
   const now = clock();
   let added: D1Result | undefined;
-  await passkeyHooks.beforeInsert?.();
   try {
     [added] = await c.env.DIRECTORY.batch([
       // Only while the user has fewer than its share (checked in the insert).
@@ -261,7 +274,7 @@ authRouter.post("/passkeys/registration", async (c) => {
          SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7
          WHERE (SELECT count(*) FROM passkeys WHERE user_id = ?2) < ?8
            -- Only while the session that asked is live: a suspension since revoked it.
-           AND EXISTS (SELECT 1 FROM sessions WHERE id = ?9 AND revoked_at IS NULL)`,
+           AND EXISTS (SELECT 1 FROM sessions WHERE id = ?9 AND revoked_at IS NULL AND expires_at > ?7)`,
       ).bind(
         verified.id,
         user.userId,
@@ -270,7 +283,7 @@ authRouter.post("/passkeys/registration", async (c) => {
         verified.signCount,
         name,
         now,
-        LOGIN_POLICY.maxPasskeysPerUser,
+        user.sourceTokenId === null ? LOGIN_POLICY.maxPasskeysPerUser : 1,
         user.sessionId,
       ),
       c.env.DIRECTORY.prepare(
@@ -286,6 +299,7 @@ authRouter.post("/passkeys/registration", async (c) => {
   }
   if ((added?.meta.changes ?? 0) === 0 && !(await sessionUser(c)))
     return refuse(c, 401, "unauthenticated", "Sign in first.");
+  if (!added?.meta.changes && user.sourceTokenId !== null) return passkeyRequired(c);
   if ((added?.meta.changes ?? 0) === 0)
     return refuse(
       c,
@@ -402,6 +416,7 @@ authRouter.get("/passkeys", async (c) => {
 authRouter.delete("/passkeys/:id", async (c) => {
   const user = await signedIn(c);
   if (user instanceof Response) return user;
+  if (user.sourceTokenId !== null) return passkeyRequired(c);
   const id = c.req.param("id");
   const now = clock();
   // The audit row and the removal together: written only for a passkey of this user.

@@ -39,10 +39,7 @@ export interface Server {
   readonly handle: string;
   /** `http://<host>/<handle>/<name>.git`, without credentials. */
   repoUrl(name: string): string;
-  /**
-   * Mints another token for the user. Rate limits count per token, so each
-   * case gets its own and cases cannot starve each other.
-   */
+  /** Each case gets an independent write budget from a token provisioned for the repository owner. */
   mintToken(): Promise<string>;
   createRepo(name: string, token: string): Promise<void>;
   tokenLines(): string[];
@@ -158,14 +155,25 @@ export async function startServer(options: ServerOptions): Promise<Server> {
     const boot = await fetch(`${origin}/v0/admin/bootstrap`, {
       method: "POST",
       headers: { "X-Fyrden-Bootstrap-Secret": bootstrapSecret, "Content-Type": "application/json" },
-      body: JSON.stringify({ handle }),
+      body: JSON.stringify({ handle: "admin" }),
     });
     if (boot.status !== 201)
       throw new Error(`bootstrap failed: ${boot.status} ${await boot.text()}`);
-    const { token: adminToken, user } = (await boot.json()) as {
-      token: string;
-      user: { id: string };
-    };
+    const { token: adminToken } = (await boot.json()) as { token: string };
+    const owner = await fetch(`${origin}/api/admin/users`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${adminToken}`,
+        "Content-Type": "application/json",
+        "Idempotency-Key": crypto.randomUUID(),
+      },
+      body: JSON.stringify({ handle }),
+    });
+    if (owner.status !== 201)
+      throw new Error(
+        `creating the repository owner failed: ${owner.status} ${await owner.text()}`,
+      );
+    const user = (await owner.json()) as { id: string };
     return {
       origin,
       handle,

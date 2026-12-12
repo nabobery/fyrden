@@ -4,7 +4,7 @@
 // identity, grant and act chain, narrows its scopes to git's, never outlives
 // the caller's token, and stops when the grant is revoked.
 
-import { env, exports } from "cloudflare:workers";
+import { env, exports, waitUntil } from "cloudflare:workers";
 import { D1TokenStore } from "@fyrden/adapters-cloudflare/auth";
 import { createIdFactory, secureRandomBytes } from "@fyrden/domain";
 import { uniqueId } from "@fyrden/testing";
@@ -23,6 +23,7 @@ const newId = createIdFactory(() => Date.now(), secureRandomBytes);
 /** A personal access token of `principalId` with `scopes`, living `minutes`. */
 async function mintedFor(principalId: string, scopes: string[], minutes: number) {
   const store = new D1TokenStore(env.DIRECTORY, {
+    defer: waitUntil,
     clock: () => Date.now(),
     newId,
     randomBytes: secureRandomBytes,
