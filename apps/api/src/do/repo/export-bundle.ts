@@ -105,6 +105,8 @@ export interface ExportBundleDeps {
   readonly repoId: string;
   /** Whether export `exportId`'s fence stands now. */
   readonly fenced: (exportId: string) => boolean;
+  /** What published releases keep alive (their tag objects and commits), whichever refs still name them. */
+  readonly releaseRoots: () => readonly Oid[];
   readonly policy: ExportBundlePolicy;
 }
 
@@ -129,7 +131,10 @@ export async function planExportBundle(
     const findings = await checkCommitTips(request.currentHeads.map(oidFromHex), typeOf);
     const notCommits = findings.filter((f) => f.code === "not-commit").map((f) => oidToHex(f.oid));
     if (notCommits.length > 0) return { ok: false, code: "head_not_commit", oids: notCommits };
-    held = await heldObjects(git, reader, [...request.mustHave, ...request.historical]);
+    held = await heldObjects(git, reader, deps.releaseRoots(), [
+      ...request.mustHave,
+      ...request.historical,
+    ]);
   } finally {
     reader?.release();
   }
@@ -156,6 +161,7 @@ export async function planExportBundle(
   const tooLarge = fallbackRefusal(deps);
   if (tooLarge) return tooLarge;
   const wants = [...new Set(planned.header.map((r) => r.oid))].map(oidFromHex);
+  const roots = new Set(deps.releaseRoots().map(oidToHex));
   const reply = await planFetchInRepo(
     { git, memoryBlocks: deps.memoryBlocks, ownedAsGranted: () => true },
     {
@@ -164,6 +170,7 @@ export async function planExportBundle(
       plan: "paid",
       holder: `export:${request.exportId}`.slice(0, 100),
       extraTips: planned.synthetic.map((r) => r.oid),
+      extraRoots: planned.synthetic.map((r) => r.oid).filter((oid) => roots.has(oid)),
     },
   );
   if (!reply.ok) return { ok: false, code: "bundle_refused", message: reply.message };
@@ -193,14 +200,17 @@ export async function planExportBundle(
   }
 }
 
-/** Of `oids`, those the repository holds and a clone may name: ref tips, or commits it verified. */
+/** Of `oids`, those the repository holds and a clone may name: ref tips, release roots, or commits it verified. */
 async function heldObjects(
   git: RepoGitStorage,
   reader: Awaited<ReturnType<typeof openLiveReader>>,
+  releaseRoots: readonly Oid[],
   oids: readonly string[],
 ): Promise<Set<string>> {
   const unique = [...new Set(oids)];
-  const tips = new Set([...git.refStore.readRefsSync().refs.values()].map(oidToHex));
+  const tips = new Set(
+    [...git.refStore.readRefsSync().refs.values(), ...releaseRoots].map(oidToHex),
+  );
   const rows = await git.commitGraph.read(unique.map(oidFromHex), "verified");
   const held = new Set<string>();
   for (const [i, oid] of unique.entries()) {
