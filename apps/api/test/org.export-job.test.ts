@@ -876,6 +876,35 @@ describe("an organization's export", () => {
     await readArchive(status.prefix as string);
   });
 
+  it("restarts a sweep whose listing cursor is refused, a bounded number of times, deleting nothing the archive names", async () => {
+    const s = await seed();
+    const exportId = await start(s.stub, s.owner);
+    const prefix = `org-exports/${s.org.id}/${exportId}/`;
+    // First in key order: the first page of every restart holds it.
+    at("cutoff", null, async () => {
+      await env.ASSETS.put(`${prefix}0-stray`, "left by no recorded put");
+    });
+    const list = env.ASSETS.list.bind(env.ASSETS);
+    let refused = 0;
+    const lists = vi.spyOn(env.ASSETS, "list").mockImplementation(async (options) => {
+      if (options?.cursor !== undefined && options.prefix === prefix) {
+        refused++;
+        throw new Error("the listing cursor is not valid");
+      }
+      return list(options);
+    });
+    let status: ExportStatus;
+    try {
+      status = await withPolicy("deleteBatch", 3, () => drive(s.stub, exportId));
+    } finally {
+      lists.mockRestore();
+    }
+    expect(refused).toBe(ORG_EXPORT_POLICY.sweepRestarts + 1);
+    expect(status.state).toBe("published");
+    expect(await env.ASSETS.head(`${prefix}0-stray`)).toBeNull();
+    await readArchive(status.prefix as string);
+  });
+
   it("keeps a published archive whose cutoff decisions could not be deleted, deleting them later", async () => {
     const s = await seed();
     const exportId = await start(s.stub, s.owner);

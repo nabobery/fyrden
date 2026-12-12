@@ -262,17 +262,24 @@ export async function* bundleBytes(
   );
 }
 
-/** One page of the keys under `prefix`, in key order, after `after` when given. */
+/**
+ * One page of the keys under `prefix`, in key order, from the start or
+ * from `cursor` (R2's opaque token for where a listing goes on); `cursor`
+ * in the answer is null once nothing follows.
+ */
 export async function listObjects(
   bucket: R2Bucket,
   prefix: string,
-  after: string | null,
+  cursor: string | null,
   limit: number,
   metrics: Metrics,
-): Promise<{ readonly keys: readonly string[]; readonly truncated: boolean }> {
+): Promise<{ readonly keys: readonly string[]; readonly cursor: string | null }> {
   metrics.count("r2.class_a", { bucket: ASSETS_BUCKET, op: "list_export" });
-  const listed = await bucket.list({ prefix, limit, ...(after !== null && { startAfter: after }) });
-  return { keys: listed.objects.map((o) => o.key), truncated: listed.truncated };
+  const listed = await bucket.list({ prefix, limit, ...(cursor !== null && { cursor }) });
+  return {
+    keys: listed.objects.map((o) => o.key),
+    cursor: listed.truncated ? listed.cursor : null,
+  };
 }
 
 /** Deletes `keys` from the assets bucket, up to 1,000 a call (R2 deletes are not billed). */
