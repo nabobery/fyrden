@@ -8,6 +8,7 @@ import { orgHooks } from "../../src/accounts/orgs.js";
 import { passkeyHooks } from "../../src/auth/login.js";
 import { ciScopeHooks } from "../../src/ci/secrets-ops.js";
 import { accountHooks } from "../../src/do/OrgDO.js";
+import { orgExportHooks } from "../../src/do/org/export-job.js";
 import { epochHooks } from "../../src/do/repo/epoch.js";
 import { logPageHooks } from "../../src/do/run/log-pages.js";
 import { viewerHooks } from "../../src/do/run/viewers.js";
@@ -40,6 +41,7 @@ export const MODULE_HOOKS: Readonly<Record<string, Readonly<Record<string, objec
   "auth/login.ts": { passkeyHooks },
   "ci/secrets-ops.ts": { ciScopeHooks },
   "do/OrgDO.ts": { accountHooks },
+  "do/org/export-job.ts": { orgExportHooks },
   "do/UserDO.ts": { feedHooks },
   "do/repo/epoch.ts": { epochHooks },
   "do/run/log-pages.ts": { logPageHooks },
