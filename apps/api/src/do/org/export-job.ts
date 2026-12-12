@@ -329,14 +329,8 @@ export class OrgExports {
       exhausted: async (job) => {
         const ex = this.#export(job.jobId);
         if (!ex || ex.phase === "finished") return;
-        if (ex.state === "running")
-          this.#exec(
-            "UPDATE exports SET state = 'failed', phase = 'failing', error = ?, updated_at = ? WHERE export_id = ?",
-            "the export stopped too many times",
-            this.host.now(),
-            job.jobId,
-          );
-        await this.#releaseAllAndPurge(job.jobId, null);
+        if (ex.state === "running") this.#fail(job, "the export stopped too many times");
+        await this.#releaseAllAndPurge(job.jobId, job);
       },
     };
   }
@@ -395,6 +389,11 @@ export class OrgExports {
     run: () => T,
   ): Promise<Awaited<T>> {
     await orgExportHooks.beforeEffect?.(effect, repoId);
+    this.#assertClaim(job);
+    return await run();
+  }
+
+  #assertClaim(job: Job): void {
     const row = this.#sql
       .exec<{ claim: number; state: string }>(
         "SELECT claim, state FROM jobs WHERE job_id = ?",
@@ -402,7 +401,6 @@ export class OrgExports {
       )
       .toArray()[0];
     if (row?.claim !== job.claim || row.state !== "running") throw new ClaimLost();
-    return await run();
   }
 
   #fail(job: Job, message: string): void {
@@ -604,6 +602,7 @@ export class OrgExports {
         {
           exportId: attemptId,
           ownerId: orgId,
+          beforeFence: () => this.#assertClaim(job),
           fenceMs: ORG_EXPORT_POLICY.fenceMs,
           assetHoldMs: ORG_EXPORT_POLICY.assetHoldMs,
         },
@@ -950,6 +949,7 @@ export class OrgExports {
       const file = await this.#effectUnderClaim(job, "copy", repo.repo_id, async () => {
         if (pack.leaseId !== null && (await stub.renewFetchLease(pack.leaseId)) === null)
           return null;
+        this.#assertClaim(job);
         const header = fromBase64(bundle.headerBytes);
         return putHashed(
           this.host.env.ASSETS,
@@ -983,6 +983,7 @@ export class OrgExports {
         this.host.metrics,
       );
       if (!held.ok) return held.code;
+      this.#assertClaim(job);
       const source = await openStoredObject(
         this.host.env.ASSETS,
         asset.object_key,

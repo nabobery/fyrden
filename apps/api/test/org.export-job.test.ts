@@ -672,7 +672,7 @@ describe("an organization's export", () => {
     const s = await seed();
     const exportId = await start(s.stub, s.owner);
     const after = await runInDurableObject(s.stub, async (i: OrgDO, state) => {
-      let next: { effect: string; row: unknown } | undefined;
+      let next: { effect: string; row: unknown; hold: unknown; marker: unknown } | undefined;
       exportHooks.afterMark = async () => {
         delete exportHooks.afterMark;
         // The job is queued afresh while the begin is under way.
@@ -681,6 +681,10 @@ describe("an organization's export", () => {
           delete orgExportHooks.beforeEffect;
           next = {
             effect,
+            hold: await env.REPO.getByName(repo as string).exportHold({
+              exportId: `${exportId}.${repo}.1`,
+            }),
+            marker: await marker(repo as string),
             row: state.storage.sql
               .exec(
                 "SELECT phase, attempt, state FROM export_repos WHERE export_id = ? AND repo_id = ?",
@@ -698,6 +702,9 @@ describe("an organization's export", () => {
     if (!after) throw new Error("no run reached an effect after the claim was lost");
     expect(after.effect).toBe("release");
     expect(after.row).toMatchObject({ phase: "unwinding", attempt: 1 });
+    // The slice that lost its claim raised no fence, and cleared its marker.
+    expect(after.hold).toBeNull();
+    expect(after.marker).toEqual({ export_id: null });
     expect(JSON.parse((after.row as { state: string }).state).unwind.reason).toBe(
       "begin_interrupted",
     );
