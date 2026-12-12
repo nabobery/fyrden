@@ -806,7 +806,7 @@ describe("an organization's export", () => {
     expect(await keysUnder(prefix)).toEqual([]);
   });
 
-  it("cleans up an exhausted export a batch a run, releasing its holds", async () => {
+  it("cleans up an exhausted export a batch a slice in a job of its own, releasing its holds", async () => {
     const s = await seed();
     const exportId = await start(s.stub, s.owner);
     await exhaustAt(s.stub, exportId, "release", s.rich.id);
@@ -828,6 +828,42 @@ describe("an organization's export", () => {
       i.exportHolds.get(`${exportId}.${s.rich.id}.1`),
     );
     expect(hold?.releasedAt).toEqual(expect.any(Number));
+    // The exhausted job ended at once, failed; its cleanup ran as a job that completed.
+    const jobs = await runInDurableObject(s.stub, (_, state) =>
+      state.storage.sql
+        .exec<{ job_id: string; kind: string; state: string; last_error: string | null }>(
+          "SELECT job_id, kind, state, last_error FROM jobs WHERE job_id IN (?, ?) ORDER BY kind",
+          exportId,
+          `${exportId}.cleanup`,
+        )
+        .toArray(),
+    );
+    expect(jobs).toEqual([
+      expect.objectContaining({ job_id: exportId, kind: "org_export", state: "failed" }),
+      expect.objectContaining({
+        job_id: `${exportId}.cleanup`,
+        kind: "org_export_cleanup",
+        state: "done",
+      }),
+    ]);
+    expect(jobs[0]?.last_error).not.toContain("cleanup continues");
+  });
+
+  it("keeps an exhausted export's cleanup going through more failures than a job's attempts", async () => {
+    const s = await seed();
+    const exportId = await start(s.stub, s.owner);
+    await exhaustAt(s.stub, exportId, "release", s.rich.id);
+    let failures = 0;
+    orgExportHooks.beforeEffect = async (effect) => {
+      if (effect === "purge" && failures < 12) {
+        failures++;
+        throw new Error("the bucket is unreachable");
+      }
+    };
+    const status = await drive(s.stub, exportId);
+    expect(failures).toBe(12);
+    expect(status.state).toBe("failed");
+    expect(await keysUnder(`org-exports/${s.org.id}/${exportId}/`)).toEqual([]);
   });
 
   it("deletes nothing from an exhausted export's cleanup that lost its claim", async () => {
@@ -841,7 +877,7 @@ describe("an organization's export", () => {
       orgExportHooks.beforeEffect = async (effect) => {
         if (effect !== "purge") return;
         // The job is queued afresh: the cleanup paused here no longer holds its claim.
-        i.jobs.restart("org_export", exportId);
+        i.jobs.restart("org_export_cleanup", `${exportId}.cleanup`);
         lost = await keysUnder(prefix);
         orgExportHooks.beforeEffect = async () => {
           delete orgExportHooks.beforeEffect;
