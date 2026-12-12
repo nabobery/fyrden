@@ -15,7 +15,7 @@ import type { RepoDO } from "../src/do/RepoDO.js";
 import { api, json, type Who } from "./helpers/api.js";
 import { putSecret } from "./helpers/ci-secrets.js";
 import { call, drive, seed } from "./helpers/org-exports.js";
-import { scopedToken } from "./helpers/principals.js";
+import { principalWithToken, scopedToken } from "./helpers/principals.js";
 import { postPush } from "./helpers/push.js";
 import { pushBody, ZERO } from "./helpers/push-fixtures.js";
 import { RECEIVER } from "./helpers/webhooks.js";
@@ -87,12 +87,21 @@ function inRepo<T>(stub: DurableObjectStub<RepoDO>, fn: (sql: SqlStorage) => T) 
 describe("an organization export's whole archive", () => {
   it("holds no excluded value in any byte of any object, its bundles' git objects included", async () => {
     const s = await seed();
-    const excluded = new Map<string, string>();
+    const excluded = new Map<string, string | Uint8Array>();
     const sentinel = (name: string) => {
       const value = `sentinel-${name}-${crypto.randomUUID()}`;
       excluded.set(name, value);
       return value;
     };
+    // Integers no timestamp, count or id here reaches, searched as their decimal digits.
+    let numbers = 0;
+    const number = (name: string) => {
+      const value = 4_071_000_000_000 + ++numbers * 1_000_003;
+      excluded.set(name, String(value));
+      return value;
+    };
+    const changed = (sql: SqlStorage, query: string, ...bindings: unknown[]) =>
+      expect(sql.exec(query, ...bindings).rowsWritten, query).toBeGreaterThan(0);
     const owner: Who = s.owner;
     const rich = s.rich;
 
@@ -156,6 +165,15 @@ describe("an organization export's whole archive", () => {
     );
     expect(tagDeleted.status).toBe(200);
 
+    // A deleted issue's tombstone, and an issue comment.
+    const doomed = await call<{ number: number }>(owner, "POST", `${rich.path}/issues`, {
+      title: "Doomed",
+    });
+    expect(
+      (await api("DELETE", `${rich.path}/issues/${doomed.number}`, owner.token)).status,
+    ).toBeLessThan(300);
+    await call(owner, "POST", `${rich.path}/issues/1/comments`, { body: "A comment" });
+
     // Exported values, which the scan must find.
     const exported = new Map<string, string>();
     const plant = (name: string) => {
@@ -173,18 +191,19 @@ describe("an organization export's whole archive", () => {
       changes: [{ path: "planted.txt", content: plant("committed_file") }],
     });
 
-    // Columns no operation writes: set in storage, for each repository.
+    // Columns no operation writes: set in storage.
     for (const repo of [rich, s.plain]) {
       const tag = repo === rich ? "rich" : "plain";
       await inRepo(repo.stub, (sql) => {
-        sql.exec("UPDATE repo_meta SET epoch_uuid = ?", sentinel(`epoch_uuid_${tag}`));
-        sql.exec("UPDATE issues SET conversation_id = ?", sentinel(`issue_conversation_${tag}`));
-        sql.exec(
-          "UPDATE pull_requests SET conversation_id = ?, last_pusher_grant = ?",
-          sentinel(`pull_conversation_${tag}`),
-          sentinel(`last_pusher_grant_${tag}`),
+        changed(
+          sql,
+          // Not name_gen: the directory's copy must agree for the repository to be exported.
+          "UPDATE repo_meta SET epoch_uuid = ?, next_reaction_id = ?",
+          sentinel(`epoch_uuid_${tag}`),
+          number(`next_reaction_id_${tag}`),
         );
-        sql.exec(
+        changed(
+          sql,
           "UPDATE audit_log SET token_id = ?, grant_id = ?, request_id = ?",
           sentinel(`audit_token_${tag}`),
           sentinel(`audit_grant_${tag}`),
@@ -192,10 +211,34 @@ describe("an organization export's whole archive", () => {
         );
       });
     }
-    // The historical head: one the pull request had before its current one.
     await inRepo(rich.stub, (sql) => {
-      sql.exec("INSERT INTO pull_heads (pr_number, sha) VALUES (?, ?)", s.forked, fx.c1);
-      sql.exec(
+      changed(
+        sql,
+        "UPDATE issues SET conversation_id = ?, version = ?",
+        sentinel("issue_conversation"),
+        number("issue_version"),
+      );
+      changed(
+        sql,
+        `UPDATE pull_requests SET conversation_id = ?, last_pusher_grant = ?, version = ?,
+           generation = ?, head_ref_version = ?, reviews_revision = ?`,
+        sentinel("pull_conversation"),
+        sentinel("last_pusher_grant"),
+        number("pull_version"),
+        number("pull_generation"),
+        number("pull_head_ref_version"),
+        number("pull_reviews_revision"),
+      );
+      changed(
+        sql,
+        "UPDATE issue_tombstones SET version = ?, deleted_epoch = ?, deleted_seq = ?",
+        number("tombstone_version"),
+        number("tombstone_deleted_epoch"),
+        number("tombstone_deleted_seq"),
+      );
+      changed(sql, "UPDATE comments SET version = ?", number("comment_version"));
+      changed(
+        sql,
         `UPDATE release_asset_uploads SET token_id = ?, grant_id = ?, completion_token = ?,
            multipart_id = ?`,
         sentinel("upload_token_id"),
@@ -203,20 +246,58 @@ describe("an organization export's whole archive", () => {
         sentinel("upload_completion_token"),
         sentinel("upload_multipart_id"),
       );
-      const counted = (table: string) =>
-        sql.exec<{ n: number }>(`SELECT count(*) AS n FROM ${table}`).one().n;
-      expect(counted("release_asset_uploads")).toBeGreaterThan(0);
-      expect(counted("audit_log")).toBeGreaterThan(0);
-      // Values that cannot be replaced without breaking what they name: searched as they are.
+      // The historical head: one the pull request had before its current one.
+      changed(sql, "INSERT INTO pull_heads (pr_number, sha) VALUES (?, ?)", s.forked, fx.c1);
+      // Values that cannot be replaced without breaking what they name: searched as they are,
+      // a sealed value by each of its encoded runs (its JSON's quotes would be escaped in a line).
       for (const { object_id } of sql
         .exec<{ object_id: string }>("SELECT object_id FROM release_assets")
         .toArray())
         excluded.set(`asset_object_id_${object_id}`, object_id);
       for (const { secrets } of sql.exec<{ secrets: string }>("SELECT secrets FROM webhooks"))
-        excluded.set("webhook_sealed_secrets", secrets);
+        for (const run of secrets.match(/[A-Za-z0-9+/=_-]{24,}/g) ?? [])
+          excluded.set(`webhook_sealed_${run}`, run);
     });
 
-    // Private principal data and sessions, in the directory.
+    // The deployment's keys, as configured and as bytes.
+    for (const name of ["SIGNING_KEY", "WEBHOOKS_KEY", "CI_SECRETS_KEY", "EMAIL_KEY"] as const) {
+      const value = (env as unknown as Record<string, string>)[name] as string;
+      excluded.set(name, value);
+      const base64 = value.replaceAll("-", "+").replaceAll("_", "/");
+      excluded.set(
+        `${name}_bytes`,
+        Uint8Array.from(atob(base64.padEnd(Math.ceil(base64.length / 4) * 4, "=")), (c) =>
+          c.charCodeAt(0),
+        ),
+      );
+    }
+
+    // Private principal data, sessions, signing keys and grants, in the directory.
+    const sessionHash = (name: string) => {
+      const value = [...crypto.getRandomValues(new Uint8Array(32))]
+        .map((b) => b.toString(16).padStart(2, "0"))
+        .join("");
+      excluded.set(name, value);
+      return value;
+    };
+    const agent = await principalWithToken("agent", "pat", { owner: owner.principalId });
+    const grantId = sentinel("grant_id");
+    await env.DIRECTORY.prepare(
+      `INSERT INTO grants (id, grantor_id, agent_id, root_id, depth, scopes, expires_at, created_by,
+         created_at) VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?)`,
+    )
+      .bind(
+        grantId,
+        owner.principalId,
+        agent.principalId,
+        grantId,
+        JSON.stringify(["contents:read"]),
+        Date.now() + 3_600_000,
+        owner.principalId,
+        Date.now(),
+      )
+      .run();
+    excluded.set("agent_token", agent.token);
     for (const who of [owner, s.contributor]) {
       const tag = who === owner ? "owner" : "contributor";
       await env.DIRECTORY.batch([
@@ -240,12 +321,25 @@ describe("an organization export's whole archive", () => {
            VALUES (?, ?, ?, ?, ?)`,
         ).bind(
           sentinel(`session_id_${tag}`),
-          crypto.randomUUID().replaceAll("-", "").repeat(2),
+          sessionHash(`session_token_hash_${tag}`),
           who.principalId,
           Date.now(),
           Date.now() + 3_600_000,
         ),
       ]);
+      await env.DIRECTORY.prepare(
+        `INSERT INTO ssh_signing_keys (id, principal_id, title, key, fingerprint, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+      )
+        .bind(
+          sentinel(`ssh_key_id_${tag}`),
+          who.principalId,
+          sentinel(`ssh_key_title_${tag}`),
+          sentinel(`ssh_key_${tag}`),
+          sentinel(`ssh_key_fingerprint_${tag}`),
+          Date.now(),
+        )
+        .run();
       excluded.set(`token_${tag}`, who.token);
       const tokens = await env.DIRECTORY.prepare("SELECT id FROM tokens WHERE principal_id = ?")
         .bind(who.principalId)
@@ -258,19 +352,48 @@ describe("an organization export's whole archive", () => {
     );
     expect(started.status).toBe(202);
     const status = await drive(s.stub, started.body.id);
-    expect(status, status.error ?? "").toMatchObject({ state: "published", phase: "finished" });
+    expect(status, JSON.stringify(status.repos)).toMatchObject({
+      state: "published",
+      phase: "finished",
+    });
     expect(status.repos.map((r) => r.outcome)).toEqual(["kept", "kept"]);
 
     const objects = await archiveBytes(status.prefix as string);
     expect(objects.some((o) => o.key.endsWith("repo.bundle"))).toBe(true);
     expect(objects.some((o) => o.key.includes("/assets/"))).toBe(true);
-    const found = (value: string) =>
-      objects.filter((o) => contains(o.bytes, encoder.encode(value))).map((o) => o.key);
+    const found = (value: string | Uint8Array) => {
+      const needle = typeof value === "string" ? encoder.encode(value) : value;
+      return objects.filter((o) => contains(o.bytes, needle)).map((o) => o.key);
+    };
     for (const [name, value] of exported) expect(found(value), name).not.toEqual([]);
     const leaks = [...excluded].flatMap(([name, value]) =>
       found(value).map((key) => `${name} in ${key}`),
     );
     expect(leaks).toEqual([]);
-    expect(excluded.size).toBeGreaterThanOrEqual(30);
+    expect(excluded.size).toBeGreaterThanOrEqual(60);
+
+    // The cases the format calls out reached the archive.
+    const lines = (file: string) =>
+      new TextDecoder()
+        .decode(objects.find((o) => o.key.endsWith(`/repos/${rich.id}/${file}`))?.bytes)
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => JSON.parse(line));
+    const replies = lines("review-comments.jsonl") as { id: number; inReplyTo: number | null }[];
+    expect(
+      replies.some((c) => c.inReplyTo !== null && !replies.some((p) => p.id === c.inReplyTo)),
+    ).toBe(true);
+    expect(lines("pull-heads.jsonl")).toContainEqual({ number: s.forked, sha: fx.c1 });
+    expect(lines("pulls.jsonl")).toContainEqual(
+      expect.objectContaining({ head: { kind: "fork", sourceRepoId: expect.any(String) } }),
+    );
+    expect(lines("issue-tombstones.jsonl")).toContainEqual(
+      expect.objectContaining({ number: doomed.number }),
+    );
+    expect(lines("releases.jsonl")).toContainEqual(expect.objectContaining({ tagName: "v1" }));
+    const bundle = objects.find((o) => o.key.endsWith(`/repos/${rich.id}/repo.bundle`));
+    expect(readBundle(bundle?.bytes as Uint8Array).references.map((r) => r.name)).not.toContain(
+      "refs/tags/v1",
+    );
   });
 });
