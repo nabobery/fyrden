@@ -22,7 +22,7 @@ import { type MergeMade, type MergePolicy, mergePull, PULL_CHANGED } from "./mer
 import type { MergeStamps, PullDiscussion } from "./pull-discussion.js";
 import type { PullRecord } from "./pulls.js";
 import { type RebasePolicy, rebaseCommits } from "./rebase-replay.js";
-import { type RebaseSagas, rebaseJobId, type SagaView } from "./rebase-saga.js";
+import { EXPORTING, type RebaseSagas, rebaseJobId, type SagaView } from "./rebase-saga.js";
 import type { ReviewerConfirmations } from "./reviewer-confirmation.js";
 import type { WriteContext } from "./write-context.js";
 
@@ -286,7 +286,9 @@ export class PullMerging {
     // Failed after an earlier request answered: a request for the same attempt answers why, once
     // (the next one starts again); a current request for another one starts its own.
     if (saga?.state === "failed" && saga.failure && !saga.reported) {
-      if (ours(saga)) {
+      // Out of time under an export's fence, which passes: no answer for a later request.
+      if (saga.failure.code === EXPORTING.code) rebases.report(number, saga.sagaId);
+      else if (ours(saga)) {
         if (rebases.report(number, saga.sagaId)) return saga.failure;
       } else if (!current()) return PULL_CHANGED_REFUSAL;
       else rebases.report(number, saga.sagaId);

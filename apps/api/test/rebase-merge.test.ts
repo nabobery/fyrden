@@ -6,11 +6,13 @@
 // token is revoked or the pull request changes.
 import { env, exports } from "cloudflare:workers";
 import { uniqueId } from "@fyrden/testing";
-import { beforeEach, describe, expect, inject, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, inject, it, vi } from "vitest";
 import type { RepoDO } from "../src/do/RepoDO.js";
 import { REBASE_POLICY, type RebasePolicy } from "../src/do/repo/rebase-replay.js";
 import { rebaseJobId } from "../src/do/repo/rebase-saga.js";
+import { beginRepoExport, releaseRepoExport } from "../src/repos/exports.js";
 import { api, json, user, type Who } from "./helpers/api.js";
+import { repoOwnerId } from "./helpers/d1.js";
 import { ORIGIN } from "./helpers/git-http.js";
 import { scopedToken } from "./helpers/principals.js";
 import { type PushTarget, postPush } from "./helpers/push.js";
@@ -123,6 +125,10 @@ async function chain(sha: string, until: string): Promise<Commit[]> {
 }
 
 let base: string;
+afterEach(() => {
+  vi.useRealTimers();
+});
+
 beforeEach(async () => {
   owner = await user();
   repo = (
@@ -400,6 +406,102 @@ describe("rebase merges", () => {
       expect(merged.status).toBe(200);
       expect((await commitAt("main")).sha).toBe(merged.body.sha);
     });
+
+  it("waits out an export's fence that started before its commit, then merges", async () => {
+    await commitOn("feature", [{ path: "c.txt", content: "c\n" }], "Add c");
+    await open();
+    const tip = await commitOn("main", [{ path: "b.txt", content: "BEE\n" }], "Shout bee");
+    const exportId = uniqueId("exp");
+    await inRepo(stub(), (r: RepoDO) => {
+      r.rebaseHooks = {
+        beforeFinalize: async () => {
+          r.rebaseHooks = {};
+          const begun = await beginRepoExport(env, repo.id, {
+            ownerId: await repoOwnerId(repo.id),
+            exportId,
+            fenceMs: 60_000,
+            assetHoldMs: 60_000,
+          });
+          if (!begun.ok) throw new Error(JSON.stringify(begun));
+        },
+      };
+    });
+    const first = await rebase();
+    expect(first.body).toMatchObject({ code: "merge_in_progress" });
+    for (let i = 0; i < 4; i++)
+      await inRepo(stub(), async (r: RepoDO) => {
+        r.git.context.storage.sql.exec(
+          "UPDATE jobs SET next_run_at = ? WHERE state = 'queued'",
+          r.git.context.now(),
+        );
+        await r.alarm();
+      });
+    expect(await saga()).toMatchObject({ state: "running" });
+    expect((await commitAt("main")).sha).toBe(tip);
+    await releaseRepoExport(env, repo.id, exportId);
+    await drive();
+    expect(await saga()).toMatchObject({ state: "done", kept: 0 });
+    const merged = await rebase();
+    expect(merged.status).toBe(200);
+    expect((await commitAt("main")).sha).toBe(merged.body.sha);
+  });
+
+  it("ends a rebase whose age runs out under an export's fence as repo_exporting, which no later request answers", async () => {
+    await commitOn("feature", [{ path: "c.txt", content: "c\n" }], "Add c");
+    await open();
+    await commitOn("main", [{ path: "b.txt", content: "BEE\n" }], "Shout bee");
+    const maxAgeMs = 30_000;
+    await setPolicy({ maxAgeMs });
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const start = Date.now();
+    vi.setSystemTime(start);
+    const exportId = uniqueId("exp");
+    await inRepo(stub(), (r: RepoDO) => {
+      r.rebaseHooks = {
+        beforeFinalize: async () => {
+          r.rebaseHooks = {};
+          const begun = await beginRepoExport(env, repo.id, {
+            ownerId: await repoOwnerId(repo.id),
+            exportId,
+            fenceMs: 10 * 60_000,
+            assetHoldMs: 60_000,
+          });
+          if (!begun.ok) throw new Error(JSON.stringify(begun));
+        },
+      };
+    });
+    const key = crypto.randomUUID();
+    const merge = () =>
+      json<Merged & { code?: string }>(
+        exports.default.fetch(`${ORIGIN}/api${path}/pulls/1/merge`, {
+          method: "PUT",
+          headers: {
+            Authorization: `Bearer ${owner.token}`,
+            "Content-Type": "application/json",
+            "Idempotency-Key": key,
+          },
+          body: JSON.stringify({ merge_method: "rebase" }),
+        }),
+      );
+    expect((await merge()).body).toMatchObject({ code: "merge_in_progress" });
+    // Past the saga's age, the fence still standing.
+    vi.setSystemTime(start + maxAgeMs + 1);
+    await drive();
+    const failure = await inRepo(stub(), (r: RepoDO) =>
+      r.git.context.storage.sql
+        .exec<{ error_json: string }>("SELECT error_json FROM merge_sagas WHERE pr_number = 1")
+        .one(),
+    );
+    expect(JSON.parse(failure.error_json)).toMatchObject({ status: 409, code: "repo_exporting" });
+    await releaseRepoExport(env, repo.id, exportId);
+    // A new attempt, not the fenced one's answer.
+    const again = await merge();
+    expect(again.body.code).not.toBe("repo_exporting");
+    await drive();
+    const merged = await merge();
+    expect(merged.status).toBe(200);
+    expect((await commitAt("main")).sha).toBe(merged.body.sha);
+  });
 
   it("leaves its push to the runner that took the job over during its commit", async () => {
     await commitOn("feature", [{ path: "c.txt", content: "c\n" }], "Add c");

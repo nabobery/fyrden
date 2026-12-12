@@ -11,6 +11,7 @@ import { spentStatement } from "../search/admission.js";
 import { REQUEST_ROWS, repairStatement, searchIndexing } from "../search/repairs.js";
 import { clock, newId } from "../services.js";
 import {
+  CLEAR_EXPORT_MARKER,
   checkNewRepo,
   defaultBranchOf,
   findReposById,
@@ -330,6 +331,7 @@ async function runStep(
       if (frozen.ok) return "directory";
       if (frozen.code === "other_transfer")
         throw new Error("another transfer holds the repository");
+      if (frozen.code === "repo_exporting") throw new Error("an export holds the repository");
       return { cancelled: frozen.code };
     }
     case "directory":
@@ -486,7 +488,8 @@ async function moveInDirectory(
       .bind(...args, transfer.requested_by, transfer.request_id),
     db
       .prepare(
-        `UPDATE repos SET owner_id = ?2, name = ?3, name_gen = name_gen + 1, updated_at = ?5
+        `UPDATE repos SET owner_id = ?2, name = ?3, name_gen = name_gen + 1, updated_at = ?5,
+           ${CLEAR_EXPORT_MARKER}
          WHERE ${eligible}`,
       )
       .bind(...args),

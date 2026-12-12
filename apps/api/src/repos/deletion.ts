@@ -12,6 +12,7 @@ import {
   NOT_TRANSFERRING,
   type RepoEntry,
 } from "./directory.js";
+import { clearExportMarkers } from "./exports.js";
 
 /*
  * Deleting a repository: a resumable job whose state lives in the
@@ -286,6 +287,8 @@ async function runStep(
             },
         DELETION_POLICY.prepareBudgetMs,
       );
+      // Its start cancelled every export: their directory markers go after.
+      await clearExportMarkers(env, deletion.repo_id, metrics);
       return prepared.ready ? "purge" : "prepare";
     }
     case "purge": {

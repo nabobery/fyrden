@@ -777,7 +777,7 @@ CREATE TABLE repos (
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
 , name_gen INTEGER NOT NULL DEFAULT 0, parent_id TEXT, is_template INTEGER NOT NULL DEFAULT 0 CHECK (is_template IN (0, 1)), generating_since INTEGER, created_by TEXT, actions_access TEXT NOT NULL DEFAULT 'none'
-  CHECK (actions_access IN ('none', 'user', 'organization'))) STRICT;
+  CHECK (actions_access IN ('none', 'user', 'organization')), export_id TEXT, export_token TEXT, export_fenced_until INTEGER) STRICT;
 
 -- table revocation_targets
 CREATE TABLE revocation_targets (
