@@ -4,9 +4,10 @@ import { getOrgExport } from "@fyrden/api-contract";
 import { exportPaths, parseExportLine, parseExportManifest } from "@fyrden/domain";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { exportDeploymentId } from "../src/accounts/exports.js";
+import type { OrgDO } from "../src/do/OrgDO.js";
 import { EXPORT_PUT_LIMITS } from "../src/do/org/export-objects.js";
 import { pageLinks } from "../src/rest/links.js";
-import { api, json, type Who } from "./helpers/api.js";
+import { api, json, user, type Who } from "./helpers/api.js";
 import { ORIGIN } from "./helpers/git-http.js";
 import { drive, type OrgStub, seed } from "./helpers/org-exports.js";
 import { principalWithToken, scopedToken } from "./helpers/principals.js";
@@ -178,6 +179,43 @@ describe("starting an organization's export", () => {
     await drive(s.stub, first.id);
     const next = await started(s);
     expect(next.id).not.toBe(first.id);
+  });
+
+  it.each([
+    ["removed", 404, "org_not_found"],
+    ["demoted", 403, "forbidden"],
+  ] as const)("refuses an owner %s after the Worker check", async (change, status, code) => {
+    const s = await seed();
+    const other = await user();
+    const actor = { principalId: s.owner.principalId };
+    const member = { id: other.principalId, handle: other.handle };
+    expect((await s.stub.setMember(actor, member, "owner")).ok).toBe(true);
+    const restore = await runInDurableObject(s.stub, (i: OrgDO, state) => {
+      const start = i.exports.start.bind(i.exports);
+      const spy = vi.spyOn(i.exports, "start").mockImplementationOnce((input) => {
+        state.storage.sql.exec(
+          change === "removed"
+            ? "DELETE FROM members WHERE principal_id = ?"
+            : "UPDATE members SET role = 'member' WHERE principal_id = ?",
+          member.id,
+        );
+        return start(input);
+      });
+      return () => spy.mockRestore();
+    });
+    try {
+      const res = await json(api("POST", `/orgs/${s.org.login}/exports`, other.token, {}));
+      expect(res).toMatchObject({ status, body: { code } });
+    } finally {
+      await runInDurableObject(s.stub, () => restore());
+    }
+    expect(await s.stub.accountRole(member.id)).toBe(change === "removed" ? null : "member");
+    expect(await exportRows(s.stub)).toBe(0);
+    const current = await started(s);
+    expect(current.state).toBe("running");
+    expect(
+      await s.stub.startExport({ deploymentId: "test-deployment", requestedBy: member.id }),
+    ).toEqual({ ok: false, code });
   });
 
   it("is refused to a member who is not an owner", async () => {

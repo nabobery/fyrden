@@ -25,6 +25,14 @@ export async function startOrgExportOperation(
     requestedBy: ctx.auth.principalId,
   });
   if (!started.ok) {
+    if (started.code === "org_not_found")
+      throw new OperationError(404, started.code, `No organization ${input.org} was found.`);
+    if (started.code === "forbidden")
+      throw new OperationError(
+        403,
+        started.code,
+        `You may not use organization_exports:write in ${org.handle}.`,
+      );
     if (started.code === "export_running")
       throw new OperationError(
         409,

@@ -26,6 +26,7 @@ import {
   isPrincipalId,
   MAX_EXPORT_PRINCIPALS,
   MAX_EXPORT_REPOS,
+  type OrgRole,
   parseExportLine,
   RepoArchiveValidator,
   validationKeysOf,
@@ -184,11 +185,12 @@ export interface OrgExportHost {
   now(): number;
   /** The organization's id; null for a user's account or one not set up. */
   orgId(): string | null;
+  accountRole(principalId: string): OrgRole | null;
 }
 
 export type StartExportAnswer =
   | { ok: true; exportId: string }
-  | { ok: false; code: "not_an_org" | "invalid_request" }
+  | { ok: false; code: "not_an_org" | "invalid_request" | "org_not_found" | "forbidden" }
   | { ok: false; code: "export_running"; exportId: string };
 
 /** A start as the account answers it: an export inserted whose alarm could not be armed is `arming_failed`. */
@@ -406,7 +408,7 @@ export class OrgExports {
   }
 
   /** Starts an export of the organization's repositories, as deployment `deploymentId` names itself. */
-  start(input: { deploymentId: string; requestedBy: string | null }): StartExportAnswer {
+  start(input: { deploymentId: string; requestedBy: string }): StartExportAnswer {
     if (
       typeof input.deploymentId !== "string" ||
       input.deploymentId.length > EXPORT_BOUNDS.deploymentId
@@ -416,6 +418,9 @@ export class OrgExports {
     const now = this.host.now();
     const exportId = newUlid(now);
     return this.host.storage.transactionSync((): StartExportAnswer => {
+      const role = this.host.accountRole(input.requestedBy);
+      if (role === null) return { ok: false, code: "org_not_found" };
+      if (role !== "owner") return { ok: false, code: "forbidden" };
       const running = this.#sql
         .exec<{ export_id: string }>(
           "SELECT export_id FROM exports WHERE state = 'running' LIMIT 1",

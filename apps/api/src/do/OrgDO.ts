@@ -449,6 +449,7 @@ export class OrgDO extends MigratingDO {
       jobs: this.jobs,
       metrics: this.context.metrics,
       now: () => this.#now(),
+      accountRole: (principalId) => this.accountRole(principalId),
       orgId: () => {
         const meta = this.#meta();
         return meta?.kind === "org" ? meta.account_id : null;
@@ -467,7 +468,7 @@ export class OrgDO extends MigratingDO {
    */
   async startExport(input: {
     deploymentId: string;
-    requestedBy: string | null;
+    requestedBy: string;
   }): Promise<ArmedStartAnswer> {
     const started = this.exports.start(input);
     if (!started.ok && started.code !== "export_running") return started;
