@@ -1,15 +1,21 @@
-import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
+import {
+  createExecutionContext,
+  runInDurableObject,
+  waitOnExecutionContext,
+} from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import {
   ATTRIBUTED_METRICS,
   COST_PAYER_DIMENSIONS,
+  createMetrics,
   type MetricName,
 } from "@fyrden/adapters-cloudflare/obs";
 import { createFakeDataset, type RecordedPoint } from "@fyrden/adapters-cloudflare/obs/testing";
 import { uniqueId } from "@fyrden/testing";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/app.js";
 import { countedEnv } from "../src/counted-env.js";
+import type { OrgDO } from "../src/do/OrgDO.js";
 import { SESSION_COOKIE } from "../src/oauth/session.js";
 import { newId } from "../src/services.js";
 import { api, json, user, type Who } from "./helpers/api.js";
@@ -17,6 +23,7 @@ import { ORIGIN } from "./helpers/git-http.js";
 import { testSession } from "./helpers/oauth.js";
 import { principalWithToken } from "./helpers/principals.js";
 import { inRepo, newNetworkId } from "./helpers/repo-git.js";
+import { newOrg } from "./helpers/runners.js";
 
 let member: Who;
 let org: { id: string; login: string };
@@ -77,6 +84,41 @@ async function pointsOf(
 }
 
 describe("who pays for a request's billed points", () => {
+  it("charges the export job and its alarm to the organization", async () => {
+    const owner = await user();
+    const account = await newOrg(owner);
+    const organization = env.ORG.getByName(account.id) as DurableObjectStub<OrgDO>;
+    const { dataset, points } = createFakeDataset();
+    await runInDurableObject(organization, async (instance) => {
+      const metrics = instance.context.metrics;
+      const spy = vi
+        .spyOn(metrics, "count")
+        .mockImplementation(createMetrics(dataset, metrics).count);
+      try {
+        const start = await instance.startExport({
+          deploymentId: "test-deployment",
+          requestedBy: owner.principalId,
+        });
+        expect(start.ok).toBe(true);
+        await instance.alarm();
+      } finally {
+        spy.mockRestore();
+      }
+    });
+    expect(
+      points.filter((point) => point.name === "do.rows_written").map((p) => p.blobs[1]),
+    ).toContain("jobs.claim");
+    expect(points.find((point) => point.name === "invocation")?.blobs).toEqual([
+      "do",
+      "alarm",
+      "OrgDO",
+      "account",
+      account.id,
+      "",
+    ]);
+    expect(payers(points)).toEqual([`account|${account.id}|`]);
+  });
+
   it("charges a member's read of an organization's repository to the organization, in the Worker and the repository object", async () => {
     const read = await pointsOf(`/repos/${full}/branches`, member.token);
     expect(read.status).toBe(200);
