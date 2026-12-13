@@ -149,6 +149,7 @@ import {
   updateBranchPolicy,
   updateEnvironmentVariable,
 } from "../ops/environments.js";
+import { getOrgExport, startOrgExport } from "../ops/exports.js";
 import { ackFeedItem, getFeed, getFeedDigest, syncFeed } from "../ops/feed.js";
 import { createFileCommit, deleteContents, putContents } from "../ops/file-writes.js";
 import { createGrant, listGrants, revokeGrant } from "../ops/grants.js";
@@ -484,6 +485,8 @@ export const registry = defineRegistry([
   getOrgRetention,
   setOrgRetention,
   deleteOrgRetention,
+  startOrgExport,
+  getOrgExport,
   rewrapCiSecrets,
   getCiDataKey,
   replaceCiDataKey,

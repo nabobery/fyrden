@@ -301,8 +301,9 @@ archive object: an entity file, a bundle, an asset's copy,
 copy), `head_export` (an archive object read back to check it still holds
 what its put wrote: a repository's bundle and assets before its release,
 each of its files as it is assembled,
-`principals.jsonl` and `repos.jsonl` as they are published, and every kept
-repository's objects once before publication; HEAD is class B, verified:
+every kept repository's objects again before publication, then
+`principals.jsonl`, `repos.jsonl` and finally `manifest.json` as they are
+published; HEAD is class B, verified:
 [R2 pricing](https://developers.cloudflare.com/r2/pricing/), read
 2026-12-12) and, in `fyrden-git`, `get_range` (a bundle's pack bytes, one per
 stored pack, and one more when the bundle is planned, for the 12-byte
@@ -318,6 +319,24 @@ For `jobs.exhausted`, filter by `class = OrgDO` and include both values of
 `kind`. Query `jobs.claim_unsynced` separately by `class = OrgDO`. It has
 no `kind` and covers all account jobs. The alarm's `invocation` points use
 `op` `alarm` and `class` `OrgDO`.
+
+A download of a published archive's file
+(`GET /api/orgs/{org}/exports/{export_id}/archive/{path}`) counts
+`r2.class_b` `op` `get_export` (a conditional read, even when it fails) or
+`head_export_download` (a metadata check for `HEAD` or a planned 304, 412
+or 416). Both paths count
+`do.request` (`class` `OrgDO`, `method` `exportArchiveObject`); starting an
+export and reading its status count `do.request` `method` `startExport` and
+`exportStatus`. A file the archive names whose object is gone or no longer
+the one published logs `an export's archive file is gone or changed` at
+error level and answers 409 `archive_changed`. An export that stopped on an unexpected error
+logs `an export stopped on an unexpected error` (`op` `org.export`) with the
+error, and records only that it stopped so.
+A start whose alarm could not be armed logs `arming an export's alarm
+failed` (`op` `org.export`) with the export's id and the error; a new
+export's start then answers 500 (its idempotency key's outcome unknown,
+the export run by the account's next alarm), while a start refused because
+another export runs still answers 409 `export_running`.
 
 CI artifacts are in the `fyrden-ci` bucket too. Their `r2.class_a` `op`
 values are `artifact_create` (a multipart upload begun), `artifact_part` (a

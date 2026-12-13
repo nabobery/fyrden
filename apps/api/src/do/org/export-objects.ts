@@ -25,9 +25,10 @@ export interface HashedObject {
   readonly sha256: string;
 }
 
-/** A put's result: its length and SHA-256, and the MD5 R2 answered with (null when it gave none). */
+/** A put's result: its length and SHA-256, and the MD5 and etag R2 answered with (null when it gave none). */
 export interface WrittenObject extends HashedObject {
   readonly md5: string | null;
+  readonly etag: string | null;
 }
 
 /**
@@ -45,6 +46,7 @@ export interface RecordedObject {
   readonly token: string;
   readonly bytes: number | null;
   readonly md5: string | null;
+  readonly etag: string | null;
 }
 
 /**
@@ -60,10 +62,10 @@ export class ObjectTooLargeError extends Error {
   override readonly name = "ObjectTooLargeError";
 }
 
-function checkPutSize(key: string, length: number): void {
+function checkPutSize(length: number): void {
   if (length > EXPORT_PUT_LIMITS.singlePartBytes)
     throw new ObjectTooLargeError(
-      `${key} needs ${length} bytes, past the single-part put of ${EXPORT_PUT_LIMITS.singlePartBytes}`,
+      `an archive object needs ${length} bytes, past the single-part put of ${EXPORT_PUT_LIMITS.singlePartBytes}`,
     );
 }
 
@@ -126,7 +128,7 @@ export async function putHashed(
   metrics: Metrics,
   writer: ObjectWriter,
 ): Promise<WrittenObject> {
-  checkPutSize(key, length);
+  checkPutSize(length);
   const digest = new crypto.DigestStream("SHA-256");
   const hashWriter = digest.getWriter();
   const hashing = new TransformStream<Uint8Array, Uint8Array>({
@@ -155,12 +157,14 @@ export async function putHashed(
     bytes: length,
     sha256: hex(new Uint8Array(await digest.digest)),
     md5: md5 ? hex(new Uint8Array(md5)) : null,
+    etag: put?.etag ?? null,
   };
 }
 
 /**
  * Whether `recorded.key` still holds the object the export wrote there: one
- * HEAD, matched on the writer's token, the length and (when recorded) the MD5.
+ * HEAD, matched on the writer's token, the length and (when recorded) the
+ * MD5 and etag.
  */
 export async function holdsRecorded(
   bucket: R2Bucket,
@@ -171,6 +175,7 @@ export async function holdsRecorded(
   const head = await bucket.head(recorded.key);
   if (head === null || head.customMetadata?.token !== recorded.token) return false;
   if (head.size !== recorded.bytes) return false;
+  if (recorded.etag !== null && head.etag !== recorded.etag) return false;
   if (recorded.md5 === null) return true;
   const md5 = head.checksums.md5;
   return md5 !== undefined && hex(new Uint8Array(md5)) === recorded.md5;
@@ -208,7 +213,7 @@ export async function openStoredObject(
   bytes: number,
   metrics: Metrics,
 ): Promise<StoredObjectSource> {
-  checkPutSize(key, bytes);
+  checkPutSize(bytes);
   metrics.count("r2.class_b", { bucket: ASSETS_BUCKET, op: "get_export_source" });
   const object = await bucket.get(key);
   if (!object || object.size !== bytes) {

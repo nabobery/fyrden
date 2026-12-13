@@ -53,15 +53,22 @@ import { FETCH_LEASE_TTL_MS } from "../src/git/fetch/plan.js";
 import { advanceDeletion, markDeletions } from "../src/repos/deletion.js";
 import { renameRepo } from "../src/repos/directory.js";
 import { beginRepoExport, exportHooks, releaseRepoExport } from "../src/repos/exports.js";
-import { api, json, user, type Who } from "./helpers/api.js";
+import { api, type Who } from "./helpers/api.js";
 import type { FetchFixtureRepo } from "./helpers/fetch-fixtures.js";
 import { storeFixture } from "./helpers/fetch-repo.js";
 import { moveRef } from "./helpers/gc.js";
-import { scopedToken } from "./helpers/principals.js";
-import { type PushTarget, postPush } from "./helpers/push.js";
-import { pushBody, ZERO } from "./helpers/push-fixtures.js";
-import { bytesOf, draft, objectIds, upload } from "./helpers/release-assets.js";
-import type { ReleaseRepo } from "./helpers/releases.js";
+import {
+  call,
+  drive,
+  driveIn,
+  type OrgStub,
+  orgRepo,
+  type Repo,
+  seed,
+  start,
+  statusOf,
+} from "./helpers/org-exports.js";
+import { objectIds } from "./helpers/release-assets.js";
 import { inRepo } from "./helpers/repo-git.js";
 import { newOrg } from "./helpers/runners.js";
 
@@ -73,142 +80,6 @@ afterEach(() => {
   delete exportHooks.afterMark;
   vi.useRealTimers();
 });
-
-type OrgStub = DurableObjectStub<OrgDO>;
-type Repo = { id: string; name: string; path: string; stub: DurableObjectStub<RepoDO> };
-
-async function call<T = { number?: number; id?: number }>(
-  who: Who,
-  method: string,
-  route: string,
-  body?: unknown,
-): Promise<T> {
-  const res = await json<T>(api(method, route, who.token, body));
-  expect(res.status, `${method} ${route}: ${JSON.stringify(res.body)}`).toBeLessThan(300);
-  return res.body;
-}
-
-async function orgRepo(owner: Who, login: string): Promise<Repo> {
-  const made = await call<{ id: string; name: string }>(owner, "POST", `/orgs/${login}/repos`, {
-    name: uniqueId("r"),
-  });
-  return {
-    id: made.id,
-    name: made.name,
-    path: `/repos/${login}/${made.name}`,
-    stub: env.REPO.getByName(made.id),
-  };
-}
-
-/**
- * An organization with two repositories: one with branches, a tag, a pull
- * request from a fork and a published release holding an asset; one with
- * a single commit.
- */
-async function seed() {
-  const owner = await user();
-  const contributor = await user();
-  const org = await newOrg(owner);
-  const rich = await orgRepo(owner, org.login);
-  const plain = await orgRepo(owner, org.login);
-  const target: PushTarget = {
-    repo: { id: rich.id, name: rich.name, stub: rich.stub },
-    owner: {
-      principalId: owner.principalId,
-      token: await scopedToken(owner.principalId, [], "git"),
-    },
-    path: `/${org.login}/${rich.name}.git`,
-  };
-  const push = async (refs: { old: string; new: string; ref: string }[], pack: string) => {
-    const pushed = await postPush(target, pushBody(refs, { pack }));
-    expect(pushed.status).toBe(200);
-  };
-  await push(
-    [
-      { old: ZERO, new: fx.c1, ref: "refs/heads/main" },
-      { old: ZERO, new: fx.c2, ref: "refs/heads/feature" },
-    ],
-    fx.packC2,
-  );
-  await push([{ old: ZERO, new: fx.tag, ref: "refs/tags/v1" }], fx.packTagOnC2);
-  await call(owner, "PUT", `${rich.path}/collaborators/${contributor.handle}`, {
-    permission: "pull",
-  });
-  await call(owner, "POST", `${rich.path}/issues`, { title: "One", body: "First" });
-  const fork = await call<{ id: string; name: string }>(contributor, "POST", `${rich.path}/forks`, {
-    name: uniqueId("fork"),
-  });
-  // A commit only the fork holds becomes the pull request's head.
-  const forkPushed = await postPush(
-    {
-      repo: { id: fork.id, name: fork.name, stub: env.REPO.getByName(fork.id) },
-      owner: {
-        principalId: contributor.principalId,
-        token: await scopedToken(contributor.principalId, [], "git"),
-      },
-      path: `/${contributor.handle}/${fork.name}.git`,
-    },
-    pushBody([{ old: fx.c2, new: fx.c3, ref: "refs/heads/feature" }], { pack: fx.packC3ThinOnC2 }),
-  );
-  expect(forkPushed.status).toBe(200);
-  const forked = (
-    await call<{ number: number }>(contributor, "POST", `${rich.path}/pulls`, {
-      title: "From a fork",
-      head: `${contributor.handle}:feature`,
-      base: "main",
-    })
-  ).number;
-  const r: ReleaseRepo = { owner, id: rich.id, name: rich.name, path: rich.path, stub: rich.stub };
-  const release = await draft(r, "v1");
-  const asset = bytesOf(1000, 7);
-  const uploaded = await upload(r, release, "build.bin", asset);
-  expect(uploaded.status, JSON.stringify(uploaded.body)).toBeLessThan(300);
-  await call(owner, "PATCH", `${rich.path}/releases/${release}`, { draft: false });
-  await call(owner, "POST", `${plain.path}/file-commits`, {
-    branch: "main",
-    message: "one",
-    changes: [{ path: "a.txt", content: "one\n" }],
-  });
-  const stub = env.ORG.getByName(org.id) as OrgStub;
-  const at = await runInDurableObject(stub, () => Date.now());
-  vi.useFakeTimers({ toFake: ["Date"] });
-  vi.setSystemTime(at);
-  return { owner, contributor, org, rich, plain, forked, asset, stub };
-}
-
-const start = (stub: OrgStub, owner: Who) =>
-  runInDurableObject(stub, async (i: OrgDO) => {
-    const started = await i.startExport({
-      deploymentId: "test-deployment",
-      requestedBy: owner.principalId,
-    });
-    if (!started.ok) throw new Error(started.code);
-    return started.exportId;
-  });
-
-const statusOf = (stub: OrgStub, exportId: string) =>
-  runInDurableObject(stub, (i: OrgDO) => i.exportStatus(exportId) as ExportStatus);
-
-/** Runs the account's alarm until the export finishes, moving the clock to each next due time. */
-async function drive(stub: OrgStub, exportId: string): Promise<ExportStatus> {
-  for (let n = 0; n < 60; n++) {
-    await runInDurableObject(stub, (i: OrgDO) => i.alarm());
-    const status = await statusOf(stub, exportId);
-    if (status.phase === "finished") return status;
-    const next = await runInDurableObject(stub, (i: OrgDO) => i.jobs.nextAt());
-    if (next !== null && next > Date.now()) vi.setSystemTime(next);
-  }
-  throw new Error(`export ${exportId} did not finish`);
-}
-
-/** `drive`, from within the account's object (so hooks may use its instance and storage). */
-async function driveIn(i: OrgDO, exportId: string): Promise<void> {
-  for (let n = 0; n < 60 && i.exportStatus(exportId)?.phase !== "finished"; n++) {
-    await i.alarm();
-    const next = i.jobs.nextAt();
-    if (next !== null && next > Date.now()) vi.setSystemTime(next);
-  }
-}
 
 /** Calls `fn` once at the pause point of `effect` (of `repoId` when given), the slice waiting on it. */
 function at(effect: ExportEffect, repoId: string | null, fn: () => Promise<void>) {
@@ -698,6 +569,7 @@ describe("an organization's export", () => {
       const exportId = await start(s.stub, s.owner);
       const status = await drive(s.stub, exportId);
       expect(status.state).toBe("published");
+      expect(status.counts).toEqual({ repos: 2, kept: 1, excluded: 1, pending: 0 });
       expect(status.repos.find((r) => r.repoId === first.id)).toMatchObject({ outcome: "kept" });
       expect(status.repos.find((r) => r.repoId === second.id)).toMatchObject({
         outcome: "excluded",
@@ -1665,15 +1537,19 @@ describe("an organization's export", () => {
       const setAlarm = state.storage.setAlarm;
       state.storage.setAlarm = () => Promise.reject(new Error("arming failed"));
       try {
-        await i.startExport({ deploymentId: "test-deployment", requestedBy: s.owner.principalId });
-        return null;
-      } catch (error) {
-        return (error as Error).message;
+        return await i.startExport({
+          deploymentId: "test-deployment",
+          requestedBy: s.owner.principalId,
+        });
       } finally {
         state.storage.setAlarm = setAlarm;
       }
     });
-    expect(failed).toBe("arming failed");
+    expect(failed).toEqual({
+      ok: false,
+      code: "arming_failed",
+      exportId: expect.stringMatching(/^[0-9A-Z]{26}$/),
+    });
   });
 
   it("runs no slice whose claim's alarm could not be armed, and fails the alarm so it runs again", async () => {
@@ -2192,7 +2068,46 @@ describe("an organization's export", () => {
     const status = await drive(s.stub, exportId);
     expect(manifests).toBe(0);
     expect(status.state).toBe("failed");
-    expect(status.error).toContain("overwritten");
+    expect(status.error).toBe(
+      `${exportPaths.principals} was overwritten by another put each time it was written`,
+    );
+  });
+
+  it("writes manifest.json again when a stale put overwrote it before its check", async () => {
+    const s = await seed();
+    const exportId = await start(s.stub, s.owner);
+    const key = `org-exports/${s.org.id}/${exportId}/${exportPaths.manifest}`;
+    let overwritten = false;
+    orgExportHooks.beforeEffect = async (effect) => {
+      if (effect !== "verify" || overwritten || !(await env.ASSETS.head(key))) return;
+      overwritten = true;
+      delete orgExportHooks.beforeEffect;
+      await env.ASSETS.put(key, "{}", { customMetadata: { attempt: "stale", token: "stale" } });
+    };
+    const status = await drive(s.stub, exportId);
+    expect(overwritten).toBe(true);
+    expect(status.state).toBe("published");
+    expect((await env.ASSETS.head(key))?.customMetadata?.token).not.toBe("stale");
+    await readArchive(status.prefix as string);
+  });
+
+  it("fails rather than publish a manifest stale puts keep overwriting", async () => {
+    const s = await seed();
+    const exportId = await start(s.stub, s.owner);
+    const key = `org-exports/${s.org.id}/${exportId}/${exportPaths.manifest}`;
+    let overwrites = 0;
+    orgExportHooks.beforeEffect = async (effect) => {
+      if (effect !== "verify" || !(await env.ASSETS.head(key))) return;
+      overwrites++;
+      await env.ASSETS.put(key, "{}", { customMetadata: { attempt: "stale", token: "stale" } });
+    };
+    const status = await drive(s.stub, exportId);
+    expect(overwrites).toBeGreaterThan(0);
+    expect(status.state).toBe("failed");
+    expect(status.error).toBe(
+      `${exportPaths.manifest} was overwritten by another put each time it was written`,
+    );
+    expect(await env.ASSETS.head(key)).toBeNull();
   });
 
   it("fails once a repository's attempts are spent", async () => {
@@ -2355,7 +2270,7 @@ describe("an export object's check", () => {
       metrics,
       writer,
     );
-    return { key, token: writer.token, bytes: put.bytes, md5: put.md5 };
+    return { key, token: writer.token, bytes: put.bytes, md5: put.md5, etag: put.etag };
   };
 
   it("holds the object its writer recorded", async () => {
@@ -2376,6 +2291,13 @@ describe("an export object's check", () => {
     expect(await holdsRecorded(env.ASSETS, recorded, metrics)).toBe(false);
   });
 
+  it("does not hold other bytes of the same length under its token, with no MD5 recorded", async () => {
+    const recorded = { ...(await written("one\n")), md5: null };
+    expect(recorded.etag).toEqual(expect.any(String));
+    await env.ASSETS.put(recorded.key, "two\n", { customMetadata: { token: recorded.token } });
+    expect(await holdsRecorded(env.ASSETS, recorded, metrics)).toBe(false);
+  });
+
   it("does not hold another length under its token, with no MD5 recorded", async () => {
     const recorded = { ...(await written("one\n")), md5: null };
     await env.ASSETS.put(recorded.key, "three\n", { customMetadata: { token: recorded.token } });
@@ -2386,6 +2308,177 @@ describe("an export object's check", () => {
     const recorded = await written("one\n");
     await env.ASSETS.delete(recorded.key);
     expect(await holdsRecorded(env.ASSETS, recorded, metrics)).toBe(false);
+  });
+});
+
+describe("an export's account", () => {
+  it("refuses a start while an export runs, naming it, and arms the running export's alarm again", async () => {
+    const s = await seed();
+    const exportId = await start(s.stub, s.owner);
+    await runInDurableObject(s.stub, (_, state) => state.storage.deleteAlarm());
+    const refused = await runInDurableObject(s.stub, (i: OrgDO) =>
+      i.startExport({ deploymentId: "test-deployment", requestedBy: s.owner.principalId }),
+    );
+    expect(refused).toEqual({ ok: false, code: "export_running", exportId });
+    expect(await runInDurableObject(s.stub, (i: OrgDO) => i.nextAlarm())).not.toBeNull();
+    const exports = await runInDurableObject(
+      s.stub,
+      (_, state) => state.storage.sql.exec("SELECT count(*) AS n FROM exports").one().n,
+    );
+    expect(exports).toBe(1);
+    expect((await drive(s.stub, exportId)).state).toBe("published");
+    const next = await start(s.stub, s.owner);
+    expect(next).not.toBe(exportId);
+  });
+
+  it("reads the first status page and its counts without scanning the export", async () => {
+    const s = await seed();
+    const exportId = await start(s.stub, s.owner);
+    const sample = await runInDurableObject(s.stub, (i: OrgDO, state) => {
+      const sql = state.storage.sql;
+      for (let n = 0; n < 300; n++)
+        sql.exec(
+          "INSERT INTO export_repos (export_id, repo_id, phase, outcome) VALUES (?, ?, ?, ?)",
+          exportId,
+          `repo${n}`,
+          n < 200 ? "done" : "pending",
+          n < 200 ? "kept" : null,
+        );
+      sql.exec(
+        "UPDATE export_repos SET phase = 'excluded', outcome = 'excluded' WHERE export_id = ? AND repo_id = 'repo1'",
+        exportId,
+      );
+      const cursors: SqlStorageCursor<Record<string, SqlStorageValue>>[] = [];
+      const exec = sql.exec.bind(sql);
+      const spy = vi.spyOn(sql, "exec").mockImplementation(((query: string, ...args: unknown[]) => {
+        const cursor = exec(query, ...args);
+        cursors.push(cursor);
+        return cursor;
+      }) as SqlStorage["exec"]);
+      try {
+        const page = i.exportStatus(exportId, { offset: 0, limit: 3 });
+        return {
+          counts: page?.counts,
+          size: page?.repos.length,
+          read: cursors.reduce((sum, cursor) => sum + cursor.rowsRead, 0),
+        };
+      } finally {
+        spy.mockRestore();
+      }
+    });
+    expect(sample.counts).toEqual({ repos: 300, kept: 199, excluded: 1, pending: 100 });
+    expect(sample.size).toBe(3);
+    expect(sample.read).toBeGreaterThanOrEqual(3);
+    expect(sample.read).toBeLessThanOrEqual(10);
+  });
+
+  it("answers its status with its times, its counts, a page of its repositories and, once published, its plans' eligibility", async () => {
+    const s = await seed();
+    const created = Date.now();
+    const exportId = await start(s.stub, s.owner);
+    const running = await statusOf(s.stub, exportId);
+    expect(running).toMatchObject({
+      state: "running",
+      createdAt: created,
+      requestedBy: s.owner.principalId,
+      summary: null,
+    });
+    const status = await drive(s.stub, exportId);
+    expect(status.counts).toEqual({ repos: 2, kept: 2, excluded: 0, pending: 0 });
+    expect(status.updatedAt).toBeGreaterThanOrEqual(status.createdAt);
+    expect(status.summary?.eligibility?.map((p) => p.plan)).toEqual(["free", "paid"]);
+    expect(status.summary?.totals.assets).toBe(1);
+    const { manifest } = await readArchive(status.prefix as string);
+    expect(status.summary?.eligibility).toEqual(manifest.eligibility);
+    const ids = [s.rich.id, s.plain.id].sort();
+    const pages = await runInDurableObject(s.stub, (i: OrgDO) => [
+      i.exportStatus(exportId, { offset: 0, limit: 1 })?.repos.map((r) => r.repoId),
+      i.exportStatus(exportId, { offset: 1, limit: 1 })?.repos.map((r) => r.repoId),
+      i.exportStatus(exportId, { offset: 2, limit: 1 })?.repos.map((r) => r.repoId),
+    ]);
+    expect(pages).toEqual([[ids[0]], [ids[1]], []]);
+  });
+
+  it("names an archive's object only once it is published, and only at a path the archive names", async () => {
+    const s = await seed();
+    const exportId = await start(s.stub, s.owner);
+    const objectAt = (path: string, id = exportId) =>
+      runInDurableObject(s.stub, (i: OrgDO) => i.exportArchiveObject(id, path));
+    expect(await objectAt("manifest.json")).toEqual({ ok: false, code: "export_not_published" });
+    expect(await objectAt("manifest.json", uniqueId("none"))).toEqual({
+      ok: false,
+      code: "export_not_found",
+    });
+    const status = await drive(s.stub, exportId);
+    const prefix = status.prefix as string;
+    const manifest = await objectAt("manifest.json");
+    expect(manifest).toEqual({
+      ok: true,
+      key: `${prefix}manifest.json`,
+      bytes: (await text(`${prefix}manifest.json`)).length,
+      sha256: await sha256(await text(`${prefix}manifest.json`)),
+      etag: (await env.ASSETS.head(`${prefix}manifest.json`))?.etag,
+    });
+    const issues = exportPaths.entities(s.rich.id, "issues");
+    expect(await objectAt(issues)).toMatchObject({ ok: true, key: `${prefix}${issues}` });
+    for (const path of [
+      issues.replace(s.rich.id, `rep_${"0".repeat(26)}`),
+      `${issues}.bak`,
+      `../${exportId}/manifest.json`,
+      "repos",
+      "",
+    ])
+      expect(await objectAt(path), path).toEqual({ ok: false, code: "file_not_found" });
+  });
+
+  it("names no archive object whose etag was not recorded, as for a row written before the etag was", async () => {
+    const s = await seed();
+    const exportId = await start(s.stub, s.owner);
+    await drive(s.stub, exportId);
+    const answer = await runInDurableObject(s.stub, (i: OrgDO, state) => {
+      state.storage.sql.exec(
+        "UPDATE export_objects SET etag = NULL WHERE export_id = ? AND object_key LIKE '%/manifest.json'",
+        exportId,
+      );
+      return i.exportArchiveObject(exportId, "manifest.json");
+    });
+    expect(answer).toEqual({ ok: false, code: "file_not_found" });
+  });
+
+  it("takes any deployment id its manifest can record, a host name's 253 characters among them", async () => {
+    const s = await seed();
+    const host = `${"a".repeat(63)}.${"b".repeat(63)}.${"c".repeat(63)}.${"d".repeat(61)}`;
+    const started = await runInDurableObject(s.stub, (i: OrgDO) =>
+      i.startExport({ deploymentId: host, requestedBy: s.owner.principalId }),
+    );
+    expect(started.ok).toBe(true);
+    const refused = await runInDurableObject(s.stub, (i: OrgDO) =>
+      i.startExport({ deploymentId: "x".repeat(256), requestedBy: s.owner.principalId }),
+    );
+    expect(refused).toEqual({ ok: false, code: "invalid_request" });
+  });
+
+  it("records an unexpected error's failure without its text", async () => {
+    const s = await seed();
+    const exportId = await start(s.stub, s.owner);
+    at("capture", s.rich.id, async () => {
+      throw new Error("the slice stops here");
+    });
+    await runInDurableObject(s.stub, (i: OrgDO) => i.alarm());
+    await runInDurableObject(s.stub, (_, state) => {
+      state.storage.sql.exec(
+        "UPDATE jobs SET state = 'running', attempts = 8, lease_expires_at = 0 WHERE job_id = ?",
+        exportId,
+      );
+    });
+    at("capture", s.rich.id, async () => {
+      throw new Error(`unreadable org-exports/${s.org.id}/${exportId}/internal`);
+    });
+    const status = await drive(s.stub, exportId);
+    expect(status).toMatchObject({
+      state: "failed",
+      error: "the export stopped on an unexpected error",
+    });
   });
 });
 

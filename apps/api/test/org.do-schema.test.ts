@@ -24,6 +24,7 @@ import orgV13 from "./fixtures/do-schemas/OrgDO/v13.sql?raw";
 import orgV14 from "./fixtures/do-schemas/OrgDO/v14.sql?raw";
 import orgV15 from "./fixtures/do-schemas/OrgDO/v15.sql?raw";
 import orgV16 from "./fixtures/do-schemas/OrgDO/v16.sql?raw";
+import orgV17 from "./fixtures/do-schemas/OrgDO/v17.sql?raw";
 
 const versions: Record<number, string> = {
   0: orgV0,
@@ -39,6 +40,7 @@ const versions: Record<number, string> = {
   14: orgV14,
   15: orgV15,
   16: orgV16,
+  17: orgV17,
 };
 
 describe("OrgDO schema", () => {
@@ -69,6 +71,37 @@ describe("OrgDO schema", () => {
       expect(fromFixture).toBe(fresh);
     });
   }
+
+  it("counts each v16 export's repositories and leaves its existing files without an etag", async () => {
+    const stub = env.ORG.getByName(uniqueId("org"));
+    const migrated = await runInDurableObject(stub, async (_, state) => {
+      await state.storage.deleteAll();
+      const sql = state.storage.sql;
+      applyDoMigrations(state.storage, orgSchema.slice(0, 16));
+      sql.exec(`
+        INSERT INTO exports (export_id, state, phase, deployment_id, created_at, updated_at)
+          VALUES ('a', 'running', 'repos', 'test', 0, 0), ('b', 'published', 'finished', 'test', 0, 0);
+        INSERT INTO export_repos (export_id, repo_id, phase, outcome) VALUES
+          ('a', 'one', 'done', 'kept'), ('a', 'two', 'pending', NULL),
+          ('b', 'one', 'excluded', 'excluded');
+        INSERT INTO export_objects (export_id, object_key, repo_id) VALUES ('b', 'manifest.json', '');
+      `);
+      applyDoMigrations(state.storage, orgSchema);
+      return {
+        counts: sql
+          .exec("SELECT repo_count, kept_count, excluded_count FROM exports ORDER BY export_id")
+          .toArray(),
+        etag: sql.exec("SELECT etag FROM export_objects").one().etag,
+      };
+    });
+    expect(migrated).toEqual({
+      counts: [
+        { repo_count: 2, kept_count: 1, excluded_count: 0 },
+        { repo_count: 1, kept_count: 0, excluded_count: 1 },
+      ],
+      etag: null,
+    });
+  });
 
   it("wakes a fresh object at the latest version", async () => {
     const stub = env.ORG.getByName(uniqueId("org"));

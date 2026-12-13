@@ -4,6 +4,7 @@ import { FYRDEN_RELEASE } from "@fyrden/api-contract";
 import {
   ArchiveEntriesCheck,
   checkBundleRefs,
+  EXPORT_BOUNDS,
   EXPORT_FILE_LINE_KIND,
   EXPORT_FORMAT_MAJOR,
   EXPORT_FORMAT_MINOR,
@@ -25,6 +26,7 @@ import {
   isPrincipalId,
   MAX_EXPORT_PRINCIPALS,
   MAX_EXPORT_REPOS,
+  type OrgRole,
   parseExportLine,
   RepoArchiveValidator,
   validationKeysOf,
@@ -183,11 +185,26 @@ export interface OrgExportHost {
   now(): number;
   /** The organization's id; null for a user's account or one not set up. */
   orgId(): string | null;
+  accountRole(principalId: string): OrgRole | null;
 }
 
 export type StartExportAnswer =
   | { ok: true; exportId: string }
-  | { ok: false; code: "not_an_org" | "invalid_request" };
+  | { ok: false; code: "not_an_org" | "invalid_request" | "org_not_found" | "forbidden" }
+  | { ok: false; code: "export_running"; exportId: string };
+
+/** A start as the account answers it: an export inserted whose alarm could not be armed is `arming_failed`. */
+export type ArmedStartAnswer =
+  | StartExportAnswer
+  | { ok: false; code: "arming_failed"; exportId: string };
+
+/** What a published export recorded of its archive: as its manifest says. */
+export interface ExportSummary {
+  readonly repos: number;
+  readonly totals: ExportManifest["totals"];
+  /** Null for an export published before its eligibility was recorded. */
+  readonly eligibility: ExportManifest["eligibility"] | null;
+}
 
 export interface ExportStatus {
   readonly exportId: string;
@@ -195,6 +212,17 @@ export interface ExportStatus {
   readonly phase: string;
   readonly error: string | null;
   readonly prefix: string | null;
+  readonly requestedBy: string | null;
+  readonly createdAt: number;
+  readonly updatedAt: number;
+  /** Null until published. */
+  readonly summary: ExportSummary | null;
+  readonly counts: {
+    readonly repos: number;
+    readonly kept: number;
+    readonly excluded: number;
+    readonly pending: number;
+  };
   readonly repos: readonly {
     readonly repoId: string;
     readonly phase: string;
@@ -255,8 +283,13 @@ type ExportRow = {
   sweep_cursor: string | null;
   sweep_restarts: number;
   catalog: string | null;
+  summary: string | null;
+  repo_count: number;
+  kept_count: number;
+  excluded_count: number;
   error: string | null;
   created_at: number;
+  updated_at: number;
 };
 
 type RepoRow = {
@@ -349,6 +382,12 @@ function* mapLines<T>(lines: Iterable<string>, of: (line: string) => T): Generat
 
 const parseRef = (line: string) => JSON.parse(line) as PlannedBundle["header"][number];
 
+export type ArchiveObjectAnswer =
+  | { ok: true; key: string; bytes: number; sha256: string; etag: string }
+  | { ok: false; code: "export_not_found" | "export_not_published" | "file_not_found" };
+
+const UNEXPECTED_FAILURE = "the export stopped on an unexpected error";
+
 /** The slice's claim is no longer the job's: nothing more of it is recorded. */
 class ClaimLost extends Error {}
 
@@ -369,13 +408,28 @@ export class OrgExports {
   }
 
   /** Starts an export of the organization's repositories, as deployment `deploymentId` names itself. */
-  start(input: { deploymentId: string; requestedBy: string | null }): StartExportAnswer {
-    if (typeof input.deploymentId !== "string" || input.deploymentId.length > 128)
+  start(input: { deploymentId: string; requestedBy: string }): StartExportAnswer {
+    if (
+      typeof input.deploymentId !== "string" ||
+      input.deploymentId.length > EXPORT_BOUNDS.deploymentId
+    )
       return { ok: false, code: "invalid_request" };
     if (this.host.orgId() === null) return { ok: false, code: "not_an_org" };
     const now = this.host.now();
     const exportId = newUlid(now);
-    this.host.storage.transactionSync(() => {
+    return this.host.storage.transactionSync((): StartExportAnswer => {
+      const role = this.host.accountRole(input.requestedBy);
+      if (role === null) return { ok: false, code: "org_not_found" };
+      if (role !== "owner") return { ok: false, code: "forbidden" };
+      const running = this.#sql
+        .exec<{ export_id: string }>(
+          "SELECT export_id FROM exports WHERE state = 'running' LIMIT 1",
+        )
+        .toArray()[0];
+      if (running) {
+        this.host.jobs.rearm();
+        return { ok: false, code: "export_running", exportId: running.export_id };
+      }
       this.#exec(
         `INSERT INTO exports (export_id, state, phase, deployment_id, requested_by, created_at,
            updated_at) VALUES (?, 'running', 'listing', ?, ?, ?, ?)`,
@@ -386,20 +440,40 @@ export class OrgExports {
         now,
       );
       this.host.jobs.ensure("org_export", exportId, { runAt: now });
+      return { ok: true, exportId };
     });
-    return { ok: true, exportId };
   }
 
-  status(exportId: string): ExportStatus | null {
+  /** Where an export stands; its repositories in id order, a page of them when `page` is given. */
+  status(exportId: string, page?: { offset: number; limit: number }): ExportStatus | null {
     const ex = this.#export(exportId);
     if (!ex) return null;
     const orgId = this.host.orgId();
+    const stored = ex.summary === null ? null : (JSON.parse(ex.summary) as Partial<ExportSummary>);
+    const summary: ExportSummary | null =
+      stored === null
+        ? null
+        : {
+            repos: stored.repos as number,
+            totals: stored.totals as ExportSummary["totals"],
+            eligibility: stored.eligibility ?? null,
+          };
     return {
       exportId,
       state: ex.state,
       phase: ex.phase,
       error: ex.error,
       prefix: ex.state === "published" && orgId ? exportPrefix(orgId, exportId) : null,
+      requestedBy: ex.requested_by,
+      createdAt: ex.created_at,
+      updatedAt: ex.updated_at,
+      summary,
+      counts: {
+        repos: ex.repo_count,
+        kept: ex.kept_count,
+        excluded: ex.excluded_count,
+        pending: ex.repo_count - ex.kept_count - ex.excluded_count,
+      },
       repos: this.#sql
         .exec<{
           repo_id: string;
@@ -408,12 +482,36 @@ export class OrgExports {
           reason: string | null;
         }>(
           `SELECT repo_id, phase, outcome, reason FROM export_repos WHERE export_id = ?
-           ORDER BY repo_id`,
+           ORDER BY repo_id LIMIT ? OFFSET ?`,
           exportId,
+          page && page.offset >= ex.repo_count ? 0 : (page?.limit ?? -1),
+          page?.offset ?? 0,
         )
         .toArray()
         .map((r) => ({ repoId: r.repo_id, phase: r.phase, outcome: r.outcome, reason: r.reason })),
     };
+  }
+
+  /**
+   * The object at archive path `path` of a published export: only a path
+   * its archive names, never another key under its prefix.
+   */
+  archiveObject(exportId: string, path: string): ArchiveObjectAnswer {
+    const ex = this.#export(exportId);
+    const orgId = this.host.orgId();
+    if (!ex || orgId === null) return { ok: false, code: "export_not_found" };
+    if (ex.state !== "published") return { ok: false, code: "export_not_published" };
+    const key = `${exportPrefix(orgId, exportId)}${path}`;
+    const named = this.#sql
+      .exec<{ bytes: number | null; sha256: string | null; etag: string | null }>(
+        "SELECT bytes, sha256, etag FROM export_objects WHERE export_id = ? AND object_key = ?",
+        exportId,
+        key,
+      )
+      .toArray()[0];
+    if (!named || named.bytes === null || named.sha256 === null || named.etag === null)
+      return { ok: false, code: "file_not_found" };
+    return { ok: true, key, bytes: named.bytes, sha256: named.sha256, etag: named.etag };
   }
 
   handler(): JobHandler {
@@ -462,7 +560,8 @@ export class OrgExports {
     return this.#sql
       .exec<ExportRow>(
         `SELECT export_id, state, phase, deployment_id, requested_by, list_after, cutoff_at,
-           verified_after, sweep_cursor, sweep_restarts, catalog, error, created_at
+           verified_after, sweep_cursor, sweep_restarts, catalog, summary, error, created_at,
+           updated_at, repo_count, kept_count, excluded_count
          FROM exports WHERE export_id = ?`,
         exportId,
       )
@@ -482,8 +581,16 @@ export class OrgExports {
         error instanceof ObjectTooLargeError ||
         job.lastAttempt
       ) {
+        const refused =
+          error instanceof ExportRefused ||
+          error instanceof UnreadableObjectError ||
+          error instanceof ObjectTooLargeError;
+        if (!refused)
+          createLogger({ op: "org.export" }).error("an export stopped on an unexpected error", {
+            error,
+          });
         try {
-          this.#fail(job, error instanceof Error ? error.message : String(error));
+          this.#fail(job, refused ? error.message : UNEXPECTED_FAILURE);
         } catch (lost) {
           if (lost instanceof ClaimLost) return { done: false as const, cursor: null };
           throw lost;
@@ -814,7 +921,7 @@ export class OrgExports {
     }
     switch (begun.code) {
       case "invalid_request":
-        throw new ExportRefused(`a begin was refused as invalid: ${attemptId}`);
+        throw new ExportRefused(`repository ${repo.repo_id}: its begin was refused as invalid`);
       case "repo_not_found":
       case "repo_deleted":
         return this.#endAttempt(job, ex, now, fresh, "exclude", "repo_deleted");
@@ -1362,14 +1469,26 @@ export class OrgExports {
 
   #recordedObjects(where: string, ...bindings: unknown[]): RecordedObject[] {
     return this.#sql
-      .exec<{ object_key: string; token: string | null; bytes: number | null; md5: string | null }>(
-        `SELECT object_key, token, bytes, md5 FROM export_objects WHERE ${where}
+      .exec<{
+        object_key: string;
+        token: string | null;
+        bytes: number | null;
+        md5: string | null;
+        etag: string | null;
+      }>(
+        `SELECT object_key, token, bytes, md5, etag FROM export_objects WHERE ${where}
          ORDER BY object_key LIMIT ?`,
         ...bindings,
         ORG_EXPORT_POLICY.verifyBatch,
       )
       .toArray()
-      .map((o) => ({ key: o.object_key, token: o.token ?? "", bytes: o.bytes, md5: o.md5 }));
+      .map((o) => ({
+        key: o.object_key,
+        token: o.token ?? "",
+        bytes: o.bytes,
+        md5: o.md5,
+        etag: o.etag,
+      }));
   }
 
   #object(job: Job, exportId: string, key: string, repoId: string, attempt: string): ObjectWriter {
@@ -1377,7 +1496,7 @@ export class OrgExports {
     this.#exec(
       `INSERT INTO export_objects (export_id, object_key, repo_id, token) VALUES (?, ?, ?, ?)
        ON CONFLICT (export_id, object_key) DO UPDATE SET token = excluded.token,
-         bytes = NULL, sha256 = NULL, md5 = NULL`,
+         bytes = NULL, sha256 = NULL, md5 = NULL, etag = NULL`,
       exportId,
       key,
       repoId,
@@ -1388,11 +1507,12 @@ export class OrgExports {
 
   #written(exportId: string, key: string, writer: ObjectWriter, written: WrittenObject): void {
     this.#exec(
-      `UPDATE export_objects SET bytes = ?, sha256 = ?, md5 = ?
+      `UPDATE export_objects SET bytes = ?, sha256 = ?, md5 = ?, etag = ?
        WHERE export_id = ? AND object_key = ? AND token = ?`,
       written.bytes,
       written.sha256,
       written.md5,
+      written.etag,
       exportId,
       key,
       writer.token,
@@ -1419,7 +1539,7 @@ export class OrgExports {
     for (let rewrites = 0; pending.length > 0; rewrites++) {
       if (rewrites > ORG_EXPORT_POLICY.rewrites)
         throw new ExportRefused(
-          `${pending[0]?.key ?? ""} was overwritten by another put each time it was written`,
+          `${(pending[0]?.key ?? "").slice(exportPrefix(this.#orgId(), ex.export_id).length)} was overwritten by another put each time it was written`,
         );
       const writers = new Map<string, ObjectWriter>();
       this.#recordUnderClaim(job, phase, () => {
@@ -1443,7 +1563,13 @@ export class OrgExports {
           ),
         );
         written.set(file.key, put);
-        recorded.push({ key: file.key, token: writer.token, bytes: put.bytes, md5: put.md5 });
+        recorded.push({
+          key: file.key,
+          token: writer.token,
+          bytes: put.bytes,
+          md5: put.md5,
+          etag: put.etag,
+        });
       }
       this.#recordUnderClaim(job, phase, () => {
         for (const file of pending)
@@ -1954,28 +2080,24 @@ export class OrgExports {
       repos: { ...draft.repos, bytes: reposFile.bytes, sha256: reposFile.sha256 },
     };
     const text = encodeExportManifest(manifest);
-    const manifestKey = this.#key(ex.export_id, exportPaths.manifest);
-    let writer: ObjectWriter | undefined;
-    this.#recordUnderClaim(job, "publishing", () => {
-      writer = this.#object(job, ex.export_id, manifestKey, "", ex.export_id);
-    });
-    await this.#effectUnderClaim(job, "write", null, () =>
-      putHashed(
-        this.host.env.ASSETS,
-        manifestKey,
-        utf8(text),
-        (async function* () {
+    await this.#writeChecked(job, ex, "publishing", null, [
+      {
+        key: this.#key(ex.export_id, exportPaths.manifest),
+        bytes: utf8(text),
+        chunks: async function* () {
           yield encoder.encode(text);
-        })(),
-        this.host.metrics,
-        writer as ObjectWriter,
-      ),
-    );
+        },
+      },
+    ]);
     this.#recordUnderClaim(job, "published", () => {
       this.#exec(
         `UPDATE exports SET state = 'published', phase = 'sweeping', summary = ?, updated_at = ?
          WHERE export_id = ?`,
-        JSON.stringify({ repos: manifest.repos.count, totals: manifest.totals }),
+        JSON.stringify({
+          repos: manifest.repos.count,
+          totals: manifest.totals,
+          eligibility: manifest.eligibility,
+        } satisfies ExportSummary),
         this.host.now(),
         ex.export_id,
       );

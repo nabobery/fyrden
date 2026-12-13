@@ -21,6 +21,7 @@ describe("the expensive rate class", () => {
         "admin.search.rebuild_index",
         "admin.webhooks.reseal",
         "imports.create",
+        "orgs.exports.create",
         "pulls.branch.update",
         "pulls.conflicts.get",
         "pulls.conflicts.resolve",
