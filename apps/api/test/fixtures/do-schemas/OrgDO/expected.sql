@@ -9,6 +9,9 @@ CREATE INDEX export_actors_repo ON export_actors (export_id, repo_id);
 CREATE INDEX export_assets_pending ON export_assets (export_id, repo_id, asset_id)
         WHERE sha256 IS NULL;
 CREATE INDEX export_objects_repo ON export_objects (export_id, repo_id);
+CREATE UNIQUE INDEX export_repos_cut_name ON export_repos
+        (export_id, json_extract(state, '$.captured.repo.name') COLLATE NOCASE)
+        WHERE phase = 'cut';
 CREATE INDEX export_repos_due ON export_repos (export_id, run_after, repo_id)
         WHERE phase NOT IN ('done', 'excluded');
 CREATE INDEX export_repos_phase ON export_repos (export_id, phase, repo_id);

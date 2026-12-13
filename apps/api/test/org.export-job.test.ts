@@ -16,6 +16,8 @@ import {
   type ExportManifest,
   type ExportRepoEntry,
   exportPaths,
+  MAX_EXPORT_PRINCIPALS,
+  MAX_EXPORT_REPOS,
   PrincipalCatalog,
   parseExportLine,
   parseExportManifest,
@@ -26,6 +28,7 @@ import {
   isValidRefname,
   oidFromHex,
   oidToHex,
+  PACK_HEADER_BYTES,
   parsePack,
   readBundle,
 } from "@fyrden/git-core";
@@ -632,6 +635,53 @@ describe("an organization's export", () => {
     expect(await keysUnder(`${status.prefix}repos/${s.rich.id}/`)).toEqual([]);
   });
 
+  it.each([
+    ["kept", 1],
+    ["kept", 2],
+    ["deleted", 1],
+  ] as const)(
+    "checks reused names at cutoff when the earlier capture is %s (batch size %i)",
+    async (earlier, batchSize) => {
+      const s = await seed();
+      const [first, second] = [s.rich, s.plain].sort((a, b) => (a.id < b.id ? -1 : 1)) as [
+        Repo,
+        Repo,
+      ];
+      const renamed = uniqueId("renamed");
+      const reused = batchSize === 1 ? first.name.toUpperCase() : first.name;
+      const exportId = await start(s.stub, s.owner);
+      let assembled = false;
+      at("begin", second.id, async () => {
+        await call(s.owner, "PATCH", first.path, { name: renamed });
+        await call(s.owner, "PATCH", second.path, { name: reused });
+        if (earlier === "deleted") await deleteRepo(s, { ...first, name: renamed });
+        orgExportHooks.beforeEffect = async (effect, repo) => {
+          if (effect === "write" && repo !== null) assembled = true;
+        };
+      });
+      const status = await withPolicy("lookupBatch", batchSize, () => drive(s.stub, exportId));
+      expect(await cutoffRows(exportId)).toBe(0);
+      if (earlier === "deleted") {
+        expect(status.state).toBe("published");
+        const { entries } = await readArchive(status.prefix as string);
+        expect(entries.map((e) => [e.sourceRepoId, e.repo.name])).toEqual([[second.id, reused]]);
+        return;
+      }
+      expect(status.state).toBe("failed");
+      expect(assembled).toBe(false);
+      expect(status.error).toContain("start a new export");
+      expect(await keysUnder(`org-exports/${s.org.id}/${exportId}/`)).toEqual([]);
+      delete orgExportHooks.beforeEffect;
+      const restarted = await drive(s.stub, await start(s.stub, s.owner));
+      expect(restarted.state).toBe("published");
+      const { entries } = await readArchive(restarted.prefix as string);
+      expect(entries.map((e) => [e.sourceRepoId, e.repo.name])).toEqual([
+        [first.id, renamed],
+        [second.id, reused],
+      ]);
+    },
+  );
+
   it("publishes a repository deleted after its cutoff and leaves out one deleted before", async () => {
     const s = await seed();
     const [first, second] = [s.rich, s.plain].sort((a, b) => (a.id < b.id ? -1 : 1)) as [
@@ -849,22 +899,30 @@ describe("an organization's export", () => {
         });
       });
     });
-    // Every delete of the archive's keys lands only once the export is over.
+    const stray = `${prefix}stray`;
+    await env.ASSETS.put(stray, "unrecorded");
     const remove = env.ASSETS.delete.bind(env.ASSETS);
     const held: (string | string[])[] = [];
-    const deletes = vi.spyOn(env.ASSETS, "delete").mockImplementation(async (keys) => {
-      const under = [keys].flat().some((k) => k.startsWith(prefix));
-      if (under) held.push(keys);
-      else await remove(keys);
+    const states: (string | undefined)[] = [];
+    await runInDurableObject(s.stub, async (i: OrgDO) => {
+      const deletes = vi.spyOn(env.ASSETS, "delete").mockImplementation(async (keys) => {
+        if ([keys].flat().some((k) => k.startsWith(prefix))) {
+          states.push(i.exportStatus(exportId)?.state);
+          held.push(keys);
+        } else await remove(keys);
+      });
+      try {
+        await driveIn(i, exportId);
+      } finally {
+        deletes.mockRestore();
+      }
     });
-    let status: ExportStatus;
-    try {
-      status = await drive(s.stub, exportId);
-    } finally {
-      deletes.mockRestore();
-    }
+    const status = await statusOf(s.stub, exportId);
+    expect(held.flat()).toContain(stray);
+    expect(new Set(states)).toEqual(new Set(["published"]));
     expect(status.repos.find((r) => r.repoId === s.rich.id)?.reason).toBe("assets_lapsed");
     for (const keys of held) await remove(keys);
+    expect(await env.ASSETS.head(stray)).toBeNull();
     expect(status.state).toBe("published");
     await readArchive(status.prefix as string);
   });
@@ -1210,6 +1268,154 @@ describe("an organization's export", () => {
     ]);
     expect(jobs[0]?.last_error).not.toContain("cleanup continues");
   });
+
+  it("retries cleanup on its own schedule after an ordinary refusal", async () => {
+    const s = await seed();
+    const exportId = await start(s.stub, s.owner);
+    const attempts: number[] = [];
+    at("copy", s.rich.id, async () => {
+      orgExportHooks.beforeEffect = async (effect) => {
+        if (effect !== "purge") return;
+        attempts.push(Date.now());
+        if (attempts.length < 4) throw new Error("listing unavailable");
+      };
+      throw new ObjectTooLargeError("copy refused");
+    });
+    const status = await drive(s.stub, exportId);
+    expect(status).toMatchObject({ state: "failed", phase: "finished", error: "copy refused" });
+    expect(attempts.slice(1, 4).map((t, n) => t - (attempts[n] as number))).toEqual(
+      Array(3).fill(ORG_EXPORT_POLICY.retryMs),
+    );
+    expect(await keysUnder(`org-exports/${s.org.id}/${exportId}/`)).toEqual([]);
+  });
+
+  it("releases a planned lease when the job loses its claim before saving it", async () => {
+    const s = await seed();
+    const exportId = await start(s.stub, s.owner);
+    let lost = false;
+    await runInDurableObject(s.stub, async (i: OrgDO) => {
+      const checkpoint = i.jobs.checkpoint.bind(i.jobs);
+      at("plan", s.plain.id, async () => {
+        vi.spyOn(i.jobs, "checkpoint").mockImplementationOnce((job, cursor) => {
+          lost = decoder.decode(cursor) === "repo:sealing";
+          i.jobs.restart("org_export", exportId);
+          return checkpoint(job, cursor);
+        });
+      });
+      try {
+        await driveIn(i, exportId);
+      } finally {
+        vi.mocked(i.jobs.checkpoint).mockRestore?.();
+      }
+    });
+    expect(lost).toBe(true);
+    expect((await statusOf(s.stub, exportId)).state).toBe("published");
+    const leases = await runInDurableObject(s.plain.stub, (_, state) =>
+      state.storage.sql
+        .exec(
+          "SELECT lease_id FROM leases WHERE holder = ?",
+          `fetch:export:${exportId}.${s.plain.id}.1`,
+        )
+        .toArray(),
+    );
+    expect(leases).toEqual([]);
+  });
+
+  it.each(["empty", "stored"])(
+    "refuses the %s bundle if its fence ends during planning",
+    async (kind) => {
+      const s = await seed();
+      const repo = kind === "empty" ? await orgRepo(s.owner, s.org.login) : s.plain;
+      const exportId = uniqueId("plan");
+      const fenceMs = 60_000;
+      const held = await beginRepoExport(env, repo.id, {
+        ownerId: s.org.id,
+        exportId,
+        fenceMs,
+        assetHoldMs: 120_000,
+      });
+      expect(held.ok).toBe(true);
+      const result = await runInDurableObject(repo.stub, async (i: RepoDO, state) => {
+        const bucket = i.git.bucket;
+        const get = bucket.get.bind(bucket);
+        const expire = () => vi.setSystemTime(Date.now() + fenceMs + 1);
+        const pause =
+          kind === "empty"
+            ? vi.spyOn(i.git.commitGraph, "read").mockImplementationOnce(async () => {
+                expire();
+                return [];
+              })
+            : vi.spyOn(bucket, "get").mockImplementation((async (
+                key: string,
+                options?: R2GetOptions,
+              ) => {
+                const object = await get(key, options);
+                const range = options?.range;
+                if (range && "length" in range && range.length === PACK_HEADER_BYTES) expire();
+                return object;
+              }) as typeof bucket.get);
+        try {
+          const answer = await i.planExportBundle({
+            exportId,
+            mustHave: [],
+            historical: [],
+            currentHeads: [],
+          });
+          const leases = state.storage.sql
+            .exec("SELECT lease_id FROM leases WHERE holder = ?", `fetch:export:${exportId}`)
+            .toArray();
+          return { answer, leases, hold: i.exportHolds.get(exportId)?.state };
+        } finally {
+          pause.mockRestore();
+        }
+      });
+      expect(result).toEqual({
+        answer: { ok: false, code: "not_fenced" },
+        leases: [],
+        hold: "lapsed",
+      });
+    },
+  );
+
+  it.each([
+    ["repos", MAX_EXPORT_REPOS],
+    ["principals", MAX_EXPORT_PRINCIPALS],
+  ] as const)(
+    "refuses an oversized %s catalog before writing either catalog",
+    async (file, limit) => {
+      const s = await seed();
+      const exportId = await start(s.stub, s.owner);
+      const writes = await runInDurableObject(s.stub, async (i: OrgDO, state) => {
+        const sql = state.storage.sql;
+        const exec = sql.exec.bind(sql);
+        const staged = vi.spyOn(sql, "exec").mockImplementation(((
+          query: string,
+          ...args: unknown[]
+        ) => {
+          if (query.startsWith("SELECT sum(lines)") && args[1] === "" && args[2] === file)
+            exec(
+              "UPDATE export_chunks SET lines = ? WHERE export_id = ? AND repo_id = '' AND file = ?",
+              limit + 1,
+              exportId,
+              file,
+            );
+          return exec(query, ...args);
+        }) as SqlStorage["exec"]);
+        const put = vi.spyOn(env.ASSETS, "put");
+        try {
+          await driveIn(i, exportId);
+          return put.mock.calls.map(([key]) => key);
+        } finally {
+          put.mockRestore();
+          staged.mockRestore();
+        }
+      });
+      const status = await statusOf(s.stub, exportId);
+      expect(status.state).toBe("failed");
+      expect(writes.some((key) => /\/(repos|principals)\.jsonl$/.test(key))).toBe(false);
+      expect(status.error).toContain(`${file}.jsonl exceeds the limit of ${limit}`);
+    },
+  );
 
   it("keeps an exhausted export's cleanup going through more failures than a job's attempts", async () => {
     const s = await seed();

@@ -312,10 +312,10 @@ page of up to 1,000 keys) and every key its archive does not name, or
 every key of an export that failed, is deleted; R2 deletes are free (verified:
 [R2 pricing](https://developers.cloudflare.com/r2/pricing/), read
 2026-12-12), so they are not counted as `r2.class_a`, only against the
-invocation's `internal` budget. Each
-step runs as an `org_export` job of the account's `OrgDO`, so its alarm's
-`invocation` points (`op` `alarm`, `class` `OrgDO`) and the `jobs.*`
-metrics cover it.
+invocation's `internal` budget. The account's `OrgDO` runs the export as
+`org_export` and cleanup after publication or failure as `org_export_cleanup`.
+Include both kinds in `jobs.*` queries. The alarm's `invocation` points
+use `op` `alarm` and `class` `OrgDO`.
 
 CI artifacts are in the `fyrden-ci` bucket too. Their `r2.class_a` `op`
 values are `artifact_create` (a multipart upload begun), `artifact_part` (a

@@ -271,6 +271,9 @@ CREATE TABLE export_repos (
         reason TEXT,
         PRIMARY KEY (export_id, repo_id)
       ) STRICT;
+CREATE UNIQUE INDEX export_repos_cut_name ON export_repos
+        (export_id, json_extract(state, '$.captured.repo.name') COLLATE NOCASE)
+        WHERE phase = 'cut';
 CREATE INDEX export_repos_due ON export_repos (export_id, run_after, repo_id)
         WHERE phase NOT IN ('done', 'excluded');
 CREATE INDEX export_repos_phase ON export_repos (export_id, phase, repo_id);

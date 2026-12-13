@@ -23,6 +23,8 @@ import {
   externalAuthorSource,
   type ImportLimits,
   isPrincipalId,
+  MAX_EXPORT_PRINCIPALS,
+  MAX_EXPORT_REPOS,
   parseExportLine,
   RepoArchiveValidator,
   validationKeysOf,
@@ -429,7 +431,7 @@ export class OrgExports {
   /**
    * The `org_export_cleanup` job, a batch a slice: a published export's
    * deletion of what its archive does not name, or a failed export's
-   * cleanup after its own job was exhausted.
+   * cleanup after a refusal or exhausted retries.
    */
   cleanupHandler(): JobHandler {
     return {
@@ -591,13 +593,10 @@ export class OrgExports {
       case "publishing":
         await this.#publish(job, ex);
         return { done: true as const };
+      case "failing":
       case "sweeping":
         this.host.jobs.ensure("org_export_cleanup", cleanupJobId(ex.export_id));
         return { done: true as const };
-      case "failing":
-        return (await this.#cleanUpBatch(ex.export_id, job)) === "done"
-          ? { done: true as const }
-          : progress;
       case "finished":
         return { done: true as const };
     }
@@ -1110,7 +1109,32 @@ export class OrgExports {
         case "bundle_refused":
           throw new ExportRefused(`repository ${repo.repo_id}: ${answer.message}`);
       }
-    const b = answer.bundle;
+    try {
+      this.#savePlan(job, ex, repo, state, answer.bundle, actors);
+    } catch (error) {
+      // Only this plan owns the fresh lease. No successor can see it after rollback.
+      const leaseId = answer.bundle.pack?.leaseId;
+      if (leaseId) {
+        try {
+          await this.#repoObject(repo.repo_id, "releaseFetchLease").releaseFetchLease(leaseId);
+        } catch (releaseError) {
+          createLogger({ op: "org.export" }).warn("could not release an unsaved bundle's lease", {
+            error: releaseError,
+          });
+        }
+      }
+      throw error;
+    }
+  }
+
+  #savePlan(
+    job: Job,
+    ex: ExportRow,
+    repo: RepoRow,
+    state: RepoState,
+    b: PlannedBundle,
+    actors: ReadonlySet<string>,
+  ): void {
     const bundle: StoredBundle = {
       state: b.state,
       head: b.head,
@@ -1556,11 +1580,15 @@ export class OrgExports {
     this.#recordUnderClaim(job, "cutoff", () => {
       for (const id of batch) {
         if (decided.get(id) === true) {
-          this.#exec(
-            "UPDATE export_repos SET phase = 'cut' WHERE export_id = ? AND repo_id = ?",
+          const kept = this.#exec(
+            "UPDATE OR IGNORE export_repos SET phase = 'cut' WHERE export_id = ? AND repo_id = ? RETURNING repo_id",
             ex.export_id,
             id,
-          );
+          ).toArray();
+          if (kept.length === 0)
+            throw new ExportRefused(
+              `repository ${id} shares a captured name with another repository. Let renames finish and start a new export`,
+            );
           continue;
         }
         this.#exec(
@@ -1861,6 +1889,12 @@ export class OrgExports {
     if (!judged.ok) throw new ExportRefused("the rows the archive writes pass the safe range");
     const principals = this.#staged(ex.export_id, "", "principals");
     const repos = this.#staged(ex.export_id, "", "repos");
+    if (repos.count > MAX_EXPORT_REPOS)
+      throw new ExportRefused(`repos.jsonl exceeds the limit of ${MAX_EXPORT_REPOS} repositories`);
+    if (principals.count > MAX_EXPORT_PRINCIPALS)
+      throw new ExportRefused(
+        `principals.jsonl exceeds the limit of ${MAX_EXPORT_PRINCIPALS} principals`,
+      );
     const handle = await this.host.env.DIRECTORY.withSession("first-primary")
       .prepare("SELECT handle FROM principals WHERE id = ?")
       .bind(orgId)

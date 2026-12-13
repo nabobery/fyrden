@@ -20,12 +20,11 @@ import { assetKey } from "./release-assets.js";
  * What an organization export reads of a repository while its fence holds
  * the repository still: the bundle its refs and its entities' objects
  * make, and the objects of its release assets. The bundle's pack is
- * planned as a full clone of every ref and every object the entities
- * name, so it is self-contained: a verbatim copy of the live packs when
- * every one holds only this repository's objects, otherwise a pack
- * regenerated from what the refs reach (never the fork network's other
- * objects). The pack's stored objects stay read-leased for the exporter,
- * which copies them after the seal.
+ * self-contained. It preserves stored refs except derived pull refs and
+ * adds synthetic refs for required and still present historical objects.
+ * The planner can copy live packs that hold only this repository's
+ * objects or regenerate a pack from what the refs reach. The exporter
+ * keeps a read lease on stored objects until it copies them after the seal.
  */
 
 /** Proposed. Tests may replace it. */
@@ -119,6 +118,8 @@ export async function planExportBundle(
   const { git } = deps;
   if (!deps.fenced(request.exportId)) return { ok: false, code: "not_fenced" };
   const before = git.refStore.state().version;
+  const stillFenced = () =>
+    git.refStore.state().version === before && deps.fenced(request.exportId);
   const reader = await openLiveReader(
     { git, memoryBlocks: deps.memoryBlocks },
     { deltaBaseCacheBytes: DELTA_CACHE_BYTES, maxCacheCalls: CACHE_CALLS },
@@ -153,8 +154,10 @@ export async function planExportBundle(
     header: planned.header,
     missing: planned.missing,
   };
-  if (planned.state === "empty")
+  if (planned.state === "empty") {
+    if (!stillFenced()) return { ok: false, code: "not_fenced" };
     return { ok: true, bundle: { ...summary, headerBytes: new Uint8Array(), pack: null } };
+  }
 
   const wants = [...new Set(planned.header.map((r) => r.oid))].map(oidFromHex);
   const roots = new Set(deps.releaseRoots().map(oidToHex));
@@ -175,12 +178,13 @@ export async function planExportBundle(
       ? { ok: false, code: "bundle_too_large", ...reply.tooLarge }
       : { ok: false, code: "bundle_refused", message: reply.message };
   const leaseId = reply.lease?.leaseId ?? null;
-  if (git.refStore.state().version !== before || !deps.fenced(request.exportId)) {
-    if (leaseId !== null) git.leases.release(leaseId);
-    return { ok: false, code: "not_fenced" };
-  }
   try {
     const parts = packParts(reply);
+    const count = await objectCount(git, parts);
+    if (!stillFenced()) {
+      if (leaseId !== null) git.leases.release(leaseId);
+      return { ok: false, code: "not_fenced" };
+    }
     const length = parts.reduce((n, p) => n + p.length, 0);
     return {
       ok: true,
@@ -191,7 +195,7 @@ export async function planExportBundle(
           prerequisites: [],
           references: planned.header.map((r) => ({ name: r.name, oid: oidFromHex(r.oid) })),
         }),
-        pack: { parts, length, objectCount: await objectCount(git, parts), leaseId },
+        pack: { parts, length, objectCount: count, leaseId },
       },
     };
   } catch (error) {
