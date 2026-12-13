@@ -314,8 +314,10 @@ every key of an export that failed, is deleted; R2 deletes are free (verified:
 2026-12-12), so they are not counted as `r2.class_a`, only against the
 invocation's `internal` budget. The account's `OrgDO` runs the export as
 `org_export` and cleanup after publication or failure as `org_export_cleanup`.
-Include both kinds in `jobs.*` queries. The alarm's `invocation` points
-use `op` `alarm` and `class` `OrgDO`.
+For `jobs.exhausted`, filter by `class = OrgDO` and include both values of
+`kind`. Query `jobs.claim_unsynced` separately by `class = OrgDO`. It has
+no `kind` and covers all account jobs. The alarm's `invocation` points use
+`op` `alarm` and `class` `OrgDO`.
 
 CI artifacts are in the `fyrden-ci` bucket too. Their `r2.class_a` `op`
 values are `artifact_create` (a multipart upload begun), `artifact_part` (a
