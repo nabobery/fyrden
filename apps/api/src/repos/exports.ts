@@ -39,6 +39,7 @@ export interface DirectorySettings {
 export type BeginRepoExportAnswer =
   | { ok: true; hold: ExportHold; directory: DirectorySettings }
   | Exclude<BeginExportAnswer, { ok: true }>
+  | { ok: false; code: "repo_not_ready"; retryAt: number }
   | { ok: false; code: "repo_not_found" };
 
 /** Hooks into begins, renewals and seals at their pause points. For tests. */
@@ -103,7 +104,7 @@ export async function beginRepoExport(
     active: number;
     transferring: number;
     owned: number;
-    updating: number;
+    updating_until: number | null;
     export_id: string | null;
     export_token: string;
     export_fenced_until: number;
@@ -117,7 +118,8 @@ export async function beginRepoExport(
       .prepare(
         `SELECT state = 'active' AS active, NOT ${NOT_TRANSFERRING} AS transferring,
            owner_id = ?2 AS owned, export_id, export_fenced_until,
-           EXISTS (SELECT 1 FROM repo_settings_writes WHERE repo_id = ?1 AND expires_at > ?3) AS updating
+           (SELECT max(expires_at) FROM repo_settings_writes
+            WHERE repo_id = ?1 AND expires_at > ?3) AS updating_until
          FROM repos WHERE id = ?1`,
       )
       .bind(repoId, input.ownerId, now),
@@ -144,7 +146,8 @@ export async function beginRepoExport(
     if (!found?.active) return { ok: false, code: "repo_not_found" };
     if (found.transferring) return { ok: false, code: "repo_transferring" };
     if (!found.owned) return { ok: false, code: "repo_moved" };
-    if (found.updating) return { ok: false, code: "repo_not_ready" };
+    if (found.updating_until !== null)
+      return { ok: false, code: "repo_not_ready", retryAt: found.updating_until };
     return {
       ok: false,
       code: "export_conflict",

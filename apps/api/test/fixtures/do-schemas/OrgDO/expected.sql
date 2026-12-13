@@ -5,8 +5,10 @@ CREATE INDEX collaborators_handle ON collaborators (repo_id, handle COLLATE NOCA
 CREATE INDEX collaborators_principal ON collaborators (principal_id);
 CREATE UNIQUE INDEX default_labels_name ON default_labels (name COLLATE NOCASE);
 CREATE INDEX event_payloads_sent ON event_payloads (sent_at) WHERE sent_at IS NOT NULL;
+CREATE INDEX export_actors_repo ON export_actors (export_id, repo_id);
 CREATE INDEX export_assets_pending ON export_assets (export_id, repo_id, asset_id)
         WHERE sha256 IS NULL;
+CREATE INDEX export_objects_repo ON export_objects (export_id, repo_id);
 CREATE INDEX export_repos_due ON export_repos (export_id, run_after, repo_id)
         WHERE phase NOT IN ('done', 'excluded');
 CREATE INDEX export_repos_phase ON export_repos (export_id, phase, repo_id);
@@ -161,6 +163,7 @@ CREATE TABLE export_repos (
         repo_id TEXT NOT NULL,
         phase TEXT NOT NULL,
         attempt INTEGER NOT NULL DEFAULT 0,
+        settings_waits INTEGER NOT NULL DEFAULT 0,
         attempt_id TEXT,
         run_after INTEGER NOT NULL DEFAULT 0,
         state TEXT,

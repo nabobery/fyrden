@@ -473,6 +473,7 @@ export const orgSchema: readonly DoMigration[] = [
         repo_id TEXT NOT NULL,
         phase TEXT NOT NULL,
         attempt INTEGER NOT NULL DEFAULT 0,
+        settings_waits INTEGER NOT NULL DEFAULT 0,
         attempt_id TEXT,
         run_after INTEGER NOT NULL DEFAULT 0,
         state TEXT,
@@ -512,6 +513,7 @@ export const orgSchema: readonly DoMigration[] = [
         repo_id TEXT NOT NULL,
         PRIMARY KEY (export_id, actor_id, repo_id)
       ) STRICT;
+      CREATE INDEX export_actors_repo ON export_actors (export_id, repo_id);
       CREATE TABLE export_objects (
         export_id TEXT NOT NULL,
         object_key TEXT NOT NULL,
@@ -522,6 +524,7 @@ export const orgSchema: readonly DoMigration[] = [
         md5 TEXT,
         PRIMARY KEY (export_id, object_key)
       ) STRICT;
+      CREATE INDEX export_objects_repo ON export_objects (export_id, repo_id);
     `,
   },
 ];

@@ -277,7 +277,6 @@ async function regenerate(
 
   const { objects, held } = await selectAll(context, await wanted(), common, shallow);
   if (context.regenerationPeakBytes !== undefined) {
-    // Which objects go out as REF_DELTAs is known only once copies are chosen: count each one.
     const needed = packBuilderPeakBytes(objects.size, objects.size) + fetchPlanMemoryBytes(limits);
     if (needed > context.regenerationPeakBytes)
       throw new RegenerationTooLargeError(needed, context.regenerationPeakBytes);

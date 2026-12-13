@@ -42,6 +42,7 @@ import {
   EXPORT_PUT_LIMITS,
   holdsRecorded,
   ObjectTooLargeError,
+  openStoredObject,
   putHashed,
 } from "../src/do/org/export-objects.js";
 import type { RepoDO } from "../src/do/RepoDO.js";
@@ -1615,14 +1616,44 @@ describe("an organization's export", () => {
         .bind(s.plain.id, Date.now() + 60_000, uniqueId("write"))
         .run();
     });
-    const status = await drive(s.stub, exportId);
+    const status = await withPolicy("maxRepoAttempts", 1, () => drive(s.stub, exportId));
     expect(status.state).toBe("published");
+    const counts = await runInDurableObject(s.stub, (_, state) =>
+      state.storage.sql
+        .exec(
+          "SELECT attempt, settings_waits FROM export_repos WHERE export_id = ? AND repo_id = ?",
+          exportId,
+          s.plain.id,
+        )
+        .one(),
+    );
+    expect(counts).toEqual({ attempt: 1, settings_waits: 1 });
     expect(status.repos.find((r) => r.repoId === s.plain.id)).toMatchObject({
       outcome: "kept",
       reason: "repo_not_ready",
     });
     const { entries } = await readArchive(status.prefix as string);
     expect(entries.map((e) => e.sourceRepoId)).toContain(s.plain.id);
+  });
+
+  it("bounds the wait for a repository with a new settings registration at every begin", async () => {
+    const s = await seed();
+    const exportId = await start(s.stub, s.owner);
+    let begins = 0;
+    orgExportHooks.beforeEffect = async (effect, repo) => {
+      if (effect !== "begin" || repo !== s.plain.id) return;
+      begins++;
+      await env.DIRECTORY.prepare(
+        "INSERT INTO repo_settings_writes (repo_id, expires_at, token) VALUES (?, ?, ?)",
+      )
+        .bind(repo, Date.now() + 60_000, uniqueId("write"))
+        .run();
+    };
+    const status = await drive(s.stub, exportId);
+    expect(status.state).toBe("failed");
+    expect(status.error).toContain("settings");
+    expect(begins).toBe(ORG_EXPORT_POLICY.maxSettingsWaits + 1);
+    expect(await marker(s.plain.id)).toEqual({ export_id: null });
   });
 
   it("leaves a stopped begin's marker for the next claim to cancel before retrying", async () => {
@@ -1722,6 +1753,40 @@ describe("an organization's export", () => {
     const status = await withPolicy("verifyBatch", 3, () => drive(s.stub, exportId));
     expect(status.state).toBe("published");
     await readArchive(status.prefix as string);
+  });
+
+  it("drops one repository's staging rows without scanning other repositories", async () => {
+    const stub = env.ORG.getByName(uniqueId("org"));
+    const reads = await runInDurableObject(stub, (_, state) => {
+      const sql = state.storage.sql;
+      const id = uniqueId("export");
+      for (let n = 0; n < 200; n++) {
+        sql.exec(
+          "INSERT INTO export_objects (export_id, object_key, repo_id) VALUES (?, ?, ?)",
+          id,
+          `key${n}`,
+          `repo${n}`,
+        );
+        sql.exec(
+          "INSERT INTO export_actors (export_id, actor_id, repo_id) VALUES (?, ?, ?)",
+          id,
+          `actor${n}`,
+          `repo${n}`,
+        );
+      }
+      return ["export_objects", "export_actors"].map((table) => {
+        const cursor = sql.exec(
+          `DELETE FROM ${table} WHERE export_id = ? AND repo_id = ? RETURNING 1`,
+          id,
+          "repo7",
+        );
+        return { removed: cursor.toArray().length, read: cursor.rowsRead };
+      });
+    });
+    for (const { removed, read } of reads) {
+      expect(removed).toBe(1);
+      expect(read).toBeLessThanOrEqual(5);
+    }
   });
 
   it("reads a bounded number of object rows for each page of its checks", async () => {
@@ -2054,6 +2119,22 @@ describe("an organization's export", () => {
 
 describe("an export object's check", () => {
   const metrics = { count() {} };
+  it("refuses an oversized asset before opening its body", async () => {
+    const get = vi.spyOn(env.ASSETS, "get");
+    try {
+      await expect(
+        openStoredObject(
+          env.ASSETS,
+          uniqueId("key"),
+          EXPORT_PUT_LIMITS.singlePartBytes + 1,
+          metrics,
+        ),
+      ).rejects.toThrow(ObjectTooLargeError);
+      expect(get).not.toHaveBeenCalled();
+    } finally {
+      get.mockRestore();
+    }
+  });
   const written = async (bytes: string) => {
     const key = `probe/${uniqueId("check")}`;
     const writer = { attempt: "attempt", token: uniqueId("token") };

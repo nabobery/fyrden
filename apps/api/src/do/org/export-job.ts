@@ -86,6 +86,7 @@ export const ORG_EXPORT_POLICY = {
   pagesPerSlice: 10,
   /** Attempts at one repository before the export fails. */
   maxRepoAttempts: 5,
+  maxSettingsWaits: 5,
   /** Wait before a repository's next attempt. */
   retryMs: 30_000,
   /** Repositories listed per directory read. */
@@ -113,10 +114,6 @@ export const ORG_EXPORT_POLICY = {
   rewrites: 2,
 };
 
-/**
- * The repositories' entries cataloged so far: the last repository staged,
- * the eligibility counted over them and the manifest's totals they sum to.
- */
 interface RepoCatalog {
   readonly after: string;
   readonly tally: ExportEligibilityTally | null;
@@ -264,6 +261,7 @@ type RepoRow = {
   repo_id: string;
   phase: RepoPhase;
   attempt: number;
+  settings_waits: number;
   attempt_id: string | null;
   run_after: number;
   state: string | null;
@@ -637,7 +635,7 @@ export class OrgExports {
     const now = this.host.now();
     const repo = this.#sql
       .exec<RepoRow>(
-        `SELECT repo_id, phase, attempt, attempt_id, run_after, state FROM export_repos
+        `SELECT repo_id, phase, attempt, settings_waits, attempt_id, run_after, state FROM export_repos
          WHERE export_id = ? AND phase NOT IN ('done', 'excluded') ORDER BY run_after, repo_id
          LIMIT 1`,
         ex.export_id,
@@ -769,7 +767,7 @@ export class OrgExports {
     if (repo.attempt >= ORG_EXPORT_POLICY.maxRepoAttempts)
       throw new ExportRefused(`repository ${repo.repo_id} could not be exported`);
     const attempt = repo.attempt + 1;
-    const attemptId = `${ex.export_id}.${repo.repo_id}.${attempt}`;
+    const attemptId = `${ex.export_id}.${repo.repo_id}.${attempt + repo.settings_waits}`;
     const fresh: RepoState = { kind: 0, after: null, subjectLinks: 0 };
     this.#recordUnderClaim(job, "repo:beginning", () =>
       this.#exec(
@@ -798,6 +796,23 @@ export class OrgExports {
     );
     const now = { ...repo, phase: "beginning" as const, attempt, attempt_id: attemptId };
     if (begun.ok) return this.#saveRepo(job, ex, now, "capturing", fresh);
+    if (begun.code === "repo_not_ready" && "retryAt" in begun) {
+      if (repo.settings_waits >= ORG_EXPORT_POLICY.maxSettingsWaits)
+        throw new ExportRefused(`repository ${repo.repo_id} is still updating its settings`);
+      this.#recordUnderClaim(job, "repo:pending", () =>
+        this.#exec(
+          `UPDATE export_repos SET phase = 'pending', attempt = ?, attempt_id = NULL,
+             settings_waits = settings_waits + 1, state = NULL, reason = ?, run_after = ?
+           WHERE export_id = ? AND repo_id = ?`,
+          repo.attempt,
+          begun.code,
+          Math.max(begun.retryAt, this.host.now() + ORG_EXPORT_POLICY.retryMs),
+          ex.export_id,
+          repo.repo_id,
+        ),
+      );
+      return;
+    }
     switch (begun.code) {
       case "invalid_request":
         throw new ExportRefused(`a begin was refused as invalid: ${attemptId}`);
@@ -1139,7 +1154,6 @@ export class OrgExports {
   }
 
   async #seal(job: Job, ex: ExportRow, repo: RepoRow, state: RepoState): Promise<void> {
-    // The plan's missing objects are staged now: the ceiling is applied again with them.
     this.#refuseUnvalidatable(
       repo.repo_id,
       this.#draftEntry(ex.export_id, repo.repo_id, state, state.bundle ?? null),
@@ -1640,7 +1654,7 @@ export class OrgExports {
     if (repoId === undefined) return this.#setPhase(job, "verifying");
     const row = this.#sql
       .exec<RepoRow>(
-        `SELECT repo_id, phase, attempt, attempt_id, run_after, state FROM export_repos
+        `SELECT repo_id, phase, attempt, settings_waits, attempt_id, run_after, state FROM export_repos
          WHERE export_id = ? AND repo_id = ?`,
         ex.export_id,
         repoId,
@@ -1985,8 +1999,6 @@ export class OrgExports {
       listed = await this.#effectUnderClaim(job, "purge", null, page);
     } catch (error) {
       if (ex.sweep_cursor === null || error instanceof ClaimLost) throw error;
-      // The cursor is taken as refused only when it fails again while R2 answers the prefix
-      // without it; when R2 does not, the job's back-off tries the same cursor later.
       await listObjects(this.host.env.ASSETS, prefix, null, 1, this.host.metrics);
       try {
         listed = await page();
@@ -2043,7 +2055,7 @@ export class OrgExports {
   async #cleanUpBatch(exportId: string, job: Job): Promise<"done" | "more"> {
     const holding = this.#sql
       .exec<RepoRow>(
-        `SELECT repo_id, phase, attempt, attempt_id, run_after, state FROM export_repos
+        `SELECT repo_id, phase, attempt, settings_waits, attempt_id, run_after, state FROM export_repos
          WHERE export_id = ? AND attempt_id IS NOT NULL
            AND phase IN (${HOLDING.map(() => "?").join(", ")}) LIMIT ?`,
         exportId,
