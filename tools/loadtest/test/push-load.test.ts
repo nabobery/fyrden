@@ -28,6 +28,9 @@ const secondEncoded = Buffer.from(`x-access-token:${secondToken}`).toString("bas
 describe("gitCredentialEnv", () => {
   const inherited = {
     PATH: "/usr/bin",
+    FYRDEN_LOADTEST_TOKEN: token,
+    FYRDEN_LOADTEST_TOKENS: secondToken,
+    FYRDEN_LOADTEST_ADMIN_TOKEN: "fyd_synthetic_admin",
     GIT_TRACE: "/tmp/t",
     GIT_TRACE_CURL: "/tmp/c",
     GIT_TRACE_PACKET: "1",
@@ -49,6 +52,12 @@ describe("gitCredentialEnv", () => {
     no_proxy: "example.com",
   };
   const env = gitCredentialEnv(inherited, "/home/load", token);
+
+  it("keeps the setup and other clients' tokens out of git's environment", () => {
+    expect(env.FYRDEN_LOADTEST_TOKEN).toBeUndefined();
+    expect(env.FYRDEN_LOADTEST_TOKENS).toBeUndefined();
+    expect(env.FYRDEN_LOADTEST_ADMIN_TOKEN).toBeUndefined();
+  });
 
   it("sends the token as a Basic header from configuration variables, not redirects", () => {
     expect(env.GIT_CONFIG_COUNT).toBe("3");
@@ -172,6 +181,12 @@ describe("roundedReport", () => {
 });
 
 describe("cliToken", () => {
+  it("refuses ambiguous token sources", () => {
+    expect(
+      cliToken("-", { FYRDEN_LOADTEST_TOKEN: "one", FYRDEN_LOADTEST_TOKENS: "two,three" }),
+    ).toBeUndefined();
+  });
+
   it("takes FYRDEN_LOADTEST_TOKEN for -, and nothing for any other argument", () => {
     expect(cliToken("-", { FYRDEN_LOADTEST_TOKEN: "fyd_env" })).toBe("fyd_env");
     expect(cliToken("-", {})).toBeUndefined();

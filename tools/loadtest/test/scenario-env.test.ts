@@ -9,6 +9,7 @@ describe("scenarioEnv", () => {
       K6_HTTP_DEBUG: "full",
       HTTPS_PROXY: "http://proxy.invalid:1",
       FYRDEN_LOADTEST_TOKEN: "fyd_synthetic_inherited",
+      FYRDEN_LOADTEST_ADMIN_TOKEN: "fyd_synthetic_admin",
     },
     "/tmp/run",
   );
@@ -16,6 +17,7 @@ describe("scenarioEnv", () => {
   it("drops what could print or send a credential elsewhere, and the launcher's own variables", () => {
     for (const name of ["NODE_DEBUG", "K6_HTTP_DEBUG", "HTTPS_PROXY", "FYRDEN_LOADTEST_TOKEN"])
       expect(env[name], name).toBeUndefined();
+    expect(env.FYRDEN_LOADTEST_ADMIN_TOKEN).toBeUndefined();
   });
 
   it("keeps the rest and sets k6's usage report off and the temporary directory", () => {

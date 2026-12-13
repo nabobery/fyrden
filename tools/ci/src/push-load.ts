@@ -51,7 +51,6 @@ interface Run {
   readonly stderr: string;
 }
 
-/** The credentials git sends for `token`: `x-access-token:<token>` in base64. */
 export function basicCredentials(token: string): string {
   return Buffer.from(`x-access-token:${token}`).toString("base64");
 }
@@ -70,6 +69,7 @@ export function redactCredentials(text: string, token: string): string {
 const PROXY = /^(?:https?_proxy|all_proxy|no_proxy)$/i;
 const INHERITED_GIT_CONFIG = /^GIT_CONFIG_(?:COUNT|KEY_\d+|VALUE_\d+|PARAMETERS)$/;
 const TRACE = /^GIT_TRACE|^GIT_CURL_VERBOSE$/;
+const LOADTEST_TOKEN = /^FYRDEN_LOADTEST_(?:ADMIN_TOKEN|TOKENS?)$/;
 
 /**
  * git's environment for a run: no system or user configuration, every trace
@@ -85,7 +85,12 @@ export function gitCredentialEnv(
 ): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
   for (const [name, value] of Object.entries(base))
-    if (!INHERITED_GIT_CONFIG.test(name) && !TRACE.test(name) && !PROXY.test(name))
+    if (
+      !INHERITED_GIT_CONFIG.test(name) &&
+      !TRACE.test(name) &&
+      !PROXY.test(name) &&
+      !LOADTEST_TOKEN.test(name)
+    )
       env[name] = value;
   return {
     ...env,
@@ -151,11 +156,11 @@ export function roundedReport(report: PushLoadReport): PushLoadReport {
 /**
  * The CLI's token, for an argument of `-` only: FYRDEN_LOADTEST_TOKEN, else
  * the first of FYRDEN_LOADTEST_TOKENS (commas or whitespace between them).
- * Undefined for any other argument, so a token is never taken from the
+ * Undefined for ambiguous sources or any other argument, so a token is never taken from the
  * process's arguments, where other users of the machine can read it.
  */
 export function cliToken(arg: string | undefined, env: NodeJS.ProcessEnv): string | undefined {
-  if (arg !== "-") return undefined;
+  if (arg !== "-" || (env.FYRDEN_LOADTEST_TOKEN && env.FYRDEN_LOADTEST_TOKENS)) return undefined;
   return (
     env.FYRDEN_LOADTEST_TOKEN ||
     env.FYRDEN_LOADTEST_TOKENS?.split(/[\s,]+/).find((t) => t !== "") ||
@@ -363,7 +368,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   if (!origin || !token || !repo || Number.isNaN(count(agents)) || Number.isNaN(count(pushes))) {
     console.error(
       "usage: push-load.ts <git-base-url> - <owner>/<repo> [agents] [pushes]\n" +
-        "the token is read from FYRDEN_LOADTEST_TOKEN, else the first of FYRDEN_LOADTEST_TOKENS",
+        "set either FYRDEN_LOADTEST_TOKEN or FYRDEN_LOADTEST_TOKENS (first token only)",
     );
     process.exit(2);
   }

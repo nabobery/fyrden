@@ -20,7 +20,7 @@ export async function seedApiRepo(to: Target, scratch: string, name: string): Pr
   await git.must(["add", "-A"], work);
   await git.must(["commit", "-q", "-m", "topic"], work);
   await git.must(
-    ["push", "-q", git.url(repo), "main:main", "topic:topic", "v1:refs/tags/v1"],
+    ["push", "-q", "--", git.url(repo), "main:main", "topic:topic", "v1:refs/tags/v1"],
     work,
   );
   await openPull(to, repo, "topic", "main");

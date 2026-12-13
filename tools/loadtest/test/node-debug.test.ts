@@ -94,6 +94,29 @@ describe("Node debug output that can print a credential", () => {
     expect(result.stderr).not.toContain("fyd_synthetic_forge");
   }, 30_000);
 
+  it.each([
+    ["net", true, true],
+    ["net", false, false],
+    ["fs,httpx,http3", true, false],
+  ] as const)(
+    "checks bootstrap headers with NODE_DEBUG=%s and credential=%s",
+    async (debug, authenticated, refused) => {
+      const { origin, reached } = await listen();
+      const result = await run(
+        [join(import.meta.dirname, "fixtures/bootstrap-request.ts")],
+        debug,
+        {
+          FORGE_TEST_ORIGIN: origin,
+          FORGE_TEST_AUTH: authenticated ? "1" : "0",
+        },
+      );
+      if (refused) expectRefusedWithoutToken(result);
+      else expect(result.code).toBe(0);
+      expect(reached).toEqual(refused ? [] : ["GET /"]);
+    },
+    30_000,
+  );
+
   it("stops the local launcher before it starts anything", async () => {
     const launcher = join(import.meta.dirname, "../local/run.ts");
     expectRefusedWithoutToken(await run([launcher, "api/healthz.js"], "child_process", {}));

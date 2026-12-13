@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
 import { basicCredentials } from "../../ci/src/push-load.ts";
-import { cancelRun, mintOwnToken, tokenFrom } from "../git/lib/forge.ts";
+import { cancelRun, mintUserToken, tokenFrom } from "../git/lib/forge.ts";
 
 const servers: Server[] = [];
 
@@ -67,8 +67,31 @@ describe("the forge's authenticated requests", () => {
 });
 
 describe("cancelRun", () => {
+  it("stops when the requested delay would exceed the setup retry budget", async () => {
+    let calls = 0;
+    const origin = await listen((_req, res) => {
+      calls++;
+      res.writeHead(429, { "Retry-After": "301" }).end();
+    });
+    await expect(
+      cancelRun({ origin, token: "fyd_synthetic_cancel" }, "load/x", "7"),
+    ).rejects.toThrow("HTTP 429");
+    expect(calls).toBe(1);
+  });
+
+  it("refuses a 409 that does not mean the run completed", async () => {
+    const origin = await listen((_req, res) =>
+      res.writeHead(409).end('{"code":"attempt_changed"}'),
+    );
+    await expect(
+      cancelRun({ origin, token: "fyd_synthetic_cancel" }, "load/x", "7"),
+    ).rejects.toThrow("HTTP 409 attempt_changed");
+  });
+
   it.each([202, 204, 409])("takes %d: accepted, or the run already completed", async (status) => {
-    const origin = await listen((_req, res) => res.writeHead(status).end());
+    const origin = await listen((_req, res) =>
+      res.writeHead(status).end(status === 409 ? '{"code":"run_not_cancellable"}' : ""),
+    );
     await expect(
       cancelRun({ origin, token: "fyd_synthetic_cancel" }, "load/x", "7"),
     ).resolves.toBeUndefined();
@@ -122,9 +145,9 @@ describe("a minted token's answer", () => {
   it.each(MALFORMED_201S)("refuses a 201 of %j with no part of its body", async (body) => {
     const origin = await listen((_req, res) => res.writeHead(201).end(body));
     const message = await rejectionOf(() =>
-      mintOwnToken({ origin, token: "fyd_synthetic_caller" }),
+      mintUserToken({ origin, token: "fyd_synthetic_caller" }, "u1"),
     );
-    expect(message).toBe("minting a token: HTTP 201, the answer is not JSON with a token");
+    expect(message).toBe("minting a user's token: HTTP 201, the answer is not JSON with a token");
   });
 
   it.each(MALFORMED_201S)(
@@ -139,7 +162,9 @@ describe("a minted token's answer", () => {
 
   it("takes the token of a well-formed 201", async () => {
     const origin = await listen((_req, res) => res.writeHead(201).end(`{"token":"${MINTED}"}`));
-    await expect(mintOwnToken({ origin, token: "fyd_synthetic_caller" })).resolves.toBe(MINTED);
+    await expect(mintUserToken({ origin, token: "fyd_synthetic_caller" }, "u1")).resolves.toBe(
+      MINTED,
+    );
   });
 });
 

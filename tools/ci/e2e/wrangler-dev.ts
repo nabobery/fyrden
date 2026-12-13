@@ -242,7 +242,6 @@ function wranglerDevEnv(args: readonly string[], cwd: string): NodeJS.ProcessEnv
 
 export type OutputStream = "stdout" | "stderr";
 
-/** Hands `onChunk` each chunk `child` writes, as text, with the stream it came on. */
 export function forwardOutput(
   child: Pick<ChildProcess, "stdout" | "stderr">,
   onChunk: (text: string, stream: OutputStream) => void,

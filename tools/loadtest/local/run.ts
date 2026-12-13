@@ -10,7 +10,7 @@ import { CREDENTIAL_DEBUG_REFUSAL, credentialDebugOn } from "../../ci/src/push-l
 import { seedApiRepo } from "../api/seed.ts";
 import { count, redactedMessage, type Target } from "../git/lib/config.ts";
 import { directRequest } from "../git/lib/direct.ts";
-import { mintOwnToken, tokenFrom } from "../git/lib/forge.ts";
+import { createUser, mintUserToken, tokenFrom } from "../git/lib/forge.ts";
 import { scenarioEnv } from "./scenario-env.ts";
 import { OutputWatch, readMinted, watchedForms } from "./secret-watch.ts";
 
@@ -194,6 +194,7 @@ const results: { scenario: string; code: number }[] = [];
 try {
   const persist = join(scratch, "state");
   const secret = randomBytes(24).toString("base64url");
+  learn(secret);
   const envFile = join(scratch, "dev.env");
   await writeFile(
     envFile,
@@ -224,18 +225,20 @@ try {
   });
   const origin = `http://127.0.0.1:${server.port}`;
   stopIfAsked();
-  const first = await bootstrap(origin, secret);
-  learn(first);
-  const tokens = [first];
+  const admin = { origin, token: await bootstrap(origin, secret) };
+  learn(admin.token);
+  stopIfAsked();
+  const owner = await createUser(admin, `owner${Date.now().toString(36)}`);
+  const tokens: string[] = [];
   while (tokens.length < tokenCount) {
     stopIfAsked();
-    const minted = await mintOwnToken({ origin, token: first });
+    const minted = await mintUserToken(admin, owner.id);
     learn(minted);
     tokens.push(minted);
   }
   workerOutput.settle();
   stopIfAsked();
-  const target: Target = { origin, token: first, tokens };
+  const target: Target = { origin, token: tokens[0] as string, tokens };
   const repo = await seedApiRepo(target, scratch, "loadtest-api");
   stopIfAsked();
   const k6Config = join(scratch, "k6.json");
@@ -254,7 +257,7 @@ try {
     const file = join(scratch, "loadtest.env");
     await writeFile(
       file,
-      `FYRDEN_LOADTEST_ORIGIN=${origin}\nFYRDEN_LOADTEST_TOKENS=${tokens.join(",")}\nFYRDEN_LOADTEST_REPO=${repo}\n`,
+      `FYRDEN_LOADTEST_ORIGIN=${origin}\nFYRDEN_LOADTEST_TOKENS=${tokens.join(",")}\nFYRDEN_LOADTEST_REPO=${repo}\nFYRDEN_LOADTEST_ADMIN_TOKEN=${admin.token}\n`,
       { mode: 0o600 },
     );
     console.log(`serving ${origin}; variables in ${file} (removed on exit). Ctrl-C stops.`);
@@ -263,11 +266,16 @@ try {
   for (const scenario of scenarios) {
     console.log(`\n=== ${scenario}`);
     await writeFile(mintedFile, "", { mode: 0o600 });
-    workerOutput.hold();
+    const needsUsers = scenario === "git/notify-fanout.ts" || scenario === "git/busy-feed.ts";
+    if (needsUsers) workerOutput.hold();
     const path = join(here, "..", scenario);
     const code = scenario.endsWith(".js")
       ? await exitCode("k6", ["run", "--quiet", "--config", k6Config, path], env)
-      : await exitCode(process.execPath, [path], env);
+      : await exitCode(
+          process.execPath,
+          [path],
+          needsUsers ? { ...env, FYRDEN_LOADTEST_ADMIN_TOKEN: admin.token } : env,
+        );
     await learnMinted();
     workerOutput.settle();
     results.push({ scenario, code });

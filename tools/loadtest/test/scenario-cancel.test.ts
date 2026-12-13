@@ -95,7 +95,11 @@ describe("runScenario's work before cleaning up", () => {
         onHeld();
         return;
       }
-      res.writeHead(req.url?.endsWith("/cancel") ? cancelStatus : 204).end();
+      if (req.url?.endsWith("/cancel")) {
+        res
+          .writeHead(cancelStatus)
+          .end(cancelStatus === 409 ? '{"code":"run_not_cancellable"}' : "");
+      } else res.writeHead(204).end();
     });
     await new Promise<void>((done) => server?.listen(0, "127.0.0.1", done));
     return events;
@@ -153,8 +157,13 @@ describe("runScenario finishing normally", () => {
     "when deleting %s fails, exits %d",
     async (failing, expected) => {
       const events: string[] = [];
+      const wrongCaller: string[] = [];
+      const admin = "fyd_synthetic_admin";
+      const owner = "fyd_synthetic_cancel";
       server = createServer((req, res) => {
         events.push(`${req.method} ${req.url}`);
+        const token = req.url?.startsWith("/api/admin/") ? admin : owner;
+        if (req.headers.authorization !== `Bearer ${token}`) wrongCaller.push(req.url ?? "");
         const json = (status: number, body: unknown) =>
           res.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(body));
         if (req.method === "POST" && req.url === "/api/user/repos")
@@ -174,7 +183,8 @@ describe("runScenario finishing normally", () => {
         env: {
           ...process.env,
           FYRDEN_LOADTEST_ORIGIN: origin,
-          FYRDEN_LOADTEST_TOKEN: "fyd_synthetic_cancel",
+          FYRDEN_LOADTEST_TOKEN: owner,
+          FYRDEN_LOADTEST_ADMIN_TOKEN: admin,
           FYRDEN_LOADTEST_KEEP: "0",
           CANCEL_TEST_USER: "1",
           CANCEL_TEST_HOLD: "0",
@@ -185,6 +195,7 @@ describe("runScenario finishing normally", () => {
       child.stderr?.setEncoding("utf8").on("data", (chunk: string) => (stderr += chunk));
       const [code] = (await once(child, "close")) as [number | null];
       expect(events, stderr).toContain("DELETE /api/repos/load/loadtest-cancel");
+      expect(wrongCaller).toEqual([]);
       expect(
         events.some((e) => e.startsWith("DELETE /api/admin/users/")),
         stderr,

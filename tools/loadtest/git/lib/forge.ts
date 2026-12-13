@@ -41,22 +41,31 @@ async function setup(caller: Caller, method: string, path: string, body?: unknow
     const res = await call(caller, method, path, body);
     if (res.status !== 429 || performance.now() >= giveUpAt) return res;
     const seconds = Number(res.headers["retry-after"]);
-    await wait(1000 * (Number.isFinite(seconds) && seconds > 0 ? seconds : DEFAULT_RETRY_AFTER_S));
+    const delay =
+      1000 * (Number.isFinite(seconds) && seconds > 0 ? seconds : DEFAULT_RETRY_AFTER_S);
+    if (performance.now() + delay >= giveUpAt) return res;
+    await wait(delay);
+    if (performance.now() >= giveUpAt) return res;
   }
 }
 
 const MAX_PROBLEM_CODE = 100;
 
 /**
- * The status and, from a problem-details body, its `code`, whole or not at
- * all: a body cut short could cut a token short, past what redaction finds.
+ * Only show a whole problem code. Truncation can leave part of a token
+ * that a subsequent redaction would miss.
  */
-function refused(res: DirectResponse, what: string): Error {
+function problemCode(res: DirectResponse): string | undefined {
   let code: unknown;
   try {
     code = (JSON.parse(res.body.toString("utf8")) as { code?: unknown }).code;
   } catch {}
-  const shown = typeof code === "string" && code.length <= MAX_PROBLEM_CODE ? ` ${code}` : "";
+  return typeof code === "string" && code.length <= MAX_PROBLEM_CODE ? code : undefined;
+}
+
+function refused(res: DirectResponse, what: string): Error {
+  const code = problemCode(res);
+  const shown = code ? ` ${code}` : "";
   return new Error(`${what}: HTTP ${res.status}${shown}`);
 }
 
@@ -112,18 +121,6 @@ export function tokenFrom(answer: DirectResponse, what: string): string {
   return token;
 }
 
-async function mintedToken(res: Promise<DirectResponse>, what: string): Promise<string> {
-  return tokenFrom(await res, what);
-}
-
-/** A personal access token of the caller's own, with its rights, for a day. */
-export function mintOwnToken(caller: Caller): Promise<string> {
-  return mintedToken(
-    setup(caller, "POST", "/user/tokens", { type: "pat", expires_in_days: 1 }),
-    "minting a token",
-  );
-}
-
 export interface CreatedUser {
   readonly id: string;
   readonly handle: string;
@@ -138,9 +135,12 @@ export function createUser(admin: Caller, handle: string): Promise<CreatedUser> 
 }
 
 /** A personal access token for `userId` with the user's rights, for a day, minted by an administrator. */
-export function mintUserToken(admin: Caller, userId: string): Promise<string> {
-  return mintedToken(
-    setup(admin, "POST", `/admin/users/${userId}/tokens`, { type: "pat", expires_in_days: 1 }),
+export async function mintUserToken(admin: Caller, userId: string): Promise<string> {
+  return tokenFrom(
+    await setup(admin, "POST", `/admin/users/${userId}/tokens`, {
+      type: "pat",
+      expires_in_days: 1,
+    }),
     "minting a user's token",
   );
 }
@@ -178,6 +178,6 @@ export async function watch(caller: Caller, fullName: string): Promise<void> {
  */
 export async function cancelRun(caller: Caller, fullName: string, runId: string): Promise<void> {
   const res = await setup(caller, "POST", `/repos/${fullName}/actions/runs/${runId}/cancel`);
-  if ((res.status < 200 || res.status >= 300) && res.status !== 409)
-    throw refused(res, "cancelling the run");
+  if (res.status === 409 && problemCode(res) === "run_not_cancellable") return;
+  if (res.status < 200 || res.status >= 300) throw refused(res, "cancelling the run");
 }

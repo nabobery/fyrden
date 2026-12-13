@@ -9,6 +9,7 @@ import { percentiles } from "./stats.ts";
  * no percentiles.
  */
 export class Reads {
+  #requests = 0;
   readonly ms: number[] = [];
   failed = 0;
   rateLimited = 0;
@@ -16,6 +17,7 @@ export class Reads {
 
   /** The answer's JSON on a 200; undefined otherwise, counted. */
   async get<T>(caller: Caller, path: string): Promise<T | undefined> {
+    this.#requests++;
     const what = `GET ${path.split("?")[0]}`;
     let res: Answer;
     try {
@@ -42,7 +44,7 @@ export class Reads {
 
   values(prefix: string): Record<string, number> {
     return {
-      [`${prefix}.count`]: this.ms.length + this.failed + this.rateLimited,
+      [`${prefix}.count`]: this.#requests,
       ...percentiles(prefix, this.ms),
       [`${prefix}.failed`]: this.failed,
       [`${prefix}.rate_limited`]: this.rateLimited,

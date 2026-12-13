@@ -38,8 +38,8 @@ export interface Context {
   repo(label: string): Promise<string>;
   /**
    * Creates a user with a token of its own, through the administrator API
-   * with the run's tokens in turn (each must be an instance
-   * administrator's). Deleted afterwards unless FYRDEN_LOADTEST_KEEP=1.
+   * with the setup token or the run's tokens in turn. Deleted afterwards
+   * unless FYRDEN_LOADTEST_KEEP=1.
    */
   user(label: string): Promise<User>;
   /**
@@ -77,7 +77,10 @@ export async function runScenario(
   const target = targetFrom(process.env);
   const keep = process.env.FYRDEN_LOADTEST_KEEP === "1";
   const mintedFile = process.env.FYRDEN_LOADTEST_MINTED_FILE;
-  const secrets = new Set(target.tokens);
+  const adminToken = process.env.FYRDEN_LOADTEST_ADMIN_TOKEN;
+  const admins = adminToken ? [adminToken] : target.tokens;
+  const adminFor = (n: number) => ({ origin: target.origin, token: tokenFor(admins, n) });
+  const secrets = new Set([...target.tokens, ...admins]);
   const redact = (text: string) => redactTokens(text, secrets);
   const scratch = await mkdtemp(join(tmpdir(), `fyrden-loadtest-${name}-`));
   // push-load's own directory goes inside, so stopping removes it too.
@@ -107,10 +110,9 @@ export async function runScenario(
           });
         for (const fullName of keep ? [] : made)
           check(fullName, await deleteRepo(target, fullName).catch(() => 0));
-        await inBatches(keep ? 0 : users.length, target.tokens.length, async (i) => {
+        await inBatches(keep ? 0 : users.length, admins.length, async (i) => {
           const handle = users[i] as string;
-          const admin = { origin: target.origin, token: tokenFor(target.tokens, i) };
-          check(handle, await deleteUser(admin, handle).catch(() => 0));
+          check(handle, await deleteUser(adminFor(i), handle).catch(() => 0));
         });
         await rm(scratch, { recursive: true, force: true });
       } catch (error) {
@@ -166,7 +168,7 @@ export async function runScenario(
         if (stopping) return Promise.reject(new Error("stopping"));
         const n = userCount++;
         const handle = `lt-${runId}-${label}${n}`;
-        const admin = { origin: target.origin, token: tokenFor(target.tokens, n) };
+        const admin = adminFor(n);
         return tracked(
           (async () => {
             const { id } = await createUser(admin, handle);
@@ -291,14 +293,15 @@ export function timedValues(prefix: string, timed: Timed): Record<string, number
   };
 }
 
+/** Wait for both operations before cleanup, even when either fails. */
+export async function settleBoth<A, B>(first: Promise<A>, second: Promise<B>): Promise<[A, B]> {
+  const [a, b] = await Promise.allSettled([first, second]);
+  if (a.status === "rejected") throw a.reason;
+  if (b.status === "rejected") throw b.reason;
+  return [a.value, b.value];
+}
+
 export interface PushRounds {
-  /**
-   * Resolves as the first round's timed pushes start, so measuring can begin
-   * under push traffic; rejects when the rounds fail or end before that.
-   */
-  readonly started: Promise<void>;
-  /** Timed pushes finished so far, whatever their outcome. */
-  finished(): number;
   /**
    * Runs `work` once the first round's timed pushes start, giving its result
    * and how many timed pushes finished from its start until it settled.
@@ -348,7 +351,7 @@ export function pushRounds(
     const result = await work();
     return { result, pushedDuring: finished - before };
   };
-  return { started, finished: () => finished, during, report };
+  return { during, report };
 }
 
 /** Background pushes on `repo`: push-load rounds paced to `perMinute` pushes (see `pushRounds`). */

@@ -3,13 +3,13 @@ import { join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { count } from "./lib/config.ts";
 import { cancelRun } from "./lib/forge.ts";
-import { completeJobCount, firstRunId, listsRun } from "./lib/listings.ts";
+import { completeJobCount, firstRunId, listsRun, runErrors } from "./lib/listings.ts";
 import { MatrixRun } from "./lib/matrix-run.ts";
 import { allPages } from "./lib/pager.ts";
 import { pollUntilSeen, realClock } from "./lib/poll.ts";
 import { Reads } from "./lib/reads.ts";
 import type { Threshold } from "./lib/report.ts";
-import { pushWhile, runScenario, seedMain } from "./lib/scenario.ts";
+import { pushWhile, runScenario, seedMain, settleBoth } from "./lib/scenario.ts";
 
 /**
  * Fyrden's limit (`MAX_MATRIX_COMBINATIONS` in `packages/domain/src/ci/matrix.ts`), the same as
@@ -53,12 +53,12 @@ const thresholds: readonly Threshold[] = [
   {
     metric: "runs_list.repeats_ok",
     atLeast: settings.listReads,
-    source: "every follow-up read must list the run",
+    source: "every follow-up must list the run (a 429 leaves it unverified)",
   },
   {
     metric: "jobs_list.repeats_ok",
     atLeast: settings.listReads,
-    source: "every follow-up read must list every job, once",
+    source: "every follow-up must list every job once (a 429 leaves it unverified)",
   },
   { metric: "run.listed_ms", below: 30_000, source: "starting value to tune" },
   { metric: "jobs.expanded_ms", below: 60_000, source: "starting value to tune" },
@@ -66,11 +66,7 @@ const thresholds: readonly Threshold[] = [
   { metric: "jobs_list.p95_ms", below: 1000, source: "starting value to tune" },
 ];
 
-/**
- * One job, `build`, whose matrix has one combination per job. Only pushes to
- * main start it, so the background pushes to other branches start nothing.
- * It asks for a runner label of its own, so no registered runner takes a job.
- */
+// Use a unique runner label so the load test never dispatches work to a registered runner.
 function workflow(jobs: number, label: string): string {
   const values = Array.from({ length: jobs }, (_, i) => i + 1).join(", ");
   return [
@@ -110,6 +106,7 @@ await runScenario("ci-matrix", thresholds, async (context) => {
 
   const runsList = new Reads();
   const jobsList = new Reads();
+  const runGet = new Reads();
   const matrixRun = new MatrixRun({
     cancel: (id) => cancelRun(target, repo, id),
     beforeCleanup: (work) => context.beforeCleanup(work),
@@ -129,9 +126,9 @@ await runScenario("ci-matrix", thresholds, async (context) => {
       return undefined;
     }
     if (!pages) return undefined;
-    const listed = completeJobCount(pages);
+    const listed = completeJobCount(pages, settings.matrixJobs);
     if (listed === undefined)
-      jobsList.fail(`GET ${path}: a page without jobs and their ids, a job twice, or no last page`);
+      jobsList.fail(`GET ${path}: invalid jobs page, duplicate or excess jobs, or no last page`);
     return listed;
   };
 
@@ -185,7 +182,7 @@ await runScenario("ci-matrix", thresholds, async (context) => {
           },
           id === undefined ? { ...poll, deadline: 0 } : poll,
         );
-        let run: { errors: readonly { message: string }[] } | undefined;
+        let errors: string[] | undefined;
         if (id !== undefined) {
           for (let n = 0; n < settings.listReads; n++) {
             await wait(1000 / settings.pollRate);
@@ -198,23 +195,23 @@ await runScenario("ci-matrix", thresholds, async (context) => {
             if (jobs !== undefined) jobsOnceExpanded.push(jobs);
             if (jobs === settings.matrixJobs) jobsRepeated++;
           }
-          run = await runsList.get(target, `/repos/${repo}/actions/runs/${id}`);
+          const path = `/repos/${repo}/actions/runs/${id}`;
+          const detail = await runGet.get<unknown>(target, path);
+          errors = runErrors(detail, id);
+          if (detail !== undefined && errors === undefined)
+            runGet.fail(`GET ${path}: wrong run or invalid workflow errors`);
         }
         return {
           pushedAt,
           listedAt: listed.seenAt.get("run"),
           expandedAt: expanded.seenAt.get("jobs"),
-          run,
+          errors,
         };
       })
       .finally(() => {
         measuring = false;
       });
-  const [pushedResult, measuredResult] = await Promise.allSettled([pushes.report, measure()]);
-  if (pushedResult.status === "rejected") throw pushedResult.reason;
-  if (measuredResult.status === "rejected") throw measuredResult.reason;
-  const pushed = pushedResult.value;
-  const { result: measured, pushedDuring } = measuredResult.value;
+  const [pushed, { result: measured, pushedDuring }] = await settleBoth(pushes.report, measure());
   const cancelFailure = await matrixRun.cancelled();
   const jobs = jobsOnceExpanded.length > 0 ? Math.min(...jobsOnceExpanded) : mostJobsWhileExpanding;
   return {
@@ -228,10 +225,11 @@ await runScenario("ci-matrix", thresholds, async (context) => {
       }),
       "jobs.listed": jobs,
       "jobs.missing": Math.max(0, settings.matrixJobs - jobs),
-      ...(measured.run && { "run.errors": measured.run.errors.length }),
+      ...(measured.errors && { "run.errors": measured.errors.length }),
       "run.cancel_failed": cancelFailure === undefined ? 0 : 1,
       ...runsList.values("runs_list"),
       ...jobsList.values("jobs_list"),
+      ...runGet.values("run_get"),
       "runs_list.repeats_ok": runsRepeated,
       "jobs_list.repeats_ok": jobsRepeated,
       "list.failed": runsList.failed + jobsList.failed,
@@ -240,9 +238,10 @@ await runScenario("ci-matrix", thresholds, async (context) => {
     },
     errors: [
       ...(cancelFailure === undefined ? [] : [cancelFailure]),
-      ...(measured.run?.errors.map((e) => e.message) ?? []),
+      ...(measured.errors ?? []),
       ...runsList.errors,
       ...jobsList.errors,
+      ...runGet.errors,
       ...pushed.errors,
     ].slice(0, 5),
   };

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { PushLoadReport } from "../../ci/src/push-load.ts";
 import type { Clock } from "../git/lib/poll.ts";
-import { pushRounds } from "../git/lib/scenario.ts";
+import { pushRounds, settleBoth } from "../git/lib/scenario.ts";
 
 function fakeClock(): Clock & { waited: number[] } {
   let now = 0;
@@ -34,47 +34,21 @@ async function flush(): Promise<void> {
   for (let i = 0; i < 10; i++) await Promise.resolve();
 }
 
+it("keeps cleanup behind both the push failure and the last pending write", async () => {
+  const write = Promise.withResolvers<void>();
+  const events: string[] = [];
+  const complete = settleBoth(Promise.reject(new Error("push failed")), write.promise).finally(() =>
+    events.push("cleanup"),
+  );
+  const failure = expect(complete).rejects.toThrow("push failed");
+  await flush();
+  events.push("write");
+  write.resolve();
+  await failure;
+  expect(events).toEqual(["write", "cleanup"]);
+});
+
 describe("pushRounds", () => {
-  it("says the pushes started only once the first round's pushes start", async () => {
-    const round = Promise.withResolvers<PushLoadReport>();
-    let hooks: { onStart: () => void; onPush: () => void } | undefined;
-    const rounds = pushRounds(
-      (given) => {
-        hooks = given;
-        return round.promise;
-      },
-      1_000,
-      () => false,
-      fakeClock(),
-    );
-    let started = false;
-    void rounds.started.then(() => {
-      started = true;
-    });
-    await flush();
-    expect(started).toBe(false);
-    hooks?.onStart();
-    await rounds.started;
-    hooks?.onPush();
-    hooks?.onPush();
-    expect(rounds.finished()).toBe(2);
-    round.resolve(report(2));
-    expect((await rounds.report).values).toMatchObject({ "push.rounds": 1, "push.count": 2 });
-  });
-
-  it("fails the start when the first round fails before its pushes start", async () => {
-    const rounds = pushRounds(
-      async () => {
-        throw new Error("clone failed");
-      },
-      1_000,
-      () => true,
-      fakeClock(),
-    );
-    await expect(rounds.started).rejects.toThrow("clone failed");
-    await expect(rounds.report).rejects.toThrow("clone failed");
-  });
-
   it("fails the start when the rounds end without starting", async () => {
     const rounds = pushRounds(
       async () => report(0),
@@ -82,7 +56,7 @@ describe("pushRounds", () => {
       () => false,
       fakeClock(),
     );
-    await expect(rounds.started).rejects.toThrow(/ended before any started/);
+    await expect(rounds.during(async () => {})).rejects.toThrow(/ended before any started/);
   });
 
   it("runs rounds while busy, each paced from the start of the one before", async () => {
@@ -102,7 +76,6 @@ describe("pushRounds", () => {
     const { values } = await rounds.report;
     expect(made).toBe(3);
     expect(clock.waited).toEqual([1_000, 1_000]);
-    expect(rounds.finished()).toBe(3);
     expect(values).toMatchObject({ "push.rounds": 3, "push.count": 3 });
   });
 

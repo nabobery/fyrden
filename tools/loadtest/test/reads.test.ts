@@ -43,6 +43,13 @@ describe("Reads", () => {
     expect(seen[0]).toBe("GET /api/x?status=200 Bearer fyd_synthetic_reads");
   });
 
+  it("counts a parsed page that fails validation as one request", async () => {
+    const reads = new Reads();
+    await reads.get({ origin, token: "fyd_synthetic_reads" }, "/x?status=200");
+    reads.fail("missing jobs");
+    expect(reads.values("list")).toMatchObject({ "list.count": 1, "list.failed": 1 });
+  });
+
   it("counts a 200 whose body is not JSON as failed only, never as a sample", async () => {
     const reads = new Reads();
     const caller = { origin, token: "fyd_synthetic_reads" };

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { completeJobCount, firstRunId, listsRun } from "../git/lib/listings.ts";
+import { completeJobCount, firstRunId, listsRun, runErrors } from "../git/lib/listings.ts";
 
 describe("firstRunId", () => {
   it("is the first listed run's id, a number read as text", () => {
@@ -29,23 +29,52 @@ describe("listsRun", () => {
   );
 });
 
+describe("runErrors", () => {
+  it("reports only messages from the requested run", () => {
+    expect(runErrors({ id: "r1", errors: [] }, "r1")).toEqual([]);
+    expect(runErrors({ id: "r1", errors: [{ message: "invalid" }] }, "r1")).toEqual(["invalid"]);
+  });
+
+  it.each([
+    null,
+    {},
+    { id: "r2", errors: [] },
+    { id: "r1", errors: "" },
+    { id: "r1", errors: [null] },
+    { id: "r1", errors: [{ message: 1 }] },
+  ])("rejects a malformed or unrelated answer %j", (answer) => {
+    expect(runErrors(answer, "r1")).toBeUndefined();
+  });
+});
+
 describe("completeJobCount", () => {
+  it("rejects more jobs than the matrix permits even while expansion is in progress", () => {
+    const page = { jobs: [{ id: 1 }, { id: 2 }], next_cursor: null };
+    expect(completeJobCount([page], 1)).toBeUndefined();
+    expect(completeJobCount([page], 3)).toBe(2);
+  });
   it("counts the jobs of a traversal that ends on a null cursor", () => {
     expect(
-      completeJobCount([
-        { jobs: [{ id: 1 }, { id: 2 }], next_cursor: "c" },
-        { jobs: [{ id: 3 }], next_cursor: null },
-      ]),
+      completeJobCount(
+        [
+          { jobs: [{ id: 1 }, { id: 2 }], next_cursor: "c" },
+          { jobs: [{ id: 3 }], next_cursor: null },
+        ],
+        3,
+      ),
     ).toBe(3);
-    expect(completeJobCount([{ jobs: [], next_cursor: null }])).toBe(0);
+    expect(completeJobCount([{ jobs: [], next_cursor: null }], 3)).toBe(0);
   });
 
   it("fails a job listed again on a later page", () => {
     expect(
-      completeJobCount([
-        { jobs: [{ id: 1 }, { id: 2 }], next_cursor: "c" },
-        { jobs: [{ id: 2 }, { id: 3 }], next_cursor: null },
-      ]),
+      completeJobCount(
+        [
+          { jobs: [{ id: 1 }, { id: 2 }], next_cursor: "c" },
+          { jobs: [{ id: 2 }, { id: 3 }], next_cursor: null },
+        ],
+        4,
+      ),
     ).toBeUndefined();
   });
 
@@ -66,6 +95,6 @@ describe("completeJobCount", () => {
     ["a job without an id", [{ jobs: [{ name: "build" }], next_cursor: null }]],
     ["a page that is null", [null]],
   ])("fails %s", (_, pages) => {
-    expect(completeJobCount(pages)).toBeUndefined();
+    expect(completeJobCount(pages, 3)).toBeUndefined();
   });
 });

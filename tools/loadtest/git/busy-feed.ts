@@ -6,7 +6,14 @@ import { addReader, call, json, WATCHERS_TOLD_AT_ONCE, watch } from "./lib/forge
 import { type Look, pollUntilSeen, realClock } from "./lib/poll.ts";
 import { Reads } from "./lib/reads.ts";
 import type { Threshold } from "./lib/report.ts";
-import { inBatches, pushWhile, runScenario, seedMain, type User } from "./lib/scenario.ts";
+import {
+  inBatches,
+  pushWhile,
+  runScenario,
+  seedMain,
+  settleBoth,
+  type User,
+} from "./lib/scenario.ts";
 import { percentiles, summarize } from "./lib/stats.ts";
 
 const SETUP_BATCH = 10;
@@ -147,20 +154,20 @@ await runScenario("busy-feed", thresholds, async (context) => {
         for (const member of item.members) if (!seen.has(member)) seen.set(member, at);
     return !writing && writes.every((w) => seen.has(w.member)) ? "seen" : "unseen";
   };
-  const [pushed, { result: polled, pushedDuring }] = await Promise.all([
+  const [pushed, { result: polled, pushedDuring }] = await settleBoth(
     pushes.report,
     pushes.during(async () => {
-      const [, polled] = await Promise.all([
+      const [, polled] = await settleBoth(
         writeAll(),
         pollUntilSeen(readers, look, {
           perSecond: settings.pollRate,
           deadline,
           clock: realClock,
         }),
-      ]);
+      );
       return polled;
     }),
-  ]);
+  );
 
   const lags: number[] = [];
   let unseen = 0;
