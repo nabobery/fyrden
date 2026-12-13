@@ -274,6 +274,7 @@ export async function startWranglerDev(options: {
       [
         wranglerBin,
         "dev",
+        "--local",
         ...options.args,
         "--ip",
         options.ip ?? "127.0.0.1",

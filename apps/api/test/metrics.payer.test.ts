@@ -19,6 +19,7 @@ import { countedEnv } from "../src/counted-env.js";
 import type { OrgDO } from "../src/do/OrgDO.js";
 import { SESSION_COOKIE } from "../src/oauth/session.js";
 import { newId } from "../src/services.js";
+import { agentFor } from "./helpers/agents.js";
 import { api, json, user, type Who } from "./helpers/api.js";
 import { ORIGIN } from "./helpers/git-http.js";
 import { code, REDIRECT, registered, testSession, tokens } from "./helpers/oauth.js";
@@ -169,6 +170,23 @@ describe("who pays for a request's billed points", () => {
     });
     expect(grant.status).toBe(201);
     expect(payers(grant.worker)).toEqual([`account|${member.principalId}|`]);
+  });
+
+  it("names a delegated agent on its user's own repository, never on another account's", async () => {
+    const agent = await agentFor(member, ["contents:read"]);
+    const own = await json<{ name: string }>(
+      api("POST", "/user/repos", member.token, { name: uniqueId("r") }),
+    );
+    expect(own.status).toBe(201);
+    const mine = await pointsOf(
+      `/repos/${member.handle}/${own.body.name}/branches`,
+      agent.delegated,
+    );
+    expect(mine.status).toBe(200);
+    expect(payers(mine.worker)).toEqual([`account|${member.principalId}|${agent.id}`]);
+    const theirs = await pointsOf(`/repos/${full}/branches`, agent.delegated);
+    expect(theirs.status).toBe(200);
+    expect(payers(theirs.worker)).toEqual([`account|${org.id}|`]);
   });
 
   it("charges a listing across repositories to the caller, never a listed repository's owner", async () => {

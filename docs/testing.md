@@ -124,7 +124,17 @@ a machine short of memory add `--concurrency=1` to heavy runs (`test`,
   reports. A benchmark prints times only when `FYRDEN_BENCH=1` and asserts
   nothing on them; `performance` is a lint error in test files, so its one
   clock carries a `biome-ignore` saying so.
-- End-to-end tests start `wrangler dev` only through `startWranglerDev`
+- The API test pool disables remote bindings. `pnpm --filter @fyrden/api dev`
+  runs locally. Running `wrangler dev` directly without `--local` can connect
+  to the signed-in account and incur usage. With Wrangler 4.156.1, `--local`
+  disables the remote proxy for the primary Worker only (measured 2026-12-13).
+  Temporary API configs always omit the remote-only Analytics SQL binding,
+  including when the API runs alongside the web or runner Worker. Cost tests
+  check the query and parameters, use fixture rows for pricing, and check
+  the 503 response with the proxy disabled. Schemathesis supplies an empty
+  dataset through a test entry point so both report routes can succeed.
+  Only a live binding can verify the SQL dialect and dataset name.
+- End-to-end tests start `wrangler dev --local` only through `startWranglerDev`
   (`tools/ci/e2e/wrangler-dev.ts`): ports the OS reports free, taken right
   before the start, and a fresh pair if one was taken meanwhile. Its `stop()`
   is the only teardown. wrangler runs in a process group of its own (its

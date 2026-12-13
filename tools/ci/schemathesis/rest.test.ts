@@ -114,6 +114,7 @@ describe("the REST API under Schemathesis", () => {
       mode: 0o600,
     });
     const fuzzConfig = await auxiliaryApiConfig(apiConfig, join(scratch, "api"), secretsFile, {
+      main: "test/fixtures/schemathesis.ts",
       rateLimit: RAISED_LIMIT,
     });
     const { ratelimits: raised } = JSON.parse(await readFile(fuzzConfig, "utf8")) as {
@@ -177,6 +178,8 @@ describe("the REST API under Schemathesis", () => {
     });
     await call("POST", "/admin/organizations", { login: SEED.org, admin: SEED.owner });
     await call("POST", `/orgs/${SEED.org}/teams`, { name: SEED.team_slug });
+    await call("GET", "/admin/costs");
+    await call("GET", `/orgs/${SEED.org}/costs`);
     for (const handle of [SEED.agent, "doomedbot"]) await call("POST", "/agents", { handle });
   }, 180_000);
 

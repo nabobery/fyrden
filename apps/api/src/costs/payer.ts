@@ -50,8 +50,10 @@ export function chargeCredential(credential: Credential): void {
 
 /**
  * Charges the current HTTP request to the owner of the first repository it
- * is granted access to, keeping the agent its credential named. Crons,
- * queue consumers and Durable Objects keep their own payer.
+ * is granted access to. The agent its credential named stays only when that
+ * owner is the account the credential charges, so a report never shows an
+ * account another account's agent. Crons, queue consumers and Durable
+ * Objects keep their own payer.
  */
 export function chargeRepositoryOwner(ownerId: string): void {
   const invocation = currentInvocation();
@@ -61,7 +63,7 @@ export function chargeRepositoryOwner(ownerId: string): void {
   invocation.charge({
     kind: "account",
     account: ownerId,
-    agent: payer?.kind === "account" ? payer.agent : null,
+    agent: payer?.kind === "account" && payer.account === ownerId ? payer.agent : null,
   });
 }
 

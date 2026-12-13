@@ -6,7 +6,7 @@
   "license": "Apache-2.0",
   "type": "module",
   "scripts": {
-    "dev": "wrangler dev",
+    "dev": "wrangler dev --local",
     "types": "wrangler types",
     "typecheck": "wrangler types --check && tsc -p .",
     "test": "vitest run",

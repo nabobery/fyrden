@@ -69,6 +69,14 @@ export const PERMISSIONS = {
     implies: [],
     writes: false,
   },
+  "costs:read": {
+    resource: "account",
+    minAccountRole: "owner",
+    summary: "See an organization's estimated Cloudflare cost.",
+    principals: ["user"],
+    implies: [],
+    writes: false,
+  },
   "members:write": {
     resource: "account",
     minAccountRole: "owner",

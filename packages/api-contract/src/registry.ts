@@ -119,6 +119,7 @@ import {
   getTree,
   listPaths,
 } from "../ops/contents.js";
+import { getCostReport, getOrgCosts } from "../ops/costs.js";
 import {
   addUserEmails,
   confirmUserEmail,
@@ -632,6 +633,8 @@ export const registry = defineRegistry([
   getUserQuota,
   getOrgQuota,
   setQuota,
+  getCostReport,
+  getOrgCosts,
   listBranches,
   getBranch,
   listTags,
