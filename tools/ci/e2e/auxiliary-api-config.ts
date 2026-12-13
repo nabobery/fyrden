@@ -4,6 +4,8 @@ import type { Unstable_RawConfig } from "wrangler";
 import { parseJsonc } from "../../../packages/cli/src/jsonc.ts";
 
 export interface AuxiliaryApiOptions {
+  /** Resolved relative to the source config, even when the copy is elsewhere. */
+  readonly main?: string;
   /** Variables set over the source's own. */
   readonly vars?: Readonly<Record<string, string>>;
   /** The limit every rate limit binding allows per period instead of its own. */
@@ -16,7 +18,7 @@ export async function auxiliaryApiConfig(
   source: string,
   directory: string,
   envFile: string,
-  { vars, rateLimit, rateLimits = {} }: AuxiliaryApiOptions = {},
+  { main, vars, rateLimit, rateLimits = {} }: AuxiliaryApiOptions = {},
 ): Promise<string> {
   const config = parseJsonc<Unstable_RawConfig>(await readFile(source, "utf8"));
   if (typeof config.main !== "string") throw new Error("The API config needs a main path.");
@@ -29,7 +31,8 @@ export async function auxiliaryApiConfig(
     path,
     JSON.stringify({
       ...config,
-      main: relocated(config.main),
+      analytics: undefined,
+      main: relocated(main ?? config.main),
       ...(vars && { vars: { ...config.vars, ...vars } }),
       ratelimits: config.ratelimits?.map((binding) => {
         const limit = rateLimits[binding.name] ?? rateLimit;

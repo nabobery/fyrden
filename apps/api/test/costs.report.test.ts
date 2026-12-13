@@ -61,18 +61,16 @@ describe("readUsage", () => {
     expect(query).not.toContain("d1.query");
     expect(query).toContain(`LIMIT ${USAGE_ROW_LIMIT + 1}`);
     expect(query).toContain("SUM(double1) AS units");
+    expect(query).toContain("SUM(double4) AS d1_rows_read");
+    expect(query).toContain("SUM(double5) AS d1_rows_written");
+    expect(query).toContain("SUM(double6) AS active_ms");
+    expect(query).toContain("timestamp >= $start AND timestamp < $end");
+    expect(query).toContain("GROUP BY metric, payer_kind, payer, agent");
     expect(query).not.toContain("_sample_interval");
     expect(query).toContain(
       "AND NOT (index1 = 'r2.class_a' AND (blob2 LIKE '%delete%' OR blob2 LIKE 'abort%' OR blob2 = 'purge_retained'))",
     );
     expect(params).toEqual({ start: "2026-12-01T00:00:00.000Z", end: "2026-12-10T12:00:00.000Z" });
-  });
-
-  it("runs as a query local workerd's Analytics SQL binding accepts", async () => {
-    // The local binding checks the dialect and columns; the points it holds vary from run to run.
-    const usage = await readUsage(env.ANALYTICS_SQL, DEC_1, DEC_10);
-    expect(usage.complete).toBe(true);
-    for (const record of usage.records) expect(MEASURED_RESOURCES).toContain(record.resource);
   });
 
   it.each([["NaN"], [""], [-1], [-0.4], ["1e400"], [Number.MAX_SAFE_INTEGER * 2], [null]])(
@@ -216,6 +214,14 @@ const usageRows = () => [
 ];
 
 describe("cost report operations", () => {
+  it("keeps the test pool disconnected from remote Analytics SQL", async () => {
+    await expect(readUsage(env.ANALYTICS_SQL, DEC_1, DEC_10)).rejects.toThrow(
+      "Binding ANALYTICS_SQL needs to be run remotely",
+    );
+    const result = await json(api("GET", "/admin/costs", admin.token));
+    expect(result).toMatchObject({ status: 503, body: { code: "cost_data_unavailable" } });
+  });
+
   it("splits the deployment's month into accounts, shared lines, overhead and unattributed", async () => {
     const res = await call("/admin/costs?month=2025-06", admin.token, fakeSql(usageRows()).sql);
     expect(res.status).toBe(200);

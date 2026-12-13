@@ -31,6 +31,7 @@ it("loads generated auxiliary secrets despite a conflicting developer file and p
       main: "worker.ts",
       compatibility_date: "2026-10-01",
       secrets: { required: ["BOOTSTRAP_SECRET"] },
+      analytics: { binding: "ANALYTICS_SQL" },
       vars: { FYRDEN_CI_RUNNERS: "off", EXISTING: "kept" },
       d1_databases: [
         { binding: "DIRECTORY", database_name: "test-directory", migrations_dir: "migrations" },
@@ -64,6 +65,7 @@ it("loads generated auxiliary secrets despite a conflicting developer file and p
     expect(config.vars).toEqual({ FYRDEN_CI_RUNNERS: "on", EXISTING: "kept" });
     expect(config.main).toBe(join(sourceDirectory, "worker.ts"));
     expect(config.tsconfig).toBeUndefined();
+    expect(config.analytics?.binding).toBeUndefined();
     expect(resolve(dirname(path), config.d1_databases[0]?.migrations_dir ?? "")).toBe(
       join(sourceDirectory, "migrations"),
     );
@@ -94,11 +96,14 @@ it("raises every rate limit binding to the limit asked for, keeping its period",
     const envFile = join(scratch, "test.env");
     await writeFile(envFile, "");
     const path = await auxiliaryApiConfig(source, join(scratch, "raised"), envFile, {
+      main: "test/worker.ts",
       rateLimit: 1_000_000,
     });
     const written = JSON.parse(await readFile(path, "utf8")) as {
+      main: string;
       ratelimits: { name: string; simple: { limit: number; period: number } }[];
     };
+    expect(resolve(dirname(path), written.main)).toBe(join(scratch, "test/worker.ts"));
     expect(written.ratelimits).toEqual([
       { name: "READ", namespace_id: "1", simple: { limit: 1_000_000, period: 60 } },
       { name: "AUTH", namespace_id: "2", simple: { limit: 1_000_000, period: 10 } },

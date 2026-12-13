@@ -319,10 +319,13 @@ API weights each kept point in `SUM` itself (it is the SQL API's dialect, not
 the Workers Analytics Engine SQL API's, so it has no `_sample_interval`
 column; verified:
 [Datasets](https://developers.cloudflare.com/analytics/sql-api/datasets/#workers-analytics-engine-datasets),
-read 2026-12-11). Nothing is enforced from them; quotas and admission use the
-account objects' exact counts. A test runs the report's query against local
-workerd's binding, which checks its dialect and columns; the rest of the
-tests use a fake. Unverified until a deployed Worker runs it:
+read 2026-12-13). Quotas and admission use exact counts from their own stores.
+
+The local API runs without a remote Analytics SQL connection. Both cost
+routes return 503 `cost_data_unavailable` for authorized requests that need
+the dataset. To check the query on a deployment, request `GET /api/admin/costs`
+as an instance administrator and compare the report with known activity in
+the same UTC month. These details remain unverified on a deployed Worker:
 
 - The dataset's name through the binding (`events.analyticsEngine."fyrden_metrics"`,
   `METRICS_TABLE` in `apps/api/src/costs/usage.ts`).

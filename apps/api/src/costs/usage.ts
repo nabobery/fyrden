@@ -7,7 +7,7 @@ import type { CostResource, UsageBasis, UsageRecord, UsageSource } from "@fyrden
  * `SUM` applies each point's sample weight itself, and there is no
  * `_sample_interval` column
  * (https://developers.cloudflare.com/analytics/sql-api/datasets/#workers-analytics-engine-datasets,
- * read 2026-12-11; local workerd refuses `_sample_interval`). Unverified
+ * read 2026-12-13). Unverified
  * against a deployed Worker.
  */
 export const METRICS_TABLE = 'events.analyticsEngine."fyrden_metrics"';
