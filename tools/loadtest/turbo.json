@@ -7,7 +7,9 @@
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/tools/ci/src/git-remote.ts",
         "$TURBO_ROOT$/tools/ci/src/push-load.ts",
-        "$TURBO_ROOT$/tools/ci/e2e/wrangler-dev.ts"
+        "$TURBO_ROOT$/tools/ci/e2e/wrangler-dev.ts",
+        "$TURBO_ROOT$/tools/ci/e2e/auxiliary-api-config.ts",
+        "$TURBO_ROOT$/packages/cli/src/jsonc.ts"
       ]
     },
     "test": {
@@ -15,7 +17,9 @@
         "$TURBO_EXTENDS$",
         "$TURBO_ROOT$/tools/ci/src/git-remote.ts",
         "$TURBO_ROOT$/tools/ci/src/push-load.ts",
-        "$TURBO_ROOT$/tools/ci/e2e/wrangler-dev.ts"
+        "$TURBO_ROOT$/tools/ci/e2e/wrangler-dev.ts",
+        "$TURBO_ROOT$/tools/ci/e2e/auxiliary-api-config.ts",
+        "$TURBO_ROOT$/packages/cli/src/jsonc.ts"
       ]
     },
     "test:coverage": {
@@ -23,7 +27,9 @@
         "$TURBO_EXTENDS$",
         "$TURBO_ROOT$/tools/ci/src/git-remote.ts",
         "$TURBO_ROOT$/tools/ci/src/push-load.ts",
-        "$TURBO_ROOT$/tools/ci/e2e/wrangler-dev.ts"
+        "$TURBO_ROOT$/tools/ci/e2e/wrangler-dev.ts",
+        "$TURBO_ROOT$/tools/ci/e2e/auxiliary-api-config.ts",
+        "$TURBO_ROOT$/packages/cli/src/jsonc.ts"
       ]
     }
   }

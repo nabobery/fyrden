@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { count, target } from "../git/lib/config.ts";
+import { tokenFor, tokenList } from "../api/tokens.js";
+import { count, redactedMessage, redactTokens, target } from "../git/lib/config.ts";
 
 describe("count", () => {
   it("takes the default when the variable is unset or empty", () => {
@@ -23,7 +24,19 @@ describe("target", () => {
   };
 
   it("reads the origin and the token", () => {
-    expect(target(env)).toEqual({ origin: "http://127.0.0.1:8787", token: "fyd_secret_value" });
+    expect(target(env)).toEqual({
+      origin: "http://127.0.0.1:8787",
+      token: "fyd_secret_value",
+      tokens: ["fyd_secret_value"],
+    });
+  });
+
+  it("reads several tokens, the first as the run's own", () => {
+    const several = {
+      FYRDEN_LOADTEST_ORIGIN: env.FYRDEN_LOADTEST_ORIGIN,
+      FYRDEN_LOADTEST_TOKENS: "fyd_a,fyd_b",
+    };
+    expect(target(several)).toMatchObject({ token: "fyd_a", tokens: ["fyd_a", "fyd_b"] });
   });
 
   it("names the missing variable without showing any value", () => {
@@ -52,5 +65,83 @@ describe("target", () => {
     expect(target({ ...remote, FYRDEN_LOADTEST_ALLOW_REMOTE: "1" }).origin).toBe(
       "https://staging.example.com",
     );
+  });
+});
+
+describe("tokenList", () => {
+  it("takes FYRDEN_LOADTEST_TOKEN alone", () => {
+    expect(tokenList({ FYRDEN_LOADTEST_TOKEN: "fyd_one" })).toEqual(["fyd_one"]);
+  });
+
+  it("splits FYRDEN_LOADTEST_TOKENS on commas, spaces and newlines", () => {
+    expect(tokenList({ FYRDEN_LOADTEST_TOKENS: " fyd_a, fyd_b\nfyd_c\t,,fyd_d\n" })).toEqual([
+      "fyd_a",
+      "fyd_b",
+      "fyd_c",
+      "fyd_d",
+    ]);
+  });
+
+  it("refuses both variables, none, and a repeated token, without showing a value", () => {
+    const cases: [Record<string, string>, RegExp][] = [
+      [{ FYRDEN_LOADTEST_TOKEN: "fyd_x1", FYRDEN_LOADTEST_TOKENS: "fyd_y1" }, /not both/],
+      [{}, /FYRDEN_LOADTEST_TOKEN is not set/],
+      [{ FYRDEN_LOADTEST_TOKENS: " , " }, /FYRDEN_LOADTEST_TOKEN is not set/],
+      [{ FYRDEN_LOADTEST_TOKENS: "fyd_x1,fyd_y1,fyd_x1" }, /more than once/],
+    ];
+    for (const [given, message] of cases) {
+      let thrown = "";
+      try {
+        tokenList(given);
+      } catch (error) {
+        thrown = (error as Error).message;
+      }
+      expect(thrown).toMatch(message);
+      expect(thrown).not.toMatch(/fyd_/);
+    }
+  });
+});
+
+describe("tokenFor", () => {
+  it("takes the tokens in turn", () => {
+    const tokens = ["fyd_a", "fyd_b", "fyd_c"];
+    expect(Array.from({ length: 7 }, (_, n) => tokenFor(tokens, n))).toEqual([
+      "fyd_a",
+      "fyd_b",
+      "fyd_c",
+      "fyd_a",
+      "fyd_b",
+      "fyd_c",
+      "fyd_a",
+    ]);
+  });
+});
+
+describe("redactTokens", () => {
+  it("removes every token, and each one's Basic form", () => {
+    const tokens = ["fyd_first_secret", "fyd_second_secret"];
+    const basic = (t: string) => Buffer.from(`x-access-token:${t}`).toString("base64");
+    const text = tokens.map((t) => `${t} ${basic(t)}`).join(" | ");
+    const redacted = redactTokens(text, tokens);
+    for (const t of tokens) {
+      expect(redacted).not.toContain(t);
+      expect(redacted).not.toContain(basic(t));
+    }
+  });
+});
+
+describe("redactedMessage", () => {
+  it("is an error's message without any token, plain or Basic", () => {
+    const tokens = new Set(["fyd_first_secret", "fyd_minted_mid_run"]);
+    const basic = Buffer.from("x-access-token:fyd_minted_mid_run").toString("base64");
+    const message = redactedMessage(
+      new Error(`creating x: HTTP 500 {"echo":"fyd_first_secret ${basic}"}`),
+      tokens,
+    );
+    expect(message).toBe('creating x: HTTP 500 {"echo":"<token> <credentials>"}');
+  });
+
+  it("prints a thrown value that is not an Error", () => {
+    expect(redactedMessage("fyd_first_secret", ["fyd_first_secret"])).toBe("<token>");
   });
 });

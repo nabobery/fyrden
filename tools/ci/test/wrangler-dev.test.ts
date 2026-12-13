@@ -5,7 +5,13 @@ import { type AddressInfo, createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
-import { groupRunning, spawnOwned, startWranglerDev } from "../e2e/wrangler-dev.ts";
+import {
+  forwardOutput,
+  groupRunning,
+  type OutputStream,
+  spawnOwned,
+  startWranglerDev,
+} from "../e2e/wrangler-dev.ts";
 
 /** A Node process running `script`, owned as wrangler dev is, once it has printed `ready`. */
 async function started(script: string, graceMs?: number) {
@@ -48,6 +54,22 @@ function launcher(childScript: string, leave = false): string {
     leave ? "kid.on('spawn', () => setTimeout(() => process.exit(0), 200));" : KEEP_RUNNING,
   ].join("\n");
 }
+
+describe("wrangler dev's output", () => {
+  it("is handed on with the stream each chunk came on", async () => {
+    const child = spawn(
+      process.execPath,
+      ["-e", 'process.stdout.write("on-stdout"); process.stderr.write("on-stderr");'],
+      { stdio: ["ignore", "pipe", "pipe"] },
+    );
+    const got: Record<OutputStream, string> = { stdout: "", stderr: "" };
+    forwardOutput(child, (text, stream) => {
+      got[stream] += text;
+    });
+    await once(child, "close");
+    expect(got).toEqual({ stdout: "on-stdout", stderr: "on-stderr" });
+  });
+});
 
 describe("stopping wrangler dev", () => {
   it("ends a process that exits on SIGTERM, and resolves once it has closed", async () => {
