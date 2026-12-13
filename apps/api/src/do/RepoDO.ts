@@ -1394,26 +1394,38 @@ export class RepoDO extends MigratingDO {
   ): Promise<{ ok: true } | { ok: false; error: string }> {
     if (!isNetworkId(networkId)) return { ok: false, error: "not a network id" };
     try {
-      if (identity && !this.events.hasIdentity()) this.#creatingFor = identity.ownerId;
-      // Before the storage exists, so no write is ever admitted ahead of the generation.
-      if (templateId !== undefined) this.#generation.record(templateId);
-      recordNetwork(this.ctx.storage, networkId, this.git.context.now());
-      if (identity) this.events.assertIdentity(identity);
-      this.git.initialize(networkId, defaultBranch);
+      this.#initializeStorage(identity, labels, () => {
+        // Before the storage exists, so no write is ever admitted ahead of the generation.
+        if (templateId !== undefined) this.#generation.record(templateId);
+        recordNetwork(this.ctx.storage, networkId, this.git.context.now());
+        this.git.initialize(networkId, defaultBranch);
+      });
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    }
+  }
+
+  #creatingFor: string | undefined;
+
+  #initializeStorage(
+    identity: (RepoIdentity & { readonly actor: string | null }) | undefined,
+    labels: readonly LabelSpec[],
+    initialize: () => void,
+  ): void {
+    if (identity) this.events.assertIdentity(identity);
+    if (identity && !this.events.hasIdentity()) this.#creatingFor = identity.ownerId;
+    try {
+      initialize();
       if (identity) {
         this.events.init(identity, identity.actor);
         this.subjectMeta.copyLabels(labels, null);
         this.#armOutbox();
       }
-      return { ok: true };
-    } catch (error) {
-      return { ok: false, error: error instanceof Error ? error.message : String(error) };
     } finally {
       this.#creatingFor = undefined;
     }
   }
-
-  #creatingFor: string | undefined;
 
   /** The in-memory pack block tier (16 MiB fixed, design), created on first use. */
   #blocks: BlockCache | undefined;
@@ -5398,15 +5410,11 @@ export class RepoDO extends MigratingDO {
     identity?: RepoIdentity & { readonly actor: string | null },
     labels: readonly LabelSpec[] = [],
   ): void {
-    if (identity) this.events.assertIdentity(identity);
-    if (isNetworkId(input.networkId))
-      recordNetwork(this.ctx.storage, input.networkId, this.git.context.now());
-    this.#network().initFork(input);
-    if (identity) {
-      this.events.init(identity, identity.actor);
-      this.subjectMeta.copyLabels(labels, null);
-      this.#armOutbox();
-    }
+    this.#initializeStorage(identity, labels, () => {
+      if (isNetworkId(input.networkId))
+        recordNetwork(this.ctx.storage, input.networkId, this.git.context.now());
+      this.#network().initFork(input);
+    });
   }
 
   /** One bounded step of a new fork's graph copy from its parent (see `RepoNetwork.copyGraphStep`). */

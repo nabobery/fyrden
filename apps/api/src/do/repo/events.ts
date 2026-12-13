@@ -295,6 +295,11 @@ export class RepoEvents {
     return this.#ownerId ?? undefined;
   }
 
+  #writeOwner(op: string, query: string, ...bindings: unknown[]): void {
+    this.#ownerId = undefined;
+    this.#exec(op, query, ...bindings);
+  }
+
   #changingOwner<T>(change: () => T): T {
     try {
       return this.#storage.transactionSync(change);
@@ -347,7 +352,7 @@ export class RepoEvents {
       this.assertIdentity(identity);
       if (this.#meta()) return;
       const now = this.git.context.now();
-      this.#exec(
+      this.#writeOwner(
         "events.init",
         `INSERT INTO repo_meta (id, repo_id, org_id, owner_gen, epoch_gen, epoch_uuid, created_at,
            owner_id, name, visibility)
@@ -401,7 +406,7 @@ export class RepoEvents {
         if (owner?.transfer)
           // A transfer under way: the account handing it over, frozen, until the transfer
           // lands it (its saga goes on from the step it is at).
-          this.#exec(
+          this.#writeOwner(
             "events.epoch_transfer",
             `UPDATE repo_meta SET org_id = ?1, owner_id = ?1, owner_gen = max(owner_gen, ?2),
                transfer_id = ?3, transfer_to = ?4, write_frozen = 1 WHERE id = 1`,
@@ -411,7 +416,7 @@ export class RepoEvents {
             owner.transfer.to,
           );
         else if (owner) {
-          this.#exec(
+          this.#writeOwner(
             "events.epoch_owner",
             `UPDATE repo_meta SET org_id = ?1, owner_id = ?1, owner_gen = max(owner_gen, ?2),
                transfer_id = NULL, transfer_to = NULL,
@@ -655,7 +660,7 @@ export class RepoEvents {
         throw new Error("the repository is not in this transfer");
       if (!this.#epochChecked)
         throw new Error("the repository's epoch must be checked before it changes");
-      this.#exec(
+      this.#writeOwner(
         "events.transfer_complete",
         `UPDATE repo_meta SET org_id = ?1, owner_id = ?1, name = ?2,
            name_gen = max(name_gen, ?3), owner_gen = owner_gen + 1,

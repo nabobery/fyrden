@@ -1,4 +1,5 @@
 import { generateToken, hashToken, secureRandomBytes } from "@fyrden/domain";
+import { chargeCredential } from "../costs/payer.js";
 import { clock, newId } from "../services.js";
 import { checkProof, takeJti } from "./dpop.js";
 import { base64url, NO_STORE, type OAuthContext, originOf, refuse, sha256Hex } from "./params.js";
@@ -129,7 +130,8 @@ async function issueStatements(
   };
 }
 
-function tokenResponse(c: OAuthContext, issued: Issued): Response {
+function tokenResponse(c: OAuthContext, issued: Issued, userId: string): Response {
+  chargeCredential({ principalId: userId, principalType: "user", ceilingIds: [] });
   return c.json(
     {
       access_token: issued.access,
@@ -293,7 +295,7 @@ export async function codeGrant(c: OAuthContext, params: Map<string, string>): P
     if (winner?.family_id) await db.batch(revokeFamilyStatements(db, winner.family_id, now));
     return refuse(c, "invalid_grant", "The code was already used.");
   }
-  return tokenResponse(c, issued);
+  return tokenResponse(c, issued, row.user_id);
 }
 
 export const issueHooks: { beforeClaim?: () => Promise<void> } = {};
@@ -418,7 +420,7 @@ export async function refreshGrant(
     await db.batch(revokeFamilyStatements(db, row.family_id, now));
     return refuse(c, "invalid_grant", "The refresh token was already used; its family is revoked.");
   }
-  return tokenResponse(c, issued);
+  return tokenResponse(c, issued, row.user_id);
 }
 
 /** `POST /oauth/revoke` (RFC 7009): a refresh token revokes its family; an access token, itself. */

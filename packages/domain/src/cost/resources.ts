@@ -2,7 +2,8 @@
  * The billed resources the cost model prices, each in one unit:
  * - `*_ms`: milliseconds; `do_duration_ms` is an object's active wall time,
  *   billed at 128 MB.
- * - `*_byte_months`: bytes stored, averaged over the billing month.
+ * - `do_storage_byte_months` and `d1_storage_byte_months`: bytes stored,
+ *   averaged over the billing month.
  * - `r2_storage_byte_days`: R2 Standard storage as the sum, over the billing
  *   period's days, of each day's peak stored bytes; R2 bills the average of
  *   daily peaks over 30 days (https://developers.cloudflare.com/r2/pricing/#storage-usage,
@@ -17,10 +18,10 @@
  *   Cloudflare's 20:1 ratio (https://developers.cloudflare.com/durable-objects/platform/pricing/#compute-billing,
  *   fetched 2026-12-04).
  * - `observability_ingest_bytes`: Workers Logs and Traces received, as
- *   uncompressed bytes; `observability_storage_byte_months`: those bytes kept
- *   queryable, one GB-month being 1 GB kept 30 days. Logs and traces share one
- *   allowance of each (https://developers.cloudflare.com/observability/pricing/,
- *   fetched 2026-12-10).
+ *   uncompressed bytes. For `observability_storage_byte_months`, sum each
+ *   day's maximum queryable bytes across the account for the billing cycle
+ *   and divide by 30. Logs and traces share both allowances
+ *   (https://developers.cloudflare.com/observability/pricing/, fetched 2026-12-13).
  * - everything else: operations, rows, requests, points or messages.
  * Names shared with CI's admission ledger mean the same units.
  */

@@ -1,5 +1,6 @@
 import {
   createExecutionContext,
+  evictDurableObject,
   runInDurableObject,
   waitOnExecutionContext,
 } from "cloudflare:test";
@@ -20,7 +21,7 @@ import { SESSION_COOKIE } from "../src/oauth/session.js";
 import { newId } from "../src/services.js";
 import { api, json, user, type Who } from "./helpers/api.js";
 import { ORIGIN } from "./helpers/git-http.js";
-import { testSession } from "./helpers/oauth.js";
+import { code, REDIRECT, registered, testSession, tokens } from "./helpers/oauth.js";
 import { driveIn } from "./helpers/org-exports.js";
 import { principalWithToken } from "./helpers/principals.js";
 import { inRepo, newNetworkId } from "./helpers/repo-git.js";
@@ -70,10 +71,13 @@ async function pointsOf(
   try {
     const ctx = createExecutionContext();
     const response = await createApp().fetch(
-      new Request(`${ORIGIN}${path.startsWith("/auth/") ? "" : "/api"}${path}`, {
-        ...init,
-        headers: token === undefined ? headers : { ...headers, Authorization: `Bearer ${token}` },
-      }),
+      new Request(
+        `${ORIGIN}${path.startsWith("/auth/") || path.startsWith("/oauth/") ? "" : "/api"}${path}`,
+        {
+          ...init,
+          headers: token === undefined ? headers : { ...headers, Authorization: `Bearer ${token}` },
+        },
+      ),
       countedEnv({ ...env, METRICS: worker.dataset } as Env),
       ctx,
     );
@@ -194,27 +198,143 @@ describe("who pays for a request's billed points", () => {
     expect(payers(signIn.worker)).toEqual([`account|${who.principalId}|`]);
   });
 
-  it("charges a new repository object's creation to its owner", async () => {
-    const owner = await user();
-    const created = env.REPO.getByName(newId("rep"));
-    const repoObject = createFakeDataset();
-    await inRepo(created, (repo) => {
-      repo.metricsDataset = repoObject.dataset;
-    });
-    expect(
-      await created.initGitStorage(newNetworkId(), "refs/heads/main", {
+  it("charges only the logout that ends a live session to its user", async () => {
+    const { cookie } = await testSession(member.principalId);
+    const logout = () =>
+      pointsOf("/auth/logout", undefined, {
+        method: "POST",
+        headers: { Cookie: `${SESSION_COOKIE}=${cookie}`, Origin: ORIGIN },
+      });
+    const first = await logout();
+    expect(first.status).toBe(204);
+    expect(payers(first.worker)).toEqual([`account|${member.principalId}|`]);
+    const again = await logout();
+    expect(again.status).toBe(204);
+    expect(payers(again.worker)).toEqual(["deployment||"]);
+  });
+
+  it.each(["expired", "disabled"])(
+    "charges the deployment for logout when the session is %s",
+    async (state) => {
+      const who = await user();
+      const { cookie, sessionId } = await testSession(who.principalId);
+      if (state === "expired")
+        await env.DIRECTORY.prepare("UPDATE sessions SET expires_at = 0 WHERE id = ?")
+          .bind(sessionId)
+          .run();
+      else
+        await env.DIRECTORY.prepare(
+          "UPDATE principals SET lifecycle = 'suspended', disabled_at = 1, lifecycle_gen = lifecycle_gen + 1 WHERE id = ?",
+        )
+          .bind(who.principalId)
+          .run();
+      const result = await pointsOf("/auth/logout", undefined, {
+        method: "POST",
+        headers: { Cookie: `${SESSION_COOKIE}=${cookie}`, Origin: ORIGIN },
+      });
+      expect(result.status).toBe(204);
+      expect(payers(result.worker)).toEqual(["deployment||"]);
+      expect(
+        await env.DIRECTORY.prepare("SELECT revoked_at FROM sessions WHERE id = ?")
+          .bind(sessionId)
+          .first("revoked_at"),
+      ).toBeTypeOf("number");
+    },
+  );
+
+  it.each(["authorization_code", "refresh_token"])(
+    "charges successful %s redemption to its user",
+    async (grant) => {
+      const clientId = await registered();
+      const { cookie } = await testSession(member.principalId);
+      const header = `${SESSION_COOKIE}=${cookie}`;
+      const params = new URLSearchParams({ grant_type: grant, client_id: clientId });
+      if (grant === "authorization_code") {
+        const { back, verifier } = await code(clientId, header);
+        params.set("code", back.searchParams.get("code") ?? "");
+        params.set("code_verifier", verifier);
+        params.set("redirect_uri", REDIRECT);
+        params.set("resource", `${ORIGIN}/mcp`);
+      } else {
+        params.set("refresh_token", (await tokens(clientId, header)).refresh_token);
+      }
+      const redeem = () =>
+        pointsOf("/oauth/token", undefined, {
+          method: "POST",
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          body: params.toString(),
+        });
+      const first = await redeem();
+      expect(first.status).toBe(200);
+      expect(payers(first.worker)).toEqual([`account|${member.principalId}|`]);
+      const again = await redeem();
+      expect(again.status).toBe(400);
+      expect(payers(again.worker)).toEqual(["deployment||"]);
+    },
+  );
+
+  it.each(["repository", "fork"])(
+    "charges a new %s object's creation to its owner",
+    async (kind) => {
+      const owner = await user();
+      const created = env.REPO.getByName(newId("rep"));
+      const repoObject = createFakeDataset();
+      await inRepo(created, (repo) => {
+        repo.metricsDataset = repoObject.dataset;
+      });
+      const identity = {
         ownerId: owner.principalId,
         name: uniqueId("r"),
-        visibility: "private",
+        visibility: "private" as const,
         epochGen: 1,
         actor: owner.principalId,
+      };
+      const head = "refs/heads/main";
+      try {
+        if (kind === "fork")
+          await created.initFork({ networkId: newNetworkId(), head, packs: [] }, identity);
+        else
+          expect(await created.initGitStorage(newNetworkId(), head, identity)).toEqual({
+            ok: true,
+          });
+      } finally {
+        await inRepo(created, (repo) => {
+          repo.metricsDataset = env.METRICS;
+        });
+      }
+      expect(billed(repoObject.points).map((p) => p.blobs[1])).toContain("git.initialize");
+      expect(payers(repoObject.points)).toEqual([`account|${owner.principalId}|`]);
+    },
+  );
+
+  it("charges ownership repair to the new owner as soon as the directory owner is adopted", async () => {
+    const created = env.REPO.getByName(newId("rep"));
+    const name = uniqueId("r");
+    expect(
+      await created.initGitStorage(newNetworkId(), "refs/heads/main", {
+        ownerId: member.principalId,
+        name,
+        visibility: "private",
+        epochGen: 1,
+        actor: member.principalId,
       }),
     ).toEqual({ ok: true });
-    await inRepo(created, (repo) => {
-      repo.metricsDataset = env.METRICS;
+    await evictDurableObject(created);
+    const { dataset, points } = createFakeDataset();
+    await inRepo(created, async (repo) => {
+      repo.metricsDataset = dataset;
+      try {
+        await repo.events.checkEpoch(async () => ({
+          epochGen: 2,
+          owner: { ownerId: org.id, name, nameGen: 2, ownerFence: 2, transfer: null },
+        }));
+      } finally {
+        repo.metricsDataset = env.METRICS;
+      }
     });
-    expect(billed(repoObject.points).length).toBeGreaterThan(0);
-    expect(payers(repoObject.points)).toEqual([`account|${owner.principalId}|`]);
+    const writes = points.filter((p) => p.name === "do.rows_written");
+    expect(writes.find((p) => p.blobs[1] === "events.epoch")?.blobs[3]).toBe(member.principalId);
+    expect(writes.find((p) => p.blobs[1] === "events.epoch_owner")?.blobs[3]).toBe(org.id);
   });
 
   it("charges a request without credentials to the deployment", async () => {

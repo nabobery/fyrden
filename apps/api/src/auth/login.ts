@@ -172,12 +172,18 @@ authRouter.post("/token", async (c) => {
 authRouter.post("/logout", async (c) => {
   if (!sameOrigin(c)) return refuse(c, 403, "cross_origin", "Sign out from Fyrden's own pages.");
   const cookie = getCookie(c, SESSION_COOKIE);
-  if (cookie && parseToken(cookie).ok)
-    await c.env.DIRECTORY.prepare(
-      "UPDATE sessions SET revoked_at = ? WHERE token_hash = ? AND revoked_at IS NULL",
+  if (cookie && parseToken(cookie).ok) {
+    const ended = await c.env.DIRECTORY.prepare(
+      `UPDATE sessions SET revoked_at = ?1 WHERE token_hash = ?2 AND revoked_at IS NULL
+       RETURNING CASE WHEN expires_at > ?1 AND EXISTS (
+         SELECT 1 FROM principals WHERE id = sessions.user_id AND type = 'user' AND disabled_at IS NULL
+       ) THEN user_id END AS payer`,
     )
       .bind(clock(), await hashToken(cookie))
-      .run();
+      .first<{ payer: string | null }>();
+    if (ended?.payer)
+      chargeCredential({ principalId: ended.payer, principalType: "user", ceilingIds: [] });
+  }
   deleteCookie(c, SESSION_COOKIE, { path: "/", secure: true });
   return c.body(null, 204, NO_STORE);
 });
