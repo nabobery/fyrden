@@ -8,19 +8,19 @@ catalog:
   "@biomejs/biome": 2.6.10
   "@cloudflare/vite-plugin": 1.67.0
   "@cloudflare/vitest-plugin": 1.4.12
-  "@modelcontextprotocol/server": 2.4.0
+  "@modelcontextprotocol/server": 2.5.0
   "@msw/cloudflare": 0.2.0
   # Opening libsodium sealed boxes (XSalsa20-Poly1305, HSalsa20, BLAKE2b) for CI
   # secrets: Workers WebCrypto has X25519 but none of these (verified:
   # https://developers.cloudflare.com/workers/runtime-apis/web-crypto/).
-  "@noble/ciphers": 2.4.0
-  "@noble/hashes": 2.4.0
+  "@noble/ciphers": 2.5.0
+  "@noble/hashes": 2.5.0
   "@playwright/test": 1.65.2
   "@stryker-mutator/core": 10.1.1
   "@stryker-mutator/vitest-runner": 10.1.1
   # Follows the Node major the repository runs (24: .nvmrc, engines), not the
   # newest @types/node (26.x describes APIs Node 24 does not have).
-  "@types/node": 24.19.4
+  "@types/node": 24.19.5
   # Vitest stays on 5.0.3 (with its coverage provider): 5.0.4 turned
   # fsModuleCache on, and with it fyrden-api's Istanbul run in the Workers pool
   # loses its workerd workers ("Worker exited unexpectedly", 124 of 128 files)
@@ -28,9 +28,9 @@ catalog:
   # enough to take down a CI runner.
   "@vitest/coverage-istanbul": 5.0.3
   fast-check: 4.11.0
-  hono: 4.13.23
-  msw: 3.0.8
-  turbo: 2.11.13
+  hono: 5.0.1
+  msw: 3.0.10
+  turbo: 2.11.14
   typescript: 7.0.2
   # Not 8.3.5 yet: with vitest 5.0.5 it crashes formatting any stack trace that
   # passes through a globalSetup module ("No test files found"; verified:
