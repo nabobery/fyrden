@@ -304,6 +304,7 @@ describe("an organization's export's status", () => {
     }
     const s = await seed();
     const start = await started(s);
+    expect((await get(`${start.url}?page=1e300`, s.owner.token)).status).toBe(422);
     for (const query of ["per_page=1&page=1001", `per_page=100&page=${Number.MAX_SAFE_INTEGER}`]) {
       const past = await json<Status>(get(`${start.url}?${query}`, s.owner.token));
       expect(past.status, query).toBe(200);

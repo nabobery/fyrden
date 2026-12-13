@@ -58,7 +58,8 @@ import type { DoMigration } from "@fyrden/adapters-cloudflare/migrations";
  *   written so far, each with the token its last put was recorded under
  *   and that put's length, SHA-256 and MD5, and (v17) the R2 etag the put
  *   answered, which a download reads the object on the condition of; a row
- *   written before v17 has none, and its file is not downloaded.
+ *   written before v17 has none, and its file is not downloaded. In v17
+ *   each export also counts its repositories and their outcomes for status.
  * - `pending_audit`: audit rows of access changes, written in the change's
  *   transaction and delivered to the directory's `audit_log` (then
  *   deleted); the alarm retries what could not be delivered.
@@ -534,7 +535,32 @@ export const orgSchema: readonly DoMigration[] = [
   },
   {
     version: 17,
-    name: "export_object_etags",
-    sql: "ALTER TABLE export_objects ADD COLUMN etag TEXT;",
+    name: "export_object_etags_and_counts",
+    sql: `
+      ALTER TABLE export_objects ADD COLUMN etag TEXT;
+      ALTER TABLE exports ADD COLUMN repo_count INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE exports ADD COLUMN kept_count INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE exports ADD COLUMN excluded_count INTEGER NOT NULL DEFAULT 0;
+      UPDATE exports SET (repo_count, kept_count, excluded_count) = (
+        SELECT count(*), count(*) FILTER (WHERE outcome = 'kept'),
+               count(*) FILTER (WHERE outcome = 'excluded')
+        FROM export_repos WHERE export_id = exports.export_id
+      );
+      CREATE TRIGGER export_repos_insert AFTER INSERT ON export_repos
+      BEGIN
+        UPDATE exports SET repo_count = repo_count + 1,
+          kept_count = kept_count + (NEW.outcome IS 'kept'),
+          excluded_count = excluded_count + (NEW.outcome IS 'excluded')
+        WHERE export_id = NEW.export_id;
+      END;
+      CREATE TRIGGER export_repos_outcome AFTER UPDATE OF outcome ON export_repos
+      WHEN OLD.outcome IS NOT NEW.outcome
+      BEGIN
+        UPDATE exports SET
+          kept_count = kept_count + (NEW.outcome IS 'kept') - (OLD.outcome IS 'kept'),
+          excluded_count = excluded_count + (NEW.outcome IS 'excluded') - (OLD.outcome IS 'excluded')
+        WHERE export_id = NEW.export_id;
+      END;
+    `,
   },
 ];

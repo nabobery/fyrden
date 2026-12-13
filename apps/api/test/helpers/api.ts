@@ -8,11 +8,18 @@ export type Who = { principalId: string; token: string; handle: string };
 
 export const handleOf = (id: string) => id.toLowerCase().replace("_", "-");
 
-export function api(method: string, path: string, token: string, body?: unknown) {
+export function api(
+  method: string,
+  path: string,
+  token: string,
+  body?: unknown,
+  clientIp?: string,
+) {
   return exports.default.fetch(`${ORIGIN}/api${path}`, {
     method,
     headers: {
       Authorization: `Bearer ${token}`,
+      ...(clientIp && { "CF-Connecting-IP": clientIp }),
       ...(method !== "GET" && {
         "Content-Type": "application/json",
         "Idempotency-Key": crypto.randomUUID(),

@@ -48,6 +48,7 @@ import {
   openStoredObject,
   putHashed,
 } from "../src/do/org/export-objects.js";
+import type { RepoDO } from "../src/do/RepoDO.js";
 import { FETCH_LEASE_TTL_MS } from "../src/git/fetch/plan.js";
 import { advanceDeletion, markDeletions } from "../src/repos/deletion.js";
 import { renameRepo } from "../src/repos/directory.js";
@@ -61,6 +62,7 @@ import {
   drive,
   driveIn,
   type OrgStub,
+  orgRepo,
   type Repo,
   seed,
   start,
@@ -567,6 +569,7 @@ describe("an organization's export", () => {
       const exportId = await start(s.stub, s.owner);
       const status = await drive(s.stub, exportId);
       expect(status.state).toBe("published");
+      expect(status.counts).toEqual({ repos: 2, kept: 1, excluded: 1, pending: 0 });
       expect(status.repos.find((r) => r.repoId === first.id)).toMatchObject({ outcome: "kept" });
       expect(status.repos.find((r) => r.repoId === second.id)).toMatchObject({
         outcome: "excluded",
@@ -2326,6 +2329,47 @@ describe("an export's account", () => {
     expect((await drive(s.stub, exportId)).state).toBe("published");
     const next = await start(s.stub, s.owner);
     expect(next).not.toBe(exportId);
+  });
+
+  it("reads the first status page and its counts without scanning the export", async () => {
+    const s = await seed();
+    const exportId = await start(s.stub, s.owner);
+    const sample = await runInDurableObject(s.stub, (i: OrgDO, state) => {
+      const sql = state.storage.sql;
+      for (let n = 0; n < 300; n++)
+        sql.exec(
+          "INSERT INTO export_repos (export_id, repo_id, phase, outcome) VALUES (?, ?, ?, ?)",
+          exportId,
+          `repo${n}`,
+          n < 200 ? "done" : "pending",
+          n < 200 ? "kept" : null,
+        );
+      sql.exec(
+        "UPDATE export_repos SET phase = 'excluded', outcome = 'excluded' WHERE export_id = ? AND repo_id = 'repo1'",
+        exportId,
+      );
+      const cursors: SqlStorageCursor<Record<string, SqlStorageValue>>[] = [];
+      const exec = sql.exec.bind(sql);
+      const spy = vi.spyOn(sql, "exec").mockImplementation(((query: string, ...args: unknown[]) => {
+        const cursor = exec(query, ...args);
+        cursors.push(cursor);
+        return cursor;
+      }) as SqlStorage["exec"]);
+      try {
+        const page = i.exportStatus(exportId, { offset: 0, limit: 3 });
+        return {
+          counts: page?.counts,
+          size: page?.repos.length,
+          read: cursors.reduce((sum, cursor) => sum + cursor.rowsRead, 0),
+        };
+      } finally {
+        spy.mockRestore();
+      }
+    });
+    expect(sample.counts).toEqual({ repos: 300, kept: 199, excluded: 1, pending: 100 });
+    expect(sample.size).toBe(3);
+    expect(sample.read).toBeGreaterThanOrEqual(3);
+    expect(sample.read).toBeLessThanOrEqual(10);
   });
 
   it("answers its status with its times, its counts, a page of its repositories and, once published, its plans' eligibility", async () => {

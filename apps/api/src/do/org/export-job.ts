@@ -282,6 +282,9 @@ type ExportRow = {
   sweep_restarts: number;
   catalog: string | null;
   summary: string | null;
+  repo_count: number;
+  kept_count: number;
+  excluded_count: number;
   error: string | null;
   created_at: number;
   updated_at: number;
@@ -441,14 +444,6 @@ export class OrgExports {
     const ex = this.#export(exportId);
     if (!ex) return null;
     const orgId = this.host.orgId();
-    const outcomes = this.#sql
-      .exec<{ outcome: "kept" | "excluded" | null; n: number }>(
-        "SELECT outcome, count(*) AS n FROM export_repos WHERE export_id = ? GROUP BY outcome",
-        exportId,
-      )
-      .toArray();
-    const counted = (outcome: "kept" | "excluded" | null) =>
-      outcomes.find((o) => o.outcome === outcome)?.n ?? 0;
     const stored = ex.summary === null ? null : (JSON.parse(ex.summary) as Partial<ExportSummary>);
     const summary: ExportSummary | null =
       stored === null
@@ -469,10 +464,10 @@ export class OrgExports {
       updatedAt: ex.updated_at,
       summary,
       counts: {
-        repos: outcomes.reduce((sum, o) => sum + o.n, 0),
-        kept: counted("kept"),
-        excluded: counted("excluded"),
-        pending: counted(null),
+        repos: ex.repo_count,
+        kept: ex.kept_count,
+        excluded: ex.excluded_count,
+        pending: ex.repo_count - ex.kept_count - ex.excluded_count,
       },
       repos: this.#sql
         .exec<{
@@ -484,7 +479,7 @@ export class OrgExports {
           `SELECT repo_id, phase, outcome, reason FROM export_repos WHERE export_id = ?
            ORDER BY repo_id LIMIT ? OFFSET ?`,
           exportId,
-          page?.limit ?? -1,
+          page && page.offset >= ex.repo_count ? 0 : (page?.limit ?? -1),
           page?.offset ?? 0,
         )
         .toArray()
@@ -561,7 +556,7 @@ export class OrgExports {
       .exec<ExportRow>(
         `SELECT export_id, state, phase, deployment_id, requested_by, list_after, cutoff_at,
            verified_after, sweep_cursor, sweep_restarts, catalog, summary, error, created_at,
-           updated_at
+           updated_at, repo_count, kept_count, excluded_count
          FROM exports WHERE export_id = ?`,
         exportId,
       )

@@ -7,8 +7,7 @@ import { orgFor } from "./account.js";
 const exportUrl = (ctx: OpContext, orgHandle: string, exportId: string) =>
   `${ctx.requestOrigin}/api/orgs/${orgHandle}/exports/${exportId}`;
 
-/** The URL each archive file of a published export is at, followed by its archive path. */
-export const archiveUrl = (ctx: OpContext, orgHandle: string, exportId: string) =>
+const archiveUrl = (ctx: OpContext, orgHandle: string, exportId: string) =>
   `${exportUrl(ctx, orgHandle, exportId)}/archive/`;
 
 /** The deployment an archive names: its public origin's host name, else the request's, without a port. */

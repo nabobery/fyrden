@@ -190,7 +190,7 @@ CREATE TABLE exports (
         error TEXT,
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL
-      ) STRICT;
+      , repo_count INTEGER NOT NULL DEFAULT 0, kept_count INTEGER NOT NULL DEFAULT 0, excluded_count INTEGER NOT NULL DEFAULT 0) STRICT;
 CREATE TABLE forgotten_repos (
         repo_id TEXT PRIMARY KEY,
         forgotten_at INTEGER NOT NULL
@@ -318,3 +318,18 @@ CREATE TABLE transfer_ops (
         done_at INTEGER NOT NULL,
         PRIMARY KEY (transfer_id, op)
       ) STRICT;
+CREATE TRIGGER export_repos_insert AFTER INSERT ON export_repos
+      BEGIN
+        UPDATE exports SET repo_count = repo_count + 1,
+          kept_count = kept_count + (NEW.outcome IS 'kept'),
+          excluded_count = excluded_count + (NEW.outcome IS 'excluded')
+        WHERE export_id = NEW.export_id;
+      END;
+CREATE TRIGGER export_repos_outcome AFTER UPDATE OF outcome ON export_repos
+      WHEN OLD.outcome IS NOT NEW.outcome
+      BEGIN
+        UPDATE exports SET
+          kept_count = kept_count + (NEW.outcome IS 'kept') - (OLD.outcome IS 'kept'),
+          excluded_count = excluded_count + (NEW.outcome IS 'excluded') - (OLD.outcome IS 'excluded')
+        WHERE export_id = NEW.export_id;
+      END;

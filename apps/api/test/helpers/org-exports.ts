@@ -1,5 +1,3 @@
-// An organization with repositories to export, and the account's export run
-// to its end by running its alarms (the clock held, as every test's is).
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { uniqueId } from "@fyrden/testing";
@@ -20,13 +18,20 @@ const fx = inject("pushFixtures");
 export type OrgStub = DurableObjectStub<OrgDO>;
 export type Repo = { id: string; name: string; path: string; stub: DurableObjectStub<RepoDO> };
 
+const clientAddresses = new WeakMap<Who, string>();
+
 export async function call<T = { number?: number; id?: number }>(
   who: Who,
   method: string,
   route: string,
   body?: unknown,
 ): Promise<T> {
-  const res = await json<T>(api(method, route, who.token, body));
+  let address = clientAddresses.get(who);
+  if (!address) {
+    address = `2001:db8::${crypto.randomUUID().slice(0, 4)}`;
+    clientAddresses.set(who, address);
+  }
+  const res = await json<T>(api(method, route, who.token, body, address));
   expect(res.status, `${method} ${route}: ${JSON.stringify(res.body)}`).toBeLessThan(300);
   return res.body;
 }
@@ -151,4 +156,6 @@ export async function driveIn(i: OrgDO, exportId: string): Promise<void> {
     const next = i.jobs.nextAt();
     if (next !== null && next > Date.now()) vi.setSystemTime(next);
   }
+  if (i.exportStatus(exportId)?.phase !== "finished")
+    throw new Error(`export ${exportId} did not finish`);
 }

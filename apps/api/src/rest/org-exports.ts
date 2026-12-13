@@ -47,10 +47,6 @@ const contentTypeOf = (path: string) =>
       ? "application/jsonl"
       : "application/octet-stream";
 
-/**
- * Only the strong ETag validates a download: the date conditions are
- * dropped, since the archive's files have no modification time of their own.
- */
 function withoutDateConditions(request: Request) {
   const headers = new Headers(request.headers);
   headers.delete("If-Modified-Since");
