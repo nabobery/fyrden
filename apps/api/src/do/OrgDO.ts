@@ -390,10 +390,14 @@ export class OrgDO extends MigratingDO {
 
   #context: GitStorageContext | undefined;
   get context(): GitStorageContext {
+    const account = this.ctx.id.name;
     this.#context ??= {
       storage: this.ctx.storage,
       now: () => this.#now(),
-      metrics: createMetrics(this.env.METRICS),
+      metrics: createMetrics(this.env.METRICS, {
+        payer: () =>
+          account === undefined ? undefined : { kind: "account", account, agent: null },
+      }),
       doClass: "OrgDO",
     };
     return this.#context;
@@ -500,7 +504,7 @@ export class OrgDO extends MigratingDO {
       send: async (envelope) => {
         await this.env.EVENTS.send(envelope, { contentType: "json" });
       },
-      metrics: createMetrics(this.env.METRICS),
+      metrics: this.context.metrics,
       doClass: "OrgDO",
     });
     return this.#outboxOf;
@@ -710,7 +714,7 @@ export class OrgDO extends MigratingDO {
     principals: readonly string[],
   ): Promise<LiveReaderConfirmation> {
     return measureInvocation(
-      createMetrics(this.env.METRICS),
+      this.context.metrics,
       { where: "do", op: "confirmReadersLive", doClass: "OrgDO", d1Counting: "binding" },
       () => this.#confirmReadersLive(repoIds, principals),
     );
@@ -2669,7 +2673,7 @@ export class OrgDO extends MigratingDO {
    */
   override async alarm(): Promise<void> {
     await measureInvocation(
-      createMetrics(this.env.METRICS),
+      this.context.metrics,
       { where: "do", op: "alarm", doClass: "OrgDO", d1Counting: "binding" },
       async () => {
         try {

@@ -6,6 +6,7 @@ import type {
   HealthReport,
   HealthResult,
 } from "@fyrden/api-contract";
+import { DEPLOYMENT } from "./costs/payer.js";
 import { DEFAULT_ORG_SHARD, readModelFor } from "./events/read-model.js";
 import { READ_MODEL_PROTOCOL } from "./read-model/executor.js";
 
@@ -162,7 +163,7 @@ async function checkHealth(env: Env, meta: RequestMeta, metrics: Metrics): Promi
 export async function deepHealth(
   env: Env,
   meta: RequestMeta = {},
-  metrics: Metrics = createMetrics(env.METRICS),
+  metrics: Metrics = createMetrics(env.METRICS, { payer: () => DEPLOYMENT }),
 ): Promise<HealthResult> {
   const { success } = await env.RATE_LIMIT_HEALTHZ.limit({ key: "healthz" });
   if (!success) return { rateLimited: true };

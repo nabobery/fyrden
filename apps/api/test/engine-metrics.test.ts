@@ -105,7 +105,9 @@ describe("engine metrics", () => {
     // The Worker: one invocation, written once, counting its calls to the
     // object, R2 (the body PUT) and D1 (the token and repository lookups).
     const workerCalls = invocations(worker.points, "worker");
-    expect(workerCalls.map((p) => p.blobs)).toEqual([["worker", route, ""]]);
+    expect(workerCalls.map((p) => p.blobs)).toEqual([
+      ["worker", route, "", "account", target.owner.principalId, ""],
+    ]);
     expect(sum(worker.points, "do.request", ["RepoDO", "*"])).toBeGreaterThanOrEqual(3); // beginPush, runPush, finalizePush
     expect(sum(worker.points, "do.request", ["OrgDO", "reserveStorage"])).toBe(1);
     const objectCalls = sum(worker.points, "do.request", ["*", "*"]);
@@ -175,7 +177,7 @@ describe("engine metrics", () => {
     // and the lease release after it.
     const workerCalls = invocations(worker.points, "worker");
     expect(workerCalls.map((p) => p.blobs)).toEqual([
-      ["worker", "POST /:owner/:repo/git-upload-pack", ""],
+      ["worker", "POST /:owner/:repo/git-upload-pack", "", "account", target.owner.principalId, ""],
     ]);
     const streamed = sum(worker.points, "git.fetch.calls", ["worker", "r2"]);
     expect(streamed).toBeGreaterThan(0);
@@ -189,7 +191,7 @@ describe("engine metrics", () => {
 
     // The object's plan: its R2 reads match what it reported to the Worker.
     const plans = invocations(repoObject.points, "do", "planFetch");
-    expect(plans.map((p) => p.blobs)).toEqual([["do", "planFetch", "RepoDO"]]);
+    expect(plans.map((p) => p.blobs.slice(0, 3))).toEqual([["do", "planFetch", "RepoDO"]]);
     expect(plans[0]?.internal).toBe(sum(worker.points, "git.fetch.calls", ["do", "r2"]));
 
     // The plan's admission to the object's memory, granted at once.

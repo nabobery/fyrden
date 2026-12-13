@@ -16,6 +16,8 @@ import {
 } from "@fyrden/adapters-cloudflare/git";
 import {
   atInvocationEnd,
+  type CostPayer,
+  chargeInvocation,
   countedD1,
   createLogger,
   createMetrics,
@@ -51,6 +53,7 @@ import {
   PackError,
 } from "@fyrden/git-core";
 import { ciEnv } from "../ci/budget.js";
+import { DEPLOYMENT } from "../costs/payer.js";
 import {
   admissionStatements,
   discretionaryAllowance,
@@ -630,9 +633,10 @@ export class RepoDO extends MigratingDO {
     this.git = new RepoGitStorage({
       storage: ctx.storage,
       bucket: env.GIT,
-      metrics: createMetrics({
-        writeDataPoint: (point) => this.metricsDataset.writeDataPoint(point),
-      }),
+      metrics: createMetrics(
+        { writeDataPoint: (point) => this.metricsDataset.writeDataPoint(point) },
+        { payer: () => this.#payer() },
+      ),
       setAlarm: (at) => this.#arm(at),
       jobPolicy: jobPolicy(env),
       durable: () => ctx.storage.sync(),
@@ -1334,6 +1338,12 @@ export class RepoDO extends MigratingDO {
     });
   }
 
+  #payer(): CostPayer | undefined {
+    if (this.#closed) return DEPLOYMENT;
+    const ownerId = this.#creatingFor ?? this.events.ownerId();
+    return ownerId === undefined ? undefined : { kind: "account", account: ownerId, agent: null };
+  }
+
   /**
    * Runs one RPC method or the alarm as a measured invocation: its
    * subrequests and wall time are written when it settles.
@@ -1350,6 +1360,7 @@ export class RepoDO extends MigratingDO {
       // directory what happened since its backup, its deletion included, before any work. An
       // erasing or erased object has nothing left to learn it for.
       async () => {
+        if (method === "eraseForDeletion") chargeInvocation(DEPLOYMENT);
         if (!this.#closed) await this.checkEpoch();
         return fn();
       },
@@ -1383,19 +1394,36 @@ export class RepoDO extends MigratingDO {
   ): Promise<{ ok: true } | { ok: false; error: string }> {
     if (!isNetworkId(networkId)) return { ok: false, error: "not a network id" };
     try {
-      // Before the storage exists, so no write is ever admitted ahead of the generation.
-      if (templateId !== undefined) this.#generation.record(templateId);
-      recordNetwork(this.ctx.storage, networkId, this.git.context.now());
-      if (identity) this.events.assertIdentity(identity);
-      this.git.initialize(networkId, defaultBranch);
+      this.#initializeStorage(identity, labels, () => {
+        // Before the storage exists, so no write is ever admitted ahead of the generation.
+        if (templateId !== undefined) this.#generation.record(templateId);
+        recordNetwork(this.ctx.storage, networkId, this.git.context.now());
+        this.git.initialize(networkId, defaultBranch);
+      });
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    }
+  }
+
+  #creatingFor: string | undefined;
+
+  #initializeStorage(
+    identity: (RepoIdentity & { readonly actor: string | null }) | undefined,
+    labels: readonly LabelSpec[],
+    initialize: () => void,
+  ): void {
+    if (identity) this.events.assertIdentity(identity);
+    if (identity && !this.events.hasIdentity()) this.#creatingFor = identity.ownerId;
+    try {
+      initialize();
       if (identity) {
         this.events.init(identity, identity.actor);
         this.subjectMeta.copyLabels(labels, null);
         this.#armOutbox();
       }
-      return { ok: true };
-    } catch (error) {
-      return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    } finally {
+      this.#creatingFor = undefined;
     }
   }
 
@@ -5382,15 +5410,11 @@ export class RepoDO extends MigratingDO {
     identity?: RepoIdentity & { readonly actor: string | null },
     labels: readonly LabelSpec[] = [],
   ): void {
-    if (identity) this.events.assertIdentity(identity);
-    if (isNetworkId(input.networkId))
-      recordNetwork(this.ctx.storage, input.networkId, this.git.context.now());
-    this.#network().initFork(input);
-    if (identity) {
-      this.events.init(identity, identity.actor);
-      this.subjectMeta.copyLabels(labels, null);
-      this.#armOutbox();
-    }
+    this.#initializeStorage(identity, labels, () => {
+      if (isNetworkId(input.networkId))
+        recordNetwork(this.ctx.storage, input.networkId, this.git.context.now());
+      this.#network().initFork(input);
+    });
   }
 
   /** One bounded step of a new fork's graph copy from its parent (see `RepoNetwork.copyGraphStep`). */
@@ -5941,7 +5965,7 @@ export class RepoDO extends MigratingDO {
   /** Writes and reads back one value in this object's SQLite storage (used by /healthz). */
   async healthProbe(nonce: string, meta: RequestMeta = {}): Promise<boolean> {
     await this.ctx.storage.put("healthz", nonce);
-    createMetrics(this.env.METRICS).count("do.rows_written", {
+    createMetrics(this.env.METRICS, { payer: () => DEPLOYMENT }).count("do.rows_written", {
       class: "RepoDO",
       op: "healthProbe",
     });

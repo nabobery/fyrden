@@ -1,6 +1,7 @@
 import type { Metrics } from "@fyrden/adapters-cloudflare/obs";
 import type { Input, listStarred, Output, starRepo, unstarRepo } from "@fyrden/api-contract";
 import { isId } from "@fyrden/domain";
+import { keepCallerPayer } from "../costs/payer.js";
 import { repoFor } from "../git/chunked/operations.js";
 import { invalidCursor, openCursor, parseSeekCursor, sealCursor } from "../ops/cursor.js";
 import type { OpContext } from "../ops/execute.js";
@@ -89,6 +90,7 @@ export async function listStarredOperation(
   ctx: OpContext,
   input: Input<typeof listStarred>,
 ): Promise<Output<typeof listStarred>> {
+  keepCallerPayer();
   const { env, auth, metrics } = ctx;
   const rows = await listStars(
     env,

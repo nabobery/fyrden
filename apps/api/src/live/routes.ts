@@ -3,6 +3,7 @@ import type { Input, issueLiveTicket, Output } from "@fyrden/api-contract";
 import { hashToken } from "@fyrden/domain";
 import type { Context, Hono } from "hono";
 import type { AppEnv } from "../app.js";
+import { chargeCredential } from "../costs/payer.js";
 import { LIVE_BUDGET, type LiveAdmitted, type LiveBudgetV1 } from "../do/UserDO.js";
 import { LIVE_POLICY, ticketHash } from "../do/user/live.js";
 import { randomSecret } from "../oauth/params.js";
@@ -667,6 +668,7 @@ export function mountLive(app: Hono<AppEnv>): void {
     if (!credentialId) return c.text("Not signed in as the ticket's credential.", 401);
     const credential = await liveCredential(c.env.DIRECTORY, credentialId, clock());
     if (!credential) return c.text("The credential no longer holds.", 401);
+    chargeCredential(credential);
     const db = c.env.DIRECTORY;
     const metrics = c.get("metrics");
     const hash = await ticketHash(ticket);

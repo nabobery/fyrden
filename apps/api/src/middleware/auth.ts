@@ -2,6 +2,7 @@ import type { TokenRecord, VerifyMode, VerifyResult } from "@fyrden/adapters-clo
 import { parseToken } from "@fyrden/domain";
 import type { Context } from "hono";
 import { createMiddleware } from "hono/factory";
+import { chargeCredential } from "../costs/payer.js";
 import { problem } from "../http/problem.js";
 import { checkProof, DPOP_ALGS, takeJti } from "../oauth/dpop.js";
 import { audienceAllows, bearerChallenge, type Resource } from "../oauth/resources.js";
@@ -184,6 +185,7 @@ export async function authenticate(
   if (!result.ok) return { ok: false, reason: "invalid" };
   if (!(await presentedAsBound(c, result.record, credential, options.git === true)))
     return { ok: false, reason: "dpop" };
+  if (result.record.type !== "job") chargeCredential(result.record);
 
   c.set(
     "log",

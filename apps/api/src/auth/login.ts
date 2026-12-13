@@ -2,6 +2,7 @@ import { hashToken, parseToken } from "@fyrden/domain";
 import type { Context } from "hono";
 import { Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
+import { chargeCredential } from "../costs/payer.js";
 import { readBoundedBody } from "../http/body.js";
 import { NO_STORE } from "../http/cache.js";
 import type { AuthVariables } from "../middleware/auth.js";
@@ -152,6 +153,7 @@ authRouter.post("/token", async (c) => {
       "invalid_token",
       "Use a valid personal access token of yours with no scopes or repository limits.",
     );
+  chargeCredential(record);
   const session = await startSession(c.env, record.principalId, record.lifecycleGen, {
     via: "token",
     token: record,
@@ -170,12 +172,18 @@ authRouter.post("/token", async (c) => {
 authRouter.post("/logout", async (c) => {
   if (!sameOrigin(c)) return refuse(c, 403, "cross_origin", "Sign out from Fyrden's own pages.");
   const cookie = getCookie(c, SESSION_COOKIE);
-  if (cookie && parseToken(cookie).ok)
-    await c.env.DIRECTORY.prepare(
-      "UPDATE sessions SET revoked_at = ? WHERE token_hash = ? AND revoked_at IS NULL",
+  if (cookie && parseToken(cookie).ok) {
+    const ended = await c.env.DIRECTORY.prepare(
+      `UPDATE sessions SET revoked_at = ?1 WHERE token_hash = ?2 AND revoked_at IS NULL
+       RETURNING CASE WHEN expires_at > ?1 AND EXISTS (
+         SELECT 1 FROM principals WHERE id = sessions.user_id AND type = 'user' AND disabled_at IS NULL
+       ) THEN user_id END AS payer`,
     )
       .bind(clock(), await hashToken(cookie))
-      .run();
+      .first<{ payer: string | null }>();
+    if (ended?.payer)
+      chargeCredential({ principalId: ended.payer, principalType: "user", ceilingIds: [] });
+  }
   deleteCookie(c, SESSION_COOKIE, { path: "/", secure: true });
   return c.body(null, 204, NO_STORE);
 });
@@ -390,6 +398,7 @@ authRouter.post("/passkeys/sign-in", async (c) => {
     .bind(signCount, clock(), stored.id)
     .run();
   if ((moved.meta.changes ?? 0) === 0) return fail();
+  chargeCredential({ principalId: stored.user_id, principalType: "user", ceilingIds: [] });
   const session = await startSession(c.env, stored.user_id, stored.lifecycle_gen, {
     via: "passkey",
     ...(c.get("requestId") !== undefined && { requestId: c.get("requestId") }),
