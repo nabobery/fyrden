@@ -512,7 +512,16 @@ describe("ExportEligibility", () => {
     );
   });
 
+  it("refuses to resume after a change in plan order or limits", () => {
+    const stored = new ExportEligibility([LIMITS, PAID]).tally();
+    expect(() => new ExportEligibility([PAID, LIMITS], stored)).toThrow(RangeError);
+    expect(() => new ExportEligibility([{ ...LIMITS, maxRowsWritten: 51 }, PAID], stored)).toThrow(
+      RangeError,
+    );
+  });
+
   it("refuses a tally that is not of its plans or not counts", () => {
+    const valid = new ExportEligibility([LIMITS, PAID]).tally();
     for (const tally of [
       { reposWithReasons: [0], rowsWritten: "0" },
       { reposWithReasons: [0, -1], rowsWritten: "0" },
@@ -520,8 +529,9 @@ describe("ExportEligibility", () => {
       { reposWithReasons: [0, 0], rowsWritten: "-1" },
       { reposWithReasons: [0, 0], rowsWritten: "1e3" },
     ])
-      expect(() => new ExportEligibility([LIMITS, PAID], tally), JSON.stringify(tally)).toThrow(
-        RangeError,
-      );
+      expect(
+        () => new ExportEligibility([LIMITS, PAID], { ...valid, ...tally }),
+        JSON.stringify(tally),
+      ).toThrow(RangeError);
   });
 });

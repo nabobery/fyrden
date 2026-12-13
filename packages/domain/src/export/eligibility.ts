@@ -257,6 +257,7 @@ export type RecordedExportEligibility =
  * safe-integer range).
  */
 export interface ExportEligibilityTally {
+  readonly limits: readonly ImportLimits[];
   readonly reposWithReasons: readonly number[];
   readonly rowsWritten: string;
 }
@@ -276,7 +277,7 @@ export class ExportEligibility {
 
   /**
    * Throws `RangeError` unless `limits` holds each of `EXPORT_PLANS`, no plan twice, and fits a
-   * manifest, and unless `from`, when given, holds a count for each plan and a rows sum.
+   * manifest, and unless `from`, when given, holds counts for the same ordered limits and a rows sum.
    */
   constructor(limits: readonly ImportLimits[], from?: ExportEligibilityTally) {
     if (limits.length > MAX_EXPORT_PLANS) throw new RangeError(`at most ${MAX_EXPORT_PLANS} plans`);
@@ -289,6 +290,14 @@ export class ExportEligibility {
     this.#reposWithReasons = limits.map(() => 0);
     if (from === undefined) return;
     if (
+      from.limits?.length !== limits.length ||
+      !this.#limits.every((limit, i) => {
+        const saved = from.limits[i];
+        return (
+          saved &&
+          (Object.keys(limit) as (keyof ImportLimits)[]).every((key) => saved[key] === limit[key])
+        );
+      }) ||
       from.reposWithReasons.length !== limits.length ||
       !from.reposWithReasons.every((n) => Number.isSafeInteger(n) && n >= 0) ||
       !/^(0|[1-9][0-9]*)$/.test(from.rowsWritten)
@@ -299,7 +308,11 @@ export class ExportEligibility {
   }
 
   tally(): ExportEligibilityTally {
-    return { reposWithReasons: [...this.#reposWithReasons], rowsWritten: this.#rows.toString() };
+    return {
+      limits: this.#limits.map((limit) => ({ ...limit })),
+      reposWithReasons: [...this.#reposWithReasons],
+      rowsWritten: this.#rows.toString(),
+    };
   }
 
   /** Throws `RangeError`, counting nothing, for a measure that is not a non-negative safe integer. */
