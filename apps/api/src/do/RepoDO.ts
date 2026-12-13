@@ -1394,7 +1394,6 @@ export class RepoDO extends MigratingDO {
   ): Promise<{ ok: true } | { ok: false; error: string }> {
     if (!isNetworkId(networkId)) return { ok: false, error: "not a network id" };
     try {
-      // A new repository's owner pays for creating it; a retry of another identity's is refused below.
       if (identity && !this.events.hasIdentity()) this.#creatingFor = identity.ownerId;
       // Before the storage exists, so no write is ever admitted ahead of the generation.
       if (templateId !== undefined) this.#generation.record(templateId);

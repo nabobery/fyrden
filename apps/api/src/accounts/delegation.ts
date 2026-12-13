@@ -8,6 +8,7 @@ import type {
   revokeGrant,
 } from "@fyrden/api-contract";
 import { isScope, scopesAllow } from "@fyrden/domain";
+import { keepCallerPayer } from "../costs/payer.js";
 import { decodeSeekCursor, encodeSeekCursor } from "../ops/cursor.js";
 import { type OpContext, OperationError } from "../ops/execute.js";
 import { authorize, resolveRepo } from "../repos/directory.js";
@@ -159,6 +160,7 @@ export async function createGrantOperation(
   input: Input<typeof createGrant>,
 ): Promise<Output<typeof createGrant>> {
   refuseDelegated(ctx);
+  keepCallerPayer();
   const { auth } = ctx;
   const now = clock();
   const agent = await enabledAgent(ctx, input.agent);

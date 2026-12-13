@@ -21,6 +21,7 @@ import { newId } from "../src/services.js";
 import { api, json, user, type Who } from "./helpers/api.js";
 import { ORIGIN } from "./helpers/git-http.js";
 import { testSession } from "./helpers/oauth.js";
+import { driveIn } from "./helpers/org-exports.js";
 import { principalWithToken } from "./helpers/principals.js";
 import { inRepo, newNetworkId } from "./helpers/repo-git.js";
 import { newOrg } from "./helpers/runners.js";
@@ -66,21 +67,24 @@ async function pointsOf(
   await inRepo(stub as DurableObjectStub<never>, (repo) => {
     repo.metricsDataset = repoObject.dataset;
   });
-  const ctx = createExecutionContext();
-  const response = await createApp().fetch(
-    new Request(`${ORIGIN}${path.startsWith("/auth/") ? "" : "/api"}${path}`, {
-      ...init,
-      headers: token === undefined ? headers : { ...headers, Authorization: `Bearer ${token}` },
-    }),
-    countedEnv({ ...env, METRICS: worker.dataset } as Env),
-    ctx,
-  );
-  await response.arrayBuffer();
-  await waitOnExecutionContext(ctx);
-  await inRepo(stub as DurableObjectStub<never>, (repo) => {
-    repo.metricsDataset = env.METRICS;
-  });
-  return { status: response.status, worker: worker.points, repoObject: repoObject.points };
+  try {
+    const ctx = createExecutionContext();
+    const response = await createApp().fetch(
+      new Request(`${ORIGIN}${path.startsWith("/auth/") ? "" : "/api"}${path}`, {
+        ...init,
+        headers: token === undefined ? headers : { ...headers, Authorization: `Bearer ${token}` },
+      }),
+      countedEnv({ ...env, METRICS: worker.dataset } as Env),
+      ctx,
+    );
+    await response.arrayBuffer();
+    await waitOnExecutionContext(ctx);
+    return { status: response.status, worker: worker.points, repoObject: repoObject.points };
+  } finally {
+    await inRepo(stub as DurableObjectStub<never>, (repo) => {
+      repo.metricsDataset = env.METRICS;
+    });
+  }
 }
 
 describe("who pays for a request's billed points", () => {
@@ -99,15 +103,19 @@ describe("who pays for a request's billed points", () => {
           deploymentId: "test-deployment",
           requestedBy: owner.principalId,
         });
-        expect(start.ok).toBe(true);
-        await instance.alarm();
+        if (!start.ok) throw new Error(start.code);
+        vi.useFakeTimers({ toFake: ["Date"] });
+        await driveIn(instance, start.exportId);
+        expect(instance.exportStatus(start.exportId)?.state).toBe("published");
       } finally {
+        vi.useRealTimers();
         spy.mockRestore();
       }
     });
     expect(
       points.filter((point) => point.name === "do.rows_written").map((p) => p.blobs[1]),
     ).toContain("jobs.claim");
+    expect(points.some((point) => point.name === "r2.class_a")).toBe(true);
     expect(points.find((point) => point.name === "invocation")?.blobs).toEqual([
       "do",
       "alarm",
@@ -145,6 +153,18 @@ describe("who pays for a request's billed points", () => {
     const agent = await principalWithToken("agent", "pat", { owner: member.principalId });
     const read = await pointsOf(`/orgs/${org.login}/quota`, agent.token);
     expect(payers(read.worker)).toEqual([`account|${member.principalId}|${agent.principalId}`]);
+  });
+
+  it("keeps a delegation grant with the caller when checking repository access", async () => {
+    const handle = uniqueId("bot").slice(0, 39);
+    expect((await api("POST", "/agents", member.token, { handle })).status).toBe(201);
+    const grant = await pointsOf("/grants", member.token, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ agent: handle, scopes: ["contents:read"], repositories: [full] }),
+    });
+    expect(grant.status).toBe(201);
+    expect(payers(grant.worker)).toEqual([`account|${member.principalId}|`]);
   });
 
   it("charges a listing across repositories to the caller, never a listed repository's owner", async () => {

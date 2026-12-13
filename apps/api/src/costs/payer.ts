@@ -33,7 +33,6 @@ export function payerOfCredential(credential: Credential): CostPayer {
   return { kind: "account", account: credential.principalId, agent: null };
 }
 
-/** HTTP requests the first repository they are granted charges, unless they list across repositories. */
 const awaitingRepositoryOwner = new WeakSet<Invocation>();
 
 /** Starts an HTTP request's invocation as the deployment's, until a credential or repository names its payer. */
@@ -67,8 +66,8 @@ export function chargeRepositoryOwner(ownerId: string): void {
 }
 
 /**
- * Keeps the current HTTP request charged to its caller: a listing across
- * repositories, whose owners each get no share of it.
+ * Keeps account operations with the caller even when they check access to
+ * repositories, as listings and delegation grants do.
  */
 export function keepCallerPayer(): void {
   const invocation = currentInvocation();

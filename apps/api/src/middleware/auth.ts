@@ -90,7 +90,6 @@ async function sessionCredential(
   };
   const first = await record();
   if (!first.ok) return undefined;
-  chargeCredential(first.record);
   c.set(
     "log",
     c.get("log").child({ principalId: first.record.principalId, principalType: "user" }),
@@ -186,7 +185,6 @@ export async function authenticate(
   if (!result.ok) return { ok: false, reason: "invalid" };
   if (!(await presentedAsBound(c, result.record, credential, options.git === true)))
     return { ok: false, reason: "dpop" };
-  // A CI job's token is no account's: its repository's owner pays once access is granted.
   if (result.record.type !== "job") chargeCredential(result.record);
 
   c.set(

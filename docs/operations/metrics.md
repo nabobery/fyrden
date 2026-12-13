@@ -377,7 +377,7 @@ Who pays, by where the work runs:
 | Work | `payer_kind` | `payer` |
 |---|---|---|
 | A Worker request granted access to a repository | `account` | The repository's owner: the first repository the request is granted access to, whether or not the operation then succeeds. A cached answer can name the owner before a transfer for up to 30 seconds. A CI job's checkout of its own or a granted action repository counts too |
-| Any other Worker request with a valid token or session (live sockets, sign-in, agent token exchange and the consent page included) | `account` | The user a delegated token acts for, an agent's owner for the agent's own token, else the user. A refused request is charged here too: its caller's own account. So are listings across repositories (an account's repositories, starred and watched ones) |
+| Any other Worker request with a valid token or session (live sockets, sign-in, agent token exchange and the consent page included) | `account` | The user a delegated token acts for, an agent's owner for the agent's own token, else the user. A refused request is charged here too: its caller's own account. This includes listings across repositories and delegation grants, even when the grant checks access to a named repository |
 | A Worker request without a user's or agent's valid credentials, a self-hosted runner's calls and a CI job token's refused calls included | `deployment` | |
 | A repository object's work, its creation included | `account` | The repository's owner |
 | A CI run object's work | `account` | The account that owned the repository when the run was created; `unknown` for a run created before runs recorded it |
