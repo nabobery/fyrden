@@ -34,6 +34,8 @@ export interface RegeneratedKeyInput {
   readonly framedPayload: number | undefined;
   /** The commits the caller vouches for besides the refs (`UploadPackRepository.extraTips`). */
   readonly extraTips?: readonly Oid[];
+  /** The objects the caller vouches for as roots (`UploadPackRepository.extraRoots`). */
+  readonly extraRoots?: readonly Oid[];
 }
 
 const sortedHex = (oids: readonly Oid[]) => [...new Set(oids.map(oidToHex))].sort();
@@ -48,12 +50,15 @@ function digest(description: unknown): string {
 
 export function regeneratedPackKey(input: RegeneratedKeyInput): string {
   const extraTips = sortedHex(input.extraTips ?? []);
+  const extraRoots = sortedHex(input.extraRoots ?? []);
   // Without extra tips, the description (and so the key) is the one keys had before they
   // existed, so packs already stored are found again. With them, its own tag and one more
   // field: no description of either form equals one of the other.
   return digest([
     extraTips.length === 0 ? "fyrden-fetch-pack-v1" : "fyrden-fetch-pack-v1-tips",
     ...(extraTips.length === 0 ? [] : [extraTips]),
+    // Roots get a tag of their own, so no key with them equals one without.
+    ...(extraRoots.length === 0 ? [] : ["roots", extraRoots]),
     input.repoId,
     input.refsVersion,
     input.registryVersion,

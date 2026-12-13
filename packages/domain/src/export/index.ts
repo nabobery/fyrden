@@ -1,6 +1,7 @@
 export {
   EXPORT_PLANS,
   ExportEligibility,
+  type ExportEligibilityTally,
   type ImportLimits,
   type ImportReason,
   type ImportReasonCode,
@@ -45,6 +46,7 @@ export {
   type Destination as IdMapDestination,
   type ExternalSystem,
   externalAuthorId,
+  externalAuthorSource,
   freeExternalAuthorId,
   IdMap,
   type IdMapRefusal,
@@ -80,6 +82,7 @@ export {
   planBundleRefs,
   SYNTHETIC_PREFIX_BASE,
 } from "./refs.js";
+export { estimateRowsWritten, type RowCounts as ExportRowCounts } from "./rows.js";
 export {
   ENTITY_LINE_SCHEMAS as EXPORT_LINE_SCHEMAS,
   type EntityLine as ExportLine,

@@ -121,6 +121,32 @@ describe("upload-pack.wants-reachable", () => {
     }
   });
 
+  it("serves a tag object no ref names only as a root the caller vouches for, with its target", async () => {
+    const source = await sourceRepo(scratch);
+    const first = await commit(source, { "a.txt": "1\n" }, "one");
+    await source.git(["tag", "-a", "v1", "-m", "v1", first]);
+    const tag = (await source.git(["rev-parse", "v1"])).stdout.trim();
+    await source.git(["repack", "-adq"]);
+    await source.git(["tag", "-d", "v1"]);
+    const dir = await serve(scratch, source);
+    const loaded = await openUploadPackRepo(dir);
+    const wants = [hexOid(tag)];
+    const error = await rejection(planAndRender(loaded, fetchArgs({ wants })));
+    expect(error.message).toBe(`upload-pack: not our ref ${tag}`);
+    const rooted = { ...loaded, repository: { ...loaded.repository, extraRoots: [hexOid(tag)] } };
+    const { bytes } = await planAndRender(rooted, fetchArgs({ wants }));
+    const pack = parseFetchResponse(bytes).pack as Uint8Array;
+    const check = await scratch.sandbox();
+    await check.git(["init", "-q"]);
+    await check.git(["index-pack", "--strict", "--stdin"], { input: pack });
+    const { stdout } = await check.git([
+      "cat-file",
+      "--batch-all-objects",
+      "--batch-check=%(objectname)",
+    ]);
+    expect(stdout.split("\n")).toEqual(expect.arrayContaining([tag, first]));
+  });
+
   it("reports the first unreachable want in request order", async () => {
     const source = await sourceRepo(scratch);
     const a = await commit(source, { "a.txt": "1\n" }, "one");

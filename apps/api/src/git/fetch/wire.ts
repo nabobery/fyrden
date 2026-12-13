@@ -22,6 +22,10 @@ export interface FetchPlanRequest {
    * reaches them: a CI job token's run commit, from its verified task.
    */
   readonly extraTips?: readonly string[];
+  /** Objects (hex) of any type a want may also name, with what they reach: an export's release tags. */
+  readonly extraRoots?: readonly string[];
+  /** The bound on a pack the plan regenerates (`FetchPlanOptions.regenerationPeakBytes`). */
+  readonly regenerationPeakBytes?: number;
   /**
    * For a path a CI job token reads by its action grant: the owner and last transfer id the
    * grant was minted under. The plan reads nothing unless the repository object still has them.
@@ -87,6 +91,8 @@ export type FetchPlanReply =
       readonly ok: false;
       /** Sent to the client as an `ERR` packet. */
       readonly message: string;
+      /** A pack to regenerate past `regenerationPeakBytes`. */
+      readonly tooLarge?: { readonly neededBytes: number; readonly limitBytes: number };
       readonly calls: FetchPlanCalls;
       /** Present when planning started reading packs. */
       readonly blocks?: PackBlockStats;

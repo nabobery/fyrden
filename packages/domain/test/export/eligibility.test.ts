@@ -486,4 +486,52 @@ describe("ExportEligibility", () => {
       }),
     );
   });
+
+  it("resumes from a stored tally what one instance fed every repository records", () => {
+    const quantity = fc.oneof(
+      fc.integer({ min: 0, max: 2000 }),
+      fc.integer({ min: Number.MAX_SAFE_INTEGER - 1000, max: Number.MAX_SAFE_INTEGER }),
+    );
+    const repos = fc
+      .array(fc.tuple(quantity, quantity), { maxLength: 8 })
+      .map((rows) =>
+        rows.map(([p, w], i) => repo(`rep_${i}`, { packBytes: p, estimatedRowsWritten: w })),
+      );
+    fc.assert(
+      fc.property(repos, fc.nat(), (rs, cut) => {
+        const at = rs.length === 0 ? 0 : cut % (rs.length + 1);
+        const whole = new ExportEligibility([LIMITS, PAID]);
+        for (const r of rs) whole.entry(r);
+        const first = new ExportEligibility([LIMITS, PAID]);
+        for (const r of rs.slice(0, at)) first.entry(r);
+        const stored = JSON.parse(JSON.stringify(first.tally()));
+        const resumed = new ExportEligibility([LIMITS, PAID], stored);
+        for (const r of rs.slice(at)) resumed.entry(r);
+        expect(resumed.finish()).toEqual(whole.finish());
+      }),
+    );
+  });
+
+  it("refuses to resume after a change in plan order or limits", () => {
+    const stored = new ExportEligibility([LIMITS, PAID]).tally();
+    expect(() => new ExportEligibility([PAID, LIMITS], stored)).toThrow(RangeError);
+    expect(() => new ExportEligibility([{ ...LIMITS, maxRowsWritten: 51 }, PAID], stored)).toThrow(
+      RangeError,
+    );
+  });
+
+  it("refuses a tally that is not of its plans or not counts", () => {
+    const valid = new ExportEligibility([LIMITS, PAID]).tally();
+    for (const tally of [
+      { reposWithReasons: [0], rowsWritten: "0" },
+      { reposWithReasons: [0, -1], rowsWritten: "0" },
+      { reposWithReasons: [0, 1.5], rowsWritten: "0" },
+      { reposWithReasons: [0, 0], rowsWritten: "-1" },
+      { reposWithReasons: [0, 0], rowsWritten: "1e3" },
+    ])
+      expect(
+        () => new ExportEligibility([LIMITS, PAID], { ...valid, ...tally }),
+        JSON.stringify(tally),
+      ).toThrow(RangeError);
+  });
 });
