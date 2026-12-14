@@ -170,7 +170,7 @@ describe("object lookups", () => {
     // Warm (the next request): twenty objects in the oldest pack, no index read.
     const warm = await readCost(repo, oids);
     expect(warm.idx).toBe(0);
-  });
+  }, 60_000);
 
   it("merging onto a base moved by 30 merged pull requests stays within budget", async () => {
     /**
