@@ -1,0 +1,15 @@
+{
+  "$schema": "../../node_modules/turbo/schema.json",
+  "extends": ["//"],
+  "tasks": {
+    "typecheck": {
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/packages/testing/src/fast-check-seed.ts"]
+    },
+    "test": {
+      "inputs": ["$TURBO_EXTENDS$", "$TURBO_ROOT$/packages/testing/src/fast-check-seed.ts"]
+    },
+    "test:coverage": {
+      "inputs": ["$TURBO_EXTENDS$", "$TURBO_ROOT$/packages/testing/src/fast-check-seed.ts"]
+    }
+  }
+}

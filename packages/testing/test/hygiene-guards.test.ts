@@ -166,6 +166,87 @@ const fixedFastCheckSeeds: Detector = ({ scan: { tokens } }) => {
   });
 };
 
+const importsFastCheck = ({ scan: { tokens } }: SourceFile): boolean =>
+  tokens.some(
+    (token, i) =>
+      token.kind === "string" &&
+      token.value === "fast-check" &&
+      (isIdent(tokens[i - 1], "from") ||
+        (isPunct(tokens[i - 1], "(") && isIdent(tokens[i - 2], "import"))),
+  );
+
+const SHARED_SEED_SETUP = "packages/testing/src/fast-check-seed.ts";
+
+function loadsSharedSeed(
+  specifier: string,
+  packageDir: string,
+  files: ReadonlyMap<string, SourceFile>,
+): boolean {
+  if (specifier === "@fyrden/testing/fast-check-seed") return true;
+  const path = posix.join(packageDir, specifier);
+  if (path === SHARED_SEED_SETUP) return true;
+  const setup = files.get(path);
+  if (!setup) return false;
+  const directory = posix.dirname(setup.path);
+  return setup.scan.tokens.some(
+    (token, i, tokens) =>
+      token.kind === "string" &&
+      isIdent(tokens[i - 1], "from") &&
+      posix.join(directory, token.value.replace(/\.js$/, ".ts")) === SHARED_SEED_SETUP,
+  );
+}
+
+function setupFileLists({ scan: { tokens } }: SourceFile): string[][] {
+  return tokens.flatMap((token, i) => {
+    if (!isIdent(token, "setupFiles") || !isPunct(tokens[i + 2], "[")) return [];
+    const close = tokens.findIndex((other, j) => j > i && isPunct(other, "]"));
+    return [
+      tokens
+        .slice(i + 3, close)
+        .filter(({ kind }) => kind === "string")
+        .map(({ value }) => value),
+    ];
+  });
+}
+
+const workerdProjects: Detector = ({ scan: { tokens } }) =>
+  tokens.flatMap((token, i) =>
+    isIdent(token, "cloudflareTest") && isPunct(tokens[i + 1], "(") ? [token.start] : [],
+  );
+
+const forwardedSeeds: Detector = ({ scan: { tokens } }) =>
+  tokens.flatMap((token, i) =>
+    isIdent(token, "FYRDEN_FC_SEED") &&
+    isPunct(tokens[i + 1], ":") &&
+    isIdent(tokens[i + 2], "process") &&
+    isPunct(tokens[i + 3], ".") &&
+    isIdent(tokens[i + 4], "env") &&
+    isPunct(tokens[i + 5], ".") &&
+    isIdent(tokens[i + 6], "FYRDEN_FC_SEED")
+      ? [token.start]
+      : [],
+  );
+
+function unseededPropertyPackages(sources: readonly SourceFile[]): string[] {
+  const files = new Map(sources.map((file) => [file.path, file]));
+  const packages = new Set(
+    sources.filter(importsFastCheck).map(({ path }) => path.split("/").slice(0, 2).join("/")),
+  );
+  return [...packages].sort().flatMap((packageDir) => {
+    const path = `${packageDir}/vitest.config.ts`;
+    const config = files.get(path);
+    const lists = config ? setupFileLists(config) : [];
+    const workerd = config ? workerdProjects(config).length : 0;
+    const registered =
+      lists.length >= Math.max(1, workerd) &&
+      lists.every((list) => list.some((name) => loadsSharedSeed(name, packageDir, files)));
+    if (!config || !registered) return [`${path} does not register the shared fast-check seed`];
+    return forwardedSeeds(config).length < workerd
+      ? [`${path} does not pass FYRDEN_FC_SEED into workerd`]
+      : [];
+  });
+}
+
 const dateNowElapsed: Detector = ({ scan: { tokens } }) =>
   tokens.flatMap((token, i) =>
     isIdent(token, "Date") &&
@@ -474,7 +555,7 @@ const BASELINED: readonly Guard[] = [
     id: "fixed fast-check seeds in tests",
     applies: isTestFile,
     detect: fixedFastCheckSeeds,
-    fix: "Pass `seed: propertySeed(<fixed>)` from the package's test/setup/fast-check-seed.ts, so the nightly FYRDEN_FC_SEED reaches the property (docs/testing.md).",
+    fix: "Pass `seed: propertySeed(<fixed>)` from the shared fast-check-seed setup (packages/testing/src), so the nightly FYRDEN_FC_SEED reaches the property (docs/testing.md).",
   },
   {
     id: "page.unroute in tools/ci/e2e",
@@ -791,6 +872,13 @@ describe("repository hygiene guards", () => {
     ).toEqual([]);
   });
 
+  it("seeds every package's property tests through the shared setup", () => {
+    expect(
+      unseededPropertyPackages(files),
+      "Add @fyrden/testing/fast-check-seed to setupFiles, and FYRDEN_FC_SEED to test.env under workerd.",
+    ).toEqual([]);
+  });
+
   it("declares every scanned tree in the test and coverage Turbo inputs, excluding only generated output", () => {
     const turbo = JSON.parse(
       readFileSync(resolve(root, "packages/testing/turbo.json"), "utf8").replace(
@@ -1025,6 +1113,89 @@ describe("hygiene detectors", () => {
         "probe.tsx",
       ),
     ).toBe(1);
+  });
+
+  describe("property tests without the shared seed", () => {
+    const property = fileOf("apps/probe/test/a.test.ts", 'import fc from "fast-check";');
+    const config = (text: string) => fileOf("apps/probe/vitest.config.ts", text);
+    const seeded = 'setupFiles: ["./a.ts", "@fyrden/testing/fast-check-seed"]';
+    const unregistered = [
+      "apps/probe/vitest.config.ts does not register the shared fast-check seed",
+    ];
+
+    it("refuses a package with no config, no setup files, or one project without the seed", () => {
+      expect(unseededPropertyPackages([property])).toEqual(unregistered);
+      for (const text of [
+        "export default { test: {} };",
+        'export default { test: { setupFiles: ["./test/setup/other.ts"] } };',
+        `export default [{ ${seeded} }, { setupFiles: ["./a.ts"] }];`,
+        `// ${seeded}`,
+      ])
+        expect(unseededPropertyPackages([property, config(text)]), text).toEqual(unregistered);
+      expect(
+        unseededPropertyPackages([property, config(`export default { test: { ${seeded} } };`)]),
+      ).toEqual([]);
+    });
+
+    it("accepts a package's own setup file only when it re-exports the shared one", () => {
+      const own = config('export default { setupFiles: ["./test/setup/seed.ts"] };');
+      const setup = (text: string) => fileOf("apps/probe/test/setup/seed.ts", text);
+      const shared = '"../../../../packages/testing/src/fast-check-seed.js"';
+      expect(
+        unseededPropertyPackages([property, own, setup(`export { propertySeed } from ${shared};`)]),
+      ).toEqual([]);
+      expect(
+        unseededPropertyPackages([property, own, setup("fc.configureGlobal({ seed: 1 });")]),
+      ).toEqual(unregistered);
+    });
+
+    it("requires a workerd config to pass the seed in", () => {
+      const workerd = (env: string) =>
+        config(`export default { plugins: [cloudflareTest({})], test: { ${env}${seeded} } };`);
+      expect(unseededPropertyPackages([property, workerd("")])).toEqual([
+        "apps/probe/vitest.config.ts does not pass FYRDEN_FC_SEED into workerd",
+      ]);
+      expect(
+        unseededPropertyPackages([
+          property,
+          workerd("env: { FYRDEN_FC_SEED: process.env.FYRDEN_FC_SEED }, "),
+        ]),
+      ).toEqual([]);
+    });
+
+    it("refuses a workerd config that only mentions the seed, or leaves one project without it", () => {
+      const env = "env: { FYRDEN_FC_SEED: process.env.FYRDEN_FC_SEED }";
+      const unforwarded = ["apps/probe/vitest.config.ts does not pass FYRDEN_FC_SEED into workerd"];
+      for (const mention of [
+        'env: { NOTE: "FYRDEN_FC_SEED: process.env.FYRDEN_FC_SEED" }',
+        'env: { FYRDEN_FC_SEED: "1" }',
+        "env: { OTHER: process.env.FYRDEN_FC_SEED }",
+      ]) {
+        const text = `export default { plugins: [cloudflareTest({})], test: { ${mention}, ${seeded} } };`;
+        expect(unseededPropertyPackages([property, config(text)]), mention).toEqual(unforwarded);
+      }
+      const project = (test: string) => `{ plugins: [cloudflareTest({})], test: { ${test} } }`;
+      const projects = (second: string) =>
+        config(`export default [${project(`${env}, ${seeded}`)}, ${project(second)}];`);
+      expect(unseededPropertyPackages([property, projects(env)])).toEqual(unregistered);
+      expect(unseededPropertyPackages([property, projects(seeded)])).toEqual(unforwarded);
+      expect(unseededPropertyPackages([property, projects(`${env}, ${seeded}`)])).toEqual([]);
+    });
+
+    it.each([
+      ["a renamed import", "test/a.test.ts", 'import check from "fast-check";\ncheck.assert(p);'],
+      ["a named import", "test/a.test.ts", 'import { assert } from "fast-check";\nassert(p);'],
+      ["a dynamic import", "test/a.test.ts", 'const fc = await import("fast-check");'],
+      ["a test helper", "test/arbitraries.ts", 'import fc from "fast-check";'],
+      ["an exported contract", "testing/contracts/a.ts", 'import fc from "fast-check";'],
+    ])("finds %s", (_, path, text) => {
+      expect(unseededPropertyPackages([fileOf(`apps/probe/${path}`, text)])).toEqual(unregistered);
+    });
+
+    it("ignores a mention in a string or comment", () => {
+      const text = `const fixture = 'import fc from "fast-check";';\n// import fc from "fast-check";\nconst name = "fast-check";`;
+      expect(unseededPropertyPackages([fileOf("apps/probe/test/a.test.ts", text)])).toEqual([]);
+    });
   });
 
   it("matches Turbo exclusion globs by path segment", () => {

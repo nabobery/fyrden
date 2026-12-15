@@ -55,7 +55,11 @@ export default defineConfig(async () => {
         name: options.name,
         include: options.include,
         exclude: options.exclude,
+        // The shell's environment does not reach tests in workerd; Vitest's test.env does
+        // (measured 2026-12-16, @cloudflare/vitest-plugin 1.4.12).
+        env: { FYRDEN_FC_SEED: process.env.FYRDEN_FC_SEED ?? "" },
         setupFiles: [
+          "@fyrden/testing/fast-check-seed",
           "./test/setup/apply-migrations.ts",
           "./test/setup/log-capture.ts",
           "./test/setup/hold-alarms.ts",
