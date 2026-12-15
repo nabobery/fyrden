@@ -11,16 +11,21 @@ this file before changing code. `CONTRIBUTING.md` covers the human process;
 | `apps/api` | `fyrden-api` Worker (Hono): REST, MCP, git smart HTTP, runner protocol, all Durable Object classes in `src/do/` | Wires packages together; no business rules that belong in `domain` |
 | `apps/web` | `fyrden-web` Worker (React Router SSR) | Talks to the API only through the `API` service binding and `ApiRpcContract` |
 | `packages/git-core` | Pure TypeScript git engine | **No Cloudflare imports.** Storage only through ports |
-| `packages/domain` | Principals, repos, PRs, issues, events | **No Cloudflare imports** |
+| `packages/domain` | Principals, repos, PRs, issues, rulesets, releases, CI, costs, events | **No Cloudflare imports** |
 | `packages/runner-providers` | CI runner providers: the interface, the scheduler, bring-your-own runners (the contract suite and fake are in `@fyrden/runner-providers/testing`) | **No Cloudflare imports** |
-| `packages/adapters-cloudflare` | R2, D1, Durable Object SQLite, KV, Queues implementations; logging, redaction, SSRF guard | The only package that implements ports with Cloudflare APIs |
+| `packages/adapters-cloudflare` | R2, D1, Durable Object SQLite and Cache API implementations; logging, redaction, SSRF guard | The only package that implements ports with Cloudflare APIs |
 | `packages/api-contract` | Zod operation registry → REST routes, OpenAPI, MCP tools | Every API capability is one operation here |
-| `packages/cli` | `fyrden deploy`, `fyrden doctor` and `fyrden destroy` | Wraps the pinned wrangler |
+| `packages/sdk` | Typed TypeScript client for the API | `src/generated.ts` is generated from `packages/api-contract`: run `pnpm --filter @fyrden/sdk generate` |
+| `packages/cli` | `fyrden deploy`, `upgrade`, `doctor`, `destroy`, `push`, `read-model` (`export`, `handshake`, `recover`) and `effects repair` | Commands that change Cloudflare resources wrap the pinned wrangler |
+| `packages/search` | Placeholder for code search: exports nothing, and no package depends on it | |
 | `packages/testing` | Test helpers: unique ids, log capture, SSRF cases (the git CLI sandbox and port fakes live in `@fyrden/git-core/testing`) | Test code only |
-| `tools/ci` | DCO check and smoke tests run by CI | |
+| `tools/ci` | What CI runs: DCO and migration checks, job selection, the smoke test, and the end-to-end, interoperability, conformance, API fuzzing, runner and workflow corpus suites | |
+| `tools/loadtest` | Load scenarios: k6 scripts for REST, Node scripts that drive stock git | Loopback targets only, unless `FYRDEN_LOADTEST_ALLOW_REMOTE=1` |
+| `tools/bench` | Local benchmarks run by hand (not a workspace package) | Results are local, never deployed measurements |
 
-The import boundary for those three is enforced by Biome
-(`biome.json`) and proven by `packages/testing/test/import-boundary.test.ts`.
+The import boundary for `git-core`, `domain` and `runner-providers` is enforced
+by Biome (`biome.json`) and proven by
+`packages/testing/test/import-boundary.test.ts`.
 
 ## Commands
 

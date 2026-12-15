@@ -7,8 +7,9 @@ import { type CostPayer, payerBlobs, resolvePayer } from "./payer.js";
  * The two per-invocation subrequest budgets (measured on Workers Free,
  * 2026-10-10): `internal` is calls to R2, D1, Durable Objects and other
  * bindings (1,000 on Free), `external` is outbound `fetch` and Cache API
- * calls (50 on Free). Paid allows 10,000 of each by default (verified:
- * https://developers.cloudflare.com/workers/platform/limits/).
+ * calls (50 on Free). Paid allows 10,000 subrequests by default, but only
+ * 1,000 Cache API calls a request (verified:
+ * https://developers.cloudflare.com/workers/platform/limits/, read 2026-12-16).
  */
 export type SubrequestBudget = "internal" | "external";
 

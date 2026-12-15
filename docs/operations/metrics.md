@@ -481,7 +481,7 @@ GROUP BY what
 ```
 
 Subrequests per push request in the Worker, against the budgets (50 external
-and 1,000 internal on Free; 10,000 on Paid):
+and 1,000 internal on Free; 10,000 on Paid, with at most 1,000 Cache API calls):
 
 ```sql
 SELECT
