@@ -15,19 +15,47 @@ updates:
       # @types/node follows the Node major the repository runs (.nvmrc).
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
-    # Held versions (their notes are in pnpm-workspace.yaml's catalog) stay out
-    # of the main group; @playwright/test moves with the e2e job's container
-    # image in ci.yml, and @pierre/highlights with @pierre/diffs, which pins it
-    # exactly. First matching group wins (verified:
+      # Held versions: each reason is the note above the pin in
+      # pnpm-workspace.yaml's catalog. `update-types` holds back version updates
+      # only; `versions` also holds back a security update whose only fix is in
+      # the range, so it stays bounded and a Dependabot alert there needs a manual
+      # upgrade (verified 2026-12-16:
+      # https://github.com/dependabot/dependabot-core/blob/f44d6f30083546e9c6bd486adc08d2822c439072/common/lib/dependabot/config/ignore_condition.rb).
+      # Held 2026-12-16: the releases up to the last one measured. The next one
+      # is proposed; if it fails too, move the upper bound to it.
+      - dependency-name: "vitest"
+        versions: ["> 5.0.3, <= 5.1.2"]
+      - dependency-name: "@vitest/*"
+        versions: ["> 5.0.3, <= 5.1.2"]
+      # Held 2026-12-16: vite waits on the vitest upgrade, and wrangler with its
+      # plugins on our own D1 row counts. They release too often for a bounded
+      # range, so nothing proposes them: remove the entry to take the upgrade.
+      - dependency-name: "vite"
+        update-types: ["version-update:semver-patch", "version-update:semver-minor", "version-update:semver-major"]
+      - dependency-name: "wrangler"
+        update-types: ["version-update:semver-patch", "version-update:semver-minor", "version-update:semver-major"]
+      - dependency-name: "@cloudflare/vite-plugin"
+        update-types: ["version-update:semver-patch", "version-update:semver-minor", "version-update:semver-major"]
+      - dependency-name: "@cloudflare/vitest-plugin"
+        update-types: ["version-update:semver-patch", "version-update:semver-minor", "version-update:semver-major"]
+      # Held 2026-12-16: Hono 5 needs a code change; 4.x is still proposed.
+      - dependency-name: "hono"
+        update-types: ["version-update:semver-major"]
+    # vitest and cloudflare keep their own groups, so they stay out of the main
+    # group once a hold ends; @pierre/diffs pins @pierre/highlights exactly, so
+    # the two move together; @playwright/test moves with the e2e job's container
+    # image in ci.yml. First matching group wins (verified:
     # https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference#groups).
     groups:
       vitest:
         patterns: ["vitest", "@vitest/*", "vite"]
       cloudflare:
         patterns: ["wrangler", "@cloudflare/vite-plugin", "@cloudflare/vitest-plugin"]
+      pierre:
+        patterns: ["@pierre/diffs", "@pierre/highlights"]
       npm:
         patterns: ["*"]
-        exclude-patterns: ["@playwright/test", "@pierre/highlights"]
+        exclude-patterns: ["@playwright/test"]
   - package-ecosystem: github-actions
     directory: /
     schedule:
