@@ -8,6 +8,7 @@ import { contentType, NO_CACHE_HEADERS } from "./protocol.js";
 import { readBodyHead } from "./push/body-head.js";
 import { releaseUpload, reserveUpload } from "./push/quota.js";
 import { reauthorizePush } from "./push/reauthorize.js";
+import { PUSH_EXPIRED } from "./push/repo-push.js";
 import { pushResponseBody } from "./push/respond.js";
 import { storePushBody } from "./push/store-body.js";
 import { pushTuning } from "./push/tuning.js";
@@ -24,6 +25,9 @@ function declaredLength(request: Request): number | undefined {
   return Number(header.trim());
 }
 
+const BODY_MEMORY_FULL =
+  "this server is storing as many pushes as it can hold; push again in a moment";
+
 function tooLargeMessage(limit: number, gzip: boolean): string {
   return gzip
     ? `a compressed push inflates to more than this server accepts (${limit} bytes); push without compression or in parts (fyrden push --chunked)`
@@ -31,16 +35,13 @@ function tooLargeMessage(limit: number, gzip: boolean): string {
 }
 
 /**
- * Refuses a body over the limit, in the client's terms: on side-band 3 when
- * its first command asked for side-band, else an `ERR` packet (status 200,
- * so git prints the message; see `gitError`).
+ * Refuses a push whose body starts with `head`, in the client's terms: on
+ * side-band 3 when its first command asked for side-band, else an `ERR`
+ * packet (status 200, so git prints the message; see `gitError`).
  */
-async function refuseTooLarge(head: Uint8Array, limit: number, gzip = false): Promise<Response> {
+async function refuse(head: Uint8Array, message: string): Promise<Response> {
   const sideband = await requestedSideband(bytesBody(head));
-  return gitPayload(
-    encodeFatalError(tooLargeMessage(limit, gzip), sideband),
-    contentType.result(SERVICE),
-  );
+  return gitPayload(encodeFatalError(message, sideband), contentType.result(SERVICE));
 }
 
 /** The first bytes of the request body (the first command), without reading the rest. */
@@ -76,12 +77,13 @@ async function readProbe(
  *
  * The Worker authenticates (write access, the token checked on the D1
  * primary), applies the rate limit, has the repository object open an
- * upload, and stores the request body in R2 with one PUT (no code per
- * chunk when the body is uncompressed and has a length; see
- * `storePushBody`). The repository object reads the commands and indexes the pack
- * from R2, within a budget per call and then from its alarm; the Worker
- * waits between calls, re-authorizes the pusher just before the commit and
- * sends the report. Every protocol answer has status 200 (see `gitError`).
+ * upload, and stores the request body in R2 (no code per chunk when the
+ * body is uncompressed, has a length and no ruleset needs its commands
+ * checked first; see `storePushBody`). The repository object reads the
+ * commands and indexes the pack from R2, within a budget per call and then
+ * from its alarm; the Worker waits between calls, re-authorizes the pusher
+ * just before the commit and sends the report. Every protocol answer has
+ * status 200 (see `gitError`).
  */
 export async function receivePack(c: GitContext): Promise<Response> {
   const wrongType = checkRequestType(c, SERVICE);
@@ -109,14 +111,14 @@ export async function receivePack(c: GitContext): Promise<Response> {
     );
   }
   const tuning = pushTuning(c.env);
-  // A gzip body's limit applies to its inflated length, known only once read
-  // (and held in the Worker until then, hence its own, smaller limit).
+  // A gzip body's limit applies to its inflated length, known only once read;
+  // it is smaller, since the Worker spends CPU on every inflated byte.
   const declared = gzip ? undefined : declaredLength(request);
   const maxBytes = gzip
     ? Math.min(tuning.maxGzipBodyBytes, tuning.maxBodyBytes)
     : tuning.maxBodyBytes;
   if (declared !== undefined && declared > tuning.maxBodyBytes) {
-    return refuseTooLarge(await readHead(request), tuning.maxBodyBytes);
+    return refuse(await readHead(request), tooLargeMessage(tuning.maxBodyBytes, false));
   }
 
   if (declared === PROBE.length) {
@@ -159,8 +161,7 @@ export async function receivePack(c: GitContext): Promise<Response> {
   });
   if (!reservation.ok) {
     abort(begun.uploadId);
-    const sideband = await requestedSideband(bytesBody(await readHead(request)));
-    return gitPayload(encodeFatalError(reservation.message, sideband), contentType.result(SERVICE));
+    return refuse(await readHead(request), reservation.message);
   }
   const storeMax = Math.min(maxBytes, reservation.bytes);
 
@@ -189,35 +190,59 @@ export async function receivePack(c: GitContext): Promise<Response> {
 
   let stored: Awaited<ReturnType<typeof storePushBody>>;
   try {
-    stored = await storePushBody(
+    const storing = storePushBody(
       c.env.GIT,
       begun.bodyKey,
       request,
-      { declaredBytes: declared, maxBytes: storeMax, gzip },
+      {
+        declaredBytes: declared,
+        maxBytes: storeMax,
+        gzip,
+        recordMultipart: (multipartId) => {
+          call("recordPushMultipart");
+          return stub.recordPushMultipart(begun.uploadId, multipartId);
+        },
+      },
       metrics,
     );
+    // Should the client go away, the store still ends by itself: it releases
+    // the memory it counts and aborts what it was storing.
+    c.executionCtx.waitUntil(storing.catch(() => {}));
+    stored = await storing;
   } catch (error) {
+    if (isRepoDeleted(error)) {
+      c.executionCtx.waitUntil(releaseUpload(c.env, access.repo, begun.uploadId).catch(() => {}));
+      return gitPayload(
+        encodeFatalError("repository not found", false),
+        contentType.result(SERVICE),
+      );
+    }
     abort(begun.uploadId);
     throw error;
   }
   if (!stored.ok) {
     abort(begun.uploadId);
-    if (stored.reason === "too-large" && storeMax < maxBytes) {
-      const sideband = await requestedSideband(bytesBody(stored.head));
-      return gitPayload(
-        encodeFatalError(
-          `the push is larger than the account's storage quota has free (${storeMax} bytes)`,
-          sideband,
-        ),
-        contentType.result(SERVICE),
-      );
+    switch (stored.reason) {
+      case "too-large":
+        return refuse(
+          stored.head,
+          storeMax < maxBytes
+            ? `the push is larger than the account's storage quota has free (${storeMax} bytes)`
+            : tooLargeMessage(maxBytes, gzip && maxBytes < tuning.maxBodyBytes),
+        );
+      case "busy":
+        log.warn("push refused: the isolate buffers as many push bytes as it may", {
+          uploadId: begun.uploadId,
+        });
+        return refuse(stored.head, BODY_MEMORY_FULL);
+      case "not-open":
+        return refuse(stored.head, PUSH_EXPIRED);
+      case "bad-gzip":
+        return gitPayload(
+          encodeFatalError("the push body is not valid gzip", false),
+          contentType.result(SERVICE),
+        );
     }
-    if (stored.reason === "too-large")
-      return refuseTooLarge(stored.head, maxBytes, gzip && maxBytes < tuning.maxBodyBytes);
-    return gitPayload(
-      encodeFatalError("the push body is not valid gzip", false),
-      contentType.result(SERVICE),
-    );
   }
 
   const uploadId = begun.uploadId;

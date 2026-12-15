@@ -7,7 +7,8 @@ import type { StoredBody } from "@fyrden/git-core";
  * (`net/<nid>/scratch/<upload_id>/`), which the orphan reaper deletes for an
  * upload that never commits:
  *
- *   body     the request body, written by the Worker with one PUT
+ *   body     the request body, written by the Worker with one PUT, or with a
+ *            multipart upload when its length is unknown and it is large
  *   cursor-<version>  the indexing cursor, when it is too large for its
  *            row: one object per save (`cursor` before versions)
  *   head     a chunked upload's or import's command section, built by the

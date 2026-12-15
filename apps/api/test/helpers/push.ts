@@ -38,7 +38,8 @@ export interface PushReply {
  */
 export async function postPush(
   target: PushTarget,
-  body: Uint8Array,
+  /** A stream is sent as it is, without a length. */
+  body: Uint8Array | ReadableStream<Uint8Array>,
   options: {
     vars?: Record<string, string>;
     token?: string;
@@ -47,18 +48,31 @@ export async function postPush(
     chunked?: boolean;
     /** Bindings to replace for this request (e.g. `holdAfterRunPush`'s `REPO`). */
     bindings?: Partial<Env>;
+    /** Sees the work the request keeps alive should its client go away. */
+    onWaitUntil?: (work: Promise<unknown>) => void;
   } = {},
 ): Promise<PushReply> {
   const ctx = createExecutionContext();
-  const stream = options.chunked
-    ? new ReadableStream<Uint8Array>({
-        start(controller) {
-          for (let at = 0; at < body.length; at += 4096)
-            controller.enqueue(body.slice(at, at + 4096));
-          controller.close();
-        },
-      })
-    : body;
+  const { onWaitUntil } = options;
+  if (onWaitUntil) {
+    const waitUntil = ctx.waitUntil.bind(ctx);
+    Object.defineProperty(ctx, "waitUntil", {
+      value: (work: Promise<unknown>) => {
+        onWaitUntil(work);
+        waitUntil(work);
+      },
+    });
+  }
+  const stream =
+    options.chunked && body instanceof Uint8Array
+      ? new ReadableStream<Uint8Array>({
+          start(controller) {
+            for (let at = 0; at < body.length; at += 4096)
+              controller.enqueue(body.slice(at, at + 4096));
+            controller.close();
+          },
+        })
+      : body;
   const request = new Request(`${ORIGIN}${target.path}/${RECEIVE}`, {
     method: "POST",
     headers: {
@@ -66,11 +80,11 @@ export async function postPush(
       Authorization: basic(options.token ?? target.owner.token),
       // What an HTTP client sends with a body of known length (a Request
       // made here does not get the header by itself).
-      ...(options.chunked ? {} : { "Content-Length": String(body.length) }),
+      ...(stream instanceof Uint8Array ? { "Content-Length": String(stream.length) } : {}),
       ...options.headers,
     },
     body: stream,
-    ...(options.chunked ? { duplex: "half" } : {}),
+    ...(stream instanceof Uint8Array ? {} : { duplex: "half" }),
   } as RequestInit);
   const response = await createApp().fetch(
     request,

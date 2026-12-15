@@ -125,10 +125,9 @@ describe("receive-pack body limit", () => {
     expect(pushTuning({ GIT_PUSH_MAX_GZIP_BODY_BYTES: "5" }).maxGzipBodyBytes).toBe(5);
   });
 
-  // The inflated body is held in the Worker before it is stored (its length is
-  // unknown until the end), so a compressed push gets a limit that leaves the
-  // isolate's 128 MiB room: a small request inflating past it is refused as
-  // soon as it passes the limit.
+  // The Worker spends CPU on every inflated byte, and the inflated length is
+  // unknown until the end: a small request inflating past the limit is
+  // refused as soon as it passes it, whatever parts are stored by then.
   it("refuses a small gzip body that inflates past the default gzip limit, and cleans up", async () => {
     const target = await pushTarget();
     const body = pushBody([{ old: ZERO, new: fx.c2, ref: MAIN }], { pack: fx.packC2 });

@@ -14,10 +14,11 @@ export interface PushTuning {
   readonly maxBodyBytes: number;
   /**
    * Largest inflated size of a gzip request body (JGit compresses every
-   * push). Its length is unknown until it is all inflated, so the Worker
-   * holds it before storing it, inside an isolate's 128 MiB; the effective
-   * limit is the smaller of this and `maxBodyBytes`. Proposed 32 MiB. A
-   * larger push goes uncompressed (as git sends it) or in parts
+   * push). The Worker inflates it and stores it in parts, which costs CPU
+   * per byte, and its length is unknown until the end: the limit bounds
+   * both that CPU (not measured) and what a small request can inflate to.
+   * The effective limit is the smaller of this and `maxBodyBytes`. Proposed
+   * 32 MiB. A larger push goes uncompressed (as git sends it) or in parts
    * (`fyrden push --chunked`).
    */
   readonly maxGzipBodyBytes: number;
@@ -40,6 +41,28 @@ export interface PushTuning {
   /** Longest the Worker waits for indexing before it gives up. Proposed 15 min. */
   readonly maxWaitMs: number;
 }
+
+/**
+ * Most bytes of push bodies one isolate buffers at a time, over all its
+ * requests. Only bodies whose length is unknown are buffered, at most 5 MiB
+ * each; the first 64 KiB of each are not counted. Proposed 24 MiB: four
+ * pushes of a full part each with room to spare, and 8 MiB left of an
+ * isolate's 128 MB
+ * (https://developers.cloudflare.com/workers/platform/limits/#memory,
+ * verified 2026-12-16) beside the 96 MiB a repository object budgets.
+ */
+export const PUSH_BODY_MEMORY_BYTES = 24 * 1024 * 1024;
+
+/**
+ * How long a buffered body may make no progress (no chunk read, no part
+ * stored) before its bytes can be given to another push. Proposed 2 min: an
+ * invocation whose client is gone runs at most 30 s more, with `waitUntil`
+ * (https://developers.cloudflare.com/workers/platform/limits/#duration,
+ * verified 2026-12-16), so one silent four times as long is almost
+ * certainly dead. One that is only stalled counts its bytes again when it
+ * goes on.
+ */
+export const PUSH_BODY_IDLE_MS = 2 * 60 * 1000;
 
 export const PUSH_TUNING_DEFAULTS: PushTuning = Object.freeze({
   maxBodyBytes: 104_857_600,

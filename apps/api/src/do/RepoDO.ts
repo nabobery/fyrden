@@ -4278,6 +4278,13 @@ export class RepoDO extends MigratingDO {
     return this.#authority.precheckPush(uploadId, head);
   }
 
+  /** Records the multipart upload storing a push's body, before its first part; false if the push is not open. */
+  recordPushMultipart(uploadId: string, multipartId: string): Promise<boolean> {
+    return this.#measured("recordPushMultipart", () =>
+      this.#push().recordMultipart(uploadId, multipartId),
+    );
+  }
+
   /** The push body is stored: plan it and index for up to `budgetMs`, then the alarm continues. */
   runPush(uploadId: string, bodyBytes: number, budgetMs: number): Promise<PushProgress> {
     return this.#measured("runPush", () => this.#push().run(uploadId, bodyBytes, budgetMs));

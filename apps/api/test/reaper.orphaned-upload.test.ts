@@ -148,6 +148,25 @@ describe("reaper.orphaned-upload", () => {
     expect(await listKeys(`${prefix}p/`)).toEqual(seeded.keep);
   });
 
+  it("aborts the multipart upload of a push body whose Worker died while storing it, after the TTL", async () => {
+    vi.useRealTimers();
+    const { stub } = await newRepo();
+    const begun = await stub.beginPush({ principal: "usr_dead", tokenId: "tok_dead" });
+    if (!begun.ok) throw new Error(begun.error);
+    const multipart = await env.GIT.createMultipartUpload(begun.bodyKey);
+    expect(await stub.recordPushMultipart(begun.uploadId, multipart.uploadId)).toBe(true);
+    await multipart.uploadPart(1, new Uint8Array(1024).fill(1));
+
+    const clock = { now: Date.now() + UPLOAD_TTL_MS + 60_000 };
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(clock.now);
+    await alarmsUntilReaped(stub, clock);
+
+    const resumed = env.GIT.resumeMultipartUpload(begun.bodyKey, multipart.uploadId);
+    await expect(resumed.uploadPart(2, new Uint8Array(8))).rejects.toThrow(/does not exist/);
+    expect(await inRepo(stub, ({ git }) => git.uploads.get(begun.uploadId))).toBeUndefined();
+  });
+
   it("resumes after eviction between bounded alarm slices", async () => {
     const { stub, networkId } = await newRepo();
     const prefix = `net/${networkId}/p/`;
