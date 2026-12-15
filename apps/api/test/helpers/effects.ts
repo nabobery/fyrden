@@ -1,4 +1,7 @@
+import { z } from "zod";
 import type { Publish } from "../../src/effects/queues.js";
+
+export const ANY_PAYLOAD = z.record(z.string(), z.unknown());
 
 /** What was sent to effects queues, in order. */
 export type Sent = { sink: string; ids: string[]; delaySeconds?: number }[];

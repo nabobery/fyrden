@@ -3,11 +3,14 @@
 // executor (never while it is under maintenance).
 import { env, exports } from "cloudflare:workers";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { deliverEffects, invocationBudget } from "../src/effects/dispatcher.js";
 import { REPAIR_BATCH, REPAIR_HORIZON_MS } from "../src/effects/repair.js";
 import { DEFAULT_ORG_SHARD, readModelFor } from "../src/events/read-model.js";
+import { feedSink } from "../src/feed/sink.js";
 import { pauseReadModel, resumeReadModel } from "../src/read-model/maintenance.js";
 import { clock } from "../src/services.js";
 import { api, json, user, type Who } from "./helpers/api.js";
+import { recordingPublish } from "./helpers/effects.js";
 
 const DAY = 24 * 60 * 60 * 1000;
 const db = readModelFor(env, DEFAULT_ORG_SHARD);
@@ -112,6 +115,31 @@ describe("effects repair", () => {
     expect(spent?.next_attempt_at).toBeGreaterThanOrEqual(now);
     expect(await repair({ sink: "feed", since, dry_run: false })).toMatchObject({
       body: { eligible: 0, oldest: null, reopened: 0 },
+    });
+  });
+
+  it("reopens an effect whose payload did not match its sink, for a build that reads it", async () => {
+    const now = clock();
+    await db.batch([insert(now, { id: "old-shape", state: "pending", attempts: 0 })]);
+    const { publish } = recordingPublish();
+    const deps = { db, env, sinks: [feedSink], now: () => now, publish };
+    await deliverEffects(deps, "feed", ["old-shape"], invocationBudget(now));
+    const row = () =>
+      db.prepare("SELECT state, attempts, payload, last_error FROM effects").first();
+    expect(await row()).toEqual({
+      state: "failed",
+      attempts: 1,
+      payload: "{}",
+      last_error: "payload does not match feed: repoId",
+    });
+    expect(await repair({ sink: "feed", since: 0, dry_run: false })).toMatchObject({
+      body: { eligible: 1, reopened: 1 },
+    });
+    expect(await row()).toEqual({
+      state: "pending",
+      attempts: 1,
+      payload: "{}",
+      last_error: "reopened: payload does not match feed: repoId",
     });
   });
 

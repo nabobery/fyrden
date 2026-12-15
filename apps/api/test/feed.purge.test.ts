@@ -28,7 +28,7 @@ import {
 import { feedSink } from "../src/feed/sink.js";
 import { applyEnvelope } from "../src/queues/events-consumer.js";
 import { api, json, user } from "./helpers/api.js";
-import { recordingPublish } from "./helpers/effects.js";
+import { ANY_PAYLOAD, recordingPublish } from "./helpers/effects.js";
 import { FROM_START, shownCount } from "./helpers/feed.js";
 import { admitted } from "./helpers/read-model.js";
 
@@ -401,6 +401,7 @@ describe("the feed sink and access revocations", () => {
     const other: string[] = [];
     const oneByOne: EffectSink = {
       name: "test_hook",
+      payloadSchema: ANY_PAYLOAD,
       plan: () => [{ target: "hook_1", payload: {} }],
       deliver: async (effect: Effect) => {
         other.push(effect.id);

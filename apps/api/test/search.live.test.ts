@@ -32,6 +32,7 @@ import {
 import { READ_MODEL_ADMISSION } from "../src/read-model/executor.js";
 import { ADMISSION, growthOf } from "../src/search/admission.js";
 import { liveSearch } from "../src/search/live.js";
+import { ANY_PAYLOAD } from "./helpers/effects.js";
 import { admitted } from "./helpers/read-model.js";
 
 const newId = createIdFactory(Date.now, secureRandomBytes);
@@ -595,6 +596,7 @@ describe("search's live projection, admitted", () => {
     // A sink journaling an effect for every event: its statements come last in the batch.
     const trailing = {
       name: "trailing",
+      payloadSchema: ANY_PAYLOAD,
       plan: () => [{ target: "t", payload: {} }],
       deliver: async () => {},
     };

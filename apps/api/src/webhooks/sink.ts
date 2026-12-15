@@ -1,7 +1,9 @@
 import { createLogger, type Metrics } from "@fyrden/adapters-cloudflare/obs";
 import { type DomainEvent, eventKey } from "@fyrden/domain";
+import { z } from "zod";
 import type { WebhookBlobsRead } from "../do/repo/webhook-blobs.js";
 import type { DeliverOutcome, Effect, EffectSink, PlannedEffect } from "../effects/journal.js";
+import { payloadOfShape } from "../effects/payload.js";
 import { expandedBytesOf } from "./capture.js";
 import { CAPTURE_DEADLINE_MS } from "./captures.js";
 import {
@@ -80,35 +82,46 @@ export const DELIVERY_POLICY = {
 
 const encoder = new TextEncoder();
 
-interface PlannedBase {
-  readonly repoId: string;
-  readonly eventKey: string;
-  readonly event: string;
-  readonly action: string | null;
-  readonly private: boolean;
-  readonly hooks: readonly { readonly id: number; readonly v: number }[];
-}
+const PlannedBaseSchema = z.object({
+  repoId: z.string(),
+  eventKey: z.string(),
+  event: z.string(),
+  action: z.string().nullable(),
+  private: z.boolean(),
+  hooks: z.array(z.object({ id: z.number() })),
+});
+type PlannedBase = z.infer<typeof PlannedBaseSchema>;
 
-interface PlannedEventBody extends PlannedBase {
-  readonly body: Record<string, unknown>;
-}
+const PlannedEventBodySchema = PlannedBaseSchema.extend({
+  body: z.record(z.string(), z.unknown()),
+});
+type PlannedEventBody = z.infer<typeof PlannedEventBodySchema>;
 
-interface PlannedCapture extends PlannedBase {
+const PlannedCaptureSchema = PlannedBaseSchema.extend({
   /** When the event happened (the effects' repair reads it here too). */
-  readonly occurredAt: number;
+  occurredAt: z.number(),
   /** The restore and ownership generations the event was made in (its blobs' fence). */
-  readonly epochGen: number;
-  readonly ownerGen: number;
-  readonly capture: WebhookCapture;
+  epochGen: z.number(),
+  ownerGen: z.number(),
+  capture: z.object({
+    v: z.number(),
+    tree: z.record(z.string(), z.unknown()),
+    blobBytes: z.number(),
+  }) satisfies z.ZodType<WebhookCapture>,
   /**
    * The bytes the body adds besides this payload: its blobs, read back
    * once each, then in the composed body wherever they appear (the
    * dispatcher's byte budget counts them).
    */
-  readonly externalBytes: number;
-}
+  externalBytes: z.number(),
+});
+type PlannedCapture = z.infer<typeof PlannedCaptureSchema>;
 
 type Planned = PlannedEventBody | PlannedCapture;
+
+const PlannedSchema = payloadOfShape<Planned>((payload) =>
+  "capture" in payload ? PlannedCaptureSchema : PlannedEventBodySchema,
+);
 
 const isCapture = (planned: Planned): planned is PlannedCapture => "capture" in planned;
 
@@ -233,34 +246,34 @@ export function createWebhookSink(options: WebhookSinkOptions = {}): EffectSink 
   const firstAttempts = options.firstAttempts ?? FIRST_ATTEMPTS;
   return {
     name: "webhooks",
+    payloadSchema: PlannedSchema,
     // An event's deliveries to up to 20 hooks: the costliest effect to make (CPU time on Free).
     perMessage: 2,
     plan: planDeliveries,
     deliver(
-      effect: Effect,
+      effect: Effect<Planned>,
       env: Env,
       db: D1Database,
       metrics?: Metrics,
     ): Promise<DeliverOutcome | undefined> {
-      return materialize(env, db, effect.payload as unknown as Planned, {
+      return materialize(env, db, effect.payload, {
         firstAttempts,
         claimedAt: effect.claimedAt ?? Date.now(),
         ...(metrics && { metrics }),
         ...(options.resolver && { resolver: options.resolver }),
       });
     },
-    calls(planned: PlannedEffect): number {
-      const payload = planned.payload as unknown as Planned;
+    calls({ payload }: PlannedEffect<Planned>): number {
       const made = isCapture(payload)
         ? CAPTURE_CALLS + loginCalls(usersOf(payload.capture.tree).length)
         : MATERIALIZE_CALLS;
       return made + ATTEMPT_CALLS * Math.min(payload.hooks.length, firstAttempts);
     },
-  };
+  } satisfies EffectSink<Planned>;
 }
 
 /** One effect per event: every hook it goes to (20 at most) is made in one go. */
-function planDeliveries(event: DomainEvent): readonly PlannedEffect[] {
+function planDeliveries(event: DomainEvent): readonly PlannedEffect<Planned>[] {
   const routing = event.webhooks;
   const name = webhookEventOf(event.type);
   if (!routing || !name) return [];
