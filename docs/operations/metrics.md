@@ -173,7 +173,9 @@ the repository's current storage, a group that has emptied reading 0.
 
 ### Memory
 
-A repository object holds a 72 MiB pool of working memory. Three kinds of
+A repository object has a 72 MiB pool of working memory, which it shares with
+every other Durable Object in its isolate ([limits](limits.md)), so a share can
+also wait for another repository's work. Three kinds of
 work take a share of it before they start, waiting in arrival order when it
 isn't free: a blame request (48 MiB), a fetch plan (its base plus the
 estimated size of the live packs' indexes, at most the whole pool) and each

@@ -429,7 +429,9 @@ export class OrgDO extends MigratingDO {
     return this.#jobs;
   }
 
-  readonly #memory = createDoMemoryBudget(16 * 1024 * 1024);
+  readonly #memory = createDoMemoryBudget(16 * 1024 * 1024, {
+    isolate: { objectId: this.ctx.id.toString() },
+  });
 
   /** When the alarm rings next, once every arming started so far has settled. */
   async nextAlarm(): Promise<number | null> {

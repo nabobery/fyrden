@@ -27,7 +27,9 @@ interface Kept {
  * The kept matchers of an object's tasks, least recently used first. Each
  * entry holds a reservation of its estimate from the object's memory pool,
  * and all of them together stay within `cap()`. An entry the pool or the cap
- * cannot take is not kept: the next request builds again.
+ * cannot take is not kept: the next request builds again. They may stay for
+ * as long as a job runs without logging, so the pool gives them up when
+ * other objects of the isolate need the room.
  *
  * The matchers hold mask values and their variants, so an entry lives only
  * while its task's masks are stored: the caller drops it when the log closes,

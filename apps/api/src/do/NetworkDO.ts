@@ -69,7 +69,9 @@ export class NetworkDO extends MigratingDO {
   readonly context: GitStorageContext;
   readonly registry: NetworkRegistry;
   readonly jobs: JobQueue;
-  readonly #memory = createDoMemoryBudget(16 * 1024 * 1024);
+  readonly #memory = createDoMemoryBudget(16 * 1024 * 1024, {
+    isolate: { objectId: this.ctx.id.toString() },
+  });
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);

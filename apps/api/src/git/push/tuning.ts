@@ -46,10 +46,11 @@ export interface PushTuning {
  * Most bytes of push bodies one isolate buffers at a time, over all its
  * requests. Only bodies whose length is unknown are buffered, at most 5 MiB
  * each; the first 64 KiB of each are not counted. Proposed 24 MiB: four
- * pushes of a full part each with room to spare, and 8 MiB left of an
- * isolate's 128 MB
+ * pushes of a full part each with room to spare. With the 96 MiB all
+ * Durable Objects of an isolate budget together (`DO_MEMORY`), that is
+ * 120 MiB (126 MB) of an isolate's 128 MB
  * (https://developers.cloudflare.com/workers/platform/limits/#memory,
- * verified 2026-12-16) beside the 96 MiB a repository object budgets.
+ * verified 2026-12-16), should requests and objects share one.
  */
 export const PUSH_BODY_MEMORY_BYTES = 24 * 1024 * 1024;
 

@@ -25,7 +25,9 @@ export class ConcurrencyDO extends MigratingDO {
   readonly context: GitStorageContext;
   readonly jobs: JobQueue;
   readonly concurrency: RepoConcurrency;
-  readonly #memory = createDoMemoryBudget(1024 * 1024);
+  readonly #memory = createDoMemoryBudget(1024 * 1024, {
+    isolate: { objectId: this.ctx.id.toString() },
+  });
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);

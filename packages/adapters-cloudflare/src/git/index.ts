@@ -49,6 +49,7 @@ export {
   createDoMemoryBudget,
   DO_MEMORY,
   type DoMemoryBudget,
+  isolateMemory,
   type MemoryAdmission,
   type MemoryBudgetStats,
   type MemoryConsumer,
@@ -56,7 +57,7 @@ export {
   type OperationMemory,
   withReservation,
 } from "./memory-budget.js";
-export { type HeldPackIndex, PackIndexCache } from "./pack-index-cache.js";
+export { type HeldPackIndex, isolatePackIndexes, PackIndexCache } from "./pack-index-cache.js";
 export { type PackKind, PackRegistry, type PackRow, type PackState } from "./pack-registry.js";
 export {
   type DeletionFence,

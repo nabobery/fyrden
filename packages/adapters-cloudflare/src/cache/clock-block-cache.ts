@@ -3,8 +3,8 @@ import { checkBlockAddress } from "./block-key.js";
 
 /**
  * The in-isolate block cache budget. Proposed: 16 MiB, fixed, inside the
- * 96 MiB a Durable Object isolate plans to use, beside the 8 MiB pack index
- * cache (design: memory admission).
+ * 96 MiB the Durable Objects of one isolate plan to use together, beside
+ * their 8 MiB of pack indexes (design: memory admission).
  */
 export const DEFAULT_CLOCK_CACHE_BYTES = 16 * 1024 * 1024;
 
@@ -24,8 +24,7 @@ interface Slot {
  * Pack blocks held in the isolate's memory with CLOCK eviction (as JGit's
  * DfsBlockCache): a hit sets the block's reference bit; to make room, the
  * hand sweeps the slots, clearing set bits and evicting the first block
- * whose bit is clear. Keep one per Durable Object instance, so it lives as
- * long as the object. Blocks are copied in and out.
+ * whose bit is clear. Blocks are copied in and out.
  */
 export function createClockBlockCache(maxBytes = DEFAULT_CLOCK_CACHE_BYTES): ClockBlockCache {
   if (!Number.isSafeInteger(maxBytes) || maxBytes < BLOCK_SIZE) {
@@ -101,3 +100,10 @@ export function createClockBlockCache(maxBytes = DEFAULT_CLOCK_CACHE_BYTES): Clo
     },
   };
 }
+
+/**
+ * The block cache of every Durable Object in this isolate. A block's key
+ * names its network, its pack and its index, so objects never read another
+ * network's blocks; the pack never changes, so neither does the block.
+ */
+export const isolateBlockCache = createClockBlockCache();

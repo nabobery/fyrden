@@ -7,10 +7,12 @@
 
 import { runDurableObjectAlarm } from "cloudflare:test";
 import { env } from "cloudflare:workers";
+import { DO_MEMORY } from "@fyrden/adapters-cloudflare/git";
 import { describe, expect, it } from "vitest";
 import { MASK_HEADROOM_BYTES } from "../src/do/run/logs.js";
 import type { MaskCacheOutcome } from "../src/do/run/mask-cache.js";
 import { type LogRow, Result } from "../src/runner/proto/messages.js";
+import { inRepo, newRepo } from "./helpers/repo-git.js";
 import { decodeUpdateLogResponse, encodeUpdateLogRequest } from "./helpers/runner-proto.js";
 import { reset, withTask } from "./helpers/runner-tasks.js";
 import {
@@ -186,6 +188,31 @@ describe("kept log-mask matchers", () => {
     expect(state.cache).toBeLessThanOrEqual(cap);
     expect(state.reserved).toBe(state.cache);
     for (const t of tasks) expect((await contents(runId, t.number))[50]).toBe("v ***");
+  });
+
+  it("give way, on an idle run, to other objects of the isolate that need the room", async () => {
+    const { runId, runner, task, token } = await withTask(undefined, { running: true });
+    const seen = await outcomes(runId);
+    const send = (index: number) =>
+      ackOf(runner, {
+        taskId: task.id,
+        index,
+        rows: [row(`v ${token}`), ...filler(index + 1, 49)],
+      });
+    expect(await send(0)).toBe(50);
+    expect((await held(runId)).cache).toBeGreaterThan(0);
+    const { stub } = await newRepo();
+    const whole = DO_MEMORY.operationPoolBytes;
+    expect(
+      await inRepo(stub, (repo) => {
+        const reservation = repo.git.memory.tryReserve(whole);
+        reservation?.release();
+        return reservation?.bytes;
+      }),
+    ).toBe(whole);
+    expect(await held(runId)).toMatchObject({ cache: 0, reserved: 0 });
+    expect(await send(50)).toBe(100);
+    expect(seen).toEqual(["built", "built"]);
   });
 
   it("report the first pass's outcome when a store masks the rows again, forced", async () => {

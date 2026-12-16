@@ -378,7 +378,13 @@ export class RunDO extends MigratingDO {
   readonly #logPages: LogPages;
   readonly #steps = new Map<number, string>();
   readonly viewers: LogViewers;
-  readonly memory = createDoMemoryBudget(17 * 1024 * 1024);
+  readonly memory = createDoMemoryBudget(17 * 1024 * 1024, {
+    isolate: { objectId: this.ctx.id.toString() },
+    shed: () => {
+      this.viewers.dropCaches();
+      this.#logs.dropMaskCaches();
+    },
+  });
   readonly #log = createLogger({ do: "RunDO" });
   #model: { source: string; model: RunModel } | undefined;
   #facts: { readonly runId: string; readonly facts: RunFacts } | undefined;
