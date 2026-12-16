@@ -13,8 +13,7 @@ export interface Budgets {
 }
 
 export type BudgetScope =
-  | { readonly kind: "deployment" }
-  | { readonly kind: "account"; readonly account: string };
+  { readonly kind: "deployment" } | { readonly kind: "account"; readonly account: string };
 
 export interface BudgetAlert {
   readonly scope: BudgetScope;

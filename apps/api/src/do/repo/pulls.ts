@@ -130,11 +130,7 @@ export interface PullPatch {
 }
 
 export type PullChangeFailure =
-  | PullRefusal
-  | "not_found"
-  | "base_not_found"
-  | "same_branches"
-  | "already_exists";
+  PullRefusal | "not_found" | "base_not_found" | "same_branches" | "already_exists";
 
 /** Who is acting: the actor, the root identity it counts as, and its role now. */
 export interface PullCaller {

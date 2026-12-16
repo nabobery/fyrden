@@ -83,8 +83,7 @@ const TOO_MANY_OBJECTS = fail(
 );
 
 export type Kept =
-  | NewObject
-  | { readonly type: "commit"; readonly oid: Oid; readonly bytes: Uint8Array };
+  NewObject | { readonly type: "commit"; readonly oid: Oid; readonly bytes: Uint8Array };
 
 /** One commit replayed: its new tip and tree and the objects it made, or dropped as empty. */
 export type Replayed = { tip: Oid; tree: Oid; objects: readonly Kept[] } | "dropped";

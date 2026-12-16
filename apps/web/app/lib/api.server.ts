@@ -281,9 +281,7 @@ export async function signedInUser(
 
 /** Who the session is: a user, no one (as the API says), or not known (the check failed). */
 export type SessionCheck =
-  | { state: "signed-in"; user: SessionUser }
-  | { state: "signed-out" }
-  | { state: "unknown" };
+  { state: "signed-in"; user: SessionUser } | { state: "signed-out" } | { state: "unknown" };
 
 /**
  * The session, never throwing: for an action that answers on its page when

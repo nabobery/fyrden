@@ -60,12 +60,7 @@ export const CHARGES: Record<string, { rows: number; reads: number }> = {
 const RESUMING = { rows: 20, reads: 50 };
 
 export type RecoveryStage =
-  | "preserving"
-  | "awaiting_restore"
-  | "importing"
-  | "fencing"
-  | "resuming"
-  | "complete";
+  "preserving" | "awaiting_restore" | "importing" | "fencing" | "resuming" | "complete";
 
 export interface RecoveryState {
   readonly recoveryId: string;

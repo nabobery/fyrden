@@ -13,8 +13,7 @@ import type { RequiredChecks } from "../lib/merge.js";
 import { RunState } from "./run-ui.js";
 
 export type Read<T> =
-  | { readonly state: "read"; readonly body: T }
-  | { readonly state: "unavailable" };
+  { readonly state: "read"; readonly body: T } | { readonly state: "unavailable" };
 
 type Required = RequiredChecks["checks"] | null;
 

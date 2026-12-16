@@ -92,8 +92,7 @@ async function readTree(oid: Oid): Promise<readonly TreeEntry[]> {
 }
 
 type Change =
-  | { path: string; content: string; mode?: "file" | "executable" }
-  | { path: string; delete: true };
+  { path: string; content: string; mode?: "file" | "executable" } | { path: string; delete: true };
 
 let indexFiles = 0;
 

@@ -22,8 +22,7 @@ export const DPOP_ALGS = ["ES256", "EdDSA"] as const;
 type Jwk = { kty?: unknown; crv?: unknown; x?: unknown; y?: unknown; d?: unknown };
 
 export type DpopCheck =
-  | { ok: true; jkt: string; jti: string; iat: number }
-  | { ok: false; reason: string };
+  { ok: true; jkt: string; jti: string; iat: number } | { ok: false; reason: string };
 
 const decoder = new TextDecoder();
 

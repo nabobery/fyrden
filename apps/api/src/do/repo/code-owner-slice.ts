@@ -31,14 +31,7 @@ import { ReadsTooLargeError } from "./held-reads.js";
  */
 
 export type TooLargeReason =
-  | "file"
-  | "tree"
-  | "depth"
-  | "scan"
-  | "work"
-  | "merge_base"
-  | "stuck"
-  | "path";
+  "file" | "tree" | "depth" | "scan" | "work" | "merge_base" | "stuck" | "path";
 
 export interface CodeOwnerLimits {
   readonly sliceChanges: number;

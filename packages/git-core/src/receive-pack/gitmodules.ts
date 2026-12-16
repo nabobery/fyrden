@@ -12,11 +12,7 @@ import { parseGitConfig } from "./git-config.js";
  */
 
 export type GitmodulesFindingId =
-  | "gitmodulesName"
-  | "gitmodulesUrl"
-  | "gitmodulesPath"
-  | "gitmodulesUpdate"
-  | "gitmodulesParse";
+  "gitmodulesName" | "gitmodulesUrl" | "gitmodulesPath" | "gitmodulesUpdate" | "gitmodulesParse";
 
 export interface GitmodulesFinding {
   readonly id: GitmodulesFindingId;

@@ -108,11 +108,7 @@ export interface CheckRunPage {
 }
 
 export type StatusFailure =
-  | "forbidden"
-  | "invalid_status"
-  | "commit_not_found"
-  | "status_limit"
-  | "check_limit";
+  "forbidden" | "invalid_status" | "commit_not_found" | "status_limit" | "check_limit";
 
 export type StatusAnswer =
   | { readonly ok: true; readonly status: StatusRecord }

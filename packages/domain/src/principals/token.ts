@@ -19,8 +19,7 @@ export const TOKEN_TYPES = ["git", "pat", "ist", "run", "job", "oat", "ort", "se
 export type TokenType = (typeof TOKEN_TYPES)[number];
 
 export type ParsedToken =
-  | { ok: true; type: TokenType }
-  | { ok: false; reason: "malformed" | "bad_checksum" };
+  { ok: true; type: TokenType } | { ok: false; reason: "malformed" | "bad_checksum" };
 
 /** Fills a buffer of `n` bytes from a cryptographically secure source. */
 export type RandomBytes = (n: number) => Uint8Array;

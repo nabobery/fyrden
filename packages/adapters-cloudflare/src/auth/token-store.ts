@@ -70,12 +70,7 @@ export interface TokenRecord {
 }
 
 export type VerifyFailure =
-  | "malformed"
-  | "bad_checksum"
-  | "unknown"
-  | "expired"
-  | "revoked"
-  | "disabled";
+  "malformed" | "bad_checksum" | "unknown" | "expired" | "revoked" | "disabled";
 export type VerifyResult =
   | { ok: true; record: TokenRecord }
   | {

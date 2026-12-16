@@ -1062,8 +1062,7 @@ class Evaluator {
     const invalid = (): never =>
       stop("expression_failed", `format: the format string \`${format}\` is invalid`, at);
     type Segment =
-      | { readonly literal: string }
-      | { readonly index: number; readonly specifier: boolean };
+      { readonly literal: string } | { readonly index: number; readonly specifier: boolean };
     const segments: Segment[] = [];
     let bytes = 0;
     const count = (text: string) => {

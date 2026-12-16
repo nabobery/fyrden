@@ -5,22 +5,22 @@ packages:
 
 # Exact pins for test and deploy tooling: upgrade in dedicated PRs.
 catalog:
-  "@biomejs/biome": 2.6.10
+  "@biomejs/biome": 2.6.11
   "@cloudflare/vite-plugin": 1.67.0
   "@cloudflare/vitest-plugin": 1.4.12
-  "@modelcontextprotocol/server": 2.4.0
+  "@modelcontextprotocol/server": 2.5.0
   "@msw/cloudflare": 0.2.0
   # Opening libsodium sealed boxes (XSalsa20-Poly1305, HSalsa20, BLAKE2b) for CI
   # secrets: Workers WebCrypto has X25519 but none of these (verified:
   # https://developers.cloudflare.com/workers/runtime-apis/web-crypto/).
-  "@noble/ciphers": 2.4.0
-  "@noble/hashes": 2.4.0
+  "@noble/ciphers": 2.5.0
+  "@noble/hashes": 2.5.0
   "@playwright/test": 1.66.0
   "@stryker-mutator/core": 10.1.1
   "@stryker-mutator/vitest-runner": 10.1.1
   # Follows the Node major the repository runs (24: .nvmrc, engines), not the
   # newest @types/node (26.x describes APIs Node 24 does not have).
-  "@types/node": 24.19.4
+  "@types/node": 24.19.5
   # Vitest stays on 5.0.3 (with its coverage provider): 5.0.4 turned
   # fsModuleCache on, and with it fyrden-api's Istanbul run in the Workers pool
   # loses its workerd workers ("Worker exited unexpectedly", 124 of 128 files)
@@ -32,9 +32,9 @@ catalog:
   # API's request log and metrics read (measured 2026-12-13: typecheck fails in
   # apps/api/src/middleware/obs.ts). Taking it means moving to the `routePath`
   # helper of hono/route.
-  hono: 4.13.23
-  msw: 3.0.8
-  turbo: 2.11.13
+  hono: 4.13.26
+  msw: 3.0.10
+  turbo: 2.11.14
   typescript: 7.0.2
   # 8.3.7 is the first 8.3 release outside GHSA-p4f5-76q4-ffq7 (code execution
   # through a dev server exposed to the network, 8.3.0 to 8.3.6). From 8.3.5,

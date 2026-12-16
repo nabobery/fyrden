@@ -75,13 +75,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const BUCKET = "fyrden-ci";
 
 export type ArtifactState =
-  | "creating"
-  | "uploading"
-  | "assembling"
-  | "assembled"
-  | "sealed"
-  | "failed"
-  | "deleted";
+  "creating" | "uploading" | "assembling" | "assembled" | "sealed" | "failed" | "deleted";
 
 interface ArtifactRow {
   id: number;
@@ -347,8 +341,7 @@ export function validArtifactName(name: unknown): name is string {
 }
 
 type CreateReplay =
-  | { readonly answer: Extract<ArtifactCreateAnswer, { ok: true }> }
-  | { readonly creating: number };
+  { readonly answer: Extract<ArtifactCreateAnswer, { ok: true }> } | { readonly creating: number };
 
 export class RunArtifacts {
   readonly #creating = new Map<number, Promise<ArtifactCreateAnswer>>();

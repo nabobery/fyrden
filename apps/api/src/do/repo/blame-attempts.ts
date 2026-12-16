@@ -92,8 +92,7 @@ export class RunRowAttemptLedger implements AttemptLedger {
 }
 
 export type SliceAttempt =
-  | { readonly kind: "slice"; readonly limits: BlameSliceLimits }
-  | { readonly kind: "refuse" };
+  { readonly kind: "slice"; readonly limits: BlameSliceLimits } | { readonly kind: "refuse" };
 
 /** What attempt `attempt` on one checkpoint may do. */
 export function sliceAttempt(attempt: number, limits: BlameSliceLimits): SliceAttempt {

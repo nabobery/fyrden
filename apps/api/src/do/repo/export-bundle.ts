@@ -50,8 +50,7 @@ export interface ExportBundleRequest {
 
 /** The pack: a run of stored pack bytes, or several stored packs joined into one (new header and trailer). */
 export type ExportPackPart =
-  | ({ readonly kind: "stored" } & StoredRange)
-  | Extract<WirePart, { kind: "stitched" }>;
+  ({ readonly kind: "stored" } & StoredRange) | Extract<WirePart, { kind: "stitched" }>;
 
 export interface PlannedBundle {
   readonly state: "bundle" | "empty";

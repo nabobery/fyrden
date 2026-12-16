@@ -101,8 +101,7 @@ export interface UploadView {
 export type UploadAnswer = { ok: true; view: UploadView } | AssetFailure;
 
 export type PartTarget =
-  | { ok: true; key: string; multipartId: string; partNumber: number }
-  | AssetFailure;
+  { ok: true; key: string; multipartId: string; partNumber: number } | AssetFailure;
 
 /** What the account answered a total with (see `OrgDO.setReleaseAssetStorage`). */
 export type StatementAnswer = "ok" | "stale" | "no_room" | "not_here";
