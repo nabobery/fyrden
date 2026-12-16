@@ -3,7 +3,7 @@
 // first render its element has no height, and the renderer takes an empty file at the top of the
 // window for one wholly above it: it holds the bottom edge and, as the file grows, scrolls the
 // page to the file's end. These tests drive the renderer's own anchor and correction (internal
-// to @pierre/diffs 1.7.2), so an upgrade that changes them fails here.
+// to @pierre/diffs 1.7.3), so an upgrade that changes them fails here.
 
 import { Virtualizer } from "@pierre/diffs";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -13,8 +13,9 @@ function fileAt(top: number, height: number) {
   return {
     top,
     offsetHeight: height,
+    currentCSSZoom: 1,
     getBoundingClientRect() {
-      return { top: this.top, height: this.offsetHeight };
+      return { top: this.top, bottom: this.top + this.offsetHeight, height: this.offsetHeight };
     },
     shadowRoot: null,
   };
