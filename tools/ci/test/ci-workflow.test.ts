@@ -119,13 +119,38 @@ describe("ci.yml", () => {
 
   it("makes the required checks wait for detect and every job they stand for", () => {
     expect(needsOf("check").sort()).toEqual(
-      ["static", "packages", "api", "api-coverage", "e2e", "detect", "runner"].sort(),
+      ["static", "migrations", "packages", "api", "api-coverage", "e2e", "detect", "runner"].sort(),
     );
     expect(needsOf("shuffle").sort()).toEqual(["detect", "shuffle-run"]);
     expect(needsOf("contract").sort()).toEqual(["contract-run", "detect"]);
     for (const id of ["check", "shuffle", "contract"]) expect(job(id).if, id).toBe("always()");
     expect(needsOf("deploy")).toEqual(
       expect.arrayContaining(["check", "shuffle", "interop", "contract"]),
+    );
+  });
+
+  it("tells check's gate which event ran, as migrations runs only on pull requests", () => {
+    expect(job("migrations").if).toBe("github.event_name == 'pull_request'");
+    const gate = job("check").steps?.find(({ env }) => env?.NEEDS);
+    expect(gate?.env?.EVENT).toBe(`\${{ github.event_name }}`);
+    expect(job("migrations")).not.toHaveProperty("continue-on-error");
+    const checks = (job("migrations").steps ?? []).filter(({ run }) => run);
+    expect(checks.map(({ run }) => run)).toEqual([
+      'node tools/ci/src/check-migrations.ts "$BASE" "$HEAD"',
+    ]);
+    expect(checks[0]).not.toHaveProperty("continue-on-error");
+    expect(checks[0]).not.toHaveProperty("if");
+  });
+
+  it("deploys from main although migrations, which check needs, is skipped there", () => {
+    const terms = (job("deploy").if ?? "").split(/\s*&&\s*/);
+    expect(terms.sort()).toEqual(
+      [
+        "!cancelled()",
+        "github.ref == 'refs/heads/main'",
+        "github.event_name != 'pull_request'",
+        ...needsOf("deploy").map((id) => `needs.${id}.result == 'success'`),
+      ].sort(),
     );
   });
 
@@ -192,7 +217,12 @@ const SHUFFLE_API_MARKERS = [1, 2, 3].flatMap((pass) =>
 );
 const SHUFFLE_ADAPTERS_MARKERS = [1, 2, 3].map((pass) => `pass-${pass}-shard-1.ok`);
 
-function passes(id: string, needs: Record<string, unknown>, markers?: readonly string[]): boolean {
+function passes(
+  id: string,
+  needs: Record<string, unknown>,
+  markers?: readonly string[],
+  event = "pull_request",
+): boolean {
   const dir = mkdtempSync(join(tmpdir(), `ci-gate-${id}-`));
   try {
     for (const file of markers ?? []) writeFileSync(join(dir, file), "ok\n");
@@ -200,6 +230,7 @@ function passes(id: string, needs: Record<string, unknown>, markers?: readonly s
       env: {
         ...process.env,
         NEEDS: JSON.stringify(needs),
+        EVENT: event,
         E2E_SHARDS_DIR: dir,
         SHUFFLE_SHARDS_DIR: dir,
       },
@@ -239,6 +270,7 @@ describe.skipIf(!hasJq && !process.env.CI)("the required checks' gates", () => {
     detected = detect("success", SELECTED_ALL),
   ) => ({
     static: done(results.static ?? "success"),
+    migrations: done(results.migrations ?? "success"),
     packages: done(results.packages ?? "success"),
     api: done(results.api ?? "success"),
     "api-coverage": done(results["api-coverage"] ?? "success"),
@@ -249,6 +281,35 @@ describe.skipIf(!hasJq && !process.env.CI)("the required checks' gates", () => {
 
   it("passes check when every part passed", () => {
     expect(passes("check", checkNeeds({}), E2E_MARKERS)).toBe(true);
+  });
+
+  it.each<[string, Result, boolean]>([
+    ["pull_request", "success", true],
+    ["pull_request", "skipped", false],
+    ["pull_request", "failure", false],
+    ["pull_request", "cancelled", false],
+    ["push", "skipped", true],
+    ["push", "failure", false],
+    ["push", "cancelled", false],
+    ["workflow_dispatch", "skipped", true],
+    ["workflow_dispatch", "failure", false],
+    ["merge_group", "skipped", false],
+    ["", "skipped", false],
+  ])("on event %j with migrations %s, check passes: %s", (event, result, expected) => {
+    expect(passes("check", checkNeeds({ migrations: result }), E2E_MARKERS, event)).toBe(expected);
+  });
+
+  it("accepts no other job's skip on a push", () => {
+    for (const id of ["static", "packages", "api", "api-coverage", "e2e", "runner"])
+      expect(
+        passes(
+          "check",
+          checkNeeds({ migrations: "skipped", [id]: "skipped" }),
+          E2E_MARKERS,
+          "push",
+        ),
+        id,
+      ).toBe(false);
   });
 
   it("fails check when e2e reports success but a shard marker is missing", () => {
@@ -301,7 +362,7 @@ describe.skipIf(!hasJq && !process.env.CI)("the required checks' gates", () => {
     ).toBe(false);
   });
 
-  it.each(["static", "detect"])("fails check when %s is missing", (id) => {
+  it.each(["static", "detect", "migrations"])("fails check when %s is missing", (id) => {
     const needs = Object.fromEntries(
       Object.entries(checkNeeds({})).filter(([name]) => name !== id),
     );

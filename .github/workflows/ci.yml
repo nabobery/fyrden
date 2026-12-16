@@ -258,10 +258,11 @@ jobs:
   # The check the main branch's ruleset requires, by this name: passed only
   # when every job above passed (one cancelled or failed fails it too). A
   # gated job may be skipped only when `detect` succeeded and its output for
-  # that job is "false"; `static` and `detect` always have to pass.
+  # that job is "false"; `static` and `detect` always have to pass, and
+  # `migrations` on every pull request (it is skipped on other events).
   check:
     name: Lint, typecheck, test, dry-run
-    needs: [static, packages, api, api-coverage, e2e, detect, runner]
+    needs: [static, migrations, packages, api, api-coverage, e2e, detect, runner]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -275,17 +276,19 @@ jobs:
       - name: Every part passed
         env:
           NEEDS: ${{ toJSON(needs) }}
+          EVENT: ${{ github.event_name }}
           E2E_SHARDS_DIR: .ci-shards/e2e
         run: |
           echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
           echo "$NEEDS" | jq -r '"selected: \(.detect.outputs // {} | tojson)"'
-          echo "$NEEDS" | jq -e '
+          echo "$NEEDS" | jq -e --arg event "$EVENT" '
             (.detect.outputs // {}) as $selected
             | {"packages": "has-packages", "api": "api", "api-coverage": "api", "e2e": "e2e", "runner": "runner"} as $gate
-            | .detect.result == "success" and .static.result == "success" and (to_entries | all(
+            | .detect.result == "success" and .static.result == "success" and has("migrations") and (to_entries | all(
                 .key as $job | .value.result as $result
                 | $result == "success"
                   or ($result == "skipped" and ($gate | has($job)) and $selected[$gate[$job]] == "false")
+                  or ($result == "skipped" and $job == "migrations" and ($event == "push" or $event == "workflow_dispatch"))
               ))' > /dev/null
           if [ "$(jq -r '.detect.outputs.e2e // ""' <<<"$NEEDS")" = "true" ]; then
             for shard in 1 2; do
@@ -665,7 +668,18 @@ jobs:
   deploy:
     name: Deploy ${{ matrix.target }}
     needs: [check, shuffle, interop, contract]
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    # `migrations` is skipped outside pull requests, and a skip anywhere up the
+    # needs chain makes the default success() false (verified 2026-12-16:
+    # https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#jobsjob_idneeds),
+    # so each needed result is checked here.
+    if: >-
+      !cancelled()
+      && github.ref == 'refs/heads/main'
+      && github.event_name != 'pull_request'
+      && needs.check.result == 'success'
+      && needs.shuffle.result == 'success'
+      && needs.interop.result == 'success'
+      && needs.contract.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     concurrency:
