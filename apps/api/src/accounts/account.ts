@@ -86,20 +86,21 @@ export function canUseAccount(
 /**
  * The organization `handle`, if the caller may use `permission` there. An
  * organization the caller does not belong to answers 404, like a missing
- * one; a member without the permission gets 403.
+ * one; a member without the permission gets 403. With the role the caller
+ * acts with there.
  */
 export async function orgFor(
   ctx: { env: Env; auth: TokenRecord; metrics: Metrics },
   handle: string,
   permission: Permission,
-): Promise<Account> {
+): Promise<Account & { readonly role: OrgRole }> {
   const org = await findAccount(ctx.env, handle, { metrics: ctx.metrics });
   const role = org?.type === "org" ? await actingRoleIn(ctx.env, org, ctx.auth, ctx.metrics) : null;
   if (org?.type !== "org" || role === null)
     throw new OperationError(404, "org_not_found", `No organization ${handle} was found.`);
   if (!canUseAccount(ctx.auth, role, permission))
     throw new OperationError(403, "forbidden", `You may not use ${permission} in ${org.handle}.`);
-  return org;
+  return { ...org, role };
 }
 
 /** Repositories one ACL change tells of its new version at most; the rest catch up within the snapshot window. Proposed. */

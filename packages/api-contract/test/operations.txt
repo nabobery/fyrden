@@ -34,7 +34,7 @@ repos.delete_many  POST /user/repos/delete  200  administration:write  user,agen
 repos.transfer  POST /repos/{owner}/{repo}/transfer  200  administration:write  user
 repos.fork  POST /repos/{owner}/{repo}/forks  201  repos:create  user,agent
 repos.forks.list  GET /repos/{owner}/{repo}/forks  200  metadata:read  user,agent
-repos.generate  POST /repos/{template_owner}/{template_repo}/generate  201  repos:create  user
+repos.generate  POST /repos/{template_owner}/{template_repo}/generate  201  repos:create  user,agent
 repos.rulesets.list  GET /repos/{owner}/{repo}/rulesets  200  metadata:read  user,agent
 repos.rulesets.create  POST /repos/{owner}/{repo}/rulesets  201  administration:write  user,agent
 repos.rulesets.rule_suites.list  GET /repos/{owner}/{repo}/rulesets/rule-suites  200  metadata:read  user,agent
@@ -306,7 +306,7 @@ orgs.memberships.remove  DELETE /orgs/{org}/memberships/{username}  200  members
 admin.orgs.owners.add  PUT /admin/organizations/{org}/owners/{username}  204  instance:admin  user
 users.orgs.list  GET /user/orgs  200  members:read  user,agent
 orgs.members.list  GET /orgs/{org}/members  200  members:read  user,agent
-orgs.repos.create  POST /orgs/{org}/repos  201  repos:create  user
+orgs.repos.create  POST /orgs/{org}/repos  201  repos:create  user,agent
 orgs.repos.list  GET /orgs/{org}/repos  200  metadata:read  user,agent
 repos.collaborators.set  PUT /repos/{owner}/{repo}/collaborators/{username}  200  administration:write  user,agent
 repos.collaborators.remove  DELETE /repos/{owner}/{repo}/collaborators/{username}  200  administration:write  user,agent
