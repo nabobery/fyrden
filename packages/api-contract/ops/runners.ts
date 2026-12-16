@@ -88,6 +88,7 @@ export const cancelRunnerRegistrationTokens = defineOperation({
   principals: ["user"],
   rateLimit: "write",
   idempotency: "key",
+  duringMaintenance: true,
   mcp: {
     tool: "cancel_org_runner_registration_tokens",
     title: "Cancel unused runner registration tokens",
@@ -309,6 +310,7 @@ export const deleteRunner = defineOperation({
   principals: ["user"],
   rateLimit: "write",
   idempotency: "key",
+  duringMaintenance: true,
   successStatus: 204,
   mcp: {
     tool: "delete_org_runner",
