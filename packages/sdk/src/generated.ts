@@ -8665,6 +8665,31 @@ export type UsersNotificationSettingsPutOutput = {
   };
 };
 
+/** Input of `users.passkeys.list`: List your passkeys. */
+export type UsersPasskeysListInput = Record<string, never>;
+
+/** Output of `users.passkeys.list`. */
+export type UsersPasskeysListOutput = {
+  passkeys: ({
+    /** The credential id (base64url). */
+    id: string;
+    name: string | null;
+    /** Unix time in milliseconds. */
+    created_at: number;
+    /** When it last signed in (Unix milliseconds), or null. */
+    last_used_at: number | null;
+  })[];
+};
+
+/** Input of `users.passkeys.delete`: Remove a passkey. */
+export type UsersPasskeysDeleteInput = {
+  /** The passkey's id. */
+  passkey_id: string;
+};
+
+/** Output of `users.passkeys.delete`. */
+export type UsersPasskeysDeleteOutput = null;
+
 /** Input of `quotas.user.get`: Get your quota. */
 export type QuotasUserGetInput = Record<string, never>;
 
@@ -11729,6 +11754,8 @@ export const OPERATIONS = {
   "users.emails.confirmation": { method: "POST", path: "/user/emails/confirmation", pathParams: [], idempotent: true, noContent: [204] },
   "users.notification_settings.get": { method: "GET", path: "/user/notification-settings", pathParams: [], idempotent: false },
   "users.notification_settings.put": { method: "PUT", path: "/user/notification-settings", pathParams: [], idempotent: true },
+  "users.passkeys.list": { method: "GET", path: "/user/passkeys", pathParams: [], idempotent: false },
+  "users.passkeys.delete": { method: "DELETE", path: "/user/passkeys/{passkey_id}", pathParams: ["passkey_id"], idempotent: true, noContent: [204] },
   "quotas.user.get": { method: "GET", path: "/user/quota", pathParams: [], idempotent: false },
   "quotas.org.get": { method: "GET", path: "/orgs/{org}/quota", pathParams: ["org"], idempotent: false },
   "admin.quotas.set": { method: "PUT", path: "/admin/accounts/{account}/quota", pathParams: ["account"], idempotent: true },
@@ -12322,6 +12349,10 @@ export interface Operations {
   "users.notification_settings.get": { input: UsersNotificationSettingsGetInput; output: UsersNotificationSettingsGetOutput };
   /** Set your notification settings. Sets the categories given (the others keep theirs); the last write wins. Web sessions only. A Fyrden extension. */
   "users.notification_settings.put": { input: UsersNotificationSettingsPutInput; output: UsersNotificationSettingsPutOutput };
+  /** List your passkeys. Your passkeys (at most 20), oldest first. Web sessions only (any other credential: 403). */
+  "users.passkeys.list": { input: UsersPasskeysListInput; output: UsersPasskeysListOutput };
+  /** Remove a passkey. Removes one of your passkeys: it signs in no more (sessions it started go on). Only from Fyrden's own pages (403 `cross_origin` unless the request's `Origin` is this API's), in a session started with a passkey (403 `passkey_required` in one started with a token). 404 `passkey_not_found` for one not yours. A retry with the same `Idempotency-Key` in the same session gets the first answer, whatever its `Origin`, and removes nothing. Web sessions only. */
+  "users.passkeys.delete": { input: UsersPasskeysDeleteInput; output: UsersPasskeysDeleteOutput };
   /** Get your quota. The authenticated user's quota: how many repositories it may have and how many bytes their pushes may store, and how much of each is used. A deleted repository's bytes are free again once its deletion finishes. */
   "quotas.user.get": { input: QuotasUserGetInput; output: QuotasUserGetOutput };
   /** Get an organization's quota. An organization's quota and its use, for its members. */

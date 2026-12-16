@@ -48,6 +48,7 @@ import {
   setMembershipOperation,
   updateOrgOperation,
 } from "../accounts/orgs.js";
+import { deleteUserPasskeyOperation, listUserPasskeysOperation } from "../accounts/passkeys.js";
 import {
   getOrgQuotaOperation,
   getUserQuotaOperation,
@@ -838,6 +839,9 @@ export const handlers: Handlers = {
   "users.emails.confirmation": requestUserEmailConfirmationOperation,
   "users.notification_settings.get": getNotificationSettingsOperation,
   "users.notification_settings.put": setNotificationSettingsOperation,
+
+  "users.passkeys.list": listUserPasskeysOperation,
+  "users.passkeys.delete": deleteUserPasskeyOperation,
 
   "quotas.user.get": getUserQuotaOperation,
   "quotas.org.get": getOrgQuotaOperation,

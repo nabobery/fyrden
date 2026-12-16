@@ -226,6 +226,7 @@ import {
   setMembership,
   updateOrg,
 } from "../ops/orgs.js";
+import { deleteUserPasskey, listUserPasskeys } from "../ops/passkeys.js";
 import {
   createPull,
   getPull,
@@ -630,6 +631,8 @@ export const registry = defineRegistry([
   requestUserEmailConfirmation,
   getNotificationSettings,
   setNotificationSettings,
+  listUserPasskeys,
+  deleteUserPasskey,
   getUserQuota,
   getOrgQuota,
   setQuota,

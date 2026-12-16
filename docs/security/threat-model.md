@@ -32,7 +32,7 @@ email provider.
 | Boundary | Enters through | Authenticates with | Authorization tested in |
 |---|---|---|---|
 | 1. Client to API operations | REST under `/api`, MCP at `/mcp` | A token (PAT, OAuth, delegated) with the `Bearer` scheme, or a DPoP-bound one with the `DPoP` scheme and a proof (required for agents whose owner requires DPoP), or the web session cookie with the `X-Fyrden-Session` header; checked by `requireAuth` (`apps/api/src/middleware/auth.ts`) | `apps/api/test/authz.*.test.ts`: every registry operation is in a class (`authz.partition.test.ts`) |
-| 2. Routes outside the registry | git smart HTTP, runner protocol, artifacts, OAuth, passkey sign-in, bootstrap, WebSockets, logs, downloads, unsubscribe, well-known | Per route; listed in `apps/api/test/authz.route-inventory.test.ts` | The file each entry names |
+| 2. Routes outside the registry | git smart HTTP, runner protocol, artifacts, OAuth, sign-in and sign-out, passkey registration, bootstrap, WebSockets, logs, downloads, unsubscribe, well-known | Per route; listed in `apps/api/test/authz.route-inventory.test.ts` | The file each entry names |
 | 3. Web Worker to API Worker | The `API` service binding and `ApiRpcContract` | The user's session, passed through | Unfilled |
 | 4. Agents and delegated `act` chains | OAuth token exchange (`apps/api/src/oauth/exchange.ts`), grants | The agent's own token and a grant id, exchanged for a delegated token carrying the acting agents | Unfilled |
 | 5. Runners and CI jobs | `/api/actions/*`, `/twirp/...`, `/api/ci/artifact-blobs/*` | Registration token, runner credentials, CI runtime token, signed artifact URLs | Unfilled |

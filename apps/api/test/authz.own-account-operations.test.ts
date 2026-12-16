@@ -19,7 +19,7 @@ import { ORIGIN } from "./helpers/git-http.js";
 import { testSession } from "./helpers/oauth.js";
 
 // Operations on the caller's own account: its agents, grants, tokens,
-// keys, addresses, settings, notifications and lists. None reaches another
+// keys, passkeys, addresses, settings, notifications and lists. None reaches another
 // user's: a stranger naming the owner's agent, grant, token, key, thread or
 // address by id is told it is not there (the owner's same request
 // succeeds) and changes nothing of it; a stranger's lists hold none of the
@@ -150,10 +150,17 @@ async function signedIn(): Promise<Signed> {
 }
 
 /** A request with the user's web session, as the web UI's server makes it. */
-async function asSession(who: Signed, method: string, path: string, body?: unknown) {
+async function asSession(
+  who: Signed,
+  method: string,
+  path: string,
+  body?: unknown,
+  extra: Record<string, string> = {},
+) {
   const res = await exports.default.fetch(`${ORIGIN}/api${path}`, {
     method,
     headers: {
+      ...extra,
       Cookie: who.cookie,
       "X-Fyrden-Session": "1",
       ...(body !== undefined && { "Content-Type": "application/json" }),
@@ -200,6 +207,21 @@ async function withAddress() {
   if (!token) throw new Error(`no confirmation was mailed to ${email}`);
   return { owner, email, token };
 }
+
+async function passkeyOf(owner: Who): Promise<string> {
+  const id = uniqueId("passkey");
+  await env.DIRECTORY.prepare(
+    "INSERT INTO passkeys (id, user_id, public_key, alg, created_at) VALUES (?, ?, '{}', -7, 1)",
+  )
+    .bind(id, owner.principalId)
+    .run();
+  return id;
+}
+
+const passkeyIds = async (who: Signed) =>
+  (
+    (await asSession(who, "GET", "/user/passkeys")).body as { passkeys: { id: string }[] }
+  ).passkeys.map((p) => p.id);
 
 /** For each operation in the class, its checks. A new operation needs an entry. */
 const CASES: Record<string, () => Promise<void>> = {
@@ -648,6 +670,27 @@ const CASES: Record<string, () => Promise<void>> = {
       );
     expect(await logins(owner)).toEqual([login]);
     expect(await logins(stranger)).toEqual([]);
+  },
+
+  "users.passkeys.list": async () => {
+    const [owner, stranger] = [await signedIn(), await signedIn()];
+    const id = await passkeyOf(owner);
+    expect(await passkeyIds(owner)).toEqual([id]);
+    expect(await passkeyIds(stranger)).toEqual([]);
+  },
+
+  "users.passkeys.delete": async () => {
+    const [owner, stranger] = [await signedIn(), await signedIn()];
+    const id = await passkeyOf(owner);
+    const path = `/user/passkeys/${id}`;
+    const remove = (who: Signed) => asSession(who, "DELETE", path, undefined, { Origin: ORIGIN });
+    expect(await remove(stranger)).toMatchObject({
+      status: 404,
+      body: { code: "passkey_not_found" },
+    });
+    expect(await passkeyIds(owner)).toEqual([id]);
+    expect((await remove(owner)).status).toBe(204);
+    expect(await passkeyIds(owner)).toEqual([]);
   },
 
   "users.ssh_signing_keys.create": async () => {

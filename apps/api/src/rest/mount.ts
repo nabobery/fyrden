@@ -33,6 +33,7 @@ export const API_VERSION = "0.0.0";
 type AppContext = Context<{ Bindings: Env; Variables: AuthVariables }>;
 
 export function opContext(c: AppContext): OpContext {
+  const originHeader = c.req.header("Origin");
   return {
     env: c.env,
     auth: c.get("auth"),
@@ -42,6 +43,7 @@ export function opContext(c: AppContext): OpContext {
     requestId: c.get("requestId"),
     requestHost: new URL(c.req.url).hostname,
     requestOrigin: new URL(c.req.url).origin,
+    ...(originHeader !== undefined && { originHeader }),
     receivedAt: c.get("receivedAt"),
     waitUntil: (p) => c.executionCtx.waitUntil(p),
   };

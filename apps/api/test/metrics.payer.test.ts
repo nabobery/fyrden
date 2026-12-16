@@ -198,7 +198,7 @@ describe("who pays for a request's billed points", () => {
 
   it("charges a session-verified page to the signed-in user", async () => {
     const { cookie } = await testSession(member.principalId);
-    const read = await pointsOf("/auth/passkeys", undefined, {
+    const read = await pointsOf("/auth/session", undefined, {
       headers: { Cookie: `${SESSION_COOKIE}=${cookie}` },
     });
     expect(read.status).toBe(200);
