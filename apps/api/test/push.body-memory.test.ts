@@ -1,6 +1,3 @@
-// The bytes of buffered push bodies one isolate holds: a cap over all of
-// them, and what an invocation that ended without releasing its bytes holds
-// up (nothing, once it has been silent long enough and another needs room).
 import { describe, expect, it } from "vitest";
 import { PushBodyMemory } from "../src/git/push/body-memory.js";
 import { PUSH_BODY_IDLE_MS, PUSH_BODY_MEMORY_BYTES } from "../src/git/push/tuning.js";
@@ -93,20 +90,48 @@ describe("the memory buffered push bodies hold", () => {
     expect(m.heldBytes).toBe(80);
   });
 
-  it("is counted again in full when a body thought dead goes on, or that body is refused", () => {
+  it("is let go when taken back, and the body refused for good, whatever room there is", () => {
+    const { memory: m, clock } = memory(100);
+    const body = m.open();
+    body.take(50);
+    const stored = [new Uint8Array(50)];
+    body.blocks = stored;
+    clock.now += PUSH_BODY_IDLE_MS;
+    const other = m.open();
+    expect(other.take(60)).toBe(true);
+    expect(body.blocks).toEqual([]);
+    expect(stored).toHaveLength(1);
+    expect(m.heldBytes).toBe(60);
+    other.close();
+    expect(body.progress()).toBe(false);
+    expect(body.take(1)).toBe(false);
+    expect(m.heldBytes).toBe(0);
+  });
+
+  it("is not released again by a body it was taken back from", () => {
     const { memory: m, clock } = memory(100);
     const body = m.open();
     body.take(50);
     clock.now += PUSH_BODY_IDLE_MS;
     const other = m.open();
-    expect(other.take(60)).toBe(true);
+    other.take(60);
+    body.release(20);
     expect(m.heldBytes).toBe(60);
-    expect(body.take(1)).toBe(false);
-    other.release(20);
-    expect(body.take(1)).toBe(true);
-    expect(m.heldBytes).toBe(91);
     body.close();
+    body.close();
+    expect(m.heldBytes).toBe(60);
     other.close();
     expect(m.heldBytes).toBe(0);
+  });
+
+  it("is taken back from no more silent bodies than the room needs", () => {
+    const { memory: m, clock } = memory(100);
+    const [a, b] = [m.open(), m.open()];
+    a.take(50);
+    b.take(50);
+    clock.now += PUSH_BODY_IDLE_MS;
+    expect(m.open().take(50)).toBe(true);
+    expect([a.progress(), b.progress()]).toEqual([false, true]);
+    expect(m.heldBytes).toBe(100);
   });
 });

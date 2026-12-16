@@ -6,9 +6,9 @@ import { gzipSync } from "node:zlib";
 import { createMetrics } from "@fyrden/adapters-cloudflare/obs";
 import { createFakeDataset } from "@fyrden/adapters-cloudflare/obs/testing";
 import { uniqueId } from "@fyrden/testing";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { MIN_PART_BYTES } from "../src/git/chunked/tuning.js";
-import { PushBodyMemory } from "../src/git/push/body-memory.js";
+import { type HeldBody, PushBodyMemory } from "../src/git/push/body-memory.js";
 import { storePushBody } from "../src/git/push/store-body.js";
 import { PUSH_BODY_IDLE_MS, PUSH_BODY_MEMORY_BYTES } from "../src/git/push/tuning.js";
 
@@ -40,12 +40,13 @@ function stream(body: Uint8Array, size: number, error?: Error): ReadableStream<U
  * The git bucket, logging what is stored and how many bytes are counted as
  * held when each store starts; `fail` refuses that operation unread.
  */
-function watchedBucket(memory: PushBodyMemory, fail?: string) {
+function watchedBucket(memory: PushBodyMemory, { fail, during }: Stored) {
   const events: string[] = [];
   const held: number[] = [];
   const step = (event: string) => {
     events.push(event);
     held.push(memory.heldBytes);
+    if (event === during?.event) during.run();
     if (event === fail) throw new Error(`R2 is down at ${event}`);
   };
   const created: { id?: string } = {};
@@ -93,6 +94,7 @@ function watchedBucket(memory: PushBodyMemory, fail?: string) {
 
 interface Stored {
   fail?: string;
+  during?: { event: string; run: () => void };
   gzip?: boolean;
   maxBytes?: number;
   memory?: PushBodyMemory;
@@ -101,7 +103,7 @@ interface Stored {
 
 async function store(body: ReadableStream<Uint8Array>, options: Stored = {}) {
   const memory = options.memory ?? new PushBodyMemory(PUSH_BODY_MEMORY_BYTES);
-  const watched = watchedBucket(memory, options.fail);
+  const watched = watchedBucket(memory, options);
   const key = `scratch/${uniqueId("body")}`;
   const recorded: string[] = [];
   const result = storePushBody(
@@ -388,4 +390,86 @@ describe("push bodies past the memory cap", () => {
     expect(others).toEqual(Array.from({ length: 10 }, () => "busy"));
     expect(memory.heldBytes).toBe(0);
   });
+
+  function contended() {
+    const clock = { now: 0 };
+    const memory = new PushBodyMemory(PART, () => clock.now);
+    const open = vi.spyOn(memory, "open");
+    const takeBack = () => {
+      clock.now += PUSH_BODY_IDLE_MS;
+      const other = memory.open();
+      expect(other.take(PART)).toBe(true);
+      expect(memory.heldBytes).toBe(PART);
+      other.close();
+      expect(memory.heldBytes).toBe(0);
+    };
+    const blocksHeld = () => (open.mock.results[0]?.value as HeldBody | undefined)?.blocks.length;
+    return { memory, takeBack, blocksHeld };
+  }
+
+  for (const [when, length, events] of [
+    ["before a part is stored", 3 * BLOCK, []],
+    ["after one is", PART + 3 * BLOCK, ["create", "record", "part 1", "abort"]],
+  ] as const)
+    for (const [then, more] of [
+      ["goes on", 1],
+      ["ends", 0],
+    ] as const)
+      it(`drop the blocks of one stalled ${when}, which is refused when it ${then}`, async () => {
+        const { memory, takeBack, blocksHeld } = contended();
+        const body = noise(length);
+        const held: (number | undefined)[] = [];
+        let pulls = 0;
+        const stalled = await store(
+          new ReadableStream<Uint8Array>(
+            {
+              pull(controller) {
+                if (pulls++ === 0) return controller.enqueue(body.slice());
+                if (pulls === 2) {
+                  held.push(blocksHeld());
+                  takeBack();
+                  held.push(blocksHeld());
+                  if (more > 0) return controller.enqueue(new Uint8Array(more));
+                }
+                controller.close();
+              },
+            },
+            { highWaterMark: 0 },
+          ),
+          { memory },
+        );
+        expect(stalled.value).toMatchObject({ ok: false, reason: "busy" });
+        expect((stalled.value as { head: Uint8Array }).head).toEqual(body.subarray(0, BLOCK));
+        expect(stalled.events).toEqual(events);
+        expect(held).toEqual([3, 0]);
+        await expectNothingOpen(stalled);
+      });
+
+  it("leave a part being stored whole, its push refused once it is", async () => {
+    const { memory, takeBack } = contended();
+    const body = noise(PART + 1);
+    const run = await store(stream(body, 65_536), {
+      memory,
+      during: { event: "part 1", run: takeBack },
+    });
+    expect(run.error).toBeUndefined();
+    expect(run.value).toMatchObject({ ok: false, reason: "busy" });
+    expect((run.value as { head: Uint8Array }).head).toEqual(body.subarray(0, BLOCK));
+    expect(run.events).toEqual(["create", "record", "part 1", "abort"]);
+    await expectNothingOpen(run);
+  });
+
+  for (const [event, length] of [
+    ["put", 3 * BLOCK],
+    ["part 2", PART + 3 * BLOCK],
+    ["complete", PART + 3 * BLOCK],
+  ] as const)
+    it(`leave a body that has arrived whole to be stored, at ${event}`, async () => {
+      const { memory, takeBack } = contended();
+      const body = noise(length);
+      const run = await store(stream(body, 65_536), { memory, during: { event, run: takeBack } });
+      expect(run.value).toEqual({ ok: true, bytes: length });
+      await expectStored(run.key, body);
+      expect(memory.heldBytes).toBe(0);
+    });
 });

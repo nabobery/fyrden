@@ -8,9 +8,10 @@ export type StoredPushBody =
   | { readonly ok: true; readonly bytes: number }
   /**
    * `too-large`: longer than the limit. `busy`: the isolate's push bodies
-   * hold all the memory they may (`PushBodyMemory`). `not-open`: the push
-   * ended while its body was stored. `head` is the start of the body (to
-   * answer in the client's terms).
+   * hold all the memory they may, or this one stalled and its blocks were
+   * dropped for another (`PushBodyMemory`). `not-open`: the push ended while
+   * its body was stored. `head` is the start of the body (to answer in the
+   * client's terms).
    */
   | {
       readonly ok: false;
@@ -116,7 +117,6 @@ async function storeParts(
   { maxBytes, gzip }: StorePushBodyOptions,
 ): Promise<StoredPushBody> {
   let first: Uint8Array = new Uint8Array(0);
-  let blocks: Uint8Array[] = [];
   /** Bytes of the last block in use: full, the next byte needs another. */
   let filled = BLOCK_BYTES;
   let length = 0;
@@ -135,37 +135,37 @@ async function storeParts(
       if (gzip && error instanceof TypeError) return { ok: false, reason: "bad-gzip" };
       throw error;
     }
+    if (!held.progress()) return refuse("busy");
     if (next.done) break;
-    held.progress();
     const tooLarge = length + next.value.length > maxBytes;
     let rest = next.value;
     while (rest.length > 0) {
       if (filled === BLOCK_BYTES) {
         if (tooLarge && length > 0) break;
         // A part leaves once a byte past it has come, so the last one is never empty.
-        if (blocks.length === PART_BLOCKS) {
+        if (held.blocks.length === PART_BLOCKS) {
           const counted = length === MIN_PART_BYTES ? PART_BLOCKS - 1 : PART_BLOCKS;
-          if (!(await object.storePart(blocks))) return refuse("not-open");
+          if (!(await object.storePart(held.blocks))) return refuse("not-open");
           held.release(counted * BLOCK_BYTES);
-          blocks = [];
+          held.blocks = [];
         }
         if (length > 0 && !held.take(BLOCK_BYTES)) return refuse("busy");
         const block = new Uint8Array(BLOCK_BYTES);
         if (length === 0) first = block;
-        blocks.push(block);
+        held.blocks.push(block);
         filled = 0;
       }
       const piece = rest.subarray(0, BLOCK_BYTES - filled);
-      (blocks.at(-1) as Uint8Array).set(piece, filled);
+      (held.blocks.at(-1) as Uint8Array).set(piece, filled);
       filled += piece.length;
       length += piece.length;
       rest = rest.subarray(piece.length);
     }
     if (tooLarge) return refuse("too-large");
   }
-  const last = blocks.pop();
-  if (last) blocks.push(last.subarray(0, filled));
-  return { ok: true, bytes: await object.finish(blocks) };
+  const last = held.blocks.pop();
+  if (last) held.blocks.push(last.subarray(0, filled));
+  return { ok: true, bytes: await object.finish(held.blocks) };
 }
 
 class BodyObject {

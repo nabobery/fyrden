@@ -55,12 +55,12 @@ export const PUSH_BODY_MEMORY_BYTES = 24 * 1024 * 1024;
 
 /**
  * How long a buffered body may make no progress (no chunk read, no part
- * stored) before its bytes can be given to another push. Proposed 2 min: an
- * invocation whose client is gone runs at most 30 s more, with `waitUntil`
+ * stored) before its blocks can be dropped to make room for another push.
+ * Proposed 2 min: an invocation whose client is gone runs at most 30 s more,
+ * with `waitUntil`
  * (https://developers.cloudflare.com/workers/platform/limits/#duration,
  * verified 2026-12-16), so one silent four times as long is almost
- * certainly dead. One that is only stalled counts its bytes again when it
- * goes on.
+ * certainly dead. One that is only stalled is refused when it goes on.
  */
 export const PUSH_BODY_IDLE_MS = 2 * 60 * 1000;
 

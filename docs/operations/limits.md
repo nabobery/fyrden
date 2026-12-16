@@ -93,9 +93,12 @@ a full part each. The first 64 KiB of each push are not counted, so a push no
 larger than that is never refused for it. A larger one that needs more while the
 others hold it is refused before it commits anything, with the git error "this
 server is storing as many pushes as it can hold; push again in a moment" (HTTP
-status 200, since git hides the body of an error status): push again. Bytes of a
-push that made no progress for 2 minutes (Proposed) no longer count against the
-others.
+status 200, since git hides the body of an error status): push again. When
+another push needs the room, a push that made no progress for 2 minutes
+(Proposed) loses the bytes it has buffered. Should it go on after all, it is
+refused with the same error, and nothing of it is kept: push again. If it was
+storing a part at the time, that part (at most 5 MiB) stays in memory beyond the
+cap until R2 has answered; if it was its last, the push completes.
 
 ### Objects and packs
 
