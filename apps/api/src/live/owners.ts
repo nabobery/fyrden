@@ -96,12 +96,7 @@ export interface LiveOwnerObservation {
 }
 
 export type LiveOwnerRefusal =
-  | "capacity"
-  | "blocked"
-  | "unfunded"
-  | "duplicate"
-  | "invalid"
-  | "temporary";
+  "capacity" | "blocked" | "unfunded" | "duplicate" | "invalid" | "temporary";
 
 /** An owner's identity: its operation and its role in it (the same attempt never mints another). */
 export const liveOwnerId = (operationId: string, role: string) => `${operationId}/${role}`;

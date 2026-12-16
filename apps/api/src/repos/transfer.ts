@@ -41,14 +41,7 @@ import { repoOutput, starCounts, visibleParents } from "./output.js";
  */
 
 export type TransferStep =
-  | "freeze"
-  | "directory"
-  | "grants"
-  | "fence"
-  | "repo"
-  | "done"
-  | "cancelling"
-  | "failed";
+  "freeze" | "directory" | "grants" | "fence" | "repo" | "done" | "cancelling" | "failed";
 
 type Transfer = {
   repo_id: string;

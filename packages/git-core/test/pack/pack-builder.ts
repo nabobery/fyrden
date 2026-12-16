@@ -140,8 +140,7 @@ function deltaSize(value: number): number[] {
 }
 
 export type DeltaOp =
-  | { readonly copy: readonly [offset: number, size: number] }
-  | { readonly insert: Uint8Array };
+  { readonly copy: readonly [offset: number, size: number] } | { readonly insert: Uint8Array };
 
 /** A delta program in git's format (patch-delta.c), with explicit header sizes. */
 export function encodeDelta(

@@ -58,8 +58,7 @@ export type ApproveRunAnswer =
     };
 
 export type SettleAnswer =
-  | { readonly ok: true }
-  | { readonly ok: false; readonly code: "run_not_found" };
+  { readonly ok: true } | { readonly ok: false; readonly code: "run_not_found" };
 
 export interface ApprovalRequest {
   readonly runId: string;

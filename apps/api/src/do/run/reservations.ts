@@ -67,12 +67,7 @@ const PAGE = 16;
 const MIN = 60_000;
 
 export type CiCall =
-  | "grant"
-  | "reserve"
-  | "ledger_release"
-  | "minutes_release"
-  | "ledger_settle"
-  | "minutes_settle";
+  "grant" | "reserve" | "ledger_release" | "minutes_release" | "ledger_settle" | "minutes_settle";
 
 export interface ReservationHooks {
   beforeCiCall?: (op: CiCall, key: string) => Promise<void> | void;
@@ -98,13 +93,7 @@ export function runCiPolicy(env: object): RunCiPolicy {
 }
 
 export type ReservationState =
-  | "wanted"
-  | "minutes"
-  | "reserved"
-  | "running"
-  | "refused"
-  | "ending"
-  | "settled";
+  "wanted" | "minutes" | "reserved" | "running" | "refused" | "ending" | "settled";
 
 /**
  * What a wake found: jobs waiting to be checked again (`woken`), none (`idle`), or no run at all

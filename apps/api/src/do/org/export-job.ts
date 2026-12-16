@@ -195,8 +195,7 @@ export type StartExportAnswer =
 
 /** A start as the account answers it: an export inserted whose alarm could not be armed is `arming_failed`. */
 export type ArmedStartAnswer =
-  | StartExportAnswer
-  | { ok: false; code: "arming_failed"; exportId: string };
+  StartExportAnswer | { ok: false; code: "arming_failed"; exportId: string };
 
 /** What a published export recorded of its archive: as its manifest says. */
 export interface ExportSummary {

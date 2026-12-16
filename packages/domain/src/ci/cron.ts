@@ -24,8 +24,7 @@ export interface Cron {
 }
 
 export type ParsedCron =
-  | { readonly ok: true; readonly cron: Cron }
-  | { readonly ok: false; readonly message: string };
+  { readonly ok: true; readonly cron: Cron } | { readonly ok: false; readonly message: string };
 
 interface FieldSpec {
   readonly name: string;

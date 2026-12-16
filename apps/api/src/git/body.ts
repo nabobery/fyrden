@@ -1,6 +1,5 @@
 export type BodyResult =
-  | { ok: true; bytes: Uint8Array }
-  | { ok: false; status: 400 | 413 | 415; message: string };
+  { ok: true; bytes: Uint8Array } | { ok: false; status: 400 | 413 | 415; message: string };
 
 /**
  * Reads a request body of at most `maxBytes` (after decompression). git

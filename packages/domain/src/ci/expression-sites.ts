@@ -684,8 +684,7 @@ function fyrdenSite(field: ExpressionField): WorkflowError | undefined {
 }
 
 export type FieldValue<T> =
-  | { readonly ok: true; readonly value: T }
-  | { readonly ok: false; readonly error: WorkflowError };
+  { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: WorkflowError };
 
 /**
  * A Fyrden-side field's value: one `${{ x }}` alone keeps `x`'s type, anything else is a

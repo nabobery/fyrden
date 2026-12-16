@@ -285,8 +285,7 @@ export type CreateAnswer =
   | { readonly ok: false; readonly code: "run_exists" | "run_erased" };
 
 export type ReserveAnswer =
-  | { readonly ok: true }
-  | { readonly ok: false; readonly code: "run_exists" | "run_erased" };
+  { readonly ok: true } | { readonly ok: false; readonly code: "run_exists" | "run_erased" };
 
 export type AssignAnswer =
   | {
