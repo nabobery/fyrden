@@ -24,7 +24,7 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 tarball="$work/git-$version.tar.xz"
 curl --fail --silent --show-error --location --retry 3 \
-  -o "$tarball" "https://mirrors.edge.kernel.org/pub/software/scm/git/git-$version.tar.xz"
+  -o "$tarball" "https://cdn.kernel.org/pub/software/scm/git/git-$version.tar.xz"
 
 if command -v sha256sum > /dev/null; then
   actual="$(sha256sum "$tarball" | cut -d' ' -f1)"

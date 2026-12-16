@@ -1,5 +1,5 @@
 # git releases in the interoperability matrix: version, then the SHA-256 of
-# git-<version>.tar.xz from https://mirrors.edge.kernel.org/pub/software/scm/git/sha256sums.asc,
+# git-<version>.tar.xz from https://cdn.kernel.org/pub/software/scm/git/sha256sums.asc,
 # then, where the release needs one, the C standard it is compiled as. Releases
 # before git renamed reflog.c's `unreachable` do not compile as C23, where
 # <stddef.h> defines `unreachable` as a macro, and C23 is the default from GCC 15
