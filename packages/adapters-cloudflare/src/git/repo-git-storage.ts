@@ -5,7 +5,7 @@ import { assertNetworkId } from "./keys.js";
 import { PackLeases } from "./leases.js";
 import { RepoLocks } from "./locks.js";
 import { createDoMemoryBudget, DO_MEMORY, type DoMemoryBudget } from "./memory-budget.js";
-import { PackIndexCache } from "./pack-index-cache.js";
+import { isolatePackIndexes, PackIndexCache } from "./pack-index-cache.js";
 import { PackRegistry } from "./pack-registry.js";
 import { PACK_RETIRE_DEFAULTS, schedulePackRetire } from "./pack-retire.js";
 import { R2PackStore } from "./r2-pack-store.js";
@@ -36,6 +36,12 @@ export interface RepoGitStorageOptions {
   readonly setAlarm?: (at: number) => void;
   /** The operation memory pool. Default: a new 72 MiB pool. */
   readonly memory?: DoMemoryBudget;
+  /**
+   * The Durable Object's id, for the one git storage of a live object: its
+   * default pool and its index cache then share the isolate's memory with
+   * every other object there. Default: memory of its own.
+   */
+  readonly isolateObjectId?: string;
   readonly partBytes?: number;
   readonly jobPolicy?: JobPolicy;
   /** Makes pending writes durable (`ctx.storage.sync()`), for the job queue's claims. */
@@ -59,7 +65,7 @@ export class RepoGitStorage {
   readonly jobs: JobQueue;
   readonly memory: DoMemoryBudget;
   /** The packs' `.idx` data kept in memory across requests. */
-  readonly packIndexes = new PackIndexCache();
+  readonly packIndexes: PackIndexCache;
   /** Regenerated packs and framed copies that fetch plans write. */
   readonly fetchObjects: FetchObjectStore;
   /** The git bucket (pack and index objects). */
@@ -105,9 +111,14 @@ export class RepoGitStorage {
       undefined,
       options.durable,
     );
+    const objectId = options.isolateObjectId;
+    this.packIndexes = new PackIndexCache(
+      objectId === undefined ? undefined : { allowance: isolatePackIndexes, objectId },
+    );
     this.memory =
       options.memory ??
       createDoMemoryBudget(DO_MEMORY.operationPoolBytes, {
+        ...(objectId === undefined ? {} : { isolate: { objectId } }),
         now: () => this.context.now(),
         onAdmission: ({ consumer, bytes, outcome, queued, waitMs }) => {
           const dimensions = { consumer, outcome, queued: String(queued) };

@@ -1,4 +1,4 @@
-import { createClockBlockCache } from "@fyrden/adapters-cloudflare";
+import { isolateBlockCache } from "@fyrden/adapters-cloudflare";
 import {
   DERIVED_REF_PREFIX,
   isNetworkId,
@@ -640,6 +640,7 @@ export class RepoDO extends MigratingDO {
       setAlarm: (at) => this.#arm(at),
       jobPolicy: jobPolicy(env),
       durable: () => ctx.storage.sync(),
+      isolateObjectId: ctx.id.toString(),
     });
     this.retireOptions = {
       network: new ClaimReleases({
@@ -1427,12 +1428,8 @@ export class RepoDO extends MigratingDO {
     }
   }
 
-  /** The in-memory pack block tier (16 MiB fixed, design), created on first use. */
-  #blocks: BlockCache | undefined;
-
   #memoryBlocks(): BlockCache {
-    this.#blocks ??= createClockBlockCache();
-    return this.#blocks;
+    return isolateBlockCache;
   }
 
   /**
@@ -3942,14 +3939,13 @@ export class RepoDO extends MigratingDO {
 
   /** What a write this object makes itself needs (file writes, generation from a template). */
   async #writeDeps(): Promise<FileWriteDeps> {
-    this.#blocks ??= createClockBlockCache();
     // The commits it makes are signed with the platform's key, when one is set.
     const signer = await platformSigner(this.env);
     return {
       git: this.git,
       push: this.#push(),
       db: this.env.DIRECTORY,
-      memoryBlocks: this.#blocks,
+      memoryBlocks: this.#memoryBlocks(),
       metrics: this.git.context.metrics,
       writerRole: (principalId) => this.acl.roleOf(principalId, "write"),
       ...(signer && { signer }),

@@ -1,5 +1,6 @@
 import type { PackIdx } from "@fyrden/git-core";
-import { DO_MEMORY } from "./memory-budget.js";
+import { ISOLATE_RETRY_MS, IsolateMembers } from "./isolate-memory.js";
+import { DO_MEMORY, MemoryWaitTimeoutError } from "./memory-budget.js";
 
 /**
  * What the cache holds for one pack: its whole `.idx`, or only the fanout
@@ -12,6 +13,7 @@ interface Entry {
   bytes: number;
   readonly loading: Promise<HeldPackIndex>;
   held?: HeldPackIndex;
+  used: number;
   /** Left the repository while loading: not kept once the load settles. */
   dropWhenSettled: boolean;
 }
@@ -22,36 +24,116 @@ interface Waiting {
   readonly load: () => Promise<HeldPackIndex>;
   readonly resolve: (loading: Promise<HeldPackIndex>) => void;
   readonly reject: (error: unknown) => void;
+  readonly until: number;
+}
+
+/**
+ * The bytes the index caches of several objects may hold between them.
+ * Room is made by evicting held indexes, the least recently used of any
+ * object first, never a load in flight.
+ */
+export class PackIndexAllowance {
+  readonly #caches = new IsolateMembers<PackIndexCache>();
+  #uses = 0;
+
+  constructor(
+    readonly maxBytes: number,
+    /** The longest a load waits for other objects' loads. */
+    readonly maxWaitMs: number = DO_MEMORY.maxWaitMs,
+    readonly now: () => number = () => Date.now(),
+  ) {
+    if (!Number.isSafeInteger(maxBytes) || maxBytes < 4 * 1024) {
+      throw new RangeError(`a pack index cache needs at least 4 KiB, not ${maxBytes}`);
+    }
+  }
+
+  /** Bytes held or set aside for loads in flight. Never more than `maxBytes`. */
+  get bytes(): number {
+    return this.#caches.live().reduce((sum, cache) => sum + cache.bytes, 0);
+  }
+
+  get loadingBytes(): number {
+    return this.#caches.live().reduce((sum, cache) => sum + cache.loadingBytes, 0);
+  }
+
+  join(objectId: string, cache: PackIndexCache): void {
+    this.#caches.join(objectId, cache);
+  }
+
+  /** The next turn in the order indexes are used in. */
+  use(): number {
+    return ++this.#uses;
+  }
+
+  /** Whether `bytes` more fit, evicting what must go. False, evicting none, when loads leave too little. */
+  makeRoom(bytes: number): boolean {
+    if (this.loadingBytes + bytes > this.maxBytes) return false;
+    const caches = this.#caches.live();
+    while (this.bytes + bytes > this.maxBytes) {
+      let oldest: PackIndexCache | undefined;
+      for (const cache of caches)
+        if (cache.oldestUse < (oldest?.oldestUse ?? Number.POSITIVE_INFINITY)) oldest = cache;
+      if (!oldest) return false;
+      oldest.evictOldest();
+    }
+    return true;
+  }
+}
+
+export const isolatePackIndexes = new PackIndexAllowance(DO_MEMORY.indexCacheBytes);
+
+export interface SharedIndexRoom {
+  readonly allowance: PackIndexAllowance;
+  /** The Durable Object this is the one index cache of. */
+  readonly objectId: string;
 }
 
 /**
  * The `.idx` data of a repository's packs, kept in its Durable Object's
  * memory across requests (a pack never changes, so neither does its
  * index), so a lookup in a warm pack reads nothing from R2. Bounded by
- * `maxBytes`, carved out of the object's fixed memory beside the block
- * cache, with each load in flight counted at the room set aside for it.
- * Room is made by evicting held indexes, least recently used first, never
- * a load in flight: a load with no room waits, in order, for loads in
- * flight to settle. Keep one per object.
+ * `maxBytes`, its own or shared with the isolate's other objects, with each
+ * load in flight counted at the room set aside for it. Room is made by
+ * evicting held indexes, least recently used first, never a load in
+ * flight: a load with no room waits, in order, for loads in flight to
+ * settle. Keep one per object.
  */
 export class PackIndexCache {
   readonly maxBytes: number;
+  readonly #allowance: PackIndexAllowance;
   /** Every pack held, loading or waiting, least recently used first. */
   readonly #entries = new Map<string, Entry>();
   readonly #waiting: Waiting[] = [];
   #heldBytes = 0;
   #loadingBytes = 0;
+  #retry: ReturnType<typeof setTimeout> | undefined;
 
-  constructor(maxBytes: number = DO_MEMORY.indexCacheBytes) {
-    if (!Number.isSafeInteger(maxBytes) || maxBytes < 4 * 1024) {
-      throw new RangeError(`a pack index cache needs at least 4 KiB, not ${maxBytes}`);
-    }
-    this.maxBytes = maxBytes;
+  constructor(room: number | SharedIndexRoom = DO_MEMORY.indexCacheBytes) {
+    const shared =
+      typeof room === "number" ? { allowance: new PackIndexAllowance(room), objectId: "" } : room;
+    this.#allowance = shared.allowance;
+    this.maxBytes = shared.allowance.maxBytes;
+    shared.allowance.join(shared.objectId, this);
   }
 
   /** Bytes held or set aside for loads in flight. Never more than `maxBytes`. */
   get bytes(): number {
     return this.#heldBytes + this.#loadingBytes;
+  }
+
+  get loadingBytes(): number {
+    return this.#loadingBytes;
+  }
+
+  /** When the least recently used index held was last used; Infinity when none is. */
+  get oldestUse(): number {
+    return this.#oldest()?.[1].used ?? Number.POSITIVE_INFINITY;
+  }
+
+  /** Evicts the least recently used index held. Other objects' requests call it: it does no I/O. */
+  evictOldest(): void {
+    const oldest = this.#oldest();
+    if (oldest) this.#evict(...oldest);
   }
 
   get count(): number {
@@ -88,13 +170,14 @@ export class PackIndexCache {
       throw new RangeError(`cannot hold ${bytes} bytes of index (at most ${this.maxWholeBytes})`);
     }
     const { promise, resolve, reject } = Promise.withResolvers<HeldPackIndex>();
-    const entry: Entry = { bytes: 0, loading: promise, dropWhenSettled: false };
-    this.#entries.set(packId, entry);
+    const entry: Entry = { bytes: 0, loading: promise, used: 0, dropWhenSettled: false };
+    this.#touch(packId, entry);
     promise.then(
       (held) => this.#settle(packId, entry, held),
       () => this.#settle(packId, entry, undefined),
     );
-    this.#waiting.push({ entry, bytes, load, resolve, reject });
+    const until = this.#allowance.now() + this.#allowance.maxWaitMs;
+    this.#waiting.push({ entry, bytes, load, resolve, reject, until });
     this.#startWaiting();
     return promise;
   }
@@ -112,7 +195,10 @@ export class PackIndexCache {
 
   #startWaiting(): void {
     for (let next = this.#waiting[0]; next; next = this.#waiting[0]) {
-      if (!this.#makeRoom(next.bytes)) return;
+      if (!this.#allowance.makeRoom(next.bytes)) {
+        this.#retryLater();
+        return;
+      }
       this.#waiting.shift();
       next.entry.bytes = next.bytes;
       this.#loadingBytes += next.bytes;
@@ -124,13 +210,28 @@ export class PackIndexCache {
     }
   }
 
+  #retryLater(): void {
+    if (this.#retry !== undefined || this.#allowance.loadingBytes === this.#loadingBytes) return;
+    this.#retry = setTimeout(() => {
+      this.#retry = undefined;
+      const { maxWaitMs } = this.#allowance;
+      const now = this.#allowance.now();
+      for (const each of [...this.#waiting]) {
+        if (now < each.until) continue;
+        this.#waiting.splice(this.#waiting.indexOf(each), 1);
+        each.reject(new MemoryWaitTimeoutError(each.bytes, maxWaitMs));
+      }
+      this.#startWaiting();
+    }, ISOLATE_RETRY_MS);
+  }
+
   #settle(packId: string, entry: Entry, held: HeldPackIndex | undefined): void {
     this.#loadingBytes -= entry.bytes;
     if (
       held === undefined ||
       entry.dropWhenSettled ||
       held.byteLength > this.maxWholeBytes ||
-      !this.#makeRoom(held.byteLength)
+      !this.#allowance.makeRoom(held.byteLength)
     ) {
       this.#entries.delete(packId);
     } else {
@@ -141,20 +242,13 @@ export class PackIndexCache {
     this.#startWaiting();
   }
 
-  /**
-   * Evicts held indexes, least recently used first, until `bytes` more fit.
-   * False, evicting none, when the room set aside for loads leaves too little.
-   */
-  #makeRoom(bytes: number): boolean {
-    if (this.#loadingBytes + bytes > this.maxBytes) return false;
-    for (const [packId, entry] of this.#entries) {
-      if (this.bytes + bytes <= this.maxBytes) break;
-      if (entry.held !== undefined) this.#evict(packId, entry);
-    }
-    return true;
+  #oldest(): [string, Entry] | undefined {
+    for (const each of this.#entries) if (each[1].held !== undefined) return each;
+    return undefined;
   }
 
   #touch(packId: string, entry: Entry): void {
+    entry.used = this.#allowance.use();
     this.#entries.delete(packId);
     this.#entries.set(packId, entry);
   }

@@ -1,22 +1,29 @@
 import type { MemoryBudget, MemoryReservation } from "@fyrden/git-core";
+import {
+  type CeilingMember,
+  ISOLATE_RETRY_MS,
+  MemoryCeiling,
+  type MemoryPlace,
+} from "./isolate-memory.js";
 
 const MiB = 1024 * 1024;
 
 /**
- * Memory budgets for one Durable Object. Workers memory is 128 MB per
- * isolate (verified: https://developers.cloudflare.com/workers/platform/limits/),
- * shared by every request the object serves, so heavy work reserves bytes
- * before it starts. All four sizes are Proposed defaults, tuned from the
- * memory measurements under real packs.
+ * Memory budgets for the Durable Objects of one isolate, together. Workers
+ * memory is 128 MB per isolate
+ * (verified: https://developers.cloudflare.com/workers/platform/limits/),
+ * shared by every object in it and every request they serve, so heavy work
+ * reserves bytes before it starts. All four sizes are Proposed defaults,
+ * tuned from the memory measurements under real packs.
  */
 export const DO_MEMORY = {
-  /** Usable per object; the rest is headroom for the runtime and requests. */
+  /** Usable per isolate; the rest is headroom for the runtime and requests. */
   usableBytes: 96 * MiB,
   /** Fixed pack block cache, allocated as it fills. */
   blockCacheBytes: 16 * MiB,
   /** Fixed pack index cache (`PackIndexCache`), allocated as it fills. */
   indexCacheBytes: 8 * MiB,
-  /** Reserved from by indexing, delta resolution, fetch regeneration, merges and archives. */
+  /** The most all objects reserve between them: indexing, delta resolution, fetch regeneration, merges and archives. */
   operationPoolBytes: 72 * MiB,
   /**
    * The longest any `reserve` waits before it fails. A request or alarm
@@ -27,13 +34,15 @@ export const DO_MEMORY = {
   maxWaitMs: 60_000,
 } as const;
 
+export const isolateMemory = new MemoryCeiling(DO_MEMORY.operationPoolBytes);
+
 /** A reservation waited longer than the pool allows (`DO_MEMORY.maxWaitMs`). */
 export class MemoryWaitTimeoutError extends Error {
   override name = "MemoryWaitTimeoutError";
   constructor(bytes: number, waitMs: number) {
     super(
       `${bytes} bytes of working memory did not become free within ${waitMs} ms: ` +
-        "the repository is busy with other large operations; try again",
+        "this repository, or another sharing its memory, is busy with large operations; try again",
     );
   }
 }
@@ -100,6 +109,7 @@ interface Share {
 
 interface Waiter {
   readonly bytes: number;
+  readonly place: MemoryPlace | undefined;
   /** Set for a reservation of a started operation past its share. */
   readonly share?: Share;
   grant(reservation: MemoryReservation): void;
@@ -127,6 +137,17 @@ export interface DoMemoryBudgetOptions {
   readonly now?: () => number;
   /** Told of every `begin` once it settles; what it throws is ignored. */
   readonly onAdmission?: (admission: MemoryAdmission) => void;
+  /**
+   * Counts this budget against the isolate's ceiling too, as the one budget
+   * of the Durable Object `objectId`. Default: a budget of its own.
+   */
+  readonly isolate?: { readonly objectId: string; readonly ceiling?: MemoryCeiling };
+  /**
+   * Releases reservations kept only for speed. Called when the isolate is
+   * short of memory, from another object's request: it must only drop
+   * memory, and do no I/O.
+   */
+  readonly shed?: () => void;
 }
 
 /**
@@ -139,9 +160,10 @@ export interface DoMemoryBudgetOptions {
  * any other waiter may belong to work under way. A steady stream of other
  * reservations can keep one from starting until its wait's limit.
  *
- * Several objects can share one isolate (**unverified** how often in
- * production), and this budget does not see the others. The per-object
- * figures keep that headroom.
+ * Several objects can share one isolate, and its memory (**unverified** how
+ * often in production). With `isolate`, a grant also needs room under the
+ * ceiling they share (`MemoryCeiling.admits` states the order), while
+ * `tryReserve` takes whatever is free.
  */
 export function createDoMemoryBudget(
   totalBytes: number = DO_MEMORY.operationPoolBytes,
@@ -151,11 +173,23 @@ export function createDoMemoryBudget(
   const now = options.now ?? Date.now;
   if (!Number.isSafeInteger(totalBytes) || totalBytes <= 0)
     throw new RangeError(`bad memory budget ${totalBytes}`);
-  let reserved = 0;
+  const ceiling = options.isolate && (options.isolate.ceiling ?? isolateMemory);
+  if (ceiling && totalBytes > ceiling.totalBytes)
+    throw new RangeError(`${totalBytes} bytes exceed the isolate's ${ceiling.totalBytes}`);
   let peak = 0;
   const waiting: Waiter[] = [];
   /** Operations waiting for their share (`begin`): served once `waiting` is empty. */
   const starting: Waiter[] = [];
+  const member: CeilingMember = {
+    reserved: 0,
+    waiting: undefined,
+    get shed() {
+      // A release serves this object's waiters, which only its own requests may do.
+      return waiting.length + starting.length === 0 ? options.shed : undefined;
+    },
+  };
+  if (ceiling && options.isolate) ceiling.join(options.isolate.objectId, member);
+  let retry: ReturnType<typeof setTimeout> | undefined;
 
   function check(bytes: number): void {
     if (!Number.isSafeInteger(bytes) || bytes <= 0)
@@ -165,15 +199,15 @@ export function createDoMemoryBudget(
   }
 
   function grantNow(bytes: number): MemoryReservation {
-    reserved += bytes;
-    peak = Math.max(peak, reserved);
+    member.reserved += bytes;
+    peak = Math.max(peak, member.reserved);
     let released = false;
     return {
       bytes,
       release() {
         if (released) return;
         released = true;
-        reserved -= bytes;
+        member.reserved -= bytes;
         serveWaiters();
       },
     };
@@ -194,6 +228,16 @@ export function createDoMemoryBudget(
       },
     };
   }
+
+  const fitsPool = (bytes: number) => bytes <= totalBytes - member.reserved;
+  const underCeiling = (bytes: number, place?: MemoryPlace) =>
+    !ceiling || ceiling.admits(member, bytes, place);
+  const placeOf = (waitMs: number, isStarting: boolean): MemoryPlace | undefined =>
+    ceiling && {
+      arrived: ceiling.arrive(),
+      starting: isStarting,
+      until: ceiling.now() + waitMs,
+    };
 
   const fitsShare = (share: Share, bytes: number) =>
     !share.ended && bytes <= share.bytes - share.used;
@@ -235,7 +279,7 @@ export function createDoMemoryBudget(
         if (share && fitsShare(share, next.bytes)) {
           queue.shift();
           next.grant(grantShared(share, next.bytes));
-        } else if (next.bytes <= totalBytes - reserved) {
+        } else if (fitsPool(next.bytes) && underCeiling(next.bytes, next.place)) {
           queue.shift();
           next.grant(grantNow(next.bytes));
         } else return served;
@@ -251,6 +295,21 @@ export function createDoMemoryBudget(
     for (let served = true; served; ) {
       served = serveFromShares();
       served = serveFromPool() || served;
+    }
+    awaitCeiling();
+  }
+
+  function awaitCeiling(): void {
+    const first = waiting[0] ?? starting[0];
+    member.waiting = first && fitsPool(first.bytes) ? first.place : undefined;
+    if (member.waiting && retry === undefined) {
+      retry = setTimeout(() => {
+        retry = undefined;
+        serveWaiters();
+      }, ISOLATE_RETRY_MS);
+    } else if (!member.waiting && retry !== undefined) {
+      clearTimeout(retry);
+      retry = undefined;
     }
   }
 
@@ -294,6 +353,7 @@ export function createDoMemoryBudget(
       }, waitMs);
       const waiter: Waiter = {
         bytes,
+        place: placeOf(waitMs, queue === starting),
         ...(share ? { share } : {}),
         grant(reservation) {
           settle();
@@ -306,11 +366,14 @@ export function createDoMemoryBudget(
       };
       signal?.addEventListener("abort", onAbort, { once: true });
       queue.push(waiter);
+      awaitCeiling();
     });
   }
 
   /** Whether `bytes` can be granted from the pool now, ahead of operations not yet started. */
-  const fitsNow = (bytes: number) => waiting.length === 0 && bytes <= totalBytes - reserved;
+  const fitsNow = (bytes: number) => waiting.length === 0 && fitsPool(bytes) && underCeiling(bytes);
+  const fitsInTurn = (bytes: number, isStarting = false) =>
+    waiting.length === 0 && fitsPool(bytes) && underCeiling(bytes, placeOf(0, isStarting));
   const timedOut =
     (bytes: number, waitMs = maxWaitMs) =>
     () => {
@@ -343,7 +406,7 @@ export function createDoMemoryBudget(
         signal?.throwIfAborted();
         open();
         if (!waitsFor(share) && fitsShare(share, bytes)) return grantShared(share, bytes);
-        if (fitsNow(bytes)) return grantNow(bytes);
+        if (fitsInTurn(bytes)) return grantNow(bytes);
         return enqueue(waiting, bytes, maxWaitMs, timedOut(bytes), signal, share);
       },
       tryReserve(bytes) {
@@ -375,7 +438,7 @@ export function createDoMemoryBudget(
     async reserve(bytes, signal) {
       check(bytes);
       signal?.throwIfAborted();
-      if (fitsNow(bytes)) return grantNow(bytes);
+      if (fitsInTurn(bytes)) return grantNow(bytes);
       return enqueue(waiting, bytes, maxWaitMs, timedOut(bytes), signal);
     },
     tryReserve(bytes) {
@@ -384,7 +447,7 @@ export function createDoMemoryBudget(
     },
     async reserveWithin(bytes, waitMs) {
       check(bytes);
-      if (fitsNow(bytes)) return grantNow(bytes);
+      if (waitMs <= 0 ? fitsNow(bytes) : fitsInTurn(bytes)) return grantNow(bytes);
       if (waitMs <= 0) return undefined;
       return enqueue(waiting, bytes, Math.min(waitMs, maxWaitMs), () => undefined);
     },
@@ -392,7 +455,7 @@ export function createDoMemoryBudget(
       check(bytes);
       const limit = waitLimit(waitMs);
       signal?.throwIfAborted();
-      if (starting.length === 0 && fitsNow(bytes)) {
+      if (starting.length === 0 && fitsInTurn(bytes, true)) {
         const started = operation(grantNow(bytes));
         admitted({ consumer, bytes, outcome: "granted", queued: false, waitMs: 0 });
         return started;
@@ -421,7 +484,7 @@ export function createDoMemoryBudget(
     stats() {
       return {
         totalBytes,
-        reservedBytes: reserved,
+        reservedBytes: member.reserved,
         peakBytes: peak,
         waiting: waiting.length + starting.length,
       };

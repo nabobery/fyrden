@@ -626,10 +626,6 @@
     },
     {
       "path": "apps/api/src/do/RepoDO.ts",
-      "snippet": "#blocks: BlockCache | undefined;"
-    },
-    {
-      "path": "apps/api/src/do/RepoDO.ts",
       "snippet": "#asHookAdmin<P, T>("
     },
     {
@@ -2767,10 +2763,6 @@
     {
       "path": "packages/adapters-cloudflare/src/git/pack-index-cache.ts",
       "snippet": "readonly #entries = new Map<string, Entry>();"
-    },
-    {
-      "path": "packages/adapters-cloudflare/src/git/pack-index-cache.ts",
-      "snippet": "#makeRoom(bytes: number): boolean {"
     },
     {
       "path": "packages/adapters-cloudflare/src/git/pack-retire.ts",

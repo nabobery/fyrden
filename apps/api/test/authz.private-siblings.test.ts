@@ -4,7 +4,7 @@
 // to main~1. Nothing only B reaches (a commit, tree, blob or diff) is ever
 // served through A: not by SHA, not through a commit context, not by a
 // fetch want, and not from any cache, although A's reader can read every
-// block of the shared pack and the network-scoped block tier holds blocks
+// block of the shared pack and the network-scoped block tiers hold blocks
 // B's requests put there.
 
 import { env } from "cloudflare:workers";
@@ -16,6 +16,7 @@ import { RepoAccessGrant } from "../src/git/cache/grant.js";
 import type { ObjectAccessRequest } from "../src/git/cache/object-access.js";
 import { ObjectGrant } from "../src/git/cache/object-grant.js";
 import { authorizedCache } from "../src/git/cache/response-cache.js";
+import { fillBlockMemory } from "./helpers/block-memory.js";
 import {
   entryOf,
   handleOf,
@@ -201,7 +202,7 @@ describe("two private siblings sharing a pack", () => {
     expect((await ask(repoA, { kind: "diff", base: root, head: forkPoint })).ok).toBe(true);
   });
 
-  it("refuses B's objects as fetch wants through A, and clones only A's closure, after B warmed the shared block tier", async () => {
+  it("refuses B's objects as fetch wants through A, and clones only A's closure, after B warmed the shared block tiers", async () => {
     const request = (repo: TestRepo, ownerId: string, token: string, args: string[]) =>
       new Request(`${ORIGIN}/${handleOf(ownerId)}/${repo.name}.git/git-upload-pack`, {
         method: "POST",
@@ -252,15 +253,28 @@ describe("two private siblings sharing a pack", () => {
       expect(refused.parsed.pack).toBeUndefined();
     }
 
-    // A's own clone reads blocks B put in the shared tier (A's memory tier
-    // is its own and empty), yet carries only what A's commits reach.
-    const fromA = await fetchThrough(a, alice.principalId, alice.token, [`want ${forkPoint}`]);
-    expect(fromA.blocks("cache_api")).toBeGreaterThan(0);
-    expect(fromA.blocks("miss")).toBe(0);
-    const sent = (await packObjects(fromA.parsed.pack as Uint8Array)).oids;
-    expect(sent).toContain(forkPoint);
-    for (const oid of [...fixtures.sinceHave, feature]) expect(sent).not.toContain(oid);
-    for (const oid of sent) expect(single.objects).toContain(oid);
+    // A's own clones read blocks B's clone left in the isolate's memory, then
+    // in the Cache API tier, yet carry only what A's commits reach.
+    const onlyB = new Set([...fixtures.sinceHave, feature, tipOf("refs/tags/v1")]);
+    for (const path of ["", "dir", "dir/b.txt"])
+      onlyB.add(await onlyInB({ kind: "path", commit: feature, path }));
+    const reachableFromA = single.objects.filter((oid) => !onlyB.has(oid));
+    const expectOnlyA = async (pack: Uint8Array | undefined) =>
+      expect((await packObjects(pack as Uint8Array)).oids).toEqual(reachableFromA);
+    const fromMemory = await fetchThrough(a, alice.principalId, alice.token, [`want ${forkPoint}`]);
+    expect(fromMemory.blocks("memory")).toBeGreaterThan(0);
+    expect(fromMemory.blocks("miss")).toBe(0);
+    await expectOnlyA(fromMemory.parsed.pack);
+
+    await fillBlockMemory();
+    // A capability of its own, so the stored pack of the clone before is not reused.
+    const fromCacheApi = await fetchThrough(a, alice.principalId, alice.token, [
+      `want ${forkPoint}`,
+      "include-tag",
+    ]);
+    expect(fromCacheApi.blocks("cache_api")).toBeGreaterThan(0);
+    expect(fromCacheApi.blocks("miss")).toBe(0);
+    await expectOnlyA(fromCacheApi.parsed.pack);
 
     // The object check is not swayed by the warm cache either.
     expect(await ask(a, { kind: "commit", commit: main })).toEqual({ ok: false });

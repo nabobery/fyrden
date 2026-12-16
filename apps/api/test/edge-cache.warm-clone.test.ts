@@ -1,10 +1,12 @@
 // Pack blocks survive eviction of the repository object: a clone that
-// regenerates its pack after the object was evicted (its in-memory block
-// tier is gone) finds the blocks in the network-scoped Cache API tier
-// instead of reading them from R2 again.
+// regenerates its pack after the object was evicted and its blocks left the
+// isolate's memory (as when it starts again in another isolate) finds them
+// in the network-scoped Cache API tier instead of reading them from R2 again.
 
 import { evictDurableObject } from "cloudflare:test";
-import { beforeAll, describe, expect, inject, it } from "vitest";
+import { isolateBlockCache } from "@fyrden/adapters-cloudflare";
+import { beforeAll, describe, expect, inject, it, vi } from "vitest";
+import { fillBlockMemory } from "./helpers/block-memory.js";
 import {
   fetchBody,
   loadFixture,
@@ -69,13 +71,17 @@ describe.each(["free", "paid"] as const)("warm clone after eviction (plan %s)", 
     // Not all-reachable: every clone regenerates its pack, reading blocks.
     await loadFixture(repo.stub, single, { allReachable: false });
 
+    const put = vi.spyOn(isolateBlockCache, "put");
     const cold = await clone(repo, plan);
+    expect(put).toHaveBeenCalled();
+    put.mockRestore();
     expect(cold.oids).toEqual(single.objects);
     expect(cold.regenerated).toBe(true);
     expect(cold.misses).toBeGreaterThan(0);
     expect(cold.cacheApiHits).toBe(0);
 
     await evictDurableObject(repo.stub);
+    await fillBlockMemory();
 
     // A request that differs in a capability is planned afresh (it never
     // shares the stored regenerated pack), so it reads the blocks again.

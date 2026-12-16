@@ -387,10 +387,33 @@ that invocation, so Fyrden's long work is sliced and saves its place:
 Not measured yet: the CPU needed to parse the largest packs, as the first
 parsing pass of one pack runs in one invocation.
 
-Each Durable Object has 128 MB of memory
-([platform limit](https://developers.cloudflare.com/workers/platform/limits/#memory));
+An isolate has 128 MB of memory
+([platform limit](https://developers.cloudflare.com/workers/platform/limits/#memory)),
+and one isolate can host several Durable Objects, which share it (verified
+2026-12-16:
+[in-memory state](https://developers.cloudflare.com/durable-objects/reference/in-memory-state/)).
+How often objects share one in production is **unverified**. Fyrden plans 96
+MiB for all objects of an isolate together: 72 MiB of operations, 16 MiB of
+pack blocks and 8 MiB of pack indexes. [Push bodies](#request-body-limit) buffered in
+Worker requests have a limit of their own, 24 MiB per isolate. Whether a
+request and an object share an isolate is **unverified**. If they do, the two
+limits together are 120 MiB (126 MB), which leaves about 2 MB of the 128 MB for
+everything neither counts: the runtime, other memory of requests and objects,
+the first 64 KiB of each buffered push, and a part still being stored when its
+push lost its bytes. One such part (at most 5 MiB) is more than that, so with
+both limits full the isolate can still pass 128 MB.
+
 Fyrden's git operations in one repository share a 72 MiB pool (default) and
-wait for room rather than exceed it. A fetch plan and a push's indexing
+wait for room rather than exceed it. Repositories, networks, organizations,
+runs and concurrency groups in one isolate also share those 72 MiB, so work in
+one can wait for work in another: waiting work asks again every 50 ms
+(Proposed), in arrival order across the objects. An object that already holds
+bytes goes ahead of the others' waiting work with what fits, except to start
+another operation; if it keeps holding bytes, work waiting in another object
+can reach its limit and fail. Background jobs and other work that does not
+wait takes whatever is free. The bytes of an object that
+was reset count until it runs again or the runtime has collected its memory.
+A fetch plan and a push's indexing
 phase first wait for their share, holding nothing (25 MiB plus the packs'
 indexes, up to the whole pool, and 33 MiB, with the default limits), then
 reserve from it: a reservation that fits what is left of their share is
@@ -400,12 +423,14 @@ not yet started, and can wait for other work, so concurrent ones that both
 need more than their share can still wait on each other. In a small
 repository two shares of either kind fit in the pool at once; the rest wait
 their turn. A wait past 60 s fails: a fetch then answers that the repository
-is busy and to try again. Besides the pool, a repository keeps pack blocks
-(16 MiB) and pack indexes (8 MiB) in memory between requests, so finding an
-object in a pack it read recently reads nothing from R2; an index over 2 MiB
-(a pack of about 75,000 objects) is read by ranges instead. Index reads in
-flight count against the 8 MiB too: when they fill it, further index reads
-wait for them to finish.
+is busy and to try again. Besides the pool, the isolate keeps pack blocks
+(16 MiB) and pack indexes (8 MiB) in memory between requests, for all its
+repositories together, so finding an object in a pack read recently reads
+nothing from R2; the least recently used indexes of any repository go first,
+and an index over 2 MiB (a pack of about 75,000 objects) is read by ranges
+instead. Index reads in flight count against the 8 MiB too: when they fill
+it, further index reads wait for them to finish, 60 s at most for those of
+other repositories.
 
 ### Idle usage
 

@@ -273,7 +273,7 @@ describe("git front door", () => {
   });
 
   it("reads pack blocks through the cache only for an authorized caller", async () => {
-    // A repository of its own: its object's memory tier starts empty.
+    // A network of its own: none of its blocks are in memory yet.
     const repo = await createRepo(alice.principalId);
     await loadFixture(repo.stub, fixtures.single, { allReachable: false });
     spyOnCacheApi();
