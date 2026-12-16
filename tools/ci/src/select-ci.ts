@@ -171,9 +171,13 @@ interface DryRunTask {
   readonly task: string;
   readonly package: string;
   readonly directory: string;
+  readonly command: string;
   readonly inputs: Readonly<Record<string, unknown>>;
   readonly dependencies: readonly string[];
 }
+
+/** Turbo's dry run lists a package that lacks the task's script with this command (measured 2026-12-16, turbo 2.11.13). */
+const NO_SCRIPT = "<NONEXISTENT>";
 
 function dryRunTask(task: unknown): DryRunTask {
   const t = (task ?? {}) as Partial<Record<keyof DryRunTask, unknown>>;
@@ -182,6 +186,7 @@ function dryRunTask(task: unknown): DryRunTask {
     typeof t.task === "string" &&
     typeof t.package === "string" &&
     typeof t.directory === "string" &&
+    typeof t.command === "string" &&
     typeof t.inputs === "object" &&
     t.inputs !== null &&
     Array.isArray(t.dependencies) &&
@@ -198,10 +203,11 @@ function repositoryPath(directory: string, input: string): string {
 }
 
 /**
- * Every package with a coverage task in a `turbo run test:coverage --dry=json`,
- * with the files its task's hash covers: the task's inputs and those of every
- * task it depends on, transitively. Checked: a dependency the run does not
- * list is an error, not a smaller set.
+ * Every package with a coverage task in a dry run of `TURBO_DRY_RUN`, with the
+ * files its task's hash covers: the task's inputs and those of every task it
+ * depends on, transitively. Checked: a dependency the run does not list is an
+ * error, not a smaller set, and so is a package whose tests have no coverage
+ * script, since CI runs that script alone.
  */
 export function workspaceReads(dryRun: unknown): PackageReads[] {
   const tasks = (dryRun as { tasks?: unknown } | null)?.tasks;
@@ -214,6 +220,14 @@ export function workspaceReads(dryRun: unknown): PackageReads[] {
   const packages: PackageReads[] = [];
   for (const root of byId.values()) {
     if (root.task !== "test:coverage") continue;
+    if (root.command === NO_SCRIPT) {
+      const test = byId.get(`${root.package}#test`);
+      if (!test) throw new Error(`Turbo dry run: unlisted ${root.package}#test`);
+      if (test.command !== NO_SCRIPT)
+        throw new Error(
+          `${root.package} has a test script and no test:coverage script, so CI would never run its tests`,
+        );
+    }
     const reads = new Set(inputsOf(root));
     const seen = new Set<string>([root.taskId]);
     const queue = [...root.dependencies];
@@ -231,8 +245,10 @@ export function workspaceReads(dryRun: unknown): PackageReads[] {
   return packages.sort((a, b) => a.name.localeCompare(b.name));
 }
 
+export const TURBO_DRY_RUN = ["turbo", "run", "test", "test:coverage", "--dry=json"];
+
 function turboDryRun(): unknown {
-  const out = execFileSync("pnpm", ["turbo", "run", "test:coverage", "--dry=json"], {
+  const out = execFileSync("pnpm", TURBO_DRY_RUN, {
     encoding: "utf8",
     maxBuffer: 64 * 1024 * 1024,
   });

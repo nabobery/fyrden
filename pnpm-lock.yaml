@@ -526,6 +526,9 @@ importers:
         specifier: workspace:*
         version: link:../domain
     devDependencies:
+      '@fyrden/testing':
+        specifier: workspace:*
+        version: link:../testing
       '@vitest/coverage-istanbul':
         specifier: 'catalog:'
         version: 5.0.3(vitest@5.0.3)
@@ -580,6 +583,9 @@ importers:
       '@fyrden/git-core':
         specifier: workspace:*
         version: link:../git-core
+      fast-check:
+        specifier: 'catalog:'
+        version: 4.11.0
     devDependencies:
       '@types/node':
         specifier: 24.19.4
@@ -650,6 +656,9 @@ importers:
       '@types/node':
         specifier: 24.19.4
         version: 24.19.4
+      '@vitest/coverage-istanbul':
+        specifier: 'catalog:'
+        version: 5.0.3(vitest@5.0.3)
       typescript:
         specifier: 'catalog:'
         version: 7.0.2

@@ -18,6 +18,7 @@
     "@fyrden/domain": "workspace:*"
   },
   "devDependencies": {
+    "@fyrden/testing": "workspace:*",
     "@vitest/coverage-istanbul": "catalog:",
     "fast-check": "catalog:",
     "typescript": "catalog:",

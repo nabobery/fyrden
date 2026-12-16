@@ -10,6 +10,7 @@ import {
   type PackageReads,
   type SelectionInput,
   selectCi,
+  TURBO_DRY_RUN,
   workspaceReads,
 } from "../src/select-ci.ts";
 import { changedEntries } from "../src/select-mutation.ts";
@@ -400,6 +401,7 @@ describe("workspaceReads", () => {
       task: name,
       package: pkg,
       directory,
+      command: "vitest run",
       inputs: Object.fromEntries(inputs.map((input) => [input, "hash"])),
       dependencies,
     };
@@ -441,6 +443,28 @@ describe("workspaceReads", () => {
     ]);
   });
 
+  it("refuses a package with tests and no coverage script, which CI would never run", () => {
+    const missing = { command: "<NONEXISTENT>" };
+    const coverage = task("@fyrden/loadtest#test:coverage", "tools/loadtest", ["a.ts"], []);
+    const test = task("@fyrden/loadtest#test", "tools/loadtest", ["a.ts"], []);
+    expect(() => workspaceReads({ tasks: [{ ...coverage, ...missing }, test] })).toThrow(
+      "@fyrden/loadtest has a test script and no test:coverage script",
+    );
+    expect(() => workspaceReads({ tasks: [{ ...coverage, ...missing }] })).toThrow(
+      /unlisted @fyrden\/loadtest#test/,
+    );
+    const reads = [{ name: "@fyrden/loadtest", reads: ["tools/loadtest/a.ts"] }];
+    expect(workspaceReads({ tasks: [coverage, test] })).toEqual(reads);
+    expect(
+      workspaceReads({
+        tasks: [
+          { ...coverage, ...missing },
+          { ...test, ...missing },
+        ],
+      }),
+    ).toEqual(reads);
+  });
+
   it("refuses output of another shape, an unlisted dependency or a path outside the repository", () => {
     expect(() => workspaceReads({})).toThrow(/no tasks list/);
     expect(() => workspaceReads({ tasks: [] })).toThrow(/no coverage task/);
@@ -463,7 +487,7 @@ describe("workspaceReads", () => {
 describe("the real workspace graph", () => {
   let real: PackageReads[];
   beforeAll(async () => {
-    const { stdout } = await run("pnpm", ["turbo", "run", "test:coverage", "--dry=json"], {
+    const { stdout } = await run("pnpm", TURBO_DRY_RUN, {
       cwd: root,
       maxBuffer: 64 * 1024 * 1024,
     });
@@ -539,6 +563,11 @@ describe("the real workspace graph", () => {
       expect(selection.coveragePackages, path).toContain("@fyrden/git-core");
       expect(selection.coveragePackages, path).toContain("@fyrden/ci-tools");
     }
+  });
+
+  it("runs the load tests' package for a change to its tests", () => {
+    const selection = affected("tools/loadtest/test/pkt-line.test.ts");
+    expect(selection.coveragePackages).toContain("@fyrden/loadtest");
   });
 
   it("lists every workspace package with a coverage task", () => {

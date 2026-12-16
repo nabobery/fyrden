@@ -7,6 +7,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./fast-check-seed": "./src/fast-check-seed.ts",
     "./git-cli": "./src/git-cli.ts",
     "./log-capture": "./src/log-capture.ts",
     "./ssrf-cases": "./src/security/ssrf-cases.ts",
@@ -29,6 +30,7 @@
   },
   "dependencies": {
     "@fyrden/domain": "workspace:*",
-    "@fyrden/git-core": "workspace:*"
+    "@fyrden/git-core": "workspace:*",
+    "fast-check": "catalog:"
   }
 }
