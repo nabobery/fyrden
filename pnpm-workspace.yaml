@@ -28,6 +28,10 @@ catalog:
   # enough to take down a CI runner.
   "@vitest/coverage-istanbul": 5.0.3
   fast-check: 4.11.0
+  # Not 5 yet: 5.0.1 has no `routePath` on HonoRequest (deprecated in 4), which the
+  # API's request log and metrics read (measured 2026-12-13: typecheck fails in
+  # apps/api/src/middleware/obs.ts). Taking it means moving to the `routePath`
+  # helper of hono/route.
   hono: 4.13.23
   msw: 3.0.8
   turbo: 2.11.13
@@ -55,6 +59,9 @@ catalog:
   # 1,400 and a full revocation page 604 against 603. Shuffled (seed 1, shard
   # 1/4 of the API suite), one told revocation is also left unreaped. Taking
   # it means finding out why before changing those prices or bounds.
+  # 4.172.1 with @cloudflare/vitest-plugin 1.11.1 reads the same 1,401 and 604
+  # rows (measured 2026-12-13), and @cloudflare/vite-plugin 2.0.1 refuses to build
+  # the web app from wrangler.jsonc: it wants a cloudflare.config.ts.
   wrangler: 4.156.1
   yaml: 2.9.1
   zod: 4.6.7
