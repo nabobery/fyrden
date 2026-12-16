@@ -1,13 +1,11 @@
 import type { Metrics } from "@fyrden/adapters-cloudflare/obs";
 import type { generateRepo, Input, Output } from "@fyrden/api-contract";
-import { coAuthorTrailers, orgRepoRole, type RepoRole } from "@fyrden/domain";
+import { coAuthorTrailers } from "@fyrden/domain";
 import { appendTrailers } from "@fyrden/git-core";
-import { actingRoleIn, canUseAccount, findAccount } from "../accounts/account.js";
-import { BASE_ROLE } from "../do/OrgDO.js";
 import { type OpContext, OperationError } from "../ops/execute.js";
-import { checkedExpiry, createRepository } from "./create.js";
+import { createRepository, newRepoFor } from "./create.js";
 import { advanceDeletion, markDeletions } from "./deletion.js";
-import { allowedWithRole, authorize, resolveRepo } from "./directory.js";
+import { authorize, resolveRepo } from "./directory.js";
 import { commitIdentityOf } from "./file-writes.js";
 
 /** Proposed. */
@@ -54,23 +52,21 @@ export async function generateRepoOperation(
       `${template.ownerHandle}/${template.name} is not a template repository.`,
     );
 
-  const owner = await ownerFor(ctx, input.owner);
-  // The first commit is a write to the new repository: the token must be able to make it.
-  if (!allowedWithRole(auth, { id: "" }, "contents:write", owner.role))
-    throw new OperationError(
-      403,
-      "missing_permission",
-      "Generating a repository writes to it: the token needs contents:write, without a repository list.",
-    );
+  const self = auth.principalHandle ?? "";
+  const made = await newRepoFor(ctx, {
+    ...(input.owner !== undefined &&
+      input.owner.toLowerCase() !== self.toLowerCase() && { org: input.owner }),
+    expiresAt: input.expires_at,
+    firstCommit: true,
+  });
 
   // Before the repository exists: nothing is left behind if this fails.
   const identity = await commitIdentityOf(ctx);
-  const created = await createRepository(env, owner, input.name, {
-    actorId: auth.principalId,
+  const created = await createRepository(env, made.owner, input.name, {
+    ...made,
     requestId: ctx.requestId,
     metrics,
     templateId: template.id,
-    expiresAt: checkedExpiry(input.expires_at),
   });
   metrics.count("do.request", { class: "RepoDO", method: "generateFrom" });
   const stub = env.REPO.getByName(created.id);
@@ -79,6 +75,7 @@ export async function generateRepoOperation(
     .generateFrom({
       principal: auth.principalId,
       tokenId: auth.id,
+      grantId: auth.grantId,
       repoId: created.id,
       committer: identity.committer,
       author: identity.author,
@@ -161,28 +158,11 @@ export async function settleStaleGenerations(
   return marked.size;
 }
 
-/** Who will own the new repository, and the role the caller gets on it. */
-async function ownerFor(
-  ctx: OpContext,
-  handle: string | undefined,
-): Promise<{ id: string; handle: string; role: RepoRole | null }> {
-  const { env, auth, metrics } = ctx;
-  const self = auth.principalHandle ?? "";
-  if (handle === undefined || handle.toLowerCase() === self.toLowerCase())
-    return { id: auth.principalId, handle: self, role: "admin" };
-  const org = await findAccount(env, handle, { metrics });
-  const role = org?.type === "org" ? await actingRoleIn(env, org, auth, metrics) : null;
-  if (org?.type !== "org" || role === null)
-    throw new OperationError(404, "org_not_found", `No organization ${handle} was found.`);
-  if (!canUseAccount(auth, role, "repos:create"))
-    throw new OperationError(403, "forbidden", `You may not use repos:create in ${org.handle}.`);
-  return { id: org.id, handle: org.handle, role: orgRepoRole(role, BASE_ROLE) };
-}
-
 /** Deletes a repository whose generation failed; the cron finishes what this does not. */
 async function discard(ctx: OpContext, repo: Output<typeof generateRepo>): Promise<void> {
   await markDeletions(ctx.env, [{ id: repo.id, ownerHandle: repo.owner, name: repo.name }], {
     actorId: ctx.auth.principalId,
+    act: ctx.auth.act,
     requestId: ctx.requestId,
     metrics: ctx.metrics,
   });

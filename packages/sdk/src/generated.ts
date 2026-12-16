@@ -11905,7 +11905,7 @@ export interface Operations {
   "repos.fork": { input: ReposForkInput; output: ReposForkOutput };
   /** List forks. Lists the forks of a repository that the caller owns, oldest first. Forks owned by other accounts are not listed. */
   "repos.forks.list": { input: ReposForksListInput; output: ReposForksListOutput };
-  /** Create a repository from a template. Creates a private repository whose first commit (on `main`) holds the files of the template's default branch, with their modes, symlinks and submodule links (at most 2,000 files and directories, 8 MiB in all). Unlike a fork it starts its own history and shares nothing with the template. The template must be marked `is_template` and readable by the caller; `owner` may be the caller or an organization it may create repositories in, where it can write. The token needs `contents:write` as well, without a repository list. Answers 422 `not_a_template`, or 422 `template_too_large` past the bounds; on a failure no repository is left. */
+  /** Create a repository from a template. Creates a private repository whose first commit (on `main`) holds the files of the template's default branch, with their modes, symlinks and submodule links (at most 2,000 files and directories, 8 MiB in all). Unlike a fork it starts its own history and shares nothing with the template. The template must be marked `is_template` and readable by the caller; `owner` may be the caller or an organization it may create repositories in, where it can write. The token needs `contents:write` as well, without a repository list. An agent generates as it creates repositories (acting for a user under a grant, expiring unless `expires_at` says otherwise, within its own limit). Answers 422 `not_a_template`, or 422 `template_too_large` past the bounds; on a failure no repository is left. */
   "repos.generate": { input: ReposGenerateInput; output: ReposGenerateOutput };
   /** List rulesets. The repository's rulesets, by id. */
   "repos.rulesets.list": { input: ReposRulesetsListInput; output: ReposRulesetsListOutput };
@@ -12449,7 +12449,7 @@ export interface Operations {
   "users.orgs.list": { input: UsersOrgsListInput; output: UsersOrgsListOutput };
   /** List an organization's members. Lists an organization's members by handle, ignoring case. Members only. */
   "orgs.members.list": { input: OrgsMembersListInput; output: OrgsMembersListOutput };
-  /** Create an organization repository. Creates an empty private repository owned by an organization. Members may create them; owners administer every repository of the organization, and members can read them. */
+  /** Create an organization repository. Creates an empty private repository owned by an organization. Members may create them; owners administer every repository of the organization, and members can read them. An agent creates them as it creates repositories (acting for a user under a grant, within its owner's rights in the organization, expiring unless `expires_at` says otherwise, within its own limit). */
   "orgs.repos.create": { input: OrgsReposCreateInput; output: OrgsReposCreateOutput };
   /** List an organization's repositories. Lists an organization's repositories, by name (ignoring case), for its members. A repository created a moment ago is listed; its `default_branch` can lag behind a change by a few seconds. */
   "orgs.repos.list": { input: OrgsReposListInput; output: OrgsReposListOutput };

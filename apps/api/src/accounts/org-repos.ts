@@ -2,21 +2,20 @@ import type { createOrgRepo, Input, listOrgRepos, Output } from "@fyrden/api-con
 import { orgRepoRole } from "@fyrden/domain";
 import { BASE_ROLE } from "../do/OrgDO.js";
 import { type OpContext, OperationError } from "../ops/execute.js";
-import { checkedExpiry, createRepository } from "../repos/create.js";
+import { createRepository, newRepoFor } from "../repos/create.js";
 import { listAccountRepos } from "../repos/listing.js";
-import { actingRoleIn, findAccount, orgFor } from "./account.js";
+import { actingRoleIn, findAccount } from "./account.js";
 
 /** The `orgs.repos.create` operation: a member creates a repository the organization owns. */
 export async function createOrgRepoOperation(
   ctx: OpContext,
   input: Input<typeof createOrgRepo>,
 ): Promise<Output<typeof createOrgRepo>> {
-  const org = await orgFor(ctx, input.org, "repos:create");
-  return createRepository(ctx.env, org, input.name, {
-    actorId: ctx.auth.principalId,
+  const made = await newRepoFor(ctx, { org: input.org, expiresAt: input.expires_at });
+  return createRepository(ctx.env, made.owner, input.name, {
+    ...made,
     requestId: ctx.requestId,
     metrics: ctx.metrics,
-    expiresAt: checkedExpiry(input.expires_at),
   });
 }
 

@@ -15,6 +15,7 @@ import { createApp } from "../src/app.js";
 import type { RepoDO } from "../src/do/RepoDO.js";
 import { allocateEpoch } from "../src/events/epochs.js";
 import { GENERATION_POLICY, settleStaleGenerations } from "../src/repos/generate.js";
+import { agentFor } from "./helpers/agents.js";
 import { api, json, user, type Who } from "./helpers/api.js";
 import { ORIGIN } from "./helpers/git-http.js";
 import { scopedToken } from "./helpers/principals.js";
@@ -524,6 +525,72 @@ describe("templates", () => {
     expect(
       await generate(path, owner.token, { name: uniqueId("gen"), owner: member.handle }),
     ).toMatchObject({ status: 404, body: { code: "org_not_found" } });
+  });
+
+  async function beforeFirstCommit(token: string, name: string, before: () => Promise<void>) {
+    let createdId = "";
+    const res = await generateThrough(
+      (stub, id) =>
+        id === template.id
+          ? stub
+          : replacing(stub, "generateFrom", async (target, input) => {
+              createdId = id;
+              await before();
+              return target.generateFrom(input as Parameters<RepoDO["generateFrom"]>[0]);
+            }),
+      path,
+      token,
+      { name },
+    );
+    expect(createdId).not.toBe("");
+    return { res, createdId };
+  }
+
+  it("leave nothing when an agent's grant is revoked before the first commit", async () => {
+    await api("PATCH", path, owner.token, { is_template: true });
+    const agent = await agentFor(owner, ["repos:create", "contents:write"]);
+    const name = uniqueId("gen");
+    const { res, createdId } = await beforeFirstCommit(agent.delegated, name, async () => {
+      expect((await api("DELETE", `/grants/${agent.grantId}`, owner.token)).status).toBe(200);
+    });
+    expect(await json(res)).toMatchObject({ status: 403, body: { code: "token_revoked" } });
+    expect((await api("GET", `/repos/${owner.handle}/${name}`, owner.token)).status).toBe(404);
+    const { results } = await env.DIRECTORY.prepare(
+      "SELECT actor_id, act_chain FROM audit_log WHERE action = 'repo.delete' AND target_id = ?",
+    )
+      .bind(createdId)
+      .all();
+    expect(results).toEqual([
+      { actor_id: owner.principalId, act_chain: JSON.stringify([agent.id]) },
+    ]);
+  });
+
+  it("hold an agent's first commit to a ruleset for agents, not the user's", async () => {
+    await api("PATCH", path, owner.token, { is_template: true });
+    const agent = await agentFor(owner, ["repos:create", "contents:write"]);
+    const generated = async (token: string) => {
+      const name = uniqueId("gen");
+      const at = `/repos/${owner.handle}/${name}`;
+      const { res } = await beforeFirstCommit(token, name, async () => {
+        const made = await api("POST", `${at}/rulesets`, owner.token, {
+          name: "agents open pull requests",
+          enforcement: "active",
+          conditions: { ref_name: { include: ["~DEFAULT_BRANCH"] } },
+          rules: [{ type: "pull_request" }],
+          actor_types: ["agent"],
+        });
+        expect(made.status).toBe(201);
+      });
+      const { detail } = await res.json<{ detail?: string }>();
+      const read = (await api("GET", at, owner.token)).status;
+      return { created: res.status, detail, read };
+    };
+    expect(await generated(owner.token)).toMatchObject({ created: 201, read: 200 });
+    expect(await generated(agent.delegated)).toEqual({
+      created: 422,
+      detail: expect.stringContaining("agents open pull requests"),
+      read: 404,
+    });
   });
 
   it("can be unmarked, by an administrator only", async () => {

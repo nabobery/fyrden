@@ -121,7 +121,14 @@ export function templateTree(
 export interface TemplateWriteInput
   extends Pick<
     FileWriteInput,
-    "principal" | "tokenId" | "repoId" | "committer" | "author" | "message" | "requestId"
+    | "principal"
+    | "tokenId"
+    | "grantId"
+    | "repoId"
+    | "committer"
+    | "author"
+    | "message"
+    | "requestId"
   > {}
 
 /**

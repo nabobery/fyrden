@@ -361,7 +361,7 @@ export const generateRepo = defineOperation({
   path: "/repos/{template_owner}/{template_repo}/generate",
   summary: "Create a repository from a template",
   description:
-    "Creates a private repository whose first commit (on `main`) holds the files of the template's default branch, with their modes, symlinks and submodule links (at most 2,000 files and directories, 8 MiB in all). Unlike a fork it starts its own history and shares nothing with the template. The template must be marked `is_template` and readable by the caller; `owner` may be the caller or an organization it may create repositories in, where it can write. The token needs `contents:write` as well, without a repository list. Answers 422 `not_a_template`, or 422 `template_too_large` past the bounds; on a failure no repository is left.",
+    "Creates a private repository whose first commit (on `main`) holds the files of the template's default branch, with their modes, symlinks and submodule links (at most 2,000 files and directories, 8 MiB in all). Unlike a fork it starts its own history and shares nothing with the template. The template must be marked `is_template` and readable by the caller; `owner` may be the caller or an organization it may create repositories in, where it can write. The token needs `contents:write` as well, without a repository list. An agent generates as it creates repositories (acting for a user under a grant, expiring unless `expires_at` says otherwise, within its own limit). Answers 422 `not_a_template`, or 422 `template_too_large` past the bounds; on a failure no repository is left.",
   input: z.object({
     template_owner: z
       .string()
@@ -382,7 +382,7 @@ export const generateRepo = defineOperation({
   }),
   output: Repo,
   permission: "repos:create",
-  principals: ["user"],
+  principals: ["user", "agent"],
   rateLimit: "expensive",
   idempotency: "key",
   successStatus: 201,
@@ -390,7 +390,7 @@ export const generateRepo = defineOperation({
     tool: "generate_repo",
     title: "Create a repository from a template",
     description:
-      "Create a new repository holding a template repository's files, with its own history.",
+      "Create a new repository holding a template repository's files, with its own history. An agent needs a user's grant; its repository expires after 7 days unless `expires_at` says otherwise.",
     readOnly: false,
   },
 });
@@ -442,7 +442,7 @@ export const createOrgRepo = defineOperation({
   path: "/orgs/{org}/repos",
   summary: "Create an organization repository",
   description:
-    "Creates an empty private repository owned by an organization. Members may create them; owners administer every repository of the organization, and members can read them.",
+    "Creates an empty private repository owned by an organization. Members may create them; owners administer every repository of the organization, and members can read them. An agent creates them as it creates repositories (acting for a user under a grant, within its owner's rights in the organization, expiring unless `expires_at` says otherwise, within its own limit).",
   input: z.object({
     org: z
       .string()
@@ -455,14 +455,15 @@ export const createOrgRepo = defineOperation({
   }),
   output: Repo,
   permission: "repos:create",
-  principals: ["user"],
+  principals: ["user", "agent"],
   rateLimit: "write",
   idempotency: "key",
   successStatus: 201,
   mcp: {
     tool: "create_org_repo",
     title: "Create an organization repository",
-    description: "Create an empty private repository in an organization you are a member of.",
+    description:
+      "Create an empty private repository in an organization you are a member of. An agent needs a user's grant; its repository expires after 7 days unless `expires_at` says otherwise.",
     readOnly: false,
   },
 });

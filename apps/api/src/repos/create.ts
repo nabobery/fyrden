@@ -1,8 +1,9 @@
 import type { Metrics } from "@fyrden/adapters-cloudflare/obs";
 import type { createRepo, getRepo, Input, Output } from "@fyrden/api-contract";
-import { expiryProblem } from "@fyrden/domain";
-import { actingRoleIn, canUseAccount } from "../accounts/account.js";
+import { expiryProblem, type OrgRole, orgRepoRole } from "@fyrden/domain";
+import { actingRoleIn, canUseAccount, orgFor } from "../accounts/account.js";
 import { accountLimits } from "../accounts/quotas.js";
+import { BASE_ROLE } from "../do/OrgDO.js";
 import { allocateEpoch } from "../events/epochs.js";
 import { DEFAULT_ORG_SHARD } from "../events/read-model.js";
 import { type OpContext, OperationError } from "../ops/execute.js";
@@ -11,6 +12,7 @@ import { clock, newId } from "../services.js";
 import { agentRepoLimits } from "./agent-limits.js";
 import {
   agentRepoQuotaError,
+  allowedWithRole,
   checkNewRepo,
   forgetResolved,
   heldBack,
@@ -151,8 +153,8 @@ export async function createRepository(
   );
 }
 
-/** Who makes a new repository of the caller's own, and on what terms (see `ownNewRepo`). */
-export interface OwnNewRepo {
+/** Who makes a new repository, where, and on what terms (see `newRepoFor`). */
+export interface NewRepoTerms {
   readonly owner: { readonly id: string; readonly handle: string };
   readonly actorId: string;
   readonly act?: readonly string[];
@@ -162,21 +164,48 @@ export interface OwnNewRepo {
 }
 
 /**
- * A new repository of the caller's own (made or forked): the caller's. An
- * agent makes one only acting for a user under a grant: in the user's
- * account, within the rights of every acting agent's owner, expiring after
- * the agents' default unless it says when, and within its own limit.
+ * A new repository (made, forked or generated) in the caller's own account,
+ * or in the organization `org`. An agent makes one only acting for a user
+ * under a grant: within the rights of every acting agent's owner, expiring
+ * after the agents' default unless it says when, and within its own limit.
  */
-export async function ownNewRepo(
+export async function newRepoFor(
   ctx: OpContext,
-  expiresAt: number | undefined,
-): Promise<OwnNewRepo> {
-  const { env, auth, metrics } = ctx;
-  const owner = { id: auth.principalId, handle: auth.principalHandle ?? "" };
-  if (auth.principalType !== "agent")
-    return { owner, actorId: auth.principalId, expiresAt: checkedExpiry(expiresAt) };
-  const agentId = auth.act[0];
-  if (auth.grantId === null || agentId === undefined)
+  request: {
+    readonly org?: string;
+    readonly expiresAt: number | undefined;
+    /** The repository starts with a commit of the caller's: it must be able to write there. */
+    readonly firstCommit?: boolean;
+  },
+): Promise<NewRepoTerms> {
+  const { env, auth } = ctx;
+  const agent = auth.principalType === "agent" ? creatingAgent(auth) : undefined;
+  const { owner, role } = await destinationOf(ctx, request.org);
+  if (
+    request.firstCommit &&
+    !allowedWithRole(auth, { id: "" }, "contents:write", orgRepoRole(role, BASE_ROLE))
+  )
+    throw new OperationError(
+      403,
+      "missing_permission",
+      "Generating a repository writes to it: the token needs contents:write, without a repository list.",
+    );
+  const expiresAt = checkedExpiry(request.expiresAt);
+  if (!agent) return { owner, actorId: auth.principalId, expiresAt };
+  const limits = agentRepoLimits(env);
+  return {
+    owner,
+    actorId: agent.id,
+    act: auth.act,
+    grantId: agent.grantId,
+    expiresAt: expiresAt ?? clock() + limits.ttlMs,
+    createdBy: { agentId: agent.id, maxRepos: limits.maxRepos },
+  };
+}
+
+function creatingAgent(auth: OpContext["auth"]): { id: string; grantId: string } {
+  const [id] = auth.act;
+  if (auth.grantId === null || id === undefined)
     throw new OperationError(
       403,
       "forbidden",
@@ -189,36 +218,39 @@ export async function ownNewRepo(
       "forbidden",
       "A token limited to repositories cannot create repositories (it could not reach the new one).",
     );
+  return { id, grantId: auth.grantId };
+}
+
+async function destinationOf(
+  ctx: OpContext,
+  org: string | undefined,
+): Promise<{ owner: NewRepoTerms["owner"]; role: OrgRole }> {
+  const { env, auth, metrics } = ctx;
+  if (org !== undefined) {
+    const { role, ...owner } = await orgFor(ctx, org, "repos:create");
+    return { owner, role };
+  }
+  const owner = { id: auth.principalId, handle: auth.principalHandle ?? "" };
+  if (auth.principalType !== "agent") return { owner, role: "owner" };
   const role = await actingRoleIn(env, { ...owner, type: "user" }, auth, metrics);
-  if (!canUseAccount(auth, role, "repos:create"))
+  if (role === null || !canUseAccount(auth, role, "repos:create"))
     throw new OperationError(
       403,
       "forbidden",
       `You may not create repositories for ${owner.handle}.`,
     );
-  const limits = agentRepoLimits(env);
-  return {
-    owner,
-    actorId: agentId,
-    act: auth.act,
-    grantId: auth.grantId,
-    expiresAt: expiresAt === undefined ? clock() + limits.ttlMs : checkedExpiry(expiresAt),
-    createdBy: { agentId, maxRepos: limits.maxRepos },
-  };
+  return { owner, role };
 }
 
-/** The `repos.create` operation: a repository of the caller's own (see `ownNewRepo`). */
+/** The `repos.create` operation: a repository of the caller's own (see `newRepoFor`). */
 export async function createOwnRepoOperation(
   ctx: OpContext,
   input: Input<typeof createRepo>,
 ): Promise<Output<typeof createRepo>> {
-  const made = await ownNewRepo(ctx, input.expires_at);
+  const made = await newRepoFor(ctx, { expiresAt: input.expires_at });
   return createRepository(ctx.env, made.owner, input.name, {
-    actorId: made.actorId,
-    ...(ctx.requestId !== undefined && { requestId: ctx.requestId }),
+    ...made,
+    requestId: ctx.requestId,
     metrics: ctx.metrics,
-    expiresAt: made.expiresAt,
-    ...(made.act && { act: made.act }),
-    ...(made.createdBy && { createdBy: made.createdBy }),
   });
 }

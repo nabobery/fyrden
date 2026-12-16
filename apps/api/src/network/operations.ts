@@ -3,7 +3,7 @@ import { accountLimits } from "../accounts/quotas.js";
 import { repoFor } from "../git/chunked/operations.js";
 import { decodeSeekCursor, encodeSeekCursor } from "../ops/cursor.js";
 import { type OpContext, OperationError } from "../ops/execute.js";
-import { ownNewRepo } from "../repos/create.js";
+import { newRepoFor } from "../repos/create.js";
 import { checkNewRepo, defaultBranchOf, listOwnedForks, ownListable } from "../repos/directory.js";
 import { readModelDetails } from "../repos/listing.js";
 import { repoOutput, starCounts } from "../repos/output.js";
@@ -16,7 +16,7 @@ export async function forkRepoOperation(
 ): Promise<Output<typeof forkRepo>> {
   const parent = await repoFor(ctx, input.owner, input.repo, "contents:read");
   const name = input.name ?? parent.name;
-  const made = await ownNewRepo(ctx, input.expires_at);
+  const made = await newRepoFor(ctx, { expiresAt: input.expires_at });
   const { owner } = made;
   const { maxRepos } = await accountLimits(ctx.env, owner.id, ctx.metrics);
   await checkNewRepo(ctx.env, owner, name, maxRepos, ctx.metrics, made.createdBy);
