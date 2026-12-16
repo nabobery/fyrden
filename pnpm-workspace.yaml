@@ -36,10 +36,13 @@ catalog:
   msw: 3.0.8
   turbo: 2.11.13
   typescript: 7.0.2
-  # Not 8.3.5 yet: with vitest 5.0.5 it crashes formatting any stack trace that
-  # passes through a globalSetup module ("No test files found"; verified:
-  # https://github.com/vitest-dev/vitest/issues/11682). Upgrade it with the
-  # vitest release that carries the fix (vitest-dev/vitest#11709).
+  # 8.3.7 is the first 8.3 release outside GHSA-p4f5-76q4-ffq7 (code execution
+  # through a dev server exposed to the network, 8.3.0 to 8.3.6). From 8.3.5,
+  # vitest 5.0.5 crashes formatting any stack trace that passes through a
+  # globalSetup module ("No test files found"; verified:
+  # https://github.com/vitest-dev/vitest/issues/11682, fixed in
+  # vitest-dev/vitest#11709); 5.0.3 formats one correctly with 8.3.7 (measured
+  # 2026-12-17). Take later releases with the vitest upgrade.
   # Vitest 5.1.0 with vite 8.3.5 starts the API suite without that crash, but
   # it is not a fix to take yet (measured 2026-11-04): the API suite shuffled
   # with seed 1 fails 11 tests in 7 files (feed.operations, feed.purge,
@@ -49,7 +52,7 @@ catalog:
   # 1.9.2): the same seed fails 9 tests across feed.operations, feed.purge,
   # fork-pulls, mergeability and merges (live and repos.delete not run), and
   # the coverage run in CI loses its workerd workers again.
-  vite: 8.3.4
+  vite: 8.3.7
   vitest: 5.0.3
   # Not 4.168.0 yet, nor @cloudflare/vitest-plugin 1.9.2 and
   # @cloudflare/vite-plugin 1.70.2 with it: local D1 under its miniflare
