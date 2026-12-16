@@ -174,7 +174,13 @@ export const updateReviewComment = defineOperation({
   principals: ["user", "agent"],
   rateLimit: "write",
   idempotency: "key",
-  mcp: false,
+  mcp: {
+    tool: "update_review_comment",
+    title: "Update a review comment",
+    description:
+      "Replace the body of a comment on a pull request's diff: your own (unless the conversation is locked), or anyone's with write access.",
+    readOnly: false,
+  },
 });
 
 export const deleteReviewComment = defineOperation({
@@ -190,7 +196,13 @@ export const deleteReviewComment = defineOperation({
   principals: ["user", "agent"],
   rateLimit: "write",
   idempotency: "key",
-  mcp: false,
+  mcp: {
+    tool: "delete_review_comment",
+    title: "Delete a review comment",
+    description:
+      "Delete a comment on a pull request's diff: your own (unless the conversation is locked), or anyone's with write access. Its thread goes with its last comment.",
+    readOnly: false,
+  },
 });
 
 export const listReviewThreads = defineOperation({
@@ -244,7 +256,13 @@ export const unresolveReviewThread = defineOperation({
   path: "/repos/{owner}/{repo}/pulls/{pull_number}/threads/{thread_id}/resolution",
   summary: "Unresolve a review thread",
   ...resolution(false),
-  mcp: false,
+  mcp: {
+    tool: "unresolve_thread",
+    title: "Unresolve a review thread",
+    description:
+      "Reopen a resolved review thread: on your own pull request, or on anyone's with write access.",
+    readOnly: false,
+  },
 });
 
 export const applySuggestions = defineOperation({

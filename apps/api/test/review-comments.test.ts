@@ -6,8 +6,10 @@ import { applySuggestions } from "@fyrden/api-contract";
 import { uniqueId } from "@fyrden/testing";
 import { beforeEach, describe, expect, inject, it } from "vitest";
 import type { RepoDO } from "../src/do/RepoDO.js";
+import { agentFor } from "./helpers/agents.js";
 import { api, json, user, type Who } from "./helpers/api.js";
 import { ORIGIN } from "./helpers/git-http.js";
+import { callTool } from "./helpers/mcp.js";
 import { scopedToken } from "./helpers/principals.js";
 import { type PushTarget, postPush } from "./helpers/push.js";
 import { pushBody, ZERO } from "./helpers/push-fixtures.js";
@@ -382,6 +384,131 @@ describe("threads", () => {
     });
     const merged = await json<{ code?: string }>(api("PUT", `${path}/pulls/1/merge`, owner.token));
     expect(merged.body.code).toBe("pull_changed");
+  });
+});
+
+describe("over MCP", () => {
+  const call = (token: string, tool: string, args: Record<string, unknown>) =>
+    callTool(token, tool, { owner: owner.handle, repo: repo.name, ...args });
+  const listed = async () => {
+    const answer = await call(owner.token, "list_review_comments", { pull_number: 1 });
+    return answer.structured?.comments as Comment[];
+  };
+  const refusal = async (answer: ReturnType<typeof call>) => {
+    const { isError, text } = await answer;
+    expect(isError, text).toBe(true);
+    return JSON.parse(text) as { status: number; code: string };
+  };
+
+  it("an author edits and deletes its own comment, a reader not another's; a thread goes with its last", async () => {
+    const author = await collaborator("pull");
+    const reader = await collaborator("pull");
+    const made = await call(author.token, "comment_on_diff", {
+      pull_number: 1,
+      commit_id: head,
+      path: "a.txt",
+      line: 2,
+      body: "Look here.",
+    });
+    const first = made.structured as Comment;
+    const reply = (await comment(reader, { in_reply_to: first.id })).body;
+
+    const edit = (who: Who) =>
+      call(who.token, "update_review_comment", { comment_id: first.id, body: "Edited." });
+    const remove = (who: Who, id: number) =>
+      call(who.token, "delete_review_comment", { comment_id: id });
+    const forbidden = { status: 403, code: "forbidden" };
+    expect(await refusal(edit(reader))).toMatchObject(forbidden);
+    expect(await refusal(remove(reader, first.id))).toMatchObject(forbidden);
+    expect((await listed()).map((c) => c.body)).toEqual(["Look here.", "Look here."]);
+
+    expect(await edit(author)).toMatchObject({
+      isError: false,
+      structured: { id: first.id, thread_id: first.thread_id, body: "Edited." },
+    });
+    expect((await listed()).map((c) => c.body)).toEqual(["Edited.", "Look here."]);
+
+    expect(await remove(author, first.id)).toMatchObject({
+      isError: false,
+      structured: { id: first.id, state: "deleted" },
+    });
+    expect((await listed()).map((c) => c.id)).toEqual([reply.id]);
+    expect(await threads()).toEqual([
+      expect.objectContaining({ id: first.thread_id, comments: 1 }),
+    ]);
+    expect((await remove(reader, reply.id)).isError).toBe(false);
+    expect(await threads()).toEqual([]);
+  });
+
+  it("a resolved thread is reopened by the thread id its comments carry, not by a reader", async () => {
+    const reader = await collaborator("pull");
+    await onHead(reader);
+    const [shown] = await listed();
+    const args = { pull_number: 1, thread_id: shown?.thread_id };
+    expect((await call(owner.token, "resolve_thread", args)).structured).toMatchObject({
+      resolved: true,
+    });
+    expect(await refusal(call(reader.token, "unresolve_thread", args))).toMatchObject({
+      status: 403,
+      code: "forbidden",
+    });
+    expect((await listed()).map((c) => c.resolved)).toEqual([true]);
+    expect(await call(owner.token, "unresolve_thread", args)).toMatchObject({
+      isError: false,
+      structured: { id: shown?.thread_id, resolved: false },
+    });
+    expect((await listed()).map((c) => c.resolved)).toEqual([false]);
+  });
+
+  it("an agent needs both the write permission in its grant and a user who may do it", async () => {
+    const made = (await onHead(owner)).body;
+    expect((await resolve(owner, made.thread_id)).status).toBe(200);
+    const agent = async (scope: string) =>
+      (await agentFor(owner, [scope], undefined, `${ORIGIN}/mcp`)).delegated;
+    const edit = { comment_id: made.id, body: "Edited." };
+    const thread = { pull_number: 1, thread_id: made.thread_id };
+    const calls = [
+      ["update_review_comment", edit],
+      ["delete_review_comment", { comment_id: made.id }],
+      ["unresolve_thread", thread],
+    ] as const;
+    const unchanged = [
+      expect.objectContaining({ id: made.id, body: "Look here.", resolved: true }),
+    ];
+
+    const reading = await agent("pull_requests:read");
+    for (const [tool, args] of calls)
+      expect(await refusal(call(reading, tool, args)), tool).toMatchObject({
+        status: 403,
+        code: "missing_permission",
+      });
+    expect(await listed()).toEqual(unchanged);
+
+    const reader = await collaborator("pull");
+    const readersAgent = await agentFor(
+      reader,
+      ["pull_requests:write"],
+      undefined,
+      `${ORIGIN}/mcp`,
+    );
+    for (const [tool, args] of calls)
+      expect(await refusal(call(readersAgent.delegated, tool, args)), tool).toMatchObject({
+        status: 403,
+        code: "forbidden",
+      });
+    expect(await listed()).toEqual(unchanged);
+
+    const writing = await agent("pull_requests:write");
+    expect((await call(writing, "update_review_comment", edit)).structured).toMatchObject({
+      body: "Edited.",
+    });
+    expect((await call(writing, "unresolve_thread", thread)).structured).toMatchObject({
+      resolved: false,
+    });
+    expect((await call(writing, "delete_review_comment", { comment_id: made.id })).isError).toBe(
+      false,
+    );
+    expect(await listed()).toEqual([]);
   });
 });
 

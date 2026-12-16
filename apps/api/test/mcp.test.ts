@@ -102,6 +102,18 @@ describe("MCP endpoint", () => {
     }
   });
 
+  it("offers the tools that edit and delete a review comment and reopen a thread", async () => {
+    const { tools } = await result<{ tools: { name: string; annotations: unknown }[] }>(
+      await rpc("tools/list"),
+    );
+    const annotations = Object.fromEntries(tools.map((t) => [t.name, t.annotations]));
+    expect(annotations).toMatchObject({
+      update_review_comment: { readOnlyHint: false, idempotentHint: false },
+      delete_review_comment: { readOnlyHint: false, idempotentHint: true },
+      unresolve_thread: { readOnlyHint: false, idempotentHint: true },
+    });
+  });
+
   it("offers what an agent's workflow needs, and mints no credential but a short-lived git token", async () => {
     const names = new Set(
       (await result<{ tools: { name: string }[] }>(await rpc("tools/list"))).tools.map(
