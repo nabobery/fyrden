@@ -206,7 +206,7 @@ jobs:
     if: needs.detect.outputs.e2e == 'true'
     runs-on: ubuntu-latest
     container:
-      image: mcr.microsoft.com/playwright:v1.65.2-noble@sha256:3f936b2fe433744e8e63bb238a2659b9eb1fdd201d7aa65e4c43f2a84726f97c
+      image: mcr.microsoft.com/playwright:v1.66.0-noble@sha256:53d5d5e3cd8179ce4918b00797931f5bc2c4ea4963349bef423e6d43628308e9
       options: --user 1001 --init --ipc=host
     defaults:
       run:
@@ -236,7 +236,7 @@ jobs:
           NODE
       - uses: ./.github/actions/turbo-cache
         with:
-          partition: e2e-playwright-1.65.2-noble-${{ matrix.shard }}
+          partition: e2e-playwright-1.66.0-noble-${{ matrix.shard }}
       - name: Both Workers together locally, through the service binding
         env:
           SHARD: ${{ matrix.shard }}
