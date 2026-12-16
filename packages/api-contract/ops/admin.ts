@@ -104,6 +104,7 @@ export const suspendUser = defineOperation({
   principals: ["user"],
   rateLimit: "write",
   idempotency: "key",
+  duringMaintenance: true,
   successStatus: 204,
   mcp: {
     tool: "suspend_user",

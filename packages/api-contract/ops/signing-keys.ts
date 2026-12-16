@@ -106,6 +106,7 @@ export const deleteSshSigningKey = defineOperation({
   principals: ["user", "agent"],
   rateLimit: "write",
   idempotency: "key",
+  duringMaintenance: true,
   mcp: {
     tool: "delete_ssh_signing_key",
     title: "Delete an SSH signing key",

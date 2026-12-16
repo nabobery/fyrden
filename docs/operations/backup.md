@@ -101,8 +101,9 @@ row at a time as D1 counts reads, within the API's read rate limit (a page
 refused for it is asked again after 30 seconds).
 
 Pausing and resuming work while the deployment's read model maintenance is
-on (`fyrden deploy --read-model-maintenance on`), which holds every other
-write back.
+on (`fyrden deploy --read-model-maintenance on`), which holds other writes
+back, except the few that only take access away
+([limits.md](limits.md), "Read model maintenance").
 
 Restoring from an export (importing it into a database) is not built yet:
 keep the files, and use Time Travel to restore.

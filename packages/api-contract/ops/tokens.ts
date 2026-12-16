@@ -103,6 +103,7 @@ export const revokeUserToken = defineOperation({
   principals: ["user"],
   rateLimit: "write",
   idempotency: "key",
+  duringMaintenance: true,
   mcp: {
     tool: "revoke_token",
     title: "Revoke a token",
