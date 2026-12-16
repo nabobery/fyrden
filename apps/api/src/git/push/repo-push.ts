@@ -69,6 +69,8 @@ export const PUSH_BUSY = "the repository is busy; try the push again";
  *
  *   begin      upload row, `pending` row for the preallocated pack, index
  *              lease, before any byte is stored; returns the body's key
+ *   multipart  the Worker stores the body with a multipart upload: its id is
+ *              recorded before the first part, for whoever ends the upload
  *   run        the body is stored: read the commands, plan, and start the
  *              indexing job `index:<uploadId>`, running it here within a
  *              budget; the alarm continues what is left
@@ -370,6 +372,17 @@ export class RepoPush {
     return this.git.uploads.markBodyStored(uploadId);
   }
 
+  /**
+   * The Worker stores the body with this multipart upload, and sends its
+   * first part only once it is recorded here. False if the upload is not
+   * open.
+   */
+  recordMultipart(uploadId: string, multipartId: string): boolean {
+    if (this.git.uploads.get(uploadId)?.state !== "open") return false;
+    const key = bodyKey(this.git.networkId(), uploadId);
+    return this.git.uploads.recordMultipart(uploadId, multipartId, key);
+  }
+
   /** The Worker could not store the body: the upload ends here. */
   async abort(uploadId: string): Promise<void> {
     await this.#discard(uploadId);
@@ -390,6 +403,8 @@ export class RepoPush {
     if (upload.state === "open") {
       if (!Number.isSafeInteger(bodyBytes) || bodyBytes < 0) throw new RangeError("bad body size");
       this.git.uploads.recordCommands(uploadId, { v: 1, bodyBytes });
+      // A body stored in parts is complete: there is no multipart upload left to abort.
+      this.git.uploads.clearMultipart(uploadId);
       this.git.uploads.markBodyStored(uploadId);
     }
     return this.status(uploadId, budgetMs);
@@ -810,6 +825,7 @@ export class RepoPush {
     const aborted = this.git.uploads.abort(uploadId);
     // Only an upload this aborted (not one committed meanwhile) frees what it held.
     if (aborted) await this.storage?.release(uploadId);
+    if (aborted) await this.#abortMultipart(uploadId);
     const keys = aborted ?? [];
     const networkId = this.git.networkId();
     const files = keys.flatMap((key) => [key, key.replace(/\.pack$/, ".idx")]);
@@ -818,6 +834,19 @@ export class RepoPush {
       await deleteScratch(this.git.bucket, networkId, uploadId, cursorObject ? [cursorObject] : []);
     } catch (error) {
       this.log.warn("push cleanup left objects for the reaper", { uploadId, error });
+    }
+  }
+
+  async #abortMultipart(uploadId: string): Promise<void> {
+    const multipart = this.git.uploads.multipartOf(uploadId);
+    if (!multipart) return;
+    try {
+      this.metrics.count("r2.class_a", { bucket: BUCKET_NAME, op: "abort_multipart" });
+      await this.git.bucket.resumeMultipartUpload(multipart.key, multipart.multipartId).abort();
+      this.git.uploads.clearMultipart(uploadId);
+    } catch (error) {
+      // Left recorded: the orphan reaper aborts it once the upload expires.
+      this.log.warn("push multipart abort failed", { uploadId, error });
     }
   }
 

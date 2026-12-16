@@ -62,20 +62,43 @@ How a push body is stored is the same on every plan: the Worker writes the
 request body to R2 with one upload, and the repository's Durable Object reads,
 checks and indexes it from there. An uncompressed body with a
 `Content-Length` (what git sends behind Cloudflare's edge) is streamed to R2
-as it arrives: the Worker runs no code per chunk. Two kinds of body are read
-into the Worker's memory first, since their length is known only at the end:
+as it arrives: the Worker runs no code per chunk. The exception is a
+repository with an active ruleset whose rules are checked before the body is
+stored: the Worker reads the push's commands first (at most about 1 MiB), then
+replays the body to R2 through a JavaScript stream, which costs CPU per chunk
+(**not measured**). Two kinds of body pass through the Worker's memory, since
+their length is known only at the end:
 
 - **Compressed bodies** (`Content-Encoding: gzip`; JGit and EGit compress
-  every push, git never does). The Worker inflates the body and holds the
-  inflated bytes, inside an isolate's 128 MB of memory
-  ([platform limit](https://developers.cloudflare.com/workers/platform/limits/#memory)),
-  so their limit is lower: `GIT_PUSH_MAX_GZIP_BODY_BYTES`, default 33,554,432
-  (32 MiB) of inflated bytes, or `GIT_PUSH_MAX_BODY_BYTES` if that is smaller.
-  A larger compressed push is refused with a git error message naming the
-  limit. Push it uncompressed (with git) or with `fyrden push --chunked`.
+  every push, git never does). The Worker inflates the body, which costs CPU
+  per byte, and a small request can inflate to a large one, so their limit is
+  lower: `GIT_PUSH_MAX_GZIP_BODY_BYTES`, default 33,554,432 (32 MiB) of
+  inflated bytes, or `GIT_PUSH_MAX_BODY_BYTES` if that is smaller. A larger
+  compressed push is refused with a git error message naming the limit. Push
+  it uncompressed (with git) or with `fyrden push --chunked`. Whether a push
+  near the limit fits the 10 ms of CPU a request gets on Workers Free is
+  **unverified**.
 - **Bodies without a `Content-Length`** (chunked transfer encoding). The edge
   supplies the length on a deployment (**measured** on 2026-10-10 on Workers
   Free), so this happens only without it, as under `wrangler dev`.
+
+Such a body is stored in parts of 5 MiB, one at a time (a body of at most one
+part with a single PUT), so one push holds about 5 MiB of it in memory,
+whatever its size. Concurrent pushes add up: an isolate's 128 MB of memory is
+shared by every request it is serving
+([platform limit](https://developers.cloudflare.com/workers/platform/limits/#memory),
+**verified** 2026-12-16). The buffered bytes of all pushes in one isolate are
+therefore capped at 24 MiB (Proposed, not configurable), room for four pushes of
+a full part each. The first 64 KiB of each push are not counted, so a push no
+larger than that is never refused for it. A larger one that needs more while the
+others hold it is refused before it commits anything, with the git error "this
+server is storing as many pushes as it can hold; push again in a moment" (HTTP
+status 200, since git hides the body of an error status): push again. When
+another push needs the room, a push that made no progress for 2 minutes
+(Proposed) loses the bytes it has buffered. Should it go on after all, it is
+refused with the same error, and nothing of it is kept: push again. If it was
+storing a part at the time, that part (at most 5 MiB) stays in memory beyond the
+cap until R2 has answered; if it was its last, the push completes.
 
 ### Objects and packs
 
