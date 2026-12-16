@@ -23,8 +23,9 @@ import type { Publish } from "./queues.js";
  * and it is delivered again with the same id. A claim first checks where
  * the effect came from: one whose source was deleted, restored to an
  * older state or transferred since (unless its sink delivers across
- * transfers) is ended, not delivered. What an invocation's budget does
- * not reach goes back to the queue.
+ * transfers) is ended, not delivered; so is one whose payload does not
+ * match its sink's schema. What an invocation's budget does not reach goes
+ * back to the queue.
  */
 
 type Row = {
@@ -60,10 +61,10 @@ export interface EffectBudget {
   started: boolean;
 }
 
-function group<K>(map: Map<K, string[]>, key: K, id: string): void {
-  const ids = map.get(key);
-  if (ids) ids.push(id);
-  else map.set(key, [id]);
+function group<K, V>(map: Map<K, V[]>, key: K, value: V): void {
+  const values = map.get(key);
+  if (values) values.push(value);
+  else map.set(key, [value]);
 }
 
 /** A fresh invocation's budget, from `now`. */
@@ -140,9 +141,11 @@ export async function deliverEffects(
     budget.calls -= MESSAGE_CALLS;
     const claimed = await claim(deps, policy, sink, take, budget);
     later.unshift(...claimed.passed);
+    if (claimed.rows.length > 0) budget.started = true;
+    const rows = await endMismatched(deps, sink, claimed.rows, claimed.token, budget);
     // As many as the calls left allow, in the message's order; the others go back.
     let taken = 0;
-    for (const row of claimed.rows) {
+    for (const row of rows) {
       const cost = effectCalls(sink, { target: row.target, payload: payloadOf(row) });
       if (cost > budget.calls && (!first || taken > 0)) break;
       budget.calls -= cost;
@@ -150,13 +153,12 @@ export async function deliverEffects(
       budget.bytes -= row.bytes;
       taken++;
     }
-    if (claimed.rows.length > 0) budget.started = true;
-    const back = claimed.rows.slice(taken);
+    const back = rows.slice(taken);
     if (back.length > 0) {
       await release(deps, policy, back, claimed.token);
       later.unshift(...back.map((row) => row.effect_id));
     }
-    const outcome = await deliverClaimed(deps, policy, sink, claimed.rows.slice(0, taken), {
+    const outcome = await deliverClaimed(deps, policy, sink, rows.slice(0, taken), {
       token: claimed.token,
       at: claimed.at,
       budget,
@@ -338,6 +340,40 @@ function payloadOf(row: Row): Record<string, unknown> {
     parsed.set(row, payload);
   }
   return payload;
+}
+
+/** Names where `payload` differs, never what it holds: the text is logged and kept as `last_error`. */
+function mismatchOf(sink: EffectSink, payload: unknown): string | undefined {
+  const { success, error } = sink.payloadSchema.safeParse(payload);
+  if (success) return undefined;
+  const path = error.issues[0]?.path.join(".");
+  return `payload does not match ${sink.name}${path ? `: ${path}` : ""}`;
+}
+
+async function endMismatched(
+  deps: DispatchDeps,
+  sink: EffectSink,
+  rows: readonly Row[],
+  token: string,
+  budget: EffectBudget,
+): Promise<Row[]> {
+  const matching: Row[] = [];
+  const mismatched = new Map<string, Row[]>();
+  for (const row of rows) {
+    const reason = mismatchOf(sink, payloadOf(row));
+    if (reason === undefined) {
+      matching.push(row);
+      continue;
+    }
+    budget.effects--;
+    budget.bytes -= row.bytes;
+    group(mismatched, reason, row);
+  }
+  for (const [reason, ended] of mismatched) {
+    budget.calls--;
+    await markEnded(deps, sink, ended, token, reason);
+  }
+  return matching;
 }
 
 function effectOf(row: Row, claimedAt?: number): Effect {

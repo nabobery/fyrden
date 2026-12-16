@@ -41,7 +41,7 @@ import {
 import { feedSink } from "../src/feed/sink.js";
 import { consumeEffects } from "../src/queues/effects-consumer.js";
 import { applyEnvelope, consumeEvents, EVENTS_QUEUE } from "../src/queues/events-consumer.js";
-import { recordingPublish } from "./helpers/effects.js";
+import { ANY_PAYLOAD, recordingPublish } from "./helpers/effects.js";
 import { admitted } from "./helpers/read-model.js";
 
 const newId = createIdFactory(Date.now, secureRandomBytes);
@@ -93,6 +93,7 @@ function recordingSink(extra: Partial<EffectSink> = {}) {
   let failing = 0;
   const sink: EffectSink = {
     name: "test_hook",
+    payloadSchema: ANY_PAYLOAD,
     plan: (event) =>
       event.type === "refs.updated" ? [{ target: "hook_1", payload: { event: event.type } }] : [],
     deliver: async (effect) => {
@@ -283,6 +284,7 @@ describe("journaling and sending effects", () => {
     };
     const sink: EffectSink = {
       name: "test_hook",
+      payloadSchema: ANY_PAYLOAD,
       plan: () => [{ target: "hook_1", payload: {} }],
       deliver: async () => {},
     };
@@ -343,6 +345,7 @@ describe("journaling and sending effects", () => {
     const seen: unknown[] = [];
     const sink: EffectSink = {
       name: "test_hook",
+      payloadSchema: ANY_PAYLOAD,
       plan: (event) => {
         seen.push(event.data);
         return [];
@@ -597,6 +600,7 @@ describe("delivering effects a message names", () => {
     const crash = new Error("the invocation died");
     const dying: EffectSink = {
       name: "test_hook",
+      payloadSchema: ANY_PAYLOAD,
       plan: () => [],
       deliver: async () => {
         throw crash;
@@ -652,6 +656,7 @@ describe("delivering effects a message names", () => {
     const calls: string[] = [];
     const slow: EffectSink = {
       name: "test_hook",
+      payloadSchema: ANY_PAYLOAD,
       plan: () => [],
       deliver: async (effect) => {
         calls.push(effect.id);
@@ -687,6 +692,7 @@ describe("delivering effects a message names", () => {
     let first = true;
     const sink: EffectSink = {
       name: "test_hook",
+      payloadSchema: ANY_PAYLOAD,
       plan: () => [],
       deliver: async () => {
         if (!first) return;
@@ -901,6 +907,7 @@ describe("an effect delivered until its horizon", () => {
     const crash = new Error("the invocation died");
     const dying: EffectSink = {
       name: "test_hook",
+      payloadSchema: ANY_PAYLOAD,
       plan: () => [],
       deliver: async () => {
         throw crash;
@@ -957,6 +964,7 @@ describe("an effect delivered until its horizon", () => {
     let clock = T0;
     const slow: EffectSink = {
       name: "test_hook",
+      payloadSchema: ANY_PAYLOAD,
       plan: () => [],
       deliver: async () => {
         clock += EFFECT_POLICY.invocation.deadlineMs;
@@ -985,6 +993,7 @@ describe("an effect delivered until its horizon", () => {
     let clock = T0;
     const late: EffectSink = {
       name: "test_hook",
+      payloadSchema: ANY_PAYLOAD,
       plan: () => [],
       deliver: async () => {
         clock = T0 + 2_000;
@@ -1030,6 +1039,7 @@ describe("an effect delivered until its horizon", () => {
     });
     const thrower: EffectSink = {
       name: "test_hook",
+      payloadSchema: ANY_PAYLOAD,
       plan: () => [],
       deliver: async () => {
         throw crash;
@@ -1235,6 +1245,7 @@ describe("an invocation's budget", () => {
     const delivered: string[] = [];
     const sink: EffectSink = {
       name: "test_hook",
+      payloadSchema: ANY_PAYLOAD,
       plan: () => [],
       deliver: async () => {},
       deliverBatch: async (effects) => {
@@ -1262,6 +1273,7 @@ describe("an invocation's budget", () => {
     const calls: string[] = [];
     const slow: EffectSink = {
       name: "test_hook",
+      payloadSchema: ANY_PAYLOAD,
       plan: () => [],
       deliver: async (effect) => {
         calls.push(effect.id);
@@ -1302,6 +1314,7 @@ describe("an invocation's budget", () => {
       const delivered: string[] = [];
       const sink: EffectSink = {
         name: "test_hook",
+        payloadSchema: ANY_PAYLOAD,
         plan: () => [],
         deliver: async (effect) => {
           delivered.push(effect.id);

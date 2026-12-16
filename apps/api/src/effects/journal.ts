@@ -1,6 +1,7 @@
 import type { Metrics } from "@fyrden/adapters-cloudflare/obs";
 import type { DomainEvent } from "@fyrden/domain";
 import { eventKey } from "@fyrden/domain";
+import type { z } from "zod";
 import { consumerCalls } from "../invocation-calls.js";
 import {
   ADMITTED_EFFECT,
@@ -23,9 +24,9 @@ import {
  */
 
 /** What an event requires of one sink: a delivery to `target` with `payload`. */
-export interface PlannedEffect {
+export interface PlannedEffect<P = Record<string, unknown>> {
   readonly target: string;
-  readonly payload: Record<string, unknown>;
+  readonly payload: P;
   /** This effect stands across a transfer of its source, as a sink's `acrossTransfers` says of all its own. */
   readonly acrossTransfers?: boolean;
   /**
@@ -37,11 +38,11 @@ export interface PlannedEffect {
 }
 
 /** A journaled effect, as the sink delivers it. */
-export interface Effect {
+export interface Effect<P = Record<string, unknown>> {
   readonly id: string;
   readonly sink: string;
   readonly target: string;
-  readonly payload: Record<string, unknown>;
+  readonly payload: P;
   readonly attempts: number;
   /** When the dispatcher claimed it (the delivery's own time, not the sink's). */
   readonly claimedAt?: number;
@@ -55,11 +56,20 @@ export interface DeliverOutcome {
   readonly ended: string;
 }
 
-export interface EffectSink {
+export interface EffectSink<P = Record<string, unknown>> {
   /** Lowercase letters and underscores; part of every effect id. */
   readonly name: string;
+  /**
+   * What a stored payload must be for the sink to read it: one that another
+   * build wrote in another shape ends its effect `failed`, undelivered. It
+   * only checks: the sink is handed the stored payload itself, unnamed keys
+   * included, so it may not default, coerce or otherwise change a value,
+   * and must allow keys it does not name. Pending effects outlive a deploy:
+   * it must take whatever the builds still upgraded from planned.
+   */
+  readonly payloadSchema: z.ZodType<P>;
   /** The effects an event requires; none for events the sink ignores. */
-  plan(event: DomainEvent): readonly PlannedEffect[];
+  plan(event: DomainEvent): readonly PlannedEffect<P>[];
   /**
    * Delivers one effect (`db`: the read model it is journaled in; `metrics`:
    * the invocation's, for the sink's own calls). Must be idempotent per
@@ -67,7 +77,7 @@ export interface EffectSink {
    * effect can never be delivered.
    */
   deliver(
-    effect: Effect,
+    effect: Effect<P>,
     env: Env,
     db: D1Database,
     metrics?: Metrics,
@@ -81,7 +91,7 @@ export interface EffectSink {
    * `deliver`. `now` is the dispatcher's time.
    */
   deliverBatch?(
-    effects: readonly Effect[],
+    effects: readonly Effect<P>[],
     env: Env,
     db: D1Database,
     metrics?: Metrics,
@@ -93,7 +103,7 @@ export interface EffectSink {
    * delivers. When not said: one for a batch sink's (its share of the
    * batch), `SINGLE_EFFECT_CALLS` for another's.
    */
-  calls?(planned: PlannedEffect): number;
+  calls?(planned: PlannedEffect<P>): number;
   /**
    * Its effects stand across a transfer of their source: what they carry
    * does not depend on who owned it (the journal still drops a deleted
@@ -125,7 +135,7 @@ export interface EffectSink {
    */
   readonly inline?: boolean;
   /** Whether this effect of an inline sink may be delivered inline (all of them when not said). */
-  inlineable?(planned: PlannedEffect): boolean;
+  inlineable?(planned: PlannedEffect<P>): boolean;
 }
 
 /**

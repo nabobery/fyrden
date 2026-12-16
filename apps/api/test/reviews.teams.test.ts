@@ -26,6 +26,7 @@ import { entityBody } from "../src/webhooks/events.js";
 import { agentFor } from "./helpers/agents.js";
 import { api, user, type Who } from "./helpers/api.js";
 import { repoOwnerId } from "./helpers/d1.js";
+import { ANY_PAYLOAD } from "./helpers/effects.js";
 import { scopedToken } from "./helpers/principals.js";
 import { type PushTarget, postPush } from "./helpers/push.js";
 import { pushBody, ZERO } from "./helpers/push-fixtures.js";
@@ -871,6 +872,7 @@ describe("effects that stand across a transfer", () => {
   it("are chosen by the effect, a sink's own effects keeping the sink's choice", () => {
     const sink: EffectSink = {
       name: "mixed",
+      payloadSchema: ANY_PAYLOAD,
       plan: () => [
         { target: "a", payload: {} },
         { target: "b", payload: {}, acrossTransfers: true },

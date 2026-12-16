@@ -4,8 +4,9 @@ import {
   digestThreadKey,
   eventKey,
   FEED_HORIZON_MS,
+  FEED_KINDS,
+  FEED_PRIORITIES,
   FEED_SUBJECT_KINDS,
-  type FeedBlock,
   FeedBlockSchema,
   type FeedEntry,
   type FeedRecipient,
@@ -19,6 +20,7 @@ import { DIGEST_EVENT, DIGEST_POLICY } from "../do/repo/digests.js";
 import { type FeedApplied, PURGE_REPOS } from "../do/user/feed.js";
 import { DISCRETIONARY_WINDOW_MS, type ResourceVector } from "../effects/discretionary.js";
 import type { BatchDelivery, Effect, EffectSink, PlannedEffect } from "../effects/journal.js";
+import { payloadOfShape } from "../effects/payload.js";
 import { DEFAULT_ORG_SHARD, readModelFor } from "../events/read-model.js";
 
 /*
@@ -149,27 +151,69 @@ export function digestPrice(n: number): ResourceVector {
   };
 }
 
-/** What an event means for feeds, as its effect carries it. */
-interface PlannedFeed {
-  readonly repoId: string;
-  readonly eventKey: string;
-  readonly occurredAt: number;
-  readonly actor: string | null;
-  readonly epochGen: number;
-  readonly feed: FeedBlock;
-}
+const PlannedEventSchema = z.object({
+  repoId: z.string(),
+  eventKey: z.string(),
+  occurredAt: z.number(),
+  actor: z.string().nullable(),
+  epochGen: z.number(),
+});
+
+const PlannedBlockSchema = z.object({
+  threadKey: z.string(),
+  subject: z.object({
+    kind: z.enum(FEED_SUBJECT_KINDS),
+    number: z.number(),
+    title: z.string(),
+    version: z.number(),
+    conversation: z.string().optional(),
+  }),
+  action: z.string(),
+  actorRoot: z.string().nullable(),
+  actorTrust: z.enum(["write", "read", "none"]),
+  member: z.string().nullable(),
+  excerpt: z.string().nullable(),
+});
+
+const PlannedRecipientSchema = z.object({
+  principal: z.string(),
+  kind: z.enum(FEED_KINDS),
+  reasons: z.array(z.string()),
+  priority: z.enum(FEED_PRIORITIES),
+  state: z.enum(["open", "resolved"]),
+  silent: z.boolean(),
+  email: z.object({ category: z.enum(["direct", "participating"]), reason: z.string() }).optional(),
+});
+
+/**
+ * What an event means for feeds, as its effect carries it. Not
+ * `FeedBlockSchema`: that one refuses unknown keys, and a watch effect's
+ * audience.
+ */
+const PlannedFeedSchema = PlannedEventSchema.extend({
+  feed: PlannedBlockSchema.extend({
+    audience: z.array(PlannedRecipientSchema),
+    pages: z.unknown().optional(),
+    deadline: z.unknown().optional(),
+    watchers: z.unknown().optional(),
+  }),
+});
+type PlannedFeed = z.infer<typeof PlannedFeedSchema>;
+
+const PageSchema = z.object({ n: z.number(), count: z.number(), bytes: z.number() });
 
 /**
  * A page of an event's further recipients, as its effect carries it: the
  * event (its block without recipients), the page as the manifest names it,
  * the ownership generation it was made under, and its deadline.
  */
-interface PlannedPage extends Omit<PlannedFeed, "feed"> {
-  readonly ownerGen: number;
-  readonly deadline: number;
-  readonly page: { readonly n: number; readonly count: number; readonly bytes: number };
-  readonly feed: Omit<FeedBlock, "audience" | "pages" | "deadline">;
-}
+const PlannedPageSchema = PlannedEventSchema.extend({
+  ownerGen: z.number(),
+  deadline: z.number(),
+  page: PageSchema,
+  feed: PlannedBlockSchema,
+});
+type PlannedPage = z.infer<typeof PlannedPageSchema>;
 
 /** A sealed window, as its event names it (see `RepoDO.#sealDigest`). */
 const DigestSchema = z.object({
@@ -204,12 +248,20 @@ const MembersSchema = z
   .max(MAX_FEED_AUDIENCE);
 
 /** A page of a digest's members, as its effect carries it: the event, the digest, the page. */
-interface PlannedDigest {
-  readonly repoId: string;
-  readonly eventKey: string;
-  readonly digest: Omit<z.infer<typeof DigestSchema>, "pages">;
-  readonly page: { readonly n: number; readonly count: number; readonly bytes: number };
-}
+const PlannedDigestSchema = z.object({
+  repoId: z.string(),
+  eventKey: z.string(),
+  digest: z.object({
+    key: z.string(),
+    window: z.number(),
+    epochGen: z.number(),
+    ownerGen: z.number(),
+    subjects: z.array(z.enum(FEED_SUBJECT_KINDS)),
+    deadline: z.number(),
+  }),
+  page: PageSchema,
+});
+type PlannedDigest = z.infer<typeof PlannedDigestSchema>;
 
 const RevokedSchema = z.object({
   principals: z.array(z.string().min(1)).min(1),
@@ -218,18 +270,28 @@ const RevokedSchema = z.object({
 });
 
 /** A purge of `repos`, as its effect carries it. */
-interface PlannedPurge {
-  readonly purge: {
-    readonly accountId: string;
-    readonly principals: readonly string[];
-    readonly repos: readonly string[];
-    readonly until: number;
-    readonly epochGen: number;
-    readonly aclVersion: number;
-  };
-}
+const PlannedPurgeSchema = z.object({
+  purge: z.object({
+    accountId: z.string(),
+    principals: z.array(z.string()),
+    repos: z.array(z.string()),
+    until: z.number(),
+    epochGen: z.number(),
+    aclVersion: z.number(),
+  }),
+});
+type PlannedPurge = z.infer<typeof PlannedPurgeSchema>;
 
-const isPurge = (effect: Effect) => "purge" in effect.payload;
+type Planned = PlannedFeed | PlannedPage | PlannedDigest | PlannedPurge;
+
+const PlannedSchema = payloadOfShape<Planned>((payload) => {
+  if ("purge" in payload) return PlannedPurgeSchema;
+  if ("digest" in payload) return PlannedDigestSchema;
+  return "page" in payload ? PlannedPageSchema : PlannedFeedSchema;
+});
+
+const isPurge = (effect: Effect<Planned>): effect is Effect<PlannedPurge> =>
+  "purge" in effect.payload;
 
 /** `repos` in chunks of `PURGE_REPOS` (one chunk, empty, for none). */
 const repoChunks = (repos: readonly string[]): string[][] =>
@@ -249,12 +311,12 @@ const repoChunks = (repos: readonly string[]): string[][] =>
  */
 async function journalChildren(
   db: D1Database,
-  parents: readonly Effect[],
+  parents: readonly Effect<PlannedPurge>[],
   now: number,
   metrics?: Metrics,
 ): Promise<void> {
   const statements = parents.flatMap((parent) => {
-    const { purge } = parent.payload as unknown as PlannedPurge;
+    const { purge } = parent.payload;
     return repoChunks(purge.repos).map((repos, n) =>
       db
         .prepare(
@@ -277,25 +339,29 @@ async function journalChildren(
   metrics?.count("d1.query", { db: "org", op: "feed_purge_children" }, statements.length);
   await db.batch(statements);
 }
-const isDigest = (effect: Effect) => "digest" in effect.payload;
-const isPage = (effect: Effect) => "page" in effect.payload && !isDigest(effect);
+const isDigest = (effect: Effect<Planned>): effect is Effect<PlannedDigest> =>
+  "digest" in effect.payload;
+const isPage = (effect: Effect<Planned>): effect is Effect<PlannedPage> =>
+  "page" in effect.payload && !isDigest(effect);
+const isEvent = (effect: Effect<Planned>): effect is Effect<PlannedFeed> =>
+  !isPurge(effect) && !isPage(effect) && !isDigest(effect);
 
 /** An effect's entries to apply: the event, its block, and the recipients it names. */
 interface Entries {
   readonly id: string;
   readonly event: Omit<PlannedFeed, "feed">;
-  readonly feed: Omit<FeedBlock, "audience" | "pages" | "deadline" | "watchers">;
+  readonly feed: z.infer<typeof PlannedBlockSchema>;
   readonly audience: readonly FeedEntry["recipient"][];
   /** A watch effect's window's end: its entries are dropped past it. */
   readonly until?: number;
 }
 
 /** A watch effect (its watched entries, admitted against the day's allowance). */
-const isWatch = (effect: Effect) => effect.target === "watch";
+const isWatch = (effect: Effect<Planned>) => effect.target === "watch";
 
 /** An event's effect's entries (the recipients it carries). */
-function entriesOf(effect: Effect): Entries {
-  const { feed: block, ...event } = effect.payload as unknown as PlannedFeed;
+function entriesOf(effect: Effect<PlannedFeed>): Entries {
+  const { feed: block, ...event } = effect.payload;
   const { audience, pages: _pages, deadline: _deadline, watchers: _watchers, ...feed } = block;
   return {
     id: effect.id,
@@ -359,11 +425,8 @@ function entryCalls(effects: readonly Entries[], env: Env): FeedCall[] {
  * Each purge's call to each principal's feed. One directory query finds
  * the public repositories, which every purge leaves out.
  */
-async function purgeCalls(effects: readonly Effect[], env: Env): Promise<FeedCall[]> {
-  const purges = effects.map((effect) => ({
-    id: effect.id,
-    ...(effect.payload as unknown as PlannedPurge).purge,
-  }));
+async function purgeCalls(effects: readonly Effect<PlannedPurge>[], env: Env): Promise<FeedCall[]> {
+  const purges = effects.map((effect) => ({ id: effect.id, ...effect.payload.purge }));
   if (purges.length === 0) return [];
   const { results } = await env.DIRECTORY.withSession("first-primary")
     .prepare(
@@ -399,6 +462,7 @@ const PAGE_ID = /:feed:(page|res|digest):\d+$/;
 
 export const feedSink: EffectSink = {
   name: "feed",
+  payloadSchema: PlannedSchema,
   // An entry is never given up on while feeds would keep it: retried until then (see the journal).
   horizonMs: FEED_HORIZON_MS,
   // Delivered in one batch, a call per recipient (100 at most each): within an invocation's calls.
@@ -408,10 +472,10 @@ export const feedSink: EffectSink = {
   inline: true,
   // A page goes to the queue: an event carrying one has more recipients than an invocation's share
   // (so do an event's settlements).
-  inlineable: (planned: PlannedEffect) =>
+  inlineable: (planned: PlannedEffect<Planned>) =>
     !("page" in planned.payload) && planned.acrossTransfers !== true,
 
-  plan(event: DomainEvent): readonly PlannedEffect[] {
+  plan(event: DomainEvent): readonly PlannedEffect<Planned>[] {
     if (event.type === "access.revoked") {
       // A stored event whose data is gone, or any other shape: nothing to purge by.
       const revoked = RevokedSchema.safeParse(event.data);
@@ -492,7 +556,7 @@ export const feedSink: EffectSink = {
     ];
   },
 
-  async deliver(effect: Effect, env: Env): Promise<void> {
+  async deliver(effect: Effect<Planned>, env: Env): Promise<void> {
     const { error, delivered, ended } = await deliverFeeds(
       [effect],
       env,
@@ -503,7 +567,7 @@ export const feedSink: EffectSink = {
   },
 
   deliverBatch: (
-    effects: readonly Effect[],
+    effects: readonly Effect<Planned>[],
     env: Env,
     db: D1Database,
     metrics?: Metrics,
@@ -514,12 +578,7 @@ export const feedSink: EffectSink = {
    * One call per recipient of an event, or per principal a purge names; a
    * page's, one more to read it.
    */
-  calls(planned: PlannedEffect): number {
-    const payload = planned.payload as unknown as
-      | PlannedFeed
-      | PlannedPurge
-      | PlannedPage
-      | PlannedDigest;
+  calls({ payload }: PlannedEffect<Planned>): number {
     // An earlier planner's purge of more repositories: its children's journal write only.
     if ("purge" in payload)
       return payload.purge.repos.length > PURGE_REPOS ? 1 : payload.purge.principals.length;
@@ -527,14 +586,14 @@ export const feedSink: EffectSink = {
     if ("page" in payload) return 1 + payload.page.count;
     return payload.feed.audience.length;
   },
-};
+} satisfies EffectSink<Planned>;
 
 /**
  * A sealed window's effects: one a page of its members, discretionary
  * (admitted as watched entries are, priced as one each and the page's
  * read). An event whose data is not one (any other shape) is no effect.
  */
-function digestEffects(event: DomainEvent): PlannedEffect[] {
+function digestEffects(event: DomainEvent): PlannedEffect<PlannedDigest>[] {
   const parsed = DigestSchema.safeParse(event.data?.digest);
   if (!parsed.success) return [];
   const { pages, ...digest } = parsed.data;
@@ -560,7 +619,7 @@ function digestEffects(event: DomainEvent): PlannedEffect[] {
  * each standing across a transfer. A block that is not one (a stored
  * event whose data is gone, or any other shape) is no effect.
  */
-function settlementsOf(event: DomainEvent): PlannedEffect[] {
+function settlementsOf(event: DomainEvent): PlannedEffect<PlannedFeed>[] {
   const blocks = event.data?.resolutions;
   if (!Array.isArray(blocks)) return [];
   const about = {
@@ -588,7 +647,7 @@ function settlementsOf(event: DomainEvent): PlannedEffect[] {
  * every call it takes part in succeeded.
  */
 async function deliverFeeds(
-  effects: readonly Effect[],
+  effects: readonly Effect<Planned>[],
   env: Env,
   db: D1Database,
   now: number,
@@ -609,33 +668,21 @@ async function deliverFeeds(
   if (pageEffects.length + digestEffects.length > 0)
     metrics?.count("feed.stage_ms", { stage: "pages" }, pagesMs);
   error = [...failed.values()][0];
-  const calls = entryCalls(
-    [
-      ...effects
-        .filter((effect) => !isPurge(effect) && !isPage(effect) && !isDigest(effect))
-        .map(entriesOf),
-      ...pages,
-      ...digests,
-    ],
-    env,
-  );
+  const calls = entryCalls([...effects.filter(isEvent).map(entriesOf), ...pages, ...digests], env);
   // A watch or digest effect any of whose entries came past its window: ended (its one attempt),
   // whatever its other recipients' calls did.
   const expired = new Set<string>();
+  const purgeEffects = effects.filter(isPurge);
   // A purge planned before purges named at most `PURGE_REPOS` repositories: delivered as its
   // children, journaled now (each then bounded); the parent is done once they are.
-  const legacy = effects.filter(
-    (effect) =>
-      isPurge(effect) &&
-      (effect.payload as unknown as PlannedPurge).purge.repos.length > PURGE_REPOS,
-  );
+  const legacy = purgeEffects.filter((effect) => effect.payload.purge.repos.length > PURGE_REPOS);
   try {
     await journalChildren(db, legacy, now, metrics);
   } catch (cause) {
     error = cause;
     for (const effect of legacy) failed.set(effect.id, cause);
   }
-  const purges = effects.filter((effect) => isPurge(effect) && !legacy.includes(effect));
+  const purges = purgeEffects.filter((effect) => !legacy.includes(effect));
   try {
     calls.push(...(await purgeCalls(purges, env)));
   } catch (cause) {
@@ -663,7 +710,7 @@ async function deliverFeeds(
     if (!failed.has(id))
       ended.set(
         id,
-        isDigest(effects.find((effect) => effect.id === id) as Effect)
+        isDigest(effects.find((effect) => effect.id === id) as Effect<Planned>)
           ? "expired: past its window, or ahead of its feed's clock"
           : "expired: past its admission window",
       );
@@ -693,7 +740,7 @@ async function deliverFeeds(
  * failed (tried again).
  */
 async function readPages(
-  effects: readonly Effect[],
+  effects: readonly Effect<PlannedPage>[],
   env: Env,
   now: number,
   failed: Map<string, unknown>,
@@ -701,14 +748,14 @@ async function readPages(
 ): Promise<Entries[]> {
   const read: Entries[] = [];
   const due = effects.filter((effect) => {
-    const { deadline } = effect.payload as unknown as PlannedPage;
+    const { deadline } = effect.payload;
     if (now <= deadline) return true;
     ended.set(effect.id, "expired: past the feed's delivery deadline");
     return false;
   });
   const results = await settledInPool(
     due.map((effect) => async () => {
-      const p = effect.payload as unknown as PlannedPage;
+      const p = effect.payload;
       return await env.REPO.getByName(p.repoId).feedAudiencePage({
         eventKey: p.eventKey,
         page: p.page.n,
@@ -719,14 +766,8 @@ async function readPages(
     FEED_CALLS_IN_FLIGHT,
   );
   results.forEach((result, i) => {
-    const effect = due[i] as Effect;
-    const {
-      page,
-      deadline: _deadline,
-      ownerGen: _ownerGen,
-      feed,
-      ...event
-    } = effect.payload as unknown as PlannedPage;
+    const effect = due[i] as Effect<PlannedPage>;
+    const { page, deadline: _deadline, ownerGen: _ownerGen, feed, ...event } = effect.payload;
     if (result.status === "rejected") {
       failed.set(effect.id, result.reason);
       return;
@@ -773,7 +814,7 @@ function digestBlock(subject: FeedSubjectKind, digest: PlannedDigest["digest"]):
  * could not be read, failed (its one attempt spent).
  */
 async function readDigests(
-  effects: readonly Effect[],
+  effects: readonly Effect<PlannedDigest>[],
   env: Env,
   now: number,
   failed: Map<string, unknown>,
@@ -781,14 +822,14 @@ async function readDigests(
 ): Promise<Entries[]> {
   const read: Entries[] = [];
   const due = effects.filter((effect) => {
-    const { digest } = effect.payload as unknown as PlannedDigest;
+    const { digest } = effect.payload;
     if (now <= digest.deadline) return true;
     ended.set(effect.id, "expired: past the digest's delivery deadline");
     return false;
   });
   const results = await settledInPool(
     due.map((effect) => async () => {
-      const { repoId, digest, page } = effect.payload as unknown as PlannedDigest;
+      const { repoId, digest, page } = effect.payload;
       return await env.REPO.getByName(repoId).feedAudiencePage({
         eventKey: digest.key,
         page: page.n,
@@ -799,8 +840,8 @@ async function readDigests(
     FEED_CALLS_IN_FLIGHT,
   );
   results.forEach((result, i) => {
-    const effect = due[i] as Effect;
-    const { repoId, eventKey, digest, page } = effect.payload as unknown as PlannedDigest;
+    const effect = due[i] as Effect<PlannedDigest>;
+    const { repoId, eventKey, digest, page } = effect.payload;
     if (result.status === "rejected") {
       failed.set(effect.id, result.reason);
       return;

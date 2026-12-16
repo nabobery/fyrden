@@ -12,6 +12,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import type { EffectSink } from "../src/effects/journal.js";
 import worker from "../src/index.js";
 import { applyEnvelope } from "../src/queues/events-consumer.js";
+import { ANY_PAYLOAD } from "./helpers/effects.js";
 import { admitted } from "./helpers/read-model.js";
 import { logs } from "./setup/log-capture.js";
 
@@ -116,6 +117,7 @@ describe("effects that cannot be claimed", () => {
     // Delivered inline, so the invocation claims it.
     const sink: EffectSink = {
       name: "test_hook",
+      payloadSchema: ANY_PAYLOAD,
       inline: true,
       plan: () => [{ target: "hook_1", payload: {} }],
       deliver: async () => {},

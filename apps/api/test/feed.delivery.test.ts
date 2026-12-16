@@ -37,7 +37,7 @@ import {
   EVENTS_QUEUE,
   INVOCATION_CALLS,
 } from "../src/queues/events-consumer.js";
-import { recordingPublish } from "./helpers/effects.js";
+import { ANY_PAYLOAD, recordingPublish } from "./helpers/effects.js";
 import { FROM_START } from "./helpers/feed.js";
 import { admitted } from "./helpers/read-model.js";
 
@@ -298,6 +298,7 @@ describe("the feed sink", () => {
     const single: string[] = [];
     const queued: EffectSink = {
       name: "test_hook",
+      payloadSchema: ANY_PAYLOAD,
       plan: () => [{ target: "hook_1", payload: {} }],
       deliver: async (effect) => {
         single.push(effect.id);

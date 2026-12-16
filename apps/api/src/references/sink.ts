@@ -32,35 +32,38 @@ const CloseSchema = z.object({
   targets: z.array(z.object({ repo_id: z.string().min(1), number: z.number().int().positive() })),
 });
 
-type Payload =
-  | {
-      readonly kind: "sync";
-      readonly repoId: string;
-      readonly sourceRepo: string;
-      readonly sourceNumber: number;
-      readonly sourceComment: number;
-      readonly sourceKind: "issue" | "pull";
-      readonly numbers: readonly number[];
-      readonly forget?: true;
-      readonly epochGen: number;
-      readonly sourceSeq: number;
-    }
-  | {
-      readonly kind: "close";
-      readonly repoId: string;
-      readonly number: number;
-      readonly principal: string;
-      readonly tokenId: string;
-      readonly actChain: readonly string[];
-    };
+const PayloadSchema = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("sync"),
+    repoId: z.string(),
+    sourceRepo: z.string(),
+    sourceNumber: z.number(),
+    sourceComment: z.number(),
+    sourceKind: z.enum(["issue", "pull"]),
+    numbers: z.array(z.number()),
+    forget: z.literal(true).optional(),
+    epochGen: z.number(),
+    sourceSeq: z.number(),
+  }),
+  z.object({
+    kind: z.literal("close"),
+    repoId: z.string(),
+    number: z.number(),
+    principal: z.string(),
+    tokenId: z.string(),
+    actChain: z.array(z.string()),
+  }),
+]);
+type Payload = z.infer<typeof PayloadSchema>;
 
 export const referenceSink: EffectSink = {
   name: "references",
+  payloadSchema: PayloadSchema,
   // A source's repository id stays its own through a transfer, and a close's credential is checked
   // where it applies: an event before the transfer still holds after it.
   acrossTransfers: true,
 
-  plan(event: DomainEvent): readonly PlannedEffect[] {
+  plan(event: DomainEvent): readonly PlannedEffect<Payload>[] {
     if (event.type === "reference.sync") {
       const data = SyncSchema.safeParse(event.data);
       if (!data.success) return [];
@@ -99,8 +102,8 @@ export const referenceSink: EffectSink = {
     return [];
   },
 
-  async deliver(effect: Effect, env: Env): Promise<void> {
-    const payload = effect.payload as unknown as Payload;
+  async deliver(effect: Effect<Payload>, env: Env): Promise<void> {
+    const { payload } = effect;
     // Never wakes the object of a repository that is gone (it would start empty storage).
     if ((await findReposById(env, [payload.repoId])).length === 0) return;
     const repo = env.REPO.getByName(payload.repoId);
@@ -126,4 +129,4 @@ export const referenceSink: EffectSink = {
     if (outcome === "retry")
       throw new Error(`repository ${payload.repoId} takes no change for now; tried again later`);
   },
-};
+} satisfies EffectSink<Payload>;

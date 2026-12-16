@@ -13,6 +13,7 @@ import { DEFAULT_ORG_SHARD } from "../src/events/read-model.js";
 import { CLEANUP_POLICY, REPO_CLEANUPS, runCleanups } from "../src/repos/cleanups.js";
 import { advanceDeletion, keepTombstone, markDeletions } from "../src/repos/deletion.js";
 import { bodyKeyOf, deliveryIdOf, webhookSink } from "../src/webhooks/sink.js";
+import { ANY_PAYLOAD } from "./helpers/effects.js";
 import type { Owner } from "./helpers/network.js";
 import { principalWithToken } from "./helpers/principals.js";
 import { admitted } from "./helpers/read-model.js";
@@ -449,6 +450,7 @@ describe("repository deletion cleanups", () => {
     const tombstone = JSON.parse((await deletion(repo.id))?.tombstone ?? "null") as RepoExport;
     const sink: EffectSink = {
       name: "probe",
+      payloadSchema: ANY_PAYLOAD,
       plan: () => [{ target: "t", payload: {} }],
       deliver: async () => {},
     };
