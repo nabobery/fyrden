@@ -118,6 +118,7 @@ export const disableAgent = defineOperation({
   principals: ["user"],
   rateLimit: "write",
   idempotency: "key",
+  duringMaintenance: true,
   mcp: {
     tool: "disable_agent",
     title: "Disable an agent",
@@ -209,6 +210,7 @@ export const revokeAgentToken = defineOperation({
   principals: ["user"],
   rateLimit: "write",
   idempotency: "key",
+  duringMaintenance: true,
   mcp: {
     tool: "revoke_agent_token",
     title: "Revoke an agent's token",

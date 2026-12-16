@@ -121,6 +121,7 @@ export const revokeGrant = defineOperation({
   principals: ["user", "agent"],
   rateLimit: "write",
   idempotency: "key",
+  duringMaintenance: true,
   mcp: {
     tool: "revoke_grant",
     title: "Revoke a delegation grant",

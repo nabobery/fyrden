@@ -13,6 +13,9 @@ import {
   waitOnExecutionContext,
 } from "cloudflare:test";
 import { env } from "cloudflare:workers";
+import { registry } from "@fyrden/api-contract";
+import { secureRandomBytes } from "@fyrden/domain";
+import { ed25519FromSeed, ed25519PublicKeyBlob } from "@fyrden/git-core";
 import { uniqueId } from "@fyrden/testing";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createApp } from "../src/app.js";
@@ -28,7 +31,8 @@ import {
   reapExpiredLeases,
   resumeReadModel,
 } from "../src/read-model/maintenance.js";
-import { user } from "./helpers/api.js";
+import { agentFor } from "./helpers/agents.js";
+import { api, json, user, type Who } from "./helpers/api.js";
 import { ORIGIN } from "./helpers/git-http.js";
 import { testSession } from "./helpers/oauth.js";
 import { leftAs, runningAgain } from "./helpers/read-model.js";
@@ -310,6 +314,155 @@ describe("expired leases", () => {
   });
 });
 
+interface Revocation {
+  readonly path: string;
+  readonly by: Who;
+  readonly headers?: Record<string, string>;
+  readonly auditAction: string;
+  readonly target: string;
+  readonly remainingCountSql: string;
+}
+
+const REVOCATIONS: Record<string, () => Promise<Revocation>> = {
+  "users.passkeys.delete": async () => {
+    const by = await user();
+    const { cookie } = await testSession(by.principalId);
+    const target = crypto.randomUUID();
+    await env.DIRECTORY.prepare(
+      `INSERT INTO passkeys (id, user_id, public_key, alg, created_at)
+       VALUES (?, ?, '{"kty":"EC"}', -7, 1)`,
+    )
+      .bind(target, by.principalId)
+      .run();
+    return {
+      path: `/user/passkeys/${target}`,
+      by,
+      headers: {
+        Cookie: `${SESSION_COOKIE}=${cookie}`,
+        "X-Fyrden-Session": "1",
+        Origin: ORIGIN,
+      },
+      auditAction: "passkey.remove",
+      target,
+      remainingCountSql: "SELECT count(*) FROM passkeys WHERE id = ?",
+    };
+  },
+  "users.tokens.revoke": async () => {
+    const by = await user();
+    const { body } = await json<{ id: string }>(
+      api("POST", "/user/tokens", by.token, { scopes: ["metadata:read"] }),
+    );
+    return {
+      path: `/user/tokens/${body.id}`,
+      by,
+      auditAction: "token.revoke",
+      target: body.id,
+      remainingCountSql: "SELECT count(*) FROM tokens WHERE id = ? AND revoked_at IS NULL",
+    };
+  },
+  "agents.tokens.revoke": async () => {
+    const by = await user();
+    const { handle } = await agentFor(by, ["metadata:read"]);
+    const { body } = await json<{ id: string }>(
+      api("POST", `/agents/${handle}/tokens`, by.token, {}),
+    );
+    return {
+      path: `/agents/${handle}/tokens/${body.id}`,
+      by,
+      auditAction: "token.revoke",
+      target: body.id,
+      remainingCountSql: "SELECT count(*) FROM tokens WHERE id = ? AND revoked_at IS NULL",
+    };
+  },
+  "agents.disable": async () => {
+    const by = await user();
+    const { id, handle } = await agentFor(by, ["metadata:read"]);
+    return {
+      path: `/agents/${handle}`,
+      by,
+      auditAction: "agent.disable",
+      target: id,
+      remainingCountSql: "SELECT count(*) FROM principals WHERE id = ? AND disabled_at IS NULL",
+    };
+  },
+  "grants.revoke": async () => {
+    const by = await user();
+    const { grantId } = await agentFor(by, ["metadata:read"]);
+    return {
+      path: `/grants/${grantId}`,
+      by,
+      auditAction: "grant.revoke",
+      target: grantId,
+      remainingCountSql: "SELECT count(*) FROM grants WHERE id = ? AND revoked_at IS NULL",
+    };
+  },
+  "users.ssh_signing_keys.delete": async () => {
+    const by = await user();
+    const pair = await ed25519FromSeed(secureRandomBytes(32));
+    const blob = btoa(String.fromCharCode(...ed25519PublicKeyBlob(pair.publicKey)));
+    const { body } = await json<{ id: string }>(
+      api("POST", "/user/ssh_signing_keys", by.token, { title: "k", key: `ssh-ed25519 ${blob}` }),
+    );
+    return {
+      path: `/user/ssh_signing_keys/${body.id}`,
+      by,
+      auditAction: "ssh_signing_key.delete",
+      target: body.id,
+      remainingCountSql: "SELECT count(*) FROM ssh_signing_keys WHERE id = ?",
+    };
+  },
+  "admin.users.suspend": async () => {
+    const target = await user();
+    return {
+      path: `/users/${target.handle}/suspended`,
+      by: await user(true),
+      auditAction: "user.suspend",
+      target: target.principalId,
+      remainingCountSql: "SELECT count(*) FROM principals WHERE id = ? AND lifecycle = 'active'",
+    };
+  },
+};
+
+describe("revocations while the read model's maintenance is on", () => {
+  it("are the only writes let through, besides the maintenance's own", () => {
+    const allowed = registry.filter((op) => op.duringMaintenance).map((op) => op.id);
+    expect(allowed.filter((id) => !id.startsWith("admin.read_model.")).sort()).toEqual(
+      Object.keys(REVOCATIONS).sort(),
+    );
+  });
+
+  it.each(Object.entries(REVOCATIONS))(
+    "%s works without the read model",
+    async (id, revocation) => {
+      const { path, by, headers, auditAction, target, remainingCountSql } = await revocation();
+      const held = () =>
+        env.DIRECTORY.prepare(remainingCountSql).bind(target).first<number>("count(*)");
+      expect(await held()).toBe(1);
+      const ctx = createExecutionContext();
+      const response = await createApp().fetch(
+        new Request(`${ORIGIN}/api${path}`, {
+          method: registry.find((op) => op.id === id)?.method as string,
+          headers: {
+            ...(headers ?? { Authorization: `Bearer ${by.token}` }),
+            "Idempotency-Key": crypto.randomUUID(),
+          },
+        }),
+        untouchable(),
+        ctx,
+      );
+      await waitOnExecutionContext(ctx);
+      expect(response.ok, await response.text()).toBe(true);
+      expect(await held()).toBe(0);
+      const { results } = await env.DIRECTORY.prepare(
+        "SELECT actor_id FROM audit_log WHERE action = ? AND target_id = ?",
+      )
+        .bind(auditAction, target)
+        .all();
+      expect(results).toEqual([{ actor_id: by.principalId }]);
+    },
+  );
+});
+
 describe("the read model's maintenance switch", () => {
   it("refuses API writes, and still serves reads", async () => {
     const who = await user();
@@ -330,48 +483,16 @@ describe("the read model's maintenance switch", () => {
       await waitOnExecutionContext(ctx);
       return response;
     };
-    const write = await call("POST", "/user/repos", { name: uniqueId("held") });
-    expect(write.status).toBe(503);
-    expect(write.headers.get("Retry-After")).toBe("300");
-    expect(await write.json()).toMatchObject({ code: "read_model_maintenance" });
+    for (const [path, body] of [
+      ["/user/repos", { name: uniqueId("held") }],
+      ["/user/tokens", { scopes: ["metadata:read"] }],
+    ] as const) {
+      const write = await call("POST", path, body);
+      expect(write.status).toBe(503);
+      expect(write.headers.get("Retry-After")).toBe("300");
+      expect(await write.json()).toMatchObject({ code: "read_model_maintenance" });
+    }
     expect((await call("GET", "/user")).status).toBe(200);
-  });
-
-  it("lets a user remove a passkey, without using the read model", async () => {
-    const who = await user();
-    const { cookie } = await testSession(who.principalId);
-    const id = crypto.randomUUID();
-    await env.DIRECTORY.prepare(
-      `INSERT INTO passkeys (id, user_id, public_key, alg, created_at)
-       VALUES (?, ?, '{"kty":"EC"}', -7, 1)`,
-    )
-      .bind(id, who.principalId)
-      .run();
-    const ctx = createExecutionContext();
-    const removed = await createApp().fetch(
-      new Request(`${ORIGIN}/api/user/passkeys/${id}`, {
-        method: "DELETE",
-        headers: {
-          Cookie: `${SESSION_COOKIE}=${cookie}`,
-          "X-Fyrden-Session": "1",
-          Origin: ORIGIN,
-          "Idempotency-Key": crypto.randomUUID(),
-        },
-      }),
-      untouchable(),
-      ctx,
-    );
-    await waitOnExecutionContext(ctx);
-    expect(removed.status).toBe(204);
-    expect(
-      await env.DIRECTORY.prepare("SELECT 1 FROM passkeys WHERE id = ?").bind(id).first(),
-    ).toBeNull();
-    const audited = await env.DIRECTORY.prepare(
-      "SELECT actor_id FROM audit_log WHERE action = 'passkey.remove' AND target_id = ?",
-    )
-      .bind(id)
-      .all();
-    expect(audited.results).toEqual([{ actor_id: who.principalId }]);
   });
 
   it("refuses pushes, saying why where git prints it", async () => {
