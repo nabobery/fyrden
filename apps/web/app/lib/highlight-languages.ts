@@ -1,6 +1,6 @@
 /**
  * The fence labels Markdown code blocks are highlighted for: the languages
- * and aliases `@pierre/highlights` 0.6.0 knows (its plain-text aliases
+ * and aliases `@pierre/highlights` 0.7.0 knows (its plain-text aliases
  * aside, and `mermaid`, whose blocks the page draws as diagrams), copied here
  * so a page checks a label before it downloads the highlighter (a page with
  * no such block never loads it). A test checks each against the highlighter
