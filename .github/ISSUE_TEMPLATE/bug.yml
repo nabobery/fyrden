@@ -1,0 +1,28 @@
+name: Bug report
+description: Something in Fyrden does not work as it should.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        Is this a vulnerability? Do not report it here. Use
+        [private vulnerability reporting](https://github.com/nabobery/fyrden/security/advisories/new).
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What happened, and what did you expect? Remove tokens and other secrets from any logs.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Commit and plan
+      description: The Fyrden commit, and Workers Free, Workers Paid or local.
+      placeholder: 72d515b0, Workers Free

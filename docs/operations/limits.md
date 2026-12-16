@@ -358,7 +358,8 @@ that invocation, so Fyrden's long work is sliced and saves its place:
   allows an account (verified:
   [limits](https://developers.cloudflare.com/workers/platform/limits/#account-plan-limits),
   read 2026-12-11), so a Free account can run one other cron-using Worker
-  beside Fyrden.
+  beside Fyrden, and a second Fyrden deployment does not fit.
+  [Idle usage](#idle-usage) counts what the crons cost with nothing to do.
 
 Not measured yet: the CPU needed to parse the largest packs, as the first
 parsing pass of one pack runs in one invocation.
@@ -382,6 +383,67 @@ object in a pack it read recently reads nothing from R2; an index over 2 MiB
 (a pack of about 75,000 objects) is read by ranges instead. Index reads in
 flight count against the 8 MiB too: when they fill it, further index reads
 wait for them to finish.
+
+### Idle usage
+
+The crons run whether or not anything is due. These figures are for a
+deployment with no accounts, repositories or runs, and with no cost budget,
+email sending or search indexing turned on (all three are off until set).
+They are computed from the code, not measured on a deployment, except the
+rows read, which were counted on an empty local D1.
+
+| A day | Arithmetic | Total | Free allowance a day | Share |
+|---|---|---|---|---|
+| Scheduled invocations of `fyrden-api` | 3 crons × 288 (every 5 minutes) + 1 × 24 (hourly) | 888 | 100,000 Worker requests | 0.9% |
+| Durable Object requests | 288 × 4 calls to `MaintenanceDO` | 1,152 | 100,000 | 1.2% |
+| D1 rows written | 288 × 17: 5 by maintenance, 12 by the effects cron | 4,896 | 100,000 | 4.9% |
+| D1 rows read | 288 × 192, on empty tables | 55,296 | 5,000,000 | 1.1% |
+| Queue operations | None: a cron sends only for late deliveries and overdue effects | 0 | 10,000 | 0% |
+
+Allowances are Cloudflare's (verified:
+[Workers](https://developers.cloudflare.com/workers/platform/pricing/),
+[Durable Objects](https://developers.cloudflare.com/durable-objects/platform/pricing/),
+[D1](https://developers.cloudflare.com/d1/platform/pricing/) and
+[Queues](https://developers.cloudflare.com/queues/platform/pricing/) pricing,
+read 2026-12-16). They are shared by everything in the account. Each RPC call
+to a Durable Object is one request there, and the Workers page's cron example
+counts each run as a request (a Paid example; that Free counts them the same
+way is inferred).
+
+Where the work comes from, each run:
+
+- **`*/5 * * * *`.** Four `MaintenanceDO` requests, made even when nothing is
+  due. They run 46 D1 statements. The 5 rows written are one write to the read
+  model: 2 to admit it and 3 for its lease.
+- **`2-59/5 * * * *` (effects).** No Durable Object request. 20 D1 statements,
+  with 12 rows written though nothing changes: a lease (3), three writes
+  admitted (2 each) and the database's size recorded (3).
+- **`4-59/5 * * * *` (deletions).** One D1 statement, no row written. It calls
+  a Durable Object only for a user deletion that is due.
+- **`1 * * * *` (budget).** Returns at once without a budget. With one, it
+  makes 24 Durable Object requests a day.
+
+The D1 figures match local D1 (2026-12-16), where each task ran 12 times over
+an empty database. Once a day the pass over organizations' members adds 2
+statements and 2 rows written.
+
+No alarm adds to this. `MaintenanceDO` sets none, and every other object
+belongs to an account, a repository, a run or a user's deletion. An empty
+deployment has none, and creating the first administrator makes none.
+
+Not in the table:
+
+- Durable Object duration (Free allows 13,000 GB-s a day) and CPU time, not
+  measured when idle.
+- Analytics Engine data points, which each run writes.
+- Search indexing. Once on, each maintenance run writes 36 more rows and reads
+  157 more, even with nothing to index (counted on local D1, 2026-12-16):
+  288 × 53 = 15,264 rows written a day, 15% of Free's allowance.
+- Each organization, whose members are checked once a day: one Durable Object
+  request, plus the D1 work it does.
+- Alarms of objects that exist. Each wake is a Durable Object request. A
+  repository with scheduled workflows sets its alarm again for each next time;
+  the other jobs' alarms have not been traced for an idle repository.
 
 ### Background job retries
 
