@@ -77,7 +77,8 @@ export interface OperationDef<
   secretResponse?: boolean;
   /**
    * A write the read model's maintenance does not hold back: its own
-   * controller's (pausing and resuming its writers).
+   * controller's (pausing and resuming its writers), or one that revokes a
+   * credential and starts no work that writes the read model.
    */
   duringMaintenance?: boolean;
   /**

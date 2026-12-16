@@ -18,6 +18,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createApp } from "../src/app.js";
 import { runMaintenance } from "../src/cron/maintenance.js";
 import worker from "../src/index.js";
+import { SESSION_COOKIE } from "../src/oauth/session.js";
 import { EVENTS_QUEUE } from "../src/queues/events-consumer.js";
 import { ReadModelRefused, ReadModelWriter } from "../src/read-model/executor.js";
 import {
@@ -29,6 +30,7 @@ import {
 } from "../src/read-model/maintenance.js";
 import { user } from "./helpers/api.js";
 import { ORIGIN } from "./helpers/git-http.js";
+import { testSession } from "./helpers/oauth.js";
 import { leftAs, runningAgain } from "./helpers/read-model.js";
 
 const org = env.ORG_READ;
@@ -333,6 +335,43 @@ describe("the read model's maintenance switch", () => {
     expect(write.headers.get("Retry-After")).toBe("300");
     expect(await write.json()).toMatchObject({ code: "read_model_maintenance" });
     expect((await call("GET", "/user")).status).toBe(200);
+  });
+
+  it("lets a user remove a passkey, without using the read model", async () => {
+    const who = await user();
+    const { cookie } = await testSession(who.principalId);
+    const id = crypto.randomUUID();
+    await env.DIRECTORY.prepare(
+      `INSERT INTO passkeys (id, user_id, public_key, alg, created_at)
+       VALUES (?, ?, '{"kty":"EC"}', -7, 1)`,
+    )
+      .bind(id, who.principalId)
+      .run();
+    const ctx = createExecutionContext();
+    const removed = await createApp().fetch(
+      new Request(`${ORIGIN}/api/user/passkeys/${id}`, {
+        method: "DELETE",
+        headers: {
+          Cookie: `${SESSION_COOKIE}=${cookie}`,
+          "X-Fyrden-Session": "1",
+          Origin: ORIGIN,
+          "Idempotency-Key": crypto.randomUUID(),
+        },
+      }),
+      untouchable(),
+      ctx,
+    );
+    await waitOnExecutionContext(ctx);
+    expect(removed.status).toBe(204);
+    expect(
+      await env.DIRECTORY.prepare("SELECT 1 FROM passkeys WHERE id = ?").bind(id).first(),
+    ).toBeNull();
+    const audited = await env.DIRECTORY.prepare(
+      "SELECT actor_id FROM audit_log WHERE action = 'passkey.remove' AND target_id = ?",
+    )
+      .bind(id)
+      .all();
+    expect(audited.results).toEqual([{ actor_id: who.principalId }]);
   });
 
   it("refuses pushes, saying why where git prints it", async () => {

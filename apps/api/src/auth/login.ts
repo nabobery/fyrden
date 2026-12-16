@@ -34,6 +34,12 @@ export const LOGIN_POLICY = {
   maxBodyBytes: 16 * 1024,
 };
 
+/** How a session started with a token is refused once its user has a passkey. */
+export const PASSKEY_REQUIRED = {
+  code: "passkey_required",
+  detail: "Sign in with a passkey to manage existing passkeys or add another.",
+} as const;
+
 const refuse = (
   c: Ctx,
   status: 400 | 401 | 403 | 404 | 409 | 413 | 429,
@@ -189,12 +195,7 @@ authRouter.post("/logout", async (c) => {
 });
 
 function passkeyRequired(c: Ctx) {
-  return refuse(
-    c,
-    403,
-    "passkey_required",
-    "Sign in with a passkey to manage existing passkeys or add another.",
-  );
+  return refuse(c, 403, PASSKEY_REQUIRED.code, PASSKEY_REQUIRED.detail);
 }
 
 async function signedIn(c: Ctx): Promise<SessionUser | Response> {
@@ -407,40 +408,4 @@ authRouter.post("/passkeys/sign-in", async (c) => {
   if (!session) return fail();
   setSession(c, session.cookie, session.expiresAt);
   return c.json({ user: { id: stored.user_id } }, 200, NO_STORE);
-});
-
-/** `GET /auth/passkeys`: the signed-in user's passkeys. */
-authRouter.get("/passkeys", async (c) => {
-  const user = await sessionUser(c);
-  if (!user) return refuse(c, 401, "unauthenticated", "Sign in first.");
-  const { results } = await c.env.DIRECTORY.prepare(
-    "SELECT id, name, created_at, last_used_at FROM passkeys WHERE user_id = ? ORDER BY created_at",
-  )
-    .bind(user.userId)
-    .all();
-  return c.json({ passkeys: results }, 200, NO_STORE);
-});
-
-/** `DELETE /auth/passkeys/:id`: removes one of the signed-in user's passkeys. */
-authRouter.delete("/passkeys/:id", async (c) => {
-  const user = await signedIn(c);
-  if (user instanceof Response) return user;
-  if (user.sourceTokenId !== null) return passkeyRequired(c);
-  const id = c.req.param("id");
-  const now = clock();
-  // The audit row and the removal together: written only for a passkey of this user.
-  const [, removed] = await c.env.DIRECTORY.batch([
-    c.env.DIRECTORY.prepare(
-      `INSERT INTO audit_log (at, actor_id, action, target_id, details, request_id)
-       SELECT ?1, ?2, 'passkey.remove', ?3, NULL, ?4
-       WHERE EXISTS (SELECT 1 FROM passkeys WHERE id = ?3 AND user_id = ?2)`,
-    ).bind(now, user.userId, id, c.get("requestId") ?? null),
-    c.env.DIRECTORY.prepare("DELETE FROM passkeys WHERE id = ? AND user_id = ?").bind(
-      id,
-      user.userId,
-    ),
-  ]);
-  if ((removed?.meta.changes ?? 0) === 0)
-    return refuse(c, 404, "passkey_not_found", "No such passkey of yours.");
-  return c.body(null, 204, NO_STORE);
 });

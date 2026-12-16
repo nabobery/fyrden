@@ -25,6 +25,7 @@ export * from "../ops/milestones.js";
 export * from "../ops/notifications.js";
 export * from "../ops/orgs.js";
 export * from "../ops/pages.js";
+export * from "../ops/passkeys.js";
 export * from "../ops/pulls.js";
 export * from "../ops/quotas.js";
 export * from "../ops/reactions.js";

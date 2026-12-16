@@ -76,8 +76,6 @@ const MOUNTS: readonly Mount[] = [
       "POST /auth/passkeys/registration",
       "POST /auth/passkeys/sign-in-options",
       "POST /auth/passkeys/sign-in",
-      "GET /auth/passkeys",
-      "DELETE /auth/passkeys/:id",
     ],
     auth: "passkeys and the session cookie they issue",
     test: "login.test.ts",

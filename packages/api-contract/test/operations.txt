@@ -256,6 +256,8 @@ users.emails.confirm  POST /user/emails/confirm  200  emails:write  user
 users.emails.confirmation  POST /user/emails/confirmation  204  emails:write  user
 users.notification_settings.get  GET /user/notification-settings  200  emails:read  user
 users.notification_settings.put  PUT /user/notification-settings  200  emails:write  user
+users.passkeys.list  GET /user/passkeys  200  passkeys:read  user
+users.passkeys.delete  DELETE /user/passkeys/{passkey_id}  204  passkeys:write  user
 quotas.user.get  GET /user/quota  200  members:read  user
 quotas.org.get  GET /orgs/{org}/quota  200  members:read  user,agent
 admin.quotas.set  PUT /admin/accounts/{account}/quota  200  instance:admin  user

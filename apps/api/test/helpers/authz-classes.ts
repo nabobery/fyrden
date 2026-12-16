@@ -80,7 +80,7 @@ export const AUTHZ_CLASSES: readonly AuthzClass[] = [
     },
   },
   {
-    // The caller's own account: its tokens, agents, grants, keys, emails and notifications.
+    // The caller's own account: its tokens, agents, grants, keys, passkeys, emails and notifications.
     name: "own account",
     matches: (op) => resourceOf(op) === "account" && !onOrg(op) && !namesRepo(op),
     coverage: {
@@ -116,6 +116,8 @@ export const AUTHZ_CLASSES: readonly AuthzClass[] = [
         "users.notification_settings.get",
         "users.notification_settings.put",
         "users.orgs.list",
+        "users.passkeys.delete",
+        "users.passkeys.list",
         "users.ssh_signing_keys.create",
         "users.ssh_signing_keys.delete",
         "users.ssh_signing_keys.get",

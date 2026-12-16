@@ -32,6 +32,8 @@ export interface OpContext {
   requestHost: string;
   /** The origin (scheme, host and port) the request arrived on, for links back to this API. */
   requestOrigin: string;
+  /** The request's `Origin` header: the page a browser sent it from. Absent without one. */
+  originHeader?: string;
   /** When the request arrived, before anything awaited (milliseconds since the epoch). */
   receivedAt?: number;
   /**
