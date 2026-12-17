@@ -86,10 +86,6 @@ minimumReleaseAge: 1440
 # maintainer account.
 trustPolicy: no-downgrade
 trustPolicyExclude:
-  # Reviewed 2026-10-10: the CVE-2022-25883 backport, published 2023-07-10 by
-  # an npm CLI maintainer without provenance, three days after 7.5.4 shipped
-  # with it. Pulled in by @babel/core (via @react-router/dev). Exact version only.
-  - semver@6.3.1
   # Reviewed 2026-12-10: theme data (frozen JSON objects, no scripts) for the
   # web app's diff renderer. Versions before 1.1.0 were published from CI with
   # provenance; 1.1.0 on are published by hand by a listed maintainer of the
