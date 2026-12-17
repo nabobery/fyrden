@@ -188,7 +188,8 @@ jobs:
       - name: JGit (pinned jars, SHA-256 checked; the runner's default Java)
         if: matrix.jgit
         run: |
-          echo "FYRDEN_JGIT_CLASSPATH=$(tools/ci/interop/jgit/fetch-jars.sh "$HOME/.cache/fyrden-jgit")" >> "$GITHUB_ENV"
+          classpath=$(tools/ci/interop/jgit/fetch-jars.sh "$HOME/.cache/fyrden-jgit")
+          echo "FYRDEN_JGIT_CLASSPATH=$classpath" >> "$GITHUB_ENV"
           echo "FYRDEN_JGIT_REQUIRED=1" >> "$GITHUB_ENV"
           java -version
       - name: Interop matrix, every case
