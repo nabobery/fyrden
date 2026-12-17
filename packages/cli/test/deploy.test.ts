@@ -715,8 +715,9 @@ describe("fyrden deploy", () => {
     });
   });
 
-  it("stops before the API's upload when the live CI state cannot be read", async () => {
-    for (const failure of ["fail", "split", "null", "unlisted", "empty"] as const) {
+  it.each(["fail", "split", "null", "unlisted", "empty"] as const)(
+    "stops before the API's upload when the live CI state cannot be read (%s)",
+    async (failure) => {
       const fake = fakeWrangler();
       await deploy(deps(fake.runner).d);
       await deploy(deps(fake.runner).d);
@@ -729,8 +730,8 @@ describe("fyrden deploy", () => {
       // Runners off, or an explicit cutoff, need no read.
       await deploy(deps(fake.runner, { ci: { runners: "off" } }).d);
       await deploy(deps(fake.runner, { ci: { since: "2026-11-01T00:00:00Z" } }).d);
-    }
-  });
+    },
+  );
 
   it("starts CI's cutoff afresh on an existing Worker only on wrangler's answer that it has no deployment", async () => {
     const at = Date.parse("2026-11-22T09:00:00Z");
