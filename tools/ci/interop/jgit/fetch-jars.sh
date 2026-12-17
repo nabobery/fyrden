@@ -19,7 +19,8 @@ while read -r path expected; do
   case "$path" in "" | "#"*) continue ;; esac
   jar="$dir/$(basename "$path")"
   if [ ! -f "$jar" ] || [ "$(sha256 "$jar")" != "$expected" ]; then
-    curl --fail --silent --show-error --location --retry 3 \
+    curl --fail --silent --show-error --location \
+      --retry 6 --retry-max-time 90 --max-time 60 \
       -o "$jar.part" "https://repo1.maven.org/maven2/$path"
     actual="$(sha256 "$jar.part")"
     if [ "$actual" != "$expected" ]; then
