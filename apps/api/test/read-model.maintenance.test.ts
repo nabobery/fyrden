@@ -36,6 +36,7 @@ import { api, json, user, type Who } from "./helpers/api.js";
 import { ORIGIN } from "./helpers/git-http.js";
 import { testSession } from "./helpers/oauth.js";
 import { leftAs, runningAgain } from "./helpers/read-model.js";
+import { call, newOrg, registerRunner } from "./helpers/runners.js";
 
 const org = env.ORG_READ;
 const MAINTENANCE = { FYRDEN_READ_MODEL_MAINTENANCE: "on" };
@@ -409,6 +410,37 @@ const REVOCATIONS: Record<string, () => Promise<Revocation>> = {
       auditAction: "ssh_signing_key.delete",
       target: body.id,
       remainingCountSql: "SELECT count(*) FROM ssh_signing_keys WHERE id = ?",
+    };
+  },
+  "orgs.runners.delete": async () => {
+    const by = await user();
+    const { login } = await newOrg(by);
+    const { id } = await registerRunner(login, by);
+    return {
+      path: `/orgs/${login}/actions/runners/${id}`,
+      by,
+      auditAction: "ci.runner.delete",
+      target: String(id),
+      remainingCountSql:
+        "SELECT count(*) FROM ci_runners WHERE id = CAST(? AS INTEGER) AND revoked_at IS NULL",
+    };
+  },
+  "orgs.runners.registration_tokens.cancel": async () => {
+    const by = await user();
+    const { id, login } = await newOrg(by);
+    const path = `/orgs/${login}/actions/runners/registration-token`;
+    const minted = await call(`/api${path}`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${by.token}`, "Idempotency-Key": crypto.randomUUID() },
+    });
+    expect(minted.status).toBe(201);
+    return {
+      path,
+      by,
+      auditAction: "ci.runner.registration.cancel",
+      target: id,
+      remainingCountSql:
+        "SELECT count(*) FROM ci_runner_registrations WHERE account_id = ? AND consumed_at IS NULL",
     };
   },
   "admin.users.suspend": async () => {
