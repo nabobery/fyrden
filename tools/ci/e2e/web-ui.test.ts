@@ -22,6 +22,7 @@ import {
   see,
   settledFileView,
   startWebStack,
+  statusOf,
   visit,
   type WebStack,
 } from "./web-stack.js";
@@ -469,7 +470,7 @@ describe("the web UI", () => {
     await page.getByLabel("contents:read").check();
     await page.getByLabel("Repositories, as owner/name, one on each line").fill("ada/demo");
     await page.getByRole("button", { name: "Create grant" }).click();
-    await see(page.getByRole("status")).toHaveText("Grant created for 1 repository.");
+    await see(statusOf(page.getByRole("main"))).toHaveText("Grant created for 1 repository.");
 
     const before = page.viewportSize();
     const longest = "a".repeat(39);
