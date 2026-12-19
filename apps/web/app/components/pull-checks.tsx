@@ -10,11 +10,10 @@ import {
   statusTarget,
 } from "../lib/checks.js";
 import type { RequiredChecks } from "../lib/merge.js";
-import { runWords } from "../lib/runs.js";
 import { ActionPanel } from "./action-panel.js";
 import { Message } from "./message.js";
 import { RuledList, RuledRow } from "./ruled-list.js";
-import { StatusBadge, type StatusTone } from "./status-badge.js";
+import { RunState } from "./run-ui.js";
 import "./pull-checks.css";
 
 export type Read<T> =
@@ -28,18 +27,6 @@ const STATUS_WORDS: Record<string, { status: string; conclusion: string | null }
   error: { status: "completed", conclusion: "failure" },
   pending: { status: "in_progress", conclusion: null },
 };
-
-const TONE_OF_RUN = {
-  ok: "passed",
-  bad: "failed",
-  busy: "running",
-  idle: "inactive",
-} as const satisfies Record<ReturnType<typeof runWords>["tone"], StatusTone>;
-
-export function CheckState({ status, conclusion }: { status: string; conclusion: string | null }) {
-  const state = runWords(status, conclusion);
-  return <StatusBadge tone={TONE_OF_RUN[state.tone]}>{state.words}</StatusBadge>;
-}
 
 function RequiredBadge() {
   return <span className="badge">Required</span>;
@@ -58,7 +45,7 @@ export function CheckRow({
 }) {
   const target = checkTarget(owner, repo, check);
   return (
-    <RuledRow icon={<CheckState status={check.status} conclusion={check.conclusion} />}>
+    <RuledRow icon={<RunState status={check.status} conclusion={check.conclusion} />}>
       <span className="check-row">
         {target ? (
           <Link className="check-name" to={target}>
@@ -80,7 +67,7 @@ export function StatusRow({ status, required }: { status: StatusItem; required: 
   const words = STATUS_WORDS[status.state] ?? { status: "completed", conclusion: null };
   const target = statusTarget(status.target_url);
   return (
-    <RuledRow icon={<CheckState status={words.status} conclusion={words.conclusion} />}>
+    <RuledRow icon={<RunState status={words.status} conclusion={words.conclusion} />}>
       <span className="check-row">
         {target ? (
           <a className="check-name" href={target} rel="noreferrer nofollow">

@@ -10,7 +10,9 @@ export type StatusTone =
   | "inactive"
   | "passed"
   | "failed"
-  | "running";
+  | "running"
+  | "cancelled"
+  | "skipped";
 
 export function StatusBadge({ tone, children }: { tone: StatusTone; children: string }) {
   return (

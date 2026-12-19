@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { type GraphJob, jobPath, layers, type RunGraph } from "../lib/runs.js";
+import { RuledList, RuledRow } from "./ruled-list.js";
 import { duration, RunState } from "./run-ui.js";
+import "./run-graph.css";
 
 type Edge = { readonly from: string; readonly to: string; readonly d: string };
 
-const cardId = (key: string) => `job-card-${key}`;
 const groupId = (key: string) => `job-${key}`;
 
 function useEdges(box: React.RefObject<HTMLElement | null>, jobs: readonly GraphJob[]) {
@@ -66,7 +67,7 @@ function Card({
     <span>{job.name}</span>
   );
   return (
-    <li className="graph-card" data-card={job.key} id={cardId(job.key)}>
+    <li className="graph-card" data-card={job.key}>
       <span className="graph-name">{title}</span>
       <RunState
         status={only?.status ?? job.status}
@@ -81,6 +82,14 @@ function Card({
       )}
     </li>
   );
+}
+
+function passedOf(jobs: readonly GraphJob[]): string {
+  const all = jobs.flatMap((node): { status: string; conclusion: string | null }[] =>
+    node.jobs.length === 0 ? [node] : node.jobs,
+  );
+  const passed = all.filter((j) => j.status === "completed" && j.conclusion === "success").length;
+  return `${passed} of ${all.length} passed`;
 }
 
 export function JobGraph({
@@ -102,7 +111,7 @@ export function JobGraph({
   if (graph.jobs.length === 0) return null;
   return (
     <>
-      <section>
+      <div className="run-section">
         <h3>Job graph</h3>
         <section
           className="graph"
@@ -117,48 +126,63 @@ export function JobGraph({
             ))}
           </svg>
           {columns.map((column, i) => (
-            <ol key={column[0]?.key ?? i} className="graph-column" aria-label={`Stage ${i + 1}`}>
+            <ol
+              key={column[0]?.key ?? i}
+              // biome-ignore lint/a11y/noRedundantRoles: Safari drops a markerless list's semantics (verified: https://developer.mozilla.org/en-US/docs/Web/CSS/list-style#accessibility).
+              role="list"
+              className="graph-column"
+              aria-label={`Stage ${i + 1}`}
+            >
               {column.map((job) => (
                 <Card key={job.key} job={job} owner={owner} repo={repo} runId={runId} />
               ))}
             </ol>
           ))}
         </section>
-      </section>
-      <section aria-labelledby="jobs-title">
-        <h3 id="jobs-title">Jobs</h3>
-        {/* biome-ignore lint/a11y/noRedundantRoles: Safari drops a markerless list's semantics (verified: https://developer.mozilla.org/en-US/docs/Web/CSS/list-style#accessibility). */}
-        <ul role="list" className="run-jobs">
-          {graph.jobs.map((node) => (
-            <li key={node.key} id={groupId(node.key)}>
-              {node.jobs.length === 0 ? (
-                <p className="row">
-                  <RunState status={node.status} conclusion={node.conclusion} /> {node.name}
-                  {node.needs.length > 0 && (
-                    <span className="muted">, after {node.needs.join(", ")}</span>
-                  )}
-                </p>
-              ) : (
-                // biome-ignore lint/a11y/noRedundantRoles: Safari drops a markerless list's semantics (verified: https://developer.mozilla.org/en-US/docs/Web/CSS/list-style#accessibility).
-                <ul role="list">
-                  {node.jobs.map((job) => {
-                    const took = duration(job.started_at, job.completed_at);
-                    const waits = waitingWords(job.waiting_for);
-                    return (
-                      <li key={job.id} className="row">
-                        <RunState status={job.status} conclusion={job.conclusion} />
-                        <Link to={jobPath(owner, repo, runId, job.id)}>{job.name}</Link>
-                        {took !== null && <span className="muted">{took}</span>}
-                        {waits !== null && <span className="muted">{waits}</span>}
-                        {job.error !== null && <span className="error">{job.error}</span>}
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-            </li>
-          ))}
-        </ul>
+      </div>
+      <section className="run-section run-jobs" aria-labelledby="jobs-title">
+        <h3 id="jobs-title">
+          Jobs <span className="run-section-count">{passedOf(graph.jobs)}</span>
+        </h3>
+        <RuledList label="Jobs">
+          {graph.jobs.flatMap((node) =>
+            node.jobs.length === 0
+              ? [
+                  <RuledRow
+                    key={node.key}
+                    id={groupId(node.key)}
+                    icon={<RunState status={node.status} conclusion={node.conclusion} />}
+                  >
+                    <span className="run-job-name">{node.name}</span>
+                    {node.needs.length > 0 && (
+                      <span className="ruled-row-detail">after {node.needs.join(", ")}</span>
+                    )}
+                  </RuledRow>,
+                ]
+              : node.jobs.map((job, i) => {
+                  const took = duration(job.started_at, job.completed_at);
+                  const waits = waitingWords(job.waiting_for);
+                  return (
+                    <RuledRow
+                      key={job.id}
+                      id={i === 0 ? groupId(node.key) : undefined}
+                      icon={<RunState status={job.status} conclusion={job.conclusion} />}
+                      meta={took !== null && <span className="run-took">{took}</span>}
+                    >
+                      <Link className="run-job-name" to={jobPath(owner, repo, runId, job.id)}>
+                        {job.name}
+                      </Link>
+                      {waits !== null && <span className="ruled-row-detail">{waits}</span>}
+                      {job.error !== null && (
+                        <span className="ruled-row-detail">
+                          <span className="error">{job.error}</span>
+                        </span>
+                      )}
+                    </RuledRow>
+                  );
+                }),
+          )}
+        </RuledList>
       </section>
     </>
   );

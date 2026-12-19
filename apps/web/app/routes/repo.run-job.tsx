@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import { data, Link } from "react-router";
 import { LogViewer } from "../components/log-viewer.js";
+import { Message } from "../components/message.js";
 import { RepoHeader } from "../components/repo-header.js";
+import { RuledRow } from "../components/ruled-list.js";
 import { duration, RunState } from "../components/run-ui.js";
 import { apiGet } from "../lib/api.server.js";
 import {
@@ -11,12 +13,14 @@ import {
   type Run,
   runPath,
   runsApi,
+  runsPath,
   type Step,
   waitingWords,
 } from "../lib/runs.js";
 import type { Repo } from "../lib/types.js";
 import { useRunRefresh } from "../lib/use-run-refresh.js";
 import type { Route } from "./+types/repo.run-job";
+import "./runs.css";
 
 export function meta({ loaderData, params }: Route.MetaArgs): Route.MetaDescriptors {
   return [{ title: `${loaderData?.job.name ?? "Job"} · ${params.owner}/${params.repo} · Fyrden` }];
@@ -57,22 +61,31 @@ function Steps({ steps }: { steps: readonly Step[] }) {
   if (steps.length === 0)
     return <p className="muted">No steps reported yet. A runner reports them as the job runs.</p>;
   return (
-    <ol className="run-steps">
+    // biome-ignore lint/a11y/noRedundantRoles: Safari drops a markerless list's semantics (verified: https://developer.mozilla.org/en-US/docs/Web/CSS/list-style#accessibility).
+    <ol role="list" className="ruled-list run-steps" aria-label="Steps">
       {steps.map((step) => {
         const took = duration(step.started_at, step.completed_at);
         const stage = STAGE_WORDS[step.stage];
         return (
-          <li key={step.number} className="row">
-            <RunState status={step.status} conclusion={step.conclusion} />
+          <RuledRow
+            key={step.number}
+            icon={<RunState status={step.status} conclusion={step.conclusion} />}
+            meta={
+              (took !== null || step.log !== null) && (
+                <span className="run-step-meta">
+                  {step.log !== null && (
+                    <span>
+                      lines {step.log.from + 1} to {step.log.from + step.log.rows}
+                    </span>
+                  )}
+                  {took !== null && <span className="run-took">{took}</span>}
+                </span>
+              )
+            }
+          >
             <span className="run-step-name">{step.name}</span>
-            {stage !== null && <span className="badge">{stage}</span>}
-            {took !== null && <span className="muted">{took}</span>}
-            {step.log !== null && (
-              <span className="muted">
-                lines {step.log.from + 1} to {step.log.from + step.log.rows}
-              </span>
-            )}
-          </li>
+            {stage !== null && <span className="run-stage">{stage}</span>}
+          </RuledRow>
         );
       })}
     </ol>
@@ -98,31 +111,28 @@ export default function JobPage({ loaderData }: Route.ComponentProps) {
   return (
     <main>
       <RepoHeader repo={repo} active="actions" />
-      <p className="muted run-wrap">
-        <Link to={runPath(owner, name, run.id, current ? undefined : job.run_attempt)}>
-          {run.display_title}
-        </Link>
-      </p>
-      <h2 className="row">
-        <RunState status={job.status} conclusion={job.conclusion} />
-        <span className="run-title">{job.name}</span>
-      </h2>
+      <header className="run-header">
+        <p className="run-crumbs">
+          <Link to={runsPath(owner, name)}>Actions</Link> /{" "}
+          <Link to={runPath(owner, name, run.id, current ? undefined : job.run_attempt)}>
+            {run.display_title}
+          </Link>
+        </p>
+        <h2 className="run-heading">{job.name}</h2>
+        <p className="run-byline">
+          <RunState status={job.status} conclusion={job.conclusion} />
+          {took !== null && <span>took {took}</span>}
+          {waits !== null && <span>{waits}</span>}
+          {job.log_complete === false && <span>Some of its log was lost.</span>}
+        </p>
+      </header>
       {!current && (
-        <p className="panel" role="status">
+        <Message tone="warning">
           Attempt {job.run_attempt} of {run.run_attempt}.{" "}
           <Link to={runPath(owner, name, run.id)}>View the current attempt</Link>
-        </p>
+        </Message>
       )}
-      <p className="muted">
-        {took !== null && <>Took {took}. </>}
-        {waits !== null && <>{waits}. </>}
-        {job.log_complete === false && "Some of its log was lost. "}
-      </p>
-      {job.error !== null && (
-        <p className="error" role="alert">
-          {job.error}
-        </p>
-      )}
+      {job.error !== null && <Message tone="error">{job.error}</Message>}
       {stopped && (
         <p className="muted">
           This page stopped updating itself.{" "}
@@ -131,15 +141,17 @@ export default function JobPage({ loaderData }: Route.ComponentProps) {
           </Link>
         </p>
       )}
-      <section aria-labelledby="steps-title">
+      <section className="run-section" aria-labelledby="steps-title">
         <h3 id="steps-title">Steps</h3>
         <Steps steps={job.steps} />
       </section>
-      <section aria-labelledby="log-title">
-        <h3 id="log-title">Log</h3>
-        <p className="row">
-          <Link to={jobLogPath(owner, name, run.id, job.id)}>Read the log as text</Link>
-        </p>
+      <section className="run-section" aria-labelledby="log-title">
+        <div className="run-section-head">
+          <h3 id="log-title">Log</h3>
+          <Link className="run-section-link" to={jobLogPath(owner, name, run.id, job.id)}>
+            Read the log as text
+          </Link>
+        </div>
         {hydrated ? (
           <LogViewer
             key={`${run.id}:${job.id}`}

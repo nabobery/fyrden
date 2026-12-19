@@ -7,10 +7,10 @@ import { Identity, initialsOf, Principal } from "../app/components/identity.js";
 import { Listing } from "../app/components/listing.js";
 import { MergeOutcome } from "../app/components/merge-box.js";
 import { Message } from "../app/components/message.js";
-import { CheckState } from "../app/components/pull-checks.js";
 import { PullStatusBadge } from "../app/components/pull-header.js";
 import { Verdict } from "../app/components/pull-timeline.js";
 import { RepoHeader } from "../app/components/repo-header.js";
+import { RunState } from "../app/components/run-ui.js";
 import { StatusBadge } from "../app/components/status-badge.js";
 import { countOf } from "../app/lib/counts.js";
 import { issueStatus } from "../app/lib/issues.js";
@@ -68,6 +68,8 @@ describe("StatusBadge", () => {
     ["done", "Closed"],
     ["active", "Active"],
     ["inactive", "Disabled"],
+    ["cancelled", "Cancelled"],
+    ["skipped", "Skipped"],
   ] as const)("shows %s as the word %s, never colour alone", (tone, word) => {
     const html = renderToString(<StatusBadge tone={tone}>{word}</StatusBadge>);
     expect(html).toBe(`<span class="status-badge" data-tone="${tone}">${word}</span>`);
@@ -395,15 +397,21 @@ describe("CodePath", () => {
   });
 });
 
-describe("CheckState", () => {
+describe("RunState", () => {
   it.each([
     ["completed", "success", "passed", "Succeeded"],
     ["completed", "failure", "failed", "Failed"],
-    ["completed", "cancelled", "inactive", "Cancelled"],
+    ["completed", "timed_out", "failed", "Timed out"],
+    ["completed", "cancelled", "cancelled", "Cancelled"],
+    ["completed", "skipped", "skipped", "Skipped"],
+    ["completed", "neutral", "skipped", "Neutral"],
+    ["completed", "action_required", "running", "Waiting for approval"],
+    ["completed", null, "inactive", "Completed"],
     ["in_progress", null, "running", "In progress"],
     ["queued", null, "inactive", "Queued"],
+    ["pending", null, "inactive", "Waiting"],
   ] as const)("shows %s/%s as a %s badge saying %s", (status, conclusion, tone, word) => {
-    expect(renderToString(<CheckState status={status} conclusion={conclusion} />)).toBe(
+    expect(renderToString(<RunState status={status} conclusion={conclusion} />)).toBe(
       `<span class="status-badge" data-tone="${tone}">${word}</span>`,
     );
   });

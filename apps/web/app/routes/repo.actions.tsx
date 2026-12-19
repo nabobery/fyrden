@@ -1,6 +1,7 @@
 import type { MouseEvent } from "react";
 import { data, Form, Link, useLocation } from "react-router";
 import { RepoHeader } from "../components/repo-header.js";
+import { RuledList, RuledRow } from "../components/ruled-list.js";
 import { AtMs, duration, RunState, Who } from "../components/run-ui.js";
 import { apiCall, apiCallBounded, apiGet, bodyOf, type Problem } from "../lib/api.server.js";
 import {
@@ -20,6 +21,7 @@ import {
 } from "../lib/runs.js";
 import type { Repo } from "../lib/types.js";
 import type { Route } from "./+types/repo.actions";
+import "./runs.css";
 
 export function meta({ params }: Route.MetaArgs): Route.MetaDescriptors {
   return [{ title: `Actions · ${params.owner}/${params.repo} · Fyrden` }];
@@ -135,7 +137,6 @@ function Filters({
         <input
           id={`f-${name}`}
           name={name}
-          className="run-filter-input"
           defaultValue={value ?? asked.get(name) ?? ""}
           aria-invalid={problem ? true : undefined}
           aria-describedby={problem ? `f-${key}-error` : undefined}
@@ -152,7 +153,7 @@ function Filters({
       aria-label="Filter runs"
       key={`${action}${location.search}`}
     >
-      <div className="row">
+      <div className="run-filter-fields">
         <div>
           <label htmlFor="f-status">Status</label>
           <select id="f-status" name="status" defaultValue={filters.status ?? ""}>
@@ -171,7 +172,7 @@ function Filters({
         {field("created_from", "Created from", filters.createdFrom, "created", { type: "date" })}
         {field("created_to", "Created to", filters.createdTo, "created", { type: "date" })}
       </div>
-      <div className="row">
+      <div className="run-filter-actions">
         <button type="submit">Filter</button>
         <Link
           to={action}
@@ -198,31 +199,36 @@ function Filters({
 function RunRow({ run, owner, repo }: { run: RunSummary; owner: string; repo: string }) {
   const took = duration(run.run_started_at, run.completed_at);
   return (
-    <li className="run-row">
-      <div className="row">
-        <RunState status={run.status} conclusion={run.conclusion} />
-        <Link to={runPath(owner, repo, run.id)} className="run-title">
-          {run.display_title}
-        </Link>
-      </div>
-      <p className="muted run-meta">
-        {run.name}
-        {run.run_number !== null && <> #{run.run_number}</>} · {run.event} ·{" "}
+    <RuledRow
+      icon={<RunState status={run.status} conclusion={run.conclusion} />}
+      meta={took !== null && <span className="run-took">took {took}</span>}
+    >
+      <Link to={runPath(owner, repo, run.id)} className="ruled-row-title">
+        {run.display_title}
+      </Link>
+      <span className="ruled-row-detail run-detail">
+        <span>
+          {run.name}
+          {run.run_number !== null && <> #{run.run_number}</>}
+        </span>
+        <span>{run.event}</span>
         {run.pull_request ? (
           <Link to={`/${owner}/${repo}/pull/${run.pull_request.number}`}>
             pull request #{run.pull_request.number}
           </Link>
         ) : (
-          run.head_branch !== null && <code>{run.head_branch}</code>
+          run.head_branch !== null && <code className="branch">{run.head_branch}</code>
         )}
-        {run.fork && " (fork)"} ·{" "}
+        {run.fork && <span>(fork)</span>}
         <Link to={`/${owner}/${repo}/tree/${run.head_sha}`}>
           <code>{run.head_sha.slice(0, 7)}</code>
-        </Link>{" "}
-        · by <Who id={run.actor.id} /> · <AtMs ms={run.created_at} />
-        {took !== null && <> · took {took}</>}
-      </p>
-    </li>
+        </Link>
+        <span className="run-by">
+          by <Who id={run.actor.id} />
+        </span>
+        <AtMs ms={run.created_at} />
+      </span>
+    </RuledRow>
   );
 }
 
@@ -276,7 +282,7 @@ function Sidebar({
         ))}
       </ul>
       {(workflows.next_cursor !== null || workflowsCursor) && (
-        <p className="row">
+        <p className="run-workflows-pages">
           {workflowsCursor && (
             <Link
               to={withFilters(
@@ -324,7 +330,7 @@ export default function Actions({ loaderData }: Route.ComponentProps) {
           workflowsCursor={workflowsCursor}
         />
         <section aria-labelledby="runs-title">
-          <h2 id="runs-title" className="run-wrap">
+          <h2 id="runs-title" className="runs-title">
             {workflow === null ? "Runs" : <>Runs of {shown?.name ?? <code>{workflow}</code>}</>}
           </h2>
           <Filters
@@ -354,18 +360,23 @@ export default function Actions({ loaderData }: Route.ComponentProps) {
                       : "No runs yet. Workflows go in .github/workflows or .fyrden/workflows."}
               </p>
             ) : (
-              // biome-ignore lint/a11y/noRedundantRoles: Safari drops a markerless list's semantics (verified: https://developer.mozilla.org/en-US/docs/Web/CSS/list-style#accessibility).
-              <ul role="list" className="runs">
+              <RuledList label="Runs">
                 {listing.runs.map((run) => (
                   <RunRow key={run.id} run={run} owner={owner} repo={name} />
                 ))}
-              </ul>
+              </RuledList>
             ))}
           {listing.kind === "runs" && (cursor || listing.next !== null) && (
             <nav className="pager" aria-label="Run pages">
-              {cursor && <Link to={newest}>Newest runs</Link>}
+              {cursor && (
+                <Link className="button" to={newest}>
+                  Newest runs
+                </Link>
+              )}
               {listing.next !== null && (
-                <Link to={`${here}${runFiltersQuery(filters, listing.next)}`}>Older runs</Link>
+                <Link className="button" to={`${here}${runFiltersQuery(filters, listing.next)}`}>
+                  Older runs
+                </Link>
               )}
             </nav>
           )}

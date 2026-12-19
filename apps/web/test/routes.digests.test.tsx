@@ -121,7 +121,7 @@ describe("the digests list", () => {
     expect(html).toContain(escaped(`Pull request activity in ${HOSTILE}`));
     expect(html).not.toMatch(ACTIVE_TAG);
     expect(html).toContain('href="/notifications/digests/rep_1/pull/1/2"');
-    expect(html).toContain("Issue activity in ada/demo</p>");
+    expect(html).toContain('<span class="ruled-row-title">Issue activity in ada/demo</span>');
     for (const text of ["may be missing", "are left out", "starts from the beginning again"])
       expect(html).toContain(text);
     expect(html).toContain('href="/notifications/digests?since=c2"');
@@ -232,7 +232,11 @@ describe("a digest's page", () => {
       ],
       complete: false,
     });
-    expect(html).toContain("Pull request activity in ada/demo");
+    expect(html).toContain('<h1 class="inbox-title">Pull request activity in ada/demo</h1>');
+    expect(html).toContain('<p class="muted inbox-lead">2026-10-29 02:45–03:00 UTC</p>');
+    expect(html).toMatch(
+      /<ul role="list" class="ruled-list" aria-label="Threads"><li class="ruled-row"><span class="ruled-row-icon"><span class="inbox-kind" data-kind="pull" aria-hidden="true"><\/span><\/span><span class="ruled-row-main"><a [^>]*class="ruled-row-title"[^>]*href="\/ada\/demo\/pull\/7"/,
+    );
     expect(html).toContain('href="/ada/demo/pull/7"');
     expect(html).toContain(escaped(HOSTILE));
     expect(html).toContain("and others");
