@@ -215,7 +215,6 @@ describe("drawing the runs list", () => {
   const page = (listing: unknown, more: Record<string, unknown> = {}) =>
     renderPage(Actions, "/acme/web/actions", {
       repo: REPO,
-      origin: ORIGIN,
       workflow: null,
       filters: {},
       cursor: null,

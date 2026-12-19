@@ -5,6 +5,7 @@ import { apiGet } from "../lib/api.server.js";
 import { refAndPath } from "../lib/target.js";
 import { type Contents, encodePath } from "../lib/types.js";
 import type { Route } from "./+types/repo.tree";
+import "./repo.tree.css";
 
 export function meta({ params, loaderData }: Route.MetaArgs): Route.MetaDescriptors {
   return [{ title: `${loaderData?.path || "/"} · ${params.owner}/${params.repo} · Fyrden` }];
@@ -43,7 +44,7 @@ export default function Tree({ loaderData }: Route.ComponentProps) {
           @ {ref} / {path}
         </span>
       </h1>
-      <div className="row">
+      <div className="row tree-toolbar">
         <Link
           className="button"
           to={`/${owner}/${repo}/edit/${encodeURIComponent(ref)}/${encodePath(path)}?new=1`}

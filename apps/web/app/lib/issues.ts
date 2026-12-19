@@ -4,6 +4,7 @@
  */
 
 import type { getIssue, listIssues, Output } from "@fyrden/api-contract";
+import type { StatusTone } from "../components/status-badge.js";
 import { repoApiPath } from "./pulls.js";
 
 export type Issue = Output<typeof getIssue>;
@@ -49,18 +50,17 @@ export function listingOf(url: URL): {
 
 export function issueStatus(issue: Pick<Issue, "state" | "state_reason" | "pull_request">): {
   label: string;
-  className: string;
+  tone: StatusTone;
 } {
   if (issue.pull_request)
     return issue.pull_request.merged_at !== null
-      ? { label: "Merged", className: "status-merged" }
+      ? { label: "Merged", tone: "merged" }
       : issue.state === "open"
-        ? { label: "Open", className: "status-open" }
-        : { label: "Closed", className: "status-closed" };
-  if (issue.state === "open") return { label: "Open", className: "status-open" };
+        ? { label: "Open", tone: "open" }
+        : { label: "Closed", tone: "closed" };
+  if (issue.state === "open") return { label: "Open", tone: "open" };
   if (issue.state_reason === "not_planned")
-    return { label: "Closed as not planned", className: "status-closed" };
-  if (issue.state_reason === "duplicate")
-    return { label: "Closed as duplicate", className: "status-closed" };
-  return { label: "Closed", className: "status-merged" };
+    return { label: "Closed as not planned", tone: "closed" };
+  if (issue.state_reason === "duplicate") return { label: "Closed as duplicate", tone: "closed" };
+  return { label: "Closed", tone: "done" };
 }

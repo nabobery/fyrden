@@ -197,7 +197,6 @@ describe("the run page's actions", () => {
           description: null,
           default_branch: "main",
         },
-        origin: ORIGIN,
         run: run(),
         attempt: 2,
         graph: { run_id: RUN_ID, run_attempt: 2, jobs: [] },

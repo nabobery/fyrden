@@ -82,7 +82,6 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
   ]);
   return {
     repo,
-    origin: url.origin,
     run,
     attempt,
     graph,
@@ -464,7 +463,7 @@ function Artifacts({
 }
 
 export default function RunPage({ loaderData }: Route.ComponentProps) {
-  const { repo, origin, run, attempt, graph, artifacts, canAct, key, notice } = loaderData;
+  const { repo, run, attempt, graph, artifacts, canAct, key, notice } = loaderData;
   const answer = useActionData<typeof action>();
   const refusal = answer && "error" in answer ? answer.error : null;
   const owner = repo.owner;
@@ -480,7 +479,7 @@ export default function RunPage({ loaderData }: Route.ComponentProps) {
   );
   return (
     <main>
-      <RepoHeader repo={repo} origin={origin} active="actions" />
+      <RepoHeader repo={repo} active="actions" />
       <Header run={run} owner={owner} repo={name} />
       <Attempts run={run} attempt={attempt} path={path} />
       {notice && (

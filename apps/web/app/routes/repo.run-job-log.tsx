@@ -64,7 +64,7 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
       words: logRefusalWords(read.status, problem?.code, problem?.retry_at),
     };
   }
-  return { repo, origin: url.origin, runId: params.run_id, job, cursor, reading };
+  return { repo, runId: params.run_id, job, cursor, reading };
 }
 
 function Line({ row }: { row: LogRow }) {
@@ -88,13 +88,13 @@ function Line({ row }: { row: LogRow }) {
 }
 
 export default function JobLog({ loaderData }: Route.ComponentProps) {
-  const { repo, origin, runId, job, cursor, reading } = loaderData;
+  const { repo, runId, job, cursor, reading } = loaderData;
   const owner = repo.owner;
   const name = repo.name;
   const here = jobLogPath(owner, name, runId, job.id);
   return (
     <main>
-      <RepoHeader repo={repo} origin={origin} active="actions" />
+      <RepoHeader repo={repo} active="actions" />
       <p className="muted run-wrap">
         <Link to={jobPath(owner, name, runId, job.id)}>{job.name}</Link>
       </p>

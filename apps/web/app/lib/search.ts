@@ -8,6 +8,7 @@
 
 import type { Output, searchIssues, searchRepositories } from "@fyrden/api-contract";
 import { HANDLE_SHAPE, MAX_HANDLE_LENGTH } from "@fyrden/domain";
+import type { StatusTone } from "../components/status-badge.js";
 import { issuePage, issueStatus } from "./issues.js";
 import { pullPage } from "./pulls.js";
 
@@ -254,7 +255,7 @@ export interface IssueHit {
   readonly href: string;
   readonly title: string;
   readonly number: number;
-  readonly status: { readonly label: string; readonly className: string };
+  readonly status: { readonly label: string; readonly tone: StatusTone };
   readonly pull: boolean;
   readonly repository: { readonly fullName: string; readonly href: string };
   readonly labels: readonly {

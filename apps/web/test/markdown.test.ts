@@ -13,6 +13,13 @@ describe("README rendering", () => {
     expect(html).toContain('<a href="https://example.com">');
   });
 
+  it("puts each table in a plain scrolling wrapper, so a wide one stays in its column", () => {
+    const html = renderMarkdown("| a | b |\n|---|---|\n| 1 | 2 |\n\n<table>x</table>");
+    expect(html).toMatch(
+      /^<div class="table-scroll"><table>\n<thead>[\s\S]*<\/table><\/div>\n&lt;table&gt;x&lt;\/table&gt;$/,
+    );
+  });
+
   it("escapes raw HTML and drops unsafe links", () => {
     for (const source of [
       "<script>alert(1)</script>",

@@ -225,7 +225,6 @@ describe("drawing a run", () => {
   const draw = (more: Record<string, unknown> = {}) =>
     renderPage(RunPage, `/acme/web/actions/runs/${RUN_ID}`, {
       repo: REPO,
-      origin: ORIGIN,
       run: run(),
       attempt: 2,
       graph: graph(),
@@ -553,7 +552,6 @@ describe("a run's artifacts", () => {
   const draw = (artifacts: unknown, more: Record<string, unknown> = {}) =>
     renderPage(RunPage, `/acme/web/actions/runs/${RUN_ID}`, {
       repo: REPO,
-      origin: ORIGIN,
       run: run(),
       attempt: 2,
       graph: graph(),

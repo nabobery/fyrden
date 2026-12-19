@@ -1,0 +1,67 @@
+@layer components {
+  td:has(> .status-badge) {
+    vertical-align: middle;
+  }
+  .status-badge {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 0.375rem;
+    min-height: 1.5rem;
+    padding: 0 0.5625rem;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    font-size: 0.75rem;
+    font-weight: 600;
+    line-height: 1.2;
+    white-space: nowrap;
+  }
+  .status-badge::before {
+    content: "";
+    flex: none;
+    width: 0.4375rem;
+    height: 0.4375rem;
+    border-radius: 50%;
+    background: currentColor;
+  }
+  .status-badge[data-tone="open"],
+  .status-badge[data-tone="active"] {
+    color: var(--ok);
+    background: var(--ok-wash);
+  }
+  .status-badge[data-tone="draft"],
+  .status-badge[data-tone="inactive"] {
+    color: var(--muted);
+    border-color: var(--border-strong);
+  }
+  .status-badge[data-tone="draft"]::before,
+  .status-badge[data-tone="inactive"]::before {
+    background: none;
+    border: 1.5px solid currentColor;
+  }
+  .status-badge[data-tone="merged"],
+  .status-badge[data-tone="done"] {
+    color: var(--merged);
+    background: var(--merged-wash);
+  }
+  .status-badge[data-tone="merged"]::before {
+    border-radius: 1px;
+  }
+  .status-badge[data-tone="done"]::before {
+    width: 0.5rem;
+    height: 0.3125rem;
+    border-radius: 0;
+    background: none;
+    border: solid currentColor;
+    border-width: 0 0 2px 2px;
+    transform: translateY(-1px) rotate(-45deg);
+  }
+  .status-badge[data-tone="closed"] {
+    color: var(--danger);
+    background: var(--danger-wash);
+  }
+  .status-badge[data-tone="closed"]::before {
+    border-radius: 1px;
+    transform: rotate(45deg);
+  }
+}

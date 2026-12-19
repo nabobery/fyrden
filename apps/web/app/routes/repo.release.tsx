@@ -35,7 +35,6 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
   return {
     repo,
     release,
-    origin: new URL(request.url).origin,
     viewer: session.state === "signed-in" ? session.user.id : null,
   };
 }
@@ -74,14 +73,14 @@ export async function action({
 }
 
 export default function ReleasePage({ loaderData }: Route.ComponentProps) {
-  const { repo, release, origin, viewer } = loaderData;
+  const { repo, release, viewer } = loaderData;
   const result = useActionData<typeof action>();
   const busy = useNavigation().state !== "idle";
   const manage = viewer !== null && repo.permissions?.push === true;
   const notice = tagNotice(release);
   return (
     <main>
-      <RepoHeader repo={repo} origin={origin} active="releases" />
+      <RepoHeader repo={repo} active="releases" />
       <h2>
         {release.name || release.tag_name} <span className="badge">{releaseKind(release)}</span>
       </h2>

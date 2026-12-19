@@ -30,7 +30,6 @@ function label(id: number, overrides: Record<string, unknown> = {}) {
 const pageData = (overrides: Record<string, unknown> = {}) => ({
   repo: { ...repo, permissions: ALL },
   at: { owner: "ada", repo: "demo" },
-  origin: ORIGIN,
   labels: [label(1)],
   pages: { next: null, first: null },
   viewer: VIEWER,

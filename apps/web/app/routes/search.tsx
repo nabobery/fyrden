@@ -1,5 +1,6 @@
 import { data, Form, Link, redirect } from "react-router";
 import { LabelChip } from "../components/label-chip.js";
+import { StatusBadge } from "../components/status-badge.js";
 import { apiCallBounded, signInUrl } from "../lib/api.server.js";
 import { problemCode, problemDetail, when } from "../lib/pulls.js";
 import {
@@ -253,7 +254,7 @@ function IssueList({ hits }: { hits: IssueHit[] }) {
     <ul className="pull-list" aria-label="Results">
       {hits.map((hit) => (
         <li key={hit.key}>
-          <span className={`badge ${hit.status.className}`}>{hit.status.label}</span>{" "}
+          <StatusBadge tone={hit.status.tone}>{hit.status.label}</StatusBadge>{" "}
           <Link className="pull-title" to={hit.href}>
             {hit.title}
           </Link>{" "}

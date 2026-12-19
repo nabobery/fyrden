@@ -68,7 +68,7 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
           ? "watching"
           : "participating";
   if (!viewer) throw redirect(signInUrl(request));
-  return { repo, level, origin: new URL(request.url).origin, viewer: viewer.id };
+  return { repo, level, viewer: viewer.id };
 }
 
 export async function action({ request, context, params }: Route.ActionArgs) {
@@ -95,10 +95,10 @@ export async function action({ request, context, params }: Route.ActionArgs) {
 export default function Watching({ loaderData }: Route.ComponentProps) {
   const result = useActionData<typeof action>();
   const busy = useNavigation().state !== "idle";
-  const { repo, level, origin, viewer } = loaderData;
+  const { repo, level, viewer } = loaderData;
   return (
     <main>
-      <RepoHeader repo={repo} origin={origin} active="watching" />
+      <RepoHeader repo={repo} active="watching" />
       <h2>Notifications</h2>
       {result && "done" in result && <p role="status">{result.done}</p>}
       {result && "error" in result && (

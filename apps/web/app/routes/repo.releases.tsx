@@ -56,7 +56,6 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
     retained,
     // Whose page it is: the purge it offers is sent only by that viewer.
     viewer: session?.state === "signed-in" ? session.user.id : null,
-    origin: url.origin,
     releases: listed.releases,
     pages: pageLinks(url, "cursor", listed.next_cursor),
   };
@@ -86,13 +85,13 @@ export async function action({ request, context, params }: Route.ActionArgs) {
 }
 
 export default function Releases({ loaderData }: Route.ComponentProps) {
-  const { repo, retained, viewer, origin, releases, pages } = loaderData;
+  const { repo, retained, viewer, releases, pages } = loaderData;
   const answer = useActionData<typeof action>();
   const busy = useNavigation().state !== "idle";
   const base = `/${repo.owner}/${repo.name}`;
   return (
     <main>
-      <RepoHeader repo={repo} origin={origin} active="releases" />
+      <RepoHeader repo={repo} active="releases" />
       {repo.permissions?.push === true && (
         <p className="row">
           <Link className="button" to={`${base}/releases/new`}>

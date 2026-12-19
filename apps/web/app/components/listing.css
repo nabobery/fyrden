@@ -1,0 +1,16 @@
+@layer components {
+  .entry-name {
+    font-family: var(--font-mono);
+    font-size: 0.8125rem;
+  }
+  a.entry-name {
+    color: var(--fg);
+    font-weight: 500;
+    text-decoration: none;
+  }
+  a.entry-name:hover {
+    color: var(--accent);
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+  }
+}

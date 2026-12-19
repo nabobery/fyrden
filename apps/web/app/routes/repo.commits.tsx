@@ -38,7 +38,7 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
   const firstPage = `/${params.owner}/${params.repo}/commits${
     ref !== null ? `/${encodeURIComponent(ref)}${path !== null ? `/${encodePath(path)}` : ""}` : ""
   }`;
-  const shared = { repo, origin: url.origin, owner: params.owner, ref, path, firstPage };
+  const shared = { repo, owner: params.owner, ref, path, firstPage };
   const refused = (result.body as unknown as Problem | null)?.code;
   const none = (history: HistoryState) => ({ ...shared, history, commits: [], next: null });
   // An empty repository has no history; a page that can't be read says so and leads back.
@@ -85,11 +85,11 @@ function NoRows({ history, firstPage }: { history: HistoryState; firstPage: stri
 }
 
 export default function Commits({ loaderData }: Route.ComponentProps) {
-  const { repo, origin, commits, next, history, ref, path, firstPage } = loaderData;
+  const { repo, commits, next, history, ref, path, firstPage } = loaderData;
   const base = `/${repo.owner}/${repo.name}`;
   return (
     <main>
-      <RepoHeader repo={repo} origin={origin} active="commits" />
+      <RepoHeader repo={repo} active="commits" />
       {ref !== null && (
         <h2>
           {path !== null ? (

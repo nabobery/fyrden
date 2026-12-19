@@ -85,7 +85,6 @@ describe("the releases list", () => {
 
   const page = (overrides: Record<string, unknown> = {}) => ({
     repo: { ...repo, permissions: ALL },
-    origin: ORIGIN,
     releases: [release()],
     pages: { next: null, first: null },
     ...overrides,
@@ -150,7 +149,6 @@ describe("a release's page", () => {
   const data = (overrides: Record<string, unknown> = {}) => ({
     repo: { ...repo, permissions: ALL },
     release: release(),
-    origin: ORIGIN,
     viewer: VIEWER,
     ...overrides,
   });
@@ -298,7 +296,6 @@ describe("the release forms", () => {
       repo: { ...repo, permissions: ALL },
       at: { owner: "ada", repo: "demo" },
       release: r,
-      origin: ORIGIN,
       viewer: VIEWER,
     });
     const published = renderPage(EditRelease, "/ada/demo/releases/edit/v1/rc", data(release()));

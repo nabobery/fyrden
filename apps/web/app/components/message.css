@@ -1,0 +1,51 @@
+@layer components {
+  .message {
+    position: relative;
+    margin: 1rem 0;
+    padding: 0.625rem 0.875rem 0.625rem 2.25rem;
+    border: 1px solid var(--border);
+    border-left-width: 3px;
+    border-radius: 6px;
+    background: var(--ok-wash);
+    border-left-color: var(--ok);
+    color: var(--fg);
+    overflow-wrap: break-word;
+  }
+  .message::before {
+    content: "";
+    position: absolute;
+    top: 0.9375rem;
+    left: 0.875rem;
+    width: 0.625rem;
+    height: 0.625rem;
+    border-radius: 50%;
+    background: var(--ok);
+  }
+  .message[data-tone="warning"] {
+    background: var(--pending-wash);
+    border-left-color: var(--pending);
+  }
+  .message[data-tone="warning"]::before {
+    border-radius: 0;
+    background: var(--pending);
+    clip-path: polygon(50% 0, 100% 100%, 0 100%);
+  }
+  .message[data-tone="error"] {
+    background: var(--danger-wash);
+    border-left-color: var(--danger);
+  }
+  .message[data-tone="error"]::before {
+    border-radius: 1px;
+    background: var(--danger);
+    transform: rotate(45deg);
+  }
+  .message > :first-child {
+    margin-top: 0;
+  }
+  .message > :last-child {
+    margin-bottom: 0;
+  }
+  .message h2 {
+    font-size: 1rem;
+  }
+}
