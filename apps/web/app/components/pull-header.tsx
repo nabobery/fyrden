@@ -1,6 +1,9 @@
+import type { ReactNode } from "react";
 import { Link } from "react-router";
-import { type PullRequest, pullPage, statusOf, when, who } from "../lib/pulls.js";
+import { type PullRequest, pullPage, statusOf, when } from "../lib/pulls.js";
+import { Principal } from "./identity.js";
 import { StatusBadge } from "./status-badge.js";
+import "./pull-header.css";
 
 const STATUS_LABEL = { open: "Open", draft: "Draft", closed: "Closed", merged: "Merged" } as const;
 
@@ -23,6 +26,37 @@ export function BranchName({ name, fork }: { name: string; fork?: boolean }) {
   );
 }
 
+export function SubjectHeading({
+  owner,
+  repo,
+  list,
+  title,
+  number,
+  children,
+}: {
+  owner: string;
+  repo: string;
+  list: { path: "pulls" | "issues"; name: string };
+  title: string;
+  number: number;
+  children: ReactNode;
+}) {
+  return (
+    <div className="subject-header">
+      <p className="subject-crumbs">
+        <Link to={`/${owner}/${repo}`}>
+          {owner}/{repo}
+        </Link>{" "}
+        / <Link to={`/${owner}/${repo}/${list.path}`}>{list.name}</Link>
+      </p>
+      <h1 className="subject-title">
+        {title} <span className="subject-number">#{number}</span>
+      </h1>
+      <div className="subject-meta">{children}</div>
+    </div>
+  );
+}
+
 /**
  * A pull request's title, number, state and branches, and its pages:
  * the conversation, the files it changes, its requested reviewers, its
@@ -33,37 +67,36 @@ export function PullHeader({
   repo,
   pull,
   viewer,
+  viewerHandle = null,
   active,
 }: {
   owner: string;
   repo: string;
   pull: PullRequest;
   viewer: string | null;
+  viewerHandle?: string | null | undefined;
   active: "conversation" | "files" | "checks" | "conflicts" | "reviewers" | "code-owners";
 }) {
   const page = pullPage(owner, repo, pull.number);
   return (
     <>
-      <p>
-        <Link to={`/${owner}/${repo}`}>
-          {owner}/{repo}
-        </Link>{" "}
-        / <Link to={`/${owner}/${repo}/pulls`}>Pull requests</Link>
-      </p>
-      <h1>
-        <span className="pull-title">{pull.title}</span>{" "}
-        <span className="muted">#{pull.number}</span>
-      </h1>
-      <p className="row">
+      <SubjectHeading
+        owner={owner}
+        repo={repo}
+        list={{ path: "pulls", name: "Pull requests" }}
+        title={pull.title}
+        number={pull.number}
+      >
         <PullStatusBadge pull={pull} />
+        <Principal id={pull.user.id} viewer={viewer} viewerHandle={viewerHandle} />
         <span>
-          {who(pull.user.id, viewer)} {pull.user.id === viewer ? "want" : "wants"} to merge{" "}
+          {pull.user.id === viewer ? "want" : "wants"} to merge{" "}
           <BranchName name={pull.head.ref} fork={pull.head_repo_id !== null} /> into{" "}
           <BranchName name={pull.base.ref} />
         </span>
         <span className="muted">opened {when(pull.created_at)}</span>
         {pull.head_ref_deleted && <span className="badge">head branch deleted</span>}
-      </p>
+      </SubjectHeading>
       <nav aria-label="Pull request" className="tab-strip">
         <Link to={page} aria-current={active === "conversation" ? "page" : undefined}>
           Conversation

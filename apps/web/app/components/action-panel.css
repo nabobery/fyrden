@@ -1,0 +1,45 @@
+@layer components {
+  .action-panel {
+    margin: 1.5rem 0;
+    border: 1px solid var(--border-strong);
+    border-radius: 8px;
+    background: var(--raised);
+  }
+  .action-panel-title {
+    margin: 0;
+    padding: 0.625rem 1rem;
+    border-bottom: 1px solid var(--border);
+    font-size: 0.9375rem;
+    font-weight: 600;
+  }
+  .action-panel-body {
+    padding: 0.75rem 1rem 1rem;
+    overflow-wrap: break-word;
+  }
+  .action-panel-body > :first-child {
+    margin-top: 0;
+  }
+  .action-panel-body > :last-child {
+    margin-bottom: 0;
+  }
+  .action-panel fieldset {
+    margin: 0.5rem 0;
+  }
+  .action-panel fieldset > p {
+    display: inline-block;
+    margin: 0.25rem 1.25rem 0.25rem 0;
+  }
+  .action-panel fieldset > p.muted {
+    display: block;
+  }
+  .action-panel .message {
+    margin: 0.5rem 0;
+  }
+  .action-panel-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 0.75rem;
+    margin: 0.75rem 0 0;
+  }
+}

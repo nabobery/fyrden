@@ -55,7 +55,7 @@ export type FileEntry = Omit<PullFile, "patch"> & { hasPatch: boolean };
 
 export async function loader({ request, context, params }: Route.LoaderArgs) {
   const url = new URL(request.url);
-  const { pull, viewer, viewerKnown } = await loadPull(context, request, params);
+  const { pull, viewer, viewerHandle, viewerKnown } = await loadPull(context, request, params);
   const api = pullApiOf(params);
   const cursor = url.searchParams.get("cursor");
   const query = new URLSearchParams({ per_page: String(FILES_PER_PAGE) });
@@ -74,6 +74,7 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
     repo: params.repo,
     pull,
     viewer,
+    viewerHandle,
     viewerKnown,
     cursor,
     files: page.files.map(
@@ -442,7 +443,14 @@ export default function PullFiles({ loaderData }: Route.ComponentProps) {
   };
   return (
     <main className="wide">
-      <PullHeader owner={owner} repo={repo} pull={pull} viewer={viewer} active="files" />
+      <PullHeader
+        owner={owner}
+        repo={repo}
+        pull={pull}
+        viewer={viewer}
+        viewerHandle={loaderData.viewerHandle}
+        active="files"
+      />
       <div className="row">
         <span>
           Comparing <code>{mergeBaseSha.slice(0, 7)}</code> (merge base) with{" "}

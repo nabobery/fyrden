@@ -160,6 +160,16 @@ describe("the issue page's sidebar", () => {
     expect(locked).toContain('value="unlock"');
   });
 
+  it("puts no form in a paragraph, which the HTML parser would close before it", () => {
+    const html = renderPage(IssuePage, "/ada/demo/issues/7", pageData({ permissions: TRIAGE }));
+    const sidebar = html.slice(html.indexOf("<aside"), html.indexOf("</aside>"));
+    expect(sidebar).toContain('value="milestone-clear"');
+    expect(sidebar).not.toMatch(/<p\b[^>]*>(?:(?!<\/p>)[\s\S])*<form\b/);
+    expect(sidebar).toMatch(
+      /<div class="sidebar-milestone">(?:(?!<\/div>)[\s\S])*value="milestone-clear"/,
+    );
+  });
+
   it("sends each change, and goes to the list once the issue is deleted", async () => {
     const { context, calls } = api({
       [`DELETE ${API}/labels/bug`]: () => json({ labels: [] }),

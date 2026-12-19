@@ -1,5 +1,7 @@
 import { type ReactNode, useEffect, useRef } from "react";
 import { Form, Link, redirect, useNavigation } from "react-router";
+import { ActionPanel } from "../components/action-panel.js";
+import { Principal } from "../components/identity.js";
 import {
   DraftDetails,
   type DraftEditors,
@@ -13,6 +15,8 @@ import {
 import { Markdown } from "../components/markdown.js";
 import { Message } from "../components/message.js";
 import { Pager } from "../components/pager.js";
+import { SubjectHeading } from "../components/pull-header.js";
+import { Author, Stamp, Thread, ThreadEntry } from "../components/pull-timeline.js";
 import { Reactions } from "../components/reactions.js";
 import { StatusBadge } from "../components/status-badge.js";
 import { SubjectSidebar } from "../components/subject-sidebar.js";
@@ -54,6 +58,7 @@ import { pageUrl } from "../lib/target.js";
 import type { Repo } from "../lib/types.js";
 import { LiveNote, useLiveHints } from "../lib/use-live.js";
 import type { Route } from "./+types/repo.issue";
+import "./subject.css";
 
 export function meta({ params, loaderData }: Route.MetaArgs): Route.MetaDescriptors {
   const title = loaderData?.issue.title ?? `#${params.number}`;
@@ -125,6 +130,7 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
     permissions: repo.permissions ?? null,
     repoId: repo.id,
     viewer: session.state === "signed-in" ? session.user.id : null,
+    viewerHandle: session.state === "signed-in" ? session.user.handle : null,
     // A session check that failed says nothing of who is viewing: the page keeps the last known.
     viewerKnown: session.state !== "unknown",
   };
@@ -441,9 +447,11 @@ export default function IssuePage({ loaderData }: Route.ComponentProps) {
   const busy = navigation.state !== "idle";
   const { owner, repo, issue, comments, pages, permissions, linked, repoId } = loaderData;
   // A failed session check keeps the viewer last known (its drafts with it); a confirmed one is taken.
-  const known = useRef(loaderData.viewer);
-  if (loaderData.viewerKnown) known.current = loaderData.viewer;
-  const viewer = known.current;
+  const known = useRef({ id: loaderData.viewer, handle: loaderData.viewerHandle });
+  if (loaderData.viewerKnown)
+    known.current = { id: loaderData.viewer, handle: loaderData.viewerHandle };
+  const { id: viewer, handle: viewerHandle } = known.current;
+  const names = { viewer, viewerHandle };
   // Read again when this repository's issues change (unsent text is kept across it).
   const live = useLiveHints((s) => s.repo === repoId && s.kind === "issue");
   const isAuthor = viewer !== null && issue.user.id === viewer;
@@ -486,20 +494,17 @@ export default function IssuePage({ loaderData }: Route.ComponentProps) {
   return (
     // Keyed by what it edits and who: another issue's or viewer's page starts with empty forms.
     <main key={`${owner}/${repo}#${issue.number}:${viewer ?? "anonymous"}`}>
-      <p>
-        <Link to={`/${owner}/${repo}`}>
-          {owner}/{repo}
-        </Link>{" "}
-        / <Link to={`/${owner}/${repo}/issues`}>Issues</Link>
-      </p>
-      <h1>
-        <span className="pull-title">{issue.title}</span>{" "}
-        <span className="muted">#{issue.number}</span>
-      </h1>
-      <p className="row">
+      <SubjectHeading
+        owner={owner}
+        repo={repo}
+        list={{ path: "issues", name: "Issues" }}
+        title={issue.title}
+        number={issue.number}
+      >
         <StatusBadge tone={status.tone}>{status.label}</StatusBadge>
+        <Principal id={issue.user.id} viewer={viewer} viewerHandle={viewerHandle} />
         <span>
-          {who(issue.user.id, viewer)} opened it {when(issue.created_at)}
+          opened it {when(issue.created_at)}
           {issue.locked && " · locked"}
         </span>
         {issue.duplicate_of !== null && (
@@ -508,22 +513,7 @@ export default function IssuePage({ loaderData }: Route.ComponentProps) {
             <Link to={issuePage(owner, repo, issue.duplicate_of)}>#{issue.duplicate_of}</Link>
           </span>
         )}
-      </p>
-      <SubjectSidebar
-        owner={owner}
-        repo={repo}
-        number={issue.number}
-        kind="issue"
-        labels={issue.labels}
-        assignees={issue.assignees}
-        milestone={issue.milestone}
-        locked={issue.locked}
-        lockReason={issue.active_lock_reason}
-        roles={{ triage, push, admin: permissions?.admin === true }}
-        viewer={viewer}
-        busy={busy}
-        hidden={viewerField}
-      />
+      </SubjectHeading>
       {!loaderData.viewerKnown && (
         <Message tone="warning">
           Your session could not be checked just now; your drafts are kept.
@@ -531,200 +521,237 @@ export default function IssuePage({ loaderData }: Route.ComponentProps) {
       )}
       <LiveNote status={live} />
 
-      <section className="panel" aria-labelledby="issue-description">
-        <h2 id="issue-description" className="visually-hidden">
-          Description
-        </h2>
-        {issue.body ? <Markdown source={issue.body} /> : <p className="muted">No description.</p>}
-        <Reactions
-          rollup={issue.reactions}
-          target="issue"
-          canReact={mayTalk}
+      <div className="subject-layout">
+        <div className="subject-main">
+          <section className="subject-description" aria-labelledby="issue-description">
+            <h2 id="issue-description" className="visually-hidden">
+              Description
+            </h2>
+            <header className="thread-byline">
+              <Author id={issue.user.id} agents={issue.performed_via_agents} {...names} />
+              <span>
+                opened <Stamp at={issue.created_at} />
+              </span>
+            </header>
+            {issue.body ? (
+              <Markdown source={issue.body} />
+            ) : (
+              <p className="muted">No description.</p>
+            )}
+            <Reactions
+              rollup={issue.reactions}
+              target="issue"
+              canReact={mayTalk}
+              busy={busy}
+              hidden={viewerField}
+            />
+            {mayEdit && (
+              <IssueEditor
+                issue={issue}
+                own={own}
+                busy={busy}
+                viewerField={viewerField}
+                drafts={drafts}
+              />
+            )}
+          </section>
+
+          <section className="subject-conversation" aria-labelledby="conversation">
+            <h2 id="conversation">Conversation</h2>
+            {linked?.missing && (
+              <Message tone="warning">
+                The comment linked to is not on this issue now (deleted, or another's): the
+                conversation is shown from where it was.
+              </Message>
+            )}
+            {comments.length === 0 ? (
+              <p className="muted">{pages.first ? "No more comments." : "No comments yet."}</p>
+            ) : (
+              <Thread label="Comments">
+                {comments.map((comment) => {
+                  const mine = viewer !== null && comment.user.id === viewer;
+                  return (
+                    <ThreadEntry
+                      key={comment.id}
+                      anchor={`comment-${comment.id}`}
+                      label={`Comment by ${who(comment.user.id, viewer)}`}
+                      linked={linked?.id === comment.id}
+                      byline={
+                        <>
+                          <Author
+                            id={comment.user.id}
+                            agents={comment.performed_via_agents}
+                            {...names}
+                          />
+                          <span>
+                            commented{" "}
+                            <Link to={`?comment=${comment.id}#comment-${comment.id}`}>
+                              <Stamp at={comment.created_at} />
+                            </Link>
+                            {comment.updated_at > comment.created_at && " (edited)"}
+                          </span>
+                        </>
+                      }
+                    >
+                      <Markdown source={comment.body} />
+                      <Reactions
+                        rollup={comment.reactions}
+                        target={comment.id}
+                        canReact={mayTalk}
+                        busy={busy}
+                        hidden={viewerField}
+                      />
+                      {mayTalk && (mine || push) && (
+                        <DraftDetails
+                          held={mine && drafts.get(`comment-${comment.id}`) !== undefined}
+                          summary="Edit or delete"
+                        >
+                          {mine && (
+                            <CommentEditor
+                              comment={comment}
+                              own={own}
+                              busy={busy}
+                              viewerField={viewerField}
+                              drafts={drafts}
+                            />
+                          )}
+                          <Form method="post">
+                            <input type="hidden" name="intent" value="delete-comment" />
+                            <input type="hidden" name="comment_id" value={comment.id} />
+                            {viewerField}
+                            <button type="submit" disabled={busy}>
+                              Delete comment
+                            </button>
+                          </Form>
+                        </DraftDetails>
+                      )}
+                    </ThreadEntry>
+                  );
+                })}
+              </Thread>
+            )}
+            <Pager links={pages} label="Comment" />
+          </section>
+
+          {mayClose && (
+            <ActionPanel titleId="issue-state" title="State">
+              {issue.state === "open" ? (
+                <Form method="post">
+                  <input type="hidden" name="intent" value="close" />
+                  {viewerField}
+                  <fieldset>
+                    <legend>Close as</legend>
+                    {(
+                      [
+                        ["completed", "Completed"],
+                        ["not_planned", "Not planned"],
+                        // Marking a duplicate takes triage, the author's own issue included.
+                        ...(triage ? ([["duplicate", "Duplicate of"]] as const) : []),
+                      ] as const
+                    ).map(([value, label]) => (
+                      <p key={value}>
+                        <input
+                          type="radio"
+                          id={`close-${value}`}
+                          name="state_reason"
+                          value={value}
+                          defaultChecked={value === "completed"}
+                        />{" "}
+                        <label htmlFor={`close-${value}`} className="inline">
+                          {label}
+                        </label>
+                      </p>
+                    ))}
+                    {triage && (
+                      <>
+                        <label htmlFor="duplicate-of">
+                          Duplicate of (a number, for a duplicate)
+                        </label>
+                        <input id="duplicate-of" name="duplicate_of" inputMode="numeric" size={8} />
+                      </>
+                    )}
+                  </fieldset>
+                  <p className="action-panel-actions">
+                    <button type="submit" disabled={busy}>
+                      Close issue
+                    </button>
+                  </p>
+                </Form>
+              ) : (
+                <Form method="post" className="action-panel-actions">
+                  <input type="hidden" name="intent" value="reopen" />
+                  {viewerField}
+                  <button type="submit" disabled={busy}>
+                    Reopen issue
+                  </button>
+                </Form>
+              )}
+            </ActionPanel>
+          )}
+
+          {mayTalk ? (
+            <ActionPanel titleId="add-comment" title="Add a comment">
+              <Form
+                method="post"
+                ref={commentForm}
+                onInput={(event) => {
+                  commentWritten.current = true;
+                  drafts.write("comment", {
+                    fields: { comment: fieldsOf(event, ["body"]).body ?? "" },
+                  });
+                }}
+                onSubmit={() => {
+                  commentWritten.current = false;
+                  drafts.sent("comment");
+                }}
+              >
+                <input type="hidden" name="intent" value="comment" />
+                {viewerField}
+                <label htmlFor="comment-body">Comment (Markdown)</label>
+                <textarea
+                  id="comment-body"
+                  name="body"
+                  className="short"
+                  required
+                  defaultValue={drafts.get("comment")?.fields.comment ?? ""}
+                />
+                <p className="action-panel-actions">
+                  <button type="submit" className="primary" disabled={busy}>
+                    Comment
+                  </button>
+                </p>
+              </Form>
+            </ActionPanel>
+          ) : (
+            issue.locked && <p className="muted">This conversation is locked.</p>
+          )}
+
+          <UnsentText
+            unsent={unsent}
+            drafts={drafts}
+            why="another page of comments, or the conversation was locked"
+            label={unsentLabel}
+          />
+          {own?.error && <Message tone="error">{own.error}</Message>}
+          {own?.ok && <Message tone="success">{DONE[own.ok] ?? "Done."}</Message>}
+        </div>
+        <SubjectSidebar
+          owner={owner}
+          repo={repo}
+          number={issue.number}
+          kind="issue"
+          labels={issue.labels}
+          assignees={issue.assignees}
+          milestone={issue.milestone}
+          locked={issue.locked}
+          lockReason={issue.active_lock_reason}
+          roles={{ triage, push, admin: permissions?.admin === true }}
+          viewer={viewer}
+          viewerHandle={viewerHandle}
           busy={busy}
           hidden={viewerField}
         />
-        {mayEdit && (
-          <IssueEditor
-            issue={issue}
-            own={own}
-            busy={busy}
-            viewerField={viewerField}
-            drafts={drafts}
-          />
-        )}
-      </section>
-
-      <section aria-labelledby="conversation">
-        <h2 id="conversation">Conversation</h2>
-        {linked?.missing && (
-          <Message tone="warning">
-            The comment linked to is not on this issue now (deleted, or another's): the conversation
-            is shown from where it was.
-          </Message>
-        )}
-        {comments.length === 0 ? (
-          <p className="muted">{pages.first ? "No more comments." : "No comments yet."}</p>
-        ) : (
-          <ol className="timeline" aria-label="Comments">
-            {comments.map((comment) => {
-              const mine = viewer !== null && comment.user.id === viewer;
-              return (
-                <li key={comment.id} id={`comment-${comment.id}`}>
-                  <article
-                    className={linked?.id === comment.id ? "panel linked" : "panel"}
-                    aria-label={`Comment by ${who(comment.user.id, viewer)}`}
-                  >
-                    <header className="muted">
-                      <strong>{who(comment.user.id, viewer)}</strong> commented{" "}
-                      <Link to={`?comment=${comment.id}#comment-${comment.id}`}>
-                        <time dateTime={new Date(comment.created_at).toISOString()}>
-                          {when(comment.created_at)}
-                        </time>
-                      </Link>
-                      {comment.updated_at > comment.created_at && " (edited)"}
-                    </header>
-                    <Markdown source={comment.body} />
-                    <Reactions
-                      rollup={comment.reactions}
-                      target={comment.id}
-                      canReact={mayTalk}
-                      busy={busy}
-                      hidden={viewerField}
-                    />
-                    {mayTalk && (mine || push) && (
-                      <DraftDetails
-                        held={mine && drafts.get(`comment-${comment.id}`) !== undefined}
-                        summary="Edit or delete"
-                      >
-                        {mine && (
-                          <CommentEditor
-                            comment={comment}
-                            own={own}
-                            busy={busy}
-                            viewerField={viewerField}
-                            drafts={drafts}
-                          />
-                        )}
-                        <Form method="post">
-                          <input type="hidden" name="intent" value="delete-comment" />
-                          <input type="hidden" name="comment_id" value={comment.id} />
-                          {viewerField}
-                          <button type="submit" disabled={busy}>
-                            Delete comment
-                          </button>
-                        </Form>
-                      </DraftDetails>
-                    )}
-                  </article>
-                </li>
-              );
-            })}
-          </ol>
-        )}
-        <Pager links={pages} label="Comment" />
-      </section>
-
-      {mayClose && (
-        <section className="panel" aria-labelledby="issue-state">
-          <h2 id="issue-state">State</h2>
-          {issue.state === "open" ? (
-            <Form method="post">
-              <input type="hidden" name="intent" value="close" />
-              {viewerField}
-              <fieldset>
-                <legend>Close as</legend>
-                {(
-                  [
-                    ["completed", "Completed"],
-                    ["not_planned", "Not planned"],
-                    // Marking a duplicate takes triage, the author's own issue included.
-                    ...(triage ? ([["duplicate", "Duplicate of"]] as const) : []),
-                  ] as const
-                ).map(([value, label]) => (
-                  <p key={value}>
-                    <input
-                      type="radio"
-                      id={`close-${value}`}
-                      name="state_reason"
-                      value={value}
-                      defaultChecked={value === "completed"}
-                    />{" "}
-                    <label htmlFor={`close-${value}`} className="inline">
-                      {label}
-                    </label>
-                  </p>
-                ))}
-                {triage && (
-                  <>
-                    <label htmlFor="duplicate-of">Duplicate of (a number, for a duplicate)</label>
-                    <input id="duplicate-of" name="duplicate_of" inputMode="numeric" size={8} />
-                  </>
-                )}
-              </fieldset>
-              <p>
-                <button type="submit" disabled={busy}>
-                  Close issue
-                </button>
-              </p>
-            </Form>
-          ) : (
-            <Form method="post">
-              <input type="hidden" name="intent" value="reopen" />
-              {viewerField}
-              <button type="submit" disabled={busy}>
-                Reopen issue
-              </button>
-            </Form>
-          )}
-        </section>
-      )}
-
-      {mayTalk ? (
-        <section className="panel" aria-labelledby="add-comment">
-          <h2 id="add-comment">Add a comment</h2>
-          <Form
-            method="post"
-            ref={commentForm}
-            onInput={(event) => {
-              commentWritten.current = true;
-              drafts.write("comment", {
-                fields: { comment: fieldsOf(event, ["body"]).body ?? "" },
-              });
-            }}
-            onSubmit={() => {
-              commentWritten.current = false;
-              drafts.sent("comment");
-            }}
-          >
-            <input type="hidden" name="intent" value="comment" />
-            {viewerField}
-            <label htmlFor="comment-body">Comment (Markdown)</label>
-            <textarea
-              id="comment-body"
-              name="body"
-              className="short"
-              required
-              defaultValue={drafts.get("comment")?.fields.comment ?? ""}
-            />
-            <p>
-              <button type="submit" className="primary" disabled={busy}>
-                Comment
-              </button>
-            </p>
-          </Form>
-        </section>
-      ) : (
-        issue.locked && <p className="muted">This conversation is locked.</p>
-      )}
-
-      <UnsentText
-        unsent={unsent}
-        drafts={drafts}
-        why="another page of comments, or the conversation was locked"
-        label={unsentLabel}
-      />
-      {own?.error && <Message tone="error">{own.error}</Message>}
-      {own?.ok && <Message tone="success">{DONE[own.ok] ?? "Done."}</Message>}
+      </div>
     </main>
   );
 }

@@ -1,12 +1,20 @@
 import { type ReactNode, useEffect, useRef } from "react";
 import { Form, useActionData, useNavigation } from "react-router";
+import { ActionPanel } from "../components/action-panel.js";
 import { type Outcome, useBaseline } from "../components/kept-drafts.js";
 import { Markdown } from "../components/markdown.js";
-import { MergeBox } from "../components/merge-box.js";
+import { MergeBox, MergeOutcome } from "../components/merge-box.js";
+import { Message } from "../components/message.js";
 import { Pager } from "../components/pager.js";
 import { ChecksSummary } from "../components/pull-checks.js";
 import { PullHeader } from "../components/pull-header.js";
-import { inOrder, Timeline, type TimelineItem } from "../components/pull-timeline.js";
+import {
+  Author,
+  inOrder,
+  Stamp,
+  Timeline,
+  type TimelineItem,
+} from "../components/pull-timeline.js";
 import { Reactions } from "../components/reactions.js";
 import { ReviewForm } from "../components/review-form.js";
 import { SubjectSidebar } from "../components/subject-sidebar.js";
@@ -50,6 +58,7 @@ import { metaCall } from "../lib/subject-meta.server.js";
 import { pageUrl } from "../lib/target.js";
 import type { Repo } from "../lib/types.js";
 import type { Route } from "./+types/repo.pull";
+import "./subject.css";
 
 export function meta({ params, loaderData }: Route.MetaArgs): Route.MetaDescriptors {
   const title = loaderData?.pull.title ?? `#${params.number}`;
@@ -214,6 +223,7 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
     repo: params.repo,
     pull,
     viewer: session.state === "signed-in" ? session.user.id : null,
+    viewerHandle: session.state === "signed-in" ? session.user.handle : null,
     viewerKnown: session.state !== "unknown",
     body: pull.body,
     timeline: inOrder(items),
@@ -451,9 +461,10 @@ export default function Pull({ loaderData }: Route.ComponentProps) {
   const navigation = useNavigation();
   const busy = navigation.state !== "idle";
   // The viewer as last known: a session that could not be checked keeps it (and the editors).
-  const known = useRef(loaderData.viewer);
-  if (loaderData.viewerKnown) known.current = loaderData.viewer;
-  const viewer = known.current;
+  const known = useRef({ id: loaderData.viewer, handle: loaderData.viewerHandle });
+  if (loaderData.viewerKnown)
+    known.current = { id: loaderData.viewer, handle: loaderData.viewerHandle };
+  const { id: viewer, handle: viewerHandle } = known.current;
   const {
     owner,
     repo,
@@ -469,11 +480,20 @@ export default function Pull({ loaderData }: Route.ComponentProps) {
     statuses,
   } = loaderData;
   const push = permissions?.push === true;
-  // A locked conversation takes reactions from write access only (the API decides each).
+  const roleUnread = permissions === null;
+  // Locked: comments, reviews and reactions from write access only (the API decides each). A role
+  // that could not be read keeps the editors, and what is written in them.
+  const converse = viewer !== null && (!pull.locked || push || roleUnread);
   const react = { canReact: viewer !== null && (!pull.locked || push), busy };
   const isAuthor = viewer !== null && pull.user.id === viewer;
   const open = pull.state === "open";
   const viewerField = <input type="hidden" name="viewer" value={viewer ?? ""} />;
+  const names = { viewer, viewerHandle };
+  const mayAllowMaintainers = isAuthor && pull.head_repo_id !== null;
+  const mayDraft = isAuthor || push || roleUnread;
+  const mayClose = isAuthor || permissions?.triage === true || roleUnread;
+  const mayChangeState = open ? mayClose || mayDraft : mayClose;
+  const showState = !pull.merged && (mayChangeState || mayAllowMaintainers);
   // Editors only for a viewer known to be signed in: one written before the viewer is known would
   // be drawn anew (and lost) once it is.
   const writable = viewer !== null;
@@ -486,165 +506,193 @@ export default function Pull({ loaderData }: Route.ComponentProps) {
     // Drawn anew for another viewer (signed in from another tab): what one account wrote in the
     // page's editors is never sent as another's.
     <main key={viewer ?? ""}>
-      <PullHeader owner={owner} repo={repo} pull={pull} viewer={viewer} active="conversation" />
+      <PullHeader
+        owner={owner}
+        repo={repo}
+        pull={pull}
+        viewer={viewer}
+        viewerHandle={viewerHandle}
+        active="conversation"
+      />
       {!loaderData.viewerKnown && (
         <p className="muted" role="status">
           Your session could not be checked just now
           {writable ? "; your drafts are kept." : ": reload the page to write here."}
         </p>
       )}
-      <SubjectSidebar
-        owner={owner}
-        repo={repo}
-        number={pull.number}
-        kind="pull"
-        labels={pull.labels}
-        assignees={pull.assignees}
-        milestone={pull.milestone}
-        locked={pull.locked}
-        lockReason={pull.active_lock_reason}
-        roles={{ triage: permissions?.triage === true, push, admin: permissions?.admin === true }}
-        viewer={viewer}
-        busy={busy}
-        hidden={viewerField}
-      />
-      <section className="panel" aria-labelledby="pull-description">
-        <h2 id="pull-description" className="visually-hidden">
-          Description
-        </h2>
-        {body ? <Markdown source={body} /> : <p className="muted">No description.</p>}
-        <Reactions rollup={pull.reactions} target="issue" {...react} hidden={viewerField} />
-        {writable && (
-          <PullEditor
-            pull={pull}
-            viewer={viewer}
-            result={result}
-            busy={busy}
-            viewerField={viewerField}
-          />
-        )}
-      </section>
-
-      <section aria-labelledby="conversation">
-        <h2 id="conversation">Conversation</h2>
-        {loaderData.linked?.missing && (
-          <p className="muted" role="status">
-            The comment linked to is not on this pull request now (deleted, or another's): the
-            conversation is shown from where it was.
-          </p>
-        )}
-        <Timeline
-          items={timeline}
-          viewer={viewer}
-          react={react}
-          linked={loaderData.linked?.id ?? null}
-          hidden={viewerField}
-        />
-        <Pager links={commentPages} label="Comment" />
-        <Pager links={reviewPages} label="Review" />
-      </section>
-
-      {open && viewer !== null && (
-        <ReviewForm headSha={pull.head.sha} isAuthor={isAuthor} hidden={viewerField} />
-      )}
-      <ChecksSummary
-        checks={checkRuns}
-        statuses={statuses}
-        required={requiredChecks?.checks ?? null}
-        owner={owner}
-        repo={repo}
-        tab={`${pullPage(owner, repo, pull.number)}/checks`}
-      />
-      {open && (
-        <MergeBox
-          pull={pull}
-          rules={rules}
-          requiredChecks={requiredChecks}
-          conflicts={`${pullPage(owner, repo, pull.number)}/conflicts`}
-          hidden={viewerField}
-          canAct={writable}
-        />
-      )}
-
-      {writable && (
-        <>
-          <section className="panel" aria-labelledby="pull-state">
-            <h2 id="pull-state">State</h2>
-            <Form method="post" className="row">
-              {viewerField}
-              {open ? (
-                <>
-                  <button type="submit" name="intent" value="close" disabled={busy}>
-                    Close pull request
-                  </button>
-                  {pull.draft ? (
-                    <button type="submit" name="intent" value="ready" disabled={busy}>
-                      Ready for review
-                    </button>
-                  ) : (
-                    <button type="submit" name="intent" value="draft" disabled={busy}>
-                      Convert to draft
-                    </button>
-                  )}
-                </>
-              ) : (
-                !pull.merged && (
-                  <button type="submit" name="intent" value="reopen" disabled={busy}>
-                    Reopen pull request
-                  </button>
-                )
-              )}
-            </Form>
-            {isAuthor && pull.head_repo_id !== null && (
-              <Form method="post">
-                <input type="hidden" name="intent" value="maintainer" />
-                {viewerField}
-                <p>
-                  <input
-                    id="maintainer"
-                    name="maintainer_can_modify"
-                    type="checkbox"
-                    defaultChecked={pull.maintainer_can_modify}
-                    aria-describedby="maintainer-help"
-                  />{" "}
-                  <label htmlFor="maintainer" className="inline">
-                    Allow edits by maintainers
-                  </label>{" "}
-                  <button type="submit" disabled={busy}>
-                    Save
-                  </button>
-                </p>
-                <p id="maintainer-help" className="muted">
-                  Those with write access here may update your fork's head branch, resolve its
-                  conflicts and apply suggestions to it.
-                </p>
-              </Form>
+      <div className="subject-layout">
+        <div className="subject-main">
+          <section className="subject-description" aria-labelledby="pull-description">
+            <h2 id="pull-description" className="visually-hidden">
+              Description
+            </h2>
+            <header className="thread-byline">
+              <Author id={pull.user.id} agents={pull.performed_via_agents} {...names} />
+              <span>
+                opened <Stamp at={pull.created_at} />
+              </span>
+            </header>
+            {body ? <Markdown source={body} /> : <p className="muted">No description.</p>}
+            <Reactions rollup={pull.reactions} target="issue" {...react} hidden={viewerField} />
+            {writable && (
+              <PullEditor
+                pull={pull}
+                viewer={viewer}
+                result={result}
+                busy={busy}
+                viewerField={viewerField}
+              />
             )}
           </section>
 
-          <section className="panel" aria-labelledby="add-comment">
-            <h2 id="add-comment">Add a comment</h2>
-            <Form method="post" ref={commentForm}>
-              <input type="hidden" name="intent" value="comment" />
-              {viewerField}
-              <label htmlFor="comment-body">Comment (Markdown)</label>
-              <textarea id="comment-body" name="body" className="short" required />
-              <p>
-                <button type="submit" className="primary" disabled={busy}>
-                  Comment
-                </button>
+          <section className="subject-conversation" aria-labelledby="conversation">
+            <h2 id="conversation">Conversation</h2>
+            {loaderData.linked?.missing && (
+              <p className="muted" role="status">
+                The comment linked to is not on this pull request now (deleted, or another's): the
+                conversation is shown from where it was.
               </p>
-            </Form>
+            )}
+            <Timeline
+              items={timeline}
+              {...names}
+              react={react}
+              linked={loaderData.linked?.id ?? null}
+              hidden={viewerField}
+            />
+            <Pager links={commentPages} label="Comment" />
+            <Pager links={reviewPages} label="Review" />
           </section>
-        </>
-      )}
 
-      {result?.error && (
-        <p className="error" role="alert">
-          {result.error}
-        </p>
-      )}
-      {result?.ok && <p role="status">{DONE[result.ok] ?? "Done."}</p>}
+          {open && converse && (
+            <ReviewForm headSha={pull.head.sha} isAuthor={isAuthor} hidden={viewerField} />
+          )}
+          <ChecksSummary
+            checks={checkRuns}
+            statuses={statuses}
+            required={requiredChecks?.checks ?? null}
+            owner={owner}
+            repo={repo}
+            tab={`${pullPage(owner, repo, pull.number)}/checks`}
+          />
+          {open ? (
+            <MergeBox
+              pull={pull}
+              rules={rules}
+              requiredChecks={requiredChecks}
+              conflicts={`${pullPage(owner, repo, pull.number)}/conflicts`}
+              hidden={viewerField}
+              canAct={writable}
+            />
+          ) : (
+            <MergeOutcome pull={pull} />
+          )}
+
+          {writable && (
+            <>
+              {showState && (
+                <ActionPanel titleId="pull-state" title="State">
+                  {mayChangeState && (
+                    <Form method="post" className="action-panel-actions">
+                      {viewerField}
+                      {open ? (
+                        <>
+                          {mayClose && (
+                            <button type="submit" name="intent" value="close" disabled={busy}>
+                              Close pull request
+                            </button>
+                          )}
+                          {mayDraft &&
+                            (pull.draft ? (
+                              <button type="submit" name="intent" value="ready" disabled={busy}>
+                                Ready for review
+                              </button>
+                            ) : (
+                              <button type="submit" name="intent" value="draft" disabled={busy}>
+                                Convert to draft
+                              </button>
+                            ))}
+                        </>
+                      ) : (
+                        <button type="submit" name="intent" value="reopen" disabled={busy}>
+                          Reopen pull request
+                        </button>
+                      )}
+                    </Form>
+                  )}
+                  {mayAllowMaintainers && (
+                    <Form method="post">
+                      <input type="hidden" name="intent" value="maintainer" />
+                      {viewerField}
+                      <p>
+                        <input
+                          id="maintainer"
+                          name="maintainer_can_modify"
+                          type="checkbox"
+                          defaultChecked={pull.maintainer_can_modify}
+                          aria-describedby="maintainer-help"
+                        />{" "}
+                        <label htmlFor="maintainer" className="inline">
+                          Allow edits by maintainers
+                        </label>{" "}
+                        <button type="submit" disabled={busy}>
+                          Save
+                        </button>
+                      </p>
+                      <p id="maintainer-help" className="muted">
+                        Those with write access here may update your fork's head branch, resolve its
+                        conflicts and apply suggestions to it.
+                      </p>
+                    </Form>
+                  )}
+                </ActionPanel>
+              )}
+
+              {converse && (
+                <ActionPanel titleId="add-comment" title="Add a comment">
+                  <Form method="post" ref={commentForm}>
+                    <input type="hidden" name="intent" value="comment" />
+                    {viewerField}
+                    <label htmlFor="comment-body">Comment (Markdown)</label>
+                    <textarea id="comment-body" name="body" className="short" required />
+                    <p className="action-panel-actions">
+                      <button type="submit" className="primary" disabled={busy}>
+                        Comment
+                      </button>
+                    </p>
+                  </Form>
+                </ActionPanel>
+              )}
+            </>
+          )}
+          {pull.locked && !converse && (
+            <Message tone="warning" announce={false}>
+              {open
+                ? "This conversation is locked: only those with write access may comment or review."
+                : "This conversation is locked: only those with write access may comment."}
+            </Message>
+          )}
+
+          {result?.error && <Message tone="error">{result.error}</Message>}
+          {result?.ok && <Message tone="success">{DONE[result.ok] ?? "Done."}</Message>}
+        </div>
+        <SubjectSidebar
+          owner={owner}
+          repo={repo}
+          number={pull.number}
+          kind="pull"
+          labels={pull.labels}
+          assignees={pull.assignees}
+          milestone={pull.milestone}
+          locked={pull.locked}
+          lockReason={pull.active_lock_reason}
+          roles={{ triage: permissions?.triage === true, push, admin: permissions?.admin === true }}
+          viewer={viewer}
+          viewerHandle={viewerHandle}
+          busy={busy}
+          hidden={viewerField}
+        />
+      </div>
     </main>
   );
 }

@@ -3,9 +3,19 @@ import "./message.css";
 
 export type MessageTone = "success" | "warning" | "error";
 
-export function Message({ tone, children }: { tone: MessageTone; children: ReactNode }) {
+/** `announce` false: a standing state of the page, not an answer, so not a live region. */
+export function Message({
+  tone,
+  announce = true,
+  children,
+}: {
+  tone: MessageTone;
+  announce?: boolean;
+  children: ReactNode;
+}) {
+  const role = announce ? (tone === "error" ? "alert" : "status") : undefined;
   return (
-    <div className="message" data-tone={tone} role={tone === "error" ? "alert" : "status"}>
+    <div className="message" data-tone={tone} role={role}>
       {children}
     </div>
   );
