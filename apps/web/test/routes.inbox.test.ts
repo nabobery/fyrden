@@ -7,13 +7,17 @@ import { renderToString } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { LiveStatus } from "../app/lib/live-hub.js";
 import { LiveNote } from "../app/lib/use-live.js";
-import { action as inboxAction, loader as inboxLoader } from "../app/routes/notifications.js";
+import Inbox, {
+  action as inboxAction,
+  loader as inboxLoader,
+} from "../app/routes/notifications.js";
 import {
   action as threadAction,
   loader as threadLoader,
 } from "../app/routes/repo.issue.subscription.js";
 import { action as watchAction, loader as watchLoader } from "../app/routes/repo.watching.js";
 import { fakeApi, formPost, json } from "./helpers/context.js";
+import { renderPage } from "./helpers/render.js";
 
 const ORIGIN = "https://fyrden.test";
 const get = (path: string) =>
@@ -110,6 +114,20 @@ describe("the inbox", () => {
         params: {},
       } as never),
     ).toEqual({ error: "Not yours." });
+  });
+
+  it.each([
+    ["/notifications", null, "1 thread<"],
+    ["/notifications", "c2", "1 thread on this page"],
+    ["/notifications?cursor=c2", null, "1 thread on this page"],
+  ])("counts the threads of %s (next %s) as %s", async (path, next, words) => {
+    const { context } = api(() =>
+      json({ notifications: [thread(6, "Issue")], next_cursor: next, delivery: "complete" }),
+    );
+    const shown = await inboxLoader({ request: get(path), context, params: {} } as never);
+    expect(renderPage(Inbox, path, shown)).toMatch(
+      new RegExp(`<span class="inbox-shown">${words}`),
+    );
   });
 });
 

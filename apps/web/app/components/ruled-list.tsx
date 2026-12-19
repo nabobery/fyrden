@@ -11,16 +11,18 @@ export function RuledList({ label, children }: { label: string; children: ReactN
 }
 
 export function RuledRow({
+  id,
   icon,
   meta,
   children,
 }: {
+  id?: string | undefined;
   icon?: ReactNode;
   meta?: ReactNode;
   children: ReactNode;
 }) {
   return (
-    <li className="ruled-row">
+    <li className="ruled-row" id={id}>
       {icon && <span className="ruled-row-icon">{icon}</span>}
       <span className="ruled-row-main">{children}</span>
       {meta && <div className="ruled-row-meta">{meta}</div>}

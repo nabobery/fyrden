@@ -3,7 +3,7 @@ import { mkdtemp, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { uniqueId } from "@fyrden/testing";
-import type { Page, WebSocket } from "@playwright/test";
+import type { Locator, Page, WebSocket } from "@playwright/test";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eventually } from "./forge.js";
 import {
@@ -37,6 +37,7 @@ let sha = "";
 let actor = "";
 const accessible = (what: string) => axe(page, what);
 const runs = (repo = name) => `${stack.origin}/${org}/${repo}/actions`;
+const runRows = (on: Page) => on.getByRole("list", { name: "Runs" }).getByRole("listitem");
 
 const WORKFLOW = [
   "name: ci",
@@ -316,6 +317,97 @@ afterAll(async () => {
   await stack?.stop();
 });
 
+async function spills(row: Locator, parts: string): Promise<string[]> {
+  return row.evaluate((li, selector) => {
+    const main = li.querySelector(".ruled-row-main")?.getBoundingClientRect();
+    const meta = li.querySelector(".ruled-row-meta");
+    const column = meta?.getBoundingClientRect();
+    const edge = li.getBoundingClientRect();
+    if (!main || !meta || !column) return ["no title or meta"];
+    const found: string[] = [];
+    if (main.right > column.left) found.push("the title runs into the meta");
+    if (column.right > edge.right) found.push("the meta leaves the row");
+    for (const part of meta.querySelectorAll(selector)) {
+      const at = part.getBoundingClientRect();
+      if (at.left < column.left || at.right > column.right)
+        found.push(`${part.textContent} leaves the meta`);
+    }
+    return found;
+  }, parts);
+}
+
+async function shapesIn(
+  badge: Locator,
+  shapes: string[][],
+): Promise<{ invisible: string[]; alike: string[] }> {
+  return badge.evaluate((real, groups) => {
+    type Style = {
+      getPropertyValue(name: string): string;
+      backgroundColor: string;
+      backgroundImage: string;
+      borderRadius: string;
+      color: string;
+      height: string;
+      transform: string;
+      width: string;
+    };
+    type Node = { style: Record<string, string>; dataset: Record<string, string>; remove(): void };
+    const { document, getComputedStyle } = globalThis as unknown as {
+      document: { body: { append(node: Node): void }; createElement(tag: string): Node };
+      getComputedStyle(element: unknown, pseudo?: string): Style;
+    };
+    const probe = document.createElement("i");
+    probe.style.forcedColorAdjust = "none";
+    probe.style.color = "Canvas";
+    document.body.append(probe);
+    const canvas = getComputedStyle(probe).color;
+    probe.remove();
+    const shows = (colour: string) =>
+      colour !== canvas && colour !== "transparent" && !/^rgba\(.*,\s*0\)$/.test(colour);
+    const shapeOf = (tone: string) => {
+      const badge = real.cloneNode(true) as unknown as Node;
+      badge.dataset.tone = tone;
+      real.after(badge);
+      const mark = getComputedStyle(badge, "::before");
+      const edges = ["top", "right", "bottom", "left"].map((side) =>
+        shows(mark.getPropertyValue(`border-${side}-color`))
+          ? Number.parseFloat(mark.getPropertyValue(`border-${side}-width`))
+          : 0,
+      );
+      const filled = shows(mark.backgroundColor);
+      const slashed = mark.backgroundImage !== "none";
+      const width = Number.parseFloat(mark.width);
+      const height = Number.parseFloat(mark.height);
+      const seen = {
+        drawn: width > 0 && height > 0 && (filled || slashed || edges.some((edge) => edge > 0)),
+        shape: JSON.stringify([
+          filled,
+          slashed,
+          edges,
+          mark.borderRadius,
+          mark.transform,
+          Math.round(width / height),
+        ]),
+      };
+      badge.remove();
+      return seen;
+    };
+    const marks = groups.map((tones) => tones.map((tone) => ({ tone, ...shapeOf(tone) })));
+    const invisible = marks.flat().flatMap(({ tone, drawn }) => (drawn ? [] : [tone]));
+    const alike = marks.flatMap((group, i) =>
+      marks
+        .slice(i + 1)
+        .flat()
+        .flatMap((other) =>
+          group
+            .filter((mark) => mark.shape === other.shape)
+            .map((mark) => `${mark.tone} and ${other.tone}`),
+        ),
+    );
+    return { invisible, alike };
+  }, shapes);
+}
+
 async function repoWithReadme(repo: string): Promise<{ id: string; sha: string }> {
   await stack.rest("POST", `/orgs/${org}/repos`, { name: repo });
   const put = await stack.rest<{ commit: { sha: string } }>(
@@ -350,10 +442,9 @@ describe("the runs list", () => {
   it("lists the repository's runs with their states, and passes axe", async () => {
     await visit(page, runs());
     await see(page.getByRole("link", { name: "Actions" })).toHaveAttribute("aria-current", "page");
-    const list = page.getByRole("list").filter({ has: page.locator(".run-row") });
-    await see(list.locator(".run-row")).toHaveCount(2);
-    await see(page.locator(".run-row").filter({ hasText: "lint" })).toContainText("Failed");
-    await see(page.locator(".run-row").filter({ hasText: "ci.yml" })).toContainText("Succeeded");
+    await see(runRows(page)).toHaveCount(2);
+    await see(runRows(page).filter({ hasText: "lint" })).toContainText("Failed");
+    await see(runRows(page).filter({ hasText: "ci.yml" })).toContainText("Succeeded");
     await accessible("runs list");
   });
 
@@ -362,8 +453,8 @@ describe("the runs list", () => {
     await page.getByLabel("Status").selectOption("failure");
     await page.getByRole("button", { name: "Filter" }).click();
     await see(page).toHaveURL(/status=failure/);
-    await see(page.locator(".run-row")).toHaveCount(1);
-    await see(page.locator(".run-row")).toContainText("lint");
+    await see(runRows(page)).toHaveCount(1);
+    await see(runRows(page)).toContainText("lint");
     await accessible("runs list, filtered");
   });
 
@@ -373,7 +464,7 @@ describe("the runs list", () => {
     await page.getByRole("link", { name: "Clear" }).click();
     await see(page).toHaveURL(runs());
     await see(page.getByLabel("Status")).toHaveValue("");
-    await see(page.locator(".run-row")).toHaveCount(2);
+    await see(runRows(page)).toHaveCount(2);
   });
 
   it("clears a value it refused", async () => {
@@ -424,7 +515,7 @@ describe("the runs list", () => {
     await page.locator(".run-workflows").getByRole("link", { name: /lint/ }).click();
     await see(page).toHaveURL(`${runs()}/workflows/lint.yml`);
     await see(page.getByRole("heading", { name: /^Runs of .*lint/ })).toBeVisible();
-    await see(page.locator(".run-row")).toHaveCount(1);
+    await see(runRows(page)).toHaveCount(1);
     await accessible("a workflow's runs");
   });
 
@@ -439,6 +530,53 @@ describe("the runs list", () => {
     await page.setViewportSize({ width: 1280, height: 800 });
   });
 
+  it("puts each run's time in the same place at a phone's width, however wide its state", async () => {
+    await page.setViewportSize({ width: 390, height: 800 });
+    await visit(page, runs());
+    await see(runRows(page)).toHaveCount(2);
+    for (const row of await runRows(page).all()) await see(row.locator(".run-took")).toBeVisible();
+    const misplaced = await runRows(page).evaluateAll((rows) =>
+      rows.map((li) => {
+        const { getComputedStyle } = globalThis as unknown as {
+          getComputedStyle(element: unknown): { paddingLeft: string };
+        };
+        const edge =
+          li.getBoundingClientRect().left + Number.parseFloat(getComputedStyle(li).paddingLeft);
+        const main = li.querySelector(".ruled-row-main")?.getBoundingClientRect();
+        const took = li.querySelector(".run-took")?.getBoundingClientRect();
+        if (!main || !took) return ["no title or time"];
+        const found: string[] = [];
+        if (took.top < main.bottom) found.push("the time sits beside the title");
+        if (Math.abs(took.left - edge) >= 1)
+          found.push(
+            `the time starts ${Math.round(took.left - edge)}px from the row's padded edge`,
+          );
+        return found;
+      }),
+    );
+    expect(misplaced).toEqual([[], []]);
+    await page.setViewportSize({ width: 1280, height: 800 });
+  });
+
+  it("keeps every state's shape drawn and distinct in forced colours", async () => {
+    const shapes = [
+      ["open", "active"],
+      ["passed", "done"],
+      ["draft", "inactive"],
+      ["merged"],
+      ["closed", "failed"],
+      ["running"],
+      ["cancelled"],
+      ["skipped"],
+    ];
+    await visit(page, runs());
+    await page.emulateMedia({ forcedColors: "active" });
+    const seen = await shapesIn(runRows(page).first().locator(".status-badge"), shapes).finally(
+      () => page.emulateMedia({ forcedColors: "none" }),
+    );
+    expect(seen).toEqual({ invisible: [], alike: [] });
+  });
+
   it("works without JavaScript", async () => {
     const context = await page
       .context()
@@ -450,11 +588,11 @@ describe("the runs list", () => {
     if (!context) throw new Error("no browser");
     const plain = await context.newPage();
     await plain.goto(`${runs()}?status=failure`);
-    await see(plain.locator(".run-row")).toHaveCount(1);
+    await see(runRows(plain)).toHaveCount(1);
     await plain.getByLabel("Status").selectOption("success");
     await plain.getByRole("button", { name: "Filter" }).click();
     await see(plain).toHaveURL(/status=success/);
-    await see(plain.locator(".run-row")).toHaveCount(1);
+    await see(runRows(plain)).toHaveCount(1);
     await context.close();
   });
 });
@@ -502,19 +640,24 @@ describe("a run and its jobs", () => {
       if (response.request().resourceType() !== "document") return;
       bodies.push(response.text());
     });
+    const follow = async (link: Locator) => {
+      const href = await link.getAttribute("href");
+      await link.click();
+      await plain.waitForURL(new URL(href ?? "", stack.origin).href, { waitUntil: "load" });
+    };
     await plain.goto(`${runs()}/runs/${logged}/job/${loggedJob}`);
-    await plain.getByRole("link", { name: "Read the log as text" }).click();
+    await follow(plain.getByRole("link", { name: "Read the log as text" }));
     const log = plain.locator(".log-text pre");
     await see(log).toContainText("line 1 ===");
     await see(log).toContainText("token=***");
     await see(log).not.toContainText(`line ${LOG_ROWS} `);
-    await plain.getByRole("link", { name: "Next page" }).click();
+    await follow(plain.getByRole("link", { name: "Next page" }));
     await see(plain).toHaveURL(/cursor=/);
     await see(plain.locator(".log-text pre")).not.toContainText("line 1 ===");
     while (await plain.getByRole("link", { name: "Next page" }).count()) {
       if ((await plain.locator(".log-text pre").textContent())?.includes(`line ${LOG_ROWS} `))
         break;
-      await plain.getByRole("link", { name: "Next page" }).click();
+      await follow(plain.getByRole("link", { name: "Next page" }));
     }
     await see(plain.locator(".log-text pre")).toContainText(`line ${LOG_ROWS} `);
     const read = await Promise.all(bodies);
@@ -523,6 +666,7 @@ describe("a run and its jobs", () => {
     await context.close();
     await visit(page, `${runs()}/runs/${logged}/job/${loggedJob}`);
     await page.getByRole("link", { name: "Read the log as text" }).click();
+    await see(page.getByRole("heading", { level: 2, name: "Log as text" })).toBeVisible();
     await accessible("log as text");
   });
 
@@ -535,6 +679,14 @@ describe("a run and its jobs", () => {
     await see(page.getByLabel("Attempt")).toHaveValue("1");
     await see(page.getByRole("status").filter({ hasText: "Attempt 1 of 2" })).toBeVisible();
     await accessible("a past attempt");
+    const main = page.getByRole("main");
+    await main.getByRole("list", { name: "Jobs" }).getByRole("link", { name: "build" }).click();
+    await see(main.getByRole("heading", { level: 2, name: "build" })).toBeVisible();
+    await main.getByRole("link", { name: "Read the log as text" }).click();
+    await see(main.getByRole("heading", { level: 2, name: "Log as text" })).toBeVisible();
+    await main.getByRole("link", { name: "Run", exact: true }).click();
+    await see(page).toHaveURL(`${runs()}/runs/${failed}?attempt=1`);
+    await see(page.getByLabel("Attempt")).toHaveValue("1");
     await page.getByRole("link", { name: "View the current attempt" }).click();
     await see(page).toHaveURL(`${runs()}/runs/${failed}`);
     await see(page.getByLabel("Attempt")).toHaveValue("2");
@@ -578,6 +730,59 @@ describe("a run and its jobs", () => {
       expect(await page.locator("html").evaluate((html) => html.scrollWidth), `${width}px`).toBe(
         width,
       );
+    }
+    await page.setViewportSize({ width: 1280, height: 800 });
+  });
+
+  it("keeps the run page, its jobs and the text log within 320 and 1280 pixels, their controls in reach", async () => {
+    for (const width of [320, 1280]) {
+      await page.setViewportSize({ width, height: 800 });
+      await visit(page, `${runs()}/runs/${passed}`);
+      expect(
+        await page.locator("html").evaluate((html) => html.scrollWidth),
+        `run, ${width}px`,
+      ).toBe(width);
+      const main = page.getByRole("main");
+      await see(main.getByRole("button", { name: "Re-run all jobs" })).toBeInViewport();
+      const jobs = main.getByRole("list", { name: "Jobs" });
+      await see(jobs.getByRole("listitem")).toHaveCount(2);
+      await see(jobs.getByRole("listitem").first()).toContainText("Succeeded");
+      await jobs.getByRole("link", { name: "test" }).click();
+      await see(main.getByRole("heading", { level: 2, name: "test" })).toBeVisible();
+      expect(
+        await page.locator("html").evaluate((html) => html.scrollWidth),
+        `job, ${width}px`,
+      ).toBe(width);
+      await visit(page, `${runs()}/runs/${logged}/job/${loggedJob}/log`);
+      await see(main.getByRole("region", { name: /^Log of / })).toBeVisible();
+      expect(
+        await page.locator("html").evaluate((html) => html.scrollWidth),
+        `log, ${width}px`,
+      ).toBe(width);
+      await see(main.getByRole("link", { name: "Next page" })).toBeVisible();
+    }
+    await page.setViewportSize({ width: 1280, height: 800 });
+  });
+
+  it("keeps a run's time in its column beside a 256-character title at 768 and 1280 pixels", async () => {
+    const repo = "runs-long";
+    const made = await repoWithReadme(repo);
+    const long = await startRun(
+      ".github/workflows/ci.yml",
+      WORKFLOW,
+      made.sha,
+      { workflow: "W".repeat(256) },
+      made.id,
+    );
+    await runJob(long, "build", "success", [], repo);
+    await runJob(long, "test", "success", [], repo);
+    await finished(long, repo);
+    for (const width of [768, 1280]) {
+      await page.setViewportSize({ width, height: 800 });
+      await visit(page, runs(repo));
+      const row = runRows(page).first();
+      await see(row.locator(".run-took")).toBeVisible();
+      expect(await spills(row, ".run-took"), `${width}px`).toEqual([]);
     }
     await page.setViewportSize({ width: 1280, height: 800 });
   });
@@ -737,6 +942,49 @@ describe("the log viewer", () => {
     await header.dispatchEvent("click");
     await see(header).toHaveAttribute("aria-expanded", "false");
     await see(header).toBeFocused();
+  });
+
+  it("draws a keyboard focus ring whole on a step and a line at the log's top and left edges", async () => {
+    const ringOutside = (target: Locator) =>
+      target.evaluate((el) => {
+        const { getComputedStyle } = globalThis as unknown as {
+          getComputedStyle(element: unknown): {
+            outlineStyle: string;
+            outlineWidth: string;
+            outlineOffset: string;
+          };
+        };
+        const style = getComputedStyle(el);
+        const width = Number.parseFloat(style.outlineWidth);
+        if (!el.matches(":focus-visible") || style.outlineStyle === "none" || !(width > 0))
+          return ["no ring"];
+        const grow = width + Number.parseFloat(style.outlineOffset);
+        const at = el.getBoundingClientRect();
+        const scroller = el.closest(".log-scroller");
+        const spacer = el.closest(".log-spacer");
+        if (!scroller || !spacer) return ["outside the log"];
+        const view = scroller.getBoundingClientRect();
+        const top = Math.max(view.top + scroller.clientTop, spacer.getBoundingClientRect().top);
+        const left = view.left + scroller.clientLeft;
+        const found: string[] = [];
+        if (at.top - grow < top) found.push(`${top - (at.top - grow)}px above`);
+        if (at.left - grow < left) found.push(`${left - (at.left - grow)}px left`);
+        return found;
+      });
+    await visit(page, `${runs()}/runs/${logged}/job/${loggedJob}`);
+    await see(region()).toHaveAccessibleName(new RegExp(`: ${LOG_ROWS + 1} lines$`));
+    expect(await region().evaluate((box) => [box.scrollTop, box.scrollLeft])).toEqual([0, 0]);
+    await region().focus();
+    await page.keyboard.press("Tab");
+    const first = page.locator(".log-step button").first();
+    await see(first).toBeFocused();
+    expect(await ringOutside(first), "first step").toEqual([]);
+    await page.keyboard.press("Enter");
+    await see(first).toHaveAttribute("aria-expanded", "true");
+    await page.keyboard.press("Tab");
+    const line = page.getByRole("link", { name: "Line 1", exact: true });
+    await see(line).toBeFocused();
+    expect(await ringOutside(line), "line 1").toEqual([]);
   });
 
   it("keeps the line at the top in place when a step above it folds", async () => {
@@ -1151,7 +1399,24 @@ describe("re-run, cancel and their refusals", () => {
     const plain = await context.newPage();
     await plain.goto(`${runs()}/runs/${runId}`);
     await plain.getByRole("button", { name: "Cancel run" }).click();
-    await see(plain.getByRole("alert")).toContainText("Cancel this run?");
+    const question = plain.getByRole("alert");
+    await see(question).toContainText("Cancel this run?");
+    expect(
+      await question.evaluate((alert) => {
+        const { getComputedStyle } = globalThis as unknown as {
+          getComputedStyle(element: unknown): { borderTopWidth: string; paddingTop: string };
+        };
+        const message = alert.closest(".message");
+        if (!message) return "outside a message";
+        const box = getComputedStyle(message);
+        const contentTop =
+          message.getBoundingClientRect().top +
+          Number.parseFloat(box.borderTopWidth) +
+          Number.parseFloat(box.paddingTop);
+        return Math.round(alert.getBoundingClientRect().top - contentTop);
+      }),
+      "the question's distance below the message's padding",
+    ).toBe(0);
     await plain.getByRole("button", { name: "Yes, cancel the run" }).click();
     await see(plain.getByRole("status").filter({ hasText: "Cancel requested" })).toBeVisible();
     await context.close();

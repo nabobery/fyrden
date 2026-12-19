@@ -1,4 +1,4 @@
-import { Link } from "react-router";
+import { FilterTabs } from "./filter-tabs.js";
 
 const INBOX_TABS = [
   { tab: "unread", label: "Unread", to: "/notifications" },
@@ -21,12 +21,9 @@ export function DegradedNote() {
 
 export function InboxNav({ current }: { current: InboxTab }) {
   return (
-    <nav aria-label="Inbox" className="tab-strip">
-      {INBOX_TABS.map((t) => (
-        <Link key={t.tab} to={t.to} aria-current={current === t.tab ? "page" : undefined}>
-          {t.label}
-        </Link>
-      ))}
-    </nav>
+    <FilterTabs
+      label="Inbox"
+      tabs={INBOX_TABS.map((t) => ({ to: t.to, name: t.label, current: current === t.tab }))}
+    />
   );
 }

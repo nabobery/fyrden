@@ -1,0 +1,130 @@
+@layer routes {
+  .inbox-title {
+    margin: 0 0 1rem;
+    overflow-wrap: anywhere;
+  }
+  .inbox-lead {
+    margin: 0 0 1rem;
+    overflow-wrap: anywhere;
+  }
+  .inbox-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem 1rem;
+    margin: 0.5rem 0 0;
+    padding-bottom: 0.5rem;
+    border-bottom: 1px solid var(--fg);
+  }
+  .inbox-head + .ruled-list {
+    border-top: 0;
+  }
+  .inbox-section {
+    margin: 0;
+    font-size: 0.75rem;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+  .inbox-shown {
+    margin-left: 0.25rem;
+    color: var(--muted);
+    font-weight: 500;
+  }
+  main .ruled-row:has(.inbox-subject) {
+    align-items: flex-start;
+    padding-block: 0.75rem;
+  }
+  .inbox-mark {
+    display: inline-block;
+    width: 0.5625rem;
+    height: 0.5625rem;
+    margin-top: 0.375rem;
+    border: 1.5px solid var(--border-strong);
+    border-radius: 50%;
+  }
+  .inbox-mark[data-unread="true"] {
+    border-color: var(--accent);
+    background: var(--accent);
+  }
+  @media (forced-colors: active) {
+    .inbox-mark {
+      forced-color-adjust: none;
+      border-color: CanvasText;
+    }
+    .inbox-mark[data-unread="true"] {
+      border-color: CanvasText;
+      background: CanvasText;
+    }
+  }
+  .inbox-subject[data-unread="false"] .ruled-row-title {
+    font-weight: 400;
+  }
+  .inbox-repo {
+    color: var(--faint);
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+    overflow-wrap: anywhere;
+  }
+  .inbox-detail {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.125rem 0.75rem;
+  }
+  .inbox-unread {
+    color: var(--accent);
+    font-weight: 600;
+  }
+  .inbox-kind {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+  }
+  .inbox-kind::before {
+    content: "";
+    flex: none;
+    width: 0.5rem;
+    height: 0.5rem;
+    border: 1.5px solid currentColor;
+    border-radius: 50%;
+  }
+  .inbox-kind[data-kind="pull"]::before {
+    border-radius: 1px;
+  }
+  .ruled-row-icon > .inbox-kind {
+    margin-top: 0.4375rem;
+    color: var(--muted);
+  }
+  main .ruled-row:has(> .ruled-row-icon > .inbox-kind) {
+    align-items: flex-start;
+  }
+  .inbox-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 0.375rem;
+  }
+  main .ruled-row:has(.inbox-actions) .ruled-row-main {
+    flex-basis: 0;
+  }
+  main .ruled-row:has(.inbox-actions) .ruled-row-meta {
+    flex-shrink: 1;
+    min-width: min-content;
+  }
+  @media (max-width: 29.99rem) {
+    main .ruled-row:has(.inbox-actions) {
+      flex-wrap: wrap;
+    }
+    main .ruled-row:has(.inbox-actions) .ruled-row-main {
+      flex-basis: calc(100% - 2rem);
+    }
+    main .ruled-row:has(.inbox-actions) .ruled-row-meta {
+      margin-left: 1.3125rem;
+    }
+    .inbox-actions {
+      justify-content: flex-start;
+    }
+  }
+}

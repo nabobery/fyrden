@@ -1,3 +1,4 @@
+import { WorkflowJob, WorkflowRunSummary } from "@fyrden/api-contract";
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import {
@@ -103,24 +104,40 @@ describe("runFilters", () => {
 });
 
 describe("runWords", () => {
-  it("words each state with a mark that is not its only signal", () => {
-    expect(runWords("completed", "success")).toEqual({
-      words: "Succeeded",
-      mark: "✓",
-      tone: "ok",
-    });
+  it("words each state, so its tone is not its only signal", () => {
+    expect(runWords("completed", "success")).toEqual({ words: "Succeeded", tone: "ok" });
     expect(runWords("completed", "failure").tone).toBe("bad");
     expect(runWords("completed", "action_required").words).toBe("Waiting for approval");
     expect(runWords("pending", null).words).toBe("Waiting");
     expect(runWords("in_progress", null).words).toBe("In progress");
     expect(runWords("completed", "timed_out").words).toBe("Timed out");
-    expect(runWords("completed", "skipped").words).toBe("Skipped");
+    expect(runWords("completed", "skipped")).toEqual({ words: "Skipped", tone: "skipped" });
+    expect(runWords("completed", "cancelled")).toEqual({ words: "Cancelled", tone: "stopped" });
     expect(runWords("completed", null).words).toBe("Completed");
   });
 
+  it("has words of its own for every status and conclusion a run, job or step can hold", () => {
+    const step = WorkflowJob.shape.steps.element.shape;
+    const statuses = new Set([
+      ...WorkflowRunSummary.shape.status.options,
+      ...WorkflowJob.shape.status.options,
+      ...step.status.options,
+    ]);
+    const conclusions = new Set([
+      ...WorkflowRunSummary.shape.conclusion.unwrap().options,
+      ...WorkflowJob.shape.conclusion.unwrap().options,
+      ...step.conclusion.unwrap().options,
+    ]);
+    for (const status of statuses)
+      if (status !== "completed") expect(runWords(status, null).words, status).not.toBe(status);
+    const fallback = runWords("completed", null).words;
+    for (const conclusion of conclusions)
+      expect(runWords("completed", conclusion).words, conclusion).not.toBe(fallback);
+  });
+
   it("words a check allowed to fail, and one that errored, apart from a success", () => {
-    expect(runWords("completed", "neutral")).toEqual({ words: "Neutral", mark: "■", tone: "idle" });
-    expect(runWords("completed", "error")).toEqual({ words: "Error", mark: "✗", tone: "bad" });
+    expect(runWords("completed", "neutral")).toEqual({ words: "Neutral", tone: "skipped" });
+    expect(runWords("completed", "error")).toEqual({ words: "Error", tone: "bad" });
   });
 });
 

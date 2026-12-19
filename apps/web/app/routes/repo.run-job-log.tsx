@@ -1,4 +1,5 @@
 import { data, Link, redirect } from "react-router";
+import { Message } from "../components/message.js";
 import { RepoHeader } from "../components/repo-header.js";
 import { apiCall, apiGet, type Problem, signInUrl } from "../lib/api.server.js";
 import { plainLogText } from "../lib/log-text.js";
@@ -10,10 +11,14 @@ import {
   type LogPage,
   type LogRow,
   logRefusalWords,
+  runPath,
   runsApi,
+  runsPath,
 } from "../lib/runs.js";
 import type { Repo } from "../lib/types.js";
 import type { Route } from "./+types/repo.run-job-log";
+import "../components/log.css";
+import "./runs.css";
 
 export function meta({ params }: Route.MetaArgs): Route.MetaDescriptors {
   return [{ title: `Log · ${params.owner}/${params.repo} · Fyrden` }];
@@ -95,18 +100,25 @@ export default function JobLog({ loaderData }: Route.ComponentProps) {
   return (
     <main>
       <RepoHeader repo={repo} active="actions" />
-      <p className="muted run-wrap">
-        <Link to={jobPath(owner, name, runId, job.id)}>{job.name}</Link>
-      </p>
-      <h2>Log as text</h2>
-      <p className="muted">
-        Shown as stored, masked where secrets were found; colours removed, other control sequences
-        shown as marks. <a href={jobRawPath(owner, name, runId, job.id)}>Raw text</a>
-      </p>
-      {reading.kind === "refused" ? (
-        <p role="alert" className="error">
-          {reading.words} {cursor && <Link to={here}>Back to the start</Link>}
+      <header className="run-header">
+        <p className="run-crumbs">
+          <Link to={runsPath(owner, name)}>Actions</Link> /{" "}
+          <Link to={runPath(owner, name, runId, job.run_attempt)}>Run</Link> /{" "}
+          <Link to={jobPath(owner, name, runId, job.id)}>{job.name}</Link>
         </p>
+        <h2 className="run-heading">Log as text</h2>
+        <p className="run-byline">
+          <span>
+            Shown as stored, masked where secrets were found; colours removed, other control
+            sequences shown as marks.
+          </span>
+          <a href={jobRawPath(owner, name, runId, job.id)}>Raw text</a>
+        </p>
+      </header>
+      {reading.kind === "refused" ? (
+        <Message tone="error">
+          {reading.words} {cursor && <Link to={here}>Back to the start</Link>}
+        </Message>
       ) : reading.state === "none" ? (
         <p className="muted">
           {reading.next === null
@@ -132,12 +144,19 @@ export default function JobLog({ loaderData }: Route.ComponentProps) {
             </section>
           )}
           <nav className="pager" aria-label="Log pages">
-            {cursor && <Link to={here}>Back to the start</Link>}
+            {cursor && (
+              <Link className="button" to={here}>
+                Back to the start
+              </Link>
+            )}
             {reading.next !== null && reading.rows.length > 0 && (
-              <Link to={`${here}?cursor=${encodeURIComponent(reading.next)}`}>Next page</Link>
+              <Link className="button" to={`${here}?cursor=${encodeURIComponent(reading.next)}`}>
+                Next page
+              </Link>
             )}
             {reading.next !== null && reading.rows.length === 0 && (
               <Link
+                className="button"
                 to={`${here}${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`}
                 reloadDocument
               >
