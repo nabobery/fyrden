@@ -1,5 +1,8 @@
 import { data, Link, redirect } from "react-router";
 import { BlameFile } from "../components/blame-file.js";
+import { CodePath, shownName } from "../components/code-path.js";
+import type { RepoHeading } from "../components/repo-header.js";
+import { RepoHeader } from "../components/repo-header.js";
 import { apiCall, bodyOf, type Problem } from "../lib/api.server.js";
 import {
   BLAME_LIMIT_LINES,
@@ -14,9 +17,11 @@ import {
   refusalSentence,
 } from "../lib/blame.js";
 import { blockHolding, gotoTarget, MAX_RAW_BYTES, parseLineRange } from "../lib/file-view.js";
+import { readRepoHeading } from "../lib/repo-heading.server.js";
 import { pageUrl, refAndPath } from "../lib/target.js";
 import { bytesOfBase64, type Contents, encodePath } from "../lib/types.js";
 import type { Route } from "./+types/repo.blame";
+import "./code.css";
 
 /** A busy blame's wait on the page's own answer: a loader's headers reach it only from here. */
 export function headers({ loaderHeaders }: Route.HeadersArgs): HeadersInit {
@@ -34,7 +39,7 @@ const RATE_LIMITED = "Too many blames were asked for just now. Try again in a mi
 const RATE_LIMITED_WAIT_SECONDS = 60;
 const UNMATCHED = "This file's lines couldn't be matched to its blame.";
 
-type Base = { owner: string; repo: string; ref: string; path: string };
+type Base = { owner: string; repo: string; ref: string; path: string; heading: RepoHeading };
 
 function message(
   base: Base,
@@ -64,7 +69,6 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
   // A form can't set a fragment: answered before any call, capped at blame's limit, and
   // clamped to the file's length on the next load.
   if (query.has("goto")) throw redirect(gotoTarget(page, BLAME_LIMIT_LINES));
-  const base = { owner: params.owner, repo: params.repo, ref, path };
   const repoPath = `/repos/${encodeURIComponent(params.owner)}/${encodeURIComponent(params.repo)}`;
 
   // Blame first: it resolves the ref, and the text is then read at the commit it answered.
@@ -82,10 +86,33 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
     "GET",
     `${repoPath}/blame?${asked}`,
   );
+  const place = { owner: params.owner, repo: params.repo, ref, path };
+  const placeWithHeading = async (): Promise<Base> => ({
+    ...place,
+    heading: await readRepoHeading(context, request, params.owner, params.repo),
+  });
+  const say = async (
+    status: number,
+    sentence: string,
+    extra?: Parameters<typeof message>[3],
+    headers?: HeadersInit,
+  ) => message(await placeWithHeading(), status, sentence, extra, headers);
+  const sayUnread = (
+    status: number,
+    sentence: string,
+    extra?: Parameters<typeof message>[3],
+    headers?: HeadersInit,
+  ) =>
+    message(
+      { ...place, heading: { owner: params.owner, name: params.repo, visibility: null } },
+      status,
+      sentence,
+      extra,
+      headers,
+    );
   if (answered.status === 503 && (answered.body as Problem | null)?.code === "blame_busy") {
     const wait = (answered.body as Problem).retry_after ?? 1;
-    return message(
-      base,
+    return sayUnread(
       503,
       BUSY,
       { again: page.pathname + page.search },
@@ -96,8 +123,7 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
   }
   const code = answered.status >= 400 ? (answered.body as Problem | null)?.code : undefined;
   if (answered.status === 429 && code === "rate_limited")
-    return message(
-      base,
+    return sayUnread(
       429,
       RATE_LIMITED,
       { again: page.pathname + page.search },
@@ -114,18 +140,17 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
     // Nothing there either: the missing-file page. Any other failure is the page's own (a
     // signed-out viewer signs in, a refusal keeps its status).
     if (there.status === 404 && (there.body as Problem | null)?.code === "path_not_found")
-      return message(base, 404, "", { history: true });
+      return say(404, "", { history: true });
     const found = bodyOf(there, request) as Contents;
     if (found.type === "dir")
       throw redirect(
         `/${params.owner}/${params.repo}/tree/${encodeURIComponent(ref)}/${encodePath(path)}`,
       );
-    if (found.type === "submodule")
-      return message(base, 200, `A submodule at commit ${found.sha}.`);
-    return message(base, 404, "", { history: true });
+    if (found.type === "submodule") return say(200, `A submodule at commit ${found.sha}.`);
+    return say(404, "", { history: true });
   }
   const refused = code === undefined ? null : refusalSentence(code);
-  if (refused !== null) return message(base, answered.status, refused);
+  if (refused !== null) return sayUnread(answered.status, refused);
   const blame = bodyOf(answered, request) as BlameAnswer;
   const commit = blame.commit;
 
@@ -139,14 +164,11 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
     request,
   );
   const at = { commit };
-  if (contents.type === "dir") return message(base, 404, "", { history: true });
-  if (contents.type === "symlink")
-    return message(base, 200, `A symbolic link to ${contents.target}.`, at);
-  if (contents.type === "submodule")
-    return message(base, 200, `A submodule at commit ${contents.sha}.`, at);
+  if (contents.type === "dir") return say(404, "", { history: true });
+  if (contents.type === "symlink") return say(200, `A symbolic link to ${contents.target}.`, at);
+  if (contents.type === "submodule") return say(200, `A submodule at commit ${contents.sha}.`, at);
   if (contents.encoding === "none")
-    return message(
-      base,
+    return say(
       200,
       contents.size > MAX_RAW_BYTES
         ? "This file is too large to view or download here."
@@ -154,16 +176,15 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
       at,
     );
   // One commit for both reads, so only a fault makes them disagree: nothing is drawn then.
-  if (contents.sha !== blame.blob) return message(base, 502, UNMATCHED, at);
-  if (contents.size === 0) return message(base, 200, "This file is empty.", at);
+  if (contents.sha !== blame.blob) return say(502, UNMATCHED, at);
+  if (contents.size === 0) return say(200, "This file is empty.", at);
   const read = decodeBlameBytes(bytesOfBase64(contents.content));
-  if (read.kind === "binary")
-    return message(base, 200, "This is a binary file.", { ...at, seeFile: true });
+  if (read.kind === "binary") return say(200, "This is a binary file.", { ...at, seeFile: true });
   if (read.kind === "undecodable")
-    return message(base, 200, "This file isn't valid UTF-8.", { ...at, seeFile: true });
+    return say(200, "This file isn't valid UTF-8.", { ...at, seeFile: true });
 
   const { blocks, totalLines } = blameBlocks(read.text);
-  if (totalLines !== blame.lines || blocks.length === 0) return message(base, 502, UNMATCHED, at);
+  if (totalLines !== blame.lines || blocks.length === 0) return say(502, UNMATCHED, at);
   if (target > totalLines) {
     // A hand-written line past the end: the last window, whose first line is a real one, at
     // the commit already read. A target that came from `line` is clamped to the last line, so
@@ -183,7 +204,7 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
   const named = new Set(ranges.flatMap((r) => ("commit" in r ? [r.commit] : [])));
   return {
     kind: "view" as const,
-    ...base,
+    ...(await placeWithHeading()),
     commit,
     blame: {
       state: blame.state,
@@ -209,34 +230,36 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
 }
 
 export default function BlamePage({ loaderData }: Route.ComponentProps) {
-  const { owner, repo, ref, path, commit } = loaderData;
+  const { heading, owner, repo, ref, path, commit } = loaderData;
   const base = `/${owner}/${repo}`;
   const shownAt = commit ?? ref;
   return (
     <main>
-      <h1>
-        <Link to={base}>
-          {owner}/{repo}
-        </Link>{" "}
-        <span className="muted">
-          @ {ref} / {path}
-        </span>
-      </h1>
-      <div className="row">
-        <Link
-          className="button"
-          to={`${base}/blob/${encodeURIComponent(shownAt)}/${encodePath(path)}`}
-        >
-          File
-        </Link>
-        <Link
-          className="button"
-          to={`${base}/commits/${encodeURIComponent(shownAt)}/${encodePath(path)}`}
-        >
-          History
-        </Link>
+      <RepoHeader repo={heading} active="code" />
+      <div className="code-toolbar">
+        <CodePath repo={heading} gitRef={ref} path={path} />
       </div>
-      <p className="muted">Renames aren't followed.</p>
+      <div className="file-bar">
+        <h2 className="file-bar-title">
+          <span className="file-bar-name">{shownName(path.slice(path.lastIndexOf("/") + 1))}</span>
+          <span className="file-bar-facts">Blame</span>
+        </h2>
+        <div className="file-bar-actions">
+          <Link
+            className="button"
+            to={`${base}/blob/${encodeURIComponent(shownAt)}/${encodePath(path)}`}
+          >
+            File
+          </Link>
+          <Link
+            className="button"
+            to={`${base}/commits/${encodeURIComponent(shownAt)}/${encodePath(path)}`}
+          >
+            History
+          </Link>
+        </div>
+      </div>
+      <p className="code-note">Renames aren't followed.</p>
       {loaderData.kind === "view" ? (
         <BlameFile view={loaderData} />
       ) : loaderData.history ? (

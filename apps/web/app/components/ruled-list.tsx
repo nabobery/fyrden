@@ -23,7 +23,7 @@ export function RuledRow({
     <li className="ruled-row">
       {icon && <span className="ruled-row-icon">{icon}</span>}
       <span className="ruled-row-main">{children}</span>
-      {meta && <span className="ruled-row-meta">{meta}</span>}
+      {meta && <div className="ruled-row-meta">{meta}</div>}
     </li>
   );
 }

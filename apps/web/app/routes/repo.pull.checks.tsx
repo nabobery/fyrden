@@ -1,6 +1,8 @@
 import { Link } from "react-router";
+import { Message } from "../components/message.js";
 import { CheckRow, StatusRow } from "../components/pull-checks.js";
 import { PullHeader } from "../components/pull-header.js";
+import { RuledList } from "../components/ruled-list.js";
 import { apiCall } from "../lib/api.server.js";
 import type { CheckRunsPage, CombinedStatus } from "../lib/checks.js";
 import { optionalRead } from "../lib/checks.server.js";
@@ -8,6 +10,7 @@ import type { RequiredChecks } from "../lib/merge.js";
 import { pullPage } from "../lib/pulls.js";
 import { loadPull, pullApiOf } from "../lib/pulls.server.js";
 import type { Route } from "./+types/repo.pull.checks";
+import "./pull-tab.css";
 
 export function meta({ params }: Route.MetaArgs): Route.MetaDescriptors {
   return [{ title: `Checks · #${params.number} · ${params.owner}/${params.repo} · Fyrden` }];
@@ -88,7 +91,7 @@ export default function PullChecks({ loaderData }: Route.ComponentProps) {
     return `${tab}?${query}`;
   };
   return (
-    <main>
+    <main className="pull-tab">
       <PullHeader
         owner={owner}
         repo={repo}
@@ -98,29 +101,28 @@ export default function PullChecks({ loaderData }: Route.ComponentProps) {
         active="checks"
       />
       {moved && (
-        <p role="status" className="panel">
+        <Message tone="warning">
           The head moved since; these are the checks of the new head.
-        </p>
+        </Message>
       )}
-      <p className="muted">
+      <p className="muted pull-tab-lead">
         Checks of <code>{head.slice(0, 7)}</code>, the head.
         {required !== null &&
           required.length > 0 &&
           " Required checks are marked; the merge box says where they stand."}
       </p>
-      <section aria-labelledby="ci-checks">
+      <section className="pull-tab-section" aria-labelledby="ci-checks">
         <h2 id="ci-checks">Check runs</h2>
         {checks.state === "unavailable" ? (
           <p className="muted">The check runs could not be read.</p>
         ) : checks.body.check_runs.length === 0 ? (
           <p className="muted">No check runs.</p>
         ) : (
-          // biome-ignore lint/a11y/noRedundantRoles: Safari drops a markerless list's semantics (verified: https://developer.mozilla.org/en-US/docs/Web/CSS/list-style#accessibility).
-          <ul role="list" className="run-jobs">
+          <RuledList label="Check runs">
             {checks.body.check_runs.map((c) => (
               <CheckRow key={c.name} check={c} owner={owner} repo={repo} required={required} />
             ))}
-          </ul>
+          </RuledList>
         )}
         {checks.state === "read" && (checksAt || checks.body.next_cursor) && (
           <nav className="pager" aria-label="Check run pages">
@@ -141,19 +143,18 @@ export default function PullChecks({ loaderData }: Route.ComponentProps) {
           </nav>
         )}
       </section>
-      <section aria-labelledby="commit-statuses">
+      <section className="pull-tab-section" aria-labelledby="commit-statuses">
         <h2 id="commit-statuses">Commit statuses</h2>
         {statuses.state === "unavailable" ? (
           <p className="muted">The commit statuses could not be read.</p>
         ) : statuses.body.statuses.length === 0 ? (
           <p className="muted">No commit statuses.</p>
         ) : (
-          // biome-ignore lint/a11y/noRedundantRoles: Safari drops a markerless list's semantics (verified: https://developer.mozilla.org/en-US/docs/Web/CSS/list-style#accessibility).
-          <ul role="list" className="run-jobs">
+          <RuledList label="Commit statuses">
             {statuses.body.statuses.map((s) => (
               <StatusRow key={s.id} status={s} required={required} />
             ))}
-          </ul>
+          </RuledList>
         )}
         {statuses.state === "read" && (statusesAt || statuses.body.next_cursor) && (
           <nav className="pager" aria-label="Commit status pages">

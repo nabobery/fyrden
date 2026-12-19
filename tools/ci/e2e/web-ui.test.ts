@@ -164,7 +164,7 @@ describe("the web UI", () => {
     await accessible("file");
     await page.goto(`${origin}/ada/demo/tree/main/docs`);
     await see(page.getByRole("link", { name: "guide.md" })).toBeVisible();
-    expect(await gapAboveFileList(".tree-toolbar")).toBe(14);
+    expect(await gapAboveFileList(".code-toolbar")).toBe(14);
     await accessible("directory");
     await visit(page, `${origin}/ada/demo/blob/main/README.md`);
     await page.getByRole("link", { name: "Edit" }).click();
@@ -723,6 +723,53 @@ describe("the web UI", () => {
     await see(row("guide.md").getByRole("img", { name: "File" })).toBeVisible();
     await row("guide.md").getByRole("link", { name: "guide.md", exact: true }).click();
     await see(page).toHaveURL(`${origin}/ada/demo/blob/main/docs/guide.md`);
+    if (before) await page.setViewportSize(before);
+  });
+
+  it("heads the folder, file, blame, editor and history pages with the repository and the path, at 320 and 1280 px", async () => {
+    const folder = `${"unbroken".repeat(12)}`;
+    const name = `${"longname".repeat(12)}.md`;
+    const path = `deep/${folder}/${name}`;
+    await visit(page, `${origin}/ada/demo/edit/main/?new=1`);
+    await page.getByLabel("File name").fill(path);
+    await page.getByLabel("Content").fill("# Long\n");
+    await page.getByRole("button", { name: "Commit" }).click();
+    await see(page).toHaveURL(`${origin}/ada/demo/blob/main/${path}`);
+    const crumbs = page.getByRole("navigation", { name: "Path" });
+    const before = page.viewportSize();
+    for (const width of [320, 1280]) {
+      await page.setViewportSize({ width, height: 900 });
+      for (const [at, controls] of [
+        [`tree/main/deep/${folder}`, ["Go to file", "Add a file here"]],
+        [`blob/main/${path}`, ["Go to file", "Raw", "Edit", "History", "Blame"]],
+        [`blame/main/${path}`, ["File", "History"]],
+        [`edit/main/${path}`, []],
+        [`edit/main/deep/${folder}?new=1`, []],
+        [`commits/main/${path}`, ["View file"]],
+        ["commits", [/^Add README\.md, files at [0-9a-f]{7}$/]],
+      ] as const) {
+        await visit(page, `${origin}/ada/demo/${at}`);
+        const main = page.getByRole("main");
+        await see(main.getByRole("navigation", { name: "Repository" })).toBeVisible();
+        if (at.startsWith("edit/")) {
+          await see(main.getByLabel("Content")).toBeVisible();
+          await see(main.getByRole("button", { name: "Commit", exact: true })).toBeVisible();
+        }
+        if (!at.startsWith("commits")) {
+          await see(crumbs.getByRole("link", { name: "demo", exact: true })).toBeVisible();
+          await see(crumbs.getByRole("link", { name: "main", exact: true })).toBeVisible();
+        }
+        for (const control of controls)
+          await see(main.getByRole("link", { name: control, exact: true }).first()).toBeVisible();
+        const widest = await page.locator("html").evaluate((html) => html.scrollWidth);
+        expect(widest, `${at} at ${width}px`).toBeLessThanOrEqual(width);
+      }
+    }
+    await visit(page, `${origin}/ada/demo/blob/main/${path}`);
+    await crumbs.getByRole("link", { name: "deep", exact: true }).click();
+    await see(page).toHaveURL(`${origin}/ada/demo/tree/main/deep`);
+    await see(crumbs.locator('[aria-current="page"]')).toHaveText("deep");
+    await accessible("a folder under its path");
     if (before) await page.setViewportSize(before);
   });
 

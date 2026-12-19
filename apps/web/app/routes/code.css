@@ -1,0 +1,69 @@
+@layer routes {
+  .code-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem 0.75rem;
+    margin: 0 0 0.875rem;
+  }
+  .code-toolbar-actions,
+  .file-bar-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  .code-toolbar-actions {
+    margin-left: auto;
+  }
+  .code-toolbar .button,
+  .file-bar .button {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--control);
+  }
+  .file-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem 1rem;
+    margin: 0 0 0.75rem;
+    padding: 0.5rem 0.75rem 0.5rem 1rem;
+    border: 1px solid var(--border-strong);
+    border-radius: 8px;
+    background: var(--raised);
+  }
+  .file-bar-title {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.125rem 0.75rem;
+    min-width: 0;
+    margin: 0;
+    font-size: inherit;
+  }
+  .file-bar-name {
+    font: 600 0.875rem / 1.5 var(--font-mono);
+    overflow-wrap: anywhere;
+  }
+  .file-bar-facts {
+    color: var(--muted);
+    font-size: 0.8125rem;
+    font-weight: 400;
+  }
+  .code-page-title {
+    margin: 0 0 0.75rem;
+  }
+  .code-form-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem 0.75rem;
+    margin: 0.75rem 0 0;
+  }
+  .code-note {
+    margin: 0 0 0.75rem;
+    color: var(--muted);
+  }
+}

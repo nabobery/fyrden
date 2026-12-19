@@ -1,7 +1,11 @@
 import type { listRequestedReviewers, Output } from "@fyrden/api-contract";
 import { useRef } from "react";
 import { Form, useActionData, useNavigation } from "react-router";
+import { ActionPanel } from "../components/action-panel.js";
+import { Message } from "../components/message.js";
 import { PullHeader } from "../components/pull-header.js";
+import { RuledList, RuledRow } from "../components/ruled-list.js";
+import { StatusBadge } from "../components/status-badge.js";
 import { apiGet, assertSameOrigin, checkSession, readForm } from "../lib/api.server.js";
 import { type EditResult, type Scope, sameScope } from "../lib/edits.js";
 import { editSender } from "../lib/edits.server.js";
@@ -9,6 +13,7 @@ import { field, type PullRequest, pullApiPath, pullNumber, repoApiPath } from ".
 import { reviewRequest } from "../lib/reviewers.server.js";
 import type { Repo } from "../lib/types.js";
 import type { Route } from "./+types/repo.pull.reviewers";
+import "./pull-tab.css";
 
 type Requested = Output<typeof listRequestedReviewers>;
 
@@ -136,7 +141,7 @@ export default function Reviewers({ loaderData }: Route.ComponentProps) {
     </Form>
   );
   return (
-    <main key={`${at.owner}/${at.repo}#${at.number}:${viewer ?? "anonymous"}`}>
+    <main key={`${at.owner}/${at.repo}#${at.number}:${viewer ?? "anonymous"}`} className="pull-tab">
       <PullHeader
         owner={at.owner}
         repo={at.repo}
@@ -145,8 +150,9 @@ export default function Reviewers({ loaderData }: Route.ComponentProps) {
         viewerHandle={loaderData.viewerHandle}
         active="reviewers"
       />
-      <section className="panel" aria-labelledby="requested">
-        <h2 id="requested">Requested reviews</h2>
+      {own?.error && <Message tone="error">{own.error}</Message>}
+      {own?.ok && <Message tone="success">{DONE[own.ok] ?? "Done."}</Message>}
+      <ActionPanel titleId="requested" title="Requested reviews">
         <p className="muted">
           Who is asked and has not reviewed yet; a review ends its request. Reviews given are in the
           conversation.
@@ -154,27 +160,31 @@ export default function Reviewers({ loaderData }: Route.ComponentProps) {
         {requested.users.length === 0 && requested.teams.length === 0 ? (
           <p className="muted">No review is requested.</p>
         ) : (
-          <ul className="label-list" aria-label="Requested reviewers">
+          <RuledList label="Requested reviewers">
             {requested.users.map((user) => (
-              <li key={`u${user.id}`} className="row">
-                <span>{user.login}</span>
-                {may && withdraw("withdraw-user", user.id, `Withdraw ${user.login}'s request`)}
-              </li>
+              <RuledRow
+                key={`u${user.id}`}
+                icon={<StatusBadge tone="inactive">Awaiting review</StatusBadge>}
+                meta={may && withdraw("withdraw-user", user.id, `Withdraw ${user.login}'s request`)}
+              >
+                <span className="ruled-row-title">{user.login}</span>
+              </RuledRow>
             ))}
             {requested.teams.map((team) => (
-              <li key={`t${team.id}`} className="row">
-                <span>
-                  {team.name} <span className="muted">(team {team.slug})</span>
-                </span>
-                {may && withdraw("withdraw-team", team.id, `Withdraw ${team.slug}'s request`)}
-              </li>
+              <RuledRow
+                key={`t${team.id}`}
+                icon={<StatusBadge tone="inactive">Awaiting review</StatusBadge>}
+                meta={may && withdraw("withdraw-team", team.id, `Withdraw ${team.slug}'s request`)}
+              >
+                <span className="ruled-row-title">{team.name}</span>
+                <span className="ruled-row-detail">Team {team.slug}</span>
+              </RuledRow>
             ))}
-          </ul>
+          </RuledList>
         )}
-      </section>
+      </ActionPanel>
       {may && (
-        <section className="panel" aria-labelledby="request-review">
-          <h2 id="request-review">Request a review</h2>
+        <ActionPanel titleId="request-review" title="Request a review">
           <Form method="post">
             <input type="hidden" name="intent" value="request" />
             <input type="hidden" name="viewer" value={viewer ?? ""} />
@@ -187,20 +197,14 @@ export default function Reviewers({ loaderData }: Route.ComponentProps) {
                 <input id="teams" name="teams" size={40} maxLength={2048} />
               </>
             )}
-            <p>
+            <p className="action-panel-actions">
               <button type="submit" className="primary" disabled={busy}>
                 Request
               </button>
             </p>
           </Form>
-        </section>
+        </ActionPanel>
       )}
-      {own?.error && (
-        <p className="error" role="alert">
-          {own.error}
-        </p>
-      )}
-      {own?.ok && <p role="status">{DONE[own.ok] ?? "Done."}</p>}
     </main>
   );
 }

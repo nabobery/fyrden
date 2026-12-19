@@ -10,6 +10,7 @@ import {
   useState,
 } from "react";
 import { Link } from "react-router";
+import { shownName } from "../components/code-path.js";
 import { isShown, shownLines } from "../components/diff/patch.js";
 import {
   AppliedSuggestion,
@@ -20,15 +21,19 @@ import {
 } from "../components/diff/thread.js";
 import { WindowVirtualizer } from "../components/diff/window-virtualizer.js";
 import { Drafts } from "../components/drafts.js";
+import { FilterTabs } from "../components/filter-tabs.js";
+import { Message } from "../components/message.js";
 import { Pager } from "../components/pager.js";
 import { PullHeader } from "../components/pull-header.js";
 import { ReviewForm } from "../components/review-form.js";
 import { apiGet, assertSameOrigin, readForm } from "../lib/api.server.js";
+import { countOf } from "../lib/counts.js";
 import { viewerRefusal } from "../lib/edits.server.js";
 import { pageLinks } from "../lib/pages.js";
 import {
   field,
   OMITTED_REASON,
+  type PatchOmitted,
   type PullFile,
   type PullFilesPage,
   pullPage,
@@ -40,6 +45,8 @@ import { type ActionResult, loadPull, pullApiOf, send, submitReview } from "../l
 import { filesByPath, loadThreads } from "../lib/review-threads.server.js";
 import type { Route } from "./+types/repo.pull.files";
 import { FILES_PER_PAGE, type PagePatches } from "./repo.pull.patches.js";
+import "./pull-tab.css";
+import "./repo.pull.files.css";
 
 const FileDiffView = lazy(() => import("../components/diff/file-diff.client.js"));
 
@@ -256,6 +263,35 @@ const STATUS_TEXT: Record<PullFile["status"], string> = {
   changed: "mode changed",
 };
 
+const LINES_UNCOUNTED: ReadonlySet<PatchOmitted> = new Set(["too_large", "budget"]);
+
+function DiffStat({ additions, deletions }: { additions: number; deletions: number }) {
+  return (
+    <span className="diffstat">
+      <span className="added">
+        +{additions.toLocaleString("en")}
+        <span className="visually-hidden">{additions === 1 ? " addition" : " additions"}</span>
+      </span>{" "}
+      <span className="removed">
+        −{deletions.toLocaleString("en")}
+        <span className="visually-hidden">{deletions === 1 ? " deletion" : " deletions"}</span>
+      </span>
+    </span>
+  );
+}
+
+const shownPath = (path: string) => path.split("/").map(shownName).join("/");
+
+function PathName({ path }: { path: string }) {
+  const cut = path.lastIndexOf("/") + 1;
+  return (
+    <>
+      {cut > 0 && <span className="path-folder">{shownPath(path.slice(0, cut))}</span>}
+      <span className="path-base">{shownName(path.slice(cut))}</span>
+    </>
+  );
+}
+
 function noHunksText(file: FileEntry): string {
   if (file.patch_omitted) return OMITTED_REASON[file.patch_omitted];
   if (file.status === "renamed") return "Renamed without changes.";
@@ -308,28 +344,25 @@ function FileSection({
   const fallback =
     typeof patch === "string" && patch !== "" ? <pre className="patch-text">{patch}</pre> : null;
   return (
-    <section className="file panel" id={`file-${index}`} aria-labelledby={headingId}>
+    <section className="file" id={`file-${index}`} aria-labelledby={headingId}>
       <header className="file-header">
         <h3 id={headingId} className="file-name">
           {file.previous_filename !== undefined && (
             <>
-              <span className="muted">{file.previous_filename}</span> →{" "}
+              <span className="path-folder">{shownPath(file.previous_filename)}</span> →{" "}
             </>
           )}
-          <span>{file.filename}</span>
+          <PathName path={file.filename} />
         </h3>
-        <p className="row muted">
-          <span className="badge">{STATUS_TEXT[file.status]}</span>
-          <span>
-            <span className="added">+{file.additions}</span>{" "}
-            <span className="removed">−{file.deletions}</span>
-          </span>
+        <p className="file-facts">
+          <span className="file-status">{STATUS_TEXT[file.status]}</span>
+          <DiffStat additions={file.additions} deletions={file.deletions} />
           {file.approximate && (
             <span title="The comparison stopped early: these are right but may not be the shortest changes.">
               approximate
             </span>
           )}
-          <span className="row file-nav">
+          <span className="file-nav">
             {index > 0 && <a href={`#file-${index - 1}`}>Previous file</a>}
             {index < count - 1 && <a href={`#file-${index + 1}`}>Next file</a>}
           </span>
@@ -434,6 +467,10 @@ export default function PullFiles({ loaderData }: Route.ComponentProps) {
     for (const t of threads) map.set(t.file, [...(map.get(t.file) ?? []), t]);
     return map;
   }, [threads]);
+  const counted = files.filter((f) => !f.patch_omitted || !LINES_UNCOUNTED.has(f.patch_omitted));
+  const uncounted = files.length - counted.length;
+  const added = counted.reduce((sum, f) => sum + f.additions, 0);
+  const removed = counted.reduce((sum, f) => sum + f.deletions, 0);
   const styleLink = (style: "unified" | "split") => {
     const query = new URLSearchParams();
     if (cursor) query.set("cursor", cursor);
@@ -442,7 +479,7 @@ export default function PullFiles({ loaderData }: Route.ComponentProps) {
     return search ? `${page}/files?${search}` : `${page}/files`;
   };
   return (
-    <main className="wide">
+    <main className="wide pull-tab">
       <PullHeader
         owner={owner}
         repo={repo}
@@ -451,34 +488,45 @@ export default function PullFiles({ loaderData }: Route.ComponentProps) {
         viewerHandle={loaderData.viewerHandle}
         active="files"
       />
-      <div className="row">
-        <span>
-          Comparing <code>{mergeBaseSha.slice(0, 7)}</code> (merge base) with{" "}
-          <code>{headSha.slice(0, 7)}</code> (head)
-        </span>
-        <nav className="row" aria-label="Layout">
-          <Link
-            to={styleLink("unified")}
-            aria-current={diffStyle === "unified" ? "true" : undefined}
-          >
-            Unified
-          </Link>
-          <Link to={styleLink("split")} aria-current={diffStyle === "split" ? "true" : undefined}>
-            Split
-          </Link>
-        </nav>
+      <div className="files-toolbar">
+        <p className="files-summary">
+          <strong>
+            {countOf(files.length, "file", "files")} changed
+            {(pages.next || pages.first) && " on this page"}
+          </strong>
+          {counted.length === 0 && uncounted > 0 ? (
+            <span>Changed lines not counted</span>
+          ) : (
+            <span>
+              <span className="added">{countOf(added, "addition", "additions")}</span>,{" "}
+              <span className="removed">{countOf(removed, "deletion", "deletions")}</span>
+              {uncounted > 0 && `, not counting ${countOf(uncounted, "file", "files")}`}
+            </span>
+          )}
+          <span className="muted">
+            Comparing <code>{mergeBaseSha.slice(0, 7)}</code> (merge base) with{" "}
+            <code>{headSha.slice(0, 7)}</code> (head)
+          </span>
+        </p>
+        <FilterTabs
+          label="Layout"
+          tabs={[
+            { to: styleLink("unified"), name: "Unified", current: diffStyle === "unified" },
+            { to: styleLink("split"), name: "Split", current: diffStyle === "split" },
+          ]}
+        />
       </div>
       {truncated && (
-        <p className="error" role="note">
+        <Message tone="warning" announce={false}>
           More than 3,000 files changed: only the first 3,000 are listed.
-        </p>
+        </Message>
       )}
       {headSha !== pull.head.sha && (
-        <p className="error" role="note">
+        <Message tone="warning" announce={false}>
           These are the changes of an older head, <code>{headSha.slice(0, 7)}</code>: the pull
           request is now at <code>{pull.head.sha.slice(0, 7)}</code>. Comments and reviews here are
           of the older head. <Link to={`${page}/files`}>See the latest changes</Link>
-        </p>
+        </Message>
       )}
       {(threadPages.next || threadPages.first) && (
         <p className="muted" role="note">
@@ -490,13 +538,17 @@ export default function PullFiles({ loaderData }: Route.ComponentProps) {
         <p className="muted">No files changed.</p>
       ) : (
         <>
-          <nav aria-label="Changed files" className="panel">
-            <ol className="file-list">
+          <nav aria-label="Changed files" className="files-index">
+            {/* biome-ignore lint/a11y/noRedundantRoles: Safari drops a markerless list's semantics (verified: https://developer.mozilla.org/en-US/docs/Web/CSS/list-style#accessibility). */}
+            <ol role="list" className="file-list">
               {files.map((f, i) => (
                 <li key={f.filename}>
-                  <a href={`#file-${i}`}>{f.filename}</a>{" "}
-                  <span className="muted">
-                    {STATUS_TEXT[f.status]} · +{f.additions} −{f.deletions}
+                  <a href={`#file-${i}`}>
+                    <PathName path={f.filename} />
+                  </a>
+                  <span className="file-list-facts">
+                    <span className="file-status">{STATUS_TEXT[f.status]}</span>
+                    <DiffStat additions={f.additions} deletions={f.deletions} />
                   </span>
                 </li>
               ))}

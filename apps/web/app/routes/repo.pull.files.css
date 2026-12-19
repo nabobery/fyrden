@@ -1,0 +1,120 @@
+@layer routes {
+  .files-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem 1.25rem;
+    margin: 0 0 1rem;
+  }
+  .files-toolbar .filter-tabs {
+    margin: 0;
+  }
+  .files-summary {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.25rem 0.875rem;
+    min-width: 0;
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+  .path-folder {
+    color: var(--muted);
+  }
+  .path-base {
+    color: var(--fg);
+    font-weight: 600;
+  }
+  .files-index {
+    margin: 0 0 1.25rem;
+    border: 1px solid var(--border-strong);
+    border-radius: 8px;
+    background: var(--raised);
+  }
+  .file-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .file-list li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.125rem 1rem;
+    padding: 0.4375rem 1rem;
+    border-top: 1px solid var(--border);
+  }
+  .file-list li:first-child {
+    border-top: 0;
+  }
+  .file-list a {
+    min-width: 0;
+    font: 400 0.8125rem / 1.5 var(--font-mono);
+    text-decoration: none;
+    overflow-wrap: anywhere;
+  }
+  .file-list a:hover .path-base {
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+  }
+  .file-list-facts,
+  .file-facts {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.25rem 0.75rem;
+    color: var(--muted);
+    font-size: 0.8125rem;
+  }
+  .file-status {
+    font: 400 0.75rem / 1.45 var(--font-mono);
+  }
+  .diffstat {
+    font: 400 0.75rem / 1.45 var(--font-mono);
+    white-space: nowrap;
+  }
+  section.file {
+    margin: 0 0 1.25rem;
+    border: 1px solid var(--border-strong);
+    border-radius: 8px;
+    background: var(--bg);
+  }
+  .file-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.25rem 1rem;
+    padding: 0.625rem 1rem;
+    border-bottom: 1px solid var(--border);
+    border-radius: 8px 8px 0 0;
+    background: var(--raised);
+  }
+  .file-header .file-name {
+    min-width: 0;
+    font: 400 0.8125rem / 1.5 var(--font-mono);
+  }
+  .file-facts {
+    margin: 0;
+  }
+  .file-nav {
+    display: flex;
+    gap: 0.75rem;
+  }
+  section.file > .line-comment,
+  section.file > .patch-alternative,
+  section.file > .threads,
+  section.file > .diff-body > p {
+    margin: 0;
+    padding: 0.625rem 1rem;
+  }
+  section.file > .diff-body {
+    margin: 0;
+  }
+  section.file > .patch-alternative,
+  section.file > .threads {
+    border-top: 1px solid var(--border);
+  }
+}
