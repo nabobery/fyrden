@@ -594,12 +594,23 @@ describe("a repository whose default branch has no commits", () => {
       return json({ code: "ref_not_found", detail: "No ref main." }, 404);
     });
     if (!("value" in outcome)) throw outcome.thrown;
-    const text = renderPage(RepoHome, "/ada/demo", outcome.value)
-      .replace(/<[^>]*>/g, "")
-      .replaceAll("&#x27;", "'");
+    const text = textOutsideTags(renderPage(RepoHome, "/ada/demo", outcome.value)).replaceAll(
+      "&#x27;",
+      "'",
+    );
     return { text, calls: outcome.calls.map(apiPath) };
   };
   const none = () => json({ branches: [], next_cursor: null });
+  const textOutsideTags = (html: string) => {
+    let text = "";
+    let inTag = false;
+    for (const character of html) {
+      if (character === "<") inTag = true;
+      else if (character === ">") inTag = false;
+      else if (!inTag) text += character;
+    }
+    return text;
+  };
 
   it("says a repository with no branches has none, which a fresh and a tag-only repository share", async () => {
     const writer = await home(true, none);
