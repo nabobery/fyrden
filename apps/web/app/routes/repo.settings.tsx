@@ -21,7 +21,6 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
   );
   return {
     repo,
-    origin: new URL(request.url).origin,
     rulesets: rulesets.status === 200 ? rulesets.body.rulesets : [],
   };
 }
@@ -55,10 +54,10 @@ export async function action({ request, context, params }: Route.ActionArgs) {
 
 export default function Settings({ loaderData }: Route.ComponentProps) {
   const result = useActionData<typeof action>();
-  const { repo, origin, rulesets } = loaderData;
+  const { repo, rulesets } = loaderData;
   const expires = repo.expires_at ? new Date(repo.expires_at).toISOString().slice(0, 10) : "";
   return (
-    <SettingsShell scope={{ kind: "repository", repo, origin }} active="general">
+    <SettingsShell scope={{ kind: "repository", repo }} active="general">
       <section className="panel" aria-labelledby="general">
         <h2 id="general">General</h2>
         <Form method="post">

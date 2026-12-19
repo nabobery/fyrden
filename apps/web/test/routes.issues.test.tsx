@@ -131,7 +131,6 @@ describe("the issue list", () => {
   it("shows hostile titles and label names as text", () => {
     const html = renderPage(Issues, "/ada/demo/issues", {
       repo,
-      origin: ORIGIN,
       state: "open",
       filters: { labels: HOSTILE },
       issues: [issue({ title: HOSTILE, labels: [{ id: 1, name: HOSTILE, color: "ededed" }] })],
@@ -389,7 +388,6 @@ describe("the issue pages' forms and viewers", () => {
   it("clears filters to the state alone", () => {
     const html = renderPage(Issues, "/ada/demo/issues?state=closed&labels=bug", {
       repo,
-      origin: ORIGIN,
       state: "closed",
       filters: { labels: "bug" },
       issues: [],
@@ -500,7 +498,6 @@ describe("an action's answer, in its scope only", () => {
         "/ada/demo/issues",
         {
           repo,
-          origin: ORIGIN,
           state: "open",
           filters: {},
           issues: [],

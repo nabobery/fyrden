@@ -140,7 +140,7 @@ describe("a repository's Actions settings", () => {
   it("render the field within the range, and offer to inherit only when set", () => {
     const page = (inherited: boolean) =>
       renderPage(RetentionSettings, path, {
-        shell: { kind: "repository", repo, origin: ORIGIN },
+        shell: { kind: "repository", repo },
         scope: { kind: "repository", owner: "ada", repo: "demo" },
         retention: { days: 20, maximum_allowed_days: 45, inherited },
       });
@@ -156,7 +156,7 @@ describe("a repository's Actions settings", () => {
   it("are in the settings nav for an administrator only", () => {
     const page = (permissions: typeof ADMIN) =>
       renderPage(RetentionSettings, path, {
-        shell: { kind: "repository", repo: { ...repo, permissions }, origin: ORIGIN },
+        shell: { kind: "repository", repo: { ...repo, permissions } },
         scope: { kind: "repository", owner: "ada", repo: "demo" },
         retention: { days: 20, maximum_allowed_days: 45, inherited: true },
       });

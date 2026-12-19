@@ -1,0 +1,43 @@
+@layer components {
+  .repo-title {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem 0.75rem;
+    margin: 0.25rem 0 0.375rem;
+  }
+  .repo-title h1 {
+    margin: 0;
+    font-size: clamp(1.25rem, 1rem + 0.8vw, 1.5rem);
+    font-weight: 400;
+    overflow-wrap: anywhere;
+  }
+  .repo-title h1 a {
+    text-decoration: none;
+  }
+  .repo-title h1 a:hover {
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+  }
+  .repo-owner,
+  .repo-slash {
+    color: var(--muted);
+  }
+  .repo-name {
+    color: var(--fg);
+    font-weight: 650;
+  }
+  .repo-visibility {
+    padding: 0 0.375rem;
+    border: 1px solid var(--border-strong);
+    border-radius: 4px;
+    color: var(--muted);
+    font: 400 0.6875rem / 1.45 var(--font-mono);
+  }
+  .repo-head .tab-strip {
+    margin-top: 0.75rem;
+  }
+  .repo-head .tab-strip .tab-end {
+    margin-left: auto;
+  }
+}

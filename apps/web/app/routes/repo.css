@@ -1,0 +1,132 @@
+@layer routes {
+  .repo-home {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 16rem;
+    gap: 2.5rem;
+    align-items: start;
+  }
+  .repo-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 0.75rem;
+    padding-bottom: 0.875rem;
+  }
+  .repo-branch {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    max-width: 100%;
+    min-height: var(--control);
+    padding: 0 0.75rem;
+    border: 1px solid var(--border-strong);
+    border-radius: 6px;
+    color: var(--muted);
+    font-size: 0.8125rem;
+  }
+  .repo-branch code {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    color: var(--fg);
+    font-family: var(--font-mono);
+  }
+  .repo-toolbar-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    margin-left: auto;
+  }
+  .repo-toolbar-actions .button,
+  .repo-downloads .button {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--control);
+  }
+  .repo-empty {
+    padding: 1.25rem 0;
+    border-top: 1px solid var(--border-strong);
+  }
+  .repo-empty h2 {
+    margin-top: 0;
+  }
+  .repo-readme {
+    padding-top: 1.5rem;
+  }
+  .repo-home-main > .ruled-list .ruled-row:last-child {
+    border-bottom-color: var(--border-strong);
+  }
+  .repo-readme > h2 {
+    margin: 0 0 0.75rem;
+    color: var(--muted);
+    font: 400 0.75rem / 1.45 var(--font-mono);
+    overflow-wrap: anywhere;
+  }
+  .repo-readme .markdown {
+    max-width: 46rem;
+    font-size: 0.9375rem;
+    line-height: 1.6;
+  }
+  .repo-about {
+    display: flex;
+    flex-direction: column;
+  }
+  .repo-about-block {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    padding: 0.875rem 0 1rem;
+    border-top: 1px solid var(--fg);
+  }
+  .repo-about-block:first-child {
+    padding-top: 0;
+    border-top: 0;
+  }
+  .repo-about-block p {
+    margin: 0;
+  }
+  .repo-description {
+    font-size: 1.0625rem;
+    font-weight: 600;
+    line-height: 1.35;
+    overflow-wrap: anywhere;
+  }
+  .repo-about-label,
+  .clone-box label {
+    margin: 0;
+    font-size: 0.75rem;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+  .clone-box {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+  }
+  .clone-box p {
+    font-size: 0.8125rem;
+  }
+  .clone-field {
+    display: flex;
+    gap: 0.375rem;
+  }
+  .clone-field input {
+    flex: 1 1 auto;
+    min-width: 0;
+    background: var(--panel);
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+  }
+  .repo-downloads {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+  @media (max-width: 63.99rem) {
+    .repo-home {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 1.5rem;
+    }
+  }
+}

@@ -429,21 +429,6 @@ nav [aria-current="page"] {
 code.branch {
   overflow-wrap: anywhere;
 }
-.badge.status-open {
-  color: var(--ok);
-  background: var(--ok-wash);
-  border-color: transparent;
-}
-.badge.status-merged {
-  color: var(--merged);
-  background: var(--merged-wash);
-  border-color: transparent;
-}
-.badge.status-closed {
-  color: var(--danger);
-  background: var(--danger-wash);
-  border-color: transparent;
-}
 .required-checks ul {
   list-style: none;
   padding-left: 0;

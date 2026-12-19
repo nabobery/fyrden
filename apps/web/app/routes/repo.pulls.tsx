@@ -52,7 +52,6 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
   ]);
   return {
     repo,
-    origin: url.origin,
     state,
     pulls: page.pull_requests,
     pages: pageLinks(url, "cursor", page.next_cursor),
@@ -98,11 +97,11 @@ export async function action({ request, context, params }: Route.ActionArgs) {
 export default function Pulls({ loaderData }: Route.ComponentProps) {
   const failed = useActionData<typeof action>();
   const navigation = useNavigation();
-  const { repo, origin, state, pulls, pages, branches, viewer, proposed } = loaderData;
+  const { repo, state, pulls, pages, branches, viewer, proposed } = loaderData;
   const base = `/${repo.owner}/${repo.name}`;
   return (
     <main>
-      <RepoHeader repo={repo} origin={origin} active="pulls" />
+      <RepoHeader repo={repo} active="pulls" />
       <nav aria-label="Filter pull requests" className="row">
         {STATES.map((s) => (
           <Link

@@ -291,7 +291,7 @@ describe("an environment's page", () => {
 
   it("links to the environment's secrets and variables", () => {
     const html = renderPage(EnvironmentPage, pagePath, {
-      shell: { kind: "repository", repo, origin: ORIGIN },
+      shell: { kind: "repository", repo },
       owner: "acme",
       repo: "demo",
       environment: environment(),
@@ -323,7 +323,7 @@ describe("environment page paths and navigation", () => {
 
   it("show Environments in the settings nav to an administrator only", () => {
     const data = (permissions: typeof ADMIN) => ({
-      shell: { kind: "repository", repo: { ...repo, permissions }, origin: ORIGIN },
+      shell: { kind: "repository", repo: { ...repo, permissions } },
       owner: "acme",
       repo: "demo",
       environments: [],
@@ -391,7 +391,7 @@ describe("deleting an environment reached by another spelling", () => {
 describe("name and pattern fields", () => {
   it("leave the length to the server, which counts characters, not UTF-16 units", () => {
     const list = renderPage(Environments, "/acme/demo/settings/environments", {
-      shell: { kind: "repository", repo, origin: ORIGIN },
+      shell: { kind: "repository", repo },
       owner: "acme",
       repo: "demo",
       environments: [],
@@ -477,7 +477,7 @@ describe("links to environments React Router's data requests could mistake", () 
 describe("the policy form of an environment with patterns", () => {
   it("says choosing another policy deletes them, and leaves the pattern length to the server", () => {
     const html = renderPage(EnvironmentPage, `/acme/demo/settings/environments/${ENC}`, {
-      shell: { kind: "repository", repo, origin: ORIGIN },
+      shell: { kind: "repository", repo },
       owner: "acme",
       repo: "demo",
       environment: environment(CUSTOM),
@@ -502,7 +502,7 @@ describe("forms on the pages of an environment whose name holds /", () => {
     );
     return [...html.matchAll(/<form[^>]*action="([^"]*)"/g)].map((m) => m[1]);
   };
-  const shell = { kind: "repository", repo, origin: ORIGIN } as const;
+  const shell = { kind: "repository", repo } as const;
   const at = "/acme/demo/settings/environments/eu%2Fprod";
 
   it("post to the environment's page, its name encoded once", () => {

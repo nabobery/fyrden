@@ -16,6 +16,7 @@ import type { Route } from "./+types/root";
 import "@fontsource-variable/schibsted-grotesk/wght.css";
 import "@fontsource-variable/geist-mono/wght.css";
 import "./app.css";
+import { Identity } from "./components/identity.js";
 import { type SessionUser, signedInUser } from "./lib/api.server.js";
 import { api } from "./lib/cloudflare.server.js";
 import { logServerError } from "./lib/log-error.server.js";
@@ -168,9 +169,7 @@ function SiteHeader() {
       <ThemeControl />
       {user ? (
         <form method="post" action="/sign-out" className="site-account">
-          <span className="handle" title={user.handle}>
-            {user.handle}
-          </span>
+          <Identity kind="human" handle={user.handle} />
           <button type="submit">Sign out</button>
         </form>
       ) : (

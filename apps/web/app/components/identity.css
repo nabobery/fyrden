@@ -1,0 +1,61 @@
+@layer components {
+  .identity {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-width: 0;
+    max-width: 100%;
+    vertical-align: middle;
+  }
+  td:has(> .identity) {
+    vertical-align: middle;
+  }
+  .identity-mark {
+    flex: none;
+    display: inline-grid;
+    place-items: center;
+    width: 1.5rem;
+    height: 1.5rem;
+    border-radius: 50%;
+    background: var(--fg);
+    color: var(--bg);
+    font-size: 0.625rem;
+    font-weight: 600;
+    line-height: 1;
+    letter-spacing: 0.02em;
+  }
+  .identity[data-kind="agent"] .identity-mark {
+    border: 1.5px solid var(--fg);
+    border-radius: 4px;
+    background: none;
+    color: var(--fg);
+    font-family: var(--font-mono);
+    letter-spacing: 0;
+  }
+  .identity[data-size="large"] .identity-mark {
+    width: 2rem;
+    height: 2rem;
+    font-size: 0.75rem;
+  }
+  .identity[data-size="large"][data-kind="agent"] .identity-mark {
+    border-radius: 6px;
+  }
+  .identity-handle {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-weight: 600;
+  }
+  .identity[data-size="large"] .identity-handle {
+    font-size: 0.9375rem;
+  }
+  .identity-tag {
+    flex: none;
+    padding: 0 0.3125rem;
+    border: 1px solid var(--border-strong);
+    border-radius: 4px;
+    color: var(--muted);
+    font: 400 0.6875rem / 1.45 var(--font-mono);
+  }
+}

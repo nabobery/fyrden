@@ -499,6 +499,7 @@ describe("a run and its jobs", () => {
     const bodies: Promise<string>[] = [];
     plain.on("response", (response) => {
       if (response.status() >= 300 && response.status() < 400) return;
+      if (response.request().resourceType() !== "document") return;
       bodies.push(response.text());
     });
     await plain.goto(`${runs()}/runs/${logged}/job/${loggedJob}`);

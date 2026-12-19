@@ -41,7 +41,7 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
   const asked = url.searchParams.get("attempt");
   if (asked !== null && asked !== String(job.run_attempt))
     throw data("The job is not of that attempt.", { status: 404 });
-  return { repo, origin: url.origin, run, job };
+  return { repo, run, job };
 }
 
 const STAGE_WORDS: Record<Step["stage"], string | null> = {
@@ -80,7 +80,7 @@ function Steps({ steps }: { steps: readonly Step[] }) {
 }
 
 export default function JobPage({ loaderData }: Route.ComponentProps) {
-  const { repo, origin, run, job } = loaderData;
+  const { repo, run, job } = loaderData;
   const owner = repo.owner;
   const name = repo.name;
   const current = job.run_attempt === run.run_attempt;
@@ -97,7 +97,7 @@ export default function JobPage({ loaderData }: Route.ComponentProps) {
   );
   return (
     <main>
-      <RepoHeader repo={repo} origin={origin} active="actions" />
+      <RepoHeader repo={repo} active="actions" />
       <p className="muted run-wrap">
         <Link to={runPath(owner, name, run.id, current ? undefined : job.run_attempt)}>
           {run.display_title}
