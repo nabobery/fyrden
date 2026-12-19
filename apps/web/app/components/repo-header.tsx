@@ -28,7 +28,7 @@ export function RepoHeader({
         <Link to={`/`}>{repo.owner}</Link> / <Link to={base}>{repo.name}</Link>
       </h1>
       {repo.description && <p className="muted">{repo.description}</p>}
-      <nav aria-label="Repository" className="row">
+      <nav aria-label="Repository" className="tab-strip">
         <Link to={base} aria-current={active === "code" ? "page" : undefined}>
           Code
         </Link>

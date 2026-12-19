@@ -63,6 +63,27 @@ describe("Fjord", () => {
       expect(contrast(scheme.page.accentFg, accent)).toBeGreaterThanOrEqual(4.5);
     });
 
+    it("quiet text, state text and control borders stay readable where they land", () => {
+      const { bg, panel, fg, accent, danger, ok } = scheme.page;
+      const chrome = scheme.chrome;
+      for (const surface of [bg, panel, chrome.raised]) {
+        expect(contrast(chrome.faint, surface), surface).toBeGreaterThanOrEqual(4.5);
+        expect(contrast(fg, surface), surface).toBeGreaterThanOrEqual(4.5);
+        expect(contrast(chrome.borderStrong, surface), surface).toBeGreaterThanOrEqual(3);
+      }
+      for (const [text, wash] of [
+        [accent, chrome.accentWash],
+        [ok, chrome.okWash],
+        [danger, chrome.dangerWash],
+        [chrome.merged, chrome.mergedWash],
+        [chrome.pending, chrome.pendingWash],
+        [fg, chrome.accentWash],
+      ] as const)
+        expect(contrast(text, wash), `${text} on ${wash}`).toBeGreaterThanOrEqual(4.5);
+      for (const text of [chrome.merged, chrome.pending])
+        expect(contrast(text, bg), text).toBeGreaterThanOrEqual(4.5);
+    });
+
     it("page text stays readable on a selected row", () => {
       expect(contrast(scheme.page.fg, scheme.diff.selected)).toBeGreaterThanOrEqual(4.5);
       expect(contrast(scheme.page.accent, scheme.diff.selected)).toBeGreaterThanOrEqual(3);
@@ -90,6 +111,17 @@ describe("Fjord", () => {
       "--panel": scheme.page.panel,
       "--danger": scheme.page.danger,
       "--ok": scheme.page.ok,
+      "--border-strong": scheme.chrome.borderStrong,
+      "--faint": scheme.chrome.faint,
+      "--raised": scheme.chrome.raised,
+      "--accent-wash": scheme.chrome.accentWash,
+      "--beacon": scheme.chrome.beacon,
+      "--ok-wash": scheme.chrome.okWash,
+      "--danger-wash": scheme.chrome.dangerWash,
+      "--merged": scheme.chrome.merged,
+      "--merged-wash": scheme.chrome.mergedWash,
+      "--pending": scheme.chrome.pending,
+      "--pending-wash": scheme.chrome.pendingWash,
       "--diff-added": scheme.diff.added,
       "--diff-removed": scheme.diff.removed,
       "--diff-added-word": scheme.diff.addedWord,
