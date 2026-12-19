@@ -51,7 +51,6 @@ describe("the pull request list", () => {
   it("shows hostile titles and branch names as text", () => {
     const html = renderPage(Pulls, "/ada/demo/pulls", {
       repo,
-      origin: ORIGIN,
       state: "open",
       pulls: [pullRequest({ title: HOSTILE, head: { ref: HOSTILE, sha: "b".repeat(40) } })],
       pages: { next: null, first: null },

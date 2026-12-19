@@ -52,7 +52,6 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
   return {
     repo,
     at: { owner: params.owner, repo: params.repo },
-    origin: url.origin,
     labels: listed.labels,
     pages: pageLinks(url, "cursor", listed.next_cursor),
     viewer: session.state === "signed-in" ? session.user.id : null,
@@ -320,7 +319,7 @@ export default function Labels({ loaderData }: Route.ComponentProps) {
   const result = useActionData<typeof action>();
   const navigation = useNavigation();
   const busy = navigation.state !== "idle";
-  const { repo, at, origin, labels, pages } = loaderData;
+  const { repo, at, labels, pages } = loaderData;
   // A failed session check keeps the viewer last known (its drafts with it); a confirmed one is taken.
   const known = useRef(loaderData.viewer);
   if (loaderData.viewerKnown) known.current = loaderData.viewer;
@@ -350,7 +349,7 @@ export default function Labels({ loaderData }: Route.ComponentProps) {
   return (
     // Keyed by whose page it is: another viewer's starts with empty forms.
     <main key={`${repo.full_name}:${viewer ?? "anonymous"}`}>
-      <RepoHeader repo={repo} origin={origin} active="issues" />
+      <RepoHeader repo={repo} active="issues" />
       <nav aria-label="Issues" className="row">
         <Link to={`/${repo.owner}/${repo.name}/issues`}>Issues</Link>
         <Link to={`/${repo.owner}/${repo.name}/labels`} aria-current="page">

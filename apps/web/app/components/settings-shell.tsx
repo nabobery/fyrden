@@ -4,7 +4,7 @@ import type { Repo } from "../lib/types.js";
 import { RepoHeader } from "./repo-header.js";
 
 export type SettingsScope =
-  | { readonly kind: "repository"; readonly repo: Repo; readonly origin: string }
+  | { readonly kind: "repository"; readonly repo: Repo }
   | { readonly kind: "organization"; readonly org: string };
 
 interface SettingsEntry<S> {
@@ -115,7 +115,7 @@ export function SettingsShell({
     <main>
       {scope.kind === "repository" ? (
         <>
-          <RepoHeader repo={scope.repo} origin={scope.origin} active="settings" />
+          <RepoHeader repo={scope.repo} active="settings" />
           <SettingsNav
             label="Repository settings"
             entries={REPO_SETTINGS}

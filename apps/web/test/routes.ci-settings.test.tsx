@@ -492,7 +492,7 @@ describe("lists", () => {
 describe("pages", () => {
   it("the secret form never prefills the value, and turns off browser help on it", () => {
     const html = renderPage(SecretForm, "/ada/demo/settings/secrets/actions/new", {
-      shell: { kind: "repository", repo, origin: ORIGIN },
+      shell: { kind: "repository", repo },
       scope: { kind: "repository", owner: "ada", repo: "demo" },
       secret: null,
     });
@@ -510,7 +510,7 @@ describe("pages", () => {
 
   it("a variable's leading line break survives into its textarea", () => {
     const html = renderPage(VariableForm, "/ada/demo/settings/variables/actions/A/edit", {
-      shell: { kind: "repository", repo, origin: ORIGIN },
+      shell: { kind: "repository", repo },
       scope: { kind: "repository", owner: "ada", repo: "demo" },
       variable: { name: "A", value: "\nkept", created_at: T, updated_at: T },
     });
@@ -519,7 +519,7 @@ describe("pages", () => {
 
   it("the settings nav shows secrets and variables to an administrator only", () => {
     const data = (permissions: typeof ADMIN) => ({
-      shell: { kind: "repository", repo: { ...repo, permissions }, origin: ORIGIN },
+      shell: { kind: "repository", repo: { ...repo, permissions } },
       scope: { kind: "repository", owner: "ada", repo: "demo" },
       variables: [],
       total: 0,
@@ -535,7 +535,7 @@ describe("pages", () => {
   it("a hostile variable value is text", () => {
     const value = `<script>alert(1)</script>`;
     const html = renderPage(VariablesList, "/ada/demo/settings/variables/actions", {
-      shell: { kind: "repository", repo, origin: ORIGIN },
+      shell: { kind: "repository", repo },
       scope: { kind: "repository", owner: "ada", repo: "demo" },
       variables: [{ name: "X", value, created_at: T, updated_at: T }],
       total: 1,

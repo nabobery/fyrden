@@ -39,6 +39,9 @@ async function inert(): Promise<void> {
   expect(await page.evaluate(() => (globalThis as { pwned?: unknown }).pwned)).toBeUndefined();
 }
 
+const visiblePullState = (on: Page) =>
+  on.getByRole("main").locator(".status-badge").filter({ visible: true });
+
 const lines = (n: number) => Array.from({ length: n }, (_, i) => `const line${i + 1} = ${i + 1};`);
 
 /** Pushes `branch`, made from main's first commit with `files` written over it. */
@@ -278,7 +281,7 @@ describe("pull requests in the web UI", () => {
     await see(statusOf(page)).toHaveText("Comment added.");
     await see(page.locator(".timeline strong", { hasText: "good" })).toBeVisible();
     await page.getByRole("button", { name: "Convert to draft" }).click();
-    await see(page.locator(".badge.status-draft")).toBeVisible();
+    await see(visiblePullState(page)).toHaveText("Draft");
     const blockedMerge = page.getByRole("button", { name: "Merge pull request" });
     await see(blockedMerge).toBeDisabled();
     await blockedMerge.hover();
@@ -286,7 +289,7 @@ describe("pull requests in the web UI", () => {
     await see(blockedMerge).toHaveCSS("border-color", rgbOf(FJORD.light.page.border));
     await see(blockedMerge).toHaveCSS("color", rgbOf(FJORD.light.page.muted));
     await page.getByRole("button", { name: "Ready for review" }).click();
-    await see(page.locator(".badge.status-open")).toBeVisible();
+    await see(visiblePullState(page)).toHaveText("Open");
     const reactions = page
       .locator("section", { has: page.getByRole("heading", { name: "Description" }) })
       .getByRole("list", { name: "Reactions" });
@@ -681,7 +684,7 @@ self.postMessage = (m, t) => fyrdenPost(m && m.requestType === "diff" ? { type: 
     await merge.getByLabel("Squash and merge").check();
     await merge.getByLabel("Commit title (optional)").fill(`Change things (#${number})`);
     await merge.getByRole("button", { name: "Merge pull request" }).click();
-    await see(page.locator(".badge.status-merged")).toBeVisible({ timeout: 30_000 });
+    await see(visiblePullState(page)).toHaveText("Merged", { timeout: 30_000 });
     await see(page.locator(".timeline-event")).toContainText("Merged");
     const main = await stack.rest<{ commit: { message: string } }>(
       "GET",
@@ -735,7 +738,7 @@ self.postMessage = (m, t) => fyrdenPost(m && m.requestType === "diff" ? { type: 
     );
     await submit.click();
     expect(new URLSearchParams((await request).postData() ?? "").get("sha")).toBe(updatedHead);
-    await see(page.locator(".badge.status-merged")).toBeVisible({ timeout: 30_000 });
+    await see(visiblePullState(page)).toHaveText("Merged", { timeout: 30_000 });
   });
 
   it("resolves a conflict in the web editor, from the keyboard", async () => {
@@ -860,7 +863,7 @@ self.postMessage = (m, t) => fyrdenPost(m && m.requestType === "diff" ? { type: 
     await pushFile("verdict", "second.txt");
     const moved = await headOf(number);
     await page.getByRole("button", { name: "Convert to draft" }).click();
-    await see(page.locator(".badge.status-draft")).toBeVisible();
+    await see(visiblePullState(page)).toHaveText("Draft");
     await see(review.locator("legend")).toContainText(moved.slice(0, 7));
     await see(review.getByRole("alert")).toContainText(
       `The pull request moved to ${moved.slice(0, 7)}`,

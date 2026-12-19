@@ -254,7 +254,6 @@ describe("a release's assets on its pages", () => {
     repo: { ...repo, permissions },
     release: release(overrides),
     at: params,
-    origin: ORIGIN,
     viewer: VIEWER,
   });
   const WRITE = { admin: false, maintain: false, push: true, triage: true, pull: true };

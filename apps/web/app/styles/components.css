@@ -66,13 +66,10 @@ header.site .site-search input {
   gap: 0.75rem;
   min-width: 0;
 }
-.site-account .handle {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.site-account .identity-handle {
   font-family: var(--font-mono);
   font-size: 0.8125rem;
+  font-weight: 400;
   color: var(--muted);
 }
 .site-account button {

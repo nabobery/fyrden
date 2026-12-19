@@ -34,7 +34,6 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
     repo,
     at: { owner: params.owner, repo: params.repo },
     release,
-    origin: new URL(request.url).origin,
     viewer: session.state === "signed-in" ? session.user.id : null,
   };
 }
@@ -99,7 +98,7 @@ export async function action({
 }
 
 export default function EditRelease({ loaderData }: Route.ComponentProps) {
-  const { repo, at, release, origin, viewer } = loaderData;
+  const { repo, at, release, viewer } = loaderData;
   const answer = useActionData<typeof action>();
   const busy = useNavigation().state !== "idle";
   // An answer is this page's only in its scope: a draft never shows under another viewer.
@@ -119,7 +118,7 @@ export default function EditRelease({ loaderData }: Route.ComponentProps) {
   return (
     // Keyed by whose page and which release: uncontrolled fields carry nothing to another.
     <main key={`${at.owner}/${at.repo}:${release.id}:${viewer ?? "anonymous"}`}>
-      <RepoHeader repo={repo} origin={origin} active="releases" />
+      <RepoHeader repo={repo} active="releases" />
       <h2>Edit {release.name || release.tag_name}</h2>
       {result?.error && (
         <p className="error" role="alert">
