@@ -31,7 +31,9 @@
     background: var(--ok-wash);
   }
   .status-badge[data-tone="draft"],
-  .status-badge[data-tone="inactive"] {
+  .status-badge[data-tone="inactive"],
+  .status-badge[data-tone="cancelled"],
+  .status-badge[data-tone="skipped"] {
     color: var(--muted);
     border-color: var(--border-strong);
   }
@@ -75,5 +77,27 @@
   .status-badge[data-tone="running"]::before {
     background: none;
     border: 2px solid currentColor;
+  }
+  .status-badge[data-tone="cancelled"]::before {
+    width: 0.5625rem;
+    height: 0.5625rem;
+    background: linear-gradient(
+      -45deg,
+      transparent calc(50% - 1px),
+      currentColor calc(50% - 1px) calc(50% + 1px),
+      transparent calc(50% + 1px)
+    );
+    border: 1.5px solid currentColor;
+  }
+  .status-badge[data-tone="skipped"]::before {
+    width: 0.5rem;
+    height: 2px;
+    border-radius: 0;
+  }
+  @media (forced-colors: active) {
+    .status-badge::before {
+      forced-color-adjust: none;
+      color: CanvasText;
+    }
   }
 }

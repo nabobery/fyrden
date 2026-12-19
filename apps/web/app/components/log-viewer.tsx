@@ -29,6 +29,7 @@ import {
   runsApi,
 } from "../lib/runs.js";
 import { RunState, useViewer } from "./run-ui.js";
+import "./log.css";
 
 const OVERSCAN = 30;
 const SETTLE_MS = 150;

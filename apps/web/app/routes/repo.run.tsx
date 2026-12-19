@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { data, Form, Link, redirect, useActionData, useNavigation } from "react-router";
+import { Message, type MessageTone } from "../components/message.js";
 import type { Read } from "../components/pull-checks.js";
 import { RepoHeader } from "../components/repo-header.js";
 import { JobGraph } from "../components/run-graph.js";
@@ -34,6 +35,7 @@ import {
 import type { Repo } from "../lib/types.js";
 import { useRunRefresh } from "../lib/use-run-refresh.js";
 import type { Route } from "./+types/repo.run";
+import "./runs.css";
 
 export function meta({ loaderData, params }: Route.MetaArgs): Route.MetaDescriptors {
   const title = loaderData?.run.display_title ?? "Run";
@@ -96,12 +98,16 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
   };
 }
 
-function noticeOf(query: URLSearchParams): string | null {
-  if (query.has("cancelled")) return "Cancel requested: jobs that are told to stop end shortly.";
-  if (query.has("approved")) return "Approved: the run starts.";
-  if (query.has("rerun")) return "Re-run started as a new attempt.";
+function noticeOf(query: URLSearchParams): { tone: MessageTone; words: string } | null {
+  if (query.has("cancelled"))
+    return { tone: "success", words: "Cancel requested: jobs that are told to stop end shortly." };
+  if (query.has("approved")) return { tone: "success", words: "Approved: the run starts." };
+  if (query.has("rerun")) return { tone: "success", words: "Re-run started as a new attempt." };
   if (query.has("pending"))
-    return "Your request is still being handled; reload in a few seconds to see its outcome.";
+    return {
+      tone: "warning",
+      words: "Your request is still being handled; reload in a few seconds to see its outcome.",
+    };
   return null;
 }
 
@@ -194,7 +200,7 @@ function RunActions({
     : `/${owner}/${repo}/tree/${run.head_sha}`;
   return (
     <div className="run-actions">
-      <div className="row">
+      <div className="run-action-row">
         {allowed.approve && (
           <>
             {form("approve", "Approve and run")}
@@ -226,7 +232,7 @@ function RunActions({
           <p>
             Jobs that run whatever happens (<code>if: always()</code>) still run.
           </p>
-          <div className="row">
+          <div className="run-action-row">
             {form("cancel", "Yes, cancel the run", { confirm: "yes" }, () =>
               confirmDialog.current?.close(),
             )}
@@ -238,15 +244,15 @@ function RunActions({
         </dialog>
       )}
       {answer && "confirm" in answer && (
-        <div className="panel" role="alert">
-          <p>
+        <Message tone="warning" announce={false}>
+          <p role="alert">
             Cancel this run? Jobs that run whatever happens (<code>if: always()</code>) still run.
           </p>
-          <div className="row">
+          <div className="run-action-row">
             {form("cancel", "Yes, cancel the run", { confirm: "yes" }, undefined, answer.attempt)}
             <Link to={runPath(owner, repo, run.id)}>Keep it running</Link>
           </div>
-        </div>
+        </Message>
       )}
     </div>
   );
@@ -264,7 +270,7 @@ function isTooLarge(error: unknown): boolean {
 function Attempts({ run, attempt, path }: { run: Run; attempt: number; path: string }) {
   if (run.run_attempt === 1) return null;
   return (
-    <Form method="get" action={path} className="row" key={`${run.id}:${attempt}`}>
+    <Form method="get" action={path} className="run-attempts" key={`${run.id}:${attempt}`}>
       <label htmlFor="attempt">Attempt</label>
       <select id="attempt" name="attempt" defaultValue={String(attempt)}>
         {Array.from({ length: run.run_attempt }, (_, i) => run.run_attempt - i).map((n) => (
@@ -278,72 +284,75 @@ function Attempts({ run, attempt, path }: { run: Run; attempt: number; path: str
   );
 }
 
-function Header({ run, owner, repo }: { run: Run; owner: string; repo: string }) {
+function Fact({ name, children }: { name: string; children: ReactNode }) {
+  return (
+    <div>
+      <dt>{name}</dt>
+      <dd>{children}</dd>
+    </div>
+  );
+}
+
+function Header({
+  run,
+  owner,
+  repo,
+  children,
+}: {
+  run: Run;
+  owner: string;
+  repo: string;
+  children: ReactNode;
+}) {
   const took = duration(run.run_started_at, run.completed_at);
   return (
     <header className="run-header">
-      <p className="muted run-wrap">
+      <p className="run-crumbs">
         <Link to={runsPath(owner, repo)}>Actions</Link> /{" "}
         <Link to={workflowRunsPath(owner, repo, run.path.split("/").pop() ?? run.path)}>
           {run.name}
         </Link>
+        {run.run_number !== null && <> / run #{run.run_number}</>}
       </p>
-      <h2 className="row">
+      <h2 className="run-heading">{run.display_title}</h2>
+      <p className="run-byline">
         <RunState status={run.status} conclusion={run.conclusion} />
-        <span className="run-title">{run.display_title}</span>
-      </h2>
-      <dl className="run-facts">
-        {run.run_number !== null && (
-          <>
-            <dt>Run</dt>
-            <dd>#{run.run_number}</dd>
-          </>
+        <span>
+          {run.event} by <Who id={run.actor.id} />
+        </span>
+        {run.triggering_actor.id !== run.actor.id && (
+          <span>
+            attempt {run.run_attempt} by <Who id={run.triggering_actor.id} />
+          </span>
         )}
-        <dt>Workflow file</dt>
-        <dd>
-          <code>{run.path}</code>
-        </dd>
-        <dt>Event</dt>
-        <dd>{run.event}</dd>
-        <dt>{run.pull_request ? "Pull request" : "Branch"}</dt>
-        <dd>
+      </p>
+      <dl className="run-facts">
+        <Fact name={run.pull_request ? "Pull request" : "Branch"}>
           {run.pull_request ? (
             <Link to={`/${owner}/${repo}/pull/${run.pull_request.number}`}>
               #{run.pull_request.number}
             </Link>
           ) : run.head_branch !== null ? (
-            <code>{run.head_branch}</code>
+            <code className="branch">{run.head_branch}</code>
           ) : (
             "none (a tag)"
           )}
           {run.fork && " (from a fork)"}
-        </dd>
-        <dt>Commit</dt>
-        <dd>
+        </Fact>
+        <Fact name="Commit">
           <Link to={`/${owner}/${repo}/tree/${run.head_sha}`}>
             <code>{run.head_sha.slice(0, 7)}</code>
           </Link>
-        </dd>
-        <dt>Triggered by</dt>
-        <dd>
-          <Who id={run.actor.id} />
-          {run.triggering_actor.id !== run.actor.id && (
-            <>
-              ; attempt {run.run_attempt} by <Who id={run.triggering_actor.id} />
-            </>
-          )}
-        </dd>
-        <dt>Created</dt>
-        <dd>
+        </Fact>
+        <Fact name="Workflow file">
+          <code>{run.path}</code>
+        </Fact>
+        <Fact name="Created">
           <AtMs ms={run.created_at} />
-        </dd>
-        {took !== null && (
-          <>
-            <dt>Took</dt>
-            <dd>{took}</dd>
-          </>
-        )}
+        </Fact>
+        {took !== null && <Fact name="Took">{took}</Fact>}
       </dl>
+      {children}
     </header>
   );
 }
@@ -352,16 +361,18 @@ function Notes({ run }: { run: Run }) {
   return (
     <>
       {run.approval?.state === "waiting" && (
-        <p className="panel" role="status">
+        <Message tone="warning">
           This run waits for a maintainer's approval before it starts: it comes from a fork's
           first-time contributor.
-        </p>
+        </Message>
       )}
       {run.faults.length > 0 && (
-        <p className="panel muted">Background work for this run failed and is being retried.</p>
+        <Message tone="warning" announce={false}>
+          Background work for this run failed and is being retried.
+        </Message>
       )}
       {run.errors.length > 0 && (
-        <section className="panel" aria-labelledby="run-errors">
+        <section className="run-errors" aria-labelledby="run-errors">
           <h3 id="run-errors">The workflow could not run</h3>
           {/* biome-ignore lint/a11y/noRedundantRoles: redundant while this list keeps its markers; kept so a marker reset cannot drop its semantics in Safari (verified: https://developer.mozilla.org/en-US/docs/Web/CSS/list-style#accessibility). */}
           <ul role="list">
@@ -415,7 +426,7 @@ function Artifacts({
   const { artifacts: list, total_count: total, next_cursor: next } = artifacts.body;
   if (list.length === 0) return null;
   return (
-    <section aria-labelledby="run-artifacts">
+    <section className="run-section" aria-labelledby="run-artifacts">
       <h3 id="run-artifacts">Artifacts</h3>
       {(next !== null || total > list.length) && (
         <p className="muted run-wrap">
@@ -480,33 +491,26 @@ export default function RunPage({ loaderData }: Route.ComponentProps) {
   return (
     <main>
       <RepoHeader repo={repo} active="actions" />
-      <Header run={run} owner={owner} repo={name} />
+      <Header run={run} owner={owner} repo={name}>
+        {canAct && !past && (
+          <RunActions
+            key={`${run.id}:${attempt}`}
+            run={run}
+            attempt={attempt}
+            runKey={key}
+            owner={owner}
+            repo={name}
+          />
+        )}
+      </Header>
       <Attempts run={run} attempt={attempt} path={path} />
-      {notice && (
-        <p className="panel" role="status">
-          {notice}
-        </p>
-      )}
-      {refusal && (
-        <p className="error" role="alert">
-          {refusal}
-        </p>
-      )}
-      {canAct && !past && (
-        <RunActions
-          key={`${run.id}:${attempt}`}
-          run={run}
-          attempt={attempt}
-          runKey={key}
-          owner={owner}
-          repo={name}
-        />
-      )}
+      {notice && <Message tone={notice.tone}>{notice.words}</Message>}
+      {refusal && <Message tone="error">{refusal}</Message>}
       {past && (
-        <p className="panel" role="status">
+        <Message tone="warning">
           Attempt {attempt} of {run.run_attempt}: the run's state above is the current attempt's.{" "}
           <Link to={path}>View the current attempt</Link>
-        </p>
+        </Message>
       )}
       <Notes run={run} />
       {stopped && (
@@ -518,12 +522,12 @@ export default function RunPage({ loaderData }: Route.ComponentProps) {
         </p>
       )}
       {graph === null ? (
-        <p className="panel">
+        <Message tone="warning" announce={false}>
           This run has too much to draw here. Its jobs are listed by the API:{" "}
-          <code>
+          <code className="run-api">
             GET /api{runsApi(owner, name)}/runs/{run.id}/jobs?attempt={attempt}
           </code>
-        </p>
+        </Message>
       ) : (
         <JobGraph
           graph={graph}

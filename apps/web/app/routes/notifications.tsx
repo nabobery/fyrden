@@ -1,6 +1,8 @@
 import { Form, Link, redirect, useNavigation } from "react-router";
 import { DegradedNote, InboxNav, type InboxTab } from "../components/inbox-nav.js";
+import { Message } from "../components/message.js";
 import { Pager } from "../components/pager.js";
+import { RuledList, RuledRow } from "../components/ruled-list.js";
 import {
   apiCall,
   apiGet,
@@ -14,6 +16,7 @@ import { pageLinks, pageQuery } from "../lib/pages.js";
 import { LiveNote, useLiveHints } from "../lib/use-live.js";
 import { OTHER_VIEWER, sameViewer } from "../lib/viewer.server.js";
 import type { Route } from "./+types/notifications";
+import "./inbox.css";
 
 /*
  * The inbox: the signed-in person's notification threads, as GitHub's
@@ -147,70 +150,99 @@ export default function Inbox({ loaderData }: Route.ComponentProps) {
   const viewerField = <input type="hidden" name="viewer" value={viewer} />;
   return (
     <main>
-      <h1>Inbox</h1>
+      <h1 className="inbox-title">Inbox</h1>
       <InboxNav current={tab} />
       <LiveNote status={live} />
       {degraded && <DegradedNote />}
-      {result && "done" in result && <p role="status">{result.done}</p>}
-      {result && "error" in result && (
-        <p className="error" role="alert">
-          {result.error}
-        </p>
-      )}
-      {tab === "unread" && threads.length > 0 && (
-        <Form method="post" key={viewer}>
-          {viewerField}
-          {newest && <input type="hidden" name="before" value={newest} />}
-          <button type="submit" name="intent" value="read-all" disabled={busy}>
-            Mark all read
-          </button>
-        </Form>
-      )}
+      {result && "done" in result && <Message tone="success">{result.done}</Message>}
+      {result && "error" in result && <Message tone="error">{result.error}</Message>}
+      <div className="inbox-head">
+        <h2 className="inbox-section">
+          {TAB_NAMES[tab]}{" "}
+          <span className="inbox-shown">
+            {shownOf(threads.length, pages.next !== null || pages.first !== null)}
+          </span>
+        </h2>
+        {tab === "unread" && threads.length > 0 && (
+          <Form method="post" key={viewer}>
+            {viewerField}
+            {newest && <input type="hidden" name="before" value={newest} />}
+            <button type="submit" name="intent" value="read-all" disabled={busy}>
+              Mark all read
+            </button>
+          </Form>
+        )}
+      </div>
       {threads.length === 0 ? (
-        <p>Nothing here.</p>
+        <p className="muted">Nothing here.</p>
       ) : (
-        <ul className="pull-list" aria-label="Notifications">
+        <RuledList label="Notifications">
           {threads.map((t) => (
-            <li key={t.id}>
-              <p>
-                <span className="muted">{t.repository.full_name}</span>{" "}
-                {t.unread && <strong>Unread </strong>}
-                <span className="muted">
-                  {t.subject.type === "PullRequest" ? "Pull request" : "Issue"} ·{" "}
-                  {REASONS[t.reason] ?? t.reason} · {t.updated_at.slice(0, 16).replace("T", " ")}{" "}
-                  UTC
-                </span>
-              </p>
-              <p>{t.page ? <Link to={t.page}>{t.subject.title}</Link> : t.subject.title}</p>
-              <Form method="post" className="inline-form">
-                {viewerField}
-                <input type="hidden" name="id" value={t.id} />
-                {t.unread && (
+            <RuledRow
+              key={t.id}
+              icon={<span className="inbox-mark" data-unread={t.unread} aria-hidden="true" />}
+              meta={
+                <Form method="post" className="inbox-actions">
+                  {viewerField}
+                  <input type="hidden" name="id" value={t.id} />
+                  {t.unread && (
+                    <button
+                      type="submit"
+                      name="intent"
+                      value="read"
+                      disabled={busy}
+                      aria-label={`Mark read: ${t.subject.title}`}
+                    >
+                      Mark read
+                    </button>
+                  )}
                   <button
                     type="submit"
                     name="intent"
-                    value="read"
+                    value="done"
                     disabled={busy}
-                    aria-label={`Mark read: ${t.subject.title}`}
+                    aria-label={`Done: ${t.subject.title}`}
                   >
-                    Mark read
+                    Done
                   </button>
+                </Form>
+              }
+            >
+              <span className="inbox-subject" data-unread={t.unread}>
+                {t.page ? (
+                  <Link className="ruled-row-title" to={t.page}>
+                    {t.subject.title}
+                  </Link>
+                ) : (
+                  <span className="ruled-row-title">{t.subject.title}</span>
                 )}{" "}
-                <button
-                  type="submit"
-                  name="intent"
-                  value="done"
-                  disabled={busy}
-                  aria-label={`Done: ${t.subject.title}`}
+                <span className="inbox-repo">{t.repository.full_name}</span>
+              </span>
+              <span className="ruled-row-detail inbox-detail">
+                {t.unread && <strong className="inbox-unread">Unread</strong>}
+                <span
+                  className="inbox-kind"
+                  data-kind={t.subject.type === "PullRequest" ? "pull" : "issue"}
                 >
-                  Done
-                </button>
-              </Form>
-            </li>
+                  {t.subject.type === "PullRequest" ? "Pull request" : "Issue"}
+                </span>
+                <span>{REASONS[t.reason] ?? t.reason}</span>
+                <time dateTime={t.updated_at}>
+                  {t.updated_at.slice(0, 16).replace("T", " ")} UTC
+                </time>
+              </span>
+            </RuledRow>
           ))}
-        </ul>
+        </RuledList>
       )}
       <Pager links={pages} label="Inbox" />
     </main>
   );
+}
+
+const TAB_NAMES = { unread: "Unread", all: "All", participating: "Participating" } as const;
+
+function shownOf(shown: number, paged: boolean): string {
+  const threads = `${shown} ${shown === 1 ? "thread" : "threads"}`;
+  return paged ? `${threads} on this page` : threads;
 }

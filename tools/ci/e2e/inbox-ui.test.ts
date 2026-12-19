@@ -4,8 +4,9 @@
 // back, a thread unsubscribed and read back, each page checked with axe
 // for WCAG 2.x A and AA. Needs `pnpm --filter @fyrden/web build` first
 // (turbo does it).
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { eventually } from "./forge.js";
 import {
   accessible as axe,
   see,
@@ -55,6 +56,26 @@ describe("the inbox and notification choices", () => {
     await visit(page, `${stack.origin}/notifications/digests/${id}/issue/1992491/1`);
     await see(page.getByText("This digest no longer shows")).toBeVisible();
     await accessible("a digest no longer shown");
+    for (const width of [320, 1280]) {
+      await page.setViewportSize({ width, height: 800 });
+      for (const path of [
+        "/notifications/digests",
+        `/notifications/digests/${id}/issue/1992491/1`,
+      ]) {
+        await visit(page, `${stack.origin}${path}`);
+        const tabs = page.getByRole("navigation", { name: "Inbox" });
+        await see(tabs.getByRole("link", { name: "Digests" })).toHaveAttribute(
+          "aria-current",
+          "page",
+        );
+        await see(tabs.getByRole("link", { name: "Participating" })).toBeInViewport();
+        expect(
+          await page.locator("html").evaluate((html) => html.scrollWidth),
+          `${path} at ${width}px`,
+        ).toBe(width);
+      }
+    }
+    await page.setViewportSize({ width: 1280, height: 800 });
   });
 
   it("shows a thread another person notified it of, inert, opens it, and marks it read and done", async () => {
@@ -87,6 +108,21 @@ describe("the inbox and notification choices", () => {
     await accessible("inbox with a thread");
     await row.getByRole("link", { name: /crash/ }).click();
     await see(page).toHaveURL(`${stack.origin}/${handle}/${name}/issues/1`);
+    for (const width of [320, 1280]) {
+      await page.setViewportSize({ width, height: 800 });
+      await visit(page, `${stack.origin}/notifications`);
+      const thread = page.getByRole("list", { name: "Notifications" }).getByRole("listitem");
+      await see(thread).toHaveCount(1);
+      await see(thread.getByText("Unread", { exact: true })).toBeVisible();
+      await see(thread.getByText("Issue", { exact: true })).toBeVisible();
+      await see(thread.getByRole("button", { name: /^Mark read:/ })).toBeInViewport();
+      await see(thread.getByRole("button", { name: /^Done:/ })).toBeInViewport();
+      await see(page.getByRole("button", { name: "Mark all read" })).toBeInViewport();
+      expect(await page.locator("html").evaluate((html) => html.scrollWidth), `${width}px`).toBe(
+        width,
+      );
+    }
+    await page.setViewportSize({ width: 1280, height: 800 });
     await visit(page, `${stack.origin}/notifications`);
     await page.getByRole("button", { name: /^Mark read:/ }).click();
     await see(statusOf(page)).toHaveText("Marked read.");
@@ -121,4 +157,161 @@ describe("the inbox and notification choices", () => {
     expect(await page.evaluate(() => (globalThis as { pwned?: unknown }).pwned)).toBeUndefined();
     await accessible("thread notifications");
   });
+
+  it("keeps a thread's buttons in their column beside a 256-character title, unread and read, at 768 and 1280 pixels", async () => {
+    const title = "W".repeat(256);
+    const cy = await stack.rest<{ id: string }>("POST", "/admin/users", { handle: "cy" });
+    const { token } = await stack.rest<{ token: string }>("POST", `/admin/users/${cy.id}/tokens`, {
+      type: "pat",
+      scopes: [],
+      expires_in_days: 1,
+    });
+    await stack.rest("PUT", `/repos/${handle}/${name}/collaborators/cy`, { permission: "push" });
+    const issue = await stack.rest<{ number: number }>("POST", `/repos/${handle}/${name}/issues`, {
+      title,
+    });
+    await stack.rest(
+      "POST",
+      `/repos/${handle}/${name}/issues/${issue.number}/comments`,
+      { body: `@${handle} have a look` },
+      token,
+    );
+    const thread = await eventually("the long thread in ada's inbox", async () =>
+      (
+        await stack.rest<{ notifications: { id: string; subject: { title: string } }[] }>(
+          "GET",
+          "/notifications?all=true",
+        )
+      ).notifications.find((t) => t.subject.title === title),
+    );
+    const row = page
+      .getByRole("list", { name: "Notifications" })
+      .getByRole("listitem")
+      .filter({ hasText: title });
+    for (const width of [768, 1280]) {
+      await page.setViewportSize({ width, height: 800 });
+      await visit(page, `${stack.origin}/notifications?tab=all`);
+      await see(row.getByText("Unread", { exact: true })).toBeVisible();
+      await see(row.getByRole("button", { name: /^Mark read:/ })).toBeVisible();
+      await see(row.getByRole("button", { name: /^Done:/ })).toBeVisible();
+      expect(await spills(row), `unread, ${width}px`).toEqual([]);
+    }
+    await stack.rest("PATCH", `/notifications/threads/${encodeURIComponent(thread.id)}`);
+    for (const width of [768, 1280]) {
+      await page.setViewportSize({ width, height: 800 });
+      await visit(page, `${stack.origin}/notifications?tab=all`);
+      await see(row.getByRole("button", { name: /^Done:/ })).toBeVisible();
+      await see(row.getByText("Unread", { exact: true })).toHaveCount(0);
+      expect(await spills(row), `read, ${width}px`).toEqual([]);
+    }
+    await page.setViewportSize({ width: 1280, height: 800 });
+  });
+
+  it("tells an unread thread's filled mark from a read thread's ring in forced colours", async () => {
+    const di = await stack.rest<{ id: string }>("POST", "/admin/users", { handle: "di" });
+    const { token } = await stack.rest<{ token: string }>("POST", `/admin/users/${di.id}/tokens`, {
+      type: "pat",
+      scopes: [],
+      expires_in_days: 1,
+    });
+    await stack.rest("PUT", `/repos/${handle}/${name}/collaborators/di`, { permission: "push" });
+    const issue = await stack.rest<{ number: number }>("POST", `/repos/${handle}/${name}/issues`, {
+      title: "Unread beside read",
+    });
+    await stack.rest(
+      "POST",
+      `/repos/${handle}/${name}/issues/${issue.number}/comments`,
+      { body: `@${handle} have a look` },
+      token,
+    );
+    const thread = await eventually("the new thread in ada's inbox", async () =>
+      (
+        await stack.rest<{ notifications: { id: string; subject: { title: string } }[] }>(
+          "GET",
+          "/notifications",
+        )
+      ).notifications.find((t) => t.subject.title === "Unread beside read"),
+    );
+    const mark = page
+      .getByRole("list", { name: "Notifications" })
+      .getByRole("listitem")
+      .filter({ hasText: "Unread beside read" })
+      .locator(".inbox-mark");
+    const forced = async (unread: boolean) => {
+      await visit(page, `${stack.origin}/notifications?tab=all`);
+      await see(mark).toHaveAttribute("data-unread", String(unread));
+      await page.emulateMedia({ forcedColors: "active" });
+      return markIn(mark).finally(() => page.emulateMedia({ forcedColors: "none" }));
+    };
+    const unread = await forced(true);
+    await stack.rest("PATCH", `/notifications/threads/${encodeURIComponent(thread.id)}`);
+    expect([unread, await forced(false)]).toEqual([
+      { size: true, ring: true, filled: true },
+      { size: true, ring: true, filled: false },
+    ]);
+  });
+
+  it("wraps a digest's title naming a long repository at 320 and 1280 pixels", async () => {
+    const { id } = await stack.rest<{ id: string }>("GET", `/repos/${handle}/${name}`);
+    const title = `Pull request activity in ${handle}/${"W".repeat(100)}`;
+    for (const width of [320, 1280]) {
+      await page.setViewportSize({ width, height: 800 });
+      await visit(page, `${stack.origin}/notifications/digests/${id}/issue/1992491/1`);
+      await page
+        .getByRole("heading", { level: 1 })
+        .evaluate((heading, text) => heading.replaceChildren(text), title);
+      await see(page.getByRole("heading", { level: 1, name: title })).toBeVisible();
+      expect(await page.locator("html").evaluate((html) => html.scrollWidth), `${width}px`).toBe(
+        width,
+      );
+    }
+    await page.setViewportSize({ width: 1280, height: 800 });
+  });
 });
+
+async function spills(row: Locator): Promise<string[]> {
+  return row.evaluate((li) => {
+    const main = li.querySelector(".ruled-row-main")?.getBoundingClientRect();
+    const meta = li.querySelector(".ruled-row-meta");
+    const column = meta?.getBoundingClientRect();
+    const edge = li.getBoundingClientRect();
+    if (!main || !meta || !column) return ["no title or meta"];
+    const found: string[] = [];
+    if (main.right > column.left) found.push("the title runs into the meta");
+    if (column.right > edge.right) found.push("the meta leaves the row");
+    for (const button of meta.querySelectorAll("button")) {
+      const at = button.getBoundingClientRect();
+      if (at.left < column.left || at.right > column.right)
+        found.push(`${button.textContent} leaves the meta`);
+    }
+    return found;
+  });
+}
+
+async function markIn(mark: Locator): Promise<{ size: boolean; ring: boolean; filled: boolean }> {
+  return mark.evaluate((element) => {
+    type Node = { style: Record<string, string>; remove(): void };
+    const { document, getComputedStyle } = globalThis as unknown as {
+      document: { body: { append(node: Node): void }; createElement(tag: string): Node };
+      getComputedStyle(element: unknown): {
+        backgroundColor: string;
+        borderTopColor: string;
+        borderTopWidth: string;
+        color: string;
+      };
+    };
+    const probe = document.createElement("i");
+    probe.style.forcedColorAdjust = "none";
+    probe.style.color = "CanvasText";
+    document.body.append(probe);
+    const text = getComputedStyle(probe).color;
+    probe.remove();
+    const style = getComputedStyle(element);
+    const box = element.getBoundingClientRect();
+    return {
+      size: box.width > 0 && box.height > 0,
+      ring: Number.parseFloat(style.borderTopWidth) > 0 && style.borderTopColor === text,
+      filled: style.backgroundColor === text,
+    };
+  });
+}

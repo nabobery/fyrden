@@ -1,12 +1,15 @@
 import { Link, redirect } from "react-router";
 import { DegradedNote, InboxNav } from "../components/inbox-nav.js";
+import { Message } from "../components/message.js";
 import { Pager } from "../components/pager.js";
+import { RuledList, RuledRow } from "../components/ruled-list.js";
 import { apiCall, bodyOf, signedInUser, signInUrl } from "../lib/api.server.js";
 import { digestPage, digestTitle, windowLabel } from "../lib/digests.js";
 import { pageLinks } from "../lib/pages.js";
 import { problemCode } from "../lib/pulls.js";
 import { LiveNote, useLiveHints } from "../lib/use-live.js";
 import type { Route } from "./+types/notifications.digests";
+import "./inbox.css";
 
 /*
  * The digests of watched repositories: for watchers past a repository's
@@ -82,17 +85,17 @@ export default function Digests({ loaderData }: Route.ComponentProps) {
   const live = useLiveHints(() => true);
   return (
     <main>
-      <h1>Inbox</h1>
+      <h1 className="inbox-title">Inbox</h1>
       <InboxNav current="digests" />
       <LiveNote status={live} />
-      <p className="muted">
+      <p className="muted inbox-lead">
         Activity in repositories you watch: past a repository's first 100 watchers, its activity
         comes gathered every 15 minutes. Oldest first; later pages are newer.
       </p>
       {expired && (
-        <p role="status">
+        <Message tone="warning">
           That page could not be read any more, so this starts from the beginning again.
-        </p>
+        </Message>
       )}
       {degraded && <DegradedNote />}
       {partial && (
@@ -102,19 +105,28 @@ export default function Digests({ loaderData }: Route.ComponentProps) {
         </p>
       )}
       {digests.length === 0 ? (
-        <p>Nothing here.</p>
+        <p className="muted">Nothing here.</p>
       ) : (
-        <ul className="pull-list" aria-label="Digests">
+        <RuledList label="Digests">
           {digests.map((d) => {
             const what = digestTitle(d.subject, d.repo);
             return (
-              <li key={d.key}>
-                <p>{d.page ? <Link to={d.page}>{what}</Link> : what}</p>
-                <p className="muted">{d.window}</p>
-              </li>
+              <RuledRow
+                key={d.key}
+                icon={<span className="inbox-kind" data-kind={d.subject} aria-hidden="true" />}
+              >
+                {d.page ? (
+                  <Link className="ruled-row-title" to={d.page}>
+                    {what}
+                  </Link>
+                ) : (
+                  <span className="ruled-row-title">{what}</span>
+                )}
+                <span className="ruled-row-detail">{d.window}</span>
+              </RuledRow>
             );
           })}
-        </ul>
+        </RuledList>
       )}
       <Pager links={pages} label="Digests" />
     </main>
