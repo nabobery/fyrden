@@ -15,7 +15,9 @@ import { FJORD, type Scheme } from "../../../apps/web/app/lib/fjord.js";
 import {
   accessible,
   accessibleInEveryTheme,
+  crowdedLabelChips,
   holdRoute,
+  LAYOUT_LABELS,
   rgbOf,
   route,
   see,
@@ -899,7 +901,7 @@ self.postMessage = (m, t) => fyrdenPost(m && m.requestType === "diff" ? { type: 
     await comment(2, '```suggestion\nconst line2 = "two";\n```');
     await comment(6, "A plain remark.");
     await visit(page, `${stack.origin}/${handle}/${name}/pull/${number}`);
-    await page.getByLabel("Comment (Markdown)").fill("An unsent comment.");
+    await page.locator("#comment-body").fill("An unsent comment.");
     const review = page.locator("section", { has: page.getByRole("heading", { name: "Review" }) });
     await review.getByLabel(/^Review comment/).fill("A review meanwhile.");
     await review.getByRole("button", { name: "Submit review" }).click();
@@ -1071,6 +1073,9 @@ self.postMessage = (m, t) => fyrdenPost(m && m.requestType === "diff" ? { type: 
     );
     const linked = page.locator(`#comment-${comment.id} article.linked`);
     await see(linked).toContainText("see #1");
+    await see(
+      page.getByRole("region", { name: "Description" }).locator(".markdown p").last(),
+    ).toHaveText("Paragraph 120.");
     await see(linked.locator("header")).toBeInViewport();
   });
 
@@ -1134,6 +1139,113 @@ self.postMessage = (m, t) => fyrdenPost(m && m.requestType === "diff" ? { type: 
       { method: "DELETE", headers: { Authorization: `Bearer ${stack.token}` } },
     );
     expect(removed.ok).toBe(true);
+  });
+
+  it("lays out the conversation, its list and its long names at 320 and 1280 pixels", async () => {
+    const branch = `topic-with-a-long-name-${"and-more-".repeat(8)}end`;
+    await pushBranch(branch, { "src/long.ts": "export const long = 1;\n" });
+    const title = `Wraps ${"averylongwordwithoutanybreak".repeat(4)}`;
+    const number = await openPull(branch, title, { body: "Its description." });
+    for (const label of LAYOUT_LABELS)
+      await stack.rest("POST", `/repos/${handle}/${name}/labels`, { name: label, color: "c5def5" });
+    await stack.rest("POST", `/repos/${handle}/${name}/issues/${number}/labels`, {
+      labels: LAYOUT_LABELS,
+    });
+    const head = await headOf(number);
+    await stack.rest("POST", `/repos/${handle}/${name}/pulls/${number}/reviews`, {
+      event: "COMMENT",
+      body: "A look at it.",
+      commit_id: head,
+    });
+    const reviewer = await stack.rest<{ id: string }>("POST", "/admin/users", { handle: "di" });
+    const { token } = await stack.rest<{ token: string }>(
+      "POST",
+      `/admin/users/${reviewer.id}/tokens`,
+      { type: "pat", scopes: [], expires_in_days: 1 },
+    );
+    await stack.rest("PUT", `/repos/${handle}/${name}/collaborators/di`, { permission: "pull" });
+    const approval = await stack.rest<{ id: number }>(
+      "POST",
+      `/repos/${handle}/${name}/pulls/${number}/reviews`,
+      { event: "APPROVE", commit_id: head },
+      token,
+    );
+    const reason = `Stale${"unbrokenreason".repeat(70)}`;
+    await stack.rest(
+      "PUT",
+      `/repos/${handle}/${name}/pulls/${number}/reviews/${approval.id}/dismissals`,
+      { message: reason },
+    );
+    await pushBranch("closed-in-the-list", { "closed.txt": "x\n" });
+    const closedTitle = "Closed in the list";
+    const closed = await openPull("closed-in-the-list", closedTitle);
+    await stack.rest("PATCH", `/repos/${handle}/${name}/pulls/${closed}`, { state: "closed" });
+    const conversation = `${stack.origin}/${handle}/${name}/pull/${number}`;
+    try {
+      for (const width of [320, 1280]) {
+        await page.setViewportSize({ width, height: 900 });
+        await visit(page, conversation);
+        const main = page.getByRole("main");
+        const heading = main.getByRole("heading", { level: 1 });
+        await see(heading).toBeVisible();
+        await see(heading).toContainText(title);
+        const verdict = main.locator(".timeline .verdict").first();
+        await see(verdict).toBeVisible();
+        await see(verdict).toHaveText("Commented");
+        const dismissed = main.locator(`#review-${approval.id} article`);
+        await see(dismissed.getByText(reason)).toBeVisible();
+        expect(
+          await dismissed.evaluate((article) => article.scrollWidth <= article.clientWidth),
+          `${width}px`,
+        ).toBe(true);
+        expect(await page.locator("html").evaluate((html) => html.scrollWidth), `${width}px`).toBe(
+          width,
+        );
+        const column = await page.locator(".subject-main").boundingBox();
+        const side = await page.getByRole("complementary").boundingBox();
+        if (!column || !side) throw new Error("no layout");
+        if (width === 1280) expect(side.x).toBeGreaterThan(column.x + column.width);
+        else expect(side.y).toBeGreaterThanOrEqual(column.y + column.height);
+        await visit(page, `${stack.origin}/${handle}/${name}/pulls`);
+        const list = main.getByRole("list", { name: "Pull requests" });
+        await see(list.getByRole("link", { name: title })).toBeVisible();
+        const row = list
+          .getByRole("listitem")
+          .filter({ has: page.getByRole("link", { name: title }) });
+        await see(row.locator(".label-chip")).toHaveCount(LAYOUT_LABELS.length);
+        expect(await crowdedLabelChips(row), `${width}px`).toEqual([]);
+        expect(await page.locator("html").evaluate((html) => html.scrollWidth), `${width}px`).toBe(
+          width,
+        );
+        const filters = main.getByRole("navigation", { name: "Filter pull requests" });
+        await see(filters.getByRole("link", { name: "Open" })).toHaveAttribute(
+          "aria-current",
+          "page",
+        );
+        await filters.getByRole("link", { name: "Closed" }).click();
+        await see(page).toHaveURL(/\/pulls\?state=closed$/);
+        await see(filters.getByRole("link", { name: "Closed" })).toHaveAttribute(
+          "aria-current",
+          "page",
+        );
+        await see(filters.getByRole("link", { name: "Open" })).not.toHaveAttribute("aria-current");
+        await see(list.getByRole("link", { name: closedTitle })).toBeVisible();
+        await see(list.getByRole("link", { name: title })).toHaveCount(0);
+        expect(await page.locator("html").evaluate((html) => html.scrollWidth), `${width}px`).toBe(
+          width,
+        );
+      }
+      await accessible(page, "pull request list with long names");
+      await page.setViewportSize({ width: 320, height: 900 });
+      await visit(page, conversation);
+      await page.locator("#comment-body").fill("Said on a phone.");
+      await page.getByRole("button", { name: "Comment", exact: true }).click();
+      await see(statusOf(page)).toHaveText("Comment added.");
+      await see(page.locator(".timeline").getByText("Said on a phone.")).toBeVisible();
+      await accessible(page, "pull request at 320 pixels");
+    } finally {
+      await page.setViewportSize({ width: 1280, height: 720 });
+    }
   });
 
   it("never had a script, style or image refused by the policy on any page", () => {

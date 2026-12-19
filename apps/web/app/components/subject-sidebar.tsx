@@ -4,7 +4,9 @@ import type { Label } from "../lib/labels.js";
 import type { Milestone } from "../lib/milestones.js";
 import { who } from "../lib/pulls.js";
 import { LOCK_REASON_LABEL } from "../lib/subject-meta.js";
+import { Principal } from "./identity.js";
 import { LabelChip } from "./label-chip.js";
+import "./subject-sidebar.css";
 
 /** What the sidebar may offer: as the viewer's role allows (the API decides each). */
 export interface SidebarRoles {
@@ -33,6 +35,7 @@ export function SubjectSidebar({
   lockReason,
   roles,
   viewer,
+  viewerHandle = null,
   busy,
   hidden,
 }: {
@@ -47,6 +50,7 @@ export function SubjectSidebar({
   lockReason: string | null;
   roles: SidebarRoles;
   viewer: string | null;
+  viewerHandle?: string | null | undefined;
   busy: boolean;
   /** Fields every form carries (the viewer it was drawn for). */
   hidden?: ReactNode;
@@ -64,7 +68,7 @@ export function SubjectSidebar({
     </Form>
   );
   return (
-    <aside className="panel sidebar" aria-labelledby="sidebar-heading">
+    <aside className="subject-sidebar" aria-labelledby="sidebar-heading">
       <h2 id="sidebar-heading" className="visually-hidden">
         Details
       </h2>
@@ -73,9 +77,10 @@ export function SubjectSidebar({
         {labels.length === 0 ? (
           <p className="muted">None yet.</p>
         ) : (
-          <ul className="reactions row" aria-label="Its labels">
+          // biome-ignore lint/a11y/noRedundantRoles: Safari drops a markerless list's semantics (verified: https://developer.mozilla.org/en-US/docs/Web/CSS/list-style#accessibility).
+          <ul role="list" className="sidebar-chips" aria-label="Its labels">
             {labels.map((label) => (
-              <li key={label.id} className="row">
+              <li key={label.id}>
                 <LabelChip label={label} />
                 {triage &&
                   button(
@@ -102,10 +107,11 @@ export function SubjectSidebar({
         {assignees.length === 0 ? (
           <p className="muted">No one.</p>
         ) : (
-          <ul className="label-list" aria-label="Its assignees">
+          // biome-ignore lint/a11y/noRedundantRoles: Safari drops a markerless list's semantics (verified: https://developer.mozilla.org/en-US/docs/Web/CSS/list-style#accessibility).
+          <ul role="list" className="sidebar-people" aria-label="Its assignees">
             {assignees.map((assignee) => (
-              <li key={assignee.id} className="row">
-                <span>{who(assignee.id, viewer)}</span>
+              <li key={assignee.id}>
+                <Principal id={assignee.id} viewer={viewer} viewerHandle={viewerHandle} />
                 {triage &&
                   button(
                     "unassign",
@@ -118,16 +124,16 @@ export function SubjectSidebar({
           </ul>
         )}
         {triage && (
-          <Form method="post" className="row">
+          <Form method="post" className="sidebar-form">
             <input type="hidden" name="intent" value="assign" />
             {hidden}
-            <label htmlFor="assign-handle" className="inline">
-              Assign (a handle)
-            </label>
-            <input id="assign-handle" name="handle" required size={16} maxLength={40} />
-            <button type="submit" disabled={busy}>
-              Assign
-            </button>
+            <label htmlFor="assign-handle">Assign (a handle)</label>
+            <span className="sidebar-field">
+              <input id="assign-handle" name="handle" required size={16} maxLength={40} />
+              <button type="submit" disabled={busy}>
+                Assign
+              </button>
+            </span>
           </Form>
         )}
       </section>
@@ -136,13 +142,13 @@ export function SubjectSidebar({
         {milestone === null ? (
           <p className="muted">None.</p>
         ) : (
-          <p className="row">
+          <div className="sidebar-milestone">
             <span>
               {milestone.title}
               {milestone.state === "closed" && <span className="muted"> (closed)</span>}
             </span>
             {triage && button("milestone-clear", "Clear", null, "Clear the milestone")}
-          </p>
+          </div>
         )}
         {triage && (
           <p>
@@ -173,23 +179,23 @@ export function SubjectSidebar({
               {button("unlock", "Unlock conversation", null)}
             </>
           ) : (
-            <Form method="post">
+            <Form method="post" className="sidebar-form">
               <input type="hidden" name="intent" value="lock" />
               {hidden}
               <label htmlFor="lock-reason">Reason (optional)</label>
-              <select id="lock-reason" name="lock_reason" defaultValue="">
-                <option value="">None given</option>
-                {Object.entries(LOCK_REASON_LABEL).map(([value, label]) => (
-                  <option key={value} value={value}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-              <p>
+              <span className="sidebar-field">
+                <select id="lock-reason" name="lock_reason" defaultValue="">
+                  <option value="">None given</option>
+                  {Object.entries(LOCK_REASON_LABEL).map(([value, label]) => (
+                    <option key={value} value={value}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
                 <button type="submit" disabled={busy}>
                   Lock conversation
                 </button>
-              </p>
+              </span>
             </Form>
           )}
         </section>

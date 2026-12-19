@@ -441,6 +441,29 @@ export function statusOf(scope: Page | Locator): Locator {
   return scope.getByRole("status").filter({ hasNotText: /^Live updates are / });
 }
 
+export const LAYOUT_LABELS = ["layout", "needs review", `unbroken${"labelname".repeat(4)}end`];
+
+/** Label chips in `row` that touch the one before them or leave the row, by name. */
+export function crowdedLabelChips(row: Locator): Promise<string[]> {
+  return row.evaluate((element) => {
+    const bounds = element.getBoundingClientRect();
+    const chips = [...element.querySelectorAll(".label-chip")];
+    return chips.flatMap((chip, i) => {
+      const box = chip.getBoundingClientRect();
+      const name = chip.textContent ?? "";
+      const before = chips[i - 1]?.getBoundingClientRect();
+      const sameLine = before !== undefined && box.top < before.bottom && before.top < box.bottom;
+      const touching =
+        before !== undefined &&
+        (sameLine ? box.left - before.right < 3 : box.top - before.bottom < 3);
+      return [
+        ...(touching ? [`${name} touches the chip before it`] : []),
+        ...(box.left < bounds.left || box.right > bounds.right ? [`${name} leaves its row`] : []),
+      ];
+    });
+  });
+}
+
 /** How long a file view may take to settle: its highlighter can fall back through every step. */
 export const FILE_VIEW_SETTLED_MS = 90_000;
 

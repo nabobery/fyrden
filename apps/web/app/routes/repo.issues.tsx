@@ -1,8 +1,11 @@
 import { useRef } from "react";
 import { Form, Link, redirect, useActionData, useNavigation } from "react-router";
+import { FilterTabs } from "../components/filter-tabs.js";
+import { Principal } from "../components/identity.js";
 import { LabelChip } from "../components/label-chip.js";
 import { Pager } from "../components/pager.js";
 import { RepoHeader } from "../components/repo-header.js";
+import { RuledList, RuledRow } from "../components/ruled-list.js";
 import { StatusBadge } from "../components/status-badge.js";
 import {
   apiCall,
@@ -24,7 +27,7 @@ import {
   listingOf,
 } from "../lib/issues.js";
 import { pageLinks, pageQuery } from "../lib/pages.js";
-import { field, problemDetail, pullPage, rawField, repoApiPath, when, who } from "../lib/pulls.js";
+import { field, problemDetail, pullPage, rawField, repoApiPath, when } from "../lib/pulls.js";
 import type { Repo } from "../lib/types.js";
 import type { Route } from "./+types/repo.issues";
 
@@ -67,6 +70,7 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
     issues: listed.issues,
     pages: pageLinks(url, "cursor", listed.next_cursor),
     viewer: session.state === "signed-in" ? session.user.id : null,
+    viewerHandle: session.state === "signed-in" ? session.user.handle : null,
     viewerKnown: session.state !== "unknown",
     proposed: url.searchParams.get("new") === "1",
   };
@@ -140,20 +144,22 @@ export default function Issues({ loaderData }: Route.ComponentProps) {
   return (
     <main>
       <RepoHeader repo={repo} active="issues" />
-      <nav aria-label="Issues" className="row">
-        <Link to={`${base}/issues`} aria-current="page">
-          Issues
-        </Link>
-        <Link to={`${base}/labels`}>Labels</Link>
-        <Link to={`${base}/milestones`}>Milestones</Link>
-      </nav>
-      <nav aria-label="Filter issues by state" className="row">
-        {ISSUE_STATES.map((s) => (
-          <Link key={s} to={withState(s)} aria-current={state === s ? "page" : undefined}>
-            {s === "open" ? "Open" : s === "closed" ? "Closed" : "All"}
-          </Link>
-        ))}
-      </nav>
+      <FilterTabs
+        label="Issues"
+        tabs={[
+          { to: `${base}/issues`, name: "Issues", current: true },
+          { to: `${base}/labels`, name: "Labels", current: false },
+          { to: `${base}/milestones`, name: "Milestones", current: false },
+        ]}
+      />
+      <FilterTabs
+        label="Filter issues by state"
+        tabs={ISSUE_STATES.map((s) => ({
+          to: withState(s),
+          name: s === "open" ? "Open" : s === "closed" ? "Closed" : "All",
+          current: state === s,
+        }))}
+      />
       <details className="panel" open={filtered}>
         <summary>Filters</summary>
         {/* Keyed by the filters applied: its fields always show them (clearing clears them). */}
@@ -183,13 +189,16 @@ export default function Issues({ loaderData }: Route.ComponentProps) {
                 : `No ${state} issues.`}
         </p>
       ) : (
-        <ul className="pull-list" aria-label="Issues">
+        <RuledList label="Issues">
           {issues.map((issue) => {
             const status = issueStatus(issue);
             return (
-              <li key={issue.number}>
-                <StatusBadge tone={status.tone}>{status.label}</StatusBadge>{" "}
+              <RuledRow
+                key={issue.number}
+                icon={<StatusBadge tone={status.tone}>{status.label}</StatusBadge>}
+              >
                 <Link
+                  className="ruled-row-title"
                   to={
                     issue.pull_request
                       ? pullPage(repo.owner, repo.name, issue.number)
@@ -198,17 +207,26 @@ export default function Issues({ loaderData }: Route.ComponentProps) {
                 >
                   {issue.title}
                 </Link>{" "}
-                {issue.labels.map((label) => (
-                  <LabelChip key={label.id} label={label} />
-                ))}{" "}
-                <span className="muted">
-                  #{issue.number} · by {who(issue.user.id, viewer)} · opened{" "}
-                  {when(issue.created_at)}
+                {issue.labels.length > 0 && (
+                  <span className="ruled-row-labels">
+                    {issue.labels.map((label) => (
+                      <LabelChip key={label.id} label={label} />
+                    ))}
+                  </span>
+                )}
+                <span className="ruled-row-detail">
+                  #{issue.number} · by{" "}
+                  <Principal
+                    id={issue.user.id}
+                    viewer={viewer}
+                    viewerHandle={loaderData.viewerHandle}
+                  />{" "}
+                  · opened {when(issue.created_at)}
                 </span>
-              </li>
+              </RuledRow>
             );
           })}
-        </ul>
+        </RuledList>
       )}
       <Pager links={pages} label="Issue" />
       {!loaderData.viewerKnown && (

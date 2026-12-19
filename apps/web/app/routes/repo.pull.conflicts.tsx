@@ -76,14 +76,15 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
       ...base,
       pull: null,
       viewer: null,
+      viewerHandle: null,
       viewerKnown: false,
       conflicts: null,
       failure: "The pull request could not be read; try again.",
     };
   }
-  const { pull, viewer, viewerKnown } = loaded;
+  const { pull, viewer, viewerHandle, viewerKnown } = loaded;
   if (pull.state !== "open")
-    return { ...base, pull, viewer, viewerKnown, conflicts: null, failure: null };
+    return { ...base, pull, viewer, viewerHandle, viewerKnown, conflicts: null, failure: null };
   let read: Awaited<ReturnType<typeof apiCall<Conflicts>>>;
   try {
     read = await apiCall<Conflicts>(context, request, "GET", `${pullApiOf(params)}/conflicts`);
@@ -92,6 +93,7 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
       ...base,
       pull,
       viewer,
+      viewerHandle,
       viewerKnown,
       conflicts: null,
       failure: "The conflicts could not be read; try again.",
@@ -103,6 +105,7 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
       ...base,
       pull,
       viewer,
+      viewerHandle,
       viewerKnown,
       conflicts: null,
       failure: problemDetail(read.body, "The conflicts could not be read; try again."),
@@ -111,6 +114,7 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
     ...base,
     pull,
     viewer,
+    viewerHandle,
     viewerKnown,
     conflicts: {
       ...read.body,
@@ -245,14 +249,19 @@ export default function PullConflicts({ loaderData }: Route.ComponentProps) {
   const revalidator = useRevalidator();
   const { owner, repo, number, conflicts, failure } = loaderData;
   // The pull request as last read: a read that failed (no pull request) keeps the page as it was.
-  const known = useRef({ pull: loaderData.pull, viewer: loaderData.viewer });
+  const known = useRef({
+    pull: loaderData.pull,
+    viewer: loaderData.viewer,
+    viewerHandle: loaderData.viewerHandle,
+  });
   // The viewer as last known: a session that could not be checked keeps it.
   if (loaderData.pull)
     known.current = {
       pull: loaderData.pull,
       viewer: loaderData.viewerKnown ? loaderData.viewer : known.current.viewer,
+      viewerHandle: loaderData.viewerKnown ? loaderData.viewerHandle : known.current.viewerHandle,
     };
-  const { pull, viewer } = known.current;
+  const { pull, viewer, viewerHandle } = known.current;
   const page = pullPage(owner, repo, number);
   const read = (generation: number): Editing | null =>
     pull && conflicts && conflicts.files.length > 0
@@ -311,7 +320,14 @@ export default function PullConflicts({ loaderData }: Route.ComponentProps) {
     );
   return (
     <main className="wide">
-      <PullHeader owner={owner} repo={repo} pull={pull} viewer={viewer} active="conflicts" />
+      <PullHeader
+        owner={owner}
+        repo={repo}
+        pull={pull}
+        viewer={viewer}
+        viewerHandle={viewerHandle}
+        active="conflicts"
+      />
       {answer?.ok && (
         <div className="panel" role="status">
           <p>

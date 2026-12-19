@@ -34,6 +34,7 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
     // its current owner's: an old name of a transferred repository resolves to it.
     teamsOf: repo.owner_type === "User" ? null : repo.owner,
     viewer: session.state === "signed-in" ? session.user.id : null,
+    viewerHandle: session.state === "signed-in" ? session.user.handle : null,
     viewerKnown: session.state !== "unknown",
   };
 }
@@ -136,7 +137,14 @@ export default function Reviewers({ loaderData }: Route.ComponentProps) {
   );
   return (
     <main key={`${at.owner}/${at.repo}#${at.number}:${viewer ?? "anonymous"}`}>
-      <PullHeader owner={at.owner} repo={at.repo} pull={pull} viewer={viewer} active="reviewers" />
+      <PullHeader
+        owner={at.owner}
+        repo={at.repo}
+        pull={pull}
+        viewer={viewer}
+        viewerHandle={loaderData.viewerHandle}
+        active="reviewers"
+      />
       <section className="panel" aria-labelledby="requested">
         <h2 id="requested">Requested reviews</h2>
         <p className="muted">

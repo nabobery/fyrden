@@ -1,5 +1,7 @@
 import { type ReactNode, useEffect, useId, useState } from "react";
 import { useFetcher } from "react-router";
+import { ActionPanel } from "./action-panel.js";
+import { Message } from "./message.js";
 
 type Answer = { ok?: string; error?: string } | undefined;
 
@@ -59,13 +61,12 @@ export function ReviewForm({
     </p>
   );
   return (
-    <section className="panel" aria-labelledby={`${id}-title`}>
-      <h2 id={`${id}-title`}>Review</h2>
+    <ActionPanel titleId={`${id}-title`} title="Review" className="review-form">
       {moved && (
-        <p className="error" role="alert">
+        <Message tone="error">
           The pull request moved to <code>{headSha.slice(0, 7)}</code> since you started this
           review: your review is now of that head. Choose your verdict again.
-        </p>
+        </Message>
       )}
       <fetcher.Form method="post">
         <input type="hidden" name="intent" value="review" />
@@ -88,18 +89,14 @@ export function ReviewForm({
           value={body}
           onChange={(e) => setBody(e.currentTarget.value)}
         />
-        <p>
+        <p className="action-panel-actions">
           <button type="submit" className="primary" disabled={fetcher.state !== "idle"}>
             Submit review
           </button>
         </p>
       </fetcher.Form>
-      {fetcher.data?.error && (
-        <p className="error" role="alert">
-          {fetcher.data.error}
-        </p>
-      )}
-      {fetcher.data?.ok && <p role="status">Review submitted.</p>}
-    </section>
+      {fetcher.data?.error && <Message tone="error">{fetcher.data.error}</Message>}
+      {fetcher.data?.ok && <Message tone="success">Review submitted.</Message>}
+    </ActionPanel>
   );
 }

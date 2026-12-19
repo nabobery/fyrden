@@ -6,7 +6,9 @@ import type { Page, Route } from "@playwright/test";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   accessible as axe,
+  crowdedLabelChips,
   holdRoute,
+  LAYOUT_LABELS,
   reload,
   route,
   see,
@@ -569,6 +571,9 @@ describe("issues in the web UI", () => {
     await see(page).toHaveURL(new RegExp(`comment=${naming.id}#comment-${naming.id}$`));
     const linked = page.locator(`#comment-${naming.id} article.linked`);
     await see(linked).toContainText("this is about #1");
+    await see(
+      page.getByRole("region", { name: "Description" }).locator(".markdown p").last(),
+    ).toHaveText("Paragraph 120.");
     await see(linked.locator("header")).toBeInViewport();
     await see(page.getByText("comment 1", { exact: true })).toHaveCount(0);
     await page.getByRole("link", { name: "First page" }).click();
@@ -868,5 +873,106 @@ describe("issues in the web UI", () => {
     await see(statusOf(page)).toHaveText("Milestone deleted.");
     await see(page.getByText("No open milestones.")).toBeVisible();
     await see(page.getByRole("heading", { name: "Your unsent text" })).toHaveCount(0);
+  });
+
+  it("lays out an issue and the issue list with long names at 320 and 1280 pixels", async () => {
+    const title = `Wraps ${"averylongwordwithoutanybreak".repeat(4)}`;
+    const { number } = await stack.rest<{ number: number }>(
+      "POST",
+      `/repos/${handle}/${name}/issues`,
+      {
+        title,
+        body: Array.from({ length: 120 }, (_, i) => `Paragraph ${i + 1}.`).join("\n\n"),
+      },
+    );
+    const theirs = await stack.rest<{ id: number }>(
+      "POST",
+      `/repos/${handle}/${name}/issues/${number}/comments`,
+      { body: "A reader's comment." },
+      readerToken,
+    );
+    for (const label of LAYOUT_LABELS)
+      await stack.rest("POST", `/repos/${handle}/${name}/labels`, { name: label, color: "c5def5" });
+    await stack.rest("POST", `/repos/${handle}/${name}/issues/${number}/labels`, {
+      labels: LAYOUT_LABELS,
+    });
+    const closedTitle = "Closed in the list";
+    const closed = await stack.rest<{ number: number }>("POST", `/repos/${handle}/${name}/issues`, {
+      title: closedTitle,
+    });
+    await stack.rest("PATCH", `/repos/${handle}/${name}/issues/${closed.number}`, {
+      state: "closed",
+    });
+    const main = page.getByRole("main");
+    const rendered = () =>
+      see(
+        main.getByRole("region", { name: "Description" }).locator(".markdown p").last(),
+      ).toHaveText("Paragraph 120.");
+    try {
+      for (const width of [320, 1280]) {
+        await page.setViewportSize({ width, height: 900 });
+        await visit(page, `${stack.origin}/${handle}/${name}/issues/${number}`);
+        const heading = main.getByRole("heading", { level: 1 });
+        await see(heading).toBeVisible();
+        await see(heading).toContainText(title);
+        await rendered();
+        expect(await page.locator("html").evaluate((html) => html.scrollWidth), `${width}px`).toBe(
+          width,
+        );
+        const column = await page.locator(".subject-main").boundingBox();
+        const side = await page.getByRole("complementary").boundingBox();
+        if (!column || !side) throw new Error("no layout");
+        if (width === 1280) expect(side.x).toBeGreaterThan(column.x + column.width);
+        else expect(side.y).toBeGreaterThanOrEqual(column.y + column.height);
+        await page.locator("#comment-body").fill(`Said at ${width} pixels.`);
+        await page.getByRole("button", { name: "Comment", exact: true }).click();
+        await see(statusOf(page)).toHaveText("Comment added.");
+        await see(
+          main.locator(".timeline .markdown").getByText(`Said at ${width} pixels.`),
+        ).toBeVisible();
+        await visit(page, `${stack.origin}/${handle}/${name}/issues`);
+        const list = main.getByRole("list", { name: "Issues" });
+        await see(list.getByRole("link", { name: title })).toBeVisible();
+        const row = list
+          .getByRole("listitem")
+          .filter({ has: page.getByRole("link", { name: title }) });
+        await see(row.locator(".label-chip")).toHaveCount(LAYOUT_LABELS.length);
+        expect(await crowdedLabelChips(row), `${width}px`).toEqual([]);
+        expect(await page.locator("html").evaluate((html) => html.scrollWidth), `${width}px`).toBe(
+          width,
+        );
+        const filters = main.getByRole("navigation", { name: "Filter issues by state" });
+        await see(filters.getByRole("link", { name: "Open" })).toHaveAttribute(
+          "aria-current",
+          "page",
+        );
+        await filters.getByRole("link", { name: "Closed" }).click();
+        await see(page).toHaveURL(/\/issues\?state=closed$/);
+        await see(filters.getByRole("link", { name: "Closed" })).toHaveAttribute(
+          "aria-current",
+          "page",
+        );
+        await see(filters.getByRole("link", { name: "Open" })).not.toHaveAttribute("aria-current");
+        await see(list.getByRole("link", { name: closedTitle })).toBeVisible();
+        await see(list.getByRole("link", { name: title })).toHaveCount(0);
+        expect(await page.locator("html").evaluate((html) => html.scrollWidth), `${width}px`).toBe(
+          width,
+        );
+      }
+      await accessible("issue list at 1280 pixels");
+      await page.setViewportSize({ width: 320, height: 900 });
+      await visit(
+        page,
+        `${stack.origin}/${handle}/${name}/issues/${number}?comment=${theirs.id}#comment-${theirs.id}`,
+      );
+      const linked = main.locator(`#comment-${theirs.id} article.linked`);
+      await see(linked.getByText("A reader's comment.")).toBeVisible();
+      await rendered();
+      await see(linked.locator("header")).toBeInViewport();
+      expect(await page.locator("html").evaluate((html) => html.scrollWidth)).toBe(320);
+      await accessible("a linked comment by another, at 320 pixels");
+    } finally {
+      await page.setViewportSize({ width: 1280, height: 720 });
+    }
   });
 });

@@ -1,7 +1,11 @@
 import { Form, Link, redirect, useActionData, useNavigation } from "react-router";
+import { FilterTabs } from "../components/filter-tabs.js";
+import { Principal } from "../components/identity.js";
+import { LabelChip } from "../components/label-chip.js";
 import { Pager } from "../components/pager.js";
 import { BranchName, PullStatusBadge } from "../components/pull-header.js";
 import { RepoHeader } from "../components/repo-header.js";
+import { RuledList, RuledRow } from "../components/ruled-list.js";
 import { apiCall, apiGet, assertSameOrigin, readForm, signedInUser } from "../lib/api.server.js";
 import { pageLinks, pageQuery } from "../lib/pages.js";
 import {
@@ -12,7 +16,6 @@ import {
   rawField,
   repoApiPath,
   when,
-  who,
 } from "../lib/pulls.js";
 import type { Repo } from "../lib/types.js";
 import type { Route } from "./+types/repo.pulls";
@@ -57,6 +60,7 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
     pages: pageLinks(url, "cursor", page.next_cursor),
     branches: branches.status === 200 ? branches.body.branches.map((b) => b.name) : [],
     viewer: user?.id ?? null,
+    viewerHandle: user?.handle ?? null,
     // A link may open the form with its branches chosen.
     proposed: {
       open: url.searchParams.get("new") === "1",
@@ -97,40 +101,46 @@ export async function action({ request, context, params }: Route.ActionArgs) {
 export default function Pulls({ loaderData }: Route.ComponentProps) {
   const failed = useActionData<typeof action>();
   const navigation = useNavigation();
-  const { repo, state, pulls, pages, branches, viewer, proposed } = loaderData;
+  const { repo, state, pulls, pages, branches, viewer, viewerHandle, proposed } = loaderData;
   const base = `/${repo.owner}/${repo.name}`;
   return (
     <main>
       <RepoHeader repo={repo} active="pulls" />
-      <nav aria-label="Filter pull requests" className="row">
-        {STATES.map((s) => (
-          <Link
-            key={s}
-            to={s === "open" ? `${base}/pulls` : `${base}/pulls?state=${s}`}
-            aria-current={state === s ? "page" : undefined}
-          >
-            {s === "open" ? "Open" : s === "closed" ? "Closed" : "All"}
-          </Link>
-        ))}
-      </nav>
+      <FilterTabs
+        label="Filter pull requests"
+        tabs={STATES.map((s) => ({
+          to: s === "open" ? `${base}/pulls` : `${base}/pulls?state=${s}`,
+          name: s === "open" ? "Open" : s === "closed" ? "Closed" : "All",
+          current: state === s,
+        }))}
+      />
       {pulls.length === 0 ? (
         <p className="muted">
           {state === "all" ? "No pull requests yet." : `No ${state} pull requests.`}
         </p>
       ) : (
-        <ul className="pull-list" aria-label="Pull requests">
+        <RuledList label="Pull requests">
           {pulls.map((p) => (
-            <li key={p.number}>
-              <PullStatusBadge pull={p} />{" "}
-              <Link to={pullPage(repo.owner, repo.name, p.number)}>{p.title}</Link>{" "}
-              <span className="muted">
+            <RuledRow key={p.number} icon={<PullStatusBadge pull={p} />}>
+              <Link className="ruled-row-title" to={pullPage(repo.owner, repo.name, p.number)}>
+                {p.title}
+              </Link>{" "}
+              {p.labels.length > 0 && (
+                <span className="ruled-row-labels">
+                  {p.labels.map((label) => (
+                    <LabelChip key={label.id} label={label} />
+                  ))}
+                </span>
+              )}
+              <span className="ruled-row-detail">
                 #{p.number} · <BranchName name={p.head.ref} fork={p.head_repo_id !== null} /> into{" "}
-                <BranchName name={p.base.ref} /> · by {who(p.user.id, viewer)} · opened{" "}
+                <BranchName name={p.base.ref} /> · by{" "}
+                <Principal id={p.user.id} viewer={viewer} viewerHandle={viewerHandle} /> · opened{" "}
                 {when(p.created_at)}
               </span>
-            </li>
+            </RuledRow>
           ))}
-        </ul>
+        </RuledList>
       )}
       <Pager links={pages} label="Pull request" />
       <details className="panel" open={proposed.open || failed !== undefined}>
