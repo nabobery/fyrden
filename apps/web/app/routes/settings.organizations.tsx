@@ -1,10 +1,12 @@
 import { Link } from "react-router";
 import { Pager } from "../components/pager.js";
-import { ORG_SETTINGS } from "../components/settings-shell.js";
+import { RuledList, RuledRow } from "../components/ruled-list.js";
+import { AccountSettings, ORG_SETTINGS } from "../components/settings-shell.js";
 import { apiFetch, bodyOf } from "../lib/api.server.js";
 import { pageNumber } from "../lib/ci-settings.server.js";
 import { pageUrl } from "../lib/target.js";
 import type { Route } from "./+types/settings.organizations";
+import "./settings.css";
 
 const PER_PAGE = 100;
 
@@ -43,48 +45,37 @@ export async function loader({ request, context }: Route.LoaderArgs) {
 export default function Organizations({ loaderData }: Route.ComponentProps) {
   const { orgs, pages } = loaderData;
   return (
-    <main>
+    <AccountSettings active="organizations">
       <h1>Your organizations</h1>
       {orgs.length === 0 ? (
         <p className="muted">
           {pages.first ? "No more organizations." : "You are not a member of any organization."}
         </p>
       ) : (
-        <table>
-          <thead>
-            <tr>
-              <th scope="col">Organization</th>
-              <th scope="col">Your role</th>
-              <th scope="col">Settings</th>
-            </tr>
-          </thead>
-          <tbody>
-            {orgs.map((org) => (
-              <tr key={org.id}>
-                <th scope="row" className="org-name">
-                  {org.login}
-                </th>
-                <td>{org.role === "admin" ? "Owner" : "Member"}</td>
-                <td>
-                  {org.role === "admin" ? (
-                    <span className="row">
-                      {ORG_SETTINGS.filter((entry) => entry.visible(scopeOf(org))).map((entry) => (
-                        <Link key={entry.key} to={entry.path(scopeOf(org))}>
-                          <span className="visually-hidden">{`${org.login}: `}</span>
-                          {entry.label}
-                        </Link>
-                      ))}
-                    </span>
-                  ) : (
-                    <span className="muted">Owners only</span>
-                  )}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <RuledList label="Organizations">
+          {orgs.map((org) => (
+            <RuledRow key={org.id}>
+              <span className="settings-row-name">{org.login}</span>
+              <span className="settings-row-facts">
+                <span>{org.role === "admin" ? "Owner" : "Member"}</span>
+                {org.role === "admin" ? (
+                  <span className="org-settings-links">
+                    {ORG_SETTINGS.filter((entry) => entry.visible(scopeOf(org))).map((entry) => (
+                      <Link key={entry.key} to={entry.path(scopeOf(org))}>
+                        <span className="visually-hidden">{`${org.login}: `}</span>
+                        {entry.label}
+                      </Link>
+                    ))}
+                  </span>
+                ) : (
+                  <span>Settings: owners only</span>
+                )}
+              </span>
+            </RuledRow>
+          ))}
+        </RuledList>
       )}
       <Pager links={pages} label="Organizations" />
-    </main>
+    </AccountSettings>
   );
 }

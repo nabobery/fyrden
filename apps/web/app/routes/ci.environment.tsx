@@ -1,7 +1,8 @@
 import { environmentName, MAX_ENVIRONMENT_BRANCH_POLICIES } from "@fyrden/domain";
 import { Form, Link, redirect, useActionData } from "react-router";
 import { ErrorSummary, FieldError, SavedNotice } from "../components/ci-settings-ui.js";
-import { SettingsShell } from "../components/settings-shell.js";
+import { RuledList, RuledRow } from "../components/ruled-list.js";
+import { SettingsSection, SettingsShell } from "../components/settings-shell.js";
 import { apiGet, assertSameOrigin, readForm } from "../lib/api.server.js";
 import { environmentPath, environmentsPath, listPath } from "../lib/ci-settings.js";
 import {
@@ -157,11 +158,11 @@ export default function EnvironmentPage({ loaderData }: Route.ComponentProps) {
   const scope = { kind: "environment", owner, repo, environment: environment.name } as const;
   return (
     <SettingsShell scope={shell} active="environments">
-      <section className="panel" aria-labelledby="environment">
-        <h2 id="environment">Environment {environment.name}</h2>
-        <p>
-          <Link to={environmentsPath(owner, repo)}>All environments</Link>
-        </p>
+      <SettingsSection
+        id="environment"
+        title={`Environment ${environment.name}`}
+        actions={<Link to={environmentsPath(owner, repo)}>All environments</Link>}
+      >
         <SavedNotice noun="environment" />
         <ErrorSummary errors={errors} />
         <p>
@@ -174,12 +175,14 @@ export default function EnvironmentPage({ loaderData }: Route.ComponentProps) {
           before any runner is given it. Anyone who can push a branch or tag allowed here gets these
           secrets in a job of their workflow: protect those refs with rulesets.
         </p>
-      </section>
-      <section className="panel" aria-labelledby="policy">
-        <h2 id="policy">Who may deploy</h2>
+      </SettingsSection>
+      <SettingsSection id="policy" title="Who may deploy">
         <Form method="post" action={here}>
           <input type="hidden" name="intent" value="policy" />
-          <fieldset aria-describedby={errors.policy ? "policy-error" : undefined}>
+          <fieldset
+            className="choice-list"
+            aria-describedby={errors.policy ? "policy-error" : undefined}
+          >
             <legend>Deployment branches and tags</legend>
             {POLICIES.map((p) => (
               <div key={p.value}>
@@ -207,12 +210,13 @@ export default function EnvironmentPage({ loaderData }: Route.ComponentProps) {
               are added.
             </p>
           )}
-          <button type="submit">Save</button>
+          <p className="settings-form-actions">
+            <button type="submit">Save</button>
+          </p>
         </Form>
-      </section>
+      </SettingsSection>
       {policy === "custom" && (
-        <section className="panel" aria-labelledby="patterns">
-          <h2 id="patterns">Name patterns</h2>
+        <SettingsSection id="patterns" title="Name patterns">
           <p className="muted">
             Over the branch or tag name: <code>*</code> and <code>?</code> never match{" "}
             <code>/</code>; <code>**/</code> matches whole segments. With none, no ref may deploy.
@@ -220,36 +224,25 @@ export default function EnvironmentPage({ loaderData }: Route.ComponentProps) {
           {patterns.length === 0 ? (
             <p className="muted">No patterns.</p>
           ) : (
-            <table>
-              <thead>
-                <tr>
-                  <th scope="col">Pattern</th>
-                  <th scope="col">Type</th>
-                  <th scope="col">
-                    <span className="visually-hidden">Remove</span>
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {patterns.map((p) => (
-                  <tr key={p.id}>
-                    <td>
-                      <code>{p.name}</code>
-                    </td>
-                    <td>{p.type}</td>
-                    <td>
-                      <Form method="post" action={here}>
-                        <input type="hidden" name="intent" value="remove-pattern" />
-                        <input type="hidden" name="id" value={p.id} />
-                        <button type="submit" aria-label={`Remove ${p.type} pattern ${p.name}`}>
-                          Remove
-                        </button>
-                      </Form>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <RuledList label="Refs that may deploy">
+              {patterns.map((p) => (
+                <RuledRow
+                  key={p.id}
+                  meta={
+                    <Form method="post" action={here} className="settings-row-actions">
+                      <input type="hidden" name="intent" value="remove-pattern" />
+                      <input type="hidden" name="id" value={p.id} />
+                      <button type="submit" aria-label={`Remove ${p.type} pattern ${p.name}`}>
+                        Remove
+                      </button>
+                    </Form>
+                  }
+                >
+                  <code className="settings-row-name">{p.name}</code>
+                  <span className="settings-row-facts">{p.type}</span>
+                </RuledRow>
+              ))}
+            </RuledList>
           )}
           <Form method="post" action={here}>
             <input type="hidden" name="intent" value="add-pattern" />
@@ -269,10 +262,9 @@ export default function EnvironmentPage({ loaderData }: Route.ComponentProps) {
             </select>
             <button type="submit">Add pattern</button>
           </Form>
-        </section>
+        </SettingsSection>
       )}
-      <section className="panel" aria-labelledby="delete">
-        <h2 id="delete">Delete the environment</h2>
+      <SettingsSection id="delete" title="Delete the environment" tone="danger">
         <p className="muted">
           Deletes its secrets, variables and patterns at once. A job already admitted to it fails
           before a runner is given it; a job of a trusted run admitted later, a waiting one
@@ -289,11 +281,13 @@ export default function EnvironmentPage({ loaderData }: Route.ComponentProps) {
             aria-describedby={errors.confirm ? "confirm-error" : undefined}
           />
           <FieldError id="confirm-error" message={errors.confirm} />
-          <button type="submit" className="danger">
-            Delete environment
-          </button>
+          <p className="settings-form-actions">
+            <button type="submit" className="danger">
+              Delete environment
+            </button>
+          </p>
         </Form>
-      </section>
+      </SettingsSection>
     </SettingsShell>
   );
 }

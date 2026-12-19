@@ -3,6 +3,9 @@ import { Form, redirect, useActionData } from "react-router";
 import { Identity } from "../components/identity.js";
 import { Message } from "../components/message.js";
 import { Pager } from "../components/pager.js";
+import { RuledList, RuledRow } from "../components/ruled-list.js";
+import { SecretValue } from "../components/secret-value.js";
+import { AccountSettings, SettingsSection } from "../components/settings-shell.js";
 import { StatusBadge } from "../components/status-badge.js";
 import {
   apiCall,
@@ -14,6 +17,7 @@ import {
 } from "../lib/api.server.js";
 import { pageLinks, pageQuery } from "../lib/pages.js";
 import type { Route } from "./+types/settings.agents";
+import "./settings.css";
 
 export function meta(): Route.MetaDescriptors {
   return [{ title: "Agents · Fyrden" }];
@@ -161,7 +165,7 @@ export default function Agents({ loaderData }: Route.ComponentProps) {
   const { agents, grants, agentPages, grantPages } = loaderData;
   const submittedGrant = result && "submittedGrant" in result ? result.submittedGrant : undefined;
   return (
-    <main>
+    <AccountSettings active="agents">
       <h1>Agents</h1>
       {result && "token" in result && (
         <Message tone="success">
@@ -170,41 +174,22 @@ export default function Agents({ loaderData }: Route.ComponentProps) {
             Copy it now: it is not shown again. The agent trades it for delegated tokens at{" "}
             <code>/oauth/token</code>.
           </p>
-          <pre className="secret">{result.token}</pre>
+          <SecretValue kind="token" value={result.token} />
         </Message>
       )}
       {result && "done" in result && <Message tone="success">{result.done}</Message>}
       {result && "error" in result && <Message tone="error">{result.error}</Message>}
-      <section
-        className="table-scroll"
-        aria-label="Agents table"
-        // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrolling region must take focus, so the keyboard can scroll a wide table.
-        tabIndex={0}
-      >
-        <table>
-          <thead>
-            <tr>
-              <th scope="col">Agent</th>
-              <th scope="col">State</th>
-              <th scope="col">
-                <span className="visually-hidden">Actions</span>
-              </th>
-            </tr>
-          </thead>
-          <tbody>
+      <SettingsSection id="your-agents" title="Your agents">
+        {agents.length === 0 ? (
+          <p className="muted">{agentPages.first ? "No more agents." : "No agents yet."}</p>
+        ) : (
+          <RuledList label="Agents">
             {agents.map((a) => (
-              <tr key={a.id}>
-                <td>
-                  <Identity kind="agent" handle={a.handle} size="large" />
-                </td>
-                <td>
-                  <StatusBadge tone={a.disabled ? "inactive" : "active"}>
-                    {a.disabled ? "Disabled" : "Active"}
-                  </StatusBadge>
-                </td>
-                <td>
-                  {!a.disabled && (
-                    <Form method="post" className="row">
+              <RuledRow
+                key={a.id}
+                meta={
+                  !a.disabled && (
+                    <Form method="post" className="settings-row-actions">
                       <input type="hidden" name="agent" value={a.handle} />
                       <button type="submit" name="intent" value="agent-token">
                         New token
@@ -213,17 +198,23 @@ export default function Agents({ loaderData }: Route.ComponentProps) {
                         Disable
                       </button>
                     </Form>
-                  )}
-                </td>
-              </tr>
+                  )
+                }
+              >
+                <span className="agent-line">
+                  <Identity kind="agent" handle={a.handle} size="large" />
+                  <StatusBadge tone={a.disabled ? "inactive" : "active"}>
+                    {a.disabled ? "Disabled" : "Active"}
+                  </StatusBadge>
+                </span>
+              </RuledRow>
             ))}
-          </tbody>
-        </table>
-      </section>
-      <Pager links={agentPages} label="Agents" />
-      <section className="panel" aria-labelledby="new-agent">
-        <h2 id="new-agent">New agent</h2>
-        <Form method="post" className="row">
+          </RuledList>
+        )}
+        <Pager links={agentPages} label="Agents" />
+      </SettingsSection>
+      <SettingsSection id="new-agent" title="New agent">
+        <Form method="post" className="settings-inline-form">
           <label htmlFor="handle" className="visually-hidden">
             Handle
           </label>
@@ -232,40 +223,45 @@ export default function Agents({ loaderData }: Route.ComponentProps) {
             Create agent
           </button>
         </Form>
-      </section>
-      <h2>Delegation grants</h2>
-      <section
-        className="table-scroll"
-        aria-label="Delegation grants table"
-        // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrolling region must take focus, so the keyboard can scroll a wide table.
-        tabIndex={0}
-      >
-        <table>
-          <thead>
-            <tr>
-              <th scope="col">Agent</th>
-              <th scope="col">Scopes</th>
-              <th scope="col">Repositories</th>
-              <th scope="col">Expires</th>
-              <th scope="col">
-                <span className="visually-hidden">Actions</span>
-              </th>
-            </tr>
-          </thead>
-          <tbody>
+      </SettingsSection>
+      <SettingsSection id="grants" title="Delegation grants">
+        {grants.length === 0 ? (
+          <p className="muted">
+            {grantPages.first ? "No more grants." : "No grants: no agent acts for you."}
+          </p>
+        ) : (
+          <RuledList label="Delegation grants">
             {grants.map((g) => (
-              <tr key={g.id}>
-                <td>
-                  <Identity kind="agent" handle={g.agent} />
-                </td>
-                <td>{g.scopes.join(", ")}</td>
-                <td>
+              <RuledRow
+                key={g.id}
+                meta={
+                  !g.revoked_at && (
+                    <Form method="post" className="settings-row-actions">
+                      <input type="hidden" name="grant" value={g.id} />
+                      <button className="danger" type="submit" name="intent" value="revoke-grant">
+                        Revoke
+                      </button>
+                    </Form>
+                  )
+                }
+              >
+                <Identity kind="agent" handle={g.agent} />
+                <span className="settings-row-facts">
+                  <span>
+                    <span className="visually-hidden">Scopes: </span>
+                    <code>{g.scopes.join(", ")}</code>
+                  </span>
                   {g.repositories === null ? (
-                    reachOf(null)
+                    <span>{reachOf(null)}</span>
                   ) : (
-                    <details>
+                    <details className="grant-reach">
                       <summary>{reachOf(g.repositories)}</summary>
-                      <ul className="repository-ids" aria-label="Repository ids">
+                      <ul
+                        // biome-ignore lint/a11y/noRedundantRoles: Safari drops a markerless list's semantics (verified: https://developer.mozilla.org/en-US/docs/Web/CSS/list-style#accessibility).
+                        role="list"
+                        className="repository-ids"
+                        aria-label="Repository ids"
+                      >
                         {g.repositories.map((id) => (
                           <li key={id}>
                             <code>{id}</code>
@@ -274,32 +270,28 @@ export default function Agents({ loaderData }: Route.ComponentProps) {
                       </ul>
                     </details>
                   )}
-                </td>
-                <td>
-                  {g.revoked_at ? "revoked" : new Date(g.expires_at).toISOString().slice(0, 10)}
-                </td>
-                <td>
-                  {!g.revoked_at && (
-                    <Form method="post">
-                      <input type="hidden" name="grant" value={g.id} />
-                      <button className="danger" type="submit" name="intent" value="revoke-grant">
-                        Revoke
-                      </button>
-                    </Form>
+                  {g.revoked_at ? (
+                    <StatusBadge tone="inactive">Revoked</StatusBadge>
+                  ) : (
+                    <span>
+                      Expires{" "}
+                      <time dateTime={new Date(g.expires_at).toISOString()}>
+                        {new Date(g.expires_at).toISOString().slice(0, 10)}
+                      </time>
+                    </span>
                   )}
-                </td>
-              </tr>
+                </span>
+              </RuledRow>
             ))}
-          </tbody>
-        </table>
-      </section>
-      <Pager links={grantPages} label="Grants" />
-      <section className="panel" aria-labelledby="new-grant">
-        <h2 id="new-grant">Let an agent act for you</h2>
+          </RuledList>
+        )}
+        <Pager links={grantPages} label="Grants" />
+      </SettingsSection>
+      <SettingsSection id="new-grant" title="Let an agent act for you">
         <Form method="post">
           <label htmlFor="grant-agent">Agent handle</label>
           <input id="grant-agent" name="agent" required defaultValue={submittedGrant?.agent} />
-          <fieldset>
+          <fieldset className="choice-list">
             <legend>With</legend>
             {["metadata:read", "contents:read", "contents:write"].map((s) => (
               <div key={s}>
@@ -310,13 +302,13 @@ export default function Agents({ loaderData }: Route.ComponentProps) {
                   value={s}
                   defaultChecked={submittedGrant?.scopes.includes(s)}
                 />{" "}
-                <label htmlFor={`grant-${s}`} style={{ display: "inline", fontWeight: "normal" }}>
+                <label htmlFor={`grant-${s}`}>
                   <code>{s}</code>
                 </label>
               </div>
             ))}
           </fieldset>
-          <fieldset>
+          <fieldset className="choice-list">
             <legend>In</legend>
             <div>
               <input
@@ -327,9 +319,7 @@ export default function Agents({ loaderData }: Route.ComponentProps) {
                 defaultChecked={submittedGrant?.reach !== "all"}
                 required
               />{" "}
-              <label htmlFor="grant-reach-selected" className="choice">
-                Only these repositories
-              </label>
+              <label htmlFor="grant-reach-selected">Only these repositories</label>
             </div>
             <label htmlFor="grant-repositories" className="visually-hidden">
               Repositories, as owner/name, one on each line
@@ -354,9 +344,7 @@ export default function Agents({ loaderData }: Route.ComponentProps) {
                 value="all"
                 defaultChecked={submittedGrant?.reach === "all"}
               />{" "}
-              <label htmlFor="grant-reach-all" className="choice">
-                Every repository I can reach, now and later
-              </label>
+              <label htmlFor="grant-reach-all">Every repository I can reach, now and later</label>
             </div>
           </fieldset>
           <label htmlFor="grant-days">For (days)</label>
@@ -368,13 +356,13 @@ export default function Agents({ loaderData }: Route.ComponentProps) {
             max={365}
             defaultValue={submittedGrant?.days ?? 30}
           />
-          <p>
+          <p className="settings-form-actions">
             <button className="primary" type="submit" name="intent" value="grant">
               Create grant
             </button>
           </p>
         </Form>
-      </section>
-    </main>
+      </SettingsSection>
+    </AccountSettings>
   );
 }

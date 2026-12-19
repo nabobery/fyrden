@@ -1,7 +1,8 @@
 import { Link } from "react-router";
 import { SavedNotice, WhenIso } from "../components/ci-settings-ui.js";
 import { Pager } from "../components/pager.js";
-import { SettingsShell } from "../components/settings-shell.js";
+import { RuledList, RuledRow } from "../components/ruled-list.js";
+import { SettingsSection, SettingsShell } from "../components/settings-shell.js";
 import { editPath, environmentPath, listPath, scopeLabel, scopeOf } from "../lib/ci-settings.js";
 import {
   apiBase,
@@ -91,48 +92,48 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
   };
 }
 
-function VariableTable({
+function VariableList({
+  label,
   variables,
   linkTo,
   visibility,
 }: {
+  label: string;
   variables: readonly Variable[];
   linkTo: ((name: string) => string) | null;
   visibility: boolean;
 }) {
   return (
-    <table>
-      <thead>
-        <tr>
-          <th scope="col">Name</th>
-          <th scope="col">Value</th>
-          <th scope="col">Updated</th>
-          {visibility && <th scope="col">Repository access</th>}
-        </tr>
-      </thead>
-      <tbody>
-        {variables.map((v) => (
-          <tr key={v.name}>
-            <td>
-              {linkTo ? (
-                <Link to={linkTo(v.name)}>
-                  <code>{v.name}</code>
-                </Link>
-              ) : (
-                <code>{v.name}</code>
-              )}
-            </td>
-            <td>
-              <code className="ci-value">{v.value}</code>
-            </td>
-            <td>
-              <WhenIso at={v.updated_at} />
-            </td>
-            {visibility && <td>{v.visibility}</td>}
-          </tr>
-        ))}
-      </tbody>
-    </table>
+    <RuledList label={label}>
+      {variables.map((v) => (
+        <RuledRow
+          key={v.name}
+          meta={
+            <>
+              Updated <WhenIso at={v.updated_at} />
+            </>
+          }
+        >
+          {linkTo ? (
+            <Link className="settings-row-name" to={linkTo(v.name)}>
+              <code>{v.name}</code>
+            </Link>
+          ) : (
+            <code className="settings-row-name">{v.name}</code>
+          )}
+          <span className="settings-row-facts">
+            {v.value === "" ? (
+              <span>Empty value</span>
+            ) : (
+              <span>
+                Value: <code className="ci-value">{v.value}</code>
+              </span>
+            )}
+            {visibility && <span>Repository access: {v.visibility}</span>}
+          </span>
+        </RuledRow>
+      ))}
+    </RuledList>
   );
 }
 
@@ -143,33 +144,36 @@ export default function Variables({ loaderData }: Route.ComponentProps) {
       scope={shell}
       active={scope.kind === "environment" ? "environments" : "variables"}
     >
-      <section className="panel" aria-labelledby="variables">
-        {scope.kind === "environment" ? (
+      <SettingsSection
+        id="variables"
+        title={
+          scope.kind === "environment"
+            ? `Environment variables: ${scope.environment}`
+            : "Actions variables"
+        }
+        actions={
           <>
-            <h2 id="variables">Environment variables: {scope.environment}</h2>
-            <p>
+            {scope.kind === "environment" && (
               <Link to={environmentPath(scope.owner, scope.repo, scope.environment)}>
                 Back to the environment
               </Link>
-            </p>
+            )}
+            <Link className="button" to={`${listPath(scope, "variable")}/new`}>
+              New variable
+            </Link>
           </>
-        ) : (
-          <h2 id="variables">Actions variables</h2>
-        )}
+        }
+      >
         <p className="muted">
           Workflows read them as <code>vars.NAME</code>. Values are readable and not masked in logs:
           keep credentials in secrets.
         </p>
         <SavedNotice noun="variable" />
-        <p>
-          <Link className="button" to={`${listPath(scope, "variable")}/new`}>
-            New variable
-          </Link>
-        </p>
         {variables.length === 0 ? (
           <p className="muted">No variables.</p>
         ) : (
-          <VariableTable
+          <VariableList
+            label="Variables"
             variables={variables}
             linkTo={(name) => editPath(scope, "variable", name)}
             visibility={scope.kind === "organization"}
@@ -177,10 +181,9 @@ export default function Variables({ loaderData }: Route.ComponentProps) {
         )}
         <p className="muted">{total === 1 ? "1 variable" : `${total} variables`}</p>
         <Pager links={pages} label="Variables" />
-      </section>
+      </SettingsSection>
       {inherited && shell.kind === "repository" && (
-        <section className="panel" aria-labelledby="org-variables">
-          <h2 id="org-variables">Organization variables</h2>
+        <SettingsSection id="org-variables" title="Organization variables">
           <p className="muted">
             The variables of {shell.repo.owner} that reach this repository. A repository variable of
             the same name takes their place.
@@ -188,10 +191,15 @@ export default function Variables({ loaderData }: Route.ComponentProps) {
           {inherited.variables.length === 0 ? (
             <p className="muted">None.</p>
           ) : (
-            <VariableTable variables={inherited.variables} linkTo={null} visibility={false} />
+            <VariableList
+              label="Organization variables"
+              variables={inherited.variables}
+              linkTo={null}
+              visibility={false}
+            />
           )}
           <Pager links={inherited.pages} label="Organization variables" />
-        </section>
+        </SettingsSection>
       )}
     </SettingsShell>
   );

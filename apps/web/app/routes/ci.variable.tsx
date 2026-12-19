@@ -8,7 +8,7 @@ import {
   VisibilityField,
   WhenIso,
 } from "../components/ci-settings-ui.js";
-import { SettingsShell } from "../components/settings-shell.js";
+import { SettingsSection, SettingsShell } from "../components/settings-shell.js";
 import { apiGet, assertSameOrigin } from "../lib/api.server.js";
 import {
   type CiScope,
@@ -136,11 +136,11 @@ export default function VariableForm({ loaderData }: Route.ComponentProps) {
       scope={shell}
       active={scope.kind === "environment" ? "environments" : "variables"}
     >
-      <section className="panel" aria-labelledby="variable-form">
-        <h2 id="variable-form">{variable ? `Variable ${variable.name}` : "New variable"}</h2>
-        <p>
-          <Link to={listPath(scope, "variable")}>All variables</Link>
-        </p>
+      <SettingsSection
+        id="variable-form"
+        title={variable ? `Variable ${variable.name}` : "New variable"}
+        actions={<Link to={listPath(scope, "variable")}>All variables</Link>}
+      >
         {variable && (
           <p className="muted">
             Updated <WhenIso at={variable.updated_at} />.
@@ -193,17 +193,16 @@ export default function VariableForm({ loaderData }: Route.ComponentProps) {
               secret={false}
             />
           )}
-          <p>
+          <p className="settings-form-actions">
             <button className="primary" type="submit" name="intent" value="save">
               Save variable
             </button>
           </p>
         </Form>
-      </section>
+      </SettingsSection>
       {access && <RepositoryAccess noun="variable" {...access} error={errors.repository} />}
       {variable && (
-        <section className="panel" aria-labelledby="delete-variable">
-          <h2 id="delete-variable">Delete this variable</h2>
+        <SettingsSection id="delete-variable" title="Delete this variable" tone="danger">
           <Form method="post" encType="multipart/form-data" action={here}>
             <label htmlFor="confirm">Type {variable.name} to confirm</label>
             <input
@@ -214,13 +213,13 @@ export default function VariableForm({ loaderData }: Route.ComponentProps) {
               {...describedBy("confirm", errors.confirm, false)}
             />
             <FieldError id="confirm-error" message={errors.confirm} />
-            <p>
+            <p className="settings-form-actions">
               <button className="danger" type="submit" name="intent" value="delete">
                 Delete variable
               </button>
             </p>
           </Form>
-        </section>
+        </SettingsSection>
       )}
     </SettingsShell>
   );

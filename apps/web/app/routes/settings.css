@@ -1,0 +1,28 @@
+@layer routes {
+  .token-example {
+    overflow-wrap: anywhere;
+  }
+  .agent-line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.375rem 0.75rem;
+  }
+  .grant-reach summary {
+    cursor: pointer;
+    color: var(--accent);
+  }
+  .grant-reach[open] {
+    flex-basis: 100%;
+  }
+  .org-settings-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 1rem;
+  }
+  .org-settings-links a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 1.5rem;
+  }
+}

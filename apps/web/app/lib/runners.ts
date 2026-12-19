@@ -68,19 +68,32 @@ export function accessText(runner: RunnerAccess & { readonly selected_count: num
   return parts.join(", ");
 }
 
-const REVOKED = {
-  deleted: "Deleted",
-  poll_rate: "Revoked: it asked for work too often",
-  fleet_cap: "Revoked: past the deployment's runner limit",
-  spent: "Had its one job",
-} as const;
+export type RunnerTone = "serving" | "unstarted" | "busy" | "spent" | "ended" | "refused";
+
+export interface RunnerStatus {
+  readonly words: string;
+  readonly tone: RunnerTone;
+  readonly reason: string | null;
+}
+
+const REVOKED: Readonly<Record<NonNullable<Runner["revoked_reason"]>, RunnerStatus>> = {
+  deleted: { words: "Deleted", tone: "ended", reason: null },
+  poll_rate: { words: "Revoked", tone: "refused", reason: "it asked for work too often" },
+  fleet_cap: { words: "Revoked", tone: "refused", reason: "past the deployment's runner limit" },
+  spent: { words: "Had its one job", tone: "spent", reason: null },
+};
 
 /** What is known of a runner: never whether it is connected, which the server does not store. */
-export function runnerState(runner: Runner): string {
+export function runnerStatus(runner: Runner): RunnerStatus {
   if (runner.revoked_at !== null)
-    return runner.revoked_reason === null ? "Revoked" : REVOKED[runner.revoked_reason];
-  if (runner.task_assigned_at !== null) return "Given its one job";
-  return runner.declared_at === null ? "Never started" : "Registered";
+    return runner.revoked_reason === null
+      ? { words: "Revoked", tone: "ended", reason: null }
+      : REVOKED[runner.revoked_reason];
+  if (runner.task_assigned_at !== null)
+    return { words: "Given its one job", tone: "busy", reason: null };
+  return runner.declared_at === null
+    ? { words: "Never started", tone: "unstarted", reason: null }
+    : { words: "Registered", tone: "serving", reason: null };
 }
 
 export interface RunnerErrors {

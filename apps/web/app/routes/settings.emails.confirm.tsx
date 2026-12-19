@@ -1,4 +1,6 @@
 import { Form, redirect, useActionData } from "react-router";
+import { Message } from "../components/message.js";
+import { AccountSettings } from "../components/settings-shell.js";
 import { apiCall, assertSameOrigin, readForm, signedInUser, signInUrl } from "../lib/api.server.js";
 import type { Route } from "./+types/settings.emails.confirm";
 
@@ -46,15 +48,15 @@ export default function ConfirmEmail({ loaderData }: Route.ComponentProps) {
   const { token, handle } = loaderData;
   if (result && "confirmed" in result)
     return (
-      <main>
+      <AccountSettings active={null}>
         <h1>Address confirmed</h1>
-        <p role="status">
+        <Message tone="success">
           {result.confirmed} is confirmed for {handle}.
-        </p>
-      </main>
+        </Message>
+      </AccountSettings>
     );
   return (
-    <main>
+    <AccountSettings active={null}>
       <h1>Confirm your email address</h1>
       <p>
         Confirm the address this link was sent to for your account, <strong>{handle}</strong>.
@@ -65,11 +67,7 @@ export default function ConfirmEmail({ loaderData }: Route.ComponentProps) {
           Confirm this address
         </button>
       </Form>
-      {result && "error" in result && (
-        <p className="error" role="alert">
-          {result.error}
-        </p>
-      )}
-    </main>
+      {result && "error" in result && <Message tone="error">{result.error}</Message>}
+    </AccountSettings>
   );
 }

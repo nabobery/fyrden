@@ -1,8 +1,10 @@
 import { Form, Link, redirect, useActionData, useSearchParams } from "react-router";
 import { ErrorSummary, SavedNotice } from "../components/ci-settings-ui.js";
+import { Message } from "../components/message.js";
 import { Pager } from "../components/pager.js";
-import { AtMs } from "../components/runner-ui.js";
-import { SettingsShell } from "../components/settings-shell.js";
+import { RuledList, RuledRow } from "../components/ruled-list.js";
+import { AtMs, RunnerState } from "../components/runner-ui.js";
+import { SettingsSection, SettingsShell } from "../components/settings-shell.js";
 import { apiCall, apiGet, assertSameOrigin, type Problem, readForm } from "../lib/api.server.js";
 import { problemOf } from "../lib/ci-settings.server.js";
 import { pageLinks, pageQuery } from "../lib/pages.js";
@@ -11,7 +13,6 @@ import {
   type Runner,
   type RunnerErrors,
   runnerErrors,
-  runnerState,
   runnersApi,
   runnersPath,
 } from "../lib/runners.js";
@@ -64,13 +65,13 @@ function CancelledNotice() {
   const cancelled = search.get("cancelled");
   if (cancelled === null || !/^[0-9]{1,9}$/.test(cancelled)) return null;
   return (
-    <p role="status">
+    <Message tone="success">
       {cancelled === "0"
         ? "There was no unused token."
         : cancelled === "1"
           ? "Cancelled 1 unused token."
           : `Cancelled ${cancelled} unused tokens.`}
-    </p>
+    </Message>
   );
 }
 
@@ -80,8 +81,22 @@ export default function Runners({ loaderData }: Route.ComponentProps) {
   const base = runnersPath(org);
   return (
     <SettingsShell scope={{ kind: "organization", org }} active="runners">
-      <section className="panel" aria-labelledby="runners">
-        <h2 id="runners">{revoked ? "Past runners" : "Self-hosted runners"}</h2>
+      <SettingsSection
+        id="runners"
+        title={revoked ? "Past runners" : "Self-hosted runners"}
+        actions={
+          <>
+            {revoked ? (
+              <Link to={base}>Runners in use</Link>
+            ) : (
+              <Link to={`${base}?show=revoked`}>Past runners</Link>
+            )}
+            <Link className="button" to={`${base}/new`}>
+              New runner
+            </Link>
+          </>
+        }
+      >
         <p className="muted">
           Machines of yours that run this organization's Actions jobs. Whether one is connected now
           is not shown: the server does not record it.
@@ -89,55 +104,42 @@ export default function Runners({ loaderData }: Route.ComponentProps) {
         <SavedNotice noun="runner" />
         <CancelledNotice />
         <ErrorSummary errors={{ ...result?.errors }} />
-        <p>
-          <Link className="button" to={`${base}/new`}>
-            New runner
-          </Link>{" "}
-          {revoked ? (
-            <Link to={base}>Runners in use</Link>
-          ) : (
-            <Link to={`${base}?show=revoked`}>Past runners</Link>
-          )}
-        </p>
         {runners.length === 0 ? (
-          <p className="muted">{revoked ? "No past runners." : "No runners."}</p>
+          <p className="muted">
+            {`${pages.first ? "No more" : "No"} ${revoked ? "past runners" : "runners"}.`}
+          </p>
         ) : (
-          <div style={{ overflowX: "auto" }}>
-            <table>
-              <thead>
-                <tr>
-                  <th scope="col">Name</th>
-                  <th scope="col">Labels</th>
-                  <th scope="col">Kind</th>
-                  {!revoked && <th scope="col">Takes jobs of</th>}
-                  <th scope="col">State</th>
-                  <th scope="col">Registered</th>
-                </tr>
-              </thead>
-              <tbody>
-                {runners.map((r) => (
-                  <tr key={r.id}>
-                    <td>
-                      <Link to={`${base}/${r.id}`}>{r.name}</Link>
-                    </td>
-                    <td>{r.labels.join(", ")}</td>
-                    <td>{r.ephemeral ? "Ephemeral" : "Long-lived"}</td>
-                    {!revoked && <td>{accessText(r)}</td>}
-                    <td>{runnerState(r)}</td>
-                    <td>
-                      <AtMs ms={r.created_at} />
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <RuledList label="Runners">
+            {runners.map((r) => (
+              <RuledRow
+                key={r.id}
+                meta={
+                  <>
+                    Registered <AtMs ms={r.created_at} />
+                  </>
+                }
+              >
+                <Link className="settings-row-name" to={`${base}/${r.id}`}>
+                  {r.name}
+                </Link>
+                <span className="settings-row-facts">
+                  <RunnerState runner={r} />
+                  <span>{r.ephemeral ? "Ephemeral" : "Long-lived"}</span>
+                  {r.labels.length > 0 && (
+                    <span>
+                      Labels: <code>{r.labels.join(", ")}</code>
+                    </span>
+                  )}
+                  {!revoked && <span>Takes jobs of: {accessText(r)}</span>}
+                </span>
+              </RuledRow>
+            ))}
+          </RuledList>
         )}
         <Pager links={pages} label="Runners" />
-      </section>
+      </SettingsSection>
       {!revoked && (
-        <section className="panel" aria-labelledby="tokens">
-          <h2 id="tokens">Unused registration tokens</h2>
+        <SettingsSection id="tokens" title="Unused registration tokens" tone="danger">
           <p className="muted">
             A token works for an hour, once. If one may have leaked, cancel every token that has
             registered no runner yet. Runners already registered stay.
@@ -147,7 +149,7 @@ export default function Runners({ loaderData }: Route.ComponentProps) {
               Cancel unused tokens
             </button>
           </Form>
-        </section>
+        </SettingsSection>
       )}
     </SettingsShell>
   );

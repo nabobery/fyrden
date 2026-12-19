@@ -1,0 +1,6 @@
+@layer components {
+  .preference-form label {
+    display: inline;
+    font-weight: normal;
+  }
+}

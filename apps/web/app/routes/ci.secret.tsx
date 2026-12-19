@@ -8,7 +8,7 @@ import {
   VisibilityField,
   WhenIso,
 } from "../components/ci-settings-ui.js";
-import { SettingsShell } from "../components/settings-shell.js";
+import { SettingsSection, SettingsShell } from "../components/settings-shell.js";
 import { apiGet, assertSameOrigin } from "../lib/api.server.js";
 import {
   type CiScope,
@@ -131,11 +131,11 @@ export default function SecretForm({ loaderData }: Route.ComponentProps) {
   const location = useLocation();
   return (
     <SettingsShell scope={shell} active={scope.kind === "environment" ? "environments" : "secrets"}>
-      <section className="panel" aria-labelledby="secret-form">
-        <h2 id="secret-form">{secret ? `Secret ${secret.name}` : "New secret"}</h2>
-        <p>
-          <Link to={listPath(scope, "secret")}>All secrets</Link>
-        </p>
+      <SettingsSection
+        id="secret-form"
+        title={secret ? `Secret ${secret.name}` : "New secret"}
+        actions={<Link to={listPath(scope, "secret")}>All secrets</Link>}
+      >
         {secret?.unreadable && (
           <p className="muted">
             This secret can no longer be read: the key it was stored under is gone. Runs do not get
@@ -197,17 +197,16 @@ export default function SecretForm({ loaderData }: Route.ComponentProps) {
               secret
             />
           )}
-          <p>
+          <p className="settings-form-actions">
             <button className="primary" type="submit" name="intent" value="save">
               Save secret
             </button>
           </p>
         </Form>
-      </section>
+      </SettingsSection>
       {access && <RepositoryAccess noun="secret" {...access} error={errors.repository} />}
       {secret && (
-        <section className="panel" aria-labelledby="delete-secret">
-          <h2 id="delete-secret">Delete this secret</h2>
+        <SettingsSection id="delete-secret" title="Delete this secret" tone="danger">
           <p className="muted">Its value is gone for good; workflows that read it get nothing.</p>
           <Form method="post" encType="multipart/form-data" action={here}>
             <label htmlFor="confirm">Type {secret.name} to confirm</label>
@@ -219,13 +218,13 @@ export default function SecretForm({ loaderData }: Route.ComponentProps) {
               {...describedBy("confirm", errors.confirm, false)}
             />
             <FieldError id="confirm-error" message={errors.confirm} />
-            <p>
+            <p className="settings-form-actions">
               <button className="danger" type="submit" name="intent" value="delete">
                 Delete secret
               </button>
             </p>
           </Form>
-        </section>
+        </SettingsSection>
       )}
     </SettingsShell>
   );

@@ -1,5 +1,10 @@
 import { Form, redirect, useActionData } from "react-router";
+import { Message } from "../components/message.js";
 import { Pager } from "../components/pager.js";
+import { RuledList, RuledRow } from "../components/ruled-list.js";
+import { SecretValue } from "../components/secret-value.js";
+import { AccountSettings, SettingsSection } from "../components/settings-shell.js";
+import { StatusBadge } from "../components/status-badge.js";
 import {
   apiCall,
   apiGet,
@@ -10,6 +15,7 @@ import {
 } from "../lib/api.server.js";
 import { pageLinks, pageQuery } from "../lib/pages.js";
 import type { Route } from "./+types/settings.tokens";
+import "./settings.css";
 
 export function meta(): Route.MetaDescriptors {
   return [{ title: "Tokens · Fyrden" }];
@@ -76,30 +82,32 @@ export default function Tokens({ loaderData }: Route.ComponentProps) {
   const result = useActionData<typeof action>();
   const { tokens, pages, host } = loaderData;
   return (
-    <main>
+    <AccountSettings active="tokens">
       <h1>Tokens</h1>
       {result && "created" in result && (
-        <section className="panel" role="status">
+        <Message tone="success">
           <h2>Your new {result.type} token</h2>
           <p>Copy it now: it is not shown again.</p>
-          <pre className="secret">{result.created}</pre>
+          <SecretValue kind="token" value={result.created} />
           {result.type === "git" && (
             <p className="muted">
               Use it as git's password, for example in{" "}
-              <code>https://x-access-token:TOKEN@{host}/OWNER/REPO.git</code>.
+              <code className="token-example">
+                https://x-access-token:TOKEN@{host}/OWNER/REPO.git
+              </code>
+              .
             </p>
           )}
-        </section>
+        </Message>
       )}
-      <section className="panel" aria-labelledby="new-token">
-        <h2 id="new-token">New token</h2>
+      <SettingsSection id="new-token" title="New token">
         <Form method="post">
           <label htmlFor="type">Kind</label>
           <select id="type" name="type" defaultValue="git">
             <option value="git">git (clone, fetch, push)</option>
             <option value="pat">personal access token (the API)</option>
           </select>
-          <fieldset>
+          <fieldset className="choice-list">
             <legend>Limited to (none: all your rights)</legend>
             {[
               "contents:read",
@@ -113,7 +121,7 @@ export default function Tokens({ loaderData }: Route.ComponentProps) {
             ].map((s) => (
               <div key={s}>
                 <input id={`scope-${s}`} type="checkbox" name="scopes" value={s} />{" "}
-                <label htmlFor={`scope-${s}`} style={{ display: "inline", fontWeight: "normal" }}>
+                <label htmlFor={`scope-${s}`}>
                   <code>{s}</code>
                 </label>
               </div>
@@ -121,55 +129,57 @@ export default function Tokens({ loaderData }: Route.ComponentProps) {
           </fieldset>
           <label htmlFor="days">Expires in (days)</label>
           <input id="days" name="days" type="number" min={1} max={365} defaultValue={30} />
-          <p>
+          <p className="settings-form-actions">
             <button className="primary" type="submit" name="intent" value="create">
               Create token
             </button>
           </p>
         </Form>
-        {result && "error" in result && (
-          <p className="error" role="alert">
-            {result.error}
-          </p>
+        {result && "error" in result && <Message tone="error">{result.error}</Message>}
+      </SettingsSection>
+      <SettingsSection id="your-tokens" title="Your tokens">
+        {tokens.length === 0 ? (
+          <p className="muted">{pages.first ? "No more tokens." : "No tokens."}</p>
+        ) : (
+          <RuledList label="Your tokens">
+            {tokens.map((t) => (
+              <RuledRow
+                key={t.id}
+                meta={
+                  !t.revoked && (
+                    <Form method="post" className="settings-row-actions">
+                      <input type="hidden" name="id" value={t.id} />
+                      <button className="danger" type="submit" name="intent" value="revoke">
+                        Revoke
+                      </button>
+                    </Form>
+                  )
+                }
+              >
+                <code className="settings-row-name">{t.id}</code>
+                <span className="settings-row-facts">
+                  <span>{t.type === "git" ? "git" : "personal access token"}</span>
+                  <span>
+                    <span className="visually-hidden">Scopes: </span>
+                    {t.scopes.length ? t.scopes.join(", ") : "all your rights"}
+                  </span>
+                  {t.revoked ? (
+                    <StatusBadge tone="inactive">Revoked</StatusBadge>
+                  ) : (
+                    <span>
+                      Expires{" "}
+                      <time dateTime={new Date(t.expires_at).toISOString()}>
+                        {day(t.expires_at)}
+                      </time>
+                    </span>
+                  )}
+                </span>
+              </RuledRow>
+            ))}
+          </RuledList>
         )}
-      </section>
-      <h2>Your tokens</h2>
-      <table>
-        <thead>
-          <tr>
-            <th scope="col">Id</th>
-            <th scope="col">Kind</th>
-            <th scope="col">Scopes</th>
-            <th scope="col">Expires</th>
-            <th scope="col">
-              <span className="visually-hidden">Actions</span>
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          {tokens.map((t) => (
-            <tr key={t.id}>
-              <td>
-                <code>{t.id}</code>
-              </td>
-              <td>{t.type}</td>
-              <td>{t.scopes.length ? t.scopes.join(", ") : "all"}</td>
-              <td>{t.revoked ? "revoked" : day(t.expires_at)}</td>
-              <td>
-                {!t.revoked && (
-                  <Form method="post">
-                    <input type="hidden" name="id" value={t.id} />
-                    <button className="danger" type="submit" name="intent" value="revoke">
-                      Revoke
-                    </button>
-                  </Form>
-                )}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      <Pager links={pages} label="Tokens" />
-    </main>
+        <Pager links={pages} label="Tokens" />
+      </SettingsSection>
+    </AccountSettings>
   );
 }

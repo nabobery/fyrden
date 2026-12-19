@@ -37,7 +37,10 @@ async function signedInAs(login: string) {
 const siteLink = (on: Page) =>
   on.getByRole("navigation", { name: "Site" }).getByRole("link", { name: "Organizations" });
 const row = (on: Page, org: string) =>
-  on.getByRole("row").filter({ has: on.getByRole("rowheader", { name: org, exact: true }) });
+  on
+    .getByRole("list", { name: "Organizations", exact: true })
+    .getByRole("listitem")
+    .filter({ has: on.getByText(org, { exact: true }) });
 
 async function tabTo(on: Page, target: Locator): Promise<void> {
   for (let presses = 0; presses < 40; presses++) {
@@ -75,7 +78,7 @@ describe("the viewer's organizations", () => {
       const nav = siteLink(page);
       await tabTo(page, nav);
       await page.keyboard.press("Enter");
-      await see(row(page, "acme").getByRole("cell", { name: "Owner" })).toBeVisible();
+      await see(row(page, "acme").getByText("Owner", { exact: true })).toBeVisible();
       const link = page.getByRole("link", { name: `acme: ${name}` });
       await tabTo(page, link);
       await page.keyboard.press("Enter");
@@ -133,7 +136,7 @@ describe("the viewer's organizations", () => {
     try {
       await ok("PUT", "/orgs/acme/memberships/cy", { role: "member" });
       await siteLink(cy.page).click();
-      await see(row(cy.page, "acme").getByRole("cell", { name: "Member" })).toBeVisible();
+      await see(row(cy.page, "acme").getByText("Member", { exact: true })).toBeVisible();
       await see(cy.page.getByRole("main").getByRole("link")).toHaveCount(0);
       await accessibleInEveryTheme(cy.page, "organizations, a member's");
       await ok("DELETE", "/orgs/acme/memberships/cy");

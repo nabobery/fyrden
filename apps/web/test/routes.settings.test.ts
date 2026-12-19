@@ -1,9 +1,12 @@
 // The settings pages' revocations: what the page says is what the API did.
 // A refused call (rate limited, gone) shows the API's problem, never success.
 
+import { matchRoutes } from "react-router";
 import { describe, expect, it } from "vitest";
+import { ACCOUNT_SETTINGS } from "../app/components/settings-shell.js";
 import Agents, { action as agentsAction } from "../app/routes/settings.agents.js";
-import { action as tokensAction } from "../app/routes/settings.tokens.js";
+import Tokens, { action as tokensAction } from "../app/routes/settings.tokens.js";
+import routes from "../app/routes.js";
 import { fakeApi, formPost, json } from "./helpers/context.js";
 import { renderPage } from "./helpers/render.js";
 
@@ -263,16 +266,16 @@ describe("the grants listing", () => {
 
   it("tells two grants of the same size apart by their repository ids", () => {
     const html = renderPage(Agents, "/settings/agents", page);
-    const rows = html.split("<tr>").filter((row) => row.includes('name="grant"'));
+    const rows = html.split('<li class="ruled-row">').filter((row) => row.includes('name="grant"'));
     const row = (grant: string) => rows.find((r) => r.includes(`value="${grant}"`)) ?? "";
     expect(row("grt_A")).toContain("1 repository");
-    expect(row("grt_A")).toContain("<details>");
+    expect(row("grt_A")).toContain("<details");
     expect(row("grt_A")).toContain("repo_tides");
     expect(row("grt_A")).not.toContain("repo_charts");
     expect(row("grt_B")).toContain("repo_charts");
     expect(row("grt_B")).not.toContain("repo_tides");
     expect(row("grt_C")).toContain("every repository you can reach");
-    expect(row("grt_C")).not.toContain("<details>");
+    expect(row("grt_C")).not.toContain("<details");
   });
 });
 
@@ -314,5 +317,136 @@ describe("the settings pages' listings", () => {
     const data = await loader({ request, context, params: {} } as never);
     expect(calls.map((c) => new URL(c.url).search)).toContain("?per_page=100");
     expect(data).toMatchObject({ pages: { next: "/settings/tokens?cursor=T2", first: null } });
+  });
+});
+
+describe("the account settings pages", () => {
+  const tokensPage = (created?: unknown) =>
+    renderPage(
+      Tokens,
+      "/settings/tokens",
+      { tokens: [], pages: { next: null, first: null }, host: "fyrden.test" },
+      created,
+    );
+
+  it("lead to one another from a navigation beside the page, the one shown marked", () => {
+    const html = tokensPage();
+    const start = html.indexOf('<nav aria-label="Account settings"');
+    const nav = html.slice(start, html.indexOf("</nav>", start));
+    expect(start).toBeGreaterThanOrEqual(0);
+    expect(start).toBeLessThan(html.indexOf("<main"));
+    for (const page of ACCOUNT_SETTINGS) {
+      expect(nav).toContain(`href="${page.path}"`);
+      expect(matchRoutes(routes as never, page.path), page.path).not.toBeNull();
+    }
+    expect(nav.match(/aria-current="page"/g)).toHaveLength(1);
+    expect(nav).toMatch(/<a[^>]*aria-current="page"[^>]*>Tokens<\/a>/);
+  });
+
+  it("show a new token once, whole, in a block of its own", () => {
+    const token = "fyrden_git_0123456789abcdefghijklmnopqrstuvwxyz";
+    const html = tokensPage({ created: token, type: "git" });
+    expect(html.split(token)).toHaveLength(2);
+    expect(html).toContain(`<pre class="secret" data-kind="token">${token}</pre>`);
+    expect(html).toMatch(/role="status"[^>]*>[\s\S]*Copy it now/);
+  });
+});
+
+const textOf = (html: string) =>
+  html
+    .replace(/<[^>]*>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+describe("an empty listing page", () => {
+  type Pages = { next: string | null; first: string | null };
+  const firstPage: Pages = { next: null, first: null };
+  const laterPage: Pages = { next: null, first: "/settings/agents" };
+  const agentsPage = (agentPages: Pages, grantPages = firstPage) =>
+    textOf(
+      renderPage(Agents, "/settings/agents", { agents: [], grants: [], agentPages, grantPages }),
+    );
+  const tokensPage = (pages: Pages) =>
+    textOf(renderPage(Tokens, "/settings/tokens", { tokens: [], pages, host: "fyrden.test" }));
+
+  it("says there are none only on the first page", () => {
+    expect(agentsPage(firstPage)).toContain("No agents yet.");
+    expect(agentsPage(firstPage)).toContain("No grants: no agent acts for you.");
+    expect(tokensPage(firstPage)).toContain("No tokens.");
+  });
+
+  it("says there are no more on a later page, never that there are none", () => {
+    const laterAgents = agentsPage(laterPage, firstPage);
+    expect(laterAgents).toContain("No more agents.");
+    expect(laterAgents).not.toContain("No agents yet.");
+    expect(laterAgents).toContain("No grants: no agent acts for you.");
+    const laterGrants = agentsPage(firstPage, laterPage);
+    expect(laterGrants).toContain("No more grants.");
+    expect(laterGrants).not.toContain("no agent acts for you");
+    expect(laterGrants).toContain("No agents yet.");
+    expect(tokensPage(laterPage)).toContain("No more tokens.");
+    expect(tokensPage(laterPage)).not.toContain("No tokens.");
+  });
+});
+
+describe("a listed token or grant", () => {
+  it("names its scopes as scopes", () => {
+    const token = (id: string, scopes: string[]) => ({
+      id,
+      type: "pat",
+      scopes,
+      expires_at: Date.UTC(2027, 0, 15),
+      created_at: Date.UTC(2026, 0, 15),
+      last_used_at: null,
+      revoked: false,
+    });
+    const tokens = textOf(
+      renderPage(Tokens, "/settings/tokens", {
+        tokens: [token("tok_A", ["contents:read", "issues:write"]), token("tok_B", [])],
+        pages: { next: null, first: null },
+        host: "fyrden.test",
+      }),
+    );
+    expect(tokens).toContain("Scopes: contents:read, issues:write");
+    expect(tokens).toContain("Scopes: all your rights");
+    const grants = textOf(
+      renderPage(Agents, "/settings/agents", {
+        agents: [],
+        grants: [
+          {
+            id: "grt_A",
+            agent: "bot",
+            scopes: ["metadata:read", "contents:write"],
+            expires_at: Date.UTC(2027, 0, 15),
+            revoked_at: null,
+            depth: 1,
+            repositories: null,
+          },
+        ],
+        agentPages: { next: null, first: null },
+        grantPages: { next: null, first: null },
+      }),
+    );
+    expect(grants).toContain("Scopes: metadata:read, contents:write");
+  });
+
+  it("lists a grant's repository ids as a list, whatever the browser does with a markerless one", () => {
+    const html = renderPage(Agents, "/settings/agents", {
+      agents: [],
+      grants: [
+        {
+          id: "grt_A",
+          agent: "bot",
+          scopes: ["contents:read"],
+          expires_at: Date.UTC(2027, 0, 15),
+          revoked_at: null,
+          depth: 1,
+          repositories: ["repo_tides"],
+        },
+      ],
+      agentPages: { next: null, first: null },
+      grantPages: { next: null, first: null },
+    });
+    expect(html).toMatch(/<ul(?=[^>]*\brole="list")(?=[^>]*aria-label="Repository ids")[^>]*>/);
   });
 });

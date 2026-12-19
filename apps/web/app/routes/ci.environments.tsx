@@ -2,7 +2,8 @@ import { environmentName } from "@fyrden/domain";
 import { Form, Link, redirect, useActionData } from "react-router";
 import { ErrorSummary, FieldError, SavedNotice, WhenIso } from "../components/ci-settings-ui.js";
 import { Pager } from "../components/pager.js";
-import { SettingsShell } from "../components/settings-shell.js";
+import { RuledList, RuledRow } from "../components/ruled-list.js";
+import { SettingsSection, SettingsShell } from "../components/settings-shell.js";
 import { assertSameOrigin, readForm } from "../lib/api.server.js";
 import { environmentPath } from "../lib/ci-settings.js";
 import {
@@ -91,8 +92,7 @@ export default function Environments({ loaderData }: Route.ComponentProps) {
   const { shell, owner, repo, environments, total, pages } = loaderData;
   return (
     <SettingsShell scope={shell} active="environments">
-      <section className="panel" aria-labelledby="environments">
-        <h2 id="environments">Environments</h2>
+      <SettingsSection id="environments" title="Environments">
         <p className="muted">
           A job names one with <code>environment:</code>. An environment has its own secrets and
           variables, and decides which branches and tags may deploy to it. A workflow that names one
@@ -102,36 +102,32 @@ export default function Environments({ loaderData }: Route.ComponentProps) {
         {environments.length === 0 ? (
           <p className="muted">No environments.</p>
         ) : (
-          <table>
-            <thead>
-              <tr>
-                <th scope="col">Name</th>
-                <th scope="col">Who may deploy</th>
-                <th scope="col">Updated</th>
-              </tr>
-            </thead>
-            <tbody>
-              {environments.map((e) => (
-                <tr key={e.id}>
-                  <td>
-                    <Link to={environmentPath(owner, repo, e.name)}>{e.name}</Link>
-                  </td>
-                  <td>{POLICIES.find((p) => p.value === policyOf(e))?.label}</td>
-                  <td>
-                    <WhenIso at={e.updated_at} />
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <RuledList label="Environments">
+            {environments.map((e) => (
+              <RuledRow
+                key={e.id}
+                meta={
+                  <>
+                    Updated <WhenIso at={e.updated_at} />
+                  </>
+                }
+              >
+                <Link className="settings-row-name" to={environmentPath(owner, repo, e.name)}>
+                  {e.name}
+                </Link>
+                <span className="settings-row-facts">
+                  {POLICIES.find((p) => p.value === policyOf(e))?.label}
+                </span>
+              </RuledRow>
+            ))}
+          </RuledList>
         )}
         <p className="muted">{total === 1 ? "1 environment" : `${total} environments`}</p>
         <Pager links={pages} label="Environments" />
-      </section>
-      <section className="panel" aria-labelledby="new-environment">
-        <h2 id="new-environment">New environment</h2>
+      </SettingsSection>
+      <SettingsSection id="new-environment" title="New environment">
         <ErrorSummary errors={errors} />
-        <Form method="post">
+        <Form method="post" className="settings-inline-form">
           <label htmlFor="name">Name</label>
           <input
             id="name"
@@ -140,10 +136,10 @@ export default function Environments({ loaderData }: Route.ComponentProps) {
             aria-invalid={errors.name ? true : undefined}
             aria-describedby={errors.name ? "name-error" : undefined}
           />
-          <FieldError id="name-error" message={errors.name} />
           <button type="submit">Create environment</button>
+          <FieldError id="name-error" message={errors.name} />
         </Form>
-      </section>
+      </SettingsSection>
     </SettingsShell>
   );
 }
