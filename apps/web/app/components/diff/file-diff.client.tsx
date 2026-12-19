@@ -53,6 +53,22 @@ InteractionManager.prototype["ensureGutterUtilityNode"] = function (
   button?.setAttribute("tabindex", "-1");
 };
 
+const COLUMN_NAMES = [
+  ["data-unified", "Changed lines"],
+  ["data-deletions", "Old lines"],
+  ["data-additions", "New lines"],
+] as const;
+
+function nameScrollingColumns(host: HTMLElement, path: string) {
+  for (const code of host.shadowRoot?.querySelectorAll<HTMLElement>("code[data-code]") ?? []) {
+    const name = COLUMN_NAMES.find(([attribute]) => code.hasAttribute(attribute))?.[1];
+    if (name === undefined) continue;
+    code.tabIndex = 0;
+    code.setAttribute("role", "region");
+    code.setAttribute("aria-label", `${name} of ${path}`);
+  }
+}
+
 export default function FileDiffView({
   path,
   previousPath,
@@ -131,9 +147,10 @@ export default function FileDiffView({
       onLineSelected: pick,
       onPostRender: (node: HTMLElement) => {
         if (node.shadowRoot?.querySelector("[data-error-wrapper]")) setFailedOn(fileDiff ?? null);
+        nameScrollingColumns(node, path);
       },
     };
-  }, [diffStyle, canAct, onPick, engine, fileDiff, mode]);
+  }, [diffStyle, canAct, onPick, engine, fileDiff, mode, path]);
   const virtualizer = useWindowVirtualizer(() => new Virtualizer());
   if (!fileDiff) return <p className="error">These changes could not be read.</p>;
   if (!highlighter) return <p className="muted">Drawing changes…</p>;

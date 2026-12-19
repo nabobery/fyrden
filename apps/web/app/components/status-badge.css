@@ -25,7 +25,8 @@
     background: currentColor;
   }
   .status-badge[data-tone="open"],
-  .status-badge[data-tone="active"] {
+  .status-badge[data-tone="active"],
+  .status-badge[data-tone="passed"] {
     color: var(--ok);
     background: var(--ok-wash);
   }
@@ -47,7 +48,8 @@
   .status-badge[data-tone="merged"]::before {
     border-radius: 1px;
   }
-  .status-badge[data-tone="done"]::before {
+  .status-badge[data-tone="done"]::before,
+  .status-badge[data-tone="passed"]::before {
     width: 0.5rem;
     height: 0.3125rem;
     border-radius: 0;
@@ -56,12 +58,22 @@
     border-width: 0 0 2px 2px;
     transform: translateY(-1px) rotate(-45deg);
   }
-  .status-badge[data-tone="closed"] {
+  .status-badge[data-tone="closed"],
+  .status-badge[data-tone="failed"] {
     color: var(--danger);
     background: var(--danger-wash);
   }
-  .status-badge[data-tone="closed"]::before {
+  .status-badge[data-tone="closed"]::before,
+  .status-badge[data-tone="failed"]::before {
     border-radius: 1px;
     transform: rotate(45deg);
+  }
+  .status-badge[data-tone="running"] {
+    color: var(--pending);
+    background: var(--pending-wash);
+  }
+  .status-badge[data-tone="running"]::before {
+    background: none;
+    border: 2px solid currentColor;
   }
 }

@@ -1,0 +1,42 @@
+@layer components {
+  .code-path {
+    min-width: 0;
+  }
+  .code-path ol {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.125rem 0;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    font: 400 0.875rem / 1.6 var(--font-mono);
+  }
+  .code-path li {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .code-path li + li::before {
+    content: "/" / "";
+    padding: 0 0.375rem;
+    color: var(--faint);
+  }
+  .code-path a {
+    color: var(--accent);
+    text-decoration: none;
+  }
+  .code-path a:hover {
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+  }
+  .code-path [aria-current="page"] {
+    color: var(--fg);
+    font-weight: 600;
+  }
+  .code-path-ref code {
+    padding: 0.0625rem 0.375rem;
+    border: 1px solid var(--border-strong);
+    border-radius: 4px;
+    font-size: 0.8125rem;
+  }
+}

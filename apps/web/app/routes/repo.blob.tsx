@@ -1,16 +1,21 @@
 import type { getCodeOwnersErrors, Output } from "@fyrden/api-contract";
 import { data, Link, redirect } from "react-router";
+import { CodePath, shownName } from "../components/code-path.js";
 import { FileFinder } from "../components/file-finder.js";
 import { FilePreview } from "../components/file-preview.js";
 import { NumberedFile } from "../components/file-view.js";
 import { Markdown } from "../components/markdown.js";
-import { apiCall, bodyOf } from "../lib/api.server.js";
+import { RepoHeader } from "../components/repo-header.js";
+import { apiCall, bodyOf, type Problem } from "../lib/api.server.js";
+import { countOf } from "../lib/counts.js";
 import { type FileState, fileState, gotoTarget, rawBytesUrl } from "../lib/file-view.js";
 import { dirOf } from "../lib/markdown-place.js";
 import { previewOf, previewUrl } from "../lib/raster.js";
+import { readRepoHeading } from "../lib/repo-heading.server.js";
 import { pageUrl, refAndPath } from "../lib/target.js";
 import { type Contents, encodePath } from "../lib/types.js";
 import type { Route } from "./+types/repo.blob";
+import "./code.css";
 
 export function meta({ params, loaderData }: Route.MetaArgs): Route.MetaDescriptors {
   return [{ title: `${loaderData?.path} · ${params.owner}/${params.repo} · Fyrden` }];
@@ -65,19 +70,30 @@ async function codeOwnersOf(
 export async function loader({ request, context, params }: Route.LoaderArgs) {
   const { ref, path } = refAndPath(request);
   const base = `/repos/${encodeURIComponent(params.owner)}/${encodeURIComponent(params.repo)}`;
-  const answer = await apiCall<Contents>(
+  const answer = await apiCall<Contents | Problem>(
     context,
     request,
     "GET",
     `${base}/contents/${encodePath(path)}?ref=${encodeURIComponent(ref)}`,
   );
+  const readHeading = () => readRepoHeading(context, request, params.owner, params.repo);
   // A commit that deleted a file links here from its history, so this page leads back to it.
   if (answer.status === 404)
     return data(
-      { kind: "missing" as const, owner: params.owner, repo: params.repo, ref, path },
+      {
+        kind: "missing" as const,
+        heading:
+          (answer.body as Problem | null)?.code === "repo_not_found"
+            ? { owner: params.owner, name: params.repo, visibility: null }
+            : await readHeading(),
+        owner: params.owner,
+        repo: params.repo,
+        ref,
+        path,
+      },
       { status: 404 },
     );
-  const contents = bodyOf(answer, request);
+  const contents = bodyOf(answer, request) as Contents;
   if (contents.type === "dir")
     throw redirect(
       `/${params.owner}/${params.repo}/tree/${encodeURIComponent(ref)}/${encodePath(path)}`,
@@ -91,7 +107,9 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
     contents.type === "file" && CODEOWNERS_PATHS.includes(path)
       ? await codeOwnersOf(context, request, base, ref, path, contents.sha)
       : null;
+  const heading = await readHeading();
   return {
+    heading,
     owner: params.owner,
     repo: params.repo,
     ref,
@@ -129,11 +147,15 @@ const MESSAGES: Partial<Record<FileState["state"], string>> = {
 
 export default function Blob({ loaderData }: Route.ComponentProps) {
   if (loaderData.kind === "missing") {
-    const { owner, repo, ref, path } = loaderData;
+    const { heading, owner, repo, ref, path } = loaderData;
     const history = `/${owner}/${repo}/commits/${encodeURIComponent(ref)}/${encodePath(path)}`;
     return (
       <main>
-        <h1>Not found</h1>
+        <RepoHeader repo={heading} active="code" />
+        <div className="code-toolbar">
+          <CodePath repo={heading} gitRef={ref} path={path} />
+        </div>
+        <h2>Not found</h2>
         <p>
           This file doesn't exist at <code>{ref}</code>.
         </p>
@@ -143,46 +165,56 @@ export default function Blob({ loaderData }: Route.ComponentProps) {
       </main>
     );
   }
-  const { owner, repo, ref, path, kind, size, file, preview, markdownAt, codeOwners } = loaderData;
+  const { heading, owner, repo, ref, path, kind, size, file, preview, markdownAt, codeOwners } =
+    loaderData;
   const base = `/${owner}/${repo}`;
   const at = `${encodeURIComponent(ref)}/${encodePath(path)}`;
   const message = MESSAGES[file.state];
+  const facts = [
+    file.state === "text" ? countOf(file.totalLines, "line", "lines") : null,
+    size !== null ? countOf(size, "byte", "bytes") : null,
+  ]
+    .filter((fact) => fact !== null)
+    .join(" · ");
   return (
     <main>
-      <h1>
-        <Link to={base}>
-          {owner}/{repo}
-        </Link>{" "}
-        <span className="muted">
-          @ {ref} / {path}
-        </span>
-      </h1>
-      <div className="row">
-        <FileFinder owner={owner} repo={repo} gitRef={ref} />
-        {kind === "file" && file.state !== "too-large-for-raw" && (
-          <a className="button" href={rawBytesUrl(owner, repo, ref, path)}>
-            Raw
-          </a>
-        )}
-        {(file.state === "text" || file.state === "markdown" || file.state === "empty") && (
-          <Link className="button" to={`${base}/edit/${at}`}>
-            Edit
+      <RepoHeader repo={heading} active="code" />
+      <div className="code-toolbar">
+        <CodePath repo={heading} gitRef={ref} path={path} />
+        <div className="code-toolbar-actions">
+          <FileFinder owner={owner} repo={repo} gitRef={ref} />
+        </div>
+      </div>
+      <div className="file-bar">
+        <h2 className="file-bar-title">
+          <span className="file-bar-name">{shownName(path.slice(path.lastIndexOf("/") + 1))}</span>
+          {facts && <span className="file-bar-facts">{facts}</span>}
+        </h2>
+        <div className="file-bar-actions">
+          {kind === "file" && file.state !== "too-large-for-raw" && (
+            <a className="button" href={rawBytesUrl(owner, repo, ref, path)}>
+              Raw
+            </a>
+          )}
+          {(file.state === "text" || file.state === "markdown" || file.state === "empty") && (
+            <Link className="button" to={`${base}/edit/${at}`}>
+              Edit
+            </Link>
+          )}
+          {file.state === "markdown" && (
+            <a className="button" href="?plain=1">
+              Source
+            </a>
+          )}
+          <Link className="button" to={`${base}/commits/${at}`}>
+            History
           </Link>
-        )}
-        {file.state === "markdown" && (
-          <a className="button" href="?plain=1">
-            Source
-          </a>
-        )}
-        <Link className="button" to={`${base}/commits/${at}`}>
-          History
-        </Link>
-        {kind === "file" && (
-          <Link className="button" to={`${base}/blame/${at}`}>
-            Blame
-          </Link>
-        )}
-        {size !== null && <span className="muted">{size} bytes</span>}
+          {kind === "file" && (
+            <Link className="button" to={`${base}/blame/${at}`}>
+              Blame
+            </Link>
+          )}
+        </div>
       </div>
       {codeOwners && <CodeOwnersNotes notes={codeOwners} owner={owner} repo={repo} gitRef={ref} />}
       {preview?.kind === "image" ? (

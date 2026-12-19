@@ -1,5 +1,7 @@
 import type { getPullCodeOwners, Output } from "@fyrden/api-contract";
 import { Link } from "react-router";
+import { ActionPanel } from "../components/action-panel.js";
+import { Message } from "../components/message.js";
 import { Pager } from "../components/pager.js";
 import { PullHeader } from "../components/pull-header.js";
 import { apiCall, apiGet, bodyOf, signedInUser } from "../lib/api.server.js";
@@ -14,6 +16,7 @@ import {
 } from "../lib/pulls.js";
 import { encodePath } from "../lib/types.js";
 import type { Route } from "./+types/repo.pull.code-owners";
+import "./pull-tab.css";
 
 type CodeOwners = Output<typeof getPullCodeOwners>;
 
@@ -96,7 +99,7 @@ export default function CodeOwnersPage({ loaderData }: Route.ComponentProps) {
   const { at, pull, view, refused, restarted, pages, viewer, viewerHandle } = loaderData;
   const base = `/${encodeURIComponent(at.owner)}/${encodeURIComponent(at.repo)}`;
   return (
-    <main>
+    <main className="pull-tab">
       <PullHeader
         owner={at.owner}
         repo={at.repo}
@@ -105,8 +108,7 @@ export default function CodeOwnersPage({ loaderData }: Route.ComponentProps) {
         viewerHandle={viewerHandle}
         active="code-owners"
       />
-      <section className="panel" aria-labelledby="code-owners">
-        <h2 id="code-owners">Code owners</h2>
+      <ActionPanel titleId="code-owners" title="Code owners">
         {refused !== null ? (
           <p className="muted">{refused}</p>
         ) : (
@@ -120,9 +122,9 @@ export default function CodeOwnersPage({ loaderData }: Route.ComponentProps) {
                   ` It is tried again ${when(view.retry_at)}.`}
               </p>
               {restarted && (
-                <p className="muted" role="status">
+                <Message tone="warning">
                   They were worked out again since that page: shown from the first rule.
-                </p>
+                </Message>
               )}
               {view.file && (
                 <p>
@@ -142,35 +144,42 @@ export default function CodeOwnersPage({ loaderData }: Route.ComponentProps) {
                 </p>
               )}
               {view.rules.length > 0 && (
-                <table>
-                  <caption className="visually-hidden">Rules deciding its changed paths</caption>
-                  <thead>
-                    <tr>
-                      <th scope="col">Line</th>
-                      <th scope="col">Owners</th>
-                      <th scope="col">Changed paths</th>
-                      <th scope="col">The first</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {view.rules.map((rule) => (
-                      <tr key={rule.line}>
-                        <td>{rule.line}</td>
-                        <td>
-                          {rule.owners.length === 0 ? (
-                            <span className="muted">none (no owner needed)</span>
-                          ) : (
-                            rule.owners.join(", ")
-                          )}
-                        </td>
-                        <td>{rule.paths}</td>
-                        <td>
-                          <code className="pre-wrap">{rule.example_path}</code>
-                        </td>
+                <section
+                  className="table-scroll"
+                  aria-label="Code owner rules"
+                  // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrolling region must take focus, so the keyboard can scroll a wide table.
+                  tabIndex={0}
+                >
+                  <table>
+                    <caption className="visually-hidden">Rules deciding its changed paths</caption>
+                    <thead>
+                      <tr>
+                        <th scope="col">Line</th>
+                        <th scope="col">Owners</th>
+                        <th scope="col">Changed paths</th>
+                        <th scope="col">The first</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody>
+                      {view.rules.map((rule) => (
+                        <tr key={rule.line}>
+                          <td>{rule.line}</td>
+                          <td>
+                            {rule.owners.length === 0 ? (
+                              <span className="muted">none (no owner needed)</span>
+                            ) : (
+                              rule.owners.join(", ")
+                            )}
+                          </td>
+                          <td>{rule.paths}</td>
+                          <td>
+                            <code className="pre-wrap">{rule.example_path}</code>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </section>
               )}
               <Pager links={pages} label="Rule" />
               {(view.unmatched_paths > 0 || view.unmatchable_paths > 0) && (
@@ -184,7 +193,7 @@ export default function CodeOwnersPage({ loaderData }: Route.ComponentProps) {
             </>
           )
         )}
-      </section>
+      </ActionPanel>
     </main>
   );
 }

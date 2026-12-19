@@ -321,6 +321,100 @@ describe("the files page", () => {
   });
 });
 
+describe("the files' totals", () => {
+  const summaryOf = (files: unknown[]) => {
+    const html = renderPage(PullFiles, "/ada/demo/pull/7/files", {
+      owner: "ada",
+      repo: "demo",
+      pull: pullRequest(),
+      viewer: VIEWER,
+      cursor: null,
+      files,
+      headSha: HEAD,
+      mergeBaseSha: BASE,
+      truncated: false,
+      pages: { next: null, first: null },
+      threads: [],
+      threadPages: { next: null, first: null },
+      diffStyle: "unified",
+    });
+    const summary = /<p class="files-summary">([\s\S]*?)<\/p>/.exec(html)?.[1] ?? "";
+    return summary
+      .replace(/<!-- -->/g, "")
+      .replace(/<[^>]+>/g, " ")
+      .replace(/\s+/g, " ")
+      .replace(/ ,/g, ",")
+      .trim();
+  };
+  const shown = (name: string, extra: Record<string, unknown> = {}) => ({
+    ...file(name, { additions: 3, deletions: 2, ...extra }),
+    patch: undefined,
+    hasPatch: !("patch_omitted" in extra),
+  });
+  const uncounted = (name: string, reason: string) =>
+    shown(name, { additions: 0, deletions: 0, patch_omitted: reason });
+
+  it("counts the lines of every file, a patch too large to show included", () => {
+    expect(
+      summaryOf([
+        shown("a"),
+        shown("b", { additions: 7, deletions: 0, patch_omitted: "patch_too_large" }),
+      ]),
+    ).toMatch(/^2 files changed 10 additions, 2 deletions Comparing/);
+  });
+
+  it("says which files its line totals leave out", () => {
+    expect(summaryOf([shown("a"), uncounted("b", "too_large"), uncounted("c", "budget")])).toMatch(
+      /^3 files changed 3 additions, 2 deletions, not counting 2 files Comparing/,
+    );
+  });
+
+  it("claims no line totals when no file's lines were counted", () => {
+    const summary = summaryOf([uncounted("a", "too_large")]);
+    expect(summary).toMatch(/^1 file changed Changed lines not counted Comparing/);
+    expect(summary).not.toMatch(/addition|deletion/);
+  });
+});
+
+describe("a file named only by whitespace", () => {
+  const draw = (files: unknown[]) =>
+    renderPage(PullFiles, "/ada/demo/pull/7/files", {
+      owner: "ada",
+      repo: "demo",
+      pull: pullRequest(),
+      viewer: VIEWER,
+      cursor: null,
+      files: files.map((f) => ({ ...(f as object), patch: undefined, hasPatch: true })),
+      headSha: HEAD,
+      mergeBaseSha: BASE,
+      truncated: false,
+      pages: { next: null, first: null },
+      threads: [],
+      threadPages: { next: null, first: null },
+      diffStyle: "unified",
+    });
+
+  it("is named escaped in the index and its heading, as its path does", () => {
+    const html = draw([file(" "), file("src/ "), file("a/ /b", { previous_filename: " /b" })]);
+    expect(html).toContain('<a href="#file-0"><span class="path-base">%20</span></a>');
+    expect(html).toContain(
+      '<a href="#file-1"><span class="path-folder">src/</span><span class="path-base">%20</span></a>',
+    );
+    expect(html).toContain(
+      '<a href="#file-2"><span class="path-folder">a/%20/</span><span class="path-base">b</span></a>',
+    );
+    expect(html).toContain(
+      '<h3 id="file-0-name" class="file-name"><span class="path-base">%20</span></h3>',
+    );
+    expect(html).toContain(
+      '<h3 id="file-1-name" class="file-name"><span class="path-folder">src/</span><span class="path-base">%20</span></h3>',
+    );
+    expect(html).toMatch(
+      /<h3 id="file-2-name" class="file-name"><span class="path-folder">%20\/b<\/span> →/,
+    );
+  });
+});
+
 describe("a review thread", () => {
   const pull = { state: "open" as const, head: { ref: "topic", sha: HEAD } };
   const suggestion = "```suggestion\nnew line\n```";
