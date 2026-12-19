@@ -127,6 +127,15 @@
     min-width: min-content;
     padding-top: 0.25rem;
   }
+  @media (min-width: 30rem) {
+    .runs-layout .ruled-row-meta {
+      flex: 0 0 6.5rem;
+      text-align: right;
+    }
+    .runs-layout .ruled-row:not(:has(> .ruled-row-meta)) .ruled-row-main {
+      margin-right: 7.25rem;
+    }
+  }
   @media (max-width: 29.99rem) {
     .runs-layout .ruled-row,
     .run-section .ruled-row {

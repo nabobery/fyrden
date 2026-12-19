@@ -1,0 +1,18 @@
+@layer components {
+  .release-assets td:first-child {
+    overflow-wrap: anywhere;
+  }
+  .release-assets td:last-child,
+  .release-assets th:last-child {
+    width: 8rem;
+    text-align: right;
+    white-space: nowrap;
+  }
+  .release-upload > h3 {
+    font-size: 0.9375rem;
+  }
+  .release-upload progress {
+    width: 100%;
+    max-width: 24rem;
+  }
+}

@@ -1,5 +1,8 @@
 import { data, Form, Link, redirect } from "react-router";
 import { LabelChip } from "../components/label-chip.js";
+import { Message } from "../components/message.js";
+import { VisibilityTag } from "../components/repo-header.js";
+import { RuledList, RuledRow } from "../components/ruled-list.js";
 import { StatusBadge } from "../components/status-badge.js";
 import { apiCallBounded, signInUrl } from "../lib/api.server.js";
 import { problemCode, problemDetail, when } from "../lib/pulls.js";
@@ -20,6 +23,7 @@ import {
   searchRequestOf,
 } from "../lib/search.js";
 import type { Route } from "./+types/search";
+import "./search.css";
 
 /*
  * Search: issues and pull requests, or repositories, within a scope (a
@@ -131,21 +135,26 @@ export async function loader({ request, context }: Route.LoaderArgs) {
 
 function SearchControls({ form }: { form: SearchForm }) {
   return (
-    <Form method="get" action="/search" className="panel" role="search" aria-label="Search">
+    <Form method="get" action="/search" className="search-form" role="search" aria-label="Search">
       <label htmlFor="search-q">Query</label>
-      <input
-        id="search-q"
-        name="q"
-        type="search"
-        size={60}
-        defaultValue={form.q}
-        aria-describedby="search-q-help"
-      />
+      <div className="search-query">
+        <input
+          id="search-q"
+          name="q"
+          type="search"
+          size={60}
+          defaultValue={form.q}
+          aria-describedby="search-q-help"
+        />
+        <button className="primary" type="submit">
+          Search
+        </button>
+      </div>
       <p id="search-q-help" className="muted">
         Words, "quoted phrases" and qualifiers such as is:open, label:bug or author:handle. A scope
         may be written here too: repo:owner/name, org:handle or user:handle.
       </p>
-      <div className="row search-options">
+      <div className="search-options">
         <p>
           <label htmlFor="search-type">Search for</label>
           <select id="search-type" name="type" defaultValue={form.type}>
@@ -197,11 +206,6 @@ function SearchControls({ form }: { form: SearchForm }) {
           </>
         )}
       </div>
-      <p>
-        <button className="primary" type="submit">
-          Search
-        </button>
-      </p>
     </Form>
   );
 }
@@ -251,77 +255,83 @@ function SearchPager({ pages }: { pages: SearchPages }) {
 
 function IssueList({ hits }: { hits: IssueHit[] }) {
   return (
-    <ul className="pull-list" aria-label="Results">
+    <RuledList label="Results">
       {hits.map((hit) => (
-        <li key={hit.key}>
-          <StatusBadge tone={hit.status.tone}>{hit.status.label}</StatusBadge>{" "}
-          <Link className="pull-title" to={hit.href}>
+        <RuledRow
+          key={hit.key}
+          icon={<StatusBadge tone={hit.status.tone}>{hit.status.label}</StatusBadge>}
+        >
+          <Link className="ruled-row-title" to={hit.href}>
             {hit.title}
           </Link>{" "}
-          {hit.labels.map((label) => (
-            <LabelChip key={label.id} label={label} />
-          ))}
-          <br />
-          <span className="muted">
+          {hit.labels.length > 0 && (
+            <span className="ruled-row-labels">
+              {hit.labels.map((label) => (
+                <LabelChip key={label.id} label={label} />
+              ))}
+            </span>
+          )}
+          <span className="ruled-row-detail">
             <Link to={hit.repository.href}>{hit.repository.fullName}</Link>{" "}
             {hit.pull ? "pull request" : "issue"} #{hit.number} · by {hit.author} · updated{" "}
             {when(hit.updatedAt)}
           </span>
-          {hit.excerpt && <p className="excerpt">{hit.excerpt}</p>}
-        </li>
+          {hit.excerpt && <span className="search-excerpt">{hit.excerpt}</span>}
+        </RuledRow>
       ))}
-    </ul>
+    </RuledList>
   );
 }
 
 function RepositoryList({ hits }: { hits: RepositoryHit[] }) {
   return (
-    <ul className="pull-list" aria-label="Results">
+    <RuledList label="Results">
       {hits.map((hit) => (
-        <li key={hit.key}>
-          <Link className="pull-title" to={hit.href}>
+        <RuledRow key={hit.key}>
+          <Link className="ruled-row-title" to={hit.href}>
             {hit.fullName}
           </Link>{" "}
-          <span className="badge">{hit.visibility}</span>
-          {hit.description && <p className="excerpt">{hit.description}</p>}
-        </li>
+          <VisibilityTag visibility={hit.visibility} />
+          {hit.description && <span className="search-excerpt">{hit.description}</span>}
+        </RuledRow>
       ))}
-    </ul>
+    </RuledList>
   );
 }
 
 export default function Search({ loaderData }: Route.ComponentProps) {
   const { form, outcome } = loaderData;
   return (
-    <main>
+    <main className="search-page">
       <h1>Search</h1>
       {/* Keyed by what was asked: its fields always show the search the page answers. */}
       <SearchControls key={JSON.stringify(form)} form={form} />
       {outcome.state === "scope" && (
-        <p className="error" role="alert">
+        <Message tone="error">
           Choose where to search: a repository, an organization or a user, with Scope above or in
           the query (repo:owner/name, org:handle or user:handle).
-        </p>
+        </Message>
       )}
       {(outcome.state === "invalid" || outcome.state === "refused") && (
-        <p className="error" role="alert">
-          {outcome.message}
-        </p>
+        <Message tone="error">{outcome.message}</Message>
       )}
+      {outcome.state === "results" &&
+        (outcome.total === 0 ? (
+          <Message tone="info">No results.</Message>
+        ) : (
+          <p role="status" className="search-count">
+            {outcome.total >= SEARCH_LIMITS.depth
+              ? `${SEARCH_LIMITS.depth.toLocaleString("en")} or more results.`
+              : `${outcome.total} ${outcome.total === 1 ? "result" : "results"}.`}
+          </p>
+        ))}
       {outcome.state === "results" && (
         <>
-          <p role="status">
-            {outcome.total === 0
-              ? "No results."
-              : outcome.total >= SEARCH_LIMITS.depth
-                ? `${SEARCH_LIMITS.depth.toLocaleString("en")} or more results.`
-                : `${outcome.total} ${outcome.total === 1 ? "result" : "results"}.`}
-          </p>
           {outcome.incomplete && (
-            <p className="notice">
+            <Message tone="warning" announce={false}>
               Results may be missing: search is not up to date for all of this scope just now, or
               more matched than a search counts.
-            </p>
+            </Message>
           )}
           {outcome.total > 0 &&
             outcome.issues.length === 0 &&

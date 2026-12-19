@@ -1,4 +1,6 @@
 import { Form, redirect, useActionData, useNavigation } from "react-router";
+import { ActionPanel } from "../components/action-panel.js";
+import { Message } from "../components/message.js";
 import { AssetsTable, AssetUploader } from "../components/release-assets.js";
 import { ReleaseFields } from "../components/release-fields.js";
 import { RepoHeader } from "../components/repo-header.js";
@@ -15,6 +17,7 @@ import {
 } from "../lib/releases.js";
 import { tagOfPage } from "../lib/target.js";
 import type { Repo } from "../lib/types.js";
+import "./repo.records.css";
 import type { Route } from "./+types/repo.release-edit";
 
 type EditScope = Scope & { owner: string; repo: string; page: "edit-release"; release: string };
@@ -119,38 +122,45 @@ export default function EditRelease({ loaderData }: Route.ComponentProps) {
     // Keyed by whose page and which release: uncontrolled fields carry nothing to another.
     <main key={`${at.owner}/${at.repo}:${release.id}:${viewer ?? "anonymous"}`}>
       <RepoHeader repo={repo} active="releases" />
-      <h2>Edit {release.name || release.tag_name}</h2>
-      {result?.error && (
-        <p className="error" role="alert">
-          {result.error}
-        </p>
-      )}
-      <Form method="post" className="panel">
-        <input type="hidden" name="viewer" value={viewer ?? ""} />
-        <input type="hidden" name="id" value={release.id} />
-        <input type="hidden" name="version" value={result?.draft?.version ?? release.version} />
-        <input type="hidden" name="published" value={release.draft ? "0" : "1"} />
-        <ReleaseFields
-          tagFixed={!release.draft}
-          shown={{
-            tag_name: kept?.tag_name ?? release.tag_name,
-            name: kept?.name ?? release.name ?? "",
-            body: kept?.body ?? release.body ?? "",
-            prerelease: kept ? kept.prerelease === "on" : release.prerelease,
-          }}
-        />
-        <p className="row">
-          {release.draft && (
-            <button type="submit" name="intent" value="publish" className="primary" disabled={busy}>
-              Publish release
+      <ActionPanel
+        titleId="release-form-title"
+        title={<>Edit {release.name || release.tag_name}</>}
+        className="release-form"
+      >
+        {result?.error && <Message tone="error">{result.error}</Message>}
+        <Form method="post">
+          <input type="hidden" name="viewer" value={viewer ?? ""} />
+          <input type="hidden" name="id" value={release.id} />
+          <input type="hidden" name="version" value={result?.draft?.version ?? release.version} />
+          <input type="hidden" name="published" value={release.draft ? "0" : "1"} />
+          <ReleaseFields
+            tagFixed={!release.draft}
+            shown={{
+              tag_name: kept?.tag_name ?? release.tag_name,
+              name: kept?.name ?? release.name ?? "",
+              body: kept?.body ?? release.body ?? "",
+              prerelease: kept ? kept.prerelease === "on" : release.prerelease,
+            }}
+          />
+          <p className="action-panel-actions">
+            {release.draft && (
+              <button
+                type="submit"
+                name="intent"
+                value="publish"
+                className="primary"
+                disabled={busy}
+              >
+                Publish release
+              </button>
+            )}
+            <button type="submit" name="intent" value="edit" disabled={busy}>
+              {release.draft ? "Save draft" : "Save release"}
             </button>
-          )}
-          <button type="submit" name="intent" value="edit" disabled={busy}>
-            {release.draft ? "Save draft" : "Save release"}
-          </button>
-        </p>
-      </Form>
-      <section aria-labelledby="assets-heading">
+          </p>
+        </Form>
+      </ActionPanel>
+      <section className="release-section" aria-labelledby="assets-heading">
         <h3 id="assets-heading">Assets</h3>
         <AssetsTable owner={repo.owner} repo={repo.name} release={release} />
         {viewer !== null && repo.permissions?.push === true && (

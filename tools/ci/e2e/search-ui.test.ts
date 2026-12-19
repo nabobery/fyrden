@@ -6,10 +6,12 @@
 // controls that made them. Search indexing stays off here, so every search
 // answers no results that may be incomplete: results themselves are the
 // route tests' (apps/web/test/routes.search.test.tsx), since nothing tells
-// a test when the events projected into search have arrived. Six searches
+// a test when the events projected into search have arrived; their layout
+// is measured here on the rows those tests draw (fixtures/search-results.txt). Six searches
 // in all, within the API's ten a minute. Every page it visits is checked
 // with axe for WCAG 2.x A and AA. Needs `pnpm --filter @fyrden/web build`
 // first (turbo does it).
+import { readFile } from "node:fs/promises";
 import type { Page } from "@playwright/test";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { accessible as axe, see, startWebStack, visit, type WebStack } from "./web-stack.js";
@@ -45,6 +47,210 @@ const headerBox = () =>
 const query = () => page.getByRole("searchbox", { name: "Query" });
 
 describe("search in the web UI", () => {
+  it("keeps its controls within 320 and 1280 pixels, the query and its button side by side", async () => {
+    try {
+      for (const width of [320, 1280]) {
+        await page.setViewportSize({ width, height: 800 });
+        await visit(page, `${stack.origin}/search`);
+        const button = page.getByRole("button", { name: "Search", exact: true });
+        await see(query()).toBeInViewport({ ratio: 1 });
+        await see(button).toBeInViewport({ ratio: 1 });
+        const [field, send] = await Promise.all([query().boundingBox(), button.boundingBox()]);
+        expect(send?.x ?? 0, `${width}px`).toBeGreaterThan((field?.x ?? 0) + (field?.width ?? 0));
+        for (const label of ["Search for", "Results a page"])
+          await see(page.getByLabel(label, { exact: true })).toBeVisible();
+        expect(await page.locator("html").evaluate((html) => html.scrollWidth), `${width}px`).toBe(
+          width,
+        );
+      }
+    } finally {
+      await page.setViewportSize({ width: 1280, height: 720 });
+    }
+  });
+
+  it("spaces its options apart, lines them up and names every kind in full, at 320, 390 and 1280 pixels", async () => {
+    try {
+      for (const width of [320, 390, 1280]) {
+        await page.setViewportSize({ width, height: 900 });
+        await visit(page, `${stack.origin}/search`);
+        await see(page.getByLabel("Order", { exact: true })).toBeVisible();
+        const found = await page.locator(".search-options").evaluate((grid) => {
+          type Box = { top: number; bottom: number; left: number; right: number; width: number };
+          type Node = {
+            children: Iterable<Node>;
+            querySelector(selector: string): Node;
+            getBoundingClientRect(): Box;
+            cloneNode(deep: boolean): Node;
+            append(node: Node): void;
+            remove(): void;
+            style: Record<string, string>;
+            id: string;
+          };
+          const cells = [...(grid as unknown as Node).children].map((cell) => {
+            const control = cell.querySelector("input, select");
+            return {
+              name: control.id,
+              label: cell.querySelector("label").getBoundingClientRect(),
+              control: control.getBoundingClientRect(),
+            };
+          });
+          const problems: string[] = [];
+          for (const a of cells)
+            for (const b of cells) {
+              if (a === b) continue;
+              const sameColumn =
+                a.control.left < b.control.right && b.control.left < a.control.right;
+              const sameRow = a.control.top < b.control.bottom && b.control.top < a.control.bottom;
+              if (sameColumn && b.label.top >= a.control.top && b.label.top - a.control.bottom < 6)
+                problems.push(`${b.name} sits on ${a.name}`);
+              if (sameRow && a.name < b.name && Math.abs(a.control.bottom - b.control.bottom) > 1)
+                problems.push(`${a.name} and ${b.name} out of line`);
+            }
+          const kind = (grid as unknown as Node).querySelector("#search-type");
+          const natural = kind.cloneNode(true);
+          natural.id = "";
+          Object.assign(natural.style, { position: "absolute", width: "auto", maxWidth: "none" });
+          (grid as unknown as Node).append(natural);
+          const needed = natural.getBoundingClientRect().width;
+          natural.remove();
+          if (kind.getBoundingClientRect().width + 0.5 < needed)
+            problems.push(`Search for is cut: ${kind.getBoundingClientRect().width} < ${needed}`);
+          return problems;
+        });
+        expect(found, `${width}px`).toEqual([]);
+      }
+    } finally {
+      await page.setViewportSize({ width: 1280, height: 720 });
+    }
+  });
+
+  it("wraps result rows and their page numbers on a phone, at 320 and 390 pixels", async () => {
+    const rendered = await readFile(
+      new URL("./fixtures/search-results.txt", import.meta.url),
+      "utf8",
+    );
+    try {
+      for (const width of [320, 390]) {
+        await page.setViewportSize({ width, height: 900 });
+        await visit(page, `${stack.origin}/search`);
+        await page
+          .getByRole("main")
+          .evaluate((main, html) => main.insertAdjacentHTML("beforeend", html), rendered);
+        const rows = page.getByRole("list", { name: "Results" }).getByRole("listitem");
+        await see(rows).toHaveCount(3);
+        const crowded = await rows.evaluateAll((items) =>
+          items.flatMap((item, at) => {
+            type Box = { left: number; right: number; width: number; top: number };
+            type Node = {
+              clientWidth: number;
+              querySelector(selector: string): Node;
+              getBoundingClientRect(): Box;
+            };
+            const { getComputedStyle } = globalThis as unknown as {
+              getComputedStyle(node: unknown): { paddingLeft: string; paddingRight: string };
+            };
+            const row = item as unknown as Node;
+            const style = getComputedStyle(row);
+            const inner =
+              row.clientWidth -
+              Number.parseFloat(style.paddingLeft) -
+              Number.parseFloat(style.paddingRight);
+            const main = row.querySelector(".ruled-row-main").getBoundingClientRect();
+            return main.width + 1 < inner ? [`row ${at + 1}: ${main.width} of ${inner}`] : [];
+          }),
+        );
+        expect(crowded, `${width}px`).toEqual([]);
+        const pager = page.getByRole("navigation", { name: "Result pages" });
+        const tops = await pager
+          .locator("ol > li")
+          .evaluateAll((items) => [...new Set(items.map((li) => li.getBoundingClientRect().top))]);
+        expect(tops, `${width}px: page numbers on one line`).toHaveLength(1);
+        for (const name of ["Previous page", "Next page"]) {
+          const box = await pager.getByRole("link", { name }).boundingBox();
+          expect(box?.x ?? -1, `${width}px: ${name}`).toBeGreaterThanOrEqual(0);
+          expect((box?.x ?? 0) + (box?.width ?? width), `${width}px: ${name}`).toBeLessThanOrEqual(
+            width,
+          );
+        }
+        expect(await page.locator("html").evaluate((html) => html.scrollWidth), `${width}px`).toBe(
+          width,
+        );
+      }
+    } finally {
+      await page.setViewportSize({ width: 1280, height: 720 });
+    }
+  });
+
+  it("draws every message tone's mark in the system's text colour, each its own shape, in forced colours", async () => {
+    await visit(page, `${stack.origin}/search?q=lantern`);
+    const message = page.getByRole("main").locator(".message");
+    await see(message).toBeVisible();
+    await page.emulateMedia({ forcedColors: "active" });
+    const marks = await message
+      .evaluate((real) => {
+        type Style = {
+          getPropertyValue(name: string): string;
+          backgroundColor: string;
+          borderRadius: string;
+          clipPath: string;
+          color: string;
+          height: string;
+          transform: string;
+          width: string;
+        };
+        type Node = {
+          style: Record<string, string>;
+          dataset: Record<string, string>;
+          remove(): void;
+          cloneNode(deep: boolean): Node;
+          after(node: Node): void;
+        };
+        const { document, getComputedStyle } = globalThis as unknown as {
+          document: { body: { append(node: Node): void }; createElement(tag: string): Node };
+          getComputedStyle(element: unknown, pseudo?: string): Style;
+        };
+        const probe = document.createElement("i");
+        probe.style.forcedColorAdjust = "none";
+        probe.style.color = "CanvasText";
+        document.body.append(probe);
+        const ink = getComputedStyle(probe).color;
+        probe.remove();
+        const clear = (colour: string) =>
+          colour === "transparent" || /^rgba\(.*,\s*0\)$/.test(colour);
+        return ["info", "success", "warning", "error"].map((tone) => {
+          const copy = (real as unknown as Node).cloneNode(true);
+          copy.dataset.tone = tone;
+          (real as unknown as Node).after(copy);
+          const mark = getComputedStyle(copy, "::before");
+          const edges = ["top", "right", "bottom", "left"]
+            .filter((side) => Number.parseFloat(mark.getPropertyValue(`border-${side}-width`)) > 0)
+            .map((side) => mark.getPropertyValue(`border-${side}-color`));
+          const ring = edges.length > 0 && edges.every((colour) => colour === ink);
+          const filled = mark.backgroundColor === ink;
+          const foreign = [...edges, mark.backgroundColor].filter(
+            (colour) => colour !== ink && !clear(colour),
+          );
+          const drawn =
+            Number.parseFloat(mark.width) > 0 &&
+            Number.parseFloat(mark.height) > 0 &&
+            (ring || filled) &&
+            foreign.length === 0;
+          const shape = JSON.stringify([
+            ring,
+            filled,
+            mark.borderRadius,
+            mark.transform,
+            mark.clipPath,
+          ]);
+          copy.remove();
+          return { tone, drawn, shape, foreign };
+        });
+      })
+      .finally(() => page.emulateMedia({ forcedColors: "none" }));
+    expect(marks.filter((mark) => !mark.drawn)).toEqual([]);
+    expect(new Set(marks.map((mark) => mark.shape)).size).toBe(marks.length);
+  });
+
   it("opens from the header's box and asks for a scope before searching", async () => {
     await visit(page, `${stack.origin}/`);
     await headerBox().fill("lantern");

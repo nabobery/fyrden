@@ -773,9 +773,12 @@ describe("issues in the web UI", () => {
     await release();
     await see(page.locator(".label-chip", { hasText: /^second$/ })).toBeVisible();
     await see(create.getByLabel("Name")).toHaveValue("third, written meanwhile");
-    const item = page.locator(".label-list li", {
-      has: page.locator(".label-chip", { hasText: HOSTILE }),
-    });
+    const item = page
+      .getByRole("list", { name: "Labels" })
+      .getByRole("listitem")
+      .filter({
+        has: page.locator(".label-chip", { hasText: HOSTILE }),
+      });
     await see(item.locator(".label-chip")).toHaveCSS("color", "rgb(0, 0, 0)");
     expect(await page.evaluate(() => (globalThis as { pwned?: unknown }).pwned)).toBeUndefined();
     await accessible("labels with a new one");
@@ -797,16 +800,22 @@ describe("issues in the web UI", () => {
     await see(page.getByRole("alert")).toContainText("Someone changed it");
     await see(item.getByLabel("Name")).toHaveValue("renamed here");
     await reload(page);
-    const fresh = page.locator(".label-list li", {
-      has: page.locator(".label-chip", { hasText: HOSTILE }),
-    });
+    const fresh = page
+      .getByRole("list", { name: "Labels" })
+      .getByRole("listitem")
+      .filter({
+        has: page.locator(".label-chip", { hasText: HOSTILE }),
+      });
     await fresh.getByText("Edit", { exact: true }).click();
     await fresh.getByLabel("Name").fill("renamed here");
     await fresh.getByRole("button", { name: "Save label" }).click();
     await see(statusOf(page)).toHaveText("Label saved.");
-    const renamed = page.locator(".label-list li", {
-      has: page.locator(".label-chip", { hasText: /^renamed here$/ }),
-    });
+    const renamed = page
+      .getByRole("list", { name: "Labels" })
+      .getByRole("listitem")
+      .filter({
+        has: page.locator(".label-chip", { hasText: /^renamed here$/ }),
+      });
     await renamed.getByText("Delete", { exact: true }).click();
     await renamed.getByRole("button", { name: "Delete label renamed here" }).click();
     await see(statusOf(page)).toHaveText("Label deleted.");
@@ -828,9 +837,12 @@ describe("issues in the web UI", () => {
     await page.getByRole("button", { name: "Create milestone" }).click();
     await see(statusOf(page)).toHaveText("Milestone created.");
     await see(create.getByLabel("Title")).toHaveValue("");
-    const item = page.locator(".label-list li", {
-      has: page.getByRole("heading", { name: HOSTILE }),
-    });
+    const item = page
+      .getByRole("list", { name: "Milestones" })
+      .getByRole("listitem")
+      .filter({
+        has: page.getByRole("heading", { name: HOSTILE }),
+      });
     await see(item.getByText(/Due 2027-01-02 · Nothing in it yet/)).toBeVisible();
     expect(await page.evaluate(() => (globalThis as { pwned?: unknown }).pwned)).toBeUndefined();
     await accessible("a milestone");
@@ -861,9 +873,12 @@ describe("issues in the web UI", () => {
     await see(page.getByText("No open milestones.")).toBeVisible();
     await see(page.getByLabel("Your edit of a milestone", { exact: true })).toHaveValue("v1, mine");
     await page.getByRole("link", { name: "Closed", exact: true }).click();
-    const closed = page.locator(".label-list li", {
-      has: page.getByRole("heading", { name: HOSTILE }),
-    });
+    const closed = page
+      .getByRole("list", { name: "Milestones" })
+      .getByRole("listitem")
+      .filter({
+        has: page.getByRole("heading", { name: HOSTILE }),
+      });
     await closed.getByRole("button", { name: "Reopen milestone" }).click();
     await see(statusOf(page)).toHaveText("Milestone reopened.");
     await page.getByRole("link", { name: "Open", exact: true }).click();
@@ -873,6 +888,59 @@ describe("issues in the web UI", () => {
     await see(statusOf(page)).toHaveText("Milestone deleted.");
     await see(page.getByText("No open milestones.")).toBeVisible();
     await see(page.getByRole("heading", { name: "Your unsent text" })).toHaveCount(0);
+  });
+
+  it("lays out labels and milestones with long names at 320 and 1280 pixels, their editors in reach", async () => {
+    const long = `wraps-${"averylongwordwithoutanybreak".repeat(2)}`;
+    await stack.rest("POST", `/repos/${handle}/${name}/labels`, {
+      name: long.slice(0, 50),
+      color: "0e8a16",
+      description: `about ${"averylongwordwithoutanybreak".repeat(3)}`,
+    });
+    await stack.rest("POST", `/repos/${handle}/${name}/milestones`, {
+      title: long,
+      description: "Everything for the long release.",
+    });
+    const main = page.getByRole("main");
+    try {
+      for (const width of [320, 1280]) {
+        await page.setViewportSize({ width, height: 900 });
+        await visit(page, `${stack.origin}/${handle}/${name}/labels`);
+        const label = main
+          .getByRole("list", { name: "Labels" })
+          .getByRole("listitem")
+          .filter({ has: page.locator(".label-chip", { hasText: long.slice(0, 50) }) });
+        await see(label).toBeVisible();
+        await see(
+          main.getByRole("navigation", { name: "Issues" }).getByRole("link", { name: "Labels" }),
+        ).toHaveAttribute("aria-current", "page");
+        await label.getByText("Edit", { exact: true }).click();
+        await label.getByLabel("Name").scrollIntoViewIfNeeded();
+        await see(label.getByLabel("Name")).toBeInViewport({ ratio: 1 });
+        await see(label.getByRole("button", { name: "Save label" })).toBeVisible();
+        expect(
+          await page.locator("html").evaluate((html) => html.scrollWidth),
+          `labels at ${width}px`,
+        ).toBe(width);
+        await visit(page, `${stack.origin}/${handle}/${name}/milestones`);
+        const milestone = main
+          .getByRole("list", { name: "Milestones" })
+          .getByRole("listitem")
+          .filter({ has: page.getByRole("heading", { name: long }) });
+        await see(milestone.getByText("Open", { exact: true })).toBeVisible();
+        await see(milestone.getByRole("button", { name: "Close milestone" })).toBeVisible();
+        await milestone.getByText("Edit", { exact: true }).click();
+        await milestone.getByLabel("Title").scrollIntoViewIfNeeded();
+        await see(milestone.getByLabel("Title")).toBeInViewport({ ratio: 1 });
+        expect(
+          await page.locator("html").evaluate((html) => html.scrollWidth),
+          `milestones at ${width}px`,
+        ).toBe(width);
+      }
+      await accessible("labels and milestones with long names");
+    } finally {
+      await page.setViewportSize({ width: 1280, height: 720 });
+    }
   });
 
   it("lays out an issue and the issue list with long names at 320 and 1280 pixels", async () => {

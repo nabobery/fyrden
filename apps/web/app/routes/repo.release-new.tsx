@@ -1,4 +1,6 @@
 import { Form, redirect, useActionData, useNavigation } from "react-router";
+import { ActionPanel } from "../components/action-panel.js";
+import { Message } from "../components/message.js";
 import { ReleaseFields } from "../components/release-fields.js";
 import { RepoHeader } from "../components/repo-header.js";
 import { apiGet, assertSameOrigin, checkSession, readForm } from "../lib/api.server.js";
@@ -7,6 +9,7 @@ import { editSender } from "../lib/edits.server.js";
 import { field, rawField, repoApiPath } from "../lib/pulls.js";
 import { RELEASE_FORM_MAX_BYTES, releasePage } from "../lib/releases.js";
 import type { Repo } from "../lib/types.js";
+import "./repo.records.css";
 import type { Route } from "./+types/repo.release-new";
 
 type NewScope = Scope & { owner: string; repo: string; page: "new-release" };
@@ -94,32 +97,29 @@ export default function NewRelease({ loaderData }: Route.ComponentProps) {
     // Keyed by whose page it is: another viewer's or repository's starts with empty fields.
     <main key={`${at.owner}/${at.repo}:${viewer ?? "anonymous"}`}>
       <RepoHeader repo={repo} active="releases" />
-      <h2>New release</h2>
-      {result?.error && (
-        <p className="error" role="alert">
-          {result.error}
-        </p>
-      )}
-      <Form method="post" className="panel">
-        <input type="hidden" name="viewer" value={viewer ?? ""} />
-        <ReleaseFields
-          tagFixed={false}
-          shown={{
-            tag_name: kept?.tag_name ?? "",
-            name: kept?.name ?? "",
-            body: kept?.body ?? "",
-            prerelease: kept?.prerelease === "on",
-          }}
-        />
-        <p className="row">
-          <button type="submit" name="intent" value="publish" className="primary" disabled={busy}>
-            Publish release
-          </button>
-          <button type="submit" name="intent" value="draft" disabled={busy}>
-            Save draft
-          </button>
-        </p>
-      </Form>
+      <ActionPanel titleId="release-form-title" title="New release" className="release-form">
+        {result?.error && <Message tone="error">{result.error}</Message>}
+        <Form method="post">
+          <input type="hidden" name="viewer" value={viewer ?? ""} />
+          <ReleaseFields
+            tagFixed={false}
+            shown={{
+              tag_name: kept?.tag_name ?? "",
+              name: kept?.name ?? "",
+              body: kept?.body ?? "",
+              prerelease: kept?.prerelease === "on",
+            }}
+          />
+          <p className="action-panel-actions">
+            <button type="submit" name="intent" value="publish" className="primary" disabled={busy}>
+              Publish release
+            </button>
+            <button type="submit" name="intent" value="draft" disabled={busy}>
+              Save draft
+            </button>
+          </p>
+        </Form>
+      </ActionPanel>
     </main>
   );
 }

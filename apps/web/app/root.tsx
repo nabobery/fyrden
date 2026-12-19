@@ -5,6 +5,7 @@ import {
   Link,
   Links,
   Meta,
+  NavLink,
   Outlet,
   Scripts,
   ScrollRestoration,
@@ -17,6 +18,7 @@ import "@fontsource-variable/schibsted-grotesk/wght.css";
 import "@fontsource-variable/geist-mono/wght.css";
 import "./app.css";
 import { Identity } from "./components/identity.js";
+import { Message } from "./components/message.js";
 import { type SessionUser, signedInUser } from "./lib/api.server.js";
 import { api } from "./lib/cloudflare.server.js";
 import { logServerError } from "./lib/log-error.server.js";
@@ -143,18 +145,20 @@ function SiteHeader() {
       <nav aria-label="Site">
         {user && (
           <>
-            <Link to="/">Repositories</Link>
-            <Link to="/notifications">Inbox</Link>
-            <Link to="/settings/agents">Agents</Link>
-            <Link className="secondary" to="/settings/tokens">
+            <NavLink to="/" end>
+              Repositories
+            </NavLink>
+            <NavLink to="/notifications">Inbox</NavLink>
+            <NavLink to="/settings/agents">Agents</NavLink>
+            <NavLink className="secondary" to="/settings/tokens">
               Tokens
-            </Link>
-            <Link className="secondary" to="/settings/organizations">
+            </NavLink>
+            <NavLink className="secondary" to="/settings/organizations">
               Organizations
-            </Link>
-            <Link className="secondary" to="/settings/notifications">
+            </NavLink>
+            <NavLink className="secondary" to="/settings/notifications">
               Notifications
-            </Link>
+            </NavLink>
           </>
         )}
       </nav>
@@ -216,16 +220,58 @@ export default function App() {
   return <Outlet />;
 }
 
+/**
+ * The router's own responses (no route matched, a method a route lacks) name its routes, so only
+ * a loader's or action's words are shown. On the server they are marked `internal`; the browser
+ * receives only their text, which is an `Error`'s string form.
+ */
+function errorDetail(error: unknown): string | null {
+  if (!isRouteErrorResponse(error)) return "Something went wrong.";
+  if ("internal" in error && error.internal === true) return null;
+  if (typeof error.data !== "string" || error.data === "Not found") return null;
+  if (error.data.startsWith("Error: ")) return null;
+  return error.data;
+}
+
 export function ErrorBoundary({ error }: Route.ErrorBoundaryProps) {
+  const data = useRouteLoaderData("root") as { user: SessionUser | null } | undefined;
+  const signedIn = Boolean(data?.user);
   const status = isRouteErrorResponse(error) ? error.status : 500;
-  const detail =
-    isRouteErrorResponse(error) && typeof error.data === "string"
-      ? error.data
-      : "Something went wrong.";
+  const detail = errorDetail(error);
+  const notFound = status === 404;
   return (
-    <main>
-      <h1>{status === 404 ? "Not found" : `Error ${status}`}</h1>
-      <p>{detail}</p>
+    <main className="error-page">
+      <title>{`${notFound ? "Not found" : `Error ${status}`} · Fyrden`}</title>
+      <p className="error-page-code" aria-hidden="true">
+        {status}
+      </p>
+      <h1>{notFound ? "Not found" : `Error ${status}`}</h1>
+      {detail !== null && (
+        <Message tone="error" announce={false}>
+          {detail}
+        </Message>
+      )}
+      <p className="error-page-hint">
+        {notFound
+          ? "The address may be mistyped, the page may have moved, or it may be one you are not allowed to see."
+          : status >= 500
+            ? "Fyrden could not finish this request. Reloading in a moment often works."
+            : "Fyrden could not do what this address asked. Check it, then try again."}
+      </p>
+      <nav aria-label="Where to go next" className="error-page-links">
+        {signedIn ? (
+          <>
+            <Link to="/">Your repositories</Link>
+            <Link to="/notifications">Inbox</Link>
+            <Link to="/search">Search</Link>
+          </>
+        ) : (
+          <>
+            <Link to="/">Home</Link>
+            <a href="/auth/sign-in?return_to=%2F">Sign in</a>
+          </>
+        )}
+      </nav>
     </main>
   );
 }

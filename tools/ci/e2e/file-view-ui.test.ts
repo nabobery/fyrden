@@ -182,7 +182,10 @@ describe("a file's lines", () => {
       await stack.withoutScript(async (plain) => {
         await plain.goto(blob(path));
         await see(plain.locator(".file-line"), `${path}, plain`).toHaveCount(lines);
-        await see(plain.locator(`a#L${lines}`)).toHaveAttribute("href", `?line=${lines}#L${lines}`);
+        await see(plain.locator(`a#L${lines}`)).toHaveAttribute(
+          "href",
+          `${REPO}/blob/main/${path}?line=${lines}#L${lines}`,
+        );
       });
     }
   });
@@ -317,6 +320,23 @@ describe("line links", () => {
     await see(view.locator("[data-line][data-selected-line]")).toHaveCount(3);
     await visit(page, page.url());
     await see((await drawn()).locator("[data-line][data-selected-line]")).toHaveCount(3);
+  });
+
+  it("writes a selection to the repository's current address when opened at another", async () => {
+    await visit(page, blob("lines.ts"));
+    const view = await drawn();
+    await page.evaluate(() => {
+      const { history } = globalThis as unknown as {
+        history: {
+          state: unknown;
+          replaceState(state: unknown, unused: string, url: string): void;
+        };
+      };
+      history.replaceState(history.state, "", "/ada/before-a-rename/blob/main/lines.ts");
+    });
+    const current = page.waitForURL(`${blob("lines.ts")}?line=5#L5`);
+    await numberCell(view, 5).click();
+    await current;
   });
 
   it("goes to a line from the keyboard, with and without JavaScript", async () => {
@@ -739,7 +759,10 @@ describe("a Markdown file", () => {
     await arrives("?plain=1&line=5#L5", () => page.keyboard.press("Enter"));
     await stack.withoutScript(async (plain) => {
       await plain.goto(`${blob("README.md")}?plain=1`);
-      await see(plain.locator("a#L3")).toHaveAttribute("href", "?plain=1&line=3#L3");
+      await see(plain.locator("a#L3")).toHaveAttribute(
+        "href",
+        `${REPO}/blob/main/README.md?plain=1&line=3#L3`,
+      );
       await arrives("?plain=1&line=3#L3", () => plain.locator("a#L3").click(), plain);
       await see(plain.locator("mark.file-line")).toHaveCount(1);
     });

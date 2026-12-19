@@ -574,3 +574,36 @@ describe("the file page", () => {
       expect(await blobPage(file)).not.toContain(">Blame</a>");
   });
 });
+
+describe("a repository renamed since its address was written", () => {
+  const renamed = () => json({ owner: "ada", name: "atlas", visibility: "private" });
+  const destinations = (html: string, url: string) =>
+    [...html.matchAll(/(?:href|action)="([^"]*)"/g)]
+      .map((m) => new URL((m[1] ?? "").replaceAll("&amp;", "&"), new URL(url, ORIGIN)))
+      .map((u) => `${u.pathname}${u.search}`)
+      .filter((h) => h.startsWith("/ada/"));
+
+  it("links blame's actions, lines and Go to line by its current name", async () => {
+    const { html } = await page(URL_, () => json(answer()), undefined, renamed);
+    const links = destinations(html, URL_);
+    expect(links).toContain(`/ada/atlas/blob/${COMMIT}/src/a.ts`);
+    expect(links).toContain(`/ada/atlas/blame/${COMMIT}/src/a.ts?line=1`);
+    expect(links).toContain(`/ada/atlas/blame/${COMMIT}/src/a.ts`);
+    expect(links.filter((h) => !h.startsWith("/ada/atlas"))).toEqual([]);
+  });
+
+  it("pages a large file's blame by its current name", async () => {
+    const ranges = [{ start_line: 1, line_count: 4_500, commit: A, source_start_line: 1 }];
+    const url = `${URL_}?from=2001`;
+    const { html } = await page(
+      url,
+      () => json(answer({ lines: 4_500, resolved_lines: 4_500, ranges })),
+      () => json(contents("x\n".repeat(4_500))),
+      renamed,
+    );
+    const links = destinations(html, url);
+    expect(links).toContain(`/ada/atlas/blame/${COMMIT}/src/a.ts?from=1`);
+    expect(links).toContain(`/ada/atlas/blame/${COMMIT}/src/a.ts?from=4001`);
+    expect(links.filter((h) => !h.startsWith("/ada/atlas"))).toEqual([]);
+  });
+});

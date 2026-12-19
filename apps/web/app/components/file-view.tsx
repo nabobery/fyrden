@@ -28,19 +28,30 @@ import type { FileViewStatus } from "./diff/file-view.client.js";
 
 const FileView = lazy(() => import("./diff/file-view.client.js"));
 
-function PlainLines({ file, selection }: { file: TextFile; selection: LineRange | null }) {
+function PlainLines({
+  file,
+  selection,
+  at,
+}: {
+  file: TextFile;
+  selection: LineRange | null;
+  at: string;
+}) {
   const lines = splitLines(file.text);
   const digits = String(file.totalLines).length;
   return (
     <pre className="file-lines" style={{ "--file-gutter": `${digits}ch` } as React.CSSProperties}>
       <code>
-        {lines.map((text, at) => {
-          const number = file.firstLine + at;
+        {lines.map((text, index) => {
+          const number = file.firstLine + index;
           const Line =
             selection && number >= selection.start && number <= selection.end ? "mark" : "span";
           return (
             <Line key={number} className="file-line">
-              <a id={`L${number}`} href={lineLink({ start: number, end: number }, file.plain)}>
+              <a
+                id={`L${number}`}
+                href={`${at}${lineLink({ start: number, end: number }, file.plain)}`}
+              >
                 {number}
               </a>
               <span>{text}</span>
@@ -57,10 +68,12 @@ function Paging({
   file,
   selection,
   label,
+  at,
 }: {
   file: TextFile;
   selection: LineRange | null;
   label: string;
+  at: string;
 }) {
   const selected = lineParam(selection);
   if (file.whole) return null;
@@ -68,24 +81,26 @@ function Paging({
   return (
     <nav className="row file-paging" aria-label={label}>
       {file.previous !== null && (
-        <a href={blockLink(file.previous, selected, file.plain)}>Previous</a>
+        <a href={`${at}${blockLink(file.previous, selected, file.plain)}`}>Previous</a>
       )}
       <span className="muted">
         {`Lines ${file.firstLine.toLocaleString("en")} to ${last.toLocaleString("en")} of ${file.totalLines.toLocaleString("en")}`}
       </span>
-      {file.next !== null && <a href={blockLink(file.next, selected, file.plain)}>Next</a>}
+      {file.next !== null && (
+        <a href={`${at}${blockLink(file.next, selected, file.plain)}`}>Next</a>
+      )}
     </nav>
   );
 }
 
 /**
- * The keyboard route to any line: the renderer's gutter can't take focus. Its action is this
- * path with no fragment: with none, the form would send the page's, and a browser keeps a
+ * The keyboard route to any line: the renderer's gutter can't take focus. Its action is the
+ * file's path with no fragment: with none, the form would send the page's, and a browser keeps a
  * request's fragment across a redirect that names none, so "nonsense" would stay on the old line.
  */
-function GoToLine({ file }: { file: TextFile }) {
+function GoToLine({ file, at }: { file: TextFile; at: string }) {
   return (
-    <form method="get" action="?" className="row file-goto">
+    <form method="get" action={at} className="row file-goto">
       {file.plain && <input type="hidden" name="plain" value="1" />}
       <label htmlFor="file-goto">Go to line</label>
       <input id="file-goto" name="goto" inputMode="numeric" size={8} autoComplete="off" />
@@ -114,17 +129,21 @@ export function NumberedFile({
   repo,
   gitRef,
   path,
+  at,
 }: {
   file: TextFile;
   owner: string;
   repo: string;
   gitRef: string;
   path: string;
+  /** This file's page, by the repository's current name: where its line links and forms go. */
+  at: string;
 }) {
   const { selection, position, select, routerCommits } = useLineLinks({
     total: file.totalLines,
     plain: file.plain,
     selected: file.selected,
+    at,
   });
   const [hydrated, setHydrated] = useState(false);
   // What the renderer can draw: the text here, or the whole of it at the commit it came from.
@@ -151,9 +170,9 @@ export function NumberedFile({
   const showPlain = status !== "drawn";
   return (
     <>
-      <GoToLine file={file} />
+      <GoToLine file={file} at={at} />
       {showPlain ? (
-        <Paging file={file} selection={selection} label="Pages of this file" />
+        <Paging file={file} selection={selection} label="Pages of this file" at={at} />
       ) : (
         // Its height kept, so the rows don't move when the renderer takes over.
         !file.whole && (
@@ -165,7 +184,7 @@ export function NumberedFile({
         data-router-commits={routerCommits}
         data-drawn={status === "drawn" ? "file" : status === "failed" ? "text" : "waiting"}
       >
-        {showPlain && <PlainLines file={file} selection={selection} />}
+        {showPlain && <PlainLines file={file} selection={selection} at={at} />}
         {hydrated && status !== "failed" && (
           <Fallback onFail={onFail}>
             <Suspense fallback={null}>
@@ -191,7 +210,9 @@ export function NumberedFile({
           This line is cut at 64 KiB. <a href={raw}>Raw</a> has all of it.
         </p>
       )}
-      {showPlain && <Paging file={file} selection={selection} label="Pages of this file, again" />}
+      {showPlain && (
+        <Paging file={file} selection={selection} label="Pages of this file, again" at={at} />
+      )}
     </>
   );
 }

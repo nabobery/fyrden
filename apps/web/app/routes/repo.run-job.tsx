@@ -151,6 +151,9 @@ export default function JobPage({ loaderData }: Route.ComponentProps) {
           <Link className="run-section-link" to={jobLogPath(owner, name, run.id, job.id)}>
             Read the log as text
           </Link>
+          <a className="run-section-link" href={jobRawPath(owner, name, run.id, job.id)}>
+            Raw text (one page)
+          </a>
         </div>
         {hydrated ? (
           <LogViewer
@@ -162,8 +165,7 @@ export default function JobPage({ loaderData }: Route.ComponentProps) {
           />
         ) : (
           <p className="muted">
-            The log viewer needs JavaScript;{" "}
-            <a href={jobRawPath(owner, name, run.id, job.id)}>raw text (one page)</a>.
+            The log viewer needs JavaScript; the links above read the log without it.
           </p>
         )}
       </section>

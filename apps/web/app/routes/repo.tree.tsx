@@ -25,10 +25,11 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
     path ? `${base}/contents/${encodePath(path)}?${at}` : `${base}/contents?${at}`,
   );
   if (contents.type !== "dir") throw new Response("Not a directory", { status: 404 });
+  const heading = await readRepoHeading(context, request, params.owner, params.repo);
   return {
-    heading: await readRepoHeading(context, request, params.owner, params.repo),
-    owner: params.owner,
-    repo: params.repo,
+    heading,
+    owner: heading.owner,
+    repo: heading.name,
     ref,
     path,
     entries: contents.entries,
@@ -38,6 +39,7 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
 
 export default function Tree({ loaderData }: Route.ComponentProps) {
   const { heading, owner, repo, ref, path, entries, next } = loaderData;
+  const here = `/${owner}/${repo}/tree/${encodeURIComponent(ref)}${path ? `/${encodePath(path)}` : ""}`;
   return (
     <main>
       <RepoHeader repo={heading} active="code" />
@@ -56,7 +58,7 @@ export default function Tree({ loaderData }: Route.ComponentProps) {
       <Listing owner={owner} repo={repo} gitRef={ref} entries={entries} />
       {next && (
         <nav className="pager" aria-label="File pages">
-          <Link className="button" to={`?cursor=${encodeURIComponent(next)}`}>
+          <Link className="button" to={`${here}?cursor=${encodeURIComponent(next)}`}>
             More files
           </Link>
         </nav>

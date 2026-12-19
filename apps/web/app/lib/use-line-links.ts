@@ -18,11 +18,11 @@ function readEntry(): string | null {
 }
 
 /** Router's state stays, and nothing renders: no route's data depends on this. */
-function writeEntry(id: string | null, link?: string): void {
+function writeEntry(id: string | null, link?: string, path = window.location.pathname): void {
   window.history.replaceState(
     { ...window.history.state, [ENTRY_READ]: id },
     "",
-    link === undefined ? window.location.href : `${window.location.pathname}${link}`,
+    link === undefined ? window.location.href : `${path}${link}`,
   );
 }
 
@@ -50,10 +50,13 @@ export function useLineLinks({
   total,
   plain,
   selected,
+  at,
 }: {
   total: number;
   plain: boolean;
   selected: LineRange | null;
+  /** This page's path by the repository's current name: where a selection made here is written. */
+  at: string;
 }): {
   selection: LineRange | null;
   position: LinePosition | null;
@@ -130,9 +133,9 @@ export function useLineLinks({
   const select = useCallback(
     (range: LineRange | null) => {
       setSelection(range);
-      writeEntry(readEntry(), lineLink(range, plain));
+      writeEntry(readEntry(), lineLink(range, plain), at.endsWith(".data") ? `${at}/` : at);
     },
-    [plain],
+    [plain, at],
   );
   return { selection, position, select, routerCommits };
 }

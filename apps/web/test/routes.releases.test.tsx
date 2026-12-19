@@ -3,7 +3,14 @@
 // refusal keeping what was written; a slashed tag survives every link.
 
 import { describe, expect, it } from "vitest";
-import { releaseKind, releasePage, sourceArchive, tagNotice } from "../app/lib/releases.js";
+import {
+  isLatestRelease,
+  latestRelease,
+  releaseBadge,
+  releasePage,
+  sourceArchive,
+  tagNotice,
+} from "../app/lib/releases.js";
 import {
   action as pageAction,
   loader as pageLoader,
@@ -50,9 +57,18 @@ const bodyOfChange = (calls: Request[]) => {
 
 describe("how a release reads", () => {
   it("says its kind in words", () => {
-    expect(releaseKind({ draft: true, prerelease: true })).toBe("Draft");
-    expect(releaseKind({ draft: false, prerelease: true })).toBe("Prerelease");
-    expect(releaseKind({ draft: false, prerelease: false })).toBe("Published");
+    expect(releaseBadge({ draft: true, prerelease: true })).toEqual({
+      label: "Draft",
+      tone: "draft",
+    });
+    expect(releaseBadge({ draft: false, prerelease: true })).toEqual({
+      label: "Prerelease",
+      tone: "prerelease",
+    });
+    expect(releaseBadge({ draft: false, prerelease: false })).toEqual({
+      label: "Published",
+      tone: "active",
+    });
   });
 
   it("says what became of a tag only when it changed, and where the archives stay", () => {
@@ -86,6 +102,7 @@ describe("the releases list", () => {
   const page = (overrides: Record<string, unknown> = {}) => ({
     repo: { ...repo, permissions: ALL },
     releases: [release()],
+    latest: null,
     pages: { next: null, first: null },
     ...overrides,
   });
@@ -101,6 +118,73 @@ describe("the releases list", () => {
     expect(html).toContain("Published");
     expect(html).toContain("has moved");
     expect(html).toContain('href="/ada/demo/releases/tag/v1/rc"');
+  });
+
+  it("marks the release the API calls latest, and none when it names none", async () => {
+    const { context, calls } = api({
+      "GET /api/repos/ada/demo": () => json({ ...repo, permissions: ALL }),
+      "GET /api/repos/ada/demo/releases": () =>
+        json({
+          releases: [
+            release({ id: 5, tag_name: "v5", draft: true, published_at: null }),
+            release({ id: 4, tag_name: "v4" }),
+            release({ id: 3, tag_name: "v3" }),
+          ],
+          next_cursor: null,
+        }),
+      "GET /api/repos/ada/demo/releases/latest": () => json(release({ id: 4, tag_name: "v4" })),
+    });
+    const data = await loader({
+      request: new Request(`${ORIGIN}/ada/demo/releases`),
+      context,
+      params,
+    } as never);
+    expect(calls.map(pathOf)).toContain("GET /api/repos/ada/demo/releases/latest");
+    expect(data.latest).toEqual({ id: 4, version: 2 });
+    const html = renderPage(Releases, "/ada/demo/releases", page({ ...data }));
+    const rows = html.split("<li").slice(1);
+    const latestRows = rows.filter((row) => row.includes('data-tone="latest">Latest<'));
+    expect(latestRows).toHaveLength(1);
+    expect(latestRows[0]).toContain('<code class="record-tag">v4</code>');
+    const none = renderPage(Releases, "/ada/demo/releases", page({ latest: null }));
+    expect(none).not.toContain("Latest");
+  });
+
+  it("marks no row latest when the list and the latest read disagree about it", () => {
+    const latest = { id: 4, version: 2 };
+    const listed = (overrides: Record<string, unknown>) =>
+      renderPage(
+        Releases,
+        "/ada/demo/releases",
+        page({ releases: [release({ id: 4, ...overrides })], latest }),
+      );
+    expect(listed({ draft: true, version: 1, published_at: null })).not.toContain("Latest");
+    expect(listed({ prerelease: true, version: 2 })).not.toContain("Latest");
+    expect(listed({ version: 1 })).not.toContain("Latest");
+    expect(listed({ version: 2 })).toContain('data-tone="latest">Latest<');
+  });
+
+  it("names no latest release unless the API answers with one", () => {
+    const answer = (status: number, body: unknown) => latestRelease({ status, body });
+    expect(answer(200, release({ id: 4, version: 7 }))).toEqual({ id: 4, version: 7 });
+    expect(answer(404, { code: "release_not_found" })).toBeNull();
+    expect(answer(403, { code: "forbidden" })).toBeNull();
+    expect(answer(429, { code: "rate_limited" })).toBeNull();
+    expect(answer(500, null)).toBeNull();
+    expect(answer(200, null)).toBeNull();
+    expect(answer(200, { id: "4", version: 7 })).toBeNull();
+    expect(answer(200, { id: 4 })).toBeNull();
+  });
+
+  it("calls only a published, non-prerelease release at the latest id and version latest", () => {
+    const latest = { id: 4, version: 2 };
+    const candidate = { id: 4, version: 2, draft: false, prerelease: false };
+    expect(isLatestRelease(candidate, latest)).toBe(true);
+    expect(isLatestRelease(candidate, null)).toBe(false);
+    expect(isLatestRelease({ ...candidate, id: 3 }, latest)).toBe(false);
+    expect(isLatestRelease({ ...candidate, version: 1 }, latest)).toBe(false);
+    expect(isLatestRelease({ ...candidate, draft: true }, latest)).toBe(false);
+    expect(isLatestRelease({ ...candidate, prerelease: true }, latest)).toBe(false);
   });
 
   it("offers a new release to those who can write", () => {
@@ -149,6 +233,7 @@ describe("a release's page", () => {
   const data = (overrides: Record<string, unknown> = {}) => ({
     repo: { ...repo, permissions: ALL },
     release: release(),
+    latest: null,
     viewer: VIEWER,
     ...overrides,
   });
@@ -161,6 +246,47 @@ describe("a release's page", () => {
     );
     expect(html).toContain(`/ada/demo/archive/tar.gz?ref=${SHA}`);
     expect(html).toContain("has been deleted");
+  });
+
+  it("says a release's kind and whether it is the latest, each as a word with a shape", () => {
+    const latest = renderPage(
+      ReleasePage,
+      "/ada/demo/releases/tag/v1/rc",
+      data({ latest: { id: 1, version: 2 } }),
+    );
+    expect(latest).toContain('<span class="status-badge" data-tone="active">Published</span>');
+    expect(latest).toContain('<span class="status-badge" data-tone="latest">Latest</span>');
+    const older = renderPage(
+      ReleasePage,
+      "/ada/demo/releases/tag/v1/rc",
+      data({ latest: { id: 9, version: 2 } }),
+    );
+    expect(older).not.toContain("Latest");
+    const prerelease = renderPage(
+      ReleasePage,
+      "/ada/demo/releases/tag/v1/rc",
+      data({ release: release({ prerelease: true }), latest: null }),
+    );
+    expect(prerelease).toContain('data-tone="prerelease">Prerelease</span>');
+  });
+
+  it("calls a draft no latest when it was published between the page's two reads", async () => {
+    const { context } = api({
+      "GET /api/repos/ada/demo": () => json({ ...repo, permissions: ALL }),
+      "GET /api/repos/ada/demo/releases/tags/v1/rc": () =>
+        json(release({ id: 4, draft: true, version: 1, published_at: null })),
+      "GET /api/repos/ada/demo/releases/latest": () => json(release({ id: 4, version: 2 })),
+    });
+    const loaded = await pageLoader({
+      request: new Request(`${ORIGIN}/ada/demo/releases/tag/v1/rc`, {
+        headers: { Cookie: "__Host-fyrden_session=s" },
+      }),
+      context,
+      params: { ...params, "*": "v1/rc" },
+    } as never);
+    const html = renderPage(ReleasePage, "/ada/demo/releases/tag/v1/rc", loaded);
+    expect(html).toContain('data-tone="draft">Draft</span>');
+    expect(html).not.toContain("Latest");
   });
 
   it("has no source archives for a draft, and offers changes only to a writer", () => {

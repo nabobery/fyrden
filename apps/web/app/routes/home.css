@@ -1,0 +1,66 @@
+@layer routes {
+  .landing {
+    max-width: 44rem;
+    padding-top: clamp(2rem, 8vw, 5rem);
+  }
+  .landing h1 {
+    margin: 0;
+    font-size: clamp(2.5rem, 1.5rem + 5vw, 4rem);
+    font-weight: 700;
+    letter-spacing: -0.03em;
+    line-height: 1;
+  }
+  .landing-lead {
+    margin: 0.75rem 0 2rem;
+    font-size: clamp(1.125rem, 1rem + 0.8vw, 1.5rem);
+    line-height: 1.3;
+    color: var(--muted);
+  }
+  .landing-points {
+    margin: 0 0 2rem;
+    padding: 0;
+    list-style: none;
+    border-top: 1px solid var(--fg);
+  }
+  .landing-points li {
+    position: relative;
+    padding: 0.75rem 0 0.75rem 1.5rem;
+    border-bottom: 1px solid var(--border);
+    font-size: 0.9375rem;
+  }
+  .landing-points li::before {
+    content: "";
+    position: absolute;
+    top: 1.25rem;
+    left: 0.25rem;
+    width: 0.5rem;
+    height: 0.5rem;
+    background: var(--accent);
+  }
+  .landing .landing-sign-in {
+    display: inline-flex;
+    align-items: center;
+    min-height: 2.75rem;
+    padding: 0 1.5rem;
+    border-color: var(--accent);
+    background: var(--accent);
+    color: var(--accent-fg);
+    font-size: 0.9375rem;
+    font-weight: 600;
+  }
+  .landing .landing-sign-in:hover {
+    border-color: var(--fg);
+    background: var(--accent);
+  }
+  .home-repos .ruled-row {
+    flex-wrap: wrap;
+    padding-block: 0.625rem;
+  }
+  .home-repos .ruled-row-main {
+    flex-basis: 20rem;
+  }
+  .home-repos .repo-visibility {
+    margin-left: 0.25rem;
+    vertical-align: 0.0625rem;
+  }
+}

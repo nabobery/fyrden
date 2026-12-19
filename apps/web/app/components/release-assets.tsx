@@ -11,6 +11,9 @@ import {
   type UploadResult,
 } from "../lib/asset-upload.js";
 import { assetDownload, formatBytes, type Release } from "../lib/releases.js";
+import { Message } from "./message.js";
+import { RuledList, RuledRow } from "./ruled-list.js";
+import "./release-assets.css";
 
 /**
  * A release's assets, each linked to its download on this site: the web route by tag and
@@ -27,7 +30,7 @@ export function AssetsTable({
 }) {
   if (release.assets.length === 0) return <p className="muted">No assets.</p>;
   return (
-    <table aria-label="Assets">
+    <table aria-label="Assets" className="release-assets">
       <thead>
         <tr>
           <th scope="col">Name</th>
@@ -251,7 +254,7 @@ export function AssetUploader({
   };
 
   return (
-    <section aria-labelledby={`${inputId}-heading`}>
+    <section className="release-upload" aria-labelledby={`${inputId}-heading`}>
       <h3 id={`${inputId}-heading`}>Upload assets</h3>
       <noscript>
         <p>
@@ -280,20 +283,20 @@ export function AssetUploader({
         {said}
       </p>
       {items.current.size > 0 && (
-        <ul className="label-list" aria-label="Uploads">
+        <RuledList label="Uploads">
           {[...items.current.values()].map((item) => (
-            <li key={item.key} className="panel">
+            <RuledRow key={item.key}>
               <p>
                 <strong>{item.upload.name}</strong>{" "}
                 <span className="muted">{formatBytes(item.upload.file.size)}</span>
               </p>
               {item.status === "confirm" ? (
                 <>
-                  <p className="notice">
+                  <Message tone="warning" announce={false}>
                     An asset named {item.upload.name} is already here. Replacing it keeps the old
                     file on the account's storage quota for 30 days, unless an admin purges it
                     sooner.
-                  </p>
+                  </Message>
                   <p className="row">
                     <button type="button" className="primary" onClick={() => void run(item)}>
                       {`Replace ${item.upload.name}`}
@@ -336,9 +339,9 @@ export function AssetUploader({
                   </p>
                 </>
               )}
-            </li>
+            </RuledRow>
           ))}
-        </ul>
+        </RuledList>
       )}
     </section>
   );
