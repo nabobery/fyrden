@@ -19,6 +19,20 @@ export interface Scheme {
     readonly danger: string;
     readonly ok: string;
   };
+  /** Rules, quiet text and the fills behind states; `beacon` marks live work and is never text. */
+  readonly chrome: {
+    readonly borderStrong: string;
+    readonly faint: string;
+    readonly raised: string;
+    readonly accentWash: string;
+    readonly beacon: string;
+    readonly okWash: string;
+    readonly dangerWash: string;
+    readonly merged: string;
+    readonly mergedWash: string;
+    readonly pending: string;
+    readonly pendingWash: string;
+  };
   readonly diff: {
     readonly added: string;
     readonly removed: string;
@@ -43,15 +57,28 @@ export interface Scheme {
 export const FJORD: { readonly light: Scheme; readonly dark: Scheme } = {
   light: {
     page: {
-      bg: "#f5f8f8",
-      panel: "#eaf0f1",
-      border: "#becbd0",
-      fg: "#243338",
-      muted: "#52676f",
-      accent: "#006b75",
-      accentFg: "#ffffff",
-      danger: "#a22e3b",
-      ok: "#27643e",
+      bg: "#fcfdfd",
+      panel: "#f2f5f6",
+      border: "#d6dee1",
+      fg: "#0f1b20",
+      muted: "#4f626a",
+      accent: "#00616b",
+      accentFg: "#fcfdfd",
+      danger: "#b3261e",
+      ok: "#1b6f38",
+    },
+    chrome: {
+      borderStrong: "#7a8c93",
+      faint: "#5e7077",
+      raised: "#ffffff",
+      accentWash: "#e2f0f1",
+      beacon: "#f2a900",
+      okWash: "#e4f2e8",
+      dangerWash: "#f9e7e5",
+      merged: "#6b4fa8",
+      mergedWash: "#eee9f7",
+      pending: "#8a5d00",
+      pendingWash: "#faf0d7",
     },
     diff: {
       added: "#e2eee5",
@@ -91,15 +118,28 @@ export const FJORD: { readonly light: Scheme; readonly dark: Scheme } = {
   },
   dark: {
     page: {
-      bg: "#111b20",
-      panel: "#19262c",
-      border: "#41555e",
-      fg: "#dce6e8",
+      bg: "#0e171b",
+      panel: "#0a1114",
+      border: "#22323a",
+      fg: "#e6edef",
       muted: "#a0b0b7",
       accent: "#7bc9cf",
-      accentFg: "#111b20",
-      danger: "#ffa5a0",
-      ok: "#99d3a5",
+      accentFg: "#0e171b",
+      danger: "#f0857c",
+      ok: "#5fcb85",
+    },
+    chrome: {
+      borderStrong: "#647a83",
+      faint: "#84969d",
+      raised: "#16232a",
+      accentWash: "#12333a",
+      beacon: "#f2a900",
+      okWash: "#12301f",
+      dangerWash: "#3a1917",
+      merged: "#b49ceb",
+      mergedWash: "#261f3d",
+      pending: "#e2b24a",
+      pendingWash: "#33270c",
     },
     diff: {
       added: "#1a302a",

@@ -21,7 +21,7 @@ export function DegradedNote() {
 
 export function InboxNav({ current }: { current: InboxTab }) {
   return (
-    <nav aria-label="Inbox" className="row">
+    <nav aria-label="Inbox" className="tab-strip">
       {INBOX_TABS.map((t) => (
         <Link key={t.tab} to={t.to} aria-current={current === t.tab ? "page" : undefined}>
           {t.label}

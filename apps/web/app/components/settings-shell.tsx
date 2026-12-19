@@ -90,7 +90,7 @@ function SettingsNav<S>({
   active: string;
 }) {
   return (
-    <nav aria-label={label} className="row">
+    <nav aria-label={label} className="tab-strip">
       {entries
         .filter((e) => e.visible(scope))
         .map((e) => (

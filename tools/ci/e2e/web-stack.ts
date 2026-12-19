@@ -496,7 +496,7 @@ const CONTROL = 'form[action="/appearance"]';
 const pickButton = (page: Page, pick: Pick) =>
   page.locator(`${CONTROL} button[name="mode"][value="${pick}"]`);
 
-function rgbOf(hex: string): string {
+export function rgbOf(hex: string): string {
   const n = Number.parseInt(hex.slice(1), 16);
   return `rgb(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255})`;
 }

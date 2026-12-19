@@ -15,6 +15,8 @@
     "deploy:dry-run": "wrangler deploy --dry-run"
   },
   "dependencies": {
+    "@fontsource-variable/geist-mono": "5.3.1",
+    "@fontsource-variable/schibsted-grotesk": "5.3.1",
     "@fyrden/adapters-cloudflare": "workspace:*",
     "@fyrden/api-contract": "workspace:*",
     "@fyrden/domain": "workspace:*",
