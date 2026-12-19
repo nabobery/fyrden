@@ -1,6 +1,8 @@
 import { useRef, useState } from "react";
 import { Form, Link, redirect, useActionData, useNavigation, useRevalidator } from "react-router";
+import { ActionPanel } from "../components/action-panel.js";
 import { ConflictEditor } from "../components/conflict-editor.js";
+import { Message } from "../components/message.js";
 import { PullHeader } from "../components/pull-header.js";
 import {
   API_MAX_JSON_BODY_BYTES,
@@ -25,6 +27,7 @@ import { utf8Length } from "../lib/continuation.js";
 import { field, problemCode, problemDetail, pullNumber, pullPage, rawField } from "../lib/pulls.js";
 import { loadPull, pullApiOf } from "../lib/pulls.server.js";
 import type { Route } from "./+types/repo.pull.conflicts";
+import "./pull-tab.css";
 
 export function meta({ params, loaderData }: Route.MetaArgs): Route.MetaDescriptors {
   const title = loaderData?.pull?.title ?? `#${params.number}`;
@@ -306,9 +309,7 @@ export default function PullConflicts({ loaderData }: Route.ComponentProps) {
     return (
       <main className="wide">
         <h1>Conflicts of pull request #{number}</h1>
-        <p className="error" role="alert">
-          {failure}
-        </p>
+        <Message tone="error">{failure}</Message>
         <button
           type="button"
           onClick={() => void revalidator.revalidate()}
@@ -319,7 +320,7 @@ export default function PullConflicts({ loaderData }: Route.ComponentProps) {
       </main>
     );
   return (
-    <main className="wide">
+    <main className="wide pull-tab">
       <PullHeader
         owner={owner}
         repo={repo}
@@ -329,7 +330,7 @@ export default function PullConflicts({ loaderData }: Route.ComponentProps) {
         active="conflicts"
       />
       {answer?.ok && (
-        <div className="panel" role="status">
+        <Message tone="success">
           <p>
             Resolved: the base branch was merged into <code>{pull.head.ref}</code> as{" "}
             <code>{answer.sha.slice(0, 7)}</code>.
@@ -342,18 +343,10 @@ export default function PullConflicts({ loaderData }: Route.ComponentProps) {
           <p>
             <Link to={page}>Back to the conversation</Link>
           </p>
-        </div>
+        </Message>
       )}
-      {answer?.error && view.showRefusal && (
-        <p className="error" role="alert">
-          {answer.error}
-        </p>
-      )}
-      {failure !== null && (
-        <p className="error" role="alert">
-          {failure}
-        </p>
-      )}
+      {answer?.error && view.showRefusal && <Message tone="error">{answer.error}</Message>}
+      {failure !== null && <Message tone="error">{failure}</Message>}
       {failure !== null && !view.editors && (
         <p>
           <button
@@ -366,8 +359,8 @@ export default function PullConflicts({ loaderData }: Route.ComponentProps) {
         </p>
       )}
       {(view.moved || (failure !== null && view.editors)) && (
-        <div className="panel" role="status">
-          <p className="error">
+        <Message tone="warning">
+          <p>
             {view.moved
               ? "The branches have moved since these conflicts were read: what you edit here is of the older conflicts, and will not be merged."
               : "The conflicts could not be read again: your edits are kept here, but cannot be sent until they are."}
@@ -375,7 +368,7 @@ export default function PullConflicts({ loaderData }: Route.ComponentProps) {
           <button type="button" onClick={readAgain} disabled={revalidator.state !== "idle"}>
             Read the conflicts again
           </button>
-        </div>
+        </Message>
       )}
       {drafts.length > 0 && (
         <details className="panel">
@@ -397,22 +390,21 @@ export default function PullConflicts({ loaderData }: Route.ComponentProps) {
         failure === null &&
         editing === null &&
         !view.moved && (
-          <p className="ok-text">
+          <Message tone="success" announce={false}>
             No conflicts: the head merges cleanly with the base branch.{" "}
             <Link to={page}>Back to the conversation</Link>
-          </p>
+          </Message>
         )
       ) : (
         <>
-          <p>
+          <p className="pull-tab-lead">
             Merging <code>{editing.labels.base}</code> ({editing.conflicts.base_sha.slice(0, 7)})
             into <code>{editing.labels.head}</code> ({editing.conflicts.head_sha.slice(0, 7)})
             conflicts in {files.length} file
             {files.length === 1 ? "" : "s"}.
           </p>
           {stuck.length > 0 && (
-            <section className="panel" aria-labelledby="stuck">
-              <h2 id="stuck">Conflicts to resolve on your machine</h2>
+            <ActionPanel titleId="stuck" title="Conflicts to resolve on your machine">
               <p>
                 These cannot be edited here. Merge the base branch into the head with git, resolve
                 them and push:
@@ -428,15 +420,15 @@ export default function PullConflicts({ loaderData }: Route.ComponentProps) {
               {pull.head_repo_id !== null && (
                 <p className="muted">The head branch is in a fork: push the merge there.</p>
               )}
-            </section>
+            </ActionPanel>
           )}
           {editable.length > 0 && viewer === null && (
             <>
-              <p className="muted" role="status">
+              <Message tone="warning">
                 {loaderData.viewerKnown
                   ? "Sign in to resolve the conflicts here."
                   : "Your session could not be checked just now: reload the page to resolve the conflicts here."}
-              </p>
+              </Message>
               {/* What conflicts, to read: the editors come once a viewer is known. */}
               {editable.map((f) => (
                 <section key={f.path} className="panel" aria-label={f.path}>
@@ -484,7 +476,7 @@ export default function PullConflicts({ loaderData }: Route.ComponentProps) {
                 size={60}
                 placeholder={`Merge branch '${editing.labels.base}' into ${editing.labels.head}`}
               />
-              <p className="row">
+              <p className="pull-tab-actions">
                 <button
                   type="submit"
                   className="primary"

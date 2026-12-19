@@ -57,11 +57,13 @@ async function open(
   url: string,
   blameAnswer: () => Response,
   file: () => Response = () => json(contents("one\ntwo\nthree\n")),
+  repo: () => Response = () => json({ owner: "ada", name: "demo", visibility: "private" }),
 ) {
   const { context, calls } = fakeApi((request) => {
     const path = new URL(request.url).pathname;
     if (path === "/api/repos/ada/demo/blame") return blameAnswer();
     if (path.startsWith("/api/repos/ada/demo/contents/")) return file();
+    if (path === "/api/repos/ada/demo") return repo();
     return json({ code: "not_found" }, 404);
   });
   const outcome = await Promise.resolve(
@@ -77,6 +79,11 @@ async function open(
   );
   return { ...outcome, calls };
 }
+
+const contentsAsked = (calls: Request[]) =>
+  new URL(
+    calls.find((c) => new URL(c.url).pathname.includes("/contents/"))?.url ?? "https://unasked",
+  ).searchParams;
 
 function unwrap(value: unknown): { data: unknown; status: number; headers: Headers } {
   if (value && typeof value === "object" && "init" in value && "data" in value) {
@@ -95,8 +102,13 @@ const pageHeaders = (loaderHeaders: Headers) =>
   // biome-ignore lint/suspicious/noExplicitAny: the generated argument's other fields go unread
   headers({ loaderHeaders } as any);
 
-async function page(url: string, blameAnswer: () => Response, file?: () => Response) {
-  const { value, thrown, calls } = await open(url, blameAnswer, file);
+async function page(
+  url: string,
+  blameAnswer: () => Response,
+  file?: () => Response,
+  repo?: () => Response,
+) {
+  const { value, thrown, calls } = await open(url, blameAnswer, file, repo);
   if (thrown) throw thrown;
   const { data, status, headers } = unwrap(value);
   return { html: renderPage(Blame, url.split("#")[0] as string, data), status, headers, calls };
@@ -120,7 +132,41 @@ describe("asking", () => {
       line_start: "501",
       line_end: "4499",
     });
-    expect(new URL((calls[1] as Request).url).searchParams.get("ref")).toBe(COMMIT);
+    expect(contentsAsked(calls).get("ref")).toBe(COMMIT);
+  });
+
+  describe("with one read left on the credential", () => {
+    const spending = () => {
+      const left = { read: 1, expensive: 1 };
+      return (kind: keyof typeof left, reply: () => Response) => () =>
+        left[kind]-- > 0 ? reply() : json({ code: "rate_limited" }, 429);
+    };
+    const heading = () => json({ owner: "ada", name: "demo", visibility: "private" });
+
+    it("spends it on the file, and names the repository as the URL does", async () => {
+      const spend = spending();
+      const { html, status } = await page(
+        URL_,
+        spend("expensive", () => json(answer())),
+        spend("read", () => json(contents("one\ntwo\nthree\n"))),
+        spend("read", heading),
+      );
+      expect(status).toBe(200);
+      expect(html).toContain("three");
+      expect(html).not.toContain("repo-visibility");
+    });
+
+    it("spends it on the second look at a path blame did not find", async () => {
+      const spend = spending();
+      const { html, status } = await page(
+        URL_,
+        spend("expensive", () => json({ code: "path_not_found" }, 404)),
+        spend("read", () => json({ type: "submodule", path: "src/a.ts", name: "a.ts", sha: A })),
+        spend("read", heading),
+      );
+      expect(status).toBe(200);
+      expect(html).toContain(`A submodule at commit ${A}.`);
+    });
   });
 
   it("asks within the API's safe numbers whatever the URL says", async () => {
@@ -293,6 +339,35 @@ describe("pages of a large file", () => {
   });
 });
 
+describe("the file's header", () => {
+  it("names a file called only by whitespace escaped, as its path does", async () => {
+    const { value } = await open(
+      "/ada/demo/blame/main/src/%20",
+      () => json(answer({ path: "src/ " })),
+      () => json(contents("one\ntwo\nthree\n", { path: "src/ ", name: " " })),
+    );
+    const html = renderPage(Blame, "/ada/demo/blame/main/src/space", unwrap(value).data);
+    expect(html).toContain('<li aria-current="page">%20</li>');
+    expect(html).toContain('<span class="file-bar-name">%20</span>');
+  });
+
+  it("names a renamed repository by its current name, in its header and its path", async () => {
+    const { html } = await page(
+      URL_,
+      () => json(answer()),
+      undefined,
+      () => json({ owner: "ada", name: "after", visibility: "public" }),
+    );
+    const trail = /<nav aria-label="Path"[\s\S]*?<\/nav>/.exec(html)?.[0] ?? "";
+    expect(html).toMatch(/<h1>[\s\S]*<a class="repo-name"[^>]* href="\/ada\/after"[^>]*>after</);
+    expect([...trail.matchAll(/href="([^"]*)"[^>]*>([^<]*)/g)].map((m) => [m[1], m[2]])).toEqual([
+      ["/ada/after", "after"],
+      ["/ada/after/tree/main", ""],
+      ["/ada/after/tree/main/src", "src"],
+    ]);
+  });
+});
+
 describe("states", () => {
   const refusal =
     (status: number, code: string, extra: Record<string, unknown> = {}) =>
@@ -342,6 +417,21 @@ describe("states", () => {
     expect(html).not.toContain("API words");
   });
 
+  it.each([
+    [503, "blame_busy"],
+    [429, "rate_limited"],
+    [422, "file_too_large"],
+    [409, "repo_empty"],
+  ])(
+    "asks nothing more after a %i %s, naming the repository as the URL does",
+    async (code, name) => {
+      const { html, status, calls } = await page(URL_, refusal(code, name));
+      expect(status).toBe(code);
+      expect(calls.map((c) => new URL(c.url).pathname)).toEqual(["/api/repos/ada/demo/blame"]);
+      expect(html).not.toContain("repo-visibility");
+    },
+  );
+
   it("leads a missing file back to its history", async () => {
     const { html, status, calls } = await page(URL_, refusal(404, "path_not_found"), () =>
       json({ code: "path_not_found" }, 404),
@@ -349,7 +439,7 @@ describe("states", () => {
     expect(status).toBe(404);
     expect(html).toContain("doesn&#x27;t exist at");
     expect(html).toContain('href="/ada/demo/commits/main/src/a.ts"');
-    expect(new URL((calls[1] as Request).url).searchParams.get("ref")).toBe("main");
+    expect(contentsAsked(calls).get("ref")).toBe("main");
   });
 
   it.each([

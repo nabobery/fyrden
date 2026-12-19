@@ -1,0 +1,22 @@
+@layer components {
+  .check-row {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem 0.625rem;
+    max-width: 100%;
+  }
+  .check-name {
+    min-width: 0;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+  .checks-counts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 0.75rem;
+  }
+  .checks-summary .ruled-list {
+    margin-top: 0.75rem;
+  }
+}

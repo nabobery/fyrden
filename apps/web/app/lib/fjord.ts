@@ -268,4 +268,8 @@ export const FJORD_RENDERER_CSS = `
   color: var(--muted);
   opacity: 1;
 }
+[data-code]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
 `;

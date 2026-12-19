@@ -50,6 +50,28 @@ async function page(url: string, contents: unknown): Promise<string> {
 const rawButton = /<a class="button" href="([^"]*\/raw\/[^"]*)"/;
 const TOO_LARGE = { ...file(""), encoding: "none", content: "" };
 
+describe("the file's header", () => {
+  it("names the file with its lines and size, under the repository's header and its path", async () => {
+    const html = (
+      await page("/ada/demo/blob/main/src/a.ts", file("one\ntwo\n", "src/a.ts"))
+    ).replaceAll("<!-- -->", "");
+    expect(html).toContain('<nav aria-label="Repository" class="tab-strip">');
+    expect(html).toContain('<nav aria-label="Path" class="code-path">');
+    expect(html).toContain('<li aria-current="page">a.ts</li>');
+    expect(html).toMatch(
+      /<h2 class="file-bar-title"><span class="file-bar-name">a\.ts<\/span><span class="file-bar-facts">2 lines · 8 bytes<\/span><\/h2>/,
+    );
+  });
+  it("names a file called only by whitespace escaped, as its path does", async () => {
+    const { value } = (await open("/ada/demo/blob/main/src/%20", file("a\n", "src/ "))) as {
+      value: unknown;
+    };
+    const html = renderPage(Blob, "/ada/demo/blob/main/src/space", value);
+    expect(html).toContain('<li aria-current="page">%20</li>');
+    expect(html).toContain('<span class="file-bar-name">%20</span>');
+  });
+});
+
 describe("each kind of file", () => {
   it.each([
     ["empty", file(""), "This file is empty."],

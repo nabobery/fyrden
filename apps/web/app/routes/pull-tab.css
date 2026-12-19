@@ -1,0 +1,35 @@
+@layer routes {
+  .pull-tab-lead {
+    margin: 0 0 1rem;
+    overflow-wrap: anywhere;
+  }
+  .pull-tab-section {
+    margin: 1.5rem 0;
+  }
+  .pull-tab-section > h2 {
+    margin: 0 0 0.625rem;
+    font-size: 1rem;
+  }
+  .pull-tab-section > .pager {
+    margin-top: 0.75rem;
+  }
+  .pull-tab-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 0.75rem;
+    margin: 0.75rem 0 0;
+  }
+  .pull-tab .ruled-row-meta {
+    flex-shrink: 1;
+    min-width: 0;
+  }
+  .pull-tab .ruled-row-meta button {
+    overflow-wrap: anywhere;
+  }
+  @media (max-width: 29.99rem) {
+    .pull-tab .ruled-row {
+      flex-wrap: wrap;
+    }
+  }
+}

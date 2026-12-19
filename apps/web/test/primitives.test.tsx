@@ -1,17 +1,22 @@
 import { renderToString } from "react-dom/server";
 import { createRoutesStub } from "react-router";
 import { describe, expect, it } from "vitest";
+import { CodePath, LINKED_FOLDERS } from "../app/components/code-path.js";
 import { FilterTabs } from "../app/components/filter-tabs.js";
 import { Identity, initialsOf, Principal } from "../app/components/identity.js";
 import { Listing } from "../app/components/listing.js";
 import { MergeOutcome } from "../app/components/merge-box.js";
 import { Message } from "../app/components/message.js";
+import { CheckState } from "../app/components/pull-checks.js";
 import { PullStatusBadge } from "../app/components/pull-header.js";
 import { Verdict } from "../app/components/pull-timeline.js";
 import { RepoHeader } from "../app/components/repo-header.js";
 import { StatusBadge } from "../app/components/status-badge.js";
+import { countOf } from "../app/lib/counts.js";
 import { issueStatus } from "../app/lib/issues.js";
+import { readRepoHeading } from "../app/lib/repo-heading.server.js";
 import type { Entry, Repo } from "../app/lib/types.js";
+import { fakeApi, json, ORIGIN } from "./helpers/context.js";
 
 const withRouter = (element: React.ReactElement): string => {
   const Stub = createRoutesStub([{ path: "/", Component: () => element }]);
@@ -295,5 +300,121 @@ describe("RepoHeader", () => {
     );
     expect(tabs).toMatch(/<a aria-current="page" href="\/ada\/demo\/pulls"[^>]*>Pull requests/);
     expect(tabs.match(/aria-current/g)).toHaveLength(1);
+  });
+});
+
+describe("RepoHeader without a visibility", () => {
+  it("names the repository and claims no visibility it could not read", () => {
+    const html = withRouter(
+      <RepoHeader repo={{ owner: "ada", name: "demo", visibility: null }} active="code" />,
+    );
+    expect(textOutsideHiddenWithLabels(/<h1>([\s\S]*?)<\/h1>/.exec(html)?.[1] ?? "")).toBe(
+      "ada / demo",
+    );
+    expect(html).not.toContain("repo-visibility");
+  });
+});
+
+describe("readRepoHeading", () => {
+  const read = (answer: () => Response) =>
+    readRepoHeading(
+      fakeApi(answer).context,
+      new Request(`${ORIGIN}/ada/demo/tree/main`),
+      "ada",
+      "demo",
+    );
+
+  it("takes the repository's own names and visibility", async () => {
+    expect(await read(() => json({ owner: "Ada", name: "Demo", visibility: "internal" }))).toEqual({
+      owner: "Ada",
+      name: "Demo",
+      visibility: "internal",
+    });
+  });
+
+  it.each([
+    ["a refusal", () => json({ code: "not_found" }, 404)],
+    ["an answer that is not a repository", () => json({ type: "file", path: "a" })],
+    ["an unreadable answer", () => new Response("{", { status: 200 })],
+  ])(
+    "names the repository as the URL does after %s, and never fails the page",
+    async (_, answer) => {
+      expect(await read(answer)).toEqual({ owner: "ada", name: "demo", visibility: null });
+    },
+  );
+});
+
+describe("CodePath", () => {
+  const draw = (path: string, gitRef = "topic/next") =>
+    withRouter(<CodePath repo={{ owner: "ada", name: "demo" }} gitRef={gitRef} path={path} />);
+  const links = (html: string) => [...html.matchAll(/<a href="([^"]*)"[^>]*>/g)].map((m) => m[1]);
+
+  it("links the repository, the ref and each folder, the last part being the page itself", () => {
+    const html = draw("src/a b/x%y.ts");
+    expect(html).toMatch(/^<nav aria-label="Path" class="code-path"><ol role="list">/);
+    expect(links(html)).toEqual([
+      "/ada/demo",
+      "/ada/demo/tree/topic%2Fnext",
+      "/ada/demo/tree/topic%2Fnext/src",
+      "/ada/demo/tree/topic%2Fnext/src/a%20b",
+    ]);
+    expect(html).toContain('<li aria-current="page">x%y.ts</li>');
+    expect(textOutsideHiddenWithLabels(html)).toBe("Path demo topic/next src a b x%y.ts");
+  });
+
+  it("shows a folder or file named only by whitespace escaped, so its link has a name", () => {
+    const html = draw("src/ /\t");
+    expect(links(html)).toEqual([
+      "/ada/demo",
+      "/ada/demo/tree/topic%2Fnext",
+      "/ada/demo/tree/topic%2Fnext/src",
+      "/ada/demo/tree/topic%2Fnext/src/%20",
+    ]);
+    expect(html).toContain(
+      '<a href="/ada/demo/tree/topic%2Fnext/src/%20" data-discover="true">%20</a>',
+    );
+    expect(html).toContain('<li aria-current="page">%09</li>');
+  });
+
+  it("links only the nearest folders of a deep path, naming the rest once as text", () => {
+    const parts = Array.from({ length: 2048 }, (_, at) => String.fromCharCode(97 + (at % 26)));
+    const html = draw(parts.join("/"));
+    const folders = links(html).slice(2);
+    expect(folders).toHaveLength(LINKED_FOLDERS);
+    expect(folders.at(-1)).toBe(`/ada/demo/tree/topic%2Fnext/${parts.slice(0, -1).join("/")}`);
+    expect(textOutsideHiddenWithLabels(html)).toBe(
+      `Path demo topic/next ${parts.slice(0, -1 - LINKED_FOLDERS).join("/")} ${parts.slice(-1 - LINKED_FOLDERS).join(" ")}`,
+    );
+    expect(html.length).toBeLessThan(60 * 1024);
+  });
+
+  it("names the ref as the page at a ref's top folder", () => {
+    const html = draw("", "main");
+    expect(links(html)).toEqual(["/ada/demo"]);
+    expect(html).toContain('<code aria-current="page">main</code>');
+  });
+});
+
+describe("CheckState", () => {
+  it.each([
+    ["completed", "success", "passed", "Succeeded"],
+    ["completed", "failure", "failed", "Failed"],
+    ["completed", "cancelled", "inactive", "Cancelled"],
+    ["in_progress", null, "running", "In progress"],
+    ["queued", null, "inactive", "Queued"],
+  ] as const)("shows %s/%s as a %s badge saying %s", (status, conclusion, tone, word) => {
+    expect(renderToString(<CheckState status={status} conclusion={conclusion} />)).toBe(
+      `<span class="status-badge" data-tone="${tone}">${word}</span>`,
+    );
+  });
+});
+
+describe("countOf", () => {
+  it.each([
+    [0, "0 files"],
+    [1, "1 file"],
+    [1204, "1,204 files"],
+  ])("says %i as %s", (count, words) => {
+    expect(countOf(count, "file", "files")).toBe(words);
   });
 });

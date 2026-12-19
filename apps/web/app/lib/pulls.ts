@@ -44,7 +44,8 @@ export function pullNumber(param: string | undefined): number {
 
 /** A moment (Unix milliseconds) as the pages show it: UTC, to the minute. */
 export function when(ms: number): string {
-  return `${new Date(ms).toISOString().slice(0, 16).replace("T", " ")} UTC`;
+  const [day, time] = new Date(ms).toISOString().split("T");
+  return `${day} ${time?.slice(0, 5)} UTC`;
 }
 
 /** Who a principal is to the viewer: "you", or its id (the API names principals by id only). */

@@ -10,7 +10,12 @@ import {
   statusTarget,
 } from "../lib/checks.js";
 import type { RequiredChecks } from "../lib/merge.js";
-import { RunState } from "./run-ui.js";
+import { runWords } from "../lib/runs.js";
+import { ActionPanel } from "./action-panel.js";
+import { Message } from "./message.js";
+import { RuledList, RuledRow } from "./ruled-list.js";
+import { StatusBadge, type StatusTone } from "./status-badge.js";
+import "./pull-checks.css";
 
 export type Read<T> =
   { readonly state: "read"; readonly body: T } | { readonly state: "unavailable" };
@@ -23,6 +28,18 @@ const STATUS_WORDS: Record<string, { status: string; conclusion: string | null }
   error: { status: "completed", conclusion: "failure" },
   pending: { status: "in_progress", conclusion: null },
 };
+
+const TONE_OF_RUN = {
+  ok: "passed",
+  bad: "failed",
+  busy: "running",
+  idle: "inactive",
+} as const satisfies Record<ReturnType<typeof runWords>["tone"], StatusTone>;
+
+export function CheckState({ status, conclusion }: { status: string; conclusion: string | null }) {
+  const state = runWords(status, conclusion);
+  return <StatusBadge tone={TONE_OF_RUN[state.tone]}>{state.words}</StatusBadge>;
+}
 
 function RequiredBadge() {
   return <span className="badge">Required</span>;
@@ -41,14 +58,21 @@ export function CheckRow({
 }) {
   const target = checkTarget(owner, repo, check);
   return (
-    <li className="row">
-      <RunState status={check.status} conclusion={check.conclusion} />
-      {target ? <Link to={target}>{check.name}</Link> : <span>{check.name}</span>}
-      {required && isRequired(check.name, CI_SOURCE, required) && <RequiredBadge />}
-      {check.run !== null && check.run.run_attempt > 1 && (
-        <span className="muted">attempt {check.run.run_attempt}</span>
-      )}
-    </li>
+    <RuledRow icon={<CheckState status={check.status} conclusion={check.conclusion} />}>
+      <span className="check-row">
+        {target ? (
+          <Link className="check-name" to={target}>
+            {check.name}
+          </Link>
+        ) : (
+          <span className="check-name">{check.name}</span>
+        )}
+        {required && isRequired(check.name, CI_SOURCE, required) && <RequiredBadge />}
+        {check.run !== null && check.run.run_attempt > 1 && (
+          <span className="muted">attempt {check.run.run_attempt}</span>
+        )}
+      </span>
+    </RuledRow>
   );
 }
 
@@ -56,18 +80,19 @@ export function StatusRow({ status, required }: { status: StatusItem; required: 
   const words = STATUS_WORDS[status.state] ?? { status: "completed", conclusion: null };
   const target = statusTarget(status.target_url);
   return (
-    <li className="row">
-      <RunState status={words.status} conclusion={words.conclusion} />
-      {target ? (
-        <a href={target} rel="noreferrer nofollow">
-          {status.context}
-        </a>
-      ) : (
-        <span>{status.context}</span>
-      )}
-      {required && isRequired(status.context, status.creator.id, required) && <RequiredBadge />}
-      {status.description && <span className="muted">{status.description}</span>}
-    </li>
+    <RuledRow icon={<CheckState status={words.status} conclusion={words.conclusion} />}>
+      <span className="check-row">
+        {target ? (
+          <a className="check-name" href={target} rel="noreferrer nofollow">
+            {status.context}
+          </a>
+        ) : (
+          <span className="check-name">{status.context}</span>
+        )}
+        {required && isRequired(status.context, status.creator.id, required) && <RequiredBadge />}
+      </span>
+      {status.description && <span className="ruled-row-detail">{status.description}</span>}
+    </RuledRow>
   );
 }
 
@@ -100,26 +125,29 @@ export function ChecksSummary({
   const statusesNotPassed = posted.filter((s) => s.state !== "success");
   const listedStatuses = statusesNotPassed.slice(0, Math.max(0, SUMMARY_LISTED - notPassed.length));
   return (
-    <section className="panel" aria-labelledby="checks-title">
-      <h3 id="checks-title">Checks</h3>
-      <p>
-        {counts.failing} failing, {counts.running} running, {counts.passed} passed
-        {partial && " (of the first 100 of each)"}. <Link to={tab}>View all checks</Link>
+    <ActionPanel titleId="checks-title" title="Checks" className="checks-summary">
+      <p className="checks-counts">
+        <span>
+          {counts.failing} failing, {counts.running} running, {counts.passed} passed
+          {partial && " (of the first 100 of each)"}.
+        </span>{" "}
+        <Link to={tab}>View all checks</Link>
       </p>
       {(checks.state === "unavailable" || statuses.state === "unavailable") && (
-        <p className="muted">Some checks could not be read; reload to try again.</p>
+        <Message tone="warning" announce={false}>
+          Some checks could not be read; reload to try again.
+        </Message>
       )}
       {notPassed.length + statusesNotPassed.length > 0 && (
-        // biome-ignore lint/a11y/noRedundantRoles: Safari drops a markerless list's semantics (verified: https://developer.mozilla.org/en-US/docs/Web/CSS/list-style#accessibility).
-        <ul role="list" className="run-jobs">
+        <RuledList label="Checks that have not passed">
           {notPassed.slice(0, SUMMARY_LISTED).map((c) => (
             <CheckRow key={c.name} check={c} owner={owner} repo={repo} required={required} />
           ))}
           {listedStatuses.map((s) => (
             <StatusRow key={s.id} status={s} required={required} />
           ))}
-        </ul>
+        </RuledList>
       )}
-    </section>
+    </ActionPanel>
   );
 }
