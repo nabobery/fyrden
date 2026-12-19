@@ -24,6 +24,7 @@ export async function loadPull(
   number: number;
   pull: PullRequest;
   viewer: string | null;
+  viewerHandle: string | null;
   /** Whether the session could be checked: when not, `viewer` is null but nothing is known. */
   viewerKnown: boolean;
 }> {
@@ -36,6 +37,7 @@ export async function loadPull(
     number,
     pull,
     viewer: session.state === "signed-in" ? session.user.id : null,
+    viewerHandle: session.state === "signed-in" ? session.user.handle : null,
     viewerKnown: session.state !== "unknown",
   };
 }

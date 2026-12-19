@@ -1,10 +1,13 @@
 import { renderToString } from "react-dom/server";
 import { createRoutesStub } from "react-router";
 import { describe, expect, it } from "vitest";
-import { Identity, initialsOf } from "../app/components/identity.js";
+import { FilterTabs } from "../app/components/filter-tabs.js";
+import { Identity, initialsOf, Principal } from "../app/components/identity.js";
 import { Listing } from "../app/components/listing.js";
+import { MergeOutcome } from "../app/components/merge-box.js";
 import { Message } from "../app/components/message.js";
 import { PullStatusBadge } from "../app/components/pull-header.js";
+import { Verdict } from "../app/components/pull-timeline.js";
 import { RepoHeader } from "../app/components/repo-header.js";
 import { StatusBadge } from "../app/components/status-badge.js";
 import { issueStatus } from "../app/lib/issues.js";
@@ -137,6 +140,97 @@ describe("Message", () => {
     expect(html).toBe(
       `<div class="message" data-tone="${tone}" role="${role}">Grant revoked.</div>`,
     );
+  });
+
+  it.each(["success", "warning", "error"] as const)(
+    "a standing %s state is not a live region",
+    (tone) => {
+      expect(
+        renderToString(
+          <Message tone={tone} announce={false}>
+            Clean.
+          </Message>,
+        ),
+      ).toBe(`<div class="message" data-tone="${tone}">Clean.</div>`);
+    },
+  );
+});
+
+describe("Principal", () => {
+  it("shows the viewer by handle, as a person, and says it is them", () => {
+    const html = renderToString(<Principal id="usr_ada" viewer="usr_ada" viewerHandle="ada" />);
+    expect(html).toContain('data-kind="human"');
+    expect(textOutsideHiddenWithLabels(html)).toBe("ada (you)");
+  });
+
+  it("says you when the viewer's handle is not known", () => {
+    expect(
+      textOutsideHiddenWithLabels(renderToString(<Principal id="usr_a" viewer="usr_a" />)),
+    ).toBe("you");
+  });
+
+  it("shows anyone else by id only, never an avatar made from the id", () => {
+    const html = renderToString(<Principal id="usr_01ABC" viewer="usr_ada" viewerHandle="ada" />);
+    expect(html).not.toContain("identity-mark");
+    expect(html).toContain('<code class="principal-id" title="usr_01ABC">usr_01ABC</code>');
+    expect(textOutsideHiddenWithLabels(html)).toBe("usr_01ABC");
+  });
+
+  it("names an agent as one in words", () => {
+    const html = renderToString(<Principal id="agt_01XYZ" viewer={null} agent />);
+    expect(textOutsideHiddenWithLabels(html)).toBe("agt_01XYZ agent");
+  });
+});
+
+describe("Verdict", () => {
+  it.each([
+    ["APPROVED", "approved", "Approved"],
+    ["CHANGES_REQUESTED", "changes_requested", "Changes requested"],
+    ["COMMENTED", "commented", "Commented"],
+    ["DISMISSED", "dismissed", "Dismissed"],
+  ] as const)("shows %s as the words %s, its shape keyed by it", (state, key, words) => {
+    expect(renderToString(<Verdict state={state} />)).toBe(
+      `<span class="verdict" data-verdict="${key}">${words}</span>`,
+    );
+  });
+
+  it("is not a status badge, so a page keeps one state badge", () => {
+    expect(renderToString(<Verdict state="APPROVED" />)).not.toContain("status-badge");
+  });
+});
+
+describe("MergeOutcome", () => {
+  const base = { ref: "main", sha: "a".repeat(40) } as never;
+  it("says where a merged pull request went, without a live region", () => {
+    const html = renderToString(
+      <MergeOutcome pull={{ merged: true, merge_commit_sha: "c".repeat(40), base }} />,
+    );
+    expect(textOutsideHiddenWithLabels(html)).toBe("Merge Merged into main as ccccccc .");
+    expect(html).not.toContain("role=");
+  });
+
+  it("says a closed one was not merged", () => {
+    const html = renderToString(
+      <MergeOutcome pull={{ merged: false, merge_commit_sha: null, base }} />,
+    );
+    expect(textOutsideHiddenWithLabels(html)).toBe("Merge Closed without merging.");
+  });
+});
+
+describe("FilterTabs", () => {
+  it("marks the current filter for assistive technology, the others plain links", () => {
+    const html = withRouter(
+      <FilterTabs
+        label="Filter issues by state"
+        tabs={[
+          { to: "/a/b/issues", name: "Open", current: true },
+          { to: "/a/b/issues?state=closed", name: "Closed", current: false },
+        ]}
+      />,
+    );
+    expect(html).toContain('<nav aria-label="Filter issues by state" class="filter-tabs">');
+    expect(html).toMatch(/<a aria-current="page" href="\/a\/b\/issues"[^>]*>Open<\/a>/);
+    expect(html).toMatch(/<a href="\/a\/b\/issues\?state=closed"[^>]*>Closed<\/a>/);
   });
 });
 

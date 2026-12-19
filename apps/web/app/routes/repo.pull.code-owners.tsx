@@ -63,6 +63,7 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
       view?.next_cursor ?? null,
     ),
     viewer: user?.id ?? null,
+    viewerHandle: user?.handle ?? null,
   };
 }
 
@@ -92,7 +93,7 @@ const TOO_LARGE: Record<NonNullable<CodeOwners["reason"]>, string> = {
  * merge that needs their review is refused by the API, with why.
  */
 export default function CodeOwnersPage({ loaderData }: Route.ComponentProps) {
-  const { at, pull, view, refused, restarted, pages, viewer } = loaderData;
+  const { at, pull, view, refused, restarted, pages, viewer, viewerHandle } = loaderData;
   const base = `/${encodeURIComponent(at.owner)}/${encodeURIComponent(at.repo)}`;
   return (
     <main>
@@ -101,6 +102,7 @@ export default function CodeOwnersPage({ loaderData }: Route.ComponentProps) {
         repo={at.repo}
         pull={pull}
         viewer={viewer}
+        viewerHandle={viewerHandle}
         active="code-owners"
       />
       <section className="panel" aria-labelledby="code-owners">

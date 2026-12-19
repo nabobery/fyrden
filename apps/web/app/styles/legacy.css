@@ -172,9 +172,6 @@ button:disabled {
 .inline-form {
   display: inline;
 }
-.panel.linked {
-  border-color: var(--accent);
-}
 .file-view {
   position: relative;
   border: 1px solid var(--border);
@@ -414,8 +411,7 @@ nav [aria-current="page"] {
   text-decoration: none;
   color: var(--fg);
 }
-.pull-list,
-.timeline {
+.pull-list {
   list-style: none;
   padding: 0;
 }
@@ -452,15 +448,6 @@ code.branch {
 .badge.check-expected {
   color: var(--muted);
   border-color: var(--muted);
-}
-.review-approved {
-  border-color: var(--ok);
-}
-.review-changes_requested {
-  border-color: var(--danger);
-}
-.timeline-event {
-  padding: 0.25rem 1rem;
 }
 :focus-visible {
   outline: 2px solid var(--accent);
