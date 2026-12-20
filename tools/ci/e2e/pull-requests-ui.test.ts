@@ -1363,24 +1363,27 @@ self.postMessage = (m, t) => fyrdenPost(m && m.requestType === "diff" ? { type: 
         await see(rules).toBeFocused();
         expect(await widest(), `code owners at ${width}px`).toBe(width);
       }
+      const short = "em";
       const longest = `r${"x".repeat(37)}z`;
-      await stack.rest("POST", "/admin/users", { handle: longest });
-      await stack.rest("PUT", `/repos/${handle}/${name}/collaborators/${longest}`, {
-        permission: "pull",
-      });
+      for (const reviewer of [short, longest]) {
+        await stack.rest("POST", "/admin/users", { handle: reviewer });
+        await stack.rest("PUT", `/repos/${handle}/${name}/collaborators/${reviewer}`, {
+          permission: "pull",
+        });
+      }
       await page.setViewportSize({ width: 320, height: 900 });
       await visit(page, `${pull}/conflicts`);
       await see(page.getByText(/^No conflicts: the head merges cleanly/)).toBeVisible();
       expect(await widest(), "conflicts at 320px").toBe(320);
       await visit(page, `${pull}/reviewers`);
-      await page.getByLabel(/^Users or agents/).fill(`@cy, @${longest}`);
+      await page.getByLabel(/^Users or agents/).fill(`@${short}, @${longest}`);
       await page.getByRole("button", { name: "Request", exact: true }).click();
       const requestedStatus = statusOf(page.getByRole("main"));
       await see(requestedStatus).toBeVisible();
       await see(requestedStatus).toHaveText("Review requested.");
       const requested = page.getByRole("list", { name: "Requested reviewers" });
       await see(requested.getByText("Awaiting review").first()).toBeVisible();
-      await see(page.getByRole("button", { name: "Withdraw cy's request" })).toBeVisible();
+      await see(page.getByRole("button", { name: `Withdraw ${short}'s request` })).toBeVisible();
       await see(page.getByRole("button", { name: `Withdraw ${longest}'s request` })).toBeVisible();
       expect(await widest(), "a requested reviewer at 320px").toBe(320);
       await accessible(page, "reviewers at 320 pixels");
