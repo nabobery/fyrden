@@ -1,8 +1,10 @@
 import { data, Link } from "react-router";
 import { InboxNav } from "../components/inbox-nav.js";
+import { RuledList, RuledRow } from "../components/ruled-list.js";
 import { apiCall, bodyOf } from "../lib/api.server.js";
 import { digestName, digestPath, digestTitle, windowLabel } from "../lib/digests.js";
 import type { Route } from "./+types/notifications.digest";
+import "./inbox.css";
 
 /*
  * One digest: the threads of a watched repository's issues or pull
@@ -68,9 +70,9 @@ export default function DigestPage({ loaderData }: Route.ComponentProps) {
   if (loaderData.gone)
     return (
       <main>
-        <h1>Digest</h1>
+        <h1 className="inbox-title">Digest</h1>
         <InboxNav current="digests" />
-        <p>
+        <p className="muted">
           This digest no longer shows: its threads are gone, you can no longer read them, or it is
           older than 16 days.
         </p>
@@ -79,25 +81,29 @@ export default function DigestPage({ loaderData }: Route.ComponentProps) {
   const { repo, subject, window, threads, complete } = loaderData;
   return (
     <main>
-      <h1>{digestTitle(subject, repo)}</h1>
+      <h1 className="inbox-title">{digestTitle(subject, repo)}</h1>
       <InboxNav current="digests" />
-      <p className="muted">{window}</p>
+      <p className="muted inbox-lead">{window}</p>
       {threads.length === 0 ? (
-        <p>Nothing here you can see now.</p>
+        <p className="muted">Nothing here you can see now.</p>
       ) : (
-        <ul className="pull-list" aria-label="Threads">
+        <RuledList label="Threads">
           {threads.map((t) => (
-            <li key={t.number}>
-              <p>
-                <Link to={t.page}>{t.title}</Link> <span className="muted">#{t.number}</span>
-              </p>
-              <p className="muted">
+            <RuledRow
+              key={t.number}
+              icon={<span className="inbox-kind" data-kind={subject} aria-hidden="true" />}
+            >
+              <Link className="ruled-row-title" to={t.page}>
+                {t.title}
+              </Link>{" "}
+              <span className="inbox-repo">#{t.number}</span>
+              <span className="ruled-row-detail">
                 {t.actors.join(", ")}
                 {t.more && " and others"}
-              </p>
-            </li>
+              </span>
+            </RuledRow>
           ))}
-        </ul>
+        </RuledList>
       )}
       {!complete && (
         <p className="muted" role="note">

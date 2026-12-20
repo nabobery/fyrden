@@ -159,7 +159,10 @@ describe("the run page's actions", () => {
     }
   });
 
-  it("says after that redirect that the request is still being handled", async () => {
+  it.each([
+    ["pending=1", "warning", "still being handled"],
+    ["rerun=1", "success", "Re-run started"],
+  ] as const)("after the redirect to ?%s, says so as a %s", async (query, tone, words) => {
     const { context } = fakeApi((request) => {
       const path = new URL(request.url).pathname;
       if (path === API) return json(run());
@@ -167,11 +170,15 @@ describe("the run page's actions", () => {
       return json({ id: "rep_1", owner: "acme", name: "web", permissions: { push: true } });
     });
     const data = await loader({
-      request: new Request(`${ORIGIN}${PAGE}?pending=1`),
+      request: new Request(`${ORIGIN}${PAGE}?${query}`),
       context,
       params: { owner: "acme", repo: "web", run_id: RUN_ID },
     } as never);
-    expect(data.notice).toContain("still being handled");
+    expect(data.notice?.tone).toBe(tone);
+    expect(data.notice?.words).toContain(words);
+    expect(draw({ notice: data.notice })).toMatch(
+      new RegExp(`<div class="message" data-tone="${tone}" role="status">[^<]*${words}`),
+    );
   });
 
   it("refuses a form it does not understand without calling the API", async () => {

@@ -259,6 +259,31 @@ describe("drawing a run", () => {
     expect(html).toMatch(/aria-label="Stage 3"/);
   });
 
+  it("gives each job group one id, which its matrix link names, though another key ends like it", () => {
+    const g = graph() as unknown as { jobs: Record<string, unknown>[] };
+    g.jobs[1] = { ...g.jobs[1], key: "card-build", name: "card-build" };
+    g.jobs[2] = { ...g.jobs[2], needs: ["card-build"] };
+    const html = draw({ graph: g });
+    const ids = [...html.matchAll(/ id="([^"]+)"/g)].map((m) => m[1]);
+    expect(ids.filter((id) => id === "job-card-build")).toHaveLength(1);
+    expect(ids.filter((id) => id === "job-build")).toHaveLength(1);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(html).toContain('href="#job-card-build"');
+    expect(html).toContain('<li class="ruled-row" id="job-card-build">');
+  });
+
+  it("keeps each stage of the graph a list, its markers removed", () => {
+    const html = draw();
+    for (const stage of [1, 2, 3])
+      expect(html).toMatch(new RegExp(`<ol role="list"[^>]*aria-label="Stage ${stage}"`));
+  });
+
+  it("colours a job's error as one, inside its detail line", () => {
+    expect(draw()).toContain(
+      '<span class="ruled-row-detail"><span class="error">exit 1</span></span>',
+    );
+  });
+
   it("names the API's jobs of the attempt when the graph cannot be drawn", () => {
     expect(draw({ graph: null, attempt: 1 })).toMatch(/\/jobs\?attempt=(<!-- -->)?1/);
   });
@@ -388,6 +413,22 @@ describe("reading a log as text", () => {
     expect(html).toMatch(/\[row omitted: (<!-- -->)?9(<!-- -->)? bytes\]/);
     expect(html).toContain("(continued)");
     expect(html).toContain(`href="/acme/web/actions/runs/${RUN_ID}/job/2/log?cursor=n2"`);
+  });
+
+  it("links the run at the job's own attempt, not the run's latest", async () => {
+    const { context } = api({
+      ...base,
+      [`GET ${API}/jobs/2`]: json(job({ run_attempt: 1 })),
+      [`GET ${API}/jobs/2/logs/rows`]: json({
+        rows: [],
+        state: "complete",
+        end: 0,
+        next_cursor: null,
+      }),
+    });
+    const html = renderPage(JobLog, "/x", await read(context));
+    expect(html).toContain(`href="/acme/web/actions/runs/${RUN_ID}?attempt=1"`);
+    expect(html).not.toContain(`href="/acme/web/actions/runs/${RUN_ID}"`);
   });
 
   it.each([

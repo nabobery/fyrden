@@ -172,37 +172,35 @@ export function runsApiQuery(filters: RunFilters, cursor: string | null): string
   return query.toString();
 }
 
-export type Tone = "ok" | "bad" | "busy" | "idle";
+export type Tone = "ok" | "bad" | "busy" | "idle" | "stopped" | "skipped";
 
 export interface StateWords {
   readonly words: string;
-  readonly mark: string;
   readonly tone: Tone;
 }
 
 const CONCLUDED: Record<string, StateWords> = {
-  success: { words: "Succeeded", mark: "✓", tone: "ok" },
-  failure: { words: "Failed", mark: "✗", tone: "bad" },
-  timed_out: { words: "Timed out", mark: "✗", tone: "bad" },
-  cancelled: { words: "Cancelled", mark: "⊘", tone: "idle" },
-  skipped: { words: "Skipped", mark: "–", tone: "idle" },
-  action_required: { words: "Waiting for approval", mark: "!", tone: "busy" },
-  neutral: { words: "Neutral", mark: "■", tone: "idle" },
-  error: { words: "Error", mark: "✗", tone: "bad" },
+  success: { words: "Succeeded", tone: "ok" },
+  failure: { words: "Failed", tone: "bad" },
+  timed_out: { words: "Timed out", tone: "bad" },
+  cancelled: { words: "Cancelled", tone: "stopped" },
+  skipped: { words: "Skipped", tone: "skipped" },
+  action_required: { words: "Waiting for approval", tone: "busy" },
+  neutral: { words: "Neutral", tone: "skipped" },
+  error: { words: "Error", tone: "bad" },
 };
 
 const UNDERWAY: Record<string, StateWords> = {
-  queued: { words: "Queued", mark: "○", tone: "idle" },
-  pending: { words: "Waiting", mark: "○", tone: "idle" },
-  in_progress: { words: "In progress", mark: "●", tone: "busy" },
+  queued: { words: "Queued", tone: "idle" },
+  pending: { words: "Waiting", tone: "idle" },
+  in_progress: { words: "In progress", tone: "busy" },
 };
 
 export function runWords(status: string, conclusion: string | null): StateWords {
-  if (status !== "completed") return UNDERWAY[status] ?? { words: status, mark: "○", tone: "idle" };
+  if (status !== "completed") return UNDERWAY[status] ?? { words: status, tone: "idle" };
   return (
     (conclusion !== null ? CONCLUDED[conclusion] : undefined) ?? {
       words: "Completed",
-      mark: "✓",
       tone: "idle",
     }
   );
