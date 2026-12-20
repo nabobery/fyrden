@@ -84,9 +84,13 @@ afterAll(async () => {
   await stack?.stop();
 });
 
+const commits = () => page.getByRole("list", { name: "Commits" });
+const filesOf = (subject: string) => new RegExp(`^${subject}, files at [0-9a-f]{7}$`);
+const commitLink = (subject: string) => commits().getByRole("link", { name: filesOf(subject) });
+
 /** Follows the pager to the older commit named `subject`: how many empty stretches it crossed. */
 async function pageTo(subject: string): Promise<number> {
-  const row = page.getByRole("cell", { name: subject });
+  const row = commitLink(subject);
   const pager = page.getByRole("link", { name: /^(Continue|Older commits)$/ });
   let emptyStretches = 0;
   for (let step = 0; step < 20; step++) {
@@ -110,8 +114,8 @@ describe("a file's history", () => {
     const history = `${stack.origin}${REPO}/commits/topic%2Fnext/notes.txt`;
     await see(page).toHaveURL(history);
     await see(page.getByText("Renames aren't followed")).toBeVisible();
-    await see(page.getByRole("cell", { name: "Second version of notes" })).toBeVisible();
-    await see(page.getByRole("cell", { name: "Filler 1" })).toHaveCount(0);
+    await see(commitLink("Second version of notes")).toBeVisible();
+    await see(commitLink("Filler 1")).toHaveCount(0);
     await accessible(page, "a file's history");
 
     const empty = await pageTo("First version of notes");
@@ -124,14 +128,13 @@ describe("a file's history", () => {
       timeout: FILE_VIEW_SETTLED_MS,
     });
     await page.goBack();
-    const sha = page.locator("tbody tr").first().getByRole("link").first();
-    await sha.click();
+    await commits().getByRole("listitem").first().getByRole("link").first().click();
     await see(page).toHaveURL(/\/tree\/[0-9a-f]{40}/);
   }, 180_000);
 
   it("stays on a tag", async () => {
     await visit(page, `${stack.origin}${REPO}/commits/v1/notes.txt`);
-    await see(page.getByRole("cell", { name: "Second version of notes" })).toBeVisible();
+    await see(commitLink("Second version of notes")).toBeVisible();
     await page
       .getByRole("link", { name: "Older commits" })
       .or(page.getByRole("link", { name: "Continue" }))
@@ -142,7 +145,7 @@ describe("a file's history", () => {
 
   it("shows a whole revision's history with no path", async () => {
     await visit(page, `${stack.origin}${REPO}/commits/topic%2Fnext`);
-    await see(page.getByRole("cell", { name: "Remove old" })).toBeVisible();
+    await see(commitLink("Remove old")).toBeVisible();
     await see(page.getByRole("link", { name: "View file" })).toHaveCount(0);
   });
 
@@ -155,16 +158,17 @@ describe("a file's history", () => {
 
   it("leads from a commit that deleted a file to that file's history", async () => {
     await visit(page, `${stack.origin}${REPO}/commits/main/old.txt`);
-    await see(page.getByRole("cell", { name: "Remove old" })).toBeVisible();
-    await page
-      .getByRole("row", { name: /Remove old/ })
+    await see(commitLink("Remove old")).toBeVisible();
+    await commits()
+      .getByRole("listitem")
+      .filter({ has: page.getByRole("link", { name: filesOf("Remove old") }) })
       .getByRole("link", { name: "View file" })
       .click();
     await see(page.getByText(/This file doesn't exist at/)).toBeVisible();
     await accessible(page, "a deleted file");
     await page.getByRole("link", { name: "See this path's history" }).click();
     await see(page).toHaveURL(/\/commits\/[0-9a-f]{40}\/old\.txt$/);
-    await see(page.getByRole("cell", { name: "Remove old" })).toBeVisible();
+    await see(commitLink("Remove old")).toBeVisible();
     expect(stack.refused).toEqual([]);
   });
 });

@@ -1,4 +1,7 @@
-import { Form, Link, redirect, useActionData } from "react-router";
+import { Form, redirect, useActionData } from "react-router";
+import { CodePath } from "../components/code-path.js";
+import { Message } from "../components/message.js";
+import { RepoHeader } from "../components/repo-header.js";
 import {
   apiCall,
   apiGet,
@@ -7,6 +10,7 @@ import {
   signedInUser,
   signInUrl,
 } from "../lib/api.server.js";
+import { readRepoHeading } from "../lib/repo-heading.server.js";
 import { refAndPath } from "../lib/target.js";
 import {
   type Contents,
@@ -16,6 +20,7 @@ import {
   withoutTrailingSlashes,
 } from "../lib/types.js";
 import type { Route } from "./+types/repo.edit";
+import "./code.css";
 
 export function meta({ params, loaderData }: Route.MetaArgs): Route.MetaDescriptors {
   return [{ title: `Edit ${loaderData?.path} · ${params.owner}/${params.repo} · Fyrden` }];
@@ -38,8 +43,7 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
   const adding = new URL(request.url).searchParams.get("new") === "1";
   if (adding)
     return {
-      owner: params.owner,
-      repo: params.repo,
+      heading: await readRepoHeading(context, request, params.owner, params.repo),
       ref,
       path,
       adding,
@@ -58,8 +62,7 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
   if (contents.type !== "file" || text === undefined)
     throw new Response("Only text files are edited here.", { status: 422 });
   return {
-    owner: params.owner,
-    repo: params.repo,
+    heading: await readRepoHeading(context, request, params.owner, params.repo),
     ref,
     path,
     adding,
@@ -113,17 +116,15 @@ export async function action({ request, context, params }: Route.ActionArgs) {
 
 export default function Edit({ loaderData }: Route.ComponentProps) {
   const failed = useActionData<typeof action>();
-  const { owner, repo, ref, path, adding, text, sha } = loaderData;
+  const { heading, ref, path, adding, text, sha } = loaderData;
   return (
     <main>
-      <h1>
-        <Link to={`/${owner}/${repo}`}>
-          {owner}/{repo}
-        </Link>{" "}
-        <span className="muted">
-          {adding ? "new file in" : "editing"} {path || "/"} on {ref}
-        </span>
-      </h1>
+      <RepoHeader repo={heading} active="code" />
+      <div className="code-toolbar">
+        <CodePath repo={heading} gitRef={ref} path={path} />
+      </div>
+      <h2 className="code-page-title">{adding ? "Add a file" : "Edit this file"}</h2>
+      {failed?.error && <Message tone="error">{failed.error}</Message>}
       <Form method="post">
         <input type="hidden" name="adding" value={adding ? "1" : "0"} />
         {sha && <input type="hidden" name="sha" value={sha} />}
@@ -142,7 +143,7 @@ export default function Edit({ loaderData }: Route.ComponentProps) {
           placeholder={adding ? "Add a file" : `Update ${path}`}
           size={60}
         />
-        <p className="row">
+        <p className="code-form-actions">
           <button className="primary" type="submit" name="intent" value="save">
             Commit
           </button>
@@ -152,11 +153,6 @@ export default function Edit({ loaderData }: Route.ComponentProps) {
             </button>
           )}
         </p>
-        {failed?.error && (
-          <p className="error" role="alert">
-            {failed.error}
-          </p>
-        )}
       </Form>
     </main>
   );

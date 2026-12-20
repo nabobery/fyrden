@@ -12,6 +12,7 @@ import { mentionsToken } from "@fyrden/domain";
 import type { Locator, Page, Route } from "@playwright/test";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { FJORD, type Scheme } from "../../../apps/web/app/lib/fjord.js";
+import { eventually } from "./forge.js";
 import {
   accessible,
   accessibleInEveryTheme,
@@ -46,9 +47,13 @@ const visiblePullState = (on: Page) =>
 
 const lines = (n: number) => Array.from({ length: n }, (_, i) => `const line${i + 1} = ${i + 1};`);
 
-/** Pushes `branch`, made from main's first commit with `files` written over it. */
-async function pushBranch(branch: string, files: Record<string, string>): Promise<void> {
-  await stack.git(["checkout", "-q", "-B", branch, "main"], work);
+/** Pushes `branch`, made from `from` (main by default) with `files` written over it. */
+async function pushBranch(
+  branch: string,
+  files: Record<string, string>,
+  from = "main",
+): Promise<void> {
+  await stack.git(["checkout", "-q", "-B", branch, from], work);
   for (const [path, content] of Object.entries(files)) {
     await mkdir(dirname(join(work, path)), { recursive: true });
     await writeFile(join(work, path), content);
@@ -758,6 +763,15 @@ self.postMessage = (m, t) => fyrdenPost(m && m.requestType === "diff" ? { type: 
     await visit(page, `${stack.origin}/${handle}/${name}/pull/${number}/conflicts`);
     await see(page.getByText("1 conflict left in this file.")).toBeVisible();
     await accessible(page, "conflicts");
+    for (const width of [320, 1280]) {
+      await page.setViewportSize({ width, height: 900 });
+      await see(page.getByRole("button", { name: "Commit merge" })).toBeVisible();
+      expect(
+        await page.locator("html").evaluate((html) => html.scrollWidth),
+        `conflicts at ${width}px`,
+      ).toBe(width);
+    }
+    await page.setViewportSize({ width: 1280, height: 720 });
     const editor = page.getByLabel(/^Resolved content of README\.md/);
     await see(editor).toHaveValue("<<<<<<< clash\n# Clash\n=======\n# Main\n>>>>>>> main\n");
     await page.getByRole("button", { name: "Next conflict" }).focus();
@@ -1243,6 +1257,136 @@ self.postMessage = (m, t) => fyrdenPost(m && m.requestType === "diff" ? { type: 
       await see(statusOf(page)).toHaveText("Comment added.");
       await see(page.locator(".timeline").getByText("Said on a phone.")).toBeVisible();
       await accessible(page, "pull request at 320 pixels");
+    } finally {
+      await page.setViewportSize({ width: 1280, height: 720 });
+    }
+  });
+
+  it("lays out the files, checks, reviewers and code owners tabs at 320 and 1280 pixels", async () => {
+    const long = `src/${"deeply-nested-folder-".repeat(4)}end/${"averylongfilename".repeat(5)}.ts`;
+    await pushBranch("tabs-at-widths", {
+      [long]: `export const wide = "${"x".repeat(400)}";\n`,
+    });
+    const number = await openPull("tabs-at-widths", "Tabs at widths");
+    const pull = `${stack.origin}/${handle}/${name}/pull/${number}`;
+    await pushBranch("owned-base", { ".github/CODEOWNERS": "* @ada\n" });
+    await pushBranch("owned-head", { [long]: "owned\n" }, "owned-base");
+    const ownedPull = await stack.rest<{ number: number }>(
+      "POST",
+      `/repos/${handle}/${name}/pulls`,
+      {
+        title: "Owned at widths",
+        head: "owned-head",
+        base: "owned-base",
+      },
+    );
+    const owned = `${stack.origin}/${handle}/${name}/pull/${ownedPull.number}`;
+    const worked = await eventually("the code owners of a pull request worked out", async () => {
+      const view = await stack.rest<{ state: string }>(
+        "GET",
+        `/repos/${handle}/${name}/pulls/${ownedPull.number}/code-owners`,
+      );
+      return view.state === "pending" ? undefined : view.state;
+    });
+    expect(worked).toBe("complete");
+    const widest = () => page.locator("html").evaluate((html) => html.scrollWidth);
+    try {
+      for (const width of [320, 1280]) {
+        await page.setViewportSize({ width, height: 900 });
+        await visit(page, `${pull}/files`);
+        const main = page.getByRole("main");
+        await see(main.getByText("1 file changed")).toBeVisible();
+        const changes = main.getByRole("region", { name: `Changes to ${long}` });
+        await see(changes).toHaveAttribute("tabindex", "0");
+        await see(changes.locator("diffs-container")).toBeVisible({ timeout: 30_000 });
+        expect(await widest(), `files at ${width}px`).toBe(width);
+        const lines = page.getByRole("region", { name: `Changed lines of ${long}` });
+        await see(lines).toHaveAttribute("tabindex", "0");
+        expect(
+          await lines.evaluate((code) => code.scrollWidth > code.clientWidth),
+          `the long line overflows its column at ${width}px`,
+        ).toBe(true);
+        await lines.focus();
+        type Scrolled = { scrolled?: Promise<number> };
+        await lines.evaluate((code) => {
+          (globalThis as Scrolled).scrolled = new Promise((resolve) =>
+            code.addEventListener("scroll", () => resolve(code.scrollLeft), { once: true }),
+          );
+        });
+        await page.keyboard.press("ArrowRight");
+        expect(await page.evaluate(() => (globalThis as Scrolled).scrolled)).toBeGreaterThan(0);
+        const layout = main.getByRole("navigation", { name: "Layout" });
+        await see(layout.getByRole("link", { name: "Unified" })).toHaveAttribute(
+          "aria-current",
+          "page",
+        );
+        if (width === 1280) {
+          const rightOf = async (box: Promise<{ x: number; width: number } | null>) => {
+            const at = await box;
+            return at === null ? Number.NaN : at.x + at.width;
+          };
+          expect(
+            await rightOf(layout.boundingBox()),
+            "the layout control ends where the file list does",
+          ).toBeCloseTo(
+            await rightOf(
+              main.getByRole("navigation", { name: "Changed files" }).first().boundingBox(),
+            ),
+            0,
+          );
+        }
+        await main.getByRole("navigation", { name: "Changed files" }).getByRole("link").click();
+        await see(page).toHaveURL(/#file-0$/);
+        await layout.getByRole("link", { name: "Split" }).click();
+        await see(page).toHaveURL(/[?&]style=split/);
+        await see(changes.locator("diffs-container")).toBeVisible({ timeout: 30_000 });
+        await see(page.getByRole("region", { name: `New lines of ${long}` })).toHaveAttribute(
+          "tabindex",
+          "0",
+        );
+        expect(await widest(), `split files at ${width}px`).toBe(width);
+        await see(main.getByRole("button", { name: "Submit review" })).toBeVisible();
+
+        await visit(page, `${pull}/checks`);
+        await see(main.getByRole("heading", { name: "Check runs" })).toBeVisible();
+        expect(await widest(), `checks at ${width}px`).toBe(width);
+
+        await visit(page, `${pull}/reviewers`);
+        await see(main.getByRole("region", { name: "Requested reviews" })).toBeVisible();
+        await see(main.getByRole("button", { name: "Request", exact: true })).toBeVisible();
+        expect(await widest(), `reviewers at ${width}px`).toBe(width);
+
+        await visit(page, `${owned}/code-owners`);
+        const rules = main.getByRole("region", { name: "Code owner rules" });
+        await see(rules.getByText(long)).toBeVisible();
+        await rules.focus();
+        await see(rules).toBeFocused();
+        expect(await widest(), `code owners at ${width}px`).toBe(width);
+      }
+      const short = "em";
+      const longest = `r${"x".repeat(37)}z`;
+      for (const reviewer of [short, longest]) {
+        await stack.rest("POST", "/admin/users", { handle: reviewer });
+        await stack.rest("PUT", `/repos/${handle}/${name}/collaborators/${reviewer}`, {
+          permission: "pull",
+        });
+      }
+      await page.setViewportSize({ width: 320, height: 900 });
+      await visit(page, `${pull}/conflicts`);
+      await see(page.getByText(/^No conflicts: the head merges cleanly/)).toBeVisible();
+      expect(await widest(), "conflicts at 320px").toBe(320);
+      await visit(page, `${pull}/reviewers`);
+      await page.getByLabel(/^Users or agents/).fill(`@${short}, @${longest}`);
+      await page.getByRole("button", { name: "Request", exact: true }).click();
+      const requestedStatus = statusOf(page.getByRole("main"));
+      await see(requestedStatus).toBeVisible();
+      await see(requestedStatus).toHaveText("Review requested.");
+      const requested = page.getByRole("list", { name: "Requested reviewers" });
+      await see(requested.getByText("Awaiting review").first()).toBeVisible();
+      await see(page.getByRole("button", { name: `Withdraw ${short}'s request` })).toBeVisible();
+      await see(page.getByRole("button", { name: `Withdraw ${longest}'s request` })).toBeVisible();
+      expect(await widest(), "a requested reviewer at 320px").toBe(320);
+      await accessible(page, "reviewers at 320 pixels");
     } finally {
       await page.setViewportSize({ width: 1280, height: 720 });
     }

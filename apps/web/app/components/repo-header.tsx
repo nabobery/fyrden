@@ -19,7 +19,15 @@ const TABS = [
   ["settings", "/settings", "Settings"],
 ] as const;
 
-export function RepoHeader({ repo, active }: { repo: Repo; active: (typeof TABS)[number][0] }) {
+export type RepoHeading = Pick<Repo, "owner" | "name"> & { visibility: Repo["visibility"] | null };
+
+export function RepoHeader({
+  repo,
+  active,
+}: {
+  repo: RepoHeading;
+  active: (typeof TABS)[number][0];
+}) {
   const base = `/${repo.owner}/${repo.name}`;
   return (
     <div className="repo-head">
@@ -33,7 +41,9 @@ export function RepoHeader({ repo, active }: { repo: Repo; active: (typeof TABS)
             {repo.name}
           </Link>
         </h1>
-        <span className="repo-visibility">{VISIBILITY[repo.visibility]}</span>
+        {repo.visibility !== null && (
+          <span className="repo-visibility">{VISIBILITY[repo.visibility]}</span>
+        )}
       </div>
       <nav aria-label="Repository" className="tab-strip">
         {TABS.map(([tab, path, label]) => (

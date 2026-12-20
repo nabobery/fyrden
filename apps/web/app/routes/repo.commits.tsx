@@ -1,9 +1,13 @@
 import { Link } from "react-router";
 import { RepoHeader } from "../components/repo-header.js";
+import { RuledList, RuledRow } from "../components/ruled-list.js";
+import { StatusBadge } from "../components/status-badge.js";
 import { apiCall, apiGet, bodyOf, type Problem } from "../lib/api.server.js";
+import { when } from "../lib/pulls.js";
 import { refAndPath } from "../lib/target.js";
 import { type CommitsPage, encodePath, type Repo } from "../lib/types.js";
 import type { Route } from "./+types/repo.commits";
+import "./repo.commits.css";
 
 export function meta({ params }: Route.MetaArgs): Route.MetaDescriptors {
   return [{ title: `Commits · ${params.owner}/${params.repo} · Fyrden` }];
@@ -61,6 +65,18 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
   return { ...shared, history, commits: page.commits, next: page.next_cursor };
 }
 
+function shownDate(iso: string): string {
+  const at = Date.parse(iso);
+  return Number.isNaN(at) ? iso : when(at);
+}
+
+function commitTitle(sha: string, message: string): { shown: string; name?: string } {
+  const subject = (message.split("\n", 1)[0] ?? "").trim();
+  const short = sha.slice(0, 7);
+  if (subject === "") return { shown: `Files at ${short}` };
+  return { shown: subject, name: `${subject}, files at ${short}` };
+}
+
 /** What a page without rows says. The pager's link goes on from an empty stretch. */
 function NoRows({ history, firstPage }: { history: HistoryState; firstPage: string }) {
   const start = <Link to={firstPage}>Back to the newest commits</Link>;
@@ -91,7 +107,7 @@ export default function Commits({ loaderData }: Route.ComponentProps) {
     <main>
       <RepoHeader repo={repo} active="commits" />
       {ref !== null && (
-        <h2>
+        <h2 className="commits-scope">
           {path !== null ? (
             <>
               History of <code>{path}</code> at <code>{ref}</code>
@@ -107,55 +123,45 @@ export default function Commits({ loaderData }: Route.ComponentProps) {
       {commits.length === 0 ? (
         <NoRows history={history} firstPage={firstPage} />
       ) : (
-        <table>
-          <thead>
-            <tr>
-              <th scope="col">Commit</th>
-              <th scope="col">Message</th>
-              <th scope="col">Author</th>
-              <th scope="col">Signature</th>
-            </tr>
-          </thead>
-          <tbody>
-            {commits.map((c) => (
-              <tr key={c.sha}>
-                <td>
-                  <Link to={`${base}/tree/${c.sha}`} aria-label={`Files at ${c.sha.slice(0, 7)}`}>
-                    <code>{c.sha.slice(0, 7)}</code>
-                  </Link>
-                  {path !== null && (
-                    <>
-                      <br />
-                      <Link to={`${base}/blob/${c.sha}/${encodePath(path)}`}>View file</Link>
-                    </>
-                  )}
-                </td>
-                <td>{c.commit.message.split("\n")[0]}</td>
-                <td>
-                  {c.commit.author.name}
-                  <br />
-                  <span className="muted">{c.commit.author.date}</span>
-                </td>
-                <td>
+        <RuledList label="Commits">
+          {commits.map((c) => {
+            const title = commitTitle(c.sha, c.commit.message);
+            return (
+              <RuledRow key={c.sha} meta={<code className="commit-sha">{c.sha.slice(0, 7)}</code>}>
+                <Link
+                  className="ruled-row-title"
+                  to={`${base}/tree/${c.sha}`}
+                  aria-label={title.name}
+                >
+                  {title.shown}
+                </Link>
+                <span className="ruled-row-detail commit-detail">
+                  <span>{c.commit.author.name}</span>
+                  <time dateTime={c.commit.author.date}>{shownDate(c.commit.author.date)}</time>
                   {c.commit.verification.verified ? (
-                    <span className="badge verified">Verified</span>
+                    <StatusBadge tone="active">Verified</StatusBadge>
                   ) : (
-                    <span className="badge" title={c.commit.verification.reason}>
-                      {c.commit.verification.reason === "unsigned" ? "Unsigned" : "Unverified"}
+                    <span title={c.commit.verification.reason}>
+                      <StatusBadge tone="inactive">
+                        {c.commit.verification.reason === "unsigned" ? "Unsigned" : "Unverified"}
+                      </StatusBadge>
                     </span>
                   )}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+                  {path !== null && (
+                    <Link to={`${base}/blob/${c.sha}/${encodePath(path)}`}>View file</Link>
+                  )}
+                </span>
+              </RuledRow>
+            );
+          })}
+        </RuledList>
       )}
       {next && (
-        <p>
-          <Link to={`${firstPage}?cursor=${encodeURIComponent(next)}`}>
+        <nav className="pager" aria-label="Commit pages">
+          <Link className="button" to={`${firstPage}?cursor=${encodeURIComponent(next)}`}>
             {commits.length === 0 ? "Continue" : "Older commits"}
           </Link>
-        </p>
+        </nav>
       )}
     </main>
   );

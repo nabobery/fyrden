@@ -362,10 +362,6 @@ li.reaction {
 .reaction-picker ul.reactions {
   margin-top: 0.25rem;
 }
-.badge.verified {
-  color: var(--ok);
-  border-color: var(--ok);
-}
 .error {
   color: var(--danger);
   overflow-wrap: break-word;
@@ -520,18 +516,6 @@ dialog.file-finder::backdrop {
   font-size: 1rem;
   margin: 0;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  overflow-wrap: anywhere;
-}
-.file-header {
-  border-bottom: 1px solid var(--border);
-  margin-bottom: 0.5rem;
-}
-.file-nav {
-  margin-left: auto;
-}
-.file-list {
-  margin: 0;
-  padding-left: 1.5rem;
   overflow-wrap: anywhere;
 }
 .added {

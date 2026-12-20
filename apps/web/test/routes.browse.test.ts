@@ -4,18 +4,24 @@
 // read rather than showing none.
 
 import { describe, expect, it } from "vitest";
-import { loader as blob } from "../app/routes/repo.blob.js";
-import { loader as commits } from "../app/routes/repo.commits.js";
-import { action as edit, loader as editor } from "../app/routes/repo.edit.js";
+import Blob, { loader as blob } from "../app/routes/repo.blob.js";
+import Commits, { loader as commits } from "../app/routes/repo.commits.js";
+import Edit, { action as edit, loader as editor } from "../app/routes/repo.edit.js";
 import { loader as raw } from "../app/routes/repo.raw.js";
-import { loader as tree } from "../app/routes/repo.tree.js";
+import Tree, { loader as tree } from "../app/routes/repo.tree.js";
 import { fakeApi, formPost, json, ORIGIN } from "./helpers/context.js";
+import { renderPage } from "./helpers/render.js";
 
 // biome-ignore lint/suspicious/noExplicitAny: each loader's own argument type
 type Loader = (args: any) => Promise<unknown> | unknown;
 
 /** Runs `route` on `path` as React Router would: its params decoded (twice, as it does). */
-async function run(route: Loader, path: string, answer: (r: Request) => Response, init?: Request) {
+async function run(
+  route: Loader,
+  path: string,
+  answer: (r: Request) => Response | Promise<Response>,
+  init?: Request,
+) {
   const { context, calls } = fakeApi(answer);
   const request = init ?? new Request(`${ORIGIN}${path}`);
   const [, owner, repo, , ref, ...rest] = path.split("?")[0]?.split("/") ?? [];
@@ -40,6 +46,127 @@ const apiPath = (call: Request | undefined) => {
   const url = new URL(call?.url ?? "");
   return `${url.pathname}${url.search}`;
 };
+
+describe("the header's read of the repository", () => {
+  const dir = () => json({ type: "dir", entries: [], next_cursor: null });
+  it.each([
+    ["a file", blob, "/ada/demo/blob/main/a", () => file("a")],
+    ["a folder", tree, "/ada/demo/tree/main/docs", dir],
+    ["a file being edited", editor, "/ada/demo/edit/main/a", () => file("a")],
+  ])(
+    "waits for %s's own read, so it never spends that read's allowance",
+    async (_, route, path, contents) => {
+      let contentsAsked!: () => void;
+      const asked = new Promise<void>((resolve) => {
+        contentsAsked = resolve;
+      });
+      let answerContents!: () => void;
+      const answered = new Promise<void>((resolve) => {
+        answerContents = resolve;
+      });
+      const order: string[] = [];
+      const loading = run(route, path, async (r) => {
+        const at = new URL(r.url).pathname;
+        order.push(at);
+        if (!at.startsWith("/api/repos/ada/demo/contents")) return json({ code: "not_found" }, 404);
+        contentsAsked();
+        await answered;
+        return contents();
+      });
+      await asked;
+      expect(order).toEqual([expect.stringMatching(/^\/api\/repos\/ada\/demo\/contents/)]);
+      answerContents();
+      expect(await loading).not.toHaveProperty("thrown");
+      expect(order.at(-1)).toBe("/api/repos/ada/demo");
+    },
+  );
+
+  it("waits for a CODEOWNERS file's errors, so it never spends their allowance", async () => {
+    let errorsAsked!: () => void;
+    const asked = new Promise<void>((resolve) => {
+      errorsAsked = resolve;
+    });
+    let answerErrors!: () => void;
+    const answered = new Promise<void>((resolve) => {
+      answerErrors = resolve;
+    });
+    const order: string[] = [];
+    const loading = run(blob, "/ada/demo/blob/main/CODEOWNERS", async (r) => {
+      const at = new URL(r.url).pathname;
+      order.push(at);
+      if (at.startsWith("/api/repos/ada/demo/contents")) return file("CODEOWNERS");
+      if (at === "/api/repos/ada/demo/codeowners/errors") {
+        errorsAsked();
+        await answered;
+        return json({ file: null, errors: [] });
+      }
+      return json({ code: "not_found" }, 404);
+    });
+    await asked;
+    expect(order).toEqual([
+      "/api/repos/ada/demo/contents/CODEOWNERS",
+      "/api/repos/ada/demo/codeowners/errors",
+    ]);
+    answerErrors();
+    expect(await loading).not.toHaveProperty("thrown");
+    expect(order.at(-1)).toBe("/api/repos/ada/demo");
+  });
+});
+
+describe("a file page's 404", () => {
+  it.each([
+    ["the repository", "repo_not_found", ["/api/repos/ada/demo/contents/a"]],
+    ["only the file", "path_not_found", ["/api/repos/ada/demo/contents/a", "/api/repos/ada/demo"]],
+  ])("reads the header only when %s is missing", async (_, code, asked) => {
+    const { value, calls } = (await run(blob, "/ada/demo/blob/main/a", () =>
+      json({ code }, 404),
+    )) as { value: unknown; calls: Request[] };
+    expect(calls.map((c) => new URL(c.url).pathname)).toEqual(asked);
+    expect(value).toMatchObject({
+      init: { status: 404 },
+      data: { kind: "missing", heading: { owner: "ada", name: "demo", visibility: null } },
+    });
+  });
+});
+
+describe("a repository renamed since its URL", () => {
+  const dir = () => json({ type: "dir", entries: [], next_cursor: null });
+  const missing = () => json({ code: "path_not_found" }, 404);
+  const loaded = (value: unknown) =>
+    value && typeof value === "object" && "data" in value && "init" in value
+      ? (value as { data: unknown }).data
+      : value;
+  const linksIn = (html: string) =>
+    [...html.matchAll(/<a [^>]*href="([^"]*)"[^>]*>([^<]*)/g)].map(([, href, text]) => ({
+      href,
+      text,
+    }));
+
+  it.each([
+    ["a file", blob, Blob, "/ada/before/blob/main/src/a", () => file("src/a")],
+    ["a missing file", blob, Blob, "/ada/before/blob/main/src/a", missing],
+    ["a folder", tree, Tree, "/ada/before/tree/main/src/a", dir],
+    ["a file being edited", editor, Edit, "/ada/before/edit/main/src/a", () => file("src/a")],
+  ])(
+    "names %s's repository and path by its current name",
+    async (_, route, Page, path, contents) => {
+      const { value } = (await run(route, path, (r) =>
+        new URL(r.url).pathname === "/api/repos/ada/before"
+          ? json({ owner: "ada", name: "after", visibility: "public" })
+          : contents(),
+      )) as { value: unknown };
+      const html = renderPage(Page, path, loaded(value));
+      const heading = /<h1>[\s\S]*?<\/h1>/.exec(html)?.[0] ?? "";
+      const trail = /<nav aria-label="Path"[\s\S]*?<\/nav>/.exec(html)?.[0] ?? "";
+      expect(linksIn(heading).at(-1)).toEqual({ href: "/ada/after", text: "after" });
+      expect(linksIn(trail)).toEqual([
+        { href: "/ada/after", text: "after" },
+        { href: "/ada/after/tree/main", text: "" },
+        { href: "/ada/after/tree/main/src", text: "src" },
+      ]);
+    },
+  );
+});
 
 describe("browsing a repository", () => {
   it("reads a file or branch whose name holds a literal %2F as that name", async () => {
@@ -102,11 +229,14 @@ describe("browsing a repository", () => {
 
   describe("a file's history", () => {
     const REPO = { name: "demo", owner: "ada", default_branch: "main" };
-    const commit = (sha: string) => ({
+    const commit = (
+      sha: string,
+      { message = `Commit ${sha}\n\nMore.`, date = "2026-11-06T00:00:00Z" } = {},
+    ) => ({
       sha,
       commit: {
-        message: `Commit ${sha}\n\nMore.`,
-        author: { name: "Ada", date: "2026-11-06T00:00:00Z" },
+        message,
+        author: { name: "Ada", date },
         verification: { verified: false, reason: "unsigned" },
       },
     });
@@ -153,6 +283,96 @@ describe("browsing a repository", () => {
         history({ commits: rows, next_cursor: "n" }),
       );
       expect(calls).toHaveLength(2);
+    });
+
+    it("lists each commit as a row: its subject leading to its files, who, when, its signature and short SHA", async () => {
+      const sha = "a".repeat(40);
+      const url = "/ada/demo/commits/main/a.md";
+      const { value } = (await run(
+        commits,
+        url,
+        history({ commits: [commit(sha)], next_cursor: "n" }),
+      )) as { value: unknown };
+      const html = renderPage(Commits, url, value).replaceAll("<!-- -->", "");
+      const rows = /<ul role="list" class="ruled-list" aria-label="Commits">([\s\S]*?)<\/ul>/.exec(
+        html,
+      )?.[1];
+      expect(rows).toBeDefined();
+      expect(rows).toContain(
+        `<a class="ruled-row-title" aria-label="Commit ${sha}, files at aaaaaaa" href="/ada/demo/tree/${sha}" data-discover="true">Commit ${sha}</a>`,
+      );
+      expect(rows).toContain(">Ada<");
+      expect(rows).toContain('<time dateTime="2026-11-06T00:00:00Z">2026-11-06 00:00 UTC</time>');
+      expect(rows).toContain('<span class="status-badge" data-tone="inactive">Unsigned</span>');
+      expect(rows).toContain(
+        `href="/ada/demo/blob/${sha}/a.md" data-discover="true">View file</a>`,
+      );
+      expect(rows).toContain('<code class="commit-sha">aaaaaaa</code>');
+      expect(html).toMatch(
+        /<nav class="pager" aria-label="Commit pages"><a class="button" href="[^"]*cursor=n"[^>]*>Older commits<\/a>/,
+      );
+    });
+
+    const rowsOf = async (rows: unknown[]) => {
+      const url = "/ada/demo/commits/main";
+      const { value } = (await run(
+        commits,
+        url,
+        history({ commits: rows, next_cursor: null }),
+      )) as { value: unknown };
+      return renderPage(Commits, url, value).replaceAll("<!-- -->", "");
+    };
+    const titles = (html: string) =>
+      [...html.matchAll(/<a ([^>]*class="ruled-row-title"[^>]*)>([\s\S]*?)<\/a>/g)].map(
+        ([, attributes, shown]) => ({
+          href: /href="([^"]*)"/.exec(attributes ?? "")?.[1],
+          name: /aria-label="([^"]*)"/.exec(attributes ?? "")?.[1] ?? shown,
+          shown,
+        }),
+      );
+
+    it.each([
+      ["an empty message", ""],
+      ["a message starting with a newline", "\nBody only."],
+      ["a first line of spaces", "   \nBody only."],
+    ])("names the files of a commit with %s by its short SHA, shown", async (_, message) => {
+      const sha = "a".repeat(40);
+      expect(titles(await rowsOf([commit(sha, { message })]))).toEqual([
+        { href: `/ada/demo/tree/${sha}`, name: "Files at aaaaaaa", shown: "Files at aaaaaaa" },
+      ]);
+    });
+
+    it("tells commits with one subject apart by their short SHAs, and keeps a long subject whole", async () => {
+      const long = `Refactor ${"everything ".repeat(60)}at once`;
+      const shown = titles(
+        await rowsOf([
+          commit("a".repeat(40), { message: "Fix\n\nOne." }),
+          commit("b".repeat(40), { message: "Fix\n\nTwo." }),
+          commit("c".repeat(40), { message: long }),
+        ]),
+      );
+      expect(shown.map((t) => t.name)).toEqual([
+        "Fix, files at aaaaaaa",
+        "Fix, files at bbbbbbb",
+        `${long}, files at ccccccc`,
+      ]);
+      expect(shown.map((t) => t.shown)).toEqual(["Fix", "Fix", long]);
+    });
+
+    it("names a commit by its subject without a CRLF message's carriage return or outer spaces", async () => {
+      const shown = titles(
+        await rowsOf([commit("a".repeat(40), { message: "  Fix\r\n\r\nBody.\r\n" })]),
+      );
+      expect(shown).toEqual([
+        { href: `/ada/demo/tree/${"a".repeat(40)}`, name: "Fix, files at aaaaaaa", shown: "Fix" },
+      ]);
+    });
+
+    it("shows a date past the year 9999 to the minute", async () => {
+      const html = await rowsOf([commit("a".repeat(40), { date: "+010000-01-01T00:00:00Z" })]);
+      expect(html).toContain(
+        '<time dateTime="+010000-01-01T00:00:00Z">+010000-01-01 00:00 UTC</time>',
+      );
     });
 
     it("links pages within the revision and path", async () => {
