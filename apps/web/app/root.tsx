@@ -221,9 +221,14 @@ export default function App() {
 }
 
 /**
- * The router's own responses (no route matched, a method a route lacks) name its routes, so only
- * a loader's or action's words are shown. On the server they are marked `internal`; the browser
- * receives only their text, which is an `Error`'s string form.
+ * The router's own responses, such as unmatched paths or missing methods, name its routes, so
+ * only a loader's or action's words are shown. On the server `getInternalRouterError` passes an
+ * `Error` and `internal = true` to `ErrorResponseImpl`, which sets `data` with `data.toString()`.
+ * `encodeViaTurboStream` keeps only `data`, `status`, and `statusText`, so `decodeViaTurboStream`
+ * defaults `internal` to `false`. Verified in installed `react-router` 8.5.4:
+ * `dist/{development,production}/lib/router/router.js`, `router/utils.js`,
+ * `server-runtime/single-fetch.js`, and `dom/ssr/single-fetch.js`. Decoded `data` shape measured
+ * in `apps/web/test/root-error.test.tsx`.
  */
 function errorDetail(error: unknown): string | null {
   if (!isRouteErrorResponse(error)) return "Something went wrong.";
