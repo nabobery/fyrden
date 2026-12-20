@@ -192,7 +192,7 @@ export async function loadShell(
 ): Promise<SettingsScope> {
   if (scope.kind === "organization") return { kind: "organization", org: scope.org };
   const repo = await apiGet<Repo>(context, request, apiBase(scope));
-  return { kind: "repository", repo, origin: new URL(request.url).origin };
+  return { kind: "repository", repo };
 }
 
 /** The page number `param` names in the page's URL (1 when absent or not a page). */

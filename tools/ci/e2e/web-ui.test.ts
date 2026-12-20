@@ -51,6 +51,20 @@ async function pickScheme(name: "System" | "Light" | "Dark"): Promise<void> {
 
 const accessible = (name: string) => axe(page, name);
 
+const gapAboveFileList = (toolbar: string) =>
+  page.locator(toolbar).evaluate((bar) => {
+    const list = bar.ownerDocument.querySelector(".ruled-list");
+    if (!list) throw new Error("no file list");
+    const bottom = Math.max(
+      ...Array.from(
+        bar.children,
+        (child: { getBoundingClientRect(): { bottom: number } }) =>
+          child.getBoundingClientRect().bottom,
+      ),
+    );
+    return list.getBoundingClientRect().top - bottom;
+  });
+
 beforeAll(async () => {
   // Signed in by the first test, through the sign-in page.
   stack = await startWebStack("ada", {
@@ -122,6 +136,7 @@ describe("the web UI", () => {
     await see(page.locator(".markdown table")).toBeVisible();
     await see(page.locator(".markdown thead th").first()).toHaveCSS("text-transform", "none");
     await see(page.locator("figure.mermaid img")).toBeVisible({ timeout: 20_000 });
+    expect(await gapAboveFileList(".repo-toolbar")).toBe(14);
     await accessible("repository with README");
     await page.getByRole("button", { name: "Copy" }).click();
     expect(
@@ -149,6 +164,7 @@ describe("the web UI", () => {
     await accessible("file");
     await page.goto(`${origin}/ada/demo/tree/main/docs`);
     await see(page.getByRole("link", { name: "guide.md" })).toBeVisible();
+    expect(await gapAboveFileList(".tree-toolbar")).toBe(14);
     await accessible("directory");
     await visit(page, `${origin}/ada/demo/blob/main/README.md`);
     await page.getByRole("link", { name: "Edit" }).click();
@@ -474,7 +490,7 @@ describe("the web UI", () => {
 
     const before = page.viewportSize();
     const longest = "a".repeat(39);
-    const handle = page.locator(".site-account .handle");
+    const handle = page.locator(".site-account .identity-handle");
     const widen = () =>
       handle.evaluate((span, handle) => {
         span.textContent = handle;
@@ -669,6 +685,58 @@ describe("the web UI", () => {
     await page.getByRole("button", { name: "Create agent" }).click();
     await see(page.getByRole("cell", { name: "ada-bot" })).toBeVisible();
     await accessible("agents");
+  });
+
+  it("shows an agent as one, in words, with its state as a word", async () => {
+    await visit(page, `${origin}/settings/agents`);
+    const agents = page.getByRole("region", { name: "Agents table" });
+    const row = agents.getByRole("row").filter({ hasText: "ada-bot" });
+    await see(row.getByRole("cell").first()).toHaveAccessibleName("ada-bot agent");
+    await see(row.locator(".identity")).toHaveAttribute("data-kind", "agent");
+    await see(row.locator(".identity-mark")).toHaveAttribute("aria-hidden", "true");
+    await see(row.getByRole("cell").nth(1)).toHaveText("Active");
+    const you = page.locator("header.site .site-account .identity");
+    await see(you).toHaveAttribute("data-kind", "human");
+    await see(you.locator(".identity-mark")).toHaveAttribute("aria-hidden", "true");
+    await see(you.locator(".identity-handle")).toHaveText("ada");
+  });
+
+  it("lists a repository's files as rows that name their kind, at 320 and 1280 px", async () => {
+    const before = page.viewportSize();
+    const files = page.getByRole("list", { name: "Files" });
+    const row = (name: string) => files.getByRole("listitem").filter({ hasText: name });
+    for (const width of [320, 1280]) {
+      await page.setViewportSize({ width, height: 900 });
+      await visit(page, `${origin}/ada/demo`);
+      await see(row("docs/").getByRole("img", { name: "Folder" })).toBeVisible();
+      await see(row("README.md").getByRole("img", { name: "File" })).toBeVisible();
+      await see(row("notes.data").getByRole("img", { name: "File" })).toBeVisible();
+      await see(files.getByRole("img")).toHaveCount(3);
+      await see(page.getByRole("link", { name: "Add a file" })).toBeInViewport();
+      await see(page.getByRole("link", { name: "Go to file" })).toBeVisible();
+      await see(page.getByRole("link", { name: "Download .tar.gz" })).toBeVisible();
+      const widest = await page.locator("html").evaluate((html) => html.scrollWidth);
+      expect(widest, `repository home at ${width}px`).toBeLessThanOrEqual(width);
+    }
+    await files.getByRole("link", { name: "docs/", exact: true }).click();
+    await see(page).toHaveURL(`${origin}/ada/demo/tree/main/docs`);
+    await see(row("guide.md").getByRole("img", { name: "File" })).toBeVisible();
+    await row("guide.md").getByRole("link", { name: "guide.md", exact: true }).click();
+    await see(page).toHaveURL(`${origin}/ada/demo/blob/main/docs/guide.md`);
+    if (before) await page.setViewportSize(before);
+  });
+
+  it("styles the repository home and the agents page from their own stylesheets without JavaScript", async () => {
+    await stack?.withoutScript(async (plain) => {
+      await plain.goto(`${origin}/ada/demo`);
+      await see(plain.getByRole("list", { name: "Files" })).toHaveCSS("list-style-type", "none");
+      await see(plain.locator(".repo-home")).toHaveCSS("display", "grid");
+      await see(plain.locator(".repo-visibility")).toHaveText("Private");
+      await plain.goto(`${origin}/settings/agents`);
+      const state = plain.locator(".status-badge").first();
+      await see(state).toHaveCSS("display", "inline-flex");
+      await see(state).toHaveCSS("background-color", rgbOf(FJORD.light.chrome.okWash));
+    });
   });
 
   it("sets what notification email is sent, and says the deployment sends none yet", async () => {

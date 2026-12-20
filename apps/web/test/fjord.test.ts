@@ -78,6 +78,9 @@ describe("Fjord", () => {
         [chrome.merged, chrome.mergedWash],
         [chrome.pending, chrome.pendingWash],
         [fg, chrome.accentWash],
+        [fg, chrome.okWash],
+        [fg, chrome.dangerWash],
+        [fg, chrome.pendingWash],
       ] as const)
         expect(contrast(text, wash), `${text} on ${wash}`).toBeGreaterThanOrEqual(4.5);
       for (const text of [chrome.merged, chrome.pending])

@@ -74,7 +74,6 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
   const [repoBody, listed, workflowsBody] = await Promise.all([repo, listing(), workflows]);
   return {
     repo: repoBody,
-    origin: url.origin,
     workflow,
     filters,
     cursor,
@@ -306,8 +305,7 @@ function Sidebar({
 }
 
 export default function Actions({ loaderData }: Route.ComponentProps) {
-  const { repo, origin, workflow, filters, cursor, listing, workflows, workflowsCursor } =
-    loaderData;
+  const { repo, workflow, filters, cursor, listing, workflows, workflowsCursor } = loaderData;
   const owner = repo.owner;
   const name = repo.name;
   const here = workflow === null ? runsPath(owner, name) : workflowRunsPath(owner, name, workflow);
@@ -315,7 +313,7 @@ export default function Actions({ loaderData }: Route.ComponentProps) {
   const newest = `${here}${runFiltersQuery(filters)}`;
   return (
     <main>
-      <RepoHeader repo={repo} origin={origin} active="actions" />
+      <RepoHeader repo={repo} active="actions" />
       <div className="runs-layout">
         <Sidebar
           workflows={workflows}

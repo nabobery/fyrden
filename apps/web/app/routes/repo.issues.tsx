@@ -3,6 +3,7 @@ import { Form, Link, redirect, useActionData, useNavigation } from "react-router
 import { LabelChip } from "../components/label-chip.js";
 import { Pager } from "../components/pager.js";
 import { RepoHeader } from "../components/repo-header.js";
+import { StatusBadge } from "../components/status-badge.js";
 import {
   apiCall,
   apiCallBounded,
@@ -60,7 +61,6 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
   const listed = bodyOf(page, request);
   return {
     repo,
-    origin: url.origin,
     state,
     kind,
     filters,
@@ -114,7 +114,7 @@ export async function action({ request, context, params }: Route.ActionArgs) {
 export default function Issues({ loaderData }: Route.ComponentProps) {
   const failed = useActionData<typeof action>();
   const navigation = useNavigation();
-  const { repo, origin, state, kind, filters, issues, pages, proposed } = loaderData;
+  const { repo, state, kind, filters, issues, pages, proposed } = loaderData;
   // A failed session check keeps the viewer last known (its draft with it); a confirmed one is taken.
   const known = useRef(loaderData.viewer);
   if (loaderData.viewerKnown) known.current = loaderData.viewer;
@@ -139,7 +139,7 @@ export default function Issues({ loaderData }: Route.ComponentProps) {
   const withoutFilters = kept ? `${base}/issues?${kept}` : `${base}/issues`;
   return (
     <main>
-      <RepoHeader repo={repo} origin={origin} active="issues" />
+      <RepoHeader repo={repo} active="issues" />
       <nav aria-label="Issues" className="row">
         <Link to={`${base}/issues`} aria-current="page">
           Issues
@@ -188,7 +188,7 @@ export default function Issues({ loaderData }: Route.ComponentProps) {
             const status = issueStatus(issue);
             return (
               <li key={issue.number}>
-                <span className={`badge ${status.className}`}>{status.label}</span>{" "}
+                <StatusBadge tone={status.tone}>{status.label}</StatusBadge>{" "}
                 <Link
                   to={
                     issue.pull_request

@@ -19,7 +19,9 @@ export function renderMarkdown(source: string, at?: MarkdownPlace): string {
     htmlExtensions: [gfmHtml()],
     allowDangerousHtml: false,
     allowDangerousProtocol: false,
-  });
+  })
+    .replaceAll("<table>", '<div class="table-scroll"><table>')
+    .replaceAll("</table>", "</table></div>");
   if (!at) return html;
   // Raw HTML is escaped, so every `href="` and `src="` here is micromark's own.
   return html.replace(

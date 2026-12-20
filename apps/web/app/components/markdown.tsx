@@ -44,6 +44,24 @@ export function Markdown({ source, at }: { source: string; at?: MarkdownPlace | 
   }, [html]);
   useEffect(() => {
     if (html === null) return;
+    const wrappers = [...(ref.current?.querySelectorAll<HTMLElement>(".table-scroll") ?? [])];
+    if (wrappers.length === 0) return;
+    const observer = new ResizeObserver(() => markScrollingTables(wrappers));
+    const listeners = new AbortController();
+    for (const wrapper of wrappers) {
+      observer.observe(wrapper);
+      if (wrapper.firstElementChild) observer.observe(wrapper.firstElementChild);
+      wrapper.addEventListener("blur", () => markScrollingTables(wrappers, wrapper), {
+        signal: listeners.signal,
+      });
+    }
+    return () => {
+      observer.disconnect();
+      listeners.abort();
+    };
+  }, [html]);
+  useEffect(() => {
+    if (html === null) return;
     const blocks = [...(ref.current?.querySelectorAll("pre > code") ?? [])].filter(
       (code) => fenceLanguage(code.className) !== null,
     );
@@ -64,4 +82,20 @@ export function Markdown({ source, at }: { source: string; at?: MarkdownPlace | 
     );
   // biome-ignore lint/security/noDangerouslySetInnerHtml: rendered by micromark with raw HTML escaped and unsafe URLs dropped.
   return <div ref={ref} className="markdown" dangerouslySetInnerHTML={{ __html: html }} />;
+}
+
+function markScrollingTables(wrappers: readonly HTMLElement[], blurred?: HTMLElement): void {
+  for (const [index, wrapper] of wrappers.entries()) {
+    if (wrapper.scrollWidth > wrapper.clientWidth) {
+      wrapper.setAttribute("role", "region");
+      wrapper.setAttribute("aria-label", `Table ${index + 1}`);
+      wrapper.tabIndex = 0;
+    } else if (wrapper !== blurred && wrapper === wrapper.ownerDocument.activeElement) {
+      wrapper.tabIndex = -1;
+    } else {
+      wrapper.removeAttribute("role");
+      wrapper.removeAttribute("aria-label");
+      wrapper.removeAttribute("tabindex");
+    }
+  }
 }

@@ -1,5 +1,6 @@
 import { Link } from "react-router";
 import { type PullRequest, pullPage, statusOf, when, who } from "../lib/pulls.js";
+import { StatusBadge } from "./status-badge.js";
 
 const STATUS_LABEL = { open: "Open", draft: "Draft", closed: "Closed", merged: "Merged" } as const;
 
@@ -9,7 +10,7 @@ export function PullStatusBadge({
   pull: Pick<PullRequest, "state" | "merged" | "draft">;
 }) {
   const status = statusOf(pull);
-  return <span className={`badge status-${status}`}>{STATUS_LABEL[status]}</span>;
+  return <StatusBadge tone={status}>{STATUS_LABEL[status]}</StatusBadge>;
 }
 
 /** A branch name as code; a head in a fork says so (the API names the fork by id only). */

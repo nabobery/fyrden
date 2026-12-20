@@ -1,6 +1,9 @@
 import type { createGrant, Output } from "@fyrden/api-contract";
 import { Form, redirect, useActionData } from "react-router";
+import { Identity } from "../components/identity.js";
+import { Message } from "../components/message.js";
 import { Pager } from "../components/pager.js";
+import { StatusBadge } from "../components/status-badge.js";
 import {
   apiCall,
   apiGet,
@@ -161,21 +164,17 @@ export default function Agents({ loaderData }: Route.ComponentProps) {
     <main>
       <h1>Agents</h1>
       {result && "token" in result && (
-        <section className="panel" role="status">
+        <Message tone="success">
           <h2>The agent's new token</h2>
           <p>
             Copy it now: it is not shown again. The agent trades it for delegated tokens at{" "}
             <code>/oauth/token</code>.
           </p>
           <pre className="secret">{result.token}</pre>
-        </section>
+        </Message>
       )}
-      {result && "done" in result && <p role="status">{result.done}</p>}
-      {result && "error" in result && (
-        <p className="error" role="alert">
-          {result.error}
-        </p>
-      )}
+      {result && "done" in result && <Message tone="success">{result.done}</Message>}
+      {result && "error" in result && <Message tone="error">{result.error}</Message>}
       <section
         className="table-scroll"
         aria-label="Agents table"
@@ -195,8 +194,14 @@ export default function Agents({ loaderData }: Route.ComponentProps) {
           <tbody>
             {agents.map((a) => (
               <tr key={a.id}>
-                <td>{a.handle}</td>
-                <td>{a.disabled ? "disabled" : "active"}</td>
+                <td>
+                  <Identity kind="agent" handle={a.handle} size="large" />
+                </td>
+                <td>
+                  <StatusBadge tone={a.disabled ? "inactive" : "active"}>
+                    {a.disabled ? "Disabled" : "Active"}
+                  </StatusBadge>
+                </td>
                 <td>
                   {!a.disabled && (
                     <Form method="post" className="row">
@@ -250,7 +255,9 @@ export default function Agents({ loaderData }: Route.ComponentProps) {
           <tbody>
             {grants.map((g) => (
               <tr key={g.id}>
-                <td>{g.agent}</td>
+                <td>
+                  <Identity kind="agent" handle={g.agent} />
+                </td>
                 <td>{g.scopes.join(", ")}</td>
                 <td>
                   {g.repositories === null ? (

@@ -11,8 +11,10 @@ import {
   useDrafts,
 } from "../components/kept-drafts.js";
 import { Markdown } from "../components/markdown.js";
+import { Message } from "../components/message.js";
 import { Pager } from "../components/pager.js";
 import { Reactions } from "../components/reactions.js";
+import { StatusBadge } from "../components/status-badge.js";
 import { SubjectSidebar } from "../components/subject-sidebar.js";
 import {
   apiCall,
@@ -495,7 +497,7 @@ export default function IssuePage({ loaderData }: Route.ComponentProps) {
         <span className="muted">#{issue.number}</span>
       </h1>
       <p className="row">
-        <span className={`badge ${status.className}`}>{status.label}</span>
+        <StatusBadge tone={status.tone}>{status.label}</StatusBadge>
         <span>
           {who(issue.user.id, viewer)} opened it {when(issue.created_at)}
           {issue.locked && " · locked"}
@@ -523,9 +525,9 @@ export default function IssuePage({ loaderData }: Route.ComponentProps) {
         hidden={viewerField}
       />
       {!loaderData.viewerKnown && (
-        <p className="muted" role="status">
+        <Message tone="warning">
           Your session could not be checked just now; your drafts are kept.
-        </p>
+        </Message>
       )}
       <LiveNote status={live} />
 
@@ -555,10 +557,10 @@ export default function IssuePage({ loaderData }: Route.ComponentProps) {
       <section aria-labelledby="conversation">
         <h2 id="conversation">Conversation</h2>
         {linked?.missing && (
-          <p className="muted" role="status">
+          <Message tone="warning">
             The comment linked to is not on this issue now (deleted, or another's): the conversation
             is shown from where it was.
-          </p>
+          </Message>
         )}
         {comments.length === 0 ? (
           <p className="muted">{pages.first ? "No more comments." : "No comments yet."}</p>
@@ -721,12 +723,8 @@ export default function IssuePage({ loaderData }: Route.ComponentProps) {
         why="another page of comments, or the conversation was locked"
         label={unsentLabel}
       />
-      {own?.error && (
-        <p className="error" role="alert">
-          {own.error}
-        </p>
-      )}
-      {own?.ok && <p role="status">{DONE[own.ok] ?? "Done."}</p>}
+      {own?.error && <Message tone="error">{own.error}</Message>}
+      {own?.ok && <Message tone="success">{DONE[own.ok] ?? "Done."}</Message>}
     </main>
   );
 }

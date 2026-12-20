@@ -1,77 +1,52 @@
-import { useState } from "react";
 import { Link } from "react-router";
 import type { Repo } from "../lib/types.js";
+import "./repo-header.css";
 
-export function RepoHeader({
-  repo,
-  origin,
-  active,
-}: {
-  repo: Repo;
-  origin: string;
-  active:
-    | "code"
-    | "commits"
-    | "issues"
-    | "pulls"
-    | "actions"
-    | "releases"
-    | "settings"
-    | "watching";
-}) {
-  const cloneUrl = `${origin}/${repo.owner}/${repo.name}.git`;
-  const [copied, setCopied] = useState(false);
+const VISIBILITY: Record<Repo["visibility"], string> = {
+  public: "Public",
+  internal: "Internal",
+  private: "Private",
+};
+
+const TABS = [
+  ["code", "", "Code"],
+  ["commits", "/commits", "Commits"],
+  ["issues", "/issues", "Issues"],
+  ["pulls", "/pulls", "Pull requests"],
+  ["actions", "/actions", "Actions"],
+  ["releases", "/releases", "Releases"],
+  ["watching", "/watching", "Watch"],
+  ["settings", "/settings", "Settings"],
+] as const;
+
+export function RepoHeader({ repo, active }: { repo: Repo; active: (typeof TABS)[number][0] }) {
   const base = `/${repo.owner}/${repo.name}`;
   return (
-    <>
-      <h1>
-        <Link to={`/`}>{repo.owner}</Link> / <Link to={base}>{repo.name}</Link>
-      </h1>
-      {repo.description && <p className="muted">{repo.description}</p>}
-      <nav aria-label="Repository" className="tab-strip">
-        <Link to={base} aria-current={active === "code" ? "page" : undefined}>
-          Code
-        </Link>
-        <Link to={`${base}/commits`} aria-current={active === "commits" ? "page" : undefined}>
-          Commits
-        </Link>
-        <Link to={`${base}/issues`} aria-current={active === "issues" ? "page" : undefined}>
-          Issues
-        </Link>
-        <Link to={`${base}/pulls`} aria-current={active === "pulls" ? "page" : undefined}>
-          Pull requests
-        </Link>
-        <Link to={`${base}/actions`} aria-current={active === "actions" ? "page" : undefined}>
-          Actions
-        </Link>
-        <Link to={`${base}/releases`} aria-current={active === "releases" ? "page" : undefined}>
-          Releases
-        </Link>
-        <Link to={`${base}/watching`} aria-current={active === "watching" ? "page" : undefined}>
-          Watch
-        </Link>
-        <Link to={`${base}/settings`} aria-current={active === "settings" ? "page" : undefined}>
-          Settings
-        </Link>
-      </nav>
-      <div className="panel">
-        <label htmlFor="clone-url">Clone with HTTPS</label>
-        <div className="row">
-          <input id="clone-url" readOnly value={cloneUrl} size={Math.min(cloneUrl.length, 60)} />
-          <button
-            type="button"
-            onClick={() => {
-              void navigator.clipboard.writeText(cloneUrl).then(() => setCopied(true));
-            }}
-          >
-            {copied ? "Copied" : "Copy"}
-          </button>
-        </div>
-        <p className="muted">
-          git asks for a password: use a <Link to="/settings/tokens">git token</Link> (any user
-          name).
-        </p>
+    <div className="repo-head">
+      <div className="repo-title">
+        <h1>
+          <Link className="repo-owner" to={`/`}>
+            {repo.owner}
+          </Link>
+          <span className="repo-slash"> / </span>
+          <Link className="repo-name" to={base}>
+            {repo.name}
+          </Link>
+        </h1>
+        <span className="repo-visibility">{VISIBILITY[repo.visibility]}</span>
       </div>
-    </>
+      <nav aria-label="Repository" className="tab-strip">
+        {TABS.map(([tab, path, label]) => (
+          <Link
+            key={tab}
+            to={`${base}${path}`}
+            aria-current={active === tab ? "page" : undefined}
+            className={tab === "settings" ? "tab-end" : undefined}
+          >
+            {label}
+          </Link>
+        ))}
+      </nav>
+    </div>
   );
 }
