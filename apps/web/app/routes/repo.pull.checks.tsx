@@ -17,7 +17,7 @@ const PER_PAGE = 100;
 
 export async function loader({ request, context, params }: Route.LoaderArgs) {
   const url = new URL(request.url);
-  const { pull, viewer } = await loadPull(context, request, params);
+  const { pull, viewer, viewerHandle } = await loadPull(context, request, params);
   const head = pull.head.sha;
   const moved = url.searchParams.has("head") && url.searchParams.get("head") !== head;
   const cursor = (name: string) => (moved ? null : url.searchParams.get(name));
@@ -54,6 +54,7 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
     repo: params.repo,
     pull,
     viewer,
+    viewerHandle,
     head,
     moved,
     checksAt,
@@ -71,6 +72,7 @@ export default function PullChecks({ loaderData }: Route.ComponentProps) {
     repo,
     pull,
     viewer,
+    viewerHandle,
     head,
     moved,
     checksAt,
@@ -87,7 +89,14 @@ export default function PullChecks({ loaderData }: Route.ComponentProps) {
   };
   return (
     <main>
-      <PullHeader owner={owner} repo={repo} pull={pull} viewer={viewer} active="checks" />
+      <PullHeader
+        owner={owner}
+        repo={repo}
+        pull={pull}
+        viewer={viewer}
+        viewerHandle={viewerHandle}
+        active="checks"
+      />
       {moved && (
         <p role="status" className="panel">
           The head moved since; these are the checks of the new head.

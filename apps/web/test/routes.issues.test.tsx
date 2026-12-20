@@ -739,6 +739,6 @@ describe("a comment's permalink", () => {
       pageData({ comments: [comment(9)], linked: { id: 9, missing: false } }),
     );
     expect(shown).toContain('href="/ada/demo/issues/7?comment=9#comment-9"');
-    expect(shown).toMatch(/class="panel linked"/);
+    expect(shown).toMatch(/<li id="comment-9" class="thread-entry"><article class="linked"/);
   });
 });

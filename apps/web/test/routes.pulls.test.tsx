@@ -365,11 +365,83 @@ describe("a pull request's conversation", () => {
     expect(page({}, VIEWER)).toContain("Convert to draft");
     expect(page({ state: "closed" }, VIEWER)).toContain("Reopen pull request");
     expect(page({ state: "closed", merged: true }, VIEWER)).not.toContain("Reopen pull request");
+    const mergedFork = page({ state: "closed", merged: true, head_repo_id: "rep_fork" }, VIEWER);
+    expect(mergedFork).not.toContain("Allow edits by maintainers");
+    expect(mergedFork).not.toContain("Reopen pull request");
+    expect(mergedFork).not.toContain('aria-labelledby="pull-state"');
+    for (const fork of [
+      { head_repo_id: "rep_fork" },
+      { state: "closed", closed_at: 5, head_repo_id: "rep_fork" },
+    ]) {
+      const panel = page(fork, VIEWER).match(
+        /<section[^>]*aria-labelledby="pull-state"[\s\S]*?<\/section>/,
+      )?.[0];
+      expect(panel).toContain("Allow edits by maintainers");
+      for (const form of panel?.match(/<form[\s\S]*?<\/form>/g) ?? [])
+        expect(form).toMatch(/<button type="submit"/);
+    }
     const html = page({ head_repo_id: "rep_fork", user: { id: VIEWER, login: "ada" } }, VIEWER);
     const forms = html.match(/<form[\s\S]*?<\/form>/g) ?? [];
     expect(forms.length).toBeGreaterThan(5);
     for (const form of forms)
       expect(form).toContain(`<input type="hidden" name="viewer" value="${VIEWER}"/>`);
+  });
+
+  it("offers each State action to the author and to the roles the API lets take it", () => {
+    const page = (
+      viewer: string,
+      permissions: Record<string, boolean> | null,
+      pull: Record<string, unknown>,
+    ) =>
+      renderPage(Pull, "/ada/demo/pull/7", {
+        owner: "ada",
+        repo: "demo",
+        pull: pullRequest(pull),
+        viewer,
+        viewerKnown: true,
+        permissions,
+        body: null,
+        timeline: [],
+        commentPages: { next: null, first: null },
+        reviewPages: { next: null, first: null },
+        checkRuns: { state: "read", body: { total_count: 0, check_runs: [], next_cursor: null } },
+        statuses: { state: "read", body: { total_count: 0, statuses: [], next_cursor: null } },
+      });
+    const OTHER = "usr_other";
+    const roles = {
+      reader: [OTHER, { pull: true }],
+      triager: [OTHER, { pull: true, triage: true }],
+      writer: [OTHER, { pull: true, triage: true, push: true }],
+      author: [VIEWER, { pull: true }],
+      unread: [OTHER, null],
+    } as const;
+    const pulls = {
+      open: [{}, ["Close pull request", "Convert to draft"]],
+      draft: [{ draft: true }, ["Close pull request", "Ready for review"]],
+      closed: [{ state: "closed", closed_at: 5 }, ["Reopen pull request"]],
+    } as const;
+    const offered: Record<keyof typeof roles, readonly string[]> = {
+      reader: [],
+      triager: ["Close pull request", "Reopen pull request"],
+      writer: ["Close pull request", "Convert to draft", "Ready for review", "Reopen pull request"],
+      author: ["Close pull request", "Convert to draft", "Ready for review", "Reopen pull request"],
+      unread: ["Close pull request", "Convert to draft", "Ready for review", "Reopen pull request"],
+    };
+    for (const [role, [viewer, permissions]] of Object.entries(roles)) {
+      for (const [state, [pull, actions]] of Object.entries(pulls)) {
+        const html = page(viewer, permissions, pull);
+        const shown = actions.filter((action) =>
+          offered[role as keyof typeof roles].includes(action),
+        );
+        for (const action of actions)
+          expect(html.includes(action), `${role} on ${state}: ${action}`).toBe(
+            shown.includes(action),
+          );
+        expect(html.includes('aria-labelledby="pull-state"'), `${role} on ${state}`).toBe(
+          shown.length > 0,
+        );
+      }
+    }
   });
 });
 
@@ -554,6 +626,79 @@ describe("reactions on a pull request", () => {
       timeline: [],
     });
     expect(writer).toMatch(/value="react"/);
+  });
+
+  it("offers a locked conversation's comment and review forms to write access only, telling the rest why", () => {
+    const OTHER = "usr_other";
+    expect(reacted.user.id).toBe(VIEWER);
+    const page = (
+      viewer: string | null,
+      permissions: Record<string, boolean>,
+      pull: Record<string, unknown> = {},
+    ) =>
+      renderPage(Pull, "/ada/demo/pull/7", {
+        ...base,
+        pull: { ...reacted, locked: true, ...pull },
+        viewer,
+        viewerKnown: true,
+        permissions: { pull: true, ...permissions },
+        timeline: [],
+      });
+    const LOCKED = "This conversation is locked";
+    const readOnlyAuthor = page(VIEWER, { push: false });
+    const triager = page(OTHER, { push: false, triage: true });
+    const reader = page(OTHER, { push: false });
+    const signedOut = page(null, { push: false });
+    for (const html of [readOnlyAuthor, triager, reader, signedOut]) {
+      expect(html).toContain(LOCKED);
+      expect(html).toMatch(
+        /<div class="message" data-tone="warning">This conversation is locked: only those with write access may comment or review\.</,
+      );
+      expect(html).not.toMatch(/value="comment"/);
+      expect(html).not.toContain("Submit review");
+      expect(html).not.toMatch(/value="(un)?react"/);
+    }
+    for (const html of [
+      page(VIEWER, { push: true }),
+      page(OTHER, { push: true }),
+      page(VIEWER, { push: false }, { locked: false }),
+    ]) {
+      expect(html).not.toContain(LOCKED);
+      expect(html).toMatch(/value="comment"/);
+      expect(html).toContain("Submit review");
+    }
+    for (const closed of [
+      { state: "closed", closed_at: 5 },
+      { state: "closed", closed_at: 5, merged: true, merged_at: 5 },
+    ]) {
+      const html = page(OTHER, { push: false, triage: true }, closed);
+      expect(html).toMatch(
+        /<div class="message" data-tone="warning">This conversation is locked: only those with write access may comment\.</,
+      );
+      expect(html).not.toContain("review.");
+    }
+  });
+
+  it("keeps a locked conversation's editors while the viewer's role cannot be read", () => {
+    const page = (permissions: Record<string, boolean> | null) =>
+      renderPage(Pull, "/ada/demo/pull/7", {
+        ...base,
+        pull: { ...reacted, locked: true, user: { id: "usr_other" } },
+        viewer: VIEWER,
+        viewerKnown: true,
+        permissions,
+        timeline: [],
+      });
+    const writer = { pull: true, triage: true, push: true };
+    for (const html of [page(writer), page(null), page(writer)]) {
+      expect(html).toMatch(/value="comment"/);
+      expect(html).toContain("Submit review");
+      expect(html).not.toContain("This conversation is locked");
+    }
+    const reader = page({ pull: true });
+    expect(reader).not.toMatch(/value="comment"/);
+    expect(reader).not.toContain("Submit review");
+    expect(reader).toContain("This conversation is locked");
   });
 
   it("asks a closed, locked pull request's repository whether the viewer still reacts", async () => {

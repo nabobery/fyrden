@@ -1,0 +1,32 @@
+@layer routes {
+  .subject-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 15rem;
+    gap: 2.5rem;
+    align-items: start;
+  }
+  .subject-main {
+    min-width: 0;
+  }
+  .subject-description {
+    padding-bottom: 1rem;
+    border-bottom: 1px solid var(--border);
+  }
+  .subject-description .markdown {
+    margin-top: 0.5rem;
+  }
+  .subject-conversation > h2 {
+    margin: 1.5rem 0 0;
+    color: var(--muted);
+    font-size: 0.75rem;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+  @media (max-width: 55.99rem) {
+    .subject-layout {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 0.5rem;
+    }
+  }
+}

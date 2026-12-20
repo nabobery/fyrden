@@ -7,6 +7,8 @@ import {
   type RequiredChecks as RequiredChecksView,
 } from "../lib/merge.js";
 import type { PullRequest } from "../lib/pulls.js";
+import { ActionPanel } from "./action-panel.js";
+import { Message } from "./message.js";
 
 /** A merge's answer: done, still rebasing in the background, or refused (with the reason). */
 export type MergeAnswer = { ok?: string; pending?: boolean; error?: string } | undefined;
@@ -56,12 +58,14 @@ function RequiredChecks({ checks }: { checks: RequiredChecksView | null | undefi
     <div className="required-checks">
       <h3 id={`${id}-title`}>Required checks</h3>
       {waiting > 0 ? (
-        <p className="error">
+        <Message tone="error" announce={false}>
           {waiting} required check{waiting === 1 ? " has" : "s have"} not passed. Merging needs them
           to pass, or permission to bypass the ruleset.
-        </p>
+        </Message>
       ) : (
-        <p className="ok-text">All required checks passed.</p>
+        <Message tone="success" announce={false}>
+          All required checks passed.
+        </Message>
       )}
       {/* biome-ignore lint/a11y/noRedundantRoles: without markers, WebKit reads a list as a group unless told. */}
       <ul role="list" aria-labelledby={`${id}-title`}>
@@ -128,32 +132,44 @@ function Mergeability({ pull, conflicts }: { pull: PullRequest; conflicts: strin
   );
   switch (pull.mergeable_state) {
     case "clean":
-      return <p className="ok-text">No conflicts with the base branch.</p>;
+      return (
+        <Message tone="success" announce={false}>
+          No conflicts with the base branch.
+        </Message>
+      );
     case "dirty":
       return (
-        <p className="error">
+        <Message tone="error" announce={false}>
           This branch has conflicts with the base branch.{" "}
           <Link to={conflicts}>Resolve conflicts</Link>
-        </p>
+        </Message>
       );
     case "draft":
-      return <p className="muted">This pull request is a draft: mark it ready to merge it.</p>;
+      return (
+        <Message tone="warning" announce={false}>
+          This pull request is a draft: mark it ready to merge it.
+        </Message>
+      );
     default:
       if (reason === "too_expensive")
         return (
-          <p className="muted">
+          <Message tone="warning" announce={false}>
             Checking whether it merges cleanly went past its budget; it will be checked again later,
             and merging may still succeed. If this persists, merge it locally. {checkAgain}
-          </p>
+          </Message>
         );
       if (reason === "unreadable")
         return (
-          <p className="error">
+          <Message tone="error" announce={false}>
             Could not check whether it merges cleanly: an object it needs could not be read. It will
             be checked again later. {checkAgain}
-          </p>
+          </Message>
         );
-      return <p className="muted">Checking whether it merges cleanly… {checkAgain}</p>;
+      return (
+        <Message tone="warning" announce={false}>
+          Checking whether it merges cleanly… {checkAgain}
+        </Message>
+      );
   }
 }
 
@@ -208,8 +224,7 @@ export function MergeBox({
   const blocked = draft || methods.length === 0 || method === undefined;
   const asked = rules ? requirements(rules) : [];
   return (
-    <section className="panel merge-box" aria-labelledby={`${id}-title`}>
-      <h2 id={`${id}-title`}>Merge</h2>
+    <ActionPanel titleId={`${id}-title`} title="Merge" className="merge-box">
       <Mergeability pull={pull} conflicts={conflicts} />
       {rules && rules.rulesets.length > 0 && (
         <div>
@@ -237,7 +252,9 @@ export function MergeBox({
           Merging and updating the branch need you signed in: reload the page.
         </p>
       ) : methods.length === 0 ? (
-        <p className="error">The rulesets on the base branch allow no merge method in common.</p>
+        <Message tone="error" announce={false}>
+          The rulesets on the base branch allow no merge method in common.
+        </Message>
       ) : (
         <merge.Form
           method="post"
@@ -276,7 +293,7 @@ export function MergeBox({
               <textarea id={`${id}-message`} name="commit_message" className="short" />
             </>
           )}
-          <p className="row">
+          <p className="action-panel-actions">
             <button
               type="submit"
               className="primary"
@@ -322,12 +339,10 @@ export function MergeBox({
         </p>
       )}
       {merge.data?.error && merge.state === "idle" && (
-        <p className="error" role="alert">
-          {merge.data.error}
-        </p>
+        <Message tone="error">{merge.data.error}</Message>
       )}
       {canAct && (
-        <update.Form method="post" className="row">
+        <update.Form method="post" className="action-panel-actions">
           <input type="hidden" name="intent" value="update-branch" />
           <input type="hidden" name="expected_head_sha" value={pull.head.sha} />
           {hidden}
@@ -337,14 +352,38 @@ export function MergeBox({
           <span className="muted">Merge the base branch's latest commit into this one.</span>
         </update.Form>
       )}
-      {update.data?.error && (
-        <p className="error" role="alert">
-          {update.data.error}
-        </p>
-      )}
+      {update.data?.error && <Message tone="error">{update.data.error}</Message>}
       {!updating && update.data?.ok && (
-        <p role="status">The branch is up to date with the base branch.</p>
+        <Message tone="success">The branch is up to date with the base branch.</Message>
       )}
-    </section>
+    </ActionPanel>
+  );
+}
+
+export function MergeOutcome({
+  pull,
+}: {
+  pull: Pick<PullRequest, "merged" | "merge_commit_sha" | "base">;
+}) {
+  const id = useId();
+  return (
+    <ActionPanel titleId={`${id}-title`} title="Merge">
+      {pull.merged ? (
+        <Message tone="success" announce={false}>
+          Merged into <code className="branch">{pull.base.ref}</code>
+          {pull.merge_commit_sha && (
+            <>
+              {" "}
+              as <code>{pull.merge_commit_sha.slice(0, 7)}</code>
+            </>
+          )}
+          .
+        </Message>
+      ) : (
+        <Message tone="warning" announce={false}>
+          Closed without merging.
+        </Message>
+      )}
+    </ActionPanel>
   );
 }

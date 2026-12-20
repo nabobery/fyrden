@@ -31,4 +31,20 @@
     color: var(--faint);
     font-size: 0.75rem;
   }
+  .ruled-row-title {
+    font-weight: 600;
+  }
+  .ruled-row-labels {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+    max-width: 100%;
+    vertical-align: middle;
+  }
+  .ruled-row-detail {
+    display: block;
+    margin-top: 0.125rem;
+    color: var(--muted);
+    font-size: 0.8125rem;
+  }
 }

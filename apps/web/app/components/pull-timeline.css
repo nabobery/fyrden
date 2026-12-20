@@ -1,0 +1,105 @@
+@layer components {
+  .timeline {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .thread-entry {
+    padding: 1rem 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .thread-entry > article {
+    min-width: 0;
+  }
+  .thread-entry > article.linked {
+    padding: 0.5rem 0.75rem;
+    border-left: 3px solid var(--accent);
+    border-radius: 4px;
+    background: var(--accent-wash);
+  }
+  .thread-byline {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem 0.5rem;
+    color: var(--muted);
+    font-size: 0.8125rem;
+  }
+  .thread-byline a {
+    color: var(--muted);
+  }
+  .thread-author {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem 0.5rem;
+    min-width: 0;
+    max-width: 100%;
+    color: var(--fg);
+  }
+  .thread-via {
+    color: var(--muted);
+  }
+  .thread-entry .markdown {
+    margin-top: 0.5rem;
+  }
+  .review-dismissal {
+    overflow-wrap: anywhere;
+  }
+  .timeline-event {
+    display: flex;
+    align-items: baseline;
+    gap: 0.625rem;
+    padding: 0.625rem 0;
+    border-bottom: 1px solid var(--border);
+    color: var(--muted);
+    font-size: 0.8125rem;
+    overflow-wrap: anywhere;
+  }
+  .timeline-event::before {
+    content: "";
+    flex: none;
+    width: 0.5rem;
+    height: 0.5rem;
+    border: 1.5px solid currentColor;
+    border-radius: 50%;
+  }
+  .verdict {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 0.3125rem;
+    font-weight: 600;
+  }
+  .verdict::before {
+    content: "";
+    flex: none;
+    width: 0.4375rem;
+    height: 0.4375rem;
+    border: 1.5px solid currentColor;
+    border-radius: 50%;
+  }
+  .verdict[data-verdict="approved"] {
+    color: var(--ok);
+  }
+  .verdict[data-verdict="approved"]::before {
+    width: 0.5rem;
+    height: 0.3125rem;
+    border-width: 0 0 2px 2px;
+    border-radius: 0;
+    transform: translateY(-1px) rotate(-45deg);
+  }
+  .verdict[data-verdict="changes_requested"] {
+    color: var(--danger);
+  }
+  .verdict[data-verdict="changes_requested"]::before {
+    border-radius: 1px;
+    background: currentColor;
+    transform: rotate(45deg);
+  }
+  .verdict[data-verdict="dismissed"]::before {
+    height: 0;
+    border-width: 2px 0 0;
+    border-radius: 0;
+  }
+}
