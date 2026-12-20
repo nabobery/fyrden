@@ -22,6 +22,7 @@ import {
   see,
   settledFileView,
   startWebStack,
+  statusOf,
   visit,
   type WebStack,
 } from "./web-stack.js";
@@ -119,6 +120,7 @@ describe("the web UI", () => {
     await visit(page, `${origin}/ada/demo`);
     await see(page.getByRole("heading", { name: "Demo", exact: true })).toBeVisible();
     await see(page.locator(".markdown table")).toBeVisible();
+    await see(page.locator(".markdown thead th").first()).toHaveCSS("text-transform", "none");
     await see(page.locator("figure.mermaid img")).toBeVisible({ timeout: 20_000 });
     await accessible("repository with README");
     await page.getByRole("button", { name: "Copy" }).click();
@@ -456,6 +458,116 @@ describe("the web UI", () => {
       const widest = await page.locator("html").evaluate((html) => html.scrollWidth);
       expect(widest, `${width}px wide`).toBeLessThanOrEqual(width);
     }
+    if (before) await page.setViewportSize(before);
+  });
+
+  it("keeps Sign out on a phone and the header's controls apart, with the longest handle", async () => {
+    await visit(page, `${origin}/settings/agents`);
+    await page.getByPlaceholder("handle").fill("layout-bot");
+    await page.getByRole("button", { name: "Create agent" }).click();
+    await see(page.getByRole("cell", { name: "layout-bot" })).toBeVisible();
+    await page.getByLabel("Agent handle").fill("layout-bot");
+    await page.getByLabel("contents:read").check();
+    await page.getByLabel("Repositories, as owner/name, one on each line").fill("ada/demo");
+    await page.getByRole("button", { name: "Create grant" }).click();
+    await see(statusOf(page.getByRole("main"))).toHaveText("Grant created for 1 repository.");
+
+    const before = page.viewportSize();
+    const longest = "a".repeat(39);
+    const handle = page.locator(".site-account .handle");
+    const widen = () =>
+      handle.evaluate((span, handle) => {
+        span.textContent = handle;
+      }, longest);
+    const fontsReady = () =>
+      page.evaluate(
+        () =>
+          (globalThis as unknown as { document: { fonts: { ready: Promise<unknown> } } }).document
+            .fonts.ready,
+      );
+    const pageWidth = () => page.locator("html").evaluate((html) => html.scrollWidth);
+    const visitAtTop = async (url: string) => {
+      await visit(page, url);
+      await page.evaluate(() =>
+        (globalThis as unknown as { scrollTo(x: number, y: number): void }).scrollTo(0, 0),
+      );
+    };
+    for (const width of [320, 390]) {
+      await page.setViewportSize({ width, height: 800 });
+      await visitAtTop(`${origin}/settings/agents`);
+      await fontsReady();
+      await see(handle).toHaveAttribute("title", "ada");
+      await widen();
+      await see(page.getByRole("button", { name: "Sign out" })).toBeInViewport({ ratio: 1 });
+      expect(await pageWidth(), `${width}px with the longest handle`).toBeLessThanOrEqual(width);
+      const grants = page.getByRole("region", { name: "Delegation grants table" });
+      await grants.getByText("1 repository", { exact: true }).click();
+      const ids = grants.getByRole("list", { name: "Repository ids" });
+      await see(ids.getByRole("listitem")).toHaveCount(1);
+      await see(ids.getByRole("listitem")).toBeVisible();
+      await see(ids.getByRole("listitem")).not.toHaveText("ada/demo");
+      await see(ids).toHaveCSS("overflow-wrap", "anywhere");
+      expect(await pageWidth(), `agents at ${width}px`).toBeLessThanOrEqual(width);
+      const revoke = grants.getByRole("button", { name: "Revoke" });
+      await revoke.scrollIntoViewIfNeeded();
+      await see(revoke).toBeInViewport({ ratio: 1 });
+      expect(await pageWidth(), `agents scrolled to Revoke at ${width}px`).toBeLessThanOrEqual(
+        width,
+      );
+    }
+    for (const width of [1024, 1152, 1280]) {
+      await page.setViewportSize({ width, height: 800 });
+      await visitAtTop(`${origin}/ada/demo`);
+      await widen();
+      await fontsReady();
+      const links = await page.getByRole("navigation", { name: "Site" }).getByRole("link").all();
+      const controls = [
+        page.locator("header.site .brand"),
+        ...links,
+        page.locator("header.site .site-search"),
+        page.locator("header.site .theme-control"),
+        page.locator("header.site .site-account"),
+      ];
+      const boxes = await Promise.all(controls.map((control) => control.boundingBox()));
+      const search = boxes[links.length + 1];
+      expect(search?.width ?? 0, `search at ${width}px`).toBeGreaterThanOrEqual(12 * 16);
+      for (const [i, a] of boxes.entries()) {
+        for (const b of boxes.slice(i + 1)) {
+          const apart =
+            !a ||
+            !b ||
+            a.x + a.width <= b.x ||
+            a.x >= b.x + b.width ||
+            a.y + a.height <= b.y ||
+            a.y >= b.y + b.height;
+          expect(apart, `header controls apart at ${width}px`).toBe(true);
+        }
+      }
+      expect(await pageWidth(), `${width}px wide`).toBeLessThanOrEqual(width);
+      await see(page.getByRole("button", { name: "Sign out" })).toBeInViewport({ ratio: 1 });
+    }
+    if (before) await page.setViewportSize(before);
+  });
+
+  it("wraps a long refused repository name on a phone", async () => {
+    const before = page.viewportSize();
+    await page.setViewportSize({ width: 320, height: 800 });
+    await visit(page, `${origin}/settings/agents`);
+    const longName = "m".repeat(80);
+    await page.getByLabel("Agent handle").fill("layout-bot");
+    await page.getByLabel("contents:read").check();
+    await page.getByLabel("Repositories, as owner/name, one on each line").fill(longName);
+    await page.getByRole("button", { name: "Create grant" }).click();
+    await see(page.getByRole("alert")).toHaveText(
+      `${longName} is not a repository name: write owner/name.`,
+    );
+    await page.evaluate(
+      () =>
+        (globalThis as unknown as { document: { fonts: { ready: Promise<unknown> } } }).document
+          .fonts.ready,
+    );
+    const width = await page.locator("html").evaluate((html) => html.scrollWidth);
+    expect(width, "agents with a refused long name at 320px").toBeLessThanOrEqual(320);
     if (before) await page.setViewportSize(before);
   });
 

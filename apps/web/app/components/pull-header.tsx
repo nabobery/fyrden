@@ -63,7 +63,7 @@ export function PullHeader({
         <span className="muted">opened {when(pull.created_at)}</span>
         {pull.head_ref_deleted && <span className="badge">head branch deleted</span>}
       </p>
-      <nav aria-label="Pull request" className="row tabs">
+      <nav aria-label="Pull request" className="tab-strip">
         <Link to={page} aria-current={active === "conversation" ? "page" : undefined}>
           Conversation
         </Link>

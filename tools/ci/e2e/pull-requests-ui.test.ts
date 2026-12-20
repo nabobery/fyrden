@@ -16,6 +16,7 @@ import {
   accessible,
   accessibleInEveryTheme,
   holdRoute,
+  rgbOf,
   route,
   see,
   startWebStack,
@@ -278,6 +279,12 @@ describe("pull requests in the web UI", () => {
     await see(page.locator(".timeline strong", { hasText: "good" })).toBeVisible();
     await page.getByRole("button", { name: "Convert to draft" }).click();
     await see(page.locator(".badge.status-draft")).toBeVisible();
+    const blockedMerge = page.getByRole("button", { name: "Merge pull request" });
+    await see(blockedMerge).toBeDisabled();
+    await blockedMerge.hover();
+    await see(blockedMerge).toHaveCSS("background-color", rgbOf(FJORD.light.page.panel));
+    await see(blockedMerge).toHaveCSS("border-color", rgbOf(FJORD.light.page.border));
+    await see(blockedMerge).toHaveCSS("color", rgbOf(FJORD.light.page.muted));
     await page.getByRole("button", { name: "Ready for review" }).click();
     await see(page.locator(".badge.status-open")).toBeVisible();
     const reactions = page

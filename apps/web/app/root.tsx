@@ -13,6 +13,8 @@ import {
   useRouteLoaderData,
 } from "react-router";
 import type { Route } from "./+types/root";
+import "@fontsource-variable/schibsted-grotesk/wght.css";
+import "@fontsource-variable/geist-mono/wght.css";
 import "./app.css";
 import { type SessionUser, signedInUser } from "./lib/api.server.js";
 import { api } from "./lib/cloudflare.server.js";
@@ -55,11 +57,7 @@ export function shouldRevalidate({
 
 function SiteFooter() {
   const data = useRouteLoaderData("root") as { apiRpcVersion: number | null } | undefined;
-  return (
-    <footer className="muted" style={{ padding: "1rem", textAlign: "center" }}>
-      Fyrden · API RPC version {data?.apiRpcVersion ?? "?"}
-    </footer>
-  );
+  return <footer className="site">Fyrden · API RPC version {data?.apiRpcVersion ?? "?"}</footer>;
 }
 
 /** Asks the server to keep `mode`. A redirect means kept: following it would read a page nobody shows. */
@@ -121,12 +119,24 @@ function ThemeControl() {
   );
 }
 
+function BrandMark() {
+  return (
+    <svg width="26" height="26" viewBox="0 0 36 36" aria-hidden="true">
+      <rect width="36" height="36" fill="#0f1b20" />
+      <path d="M18 18 33 9v18Z" fill="#f2a900" opacity=".35" />
+      <path d="M18 18 33 13.5v9Z" fill="#f2a900" />
+      <circle cx="14" cy="18" r="5" fill="#fcfdfd" />
+    </svg>
+  );
+}
+
 function SiteHeader() {
   const data = useRouteLoaderData("root") as { user: SessionUser | null } | undefined;
   const user = data?.user ?? null;
   return (
     <header className="site">
       <Link className="brand" to="/">
+        <BrandMark />
         Fyrden
       </Link>
       <nav aria-label="Site">
@@ -134,10 +144,16 @@ function SiteHeader() {
           <>
             <Link to="/">Repositories</Link>
             <Link to="/notifications">Inbox</Link>
-            <Link to="/settings/tokens">Tokens</Link>
             <Link to="/settings/agents">Agents</Link>
-            <Link to="/settings/organizations">Organizations</Link>
-            <Link to="/settings/notifications">Notifications</Link>
+            <Link className="secondary" to="/settings/tokens">
+              Tokens
+            </Link>
+            <Link className="secondary" to="/settings/organizations">
+              Organizations
+            </Link>
+            <Link className="secondary" to="/settings/notifications">
+              Notifications
+            </Link>
           </>
         )}
       </nav>
@@ -151,12 +167,16 @@ function SiteHeader() {
       )}
       <ThemeControl />
       {user ? (
-        <form method="post" action="/sign-out" className="row">
-          <span className="muted">{user.handle}</span>
+        <form method="post" action="/sign-out" className="site-account">
+          <span className="handle" title={user.handle}>
+            {user.handle}
+          </span>
           <button type="submit">Sign out</button>
         </form>
       ) : (
-        <a href="/auth/sign-in?return_to=%2F">Sign in</a>
+        <span className="site-account">
+          <a href="/auth/sign-in?return_to=%2F">Sign in</a>
+        </span>
       )}
     </header>
   );
