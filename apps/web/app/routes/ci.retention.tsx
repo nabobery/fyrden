@@ -1,6 +1,7 @@
 import { Form, redirect, useActionData, useSearchParams } from "react-router";
 import { describedBy, ErrorSummary, FieldError } from "../components/ci-settings-ui.js";
-import { SettingsShell } from "../components/settings-shell.js";
+import { Message } from "../components/message.js";
+import { SettingsSection, SettingsShell } from "../components/settings-shell.js";
 import { apiGet, assertSameOrigin, readForm } from "../lib/api.server.js";
 import { type CiScope, retentionPath, scopeLabel, scopeOf } from "../lib/ci-settings.js";
 import { apiBase, loadShell, problemOf, write } from "../lib/ci-settings.server.js";
@@ -60,11 +61,11 @@ function SavedRetention() {
   const saved = search.get("saved");
   if (!saved) return null;
   return (
-    <p role="status">
+    <Message tone="success">
       {saved === "inherit"
         ? "Cleared: new runs take the inherited retention."
         : `Saved: new runs are kept ${saved} days.`}
-    </p>
+    </Message>
   );
 }
 
@@ -78,8 +79,7 @@ export default function RetentionSettings({ loaderData }: Route.ComponentProps) 
   const error = result?.error;
   return (
     <SettingsShell scope={shell} active="actions">
-      <section className="panel" aria-labelledby="retention">
-        <h2 id="retention">Artifact and log retention</h2>
+      <SettingsSection id="retention" title="Artifact and log retention">
         <p>
           New runs are kept <strong>{retention.days} days</strong> after their latest attempt
           completes, with their logs; their artifacts are kept no longer, and may expire sooner
@@ -108,7 +108,7 @@ export default function RetentionSettings({ loaderData }: Route.ComponentProps) 
             deployment's value caps every run.
           </p>
           <FieldError id="days-error" message={error} />
-          <p>
+          <p className="settings-form-actions">
             <button className="primary" type="submit" name="intent" value="save">
               Save retention
             </button>{" "}
@@ -119,7 +119,7 @@ export default function RetentionSettings({ loaderData }: Route.ComponentProps) 
             )}
           </p>
         </Form>
-      </section>
+      </SettingsSection>
     </SettingsShell>
   );
 }

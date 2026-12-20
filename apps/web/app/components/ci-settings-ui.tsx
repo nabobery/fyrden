@@ -6,17 +6,20 @@ import {
   type Visibility,
 } from "../lib/ci-settings.js";
 import type { PageLinks } from "../lib/pages.js";
+import { Message } from "./message.js";
 import { Pager } from "./pager.js";
+import { RuledList, RuledRow } from "./ruled-list.js";
+import { SettingsSection } from "./settings-shell.js";
 
 export function ErrorSummary({ errors }: { errors: FormErrors }) {
   const messages = Object.values(errors).filter((m): m is string => typeof m === "string");
   if (messages.length === 0) return null;
   return (
-    <div className="error" role="alert">
+    <Message tone="error">
       {messages.map((m) => (
         <p key={m}>{m}</p>
       ))}
-    </div>
+    </Message>
   );
 }
 
@@ -51,7 +54,7 @@ export function SavedNotice({ noun }: { noun: string }) {
       : deleted
         ? `Deleted the ${noun} ${deleted}.`
         : null;
-  return text ? <p role="status">{text}</p> : null;
+  return text ? <Message tone="success">{text}</Message> : null;
 }
 
 export function WhenIso({ at }: { at: string }) {
@@ -73,7 +76,7 @@ export function VisibilityField({
   secret: boolean;
 }) {
   return (
-    <fieldset {...describedBy("visibility", error)}>
+    <fieldset className="choice-list" {...describedBy("visibility", error)}>
       <legend>Repository access</legend>
       {VISIBILITIES.map((v) => (
         <p key={v.value}>
@@ -122,33 +125,36 @@ export function RepositoryAccess({
   const removed = search.get("removed");
   const createdHere = search.get("created");
   return (
-    <section className="panel" aria-labelledby="access">
-      <h2 id="access">Selected repositories</h2>
-      {added && <p role="status">Added {added}.</p>}
-      {removed && <p role="status">Removed {removed}.</p>}
+    <SettingsSection id="access" title="Selected repositories">
+      {added && <Message tone="success">Added {added}.</Message>}
+      {removed && <Message tone="success">Removed {removed}.</Message>}
       {createdHere && total === 0 && (
-        <p role="status">
+        <Message tone="success">
           Created the {noun} {createdHere}. No repository can use it until you add one.
-        </p>
+        </Message>
       )}
       <p className="muted">
         {total === 1 ? "1 repository" : `${total} repositories`} can use this {noun}.
       </p>
       {repositories.length > 0 && (
-        <ul>
+        <RuledList label={`Repositories that can use this ${noun}`}>
           {repositories.map((r) => (
-            <li key={r.id}>
-              <Form method="post" encType="multipart/form-data" className="row">
-                <span>{r.full_name}</span>
-                <input type="hidden" name="repository_id" value={r.id} />
-                <input type="hidden" name="repository" value={r.name} />
-                <button type="submit" name="intent" value="remove-repository">
-                  Remove<span className="visually-hidden"> {r.full_name}</span>
-                </button>
-              </Form>
-            </li>
+            <RuledRow
+              key={r.id}
+              meta={
+                <Form method="post" encType="multipart/form-data" className="settings-row-actions">
+                  <input type="hidden" name="repository_id" value={r.id} />
+                  <input type="hidden" name="repository" value={r.name} />
+                  <button type="submit" name="intent" value="remove-repository">
+                    Remove<span className="visually-hidden"> {r.full_name}</span>
+                  </button>
+                </Form>
+              }
+            >
+              <span className="settings-row-name">{r.full_name}</span>
+            </RuledRow>
           ))}
-        </ul>
+        </RuledList>
       )}
       <Pager links={pages} label="Selected repositories" />
       <Form method="post" encType="multipart/form-data">
@@ -165,12 +171,12 @@ export function RepositoryAccess({
           A repository of this organization, by name.
         </p>
         <FieldError id="repository-error" message={error} />
-        <p>
+        <p className="settings-form-actions">
           <button type="submit" name="intent" value="add-repository">
             Add repository
           </button>
         </p>
       </Form>
-    </section>
+    </SettingsSection>
   );
 }

@@ -15,6 +15,11 @@ const CANARY = `canary-${uniqueId()}`;
 const received: string[] = [];
 
 const accessible = (what: string) => axe(page, what);
+const secretRow = (name: string) =>
+  page
+    .getByRole("list", { name: "Secrets", exact: true })
+    .getByRole("listitem")
+    .filter({ hasText: name });
 const settings = () => `${stack.origin}/${handle}/${name}/settings`;
 
 async function rest<T>(
@@ -329,7 +334,7 @@ describe("organization secrets and variables", () => {
     await page.getByLabel("All repositories").check();
     await page.getByRole("button", { name: "Save secret" }).click();
     await see(page.getByRole("status")).toHaveText("Created the secret ORG_TOKEN.");
-    await see(page.getByRole("row", { name: /ORG_TOKEN/ })).toContainText("all");
+    await see(secretRow("ORG_TOKEN")).toContainText("Repository access: all");
     await accessible("organization secrets");
 
     await visit(page, `${stack.origin}/${org}/web/settings/secrets/actions`);
@@ -348,7 +353,7 @@ describe("organization secrets and variables", () => {
     await page.getByLabel("Private repositories").check();
     await page.getByRole("button", { name: "Save secret" }).click();
     await see(page.getByRole("status")).toHaveText("Updated the secret ORG_TOKEN.");
-    await see(page.getByRole("row", { name: /ORG_TOKEN/ })).toContainText("private");
+    await see(secretRow("ORG_TOKEN")).toContainText("Repository access: private");
   });
 
   it("adds and removes the repositories of a secret for selected ones", async () => {
@@ -499,6 +504,108 @@ describe("run retention", () => {
     );
     await see(page.getByLabel("Days")).toHaveValue("90");
     await accessible("repository Actions settings, inherited");
+  });
+});
+
+describe("the repository's settings pages", () => {
+  it("fit 320 and 1280 px, with their navigation and main controls", async () => {
+    const before = page.viewportSize();
+    const pages = [
+      ["/settings", "button", "Save"],
+      ["/settings", "button", "Delete repository"],
+      ["/settings/actions", "button", "Save retention"],
+      ["/settings/secrets/actions", "link", "New secret"],
+      ["/settings/secrets/actions/new", "button", "Save secret"],
+      ["/settings/variables/actions", "link", "New variable"],
+      ["/settings/variables/actions/new", "button", "Save variable"],
+      ["/settings/environments", "button", "Create environment"],
+      ["/watching", "button", "Save"],
+    ] as const;
+    try {
+      for (const width of [320, 1280]) {
+        await page.setViewportSize({ width, height: 900 });
+        for (const [path, role, control] of pages) {
+          await visit(page, `${stack.origin}/${handle}/${name}${path}`);
+          const main = page.getByRole("main");
+          await see(main.getByRole(role, { name: control, exact: true })).toBeVisible();
+          if (path !== "/watching")
+            await see(
+              main
+                .getByRole("navigation", { name: "Repository settings" })
+                .getByRole("link", { name: "Environments" }),
+            ).toBeInViewport();
+          const widest = await page.locator("html").evaluate((html) => html.scrollWidth);
+          expect(widest, `${path} at ${width}px`).toBeLessThanOrEqual(width);
+        }
+      }
+    } finally {
+      if (before) await page.setViewportSize(before);
+    }
+  });
+});
+
+describe("a long name on a deletion form", () => {
+  const longRepo = "w".repeat(100);
+  const longName = "W".repeat(255);
+
+  it("wraps inside its section at 320, 767, 768 and 1280 px", async () => {
+    await ok("POST", "/user/repos", { name: longRepo });
+    await ok("POST", `/repos/${handle}/${longRepo}/actions/variables`, {
+      name: longName,
+      value: "v",
+    });
+    await ok("PUT", `/repos/${handle}/${longRepo}/environments/${longName}`, {});
+    const before = page.viewportSize();
+    try {
+      for (const width of [320, 767, 768, 1280]) {
+        await page.setViewportSize({ width, height: 900 });
+        for (const path of [
+          "/settings",
+          `/settings/variables/actions/${longName}/edit`,
+          `/settings/environments/${longName}`,
+        ]) {
+          await visit(page, `${stack.origin}/${handle}/${longRepo}${path}`);
+          const label = page.getByRole("main").locator('label[for="confirm"]');
+          await see(label).toBeVisible();
+          const spill = await label.evaluate((element) => {
+            const section = element.closest("section")?.getBoundingClientRect();
+            const text = element.ownerDocument.createRange();
+            text.selectNodeContents(element);
+            const words = text.getBoundingClientRect();
+            return {
+              inLabel: element.scrollWidth - element.clientWidth,
+              pastSection: section ? words.right - section.right : Number.POSITIVE_INFINITY,
+            };
+          });
+          expect(spill.inLabel, `${path}'s confirmation at ${width}px`).toBeLessThanOrEqual(0);
+          expect(spill.pastSection, `${path}'s confirmation at ${width}px`).toBeLessThanOrEqual(0);
+          const widest = await page.locator("html").evaluate((html) => html.scrollWidth);
+          expect(widest, `${path} at ${width}px`).toBeLessThanOrEqual(width);
+        }
+      }
+    } finally {
+      if (before) await page.setViewportSize(before);
+    }
+  });
+
+  it("says a mistyped one beside its field, in view, after scrolling down to it", async () => {
+    const before = page.viewportSize();
+    try {
+      await page.setViewportSize({ width: 390, height: 600 });
+      await visit(page, `${stack.origin}/${handle}/${longRepo}/settings`);
+      const confirm = page.getByRole("main").getByRole("textbox", { name: /^Type w+ to confirm$/ });
+      await confirm.fill("not-the-name");
+      await page.getByRole("button", { name: "Delete repository" }).click();
+      const refusal = page.getByRole("main").getByRole("alert");
+      await see(refusal).toHaveText("Type the repository's name to delete it.");
+      await see(refusal).toBeInViewport();
+      await see(confirm).toHaveAttribute("aria-invalid", "true");
+      await see(confirm).toHaveAccessibleDescription("Type the repository's name to delete it.");
+      await accessible("repository settings, deletion refused");
+      await ok("GET", `/repos/${handle}/${longRepo}`);
+    } finally {
+      if (before) await page.setViewportSize(before);
+    }
   });
 });
 

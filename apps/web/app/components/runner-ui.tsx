@@ -2,10 +2,33 @@ import {
   ACCESSES,
   FORKS_WARNING,
   PUBLIC_WARNING,
+  type Runner,
   type RunnerAccess,
   type RunnerErrors,
+  type RunnerTone,
+  runnerStatus,
 } from "../lib/runners.js";
 import { describedBy, FieldError } from "./ci-settings-ui.js";
+import { StatusBadge, type StatusTone } from "./status-badge.js";
+
+const TONE_OF_RUNNER = {
+  serving: "active",
+  unstarted: "inactive",
+  busy: "running",
+  spent: "done",
+  ended: "cancelled",
+  refused: "failed",
+} as const satisfies Record<RunnerTone, StatusTone>;
+
+export function RunnerState({ runner }: { runner: Runner }) {
+  const status = runnerStatus(runner);
+  return (
+    <>
+      <StatusBadge tone={TONE_OF_RUNNER[status.tone]}>{status.words}</StatusBadge>
+      {status.reason && <span>{status.reason}</span>}
+    </>
+  );
+}
 
 export function AtMs({ ms }: { ms: number }) {
   const iso = new Date(ms).toISOString();
@@ -60,7 +83,7 @@ export function AccessFields({
 }) {
   return (
     <>
-      <fieldset {...describedBy("repository_access", errors.access, false)}>
+      <fieldset className="choice-list" {...describedBy("repository_access", errors.access, false)}>
         <legend>Repository access</legend>
         {ACCESSES.map((a) => (
           <p key={a.value}>
@@ -84,7 +107,7 @@ export function AccessFields({
         ))}
         <FieldError id="repository_access-error" message={errors.access} />
       </fieldset>
-      <fieldset>
+      <fieldset className="choice-list">
         <legend>Less trusted jobs</legend>
         <Check
           name="allows_public"

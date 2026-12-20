@@ -1,5 +1,8 @@
 import { Form, redirect, useActionData } from "react-router";
-import { SettingsShell } from "../components/settings-shell.js";
+import { Message } from "../components/message.js";
+import { RuledList, RuledRow } from "../components/ruled-list.js";
+import { SettingsSection, SettingsShell } from "../components/settings-shell.js";
+import { StatusBadge, type StatusTone } from "../components/status-badge.js";
 import { apiCall, apiGet, assertSameOrigin, readForm } from "../lib/api.server.js";
 import type { Repo } from "../lib/types.js";
 import type { Route } from "./+types/repo.settings";
@@ -31,10 +34,13 @@ export async function action({ request, context, params }: Route.ActionArgs) {
   const path = repoPath(params.owner, params.repo);
   if (form.get("intent") === "delete") {
     if (form.get("confirm") !== params.repo)
-      return { error: "Type the repository's name to delete it." };
+      return { failed: "confirm", error: "Type the repository's name to delete it." } as const;
     const removed = await apiCall<{ detail?: string }>(context, request, "DELETE", path);
     if (removed.status >= 400)
-      return { error: removed.body?.detail ?? "The repository was not deleted." };
+      return {
+        failed: "delete",
+        error: removed.body?.detail ?? "The repository was not deleted.",
+      } as const;
     return redirect("/");
   }
   // The expiry changes only when its date does (the form shows a date, the
@@ -48,18 +54,28 @@ export async function action({ request, context, params }: Route.ActionArgs) {
     ...(!unchanged && { expires_at: expires ? Date.parse(`${expires}T23:59:59.999Z`) : null }),
   });
   if (updated.status !== 200)
-    return { error: updated.body.detail ?? "The settings were not saved." };
+    return {
+      failed: "save",
+      error: updated.body.detail ?? "The settings were not saved.",
+    } as const;
   return { saved: true };
 }
+
+const ENFORCEMENT_TONE: Readonly<Record<string, StatusTone>> = {
+  active: "active",
+  evaluate: "draft",
+  disabled: "inactive",
+};
 
 export default function Settings({ loaderData }: Route.ComponentProps) {
   const result = useActionData<typeof action>();
   const { repo, rulesets } = loaderData;
   const expires = repo.expires_at ? new Date(repo.expires_at).toISOString().slice(0, 10) : "";
+  const failed = result && "failed" in result ? result : null;
+  const mistyped = failed?.failed === "confirm";
   return (
     <SettingsShell scope={{ kind: "repository", repo }} active="general">
-      <section className="panel" aria-labelledby="general">
-        <h2 id="general">General</h2>
+      <SettingsSection id="general" title="General">
         <Form method="post">
           <label htmlFor="description">Description</label>
           <input
@@ -89,45 +105,57 @@ export default function Settings({ loaderData }: Route.ComponentProps) {
               Template repository
             </label>
           </p>
-          <p>
+          <p className="settings-form-actions">
             <button className="primary" type="submit" name="intent" value="save">
               Save
             </button>
           </p>
         </Form>
-        {result && "saved" in result && <p role="status">Saved.</p>}
-      </section>
-      <section className="panel" aria-labelledby="rulesets">
-        <h2 id="rulesets">Rulesets</h2>
+        {result && "saved" in result && <Message tone="success">Saved.</Message>}
+        {failed?.failed === "save" && <Message tone="error">{failed.error}</Message>}
+      </SettingsSection>
+      <SettingsSection id="rulesets" title="Rulesets">
         {rulesets.length === 0 ? (
           <p className="muted">None. Rulesets are managed through the API for now.</p>
         ) : (
-          <ul>
+          <RuledList label="Rulesets">
             {rulesets.map((r) => (
-              <li key={r.id}>
-                {r.name} <span className="badge">{r.enforcement}</span>
-              </li>
+              <RuledRow
+                key={r.id}
+                meta={
+                  <StatusBadge tone={ENFORCEMENT_TONE[r.enforcement] ?? "inactive"}>
+                    {r.enforcement}
+                  </StatusBadge>
+                }
+              >
+                <span className="settings-row-name">{r.name}</span>
+              </RuledRow>
             ))}
-          </ul>
+          </RuledList>
         )}
-      </section>
-      <section className="panel" aria-labelledby="danger">
-        <h2 id="danger">Delete this repository</h2>
+      </SettingsSection>
+      <SettingsSection id="danger" title="Delete this repository" tone="danger">
         <Form method="post">
           <label htmlFor="confirm">Type {repo.name} to confirm</label>
-          <input id="confirm" name="confirm" autoComplete="off" />
-          <p>
+          <input
+            id="confirm"
+            name="confirm"
+            autoComplete="off"
+            aria-invalid={mistyped || undefined}
+            aria-describedby={mistyped ? "confirm-error" : undefined}
+          />
+          {failed && failed.failed !== "save" && (
+            <p id="confirm-error" className="error" role="alert">
+              {failed.error}
+            </p>
+          )}
+          <p className="settings-form-actions">
             <button className="danger" type="submit" name="intent" value="delete">
               Delete repository
             </button>
           </p>
         </Form>
-      </section>
-      {result && "error" in result && (
-        <p className="error" role="alert">
-          {result.error}
-        </p>
-      )}
+      </SettingsSection>
     </SettingsShell>
   );
 }

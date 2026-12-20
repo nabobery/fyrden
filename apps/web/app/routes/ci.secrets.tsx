@@ -1,7 +1,8 @@
 import { Link } from "react-router";
 import { SavedNotice, WhenIso } from "../components/ci-settings-ui.js";
 import { Pager } from "../components/pager.js";
-import { SettingsShell } from "../components/settings-shell.js";
+import { RuledList, RuledRow } from "../components/ruled-list.js";
+import { SettingsSection, SettingsShell } from "../components/settings-shell.js";
 import { apiCall } from "../lib/api.server.js";
 import { editPath, environmentPath, listPath, scopeLabel, scopeOf } from "../lib/ci-settings.js";
 import {
@@ -91,81 +92,85 @@ export default function Secrets({ loaderData }: Route.ComponentProps) {
   const orgScope = org === null ? null : ({ kind: "organization", org } as const);
   return (
     <SettingsShell scope={shell} active={scope.kind === "environment" ? "environments" : "secrets"}>
-      <section className="panel" aria-labelledby="secrets">
-        {scope.kind === "environment" ? (
+      <SettingsSection
+        id="secrets"
+        title={
+          scope.kind === "environment"
+            ? `Environment secrets: ${scope.environment}`
+            : "Actions secrets"
+        }
+        actions={
           <>
-            <h2 id="secrets">Environment secrets: {scope.environment}</h2>
-            <p>
+            {scope.kind === "environment" && (
               <Link to={environmentPath(scope.owner, scope.repo, scope.environment)}>
                 Back to the environment
               </Link>
-            </p>
+            )}
+            <Link className="button" to={`${listPath(scope, "secret")}/new`}>
+              New secret
+            </Link>
           </>
-        ) : (
-          <h2 id="secrets">Actions secrets</h2>
-        )}
+        }
+      >
         <p className="muted">
           Workflows read them as <code>secrets.NAME</code>. A value cannot be shown again once
           saved; logs mask it.
         </p>
         <SavedNotice noun="secret" />
-        <p>
-          <Link className="button" to={`${listPath(scope, "secret")}/new`}>
-            New secret
-          </Link>
-        </p>
         {secrets.length === 0 ? (
           <p className="muted">No secrets.</p>
         ) : (
-          <table>
-            <thead>
-              <tr>
-                <th scope="col">Name</th>
-                <th scope="col">Updated</th>
-                {scope.kind === "organization" && <th scope="col">Repository access</th>}
-              </tr>
-            </thead>
-            <tbody>
-              {secrets.map((s) => (
-                <tr key={s.name}>
-                  <td>
-                    <Link to={editPath(scope, "secret", s.name)}>
-                      <code>{s.name}</code>
-                    </Link>{" "}
-                    {s.unreadable && <span className="badge">Unreadable: set it again</span>}
-                  </td>
-                  <td>
-                    <WhenIso at={s.updated_at} />
-                  </td>
-                  {scope.kind === "organization" && <td>{s.visibility}</td>}
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <RuledList label="Secrets">
+            {secrets.map((s) => (
+              <RuledRow
+                key={s.name}
+                meta={
+                  <>
+                    Updated <WhenIso at={s.updated_at} />
+                  </>
+                }
+              >
+                <Link className="settings-row-name" to={editPath(scope, "secret", s.name)}>
+                  <code>{s.name}</code>
+                </Link>{" "}
+                {s.unreadable && <span className="badge">Unreadable: set it again</span>}
+                {scope.kind === "organization" && (
+                  <span className="settings-row-facts">Repository access: {s.visibility}</span>
+                )}
+              </RuledRow>
+            ))}
+          </RuledList>
         )}
         <p className="muted">{total === 1 ? "1 secret" : `${total} secrets`}</p>
         <Pager links={pages} label="Secrets" />
-      </section>
+      </SettingsSection>
       {inherited && orgScope && (
-        <section className="panel" aria-labelledby="org-secrets">
-          <h2 id="org-secrets">Organization secrets</h2>
+        <SettingsSection
+          id="org-secrets"
+          title="Organization secrets"
+          actions={
+            manageOrg && <Link to={listPath(orgScope, "secret")}>Manage organization secrets</Link>
+          }
+        >
           <p className="muted">
             The secrets of {orgScope.org} that reach this repository. A repository secret of the
             same name takes their place.
             {!manageOrg && " Only the organization's owners change them."}
           </p>
-          {manageOrg && (
-            <p>
-              <Link to={listPath(orgScope, "secret")}>Manage organization secrets</Link>
-            </p>
-          )}
           {inherited.secrets.length === 0 ? (
             <p className="muted">None.</p>
           ) : (
-            <ul>
+            <RuledList label="Organization secrets">
               {inherited.secrets.map((s) => (
-                <li key={s.name}>
-                  <code>{s.name}</code> <WhenIso at={s.updated_at} />{" "}
+                <RuledRow
+                  key={s.name}
+                  meta={
+                    <>
+                      Updated <WhenIso at={s.updated_at} />
+                    </>
+                  }
+                >
+                  <code className="settings-row-name">{s.name}</code>{" "}
                   {s.unreadable &&
                     (manageOrg ? (
                       <Link className="badge" to={editPath(orgScope, "secret", s.name)}>
@@ -176,12 +181,12 @@ export default function Secrets({ loaderData }: Route.ComponentProps) {
                         Unreadable: an organization owner has to set it again
                       </span>
                     ))}
-                </li>
+                </RuledRow>
               ))}
-            </ul>
+            </RuledList>
           )}
           <Pager links={inherited.pages} label="Organization secrets" />
-        </section>
+        </SettingsSection>
       )}
     </SettingsShell>
   );

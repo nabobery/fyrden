@@ -1,4 +1,8 @@
 import { Form, redirect, useActionData, useNavigation } from "react-router";
+import { Message } from "../components/message.js";
+import { RuledList, RuledRow } from "../components/ruled-list.js";
+import { AccountSettings, SettingsSection } from "../components/settings-shell.js";
+import { StatusBadge, type StatusTone } from "../components/status-badge.js";
 import {
   apiCall,
   apiGet,
@@ -123,11 +127,26 @@ const CATEGORIES = [
   },
 ] as const;
 
-function stateOf(address: Address): string {
+interface AddressState {
+  readonly tone: StatusTone;
+  readonly word: string;
+  readonly detail: string | null;
+}
+
+function stateOf(address: Address): AddressState {
   if (!address.deliverable)
-    return "Not deliverable: the email provider suppresses it (it bounced, or Fyrden's mail was marked as spam)";
-  if (!address.verified) return "Unconfirmed: follow the link sent to it";
-  return address.primary ? "Confirmed; notifications go here" : "Confirmed";
+    return {
+      tone: "failed",
+      word: "Not deliverable",
+      detail: "The email provider suppresses it: it bounced, or Fyrden's mail was marked as spam.",
+    };
+  if (!address.verified)
+    return { tone: "inactive", word: "Unconfirmed", detail: "Follow the link sent to it." };
+  return {
+    tone: "active",
+    word: "Confirmed",
+    detail: address.primary ? "Notifications go here." : null,
+  };
 }
 
 export default function Notifications({ loaderData }: Route.ComponentProps) {
@@ -137,80 +156,63 @@ export default function Notifications({ loaderData }: Route.ComponentProps) {
   // One change at a time: a second click while one is sent would spend another link.
   const busy = useNavigation().state !== "idle";
   return (
-    <main>
+    <AccountSettings active="notifications">
       <h1>Notifications</h1>
-      {result && "done" in result && <p role="status">{result.done}</p>}
-      {result && "error" in result && (
-        <p className="error" role="alert">
-          {result.error}
-        </p>
-      )}
-      <section className="panel" aria-labelledby="addresses">
-        <h2 id="addresses">Email addresses</h2>
+      {result && "done" in result && <Message tone="success">{result.done}</Message>}
+      {result && "error" in result && <Message tone="error">{result.error}</Message>}
+      <SettingsSection id="addresses" title="Email addresses">
         {addresses.length === 0 ? (
           <p>No address yet: Fyrden emails you nothing.</p>
         ) : (
-          <table>
-            <thead>
-              <tr>
-                <th scope="col">Address</th>
-                <th scope="col">State</th>
-                <th scope="col">
-                  <span className="visually-hidden">Actions</span>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {addresses.map((a) => (
-                <tr key={a.email}>
-                  <td>{a.email}</td>
-                  <td>{stateOf(a)}</td>
-                  <td>
-                    <Form method="post" key={viewer}>
-                      {viewerField}
-                      <input type="hidden" name="email" value={a.email} />
-                      {!a.verified && a.deliverable && (
-                        <button type="submit" name="intent" value="resend" disabled={busy}>
-                          Send a new link
-                        </button>
-                      )}{" "}
-                      <button
-                        className="danger"
-                        type="submit"
-                        name="intent"
-                        value="remove"
-                        disabled={busy}
-                        aria-label={`Remove ${a.email}`}
-                      >
-                        Remove
+          <RuledList label="Email addresses">
+            {addresses.map((a) => (
+              <RuledRow
+                key={a.email}
+                meta={
+                  <Form method="post" key={viewer} className="settings-row-actions">
+                    {viewerField}
+                    <input type="hidden" name="email" value={a.email} />
+                    {!a.verified && a.deliverable && (
+                      <button type="submit" name="intent" value="resend" disabled={busy}>
+                        Send a new link
                       </button>
-                    </Form>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+                    )}{" "}
+                    <button
+                      className="danger"
+                      type="submit"
+                      name="intent"
+                      value="remove"
+                      disabled={busy}
+                      aria-label={`Remove ${a.email}`}
+                    >
+                      Remove
+                    </button>
+                  </Form>
+                }
+              >
+                <span className="settings-row-name">{a.email}</span>
+                <AddressFacts state={stateOf(a)} />
+              </RuledRow>
+            ))}
+          </RuledList>
         )}
-        <Form method="post" key={viewer}>
+        <Form method="post" key={viewer} className="settings-inline-form">
           {viewerField}
           <label htmlFor="new-email">Add an address</label>
           <input id="new-email" name="email" type="email" autoComplete="email" maxLength={254} />
-          <p>
-            <button className="primary" type="submit" name="intent" value="add" disabled={busy}>
-              Add address
-            </button>
-          </p>
+          <button className="primary" type="submit" name="intent" value="add" disabled={busy}>
+            Add address
+          </button>
         </Form>
-      </section>
-      <section className="panel" aria-labelledby="email-settings">
-        <h2 id="email-settings">What Fyrden emails you</h2>
+      </SettingsSection>
+      <SettingsSection id="email-settings" title="What Fyrden emails you">
         <p className="muted">
           Sent to your first confirmed address that is deliverable. Every email also has a link to
           stop its kind for that address.
         </p>
         <Form method="post" key={viewer}>
           {viewerField}
-          <fieldset>
+          <fieldset className="choice-list">
             <legend>Email me about</legend>
             {CATEGORIES.map((c) => (
               <div key={c.name}>
@@ -221,19 +223,14 @@ export default function Notifications({ loaderData }: Route.ComponentProps) {
                   defaultChecked={settings[c.name]}
                   aria-describedby={`category-${c.name}-hint`}
                 />{" "}
-                <label
-                  htmlFor={`category-${c.name}`}
-                  style={{ display: "inline", fontWeight: "normal" }}
-                >
-                  {c.label}
-                </label>
+                <label htmlFor={`category-${c.name}`}>{c.label}</label>
                 <p id={`category-${c.name}-hint`} className="muted">
                   {c.hint}
                 </p>
               </div>
             ))}
           </fieldset>
-          <p>
+          <p className="settings-form-actions">
             <button
               className="primary"
               type="submit"
@@ -245,7 +242,16 @@ export default function Notifications({ loaderData }: Route.ComponentProps) {
             </button>
           </p>
         </Form>
-      </section>
-    </main>
+      </SettingsSection>
+    </AccountSettings>
+  );
+}
+
+function AddressFacts({ state }: { state: AddressState }) {
+  return (
+    <span className="settings-row-facts">
+      <StatusBadge tone={state.tone}>{state.word}</StatusBadge>
+      {state.detail && <span>{state.detail}</span>}
+    </span>
   );
 }

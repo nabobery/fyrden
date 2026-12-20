@@ -532,6 +532,27 @@ describe("pages", () => {
     expect(writer).not.toContain('href="/ada/demo/settings/secrets/actions"');
   });
 
+  it("names a variable's value as its value, an empty one too, its own and inherited", () => {
+    const html = renderPage(VariablesList, "/acme/demo/settings/variables/actions", {
+      shell: { kind: "repository", repo: orgRepo },
+      scope: { kind: "repository", owner: "acme", repo: "demo" },
+      variables: [
+        { name: "ACCESS", value: "Repository access: all", created_at: T, updated_at: T },
+        { name: "BLANK", value: "", created_at: T, updated_at: T },
+      ],
+      total: 2,
+      pages: { next: null, first: null },
+      inherited: {
+        variables: [{ name: "REGION", value: "eu", created_at: T, updated_at: T }],
+        pages: { next: null, first: null },
+      },
+    });
+    const text = html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ");
+    expect(text).toContain("Value: Repository access: all");
+    expect(text).toContain("BLANK Empty value");
+    expect(text).toContain("Value: eu");
+  });
+
   it("a hostile variable value is text", () => {
     const value = `<script>alert(1)</script>`;
     const html = renderPage(VariablesList, "/ada/demo/settings/variables/actions", {

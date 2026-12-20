@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { Link } from "react-router";
 import type { Repo } from "../lib/types.js";
 import { RepoHeader } from "./repo-header.js";
+import "./settings-shell.css";
 
 export type SettingsScope =
   | { readonly kind: "repository"; readonly repo: Repo }
@@ -78,28 +79,39 @@ export const ORG_SETTINGS: readonly SettingsEntry<OrganizationScope>[] = [
   },
 ];
 
-function SettingsNav<S>({
+export const ACCOUNT_SETTINGS = [
+  { key: "agents", label: "Agents", path: "/settings/agents" },
+  { key: "tokens", label: "Tokens", path: "/settings/tokens" },
+  { key: "notifications", label: "Notifications", path: "/settings/notifications" },
+  { key: "organizations", label: "Organizations", path: "/settings/organizations" },
+] as const;
+
+export type AccountPage = (typeof ACCOUNT_SETTINGS)[number]["key"];
+
+function SettingsNav({
   label,
-  entries,
-  scope,
+  links,
   active,
 }: {
   label: string;
-  entries: readonly SettingsEntry<S>[];
-  scope: S;
-  active: string;
+  links: readonly { key: string; label: string; to: string }[];
+  active: string | null;
 }) {
   return (
-    <nav aria-label={label} className="tab-strip">
-      {entries
-        .filter((e) => e.visible(scope))
-        .map((e) => (
-          <Link key={e.key} to={e.path(scope)} aria-current={active === e.key ? "page" : undefined}>
-            {e.label}
-          </Link>
-        ))}
+    <nav aria-label={label} className="settings-nav">
+      {links.map((l) => (
+        <Link key={l.key} to={l.to} aria-current={active === l.key ? "page" : undefined}>
+          {l.label}
+        </Link>
+      ))}
     </nav>
   );
+}
+
+function entriesOf<S>(entries: readonly SettingsEntry<S>[], scope: S) {
+  return entries
+    .filter((e) => e.visible(scope))
+    .map((e) => ({ key: e.key, label: e.label, to: e.path(scope) }));
 }
 
 export function SettingsShell({
@@ -114,28 +126,72 @@ export function SettingsShell({
   return (
     <main>
       {scope.kind === "repository" ? (
-        <>
-          <RepoHeader repo={scope.repo} active="settings" />
-          <SettingsNav
-            label="Repository settings"
-            entries={REPO_SETTINGS}
-            scope={scope}
-            active={active}
-          />
-        </>
+        <RepoHeader repo={scope.repo} active="settings" />
       ) : (
-        <>
+        <div className="settings-org-head">
           <h1>{scope.org}</h1>
           <p className="muted">Organization settings</p>
+        </div>
+      )}
+      <div className="settings-frame">
+        {scope.kind === "repository" ? (
           <SettingsNav
-            label="Organization settings"
-            entries={ORG_SETTINGS}
-            scope={scope}
+            label="Repository settings"
+            links={entriesOf(REPO_SETTINGS, scope)}
             active={active}
           />
-        </>
-      )}
-      {children}
+        ) : (
+          <SettingsNav
+            label="Organization settings"
+            links={entriesOf(ORG_SETTINGS, scope)}
+            active={active}
+          />
+        )}
+        <div className="settings-content">{children}</div>
+      </div>
     </main>
+  );
+}
+
+export function AccountSettings({
+  active,
+  children,
+}: {
+  active: AccountPage | null;
+  children: ReactNode;
+}) {
+  return (
+    <div className="settings-frame settings-account">
+      <SettingsNav
+        label="Account settings"
+        links={ACCOUNT_SETTINGS.map((s) => ({ key: s.key, label: s.label, to: s.path }))}
+        active={active}
+      />
+      <main className="settings-content">{children}</main>
+    </div>
+  );
+}
+
+export function SettingsSection({
+  id,
+  title,
+  actions,
+  tone,
+  children,
+}: {
+  id: string;
+  title: ReactNode;
+  actions?: ReactNode;
+  tone?: "danger";
+  children: ReactNode;
+}) {
+  return (
+    <section className="settings-section" data-tone={tone} aria-labelledby={id}>
+      <div className="settings-section-head">
+        <h2 id={id}>{title}</h2>
+        {actions && <div className="settings-section-actions">{actions}</div>}
+      </div>
+      {children}
+    </section>
   );
 }

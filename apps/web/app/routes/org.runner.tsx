@@ -5,8 +5,9 @@ import {
   FieldError,
   RepositoryAccess,
 } from "../components/ci-settings-ui.js";
-import { AccessFields, AtMs } from "../components/runner-ui.js";
-import { SettingsShell } from "../components/settings-shell.js";
+import { Message } from "../components/message.js";
+import { AccessFields, AtMs, RunnerState } from "../components/runner-ui.js";
+import { SettingsSection, SettingsShell } from "../components/settings-shell.js";
 import { apiGet, assertSameOrigin, readForm } from "../lib/api.server.js";
 import { problemOf, write } from "../lib/ci-settings.server.js";
 import {
@@ -16,7 +17,6 @@ import {
   type RunnerDetail,
   type RunnerErrors,
   runnerErrors,
-  runnerState,
   runnersApi,
   runnersPath,
   widensAccess,
@@ -97,12 +97,12 @@ function ChangedNotice() {
   const changed = search.get("changed");
   if (changed !== "wider" && changed !== "narrower") return null;
   return (
-    <p role="status">
+    <Message tone="success">
       Access changed.{" "}
       {changed === "wider"
         ? "A job that was waiting because no runner could take it is checked again within five minutes, and offered once CI minutes and capacity allow it."
         : "It counts from the next job; a job already running goes on."}
-    </p>
+    </Message>
   );
 }
 
@@ -115,14 +115,16 @@ export default function RunnerPage({ loaderData }: Route.ComponentProps) {
   const editable = serving && runner.task_assigned_at === null;
   return (
     <SettingsShell scope={{ kind: "organization", org }} active="runners">
-      <p>
-        <Link to={runnersPath(org)}>All runners</Link>
-      </p>
-      <section className="panel" aria-labelledby="runner">
-        <h2 id="runner">Runner {runner.name}</h2>
-        <dl>
+      <SettingsSection
+        id="runner"
+        title={`Runner ${runner.name}`}
+        actions={<Link to={runnersPath(org)}>All runners</Link>}
+      >
+        <dl className="settings-facts">
           <dt>State</dt>
-          <dd>{runnerState(runner)}</dd>
+          <dd>
+            <RunnerState runner={runner} />
+          </dd>
           <dt>Kind</dt>
           <dd>{runner.ephemeral ? "Ephemeral: takes one job" : "Long-lived"}</dd>
           <dt>Labels</dt>
@@ -158,10 +160,9 @@ export default function RunnerPage({ loaderData }: Route.ComponentProps) {
         </dl>
         <ChangedNotice />
         <ErrorSummary errors={{ ...errors }} />
-      </section>
+      </SettingsSection>
       {editable && (
-        <section className="panel" aria-labelledby="runner-access">
-          <h2 id="runner-access">Which jobs it takes</h2>
+        <SettingsSection id="runner-access" title="Which jobs it takes">
           {/* Keyed by what is stored: a saved change shows, and what the form is compared with moves. */}
           <Form
             method="post"
@@ -192,13 +193,13 @@ export default function RunnerPage({ loaderData }: Route.ComponentProps) {
               Choosing all repositories clears the list of selected ones. A job the runner already
               has runs on; to end it, force-cancel its run or stop the machine.
             </p>
-            <p>
+            <p className="settings-form-actions">
               <button className="primary" type="submit" name="intent" value="access">
                 Save access
               </button>
             </p>
           </Form>
-        </section>
+        </SettingsSection>
       )}
       {editable && runner.repository_access === "selected" && (
         <RepositoryAccess
@@ -210,8 +211,7 @@ export default function RunnerPage({ loaderData }: Route.ComponentProps) {
         />
       )}
       {serving && (
-        <section className="panel" aria-labelledby="delete-runner">
-          <h2 id="delete-runner">Delete this runner</h2>
+        <SettingsSection id="delete-runner" title="Delete this runner" tone="danger">
           <p className="muted">
             Its credential stops working at once, but a job it is running goes on on its machine. To
             end it, force-cancel its run and see that it has stopped first, or stop the machine.
@@ -226,13 +226,13 @@ export default function RunnerPage({ loaderData }: Route.ComponentProps) {
               {...describedBy("confirm", errors.confirm, false)}
             />
             <FieldError id="confirm-error" message={errors.confirm} />
-            <p>
+            <p className="settings-form-actions">
               <button className="danger" type="submit" name="intent" value="delete">
                 Delete runner
               </button>
             </p>
           </Form>
-        </section>
+        </SettingsSection>
       )}
     </SettingsShell>
   );

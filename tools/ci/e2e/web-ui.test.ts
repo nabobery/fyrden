@@ -10,7 +10,7 @@
 // --filter @fyrden/web build` first (turbo does it).
 import { createHmac, randomBytes } from "node:crypto";
 import { generateToken, mentionsToken, secureRandomBytes } from "@fyrden/domain";
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { FJORD } from "../../../apps/web/app/lib/fjord.js";
 import { runSmoke, webChecks } from "../src/smoke.ts";
@@ -18,9 +18,11 @@ import {
   accessibleInEveryTheme,
   accessible as axe,
   FILE_VIEW_SETTLED_MS,
+  inViewport,
   reload,
   see,
   settledFileView,
+  shownSecrets,
   startWebStack,
   statusOf,
   visit,
@@ -50,6 +52,12 @@ async function pickScheme(name: "System" | "Light" | "Dark"): Promise<void> {
 }
 
 const accessible = (name: string) => axe(page, name);
+const GIT_TOKEN = /^fyrden_git_/;
+const agentRow = (handle: string) =>
+  page
+    .getByRole("list", { name: "Agents", exact: true })
+    .getByRole("listitem")
+    .filter({ has: page.locator(".identity-handle", { hasText: handle }) });
 
 const gapAboveFileList = (toolbar: string) =>
   page.locator(toolbar).evaluate((bar) => {
@@ -78,7 +86,8 @@ afterAll(async () => {
   await stack?.stop();
   // Neither Worker logs a token (wrangler's own access log lines aside),
   // lines written late, after the test that caused them, included.
-  expect(stack?.workerLines().filter(mentionsToken) ?? []).toEqual([]);
+  const told = stack?.workerLines().filter(mentionsToken) ?? [];
+  expect(told.length, "Worker lines that mention a token").toBe(0);
 });
 
 describe("fyrden-web and fyrden-api running together", () => {
@@ -97,7 +106,7 @@ describe("fyrden-web and fyrden-api running together", () => {
     // This request's own error line: proves the log was written before checking it.
     await live.waitForLine(/"msg":"web server error".*no\/such\/page/, before);
     const written = live.workerLines(before);
-    expect(written.filter(mentionsToken).map((l) => l.replaceAll(token, "<TOKEN>"))).toEqual([]);
+    expect(written.filter(mentionsToken).length, "lines that mention a token").toBe(0);
   });
 });
 
@@ -481,7 +490,7 @@ describe("the web UI", () => {
     await visit(page, `${origin}/settings/agents`);
     await page.getByPlaceholder("handle").fill("layout-bot");
     await page.getByRole("button", { name: "Create agent" }).click();
-    await see(page.getByRole("cell", { name: "layout-bot" })).toBeVisible();
+    await see(agentRow("layout-bot")).toBeVisible();
     await page.getByLabel("Agent handle").fill("layout-bot");
     await page.getByLabel("contents:read").check();
     await page.getByLabel("Repositories, as owner/name, one on each line").fill("ada/demo");
@@ -516,7 +525,7 @@ describe("the web UI", () => {
       await widen();
       await see(page.getByRole("button", { name: "Sign out" })).toBeInViewport({ ratio: 1 });
       expect(await pageWidth(), `${width}px with the longest handle`).toBeLessThanOrEqual(width);
-      const grants = page.getByRole("region", { name: "Delegation grants table" });
+      const grants = page.getByRole("list", { name: "Delegation grants" });
       await grants.getByText("1 repository", { exact: true }).click();
       const ids = grants.getByRole("list", { name: "Repository ids" });
       await see(ids.getByRole("listitem")).toHaveCount(1);
@@ -678,23 +687,204 @@ describe("the web UI", () => {
   it("creates a git token and an agent", async () => {
     await visit(page, `${origin}/settings/tokens`);
     await page.getByRole("button", { name: "Create token" }).click();
-    await see(page.locator("pre.secret")).toContainText("fyrden_git_");
+    await see
+      .poll(async () =>
+        (await shownSecrets(statusOf(page.getByRole("main")), GIT_TOKEN)).map((s) => s.shaped),
+      )
+      .toEqual([true]);
     await accessible("tokens");
     await visit(page, `${origin}/settings/agents`);
     await page.getByPlaceholder("handle").fill("ada-bot");
     await page.getByRole("button", { name: "Create agent" }).click();
-    await see(page.getByRole("cell", { name: "ada-bot" })).toBeVisible();
+    await see(agentRow("ada-bot")).toBeVisible();
     await accessible("agents");
+  });
+
+  it("keeps the tokens page within a phone's width, with tokens listed and a new one shown", async () => {
+    const before = page.viewportSize();
+    const pageWidth = () => page.locator("html").evaluate((html) => html.scrollWidth);
+    try {
+      for (const width of [320, 390]) {
+        await page.setViewportSize({ width, height: 800 });
+        await visit(page, `${origin}/settings/tokens`);
+        await see(
+          page.getByRole("main").getByRole("button", { name: "Revoke" }).first(),
+        ).toBeVisible();
+        expect(await pageWidth(), `tokens at ${width}px`).toBeLessThanOrEqual(width);
+        await page.getByRole("button", { name: "Create token" }).click();
+        const made = statusOf(page.getByRole("main"));
+        await see
+          .poll(async () =>
+            (await shownSecrets(made, GIT_TOKEN)).map(
+              (s) => s.shaped && s.visible && inViewport(s),
+            ),
+          )
+          .toEqual([true]);
+        expect(await pageWidth(), `tokens with a new one at ${width}px`).toBeLessThanOrEqual(width);
+      }
+    } finally {
+      if (before) await page.setViewportSize(before);
+    }
+  });
+
+  it("brings each new token into view under its heading and warning, also one made right after another", async () => {
+    const before = page.viewportSize();
+    const made = statusOf(page.getByRole("main"));
+    const shown = () => shownSecrets(made, GIT_TOKEN);
+    const heading = made.getByRole("heading", { name: /^Your new .* token$/ });
+    const warning = made.getByText("Copy it now: it is not shown again.");
+    try {
+      for (const [width, height, roomy] of [
+        [1280, 700, true],
+        [390, 500, true],
+        [390, 240, false],
+      ] as const) {
+        await page.setViewportSize({ width, height });
+        await visit(page, `${origin}/settings/tokens`);
+        const create = page.getByRole("button", { name: "Create token" });
+        const shownWith = async (what: string) => {
+          await see
+            .poll(async () => (await shown()).map((s) => inViewport(s, 1)), {
+              message: `${what} at ${width}×${height}`,
+            })
+            .toEqual([true]);
+          if (roomy) {
+            await see(heading, `${what}'s heading at ${width}×${height}`).toBeInViewport();
+            await see(warning, `${what}'s warning at ${width}×${height}`).toBeInViewport();
+          }
+        };
+        await create.click();
+        await shownWith("a new token");
+        const one = (await shown()).map((s) => s.digest);
+        await create.scrollIntoViewIfNeeded();
+        await see.poll(async () => (await shown()).map((s) => inViewport(s))).toEqual([false]);
+        await create.click();
+        await shownWith("the next token");
+        const two = (await shown()).map((s) => s.digest);
+        expect(two.length === 1 && two[0] !== one[0], "a second, different token").toBe(true);
+      }
+    } finally {
+      if (before) await page.setViewportSize(before);
+    }
+  });
+
+  it("holds an account settings page's navigation and main within the repository settings' width", async () => {
+    const before = page.viewportSize();
+    const span = async (nav: string, content: string) => {
+      const start = await page.locator(nav).boundingBox();
+      const end = await page.locator(content).boundingBox();
+      return { left: start?.x, right: end && end.x + end.width };
+    };
+    try {
+      for (const width of [1280, 1600]) {
+        await page.setViewportSize({ width, height: 900 });
+        await visit(page, `${origin}/ada/demo/settings`);
+        const repository = await span(
+          'nav[aria-label="Repository settings"]',
+          "main .settings-content",
+        );
+        for (const path of ["/settings/agents", "/settings/tokens"]) {
+          await visit(page, `${origin}${path}`);
+          await see(page.getByRole("main")).toHaveCSS("max-width", "1024px");
+          const account = await span('nav[aria-label="Account settings"]', "main");
+          expect(account, `${path} at ${width}px`).toEqual(repository);
+        }
+      }
+    } finally {
+      if (before) await page.setViewportSize(before);
+    }
+  });
+
+  it("leads between the account settings pages at 320 and 1280 px, each in the page's width", async () => {
+    const before = page.viewportSize();
+    const pages = [
+      ["/settings/agents", "Agents", "Create agent", "Handle"],
+      ["/settings/tokens", "Tokens", "Create token", null],
+      ["/settings/notifications", "Notifications", "Add address", "Add an address"],
+      ["/settings/organizations", "Organizations", null, null],
+    ] as const;
+    try {
+      for (const width of [320, 1280]) {
+        await page.setViewportSize({ width, height: 900 });
+        for (const [path, name, control, field] of pages) {
+          await visit(page, `${origin}${path}`);
+          const nav = page.getByRole("navigation", { name: "Account settings" });
+          for (const [, other] of pages)
+            await see(nav.getByRole("link", { name: other, exact: true })).toBeInViewport();
+          await see(nav.getByRole("link", { name, exact: true })).toHaveAttribute(
+            "aria-current",
+            "page",
+          );
+          if (control)
+            await see(page.getByRole("main").getByRole("button", { name: control })).toBeVisible();
+          if (field && width === 1280) {
+            const box = await page
+              .getByRole("main")
+              .getByLabel(field, { exact: true })
+              .boundingBox();
+            expect(box?.width, `${field} on ${path} at ${width}px`).toBeLessThanOrEqual(26 * 16);
+          }
+          const widest = await page.locator("html").evaluate((html) => html.scrollWidth);
+          expect(widest, `${path} at ${width}px`).toBeLessThanOrEqual(width);
+        }
+        await page
+          .getByRole("navigation", { name: "Account settings" })
+          .getByRole("link", { name: "Tokens", exact: true })
+          .click();
+        await see(page).toHaveURL(`${origin}/settings/tokens`);
+      }
+    } finally {
+      if (before) await page.setViewportSize(before);
+    }
+  });
+
+  it("marks the current settings page by its edge, not colour alone, in forced colours at 320 and 1280 px", async () => {
+    const before = page.viewportSize();
+    const edgeOf = (link: Locator) =>
+      link.evaluate((element) => {
+        const { getComputedStyle } = globalThis as unknown as {
+          getComputedStyle(element: unknown): { borderLeftWidth: string };
+        };
+        return Number.parseFloat(getComputedStyle(element).borderLeftWidth);
+      });
+    try {
+      await page.emulateMedia({ forcedColors: "active" });
+      for (const [path, nav, current] of [
+        ["/settings/tokens", "Account settings", "Tokens"],
+        ["/ada/demo/settings", "Repository settings", "General"],
+      ] as const) {
+        for (const width of [320, 1280]) {
+          await page.setViewportSize({ width, height: 900 });
+          await visit(page, `${origin}${path}`);
+          const links = page.getByRole("navigation", { name: nav }).getByRole("link");
+          const marked = links.and(page.locator('[aria-current="page"]'));
+          await see(marked).toHaveAccessibleName(current);
+          const others = await Promise.all(
+            (await links.and(page.locator(':not([aria-current="page"])')).all()).map(edgeOf),
+          );
+          const edge = await edgeOf(marked);
+          expect(others.length, `${nav} at ${width}px`).toBeGreaterThan(0);
+          expect(edge, `${nav}'s current link's edge at ${width}px`).toBeGreaterThanOrEqual(
+            Math.max(...others) + 2,
+          );
+        }
+      }
+    } finally {
+      await page.emulateMedia({ forcedColors: "none" });
+      if (before) await page.setViewportSize(before);
+    }
   });
 
   it("shows an agent as one, in words, with its state as a word", async () => {
     await visit(page, `${origin}/settings/agents`);
-    const agents = page.getByRole("region", { name: "Agents table" });
-    const row = agents.getByRole("row").filter({ hasText: "ada-bot" });
-    await see(row.getByRole("cell").first()).toHaveAccessibleName("ada-bot agent");
+    const row = agentRow("ada-bot");
+    await see(row.locator(".identity-handle")).toHaveText("ada-bot");
+    await see(row.locator(".identity-tag")).toHaveText("agent");
+    await see(row.locator(".identity-tag")).toBeVisible();
+    expect(await row.locator(".identity").ariaSnapshot()).toBe("- text: ada-bot agent");
     await see(row.locator(".identity")).toHaveAttribute("data-kind", "agent");
     await see(row.locator(".identity-mark")).toHaveAttribute("aria-hidden", "true");
-    await see(row.getByRole("cell").nth(1)).toHaveText("Active");
+    await see(row.locator(".status-badge")).toHaveText("Active");
     const you = page.locator("header.site .site-account .identity");
     await see(you).toHaveAttribute("data-kind", "human");
     await see(you.locator(".identity-mark")).toHaveAttribute("aria-hidden", "true");
@@ -781,7 +971,7 @@ describe("the web UI", () => {
       await see(plain.locator(".repo-visibility")).toHaveText("Private");
       await plain.goto(`${origin}/settings/agents`);
       const state = plain.locator(".status-badge").first();
-      await see(state).toHaveCSS("display", "inline-flex");
+      await see(state).toHaveCSS("min-height", "24px");
       await see(state).toHaveCSS("background-color", rgbOf(FJORD.light.chrome.okWash));
     });
   });

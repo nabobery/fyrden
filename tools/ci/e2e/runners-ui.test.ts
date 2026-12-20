@@ -8,7 +8,15 @@ import {
   encodeDeclareRequest,
   encodeRegisterRequest,
 } from "../../../apps/api/test/helpers/runner-proto.js";
-import { accessible as axe, see, startWebStack, visit, type WebStack } from "./web-stack.js";
+import {
+  accessible as axe,
+  inViewport,
+  see,
+  shownSecrets,
+  startWebStack,
+  visit,
+  type WebStack,
+} from "./web-stack.js";
 
 let stack: WebStack;
 let page: Page;
@@ -16,6 +24,7 @@ const org = "acme";
 const base = () => `${stack.origin}/settings/orgs/${org}/runners`;
 const accessible = (what: string) => axe(page, what);
 const tokens: string[] = [];
+const COMMAND = /--token fyrden_run_\S+/;
 const says = (on: Page, text: string) =>
   see(on.getByRole("status").filter({ hasText: text })).toBeVisible();
 
@@ -104,7 +113,7 @@ beforeAll(async () => {
 afterAll(async () => {
   await stack?.stop();
   const leaked = tokens.filter((t) => stack.workerLines().some((line) => line.includes(t)));
-  expect(leaked).toHaveLength(0);
+  expect(leaked.length, "tokens in the Workers' lines").toBe(0);
 });
 
 describe("runner settings", () => {
@@ -137,9 +146,12 @@ describe("runner settings", () => {
     await accessible("new runner, refused");
     await page.getByLabel("Repository names, if selected").fill("web");
     await page.getByRole("button", { name: "Create registration token" }).click();
-    await see(page.getByRole("heading", { name: "Register the runner" })).toBeVisible();
+    const shown = page.getByRole("status", { name: "Register the runner" });
+    await see(shown).toBeVisible();
     await see(page.locator("pre.secret")).toHaveCount(1);
-    await see(page.locator("pre.secret")).toContainText("--ephemeral");
+    await see
+      .poll(async () => (await shownSecrets(shown, /--ephemeral/)).map((s) => s.shaped))
+      .toEqual([true]);
     await accessible("new runner, token");
     await register(await shownToken(page), "fork-runner", true);
     await visit(page, `${base()}/new`);
@@ -148,7 +160,10 @@ describe("runner settings", () => {
 
   it("show what the runner takes, and list it", async () => {
     await visit(page, base());
-    const row = page.getByRole("row", { name: /fork-runner/ });
+    const row = page
+      .getByRole("list", { name: "Runners", exact: true })
+      .getByRole("listitem")
+      .filter({ hasText: "fork-runner" });
     await see(row).toContainText("Ephemeral");
     await see(row).toContainText("1 repository, fork pull requests");
     await accessible("runners");
@@ -252,6 +267,98 @@ describe("runner settings", () => {
     await accessible("past runner");
     await visit(page, `${base()}?show=revoked`);
     await accessible("past runners");
+  });
+
+  it("fit 320 and 1280 px, with their main controls", async () => {
+    const before = page.viewportSize();
+    const { runners } = await ok<{ runners: { id: number; name: string }[] }>(
+      "GET",
+      `/orgs/${org}/actions/runners?status=revoked`,
+    );
+    const past = runners[0];
+    if (!past) throw new Error("no past runner");
+    try {
+      for (const width of [320, 1280]) {
+        await page.setViewportSize({ width, height: 900 });
+        for (const [path, role, control] of [
+          ["", "link", "New runner"],
+          ["", "button", "Cancel unused tokens"],
+          ["/new", "button", "Create registration token"],
+          [`/${past.id}`, "link", "All runners"],
+        ] as const) {
+          await visit(page, `${base()}${path}`);
+          await see(page.getByRole("main").getByRole(role, { name: control })).toBeVisible();
+          const widest = await page.locator("html").evaluate((html) => html.scrollWidth);
+          expect(widest, `runners${path} at ${width}px`).toBeLessThanOrEqual(width);
+        }
+        await visit(page, `${base()}/new`);
+        await page.getByRole("button", { name: "Create registration token" }).click();
+        await see
+          .poll(async () => (await shownSecrets(page, COMMAND)).map((s) => inViewport(s))[0], {
+            message: `a new runner's first command at ${width}px`,
+          })
+          .toBe(true);
+        const widest = await page.locator("html").evaluate((html) => html.scrollWidth);
+        expect(widest, `a new runner's token at ${width}px`).toBeLessThanOrEqual(width);
+      }
+    } finally {
+      if (before) await page.setViewportSize(before);
+    }
+  });
+
+  it("bring each new token's heading, warning and first command into view, also of one made right after another", async () => {
+    const before = page.viewportSize();
+    const shown = page.getByRole("status", { name: "Register the runner" });
+    const heading = shown.getByRole("heading", { name: "Register the runner" });
+    const warning = shown.getByText(/mount the machine's Docker socket/);
+    const firstInView = async (ratio?: number) =>
+      (await shownSecrets(shown, COMMAND)).map((s) => inViewport(s, ratio))[0];
+    try {
+      for (const [width, height, roomy] of [
+        [1280, 900, true],
+        [390, 600, false],
+        [390, 300, false],
+      ] as const) {
+        await page.setViewportSize({ width, height });
+        await visit(page, `${base()}/new`);
+        const create = page.getByRole("button", { name: "Create registration token" });
+        await create.click();
+        const shownWith = async (what: string) => {
+          await see
+            .poll(() => firstInView(1), { message: `${what} at ${width}×${height}` })
+            .toBe(true);
+          if (roomy) {
+            await see(heading, `${what}'s heading at ${width}×${height}`).toBeInViewport();
+            await see(warning, `${what}'s warning at ${width}×${height}`).toBeInViewport();
+          }
+        };
+        await shownWith("a new token");
+        const firstToken = await shownToken(page);
+        await create.scrollIntoViewIfNeeded();
+        await see.poll(() => firstInView()).toBe(false);
+        await create.click();
+        await shownWith("the next token");
+        const secondToken = await shownToken(page);
+        expect(secondToken !== firstToken, "a second, different token").toBe(true);
+      }
+    } finally {
+      if (before) await page.setViewportSize(before);
+    }
+  });
+
+  it("draw no rule under a refused choice's error", async () => {
+    await visit(page, `${base()}/new`);
+    const create = page.getByRole("button", { name: "Create registration token" });
+    await page.locator('input[name="repository_access"]').evaluateAll((radios) => {
+      for (const radio of radios) radio.checked = false;
+    });
+    await page.locator("form", { has: create }).evaluate((form) => {
+      form.noValidate = true;
+    });
+    await create.click();
+    const error = page.locator("fieldset.choice-list > #repository_access-error");
+    await see(error).toHaveText("Choose which repositories it takes jobs of.");
+    await see(error).toHaveCSS("border-bottom-width", "0px");
   });
 
   it("give a member, and a repository's admin, no page", async () => {

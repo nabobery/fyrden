@@ -23,7 +23,8 @@ const load = async (answer: () => Response, path = PAGE) => {
 };
 
 const shown = (orgs: unknown[], pages = NONE) => renderPage(Organizations, PAGE, { orgs, pages });
-const hrefs = (html: string) => [...html.matchAll(/href="([^"]+)"/g)].map((m) => m[1]);
+const inMain = (html: string) => html.slice(html.indexOf("<main"), html.indexOf("</main>"));
+const hrefs = (html: string) => [...inMain(html).matchAll(/href="([^"]+)"/g)].map((m) => m[1]);
 
 describe("the organizations page's data", () => {
   it("is the viewer's list, a hundred a page", async () => {

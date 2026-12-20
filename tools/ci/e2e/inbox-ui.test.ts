@@ -142,6 +142,7 @@ describe("the inbox and notification choices", () => {
     await see(statusOf(page)).toHaveText("Saved.");
     await visit(page, `${stack.origin}/${handle}/${name}/watching`);
     await see(page.getByLabel("Watching")).toBeChecked();
+    await see(page.locator("label", { hasText: /^Watching$/ })).toHaveCSS("font-weight", "500");
     await accessible("watching");
   });
 
@@ -154,6 +155,7 @@ describe("the inbox and notification choices", () => {
     await see(statusOf(page)).toHaveText("Saved.");
     await visit(page, `${stack.origin}/${handle}/${name}/issues/1/subscription`);
     await see(page.getByLabel("Unsubscribed")).toBeChecked();
+    await see(page.locator("label", { hasText: /^Unsubscribed$/ })).toHaveCSS("font-weight", "400");
     expect(await page.evaluate(() => (globalThis as { pwned?: unknown }).pwned)).toBeUndefined();
     await accessible("thread notifications");
   });

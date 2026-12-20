@@ -1,7 +1,9 @@
+import { renderToString } from "react-dom/server";
 import { matchRoutes } from "react-router";
 import { describe, expect, it } from "vitest";
+import { RunnerState } from "../app/components/runner-ui.js";
 import { ORG_SETTINGS } from "../app/components/settings-shell.js";
-import { accessText, type RunnerDetail, runnerErrors, runnerState } from "../app/lib/runners.js";
+import { accessText, type RunnerDetail, runnerErrors } from "../app/lib/runners.js";
 import RunnerPage, {
   action as runnerAction,
   loader as runnerLoader,
@@ -95,6 +97,21 @@ describe("making a registration token", () => {
       { token: TOKEN, forks: false },
     );
     expect(page.split(TOKEN)).toHaveLength(3);
+  });
+
+  it("puts the commands in a status named by its heading", () => {
+    const page = renderPage(
+      NewRunner,
+      `${PAGE}/new`,
+      { org: "acme", origin: ORIGIN },
+      { token: TOKEN, forks: false },
+    );
+    const status = /<div(?=[^>]*\brole="status")(?=[^>]*\baria-labelledby="token")[^>]*>/.exec(
+      page,
+    );
+    expect(status).not.toBeNull();
+    expect(page).toContain('<h2 id="token">Register the runner</h2>');
+    expect(page.slice(status?.index ?? 0)).toContain(`--token ${TOKEN}`);
   });
 
   it("looks up selected repositories by name, each once", async () => {
@@ -374,6 +391,18 @@ describe("the pages", () => {
     }
   });
 
+  it("name a runner's labels as labels, apart from its kind", () => {
+    const list = renderPage(Runners, PAGE, {
+      org: "acme",
+      revoked: false,
+      runners: [runner({ ephemeral: false, labels: ["Ephemeral", "gpu"] })],
+      pages: { next: null, first: null },
+    });
+    const text = list.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ");
+    expect(text).toContain("Long-lived");
+    expect(text).toContain("Labels: Ephemeral, gpu");
+  });
+
   it("ask the API for the runners in use, or for the past ones", async () => {
     for (const [query, status] of [
       ["", "serving"],
@@ -389,6 +418,25 @@ describe("the pages", () => {
       expect(renderPage(Runners, PAGE, data)).toContain(
         status === "serving" ? "No runners." : "No past runners.",
       );
+    }
+  });
+
+  it("say there are no more on a later page, never that there are none", () => {
+    for (const revoked of [false, true]) {
+      const textOf = (first: string | null) =>
+        renderPage(Runners, PAGE, {
+          org: "acme",
+          revoked,
+          runners: [],
+          pages: { next: null, first },
+        })
+          .replace(/<[^>]*>/g, " ")
+          .replace(/\s+/g, " ");
+      const none = revoked ? "No past runners." : "No runners.";
+      expect(textOf(null)).toContain(none);
+      const later = textOf(PAGE);
+      expect(later).toContain(revoked ? "No more past runners." : "No more runners.");
+      expect(later).not.toContain(none);
     }
   });
 
@@ -427,11 +475,36 @@ describe("what a runner reads as", () => {
     expect(
       accessText(runner({ repository_access: "selected", selected_count: 2, allows_public: true })),
     ).toBe("2 repositories, public ones too");
-    expect(runnerState(runner())).toBe("Registered");
-    expect(runnerState(runner({ declared_at: null }))).toBe("Never started");
-    expect(runnerState(runner({ task_assigned_at: 5 }))).toBe("Given its one job");
-    expect(runnerState(runner({ revoked_at: 5, revoked_reason: "poll_rate" }))).toMatch(/Revoked/);
   });
+
+  it.each([
+    [{}, "Registered", "active", null],
+    [{ declared_at: null }, "Never started", "inactive", null],
+    [{ task_assigned_at: 5 }, "Given its one job", "running", null],
+    [{ revoked_at: 5, revoked_reason: "spent" }, "Had its one job", "done", null],
+    [{ revoked_at: 5, revoked_reason: "deleted" }, "Deleted", "cancelled", null],
+    [{ revoked_at: 5, revoked_reason: null }, "Revoked", "cancelled", null],
+    [
+      { revoked_at: 5, revoked_reason: "poll_rate" },
+      "Revoked",
+      "failed",
+      "it asked for work too often",
+    ],
+    [
+      { revoked_at: 5, revoked_reason: "fleet_cap" },
+      "Revoked",
+      "failed",
+      "past the deployment's runner limit",
+    ],
+  ] as const)(
+    "shows the state of %o as the word %s with the %s shape",
+    (more, words, tone, reason) => {
+      const html = renderToString(<RunnerState runner={runner(more)} />);
+      expect(html).toContain(`data-tone="${tone}">${words}</span>`);
+      if (reason === null) expect(html.match(/<span/g)).toHaveLength(1);
+      else expect(html).toContain(`<span>${escaped(reason)}</span>`);
+    },
+  );
 
   it.each([
     ["runner_revoked", 409],

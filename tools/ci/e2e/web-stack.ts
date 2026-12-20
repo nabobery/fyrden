@@ -441,6 +441,66 @@ export function statusOf(scope: Page | Locator): Locator {
   return scope.getByRole("status").filter({ hasNotText: /^Live updates are / });
 }
 
+/** A value shown once (`pre.secret`), as measured in the page: never its text. */
+export type ShownSecret = {
+  shaped: boolean;
+  visible: boolean;
+  /** The element's viewport `IntersectionObserver.intersectionRatio` (0 to 1). */
+  inView: number;
+  /** SHA-256 of its text, to tell one value from another. */
+  digest: string;
+};
+
+/**
+ * Each value shown once under `scope`, whether its text matches `shape`, measured in the page
+ * so that a failed assertion's message and call log cannot hold the value.
+ */
+export function shownSecrets(scope: Page | Locator, shape: RegExp): Promise<ShownSecret[]> {
+  return scope.locator("pre.secret").evaluateAll(
+    (shown, [source, flags]) => {
+      const { IntersectionObserver, getComputedStyle } = globalThis as unknown as {
+        IntersectionObserver: new (
+          report: (entries: { intersectionRatio: number }[]) => void,
+        ) => { observe(element: unknown): void; disconnect(): void };
+        getComputedStyle(element: unknown): { visibility: string };
+      };
+      return Promise.all(
+        shown.map(async (secret) => {
+          const text = secret.textContent ?? "";
+          const inView = await new Promise<number>((resolve) => {
+            const observer = new IntersectionObserver((entries) => {
+              observer.disconnect();
+              resolve(entries[0]?.intersectionRatio ?? 0);
+            });
+            observer.observe(secret);
+          });
+          const box = secret.getBoundingClientRect();
+          const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+          return {
+            shaped: new RegExp(source, flags).test(text),
+            visible:
+              box.width > 0 && box.height > 0 && getComputedStyle(secret).visibility === "visible",
+            inView,
+            digest: Array.from(new Uint8Array(hash), (b) => b.toString(16).padStart(2, "0")).join(
+              "",
+            ),
+          };
+        }),
+      );
+    },
+    [shape.source, shape.flags] as const,
+  );
+}
+
+/**
+ * Whether `secret.inView` is positive and above `ratio - 1e-9`.
+ * Checked in `playwright-core` 1.66.0 `lib/coreBundle.js` (`to.be.in.viewport`); `shownSecrets`
+ * omits Playwright's no-op `requestAnimationFrame`.
+ */
+export function inViewport(secret: ShownSecret, ratio = 0): boolean {
+  return secret.inView > 0 && secret.inView > ratio - 1e-9;
+}
+
 export const LAYOUT_LABELS = ["layout", "needs review", `unbroken${"labelname".repeat(4)}end`];
 
 /** Label chips in `row` that touch the one before them or leave the row, by name. */

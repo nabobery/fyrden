@@ -1,6 +1,8 @@
 import { redirect, useActionData, useNavigation } from "react-router";
+import { Message } from "../components/message.js";
 import { PreferenceForm } from "../components/preference-form.js";
 import { RepoHeader } from "../components/repo-header.js";
+import { SettingsSection } from "../components/settings-shell.js";
 import {
   apiCall,
   apiGet,
@@ -99,26 +101,23 @@ export default function Watching({ loaderData }: Route.ComponentProps) {
   return (
     <main>
       <RepoHeader repo={repo} active="watching" />
-      <h2>Notifications</h2>
-      {result && "done" in result && <p role="status">{result.done}</p>}
-      {result && "error" in result && (
-        <p className="error" role="alert">
-          {result.error}
+      <SettingsSection id="watching" title="Notifications">
+        {result && "done" in result && <Message tone="success">{result.done}</Message>}
+        {result && "error" in result && <Message tone="error">{result.error}</Message>}
+        <p className="muted">
+          Watching takes effect once this deployment tells watchers of activity (an operator's
+          switch); until then your choice is saved.
         </p>
-      )}
-      <p className="muted">
-        Watching takes effect once this deployment tells watchers of activity (an operator's
-        switch); until then your choice is saved.
-      </p>
-      <PreferenceForm
-        key={`${repo.id}:${viewer}`}
-        viewer={viewer}
-        legend="How you hear of this repository"
-        name="level"
-        levels={LEVELS}
-        current={level}
-        busy={busy}
-      />
+        <PreferenceForm
+          key={`${repo.id}:${viewer}`}
+          viewer={viewer}
+          legend="How you hear of this repository"
+          name="level"
+          levels={LEVELS}
+          current={level}
+          busy={busy}
+        />
+      </SettingsSection>
     </main>
   );
 }

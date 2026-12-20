@@ -1,4 +1,5 @@
 import { Form } from "react-router";
+import "./preference-form.css";
 
 /**
  * A choice of one level among a few (a repository's watching, a thread's
@@ -22,10 +23,10 @@ export function PreferenceForm({
   viewer: string;
 }) {
   return (
-    <Form method="post">
+    <Form method="post" className="preference-form">
       <input type="hidden" name="viewer" value={viewer} />
       {/* Disabled while one choice is sent: the one shown is the one saved. */}
-      <fieldset disabled={busy}>
+      <fieldset disabled={busy} className="choice-list">
         <legend>{legend}</legend>
         {levels.map((l) => (
           <div key={l.value}>
@@ -37,19 +38,14 @@ export function PreferenceForm({
               defaultChecked={current === l.value}
               aria-describedby={`${name}-${l.value}-hint`}
             />{" "}
-            <label
-              htmlFor={`${name}-${l.value}`}
-              style={{ display: "inline", fontWeight: "normal" }}
-            >
-              {l.label}
-            </label>
+            <label htmlFor={`${name}-${l.value}`}>{l.label}</label>
             <p id={`${name}-${l.value}-hint`} className="muted">
               {l.hint}
             </p>
           </div>
         ))}
       </fieldset>
-      <p>
+      <p className="settings-form-actions">
         <button className="primary" type="submit" name="intent" value="set" disabled={busy}>
           Save
         </button>

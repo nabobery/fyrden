@@ -1,7 +1,9 @@
 import { Form, Link, useActionData } from "react-router";
 import { describedBy, ErrorSummary, FieldError } from "../components/ci-settings-ui.js";
+import { Message } from "../components/message.js";
 import { AccessFields } from "../components/runner-ui.js";
-import { SettingsShell } from "../components/settings-shell.js";
+import { SecretValue } from "../components/secret-value.js";
+import { SettingsSection, SettingsShell } from "../components/settings-shell.js";
 import { apiCall, apiGet, assertSameOrigin, type Problem, readForm } from "../lib/api.server.js";
 import { problemOf } from "../lib/ci-settings.server.js";
 import {
@@ -92,43 +94,41 @@ export default function NewRunner({ loaderData }: Route.ComponentProps) {
     }`;
   return (
     <SettingsShell scope={{ kind: "organization", org }} active="runners">
-      <p>
-        <Link to={runnersPath(org)}>All runners</Link>
-      </p>
       {made && (
-        <section className="panel" role="status" aria-labelledby="token">
-          <h2 id="token">Register the runner</h2>
-          <p>
-            On the machine, first save the runner's configuration as <code>config.yaml</code>. The
-            runner loads it only when passed <code>--config</code>, and its defaults mount the
-            machine's Docker socket into Docker job containers. Then run this within the hour. The
-            token registers one runner and is not shown again.
-          </p>
-          <h3>{made.forks ? "An ephemeral runner" : "An ephemeral runner (one job)"}</h3>
-          <pre className="secret">
-            <code>{command(true)}</code>
-          </pre>
-          {made.forks ? (
-            <p className="muted">
-              This token allows fork pull requests, so it registers only an ephemeral runner.
+        <div role="status" aria-labelledby="token">
+          <Message tone="success" announce={false}>
+            <h2 id="token">Register the runner</h2>
+            <p>
+              On the machine, first save the runner's configuration as <code>config.yaml</code>. The
+              runner loads it only when passed <code>--config</code>, and its defaults mount the
+              machine's Docker socket into Docker job containers. Then run this within the hour. The
+              token registers one runner and is not shown again.
             </p>
-          ) : (
-            <>
-              <h3>A long-lived runner</h3>
-              <pre className="secret">
-                <code>{command(false)}</code>
-              </pre>
-            </>
-          )}
-          <p className="muted">
-            Then start it with <code>gitea-runner daemon --config config.yaml</code>. The settings a
-            runner needs, above all one that takes public or fork jobs, are in the self-hosted
-            runners guide (<code>docs/ci/runners.md</code>).
-          </p>
-        </section>
+            <h3>{made.forks ? "An ephemeral runner" : "An ephemeral runner (one job)"}</h3>
+            <SecretValue kind="command" value={command(true)} />
+            {made.forks ? (
+              <p className="muted">
+                This token allows fork pull requests, so it registers only an ephemeral runner.
+              </p>
+            ) : (
+              <>
+                <h3>A long-lived runner</h3>
+                <SecretValue kind="command" value={command(false)} reveal={false} />
+              </>
+            )}
+            <p className="muted">
+              Then start it with <code>gitea-runner daemon --config config.yaml</code>. The settings
+              a runner needs, above all one that takes public or fork jobs, are in the self-hosted
+              runners guide (<code>docs/ci/runners.md</code>).
+            </p>
+          </Message>
+        </div>
       )}
-      <section className="panel" aria-labelledby="new-runner">
-        <h2 id="new-runner">{made ? "Make another token" : "New runner"}</h2>
+      <SettingsSection
+        id="new-runner"
+        title={made ? "Make another token" : "New runner"}
+        actions={<Link to={runnersPath(org)}>All runners</Link>}
+      >
         <p className="muted">
           Choose which jobs the runner takes before it registers: an ephemeral runner takes the
           first job it can. Labels narrow this further, and never widen it.
@@ -151,13 +151,13 @@ export default function NewRunner({ loaderData }: Route.ComponentProps) {
             Names of this organization's repositories, one a line, {TOKEN_FORM_REPOS} at most here.
           </p>
           <FieldError id="repositories-error" message={errors.repositories} />
-          <p>
+          <p className="settings-form-actions">
             <button className="primary" type="submit">
               Create registration token
             </button>
           </p>
         </Form>
-      </section>
+      </SettingsSection>
     </SettingsShell>
   );
 }
