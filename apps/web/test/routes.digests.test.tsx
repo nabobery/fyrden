@@ -235,7 +235,7 @@ describe("a digest's page", () => {
     expect(html).toContain('<h1 class="inbox-title">Pull request activity in ada/demo</h1>');
     expect(html).toContain('<p class="muted inbox-lead">2026-10-29 02:45–03:00 UTC</p>');
     expect(html).toMatch(
-      /<ul role="list" class="ruled-list" aria-label="Threads"><li class="ruled-row"><span class="ruled-row-icon"><span class="inbox-kind" data-kind="pull" aria-hidden="true"><\/span><\/span><span class="ruled-row-main"><a [^>]*class="ruled-row-title"[^>]*href="\/ada\/demo\/pull\/7"/,
+      /<ul role="list" class="ruled-list" aria-label="Threads"><li class="ruled-row"><span class="ruled-row-icon"><span class="inbox-kind" data-kind="pull" aria-hidden="true"><\/span><\/span><div class="ruled-row-main"><a [^>]*class="ruled-row-title"[^>]*href="\/ada\/demo\/pull\/7"/,
     );
     expect(html).toContain('href="/ada/demo/pull/7"');
     expect(html).toContain(escaped(HOSTILE));

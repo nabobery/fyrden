@@ -44,11 +44,24 @@
     min-height: var(--control);
   }
   .repo-empty {
-    padding: 1.25rem 0;
-    border-top: 1px solid var(--border-strong);
+    padding: 1.25rem;
+    border: 1px solid var(--border-strong);
+    border-radius: 8px;
+    background: var(--raised);
   }
   .repo-empty h2 {
     margin-top: 0;
+  }
+  .repo-empty code {
+    overflow-wrap: anywhere;
+  }
+  .repo-empty-commands {
+    margin: 0;
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+    line-height: 1.7;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
   }
   .repo-readme {
     padding-top: 1.5rem;

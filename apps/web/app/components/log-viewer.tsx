@@ -536,7 +536,6 @@ export function LogViewer({ owner, repo, runId, job }: Props) {
             Jump to latest
           </button>
         )}
-        <a href={raw}>Raw text (one page)</a>
       </div>
       {refusal && (
         <p className="error" role="alert">

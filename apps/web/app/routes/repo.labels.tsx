@@ -1,5 +1,7 @@
 import { type ReactNode, useEffect, useRef } from "react";
 import { Form, Link, useActionData, useNavigation } from "react-router";
+import { ActionPanel } from "../components/action-panel.js";
+import { FilterTabs } from "../components/filter-tabs.js";
 import {
   DraftDetails,
   type DraftEditors,
@@ -11,8 +13,10 @@ import {
   useDrafts,
 } from "../components/kept-drafts.js";
 import { LabelChip } from "../components/label-chip.js";
+import { Message } from "../components/message.js";
 import { Pager } from "../components/pager.js";
 import { RepoHeader } from "../components/repo-header.js";
+import { RuledList, RuledRow } from "../components/ruled-list.js";
 import {
   apiCall,
   apiGet,
@@ -35,6 +39,7 @@ import { pageLinks, pageQuery } from "../lib/pages.js";
 import { field, repoApiPath } from "../lib/pulls.js";
 import type { Repo } from "../lib/types.js";
 import type { Route } from "./+types/repo.labels";
+import "./repo.records.css";
 
 export function meta({ params }: Route.MetaArgs): Route.MetaDescriptors {
   return [{ title: `Labels · ${params.owner}/${params.repo} · Fyrden` }];
@@ -260,7 +265,7 @@ function LabelEditor({
     </>
   );
   return (
-    <>
+    <div className="record-editors">
       <DraftDetails held={shown !== undefined} summary="Edit">
         <Form
           method="post"
@@ -306,12 +311,12 @@ function LabelEditor({
           <input type="hidden" name="intent" value="delete" />
           {identity}
           <p className="muted">Issues and pull requests carrying it will no longer.</p>
-          <button type="submit" disabled={busy}>
+          <button type="submit" className="danger" disabled={busy}>
             {`Delete label ${label.name}`}
           </button>
         </Form>
       </details>
-    </>
+    </div>
   );
 }
 
@@ -350,23 +355,21 @@ export default function Labels({ loaderData }: Route.ComponentProps) {
     // Keyed by whose page it is: another viewer's starts with empty forms.
     <main key={`${repo.full_name}:${viewer ?? "anonymous"}`}>
       <RepoHeader repo={repo} active="issues" />
-      <nav aria-label="Issues" className="row">
-        <Link to={`/${repo.owner}/${repo.name}/issues`}>Issues</Link>
-        <Link to={`/${repo.owner}/${repo.name}/labels`} aria-current="page">
-          Labels
-        </Link>
-        <Link to={`/${repo.owner}/${repo.name}/milestones`}>Milestones</Link>
-      </nav>
+      <FilterTabs
+        label="Issues"
+        tabs={[
+          { to: `/${repo.owner}/${repo.name}/issues`, name: "Issues", current: false },
+          { to: `/${repo.owner}/${repo.name}/labels`, name: "Labels", current: true },
+          { to: `/${repo.owner}/${repo.name}/milestones`, name: "Milestones", current: false },
+        ]}
+      />
       {!loaderData.viewerKnown && (
         <p className="muted" role="status">
           Your session could not be checked just now; your drafts are kept.
         </p>
       )}
       {manage && (
-        <section className="panel" aria-labelledby="manage-labels">
-          <h2 id="manage-labels" className="visually-hidden">
-            Manage labels
-          </h2>
+        <ActionPanel titleId="manage-labels" title="Manage labels">
           <DraftDetails held={newDraft !== undefined} summary="New label">
             <Form
               method="post"
@@ -403,38 +406,46 @@ export default function Labels({ loaderData }: Route.ComponentProps) {
           <Form method="post">
             <input type="hidden" name="intent" value="copy-defaults" />
             {viewerField}
-            <button type="submit" disabled={busy}>
-              Copy the default labels
-            </button>{" "}
-            <span className="muted">(the ones it is missing; names it has are kept)</span>
+            <p className="action-panel-actions">
+              <button type="submit" disabled={busy}>
+                Copy the default labels
+              </button>
+              <span className="muted">(the ones it is missing; names it has are kept)</span>
+            </p>
           </Form>
-        </section>
+        </ActionPanel>
       )}
       {labels.length === 0 ? (
-        <p className="muted">{pages.first ? "No more labels." : "No labels yet."}</p>
+        <Message tone="info" announce={false}>
+          {pages.first ? "No more labels." : "No labels yet."}
+        </Message>
       ) : (
-        <ul className="label-list" aria-label="Labels">
-          {labels.map((label) => (
-            <li key={label.id} className="panel">
-              <p className="row">
+        <div className="records">
+          <RuledList label="Labels">
+            {labels.map((label) => (
+              <RuledRow
+                key={label.id}
+                meta={
+                  <Link to={labelIssues(repo.owner, repo.name, label)}>
+                    Issues<span className="visually-hidden"> labelled {label.name}</span>
+                  </Link>
+                }
+              >
                 <LabelChip label={label} />
-                {label.description && <span className="muted">{label.description}</span>}
-                <Link to={labelIssues(repo.owner, repo.name, label)}>
-                  Issues<span className="visually-hidden"> labelled {label.name}</span>
-                </Link>
-              </p>
-              {manage && (
-                <LabelEditor
-                  label={label}
-                  own={own}
-                  busy={busy}
-                  viewerField={viewerField}
-                  drafts={drafts}
-                />
-              )}
-            </li>
-          ))}
-        </ul>
+                {label.description && <span className="ruled-row-detail">{label.description}</span>}
+                {manage && (
+                  <LabelEditor
+                    label={label}
+                    own={own}
+                    busy={busy}
+                    viewerField={viewerField}
+                    drafts={drafts}
+                  />
+                )}
+              </RuledRow>
+            ))}
+          </RuledList>
+        </div>
       )}
       <Pager links={pages} label="Label" />
       <UnsentText
@@ -443,12 +454,8 @@ export default function Labels({ loaderData }: Route.ComponentProps) {
         why="another page of labels, or it was deleted"
         label={unsentLabel}
       />
-      {own?.error && (
-        <p className="error" role="alert">
-          {own.error}
-        </p>
-      )}
-      {own?.ok && <p role="status">{DONE[own.ok] ?? "Done."}</p>}
+      {own?.error && <Message tone="error">{own.error}</Message>}
+      {own?.ok && <Message tone="success">{DONE[own.ok] ?? "Done."}</Message>}
     </main>
   );
 }

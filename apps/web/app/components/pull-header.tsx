@@ -90,8 +90,7 @@ export function PullHeader({
         <PullStatusBadge pull={pull} />
         <Principal id={pull.user.id} viewer={viewer} viewerHandle={viewerHandle} />
         <span>
-          {pull.user.id === viewer ? "want" : "wants"} to merge{" "}
-          <BranchName name={pull.head.ref} fork={pull.head_repo_id !== null} /> into{" "}
+          wants to merge <BranchName name={pull.head.ref} fork={pull.head_repo_id !== null} /> into{" "}
           <BranchName name={pull.base.ref} />
         </span>
         <span className="muted">opened {when(pull.created_at)}</span>

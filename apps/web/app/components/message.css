@@ -21,6 +21,14 @@
     border-radius: 50%;
     background: var(--ok);
   }
+  .message[data-tone="info"] {
+    background: var(--accent-wash);
+    border-left-color: var(--accent);
+  }
+  .message[data-tone="info"]::before {
+    background: none;
+    border: 2px solid var(--accent);
+  }
   .message[data-tone="warning"] {
     background: var(--pending-wash);
     border-left-color: var(--pending);
@@ -47,5 +55,16 @@
   }
   .message h2 {
     font-size: 1rem;
+  }
+  @media (forced-colors: active) {
+    .message[data-tone]::before {
+      forced-color-adjust: none;
+      border: 1px solid CanvasText;
+      background: CanvasText;
+    }
+    .message[data-tone="info"]::before {
+      border-width: 2px;
+      background: none;
+    }
   }
 }

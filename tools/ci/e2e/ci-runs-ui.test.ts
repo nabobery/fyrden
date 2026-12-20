@@ -749,6 +749,20 @@ describe("a run and its jobs", () => {
       await see(jobs.getByRole("listitem").first()).toContainText("Succeeded");
       await jobs.getByRole("link", { name: "test" }).click();
       await see(main.getByRole("heading", { level: 2, name: "test" })).toBeVisible();
+      const logHead = main
+        .locator(".run-section-head")
+        .filter({ has: page.getByRole("heading", { name: "Log", exact: true }) });
+      const asText = logHead.getByRole("link", { name: "Read the log as text" });
+      const raw = logHead.getByRole("link", { name: "Raw text (one page)" });
+      await see(asText).toBeVisible();
+      await see(raw).toBeVisible();
+      await see(main.getByRole("link", { name: "Raw text (one page)" })).toHaveCount(1);
+      if (width === 1280) {
+        const [a, b] = await Promise.all([asText.boundingBox(), raw.boundingBox()]);
+        expect(Math.round(a?.y ?? -1), "both links on the Log header's line").toBe(
+          Math.round(b?.y ?? -2),
+        );
+      }
       expect(
         await page.locator("html").evaluate((html) => html.scrollWidth),
         `job, ${width}px`,
@@ -785,6 +799,39 @@ describe("a run and its jobs", () => {
       expect(await spills(row, ".run-took"), `${width}px`).toEqual([]);
     }
     await page.setViewportSize({ width: 1280, height: 800 });
+  });
+
+  it("gives a run with a time and one without the same width for its title and details at 1280 pixels", async () => {
+    const repo = "runs-took";
+    const made = await repoWithReadme(repo);
+    const done = await startRun(".github/workflows/ci.yml", WORKFLOW, made.sha, {}, made.id);
+    await runJob(done, "build", "success", [], repo);
+    await runJob(done, "test", "success", [], repo);
+    await finished(done, repo);
+    await startRun(
+      ".github/workflows/lint.yml",
+      WORKFLOW.replace("name: ci", "name: lint"),
+      made.sha,
+      {},
+      made.id,
+    );
+    await eventually("both runs listed", async () => {
+      const listed = await stack.rest<{ workflow_runs: unknown[] }>(
+        "GET",
+        `/repos/${org}/${repo}/actions/runs`,
+      );
+      return listed.workflow_runs.length === 2 || undefined;
+    });
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await visit(page, runs(repo));
+    await see(runRows(page)).toHaveCount(2);
+    await see(runRows(page).locator(".run-took")).toHaveCount(1);
+    const rightEdges = await runRows(page).evaluateAll((rows) =>
+      rows.map((li) =>
+        Math.round(li.querySelector(".ruled-row-main")?.getBoundingClientRect().right ?? 0),
+      ),
+    );
+    expect(new Set(rightEdges).size, `right edges ${rightEdges.join(", ")}`).toBe(1);
   });
 });
 

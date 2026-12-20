@@ -78,6 +78,22 @@
     background: none;
     border: 2px solid currentColor;
   }
+  .status-badge[data-tone="prerelease"] {
+    color: var(--pending);
+    background: var(--pending-wash);
+  }
+  .status-badge[data-tone="prerelease"]::before {
+    background: linear-gradient(90deg, currentColor 50%, transparent 50%);
+    border: 1.5px solid currentColor;
+  }
+  .status-badge[data-tone="latest"] {
+    color: var(--accent);
+    background: var(--accent-wash);
+  }
+  .status-badge[data-tone="latest"]::before {
+    border-radius: 0;
+    clip-path: polygon(0 0, 100% 50%, 0 100%);
+  }
   .status-badge[data-tone="cancelled"]::before {
     width: 0.5625rem;
     height: 0.5625rem;

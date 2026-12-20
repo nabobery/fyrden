@@ -1,4 +1,5 @@
 import type { getRelease, getRetainedAssets, listReleases, Output } from "@fyrden/api-contract";
+import type { StatusTone } from "../components/status-badge.js";
 import { encodePath } from "./types.js";
 
 export type Release = Output<typeof getRelease>;
@@ -46,10 +47,37 @@ export function formatBytes(bytes: number): string {
 export const sourceArchive = (owner: string, repo: string, format: "tar.gz" | "zip", sha: string) =>
   `/${owner}/${repo}/archive/${format}?ref=${sha}`;
 
-/** What a release's kind reads as: a text badge, never colour alone. */
-export function releaseKind(release: Pick<Release, "draft" | "prerelease">): string {
-  if (release.draft) return "Draft";
-  return release.prerelease ? "Prerelease" : "Published";
+export function releaseBadge(release: Pick<Release, "draft" | "prerelease">): {
+  label: string;
+  tone: StatusTone;
+} {
+  if (release.draft) return { label: "Draft", tone: "draft" };
+  return release.prerelease
+    ? { label: "Prerelease", tone: "prerelease" }
+    : { label: "Published", tone: "active" };
+}
+
+export type LatestRelease = { id: number; version: number };
+
+export function latestRelease(answer: { status: number; body: unknown }): LatestRelease | null {
+  if (answer.status !== 200) return null;
+  const body = answer.body as { id?: unknown; version?: unknown } | null;
+  return typeof body?.id === "number" && typeof body.version === "number"
+    ? { id: body.id, version: body.version }
+    : null;
+}
+
+export function isLatestRelease(
+  release: Pick<Release, "id" | "version" | "draft" | "prerelease">,
+  latest: LatestRelease | null,
+): boolean {
+  return (
+    latest !== null &&
+    !release.draft &&
+    !release.prerelease &&
+    release.id === latest.id &&
+    release.version === latest.version
+  );
 }
 
 /** What became of the tag since publication, when that's worth saying. */

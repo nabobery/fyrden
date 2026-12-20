@@ -329,7 +329,7 @@ describe("results", () => {
     );
     const listed = render("/search?q=forge&type=repositories", repos);
     expect(listed).toContain('href="/grace/lamp"');
-    expect(listed).toContain("private");
+    expect(listed).toContain('<span class="repo-visibility">Private</span>');
     expect(listed).toContain("A forge for lanterns");
     expect(listed).not.toContain('id="search-sort"');
   });
@@ -450,6 +450,53 @@ describe("result pages", () => {
     expect(searchHref(form, 1, 30)).toBe(
       "/search?q=lantern&type=issues&scope=repo&scope_value=ada%2Fforge&page=1&per_page=30&order=desc",
     );
+  });
+
+  it("draws the rows and page numbers the end-to-end phone layout check measures", async () => {
+    const path = "/search?q=lantern+repo%3Aada%2Fforge&page=10&per_page=10";
+    const loaded = await load(path, () =>
+      results(
+        [
+          issueItem({
+            title: `Unbroken${"W".repeat(120)}`,
+            body: `${"lantern ".repeat(20)}${"x".repeat(150)}`,
+            labels: [
+              { id: 1, name: "bug", color: "d73a4a", description: null },
+              { id: 2, name: "needs review", color: "0e8a16", description: null },
+              {
+                id: 3,
+                name: `unbroken${"labelname".repeat(4)}end`,
+                color: "5319e7",
+                description: null,
+              },
+            ],
+            repository: {
+              id: "rep_2",
+              owner: { login: "an-organization-with-a-long-handle" },
+              name: "a-repository-with-a-long-name",
+              full_name: "an-organization-with-a-long-handle/a-repository-with-a-long-name",
+            },
+          }),
+          issueItem({
+            id: 8,
+            number: 8,
+            title: "Brighter when cold",
+            pull_request: { merged_at: 5 },
+            state: "closed",
+            draft: false,
+          }),
+          issueItem({ id: 9, number: 9, title: "Short", body: null, labels: [] }),
+        ],
+        1_000,
+      ),
+    );
+    const html = render(path, loaded);
+    const shown = html.slice(
+      html.indexOf("</form>") + "</form>".length,
+      html.lastIndexOf("</main>"),
+    );
+    expect(shown).toContain('aria-label="Result pages"');
+    await expect(shown).toMatchFileSnapshot("../../../tools/ci/e2e/fixtures/search-results.txt");
   });
 });
 

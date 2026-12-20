@@ -253,6 +253,7 @@ describe("a release's assets on its pages", () => {
   const loaded = (permissions: Record<string, boolean>, overrides = {}) => ({
     repo: { ...repo, permissions },
     release: release(overrides),
+    latest: null,
     at: params,
     viewer: VIEWER,
   });

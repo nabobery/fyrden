@@ -10,7 +10,7 @@
 // (turbo does it).
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import type { APIResponse, Page, Request } from "@playwright/test";
+import type { APIResponse, Locator, Page, Request } from "@playwright/test";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { accessibleInEveryTheme, see, startWebStack, visit, type WebStack } from "./web-stack.js";
 
@@ -109,6 +109,43 @@ describe("releases", () => {
     await checked("a release whose tag is gone");
   });
 
+  it("lays out the list, the release and its forms at 320 and 1280 pixels, its state in words", async () => {
+    const main = page.getByRole("main");
+    const fits = async (what: string, width: number) =>
+      expect(
+        await page.locator("html").evaluate((html) => html.scrollWidth),
+        `${what} at ${width}px`,
+      ).toBe(width);
+    try {
+      for (const width of [320, 1280]) {
+        await page.setViewportSize({ width, height: 900 });
+        await visit(page, `${stack.origin}${REPO}/releases`);
+        const row = main.getByRole("list", { name: "Releases" }).getByRole("listitem").first();
+        await see(row.getByText("Published", { exact: true })).toBeVisible();
+        await see(row.getByText("Latest", { exact: true })).toBeVisible();
+        await see(main.getByRole("link", { name: "New release" })).toBeInViewport();
+        await fits("the list", width);
+        await row.getByRole("link", { name: HOSTILE }).click();
+        await see(page).toHaveURL(`${stack.origin}${REPO}/releases/tag/v1/rc`);
+        await see(main.getByRole("heading", { level: 2 })).toContainText(HOSTILE);
+        await see(main.getByText("Latest", { exact: true })).toBeVisible();
+        await see(main.getByRole("link", { name: "Edit release" })).toBeVisible();
+        await fits("a release", width);
+        await main.getByRole("link", { name: "Edit release" }).click();
+        await see(page).toHaveURL(`${stack.origin}${REPO}/releases/edit/v1/rc`);
+        await see(main.getByLabel("Tag", { exact: true })).toHaveAttribute("readonly", "");
+        await see(main.getByRole("button", { name: "Save release" })).toBeVisible();
+        await fits("the edit form", width);
+        await visit(page, `${stack.origin}${REPO}/releases/new`);
+        await see(main.getByLabel(/^Notes/)).toBeVisible();
+        await see(main.getByRole("button", { name: "Save draft" })).toBeVisible();
+        await fits("the new release form", width);
+      }
+    } finally {
+      await page.setViewportSize({ width: 1280, height: 720 });
+    }
+  });
+
   it("is listed, and goes when deleted", async () => {
     await visit(page, `${stack.origin}${REPO}/releases`);
     const entry = page.getByRole("link", { name: HOSTILE });
@@ -118,6 +155,59 @@ describe("releases", () => {
     await page.getByText("Delete", { exact: true }).click();
     await page.getByRole("button", { name: "Delete release v1/rc" }).click();
     await see(page.getByText("No releases yet.")).toBeVisible();
+  });
+
+  it("wraps an unbroken title or tag in the list, the release, its Delete and its editor at 320 and 1280 pixels", async () => {
+    const title = "W".repeat(256);
+    const tags = ["wide", "a".repeat(250)];
+    const drafts = [
+      await stack.rest<{ id: number }>("POST", `/repos/${handle}/${name}/releases`, {
+        tag_name: tags[0],
+        name: title,
+        draft: true,
+      }),
+      await stack.rest<{ id: number }>("POST", `/repos/${handle}/${name}/releases`, {
+        tag_name: tags[1],
+        draft: true,
+      }),
+    ];
+    const main = page.getByRole("main");
+    const fits = async (what: string, width: number) =>
+      expect(
+        await page.locator("html").evaluate((html) => html.scrollWidth),
+        `${what} at ${width}px`,
+      ).toBe(width);
+    const contained = async (what: string, width: number, element: Locator) =>
+      expect(
+        await element.evaluate((e) => e.scrollWidth <= e.clientWidth),
+        `${what} keeps its text inside at ${width}px`,
+      ).toBe(true);
+    try {
+      for (const width of [320, 1280]) {
+        await page.setViewportSize({ width, height: 900 });
+        await visit(page, `${stack.origin}${REPO}/releases`);
+        await see(main.getByRole("link", { name: title })).toBeVisible();
+        await fits("the list", width);
+        for (const tag of tags) {
+          const which = tag === tags[0] ? "the titled draft" : "the untitled draft";
+          await visit(page, `${stack.origin}${REPO}/releases/tag/${tag}`);
+          await main.getByText("Delete", { exact: true }).click();
+          const remove = main.getByRole("button", { name: `Delete release ${tag}` });
+          await see(remove).toBeVisible();
+          await contained(`${which}'s Delete`, width, remove);
+          await fits(`${which} with Delete open`, width);
+          await visit(page, `${stack.origin}${REPO}/releases/edit/${tag}`);
+          const heading = main.getByRole("heading", { level: 2, name: /^Edit / });
+          await see(heading).toBeVisible();
+          await contained(`${which}'s editor heading`, width, heading);
+          await fits(`${which}'s editor`, width);
+        }
+      }
+    } finally {
+      await page.setViewportSize({ width: 1280, height: 720 });
+      for (const draft of drafts)
+        await stack.rest("DELETE", `/repos/${handle}/${name}/releases/${draft.id}`);
+    }
   });
 });
 

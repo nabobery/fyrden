@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import Blob, { loader as blob } from "../app/routes/repo.blob.js";
 import Commits, { loader as commits } from "../app/routes/repo.commits.js";
 import Edit, { action as edit, loader as editor } from "../app/routes/repo.edit.js";
+import RepoHome, { loader as repoHome } from "../app/routes/repo.js";
 import { loader as raw } from "../app/routes/repo.raw.js";
 import Tree, { loader as tree } from "../app/routes/repo.tree.js";
 import { fakeApi, formPost, json, ORIGIN } from "./helpers/context.js";
@@ -468,5 +469,181 @@ describe("browsing a repository", () => {
     }
     const signedOut = await run(commits, "/ada/demo/commits", answer(401, {}));
     expect((signedOut as { thrown: Response }).thrown.status).toBe(302);
+  });
+});
+
+describe("a repository renamed since its address was written", () => {
+  const renamed = (contents: () => Response) => (r: Request) => {
+    const at = new URL(r.url).pathname;
+    if (at === "/api/repos/ada/demo")
+      return json({ owner: "grace", name: "atlas", visibility: "private" });
+    if (at.startsWith("/api/repos/ada/demo/contents")) return contents();
+    return json({ code: "not_found" }, 404);
+  };
+  const resolved = (html: string, page: string) =>
+    [...html.matchAll(/(?:href|action)="([^"]*)"/g)].map((m) => {
+      const url = new URL((m[1] ?? "").replaceAll("&amp;", "&"), new URL(page, ORIGIN));
+      return `${url.pathname}${url.search}`;
+    });
+  const readme = () =>
+    json({
+      type: "file",
+      path: "docs/README.md",
+      sha: "a".repeat(40),
+      size: 5,
+      encoding: "base64",
+      content: btoa("# Hi\n"),
+    });
+  const folder = () =>
+    json({
+      type: "dir",
+      entries: [{ type: "file", name: "a.md", path: "docs/a.md", sha: "b".repeat(40), size: 1 }],
+      next_cursor: "N",
+    });
+
+  async function rendered(
+    // biome-ignore lint/suspicious/noExplicitAny: each route's own props
+    Page: Parameters<typeof renderPage>[0] | any,
+    route: Loader,
+    path: string,
+    contents: () => Response,
+  ) {
+    const outcome = await run(route, path, renamed(contents));
+    if (!("value" in outcome)) throw outcome.thrown;
+    const { value } = outcome;
+    const loaded =
+      value && typeof value === "object" && "data" in value
+        ? (value as { data: unknown }).data
+        : value;
+    return resolved(renderPage(Page, path, loaded), path);
+  }
+
+  const long = () =>
+    json({
+      type: "file",
+      path: "docs/a.ts",
+      sha: "a".repeat(40),
+      size: 50_000,
+      encoding: "base64",
+      content: btoa(Array.from({ length: 4_500 }, (_, i) => `line ${i + 1}`).join("\n")),
+    });
+
+  it.each([
+    ["a folder", Tree, tree, "/ada/demo/tree/topic%2Fnext/docs", folder],
+    ["a file", Blob, blob, "/ada/demo/blob/topic%2Fnext/docs/a.ts", () => file("docs/a.ts")],
+    ["a file sent in blocks", Blob, blob, "/ada/demo/blob/topic%2Fnext/docs/a.ts?from=2001", long],
+    ["a Markdown file", Blob, blob, "/ada/demo/blob/topic%2Fnext/docs/README.md", readme],
+    [
+      "a missing file",
+      Blob,
+      blob,
+      "/ada/demo/blob/topic%2Fnext/docs/gone.ts",
+      () => json({ code: "not_found" }, 404),
+    ],
+  ] as const)(
+    "links %s's actions, lines and forms by its current name",
+    async (_, Page, route, path, contents) => {
+      const links = await rendered(Page, route, path, contents);
+      expect(links.filter((h) => h.startsWith("/grace/atlas/")).length).toBeGreaterThan(1);
+      expect(links.filter((h) => /^\/ada(\/|\?|$)/.test(h))).toEqual([]);
+    },
+  );
+
+  it("sends a file's line links, its pages and Go to line to its current address", async () => {
+    const links = await rendered(
+      Blob,
+      blob,
+      "/ada/demo/blob/topic%2Fnext/docs/a.ts?from=2001",
+      long,
+    );
+    const here = "/grace/atlas/blob/topic%2Fnext/docs/a.ts";
+    expect(links).toContain(`${here}?line=2001`);
+    expect(links).toContain(`${here}?from=1`);
+    expect(links).toContain(`${here}?from=4001`);
+    expect(links).toContain(here);
+  });
+
+  it("sends a Markdown file's Source and a folder's More files to the current address", async () => {
+    expect(
+      await rendered(Blob, blob, "/ada/demo/blob/topic%2Fnext/docs/README.md", readme),
+    ).toContain("/grace/atlas/blob/topic%2Fnext/docs/README.md?plain=1");
+    expect(await rendered(Tree, tree, "/ada/demo/tree/topic%2Fnext/docs", folder)).toContain(
+      "/grace/atlas/tree/topic%2Fnext/docs?cursor=N",
+    );
+    expect(await rendered(Tree, tree, "/ada/demo/tree/topic%2Fnext", folder)).toContain(
+      "/grace/atlas/tree/topic%2Fnext?cursor=N",
+    );
+  });
+});
+
+describe("a repository whose default branch has no commits", () => {
+  const home = async (push: boolean, branches: () => Response) => {
+    const outcome = await run(repoHome, "/ada/demo", (r) => {
+      const at = new URL(r.url).pathname;
+      if (at === "/api/repos/ada/demo")
+        return json({
+          owner: "ada",
+          name: "demo",
+          full_name: "ada/demo",
+          default_branch: "main",
+          description: null,
+          visibility: "public",
+          permissions: { admin: push, maintain: push, push, triage: push, pull: true },
+        });
+      if (at === "/api/repos/ada/demo/branches") return branches();
+      return json({ code: "ref_not_found", detail: "No ref main." }, 404);
+    });
+    if (!("value" in outcome)) throw outcome.thrown;
+    const text = textOutsideTags(renderPage(RepoHome, "/ada/demo", outcome.value)).replaceAll(
+      "&#x27;",
+      "'",
+    );
+    return { text, calls: outcome.calls.map(apiPath) };
+  };
+  const none = () => json({ branches: [], next_cursor: null });
+  const textOutsideTags = (html: string) => {
+    let text = "";
+    let inTag = false;
+    for (const character of html) {
+      if (character === "<") inTag = true;
+      else if (character === ">") inTag = false;
+      else if (!inTag) text += character;
+    }
+    return text;
+  };
+
+  it("says a repository with no branches has none, which a fresh and a tag-only repository share", async () => {
+    const writer = await home(true, none);
+    expect(writer.calls).toContain("/api/repos/ada/demo/branches?per_page=1");
+    expect(writer.text).toContain("This repository has no branches");
+    expect(writer.text).not.toContain("no commits");
+    expect(writer.text).toContain(
+      "If it has no tags either, you can start it here with Add a file.",
+    );
+    const reader = await home(false, none);
+    expect(reader.text).toContain("This repository has no branches");
+    expect(reader.text).not.toContain("no commits");
+    expect(reader.text).not.toContain("Add a file.");
+  });
+
+  it("names a branch that has commits instead of calling the repository empty", async () => {
+    const { text } = await home(false, () =>
+      json({
+        branches: [{ name: "topic", commit: { sha: "a".repeat(40) }, protected: false }],
+        next_cursor: null,
+      }),
+    );
+    expect(text).toContain("The default branch main has no commits");
+    expect(text).toContain("Other branches have commits, such as topic");
+    expect(text).not.toContain("empty");
+    expect(text).not.toContain("no branches");
+  });
+
+  it("claims neither when the branches can't be read", async () => {
+    const { text } = await home(true, () => json({ code: "rate_limited" }, 429));
+    expect(text).toContain("The default branch main has no commits");
+    expect(text).toContain("its commits are on other branches or tags");
+    expect(text).not.toContain("This repository has no branches");
+    expect(text).not.toContain("start it here");
   });
 });

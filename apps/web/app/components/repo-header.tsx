@@ -2,7 +2,7 @@ import { Link } from "react-router";
 import type { Repo } from "../lib/types.js";
 import "./repo-header.css";
 
-const VISIBILITY: Record<Repo["visibility"], string> = {
+const VISIBILITY: Readonly<Record<string, string>> = {
   public: "Public",
   internal: "Internal",
   private: "Private",
@@ -18,6 +18,14 @@ const TABS = [
   ["watching", "/watching", "Watch"],
   ["settings", "/settings", "Settings"],
 ] as const;
+
+export function VisibilityTag({ visibility }: { visibility: string }) {
+  return (
+    <span className="repo-visibility">
+      {Object.hasOwn(VISIBILITY, visibility) ? VISIBILITY[visibility] : visibility}
+    </span>
+  );
+}
 
 export type RepoHeading = Pick<Repo, "owner" | "name"> & { visibility: Repo["visibility"] | null };
 
@@ -41,9 +49,7 @@ export function RepoHeader({
             {repo.name}
           </Link>
         </h1>
-        {repo.visibility !== null && (
-          <span className="repo-visibility">{VISIBILITY[repo.visibility]}</span>
-        )}
+        {repo.visibility !== null && <VisibilityTag visibility={repo.visibility} />}
       </div>
       <nav aria-label="Repository" className="tab-strip">
         {TABS.map(([tab, path, label]) => (

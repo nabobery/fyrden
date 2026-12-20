@@ -7,16 +7,18 @@ import { Identity, initialsOf, Principal } from "../app/components/identity.js";
 import { Listing } from "../app/components/listing.js";
 import { MergeOutcome } from "../app/components/merge-box.js";
 import { Message } from "../app/components/message.js";
-import { PullStatusBadge } from "../app/components/pull-header.js";
+import { PullHeader, PullStatusBadge } from "../app/components/pull-header.js";
 import { Verdict } from "../app/components/pull-timeline.js";
 import { RepoHeader } from "../app/components/repo-header.js";
 import { RunState } from "../app/components/run-ui.js";
 import { StatusBadge } from "../app/components/status-badge.js";
 import { countOf } from "../app/lib/counts.js";
 import { issueStatus } from "../app/lib/issues.js";
+import type { PullRequest } from "../app/lib/pulls.js";
 import { readRepoHeading } from "../app/lib/repo-heading.server.js";
 import type { Entry, Repo } from "../app/lib/types.js";
 import { fakeApi, json, ORIGIN } from "./helpers/context.js";
+import { pullRequest, VIEWER } from "./helpers/pulls.js";
 
 const withRouter = (element: React.ReactElement): string => {
   const Stub = createRoutesStub([{ path: "/", Component: () => element }]);
@@ -93,6 +95,28 @@ describe("PullStatusBadge", () => {
   });
 });
 
+describe("PullHeader", () => {
+  it.each([
+    ["the viewer", VIEWER],
+    ["someone else", "usr_other"],
+  ])("says one author, %s, wants to merge", (_who, author) => {
+    const text = textOutsideHiddenWithLabels(
+      withRouter(
+        <PullHeader
+          owner="ada"
+          repo="demo"
+          pull={pullRequest({ user: { id: author } }) as unknown as PullRequest}
+          viewer={VIEWER}
+          viewerHandle="ada"
+          active="conversation"
+        />,
+      ),
+    );
+    expect(text).toMatch(/ wants to merge topic into main /);
+    expect(text).not.toMatch(/ want to merge /);
+  });
+});
+
 describe("issueStatus", () => {
   it.each([
     ["an open issue", "open", "Open", { state: "open", state_reason: null }],
@@ -139,6 +163,7 @@ describe("issueStatus", () => {
 
 describe("Message", () => {
   it.each([
+    ["info", "status"],
     ["success", "status"],
     ["warning", "status"],
     ["error", "alert"],
@@ -149,7 +174,7 @@ describe("Message", () => {
     );
   });
 
-  it.each(["success", "warning", "error"] as const)(
+  it.each(["info", "success", "warning", "error"] as const)(
     "a standing %s state is not a live region",
     (tone) => {
       expect(

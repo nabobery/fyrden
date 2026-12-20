@@ -87,10 +87,10 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
     `${repoPath}/blame?${asked}`,
   );
   const place = { owner: params.owner, repo: params.repo, ref, path };
-  const placeWithHeading = async (): Promise<Base> => ({
-    ...place,
-    heading: await readRepoHeading(context, request, params.owner, params.repo),
-  });
+  const placeWithHeading = async (): Promise<Base> => {
+    const heading = await readRepoHeading(context, request, params.owner, params.repo);
+    return { ...place, owner: heading.owner, repo: heading.name, heading };
+  };
   const say = async (
     status: number,
     sentence: string,

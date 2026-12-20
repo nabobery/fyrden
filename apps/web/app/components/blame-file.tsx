@@ -259,6 +259,7 @@ export function BlameFile({ view }: { view: BlameView }) {
     total: view.blame.lines,
     plain: false,
     selected: view.selected,
+    at: blamePath(view.owner, view.repo, view.ref, view.path),
   });
   const [hydrated, setHydrated] = useState(false);
   useEffect(() => setHydrated(true), []);

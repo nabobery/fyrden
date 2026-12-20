@@ -78,21 +78,23 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
   );
   const readHeading = () => readRepoHeading(context, request, params.owner, params.repo);
   // A commit that deleted a file links here from its history, so this page leads back to it.
-  if (answer.status === 404)
+  if (answer.status === 404) {
+    const heading =
+      (answer.body as Problem | null)?.code === "repo_not_found"
+        ? { owner: params.owner, name: params.repo, visibility: null }
+        : await readHeading();
     return data(
       {
         kind: "missing" as const,
-        heading:
-          (answer.body as Problem | null)?.code === "repo_not_found"
-            ? { owner: params.owner, name: params.repo, visibility: null }
-            : await readHeading(),
-        owner: params.owner,
-        repo: params.repo,
+        heading,
+        owner: heading.owner,
+        repo: heading.name,
         ref,
         path,
       },
       { status: 404 },
     );
+  }
   const contents = bodyOf(answer, request) as Contents;
   if (contents.type === "dir")
     throw redirect(
@@ -110,8 +112,8 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
   const heading = await readHeading();
   return {
     heading,
-    owner: params.owner,
-    repo: params.repo,
+    owner: heading.owner,
+    repo: heading.name,
     ref,
     path,
     codeOwners,
@@ -129,7 +131,7 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
     markdownAt:
       file.state === "markdown"
         ? {
-            base: `/${params.owner}/${params.repo}`,
+            base: `/${heading.owner}/${heading.name}`,
             ref: encodeURIComponent(ref),
             dir: dirOf(path),
           }
@@ -202,7 +204,7 @@ export default function Blob({ loaderData }: Route.ComponentProps) {
             </Link>
           )}
           {file.state === "markdown" && (
-            <a className="button" href="?plain=1">
+            <a className="button" href={`${base}/blob/${at}?plain=1`}>
               Source
             </a>
           )}
@@ -247,6 +249,7 @@ export default function Blob({ loaderData }: Route.ComponentProps) {
           repo={repo}
           gitRef={ref}
           path={path}
+          at={`${base}/blob/${at}`}
         />
       ) : (
         <p className="muted">{message}</p>

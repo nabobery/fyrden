@@ -1,0 +1,71 @@
+@layer routes {
+  .search-form {
+    margin: 0 0 1.25rem;
+    padding: 1rem;
+    border: 1px solid var(--border-strong);
+    border-radius: 8px;
+    background: var(--raised);
+  }
+  .search-form > label {
+    margin-top: 0;
+  }
+  .search-query {
+    display: flex;
+    gap: 0.5rem;
+  }
+  .search-query input {
+    flex: 1 1 auto;
+    min-width: 0;
+    font-size: 0.9375rem;
+  }
+  .search-query button {
+    flex: none;
+    min-height: var(--control);
+  }
+  .search-form #search-q-help {
+    margin: 0.375rem 0 0.75rem;
+    font-size: 0.8125rem;
+  }
+  .search-options {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 16rem), 1fr));
+    align-items: end;
+    gap: 0.75rem;
+    padding-top: 0.75rem;
+    border-top: 1px solid var(--border);
+  }
+  .search-options p {
+    margin: 0;
+  }
+  .search-options label {
+    margin-top: 0;
+    color: var(--muted);
+    font-size: 0.75rem;
+  }
+  .search-options :is(input, select) {
+    width: 100%;
+  }
+  .search-count {
+    margin: 0 0 0.5rem;
+    color: var(--muted);
+    font-size: 0.8125rem;
+  }
+  .search-excerpt {
+    display: block;
+    margin-top: 0.25rem;
+    font-size: 0.8125rem;
+    overflow-wrap: anywhere;
+  }
+  .search-page .ruled-row {
+    flex-wrap: wrap;
+    align-items: flex-start;
+    padding-block: 0.625rem;
+  }
+  .search-page .ruled-row-main {
+    flex-basis: 18rem;
+  }
+  .search-page .pager {
+    flex-wrap: wrap;
+    gap: 0.5rem 1rem;
+  }
+}

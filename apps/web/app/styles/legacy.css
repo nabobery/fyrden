@@ -400,14 +400,6 @@ nav [aria-current="page"] {
   text-decoration: none;
   color: var(--fg);
 }
-.pull-list {
-  list-style: none;
-  padding: 0;
-}
-.pull-list li {
-  padding: 0.5rem 0;
-  border-bottom: 1px solid var(--border);
-}
 .pull-title {
   overflow-wrap: anywhere;
 }
@@ -589,16 +581,9 @@ fieldset p {
 .theme-control button:focus-visible {
   position: relative;
 }
-.search-options p {
-  margin: 0;
-}
 .notice {
   border-left: 3px solid var(--border);
   padding-left: 0.5rem;
-}
-.excerpt {
-  margin: 0.25rem 0 0;
-  overflow-wrap: anywhere;
 }
 .page-numbers {
   display: flex;

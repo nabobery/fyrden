@@ -1,5 +1,7 @@
 import { type FormEvent, type ReactNode, useEffect, useRef } from "react";
 import { Form, Link, useActionData, useNavigation } from "react-router";
+import { ActionPanel } from "../components/action-panel.js";
+import { FilterTabs } from "../components/filter-tabs.js";
 import {
   DraftDetails,
   type DraftEditors,
@@ -10,8 +12,11 @@ import {
   useBaseline,
   useDrafts,
 } from "../components/kept-drafts.js";
+import { Message } from "../components/message.js";
 import { Pager } from "../components/pager.js";
 import { RepoHeader } from "../components/repo-header.js";
+import { RuledList, RuledRow } from "../components/ruled-list.js";
+import { StatusBadge } from "../components/status-badge.js";
 import {
   apiCallBounded,
   apiGet,
@@ -36,6 +41,7 @@ import { pageLinks, pageQuery } from "../lib/pages.js";
 import { field, rawField, repoApiPath } from "../lib/pulls.js";
 import type { Repo } from "../lib/types.js";
 import type { Route } from "./+types/repo.milestones";
+import "./repo.records.css";
 
 export function meta({ params }: Route.MetaArgs): Route.MetaDescriptors {
   return [{ title: `Milestones · ${params.owner}/${params.repo} · Fyrden` }];
@@ -297,6 +303,16 @@ function MilestoneEditor({
   );
 }
 
+function MilestoneProgress({ milestone }: { milestone: Milestone }) {
+  const total = milestone.open_issues + milestone.closed_issues;
+  if (total === 0) return null;
+  return (
+    <span className="record-progress" aria-hidden="true">
+      <span style={{ width: `${Math.floor((milestone.closed_issues * 100) / total)}%` }} />
+    </span>
+  );
+}
+
 function progress(milestone: Milestone): string {
   const total = milestone.open_issues + milestone.closed_issues;
   if (total === 0) return "Nothing in it yet";
@@ -345,34 +361,28 @@ export default function Milestones({ loaderData }: Route.ComponentProps) {
     // Keyed by whose page it is: another viewer's starts with empty forms.
     <main key={`${at.owner}/${at.repo}:${viewer ?? "anonymous"}`}>
       <RepoHeader repo={repo} active="issues" />
-      <nav aria-label="Issues" className="row">
-        <Link to={`${base}/issues`}>Issues</Link>
-        <Link to={`${base}/labels`}>Labels</Link>
-        <Link to={`${base}/milestones`} aria-current="page">
-          Milestones
-        </Link>
-      </nav>
-      <nav aria-label="Filter milestones by state" className="row">
-        <Link to={`${base}/milestones`} aria-current={state === "open" ? "page" : undefined}>
-          Open
-        </Link>
-        <Link
-          to={`${base}/milestones?state=closed`}
-          aria-current={state === "closed" ? "page" : undefined}
-        >
-          Closed
-        </Link>
-      </nav>
+      <FilterTabs
+        label="Issues"
+        tabs={[
+          { to: `${base}/issues`, name: "Issues", current: false },
+          { to: `${base}/labels`, name: "Labels", current: false },
+          { to: `${base}/milestones`, name: "Milestones", current: true },
+        ]}
+      />
+      <FilterTabs
+        label="Filter milestones by state"
+        tabs={[
+          { to: `${base}/milestones`, name: "Open", current: state === "open" },
+          { to: `${base}/milestones?state=closed`, name: "Closed", current: state === "closed" },
+        ]}
+      />
       {!loaderData.viewerKnown && (
         <p className="muted" role="status">
           Your session could not be checked just now; your drafts are kept.
         </p>
       )}
       {manage && (
-        <section className="panel" aria-labelledby="manage-milestones">
-          <h2 id="manage-milestones" className="visually-hidden">
-            Manage milestones
-          </h2>
+        <ActionPanel titleId="manage-milestones" title="Manage milestones">
           <DraftDetails held={newDraft !== undefined} summary="New milestone">
             <Form
               method="post"
@@ -397,67 +407,81 @@ export default function Milestones({ loaderData }: Route.ComponentProps) {
               </p>
             </Form>
           </DraftDetails>
-        </section>
+        </ActionPanel>
       )}
       {milestones.length === 0 ? (
-        <p className="muted">{pages.first ? "No more milestones." : `No ${state} milestones.`}</p>
+        <Message tone="info" announce={false}>
+          {pages.first ? "No more milestones." : `No ${state} milestones.`}
+        </Message>
       ) : (
-        <ul className="label-list" aria-label="Milestones">
-          {milestones.map((milestone) => (
-            <li key={milestone.number} className="panel">
-              <h2 className="pull-title">{milestone.title}</h2>
-              <p className="muted">
-                {milestone.due_on === null ? "No due date" : `Due ${dateOf(milestone.due_on)}`}
-                {" · "}
-                {progress(milestone)}
-              </p>
-              {milestone.description && (
-                <p className="pre-wrap">{excerpt(milestone.description)}</p>
-              )}
-              <p className="row">
-                <Link to={milestoneItems(repo.owner, repo.name, milestone.number)}>
-                  Issues and pull requests
-                  <span className="visually-hidden"> in {milestone.title}</span>
-                </Link>
-              </p>
-              {manage && (
-                <>
-                  <MilestoneEditor
-                    milestone={milestone}
-                    own={own}
-                    busy={busy}
-                    viewerField={viewerField}
-                    drafts={drafts}
-                  />
-                  <Form method="post" className="row">
-                    <input type="hidden" name="number" value={milestone.number} />
-                    {viewerField}
-                    <button
-                      type="submit"
-                      name="intent"
-                      value={milestone.state === "open" ? "close" : "reopen"}
-                      disabled={busy}
-                    >
-                      {milestone.state === "open" ? "Close milestone" : "Reopen milestone"}
-                    </button>
-                  </Form>
-                  <details>
-                    <summary>Delete</summary>
+        <div className="records">
+          <RuledList label="Milestones">
+            {milestones.map((milestone) => (
+              <RuledRow
+                key={milestone.number}
+                icon={
+                  <StatusBadge tone={milestone.state === "open" ? "open" : "done"}>
+                    {milestone.state === "open" ? "Open" : "Closed"}
+                  </StatusBadge>
+                }
+                meta={
+                  <Link to={milestoneItems(repo.owner, repo.name, milestone.number)}>
+                    Issues and pull requests
+                    <span className="visually-hidden"> in {milestone.title}</span>
+                  </Link>
+                }
+              >
+                <h2 className="record-title">{milestone.title}</h2>
+                <span className="ruled-row-detail">
+                  {milestone.due_on === null ? "No due date" : `Due ${dateOf(milestone.due_on)}`}
+                  {" · "}
+                  {progress(milestone)}
+                </span>
+                <MilestoneProgress milestone={milestone} />
+                {milestone.description && (
+                  <p className="record-description">{excerpt(milestone.description)}</p>
+                )}
+                {manage && (
+                  <div className="record-editors">
+                    <MilestoneEditor
+                      milestone={milestone}
+                      own={own}
+                      busy={busy}
+                      viewerField={viewerField}
+                      drafts={drafts}
+                    />
                     <Form method="post">
-                      <input type="hidden" name="intent" value="delete" />
                       <input type="hidden" name="number" value={milestone.number} />
                       {viewerField}
-                      <p className="muted">Its issues and pull requests will be in no milestone.</p>
-                      <button type="submit" disabled={busy}>
-                        {`Delete milestone ${milestone.title}`}
+                      <button
+                        type="submit"
+                        name="intent"
+                        value={milestone.state === "open" ? "close" : "reopen"}
+                        disabled={busy}
+                      >
+                        {milestone.state === "open" ? "Close milestone" : "Reopen milestone"}
                       </button>
                     </Form>
-                  </details>
-                </>
-              )}
-            </li>
-          ))}
-        </ul>
+                    <details>
+                      <summary>Delete</summary>
+                      <Form method="post">
+                        <input type="hidden" name="intent" value="delete" />
+                        <input type="hidden" name="number" value={milestone.number} />
+                        {viewerField}
+                        <p className="muted">
+                          Its issues and pull requests will be in no milestone.
+                        </p>
+                        <button type="submit" className="danger" disabled={busy}>
+                          {`Delete milestone ${milestone.title}`}
+                        </button>
+                      </Form>
+                    </details>
+                  </div>
+                )}
+              </RuledRow>
+            ))}
+          </RuledList>
+        </div>
       )}
       <Pager links={pages} label="Milestone" />
       <UnsentText
@@ -466,12 +490,8 @@ export default function Milestones({ loaderData }: Route.ComponentProps) {
         why="the other state's list, another page, or it was deleted"
         label={unsentLabel}
       />
-      {own?.error && (
-        <p className="error" role="alert">
-          {own.error}
-        </p>
-      )}
-      {own?.ok && <p role="status">{DONE[own.ok] ?? "Done."}</p>}
+      {own?.error && <Message tone="error">{own.error}</Message>}
+      {own?.ok && <Message tone="success">{DONE[own.ok] ?? "Done."}</Message>}
     </main>
   );
 }

@@ -1,3 +1,4 @@
+import type { listBranches, Output } from "@fyrden/api-contract";
 import { data, Link } from "react-router";
 import { CloneBox } from "../components/clone-box.js";
 import { FileFinder } from "../components/file-finder.js";
@@ -26,6 +27,7 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
   ]);
   if (root.status !== 200 && root.status !== 404)
     throw data("The repository's files could not be listed; try again.", { status: root.status });
+  const elsewhere = root.status === 404 ? await commitsBesideDefault(context, request, base) : null;
   const readmeText =
     readme.status === 200 && readme.body.type === "file" && readme.body.encoding === "base64"
       ? decodeText(readme.body.content)
@@ -36,6 +38,7 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
     // An empty repository has no default branch to list (404); anything else failing is an error.
     entries: root.status === 200 && root.body.type === "dir" ? root.body.entries : null,
     next: root.status === 200 && root.body.type === "dir" ? root.body.next_cursor : null,
+    elsewhere,
     readme:
       readmeText === undefined
         ? null
@@ -52,10 +55,30 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
   };
 }
 
+type CommitsBesideDefault =
+  { on: "no-branch" } | { on: "branch"; branch: string } | { on: "unknown" };
+
+async function commitsBesideDefault(
+  context: Route.LoaderArgs["context"],
+  request: Request,
+  base: string,
+): Promise<CommitsBesideDefault> {
+  const listed = await apiCall<Output<typeof listBranches>>(
+    context,
+    request,
+    "GET",
+    `${base}/branches?per_page=1`,
+  ).catch(() => null);
+  if (listed?.status !== 200) return { on: "unknown" };
+  const branch = listed.body.branches[0]?.name;
+  return branch === undefined ? { on: "no-branch" } : { on: "branch", branch };
+}
+
 export default function RepoHome({ loaderData }: Route.ComponentProps) {
-  const { repo, origin, entries, next, readme } = loaderData;
+  const { repo, origin, entries, next, readme, elsewhere } = loaderData;
   const base = `/${repo.owner}/${repo.name}`;
   const ref = encodeURIComponent(repo.default_branch);
+  const writer = repo.permissions?.push === true;
   return (
     <main>
       <RepoHeader repo={repo} active="code" />
@@ -76,9 +99,37 @@ export default function RepoHome({ loaderData }: Route.ComponentProps) {
           </div>
           {entries === null ? (
             <section className="repo-empty" aria-labelledby="repo-empty">
-              <h2 id="repo-empty">This repository is empty</h2>
-              <p>Push to it, or add a file:</p>
-              <pre>{`git remote add origin ${origin}${base}.git\ngit push -u origin ${repo.default_branch}`}</pre>
+              {elsewhere?.on === "no-branch" ? (
+                <>
+                  <h2 id="repo-empty">This repository has no branches</h2>
+                  <p>
+                    {writer
+                      ? "Push an existing repository to it with these commands. If it has no tags either, you can start it here with Add a file."
+                      : "Someone who can write to it can push an existing repository to it with these commands."}
+                  </p>
+                </>
+              ) : (
+                <>
+                  <h2 id="repo-empty">
+                    The default branch <code>{repo.default_branch}</code> has no commits
+                  </h2>
+                  {elsewhere?.on !== "branch" ? (
+                    <p>
+                      Either the repository is empty or its commits are on other branches or tags.
+                      These commands push to the default branch.
+                    </p>
+                  ) : (
+                    <p>
+                      Other branches have commits, such as{" "}
+                      <Link to={`${base}/tree/${encodeURIComponent(elsewhere.branch)}`}>
+                        <code>{elsewhere.branch}</code>
+                      </Link>
+                      . These commands push to the default branch.
+                    </p>
+                  )}
+                </>
+              )}
+              <pre className="repo-empty-commands">{`git remote add origin ${origin}${base}.git\ngit push -u origin ${repo.default_branch}`}</pre>
             </section>
           ) : (
             <>

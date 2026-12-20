@@ -165,8 +165,8 @@ describe("a file's numbered lines", () => {
 
   it("gives every line a canonical link", async () => {
     const html = await page("/ada/demo/blob/main/a.ts", file("a\nb\n"));
-    expect(html).toContain('<a id="L1" href="?line=1#L1"');
-    expect(html).toContain('<a id="L2" href="?line=2#L2"');
+    expect(html).toContain('<a id="L1" href="/ada/demo/blob/main/a.ts?line=1#L1"');
+    expect(html).toContain('<a id="L2" href="/ada/demo/blob/main/a.ts?line=2#L2"');
   });
 
   it("marks the query's lines with <mark>, and no others", async () => {
@@ -204,15 +204,15 @@ describe("a file sent in blocks", () => {
     expect(first).toContain('id="L2000"');
     expect(first).not.toContain('id="L2001"');
     expect(first.match(/<mark/g)?.length).toBe(2);
-    expect(hrefOf(first, "Next")).toBe("?from=2001&line=1999-2002");
+    expect(hrefOf(first, "Next")).toBe("/ada/demo/blob/main/a.ts?from=2001&line=1999-2002");
     expect(hrefOf(first, "Previous")).toBeUndefined();
 
     const second = await page("/ada/demo/blob/main/a.ts?from=2001&line=1999-2002", big(4_500));
     expect(second).toContain('id="L2001"');
     expect(second).not.toContain('id="L2000"');
     expect(second.match(/<mark/g)?.length).toBe(2);
-    expect(hrefOf(second, "Previous")).toBe("?from=1&line=1999-2002");
-    expect(hrefOf(second, "Next")).toBe("?from=4001&line=1999-2002");
+    expect(hrefOf(second, "Previous")).toBe("/ada/demo/blob/main/a.ts?from=1&line=1999-2002");
+    expect(hrefOf(second, "Next")).toBe("/ada/demo/blob/main/a.ts?from=4001&line=1999-2002");
   });
 
   it("marks a line over the limit as cut, and leads to Raw", async () => {
@@ -242,15 +242,17 @@ describe("a Markdown file", () => {
     expect(html).not.toContain('id="L1"');
     expect(html).not.toContain("<mark");
     expect(html).toContain("line 2999");
-    expect(html).toMatch(/<a class="button" href="\?plain=1"[^>]*>Source/);
+    expect(html).toMatch(
+      /<a class="button" href="\/ada\/demo\/blob\/main\/README\.md\?plain=1"[^>]*>Source/,
+    );
   });
 
   it("shows its source with plain=1, keeping it on every link", async () => {
     const lines = Array.from({ length: 3_000 }, (_, i) => `line ${i}`).join("\n");
     const html = await page("/ada/demo/blob/main/README.md?plain=1&line=5", md(lines));
-    expect(html).toContain('<a id="L5" href="?plain=1&amp;line=5#L5"');
+    expect(html).toContain('<a id="L5" href="/ada/demo/blob/main/README.md?plain=1&amp;line=5#L5"');
     expect(html.match(/<mark/g)?.length).toBe(1);
-    expect(html).toContain('href="?plain=1&amp;from=2001&amp;line=5"');
+    expect(html).toContain('href="/ada/demo/blob/main/README.md?plain=1&amp;from=2001&amp;line=5"');
     expect(html).toMatch(/<input type="hidden" name="plain" value="1"/);
     expect(html).not.toContain(">Source<");
   });
@@ -264,7 +266,7 @@ describe("a Markdown file", () => {
 
   it("treats plain=1 as nothing on a file that isn't Markdown", async () => {
     const html = await page("/ada/demo/blob/main/a.ts?plain=1", file("a\n"));
-    expect(html).toContain('<a id="L1" href="?line=1#L1"');
+    expect(html).toContain('<a id="L1" href="/ada/demo/blob/main/a.ts?line=1#L1"');
   });
 });
 

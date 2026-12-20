@@ -130,8 +130,37 @@ describe("the web UI", () => {
     await page.getByLabel("Description (optional)").fill("A demonstration");
     await page.getByRole("button", { name: "Create" }).click();
     await see(page).toHaveURL(`${origin}/ada/demo`);
-    await see(page.getByText("This repository is empty")).toBeVisible();
+    await see(
+      page.getByRole("heading", { level: 2, name: "This repository has no branches" }),
+    ).toBeVisible();
     await accessible("empty repository");
+    await page.setViewportSize({ width: 320, height: 800 });
+    await page.locator(".repo-empty").evaluate(
+      (section, branch) => {
+        type Node = {
+          replaceChildren(...nodes: (Node | string)[]): void;
+          append(node: Node): void;
+        };
+        const { document } = globalThis as unknown as {
+          document: { createElement(tag: string): Node & { textContent: string } };
+        };
+        const code = () => {
+          const element = document.createElement("code");
+          element.textContent = branch;
+          return element;
+        };
+        const there = section as unknown as Node & { querySelector(s: string): Node };
+        there.querySelector("h2").replaceChildren("The default branch ", code(), " has no commits");
+        const link = document.createElement("a");
+        link.append(code());
+        there
+          .querySelector("p")
+          .replaceChildren("Other branches have commits, such as ", link, ".");
+      },
+      `release/${"b".repeat(120)}`,
+    );
+    expect(await page.locator("html").evaluate((html) => html.scrollWidth), "320px").toBe(320);
+    await page.setViewportSize({ width: 1280, height: 720 });
     await page.getByRole("link", { name: "Add a file" }).click();
     await page.getByLabel("File name").fill("README.md");
     await page
@@ -484,6 +513,151 @@ describe("the web UI", () => {
       expect(widest, `${width}px wide`).toBeLessThanOrEqual(width);
     }
     if (before) await page.setViewportSize(before);
+  });
+
+  it("reaches every site and repository destination from 320 to 480 px, nothing clipped, the current one marked", async () => {
+    const before = page.viewportSize();
+    const site = page.getByRole("navigation", { name: "Site" });
+    const tabs = page.getByRole("navigation", { name: "Repository" });
+    const whole = async (nav: typeof site, count: number, where: string) => {
+      await see(nav.getByRole("link")).toHaveCount(count);
+      for (const link of await nav.getByRole("link").all())
+        await see(link, `${await link.textContent()} ${where}`).toBeInViewport({ ratio: 1 });
+      expect(
+        await nav.evaluate((n) => n.scrollWidth <= n.clientWidth),
+        `${where}: nothing hidden past its edge`,
+      ).toBe(true);
+    };
+    for (const width of [320, 390, 480]) {
+      await page.setViewportSize({ width, height: 800 });
+      await visit(page, `${origin}/ada/demo/pulls`);
+      await whole(site, 6, `site at ${width}px`);
+      await whole(tabs, 8, `repository tabs at ${width}px`);
+      await see(tabs.getByRole("link", { name: "Pull requests" })).toHaveAttribute(
+        "aria-current",
+        "page",
+      );
+      await see(
+        page.getByRole("searchbox", { name: "Search issues, pull requests and repositories" }),
+      ).toBeInViewport({ ratio: 1 });
+      for (const name of ["System", "Light", "Dark"])
+        await see(page.getByRole("button", { name, exact: true })).toBeInViewport({ ratio: 1 });
+      expect(
+        await page.locator("html").evaluate((html) => html.scrollWidth),
+        `${width}px`,
+      ).toBeLessThanOrEqual(width);
+      await site.getByRole("link", { name: "Organizations" }).click();
+      await see(page).toHaveURL(`${origin}/settings/organizations`);
+      await see(site.getByRole("link", { name: "Organizations" })).toHaveAttribute(
+        "aria-current",
+        "page",
+      );
+      await see(site.getByRole("link", { name: "Repositories" })).not.toHaveAttribute(
+        "aria-current",
+      );
+    }
+    if (before) await page.setViewportSize(before);
+  });
+
+  it("lists the repositories as rows and keeps the new repository form working, at 320 and 1280 px", async () => {
+    const before = page.viewportSize();
+    for (const width of [320, 1280]) {
+      await page.setViewportSize({ width, height: 800 });
+      await visit(page, `${origin}/`);
+      const content = page.getByRole("main");
+      const row = content
+        .getByRole("list", { name: "Repositories" })
+        .getByRole("listitem")
+        .filter({ has: page.getByRole("link", { name: "ada/demo", exact: true }) });
+      await see(row).toBeVisible();
+      await see(row.getByText("Private", { exact: true })).toBeVisible();
+      await see(row.getByText("A demonstration", { exact: true })).toBeVisible();
+      await see(row.getByText(/^created \d{4}-\d{2}-\d{2}/)).toBeVisible();
+      await see(content.getByRole("heading", { name: "New repository" })).toBeVisible();
+      expect(
+        await page.locator("html").evaluate((html) => html.scrollWidth),
+        `${width}px`,
+      ).toBeLessThanOrEqual(width);
+    }
+    await page.getByRole("main").getByLabel("Name").fill("demo");
+    await page.getByRole("main").getByRole("button", { name: "Create" }).click();
+    await see(page.getByRole("main").getByRole("alert")).toBeVisible();
+    await accessible("home with a refused name");
+    if (before) await page.setViewportSize(before);
+  });
+
+  it("says what went wrong on a page that is not there, and where to go next, at 320 and 1280 px", async () => {
+    const before = page.viewportSize();
+    for (const width of [320, 1280]) {
+      await page.setViewportSize({ width, height: 800 });
+      const answer = await page.goto(`${origin}/ada/no-such-repository`);
+      expect(answer?.status()).toBe(404);
+      const content = page.getByRole("main");
+      await see(content.getByRole("heading", { level: 1, name: "Not found" })).toBeVisible();
+      const next = content.getByRole("navigation", { name: "Where to go next" });
+      await see(next.getByRole("link", { name: "Your repositories" })).toBeVisible();
+      await see(next.getByRole("link", { name: "Search" })).toBeVisible();
+      expect(
+        await page.locator("html").evaluate((html) => html.scrollWidth),
+        `${width}px`,
+      ).toBeLessThanOrEqual(width);
+    }
+    await accessible("not found");
+    await page.goto(`${origin}/?cursor=not-a-cursor`);
+    await see(page.getByRole("heading", { level: 1 })).toHaveText(/^Error \d{3}$/);
+    await see(
+      page.getByRole("main").getByText("The cursor is not one this API returned."),
+    ).toBeVisible();
+    await accessible("an error page");
+    if (before) await page.setViewportSize(before);
+  });
+
+  it("offers only links a visitor can use on a page that is not there, and no router's words", async () => {
+    const unknown = `${origin}/no/such/page/here/at-all`;
+    const context = await page.context().browser()?.newContext();
+    if (!context) throw new Error("no browser");
+    try {
+      const anyone = await context.newPage();
+      const answer = await anyone.goto(unknown);
+      expect(answer?.status()).toBe(404);
+      const content = anyone.getByRole("main");
+      await see(content.getByRole("heading", { level: 1, name: "Not found" })).toBeVisible();
+      await see(
+        content.getByRole("navigation", { name: "Where to go next" }).getByRole("link"),
+      ).toHaveText(["Home", "Sign in"]);
+      await see(content).not.toContainText("No route matches");
+    } finally {
+      await context.close();
+    }
+    const answer = await page.goto(unknown);
+    expect(answer?.status()).toBe(404);
+    await page.locator("html[data-hydrated]").waitFor({ state: "attached" });
+    await see(page.getByRole("heading", { level: 1, name: "Not found" })).toBeVisible();
+    await see(page.getByRole("main")).not.toContainText("No route matches");
+    await page.goto(`${origin}/search`);
+    await page.locator("html[data-hydrated]").waitFor({ state: "attached" });
+    const refused = page.waitForResponse((response) => response.request().method() === "POST");
+    await page.evaluate(() => {
+      type Form = { method: string; action: string; submit(): void };
+      const { document } = globalThis as unknown as {
+        document: {
+          documentElement: { dataset: Record<string, string> };
+          body: { append(node: Form): void };
+          createElement(tag: "form"): Form;
+        };
+      };
+      document.documentElement.dataset.before = "";
+      const form = document.createElement("form");
+      form.method = "post";
+      form.action = "/search";
+      document.body.append(form);
+      form.submit();
+    });
+    expect((await refused).status()).toBe(405);
+    await page.locator("html[data-hydrated]:not([data-before])").waitFor({ state: "attached" });
+    await see(page.getByRole("heading", { level: 1, name: "Error 405" })).toBeVisible();
+    await see(page.getByRole("main")).not.toContainText("You made a POST request");
+    await see(page.getByRole("main").locator(".message")).toHaveCount(0);
   });
 
   it("keeps Sign out on a phone and the header's controls apart, with the longest handle", async () => {

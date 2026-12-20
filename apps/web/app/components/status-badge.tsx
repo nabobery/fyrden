@@ -3,6 +3,8 @@ import "./status-badge.css";
 export type StatusTone =
   | "open"
   | "draft"
+  | "prerelease"
+  | "latest"
   | "merged"
   | "closed"
   | "done"

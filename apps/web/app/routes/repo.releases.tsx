@@ -1,6 +1,10 @@
 import { Form, Link, useActionData, useNavigation } from "react-router";
+import { ActionPanel } from "../components/action-panel.js";
+import { Message } from "../components/message.js";
 import { Pager } from "../components/pager.js";
 import { RepoHeader } from "../components/repo-header.js";
+import { RuledList, RuledRow } from "../components/ruled-list.js";
+import { StatusBadge } from "../components/status-badge.js";
 import {
   apiCall,
   apiCallBounded,
@@ -13,17 +17,20 @@ import {
 } from "../lib/api.server.js";
 import { viewerRefusal } from "../lib/edits.server.js";
 import { pageLinks, pageQuery } from "../lib/pages.js";
-import { repoApiPath } from "../lib/pulls.js";
+import { repoApiPath, when } from "../lib/pulls.js";
 import {
   formatBytes,
+  isLatestRelease,
+  latestRelease,
   type ReleasesPage,
   type Retained,
-  releaseKind,
+  releaseBadge,
   releasePage,
   tagNotice,
 } from "../lib/releases.js";
 import type { Repo } from "../lib/types.js";
 import type { Route } from "./+types/repo.releases";
+import "./repo.records.css";
 
 export function meta({ params }: Route.MetaArgs): Route.MetaDescriptors {
   return [{ title: `Releases · ${params.owner}/${params.repo} · Fyrden` }];
@@ -32,13 +39,14 @@ export function meta({ params }: Route.MetaArgs): Route.MetaDescriptors {
 export async function loader({ request, context, params }: Route.LoaderArgs) {
   const url = new URL(request.url);
   const base = repoApiPath(params.owner, params.repo);
-  const [repo, page] = await Promise.all([
+  const [repo, page, latest] = await Promise.all([
     apiGet<Repo>(context, request, base),
     apiCallBounded<ReleasesPage>(
       context,
       request,
       `${base}/releases?${pageQuery(url, "cursor", 30)}`,
     ),
+    apiCall(context, request, "GET", `${base}/releases/latest`).then(latestRelease, () => null),
   ]);
   const listed = bodyOf(page, request);
   // Only an admin may purge, so only an admin is shown what is kept; a missing field means no.
@@ -57,6 +65,7 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
     // Whose page it is: the purge it offers is sent only by that viewer.
     viewer: session?.state === "signed-in" ? session.user.id : null,
     releases: listed.releases,
+    latest,
     pages: pageLinks(url, "cursor", listed.next_cursor),
   };
 }
@@ -85,7 +94,7 @@ export async function action({ request, context, params }: Route.ActionArgs) {
 }
 
 export default function Releases({ loaderData }: Route.ComponentProps) {
-  const { repo, retained, viewer, releases, pages } = loaderData;
+  const { repo, retained, viewer, releases, latest, pages } = loaderData;
   const answer = useActionData<typeof action>();
   const busy = useNavigation().state !== "idle";
   const base = `/${repo.owner}/${repo.name}`;
@@ -93,52 +102,68 @@ export default function Releases({ loaderData }: Route.ComponentProps) {
     <main>
       <RepoHeader repo={repo} active="releases" />
       {repo.permissions?.push === true && (
-        <p className="row">
+        <p className="records-toolbar">
           <Link className="button" to={`${base}/releases/new`}>
             New release
           </Link>
         </p>
       )}
       {releases.length === 0 ? (
-        <p className="muted">{pages.first ? "No more releases." : "No releases yet."}</p>
+        <Message tone="info" announce={false}>
+          {pages.first ? "No more releases." : "No releases yet."}
+        </Message>
       ) : (
-        <ul className="label-list" aria-label="Releases">
-          {releases.map((release) => {
-            const notice = tagNotice(release);
-            return (
-              <li key={release.id} className="panel">
-                <h2 className="pull-title">
-                  <Link to={releasePage(repo.owner, repo.name, release.tag_name)}>
-                    {release.name || release.tag_name}
-                  </Link>{" "}
-                  <span className="badge">{releaseKind(release)}</span>
-                </h2>
-                <p className="muted">{release.tag_name}</p>
-                {notice && <p className="muted">{notice}</p>}
-              </li>
-            );
-          })}
-        </ul>
+        <div className="records">
+          <RuledList label="Releases">
+            {releases.map((release) => {
+              const notice = tagNotice(release);
+              const badge = releaseBadge(release);
+              const at = release.published_at ?? release.created_at;
+              return (
+                <RuledRow
+                  key={release.id}
+                  icon={<StatusBadge tone={badge.tone}>{badge.label}</StatusBadge>}
+                  meta={
+                    <>
+                      {release.published_at === null ? "created" : "published"} {when(at)}
+                    </>
+                  }
+                >
+                  <h2 className="record-title">
+                    <Link to={releasePage(repo.owner, repo.name, release.tag_name)}>
+                      {release.name || release.tag_name}
+                    </Link>
+                    {isLatestRelease(release, latest) && (
+                      <>
+                        {" "}
+                        <StatusBadge tone="latest">Latest</StatusBadge>
+                      </>
+                    )}
+                  </h2>
+                  <span className="ruled-row-detail">
+                    <code className="record-tag">{release.tag_name}</code>
+                  </span>
+                  {notice && <span className="ruled-row-detail">{notice}</span>}
+                </RuledRow>
+              );
+            })}
+          </RuledList>
+        </div>
       )}
       <Pager links={pages} label="Release" />
       {retained && (
-        <section className="panel" aria-labelledby="retained-heading">
-          <h2 id="retained-heading">Replaced and deleted assets</h2>
+        <ActionPanel titleId="retained-heading" title="Replaced and deleted assets">
           <p>
             {retained.objects === 0
               ? "No files of replaced or deleted assets are kept."
               : `${retained.objects} ${retained.objects === 1 ? "file" : "files"} of replaced or deleted assets, ${formatBytes(retained.bytes)}, ${retained.objects === 1 ? "is" : "are"} kept on the account's storage quota for 30 days after the change, so a restore can bring ${retained.objects === 1 ? "it" : "them"} back.`}
           </p>
           {answer && "purging" in answer && (
-            <p role="status">
+            <Message tone="success">
               {`Purging ${answer.purging.objects} ${answer.purging.objects === 1 ? "file" : "files"} (${formatBytes(answer.purging.bytes)}). The quota falls as they go.`}
-            </p>
+            </Message>
           )}
-          {answer && "error" in answer && (
-            <p className="error" role="alert">
-              {answer.error}
-            </p>
-          )}
+          {answer && "error" in answer && <Message tone="error">{answer.error}</Message>}
           {retained.objects > 0 && viewer !== null && (
             <details>
               <summary>Purge now</summary>
@@ -160,7 +185,7 @@ export default function Releases({ loaderData }: Route.ComponentProps) {
               </Form>
             </details>
           )}
-        </section>
+        </ActionPanel>
       )}
     </main>
   );

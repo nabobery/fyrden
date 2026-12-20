@@ -1206,6 +1206,17 @@ self.postMessage = (m, t) => fyrdenPost(m && m.requestType === "diff" ? { type: 
         const verdict = main.locator(".timeline .verdict").first();
         await see(verdict).toBeVisible();
         await see(verdict).toHaveText("Commented");
+        const tabs = main.getByRole("navigation", { name: "Pull request" });
+        await see(tabs.getByRole("link", { name: "Conversation" })).toHaveAttribute(
+          "aria-current",
+          "page",
+        );
+        for (const tab of await tabs.getByRole("link").all())
+          await see(tab, `${await tab.textContent()} at ${width}px`).toBeInViewport({ ratio: 1 });
+        expect(
+          await tabs.evaluate((strip) => strip.scrollWidth <= strip.clientWidth),
+          `pull request tabs at ${width}px`,
+        ).toBe(true);
         const dismissed = main.locator(`#review-${approval.id} article`);
         await see(dismissed.getByText(reason)).toBeVisible();
         expect(
