@@ -445,7 +445,7 @@ export function statusOf(scope: Page | Locator): Locator {
 export type ShownSecret = {
   shaped: boolean;
   visible: boolean;
-  /** The share of it in the viewport, as `toBeInViewport` measures it. */
+  /** The element's viewport `IntersectionObserver.intersectionRatio` (0 to 1). */
   inView: number;
   /** SHA-256 of its text, to tell one value from another. */
   digest: string;
@@ -492,7 +492,11 @@ export function shownSecrets(scope: Page | Locator, shape: RegExp): Promise<Show
   );
 }
 
-/** Whether `secret` is in the viewport by at least `ratio`, as `toBeInViewport` decides. */
+/**
+ * Whether `secret.inView` is positive and above `ratio - 1e-9`.
+ * Checked in `playwright-core` 1.66.0 `lib/coreBundle.js` (`to.be.in.viewport`); `shownSecrets`
+ * omits Playwright's no-op `requestAnimationFrame`.
+ */
 export function inViewport(secret: ShownSecret, ratio = 0): boolean {
   return secret.inView > 0 && secret.inView > ratio - 1e-9;
 }
