@@ -217,6 +217,7 @@ jobs:
         with:
           path: ~/.cache/fyrden-runner/${{ matrix.version }}
           key: gitea-runner-${{ matrix.version }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/ci/runner/binary.ts') }}
+      - uses: ./.github/actions/docker-images
       - name: gitea/runner ${{ matrix.version }}
         env:
           RUNNER_VERSION: ${{ matrix.version }}
@@ -244,6 +245,7 @@ jobs:
         with:
           path: ~/.cache/fyrden-runner
           key: gitea-runner-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/ci/runner/binary.ts') }}
+      - uses: ./.github/actions/docker-images
       - name: Workflow corpus
         env:
           RUNNER_VERSION: ${{ matrix.version }}

@@ -51,6 +51,7 @@ import {
   storedRuns,
 } from "../e2e/forge.js";
 import { hostArch, runnerBinary, runnerVersion } from "./binary.js";
+import { JOB_IMAGE, RUNNER_GIT_IMAGE } from "./images.js";
 import { storedLogShape } from "./log-accounting.js";
 import { watchLog } from "./log-viewer.js";
 import { runRunnerStep } from "./run-step.js";
@@ -58,26 +59,7 @@ import { runRunnerStep } from "./run-step.js";
 const VERSION = runnerVersion(process.env.RUNNER_VERSION);
 const ARCH = hostArch();
 let fixtureCleanupFailed = false;
-/**
- * The job image the runner's label names; the runner itself runs in it too
- * (it needs nothing else). Pinned to the multi-platform index (linux/amd64 and
- * linux/arm64) `node:24-slim` named on Docker Hub, read with
- * `docker buildx imagetools inspect node:24-slim` on 2026-11-15 (image created
- * 2026-11-11, docker-node 1274f3ee, bookworm-slim). The runner takes the
- * digest in a label (measured with both pinned releases).
- */
-const IMAGE =
-  "node:24-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54";
-const LABEL = `ubuntu-latest:docker://${IMAGE}`;
-/**
- * Where the runner itself runs for jobs that use actions: it clones them with
- * `git`, which the job image lacks. Pinned to the multi-platform index of
- * `buildpack-deps:bookworm-scm` on Docker Hub, read with
- * `docker buildx imagetools inspect buildpack-deps:bookworm-scm` on
- * 2026-11-29 (image created 2026-11-24, docker-library revision d0ecd4b7).
- */
-const RUNNER_GIT_IMAGE =
-  "buildpack-deps:bookworm-scm@sha256:c1074fbc2283024832adb97a9dab3f7717bbbb49e606cd00ccbfcdcb4ca92c8d";
+const LABEL = `ubuntu-latest:docker://${JOB_IMAGE}`;
 const seam = join(import.meta.dirname, "../e2e/fixtures/run-seam/wrangler.jsonc");
 
 const nonce = randomBytes(4).toString("hex");
@@ -381,7 +363,7 @@ function runnerArgs(
     "-w",
     "/tmp",
     ...extra,
-    process_.image ?? IMAGE,
+    process_.image ?? JOB_IMAGE,
     "gitea-runner",
     "-c",
     process_.config ?? "/data/config.yaml",
@@ -497,7 +479,7 @@ beforeAll(async () => {
   binary = await runnerBinary(VERSION, ARCH);
   note(`binary ${binary} (SHA-256 checked)`);
   note("checking job image");
-  for (const image of [IMAGE, RUNNER_GIT_IMAGE])
+  for (const image of [JOB_IMAGE, RUNNER_GIT_IMAGE])
     if ((await docker(["image", "inspect", image])).code !== 0) {
       note(`pulling ${image}`);
       const pulled = await docker(["pull", image]);
