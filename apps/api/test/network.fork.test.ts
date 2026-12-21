@@ -13,7 +13,7 @@ import { resolveRepo } from "../src/repos/directory.js";
 import { loadFixture } from "./helpers/fetch-repo.js";
 import { createRepo, ORIGIN } from "./helpers/git-http.js";
 import { cloneObjects, entryOf, fork, handleOf, inNetwork, type Owner } from "./helpers/network.js";
-import { principalWithToken, scopedToken } from "./helpers/principals.js";
+import { authorityOf, principalWithToken, scopedToken } from "./helpers/principals.js";
 import { inRepo } from "./helpers/repo-git.js";
 
 const fixtures = inject("fetchFixtures");
@@ -136,6 +136,7 @@ describe("fork creation", () => {
       parent: await entryOf(owner, parent),
       ownerId: owner.principalId,
       ownerHandle: handleOf(owner),
+      authority: await authorityOf(owner.token),
       name,
       maxRepos: Number.MAX_SAFE_INTEGER,
     });
@@ -163,6 +164,7 @@ describe("fork creation", () => {
         parent: await entryOf(owner, parent),
         ownerId: owner.principalId,
         ownerHandle: handleOf(owner),
+        authority: await authorityOf(owner.token),
         name,
         maxRepos: Number.MAX_SAFE_INTEGER,
       },
@@ -191,6 +193,7 @@ describe("fork creation", () => {
         parent: await entryOf(owner, parent),
         ownerId: owner.principalId,
         ownerHandle: handleOf(owner),
+        authority: await authorityOf(owner.token),
         name: uniqueId("fork"),
         maxRepos: Number.MAX_SAFE_INTEGER,
       },

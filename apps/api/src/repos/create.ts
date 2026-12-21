@@ -3,6 +3,7 @@ import type { createRepo, getRepo, Input, Output } from "@fyrden/api-contract";
 import { expiryProblem, type OrgRole, orgRepoRole } from "@fyrden/domain";
 import { actingRoleIn, canUseAccount, orgFor } from "../accounts/account.js";
 import { accountLimits } from "../accounts/quotas.js";
+import { type CallerAuthority, callerAuthority } from "../auth/authority.js";
 import { BASE_ROLE } from "../do/OrgDO.js";
 import { allocateEpoch } from "../events/epochs.js";
 import { DEFAULT_ORG_SHARD } from "../events/read-model.js";
@@ -13,6 +14,7 @@ import { agentRepoLimits } from "./agent-limits.js";
 import {
   agentRepoQuotaError,
   allowedWithRole,
+  authorityRevokedError,
   checkNewRepo,
   forgetResolved,
   heldBack,
@@ -21,6 +23,7 @@ import {
   nameTakenError,
   newRepoStatements,
   ownerGoneError,
+  type PublishRefusal,
   publishHooks,
   repoQuotaError,
 } from "./directory.js";
@@ -49,6 +52,8 @@ export async function createRepository(
   name: string,
   request: {
     readonly actorId: string;
+    /** The caller's credential: the repository is published only while it holds. */
+    readonly authority: CallerAuthority;
     readonly requestId?: string;
     readonly metrics: Metrics;
     /** The template it will be generated from: it takes no other write until then. */
@@ -84,11 +89,11 @@ export async function createRepository(
   );
   if (!init.ok) throw new Error(`initializing repository storage failed: ${init.error}`);
 
+  await publishHooks.before?.();
   const now = clock();
   const db = env.DIRECTORY;
   metrics.count("d1.query", { db: "directory", op: "repo_create" }, 4);
-  let refused: ReturnType<typeof heldBack>;
-  await publishHooks.before?.();
+  let refused: PublishRefusal | undefined;
   try {
     refused = heldBack(
       await db.batch(
@@ -115,6 +120,7 @@ export async function createRepository(
             ...(request.act && { act: request.act }),
           },
           maxRepos,
+          request.authority,
         ),
       ),
       request.createdBy?.maxRepos,
@@ -125,13 +131,9 @@ export async function createRepository(
       throw nameTakenError(owner.handle, name);
     throw error;
   }
-  // Lost a race with another create of the name or of the last repository the
-  // quota allows; the new object stays unreachable and empty.
-  if (refused === "owner_gone") throw ownerGoneError(owner.handle);
-  if (refused === "name_taken") throw nameTakenError(owner.handle, name);
-  if (refused === "agent_quota_exceeded")
-    throw agentRepoQuotaError(request.createdBy?.maxRepos ?? 0);
-  if (refused) throw repoQuotaError(owner.handle, maxRepos);
+  // Held back: the new object stays unreachable and empty.
+  if (refused !== undefined)
+    throw publishRefused(refused, owner.handle, name, maxRepos, request.createdBy?.maxRepos ?? 0);
   // The name may have redirected to another repository here.
   forgetResolved(owner.handle, name);
   await afterPublication(env, { id, shard: DEFAULT_ORG_SHARD, storageAt }, metrics);
@@ -153,10 +155,32 @@ export async function createRepository(
   );
 }
 
+function publishRefused(
+  refused: PublishRefusal,
+  handle: string,
+  name: string,
+  maxRepos: number,
+  agentMaxRepos: number,
+): OperationError {
+  switch (refused) {
+    case "authority_revoked":
+      return authorityRevokedError();
+    case "owner_gone":
+      return ownerGoneError(handle);
+    case "name_taken":
+      return nameTakenError(handle, name);
+    case "quota_exceeded":
+      return repoQuotaError(handle, maxRepos);
+    case "agent_quota_exceeded":
+      return agentRepoQuotaError(agentMaxRepos);
+  }
+}
+
 /** Who makes a new repository, where, and on what terms (see `newRepoFor`). */
 export interface NewRepoTerms {
   readonly owner: { readonly id: string; readonly handle: string };
   readonly actorId: string;
+  readonly authority: CallerAuthority;
   readonly act?: readonly string[];
   readonly grantId?: string;
   readonly expiresAt: number | null;
@@ -191,11 +215,13 @@ export async function newRepoFor(
       "Generating a repository writes to it: the token needs contents:write, without a repository list.",
     );
   const expiresAt = checkedExpiry(request.expiresAt);
-  if (!agent) return { owner, actorId: auth.principalId, expiresAt };
+  const authority = callerAuthority(auth);
+  if (!agent) return { owner, actorId: auth.principalId, authority, expiresAt };
   const limits = agentRepoLimits(env);
   return {
     owner,
     actorId: agent.id,
+    authority,
     act: auth.act,
     grantId: agent.grantId,
     expiresAt: expiresAt ?? clock() + limits.ttlMs,

@@ -19,7 +19,7 @@ import {
   resolveRepo,
 } from "../src/repos/directory.js";
 import { api, json, user, type Who } from "./helpers/api.js";
-import { scopedToken } from "./helpers/principals.js";
+import { authorityOf, scopedToken } from "./helpers/principals.js";
 import { holdAfterRunPush, type PushTarget, postPush } from "./helpers/push.js";
 import { pushBody, ZERO } from "./helpers/push-fixtures.js";
 import { inRepo } from "./helpers/repo-git.js";
@@ -114,6 +114,7 @@ describe("repository quota", () => {
       parent: entry as RepoEntry,
       ownerId: owner.principalId,
       ownerHandle: owner.handle,
+      authority: await authorityOf(owner.token),
       name: uniqueId("f"),
       maxRepos: 1,
     });
@@ -141,6 +142,7 @@ describe("repository quota", () => {
       parent: entry as RepoEntry,
       ownerId: owner.principalId,
       ownerHandle: owner.handle,
+      authority: await authorityOf(owner.token),
       name: taken.toUpperCase(),
       maxRepos: 100,
     });
@@ -157,6 +159,7 @@ describe("repository quota", () => {
   it("says why a create was held back as its own batch saw it", async () => {
     const owner = await user();
     const contender = (await createRepo(owner)).body;
+    const authority = await authorityOf(owner.token);
     const attempt = (name: string, maxRepos: number) =>
       env.DIRECTORY.batch(
         newRepoStatements(
@@ -174,6 +177,7 @@ describe("repository quota", () => {
           },
           { actorId: owner.principalId, action: "repo.create", details: {} },
           maxRepos,
+          authority,
         ),
       );
     const taken = await attempt(contender.name.toUpperCase(), 10);

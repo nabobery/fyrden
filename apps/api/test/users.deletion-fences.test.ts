@@ -20,7 +20,7 @@ import { transferHooks } from "../src/repos/transfer.js";
 import { api, json, user, type Who } from "./helpers/api.js";
 import { loadFixture } from "./helpers/fetch-repo.js";
 import { cloneObjects, entryOf } from "./helpers/network.js";
-import { principalWithToken, scopedToken } from "./helpers/principals.js";
+import { authorityOf, principalWithToken, scopedToken } from "./helpers/principals.js";
 import { postPush } from "./helpers/push.js";
 import { pushBody, ZERO } from "./helpers/push-fixtures.js";
 
@@ -129,14 +129,34 @@ describe("a handle a deletion released", () => {
 });
 
 describe("a user whose deletion began while a request was under way", () => {
-  it("is given no new repository", async () => {
+  it("is given no new repository, refused as their credential now is", async () => {
     const owner = await user();
     publishHooks.before = () => markDeleting(owner.principalId);
     const created = await json(api("POST", "/user/repos", owner.token, { name: uniqueId("late") }));
-    expect(created).toMatchObject({ status: 404, body: { code: "owner_not_found" } });
+    expect(created).toMatchObject({ status: 401, body: { code: "invalid_token" } });
     expect(
       await count("SELECT count(*) AS n FROM repos WHERE owner_id = ?", owner.principalId),
     ).toBe(0);
+  });
+
+  it("gives an account being deleted no new repository from a caller who still holds", async () => {
+    const member = await user();
+    const org = uniqueId("org").slice(0, 39);
+    expect(
+      (await api("POST", "/admin/organizations", admin.token, { login: org, admin: member.handle }))
+        .status,
+    ).toBe(201);
+    const orgId = (
+      await env.DIRECTORY.prepare("SELECT id FROM principals WHERE handle = ?")
+        .bind(org)
+        .first<{ id: string }>()
+    )?.id as string;
+    publishHooks.before = () => markDeleting(orgId);
+    const created = await json(
+      api("POST", `/orgs/${org}/repos`, member.token, { name: uniqueId("late") }),
+    );
+    expect(created).toMatchObject({ status: 404, body: { code: "owner_not_found" } });
+    expect(await count("SELECT count(*) AS n FROM repos WHERE owner_id = ?", orgId)).toBe(0);
   });
 
   it("is given no fork, the copy made for them deleted", async () => {
@@ -148,10 +168,11 @@ describe("a user whose deletion began while a request was under way", () => {
       parent: await entryOf(parentOwner, parent),
       ownerId: forker.principalId,
       ownerHandle: forker.handle,
+      authority: await authorityOf(forker.token),
       name: uniqueId("fork"),
       maxRepos: Number.MAX_SAFE_INTEGER,
     });
-    expect(forked).toMatchObject({ ok: false, status: 404, code: "owner_not_found" });
+    expect(forked).toMatchObject({ ok: false, status: 401, code: "invalid_token" });
     // Never published: handed to the deletion in the same batch, which finishes it.
     const { results: copies } = await env.DIRECTORY.prepare(
       "SELECT id, state FROM repos WHERE owner_id = ?",

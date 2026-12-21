@@ -19,6 +19,7 @@ import { heldBack, newRepoStatements } from "../src/repos/directory.js";
 import { agentFor } from "./helpers/agents.js";
 import { api, json, user } from "./helpers/api.js";
 import { ORIGIN } from "./helpers/git-http.js";
+import { authorityOf } from "./helpers/principals.js";
 
 const newId = createIdFactory(() => Date.now(), secureRandomBytes);
 
@@ -183,6 +184,7 @@ describe("repositories agents create", () => {
     const owner = await user();
     const agentId = newId("agt");
     const db = env.DIRECTORY;
+    const authority = await authorityOf(owner.token);
     const publish = (name: string) =>
       db
         .batch(
@@ -202,6 +204,7 @@ describe("repositories agents create", () => {
             },
             { actorId: agentId, action: "repo.create", details: {} },
             1_000,
+            authority,
           ),
         )
         .then((results) => heldBack(results, 1));

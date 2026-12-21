@@ -25,6 +25,7 @@ export async function forkRepoOperation(
     ownerId: owner.id,
     ownerHandle: owner.handle,
     name,
+    authority: made.authority,
     expiresAt: made.expiresAt,
     maxRepos,
     requestId: ctx.requestId,
