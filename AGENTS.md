@@ -78,9 +78,11 @@ pnpm hooks                      # opt in: lint and typecheck before every push
    only under `FYRDEN_BENCH=1`. `setTimeout`, `performance` and the `sleep`
    helper are lint errors in tests; a deliberate exception carries a
    `biome-ignore` with its reason. End-to-end tests start `wrangler dev` only through
-   `tools/ci/e2e/wrangler-dev.ts`. A change touching alarms, the outbox or jobs
-   runs `pnpm turbo run test:shuffle` before review. Before skipping or
-   deleting a flaky test, work through "Flake triage" in `docs/testing.md`.
+   `tools/ci/e2e/wrangler-dev.ts`. Changes to alarms, the outbox, jobs,
+   concurrency or workerd test setup follow the whole-suite order checks in
+   `docs/testing.md` before merge.
+   Before skipping or deleting a flaky test, work through "Flake triage" in
+   `docs/testing.md`.
 8. **Dependencies are pinned and reviewed.** Shared tools go in the
    `catalog:` of `pnpm-workspace.yaml` as exact versions; never add a range.
    The supply-chain settings there (release age, trust policy, reviewed
@@ -102,6 +104,26 @@ pnpm hooks                      # opt in: lint and typecheck before every push
    helpers by default, or record design history; design rationale goes in the
    commit message or PR description.
 
+## Verification
+
+Before review, run focused regression tests and checks for the affected code
+and its callers. Use pull request CI for broad automated verification. Reuse
+results while their relevant inputs remain unchanged. Before merge, account
+for required checks, applicable jobs and coverage gaps using
+[verification by stage](docs/testing.md#verification-by-stage).
+
+## Task scope and handoffs
+
+Give each implementation worker one logical change and explicit completion
+criteria. Resume that worker only to finish the same change or address its
+review findings. Start a fresh worker for the next logical change.
+
+At completion, return the revision, uncommitted paths, decisions, checks and
+results, evidence paths, review state and remaining work. Assign an owner to
+unfinished commands and CI or review waits before retiring the worker. Preserve
+active work and review budgets across handoffs. Waiting for external results
+belongs to the coordinator, which yields until a completion notification.
+
 ## Reviews
 
 Every change gets an adversarial review before merge. A review prompt names
@@ -115,4 +137,6 @@ whether any depends on time
 (a sleep, a timed wait, an alarm or background work that may or may not have run
 yet). Findings come with severity
 (BLOCKER, SHOULD-FIX, NIT), file and line, a failure scenario and a fix, and
-are verified against the code before anyone acts on them.
+are verified against the code before anyone acts on them. Reviewers also
+follow [REVIEW.md](REVIEW.md) for Fyrden-specific review checks and the review
+pass budget.
