@@ -10,19 +10,21 @@ import {
   createMessageBatch,
   createScheduledController,
   getQueueResult,
+  runInDurableObject,
   waitOnExecutionContext,
 } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { registry } from "@fyrden/api-contract";
-import { secureRandomBytes } from "@fyrden/domain";
+import { type DomainEvent, eventEnvelope, secureRandomBytes } from "@fyrden/domain";
 import { ed25519FromSeed, ed25519PublicKeyBlob } from "@fyrden/git-core";
 import { uniqueId } from "@fyrden/testing";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createApp } from "../src/app.js";
 import { runMaintenance } from "../src/cron/maintenance.js";
+import type { OrgDO } from "../src/do/OrgDO.js";
 import worker from "../src/index.js";
 import { SESSION_COOKIE } from "../src/oauth/session.js";
-import { EVENTS_QUEUE } from "../src/queues/events-consumer.js";
+import { applyEnvelope, EVENTS_QUEUE } from "../src/queues/events-consumer.js";
 import { ReadModelRefused, ReadModelWriter } from "../src/read-model/executor.js";
 import {
   barrierHooks,
@@ -33,7 +35,7 @@ import {
 } from "../src/read-model/maintenance.js";
 import { agentFor } from "./helpers/agents.js";
 import { api, json, user, type Who } from "./helpers/api.js";
-import { ORIGIN } from "./helpers/git-http.js";
+import { basic, ORIGIN } from "./helpers/git-http.js";
 import { testSession } from "./helpers/oauth.js";
 import { leftAs, runningAgain } from "./helpers/read-model.js";
 import { call, newOrg, registerRunner } from "./helpers/runners.js";
@@ -321,7 +323,49 @@ interface Revocation {
   readonly headers?: Record<string, string>;
   readonly auditAction: string;
   readonly target: string;
-  readonly remainingCountSql: string;
+  /** 1 while what the operation takes away is still held, 0 once it is gone. */
+  readonly remaining: () => Promise<number>;
+}
+
+const directoryCount = (countSql: string, bound: string) => () =>
+  env.DIRECTORY.prepare(countSql).bind(bound).first<number>("count(*)") as Promise<number>;
+
+const writeRole = (repoId: string, principalId: string, ownerId: string) => async () => {
+  const role = await env.REPO.getByName(repoId).roleOf(principalId, "write", ownerId);
+  return role === "write" || role === "maintain" || role === "admin" ? 1 : 0;
+};
+
+const ok = async (response: Promise<Response>) => {
+  const answered = await response;
+  expect(answered.status, await answered.clone().text()).toBeLessThan(300);
+  return answered;
+};
+
+async function teamWriter(by: Who) {
+  const { id, login } = await newOrg(by);
+  const member = await user();
+  await ok(api("PUT", `/orgs/${login}/memberships/${member.handle}`, by.token, {}));
+  const repo = await (
+    await ok(api("POST", `/orgs/${login}/repos`, by.token, { name: uniqueId("r") }))
+  ).json<{ id: string; name: string }>();
+  const team = await (
+    await ok(api("POST", `/orgs/${login}/teams`, by.token, { name: uniqueId("team") }))
+  ).json<{ slug: string }>();
+  await ok(
+    api("PUT", `/orgs/${login}/teams/${team.slug}/repos/${login}/${repo.name}`, by.token, {
+      permission: "push",
+    }),
+  );
+  await ok(
+    api("PUT", `/orgs/${login}/teams/${team.slug}/memberships/${member.handle}`, by.token, {}),
+  );
+  return {
+    id,
+    login,
+    member,
+    team: team.slug,
+    remaining: writeRole(repo.id, member.principalId, id),
+  };
 }
 
 const REVOCATIONS: Record<string, () => Promise<Revocation>> = {
@@ -345,7 +389,7 @@ const REVOCATIONS: Record<string, () => Promise<Revocation>> = {
       },
       auditAction: "passkey.remove",
       target,
-      remainingCountSql: "SELECT count(*) FROM passkeys WHERE id = ?",
+      remaining: directoryCount("SELECT count(*) FROM passkeys WHERE id = ?", target),
     };
   },
   "users.tokens.revoke": async () => {
@@ -358,7 +402,10 @@ const REVOCATIONS: Record<string, () => Promise<Revocation>> = {
       by,
       auditAction: "token.revoke",
       target: body.id,
-      remainingCountSql: "SELECT count(*) FROM tokens WHERE id = ? AND revoked_at IS NULL",
+      remaining: directoryCount(
+        "SELECT count(*) FROM tokens WHERE id = ? AND revoked_at IS NULL",
+        body.id,
+      ),
     };
   },
   "agents.tokens.revoke": async () => {
@@ -372,7 +419,10 @@ const REVOCATIONS: Record<string, () => Promise<Revocation>> = {
       by,
       auditAction: "token.revoke",
       target: body.id,
-      remainingCountSql: "SELECT count(*) FROM tokens WHERE id = ? AND revoked_at IS NULL",
+      remaining: directoryCount(
+        "SELECT count(*) FROM tokens WHERE id = ? AND revoked_at IS NULL",
+        body.id,
+      ),
     };
   },
   "agents.disable": async () => {
@@ -383,7 +433,10 @@ const REVOCATIONS: Record<string, () => Promise<Revocation>> = {
       by,
       auditAction: "agent.disable",
       target: id,
-      remainingCountSql: "SELECT count(*) FROM principals WHERE id = ? AND disabled_at IS NULL",
+      remaining: directoryCount(
+        "SELECT count(*) FROM principals WHERE id = ? AND disabled_at IS NULL",
+        id,
+      ),
     };
   },
   "grants.revoke": async () => {
@@ -394,7 +447,10 @@ const REVOCATIONS: Record<string, () => Promise<Revocation>> = {
       by,
       auditAction: "grant.revoke",
       target: grantId,
-      remainingCountSql: "SELECT count(*) FROM grants WHERE id = ? AND revoked_at IS NULL",
+      remaining: directoryCount(
+        "SELECT count(*) FROM grants WHERE id = ? AND revoked_at IS NULL",
+        grantId,
+      ),
     };
   },
   "users.ssh_signing_keys.delete": async () => {
@@ -409,7 +465,7 @@ const REVOCATIONS: Record<string, () => Promise<Revocation>> = {
       by,
       auditAction: "ssh_signing_key.delete",
       target: body.id,
-      remainingCountSql: "SELECT count(*) FROM ssh_signing_keys WHERE id = ?",
+      remaining: directoryCount("SELECT count(*) FROM ssh_signing_keys WHERE id = ?", body.id),
     };
   },
   "orgs.runners.delete": async () => {
@@ -421,8 +477,10 @@ const REVOCATIONS: Record<string, () => Promise<Revocation>> = {
       by,
       auditAction: "ci.runner.delete",
       target: String(id),
-      remainingCountSql:
+      remaining: directoryCount(
         "SELECT count(*) FROM ci_runners WHERE id = CAST(? AS INTEGER) AND revoked_at IS NULL",
+        String(id),
+      ),
     };
   },
   "orgs.runners.registration_tokens.cancel": async () => {
@@ -439,8 +497,48 @@ const REVOCATIONS: Record<string, () => Promise<Revocation>> = {
       by,
       auditAction: "ci.runner.registration.cancel",
       target: id,
-      remainingCountSql:
+      remaining: directoryCount(
         "SELECT count(*) FROM ci_runner_registrations WHERE account_id = ? AND consumed_at IS NULL",
+        id,
+      ),
+    };
+  },
+  "repos.collaborators.remove": async () => {
+    const by = await user();
+    const member = await user();
+    const repo = await (
+      await ok(api("POST", "/user/repos", by.token, { name: uniqueId("r") }))
+    ).json<{ id: string; full_name: string }>();
+    const path = `/repos/${repo.full_name}/collaborators/${member.handle}`;
+    await ok(api("PUT", path, by.token, { permission: "push" }));
+    return {
+      path,
+      by,
+      auditAction: "repo.collaborator.remove",
+      target: by.principalId,
+      remaining: writeRole(repo.id, member.principalId, by.principalId),
+    };
+  },
+  "orgs.teams.memberships.remove": async () => {
+    const by = await user();
+    const { id, login, member, team, remaining } = await teamWriter(by);
+    return {
+      path: `/orgs/${login}/teams/${team}/memberships/${member.handle}`,
+      by,
+      auditAction: "org.team.member.remove",
+      target: id,
+      remaining,
+    };
+  },
+  "orgs.memberships.remove": async () => {
+    const by = await user();
+    const { id, login, member, remaining } = await teamWriter(by);
+    return {
+      path: `/orgs/${login}/memberships/${member.handle}`,
+      by,
+      auditAction: "org.member.remove",
+      target: id,
+      remaining,
     };
   },
   "admin.users.suspend": async () => {
@@ -450,7 +548,10 @@ const REVOCATIONS: Record<string, () => Promise<Revocation>> = {
       by: await user(true),
       auditAction: "user.suspend",
       target: target.principalId,
-      remainingCountSql: "SELECT count(*) FROM principals WHERE id = ? AND lifecycle = 'active'",
+      remaining: directoryCount(
+        "SELECT count(*) FROM principals WHERE id = ? AND lifecycle = 'active'",
+        target.principalId,
+      ),
     };
   },
 };
@@ -466,9 +567,7 @@ describe("revocations while the read model's maintenance is on", () => {
   it.each(Object.entries(REVOCATIONS))(
     "%s works without the read model",
     async (id, revocation) => {
-      const { path, by, headers, auditAction, target, remainingCountSql } = await revocation();
-      const held = () =>
-        env.DIRECTORY.prepare(remainingCountSql).bind(target).first<number>("count(*)");
+      const { path, by, headers, auditAction, target, remaining: held } = await revocation();
       expect(await held()).toBe(1);
       const ctx = createExecutionContext();
       const response = await createApp().fetch(
@@ -493,6 +592,93 @@ describe("revocations while the read model's maintenance is on", () => {
       expect(results).toEqual([{ actor_id: by.principalId }]);
     },
   );
+});
+
+describe("a removal while the read model's maintenance is on", () => {
+  it("takes the access away at once, on the API and in git; its access.revoked event waits for the end", async () => {
+    const [owner, admin, first, second] = [await user(), await user(), await user(), await user()];
+    const repo = await (
+      await ok(api("POST", "/user/repos", owner.token, { name: uniqueId("r") }))
+    ).json<{ id: string; full_name: string }>();
+    const collaborators = `/repos/${repo.full_name}/collaborators`;
+    await ok(api("PUT", `${collaborators}/${admin.handle}`, owner.token, { permission: "admin" }));
+    for (const who of [first, second])
+      await ok(api("PUT", `${collaborators}/${who.handle}`, owner.token, { permission: "pull" }));
+    const send = async (request: Request, maintenance: boolean) => {
+      const ctx = createExecutionContext();
+      const response = await createApp().fetch(request, maintenance ? untouchable() : env, ctx);
+      await waitOnExecutionContext(ctx);
+      return response;
+    };
+    const remove = (by: Who, who: Who) =>
+      send(
+        new Request(`${ORIGIN}/api${collaborators}/${who.handle}`, {
+          method: "DELETE",
+          headers: { Authorization: `Bearer ${by.token}`, "Idempotency-Key": crypto.randomUUID() },
+        }),
+        true,
+      );
+    const fetchDiscovery = (by: Who) =>
+      send(
+        new Request(`${ORIGIN}/${repo.full_name}.git/info/refs?service=git-upload-pack`, {
+          headers: { Authorization: basic(by.token), "Git-Protocol": "version=2" },
+        }),
+        true,
+      );
+    const pushProbe = (by: Who) =>
+      send(
+        new Request(`${ORIGIN}/${repo.full_name}.git/git-receive-pack`, {
+          method: "POST",
+          headers: {
+            Authorization: basic(by.token),
+            "Content-Type": "application/x-git-receive-pack-request",
+            "Content-Length": "4",
+          },
+          body: "0000",
+        }),
+        false,
+      );
+    expect((await remove(admin, first)).status).toBe(200);
+    expect((await fetchDiscovery(admin)).status).toBe(200);
+    expect((await pushProbe(admin)).status).toBe(200);
+
+    expect((await remove(owner, admin)).status).toBe(200);
+    const refused = await remove(admin, second);
+    expect(refused.status).toBe(404);
+    expect(await refused.json()).toMatchObject({ code: "repo_not_found" });
+    expect((await fetchDiscovery(admin)).status).toBe(404);
+    expect((await fetchDiscovery(owner)).status).toBe(200);
+    expect((await pushProbe(admin)).status).toBe(404);
+    expect((await pushProbe(owner)).status).toBe(200);
+
+    const revoked = (
+      await runInDurableObject(env.ORG.getByName(owner.principalId), (_: OrgDO, state) =>
+        state.storage.sql
+          .exec<{ event: string }>("SELECT event FROM outbox ORDER BY source_seq")
+          .toArray()
+          .map((row) => JSON.parse(row.event) as DomainEvent),
+      )
+    ).filter((event) =>
+      (event.data as { principals?: string[] }).principals?.includes(admin.principalId),
+    );
+    expect(revoked).toMatchObject([
+      { type: "access.revoked", data: { principals: [admin.principalId], repos: [repo.id] } },
+    ]);
+    const envelope = eventEnvelope(owner.principalId, revoked);
+    const resent: unknown[] = [];
+    const batch = createMessageBatch(EVENTS_QUEUE, [
+      { id: "m1", timestamp: new Date(), attempts: 1, body: envelope },
+    ]);
+    const ctx = createExecutionContext();
+    await consume(
+      batch,
+      untouchable({ EVENTS: { send: async (body: unknown) => void resent.push(body) } }),
+      ctx,
+    );
+    expect((await getQueueResult(batch, ctx)).explicitAcks).toEqual(["m1"]);
+    expect(resent).toEqual([envelope]);
+    expect(await applyEnvelope(env, envelope)).toBe("applied");
+  });
 });
 
 describe("the read model's maintenance switch", () => {
@@ -525,6 +711,30 @@ describe("the read model's maintenance switch", () => {
       expect(await write.json()).toMatchObject({ code: "read_model_maintenance" });
     }
     expect((await call("GET", "/user")).status).toBe(200);
+  });
+
+  it("refuses deleting a user (suspending one stops them meanwhile)", async () => {
+    const [admin, target] = [await user(true), await user()];
+    const ctx = createExecutionContext();
+    const response = await createApp().fetch(
+      new Request(`${ORIGIN}/api/admin/users/${target.handle}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${admin.token}`, "Idempotency-Key": crypto.randomUUID() },
+      }),
+      untouchable(),
+      ctx,
+    );
+    await waitOnExecutionContext(ctx);
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({ code: "read_model_maintenance" });
+    expect(
+      await env.DIRECTORY.prepare(
+        `SELECT p.lifecycle, (SELECT count(*) FROM user_deletions WHERE user_id = p.id) AS jobs
+         FROM principals p WHERE p.id = ?`,
+      )
+        .bind(target.principalId)
+        .first(),
+    ).toEqual({ lifecycle: "active", jobs: 0 });
   });
 
   it("refuses pushes, saying why where git prints it", async () => {

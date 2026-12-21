@@ -20,6 +20,7 @@ import {
 import { setMembershipOperation } from "../src/accounts/orgs.js";
 import type { OrgDO, RetireInput } from "../src/do/OrgDO.js";
 import type { OpContext } from "../src/ops/execute.js";
+import { MAINTENANCE_RETRY_MS } from "../src/read-model/maintenance.js";
 import { advanceDeletions } from "../src/repos/deletion.js";
 import { api, json, user, type Who } from "./helpers/api.js";
 
@@ -655,6 +656,49 @@ describe("a run of a user's deletion", () => {
     // The run, ending, set the alarm for the next.
     const next = await runInDurableObject(runner, (_, state) => state.storage.getAlarm());
     expect(next).toBe((await jobOf(alice.principalId))?.next_attempt_at);
+  });
+
+  it("waits out the read model's maintenance, changing nothing, and goes on once it ends", async () => {
+    const alice = await user();
+    const repo = await json<{ id: string }>(
+      api("POST", "/user/repos", alice.token, { name: uniqueId("r") }),
+    );
+    expect(repo.status).toBe(201);
+    expect(await begin(alice)).toBe(true);
+    const runner = env.DELETION.getByName(alice.principalId);
+    const maintenance = (on: boolean) =>
+      runInDurableObject(runner, (instance) => {
+        const object = instance as unknown as { env: Env };
+        object.env = { ...object.env, FYRDEN_READ_MODEL_MAINTENANCE: on ? "on" : "off" } as Env;
+      });
+    const job = () =>
+      row(
+        `SELECT step, attempts, next_attempt_at, lease_id, updated_at FROM user_deletions
+         WHERE user_id = ?`,
+        alice.principalId,
+      );
+    const repoState = () =>
+      row<{ state: string; deletions: number }>(
+        `SELECT state, (SELECT count(*) FROM repo_deletions WHERE repo_id = r.id) AS deletions
+         FROM repos r WHERE id = ?`,
+        repo.body.id,
+      );
+    const before = await job();
+    expect(await repoState()).toEqual({ state: "active", deletions: 0 });
+
+    await maintenance(true);
+    await runner.arm(Date.now());
+    const ran = Date.now();
+    expect(await runDurableObjectAlarm(runner)).toBe(true);
+    expect(await job()).toEqual(before);
+    expect(await repoState()).toEqual({ state: "active", deletions: 0 });
+    const next = await runInDurableObject(runner, (_, state) => state.storage.getAlarm());
+    expect(next).toBeGreaterThanOrEqual(ran + MAINTENANCE_RETRY_MS);
+
+    await maintenance(false);
+    expect(await runDurableObjectAlarm(runner)).toBe(true);
+    expect(await repoState()).toMatchObject({ deletions: 1 });
+    expect(await job()).not.toEqual(before);
   });
 
   it("keeps a wake that came while it ran, rather than its own later time", async () => {

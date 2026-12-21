@@ -78,8 +78,9 @@ export interface OperationDef<
   /**
    * A write the read model's maintenance does not hold back: its own
    * controller's (pausing and resuming its writers), or one that revokes a
-   * credential or stops a principal and starts no work that writes the read
-   * model.
+   * credential, stops a principal or takes access away, and starts no work
+   * that writes the read model before maintenance ends (the events it sends
+   * wait on their queue).
    */
   duringMaintenance?: boolean;
   /**
