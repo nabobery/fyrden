@@ -39,6 +39,10 @@ jobs:
 
   # D1 records a migration as applied by file name only: a database that ran
   # a migration never runs its changed text, so a change is a new migration.
+  # A migration, Durable Object schema or envelope format change since the
+  # latest release-<N> tag needs FYRDEN_RELEASE N + 1. fetch-depth 0 fetches
+  # every tag (verified: actions/checkout v7.0.1 README, "0 indicates all
+  # history for all branches and tags").
   migrations:
     name: Released migrations unchanged
     if: github.event_name == 'pull_request'
@@ -57,6 +61,10 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
         run: node tools/ci/src/check-migrations.ts "$BASE" "$HEAD"
+      - name: A schema change since the latest release tag bumps FYRDEN_RELEASE
+        env:
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: node tools/ci/src/check-release-bump.ts "$HEAD"
 
   # The main branch's required check, "Lint, typecheck, test, dry-run", is
   # the `check` job below: passed only when every one of these passed. They

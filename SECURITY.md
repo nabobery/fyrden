@@ -2,8 +2,12 @@
 
 ## Supported versions
 
-Fyrden is in early development and has no releases yet. Security fixes land
-on `main` only.
+Fyrden is in early development. Releases are numbered (`FYRDEN_RELEASE`)
+and each one is tagged `release-N`; `release-1`, the first, is the baseline
+tag (see [docs/operations/upgrades.md](docs/operations/upgrades.md)). The
+supported versions are `main` and the latest `release-N`: security fixes
+land on `main` and ship in the next release, with no backports to older
+ones. Until `release-1` is tagged, only `main` is supported.
 
 ## Reporting a vulnerability
 

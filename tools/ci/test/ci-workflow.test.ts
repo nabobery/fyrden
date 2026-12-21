@@ -137,9 +137,17 @@ describe("ci.yml", () => {
     const checks = (job("migrations").steps ?? []).filter(({ run }) => run);
     expect(checks.map(({ run }) => run)).toEqual([
       'node tools/ci/src/check-migrations.ts "$BASE" "$HEAD"',
+      'node tools/ci/src/check-release-bump.ts "$HEAD"',
     ]);
-    expect(checks[0]).not.toHaveProperty("continue-on-error");
-    expect(checks[0]).not.toHaveProperty("if");
+    for (const check of checks) {
+      expect(check).not.toHaveProperty("continue-on-error");
+      expect(check).not.toHaveProperty("if");
+    }
+    const checkout = job("migrations").steps?.find(({ uses }) =>
+      uses?.startsWith("actions/checkout@"),
+    );
+    expect(checkout?.with?.["fetch-depth"]).toBe(0);
+    expect(checks[1]?.env?.HEAD).toBe(`\${{ github.event.pull_request.head.sha }}`);
   });
 
   it("deploys from main although migrations, which check needs, is skipped there", () => {

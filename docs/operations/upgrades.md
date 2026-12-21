@@ -12,8 +12,10 @@ rest of the answer is the API's health report with a read model protocol
 (`readModel`, which the API's source has reported since 2026-11-01). `upgrade` refuses an older report: see
 [First install](#first-install).
 
-Releases are installed one at a time: to go from release N to release N+2,
-install N+1 first, then N+2. Each release may change the databases, the
+Release N is the commit tagged `release-N` in this repository (`release-1`
+is the first; until it is tagged, no release has a tag). Releases are
+installed one at a time: to go from release N to release N+2, install N+1
+first, then N+2. Each release may change the databases, the
 Durable Objects and the messages the Workers exchange on the assumption
 that the release before it is what is running.
 
@@ -68,9 +70,11 @@ preset even when the Worker already has a bootstrap secret. Changing the
 preset does not replace that stored secret.
 
 Run it from the checkout of the release you are installing, with the same
-deploy flags you deploy with:
+deploy flags you deploy with. For release N:
 
 ```sh
+git fetch --tags origin
+git checkout release-N                             # e.g. release-1, then release-2
 API_URL='https://fyrden-api.example.workers.dev'   # your fyrden-api origin
 node packages/cli/src/index.ts upgrade --url "$API_URL" --check --plan free
 node packages/cli/src/index.ts upgrade --url "$API_URL" --plan free
@@ -159,6 +163,26 @@ An API deployed before 2026-11-01 sends no health report `upgrade`
 recognizes, so `upgrade` refuses it. Bring it up to date with
 `fyrden deploy` first.
 
+### Deployments from before release tags
+
+A deployment made from `main` after releases were numbered and before
+`release-1` was tagged reports release 1: every such commit names
+`FYRDEN_RELEASE = 1`. Run `upgrade` from `release-1` first: the releases are
+equal, so it resumes (`upgradeVerdict` in
+`packages/cli/src/commands/upgrade.ts`) and deploys `release-1`. The deploy
+applies the D1 migrations the deployment lacks, and each Durable Object
+applies the schema migrations it lacks when it next starts on `release-1`'s
+code. From then on, install `release-2` and later in order. A deployment
+from before releases were numbered reports none: `upgrade` takes release 1
+as an upgrade from release 0, or refuses it as described in
+[First install](#first-install).
+
+A deployment from a commit after `release-1` that still names release 1 has
+the D1 migrations, Durable Object schemas and envelope format of `release-1`:
+CI refuses a change to them without the next release number (see
+[For contributors](#for-contributors)). Resuming onto `release-1` from such a
+deployment redeploys `release-1`'s code over the same schemas.
+
 ### Traffic split
 
 `upgrade` refuses while `fyrden-api`'s deployment holds more than one
@@ -234,4 +258,29 @@ sends with a stored answer. A cache that sends neither is not detected.
 
 A release increments `FYRDEN_RELEASE` by one and changes nothing else in
 `release.ts`: `upgrade` reads that one line as text and refuses any other
-form. Nothing enforces a bump yet.
+form. Once the release's commit is on `main`, tag it `release-N`, with N its
+`FYRDEN_RELEASE`, and push the tag:
+
+```sh
+git tag release-N <commit>
+git push origin release-N
+```
+
+CI's `Released migrations unchanged` job runs
+`tools/ci/src/check-release-bump.ts` on every pull request. It takes the
+`release-N` tag with the highest N (compared as numbers) and fails when the
+tag's commit does not name release N, or when the pull request names a
+release above N+1. Since it left that tag (`release-N...head`), a pull request
+that
+
+- adds, changes or deletes a D1 migration (`apps/api/migrations/<database>/*.sql`;
+  the `<database>.expected.sql` snapshots are not counted),
+- changes a Durable Object schema (any file in `apps/api/src/do/schema/`), or
+- changes the value of `ENVELOPE_FORMAT` in
+  `packages/domain/src/events/envelope.ts`
+
+must set `FYRDEN_RELEASE` to N+1. The changes that follow, until N+1 is
+tagged, belong to that same release. Before the first tag exists the check
+prints that there is nothing to compare with and passes. It does not judge
+other changes to what one release sends another, such as a new field in the
+events an envelope carries.

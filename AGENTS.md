@@ -19,7 +19,7 @@ this file before changing code. `CONTRIBUTING.md` covers the human process;
 | `packages/cli` | `fyrden deploy`, `upgrade`, `doctor`, `destroy`, `push`, `read-model` (`export`, `handshake`, `recover`) and `effects repair` | Commands that change Cloudflare resources wrap the pinned wrangler |
 | `packages/search` | Placeholder for code search: exports nothing, and no package depends on it | |
 | `packages/testing` | Test helpers: unique ids, log capture, SSRF cases (the git CLI sandbox and port fakes live in `@fyrden/git-core/testing`) | Test code only |
-| `tools/ci` | What CI runs: DCO and migration checks, job selection, the smoke test, and the end-to-end, interoperability, conformance, API fuzzing, runner and workflow corpus suites | |
+| `tools/ci` | What CI runs: DCO, migration and release bump checks, job selection, the smoke test, and the end-to-end, interoperability, conformance, API fuzzing, runner and workflow corpus suites | |
 | `tools/loadtest` | Load scenarios: k6 scripts for REST, Node scripts that drive stock git | Loopback targets only, unless `FYRDEN_LOADTEST_ALLOW_REMOTE=1` |
 | `tools/bench` | Local benchmarks run by hand (not a workspace package) | Results are local, never deployed measurements |
 
