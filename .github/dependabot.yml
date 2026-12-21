@@ -16,7 +16,8 @@ updates:
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
       # Held versions: each reason is the note above the pin in
-      # pnpm-workspace.yaml's catalog. `update-types` holds back version updates
+      # pnpm-workspace.yaml's catalog, or here for a pin outside it.
+      # `update-types` holds back version updates
       # only; `versions` also holds back a security update whose only fix is in
       # the range, so it stays bounded and a Dependabot alert there needs a manual
       # upgrade (verified 2026-12-16:
@@ -40,6 +41,16 @@ updates:
         update-types: ["version-update:semver-patch", "version-update:semver-minor", "version-update:semver-major"]
       # Held 2026-12-16: Hono 5 needs a code change; 4.x is still proposed.
       - dependency-name: "hono"
+        update-types: ["version-update:semver-major"]
+      # Held 2026-12-21: fast-check 5 needs a code change; 4.x is still proposed.
+      - dependency-name: "fast-check"
+        update-types: ["version-update:semver-major"]
+      # Held 2026-12-21: mermaid 13 has no `flowchart.htmlLabels`, which
+      # apps/web/app/lib/mermaid.client.ts sets to keep diagram labels as SVG
+      # text (measured 2026-12-21 with 13.0.0: @fyrden/web typecheck fails,
+      # TS2769). Taking it means finding how 13 keeps labels out of HTML.
+      # 12.x is still proposed.
+      - dependency-name: "mermaid"
         update-types: ["version-update:semver-major"]
     # vitest and cloudflare keep their own groups, so they stay out of the main
     # group once a hold ends; @pierre/diffs pins @pierre/highlights exactly, so

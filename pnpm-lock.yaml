@@ -174,8 +174,8 @@ catalogs:
       specifier: 1.4.12
       version: 1.4.12
     '@modelcontextprotocol/server':
-      specifier: 2.5.0
-      version: 2.5.0
+      specifier: 2.6.0
+      version: 2.6.0
     '@msw/cloudflare':
       specifier: 0.2.0
       version: 0.2.0
@@ -201,14 +201,14 @@ catalogs:
       specifier: 4.11.0
       version: 4.11.0
     hono:
-      specifier: 4.13.26
-      version: 4.13.26
+      specifier: 4.13.27
+      version: 4.13.27
     msw:
-      specifier: 3.0.10
-      version: 3.0.10
+      specifier: 3.0.11
+      version: 3.0.11
     turbo:
-      specifier: 2.11.14
-      version: 2.11.14
+      specifier: 2.11.17
+      version: 2.11.17
     typescript:
       specifier: 7.0.2
       version: 7.0.2
@@ -248,7 +248,7 @@ importers:
         version: 2.6.11
       turbo:
         specifier: 'catalog:'
-        version: 2.11.14
+        version: 2.11.17
       typescript:
         specifier: 'catalog:'
         version: 7.0.2
@@ -269,7 +269,7 @@ importers:
         version: link:../../packages/git-core
       '@modelcontextprotocol/server':
         specifier: 'catalog:'
-        version: 2.5.0
+        version: 2.6.0
       '@noble/ciphers':
         specifier: 'catalog:'
         version: 2.5.0
@@ -278,7 +278,7 @@ importers:
         version: 2.5.0
       hono:
         specifier: 'catalog:'
-        version: 4.13.26
+        version: 4.13.27
       zod:
         specifier: 4.6.7
         version: 4.6.7
@@ -306,7 +306,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: 'catalog:'
-        version: 5.0.3(@opentelemetry/api@1.9.1)(@types/node@24.19.5)(@vitest/coverage-istanbul@5.0.3)(msw@3.0.10(@types/node@24.19.5)(supports-color@10.2.2)(typescript@7.0.2)(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1)))(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1))
+        version: 5.0.3(@opentelemetry/api@1.9.1)(@types/node@24.19.5)(@vitest/coverage-istanbul@5.0.3)(msw@3.0.11(@types/node@24.19.5)(supports-color@10.2.2)(typescript@7.0.2)(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1)))(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1))
       wrangler:
         specifier: 'catalog:'
         version: 4.156.1(@types/node@24.19.5)
@@ -341,8 +341,8 @@ importers:
         specifier: 0.7.0
         version: 0.7.0
       isbot:
-        specifier: 5.2.5
-        version: 5.2.5
+        specifier: 5.2.6
+        version: 5.2.6
       mermaid:
         specifier: 12.4.1
         version: 12.4.1
@@ -359,8 +359,8 @@ importers:
         specifier: 19.3.1
         version: 19.3.1(react@19.3.1)
       react-router:
-        specifier: 8.5.4
-        version: 8.5.4(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+        specifier: 8.5.5
+        version: 8.5.5(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
     devDependencies:
       '@cloudflare/vite-plugin':
         specifier: 'catalog:'
@@ -369,14 +369,14 @@ importers:
         specifier: workspace:*
         version: link:../../packages/testing
       '@react-router/dev':
-        specifier: 8.5.4
-        version: 8.5.4(react-router@8.5.4(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(supports-color@10.2.2)(typescript@7.0.2)(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1))(wrangler@4.156.1(@types/node@24.19.5))
+        specifier: 8.5.5
+        version: 8.5.5(react-router@8.5.5(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(supports-color@10.2.2)(typescript@7.0.2)(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1))(wrangler@4.156.1(@types/node@24.19.5))
       '@types/react':
-        specifier: 19.3.3
-        version: 19.3.3
+        specifier: 19.3.4
+        version: 19.3.4
       '@types/react-dom':
         specifier: 19.3.0
-        version: 19.3.0(@types/react@19.3.3)
+        version: 19.3.0(@types/react@19.3.4)
       '@vitest/coverage-istanbul':
         specifier: 'catalog:'
         version: 5.0.3(vitest@5.0.3)
@@ -391,7 +391,7 @@ importers:
         version: 8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1)
       vitest:
         specifier: 'catalog:'
-        version: 5.0.3(@opentelemetry/api@1.9.1)(@types/node@24.19.5)(@vitest/coverage-istanbul@5.0.3)(msw@3.0.10(@types/node@24.19.5)(supports-color@10.2.2)(typescript@7.0.2)(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1)))(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1))
+        version: 5.0.3(@opentelemetry/api@1.9.1)(@types/node@24.19.5)(@vitest/coverage-istanbul@5.0.3)(msw@3.0.11(@types/node@24.19.5)(supports-color@10.2.2)(typescript@7.0.2)(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1)))(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1))
       wrangler:
         specifier: 'catalog:'
         version: 4.156.1(@types/node@24.19.5)
@@ -413,7 +413,7 @@ importers:
         version: link:../testing
       '@msw/cloudflare':
         specifier: 'catalog:'
-        version: 0.2.0(msw@3.0.10(@types/node@24.19.5)(supports-color@10.2.2)(typescript@7.0.2)(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1)))(supports-color@10.2.2)
+        version: 0.2.0(msw@3.0.11(@types/node@24.19.5)(supports-color@10.2.2)(typescript@7.0.2)(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1)))(supports-color@10.2.2)
       '@vitest/coverage-istanbul':
         specifier: 'catalog:'
         version: 5.0.3(vitest@5.0.3)
@@ -422,13 +422,13 @@ importers:
         version: 4.11.0
       msw:
         specifier: 'catalog:'
-        version: 3.0.10(@types/node@24.19.5)(supports-color@10.2.2)(typescript@7.0.2)(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1))
+        version: 3.0.11(@types/node@24.19.5)(supports-color@10.2.2)(typescript@7.0.2)(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1))
       typescript:
         specifier: 'catalog:'
         version: 7.0.2
       vitest:
         specifier: 'catalog:'
-        version: 5.0.3(@opentelemetry/api@1.9.1)(@types/node@24.19.5)(@vitest/coverage-istanbul@5.0.3)(msw@3.0.10(@types/node@24.19.5)(supports-color@10.2.2)(typescript@7.0.2)(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1)))(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1))
+        version: 5.0.3(@opentelemetry/api@1.9.1)(@types/node@24.19.5)(@vitest/coverage-istanbul@5.0.3)(msw@3.0.11(@types/node@24.19.5)(supports-color@10.2.2)(typescript@7.0.2)(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1)))(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1))
       wrangler:
         specifier: 'catalog:'
         version: 4.156.1(@types/node@24.19.5)
@@ -450,7 +450,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: 'catalog:'
-        version: 5.0.3(@opentelemetry/api@1.9.1)(@types/node@24.19.5)(@vitest/coverage-istanbul@5.0.3)(msw@3.0.10(@types/node@24.19.5)(supports-color@10.2.2)(typescript@7.0.2)(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1)))(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1))
+        version: 5.0.3(@opentelemetry/api@1.9.1)(@types/node@24.19.5)(@vitest/coverage-istanbul@5.0.3)(msw@3.0.11(@types/node@24.19.5)(supports-color@10.2.2)(typescript@7.0.2)(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1)))(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1))
 
   packages/cli:
     dependencies:
@@ -469,7 +469,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: 'catalog:'
-        version: 5.0.3(@opentelemetry/api@1.9.1)(@types/node@24.19.5)(@vitest/coverage-istanbul@5.0.3)(msw@3.0.10(@types/node@24.19.5)(supports-color@10.2.2)(typescript@7.0.2)(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1)))(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1))
+        version: 5.0.3(@opentelemetry/api@1.9.1)(@types/node@24.19.5)(@vitest/coverage-istanbul@5.0.3)(msw@3.0.11(@types/node@24.19.5)(supports-color@10.2.2)(typescript@7.0.2)(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1)))(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1))
 
   packages/domain:
     dependencies:
@@ -500,7 +500,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: 'catalog:'
-        version: 5.0.3(@opentelemetry/api@1.9.1)(@types/node@24.19.5)(@vitest/coverage-istanbul@5.0.3)(msw@3.0.10(@types/node@24.19.5)(supports-color@10.2.2)(typescript@7.0.2)(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1)))(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1))
+        version: 5.0.3(@opentelemetry/api@1.9.1)(@types/node@24.19.5)(@vitest/coverage-istanbul@5.0.3)(msw@3.0.11(@types/node@24.19.5)(supports-color@10.2.2)(typescript@7.0.2)(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1)))(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1))
 
   packages/git-core:
     devDependencies:
@@ -524,7 +524,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: 'catalog:'
-        version: 5.0.3(@opentelemetry/api@1.9.1)(@types/node@24.19.5)(@vitest/coverage-istanbul@5.0.3)(msw@3.0.10(@types/node@24.19.5)(supports-color@10.2.2)(typescript@7.0.2)(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1)))(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1))
+        version: 5.0.3(@opentelemetry/api@1.9.1)(@types/node@24.19.5)(@vitest/coverage-istanbul@5.0.3)(msw@3.0.11(@types/node@24.19.5)(supports-color@10.2.2)(typescript@7.0.2)(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1)))(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1))
 
   packages/runner-providers:
     dependencies:
@@ -546,7 +546,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: 'catalog:'
-        version: 5.0.3(@opentelemetry/api@1.9.1)(@types/node@24.19.5)(@vitest/coverage-istanbul@5.0.3)(msw@3.0.10(@types/node@24.19.5)(supports-color@10.2.2)(typescript@7.0.2)(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1)))(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1))
+        version: 5.0.3(@opentelemetry/api@1.9.1)(@types/node@24.19.5)(@vitest/coverage-istanbul@5.0.3)(msw@3.0.11(@types/node@24.19.5)(supports-color@10.2.2)(typescript@7.0.2)(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1)))(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1))
 
   packages/sdk:
     devDependencies:
@@ -564,7 +564,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: 'catalog:'
-        version: 5.0.3(@opentelemetry/api@1.9.1)(@types/node@24.19.5)(@vitest/coverage-istanbul@5.0.3)(msw@3.0.10(@types/node@24.19.5)(supports-color@10.2.2)(typescript@7.0.2)(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1)))(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1))
+        version: 5.0.3(@opentelemetry/api@1.9.1)(@types/node@24.19.5)(@vitest/coverage-istanbul@5.0.3)(msw@3.0.11(@types/node@24.19.5)(supports-color@10.2.2)(typescript@7.0.2)(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1)))(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1))
       zod:
         specifier: 4.6.7
         version: 4.6.7
@@ -579,7 +579,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: 'catalog:'
-        version: 5.0.3(@opentelemetry/api@1.9.1)(@types/node@24.19.5)(@vitest/coverage-istanbul@5.0.3)(msw@3.0.10(@types/node@24.19.5)(supports-color@10.2.2)(typescript@7.0.2)(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1)))(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1))
+        version: 5.0.3(@opentelemetry/api@1.9.1)(@types/node@24.19.5)(@vitest/coverage-istanbul@5.0.3)(msw@3.0.11(@types/node@24.19.5)(supports-color@10.2.2)(typescript@7.0.2)(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1)))(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1))
 
   packages/testing:
     dependencies:
@@ -604,7 +604,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: 'catalog:'
-        version: 5.0.3(@opentelemetry/api@1.9.1)(@types/node@24.19.5)(@vitest/coverage-istanbul@5.0.3)(msw@3.0.10(@types/node@24.19.5)(supports-color@10.2.2)(typescript@7.0.2)(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1)))(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1))
+        version: 5.0.3(@opentelemetry/api@1.9.1)(@types/node@24.19.5)(@vitest/coverage-istanbul@5.0.3)(msw@3.0.11(@types/node@24.19.5)(supports-color@10.2.2)(typescript@7.0.2)(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1)))(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1))
       yaml:
         specifier: 'catalog:'
         version: 2.9.1
@@ -649,7 +649,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: 'catalog:'
-        version: 5.0.3(@opentelemetry/api@1.9.1)(@types/node@24.19.5)(@vitest/coverage-istanbul@5.0.3)(msw@3.0.10(@types/node@24.19.5)(supports-color@10.2.2)(typescript@7.0.2)(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1)))(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1))
+        version: 5.0.3(@opentelemetry/api@1.9.1)(@types/node@24.19.5)(@vitest/coverage-istanbul@5.0.3)(msw@3.0.11(@types/node@24.19.5)(supports-color@10.2.2)(typescript@7.0.2)(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1)))(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1))
       wrangler:
         specifier: 'catalog:'
         version: 4.156.1(@types/node@24.19.5)
@@ -670,7 +670,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: 'catalog:'
-        version: 5.0.3(@opentelemetry/api@1.9.1)(@types/node@24.19.5)(@vitest/coverage-istanbul@5.0.3)(msw@3.0.10(@types/node@24.19.5)(supports-color@10.2.2)(typescript@7.0.2)(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1)))(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1))
+        version: 5.0.3(@opentelemetry/api@1.9.1)(@types/node@24.19.5)(@vitest/coverage-istanbul@5.0.3)(msw@3.0.11(@types/node@24.19.5)(supports-color@10.2.2)(typescript@7.0.2)(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1)))(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1))
 
 packages:
 
@@ -1624,12 +1624,12 @@ packages:
     resolution: {integrity: sha512-j37dj/h6p6pots1L7pLPPNuABEEu9WP4OYg9pW1g+nYG331j0+3canE9OagtYdytYvdSAMG+2fKU5cxep6LgjA==}
     engines: {node: '>=22.12.0'}
 
-  '@modelcontextprotocol/core@2.5.0':
-    resolution: {integrity: sha512-rnEcZtyZm/TLb0jmeeHpq4vRGFqUWjwx/6Jrlp3Bd41xAIDD6V27h8E+551bI6NjRIBybN74dUA5rWdKlKeD4A==}
+  '@modelcontextprotocol/core@2.6.0':
+    resolution: {integrity: sha512-FQ6rdYfD52Nn+wQCUYi+QpHNvFfiBobEcWyUYsWCo4gbmwHoaDwaTTjRQccRW7d4MtfQgdG1JlNlkGh5OzR5bA==}
     engines: {node: '>=20'}
 
-  '@modelcontextprotocol/server@2.5.0':
-    resolution: {integrity: sha512-+dFfxiExDbgLF9rvHgEHbgXUwtl2aGjHNcnPZpnlakm8CSqGj6a47tOJhHAvyk2dwiwZurvtszEtmfrfn3iI5g==}
+  '@modelcontextprotocol/server@2.6.0':
+    resolution: {integrity: sha512-pNAHpwuJ7EhB70XxG3EQOiRSe7/LMA70OaHzK38xnoUaSl/tVxTlqE2OR3fHDcwJsPyS6wNqLMlT4pvWiG7iFg==}
     engines: {node: '>=20'}
 
   '@msw/cloudflare@0.2.0':
@@ -1728,14 +1728,14 @@ packages:
   '@poppinss/exception@1.2.3':
     resolution: {integrity: sha512-dCED+QRChTVatE9ibtoaxc+WkdzOSjYTKi/+uacHWIsfodVfpsueo3+DKpgU5Px8qXjgmXkSvhXvSCz3fnP9lw==}
 
-  '@react-router/dev@8.5.4':
-    resolution: {integrity: sha512-8Cl7femOjF0A1mnr8oExqnDy5zWCbe7FAvVj9PR7Syvjq7ooSwCoPnoLzD6wgkI3pAqnnRPYXEnD1SAUqhcc/g==}
+  '@react-router/dev@8.5.5':
+    resolution: {integrity: sha512-GrTzvkX3Zyj3WA9GlrM7U+dlWJ7A0rUmntkEVtogPydVInqKiEOY0d+zD0Uo58mw8JBlcGwN3FPnsYVzFa6q7w==}
     engines: {node: '>=22.22.0'}
     hasBin: true
     peerDependencies:
-      '@react-router/serve': ^8.5.4
+      '@react-router/serve': ^8.5.5
       '@vitejs/plugin-rsc': ~0.5.38
-      react-router: ^8.5.4
+      react-router: ^8.5.5
       react-server-dom-webpack: ^19.2.7
       typescript: ^5.1.0 || ^6.0.0 || ^7.0.0
       vite: ^7.0.0 || ^8.0.0
@@ -1752,18 +1752,18 @@ packages:
       wrangler:
         optional: true
 
-  '@react-router/node@8.5.4':
-    resolution: {integrity: sha512-6nTVqUJcL6dyKFUusdfAMlfbrU3U3i0QKOSSbQbivMgs+zmY032tO/Id2UAjsS4oRJszL8lEMPhTzme7E1//fA==}
+  '@react-router/node@8.5.5':
+    resolution: {integrity: sha512-+ZEEl6OHtw8Wj2OieiKt/dnVockL3fyJMSQAkwk9Httbbnl/mzK1BgLXd/K4dPggq2c6B0gVcHF7zZrkrWJEXw==}
     engines: {node: '>=22.22.0'}
     peerDependencies:
-      react-router: 8.5.4
+      react-router: 8.5.5
       typescript: ^5.1.0 || ^6.0.0 || ^7.0.0
     peerDependenciesMeta:
       typescript:
         optional: true
 
-  '@remix-run/node-fetch-server@0.14.2':
-    resolution: {integrity: sha512-1cpM/f5i1ka/9CUMBwZXZp7Bn92x8VQjzg+F4eEe88DlVdNHkAKrf/vvbZoYgdkfy2bWHtGC6LQGLmojEqOF4Q==}
+  '@remix-run/node-fetch-server@1.2.0':
+    resolution: {integrity: sha512-+TCBMOsMqRc01Tsaw2IRNvPJ2OXEOUJlYbmHm7quy1PBIL+XwfQkmU2D7Oxo2BKA8RQ6Ca3G7Jr2pz1Xe8zo4A==}
 
   '@remix-run/route-pattern@0.22.1':
     resolution: {integrity: sha512-czdGJWh09Lapvcqt7Vb09KlrU2PhRJ8xQaI+AItTuD9aDJ5MAgxnS38lnys6Ll+6RJEqPiaUqTwIQhVLwFvv+w==}
@@ -1940,33 +1940,33 @@ packages:
       '@stryker-mutator/core': 10.1.1
       vitest: '>=2.0.0'
 
-  '@turbo/darwin-64@2.11.14':
-    resolution: {integrity: sha512-ti7YYdhZf2RemBVwDAl1fp3GfpnmSX/mT6tfMzAroFhg6r/b4fB+bTUGLCH8sHDe4Bg2uy91mM4ASsrc84NDRg==}
+  '@turbo/darwin-64@2.11.17':
+    resolution: {integrity: sha512-MpAFeWLH3DSXtT/N47Ix8LceqMuFXiPc9PBkRSu7vcx+0rUcQwzWP0SOfhxeceKxcoyT15H4LTxKb8JCwtrE8Q==}
     cpu: [x64]
     os: [darwin]
 
-  '@turbo/darwin-arm64@2.11.14':
-    resolution: {integrity: sha512-4kT3JrXkyn9DHvBmwkFJBxN1uz83cXoHl/JSlwyi2QADpVhb63Wj8ItRFNssOQcIl5siU44EL0eiXz7JIBQrng==}
+  '@turbo/darwin-arm64@2.11.17':
+    resolution: {integrity: sha512-vlLEfRblrxKhhe+V2GjogzaLK0r1KmHljcnll+ZPtfJ8Ywt9RANhey1i7P6wFgxU30My0MBW2Ud+aYiyXe0Gig==}
     cpu: [arm64]
     os: [darwin]
 
-  '@turbo/linux-64@2.11.14':
-    resolution: {integrity: sha512-AqmDeAQy8w4ABe4PQ9letFbE6OW/2VZu+O6yG9mxTPoXtc4kMR3sG6k4oJnzrt01bc7S5csVgxL80zqbp8NMOA==}
+  '@turbo/linux-64@2.11.17':
+    resolution: {integrity: sha512-5mMPoTqd0t/ysG/C8MwVzGtYvEd6D5X7TfUfLho7sgHwVkpo4qZCuK2xvkpA03dr54yVSDS0PDqdiR8eDylEaA==}
     cpu: [x64]
     os: [android, linux]
 
-  '@turbo/linux-arm64@2.11.14':
-    resolution: {integrity: sha512-iOWbqKASlqtE0hvOAgvdxZkAeC/oeZIzkGNpwjXFHZh+VpGo83PkB5e+LHY04f0/0xxOfCTD75fQ4QCKjGk6Mw==}
+  '@turbo/linux-arm64@2.11.17':
+    resolution: {integrity: sha512-Zn6KWvQHJXdhionK/dshA7AQSdu6x/vwpG2COXWJo6za3b93bHVYJnHilKbGtTuom+X1qMtmyySC2iLnKtW/Lw==}
     cpu: [arm64]
     os: [android, linux]
 
-  '@turbo/windows-64@2.11.14':
-    resolution: {integrity: sha512-Yg1b0RZLzcahJiaJKkYdPkFzZjrNBoffe+3moSXsXlHQQD5SW7hrn6xLhwtRdUCjK3wmQbaM9Dt/vKoNun2O5Q==}
+  '@turbo/windows-64@2.11.17':
+    resolution: {integrity: sha512-KMDGd+pWezbzjY8u7ThpDTUdAjMq0joj+SlfjgFCiMTf0vuQgvFE1YEd4vQydeHWYao7MZrvYIf2fJMrkA9IUw==}
     cpu: [x64]
     os: [win32]
 
-  '@turbo/windows-arm64@2.11.14':
-    resolution: {integrity: sha512-jPN+YTn5XkP7OY8Wh2qhdbF4XuBCFjIJDAwse2Vp3hHVCxGnosnKYr4bf7Mm1qECxWdeipFObb9WMhA3fvhEAA==}
+  '@turbo/windows-arm64@2.11.17':
+    resolution: {integrity: sha512-5/uqWt1QcGV9uMcIhAwVmr3iN4KiQNV6a16+MgXjl77Qqcg+guwerDfwvWoJ6vqEIz3oY6srD+NLbUWSNcGScQ==}
     cpu: [arm64]
     os: [win32]
 
@@ -2104,8 +2104,8 @@ packages:
     peerDependencies:
       '@types/react': ^19.3.0
 
-  '@types/react@19.3.3':
-    resolution: {integrity: sha512-K8uWpJc4teiuOPdiP1umjeA9rGMgVPiXuoL66fcS1QlwBT1WMqY8PORmub9FadopIs+RCW6siYEs7Lpq+vDlog==}
+  '@types/react@19.3.4':
+    resolution: {integrity: sha512-T+yZThgNTZ3fbdj82vUZZMO8JtHd6YiHXHhd65LkIyi8wrWmc3rMXgQsFM0M7AqNqkr+A0Yvvg9+Do6MlK5GbA==}
 
   '@types/set-cookie-parser@2.4.10':
     resolution: {integrity: sha512-GGmQVGpQWUe5qglJozEjZV/5dyxbOOZ0LHe/lqyWssB88Y4svNfst0uqBVscdDeIKl5Jy5+aPSvy7mI9tYRguw==}
@@ -2785,8 +2785,8 @@ packages:
   headers-polyfill@5.0.1:
     resolution: {integrity: sha512-1TJ6Fih/b8h5TIcv+1+Hw0PDQWJTKDKzFZzcKOiW1wJza3XoAQlkCuXLbymPYB8+ZQyw8mHvdw560e8zVFIWyA==}
 
-  hono@4.13.26:
-    resolution: {integrity: sha512-VHFrQfA69ha3J0bpxZ0P0GgoKVv6vMH6kmhYC5jmWfRrDt3z5GspR7UrCSyDAc63reI9VvsfdWvPUXjzNU3xYQ==}
+  hono@4.13.27:
+    resolution: {integrity: sha512-5C6wX4P3eIpQpE7bLNu5ED904q9OrKPP4DkXBlu/PAW20332ttTi/bbZF9j5PC60g7jkSxe6BOzkB6XLciq2mQ==}
     engines: {node: '>=16.9.0'}
 
   html-void-elements@3.0.0:
@@ -2832,8 +2832,8 @@ packages:
     resolution: {integrity: sha512-mE00Gnza5EEB3Ds0HfMyllZzbBrmLOX3vfWoj9A9PEnTfratQ/BcaJOuMhnkhjXvb2+FkY3VuHqtAGpTPmglFQ==}
     engines: {node: '>=18'}
 
-  isbot@5.2.5:
-    resolution: {integrity: sha512-gspMa/NLiRYqjwiqbvtnUdqNTkeERrELY3L8ZmVmpqiX0k28zyu9mrMYNNQACbhUhIVaD4kVlTmoCIb0/9FUFA==}
+  isbot@5.2.6:
+    resolution: {integrity: sha512-o2QvNgpEkbUBUiFaQ0rJyFV4ZArNNFalAFqbK0fKMLAs4icBnDYZQGpwF1jg4IkwlTE6DVcFSJBg9SnXS4fNWw==}
     engines: {node: '>=18'}
 
   isexe@2.0.0:
@@ -3090,8 +3090,8 @@ packages:
   ms@2.1.3:
     resolution: {integrity: sha512-6FlzubTLZG3J2a/NVCAleEhjzq5oxgHyaCU9yYXvcLsvoVaHJq/s5xXI6/XXP6tz7R9xAOtHnSO/tXtF3WRTlA==}
 
-  msw@3.0.10:
-    resolution: {integrity: sha512-g9n4FWOLqISC49sEYkqbeTEB+q8DTk4f7FPTyxryuyIgKtR3vDz/ZyEidB+MD8915LTxgsnbbQAXIajkN2iB3A==}
+  msw@3.0.11:
+    resolution: {integrity: sha512-+GcjqNEEo8Z1v6xtGI1+4b8zMmqBjb8najJKKfqXSRHn08uuwVrSdls3R/K9at0JGASzkahJ08n6b3irThS+BA==}
     engines: {node: '>=22.12.0'}
     hasBin: true
     peerDependencies:
@@ -3242,8 +3242,8 @@ packages:
     resolution: {integrity: sha512-QgT5//D3jfjJb6Gsjxv0Slpj23ip+HtOpnNgnb2S5zU3CB26G/IDPGoy4RJB42wzFE46DRsstbW6tKHoKbhAxw==}
     engines: {node: '>=0.10.0'}
 
-  react-router@8.5.4:
-    resolution: {integrity: sha512-3ZBpdF373JnGSbLLCleX0lLtBlazee2wglvSiyA1R0WARYs/hXHgWpkvkPBaysDYXnAYtRoaOsZtrwAV5SrQlQ==}
+  react-router@8.5.5:
+    resolution: {integrity: sha512-32uuYM/Yc647w2J5x/nbT+WNZbdoqGdUegH0Pg51nXEGdrt5VppHQzQ1V4cACcFMpdf00ohQw16eCGZwpJvATg==}
     engines: {node: '>=22.22.0'}
     peerDependencies:
       '@types/react': '>=19.2.0'
@@ -3450,8 +3450,8 @@ packages:
     resolution: {integrity: sha512-1h/Lnq9yajKY2PEbBadPXj3VxsDDu844OnaAo52UVmIzIvwwtBPIuNvkjuzBlTWpfJyUbG3ez0KSBibQkj4ojg==}
     engines: {node: '>=0.6.11 <=0.7.0 || >=0.7.3'}
 
-  turbo@2.11.14:
-    resolution: {integrity: sha512-Gbr1JioMrSQDTDOsDiyTslb5SHtmsoG51U9N10umeX/in6wvQL0Ph978WyMR1e4nc6L9j/xPFLdq/wMJRuEHbw==}
+  turbo@2.11.17:
+    resolution: {integrity: sha512-ISA2d/v3zKaj1OCzV+KX6kAzjU44x0+1p6YrP+NYWzxm7L4CoXwxFAJhzpWEsMmTwOs8bFiV8ms8olpu8QTY0w==}
     hasBin: true
 
   type-fest@5.10.0:
@@ -4117,7 +4117,7 @@ snapshots:
       cjs-module-lexer: 1.2.3
       esbuild: 0.28.2
       miniflare: 5.20261101.0-beta(@types/node@24.19.5)
-      vitest: 5.0.3(@opentelemetry/api@1.9.1)(@types/node@24.19.5)(@vitest/coverage-istanbul@5.0.3)(msw@3.0.10(@types/node@24.19.5)(supports-color@10.2.2)(typescript@7.0.2)(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1)))(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1))
+      vitest: 5.0.3(@opentelemetry/api@1.9.1)(@types/node@24.19.5)(@vitest/coverage-istanbul@5.0.3)(msw@3.0.11(@types/node@24.19.5)(supports-color@10.2.2)(typescript@7.0.2)(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1)))(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1))
       wrangler: 4.156.1(@types/node@24.19.5)
       zod: 4.6.7
     transitivePeerDependencies:
@@ -4546,20 +4546,20 @@ snapshots:
     dependencies:
       '@chevrotain/types': 13.2.0
 
-  '@modelcontextprotocol/core@2.5.0':
+  '@modelcontextprotocol/core@2.6.0':
     dependencies:
       zod: 4.6.7
 
-  '@modelcontextprotocol/server@2.5.0':
+  '@modelcontextprotocol/server@2.6.0':
     dependencies:
-      '@modelcontextprotocol/core': 2.5.0
+      '@modelcontextprotocol/core': 2.6.0
       '@opentelemetry/api': 1.9.1
       zod: 4.6.7
 
-  '@msw/cloudflare@0.2.0(msw@3.0.10(@types/node@24.19.5)(supports-color@10.2.2)(typescript@7.0.2)(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1)))(supports-color@10.2.2)':
+  '@msw/cloudflare@0.2.0(msw@3.0.11(@types/node@24.19.5)(supports-color@10.2.2)(typescript@7.0.2)(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1)))(supports-color@10.2.2)':
     dependencies:
       '@mswjs/interceptors': 0.45.7(supports-color@10.2.2)
-      msw: 3.0.10(@types/node@24.19.5)(supports-color@10.2.2)(typescript@7.0.2)(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1))
+      msw: 3.0.11(@types/node@24.19.5)(supports-color@10.2.2)(typescript@7.0.2)(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1))
     transitivePeerDependencies:
       - supports-color
 
@@ -4572,7 +4572,7 @@ snapshots:
       debug: 4.4.3(supports-color@10.2.2)
       is-node-process: 1.2.0
       outvariant: 1.4.3
-      rettime: 0.11.12
+      rettime: 0.11.13
     transitivePeerDependencies:
       - supports-color
 
@@ -4650,21 +4650,21 @@ snapshots:
 
   '@poppinss/exception@1.2.3': {}
 
-  '@react-router/dev@8.5.4(react-router@8.5.4(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(supports-color@10.2.2)(typescript@7.0.2)(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1))(wrangler@4.156.1(@types/node@24.19.5))':
+  '@react-router/dev@8.5.5(react-router@8.5.5(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(supports-color@10.2.2)(typescript@7.0.2)(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1))(wrangler@4.156.1(@types/node@24.19.5))':
     dependencies:
       '@babel/core': 7.29.7(supports-color@10.2.2)
       '@babel/generator': 7.29.8
       '@babel/parser': 7.29.9
       '@babel/traverse': 7.29.10(supports-color@10.2.2)
       '@babel/types': 7.29.8
-      '@react-router/node': 8.5.4(react-router@8.5.4(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(typescript@7.0.2)
-      '@remix-run/node-fetch-server': 0.14.2
+      '@react-router/node': 8.5.5(react-router@8.5.5(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(typescript@7.0.2)
+      '@remix-run/node-fetch-server': 1.2.0
       babel-dead-code-elimination: 1.0.12(supports-color@10.2.2)
       chokidar: 5.0.0
       dedent: 1.7.2
       es-module-lexer: 2.3.2
       exit-hook: 5.1.0
-      isbot: 5.2.5
+      isbot: 5.2.6
       jsesc: 3.1.0
       lodash: 4.18.1
       p-map: 7.0.8
@@ -4672,7 +4672,7 @@ snapshots:
       picocolors: 1.1.1
       pkg-types: 2.3.3
       react-refresh: 0.18.0
-      react-router: 8.5.4(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      react-router: 8.5.5(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       semver: 7.8.6
       signal-exit: 4.1.0
       tinyglobby: 0.2.17
@@ -4685,14 +4685,14 @@ snapshots:
       - babel-plugin-macros
       - supports-color
 
-  '@react-router/node@8.5.4(react-router@8.5.4(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(typescript@7.0.2)':
+  '@react-router/node@8.5.5(react-router@8.5.5(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(typescript@7.0.2)':
     dependencies:
-      '@remix-run/node-fetch-server': 0.14.2
-      react-router: 8.5.4(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@remix-run/node-fetch-server': 1.2.0
+      react-router: 8.5.5(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
     optionalDependencies:
       typescript: 7.0.2
 
-  '@remix-run/node-fetch-server@0.14.2': {}
+  '@remix-run/node-fetch-server@1.2.0': {}
 
   '@remix-run/route-pattern@0.22.1': {}
 
@@ -4862,24 +4862,24 @@ snapshots:
       '@stryker-mutator/util': 10.1.1
       semver: 7.8.6
       tslib: 2.8.1
-      vitest: 5.0.3(@opentelemetry/api@1.9.1)(@types/node@24.19.5)(@vitest/coverage-istanbul@5.0.3)(msw@3.0.10(@types/node@24.19.5)(supports-color@10.2.2)(typescript@7.0.2)(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1)))(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1))
+      vitest: 5.0.3(@opentelemetry/api@1.9.1)(@types/node@24.19.5)(@vitest/coverage-istanbul@5.0.3)(msw@3.0.11(@types/node@24.19.5)(supports-color@10.2.2)(typescript@7.0.2)(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1)))(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1))
 
-  '@turbo/darwin-64@2.11.14':
+  '@turbo/darwin-64@2.11.17':
     optional: true
 
-  '@turbo/darwin-arm64@2.11.14':
+  '@turbo/darwin-arm64@2.11.17':
     optional: true
 
-  '@turbo/linux-64@2.11.14':
+  '@turbo/linux-64@2.11.17':
     optional: true
 
-  '@turbo/linux-arm64@2.11.14':
+  '@turbo/linux-arm64@2.11.17':
     optional: true
 
-  '@turbo/windows-64@2.11.14':
+  '@turbo/windows-64@2.11.17':
     optional: true
 
-  '@turbo/windows-arm64@2.11.14':
+  '@turbo/windows-arm64@2.11.17':
     optional: true
 
   '@tybys/wasm-util@0.10.5':
@@ -5037,11 +5037,11 @@ snapshots:
     dependencies:
       undici-types: 7.24.6
 
-  '@types/react-dom@19.3.0(@types/react@19.3.3)':
+  '@types/react-dom@19.3.0(@types/react@19.3.4)':
     dependencies:
-      '@types/react': 19.3.3
+      '@types/react': 19.3.4
 
-  '@types/react@19.3.3':
+  '@types/react@19.3.4':
     dependencies:
       csstype: 3.2.3
 
@@ -5132,7 +5132,7 @@ snapshots:
       magicast: 0.5.5
       obug: 2.2.1
       tinyrainbow: 3.2.0
-      vitest: 5.0.3(@opentelemetry/api@1.9.1)(@types/node@24.19.5)(@vitest/coverage-istanbul@5.0.3)(msw@3.0.10(@types/node@24.19.5)(supports-color@10.2.2)(typescript@7.0.2)(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1)))(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1))
+      vitest: 5.0.3(@opentelemetry/api@1.9.1)(@types/node@24.19.5)(@vitest/coverage-istanbul@5.0.3)(msw@3.0.11(@types/node@24.19.5)(supports-color@10.2.2)(typescript@7.0.2)(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1)))(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1))
 
   '@vitest/istanbul-lib-coverage@1.0.2': {}
 
@@ -5154,14 +5154,14 @@ snapshots:
       '@vitest/istanbul-lib-coverage': 1.0.2
       obug: 2.2.1
 
-  '@vitest/mocker@5.0.3(msw@3.0.10(@types/node@24.19.5)(supports-color@10.2.2)(typescript@7.0.2)(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1)))(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1))':
+  '@vitest/mocker@5.0.3(msw@3.0.11(@types/node@24.19.5)(supports-color@10.2.2)(typescript@7.0.2)(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1)))(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1))':
     dependencies:
       '@jridgewell/trace-mapping': 0.3.31
       '@vitest/spy': 5.0.3
       estree-walker: 3.0.3
       magic-string: 1.4.3
     optionalDependencies:
-      msw: 3.0.10(@types/node@24.19.5)(supports-color@10.2.2)(typescript@7.0.2)(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1))
+      msw: 3.0.11(@types/node@24.19.5)(supports-color@10.2.2)(typescript@7.0.2)(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1))
       vite: 8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1)
 
   '@vitest/spy@5.0.3': {}
@@ -5694,7 +5694,7 @@ snapshots:
       '@types/set-cookie-parser': 2.4.10
       set-cookie-parser: 3.1.3
 
-  hono@4.13.26: {}
+  hono@4.13.27: {}
 
   html-void-elements@3.0.0: {}
 
@@ -5724,7 +5724,7 @@ snapshots:
 
   is-unicode-supported@2.1.0: {}
 
-  isbot@5.2.5: {}
+  isbot@5.2.6: {}
 
   isexe@2.0.0: {}
 
@@ -6078,7 +6078,7 @@ snapshots:
 
   ms@2.1.3: {}
 
-  msw@3.0.10(@types/node@24.19.5)(supports-color@10.2.2)(typescript@7.0.2)(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1)):
+  msw@3.0.11(@types/node@24.19.5)(supports-color@10.2.2)(typescript@7.0.2)(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1)):
     dependencies:
       '@inquirer/confirm': 6.4.2(@types/node@24.19.5)
       '@msw/url': 0.1.3
@@ -6205,14 +6205,14 @@ snapshots:
 
   react-refresh@0.18.0: {}
 
-  react-router@8.5.4(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1):
+  react-router@8.5.5(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1):
     dependencies:
       '@remix-run/route-pattern': 0.22.1
       cookie-es: 3.1.1
       react: 19.3.1
     optionalDependencies:
-      '@types/react': 19.3.3
-      '@types/react-dom': 19.3.0(@types/react@19.3.3)
+      '@types/react': 19.3.4
+      '@types/react-dom': 19.3.0(@types/react@19.3.4)
       react-dom: 19.3.1(react@19.3.1)
 
   react@19.3.1: {}
@@ -6429,14 +6429,14 @@ snapshots:
 
   tunnel@0.0.6: {}
 
-  turbo@2.11.14:
+  turbo@2.11.17:
     optionalDependencies:
-      '@turbo/darwin-64': 2.11.14
-      '@turbo/darwin-arm64': 2.11.14
-      '@turbo/linux-64': 2.11.14
-      '@turbo/linux-arm64': 2.11.14
-      '@turbo/windows-64': 2.11.14
-      '@turbo/windows-arm64': 2.11.14
+      '@turbo/darwin-64': 2.11.17
+      '@turbo/darwin-arm64': 2.11.17
+      '@turbo/linux-64': 2.11.17
+      '@turbo/linux-arm64': 2.11.17
+      '@turbo/windows-64': 2.11.17
+      '@turbo/windows-arm64': 2.11.17
 
   type-fest@5.10.0:
     dependencies:
@@ -6547,10 +6547,10 @@ snapshots:
       fsevents: 2.3.3
       yaml: 2.9.1
 
-  vitest@5.0.3(@opentelemetry/api@1.9.1)(@types/node@24.19.5)(@vitest/coverage-istanbul@5.0.3)(msw@3.0.10(@types/node@24.19.5)(supports-color@10.2.2)(typescript@7.0.2)(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1)))(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1)):
+  vitest@5.0.3(@opentelemetry/api@1.9.1)(@types/node@24.19.5)(@vitest/coverage-istanbul@5.0.3)(msw@3.0.11(@types/node@24.19.5)(supports-color@10.2.2)(typescript@7.0.2)(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1)))(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1)):
     dependencies:
       '@types/chai': 5.2.3
-      '@vitest/mocker': 5.0.3(msw@3.0.10(@types/node@24.19.5)(supports-color@10.2.2)(typescript@7.0.2)(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1)))(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1))
+      '@vitest/mocker': 5.0.3(msw@3.0.11(@types/node@24.19.5)(supports-color@10.2.2)(typescript@7.0.2)(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1)))(vite@8.3.7(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1))
       chai: 6.3.0
       es-module-lexer: 2.3.2
       expect-type: 1.4.0

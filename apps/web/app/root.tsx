@@ -225,7 +225,7 @@ export default function App() {
  * only a loader's or action's words are shown. On the server `getInternalRouterError` passes an
  * `Error` and `internal = true` to `ErrorResponseImpl`, which sets `data` with `data.toString()`.
  * `encodeViaTurboStream` keeps only `data`, `status`, and `statusText`, so `decodeViaTurboStream`
- * defaults `internal` to `false`. Verified in installed `react-router` 8.5.4:
+ * defaults `internal` to `false`. Verified in installed `react-router` 8.5.5:
  * `dist/{development,production}/lib/router/router.js`, `router/utils.js`,
  * `server-runtime/single-fetch.js`, and `dom/ssr/single-fetch.js`. Decoded `data` shape measured
  * in `apps/web/test/root-error.test.tsx`.
