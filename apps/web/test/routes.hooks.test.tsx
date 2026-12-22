@@ -46,6 +46,33 @@ const delivery = (state: string, extra: Record<string, unknown> = {}) => ({
 
 const count = (html: string, text: string) => html.split(text).length - 1;
 
+/** Answers whose outcome the web server cannot know: the write may have been made. */
+const LOST_ANSWERS: readonly (readonly [string, (status: number) => Response])[] = [
+  [
+    "the binding throws",
+    () => {
+      throw new TypeError("Network connection lost.");
+    },
+  ],
+  [
+    "the success body breaks off",
+    (status) =>
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode('{"id":7,"sec'));
+            controller.error(new Error("stream reset"));
+          },
+        }),
+        { status, headers: { "Content-Type": "application/json" } },
+      ),
+  ],
+  [
+    "the success body is cut JSON",
+    (status) => new Response('{"id":7,"secret":"whsec_', { status }),
+  ],
+];
+
 describe("the webhooks list", () => {
   it("takes the contract's events", () => {
     expect([...HOOK_EVENTS]).toEqual(createHook.input.shape.events.unwrap().element.options);
@@ -188,6 +215,32 @@ describe("adding a webhook", () => {
     );
     expect(result).toMatchObject({ opKey: key });
   });
+
+  it.each(LOST_ANSWERS)(
+    "keeps the key and says the outcome is unknown when %s",
+    async (_, reply) => {
+      const key = "6b6c2f0e-6a52-4d1e-9a39-1d2b3c4d5e6f";
+      const fields = { url: "https://example.com/hook", events: "push", op_key: key };
+      const { result, calls } = await add(fields, () => reply(201));
+      expect(calls[0]?.headers.get("Idempotency-Key")).toBe(key);
+      expect(result).toMatchObject({
+        error: { field: "form", message: expect.stringContaining("may or may not") },
+        opKey: key,
+      });
+      const html = renderPage(
+        Hooks,
+        LIST,
+        { repo, hooks: [], refusal: undefined, opKey: "fresh" },
+        result,
+      );
+      expect(html).toContain(`name="op_key" value="${key}"`);
+      expect(html).toContain("Submit the form again unchanged");
+      const again = await add(fields, () =>
+        json({ code: "secret_already_disclosed", detail: "This request already made 7." }, 409),
+      );
+      expect(again.calls[0]?.headers.get("Idempotency-Key")).toBe(key);
+    },
+  );
 
   it("sends the key its form was drawn with, so a resubmission replays instead of adding another", async () => {
     const key = "0b6c2f0e-6a52-4d1e-9a39-1d2b3c4d5e6f";
@@ -419,6 +472,26 @@ describe("one webhook", () => {
     );
     expect(other.result).not.toHaveProperty("opKey");
   });
+
+  it.each(LOST_ANSWERS)(
+    "keeps a rotation's key and says the outcome is unknown when %s",
+    async (_, reply) => {
+      const key = "7b6c2f0e-6a52-4d1e-9a39-1d2b3c4d5e6f";
+      const { result, calls } = await act(
+        { intent: "rotate", op_key: key },
+        { "POST /api/repos/ada/demo/hooks/7/secret": () => reply(200) },
+      );
+      expect(calls[0]?.headers.get("Idempotency-Key")).toBe(key);
+      expect(result).toMatchObject({
+        error: expect.stringContaining("may or may not"),
+        at: "secret",
+        opKey: key,
+      });
+      const html = renderPage(HookPage, PAGE, loaded(), result);
+      expect(html).toContain(`name="op_key" value="${key}"`);
+      expect(html).not.toContain("whsec_");
+    },
+  );
 
   it("draws the edit form with what it shows, to compare against", () => {
     const html = renderPage(HookPage, PAGE, loaded({ hook: hook({ active: false }) }));

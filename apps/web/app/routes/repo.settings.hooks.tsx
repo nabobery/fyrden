@@ -69,27 +69,36 @@ export async function action({ request, context, params }: Route.ActionArgs): Pr
   const draft = { url, events: form.getAll("events").map(String), active };
   if (!url) return { error: { field: "url", message: "Enter the URL to deliver to." }, draft };
   if (!events) return { error: { field: "events", message: "Choose at least one event." }, draft };
-  const made = await keyedCall<Partial<Hook & { secret: string }> | null>(
+  const made = await keyedCall(
     context,
     request,
     form,
     "POST",
     hooksPath(params.owner, params.repo),
     { config: { url, content_type: "json" }, events, active },
+    (status, answer) => {
+      const hook = answer as Partial<Hook & { secret: string }> | null;
+      return status === 201 &&
+        typeof hook?.secret === "string" &&
+        typeof hook.id === "number" &&
+        typeof hook.config?.url === "string"
+        ? { id: hook.id, url: hook.config.url, secret: hook.secret }
+        : undefined;
+    },
   );
-  if (
-    made.status !== 201 ||
-    typeof made.body?.secret !== "string" ||
-    typeof made.body.id !== "number" ||
-    !made.body.config
-  )
+  if (!made.ok)
     return {
-      error: hookErrorOf(made.body, "The webhook was not created."),
+      error: made.outcomeUnknown
+        ? { field: "form", message: CREATION_UNKNOWN }
+        : hookErrorOf(made.problem, "The webhook was not created."),
       draft,
       ...(made.retryWithKey && { opKey: made.key }),
     };
-  return { created: { id: made.body.id, url: made.body.config.url, secret: made.body.secret } };
+  return { created: made.value };
 }
+
+const CREATION_UNKNOWN =
+  "The webhook may or may not have been created: its answer was lost. Submit the form again unchanged: if it was created, Fyrden says so instead of adding another.";
 
 export default function Hooks({ loaderData }: Route.ComponentProps) {
   const result = useActionData<typeof action>();

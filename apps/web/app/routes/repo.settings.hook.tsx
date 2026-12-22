@@ -101,6 +101,9 @@ type Outcome =
     }
   | { readonly saveError: HookFormError; readonly draft: Draft; readonly shown: HookBaseline };
 
+const ROTATION_UNKNOWN =
+  "The secret may or may not have been rotated: its answer was lost. Rotate again: if the first rotation was made, Fyrden says so instead of rotating twice.";
+
 const detailOf = (body: unknown, fallback: string): string =>
   (body as Problem | null)?.detail ?? fallback;
 
@@ -150,22 +153,29 @@ export async function action({
       return { done: "Sent a ping: its delivery is listed below once it is made." };
     }
     case "rotate": {
-      const rotated = await keyedCall<{ secret?: string } | null>(
+      const rotated = await keyedCall(
         context,
         request,
         form,
         "POST",
         `${path}/secret`,
+        undefined,
+        (status, answer) => {
+          const secret = (answer as { secret?: unknown } | null)?.secret;
+          return status === 200 && typeof secret === "string" ? secret : undefined;
+        },
       );
-      if (rotated.status !== 200 || typeof rotated.body?.secret !== "string")
+      if (!rotated.ok)
         return {
-          error: detailOf(rotated.body, "The secret was not rotated."),
+          error: rotated.outcomeUnknown
+            ? ROTATION_UNKNOWN
+            : detailOf(rotated.problem, "The secret was not rotated."),
           at: "secret",
           ...(rotated.retryWithKey && { opKey: rotated.key }),
         };
       return {
         done: "Rotated the signing secret: deliveries are signed with the new and the previous secret for a week, or until you drop the previous one.",
-        secret: rotated.body.secret,
+        secret: rotated.value,
       };
     }
     case "drop": {
