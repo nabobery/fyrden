@@ -1,3 +1,4 @@
+import "./lib/zod-jitless.js";
 import { useEffect, useRef } from "react";
 import {
   Form,

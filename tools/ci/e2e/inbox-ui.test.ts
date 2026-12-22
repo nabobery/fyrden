@@ -46,6 +46,19 @@ describe("the inbox and notification choices", () => {
     await accessible("inbox");
   });
 
+  it("keeps the inbox and its header legible in forced colours", async () => {
+    await visit(page, `${stack.origin}/notifications`);
+    try {
+      await page.emulateMedia({ forcedColors: "active" });
+      await accessible("inbox in forced colours");
+      await page.locator("header.site details.account-menu > summary").click();
+      await see(page.locator("header.site details.account-menu")).toHaveAttribute("open", "");
+      await accessible("inbox in forced colours, the account menu open");
+    } finally {
+      await page.emulateMedia({ forcedColors: null });
+    }
+  });
+
   it("opens the digests of watched repositories, and says when a digest no longer shows", async () => {
     await visit(page, `${stack.origin}/notifications`);
     await page.getByRole("link", { name: "Digests" }).click();
