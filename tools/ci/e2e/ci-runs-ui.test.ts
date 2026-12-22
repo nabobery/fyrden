@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { mkdtemp, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import AxeBuilder from "@axe-core/playwright";
 import { uniqueId } from "@fyrden/testing";
 import type { Locator, Page, WebSocket } from "@playwright/test";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -866,6 +867,17 @@ describe("the log viewer", () => {
     expect(await parsed()).toBeLessThanOrEqual(150);
     expect(await parsed()).toBeGreaterThanOrEqual(await shownRows());
     await accessible("log viewer");
+    const steps = page.locator(".log-step > button");
+    await see(steps.first()).toBeVisible();
+    const sizes = await steps.evaluateAll((buttons) =>
+      buttons.map((b) => b.getBoundingClientRect().height),
+    );
+    expect(Math.min(...sizes)).toBeGreaterThanOrEqual(24);
+    const undersized = await new AxeBuilder({ page })
+      .withRules(["target-size"])
+      .include(".log-step > button")
+      .analyze();
+    expect(undersized.violations).toEqual([]);
   });
 
   it("goes to the end by keyboard and reads only the rows it shows", async () => {
