@@ -148,7 +148,10 @@ export function ConnectAgentGuide({
         </p>
         <CopyableValue label="token exchange command" text={exchangeSnippet(origin)} />
         <p className="muted">
-          The answer's <code>access_token</code> is the token for the setup below.
+          The answer's <code>access_token</code> is the token for the setup below. It lasts at most
+          an hour, and <code>expires_in</code> gives its remaining seconds. No refresh token comes
+          with it, so run the command again for a new one when the agent's requests start being
+          refused.
         </p>
         {repository && (
           <p className="connect-repository">

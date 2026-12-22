@@ -86,6 +86,8 @@ describe("the connection guide", () => {
     expect(text).toContain(`with resource set to ${ORIGIN_SEEN}/mcp`);
     expect(text).toContain("The grant's id is listed with the grant under Agents.");
     expect(text).toContain("The answer's access_token is the token for the setup below.");
+    expect(text).toContain("It lasts at most an hour, and expires_in gives its remaining seconds.");
+    expect(text).toContain("No refresh token comes with it, so run the command again");
     expect(text).toContain(`grant_id="$GRANT_ID"`);
     expect(text).toContain(`${ORIGIN_SEEN}/mcp`);
   });
