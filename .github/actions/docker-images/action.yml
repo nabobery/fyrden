@@ -1,0 +1,25 @@
+name: Pinned Docker images
+description: >-
+  Every image the runner and corpus suites run, loaded from the Actions cache
+  so they do not depend on Docker Hub answering anonymous pulls. An image the
+  cache lacks is pulled, and a run without a cache entry saves one. Use it
+  after the dependencies are installed.
+runs:
+  using: composite
+  steps:
+    - name: Cached images
+      id: cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/fyrden-docker-images
+        key: docker-images-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/ci/runner/images.ts', 'packages/testing/src/ci-corpus/pins.ts', 'tools/ci/src/docker-images.ts') }}
+    - name: Load the images, pulling the missing ones
+      id: images
+      shell: bash
+      run: node tools/ci/src/docker-images.ts "$HOME/.cache/fyrden-docker-images/images.tar"
+    - name: Keep the images for later runs
+      if: steps.cache.outputs.cache-hit != 'true' && steps.images.outputs.archived == 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/fyrden-docker-images
+        key: ${{ steps.cache.outputs.cache-primary-key }}

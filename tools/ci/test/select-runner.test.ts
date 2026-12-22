@@ -41,6 +41,7 @@ describe("selectRunner", () => {
       "package.json",
       "pnpm-workspace.yaml",
       "tools/ci/src/select-mutation.ts",
+      "tools/ci/src/docker-images.ts",
       "tools/ci/runner/runner.test.ts",
       "tools/ci/corpus/corpus.test.ts",
       "apps/api/src/repos/run-logs.ts",
@@ -60,6 +61,7 @@ describe("selectRunner", () => {
       "apps/api/wrangler.jsonc",
       "pnpm-lock.yaml",
       ".github/actions/setup/action.yml",
+      ".github/actions/docker-images/action.yml",
       ".github/workflows/ci.yml",
       ".github/workflows/nightly.yml",
     ])

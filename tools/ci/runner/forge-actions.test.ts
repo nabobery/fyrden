@@ -22,17 +22,12 @@ import {
   storedRuns,
 } from "../e2e/forge.js";
 import { hostArch, runnerBinary, runnerVersion } from "./binary.js";
+import { JOB_IMAGE, RUNNER_GIT_IMAGE } from "./images.js";
 
 const VERSION = runnerVersion(process.env.RUNNER_VERSION);
 const LINUX = process.platform === "linux";
 const HOST = LINUX ? "127.0.0.1" : "host.docker.internal";
-/** The job image, as in runner.test.ts (pinned there with its source). */
-const IMAGE =
-  "node:24-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54";
-const LABEL = `ubuntu-latest:docker://${IMAGE}`;
-/** Where the runner itself runs: it clones forge actions with `git` (runner.test.ts pins it). */
-const RUNNER_IMAGE =
-  "buildpack-deps:bookworm-scm@sha256:c1074fbc2283024832adb97a9dab3f7717bbbb49e606cd00ccbfcdcb4ca92c8d";
+const LABEL = `ubuntu-latest:docker://${JOB_IMAGE}`;
 const seam = join(import.meta.dirname, "../e2e/fixtures/run-seam/wrangler.jsonc");
 
 const nonce = randomBytes(4).toString("hex");
@@ -171,7 +166,7 @@ function runnerArgs(
     "-w",
     "/tmp",
     ...extra,
-    RUNNER_IMAGE,
+    RUNNER_GIT_IMAGE,
     "gitea-runner",
     "-c",
     "/data/config.yaml",
@@ -262,7 +257,7 @@ async function emptyCache(runner: Runner): Promise<void> {
     "--rm",
     "-v",
     `${runner.data}:/data`,
-    RUNNER_IMAGE,
+    RUNNER_GIT_IMAGE,
     "sh",
     "-c",
     "rm -rf /data/act",
@@ -276,7 +271,7 @@ async function cachedTrees(runner: Runner): Promise<number> {
     "--rm",
     "-v",
     `${runner.data}:/data`,
-    RUNNER_IMAGE,
+    RUNNER_GIT_IMAGE,
     "sh",
     "-c",
     "ls -1 /data/act 2>/dev/null | wc -l",
@@ -527,7 +522,7 @@ const CONSUMERS = ["scope", "peer", "sibling", "warm", "observer", "bound", "sen
 
 beforeAll(async () => {
   binary = await runnerBinary(VERSION, hostArch());
-  for (const image of [IMAGE, RUNNER_IMAGE])
+  for (const image of [JOB_IMAGE, RUNNER_GIT_IMAGE])
     if ((await docker(["image", "inspect", image])).code !== 0) {
       note(`pulling ${image}`);
       const pulled = await docker(["pull", image]);

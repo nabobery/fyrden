@@ -306,9 +306,9 @@ jobs:
   # the run object, the artifact service, the domain's CI code, the harness,
   # its setup, the workflows; every push). Both releases, one after the other: each took 20 to 30 s with
   # wrangler's start on a laptop (measured), so the older one costs less than
-  # a second job's setup. The binaries are cached by their pins. Then the
-  # workflow corpus's runner cases on 6.0.0; the nightly workflow runs them on
-  # both releases.
+  # a second job's setup. The binaries and the Docker images are cached by
+  # their pins. Then the workflow corpus's runner cases on 6.0.0; the nightly
+  # workflow runs them on both releases.
   runner:
     name: gitea/runner against wrangler dev (6.0.0, 5.4.1)
     needs: [detect]
@@ -325,6 +325,7 @@ jobs:
         with:
           path: ~/.cache/fyrden-runner
           key: gitea-runner-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/ci/runner/binary.ts') }}
+      - uses: ./.github/actions/docker-images
       - name: gitea/runner 6.0.0
         env:
           RUNNER_VERSION: "6.0.0"

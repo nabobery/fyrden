@@ -49,14 +49,16 @@ export const RUNNER_PATHS: readonly string[] = [
   "pnpm-lock.yaml",
   "tools/ci/src/select-runner.ts",
   "tools/ci/src/select-mutation.ts",
+  "tools/ci/src/docker-images.ts",
   // Node, pnpm and the dependency catalog the setup installs.
   ".nvmrc",
   "package.json",
   "pnpm-workspace.yaml",
-  // The jobs that run it, and the setup action they use.
+  // The jobs that run it, and the actions they use.
   ".github/workflows/ci.yml",
   ".github/workflows/nightly.yml",
   ".github/actions/setup/",
+  ".github/actions/docker-images/",
 ];
 
 export interface RunnerSelection {
