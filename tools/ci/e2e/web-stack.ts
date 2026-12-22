@@ -347,14 +347,6 @@ const POLICY_IN_CONSOLE = /Content[- ]Security[- ]Policy/;
  */
 const FROM_FIREFOX_ITSELF = /\{file: "resource:/;
 
-/**
- * Zod 4's capability check (`allowsEval`, a `Function("")` it catches; measured in the built
- * `assets/src-*.js`), refused under the pages' `script-src`: Zod then validates without
- * generated code. Firefox 162 reports it in the console as this; Chromium 160 does not.
- */
-export const ZOD_EVAL_PROBE =
-  /blocked a JavaScript eval \(script-src\).*\{file: "[^"]*\/assets\/src-[\w-]+\.js" line: 1\}/;
-
 function recordRefusals(context: BrowserContext, ...into: string[][]): void {
   const firefox = context.browser()?.browserType().name() === "firefox";
   context.on("console", (message) => {

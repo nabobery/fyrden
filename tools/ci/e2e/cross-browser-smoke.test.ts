@@ -14,7 +14,6 @@ import {
   violations,
   visit,
   type WebStack,
-  ZOD_EVAL_PROBE,
 } from "./web-stack.js";
 
 const R = `/${OWNER}/${REPO}`;
@@ -156,6 +155,6 @@ for (const engine of ["firefox", "webkit"] as const satisfies readonly BrowserNa
       await consoleDrained(page);
       expect(stack.errors).toEqual([]);
       expect(carryFailures(page.context())).toEqual([]);
-      expect(stack.refused.filter((r) => !ZOD_EVAL_PROBE.test(r))).toEqual([]);
+      expect(stack.refused).toEqual([]);
     });
   });

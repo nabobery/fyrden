@@ -187,12 +187,6 @@ const KNOWN: readonly {
     viewports: SMALL,
     finding: "axe: scrollable-region-focusable: .markdown > pre",
   },
-  {
-    screens: ["inbox"],
-    viewports: ["desktop"],
-    looks: ["forced-colors"],
-    finding: "axe: color-contrast: .identity-mark",
-  },
 ];
 
 const looksOf = (screen: Screen, viewport: Viewport): Look[] => [
