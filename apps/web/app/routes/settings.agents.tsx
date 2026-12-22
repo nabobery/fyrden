@@ -164,10 +164,15 @@ export async function loader({ request, context }: Route.LoaderArgs) {
   const [agentPage, grantPage, repoAnswer] = await Promise.all([
     apiGet<Page<"agents", Agent>>(context, request, `/agents?${pageQuery(url, "agents")}`),
     apiGet<Page<"grants", Grant>>(context, request, `/grants?${pageQuery(url, "grants")}`),
-    apiCall<ReposPage>(context, request, "GET", `/user/repos?per_page=${MAX_GRANT_REPOSITORIES}`),
+    apiCall<ReposPage>(
+      context,
+      request,
+      "GET",
+      `/user/repos?per_page=${MAX_GRANT_REPOSITORIES}`,
+    ).catch(() => null),
   ]);
-  if (repoAnswer.status === 401) throw redirect(signInUrl(request));
-  const repoPage = repoAnswer.status === 200 ? repoAnswer.body : null;
+  if (repoAnswer?.status === 401) throw redirect(signInUrl(request));
+  const repoPage = repoAnswer?.status === 200 ? repoAnswer.body : null;
   const asked = url.searchParams.get("repository")?.trim() ?? "";
   return {
     viewer: viewer.handle,
@@ -414,9 +419,8 @@ function ExpiryChoice({ submitted }: { submitted: SubmittedGrant | undefined }) 
       <input
         id="grant-days"
         name="days"
-        type="number"
-        step="any"
-        defaultValue={submitted?.days || DEFAULT_EXPIRY}
+        inputMode="numeric"
+        defaultValue={submitted ? submitted.days : DEFAULT_EXPIRY}
         aria-describedby="grant-days-hint"
         onInput={(event) => {
           const custom = event.currentTarget.form?.querySelector<HTMLInputElement>(
@@ -447,9 +451,12 @@ export default function Agents({ loaderData }: Route.ComponentProps) {
   const chosen = new Set(
     submittedGrant ? submittedGrant.picked : askedRepository ? [askedRepository] : [],
   );
-  const typedRepositories =
-    submittedGrant?.repositories ??
-    (askedRepository && !repositories.includes(askedRepository) ? askedRepository : undefined);
+  const unlistedPicks = submittedGrant?.picked.filter((name) => !repositories.includes(name)) ?? [];
+  const typedRepositories = submittedGrant
+    ? [...unlistedPicks, submittedGrant.repositories].filter(Boolean).join("\n")
+    : askedRepository && !repositories.includes(askedRepository)
+      ? askedRepository
+      : undefined;
   return (
     <AccountSettings active="agents">
       <div className="agents-head">

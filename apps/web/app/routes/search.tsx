@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import { data, Form, Link, redirect, useLocation } from "react-router";
 import { LabelChip } from "../components/label-chip.js";
 import { Message } from "../components/message.js";
@@ -145,6 +146,13 @@ function optionsChosen(form: SearchForm): boolean {
 }
 
 function SearchControls({ form, scopeNeeded }: { form: SearchForm; scopeNeeded: boolean }) {
+  const options = useRef<HTMLDetailsElement>(null);
+  const { key: navigation } = useLocation();
+  const wanted = scopeNeeded || optionsChosen(form);
+  const reopenAt = wanted ? navigation : null;
+  useEffect(() => {
+    if (reopenAt !== null && options.current) options.current.open = true;
+  }, [reopenAt]);
   return (
     <Form method="get" action="/search" className="search-form" role="search" aria-label="Search">
       <label htmlFor="search-q">Query</label>
@@ -165,7 +173,7 @@ function SearchControls({ form, scopeNeeded }: { form: SearchForm; scopeNeeded: 
         Words, "quoted phrases" and qualifiers such as is:open, label:bug or author:handle. A scope
         may be written here too: repo:owner/name, org:handle or user:handle.
       </p>
-      <details className="disclosure search-advanced" open={scopeNeeded || optionsChosen(form)}>
+      <details ref={options} className="disclosure search-advanced" open={wanted}>
         <summary>Options</summary>
         <div className="search-options">
           <p>
@@ -315,12 +323,15 @@ function RepositoryList({ hits }: { hits: RepositoryHit[] }) {
 
 export default function Search({ loaderData }: Route.ComponentProps) {
   const { form, outcome } = loaderData;
-  const { key: navigation } = useLocation();
   return (
     <main className="search-page">
       <h1>Search</h1>
-      {/* Keyed by each navigation: its fields and Options always show the search the page answers. */}
-      <SearchControls key={navigation} form={form} scopeNeeded={outcome.state === "scope"} />
+      {/* Keyed by what was asked: its fields always show the search the page answers. */}
+      <SearchControls
+        key={JSON.stringify(form)}
+        form={form}
+        scopeNeeded={outcome.state === "scope"}
+      />
       {outcome.state === "scope" && (
         <Message tone="error">
           Choose where to search: a repository, an organization or a user, with Scope in Options

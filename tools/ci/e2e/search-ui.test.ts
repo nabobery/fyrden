@@ -274,9 +274,10 @@ describe("search in the web UI", () => {
     await see(options()).toHaveAttribute("open", "");
     await options().locator("summary").click();
     await see(options()).not.toHaveAttribute("open");
-    await page.getByRole("button", { name: "Search", exact: true }).click();
-    await see(page.getByRole("alert")).toContainText("Choose where to search");
+    await query().press("Enter");
     await see(options()).toHaveAttribute("open", "");
+    await see(page.getByRole("alert")).toContainText("Choose where to search");
+    await see(query()).toBeFocused();
     await page.getByLabel("Scope", { exact: true }).selectOption("repo");
     await page.getByLabel("Repository (owner/name) or handle").fill(`${handle}/${name}`);
     await page.getByLabel("Results a page").fill("10");

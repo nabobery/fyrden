@@ -1459,7 +1459,7 @@ describe("the web UI without scripts", () => {
       await plain.getByLabel("Agent handle").fill("plain-bot");
       await plain.getByLabel("contents:read").check();
       await plain.getByLabel("Repositories, as owner/name, one on each line").fill("ada/demo");
-      await plain.getByLabel("Custom length, in days").fill("366");
+      await plain.getByLabel("Custom length, in days").fill("1e");
       await plain.getByLabel("7 days").check();
       await plain.getByRole("button", { name: "Create grant" }).click();
       await see(statusOf(plain.getByRole("main"))).toHaveText("Grant created for 1 repository.");

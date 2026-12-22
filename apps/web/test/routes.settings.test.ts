@@ -544,6 +544,51 @@ describe("the grant builder", () => {
     },
   );
 
+  it("keeps picked repositories it can no longer list, beside those typed, after a refusal", () => {
+    const refusedGrant = {
+      error: "A grant lasts 1 to 365 whole days: pick a length or write one.",
+      submittedGrant: {
+        agent: "bot",
+        scopes: ["contents:read"],
+        reach: "selected",
+        picked: ["ada/tides"],
+        repositories: "ada/charts",
+        expiry: "custom",
+        days: "",
+      },
+    };
+    const html = renderPage(
+      Agents,
+      "/settings/agents",
+      {
+        ...PICKER,
+        repositoriesUnlisted: true,
+        agents: [],
+        grants: [],
+        agentPages: { next: null, first: null },
+        grantPages: { next: null, first: null },
+      },
+      refusedGrant,
+    );
+    expect(html).toMatch(
+      /<textarea[^>]*id="grant-repositories"[^>]*>ada\/tides\nada\/charts<\/textarea>/,
+    );
+    expect(html).toMatch(/<input[^>]*id="grant-days"[^>]*value=""/);
+    expect(html).toMatch(/<input[^>]*id="grant-expiry-custom"[^>]*checked=""/);
+  });
+
+  it("refuses a custom length that is not a number", async () => {
+    const { done, calls } = post([
+      ["repository", "ada/tides"],
+      ["expiry", "custom"],
+      ["days", "1e"],
+    ]);
+    expect(await done).toMatchObject({
+      error: "A grant lasts 1 to 365 whole days: pick a length or write one.",
+    });
+    expect(calls).toEqual([]);
+  });
+
   it("takes a preset whatever the custom field holds", async () => {
     expect(
       await sent([
@@ -554,12 +599,21 @@ describe("the grant builder", () => {
     ).toMatchObject({ expires_in_days: 7 });
   });
 
-  it("keeps the page when the viewer's repositories cannot be listed", async () => {
+  it.each([
+    ["refuses", () => json({ status: 503, code: "unavailable" }, 503)],
+    ["answers what is not JSON", () => new Response("upstream down", { status: 503 })],
+    [
+      "cannot be reached",
+      () => {
+        throw new TypeError("network connection lost");
+      },
+    ],
+  ])("keeps the page when listing the viewer's repositories %s", async (_case, listing) => {
     const { loader } = await import("../app/routes/settings.agents.js");
     const { context } = fakeApi((request) => {
       const path = new URL(request.url).pathname;
       if (path === "/auth/session") return json({ user: { id: "usr_1", handle: "ada" } });
-      if (path === "/api/user/repos") return json({ status: 503, code: "unavailable" }, 503);
+      if (path === "/api/user/repos") return listing();
       if (path === "/api/agents") return json({ agents: [], next_cursor: null });
       return json({ grants: [], next_cursor: null });
     });
