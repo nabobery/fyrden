@@ -146,15 +146,42 @@ function optionsChosen(form: SearchForm): boolean {
 }
 
 function SearchControls({ form, scopeNeeded }: { form: SearchForm; scopeNeeded: boolean }) {
+  const controls = useRef<HTMLFormElement>(null);
   const options = useRef<HTMLDetailsElement>(null);
   const { key: navigation } = useLocation();
   const wanted = scopeNeeded || optionsChosen(form);
-  const reopenAt = wanted ? navigation : null;
+  const answered = useRef({ form, wanted });
+  answered.current = { form, wanted };
+  const applied = useRef<string | null>(null);
   useEffect(() => {
-    if (reopenAt !== null && options.current) options.current.open = true;
-  }, [reopenAt]);
+    if (applied.current === navigation) return;
+    applied.current = navigation;
+    const { form: shown, wanted: open } = answered.current;
+    const values: Record<string, string> = {
+      q: shown.q,
+      type: shown.type,
+      scope: shown.scope,
+      scope_value: shown.scopeValue,
+      per_page: shown.perPage,
+      sort: shown.sort,
+      order: shown.order,
+    };
+    for (const [name, value] of Object.entries(values)) {
+      const field = controls.current?.elements.namedItem(name);
+      if (field instanceof HTMLInputElement || field instanceof HTMLSelectElement)
+        field.value = value;
+    }
+    if (open && options.current) options.current.open = true;
+  }, [navigation]);
   return (
-    <Form method="get" action="/search" className="search-form" role="search" aria-label="Search">
+    <Form
+      ref={controls}
+      method="get"
+      action="/search"
+      className="search-form"
+      role="search"
+      aria-label="Search"
+    >
       <label htmlFor="search-q">Query</label>
       <div className="search-query">
         <input

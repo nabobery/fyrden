@@ -577,17 +577,20 @@ describe("the grant builder", () => {
     expect(html).toMatch(/<input[^>]*id="grant-expiry-custom"[^>]*checked=""/);
   });
 
-  it("refuses a custom length that is not a number", async () => {
-    const { done, calls } = post([
-      ["repository", "ada/tides"],
-      ["expiry", "custom"],
-      ["days", "1e"],
-    ]);
-    expect(await done).toMatchObject({
-      error: "A grant lasts 1 to 365 whole days: pick a length or write one.",
-    });
-    expect(calls).toEqual([]);
-  });
+  it.each(["1e", "0x10", "1.0000000000000001", "+7"])(
+    "refuses a custom length of %s, which is not written as whole days",
+    async (days) => {
+      const { done, calls } = post([
+        ["repository", "ada/tides"],
+        ["expiry", "custom"],
+        ["days", days],
+      ]);
+      expect(await done).toMatchObject({
+        error: "A grant lasts 1 to 365 whole days: pick a length or write one.",
+      });
+      expect(calls).toEqual([]);
+    },
+  );
 
   it("takes a preset whatever the custom field holds", async () => {
     expect(

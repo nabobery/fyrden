@@ -111,8 +111,9 @@ const SCOPE_NOTES: Partial<Record<Permission, string>> = {
 function grantDays(form: FormData): { days: number } | { error: string } {
   const preset = String(form.get("expiry") ?? "");
   if ((EXPIRY_PRESETS as readonly string[]).includes(preset)) return { days: Number(preset) };
-  const days = Number(form.get("days") ?? DEFAULT_EXPIRY);
-  return Number.isInteger(days) && days >= 1 && days <= MAX_GRANT_DAYS
+  const typed = String(form.get("days") ?? DEFAULT_EXPIRY).trim();
+  const days = /^[0-9]{1,3}$/.test(typed) ? Number(typed) : Number.NaN;
+  return days >= 1 && days <= MAX_GRANT_DAYS
     ? { days }
     : { error: `A grant lasts 1 to ${MAX_GRANT_DAYS} whole days: pick a length or write one.` };
 }
@@ -619,6 +620,7 @@ export default function Agents({ loaderData }: Route.ComponentProps) {
               Repositories, as owner/name, one on each line
             </label>
             <textarea
+              key={typedRepositories ?? ""}
               id="grant-repositories"
               name="repositories"
               className="short"

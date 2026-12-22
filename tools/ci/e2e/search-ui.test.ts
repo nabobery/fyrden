@@ -278,6 +278,11 @@ describe("search in the web UI", () => {
     await see(options()).toHaveAttribute("open", "");
     await see(page.getByRole("alert")).toContainText("Choose where to search");
     await see(query()).toBeFocused();
+    await query().fill("unsent edit");
+    await headerBox().fill("lantern");
+    await headerBox().press("Enter");
+    await see(query()).toHaveValue("lantern");
+    await see(options()).toHaveAttribute("open", "");
     await page.getByLabel("Scope", { exact: true }).selectOption("repo");
     await page.getByLabel("Repository (owner/name) or handle").fill(`${handle}/${name}`);
     await page.getByLabel("Results a page").fill("10");

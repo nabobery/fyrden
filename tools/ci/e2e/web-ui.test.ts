@@ -1554,6 +1554,27 @@ describe("connecting an agent", () => {
     expect((made?.expires_at ?? 0) - (made?.created_at ?? 0)).toBe(7 * 86_400_000);
   });
 
+  it("keeps a picked repository the page can no longer list, after a refusal", async () => {
+    await stack?.rest("POST", "/user/repos", { name: "gone-soon" });
+    await visit(page, `${origin}/settings/agents`);
+    await page.getByLabel("Agent handle").fill("picker-bot");
+    await page.getByLabel("contents:read").check();
+    await page.getByRole("list", { name: "Your repositories" }).getByLabel("ada/gone-soon").check();
+    const typed = page.getByLabel("Repositories, as owner/name, one on each line");
+    await typed.fill("ada/demo");
+    await page.getByLabel("Custom", { exact: true }).check();
+    await page.getByLabel("Custom length, in days").fill("0");
+    await stack?.rest("DELETE", "/repos/ada/gone-soon");
+    await page.getByRole("button", { name: "Create grant" }).click();
+    await see(page.getByRole("main").getByRole("alert")).toHaveText(
+      "A grant lasts 1 to 365 whole days: pick a length or write one.",
+    );
+    await see(
+      page.getByRole("list", { name: "Your repositories" }).getByLabel("ada/gone-soon"),
+    ).toHaveCount(0);
+    await see(typed).toHaveValue("ada/gone-soon\nada/demo");
+  });
+
   it("passes axe under forced colours on the pages this changes", async () => {
     try {
       for (const path of ["/", "/settings/agents", "/settings/agents/connect", "/search"]) {
