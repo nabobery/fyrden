@@ -381,12 +381,6 @@ a.ruled-row-title:is(:hover, :focus-visible) {
 .table-scroll:focus-visible {
   outline-offset: 0;
 }
-.repository-ids {
-  margin: 0.25rem 0 0;
-  padding: 0;
-  list-style: none;
-  overflow-wrap: anywhere;
-}
 ul.label-list {
   list-style: none;
   padding: 0;

@@ -3,7 +3,13 @@ import { PERMISSIONS, type Permission } from "@fyrden/domain";
 import { useEffect, useState } from "react";
 import { Form, Link, redirect, useActionData } from "react-router";
 import { CONNECT_AGENT_PATH } from "../components/connect-agent-sheet.js";
-import { AgentIcon, AlertTriangleIcon, ChevronRightIcon } from "../components/icons.js";
+import {
+  DelegationChain,
+  GrantRepositories,
+  type ListedGrant,
+  reachOf,
+} from "../components/grant-summary.js";
+import { AgentIcon, AlertTriangleIcon } from "../components/icons.js";
 import { Identity } from "../components/identity.js";
 import { Message } from "../components/message.js";
 import { Pager } from "../components/pager.js";
@@ -33,17 +39,6 @@ interface Agent {
   handle: string;
   owner: string;
   disabled: boolean;
-}
-interface Grant {
-  id: string;
-  grantor: string;
-  agent: string;
-  parent_id: string | null;
-  scopes: string[];
-  expires_at: number;
-  revoked_at: number | null;
-  depth: number;
-  repositories: string[] | null;
 }
 
 const REPOSITORY_NAME = /^[^/\s]+\/[^/\s]+$/;
@@ -154,11 +149,6 @@ function typedGrant(form: FormData) {
   };
 }
 
-function reachOf(repositories: readonly string[] | null): string {
-  if (repositories === null) return "every repository you can reach";
-  return repositories.length === 1 ? "1 repository" : `${repositories.length} repositories`;
-}
-
 export async function loader({ request, context }: Route.LoaderArgs) {
   const viewer = await signedInUser(context, request);
   if (!viewer) throw redirect(signInUrl(request));
@@ -166,7 +156,7 @@ export async function loader({ request, context }: Route.LoaderArgs) {
   type Page<K extends string, T> = Record<K, T[]> & { next_cursor: string | null };
   const [agentPage, grantPage, repoAnswer] = await Promise.all([
     apiGet<Page<"agents", Agent>>(context, request, `/agents?${pageQuery(url, "agents")}`),
-    apiGet<Page<"grants", Grant>>(context, request, `/grants?${pageQuery(url, "grants")}`),
+    apiGet<Page<"grants", ListedGrant>>(context, request, `/grants?${pageQuery(url, "grants")}`),
     apiCall<ReposPage>(
       context,
       request,
@@ -259,29 +249,6 @@ export async function action({ request, context }: Route.ActionArgs) {
 }
 
 type SubmittedGrant = ReturnType<typeof typedGrant>;
-
-function DelegationChain({ grant, grants }: { grant: Grant; grants: readonly Grant[] }) {
-  const parent =
-    grant.parent_id === null ? undefined : grants.find((g) => g.id === grant.parent_id);
-  return (
-    <span className="grant-chain">
-      <span className="visually-hidden">Acts for </span>
-      <Identity kind="human" handle={grant.grantor} />
-      <ChevronRightIcon className="grant-chain-arrow" />
-      {grant.parent_id !== null && (
-        <>
-          {parent ? (
-            <Identity kind="agent" handle={parent.agent} />
-          ) : (
-            <span className="muted">another agent</span>
-          )}
-          <ChevronRightIcon className="grant-chain-arrow" />
-        </>
-      )}
-      <Identity kind="agent" handle={grant.agent} />
-    </span>
-  );
-}
 
 function ScopeCards({ submitted }: { submitted: SubmittedGrant | undefined }) {
   return (
@@ -557,25 +524,7 @@ export default function Agents({ loaderData }: Route.ComponentProps) {
                     <span className="visually-hidden">Scopes: </span>
                     <code>{g.scopes.join(", ")}</code>
                   </span>
-                  {g.repositories === null ? (
-                    <span>{reachOf(null)}</span>
-                  ) : (
-                    <details className="grant-reach">
-                      <summary>{reachOf(g.repositories)}</summary>
-                      <ul
-                        // biome-ignore lint/a11y/noRedundantRoles: Safari drops a markerless list's semantics (verified: https://developer.mozilla.org/en-US/docs/Web/CSS/list-style#accessibility).
-                        role="list"
-                        className="repository-ids"
-                        aria-label="Repository ids"
-                      >
-                        {g.repositories.map((id) => (
-                          <li key={id}>
-                            <code>{id}</code>
-                          </li>
-                        ))}
-                      </ul>
-                    </details>
-                  )}
+                  <GrantRepositories grant={g} />
                   {g.revoked_at ? (
                     <StatusBadge tone="inactive">Revoked</StatusBadge>
                   ) : (
