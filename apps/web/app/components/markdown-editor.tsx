@@ -111,8 +111,7 @@ export function MarkdownEditor({
       </div>
       <div
         id={`${own}-write`}
-        role={hydrated ? "tabpanel" : undefined}
-        aria-labelledby={hydrated ? `${own}-write-tab` : undefined}
+        {...(hydrated && { role: "tabpanel", "aria-labelledby": `${own}-write-tab` })}
         hidden={tab !== "write"}
       >
         <textarea

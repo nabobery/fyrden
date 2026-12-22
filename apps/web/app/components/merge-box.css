@@ -46,10 +46,6 @@
   .readiness-detail > p {
     margin: var(--space-1) 0;
   }
-  .readiness-detail .required-checks li,
-  .failing-jobs li {
-    color: var(--fg);
-  }
   .failing-jobs {
     margin: var(--space-1) 0;
     padding: 0;
@@ -57,7 +53,11 @@
   }
   .failing-jobs li {
     margin: var(--space-1) 0;
+    color: var(--fg);
     overflow-wrap: anywhere;
+  }
+  .readiness-detail .required-checks li {
+    color: var(--fg);
   }
   .merge-box .inline-form {
     display: inline;

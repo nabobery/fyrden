@@ -315,12 +315,16 @@ describe("the conversation's merge readiness card", () => {
     const { html } = await load({
       "GET /api/repos/ada/demo/pulls/7/status": () => json(readiness()),
     });
-    expect(html()).toMatch(/<div role="log" aria-label="Merge status" aria-live="polite"[^>]*><\/div>/);
+    expect(html()).toMatch(
+      /<div role="log" aria-label="Merge status" aria-live="polite"[^>]*><\/div>/,
+    );
     const merged = await load(
       {},
       { state: "closed", merged: true, merge_commit_sha: "c".repeat(40) },
     );
-    expect(merged.html()).toMatch(/<div role="log" aria-label="Merge status" aria-live="polite"[^>]*><\/div>/);
+    expect(merged.html()).toMatch(
+      /<div role="log" aria-label="Merge status" aria-live="polite"[^>]*><\/div>/,
+    );
   });
 
   it("offers the review from the card, the author's only as a comment", async () => {
