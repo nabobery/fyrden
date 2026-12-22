@@ -31,6 +31,8 @@ const UNKNOWN = { login: null, type: "unknown" } as const;
 
 export type ActorLookup = ReadonlyMap<string, Omit<ActorSummary, "id">>;
 
+export const actorHooks: { beforeLookup?: () => Promise<void> } = {};
+
 /**
  * The handles and types of `ids`, in one directory query however many there
  * are. A principal deleted, being deleted, not found, or neither a user nor
@@ -39,6 +41,7 @@ export type ActorLookup = ReadonlyMap<string, Omit<ActorSummary, "id">>;
 export async function actorsOf(ctx: OpContext, ids: Iterable<string>): Promise<ActorLookup> {
   const wanted = [...new Set(ids)];
   if (wanted.length === 0) return new Map();
+  await actorHooks.beforeLookup?.();
   ctx.metrics.count("d1.query", { db: "directory", op: "actors" });
   const { results } = await ctx.env.DIRECTORY.withSession("first-primary")
     .prepare(
@@ -126,4 +129,18 @@ export async function withActors<T>(ctx: OpContext, value: Unresolved<T>): Promi
   const ids = new Set<string>();
   collect(value, ids);
   return apply(value, await actorsOf(ctx, ids)) as T;
+}
+
+/** Only for the answer to a change already committed: an unreadable directory shows each actor `unknown`. */
+export async function withActorsAfterWrite<T>(ctx: OpContext, value: Unresolved<T>): Promise<T> {
+  const ids = new Set<string>();
+  collect(value, ids);
+  let lookup: ActorLookup;
+  try {
+    lookup = await actorsOf(ctx, ids);
+  } catch (error) {
+    ctx.log.warn("actors not read for a committed change", { error });
+    lookup = new Map();
+  }
+  return apply(value, lookup) as T;
 }

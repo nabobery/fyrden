@@ -26,7 +26,7 @@ import { decodeCursor, encodeCursor } from "../ops/cursor.js";
 import { type OpContext, OperationError } from "../ops/execute.js";
 import { pageOf } from "../ops/pages.js";
 import { resolveOne } from "../signing/verification.js";
-import { actorGrowth, type Unresolved, withActors } from "./actors.js";
+import { actorGrowth, type Unresolved, withActors, withActorsAfterWrite } from "./actors.js";
 import type { RepoEntry } from "./directory.js";
 import { commitIdentityOf, noReplyPeople } from "./file-writes.js";
 import { actorOf, failure } from "./pulls.js";
@@ -173,7 +173,7 @@ export async function createReviewCommentOperation(
       ...(input.in_reply_to !== undefined && { comment: input.in_reply_to }),
       number: input.pull_number,
     });
-  return withActors<Output<typeof createReviewComment>>(
+  return withActorsAfterWrite<Output<typeof createReviewComment>>(
     ctx,
     commentOutput(result.comment, result.comparison),
   );
@@ -190,7 +190,7 @@ export async function updateReviewCommentOperation(
     actorOf(ctx),
   );
   if (!result.ok) throw refusal(entry, result, { comment: input.comment_id });
-  return withActors<Output<typeof updateReviewComment>>(
+  return withActorsAfterWrite<Output<typeof updateReviewComment>>(
     ctx,
     commentOutput(result.comment, result.comparison),
   );
@@ -244,7 +244,7 @@ async function resolution(
     actorOf(ctx),
   );
   if (!result.ok) throw refusal(entry, result, { number: input.pull_number });
-  return withActors<Output<typeof resolveReviewThread>>(
+  return withActorsAfterWrite<Output<typeof resolveReviewThread>>(
     ctx,
     threadOutput(result.thread, result.comparison),
   );

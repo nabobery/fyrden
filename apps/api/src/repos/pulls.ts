@@ -25,7 +25,7 @@ import { decodeBytesCursor, decodeCursor, encodeBytesCursor, encodeCursor } from
 import { hasPermission, type OpContext, OperationError } from "../ops/execute.js";
 import { pageOf } from "../ops/pages.js";
 import { resolveVerification } from "../signing/verification.js";
-import { actorGrowth, withActors } from "./actors.js";
+import { actorGrowth, withActors, withActorsAfterWrite } from "./actors.js";
 import { authorize, findReposById, networkReposOf, type RepoEntry } from "./directory.js";
 import { commitIdentityFor, commitIdentityOf } from "./file-writes.js";
 import { pullOutput } from "./shapes.js";
@@ -341,7 +341,7 @@ export async function createPullOperation(
     );
   }
   if (!result.ok) throw failure(entry, result.code, "number" in result ? result.number : undefined);
-  return withActors<Output<typeof createPull>>(
+  return withActorsAfterWrite<Output<typeof createPull>>(
     ctx,
     pullOutput(result.record, readable(ctx, entry)),
   );
@@ -420,7 +420,7 @@ export async function updatePullOperation(
   if (!result.ok && result.code === "stale") throw staleError(refusedVersion(result));
   if (!result.ok)
     throw failure(entry, result.code, "number" in result ? result.number : input.pull_number);
-  return withActors<Output<typeof updatePull>>(
+  return withActorsAfterWrite<Output<typeof updatePull>>(
     ctx,
     pullOutput(result.record, readable(ctx, entry)),
   );

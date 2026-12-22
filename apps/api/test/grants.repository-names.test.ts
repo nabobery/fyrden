@@ -1,6 +1,3 @@
-// `grants.list` names a grant's repositories only while the caller can still
-// read them: a deleted repository, or one whose access was taken away, is
-// listed by id alone, and so is one whose ownership a transfer moved across the check.
 import { env } from "cloudflare:workers";
 import { uniqueId } from "@fyrden/testing";
 import { afterEach, describe, expect, it } from "vitest";

@@ -327,7 +327,6 @@ async function ownerOf(ctx: OpContext, principalId: string): Promise<string | nu
   return row?.owner_id ?? null;
 }
 
-/** Repository authorizations one `grants.list` page makes at most (each can be an object call). */
 export const MAX_GRANT_NAME_CHECKS = 100;
 
 /** The `grants.list` operation: newest first. */

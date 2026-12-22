@@ -1,6 +1,3 @@
-// A repository's recent audit log: what the repository object recorded,
-// newest first, to its administrators only, with an allowlist of details and
-// an honest bound where the archiver pruned older rows.
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { uniqueId } from "@fyrden/testing";

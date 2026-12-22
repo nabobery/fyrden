@@ -2,14 +2,13 @@ import { z } from "zod";
 
 export const ACTOR_TYPES = ["user", "agent", "unknown"] as const;
 
-/** A user or agent an answer names, with its handle as of the answer. */
 export const ActorSummary = z.object({
   id: z.string(),
   login: z
     .string()
     .nullable()
     .describe(
-      "Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found.",
+      "Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made.",
     ),
   type: z.enum(ACTOR_TYPES),
 });

@@ -11,7 +11,7 @@ import { MAX_PAGE_BYTES } from "@fyrden/api-contract";
 import { decodeCursor, encodeCursor } from "../ops/cursor.js";
 import { type OpContext, OperationError } from "../ops/execute.js";
 import { pageOf } from "../ops/pages.js";
-import { actorGrowth, withActors } from "./actors.js";
+import { actorGrowth, withActors, withActorsAfterWrite } from "./actors.js";
 import type { RepoEntry } from "./directory.js";
 import { actorOf, failure, refusedVersion, staleError } from "./pulls.js";
 import { commentOutput } from "./shapes.js";
@@ -79,7 +79,7 @@ export async function createCommentOperation(
     kinds,
   );
   if (!result.ok) throw commentFailure(entry, result.code, 0, input.issue_number);
-  return withActors<Output<typeof createComment>>(ctx, commentOutput(result.comment));
+  return withActorsAfterWrite<Output<typeof createComment>>(ctx, commentOutput(result.comment));
 }
 
 export async function updateCommentOperation(
@@ -105,7 +105,7 @@ export async function updateCommentOperation(
         );
   if (!result.ok && result.code === "stale") throw staleError(refusedVersion(result));
   if (!result.ok) throw commentFailure(entry, result.code, input.comment_id);
-  return withActors<Output<typeof updateComment>>(ctx, commentOutput(result.comment));
+  return withActorsAfterWrite<Output<typeof updateComment>>(ctx, commentOutput(result.comment));
 }
 
 export async function deleteCommentOperation(

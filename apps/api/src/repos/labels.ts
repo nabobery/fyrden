@@ -22,7 +22,7 @@ import { orgFor } from "../accounts/account.js";
 import type { MetaInput } from "../do/repo/subject-meta.js";
 import { decodeCursor, encodeCursor } from "../ops/cursor.js";
 import { type OpContext, OperationError } from "../ops/execute.js";
-import { withActors } from "./actors.js";
+import { withActorsAfterWrite } from "./actors.js";
 import type { RepoEntry } from "./directory.js";
 import { actorOf, failure, refusedVersion, staleError } from "./pulls.js";
 import { labelOutput, subjectOutput } from "./shapes.js";
@@ -291,7 +291,7 @@ export async function addAssigneesOperation(
   const { subject, entry } = await changeSubject(ctx, input, async () => ({
     assignees: { add: await assigneesByLogin(ctx, input.assignees) },
   }));
-  return withActors<Output<typeof addAssignees>>(
+  return withActorsAfterWrite<Output<typeof addAssignees>>(
     ctx,
     subjectOutput(subject, tokenKinds(ctx, entry, "read")),
   );
@@ -311,7 +311,7 @@ export async function removeAssigneesOperation(
       ],
     },
   }));
-  return withActors<Output<typeof removeAssignees>>(
+  return withActorsAfterWrite<Output<typeof removeAssignees>>(
     ctx,
     subjectOutput(subject, tokenKinds(ctx, entry, "read")),
   );

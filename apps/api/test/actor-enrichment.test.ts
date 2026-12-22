@@ -1,10 +1,8 @@
-// Actors in issue, pull request, comment and review answers carry their
-// handle and type, read in one directory query per answer.
 import { env } from "cloudflare:workers";
 import { uniqueId } from "@fyrden/testing";
-import { beforeEach, describe, expect, inject, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, inject, it } from "vitest";
 import type { OpContext } from "../src/ops/execute.js";
-import { actorGrowth, actorsOf, withActors } from "../src/repos/actors.js";
+import { actorGrowth, actorHooks, actorsOf, withActors } from "../src/repos/actors.js";
 import { agentFor } from "./helpers/agents.js";
 import { api, json, user, type Who } from "./helpers/api.js";
 import { scopedToken } from "./helpers/principals.js";
@@ -29,6 +27,10 @@ let repo: { id: string; name: string };
 let path: string;
 
 const me = (who: Who): Actor => ({ id: who.principalId, login: who.handle, type: "user" });
+
+afterEach(() => {
+  delete actorHooks.beforeLookup;
+});
 
 beforeEach(async () => {
   owner = await user();
@@ -293,5 +295,55 @@ describe("pull requests and reviews", () => {
     expect(v3.body.user.login).toBe(owner.handle);
     const v3Issue = await json<Shown>(api("GET", `/v3${path}/issues/1`, owner.token));
     expect(v3Issue.body.user.login).toBe(owner.handle);
+  });
+});
+
+describe("an unreadable directory", () => {
+  const unreadable = () => {
+    actorHooks.beforeLookup = async () => {
+      throw new Error("directory unavailable");
+    };
+  };
+  const unknown = (id: string): Actor => ({ id, login: null, type: "unknown" });
+
+  it("still answers a committed change, its actors unknown", async () => {
+    const agent = await agentFor(owner, ["issues:write"]);
+    const opened = await json<{ number: number }>(
+      api("POST", `${path}/issues`, owner.token, { title: "Bug" }),
+    );
+    expect(opened.status).toBe(201);
+
+    unreadable();
+    const commented = await json<Shown & { id: number; body: string }>(
+      api("POST", `${path}/issues/${opened.body.number}/comments`, agent.delegated, {
+        body: "Looked.",
+      }),
+    );
+    expect(commented.status).toBe(201);
+    expect(commented.body).toMatchObject({
+      body: "Looked.",
+      user: unknown(owner.principalId),
+      performed_via_agents: [agent.id],
+      performed_via_agent_actors: [unknown(agent.id)],
+    });
+    delete actorHooks.beforeLookup;
+
+    const listed = await json<{ comments: (Shown & { id: number })[] }>(
+      api("GET", `${path}/issues/${opened.body.number}/comments`, owner.token),
+    );
+    expect(listed.body.comments.map((c) => [c.id, c.user])).toEqual([
+      [commented.body.id, me(owner)],
+    ]);
+  });
+
+  it("fails a read", async () => {
+    const opened = await json<{ number: number }>(
+      api("POST", `${path}/issues`, owner.token, { title: "Bug" }),
+    );
+    expect(opened.status).toBe(201);
+    unreadable();
+    expect((await api("GET", `${path}/issues/${opened.body.number}`, owner.token)).status).toBe(
+      500,
+    );
   });
 });

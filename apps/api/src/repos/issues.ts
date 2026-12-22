@@ -16,7 +16,7 @@ import { repoFor } from "../git/chunked/operations.js";
 import { decodeBytesCursor, encodeBytesCursor, invalidCursor } from "../ops/cursor.js";
 import { type OpContext, OperationError } from "../ops/execute.js";
 import { pageOf } from "../ops/pages.js";
-import { actorGrowth, withActors } from "./actors.js";
+import { actorGrowth, withActors, withActorsAfterWrite } from "./actors.js";
 import { authorize, findReposById, type RepoEntry } from "./directory.js";
 import { actorOf, failure, refusedVersion, staleError } from "./pulls.js";
 import { principalsByLogin } from "./reviews.js";
@@ -287,7 +287,7 @@ export async function createIssueOperation(
     await sortingInput(ctx, input),
   );
   if (!result.ok) throw issueFailure(entry, result.code, 0);
-  return withActors<Output<typeof createIssue>>(
+  return withActorsAfterWrite<Output<typeof createIssue>>(
     ctx,
     subjectOutput(result.subject, tokenKinds(ctx, entry, "read")),
   );
@@ -331,7 +331,10 @@ export async function updateIssueOperation(
         );
   if (!result.ok && result.code === "stale") throw staleError(refusedVersion(result));
   if (!result.ok) throw issueFailure(entry, result.code, input.issue_number);
-  return withActors<Output<typeof updateIssue>>(ctx, subjectOutput(result.subject, readable));
+  return withActorsAfterWrite<Output<typeof updateIssue>>(
+    ctx,
+    subjectOutput(result.subject, readable),
+  );
 }
 
 async function setLock(

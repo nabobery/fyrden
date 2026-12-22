@@ -17,7 +17,7 @@ import { repoFor } from "../git/chunked/operations.js";
 import { decodeCursor, encodeCursor } from "../ops/cursor.js";
 import { hasPermission, type OpContext, OperationError } from "../ops/execute.js";
 import { pageOf } from "../ops/pages.js";
-import { actorGrowth, withActors } from "./actors.js";
+import { actorGrowth, withActors, withActorsAfterWrite } from "./actors.js";
 import type { RepoEntry } from "./directory.js";
 import { authorize } from "./directory.js";
 import { actorOf, failure, readable, teamOwnerChanged } from "./pulls.js";
@@ -131,7 +131,7 @@ export async function createReviewOperation(
     actorOf(ctx),
   );
   if (!result.ok) throw failure(entry, result.code, input.pull_number);
-  return withActors<Output<typeof createReview>>(ctx, reviewOutput(result.review));
+  return withActorsAfterWrite<Output<typeof createReview>>(ctx, reviewOutput(result.review));
 }
 
 export async function dismissReviewOperation(
@@ -146,7 +146,7 @@ export async function dismissReviewOperation(
     actorOf(ctx),
   );
   if (!result.ok) throw failure(entry, result.code, input.pull_number);
-  return withActors<Output<typeof dismissReview>>(ctx, reviewOutput(result.review));
+  return withActorsAfterWrite<Output<typeof dismissReview>>(ctx, reviewOutput(result.review));
 }
 
 export async function listRequestedReviewersOperation(
@@ -206,7 +206,7 @@ async function requestReviewersOf(
           teams,
         );
   if (!result.ok) throw failure(entry, result.code, input.pull_number);
-  return withActors<Output<typeof requestReviewers>>(
+  return withActorsAfterWrite<Output<typeof requestReviewers>>(
     ctx,
     pullOutput(result.pull, readable(ctx, entry)),
   );
@@ -238,7 +238,7 @@ export async function removeRequestedReviewersOperation(
         input.team_reviewers ?? [],
       );
   if (!result.ok) throw failure(entry, result.code, input.pull_number);
-  return withActors<Output<typeof removeRequestedReviewers>>(
+  return withActorsAfterWrite<Output<typeof removeRequestedReviewers>>(
     ctx,
     pullOutput(result.pull, readable(ctx, entry)),
   );
