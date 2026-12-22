@@ -754,6 +754,34 @@ describe("the ref switcher", () => {
     expect(pinnedHtml).not.toContain('aria-current="page" href="/ada/demo/blob/');
   });
 
+  it("offers writes only on a branch, by its short name", async () => {
+    const sha = "c".repeat(40);
+    const edits = (html: string) => hrefs(html).filter((href) => href.includes("/edit/"));
+    const at = async (path: string, branches: string[], tags: string[]) => {
+      const { value } = (await run(blob, path, refs(branches, tags))) as { value: unknown };
+      return edits(renderPage(Blob, path, value));
+    };
+    expect(await at("/ada/demo/blob/main/docs/a.ts", ["main"], ["v1.0"])).toEqual([
+      "/ada/demo/edit/main/docs/a.ts",
+    ]);
+    expect(await at("/ada/demo/blob/v1.0/docs/a.ts", ["main"], ["v1.0"])).toEqual([]);
+    expect(await at("/ada/demo/blob/refs%2Ftags%2Fv1.0/docs/a.ts", ["main"], ["v1.0"])).toEqual([]);
+    expect(await at(`/ada/demo/blob/${sha}/docs/a.ts`, ["main"], [])).toEqual([]);
+    expect(await at(`/ada/demo/blob/refs%2Fheads%2F${sha}/docs/a.ts`, [sha], [])).toEqual([
+      `/ada/demo/edit/${sha}/docs/a.ts`,
+    ]);
+    const folder = async (path: string) => {
+      const { value } = (await run(tree, path, (r) =>
+        new URL(r.url).pathname.startsWith("/api/repos/ada/demo/contents")
+          ? json({ type: "dir", entries: [], next_cursor: null })
+          : refs(["main"], ["v1.0"])(r),
+      )) as { value: unknown };
+      return edits(renderPage(Tree, path, value));
+    };
+    expect(await folder("/ada/demo/tree/main/docs")).toEqual(["/ada/demo/edit/main/docs?new=1"]);
+    expect(await folder("/ada/demo/tree/refs%2Ftags%2Fv1.0/docs")).toEqual([]);
+  });
+
   it("opens a file that a folder became at the ref chosen", async () => {
     const path = "/ada/demo/tree/v1.0/docs";
     const answer = await run(tree, path, (r) =>
@@ -852,8 +880,11 @@ describe("the repository's home", () => {
     const { value, calls, html } = await home(stars);
     expect(value.starred).toBe(starred);
     expect(calls).toContain("/api/user/starred?per_page=30");
-    expect(html).toContain(starred ? ">Unstar<" : ">Star<");
-    expect(html).toContain('name="intent" value="' + (starred ? "unstar" : "star") + '"');
+    const offered = [...html.matchAll(/name="intent" value="(un)?star"/g)].map((m) => m[0]);
+    expect(offered).toEqual([
+      ...(starred !== false ? ['name="intent" value="unstar"'] : []),
+      ...(starred !== true ? ['name="intent" value="star"'] : []),
+    ]);
   });
 
   it("offers a reader Fork and Use template, names its stars and its badges", async () => {

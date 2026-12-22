@@ -55,9 +55,11 @@ export function Markdown({ source, at }: { source: string; at?: MarkdownPlace | 
   useEffect(() => {
     if (html === null) return;
     const tables = [...(ref.current?.querySelectorAll<HTMLElement>(".table-scroll") ?? [])];
-    const blocks = [...(ref.current?.querySelectorAll<HTMLElement>("pre") ?? [])].filter(
-      (pre) => drawn || !pre.querySelector(":scope > code.language-mermaid"),
-    );
+    const blocks: HTMLElement[] = [];
+    for (const pre of ref.current?.querySelectorAll<HTMLElement>("pre") ?? []) {
+      if (drawn || !pre.querySelector(":scope > code.language-mermaid")) blocks.push(pre);
+      else pre.tabIndex = -1;
+    }
     if (tables.length === 0 && blocks.length === 0) return;
     const mark = (blurred?: HTMLElement) => {
       markScrolling(tables, "Table", blurred);

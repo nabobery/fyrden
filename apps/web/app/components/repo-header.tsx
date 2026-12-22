@@ -132,10 +132,31 @@ function ActionMenu({
   );
 }
 
+function StarForm({
+  viewer,
+  intent,
+  count,
+}: {
+  viewer: string;
+  intent: "star" | "unstar";
+  count: ReactNode;
+}) {
+  return (
+    <Form method="post" className="repo-star">
+      <input type="hidden" name="intent" value={intent} />
+      <input type="hidden" name="viewer" value={viewer} />
+      <button type="submit" className="repo-action">
+        <StarIcon {...(intent === "unstar" && { className: "repo-starred" })} />
+        {intent === "unstar" ? "Unstar" : "Star"}
+        {count}
+      </button>
+    </Form>
+  );
+}
+
 /**
  * Star (or Unstar), Fork and, for a template, Use template. Signed out, links to sign in.
- * `starred` null is not known: Star is offered, and starring a starred repository changes
- * nothing.
+ * `starred` null is not known: both Star and Unstar are offered.
  */
 export function RepoActions({
   repo,
@@ -172,15 +193,10 @@ export function RepoActions({
   const ownName = viewer.handle.toLowerCase() === repo.owner.toLowerCase();
   return (
     <>
-      <Form method="post" className="repo-star">
-        <input type="hidden" name="intent" value={starred ? "unstar" : "star"} />
-        <input type="hidden" name="viewer" value={viewer.id} />
-        <button type="submit" className="repo-action">
-          <StarIcon {...(starred && { className: "repo-starred" })} />
-          {starred ? "Unstar" : "Star"}
-          {stars}
-        </button>
-      </Form>
+      {starred !== false && (
+        <StarForm viewer={viewer.id} intent="unstar" count={starred ? stars : null} />
+      )}
+      {starred !== true && <StarForm viewer={viewer.id} intent="star" count={stars} />}
       <ActionMenu icon={<ForkIcon />} label="Fork">
         <NameForm
           viewer={viewer.id}

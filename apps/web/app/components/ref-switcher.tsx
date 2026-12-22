@@ -26,13 +26,15 @@ function placeOf(current: string, choices: RefChoices | null): { kind: Kind; nam
   return { kind: "Branch", name: current };
 }
 
-/**
- * The ref a link names, so it opens what it lists: the API reads a commit id before a branch
- * and a branch before a tag, so a tag, and a branch named like a commit id, go by their full
- * names.
- */
+/** The API reads a commit id before a branch, and a branch before a tag. */
 const branchRef = (name: string) => (FULL_SHA.test(name) ? `${HEADS}${name}` : name);
 const tagRef = (name: string) => `${TAGS}${name}`;
+
+/** The branch a write to `current` goes to, or null for a tag or a commit. */
+export function branchOf(current: string, choices: RefChoices | null): string | null {
+  const place = placeOf(current, choices);
+  return place.kind === "Branch" ? place.name : null;
+}
 
 function RefList({
   label,

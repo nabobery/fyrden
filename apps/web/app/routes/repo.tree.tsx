@@ -2,7 +2,7 @@ import { data, Link, redirect } from "react-router";
 import { CodePath } from "../components/code-path.js";
 import { FileFinder } from "../components/file-finder.js";
 import { Listing } from "../components/listing.js";
-import { RefSwitcher } from "../components/ref-switcher.js";
+import { branchOf, RefSwitcher } from "../components/ref-switcher.js";
 import { RepoHeader } from "../components/repo-header.js";
 import { apiCall, bodyOf, type Problem } from "../lib/api.server.js";
 import { readRefChoices } from "../lib/refs.server.js";
@@ -56,6 +56,7 @@ export default function Tree({ loaderData }: Route.ComponentProps) {
   const treeAt = (name: string) =>
     `/${owner}/${repo}/tree/${encodeURIComponent(name)}${path ? `/${encodePath(path)}` : ""}`;
   const here = treeAt(ref);
+  const branch = branchOf(ref, refs);
   return (
     <main>
       <RepoHeader repo={heading} active="code" />
@@ -66,12 +67,14 @@ export default function Tree({ loaderData }: Route.ComponentProps) {
         </div>
         <div className="code-toolbar-actions">
           <FileFinder owner={owner} repo={repo} gitRef={ref} />
-          <Link
-            className="button"
-            to={`/${owner}/${repo}/edit/${encodeURIComponent(ref)}/${encodePath(path)}?new=1`}
-          >
-            Add a file here
-          </Link>
+          {branch !== null && (
+            <Link
+              className="button"
+              to={`/${owner}/${repo}/edit/${encodeURIComponent(branch)}/${encodePath(path)}?new=1`}
+            >
+              Add a file here
+            </Link>
+          )}
         </div>
       </div>
       {entries === null ? (

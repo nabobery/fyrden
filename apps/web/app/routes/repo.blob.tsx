@@ -6,7 +6,7 @@ import { FileFinder } from "../components/file-finder.js";
 import { FilePreview } from "../components/file-preview.js";
 import { GoToLine, NumberedFile } from "../components/file-view.js";
 import { Markdown } from "../components/markdown.js";
-import { RefSwitcher } from "../components/ref-switcher.js";
+import { branchOf, RefSwitcher } from "../components/ref-switcher.js";
 import { RepoHeader } from "../components/repo-header.js";
 import { apiCall, bodyOf, type Problem } from "../lib/api.server.js";
 import { countOf } from "../lib/counts.js";
@@ -207,6 +207,7 @@ export default function Blob({ loaderData }: Route.ComponentProps) {
   } = loaderData;
   const base = `/${owner}/${repo}`;
   const at = `${encodeURIComponent(ref)}/${encodePath(path)}`;
+  const branch = branchOf(ref, refs);
   const raw = rawBytesUrl(owner, repo, ref, path);
   const message = MESSAGES[file.state];
   const facts = [
@@ -240,6 +241,7 @@ export default function Blob({ loaderData }: Route.ComponentProps) {
           {file.state === "text" && <GoToLine file={file} at={`${base}/blob/${at}`} />}
           {file.state === "text" && (
             <CopyButton
+              key={`${owner}/${repo}/${ref}/${file.commit}/${path}`}
               what="file"
               write={copyRaw(rawBytesUrl(owner, repo, file.commit ?? ref, path))}
             />
@@ -249,11 +251,15 @@ export default function Blob({ loaderData }: Route.ComponentProps) {
               Raw
             </a>
           )}
-          {(file.state === "text" || file.state === "markdown" || file.state === "empty") && (
-            <Link className="button" to={`${base}/edit/${at}`}>
-              Edit
-            </Link>
-          )}
+          {branch !== null &&
+            (file.state === "text" || file.state === "markdown" || file.state === "empty") && (
+              <Link
+                className="button"
+                to={`${base}/edit/${encodeURIComponent(branch)}/${encodePath(path)}`}
+              >
+                Edit
+              </Link>
+            )}
           {file.state === "markdown" && (
             <a className="button" href={`${base}/blob/${at}?plain=1`}>
               Source

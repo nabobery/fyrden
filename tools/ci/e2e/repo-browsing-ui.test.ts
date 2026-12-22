@@ -323,9 +323,22 @@ describe("a Markdown file's diagram", () => {
         );
         const source = page.locator(".markdown pre:has(> code.language-mermaid)");
         await see(source).toBeVisible();
-        await see(source).not.toHaveAttribute("tabindex");
+        await page.getByRole("region", { name: "Code block 1" }).focus();
+        await page.keyboard.press("Tab");
+        await see(source).not.toBeFocused();
+        const focused = () =>
+          page.evaluate(() => {
+            const { activeElement: at } = (
+              globalThis as unknown as {
+                document: { activeElement: { tagName: string; className: string } };
+              }
+            ).document;
+            return `${at.tagName}.${at.className}`;
+          });
+        const before = await focused();
         release();
         await see(page.locator("figure.mermaid img")).toBeVisible({ timeout: 30_000 });
+        expect(await focused()).toBe(before);
       },
     );
   });
@@ -361,6 +374,20 @@ describe("a file page", () => {
     await bar.getByLabel("Go to line").fill("30");
     await bar.getByRole("button", { name: "Go" }).click();
     await see(page).toHaveURL(`${R()}/blob/main/lines.ts?line=30#L30`);
+  });
+
+  it("starts the copy status afresh at another ref", async () => {
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"], {
+      origin: stack.origin,
+    });
+    await visit(page, `${R()}/blob/main/a.txt`);
+    await page.locator(".file-bar").getByRole("button", { name: "Copy file" }).click();
+    await see(page.locator(".file-bar [role=status]")).toHaveText("Copied.");
+    await page.locator(".ref-switcher summary").click();
+    const branches = page.locator(".ref-switcher-group").filter({ hasText: "Branches" });
+    await branches.getByRole("link", { name: SHARED }).click();
+    await see(page.locator(".file-view")).toContainText("on the branch");
+    await see(page.locator(".file-bar [role=status]")).toHaveText("");
   });
 
   it("copies the file as shown, though its branch moved since", async () => {
