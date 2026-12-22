@@ -132,7 +132,7 @@ const KNOWN: readonly {
     screens: ["inbox"],
     viewports: ["desktop"],
     looks: ["forced-colors"],
-    finding: 'axe: color-contrast: button[value="system"], .identity-mark',
+    finding: "axe: color-contrast: .identity-mark",
   },
 ];
 

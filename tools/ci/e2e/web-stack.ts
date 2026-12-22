@@ -46,7 +46,10 @@ const wranglerBin = join(
 );
 
 export interface WebStack {
-  /** `http://localhost:<port>`: a secure context, so the browser keeps the `__Host-` cookie. */
+  /**
+   * `http://localhost:<port>`: a secure context, so Chromium and Firefox keep the `__Host-`
+   * cookie; WebKit does not (see `keepSetCookies`).
+   */
   readonly origin: string;
   readonly port: number;
   readonly token: string;
@@ -130,13 +133,64 @@ const isWebKit = (page: Page) => page.context().browser()?.browserType().name() 
 
 const COOKIE_PAIR = /^([!#$%&'*+\-.^_`|~0-9A-Za-z]+)=([^;]*)(.*)$/;
 
+/** By context: the cookies `keepSetCookies` could not leave to the browser, sent by `carry`. */
+const carried = new WeakMap<BrowserContext, Map<string, string>>();
+
+/**
+ * While any cookie is carried, sends each GET and HEAD of `context` to `origin` through
+ * Playwright rather than the browser's network stack, with the browser's own cookies and the
+ * carried ones: WebKit on Linux drops a `Cookie` header given in `extraHTTPHeaders` or to
+ * `route.continue` (measured in mcr.microsoft.com/playwright:v1.66.0-noble). Other methods go
+ * out from the browser without the carried cookies, since their answers are often redirects
+ * and Playwright cannot fulfil a WebKit request with one; a GET answered with one is aborted,
+ * and the handler's error is the run's.
+ */
+async function carry(context: BrowserContext, origin: string): Promise<Map<string, string>> {
+  const known = carried.get(context);
+  if (known !== undefined) return known;
+  const cookies = new Map<string, string>();
+  carried.set(context, cookies);
+  let closed = false;
+  context.on("close", () => {
+    closed = true;
+  });
+  await context.route(`${origin}/**`, async (route) => {
+    const request = route.request();
+    if (cookies.size === 0 || !["GET", "HEAD"].includes(request.method())) return route.fallback();
+    try {
+      const cookie = [
+        ...(await context.cookies(request.url())).map((c) => `${c.name}=${c.value}`),
+        ...[...cookies].map(([name, value]) => `${name}=${value}`),
+      ].join("; ");
+      const response = await route.fetch({
+        headers: { ...request.headers(), cookie },
+        maxRedirects: 0,
+      });
+      if (response.status() >= 300 && response.status() < 400) {
+        await route.abort();
+        throw new Error(
+          `${request.method()} ${request.url()} was answered ${response.status()}, a redirect WebKit cannot be handed with the carried cookies`,
+        );
+      }
+      await route.fulfill({ response });
+    } catch (error) {
+      if (!closed) throw error;
+    }
+  });
+  return cookies;
+}
+
 /**
  * WebKit keeps no `Secure` cookie set over `http://localhost` (measured: Playwright 1.66.0's
  * WebKit 27.2), so on WebKit the cookies `answer` set or removed are applied to the context as
- * a browser would over HTTPS. Elsewhere it does nothing.
+ * a browser would over HTTPS. On Linux the context holds no `__Host-` cookie added so, with
+ * `Secure` or without, and sends none marked `Secure` over http (measured: the same WebKit in
+ * mcr.microsoft.com/playwright:v1.66.0-noble), so `carry` sends each cookie the context does
+ * not hold. Elsewhere it does nothing.
  */
 async function keepSetCookies(page: Page, answer: PageResponse): Promise<void> {
   if (!isWebKit(page)) return;
+  const context = page.context();
   const url = new URL(answer.url()).origin;
   const lines = (await answer.headersArray())
     .filter((header) => header.name.toLowerCase() === "set-cookie")
@@ -144,21 +198,27 @@ async function keepSetCookies(page: Page, answer: PageResponse): Promise<void> {
   for (const line of lines) {
     const [, name, value, attributes] = COOKIE_PAIR.exec(line.trim()) ?? [];
     if (name === undefined || value === undefined) continue;
-    if (/;\s*max-age=0\b/i.test(attributes ?? "")) await page.context().clearCookies({ name });
-    else
-      await page.context().addCookies([
-        {
-          name,
-          value,
-          url,
-          httpOnly: /;\s*httponly\b/i.test(attributes ?? ""),
-          sameSite: /;\s*samesite=strict\b/i.test(attributes ?? "")
-            ? "Strict"
-            : /;\s*samesite=none\b/i.test(attributes ?? "")
-              ? "None"
-              : "Lax",
-        },
-      ]);
+    if (/;\s*max-age=0\b/i.test(attributes ?? "")) {
+      await context.clearCookies({ name });
+      carried.get(context)?.delete(name);
+      continue;
+    }
+    await context.addCookies([
+      {
+        name,
+        value,
+        url,
+        httpOnly: /;\s*httponly\b/i.test(attributes ?? ""),
+        sameSite: /;\s*samesite=strict\b/i.test(attributes ?? "")
+          ? "Strict"
+          : /;\s*samesite=none\b/i.test(attributes ?? "")
+            ? "None"
+            : "Lax",
+      },
+    ]);
+    const held = (await context.cookies(url)).some((cookie) => cookie.name === name);
+    if (held) carried.get(context)?.delete(name);
+    else (await carry(context, url)).set(name, value);
   }
 }
 

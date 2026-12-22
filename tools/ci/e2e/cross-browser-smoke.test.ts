@@ -62,6 +62,7 @@ for (const engine of ["firefox", "webkit"] as const satisfies readonly BrowserNa
     it("signs in to the signed-in home", async () => {
       expect(stack.browser).toBe(engine);
       await visit(page, `${stack.origin}/`);
+      await page.locator("header.site .account-menu > summary").click();
       await see(page.getByRole("button", { name: "Sign out" })).toBeVisible();
     });
 
