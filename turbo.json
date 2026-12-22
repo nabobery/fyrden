@@ -69,10 +69,17 @@
       "env": ["SHUFFLE_RUNS"],
       "passThroughEnv": ["FYRDEN_TEST_WORKERS", "CI"]
     },
+    // FYRDEN_GALLERY_DIR is where the gallery writes its screenshots: an output's place, not
+    // an input.
     "test:e2e": {
       "dependsOn": ["@fyrden/web#build"],
       "cache": false,
-      "passThroughEnv": ["FYRDEN_TEST_WORKERS", "CI", "PLAYWRIGHT_BROWSERS_PATH"]
+      "passThroughEnv": [
+        "FYRDEN_TEST_WORKERS",
+        "CI",
+        "PLAYWRIGHT_BROWSERS_PATH",
+        "FYRDEN_GALLERY_DIR"
+      ]
     },
     // Uses the package's own build output (the web Worker's), built once and
     // shared with test:e2e when both run in one workspace (CI runs them in

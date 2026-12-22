@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
+import { parseJsonc } from "../../../packages/cli/src/jsonc.ts";
 import { outputLines, selectCi } from "../src/select-ci.ts";
 
 interface Step {
@@ -206,6 +207,26 @@ describe("ci.yml", () => {
       path: ".ci-shards/shuffle",
       "merge-multiple": true,
     });
+  });
+
+  it("hands the e2e run a gallery directory and uploads it whether or not the run passed", () => {
+    const steps = job("e2e").steps ?? [];
+    const run = steps.find(({ run }) => run?.includes("turbo run test:e2e"));
+    expect(run?.env?.FYRDEN_GALLERY_DIR).toBe("tools/ci/.gallery");
+    expect(run?.run).not.toContain("--env-mode");
+    const turbo = parseJsonc<{ tasks: Record<string, { passThroughEnv?: string[] }> }>(
+      readFileSync(resolve(root, "turbo.json"), "utf8"),
+    );
+    expect(turbo.tasks["test:e2e"]?.passThroughEnv).toContain("FYRDEN_GALLERY_DIR");
+    const upload = steps.find(({ with: w }) => w?.path === "tools/ci/.gallery");
+    expect(upload?.uses).toMatch(/^actions\/upload-artifact@/);
+    expect(upload?.if).toBe("always()");
+    expect(upload?.with).toMatchObject({
+      name: `web-ui-gallery-shard-\${{ matrix.shard }}`,
+      "include-hidden-files": true,
+      "if-no-files-found": "ignore",
+    });
+    expect(steps.indexOf(upload as Step)).toBeGreaterThan(steps.indexOf(run as Step));
   });
 });
 

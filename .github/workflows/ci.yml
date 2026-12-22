@@ -247,6 +247,7 @@ jobs:
       - name: Both Workers together locally, through the service binding
         env:
           SHARD: ${{ matrix.shard }}
+          FYRDEN_GALLERY_DIR: tools/ci/.gallery
         run: pnpm turbo run test:e2e -- --shard="$SHARD/2"
       - name: Record passed shard
         env:
@@ -260,6 +261,14 @@ jobs:
           path: .ci-shards/e2e/shard-${{ matrix.shard }}.ok
           if-no-files-found: error
           retention-days: 1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: web-ui-gallery-shard-${{ matrix.shard }}
+          path: tools/ci/.gallery
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 14
       - uses: ./.github/actions/turbo-cache/save
 
   # The check the main branch's ruleset requires, by this name: passed only
