@@ -3,7 +3,8 @@ import { Form, Link, useNavigation } from "react-router";
 import { countOf } from "../lib/counts.js";
 import type { Repo } from "../lib/types.js";
 import { useMenuDetails } from "../lib/use-menu-details.js";
-import { ForkIcon, StarIcon } from "./icons.js";
+import { CONNECT_AGENT_PATH, ConnectAgentSheet } from "./connect-agent-sheet.js";
+import { AgentIcon, ForkIcon, StarIcon } from "./icons.js";
 import "./repo-header.css";
 
 const VISIBILITY: Readonly<Record<string, string>> = {
@@ -20,6 +21,7 @@ const TABS = [
   ["actions", "/actions", "Actions"],
   ["releases", "/releases", "Releases"],
   ["watching", "/watching", "Watch"],
+  ["agents", "/agents", "Agents"],
   ["settings", "/settings", "Settings"],
 ] as const;
 
@@ -160,20 +162,24 @@ function StarForm({
 }
 
 /**
- * Star (or Unstar), Fork and, for a template, Use template. Signed out, links to sign in.
- * `starred` null is not known: both Star and Unstar are offered.
+ * Connect agent, Star (or Unstar), Fork and, for a template, Use template. Signed out, links
+ * to sign in. `starred` null is not known: both Star and Unstar are offered. `origin` is the
+ * page's origin as the server saw it.
  */
 export function RepoActions({
   repo,
   viewer,
   starred,
   signIn,
+  origin,
 }: {
   repo: Pick<Repo, "owner" | "name" | "stargazers_count" | "is_template">;
   viewer: { id: string; handle: string } | null;
   starred: boolean | null;
   signIn: string;
+  origin: string;
 }) {
+  const fullName = `${repo.owner}/${repo.name}`;
   const stars = (
     <>
       <span className="repo-action-count" aria-hidden="true">
@@ -185,6 +191,13 @@ export function RepoActions({
   if (viewer === null)
     return (
       <>
+        <Link
+          className="button repo-action"
+          to={`${CONNECT_AGENT_PATH}?repository=${encodeURIComponent(fullName)}`}
+        >
+          <AgentIcon />
+          Connect agent
+        </Link>
         <Link className="button repo-action" to={signIn}>
           <StarIcon />
           Star{stars}
@@ -203,6 +216,7 @@ export function RepoActions({
   const ownName = viewer.handle.toLowerCase() === repo.owner.toLowerCase();
   return (
     <>
+      <ConnectAgentSheet origin={origin} repository={fullName} />
       {starred !== false && (
         <StarForm viewer={viewer.id} intent="unstar" count={starred ? stars : null} />
       )}

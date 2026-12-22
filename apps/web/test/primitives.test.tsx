@@ -9,7 +9,7 @@ import { MergeOutcome } from "../app/components/merge-box.js";
 import { Message } from "../app/components/message.js";
 import { PullHeader, PullStatusBadge } from "../app/components/pull-header.js";
 import { Author, Verdict } from "../app/components/pull-timeline.js";
-import { RepoHeader } from "../app/components/repo-header.js";
+import { RepoActions, RepoHeader } from "../app/components/repo-header.js";
 import { RunState } from "../app/components/run-ui.js";
 import { StatusBadge } from "../app/components/status-badge.js";
 import { countOf } from "../app/lib/counts.js";
@@ -411,10 +411,40 @@ describe("RepoHeader", () => {
     expect(html).toContain('<span class="repo-visibility">Private</span>');
     const tabs = /<nav aria-label="Repository"[^>]*>([\s\S]*?)<\/nav>/.exec(html)?.[1] ?? "";
     expect(textOutsideHiddenWithLabels(tabs)).toBe(
-      "Code Commits Issues Pull requests Actions Releases Watch Settings",
+      "Code Commits Issues Pull requests Actions Releases Watch Agents Settings",
     );
     expect(tabs).toMatch(/<a aria-current="page" href="\/ada\/demo\/pulls"[^>]*>Pull requests/);
     expect(tabs.match(/aria-current/g)).toHaveLength(1);
+  });
+});
+
+describe("RepoActions", () => {
+  const repo = { owner: "ada", name: "demo", stargazers_count: 0, is_template: false };
+
+  it("opens the agent setup, prefilled with this instance's MCP URL and the repository", () => {
+    const html = withRouter(
+      <RepoActions
+        repo={repo}
+        viewer={{ id: "usr_ada", handle: "ada" }}
+        starred={false}
+        signIn="/sign-in"
+        origin={ORIGIN}
+      />,
+    );
+    expect(html).toMatch(/<details class="connect-agent-sheet"><summary class="button">/);
+    expect(html).toContain(`${ORIGIN}/mcp`);
+    expect(html).toContain("<code>ada/demo</code>");
+    expect(html).toContain('href="/settings/agents/connect?repository=ada%2Fdemo"');
+  });
+
+  it("links a signed-out viewer to the setup guide for the repository", () => {
+    const html = withRouter(
+      <RepoActions repo={repo} viewer={null} starred={null} signIn="/sign-in" origin={ORIGIN} />,
+    );
+    expect(html).not.toContain("connect-agent-sheet");
+    expect(html).toMatch(
+      /<a class="button repo-action" href="\/settings\/agents\/connect\?repository=ada%2Fdemo"[^>]*>[\s\S]*?Connect agent<\/a>/,
+    );
   });
 });
 

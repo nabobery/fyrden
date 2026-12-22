@@ -170,7 +170,15 @@ export default function RepoHome({ loaderData }: Route.ComponentProps) {
       <RepoHeader
         repo={repo}
         active="code"
-        actions={<RepoActions repo={repo} viewer={viewer} starred={starred} signIn={signIn} />}
+        actions={
+          <RepoActions
+            repo={repo}
+            viewer={viewer}
+            starred={starred}
+            signIn={signIn}
+            origin={origin}
+          />
+        }
       />
       {acted && "error" in acted && <Message tone="error">{acted.error}</Message>}
       <div className="repo-home">
