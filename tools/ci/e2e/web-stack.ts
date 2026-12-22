@@ -65,6 +65,11 @@ export interface WebStack {
    * stack's own context or of one `open` made, as each engine reports it in the console.
    */
   readonly refused: string[];
+  /**
+   * Each error thrown on `page` and not caught, and each crash of it, from its first load (sign-in
+   * included).
+   */
+  readonly errors: string[];
   /** A REST call as `token` (the first user's by default) that must succeed: its JSON answer. */
   rest<T>(method: string, path: string, body?: unknown, token?: string): Promise<T>;
   /** A page of a new browser context signed in with `token` through the sign-in page. */
@@ -133,23 +138,41 @@ const isWebKit = (page: Page) => page.context().browser()?.browserType().name() 
 
 const COOKIE_PAIR = /^([!#$%&'*+\-.^_`|~0-9A-Za-z]+)=([^;]*)(.*)$/;
 
+interface Carried {
+  readonly cookies: Map<string, string>;
+  readonly failures: string[];
+}
+
 /** By context: the cookies `keepSetCookies` could not leave to the browser, sent by `carry`. */
-const carried = new WeakMap<BrowserContext, Map<string, string>>();
+const carried = new WeakMap<BrowserContext, Carried>();
+
+/**
+ * The requests `context`'s carried cookies could not be sent with, each as its method, path
+ * and what went wrong (a status or an error's name, never its message, which can hold the
+ * cookie): aborted, so a test sees them here rather than as a hang.
+ */
+export function carryFailures(context: BrowserContext): readonly string[] {
+  return carried.get(context)?.failures ?? [];
+}
+
+const CONDITIONAL = new Set(["if-none-match", "if-modified-since"]);
 
 /**
  * While any cookie is carried, sends each GET and HEAD of `context` to `origin` through
  * Playwright rather than the browser's network stack, with the browser's own cookies and the
  * carried ones: WebKit on Linux drops a `Cookie` header given in `extraHTTPHeaders` or to
- * `route.continue` (measured in mcr.microsoft.com/playwright:v1.66.0-noble). Other methods go
- * out from the browser without the carried cookies, since their answers are often redirects
- * and Playwright cannot fulfil a WebKit request with one; a GET answered with one is aborted,
- * and the handler's error is the run's.
+ * `route.continue` (measured in mcr.microsoft.com/playwright:v1.66.0-noble). Playwright
+ * cannot fulfil a WebKit request with any 3xx answer, 304 included (playwright-core 1.66.0's
+ * WebKit `fulfill`), so the request is sent without its conditional headers, and other
+ * methods, whose answers are often redirects, go out from the browser without the carried
+ * cookies. A GET answered with a redirect is aborted and recorded in `carryFailures`.
  */
 async function carry(context: BrowserContext, origin: string): Promise<Map<string, string>> {
   const known = carried.get(context);
-  if (known !== undefined) return known;
+  if (known !== undefined) return known.cookies;
   const cookies = new Map<string, string>();
-  carried.set(context, cookies);
+  const failures: string[] = [];
+  carried.set(context, { cookies, failures });
   let closed = false;
   context.on("close", () => {
     closed = true;
@@ -157,24 +180,34 @@ async function carry(context: BrowserContext, origin: string): Promise<Map<strin
   await context.route(`${origin}/**`, async (route) => {
     const request = route.request();
     if (cookies.size === 0 || !["GET", "HEAD"].includes(request.method())) return route.fallback();
+    const sent = `${request.method()} ${new URL(request.url()).pathname}`;
+    const gone = () => {
+      if (closed) return true;
+      try {
+        return request.frame().page().isClosed();
+      } catch {
+        return false;
+      }
+    };
     try {
       const cookie = [
         ...(await context.cookies(request.url())).map((c) => `${c.name}=${c.value}`),
         ...[...cookies].map(([name, value]) => `${name}=${value}`),
       ].join("; ");
-      const response = await route.fetch({
-        headers: { ...request.headers(), cookie },
-        maxRedirects: 0,
-      });
+      const headers = Object.fromEntries(
+        Object.entries(request.headers()).filter(([name]) => !CONDITIONAL.has(name)),
+      );
+      const response = await route.fetch({ headers: { ...headers, cookie }, maxRedirects: 0 });
       if (response.status() >= 300 && response.status() < 400) {
+        failures.push(`${sent}: answered ${response.status()}`);
         await route.abort();
-        throw new Error(
-          `${request.method()} ${request.url()} was answered ${response.status()}, a redirect WebKit cannot be handed with the carried cookies`,
-        );
+        return;
       }
       await route.fulfill({ response });
     } catch (error) {
-      if (!closed) throw error;
+      if (gone()) return;
+      failures.push(`${sent}: ${error instanceof Error ? error.name : typeof error}`);
+      await route.abort().catch(() => undefined);
     }
   });
   return cookies;
@@ -200,7 +233,7 @@ async function keepSetCookies(page: Page, answer: PageResponse): Promise<void> {
     if (name === undefined || value === undefined) continue;
     if (/;\s*max-age=0\b/i.test(attributes ?? "")) {
       await context.clearCookies({ name });
-      carried.get(context)?.delete(name);
+      carried.get(context)?.cookies.delete(name);
       continue;
     }
     await context.addCookies([
@@ -217,7 +250,7 @@ async function keepSetCookies(page: Page, answer: PageResponse): Promise<void> {
       },
     ]);
     const held = (await context.cookies(url)).some((cookie) => cookie.name === name);
-    if (held) carried.get(context)?.delete(name);
+    if (held) carried.get(context)?.cookies.delete(name);
     else (await carry(context, url)).set(name, value);
   }
 }
@@ -323,9 +356,10 @@ export const ZOD_EVAL_PROBE =
   /blocked a JavaScript eval \(script-src\).*\{file: "[^"]*\/assets\/src-[\w-]+\.js" line: 1\}/;
 
 function recordRefusals(context: BrowserContext, ...into: string[][]): void {
+  const firefox = context.browser()?.browserType().name() === "firefox";
   context.on("console", (message) => {
     const text = message.text();
-    if (POLICY_IN_CONSOLE.test(text) && !FROM_FIREFOX_ITSELF.test(text))
+    if (POLICY_IN_CONSOLE.test(text) && !(firefox && FROM_FIREFOX_ITSELF.test(text)))
       for (const refused of into) refused.push(text);
   });
 }
@@ -452,6 +486,11 @@ export async function startWebStack(
     );
     recordRefusals(context, refused);
     const page = await context.newPage();
+    const errors: string[] = [];
+    page.on("pageerror", (error) =>
+      errors.push(`${page.url()}: ${error.message}\n${error.stack ?? ""}`),
+    );
+    page.on("crash", () => errors.push(`${page.url()}: the page crashed`));
     if (options.signIn !== false) await signIn(page, origin, token);
     const launched = browser;
     return {
@@ -464,6 +503,7 @@ export async function startWebStack(
       emailKey,
       browser: browserName,
       refused,
+      errors,
       rest: (method, path, body, as = token) => rest(origin, as, method, path, body),
       async signedIn(theirs) {
         const context = await launched.newContext();
@@ -490,6 +530,11 @@ export async function startWebStack(
           storageState: await page.context().storageState(),
         });
         try {
+          const session = carried.get(page.context())?.cookies;
+          if (session !== undefined && session.size > 0) {
+            const into = await carry(context, origin);
+            for (const [name, value] of session) into.set(name, value);
+          }
           return await use(await context.newPage());
         } finally {
           await context.close();
@@ -511,11 +556,12 @@ export async function startWebStack(
  * Opens `url` and waits until the page's scripts have taken it over
  * (`html[data-hydrated]`, set once React has hydrated it): before that a
  * form posts as a plain HTML form (a whole new page), and a test that
- * acts at once on a slow machine would test that instead.
+ * acts at once on a slow machine would test that instead. Returns the navigation's answer.
  */
-export async function visit(page: Page, url: string): Promise<void> {
-  await page.goto(url);
+export async function visit(page: Page, url: string): Promise<PageResponse | null> {
+  const answer = await page.goto(url);
   await page.locator("html[data-hydrated]").waitFor({ state: "attached" });
+  return answer;
 }
 
 /** Loads the page again, waiting as `visit` does. */
@@ -723,6 +769,7 @@ export function settledFileView(page: Page): Locator {
 export async function consoleDrained(page: Page): Promise<void> {
   const marker = uniqueId("drained");
   const logged = page.waitForEvent("console", (message) => message.text() === marker);
+  logged.catch(() => undefined);
   await page.evaluate((text) => console.log(text), marker);
   await logged;
 }

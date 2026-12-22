@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
+import { parseJsonc } from "../../../packages/cli/src/jsonc.ts";
 import { outputLines, selectCi } from "../src/select-ci.ts";
 
 interface Step {
@@ -212,7 +213,11 @@ describe("ci.yml", () => {
     const steps = job("e2e").steps ?? [];
     const run = steps.find(({ run }) => run?.includes("turbo run test:e2e"));
     expect(run?.env?.FYRDEN_GALLERY_DIR).toBe("tools/ci/.gallery");
-    expect(run?.run).toContain("--env-mode=loose");
+    expect(run?.run).not.toContain("--env-mode");
+    const turbo = parseJsonc<{ tasks: Record<string, { passThroughEnv?: string[] }> }>(
+      readFileSync(resolve(root, "turbo.json"), "utf8"),
+    );
+    expect(turbo.tasks["test:e2e"]?.passThroughEnv).toContain("FYRDEN_GALLERY_DIR");
     const upload = steps.find(({ with: w }) => w?.path === "tools/ci/.gallery");
     expect(upload?.uses).toMatch(/^actions\/upload-artifact@/);
     expect(upload?.if).toBe("always()");

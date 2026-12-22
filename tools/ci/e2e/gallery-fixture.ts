@@ -7,6 +7,8 @@ export const OWNER = "ada";
 export const REPO = "atlas";
 export const SEARCH_TERM = "cache";
 export const BLOB_PATH = "src/server.ts";
+export const OPEN_PULL_TITLE = "Add a disk cache";
+export const ISSUE_TITLE = "Tiles at zoom 18 render blank, the cache keeps them";
 
 export interface Atlas {
   readonly pulls: { readonly open: number; readonly merged: number; readonly closed: number };
@@ -100,8 +102,7 @@ export interface PushedAtlas {
 }
 
 /**
- * Creates `ada/atlas` and pushes it the same way on every run, commits with fixed author and
- * committer dates and a `v0.3.0` tag, then opens a pull request from `feature/disk-cache`.
+ * Creates and pushes `ada/atlas`, the same commits on every run, and opens a pull request.
  */
 export async function pushAtlas(stack: WebStack): Promise<PushedAtlas> {
   await stack.rest("POST", "/user/repos", {
@@ -166,7 +167,7 @@ export async function pushAtlas(stack: WebStack): Promise<PushedAtlas> {
     "Add a disk cache",
   );
   const open = await stack.rest<PushedAtlas["open"]>("POST", `/repos/${OWNER}/${REPO}/pulls`, {
-    title: "Add a disk cache",
+    title: OPEN_PULL_TITLE,
     head: "feature/disk-cache",
     base: "main",
     body: "Adds a **disk-backed** cache.\n\n- new `src/lib/disk.ts`\n- wired into `Cache.set`",
@@ -175,10 +176,8 @@ export async function pushAtlas(stack: WebStack): Promise<PushedAtlas> {
 }
 
 /**
- * `pushAtlas`, then more of a forge's life around it the same way on every run: a line comment
- * with a suggestion and a review on the open pull request, a merged and a closed one, labelled
- * issues on a milestone with comments, a release, an agent with a token, and a mention of ada by
- * `bo` that has reached her inbox.
+ * `pushAtlas`, then the same reviews, pull requests, issues, release and agent on every run,
+ * returning once bo's mention of ada has reached ada's inbox.
  */
 export async function seedAtlas(stack: WebStack): Promise<Atlas> {
   const repo = `/repos/${OWNER}/${REPO}`;
@@ -251,7 +250,7 @@ export async function seedAtlas(stack: WebStack): Promise<Atlas> {
     description: "The next minor release.",
   });
   const issue = await stack.rest<{ number: number }>("POST", `${repo}/issues`, {
-    title: "Tiles at zoom 18 render blank, the cache keeps them",
+    title: ISSUE_TITLE,
     body: "Steps:\n\n1. Request `/18/0/0`\n2. See a **blank** tile\n\nExpected: a rendered tile.",
     labels: ["bug", "cache"],
     milestone: milestone.number,
@@ -282,11 +281,15 @@ export async function seedAtlas(stack: WebStack): Promise<Atlas> {
   await eventually(
     "bo's mention in ada's inbox",
     async () => {
-      const { notifications } = await stack.rest<{ notifications: unknown[] }>(
-        "GET",
-        "/notifications",
+      const { notifications } = await stack.rest<{
+        notifications: { reason: string; subject: { type: string; url: string } }[];
+      }>("GET", "/notifications");
+      return notifications.find(
+        ({ reason, subject }) =>
+          reason === "mention" &&
+          subject.type === "Issue" &&
+          subject.url.endsWith(`${repo}/issues/${issue.number}`),
       );
-      return notifications.length > 0 ? notifications : undefined;
     },
     { timeoutMs: 90_000 },
   );

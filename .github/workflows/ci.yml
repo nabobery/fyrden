@@ -244,15 +244,11 @@ jobs:
       - uses: ./.github/actions/turbo-cache
         with:
           partition: e2e-playwright-1.66.0-noble-${{ matrix.shard }}
-      # Strict env mode hides FYRDEN_GALLERY_DIR from the task (measured); loose mode passes
-      # every variable to it and the web build it depends on, while hashes still take only
-      # those turbo.json names (verified:
-      # https://turborepo.dev/docs/reference/run#--env-mode-option).
       - name: Both Workers together locally, through the service binding
         env:
           SHARD: ${{ matrix.shard }}
           FYRDEN_GALLERY_DIR: tools/ci/.gallery
-        run: pnpm turbo run test:e2e --env-mode=loose -- --shard="$SHARD/2"
+        run: pnpm turbo run test:e2e -- --shard="$SHARD/2"
       - name: Record passed shard
         env:
           SHARD: ${{ matrix.shard }}
