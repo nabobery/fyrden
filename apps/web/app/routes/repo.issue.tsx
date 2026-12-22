@@ -181,7 +181,6 @@ export async function action({
   const api = issueApiPath(params.owner, params.repo, number);
   const repoApi = repoApiPath(params.owner, params.repo);
   const intent = field(form, "intent");
-  // The composer's text goes first, as a comment: a refused one changes no state.
   const withComment = async (change: "close" | "reopen", body: Record<string, unknown>) => {
     const comment = rawField(form, "body");
     const commented = comment.trim() !== "";
@@ -204,7 +203,7 @@ export async function action({
       change === "close" ? "The issue was not closed." : "The issue was not reopened.",
     );
     return commented && answer.error !== undefined
-      ? { ...answer, error: `Your comment was added. ${answer.error}` }
+      ? { ...answer, error: `Your comment was added. ${answer.error}`, commented: true as const }
       : answer;
   };
   if (isMetaIntent(intent)) {
@@ -270,7 +269,9 @@ export async function action({
         return { error: "Choose why it is closed.", scope };
       const duplicate = positiveId(field(form, "duplicate_of"));
       if (reason === "duplicate" && duplicate === null)
-        return { error: "Name the issue or pull request it duplicates.", scope };
+        return refuse("Name the issue or pull request it duplicates.", {
+          fields: { comment: rawField(form, "body") },
+        });
       return withComment("close", {
         state: "closed",
         state_reason: reason,
@@ -298,7 +299,6 @@ export async function action({
   }
 }
 
-/** Answers after which the composer's text was sent as a comment. */
 const SENDS_COMMENT: ReadonlySet<string> = new Set(["comment", "close-comment", "reopen-comment"]);
 
 const DONE: Record<string, string> = {
@@ -324,7 +324,7 @@ const EDITORS: DraftEditors = {
   },
   ofAnswer: (ok, target) => {
     if (ok === "edit") return { editor: "issue" };
-    if (ok === "comment") return { editor: "comment" };
+    if (SENDS_COMMENT.has(ok)) return { editor: "comment" };
     if ((ok === "edit-comment" || ok === "delete-comment") && target !== undefined)
       return { editor: `comment-${target}`, gone: ok === "delete-comment" };
     return undefined;
@@ -497,8 +497,8 @@ export default function IssuePage({ loaderData }: Route.ComponentProps) {
   // Cleared after its comment is added, unless something new was written while it was sent.
   const commentWritten = useRef(false);
   useEffect(() => {
-    if (result?.ok && SENDS_COMMENT.has(result.ok) && !commentWritten.current)
-      commentForm.current?.reset();
+    const sent = (result?.ok && SENDS_COMMENT.has(result.ok)) || (result && "commented" in result);
+    if (sent && !commentWritten.current) commentForm.current?.reset();
   }, [result]);
   const viewerField = <input type="hidden" name="viewer" value={viewer ?? ""} />;
   // An answer is this page's only in its scope (a draft never shows under another viewer or issue).
@@ -512,7 +512,7 @@ export default function IssuePage({ loaderData }: Route.ComponentProps) {
       : undefined;
   const drafts = useDrafts(
     `${owner}/${repo}#${issue.number}:${viewer ?? "anonymous"}`,
-    own,
+    own && "commented" in own ? { ok: "comment" } : own,
     EDITORS,
   );
   // A kept draft whose editor is not on this page now: shown to copy, never lost.

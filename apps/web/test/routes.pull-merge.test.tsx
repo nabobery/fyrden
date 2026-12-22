@@ -78,7 +78,6 @@ async function load(extra: Record<string, () => Response> = {}, pull = {}) {
     context,
     params,
   } as never);
-  // Text React renders in pieces reads as one.
   const html = () => renderPage(Pull, "/ada/demo/pull/7", data).replaceAll("<!-- -->", "");
   return { data, calls, html };
 }
@@ -113,6 +112,42 @@ describe("the conversation's merge readiness card", () => {
     expect(moved.html()).toContain("The merge readiness could not be read just now");
   });
 
+  it("is left out when it is of another base, state or draft, or its read fails or cannot be parsed", async () => {
+    for (const other of [
+      readiness({ base_ref: "release" }),
+      readiness({ state: "closed" }),
+      readiness({ draft: true }),
+    ]) {
+      const { data } = await load({ "GET /api/repos/ada/demo/pulls/7/status": () => json(other) });
+      expect(data.status).toBeNull();
+    }
+    for (const reply of [
+      () => {
+        throw new TypeError("fetch failed");
+      },
+      () => new Response("<html>busy</html>", { status: 200 }),
+    ]) {
+      const { data, html } = await load({ "GET /api/repos/ada/demo/pulls/7/status": reply });
+      expect(data.status).toBeNull();
+      expect(html()).toContain("The merge readiness could not be read just now");
+    }
+  });
+
+  it("gives the composer's unsent text back to the viewer who wrote it only", async () => {
+    const { data } = await load({
+      "GET /api/repos/ada/demo/pulls/7/status": () => json(readiness()),
+    });
+    const composer = (viewer: string) =>
+      /<textarea[^>]*id="comment-body"[^>]*>([^<]*)<\/textarea>/.exec(
+        renderPage(Pull, "/ada/demo/pull/7", data, {
+          ok: "draft",
+          unsent: { body: "kept text", viewer },
+        }),
+      )?.[1];
+    expect(composer(VIEWER)).toBe("kept text");
+    expect(composer("someone-else")).toBe("");
+  });
+
   it("offers every method, saying so, when the readiness cannot be read", async () => {
     const { data, html } = await load({
       "GET /api/repos/ada/demo/pulls/7/status": () => json({ code: "oops", detail: "No." }, 500),
@@ -122,7 +157,6 @@ describe("the conversation's merge readiness card", () => {
     expect(page).toContain("every method is offered");
     for (const label of ["Create a merge commit", "Squash and merge", "Rebase and merge"])
       expect(page).toContain(label);
-    // The pull request's own mergeability stands in.
     expect(page).toContain("No conflicts with the base branch.");
   });
 
@@ -306,7 +340,6 @@ describe("the conversation's merge readiness card", () => {
       )?.[0] ?? "";
     expect(card).toContain("Required checks not shown");
     expect(card).not.toContain("reload");
-    // The rest is still answered, and the merge still offered.
     expect(page).toContain("No conflicts with the base branch.");
     expect(page).toMatch(/<button type="submit" class="primary">Merge pull request/);
   });
@@ -401,13 +434,38 @@ describe("reviewing, merging and updating the branch", () => {
     expect((await act({ intent: "merge", merge_method: "octopus" })).call).toBeUndefined();
   });
 
+  it("asks again, without a script, for the head the pending rebase was asked for only", async () => {
+    const { data } = await load({
+      "GET /api/repos/ada/demo/pulls/7/status": () => json(readiness()),
+    });
+    const moved = "c".repeat(40);
+    const page = (answer: unknown) =>
+      renderPage(Pull, "/ada/demo/pull/7", data, answer).replaceAll("<!-- -->", "");
+    const pending = page({ pending: true, method: "rebase", sha: moved });
+    expect(pending).toContain("Rebasing the commits onto the base branch in the background.");
+    expect(pending).toContain(`<input type="hidden" name="sha" value="${moved}"/>`);
+    expect(pending).toMatch(/<button type="submit">Check again<\/button>/);
+    const unknown = page({ pending: true, method: "rebase", sha: null });
+    expect(unknown).toContain("Rebasing the commits onto the base branch in the background.");
+    expect(unknown).not.toMatch(/<button type="submit">Check again<\/button>/);
+  });
+
   it("answers a rebase still going on as pending, and a refusal with its reason", async () => {
     const inProgress = () =>
       json({ code: "merge_in_progress", detail: "The rebase goes on in the background." }, 409);
     expect((await act({ intent: "merge", merge_method: "rebase" }, inProgress)).outcome).toEqual({
       pending: true,
       method: "rebase",
+      sha: null,
     });
+    const asked = await act({ intent: "merge", merge_method: "rebase", sha: HEAD }, inProgress);
+    expect(asked.body).toEqual({ merge_method: "rebase", sha: HEAD });
+    expect(asked.outcome).toEqual({ pending: true, method: "rebase", sha: HEAD });
+    const unreadable = await act(
+      { intent: "merge", merge_method: "rebase", sha: "not-a-sha" },
+      inProgress,
+    );
+    expect(unreadable.body).toEqual({ merge_method: "rebase" });
     const refused = () =>
       json(
         { code: "merge_refused", detail: "Ruleset main rules: 1 approving review is required." },

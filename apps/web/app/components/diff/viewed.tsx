@@ -31,9 +31,7 @@ export function keepViewed(
   try {
     if (on) storage().setItem(keyOf(scope, file), "1");
     else storage().removeItem(keyOf(scope, file));
-  } catch {
-    // Marked for this page only.
-  }
+  } catch {}
 }
 
 export interface Viewed {

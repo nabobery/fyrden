@@ -19,6 +19,7 @@ export type MergeAnswer =
       ok?: string | undefined;
       pending?: boolean | undefined;
       method?: MergeMethod | undefined;
+      sha?: string | null | undefined;
       error?: string | undefined;
     }
   | undefined;
@@ -225,7 +226,6 @@ function ReviewsRow({ status }: { status: PullStatus }) {
   );
 }
 
-/** The mergeability's words, from the readiness when read, else the pull request's own. */
 function MergeabilityRow({
   pull,
   status,
@@ -349,30 +349,20 @@ function ThreadsRow({ threads }: { threads: PullStatus["threads"] }) {
   );
 }
 
-/**
- * A rebase merge still going on, answered to a form sent without a script
- * (the page drawn from the action): it says so and asks again.
- */
-function PendingRebase({
-  answer,
-  headSha,
-  hidden,
-}: {
-  answer: MergeAnswer;
-  headSha: string;
-  hidden?: ReactNode;
-}) {
+function PendingRebase({ answer, hidden }: { answer: MergeAnswer; hidden?: ReactNode }) {
   if (!answer?.pending) return null;
   return (
     <Message tone="info">
       Rebasing the commits onto the base branch in the background.{" "}
-      <Form method="post" className="inline-form">
-        <input type="hidden" name="intent" value="merge" />
-        <input type="hidden" name="merge_method" value={answer.method ?? "rebase"} />
-        <input type="hidden" name="sha" value={headSha} />
-        {hidden}
-        <button type="submit">Check again</button>
-      </Form>
+      {answer.sha && (
+        <Form method="post" className="inline-form">
+          <input type="hidden" name="intent" value="merge" />
+          <input type="hidden" name="merge_method" value={answer.method ?? "rebase"} />
+          <input type="hidden" name="sha" value={answer.sha} />
+          {hidden}
+          <button type="submit">Check again</button>
+        </Form>
+      )}
     </Message>
   );
 }
@@ -410,7 +400,6 @@ export function MergeBox({
    */
   canAct?: boolean;
   answer?: MergeAnswer;
-  /** The review form, offered from the card. */
   review?: ReactNode;
 }) {
   const id = useId();
@@ -466,7 +455,7 @@ export function MergeBox({
         )}
       </ul>
       {review}
-      <PendingRebase answer={answer} headSha={pull.head.sha} hidden={hidden} />
+      <PendingRebase answer={answer} hidden={hidden} />
       {!canAct ? (
         <p className="muted">
           Merging and updating the branch need you signed in: reload the page.
@@ -610,7 +599,6 @@ export function MergeOutcome({
   );
 }
 
-/** Words announced when the pull request shown becomes merged while the page is open. */
 export function mergedWords(pull: Pick<PullRequest, "merge_commit_sha" | "base">): string {
   return `Merged into ${pull.base.ref}${pull.merge_commit_sha ? ` as ${pull.merge_commit_sha.slice(0, 7)}` : ""}.`;
 }

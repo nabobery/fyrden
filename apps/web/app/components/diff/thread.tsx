@@ -261,7 +261,8 @@ export function LineCommentForm({
   const [body, setBody] = useState("");
   const [shown, setShown] = useState({ pick, head: headSha });
   const [fieldsOpen, setFieldsOpen] = useState(pick === null);
-  // A closed fold must never hide a field the browser refuses to send: it would say nothing.
+  const [hydrated, setHydrated] = useState(false);
+  useEffect(() => setHydrated(true), []);
   const picked = pickedLines(lines);
   const linesOpen = fieldsOpen || picked === null;
   /** The head moved under a comment being written (to the one shown now). */
@@ -292,6 +293,47 @@ export function LineCommentForm({
       setMoved(false);
     }
   }, [fetcher.state, fetcher.data]);
+  const lineFields = (
+    <div className="row">
+      <span>
+        <label htmlFor={`${id}-side`}>Side</label>
+        <select
+          id={`${id}-side`}
+          name="side"
+          value={lines.side}
+          onChange={(e) => edit({ side: e.currentTarget.value === "LEFT" ? "LEFT" : "RIGHT" })}
+        >
+          <option value="RIGHT">New file (head)</option>
+          <option value="LEFT">Old file (base)</option>
+        </select>
+      </span>
+      <span>
+        <label htmlFor={`${id}-start`}>First line (for a range)</label>
+        <input
+          id={`${id}-start`}
+          name="start_line"
+          type="number"
+          min={1}
+          inputMode="numeric"
+          value={lines.start}
+          onChange={(e) => edit({ start: e.currentTarget.value })}
+        />
+      </span>
+      <span>
+        <label htmlFor={`${id}-line`}>Line</label>
+        <input
+          id={`${id}-line`}
+          name="line"
+          type="number"
+          min={1}
+          required
+          inputMode="numeric"
+          value={lines.line}
+          onChange={(e) => edit({ line: e.currentTarget.value })}
+        />
+      </span>
+    </div>
+  );
   return (
     <details
       className="line-comment"
@@ -313,60 +355,27 @@ export function LineCommentForm({
           <input type="hidden" name="previous_path" value={previousPath} />
         )}
         <input type="hidden" name="commit_id" value={shown.head} />
-        <details
-          className="disclosure line-fields"
-          open={linesOpen}
-          onToggle={(e) => {
-            if (picked === null) e.currentTarget.open = true;
-            else setFieldsOpen(e.currentTarget.open);
-          }}
-        >
-          <summary id={`${id}-lines`}>
-            {picked === null ? "Choose lines" : `Commenting on ${picked}`}
-            {!linesOpen && " · Change"}
-          </summary>
-          <div className="row">
-            <span>
-              <label htmlFor={`${id}-side`}>Side</label>
-              <select
-                id={`${id}-side`}
-                name="side"
-                value={lines.side}
-                onChange={(e) =>
-                  edit({ side: e.currentTarget.value === "LEFT" ? "LEFT" : "RIGHT" })
-                }
-              >
-                <option value="RIGHT">New file (head)</option>
-                <option value="LEFT">Old file (base)</option>
-              </select>
-            </span>
-            <span>
-              <label htmlFor={`${id}-start`}>First line (for a range)</label>
-              <input
-                id={`${id}-start`}
-                name="start_line"
-                type="number"
-                min={1}
-                inputMode="numeric"
-                value={lines.start}
-                onChange={(e) => edit({ start: e.currentTarget.value })}
-              />
-            </span>
-            <span>
-              <label htmlFor={`${id}-line`}>Line</label>
-              <input
-                id={`${id}-line`}
-                name="line"
-                type="number"
-                min={1}
-                required
-                inputMode="numeric"
-                value={lines.line}
-                onChange={(e) => edit({ line: e.currentTarget.value })}
-              />
-            </span>
-          </div>
-        </details>
+        {hydrated ? (
+          <details
+            className="disclosure line-fields"
+            open={linesOpen}
+            onToggle={(e) => {
+              if (picked === null) e.currentTarget.open = true;
+              else setFieldsOpen(e.currentTarget.open);
+            }}
+          >
+            <summary id={`${id}-lines`}>
+              {picked === null ? "Choose lines" : `Commenting on ${picked}`}
+              {!linesOpen && " · Change"}
+            </summary>
+            {lineFields}
+          </details>
+        ) : (
+          <fieldset className="line-fields">
+            <legend id={`${id}-lines`}>Lines</legend>
+            {lineFields}
+          </fieldset>
+        )}
         <label htmlFor={`${id}-body`}>
           Comment (Markdown; a ```suggestion block suggests a change)
         </label>

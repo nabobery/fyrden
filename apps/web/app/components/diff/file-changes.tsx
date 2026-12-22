@@ -3,7 +3,7 @@ import { OMITTED_REASON, type Thread } from "../../lib/pulls.js";
 import type { FileEntry } from "../changed-file.js";
 import type { PatchStart } from "./patch.js";
 import { PlainDiff, UndrawnDiff } from "./plain-diff.js";
-import type { LinePick } from "./thread.js";
+import { type LinePick, LineThreads } from "./thread.js";
 
 const FileDiffView = lazy(() => import("./file-diff.client.js"));
 
@@ -13,12 +13,10 @@ export type Patches =
   | { state: "stale" }
   | { state: "loaded"; byName: ReadonlyMap<string, string | null> };
 
-/** The file's loaded hunks, if it has any to draw. */
 export function patchOf(patches: Patches, file: string): string | null {
   return (patches.state === "loaded" && patches.byName.get(file)) || null;
 }
 
-/** Shows the changes as text when the renderer fails. */
 class RendererBoundary extends Component<
   { fallback: ReactNode; children: ReactNode },
   { failed: boolean }
@@ -41,7 +39,6 @@ function noHunksText(file: FileEntry): string {
   return "No changes to show.";
 }
 
-/** What a file's section shows of its changes, from the page as served to the renderer's drawing. */
 export function FileChanges({
   file,
   patches,
@@ -78,6 +75,7 @@ export function FileChanges({
       <>
         <p className="error">The changes could not be loaded; reload the page.</p>
         {plain}
+        <LineThreads threads={threads} viewer={viewer} canAct={canAct} />
       </>
     );
   if (patches.state === "stale")
@@ -92,8 +90,18 @@ export function FileChanges({
   const patch = patchOf(patches, file.filename);
   if (patch === null) return <p className="muted">{noHunksText(file)}</p>;
   if (!near) return plain ?? <p className="muted">Changes are drawn when you scroll to them.</p>;
+  const cacheKey = `${mergeBaseSha}..${headSha}:${file.filename}`;
   return (
-    <RendererBoundary fallback={<pre className="patch-text">{patch}</pre>}>
+    <RendererBoundary
+      key={cacheKey}
+      fallback={
+        <>
+          <p className="error">These changes could not be drawn; here they are as text.</p>
+          <pre className="patch-text">{patch}</pre>
+          <LineThreads threads={threads} viewer={viewer} canAct={canAct} />
+        </>
+      }
+    >
       <Suspense
         fallback={<UndrawnDiff patch={patch} threads={threads} viewer={viewer} canAct={canAct} />}
       >
@@ -102,7 +110,7 @@ export function FileChanges({
           previousPath={file.previous_filename}
           status={file.status}
           patch={patch}
-          cacheKey={`${mergeBaseSha}..${headSha}:${file.filename}`}
+          cacheKey={cacheKey}
           diffStyle={diffStyle}
           threads={threads}
           viewer={viewer}

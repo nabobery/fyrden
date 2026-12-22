@@ -1,6 +1,3 @@
-// The changed files nested by folder: every file once, in the listing's order, under the number
-// its section has.
-
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { fileTree, type TreeNode } from "../app/components/file-tree.js";

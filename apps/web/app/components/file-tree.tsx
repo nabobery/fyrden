@@ -26,7 +26,6 @@ interface Folder<F> {
 
 const emptyFolder = <F,>(name: string): Folder<F> => ({ name, folders: new Map(), entries: [] });
 
-/** The files nested by folder, in the listing's order. */
 export function fileTree<F extends { filename: string }>(files: readonly F[]): TreeNode<F>[] {
   const root = emptyFolder<F>("");
   for (const [index, file] of files.entries()) {

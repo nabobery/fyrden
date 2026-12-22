@@ -1,6 +1,3 @@
-// A changed file's Viewed mark: kept in the browser for one head of one pull request, so it
-// outlasts the page and never says a file was viewed at a head it was not.
-
 import { describe, expect, it } from "vitest";
 import { keepViewed, readViewed, viewedScope } from "../app/components/diff/viewed.js";
 

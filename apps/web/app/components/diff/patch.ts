@@ -83,13 +83,11 @@ export function startOfPatch(patch: string): PatchStart {
 }
 
 export interface PlainLine {
-  /** Its place among the patch's lines. */
   readonly at: number;
   readonly kind: "hunk" | "context" | "added" | "removed" | "note";
   /** Its number on each side it is on; a hunk's header has those of the lines it starts at. */
   readonly oldLine: number | null;
   readonly newLine: number | null;
-  /** The line with its `+`, `-` or space. */
   readonly text: string;
 }
 
@@ -100,8 +98,9 @@ export function plainLines(patch: string): PlainLine[] {
   let oldLine = 0;
   let newLine = 0;
   return texts.map((raw, at): PlainLine => {
-    // A browser reads a carriage return in HTML as another line's end.
-    const text = raw.replaceAll("\r", "");
+    // Drawn as itself, HTML parsing would turn a CR into a line feed; dropped, a change of line
+    // endings alone would show as two identical lines.
+    const text = raw.replaceAll("\r", "␍");
     const header = HUNK_HEADER.exec(raw);
     if (header) {
       oldLine = Number(header[1]);

@@ -1,7 +1,3 @@
-// The Markdown editor as the server draws it: a plain, labelled textarea
-// that works without a script (the Write and Preview tabs come only once
-// hydrated, and the preview is the safe browser-side renderer).
-
 import { renderToString } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { MarkdownEditor } from "../app/components/markdown-editor.js";

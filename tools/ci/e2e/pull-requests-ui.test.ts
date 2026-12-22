@@ -108,18 +108,14 @@ async function headOf(number: number): Promise<string> {
   return pull.head.sha;
 }
 
-/** A pull request of a new topic branch, its conversation open in the page: its number. */
-/** The review form: on the conversation, behind the readiness card's Review changes. */
 async function reviewForm(on: Page): Promise<Locator> {
   const disclosure = on.locator("details.review-disclosure");
-  if (
-    (await disclosure.count()) > 0 &&
-    !(await disclosure.evaluate((d: HTMLDetailsElement) => d.open))
-  )
+  if ((await disclosure.count()) > 0 && (await disclosure.getAttribute("open")) === null)
     await disclosure.locator("summary").click();
   return on.locator("section.review-form");
 }
 
+/** A pull request of a new topic branch, its conversation open in the page: its number. */
 async function visitTopicPull(title: string): Promise<number> {
   const number = await openPull(await pushTopic(), title);
   await visit(page, `${stack.origin}/${handle}/${name}/pull/${number}`);
@@ -294,6 +290,14 @@ describe("pull requests in the web UI", () => {
     await visitTopicPull("Discussed");
     const composer = page.getByRole("region", { name: "Add a comment" });
     const editor = composer.getByLabel("Comment (Markdown)");
+    const send = composer.getByRole("button", { name: "Comment", exact: true });
+    await composer.getByRole("tab", { name: "Preview" }).click();
+    await send.click();
+    await see(composer.getByRole("tab", { name: "Write" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    await see(editor).toBeFocused();
     await editor.fill("Looks **good** <img src=x onerror=window.pwned=7>");
     await composer.getByRole("tab", { name: "Preview" }).click();
     await see(composer.getByRole("tabpanel").locator("strong", { hasText: "good" })).toBeVisible();
@@ -306,6 +310,15 @@ describe("pull requests in the web UI", () => {
     await see(editor).toHaveValue("");
     await see(composer.getByRole("button", { name: "Close pull request" })).toBeVisible();
     await see(page.locator(".timeline strong", { hasText: "good" })).toBeVisible();
+    await editor.fill("Sent from the preview");
+    await composer.getByRole("tab", { name: "Preview" }).click();
+    await send.click();
+    await see(page.locator(".timeline", { hasText: "Sent from the preview" })).toBeVisible();
+    await see(composer.getByRole("tab", { name: "Write" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    await see(editor).toHaveValue("");
     await page.getByRole("button", { name: "Convert to draft" }).click();
     await see(visiblePullState(page)).toHaveText("Draft");
     const blockedMerge = page.getByRole("button", { name: "Merge pull request" });
@@ -1092,6 +1105,16 @@ self.postMessage = (m, t) => fyrdenPost(m && m.requestType === "diff" ? { type: 
       await see(firstFile.locator(".plain-diff-line").first()).toBeVisible();
       await see(plain.getByText("Drawing changes")).toHaveCount(0);
       await see(plain.getByRole("navigation", { name: "Changed files" })).toBeVisible();
+      const app = plain.locator("section.file", { hasText: "src/app.ts" });
+      await app.getByText("Comment on lines").click();
+      const lineField = app.getByLabel("Line", { exact: true });
+      await app.getByLabel(/^Comment \(Markdown/).fill("Said without a script");
+      await app.getByRole("button", { name: "Add comment" }).click();
+      await see(lineField).toBeVisible();
+      await see(plain).toHaveURL(new RegExp(`/pull/${number}/files$`));
+      await lineField.fill("3");
+      await app.getByRole("button", { name: "Add comment" }).click();
+      await see(plain.getByText("Said without a script")).toBeVisible();
       await plain.goto(`${stack.origin}/${handle}/${name}/pull/${number}`);
       const composer = plain.getByRole("region", { name: "Add a comment" });
       await see(composer.getByLabel("Comment (Markdown)")).toBeVisible();
@@ -1209,9 +1232,11 @@ self.postMessage = (m, t) => fyrdenPost(m && m.requestType === "diff" ? { type: 
     await status("lint", "failure");
 
     await visit(page, `${stack.origin}/${handle}/${name}/pull/${number}`);
-    const box = page.locator(".required-checks");
+    const box = page.locator("section.merge-box .readiness-row", {
+      has: page.locator(".required-checks"),
+    });
     await see(box.getByRole("heading", { name: "Required checks" })).toBeVisible();
-    await see(box).toContainText("2 required checks have not passed.");
+    await see(box).toContainText("2 required checks have not passed");
     await see(box.getByRole("listitem").filter({ hasText: "ci/build" })).toContainText("Passed");
     await see(box.getByRole("listitem").filter({ hasText: "lint" })).toContainText("Failing");
     await see(box.getByRole("listitem").filter({ hasText: "docs" })).toContainText("Expected");
@@ -1226,7 +1251,7 @@ self.postMessage = (m, t) => fyrdenPost(m && m.requestType === "diff" ? { type: 
     await status("lint", "success");
     await status("docs", "success");
     await visit(page, `${stack.origin}/${handle}/${name}/pull/${number}`);
-    await see(box).toContainText("All required checks passed.");
+    await see(box).toContainText("All required checks passed");
     await accessibleInEveryTheme(page, "merge box, required checks passed");
     // Gone again, so nothing after this needs its checks.
     const removed = await fetch(

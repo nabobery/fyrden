@@ -48,13 +48,20 @@ export type ActionResult =
       ok: string;
       error?: undefined;
       version?: number | undefined;
+      /** The composer's text, not sent: given back to a page drawn without a script. */
+      unsent?: Unsent | undefined;
     }
   | {
       error: string;
       ok?: undefined;
       /** An edit's text that was not saved, and the version it was written from. */
       kept?: { title: string; body: string; version: number | undefined; viewer: string };
+      unsent?: Unsent | undefined;
+      /** The composer's text was added as a comment before the change was refused. */
+      commented?: true | undefined;
     };
+
+export type Unsent = { body: string; viewer: string };
 
 /**
  * Sends a change to a pull request and answers `ok` (naming `intent`) when
@@ -105,7 +112,14 @@ export async function submitReview(
 
 export type MergeResult =
   | ActionResult
-  | { pending: true; method: "merge" | "squash" | "rebase"; ok?: undefined; error?: undefined };
+  | {
+      pending: true;
+      method: "merge" | "squash" | "rebase";
+      /** The head the merge was asked for (null for none): asked again, for that head only. */
+      sha: string | null;
+      ok?: undefined;
+      error?: undefined;
+    };
 
 /** Merges with the form's method, at the head it showed; a long rebase answers `pending`. */
 export async function mergePull(
@@ -118,15 +132,16 @@ export async function mergePull(
   if (method === undefined) return { error: "Choose a merge method." };
   const title = field(form, "commit_title");
   const message = rawField(form, "commit_message");
-  const sha = field(form, "sha");
+  const shown = field(form, "sha");
+  const sha = /^[0-9a-f]{40}$/.test(shown) ? shown : null;
   const result = await apiCall<unknown>(context, request, "PUT", `${api}/merge`, {
     merge_method: method,
-    ...(/^[0-9a-f]{40}$/.test(sha) && { sha }),
+    ...(sha !== null && { sha }),
     ...(method !== "rebase" && title && { commit_title: title }),
     ...(method !== "rebase" && message.trim() && { commit_message: message }),
   });
   if (result.status === 200) return { ok: "merge" };
   if (result.status === 409 && problemCode(result.body) === "merge_in_progress")
-    return { pending: true, method };
+    return { pending: true, method, sha };
   return { error: problemDetail(result.body, "The pull request was not merged.") };
 }

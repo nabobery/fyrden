@@ -43,7 +43,6 @@ export function PlainDiff({ patch, cut = false }: { patch: string; cut?: boolean
   );
 }
 
-/** A file waiting for the renderer: its plain diff, then the threads the renderer will place. */
 export function UndrawnDiff({
   patch,
   threads,

@@ -396,7 +396,6 @@ describe("a pull request's conversation", () => {
           expect(html.includes(action), `${role} on ${state}: ${action}`).toBe(
             shown.includes(action),
           );
-        // The state's buttons sit in the composer beside Comment, each sent without its text checked.
         expect(html.match(/formNoValidate/g)?.length ?? 0, `${role} on ${state}`).toBe(
           shown.length,
         );
@@ -875,18 +874,20 @@ describe("the conversation's composer", () => {
 
   it("changes nothing when the comment is refused, and says the comment went when the state is", async () => {
     expect(await send({ intent: "close", body: "x" }, 403)).toEqual({
-      outcome: { error: "Locked." },
+      outcome: { error: "Locked.", unsent: { body: "x", viewer: VIEWER } },
       sent: ["POST /api/repos/ada/demo/issues/7/comments"],
     });
     expect((await send({ intent: "close", body: "x" }, 201, 403)).outcome).toEqual({
       error: "Your comment was added. Not yours.",
+      commented: true,
     });
   });
 
-  it("leaves the text alone when marking a draft or ready", async () => {
+  it("leaves the text alone when marking a draft or ready, and gives it back to a page drawn without a script", async () => {
     expect(await send({ intent: "draft", body: "kept" })).toEqual({
-      outcome: { ok: "draft" },
+      outcome: { ok: "draft", unsent: { body: "kept", viewer: VIEWER } },
       sent: ["PATCH /api/repos/ada/demo/pulls/7"],
     });
+    expect((await send({ intent: "ready", body: "" })).outcome).toEqual({ ok: "ready" });
   });
 });

@@ -604,8 +604,8 @@ describe("the files page as served", () => {
 });
 
 describe("a line comment's lines", () => {
-  const fold = (pick: ComponentProps<typeof LineCommentForm>["pick"]) => {
-    const html = renderPage(
+  const drawn = (pick: ComponentProps<typeof LineCommentForm>["pick"]) =>
+    renderPage(
       () => (
         <Drafts viewer={VIEWER} page="/ada/demo/pull/7">
           <LineCommentForm path="a.ts" headSha={HEAD} pick={pick} open onToggle={() => {}} />
@@ -614,26 +614,15 @@ describe("a line comment's lines", () => {
       "/ada/demo/pull/7/files",
       null,
     );
-    const [, open, said] =
-      /<details class="disclosure line-fields"( open="")?><summary[^>]*>([\s\S]*?)<\/summary>/.exec(
-        html,
-      ) ?? [];
-    return { open: open !== undefined, said: said?.replaceAll("<!-- -->", "") };
-  };
 
-  it("are asked for in the open while none are picked: a folded empty field blocks sending", () => {
-    expect(fold(null)).toEqual({ open: true, said: "Choose lines" });
-  });
-
-  it("are folded under what was picked in the diff", () => {
-    expect(fold({ side: "RIGHT", start: 3, end: 5 })).toEqual({
-      open: false,
-      said: "Commenting on new lines 3–5 · Change",
-    });
-    expect(fold({ side: "LEFT", start: 4, end: 4 })).toEqual({
-      open: false,
-      said: "Commenting on old line 4 · Change",
-    });
+  it("are drawn by the server in the open, never folded where no script can unfold a refused field", () => {
+    for (const pick of [null, { side: "RIGHT" as const, start: 3, end: 5 }]) {
+      const html = drawn(pick);
+      expect(html).not.toContain('<details class="disclosure line-fields"');
+      expect(html).toMatch(/<fieldset class="line-fields"><legend[^>]*>Lines<\/legend>/);
+      expect(html).toMatch(/<input[^>]*required=""[^>]*name="line"/);
+    }
+    expect(drawn({ side: "RIGHT", start: 3, end: 5 })).toMatch(/name="line"[^>]*value="5"/);
   });
 
   it("are named only when they could be sent", () => {

@@ -161,7 +161,13 @@ export default function FileDiffView({
     };
   }, [diffStyle, canAct, onPick, engine, fileDiff, mode, path, step]);
   const virtualizer = useWindowVirtualizer(steadyVirtualizer);
-  if (!fileDiff) return <p className="error">These changes could not be read.</p>;
+  if (!fileDiff)
+    return (
+      <div>
+        <p className="error">These changes could not be read.</p>
+        <LineThreads threads={threads} viewer={viewer} canAct={canAct} />
+      </div>
+    );
   const undrawn = !revealed && (
     <UndrawnDiff patch={patch} threads={threads} viewer={viewer} canAct={canAct} />
   );

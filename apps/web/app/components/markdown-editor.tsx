@@ -20,7 +20,8 @@ type Tab = "write" | "preview";
  * protocols only). The textarea stays in the form while previewing, so
  * its value is sent and `form.reset()` clears it. Cmd+Enter (Ctrl+Enter
  * elsewhere) submits its form with the button marked
- * `data-shortcut-submit`, or the form's default button.
+ * `data-shortcut-submit`, or the form's default button. Its form's reset
+ * returns it to `Write`; a submit its field refuses shows and focuses it.
  */
 export function MarkdownEditor({
   id,
@@ -36,7 +37,7 @@ export function MarkdownEditor({
   id?: string;
   name: string;
   label: string;
-  defaultValue?: string;
+  defaultValue?: string | undefined;
   /** Controlled text; with it, `onChange` keeps it. */
   value?: string;
   onChange?: (value: string) => void;
@@ -51,7 +52,24 @@ export function MarkdownEditor({
   const [hydrated, setHydrated] = useState(false);
   const [tab, setTab] = useState<Tab>("write");
   const [shown, setShown] = useState("");
+  const refocus = useRef(false);
   useEffect(() => setHydrated(true), []);
+  useEffect(() => {
+    const form = field.current?.form;
+    if (!form) return;
+    const onReset = () => {
+      setTab("write");
+      setShown("");
+    };
+    form.addEventListener("reset", onReset);
+    return () => form.removeEventListener("reset", onReset);
+  }, []);
+  useEffect(() => {
+    if (tab === "write" && refocus.current) {
+      refocus.current = false;
+      field.current?.focus();
+    }
+  }, [tab]);
   const choose = (next: Tab) => {
     if (next === "preview") setShown(field.current?.value ?? "");
     setTab(next);
@@ -118,7 +136,11 @@ export function MarkdownEditor({
           ref={field}
           aria-describedby={describedBy}
           onKeyDown={onKeyDown}
-          onInvalid={() => setTab("write")}
+          onInvalid={() => {
+            if (tab === "write") return;
+            refocus.current = true;
+            setTab("write");
+          }}
           {...controlled}
         />
       </div>

@@ -744,10 +744,13 @@ describe("a comment's permalink", () => {
 });
 
 describe("an issue's composer", () => {
-  async function close(fields: Record<string, string>, commenting = 201) {
+  async function close(fields: Record<string, string>, commenting = 201, changing = 200) {
     const { context, calls } = api({
       "GET /api/session": () => json({ user: { id: VIEWER, handle: "ada" } }),
-      "PATCH /api/repos/ada/demo/issues/7": () => json(issue({ state: "closed" })),
+      "PATCH /api/repos/ada/demo/issues/7": () =>
+        changing === 200
+          ? json(issue({ state: "closed" }))
+          : json({ code: "forbidden", detail: "Not yours." }, changing),
       "POST /api/repos/ada/demo/issues/7/comments": () =>
         commenting === 201
           ? json(comment(9), 201)
@@ -776,6 +779,33 @@ describe("an issue's composer", () => {
     expect(refused.outcome).toMatchObject({
       error: "Locked.",
       draft: { fields: { comment: "Back." } },
+    });
+  });
+
+  it("says the comment went, and keeps no draft of it, when only the state change is refused", async () => {
+    const half = await close(
+      { intent: "close", state_reason: "completed", body: "Fixed." },
+      201,
+      403,
+    );
+    expect(half.sent).toHaveLength(2);
+    expect(half.outcome).toMatchObject({
+      error: "Your comment was added. Not yours.",
+      commented: true,
+    });
+    expect(half.outcome).not.toHaveProperty("draft");
+  });
+
+  it("keeps the text, and sends nothing, when a duplicate names none", async () => {
+    const refused = await close({
+      intent: "close",
+      state_reason: "duplicate",
+      body: "Same as before.",
+    });
+    expect(refused.sent).toEqual([]);
+    expect(refused.outcome).toMatchObject({
+      error: "Name the issue or pull request it duplicates.",
+      draft: { fields: { comment: "Same as before." } },
     });
   });
 });

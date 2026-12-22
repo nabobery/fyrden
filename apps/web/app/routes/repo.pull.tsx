@@ -98,6 +98,15 @@ function withoutPermalink(url: URL): URL {
   return page;
 }
 
+function sameSubject(status: PullStatus, pull: PullRequest): boolean {
+  return (
+    status.head_sha === pull.head.sha &&
+    status.base_ref === pull.base.ref &&
+    status.state === pull.state &&
+    status.draft === pull.draft
+  );
+}
+
 export async function loader({ request, context, params }: Route.LoaderArgs) {
   const url = new URL(request.url);
   const number = pullNumber(params.number);
@@ -141,7 +150,7 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
   const [session, [comments, reviews, repo], readiness, checkRuns, statuses] = await Promise.all([
     checkingSession,
     independent,
-    open ? apiCall<PullStatus>(context, request, "GET", `${api}/status`) : null,
+    open ? optionalRead(() => apiCall<PullStatus>(context, request, "GET", `${api}/status`)) : null,
     optionalRead(() =>
       apiCall<CheckRunsPage>(
         context,
@@ -161,7 +170,7 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
   ]);
   // Judged on the head this page shows, or not shown: a push between the reads moves it.
   const status =
-    readiness?.status === 200 && readiness.body.head_sha === pull.head.sha ? readiness.body : null;
+    readiness?.state === "read" && sameSubject(readiness.body, pull) ? readiness.body : null;
   const commentPage = bodyOf(comments, request);
   const reviewPage = bodyOf(reviews, request);
   const shownComments = within(
@@ -316,6 +325,7 @@ export async function action({ request, context, params }: Route.ActionArgs): Pr
       // Text written in the composer goes first, as a comment: a refused one changes no state.
       const body = rawField(form, "body");
       const commented = body.trim() !== "";
+      const unsent = { body, viewer: field(form, "viewer") };
       if (commented) {
         const issue = `${repoApiPath(params.owner, params.repo)}/issues/${pullNumber(params.number)}`;
         const sent = await send(
@@ -327,7 +337,7 @@ export async function action({ request, context, params }: Route.ActionArgs): Pr
           "comment",
           "The comment was not added, and nothing else was changed.",
         );
-        if (sent.error !== undefined) return sent;
+        if (sent.error !== undefined) return { ...sent, unsent };
       }
       const closing = intent === "close";
       const changed = await patch(
@@ -336,13 +346,21 @@ export async function action({ request, context, params }: Route.ActionArgs): Pr
         closing ? "The pull request was not closed." : "The pull request was not reopened.",
       );
       return commented && changed.error !== undefined
-        ? { error: `Your comment was added. ${changed.error}` }
+        ? { error: `Your comment was added. ${changed.error}`, commented: true }
         : changed;
     }
     case "draft":
-      return patch({ draft: true }, "draft", "The pull request was not made a draft.");
-    case "ready":
-      return patch({ draft: false }, "ready", "The pull request was not marked ready.");
+    case "ready": {
+      const body = rawField(form, "body");
+      const answer = await patch(
+        { draft: intent === "draft" },
+        intent,
+        intent === "draft"
+          ? "The pull request was not made a draft."
+          : "The pull request was not marked ready.",
+      );
+      return body.trim() ? { ...answer, unsent: { body, viewer: field(form, "viewer") } } : answer;
+    }
     case "maintainer":
       return patch(
         { maintainer_can_modify: form.get("maintainer_can_modify") === "on" },
@@ -458,7 +476,6 @@ function PullEditor({
   );
 }
 
-/** Answers after which the composer's text was sent as a comment. */
 const SENDS_COMMENT: ReadonlySet<string> = new Set(["comment", "close-comment", "reopen-comment"]);
 
 const DONE: Record<string, string> = {
@@ -521,12 +538,13 @@ export default function Pull({ loaderData }: Route.ComponentProps) {
   const commentForm = useRef<HTMLFormElement>(null);
   const [written, setWritten] = useState(false);
   useEffect(() => {
-    if (result?.ok && SENDS_COMMENT.has(result.ok)) commentForm.current?.reset();
+    if ((result?.ok && SENDS_COMMENT.has(result.ok)) || (result && "commented" in result))
+      commentForm.current?.reset();
   }, [result]);
   return (
     // Drawn anew for another viewer (signed in from another tab): what one account wrote in the
     // page's editors is never sent as another's.
-    <main key={viewer ?? ""} className="wide">
+    <main key={`${owner}/${repo}#${pull.number}:${viewer ?? ""}`} className="wide">
       <PullHeader
         owner={owner}
         repo={repo}
@@ -646,6 +664,11 @@ export default function Pull({ loaderData }: Route.ComponentProps) {
                       name="body"
                       label="Comment (Markdown)"
                       required
+                      defaultValue={
+                        result && "unsent" in result && result.unsent?.viewer === viewer
+                          ? result.unsent.body
+                          : undefined
+                      }
                     />
                   )}
                   <p className="composer-actions">

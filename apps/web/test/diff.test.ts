@@ -79,12 +79,17 @@ describe("a plain diff's lines", () => {
       ["removed", 3, null, "-- a/x"],
       ["added", null, 3, "++ b/x"],
       ["context", 4, 4, " @@ -1 +1 @@"],
-      ["removed", 5, null, "-z"],
+      ["removed", 5, null, "-z␍"],
       ["note", null, null, "\\ No newline"],
       ["hunk", 40, 41, "@@ -40 +41,0 @@"],
       ["removed", 40, null, "-y"],
     ]);
     expect(plainLines("")).toEqual([]);
+  });
+
+  it("shows carriage returns, so a change of line endings alone is seen", () => {
+    const lines = plainLines("@@ -1 +1 @@\n-a\r\n+a\n context\rinside\n");
+    expect(lines.map((l) => l.text)).toEqual(["@@ -1 +1 @@", "-a␍", "+a", " context␍inside"]);
   });
 });
 
