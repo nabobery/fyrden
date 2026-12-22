@@ -133,7 +133,6 @@ export class CompactionPlan {
   /** Whether each duplicated object keeps its smallest usable copy (see the file comment). */
   readonly keepsDeltas: boolean;
   objectCount = 0;
-  /** The header pass under way; undefined once the plan is complete. */
   #pass: HeaderPass | undefined;
 
   private constructor(
