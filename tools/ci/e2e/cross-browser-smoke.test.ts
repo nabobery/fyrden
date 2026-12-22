@@ -151,6 +151,11 @@ for (const engine of ["firefox", "webkit"] as const satisfies readonly BrowserNa
       }
     });
 
+    it("draws a search", async () => {
+      await visit(page, `${stack.origin}/search?q=cache`);
+      await see(page.getByRole("heading", { level: 1, name: "Search" })).toBeVisible();
+    });
+
     it("threw nothing and was refused nothing", async () => {
       await consoleDrained(page);
       expect(stack.errors).toEqual([]);
