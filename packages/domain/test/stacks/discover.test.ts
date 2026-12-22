@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  discoverStacks,
+  discoverStacks as discoverWith,
   MAX_STACK_SIZE,
   resolveStackForPull,
   type StackPull,
@@ -22,6 +22,14 @@ function pull(number: number, baseRef: string, headRef: string, over: Partial<St
     ...over,
   } satisfies StackPull;
 }
+
+const liveBranches = (pulls: readonly StackPull[]) => [
+  "main",
+  "dev",
+  ...pulls.filter((p) => !p.headRefDeleted).map((p) => p.headRef),
+];
+
+const discoverStacks = (pulls: readonly StackPull[]) => discoverWith(pulls, liveBranches(pulls));
 
 const layer = (p: StackPull) => ({
   number: p.number,
@@ -188,6 +196,88 @@ describe("discoverStacks", () => {
     expect(tooLarge.rejected[0]?.pulls).toHaveLength(MAX_STACK_SIZE + 1);
   });
 
+  it("orders stacks by their bottom layer, not their lowest number", () => {
+    const found = discoverStacks([
+      pull(5, "main", "p"),
+      pull(1, "p", "q"),
+      pull(2, "main", "r"),
+      pull(6, "r", "s"),
+    ]);
+    expect(found.stacks.map((s) => s.layers.map((l) => l.number))).toStrictEqual([
+      [2, 6],
+      [5, 1],
+    ]);
+  });
+
+  it("judges a merged parent's branch by the branches that exist, not its row", () => {
+    const pulls = [pull(1, "main", "a", { state: "merged" }), pull(2, "a", "b"), pull(3, "b", "c")];
+    expect(discoverWith(pulls, ["main", "b", "c"]).rejected).toStrictEqual([
+      {
+        pulls: [2, 3],
+        diagnostics: [{ kind: "broken_link", pull: 2, parent: 1, reason: "parent_merged" }],
+      },
+    ]);
+    const recreated = [
+      pull(1, "main", "a", { state: "merged", headRefDeleted: true }),
+      pull(2, "a", "b"),
+      pull(3, "b", "c"),
+    ];
+    expect(discoverWith(recreated, ["main", "a", "b", "c"])).toStrictEqual({
+      stacks: [
+        { trunk: "a", layers: [layer(present(recreated[1])), layer(present(recreated[2]))] },
+      ],
+      rejected: [],
+    });
+  });
+
+  it("rejects an open parent whose head branch is missing", () => {
+    expect(
+      discoverWith([pull(1, "main", "a"), pull(2, "a", "b")], ["main", "b"]).rejected,
+    ).toStrictEqual([
+      {
+        pulls: [1, 2],
+        diagnostics: [{ kind: "broken_link", pull: 2, parent: 1, reason: "parent_head_deleted" }],
+      },
+    ]);
+  });
+
+  it("names duplicate heads a fork pull request targets", () => {
+    const found = discoverStacks([
+      pull(1, "main", "a"),
+      pull(2, "dev", "a"),
+      pull(3, "a", "x", { headRepoId: "repo_fork" }),
+    ]);
+    expect(found.rejected).toStrictEqual([
+      {
+        pulls: [1, 2, 3],
+        diagnostics: [
+          { kind: "duplicate_head", headRef: "a", pulls: [1, 2] },
+          { kind: "fork_layer", pull: 3, parent: 1 },
+        ],
+      },
+    ]);
+  });
+
+  it("reports many pull requests from one head branch and their children in linear size", () => {
+    const n = 300;
+    const pulls = [
+      ...Array.from({ length: n }, (_, i) => pull(i + 1, `base-${i}`, "shared")),
+      ...Array.from({ length: n }, (_, i) => pull(n + i + 1, "shared", `child-${i}`)),
+    ];
+    const [rejected] = discoverStacks(pulls).rejected;
+    expect(rejected?.pulls).toHaveLength(2 * n);
+    const entries = rejected?.diagnostics.reduce(
+      (sum, d) => sum + ("pulls" in d ? d.pulls.length : "children" in d ? d.children.length : 1),
+      0,
+    );
+    expect(entries).toBeLessThanOrEqual(2 * n + 1);
+    expect(rejected?.diagnostics.map((d) => d.kind)).toStrictEqual([
+      "duplicate_head",
+      "fan_out",
+      "too_large",
+    ]);
+  });
+
   it("refuses an input naming one pull request twice", () => {
     expect(() => discoverStacks([pull(1, "main", "a"), pull(1, "a", "b")])).toThrow(RangeError);
   });
@@ -205,7 +295,7 @@ describe("resolveStackForPull", () => {
   ];
 
   it("finds the stack and the layer's position in it", () => {
-    expect(resolveStackForPull(pulls, 2)).toStrictEqual({
+    expect(resolveStackForPull(pulls, liveBranches(pulls), 2)).toStrictEqual({
       kind: "stack",
       stack: { trunk: "main", layers: [layer(present(pulls[0])), layer(present(pulls[1]))] },
       position: 1,
@@ -213,13 +303,17 @@ describe("resolveStackForPull", () => {
   });
 
   it("tells a standalone, a closed or merged and an unknown pull request apart", () => {
-    expect(resolveStackForPull(pulls, 3)).toStrictEqual({ kind: "standalone" });
-    expect(resolveStackForPull(pulls, 4)).toStrictEqual({ kind: "not_open" });
-    expect(resolveStackForPull(pulls, 99)).toStrictEqual({ kind: "not_found" });
+    expect(resolveStackForPull(pulls, liveBranches(pulls), 3)).toStrictEqual({
+      kind: "standalone",
+    });
+    expect(resolveStackForPull(pulls, liveBranches(pulls), 4)).toStrictEqual({ kind: "not_open" });
+    expect(resolveStackForPull(pulls, liveBranches(pulls), 99)).toStrictEqual({
+      kind: "not_found",
+    });
   });
 
   it("returns the diagnostics of a rejected stack the pull request is in", () => {
-    expect(resolveStackForPull(pulls, 7)).toStrictEqual({
+    expect(resolveStackForPull(pulls, liveBranches(pulls), 7)).toStrictEqual({
       kind: "rejected",
       rejected: { pulls: [5, 6, 7], diagnostics: [{ kind: "fan_out", pull: 5, children: [6, 7] }] },
     });

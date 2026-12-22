@@ -34,6 +34,11 @@ function runToEnd(state: StackLandState, action: StackLandAction | null) {
   return { state: current.state, actions };
 }
 
+const reissued = (
+  action: StackLandAction | null,
+  at: { readonly ok: boolean; readonly state?: StackLandState },
+) => (action === null ? null : { ...action, revision: at.state?.revision ?? -1 });
+
 const roundTrip = (state: StackLandState) =>
   StackLandStateSchema.parse(JSON.parse(JSON.stringify(state)));
 
@@ -70,8 +75,8 @@ describe("planStackLand", () => {
     expect(planned.ok && planned.plan).toStrictEqual({
       trunk: "main",
       layers: [
-        { number: 2, expectedHeadSha: sha(2) },
-        { number: 3, expectedHeadSha: sha(3) },
+        { number: 2, expectedHeadSha: sha(2), upstreamSha: sha(1) },
+        { number: 3, expectedHeadSha: sha(3), upstreamSha: sha(2) },
       ],
       above: null,
       stopOnLayer: null,
@@ -89,7 +94,11 @@ describe("planStackLand", () => {
 
   it("stops at up_to_pull, still retargeting and rebasing the layer above", () => {
     const planned = planStackLand(request([1, 2, 3], { upToPull: 1 }));
-    expect(planned.ok && planned.plan.above).toStrictEqual({ number: 2, expectedHeadSha: sha(2) });
+    expect(planned.ok && planned.plan.above).toStrictEqual({
+      number: 2,
+      expectedHeadSha: sha(2),
+      upstreamSha: sha(1),
+    });
     expect(planned.ok && planned.preview).toStrictEqual([
       { step: "verify_head", number: 1 },
       { step: "merge_layer", number: 1 },
@@ -125,6 +134,7 @@ describe("planStackLand", () => {
     expect(state.revision).toBe(0);
     expect(action).toStrictEqual({
       type: "verify_head",
+      revision: 0,
       number: 1,
       expectedHeadSha: sha(1),
       expectedBaseRef: "main",
@@ -136,33 +146,36 @@ describe("advanceStackLand", () => {
   it("lands a stack in order, verifying each head against the rebased one", () => {
     const { state, action } = started([1, 2, 3]);
     const run = runToEnd(state, action);
+    const base = { expectedBaseRef: "main" };
     expect(run.actions).toStrictEqual([
-      { type: "verify_head", number: 1, expectedHeadSha: sha(1), expectedBaseRef: "main" },
-      { type: "merge_layer", number: 1, expectedHeadSha: sha(1) },
-      { type: "retarget_next", number: 2, baseRef: "main" },
+      { type: "verify_head", revision: 0, number: 1, expectedHeadSha: sha(1), ...base },
+      { type: "merge_layer", revision: 1, number: 1, expectedHeadSha: sha(1), ...base },
+      { type: "retarget_next", revision: 2, number: 2, baseRef: "main" },
       {
         type: "rebase_next",
+        revision: 3,
         number: 2,
         onto: "main",
         expectedHeadSha: sha(2),
+        upstreamSha: sha(1),
         mergedNumber: 1,
-        mergedHeadSha: sha(1),
       },
-      { type: "await_checks", number: 2, headSha: rebasedSha(2) },
-      { type: "verify_head", number: 2, expectedHeadSha: rebasedSha(2), expectedBaseRef: "main" },
-      { type: "merge_layer", number: 2, expectedHeadSha: rebasedSha(2) },
-      { type: "retarget_next", number: 3, baseRef: "main" },
+      { type: "await_checks", revision: 4, number: 2, headSha: rebasedSha(2) },
+      { type: "verify_head", revision: 5, number: 2, expectedHeadSha: rebasedSha(2), ...base },
+      { type: "merge_layer", revision: 6, number: 2, expectedHeadSha: rebasedSha(2), ...base },
+      { type: "retarget_next", revision: 7, number: 3, baseRef: "main" },
       {
         type: "rebase_next",
+        revision: 8,
         number: 3,
         onto: "main",
         expectedHeadSha: sha(3),
+        upstreamSha: sha(2),
         mergedNumber: 2,
-        mergedHeadSha: rebasedSha(2),
       },
-      { type: "await_checks", number: 3, headSha: rebasedSha(3) },
-      { type: "verify_head", number: 3, expectedHeadSha: rebasedSha(3), expectedBaseRef: "main" },
-      { type: "merge_layer", number: 3, expectedHeadSha: rebasedSha(3) },
+      { type: "await_checks", revision: 9, number: 3, headSha: rebasedSha(3) },
+      { type: "verify_head", revision: 10, number: 3, expectedHeadSha: rebasedSha(3), ...base },
+      { type: "merge_layer", revision: 11, number: 3, expectedHeadSha: rebasedSha(3), ...base },
     ]);
     expect(run.state.status).toBe("completed");
     expect(run.state.merged).toStrictEqual([
@@ -184,7 +197,11 @@ describe("advanceStackLand", () => {
       ["rebase_next", 2],
     ]);
     expect(run.state.status).toBe("completed");
-    expect(run.state.plan.above).toStrictEqual({ number: 2, expectedHeadSha: rebasedSha(2) });
+    expect(run.state.plan.above).toStrictEqual({
+      number: 2,
+      expectedHeadSha: rebasedSha(2),
+      upstreamSha: sha(1),
+    });
   });
 
   it("pauses on a moved head instead of merging, and resumes once the head is accepted", () => {
@@ -202,19 +219,24 @@ describe("advanceStackLand", () => {
     });
 
     const again = resumeStackLand(drifted.state, { acceptHeadSha: null });
-    expect(again.ok && again.action).toStrictEqual(action);
+    expect(again.ok && again.action).toStrictEqual(reissued(action, again));
     expect(again.ok && again.state.plan.layers[0]?.expectedHeadSha).toBe(sha(1));
 
     const accepted = resumeStackLand(drifted.state, { acceptHeadSha: sha(0xbad) });
     if (!accepted.ok) throw new Error(accepted.refusal);
     expect(accepted.state.status).toBe("running");
     expect(accepted.state.pause).toBeNull();
-    expect(accepted.action).toStrictEqual({ ...action, expectedHeadSha: sha(0xbad) });
+    expect(accepted.action).toStrictEqual({
+      ...reissued(action, accepted),
+      expectedHeadSha: sha(0xbad),
+    });
     const merging = step(accepted.state, succeed(accepted.action));
     expect(merging.action).toStrictEqual({
       type: "merge_layer",
+      revision: merging.state.revision,
       number: 1,
       expectedHeadSha: sha(0xbad),
+      expectedBaseRef: "main",
     });
   });
 
@@ -222,6 +244,7 @@ describe("advanceStackLand", () => {
     const { state, action } = started([1, 2]);
     const merging = step(state, succeed(action));
     const refused = step(merging.state, {
+      revision: merging.state.revision,
       type: "merge_refused",
       number: 1,
       refusal: "head_changed",
@@ -235,6 +258,7 @@ describe("advanceStackLand", () => {
       observedHeadSha: sha(0xbad),
     });
     const other = step(merging.state, {
+      revision: merging.state.revision,
       type: "merge_refused",
       number: 1,
       refusal: "not_mergeable",
@@ -253,6 +277,7 @@ describe("advanceStackLand", () => {
     for (let i = 0; i < 4; i++) current = step(current.state, succeed(current.action));
     expect(current.action?.type).toBe("await_checks");
     const moved = step(current.state, {
+      revision: current.state.revision,
       type: "checks_settled",
       number: 2,
       headSha: sha(0xbad),
@@ -268,6 +293,7 @@ describe("advanceStackLand", () => {
     const accepted = resumeStackLand(moved.state, { acceptHeadSha: sha(0xbad) });
     expect(accepted.ok && accepted.action).toStrictEqual({
       type: "await_checks",
+      revision: moved.state.revision + 1,
       number: 2,
       headSha: sha(0xbad),
     });
@@ -295,7 +321,7 @@ describe("advanceStackLand", () => {
       headSha: rebasedSha(2),
     });
     const resumed = resumeStackLand(failed.state, { acceptHeadSha: null });
-    expect(resumed.ok && resumed.action).toStrictEqual(awaiting);
+    expect(resumed.ok && resumed.action).toStrictEqual(reissued(awaiting, resumed));
   });
 
   it("pauses on a layer that is not ready, or not on the trunk", () => {
@@ -330,7 +356,12 @@ describe("advanceStackLand", () => {
     current = step(current.state, succeed(current.action));
     current = step(current.state, succeed(current.action));
     const retarget = present(current.action);
-    const refused = step(current.state, { type: "retarget_refused", number: 2, refusal: "frozen" });
+    const refused = step(current.state, {
+      revision: current.state.revision,
+      type: "retarget_refused",
+      number: 2,
+      refusal: "frozen",
+    });
     expect(refused.state.pause).toStrictEqual({
       reason: "retarget_refused",
       number: 2,
@@ -338,18 +369,22 @@ describe("advanceStackLand", () => {
       refusal: "frozen",
     });
     const retried = resumeStackLand(refused.state, { acceptHeadSha: null });
-    expect(retried.ok && retried.action).toStrictEqual(retarget);
+    expect(retried.ok && retried.action).toStrictEqual(reissued(retarget, retried));
 
     current = step(current.state, succeed(retarget));
     const rebase = present(current.action);
-    const conflicted = step(current.state, { type: "rebase_conflicted", number: 2 });
+    const conflicted = step(current.state, {
+      revision: current.state.revision,
+      type: "rebase_conflicted",
+      number: 2,
+    });
     expect(conflicted.state.pause).toStrictEqual({
       reason: "rebase_conflicted",
       number: 2,
       resumeAt: "rebase_next",
     });
     const again = resumeStackLand(conflicted.state, { acceptHeadSha: null });
-    expect(again.ok && again.action).toStrictEqual(rebase);
+    expect(again.ok && again.action).toStrictEqual(reissued(rebase, again));
   });
 
   it("stops before verifying stop_on_layer, once", () => {
@@ -389,7 +424,10 @@ describe("advanceStackLand", () => {
     expect(requested.state.abort).toStrictEqual({ reason: "requested", number: null });
 
     const paused = step(state, { ...succeed(action), headSha: sha(0xbad) } as StackLandEvent);
-    expect(step(paused.state, { type: "abort" }).state.status).toBe("aborted");
+    const abortedWhilePaused = step(paused.state, { type: "abort" }).state;
+    expect(abortedWhilePaused.status).toBe("aborted");
+    expect(abortedWhilePaused.pause).toBeNull();
+    expect(roundTrip(abortedWhilePaused)).toStrictEqual(abortedWhilePaused);
     expect(advanceStackLand(paused.state, succeed(action))).toStrictEqual({
       ok: false,
       refusal: "not_running",
@@ -416,7 +454,7 @@ describe("advanceStackLand", () => {
       ok: false,
       refusal: "unexpected_event",
     });
-    expect(advanceStackLand(state, { type: "retargeted", number: 1 })).toStrictEqual({
+    expect(advanceStackLand(state, { revision: 0, type: "retargeted", number: 1 })).toStrictEqual({
       ok: false,
       refusal: "unexpected_event",
     });
@@ -449,18 +487,132 @@ describe("advanceStackLand", () => {
 
     const observed = {
       ...succeed(action),
+      revision: merging.state.revision,
       state: "merged",
     } as StackLandEvent;
     const advanced = step(merging.state, observed);
     expect(advanced.state.merged).toStrictEqual([{ number: 1, mergeCommitSha: null }]);
-    expect(advanced.action).toStrictEqual({ type: "retarget_next", number: 2, baseRef: "main" });
+    expect(advanced.action).toStrictEqual({
+      type: "retarget_next",
+      revision: advanced.state.revision,
+      number: 2,
+      baseRef: "main",
+    });
 
     const elsewhere = step(merging.state, { ...observed, headSha: sha(0xbad) } as StackLandEvent);
     expect(elsewhere.state.abort).toStrictEqual({ reason: "merged_at_other_head", number: 1 });
+    expect(elsewhere.state.pause).toBeNull();
 
-    const stillOpen = step(merging.state, succeed(action));
+    const otherBase = step(merging.state, { ...observed, baseRef: "dev" } as StackLandEvent);
+    expect(otherBase.state.abort).toStrictEqual({ reason: "merged_into_other_base", number: 1 });
+
+    const open = { ...observed, state: "open" } as StackLandEvent;
+    const stillOpen = step(merging.state, open);
     expect(stillOpen.state).toStrictEqual(merging.state);
     expect(stillOpen.action).toStrictEqual(merging.action);
+
+    const retargeted = step(merging.state, { ...open, baseRef: "dev" } as StackLandEvent);
+    expect(retargeted.action).toBeNull();
+    expect(retargeted.state.pause).toMatchObject({
+      reason: "base_changed",
+      observedBaseRef: "dev",
+    });
+    const unready = step(merging.state, { ...open, gates: "unmet" } as StackLandEvent);
+    expect(unready.state.pause).toMatchObject({ reason: "layer_not_ready", status: "waiting" });
+  });
+
+  it("refuses an outcome reported for an earlier action", () => {
+    const { state, action } = started([1, 2]);
+    const merging = step(state, succeed(action));
+    const refused = step(merging.state, {
+      revision: merging.state.revision,
+      type: "merge_refused",
+      number: 1,
+      refusal: "busy",
+      observedHeadSha: null,
+    });
+    const resumed = resumeStackLand(refused.state, { acceptHeadSha: null });
+    if (!resumed.ok) throw new Error(resumed.refusal);
+    expect(resumed.action?.type).toBe("verify_head");
+    expect(advanceStackLand(resumed.state, succeed(action))).toStrictEqual({
+      ok: false,
+      refusal: "stale_event",
+    });
+  });
+
+  it("keeps each layer's planned upstream for its rebase after the layer below is rebased", () => {
+    let current = started([1, 2, 3]);
+    const rebases: StackLandAction[] = [];
+    while (current.action !== null) {
+      if (current.action.type === "rebase_next") rebases.push(current.action);
+      current = step(current.state, succeed(current.action));
+    }
+    expect(rebases.map((a) => a.type === "rebase_next" && [a.number, a.upstreamSha])).toStrictEqual(
+      [
+        [2, sha(1)],
+        [3, sha(2)],
+      ],
+    );
+  });
+
+  it("pauses when the next layer's head moves before its rebase, and rebases the accepted one", () => {
+    let current = started([1, 2]);
+    for (let i = 0; i < 3; i++) current = step(current.state, succeed(current.action));
+    const rebase = present(current.action);
+    expect(rebase.type).toBe("rebase_next");
+    const moved = step(current.state, {
+      revision: current.state.revision,
+      type: "rebase_head_moved",
+      number: 2,
+      observedHeadSha: sha(0xbad),
+    });
+    expect(moved.state.pause).toStrictEqual({
+      reason: "head_drift",
+      number: 2,
+      resumeAt: "rebase_next",
+      expectedHeadSha: sha(2),
+      observedHeadSha: sha(0xbad),
+    });
+    const accepted = resumeStackLand(moved.state, { acceptHeadSha: sha(0xbad) });
+    expect(accepted.ok && accepted.action).toStrictEqual({
+      ...reissued(rebase, accepted),
+      expectedHeadSha: sha(0xbad),
+    });
+  });
+
+  it("refuses to plan on an empty trunk or a malformed head", () => {
+    expect(planStackLand(request([1], { trunk: "" }))).toStrictEqual({
+      ok: false,
+      refusal: "invalid_trunk",
+    });
+    expect(
+      planStackLand({ ...request([]), layers: [requestLayer(1, { headSha: "HEAD" })] }),
+    ).toStrictEqual({ ok: false, refusal: "invalid_head_sha" });
+  });
+
+  it("reads back no state the reducer could not have reached", () => {
+    const { state } = started([1]);
+    const forged = (patch: Partial<StackLandState>) =>
+      StackLandStateSchema.safeParse({ ...state, ...patch }).success;
+    expect(forged({})).toBe(true);
+    expect(forged({ step: "retarget_next", revision: 3 })).toBe(false);
+    expect(forged({ step: "merge_layer" })).toBe(false);
+    expect(forged({ status: "completed", revision: 2 })).toBe(false);
+    expect(forged({ merged: [{ number: 9, mergeCommitSha: null }], revision: 2 })).toBe(false);
+    expect(
+      forged({
+        status: "paused",
+        revision: 2,
+        pause: { reason: "rebase_conflicted", number: 1, resumeAt: "rebase_next" },
+      }),
+    ).toBe(false);
+    expect(
+      forged({
+        status: "aborted",
+        revision: 2,
+        pause: { reason: "stop_on_layer", number: 1, resumeAt: "verify_head" },
+      }),
+    ).toBe(false);
   });
 
   it("round-trips every state through JSON and the schema", () => {

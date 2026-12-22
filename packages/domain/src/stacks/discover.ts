@@ -119,14 +119,14 @@ class DisjointSets {
   }
 }
 
-function cyclesOf(nodes: readonly number[], edges: ReadonlyMap<number, readonly number[]>) {
-  const found: number[][] = [];
-  const index = new Map<number, number>();
-  const low = new Map<number, number>();
-  const onStack = new Set<number>();
-  const stack: number[] = [];
+function stronglyConnected<T>(nodes: Iterable<T>, edges: ReadonlyMap<T, readonly T[]>): T[][] {
+  const found: T[][] = [];
+  const index = new Map<T, number>();
+  const low = new Map<T, number>();
+  const onStack = new Set<T>();
+  const stack: T[] = [];
   let counter = 0;
-  const visit = (node: number) => {
+  const visit = (node: T) => {
     index.set(node, counter);
     low.set(node, counter);
     counter++;
@@ -137,10 +137,8 @@ function cyclesOf(nodes: readonly number[], edges: ReadonlyMap<number, readonly 
     if (index.has(start)) continue;
     visit(start);
     const frames = [{ node: start, next: 0 }];
-    while (frames.length > 0) {
-      const frame = frames[frames.length - 1] as { node: number; next: number };
-      const targets = edges.get(frame.node) ?? [];
-      const target = targets[frame.next];
+    for (let frame = frames.at(-1); frame !== undefined; frame = frames.at(-1)) {
+      const target = edges.get(frame.node)?.[frame.next];
       if (target !== undefined) {
         frame.next++;
         if (!index.has(target)) {
@@ -151,28 +149,57 @@ function cyclesOf(nodes: readonly number[], edges: ReadonlyMap<number, readonly 
         continue;
       }
       frames.pop();
-      const caller = frames[frames.length - 1];
+      const caller = frames.at(-1);
       if (caller !== undefined)
         low.set(caller.node, Math.min(low.get(caller.node) ?? 0, low.get(frame.node) ?? 0));
       if (low.get(frame.node) !== index.get(frame.node)) continue;
-      const component: number[] = [];
+      const component: T[] = [];
       for (let member = stack.pop(); member !== undefined; member = stack.pop()) {
         onStack.delete(member);
         component.push(member);
         if (member === frame.node) break;
       }
-      if (component.length > 1 || targets.includes(frame.node))
-        found.push(component.sort(ascending));
+      found.push(component);
     }
   }
   return found;
 }
 
-export function discoverStacks(pulls: readonly StackPull[]): StackDiscovery {
+function cyclesOf(local: readonly StackPull[]): number[][] {
+  const edges = new Map<string, string[]>();
+  for (const p of local) append(edges, p.headRef, p.baseRef);
+  const cycles: number[][] = [];
+  for (const component of stronglyConnected(edges.keys(), edges)) {
+    const refs = new Set(component);
+    const [only] = component;
+    if (component.length === 1 && !(only !== undefined && edges.get(only)?.includes(only)))
+      continue;
+    cycles.push(
+      local.filter((p) => refs.has(p.headRef) && refs.has(p.baseRef)).map((p) => p.number),
+    );
+  }
+  return cycles;
+}
+
+function goneReason(parent: StackPull): StackBrokenLinkReason {
+  return parent.state === "merged" ? "parent_merged" : "parent_closed";
+}
+
+/**
+ * Links open same-repository pull requests through their base and head branches. `branches`
+ * are the repository's branches now (without `refs/heads/`): a pull request whose base is the
+ * head branch of another, now missing, is a broken link; one whose base still exists is on the
+ * trunk.
+ */
+export function discoverStacks(
+  pulls: readonly StackPull[],
+  branches: readonly string[],
+): StackDiscovery {
   const sorted = [...pulls].sort((a, b) => a.number - b.number);
   for (let i = 1; i < sorted.length; i++)
     if (sorted[i]?.number === sorted[i - 1]?.number)
       throw new RangeError(`pull request ${sorted[i]?.number} is listed twice`);
+  const live = new Set(branches);
 
   const local = sorted.filter((p) => p.state === "open" && p.headRepoId === null);
   const forks = sorted.filter((p) => p.state === "open" && p.headRepoId !== null);
@@ -183,77 +210,73 @@ export function discoverStacks(pulls: readonly StackPull[]): StackDiscovery {
     if (p.state !== "open" && p.headRepoId === null) latestClosedByHead.set(p.headRef, p);
 
   const sets = new DisjointSets();
-  const parents = new Map<number, number[]>();
-  const children = new Map<number, number[]>();
+  const localChildren = new Map<string, number[]>();
+  const linkedRefs = new Set<string>();
   const diagnostics: StackDiagnostic[] = [];
-  const duplicateHeads = new Set<string>();
 
   for (const p of local) {
     sets.find(p.number);
-    const above = openByHead.get(p.baseRef) ?? [];
-    parents.set(
-      p.number,
-      above.map((q) => q.number),
-    );
-    for (const q of above) {
-      sets.union(p.number, q.number);
-      append(children, q.number, p.number);
-    }
-    const [only, ...others] = above;
-    if (only === undefined) {
-      const gone = latestClosedByHead.get(p.baseRef);
-      if (gone?.headRefDeleted)
+    const parents = openByHead.get(p.baseRef);
+    const parent = parents?.[0];
+    if (parent !== undefined) {
+      sets.union(p.number, parent.number);
+      append(localChildren, p.baseRef, p.number);
+      linkedRefs.add(p.baseRef);
+      if (
+        parents?.length === 1 &&
+        parent.number !== p.number &&
+        (parent.headRefDeleted || !live.has(parent.headRef))
+      )
         diagnostics.push({
           kind: "broken_link",
           pull: p.number,
-          parent: gone.number,
-          reason: gone.state === "merged" ? "parent_merged" : "parent_closed",
+          parent: parent.number,
+          reason: "parent_head_deleted",
         });
-    } else if (others.length > 0) {
-      if (!duplicateHeads.has(p.baseRef)) {
-        duplicateHeads.add(p.baseRef);
-        diagnostics.push({
-          kind: "duplicate_head",
-          headRef: p.baseRef,
-          pulls: above.map((q) => q.number),
-        });
-      }
-    } else if (only.headRefDeleted && only.number !== p.number)
+      continue;
+    }
+    const gone = latestClosedByHead.get(p.baseRef);
+    if (gone !== undefined && !live.has(p.baseRef))
       diagnostics.push({
         kind: "broken_link",
         pull: p.number,
-        parent: only.number,
-        reason: "parent_head_deleted",
+        parent: gone.number,
+        reason: goneReason(gone),
       });
   }
   for (const f of forks) {
     sets.find(f.number);
-    for (const q of openByHead.get(f.baseRef) ?? []) {
-      sets.union(f.number, q.number);
-      diagnostics.push({ kind: "fork_layer", pull: f.number, parent: q.number });
-    }
+    const parent = openByHead.get(f.baseRef)?.[0];
+    if (parent === undefined) continue;
+    sets.union(f.number, parent.number);
+    linkedRefs.add(f.baseRef);
+    diagnostics.push({ kind: "fork_layer", pull: f.number, parent: parent.number });
   }
-  for (const [pull, below] of children)
-    if (below.length > 1) diagnostics.push({ kind: "fan_out", pull, children: below });
-  for (const cycle of cyclesOf(
-    local.map((p) => p.number),
-    parents,
-  ))
-    diagnostics.push({ kind: "cycle", pulls: cycle });
+  for (const ref of linkedRefs) {
+    const parents = openByHead.get(ref) ?? [];
+    if (parents.length < 2) continue;
+    for (const q of parents) sets.union(q.number, parents[0]?.number ?? q.number);
+    diagnostics.push({ kind: "duplicate_head", headRef: ref, pulls: parents.map((q) => q.number) });
+  }
+  for (const [ref, children] of localChildren)
+    if (children.length > 1)
+      diagnostics.push({
+        kind: "fan_out",
+        pull: openByHead.get(ref)?.[0]?.number ?? 0,
+        children,
+      });
+  for (const cycle of cyclesOf(local)) diagnostics.push({ kind: "cycle", pulls: cycle });
 
   const members = new Map<number, number[]>();
-  for (const p of [...local, ...forks]) {
-    append(members, sets.find(p.number), p.number);
-  }
+  for (const p of [...local, ...forks]) append(members, sets.find(p.number), p.number);
   const diagnosticsOf = new Map<number, StackDiagnostic[]>();
-  for (const diagnostic of diagnostics) {
+  for (const diagnostic of diagnostics)
     append(diagnosticsOf, sets.find(anchorOf(diagnostic)), diagnostic);
-  }
 
   const byNumber = new Map(local.map((p) => [p.number, p]));
   const stacks: Stack[] = [];
   const rejected: RejectedStack[] = [];
-  for (const [root, numbers] of [...members].sort(([a], [b]) => a - b)) {
+  for (const [root, numbers] of members) {
     const found = diagnosticsOf.get(root) ?? [];
     if (numbers.length > MAX_STACK_SIZE)
       found.push({ kind: "too_large", size: numbers.length, max: MAX_STACK_SIZE });
@@ -266,7 +289,9 @@ export function discoverStacks(pulls: readonly StackPull[]): StackDiscovery {
     }
     if (numbers.length === 1) continue;
     const layers: StackLayer[] = [];
-    let at = byNumber.get(numbers.find((n) => parents.get(n)?.length === 0) ?? 0);
+    let at = byNumber.get(
+      numbers.find((n) => !openByHead.has(byNumber.get(n)?.baseRef ?? "")) ?? 0,
+    );
     while (at !== undefined) {
       layers.push({
         number: at.number,
@@ -275,18 +300,24 @@ export function discoverStacks(pulls: readonly StackPull[]): StackDiscovery {
         headSha: at.headSha,
         draft: at.draft,
       });
-      at = byNumber.get(children.get(at.number)?.[0] ?? 0);
+      at = byNumber.get(localChildren.get(at.headRef)?.[0] ?? 0);
     }
     stacks.push({ trunk: layers[0]?.baseRef ?? "", layers });
   }
+  stacks.sort((a, b) => (a.layers[0]?.number ?? 0) - (b.layers[0]?.number ?? 0));
+  rejected.sort((a, b) => (a.pulls[0] ?? 0) - (b.pulls[0] ?? 0));
   return { stacks, rejected };
 }
 
-export function resolveStackForPull(pulls: readonly StackPull[], number: number): StackResolution {
+export function resolveStackForPull(
+  pulls: readonly StackPull[],
+  branches: readonly string[],
+  number: number,
+): StackResolution {
   const pull = pulls.find((p) => p.number === number);
   if (pull === undefined) return { kind: "not_found" };
   if (pull.state !== "open") return { kind: "not_open" };
-  const { stacks, rejected } = discoverStacks(pulls);
+  const { stacks, rejected } = discoverStacks(pulls, branches);
   for (const stack of stacks) {
     const position = stack.layers.findIndex((l) => l.number === number);
     if (position !== -1) return { kind: "stack", stack, position };

@@ -4,6 +4,7 @@ import { PULL_STATES } from "../../src/pulls/pull.js";
 import { discoverStacks, MAX_STACK_SIZE, type StackPull } from "../../src/stacks/discover.js";
 import {
   advanceStackLand,
+  nextStackLandAction,
   planStackLand,
   resumeStackLand,
   type StackLandAction,
@@ -16,6 +17,7 @@ import {
   STACK_GATES,
   STACK_MERGEABILITY,
   type StackLayerFacts,
+  stackLayerOwnStatus,
 } from "../../src/stacks/readiness.js";
 import { present, requestLayer, sha, succeed } from "./fixtures.js";
 
@@ -44,6 +46,10 @@ const arbitraryPulls = fc
   )
   .map((pulls): StackPull[] => pulls);
 
+const arbitraryDiscovery = fc.tuple(arbitraryPulls, fc.subarray([...branches]));
+
+const chainBranches = (pulls: readonly StackPull[]) => ["main", ...pulls.map((p) => p.headRef)];
+
 function chainOf(numbers: readonly number[]): StackPull[] {
   return numbers.map((number, i) => ({
     number,
@@ -63,9 +69,9 @@ const arbitraryChain = (minLength: number, maxLength: number) =>
 describe("stack discovery properties", () => {
   it("accepts only linear same-repository chains of open layers within the limit", () => {
     fc.assert(
-      fc.property(arbitraryPulls, (pulls) => {
+      fc.property(arbitraryDiscovery, ([pulls, live]) => {
         const byNumber = new Map(pulls.map((p) => [p.number, p]));
-        const { stacks } = discoverStacks(pulls);
+        const { stacks } = discoverStacks(pulls, live);
         for (const stack of stacks) {
           expect(stack.layers.length).toBeGreaterThanOrEqual(2);
           expect(stack.layers.length).toBeLessThanOrEqual(MAX_STACK_SIZE);
@@ -86,8 +92,8 @@ describe("stack discovery properties", () => {
 
   it("places each open pull request in at most one stack or rejection", () => {
     fc.assert(
-      fc.property(arbitraryPulls, (pulls) => {
-        const { stacks, rejected } = discoverStacks(pulls);
+      fc.property(arbitraryDiscovery, ([pulls, live]) => {
+        const { stacks, rejected } = discoverStacks(pulls, live);
         const placed = [
           ...stacks.flatMap((s) => s.layers.map((l) => l.number)),
           ...rejected.flatMap((r) => r.pulls),
@@ -102,11 +108,16 @@ describe("stack discovery properties", () => {
   it("does not depend on the input order", () => {
     fc.assert(
       fc.property(
-        arbitraryPulls.chain((pulls) =>
-          fc.tuple(fc.constant(pulls), fc.shuffledSubarray(pulls, { minLength: pulls.length })),
+        arbitraryDiscovery.chain(([pulls, live]) =>
+          fc.tuple(
+            fc.constant(pulls),
+            fc.constant(live),
+            fc.shuffledSubarray(pulls, { minLength: pulls.length }),
+            fc.shuffledSubarray(live, { minLength: live.length }),
+          ),
         ),
-        ([pulls, shuffled]) => {
-          expect(discoverStacks(shuffled)).toStrictEqual(discoverStacks(pulls));
+        ([pulls, live, shuffled, shuffledLive]) => {
+          expect(discoverStacks(shuffled, shuffledLive)).toStrictEqual(discoverStacks(pulls, live));
         },
       ),
     );
@@ -122,7 +133,7 @@ describe("stack discovery properties", () => {
           ),
         ),
         ([numbers, pulls]) => {
-          const { stacks, rejected } = discoverStacks(pulls);
+          const { stacks, rejected } = discoverStacks(pulls, chainBranches(pulls));
           expect(rejected).toStrictEqual([]);
           expect(stacks.map((s) => s.layers.map((l) => l.number))).toStrictEqual([numbers]);
         },
@@ -133,7 +144,8 @@ describe("stack discovery properties", () => {
   it("rejects every chain longer than the limit", () => {
     fc.assert(
       fc.property(arbitraryChain(MAX_STACK_SIZE + 1, MAX_STACK_SIZE + 20), (numbers) => {
-        const { stacks, rejected } = discoverStacks(chainOf(numbers));
+        const chain = chainOf(numbers);
+        const { stacks, rejected } = discoverStacks(chain, chainBranches(chain));
         expect(stacks).toStrictEqual([]);
         expect(rejected).toHaveLength(1);
         expect(rejected[0]?.diagnostics).toContainEqual({
@@ -151,7 +163,7 @@ describe("stack discovery properties", () => {
       fc.property(arbitraryChain(1, 12), (numbers) => {
         const pulls = chainOf(numbers);
         pulls[0] = { ...present(pulls[0]), baseRef: present(pulls.at(-1)).headRef };
-        const { stacks, rejected } = discoverStacks(pulls);
+        const { stacks, rejected } = discoverStacks(pulls, chainBranches(pulls));
         expect(stacks).toStrictEqual([]);
         expect(rejected).toHaveLength(1);
         expect(rejected[0]?.diagnostics).toContainEqual({
@@ -218,19 +230,25 @@ type Move =
   | { readonly kind: "fail" }
   | { readonly kind: "pending" }
   | { readonly kind: "closed" }
+  | { readonly kind: "move_base" }
   | { readonly kind: "merged_elsewhere" }
+  | { readonly kind: "merged_other_base" }
   | { readonly kind: "wrong_layer" }
+  | { readonly kind: "stale" }
   | { readonly kind: "abort" }
   | { readonly kind: "resume"; readonly accept: boolean };
 
 const arbitraryMove: fc.Arbitrary<Move> = fc.oneof(
-  { weight: 12, arbitrary: fc.constant({ kind: "succeed" } as const) },
+  { weight: 14, arbitrary: fc.constant({ kind: "succeed" } as const) },
   { weight: 3, arbitrary: fc.constant({ kind: "drift" } as const) },
   { weight: 2, arbitrary: fc.constant({ kind: "fail" } as const) },
   { weight: 2, arbitrary: fc.constant({ kind: "pending" } as const) },
   { weight: 1, arbitrary: fc.constant({ kind: "closed" } as const) },
+  { weight: 1, arbitrary: fc.constant({ kind: "move_base" } as const) },
   { weight: 1, arbitrary: fc.constant({ kind: "merged_elsewhere" } as const) },
+  { weight: 1, arbitrary: fc.constant({ kind: "merged_other_base" } as const) },
   { weight: 1, arbitrary: fc.constant({ kind: "wrong_layer" } as const) },
+  { weight: 1, arbitrary: fc.constant({ kind: "stale" } as const) },
   { weight: 1, arbitrary: fc.constant({ kind: "abort" } as const) },
   { weight: 4, arbitrary: fc.boolean().map((accept) => ({ kind: "resume", accept }) as const) },
 );
@@ -239,30 +257,28 @@ const DRIFTED = sha(0xdead);
 
 function eventFor(action: StackLandAction, move: Move): StackLandEvent {
   const ok = succeed(action);
+  const issued = { revision: action.revision, number: action.number };
   switch (move.kind) {
     case "drift":
       if (ok.type === "head_observed" || ok.type === "checks_settled")
         return { ...ok, headSha: DRIFTED };
       if (ok.type === "layer_merged")
         return {
+          ...issued,
           type: "merge_refused",
-          number: action.number,
           refusal: "head_changed",
           observedHeadSha: DRIFTED,
         };
+      if (ok.type === "rebased")
+        return { ...issued, type: "rebase_head_moved", observedHeadSha: DRIFTED };
       return ok;
     case "fail":
       if (ok.type === "head_observed") return { ...ok, mergeability: "dirty" };
       if (ok.type === "layer_merged")
-        return {
-          type: "merge_refused",
-          number: action.number,
-          refusal: "rules",
-          observedHeadSha: null,
-        };
+        return { ...issued, type: "merge_refused", refusal: "rules", observedHeadSha: null };
       if (ok.type === "retargeted")
-        return { type: "retarget_refused", number: action.number, refusal: "frozen" };
-      if (ok.type === "rebased") return { type: "rebase_conflicted", number: action.number };
+        return { ...issued, type: "retarget_refused", refusal: "frozen" };
+      if (ok.type === "rebased") return { ...issued, type: "rebase_conflicted" };
       if (ok.type === "checks_settled") return { ...ok, outcome: "failed" };
       return ok;
     case "pending":
@@ -271,10 +287,16 @@ function eventFor(action: StackLandAction, move: Move): StackLandEvent {
       return ok;
     case "closed":
       return ok.type === "head_observed" ? { ...ok, state: "closed" } : ok;
+    case "move_base":
+      return ok.type === "head_observed" ? { ...ok, baseRef: "dev" } : ok;
     case "merged_elsewhere":
       return ok.type === "head_observed" ? { ...ok, state: "merged", headSha: DRIFTED } : ok;
+    case "merged_other_base":
+      return ok.type === "head_observed" ? { ...ok, state: "merged", baseRef: "dev" } : ok;
     case "wrong_layer":
       return { ...ok, number: action.number + 1000 } as StackLandEvent;
+    case "stale":
+      return { ...ok, revision: action.revision + 1 } as StackLandEvent;
     case "abort":
       return { type: "abort" };
     default:
@@ -298,6 +320,7 @@ interface Run {
 
 interface Visit {
   readonly from: StackLandState;
+  readonly answered: StackLandAction | null;
   readonly event: StackLandEvent | null;
   readonly acceptHeadSha: string | null;
   readonly state: StackLandState;
@@ -316,7 +339,7 @@ function walk(run: Run) {
   let action = planned.action;
   for (const move of run.moves) {
     if (state.status === "completed" || state.status === "aborted") break;
-    if (move.kind === "resume" || action === null) {
+    if (move.kind !== "abort" && (move.kind === "resume" || action === null)) {
       if (state.status !== "paused") continue;
       const acceptHeadSha =
         move.kind === "resume" && move.accept && state.pause?.reason === "head_drift"
@@ -324,63 +347,86 @@ function walk(run: Run) {
           : null;
       const resumed = resumeStackLand(state, { acceptHeadSha });
       if (!resumed.ok) throw new Error(resumed.refusal);
-      visits.push({
-        from: state,
-        event: null,
-        acceptHeadSha,
-        state: resumed.state,
-        action: resumed.action,
-      });
+      visits.push({ from: state, answered: null, event: null, acceptHeadSha, ...pick(resumed) });
       ({ state, action } = resumed);
       continue;
     }
-    const event = eventFor(action, move);
+    const event: StackLandEvent = action === null ? { type: "abort" } : eventFor(action, move);
     const next = advanceStackLand(state, event);
     if (!next.ok) {
-      expect(next.refusal).toBe("unexpected_event");
+      expect(next.refusal).toBe(move.kind === "stale" ? "stale_event" : "unexpected_event");
+      expect(["stale", "wrong_layer"]).toContain(move.kind);
       continue;
     }
-    visits.push({
-      from: state,
-      event,
-      acceptHeadSha: null,
-      state: next.state,
-      action: next.action,
-    });
+    visits.push({ from: state, answered: action, event, acceptHeadSha: null, ...pick(next) });
     ({ state, action } = next);
   }
   return { planned, visits, final: state };
 }
 
+function pick(result: { state: StackLandState; action: StackLandAction | null }) {
+  return { state: result.state, action: result.action };
+}
+
+function expectedHeadOf(action: StackLandAction): string | null {
+  if (action.type === "await_checks") return action.headSha;
+  return "expectedHeadSha" in action ? action.expectedHeadSha : null;
+}
+
+function observedHeadOf(event: StackLandEvent): string | null {
+  switch (event.type) {
+    case "head_observed":
+    case "checks_settled":
+      return event.headSha;
+    case "merge_refused":
+    case "rebase_head_moved":
+      return event.observedHeadSha;
+    default:
+      return null;
+  }
+}
+
 describe("stack landing properties", () => {
-  it("merges only a head it has just verified", () => {
+  it("merges only a head, base and readiness it has just verified for this revision", () => {
+    let merges = 0;
     fc.assert(
       fc.property(arbitraryRun, (run) => {
         for (const visit of walk(run).visits) {
-          if (visit.action?.type !== "merge_layer" || visit.from.step === "merge_layer") continue;
-          expect(visit.event?.type).toBe("head_observed");
-          if (visit.event?.type !== "head_observed") continue;
-          expect(visit.event.headSha).toBe(visit.action.expectedHeadSha);
+          if (visit.action?.type !== "merge_layer") continue;
+          merges++;
+          if (visit.event === null) {
+            expect(visit.from.status).toBe("running");
+            expect(visit.state).toStrictEqual(visit.from);
+            continue;
+          }
+          expect(visit.event.type).toBe("head_observed");
+          if (visit.event.type !== "head_observed") continue;
+          expect(visit.event.revision).toBe(visit.from.revision);
           expect(visit.event.number).toBe(visit.action.number);
+          expect(visit.event.headSha).toBe(visit.action.expectedHeadSha);
+          expect(visit.event.baseRef).toBe(visit.action.expectedBaseRef);
+          expect(stackLayerOwnStatus(visit.event)).toBe("ready");
         }
       }),
     );
+    expect(merges).toBeGreaterThan(0);
   });
 
-  it("never moves on to a merge after seeing a moved head", () => {
+  it("pauses or aborts on any moved head, and never merges after one", () => {
+    let drifts = 0;
     fc.assert(
       fc.property(arbitraryRun, (run) => {
         for (const visit of walk(run).visits) {
-          const sawDrift =
-            visit.event !== null &&
-            "headSha" in visit.event &&
-            visit.event.headSha === DRIFTED &&
-            visit.from.plan.layers.every((l) => l.expectedHeadSha !== DRIFTED) &&
-            visit.from.plan.above?.expectedHeadSha !== DRIFTED;
-          if (sawDrift) expect(visit.action?.type).not.toBe("merge_layer");
+          if (visit.event === null || visit.answered === null) continue;
+          const observed = observedHeadOf(visit.event);
+          if (observed === null || observed === expectedHeadOf(visit.answered)) continue;
+          drifts++;
+          expect(visit.action?.type).not.toBe("merge_layer");
+          expect(["paused", "aborted"]).toContain(visit.state.status);
         }
       }),
     );
+    expect(drifts).toBeGreaterThan(0);
   });
 
   it("keeps every state plain JSON that the schema reads back unchanged", () => {
@@ -389,10 +435,12 @@ describe("stack landing properties", () => {
         const { visits, planned } = walk(run);
         if (planned.ok)
           expect(JSON.parse(JSON.stringify(planned.plan))).toStrictEqual(planned.plan);
-        for (const { state } of visits)
+        for (const { state, action } of visits) {
           expect(StackLandStateSchema.parse(JSON.parse(JSON.stringify(state)))).toStrictEqual(
             state,
           );
+          expect(nextStackLandAction(state)).toStrictEqual(action);
+        }
       }),
     );
   });
@@ -407,6 +455,22 @@ describe("stack landing properties", () => {
               ? resumeStackLand(stored, { acceptHeadSha: visit.acceptHeadSha })
               : advanceStackLand(stored, visit.event);
           expect(replayed).toStrictEqual({ ok: true, state: visit.state, action: visit.action });
+        }
+      }),
+    );
+  });
+
+  it("refuses an outcome reported for an earlier revision", () => {
+    fc.assert(
+      fc.property(arbitraryRun, (run) => {
+        for (const visit of walk(run).visits) {
+          if (visit.event === null || visit.event.type === "abort") continue;
+          if (visit.state.status !== "running" || visit.state.revision === visit.from.revision)
+            continue;
+          expect(advanceStackLand(visit.state, visit.event)).toStrictEqual({
+            ok: false,
+            refusal: "stale_event",
+          });
         }
       }),
     );

@@ -44,11 +44,12 @@ export function present<T>(value: T | null | undefined): T {
 
 export function succeed(pending: StackLandAction | null, trunk = "main"): StackLandEvent {
   const action = present(pending);
+  const issued = { revision: action.revision, number: action.number };
   switch (action.type) {
     case "verify_head":
       return {
+        ...issued,
         type: "head_observed",
-        number: action.number,
         state: "open",
         draft: false,
         mergeability: "clean",
@@ -58,18 +59,18 @@ export function succeed(pending: StackLandAction | null, trunk = "main"): StackL
       };
     case "merge_layer":
       return {
+        ...issued,
         type: "layer_merged",
-        number: action.number,
         mergeCommitSha: sha(action.number + 0x2000),
       };
     case "retarget_next":
-      return { type: "retargeted", number: action.number };
+      return { ...issued, type: "retargeted" };
     case "rebase_next":
-      return { type: "rebased", number: action.number, headSha: rebasedSha(action.number) };
+      return { ...issued, type: "rebased", headSha: rebasedSha(action.number) };
     case "await_checks":
       return {
+        ...issued,
         type: "checks_settled",
-        number: action.number,
         headSha: action.headSha,
         outcome: "passed",
       };
