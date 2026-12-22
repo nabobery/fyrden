@@ -30,7 +30,7 @@ export function useViewer(): string | null {
 
 export function Who({ id }: { id: string }) {
   const user = useSessionUser();
-  return <Principal id={id} viewer={user?.id ?? null} viewerHandle={user?.handle ?? null} />;
+  return <Principal actor={id} viewer={user?.id ?? null} viewerHandle={user?.handle ?? null} />;
 }
 
 export function AtMs({ ms }: { ms: number }) {

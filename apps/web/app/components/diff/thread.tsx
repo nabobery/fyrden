@@ -1,8 +1,9 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useFetcher } from "react-router";
-import { type DiffSide, type Thread, when, who } from "../../lib/pulls.js";
+import { type DiffSide, type Thread, when } from "../../lib/pulls.js";
 import { useDraft, useScopedKey, ViewerField } from "../drafts.js";
 import { Markdown } from "../markdown.js";
+import { Author } from "../pull-timeline.js";
 import "./thread.css";
 
 type Answer = { ok?: string; error?: string } | undefined;
@@ -138,10 +139,11 @@ export function ThreadView({
       <ol className="thread-comments">
         {thread.comments.map((c) => (
           <li key={c.id} id={`review-comment-${c.id}`}>
-            <p className="muted">
-              <strong>{who(c.author, viewer)}</strong>
-              {c.agents.length > 0 && <> (via {c.agents.join(", ")})</>}{" "}
-              <time dateTime={new Date(c.at).toISOString()}>{when(c.at)}</time>
+            <p className="thread-comment-byline">
+              <Author actor={c.author} agents={c.agents} viewer={viewer} />{" "}
+              <time className="muted" dateTime={new Date(c.at).toISOString()}>
+                {when(c.at)}
+              </time>
             </p>
             <Markdown source={c.body} />
             {suggestions.has(c.id) && canAct && (

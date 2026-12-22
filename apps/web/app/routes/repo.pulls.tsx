@@ -92,7 +92,7 @@ export default function Pulls({ loaderData }: Route.ComponentProps) {
               <span className="ruled-row-detail">
                 #{p.number} · <BranchName name={p.head.ref} fork={p.head_repo_id !== null} /> into{" "}
                 <BranchName name={p.base.ref} /> · by{" "}
-                <Principal id={p.user.id} viewer={viewer} viewerHandle={viewerHandle} /> · opened{" "}
+                <Principal actor={p.user} viewer={viewer} viewerHandle={viewerHandle} /> · opened{" "}
                 {when(p.created_at)}
               </span>
             </RuledRow>

@@ -329,7 +329,7 @@ describe("the files page", () => {
         comment({
           path: HOSTILE,
           body: `${HOSTILE}\n\n<iframe src=javascript:alert(7)>`,
-          user: { id: HOSTILE },
+          user: { id: HOSTILE, login: HOSTILE, type: "user" },
         }),
       ],
       pullRequest() as never,
@@ -570,6 +570,25 @@ describe("the files page as served", () => {
       /aria-label="Changes to src\/a\.ts" tabindex="0"><pre class="plain-diff">/i,
     );
     expect(html.match(/Loading changes…/g)).toHaveLength(2);
+  });
+
+  it("names a review comment's author and agents by handle, never by id", () => {
+    const threads = threadsOf(
+      [
+        comment({
+          path: "src/a.ts",
+          performed_via_agents: ["agt_atlas"],
+          performed_via_agent_actors: [{ id: "agt_atlas", login: "atlas-bot", type: "agent" }],
+        }),
+      ],
+      pullRequest() as never,
+      new Map([["src/a.ts", "src/a.ts"]]),
+    );
+    const html = served({ threads });
+    expect(html).toContain('<span class="identity-handle" title="atlas-bot">atlas-bot</span>');
+    expect(html).toContain("acting for");
+    expect(html).toContain('<span class="identity-handle" title="ada">ada</span>');
+    expect(html).not.toMatch(/usr_a\b|agt_atlas/);
   });
 
   it("nests the files by folder, each with its status in words and an unread Viewed mark", () => {

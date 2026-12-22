@@ -8,13 +8,13 @@ import { foldersFirst, Listing } from "../app/components/listing.js";
 import { MergeOutcome } from "../app/components/merge-box.js";
 import { Message } from "../app/components/message.js";
 import { PullHeader, PullStatusBadge } from "../app/components/pull-header.js";
-import { Verdict } from "../app/components/pull-timeline.js";
+import { Author, Verdict } from "../app/components/pull-timeline.js";
 import { RepoHeader } from "../app/components/repo-header.js";
 import { RunState } from "../app/components/run-ui.js";
 import { StatusBadge } from "../app/components/status-badge.js";
 import { countOf } from "../app/lib/counts.js";
 import { issueStatus } from "../app/lib/issues.js";
-import type { PullRequest } from "../app/lib/pulls.js";
+import { type PullRequest, who, whoActed } from "../app/lib/pulls.js";
 import { readRepoHeading } from "../app/lib/repo-heading.server.js";
 import type { Entry, Repo } from "../app/lib/types.js";
 import { fakeApi, json, ORIGIN } from "./helpers/context.js";
@@ -105,7 +105,11 @@ describe("PullHeader", () => {
         <PullHeader
           owner="ada"
           repo="demo"
-          pull={pullRequest({ user: { id: author } }) as unknown as PullRequest}
+          pull={
+            pullRequest({
+              user: { id: author, login: author, type: "user" },
+            }) as unknown as PullRequest
+          }
           viewer={VIEWER}
           viewerHandle="ada"
           active="conversation"
@@ -190,27 +194,98 @@ describe("Message", () => {
 
 describe("Principal", () => {
   it("shows the viewer by handle, as a person, and says it is them", () => {
-    const html = renderToString(<Principal id="usr_ada" viewer="usr_ada" viewerHandle="ada" />);
+    const html = renderToString(<Principal actor="usr_ada" viewer="usr_ada" viewerHandle="ada" />);
     expect(html).toContain('data-kind="human"');
     expect(textOutsideHiddenWithLabels(html)).toBe("ada (you)");
   });
 
   it("says you when the viewer's handle is not known", () => {
     expect(
-      textOutsideHiddenWithLabels(renderToString(<Principal id="usr_a" viewer="usr_a" />)),
+      textOutsideHiddenWithLabels(renderToString(<Principal actor="usr_a" viewer="usr_a" />)),
     ).toBe("you");
   });
 
   it("shows anyone else by id only, never an avatar made from the id", () => {
-    const html = renderToString(<Principal id="usr_01ABC" viewer="usr_ada" viewerHandle="ada" />);
+    const html = renderToString(
+      <Principal actor="usr_01ABC" viewer="usr_ada" viewerHandle="ada" />,
+    );
     expect(html).not.toContain("identity-mark");
     expect(html).toContain('<code class="principal-id" title="usr_01ABC">usr_01ABC</code>');
     expect(textOutsideHiddenWithLabels(html)).toBe("usr_01ABC");
   });
 
   it("names an agent as one in words", () => {
-    const html = renderToString(<Principal id="agt_01XYZ" viewer={null} agent />);
+    const html = renderToString(<Principal actor="agt_01XYZ" viewer={null} agent />);
     expect(textOutsideHiddenWithLabels(html)).toBe("agt_01XYZ agent");
+  });
+
+  it("shows a principal the answer names inline by its handle, never its id", () => {
+    const html = renderToString(
+      <Principal actor={{ id: "usr_01ABC", login: "grace", type: "user" }} viewer="usr_ada" />,
+    );
+    expect(html).toContain('data-kind="human"');
+    expect(html).not.toContain("usr_01ABC");
+    expect(textOutsideHiddenWithLabels(html)).toBe("grace");
+  });
+
+  it("shows the viewer named inline by the answer's handle, and says it is them", () => {
+    const html = renderToString(
+      <Principal actor={{ id: "usr_ada", login: "ada", type: "user" }} viewer="usr_ada" />,
+    );
+    expect(textOutsideHiddenWithLabels(html)).toBe("ada (you)");
+  });
+
+  it("shows an agent named inline as an agent", () => {
+    const html = renderToString(
+      <Principal actor={{ id: "agt_01XYZ", login: "atlas-bot", type: "agent" }} viewer={null} />,
+    );
+    expect(html).toContain('data-kind="agent"');
+    expect(textOutsideHiddenWithLabels(html)).toBe("atlas-bot agent");
+  });
+
+  it("says an unavailable principal is unavailable, without its id", () => {
+    const html = renderToString(
+      <Principal actor={{ id: "usr_01GONE", login: null, type: "unknown" }} viewer="usr_01GONE" />,
+    );
+    expect(html).not.toContain("usr_01GONE");
+    expect(html).not.toContain("identity-mark");
+    expect(textOutsideHiddenWithLabels(html)).toBe("unavailable account");
+  });
+});
+
+describe("Author", () => {
+  const ada = { id: "usr_ada", login: "ada", type: "user" } as const;
+  const atlas = { id: "agt_atlas", login: "atlas-bot", type: "agent" } as const;
+  const scout = { id: "agt_scout", login: "scout-bot", type: "agent" } as const;
+
+  it("names the acting agent first, then whom it acted for", () => {
+    const html = renderToString(<Author actor={ada} agents={[atlas]} viewer={null} />);
+    expect(textOutsideHiddenWithLabels(html)).toBe("atlas-bot agent acting for ada");
+    expect(whoActed(ada, [atlas], null)).toBe("atlas-bot acting for ada");
+  });
+
+  it("follows a chain of agents down to the person", () => {
+    const html = renderToString(<Author actor={ada} agents={[scout, atlas]} viewer="usr_ada" />);
+    expect(textOutsideHiddenWithLabels(html)).toBe(
+      "scout-bot agent acting for atlas-bot agent acting for ada (you)",
+    );
+    expect(whoActed(ada, [scout, atlas], "usr_ada")).toBe(
+      "scout-bot acting for atlas-bot acting for you",
+    );
+  });
+
+  it("names a person alone when no agent acted", () => {
+    expect(
+      textOutsideHiddenWithLabels(renderToString(<Author actor={ada} agents={[]} viewer={null} />)),
+    ).toBe("ada");
+  });
+
+  it("says an unavailable agent is unavailable, never by its id", () => {
+    const gone = { id: "agt_gone", login: null, type: "unknown" } as const;
+    const html = renderToString(<Author actor={ada} agents={[gone]} viewer={null} />);
+    expect(html).not.toContain("agt_gone");
+    expect(textOutsideHiddenWithLabels(html)).toBe("unavailable account acting for ada");
+    expect(who(gone, null)).toBe("unavailable account");
   });
 });
 

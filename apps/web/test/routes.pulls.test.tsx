@@ -194,8 +194,9 @@ describe("a pull request's conversation", () => {
           comments: [
             {
               id: 1,
-              user: { id: "usr_a" },
+              user: { id: "usr_a", login: "a", type: "user" },
               performed_via_agents: [],
+              performed_via_agent_actors: [],
               body: "first",
               created_at: at(1),
               updated_at: at(1),
@@ -203,8 +204,9 @@ describe("a pull request's conversation", () => {
             },
             {
               id: 2,
-              user: { id: "usr_b" },
+              user: { id: "usr_b", login: "b", type: "user" },
               performed_via_agents: ["agt_x"],
+              performed_via_agent_actors: [{ id: "agt_x", login: "x", type: "agent" }],
               body: "third",
               created_at: at(3),
               updated_at: at(4),
@@ -218,8 +220,9 @@ describe("a pull request's conversation", () => {
           reviews: [
             {
               id: 9,
-              user: { id: "usr_r" },
+              user: { id: "usr_r", login: "r", type: "user" },
               performed_via_agents: [],
+              performed_via_agent_actors: [],
               state: "APPROVED",
               body: null,
               commit_id: "b".repeat(40),
@@ -241,7 +244,10 @@ describe("a pull request's conversation", () => {
       "comment2",
       "merged",
     ]);
-    expect(data.timeline[2]).toMatchObject({ edited: true, agents: ["agt_x"] });
+    expect(data.timeline[2]).toMatchObject({
+      edited: true,
+      agents: [{ id: "agt_x", login: "x", type: "agent" }],
+    });
     expect(data.commentPages.next).toBe("/ada/demo/pull/7?comments=%3Amore");
     expect(data.body).toBe("Some **words**");
     expect(JSON.stringify(data)).not.toContain("<strong>");
@@ -263,8 +269,9 @@ describe("a pull request's conversation", () => {
           comments: [
             {
               id: 1,
-              user: { id: HOSTILE },
+              user: { id: HOSTILE, login: HOSTILE, type: "user" },
               performed_via_agents: [HOSTILE],
+              performed_via_agent_actors: [{ id: HOSTILE, login: HOSTILE, type: "agent" }],
               body: HOSTILE,
               created_at: 1,
               updated_at: 1,
@@ -278,8 +285,9 @@ describe("a pull request's conversation", () => {
           reviews: [
             {
               id: 2,
-              user: { id: "usr_r" },
+              user: { id: "usr_r", login: "r", type: "user" },
               performed_via_agents: [],
+              performed_via_agent_actors: [],
               state: "DISMISSED",
               body: `<iframe src="javascript:alert(5)"></iframe>`,
               commit_id: "b".repeat(40),
@@ -339,7 +347,10 @@ describe("a pull request's conversation", () => {
       for (const form of panel?.match(/<form[\s\S]*?<\/form>/g) ?? [])
         expect(form).toMatch(/<button type="submit"/);
     }
-    const html = page({ head_repo_id: "rep_fork", user: { id: VIEWER, login: "ada" } }, VIEWER);
+    const html = page(
+      { head_repo_id: "rep_fork", user: { id: VIEWER, login: "ada", type: "user" } },
+      VIEWER,
+    );
     const forms = html.match(/<form[\s\S]*?<\/form>/g) ?? [];
     expect(forms.length).toBeGreaterThan(5);
     for (const form of forms)
@@ -642,7 +653,7 @@ describe("reactions on a pull request", () => {
     const page = (permissions: Record<string, boolean> | null) =>
       renderPage(Pull, "/ada/demo/pull/7", {
         ...base,
-        pull: { ...reacted, locked: true, user: { id: "usr_other" } },
+        pull: { ...reacted, locked: true, user: { id: "usr_other", login: "other", type: "user" } },
         viewer: VIEWER,
         viewerKnown: true,
         permissions,
@@ -715,8 +726,9 @@ describe("reactions on a pull request", () => {
 describe("a pull request comment's permalink", () => {
   const comment = (id: number, body = `comment ${id}`) => ({
     id,
-    user: { id: "usr_a" },
+    user: { id: "usr_a", login: "a", type: "user" },
     performed_via_agents: [],
+    performed_via_agent_actors: [],
     body,
     created_at: id,
     updated_at: id,

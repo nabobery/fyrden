@@ -89,7 +89,7 @@ describe("the reviewers page", () => {
   const page = (overrides: Record<string, unknown> = {}) =>
     renderPage(Reviewers, "/ada/demo/pull/7/reviewers", {
       at: { owner: "ada", repo: "demo", number: 7 },
-      pull: pullRequest({ user: { id: "usr_other" } }),
+      pull: pullRequest({ user: { id: "usr_other", login: "other", type: "user" } }),
       requested,
       triage: true,
       teamsOf: "ada",

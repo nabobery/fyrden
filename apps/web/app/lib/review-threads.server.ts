@@ -111,8 +111,8 @@ function addComments(
     }
     thread.comments.push({
       id: c.id,
-      author: c.user.id,
-      agents: c.performed_via_agents,
+      author: c.user,
+      agents: c.performed_via_agent_actors,
       body: c.body,
       at: c.created_at,
       // As the API applies suggestions: on the head's side, at the current head, while open.

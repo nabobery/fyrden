@@ -100,7 +100,7 @@ export function PullHeader({
         number={pull.number}
       >
         <PullStatusBadge pull={pull} />
-        <Principal id={pull.user.id} viewer={viewer} viewerHandle={viewerHandle} />
+        <Principal actor={pull.user} viewer={viewer} viewerHandle={viewerHandle} />
         <span>
           wants to merge <BranchName name={pull.head.ref} fork={pull.head_repo_id !== null} /> into{" "}
           <BranchName name={pull.base.ref} />

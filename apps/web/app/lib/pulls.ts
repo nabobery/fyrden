@@ -1,4 +1,5 @@
 import type {
+  ActorSummary,
   getPull,
   listComments,
   listPullFiles,
@@ -69,9 +70,35 @@ function ago(count: number, unit: string): string {
   return `${count} ${unit}${count === 1 ? "" : "s"} ago`;
 }
 
-/** Who a principal is to the viewer: "you", or its id (the API names principals by id only). */
-export function who(id: string, viewer: string | null): string {
-  return id === viewer ? "you" : id;
+/** A principal as an answer names it: inline, or by id alone where an answer has only that. */
+export type ActorRef = ActorSummary | string;
+
+export const UNAVAILABLE_ACTOR = "unavailable account";
+
+/**
+ * Who a principal is to the viewer, as text: "you"; else its handle; "unavailable account"
+ * when the answer names it inline without one; its id where an answer names it by id alone.
+ */
+export function who(actor: ActorRef, viewer: string | null): string {
+  if (typeof actor === "string") return actor === viewer ? "you" : actor;
+  if (actor.id === viewer) return "you";
+  return actor.login ?? UNAVAILABLE_ACTOR;
+}
+
+/** Principals by id from answers that name them inline, to name ones another answer gives by id alone. */
+export function actorsById(actors: Iterable<ActorSummary>): ReadonlyMap<string, ActorSummary> {
+  const known = new Map<string, ActorSummary>();
+  for (const actor of actors) if (actor.login !== null) known.set(actor.id, actor);
+  return known;
+}
+
+/** Who did something, as text: "atlas-bot acting for ada", the acting agent first. */
+export function whoActed(
+  actor: ActorRef,
+  agents: readonly ActorSummary[],
+  viewer: string | null,
+): string {
+  return [...agents.map((agent) => who(agent, viewer)), who(actor, viewer)].join(" acting for ");
 }
 
 export function problemDetail(body: unknown, fallback: string): string {
@@ -114,8 +141,8 @@ export const OMITTED_REASON: Record<PatchOmitted, string> = {
 
 export interface ThreadComment {
   id: number;
-  author: string;
-  agents: string[];
+  author: ActorSummary;
+  agents: ActorSummary[];
   /** Its Markdown source (rendered in the browser). */
   body: string;
   at: number;
