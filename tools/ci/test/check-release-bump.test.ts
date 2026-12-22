@@ -294,14 +294,40 @@ describe("check-release-bump", () => {
     await repo();
     await write(ENVELOPE_FILE, "export const ENVELOPE_FORMAT: number = 1;\n");
     await commit("moved");
-    expect(check).toThrow(/exactly one `export const ENVELOPE_FORMAT = <n>;` line, not 0/);
+    expect(check).toThrow(
+      /must declare ENVELOPE_FORMAT on exactly one line, as `export const ENVELOPE_FORMAT = <n>;`, but it is declared as `export const ENVELOPE_FORMAT: number = 1;`/,
+    );
+  });
+
+  it("refuses to pass when the only envelope format declaration is not the plain form", async () => {
+    await repo();
+    await write(ENVELOPE_FILE, envelopeFile(1).replace("= 1;", "= 2 as const;"));
+    await commit("format 2 as const");
+    expect(check).toThrow(/but it is declared as `export const ENVELOPE_FORMAT = 2 as const;`/);
+  });
+
+  it("refuses to pass when the envelope format is gone", async () => {
+    await repo();
+    await write(ENVELOPE_FILE, "export const MAX_ENVELOPE_EVENTS = 1_000;\n");
+    await commit("removed");
+    expect(check).toThrow(/on exactly one line, .* but 0 lines declare it/);
   });
 
   it("refuses to pass when a stale envelope format declaration sits beside the live one", async () => {
     await repo();
     await write(ENVELOPE_FILE, envelopeFile(2, "/*\nexport const ENVELOPE_FORMAT = 1;\n*/\n"));
     await commit("format 2, old line kept in a comment");
-    expect(check).toThrow(/exactly one `export const ENVELOPE_FORMAT = <n>;` line, not 2/);
+    expect(check).toThrow(/on exactly one line, .* but 2 lines declare it/);
+  });
+
+  it("refuses to pass when a stale plain declaration in a comment hides an annotated live one", async () => {
+    await repo();
+    await write(
+      ENVELOPE_FILE,
+      "/*\nexport const ENVELOPE_FORMAT = 1;\n*/\nexport const ENVELOPE_FORMAT: number = 2;\n",
+    );
+    await commit("format 2, annotated, old line kept in a comment");
+    expect(check).toThrow(/on exactly one line, .* but 2 lines declare it/);
   });
 
   it("reads release.ts as fyrden upgrade does", async () => {
@@ -327,6 +353,11 @@ describe("check-release-bump", () => {
 
   it("watches the envelope format this repository defines", async () => {
     const text = await readFile(join(root, ENVELOPE_FILE), "utf8");
-    expect(text.match(/^export const ENVELOPE_FORMAT = [0-9]+;$/gm)).toHaveLength(1);
+    const declarations = text
+      .split("\n")
+      .filter((line) => /\b(?:const|let|var)\s+ENVELOPE_FORMAT\b/.test(line));
+    expect(declarations).toEqual([
+      expect.stringMatching(/^export const ENVELOPE_FORMAT = [0-9]+;$/),
+    ]);
   });
 });

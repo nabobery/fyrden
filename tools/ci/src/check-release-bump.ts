@@ -12,7 +12,10 @@ const RELEASE_TAG = /^release-([1-9][0-9]{0,8})$/;
 // The form `checkoutRelease` in packages/cli/src/commands/upgrade.ts accepts.
 const RELEASE_DECLARATION =
   /^(?:\r?\n)?export const FYRDEN_RELEASE = ([1-9][0-9]{0,8});(?:\r?\n)?$/;
-const ENVELOPE_DECLARATION = /^export const ENVELOPE_FORMAT = ([0-9]+);$/gm;
+const ENVELOPE_DECLARATION = /^export const ENVELOPE_FORMAT = ([0-9]+);$/;
+// Any line declaring ENVELOPE_FORMAT, in any form or inside a comment, so a stale plain copy
+// cannot stand in for a live declaration written another way.
+const ENVELOPE_DECLARING_LINE = /\b(?:const|let|var)\s+ENVELOPE_FORMAT\b/;
 
 export interface ReleaseTag {
   tag: string;
@@ -116,11 +119,20 @@ export function compatibilityChanges(tag: string, head: string, cwd = process.cw
     .filter((path) => MIGRATION_FILE.test(path) || path.startsWith(DO_SCHEMAS));
 
   const format = (ref: string, required: boolean) => {
-    const formats = [...(fileAt(ref, ENVELOPE_FILE, cwd) ?? "").matchAll(ENVELOPE_DECLARATION)];
-    if (formats.length === 1) return formats[0]?.[1];
-    if (formats.length === 0 && !required) return undefined;
+    const declarations = (fileAt(ref, ENVELOPE_FILE, cwd) ?? "")
+      .split("\n")
+      .filter((line) => ENVELOPE_DECLARING_LINE.test(line));
+    const [declaration] = declarations;
+    if (declarations.length === 0 && !required) return undefined;
+    const format =
+      declarations.length === 1 ? declaration?.match(ENVELOPE_DECLARATION)?.[1] : undefined;
+    if (format !== undefined) return format;
+    const found =
+      declarations.length === 1
+        ? `it is declared as \`${declaration?.trim()}\``
+        : `${declarations.length} lines declare it`;
     throw new Error(
-      `${ENVELOPE_FILE} at ${ref} must have exactly one \`export const ENVELOPE_FORMAT = <n>;\` line, not ${formats.length}: update this check to watch where the envelope format is defined`,
+      `${ENVELOPE_FILE} at ${ref} must declare ENVELOPE_FORMAT on exactly one line, as \`export const ENVELOPE_FORMAT = <n>;\`, but ${found}: update this check to watch where the envelope format is defined`,
     );
   };
   const headFormat = format(head, true);
