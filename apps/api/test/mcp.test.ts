@@ -1,6 +1,7 @@
 import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
 import { mcpInput, mcpTools, type OperationDef, registry } from "@fyrden/api-contract";
+import { isPermission, permissionDef } from "@fyrden/domain";
 import {
   createMcpHandler,
   McpServer,
@@ -9,6 +10,7 @@ import {
 import { beforeAll, describe, expect, it } from "vitest";
 import { createApp } from "../src/app.js";
 import { mcpOriginAllowed, withConvertedJsonSchema } from "../src/mcp/mount.js";
+import { RATE_LIMIT_RETRY_AFTER_S } from "../src/ops/execute.js";
 import { agentFor } from "./helpers/agents.js";
 import { api, json, user } from "./helpers/api.js";
 import { createRepo } from "./helpers/git-http.js";
@@ -289,6 +291,18 @@ describe("MCP endpoint", () => {
     // The shared log capture also fails the test if the credential was logged.
   });
 
+  it("passes a tool's arguments to the operation as sent, so a transforming input parses once", async () => {
+    const owner = await user();
+    for (const args of [{}, { all: "true", participating: "0" }]) {
+      const listedNotifications = await call(owner.token, "list_notifications", args);
+      expect(listedNotifications.isError ?? false, listedNotifications.content[0]?.text).toBe(
+        false,
+      );
+    }
+    const invalid = await call(owner.token, "list_notifications", { all: "maybe" });
+    expect(invalid.isError).toBe(true);
+  });
+
   it("calls whoami and returns structured content", async () => {
     const res = await rpc("tools/call", { name: "whoami", arguments: {} });
     const call = await result<{
@@ -300,7 +314,6 @@ describe("MCP endpoint", () => {
   });
 });
 
-/** A `tools/list` answer's tool names and its JSON-RPC message's size in UTF-8 bytes. */
 async function listed(token: string, query = "") {
   const res = await rpc("tools/list", {}, `Bearer ${token}`, (url, init) =>
     worker(`${url}${query}`, init),
@@ -339,14 +352,16 @@ describe("tools/list narrowing", () => {
     const ownerList = new Set((await listed(owner.token)).names);
     expect(ownerList.has(toolOf("agents.create"))).toBe(true);
     expect(ownerList.has(toolOf("admin.users.create"))).toBe(false);
-    // No operation a session alone may call is a tool, so a token lists none.
-    expect(registry.some((op) => op.mcp && op.permission.startsWith("emails:"))).toBe(false);
+    const sessionOnly = registry.filter(
+      (op) => isPermission(op.permission) && permissionDef(op.permission).sessionOnly,
+    );
+    expect(sessionOnly.length).toBeGreaterThan(0);
+    for (const op of sessionOnly) expect([op.id, op.mcp]).toEqual([op.id, false]);
 
     const admin = new Set(
       (await listed((await principalWithToken("user", "pat", { admin: true })).token)).names,
     );
     expect(admin.has(toolOf("admin.users.create"))).toBe(true);
-    expect(admin.has(toolOf("admin.costs.get"))).toBe(true);
 
     const agent = new Set((await listed(token)).names);
     expect(agent.has("whoami")).toBe(true);
@@ -397,6 +412,20 @@ describe("tools/list narrowing", () => {
     expect(JSON.parse(handler.content[0]?.text ?? "{}")).toMatchObject({
       status: 403,
       code: "delegated_token",
+    });
+
+    const reader = await agentFor(owner, ["metadata:read", "notifications:read"], undefined, MCP);
+    const repoNotifications = toolOf("notifications.repo_list");
+    const readerList = await listed(reader.delegated);
+    expect(readerList.names).toContain(toolOf("notifications.thread_get"));
+    expect(readerList.names).not.toContain(repoNotifications);
+    const listing = await call(reader.delegated, repoNotifications, {
+      owner: "someone",
+      repo: "something",
+    });
+    expect(JSON.parse(listing.content[0]?.text ?? "{}")).toMatchObject({
+      status: 403,
+      code: "delegated_listing",
     });
   });
 
@@ -452,7 +481,6 @@ describe("tools/list narrowing", () => {
         credential,
         true,
       ]);
-    // Each narrowing lists fewer tools than everything an instance administrator may call.
     for (const credential of [
       "user",
       "agent",
@@ -489,6 +517,7 @@ describe("public reads", () => {
 describe("MCP guide", () => {
   const NOT_TOOLS = new Set([
     "next_cursor",
+    "head_cursor",
     "poll_after_ms",
     "cursor_expired",
     "idempotency_key",
@@ -613,6 +642,35 @@ describe("MCP resources", () => {
     const stranger = await user();
     const hidden = await (await rpc("resources/read", { uri }, `Bearer ${stranger.token}`)).text();
     expect(hidden).toContain("Resource not found");
+  });
+
+  it("carry a refusal's problem, retry_after included, in the error of a file or feed read", async () => {
+    const limited = {
+      ...env,
+      RATE_LIMIT_READ: { limit: async () => ({ success: false }) },
+    } as unknown as Env;
+    const app = createApp();
+    for (const uri of [
+      "fyrden://repos/someone/something/files/README.md",
+      `fyrden://feed/${principalId}`,
+    ]) {
+      const ctx = createExecutionContext();
+      const res = await rpc("resources/read", { uri }, undefined, (url, init) =>
+        Promise.resolve(app.request(url, init, limited, ctx)),
+      );
+      await waitOnExecutionContext(ctx);
+      const text = await res.text();
+      const data = text.startsWith("{")
+        ? text
+        : (text
+            .split("\n")
+            .find((l) => l.startsWith("data: "))
+            ?.slice(6) ?? "");
+      expect([uri, (JSON.parse(data) as { error?: { data?: unknown } }).error?.data]).toEqual([
+        uri,
+        expect.objectContaining({ code: "rate_limited", retry_after: RATE_LIMIT_RETRY_AFTER_S }),
+      ]);
+    }
   });
 
   it("answer an unexpected failure with a generic error and log it redacted", async () => {

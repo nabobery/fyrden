@@ -231,7 +231,7 @@ export const listReviewThreads = defineOperation({
     tool: "list_review_threads",
     title: "List review threads",
     description:
-      "List a pull request's review threads: each thread's comments, whether it is resolved, and where it sits in the diff.",
+      "List a pull request's review threads: where each sits in the diff, whether it is resolved, and how many comments it has (list_review_comments reads them).",
     readOnly: true,
   },
 });

@@ -130,13 +130,7 @@ export const getSearchStatus = defineOperation({
   principals: ["user"],
   rateLimit: "read",
   idempotency: "none",
-  mcp: {
-    tool: "get_search_status",
-    title: "Get the read model's and search's state",
-    description:
-      "Get the state of the read model and of search indexing. Instance administrators only.",
-    readOnly: true,
-  },
+  mcp: false,
 });
 
 const SearchIndex = z.enum(["documents", "repositories", "both"]);

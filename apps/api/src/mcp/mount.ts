@@ -154,7 +154,11 @@ async function readFileResource(
   if (!result.ok) {
     // Missing and not visible look the same, as over REST.
     if (result.problem.status === 404) throw new ResourceNotFoundError(uri.href);
-    throw new ProtocolError(-32603, result.problem.detail ?? "The resource could not be read.");
+    throw new ProtocolError(
+      -32603,
+      result.problem.detail ?? "The resource could not be read.",
+      result.problem,
+    );
   }
   const contents = result.output as
     | { type: "file"; encoding: "base64" | "none"; content: string; download_url: string }
@@ -238,7 +242,11 @@ async function readFeedResource(
     { name: syncFeedOp.mcp.tool },
   );
   if (!result.ok)
-    throw new ProtocolError(-32603, result.problem.detail ?? "The feed could not be read.");
+    throw new ProtocolError(
+      -32603,
+      result.problem.detail ?? "The feed could not be read.",
+      result.problem,
+    );
   return {
     contents: [
       { uri: uri.href, mimeType: "application/json", text: JSON.stringify(result.output) },
@@ -262,7 +270,10 @@ function deepFreeze<T>(value: T): T {
  * `schema` with its JSON Schema converted once per isolate. The SDK converts
  * every tool's schemas again for each request (one server per request), which
  * made `tools/list` cost 50-160 ms of CPU on Workers; validation is still
- * the schema's own. The shared result is frozen: nothing may change it.
+ * the schema's own, but a valid value is passed on as the caller sent it,
+ * not as the schema transforms it: the executor parses a tool's arguments
+ * once, as REST's, and a transform need not take its own output. The shared
+ * result is frozen: nothing may change it.
  */
 export function withConvertedJsonSchema(schema: StandardSchemaWithJSON): StandardSchemaWithJSON {
   const known = convertedOnce.get(schema);
@@ -280,9 +291,18 @@ export function withConvertedJsonSchema(schema: StandardSchemaWithJSON): Standar
       return result;
     };
   };
+  type Validated = Awaited<ReturnType<typeof standard.validate>>;
+  const asSent =
+    (value: unknown) =>
+    (result: Validated): Validated =>
+      result.issues ? result : { value };
   const wrapped: StandardSchemaWithJSON = {
     "~standard": {
       ...standard,
+      validate: (value) => {
+        const result = standard.validate(value);
+        return result instanceof Promise ? result.then(asSent(value)) : asSent(value)(result);
+      },
       jsonSchema: {
         input: once(standard.jsonSchema.input),
         output: once(standard.jsonSchema.output),
@@ -351,7 +371,7 @@ function buildServer(
       title: "Activity feed",
       description: subscribe
         ? "Your activity feed (fyrden://feed/{your principal id}), read as sync_feed answers. Listen to it with subscriptions/listen: subscribe first, then read it, and read it again (or get_feed with the cursor) on each notifications/resources/updated."
-        : "Your activity feed (fyrden://feed/{your principal id}), read as sync_feed answers. Poll get_feed from its next_cursor after poll_after_ms; on cursor_expired, call sync_feed.",
+        : "Your activity feed (fyrden://feed/{your principal id}), read as sync_feed answers: go on from its head_cursor by polling get_feed with since set to the last next_cursor, waiting poll_after_ms between calls; on cursor_expired, read it again.",
       mimeType: "application/json",
     },
     (uri, variables) => readResource(readFeedResource, "feed.sync", ctx, uri, variables),
@@ -491,7 +511,7 @@ async function serveListen(
       listen.id,
       403,
       "delegated_listing",
-      "A delegated token cannot listen: poll get_feed from its next_cursor after poll_after_ms, and call sync_feed on cursor_expired.",
+      "A delegated token cannot listen: start from sync_feed's head_cursor, then poll get_feed with since set to the last next_cursor, waiting poll_after_ms between calls; on cursor_expired, call sync_feed again.",
     );
   const refuse = (refused: LiveRefusal) => {
     if (refused.gate) noteLiveRefusal(ctx.metrics, ctx.log, "listen", refused.gate);

@@ -647,7 +647,7 @@ local `fyrden-api`, through a proxy that adds a token (the suite sends none and
 Fyrden's MCP server takes no anonymous request). Known failures are listed one
 check at a time in `mcp-expected-failures.yml`: checks that need the suite's
 own fixture tools, resources and prompts, and features Fyrden does not offer
-(prompts, completion, the tasks extension, tools that ask for input). A new
+(completion, the tasks extension, tools that ask for input). A new
 failure, or a listed check that starts passing, fails the run; update the
 baseline in the same change. The authorization code grant scenario needs a
 person to sign in and consent, so it is not run here.

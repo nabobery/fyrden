@@ -1,16 +1,15 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 
-/** The server's `instructions`: how its tools fit together, for the model that uses them. */
 export function serverInstructions({ listen }: { listen: boolean }): string {
   return [
     "Fyrden is a git forge. Each tool is one operation of its REST API, with the same inputs, outputs and authorization.",
     "tools/list shows the tools this credential may call; /mcp?toolset=code,pulls (account, activity, admin, ci, code, issues, orgs, pulls, releases, repos) narrows it. Every call is still checked when it runs.",
     "Read repository files as resources: fyrden://repos/{owner}/{repo}/files/{path}, or .../refs/{ref}/files/{path} at a branch, tag or commit.",
     listen
-      ? "Follow your activity with subscriptions/listen on fyrden://feed/{your principal id}, or poll get_feed from its next_cursor after poll_after_ms; on cursor_expired, call sync_feed."
-      : "Follow your activity by polling get_feed from its next_cursor after poll_after_ms; on cursor_expired, call sync_feed.",
-    "Pass the same idempotency_key to retry a write safely. Errors are problem documents (status, code, detail); a 429 or 503 carries retry_after in seconds.",
+      ? "Follow your activity with subscriptions/listen on fyrden://feed/{your principal id}, or by polling: start from sync_feed's head_cursor, then call get_feed with since set to the last next_cursor, waiting poll_after_ms between calls; on cursor_expired, call sync_feed again."
+      : "Follow your activity by polling: start from sync_feed's head_cursor, then call get_feed with since set to the last next_cursor, waiting poll_after_ms between calls; on cursor_expired, call sync_feed again.",
+    "Pass the same idempotency_key to retry a write safely. Errors are problem documents (status, code, detail), with retry_after in seconds when waiting will help, as for a rate limit's 429.",
   ].join("\n");
 }
 
@@ -20,7 +19,6 @@ const text = (body: string) => ({
 
 const Repo = { owner: z.string().describe("The repository's owner"), repo: z.string() };
 
-/** Starter workflows as prompts. Every tool they name is a registered tool (`mcp.test.ts`). */
 export function registerPrompts(server: McpServer): void {
   server.registerPrompt(
     "review_pull_request",
@@ -35,7 +33,7 @@ export function registerPrompts(server: McpServer): void {
     },
     ({ owner, repo, pull_number }) =>
       text(
-        `Review pull request #${pull_number} in ${owner}/${repo}. Call get_pull_request_status for its merge readiness and head commit, get_pull_request and list_pull_request_files for the change, and list_review_threads for the discussion so far. Comment on lines with comment_on_diff, then submit_review for the head commit you read: APPROVE, REQUEST_CHANGES or COMMENT.`,
+        `Review pull request #${pull_number} in ${owner}/${repo}. Call get_pull_request_status for its merge readiness and head commit, get_pull_request and list_pull_request_files for the change, list_review_threads for where discussion is open, and list_review_comments for what was said. Comment on lines with comment_on_diff, then submit_review for the head commit you read: APPROVE, REQUEST_CHANGES or COMMENT.`,
       ),
   );
   server.registerPrompt(

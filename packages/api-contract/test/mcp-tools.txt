@@ -106,7 +106,6 @@ set_org_actions_retention  orgs.actions.retention.set  ci  !read  idempotent  de
 delete_org_actions_retention  orgs.actions.retention.delete  ci  !read  idempotent  destructive
 start_org_export  orgs.exports.create  orgs  !read  !idempotent  !destructive
 get_org_export  orgs.exports.get  orgs  read  idempotent  -
-get_search_status  admin.search.status  admin  read  idempotent  -
 search_issues  search.issues  issues  read  idempotent  -
 search_repositories  search.repositories  repos  read  idempotent  -
 list_pull_requests  pulls.list  pulls  read  idempotent  -
@@ -216,7 +215,6 @@ get_feed_digest  feed.digest  activity  read  idempotent  -
 get_quota  quotas.user.get  account  read  idempotent  -
 get_org_quota  quotas.org.get  orgs  read  idempotent  -
 set_quota  admin.quotas.set  admin  !read  idempotent  destructive
-get_cost_report  admin.costs.get  admin  read  idempotent  -
 get_org_costs  costs.org.get  orgs  read  idempotent  -
 list_branches  repos.branches.list  code  read  idempotent  -
 get_branch  repos.branches.get  code  read  idempotent  -

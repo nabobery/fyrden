@@ -7,6 +7,7 @@
 
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
+import { registry } from "@fyrden/api-contract";
 import type { FeedEntry } from "@fyrden/domain";
 import { uniqueId } from "@fyrden/testing";
 import { beforeAll, describe, expect, it, vi } from "vitest";
@@ -195,6 +196,13 @@ describe("listing notifications", () => {
         status: 403,
         body: { code: "delegated_listing" },
       });
+    for (const id of [
+      "notifications.list",
+      "notifications.mark",
+      "notifications.repo_list",
+      "notifications.repo_mark",
+    ])
+      expect([id, registry.find((op) => op.id === id)?.refusesDelegated]).toEqual([id, true]);
   });
 
   it("lists only the kinds and repositories a token may read", async () => {

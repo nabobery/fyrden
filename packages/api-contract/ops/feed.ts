@@ -123,7 +123,7 @@ export const getFeed = defineOperation({
     tool: "get_feed",
     title: "Get the activity feed",
     description:
-      "List what changed in your activity feed (pull requests that need you, threads you take part in) after a cursor (`since`, from a previous answer's `next_cursor`; it lasts a day, renewed as you read on). On `cursor_expired`, call sync_feed.",
+      "List what changed in your activity feed (pull requests that need you, threads you take part in) after a cursor (`since`: a previous answer's `next_cursor`, or sync_feed's `head_cursor` to start; it lasts a day, renewed as you read on). Wait `poll_after_ms` before asking again. On `cursor_expired`, call sync_feed and go on from its `head_cursor`.",
     readOnly: true,
   },
 });

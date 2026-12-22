@@ -906,7 +906,7 @@ describe("operations on the caller's own account", () => {
       .map(([id]) => id)
       .sort();
     expect(
-      registry
+      agentOps
         .filter((o) => o.refusesDelegated)
         .map((o) => o.id)
         .sort(),

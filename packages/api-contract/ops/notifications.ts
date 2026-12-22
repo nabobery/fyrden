@@ -127,6 +127,7 @@ export const listRepoNotifications = defineOperation({
   principals: ["user", "agent"],
   rateLimit: "read",
   idempotency: "none",
+  refusesDelegated: true,
   mcp: {
     tool: "list_repository_notifications",
     title: "List repository notifications",
@@ -244,6 +245,7 @@ export const markRepoNotificationsRead = defineOperation({
   principals: ["user", "agent"],
   rateLimit: "write",
   idempotency: "key",
+  refusesDelegated: true,
   mcp: false,
 });
 

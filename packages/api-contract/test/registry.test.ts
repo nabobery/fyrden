@@ -157,6 +157,11 @@ describe("operation metadata", () => {
       /repository permission/,
     ],
     ["a public read with fresh auth", { publicRead: true, freshAuth: true }, /fresh auth/],
+    [
+      "a public read only an administrator could make",
+      { publicRead: true, permission: "administration:read" },
+      /permission its readers hold/,
+    ],
     ["a dry run that reads", { dryRun: true }, /previews a write/],
     [
       "a dry run without its input",
@@ -166,6 +171,18 @@ describe("operation metadata", () => {
     [
       "a dry run whose input is no boolean",
       { ...write, input: z.object({ owner: z.string(), repo: z.string(), dry_run: z.string() }) },
+      /boolean dry_run input/,
+    ],
+    [
+      "a dry run whose input does not keep the value asked for",
+      {
+        ...write,
+        input: z.object({
+          owner: z.string(),
+          repo: z.string(),
+          dry_run: z.boolean().transform((value) => !value),
+        }),
+      },
       /boolean dry_run input/,
     ],
     [

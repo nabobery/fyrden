@@ -326,15 +326,17 @@ function validate(def: OperationDef): void {
     if (def.method !== "GET") fail("a public read is a GET");
     if (!`${def.path}/`.startsWith("/repos/{owner}/{repo}/"))
       fail("a public read reads one repository, whose visibility decides it");
-    if (!isPermission(def.permission) || permissionDef(def.permission).resource !== "repo")
-      fail("a public read needs a repository permission");
+    const held = isPermission(def.permission) ? permissionDef(def.permission) : undefined;
+    if (held?.resource !== "repo" || held.minRole !== "read")
+      fail("a public read needs a repository permission its readers hold");
     if (def.secretResponse || def.freshAuth)
       fail("a public read answers no secret, nor fresh auth");
   }
   const dryRunInput = def.input.shape.dry_run as z.ZodType | undefined;
   if (def.dryRun) {
     if (def.method === "GET") fail("a dry run previews a write");
-    if (!dryRunInput?.safeParse(true).success || dryRunInput.safeParse("true").success)
+    const keeps = (value: boolean) => dryRunInput?.safeParse(value).data === value;
+    if (!keeps(true) || !keeps(false) || dryRunInput?.safeParse("true").success)
       fail("a dry run needs a boolean dry_run input");
   } else if (dryRunInput !== undefined) fail("an operation taking dry_run declares dryRun");
   if (def.refusesDelegated && !def.principals.includes("agent"))

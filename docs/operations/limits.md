@@ -1285,12 +1285,15 @@ delegated under a grant, that do not refuse every delegated token
 toolsets, comma-separated or repeated: `account`, `activity`, `admin`, `ci`,
 `code`, `issues`, `orgs`, `pulls`, `releases`, `repos` (each tool's is in
 `packages/api-contract/test/mcp-tools.txt`); an unknown name answers 400
-`invalid_toolset`. The list is a hint, never authorization: `tools/call`
+`invalid_toolset`. Only a request that is one `tools/list` is narrowed: a
+2025 revision's batch that holds one lists every tool. The list is a hint,
+never authorization: `tools/call`
 dispatches every tool, whatever the list showed, and the executor checks each
 call as REST does. The list is worked out from the credential as the
 isolate's token cache has it (up to 30 seconds old), while a write, or a
 read that asks for it, re-verifies the token on the directory's primary
-before it runs. A refusal names the tool by its MCP name. A request refused
+before it runs. A refusal names the tool by its MCP name; a refused resource read carries
+the problem document as its JSON-RPC error's `data`. A request refused
 by an operation's rate limit carries `retry_after` (60 seconds, the limits'
 period) in the problem, over MCP as over REST, where it is also the
 `Retry-After` header; the rate limit binding tells only whether a request may
@@ -1303,17 +1306,17 @@ every credential was listed all 275 tools, 805,281 bytes.
 
 | Credential | Tools | Bytes |
 |---|---|---|
-| Instance administrator's token (no scopes: all its rights) | 288 | 851,552 |
-| User's token (no scopes) | 279 | 829,151 |
-| Agent's own token (no scopes) | 248 | 770,573 |
-| User's token, `metadata:read`, `contents:read`, `pull_requests:read`, `issues:read` | 91 | 336,495 |
-| Delegated token, grant of `metadata:read` and `contents:read` | 77 | 265,455 |
+| Instance administrator's token (no scopes: all its rights) | 286 | 839,011 |
+| User's token (no scopes) | 279 | 829,298 |
+| Agent's own token (no scopes) | 248 | 770,720 |
+| User's token, `metadata:read`, `contents:read`, `pull_requests:read`, `issues:read` | 91 | 336,642 |
+| Delegated token, grant of `metadata:read` and `contents:read` | 77 | 265,564 |
 | User's token, `?toolset=code` | 22 | 65,594 |
-| User's token, `?toolset=pulls` | 32 | 166,634 |
+| User's token, `?toolset=pulls` | 32 | 166,672 |
 
 | What | Value |
 |---|---|
-| Tools | 288 (see above for what `tools/list` answers) |
+| Tools | 286 (see above for what `tools/list` answers) |
 | Browser requests | Only from the deployment's own hosts (`Origin`, against DNS rebinding): on `workers.dev`, both Fyrden Workers on the request's account subdomain; the hosts in `FYRDEN_OWN_HOSTS`; loopback. Native clients send no `Origin` |
 | Request body | 8 MiB, as REST |
 | CPU per request | **Measured** on Workers Free (2026-10-14, `wrangler tail`): `tools/list` 5 ms on a warm isolate with 63 tools (45 to 160 ms before tool schemas were converted once per isolate); `whoami` 32 ms and `resources/read` 16 ms (measured before that change) |

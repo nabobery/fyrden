@@ -10,7 +10,6 @@ import { hasPermission, sessionRefusal } from "../ops/execute.js";
 
 export type McpOperation = OperationDef & { mcp: Exclude<OperationDef["mcp"], false> };
 
-/** Every operation with an MCP tool, in registry order: what `tools/call` dispatches. */
 export const MCP_OPERATIONS: readonly McpOperation[] = (registry as readonly OperationDef[]).filter(
   (op): op is McpOperation => op.mcp !== false,
 );
