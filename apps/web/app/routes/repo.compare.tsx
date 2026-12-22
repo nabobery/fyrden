@@ -147,9 +147,18 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
 export async function action({ request, context, params }: Route.ActionArgs) {
   assertSameOrigin(request);
   const form = await readForm(request);
-  const head = refText(form.get("head"));
-  const headRepo = refText(form.get("head_repo"));
-  const body = rawField(form, "body");
+  const submitted = {
+    base: rawField(form, "base"),
+    head: rawField(form, "head"),
+    head_repo: rawField(form, "head_repo"),
+    title: rawField(form, "title"),
+    body: rawField(form, "body"),
+    draft: form.get("draft") === "on",
+    maintainer_can_modify: form.get("maintainer_can_modify") === "on",
+  };
+  const head = refText(submitted.head);
+  const headRepo = refText(submitted.head_repo);
+  const { body } = submitted;
   const forked = head.includes(":");
   const made = await apiCall<PullRequest>(
     context,
@@ -160,15 +169,15 @@ export async function action({ request, context, params }: Route.ActionArgs) {
       title: field(form, "title"),
       ...(body.trim() && { body }),
       head,
-      base: refText(form.get("base")),
-      draft: form.get("draft") === "on",
+      base: refText(submitted.base),
+      draft: submitted.draft,
       // Only meaningful for a head in a fork (the API keeps it false otherwise).
-      ...(forked && { maintainer_can_modify: form.get("maintainer_can_modify") === "on" }),
+      ...(forked && { maintainer_can_modify: submitted.maintainer_can_modify }),
       ...(forked && headRepo && { head_repo: headRepo }),
     },
   );
   if (made.status !== 201)
-    return { error: problemDetail(made.body, "The pull request was not opened.") };
+    return { error: problemDetail(made.body, "The pull request was not opened."), submitted };
   return redirect(pullPage(params.owner, params.repo, made.body.number));
 }
 
@@ -316,6 +325,7 @@ export default function Compare({ loaderData }: Route.ComponentProps) {
   const nothing = nothingToOpen(compared);
   const comparison = compared.state === "compared" ? compared.comparison : null;
   const onlyCommit = comparison?.commits.length === 1 ? comparison.commits[0] : undefined;
+  const typed = failed?.submitted;
   return (
     <main className="wide">
       <RepoHeader repo={repo} active="pulls" />
@@ -354,26 +364,37 @@ export default function Compare({ loaderData }: Route.ComponentProps) {
           {nothing !== null && comparison.ahead_by > 0 && ` ${nothing}`}
         </p>
       )}
-      {nothing === null ? (
+      {nothing === null || typed !== undefined ? (
         <section className="compare-open panel" aria-labelledby="compare-open-title">
           <h3 id="compare-open-title">Open a pull request</h3>
           <Form method="post" action={shownAt} key={`${base}\n${head}`}>
             <label htmlFor="pr-base">Base branch (merge into)</label>
-            <input id="pr-base" name="base" list="compare-branches" required defaultValue={base} />
+            <input
+              id="pr-base"
+              name="base"
+              list="compare-branches"
+              required
+              defaultValue={typed?.base ?? base}
+            />
             <label htmlFor="pr-head">Head branch (with the changes)</label>
             <input
               id="pr-head"
               name="head"
               list="compare-branches"
               required
-              defaultValue={head}
+              defaultValue={typed?.head ?? head}
               aria-describedby="pr-head-help"
             />
             <p id="pr-head-help" className="muted">
               A branch of this repository, or <code>owner:branch</code> for a branch of a fork.
             </p>
             <label htmlFor="pr-head-repo">Fork's repository name (optional)</label>
-            <input id="pr-head-repo" name="head_repo" aria-describedby="pr-head-repo-help" />
+            <input
+              id="pr-head-repo"
+              name="head_repo"
+              defaultValue={typed?.head_repo}
+              aria-describedby="pr-head-repo-help"
+            />
             <p id="pr-head-repo-help" className="muted">
               Only when the fork's owner has several repositories in this network.
             </p>
@@ -383,17 +404,19 @@ export default function Compare({ loaderData }: Route.ComponentProps) {
               name="title"
               required
               defaultValue={
-                onlyCommit
-                  ? Array.from(messageParts(onlyCommit.commit.message).subject)
-                      .slice(0, MAX_PULL_TITLE_LENGTH)
-                      .join("")
-                  : ""
+                typed
+                  ? typed.title
+                  : onlyCommit
+                    ? Array.from(messageParts(onlyCommit.commit.message).subject)
+                        .slice(0, MAX_PULL_TITLE_LENGTH)
+                        .join("")
+                    : ""
               }
             />
             <label htmlFor="pr-body">Description (Markdown, optional)</label>
-            <textarea id="pr-body" name="body" className="short" />
+            <textarea id="pr-body" name="body" className="short" defaultValue={typed?.body} />
             <p>
-              <input id="pr-draft" name="draft" type="checkbox" />{" "}
+              <input id="pr-draft" name="draft" type="checkbox" defaultChecked={typed?.draft} />{" "}
               <label htmlFor="pr-draft" className="inline">
                 Open as a draft
               </label>
@@ -403,6 +426,7 @@ export default function Compare({ loaderData }: Route.ComponentProps) {
                 id="pr-maintainer"
                 name="maintainer_can_modify"
                 type="checkbox"
+                defaultChecked={typed?.maintainer_can_modify}
                 aria-describedby="pr-maintainer-help"
               />{" "}
               <label htmlFor="pr-maintainer" className="inline">

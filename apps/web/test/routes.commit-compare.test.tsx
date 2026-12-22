@@ -593,6 +593,45 @@ describe("the compare page", () => {
     }
   });
 
+  it("keeps a refused pull request's error and draft, even once there is nothing to merge", () => {
+    const refused = {
+      error: "No commits between main and topic.",
+      submitted: {
+        title: "My title",
+        head: "topic",
+        head_repo: "",
+        base: "main",
+        body: "My description",
+        draft: true,
+        maintainer_can_modify: true,
+      },
+    };
+    for (const shape of [
+      comparison(),
+      comparison({ status: "identical", ahead_by: 0, commits: [] }),
+    ]) {
+      const html = renderPage(
+        ComparePage,
+        "/ada/demo/compare/main...topic",
+        {
+          repo,
+          base: "main",
+          head: "topic",
+          compared: { state: "compared", comparison: shape, files: { state: "none" } },
+          branches: [],
+          now: NOW,
+        },
+        refused,
+      );
+      expect(html).toContain('role="alert">No commits between main and topic.</p>');
+      expect(html).toContain('value="My title"');
+      expect(html).not.toContain('value="Fix the thing"');
+      expect(html).toMatch(/<textarea[^>]*id="pr-body"[^>]*>My description<\/textarea>/);
+      expect(html).toMatch(/id="pr-draft"[^>]*checked=""/);
+      expect(html).toMatch(/id="pr-maintainer"[^>]*checked=""/);
+    }
+  });
+
   it("names a diverged head's merge base, and how many commits are listed of all", () => {
     const html = render({
       state: "compared",
@@ -682,11 +721,31 @@ describe("opening a pull request", () => {
     expect(sent).toMatchObject({ head: "topic\u00a0", base: "main" });
   });
 
-  it("says why the API refused it", async () => {
-    const { outcome } = await open({ title: "Fix", head: "main", base: "main" }, () =>
-      json({ code: "validation_failed", detail: "The head and base are the same branch." }, 422),
+  it("says why the API refused it, and gives back what was typed", async () => {
+    const { outcome } = await open(
+      {
+        title: " Fix ",
+        head: "bob:topic",
+        head_repo: "demo-fork",
+        base: "main",
+        body: "  indented\n",
+        draft: "on",
+        maintainer_can_modify: "on",
+      },
+      () => json({ code: "validation_failed", detail: "No commits between main and topic." }, 422),
     );
-    expect(outcome).toEqual({ error: "The head and base are the same branch." });
+    expect(outcome).toEqual({
+      error: "No commits between main and topic.",
+      submitted: {
+        title: " Fix ",
+        head: "bob:topic",
+        head_repo: "demo-fork",
+        base: "main",
+        body: "  indented\n",
+        draft: true,
+        maintainer_can_modify: true,
+      },
+    });
   });
 
   it("refuses a post from another origin before reading it", async () => {
