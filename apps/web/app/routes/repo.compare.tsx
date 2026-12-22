@@ -1,3 +1,4 @@
+import { MAX_PULL_TITLE_LENGTH } from "@fyrden/domain";
 import { data, Form, Link, redirect, useActionData, useNavigation } from "react-router";
 import { ChangedFiles } from "../components/changed-files.js";
 import { CommitTime, VerificationBadge } from "../components/commit-facts.js";
@@ -86,13 +87,18 @@ function filesOf(
   };
 }
 
+/** A ref as typed, without the ASCII spaces git never allows in one (others are kept). */
+function refText(value: FormDataEntryValue | null): string {
+  return typeof value === "string" ? value.replace(/^[\t\n\r ]+|[\t\n\r ]+$/g, "") : "";
+}
+
 export async function loader({ request, context, params }: Route.LoaderArgs) {
   const url = new URL(request.url);
   const api = repoApiPath(params.owner, params.repo);
   const spec = compareSpecOf(request);
   if (spec === null) {
-    const head = url.searchParams.get("head")?.trim() ?? "";
-    const base = url.searchParams.get("base")?.trim() ?? "";
+    const head = refText(url.searchParams.get("head"));
+    const base = refText(url.searchParams.get("base"));
     if (head !== "")
       throw redirect(comparePage(params.owner, params.repo, base === "" ? null : base, head));
   }
@@ -103,7 +109,7 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
     `${api}/branches?per_page=100`,
   ).catch(() => null);
   const repo = await apiGet<Repo>(context, request, api);
-  const base = spec?.base ?? (url.searchParams.get("base")?.trim() || repo.default_branch);
+  const base = spec?.base ?? (refText(url.searchParams.get("base")) || repo.default_branch);
   const head = spec?.head ?? "";
   const shared = async (compared: Compared) => {
     const branches = await branchesRead;
@@ -148,8 +154,8 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
 export async function action({ request, context, params }: Route.ActionArgs) {
   assertSameOrigin(request);
   const form = await readForm(request);
-  const head = field(form, "head");
-  const headRepo = field(form, "head_repo");
+  const head = refText(form.get("head"));
+  const headRepo = refText(form.get("head_repo"));
   const body = rawField(form, "body");
   const forked = head.includes(":");
   const made = await apiCall<PullRequest>(
@@ -161,7 +167,7 @@ export async function action({ request, context, params }: Route.ActionArgs) {
       title: field(form, "title"),
       ...(body.trim() && { body }),
       head,
-      base: field(form, "base"),
+      base: refText(form.get("base")),
       draft: form.get("draft") === "on",
       // Only meaningful for a head in a fork (the API keeps it false otherwise).
       ...(forked && { maintainer_can_modify: form.get("maintainer_can_modify") === "on" }),
@@ -383,8 +389,12 @@ export default function Compare({ loaderData }: Route.ComponentProps) {
               id="pr-title"
               name="title"
               required
-              maxLength={256}
-              defaultValue={onlyCommit ? messageParts(onlyCommit.commit.message).subject : ""}
+              maxLength={MAX_PULL_TITLE_LENGTH}
+              defaultValue={
+                onlyCommit
+                  ? messageParts(onlyCommit.commit.message).subject.slice(0, MAX_PULL_TITLE_LENGTH)
+                  : ""
+              }
             />
             <label htmlFor="pr-body">Description (Markdown, optional)</label>
             <textarea id="pr-body" name="body" className="short" />

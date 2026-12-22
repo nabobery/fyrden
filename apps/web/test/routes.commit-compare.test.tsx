@@ -342,6 +342,13 @@ describe("the compare page", () => {
     expect((headOnly.outcome as Response).headers.get("Location")).toBe("/ada/demo/compare/topic");
   });
 
+  it("keeps a ref's own non-ASCII spaces, dropping only ASCII ones around it", async () => {
+    const { outcome } = await load("?base=%20main%20&head=topic%C2%A0");
+    expect((outcome as Response).headers.get("Location")).toBe(
+      "/ada/demo/compare/main...topic%C2%A0",
+    );
+  });
+
   it("offers the form on the bare page, based on the default branch", async () => {
     const { outcome, calls } = await load("");
     const value = loaded(outcome);
@@ -498,6 +505,17 @@ describe("the compare page", () => {
     expect(html).not.toMatch(ACTIVE_TAG);
   });
 
+  it("suggests a title no longer than a pull request's may be", () => {
+    const long = "x".repeat(300);
+    const html = render({
+      state: "compared",
+      comparison: comparison({ commits: [commit(A, { message: long })] }),
+      files: { state: "none" },
+    });
+    expect(html).toContain(`value="${"x".repeat(256)}"`);
+    expect(html).toContain('maxLength="256"');
+  });
+
   it("says there is nothing to compare, and offers no pull request", () => {
     for (const [shape, text] of [
       [comparison({ status: "identical", ahead_by: 0, commits: [] }), "the same commit"],
@@ -597,6 +615,13 @@ describe("opening a pull request", () => {
       draft: true,
       maintainer_can_modify: true,
     });
+  });
+
+  it("sends a branch with its non-ASCII spaces as written", async () => {
+    const { sent } = await open({ title: "Fix", head: " topic\u00a0", base: "main\n" }, () =>
+      json(pullRequest(), 201),
+    );
+    expect(sent).toMatchObject({ head: "topic\u00a0", base: "main" });
   });
 
   it("says why the API refused it", async () => {
