@@ -118,6 +118,13 @@ peerDependencyRules:
 
 overrides:
   "@types/node": "catalog:"
+  # Reviewed 2026-12-23: mermaid 12.4.1 (apps/web) asks for es-toolkit ^1.45.1, which admits
+  # versions inside GHSA-mc5p-3gj7-h877 (compat `template` compiles attacker-controlled options
+  # into executable source, >=1.26.0 <1.53.1). 1.54.0 is a patched release of the same major,
+  # within mermaid's range. Verified: https://github.com/advisories/GHSA-mc5p-3gj7-h877 and
+  # https://www.npmjs.com/package/mermaid/v/12.4.1?activeTab=dependencies. Drop this once
+  # mermaid resolves es-toolkit 1.53.1 or later itself.
+  "mermaid>es-toolkit": "1.54.0"
   # Reviewed 2026-10-30: typed-rest-client 2.3.1 (Stryker's dashboard client,
   # dev only; Stryker 10.0.0 wants ~2.3.0) pins qs 6.15.1, which has four
   # moderate advisories (GHSA-q8mj-m7cp-5q26, GHSA-x5fp-wj9c-mxmx,
