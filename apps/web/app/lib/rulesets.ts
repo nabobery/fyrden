@@ -143,29 +143,57 @@ export function bypassRole(draft: Pick<RulesetDraft, "bypass_actors">): RepoRole
   return REPO_ROLES.find((role) => draft.bypass_actors.some((a) => a.actor_id === role)) ?? null;
 }
 
-const lines = (value: FormDataEntryValue | null) =>
-  String(value ?? "")
-    .split(/\r?\n/)
-    .filter((l) => l.trim() !== "");
+const lineBreaksAsLf = (text: string) => text.replace(/\r\n?/g, "\n");
+
+const lines = (text: string) => text.split("\n").filter((l) => l.trim() !== "");
 
 /**
- * The patterns a textarea gives, or the ones it was drawn from (`<name>_shown`, JSON) when
- * it is left as drawn: a stored pattern may hold a line break, which a line split would cut.
+ * The stored value a field was drawn from (`<name>_shown`, JSON), sent in place of what
+ * the field posts when that is the drawn value as a browser posts it: a stored name keeps
+ * its spaces, a stored pattern its line breaks, a stored bypass list all its roles.
  */
-function patterns(form: FormData, name: "include" | "exclude"): string[] {
-  const typed = String(form.get(name) ?? "").replace(/\r\n/g, "\n");
-  const shown = parseShown(form.get(`${name}_shown`));
-  return shown && shown.join("\n") === typed ? shown : lines(typed);
-}
-
-function parseShown(value: FormDataEntryValue | null): string[] | null {
+function shownOf<T>(form: FormData, name: string, is: (value: unknown) => value is T): T | null {
+  const value = form.get(`${name}_shown`);
   if (typeof value !== "string") return null;
   try {
     const parsed: unknown = JSON.parse(value);
-    return Array.isArray(parsed) && parsed.every((p) => typeof p === "string") ? parsed : null;
+    return is(parsed) ? parsed : null;
   } catch {
     return null;
   }
+}
+
+const isString = (value: unknown): value is string => typeof value === "string";
+const isStrings = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every(isString);
+const isBypassActors = (value: unknown): value is RulesetBody["bypass_actors"] =>
+  Array.isArray(value) &&
+  value.every(
+    (a: Partial<RulesetBody["bypass_actors"][number]> | null) =>
+      a?.actor_type === "RepositoryRole" &&
+      isOneOf(REPO_ROLES, a.actor_id) &&
+      a.bypass_mode === "always",
+  );
+
+function patterns(form: FormData, name: "include" | "exclude"): string[] {
+  const typed = lineBreaksAsLf(String(form.get(name) ?? ""));
+  const shown = shownOf(form, name, isStrings);
+  return shown && lineBreaksAsLf(shown.join("\n")) === typed ? shown : lines(typed);
+}
+
+function rulesetName(form: FormData): string {
+  const typed = String(form.get("name") ?? "");
+  const shown = shownOf(form, "name", isString);
+  return shown !== null && shown.replace(/[\r\n]/g, "") === typed ? shown : typed.trim();
+}
+
+function bypassActors(form: FormData): RulesetBody["bypass_actors"] {
+  const chosen = form.get("bypass");
+  const shown = shownOf(form, "bypass", isBypassActors);
+  if (shown && (bypassRole({ bypass_actors: shown }) ?? "") === chosen) return shown;
+  return isOneOf(REPO_ROLES, chosen)
+    ? [{ actor_type: "RepositoryRole", actor_id: chosen, bypass_mode: "always" }]
+    : [];
 }
 
 const isOneOf = <T extends string>(values: readonly T[], value: unknown): value is T =>
@@ -178,7 +206,7 @@ export function rulesetFromForm(form: FormData): {
   errors: string[];
 } {
   const errors: string[] = [];
-  const name = String(form.get("name") ?? "").trim();
+  const name = rulesetName(form);
   if (!name) errors.push("Give the ruleset a name.");
   else if (name.length > 100) errors.push("A name is at most 100 characters.");
   const targetValue = form.get("target");
@@ -213,7 +241,7 @@ export function rulesetFromForm(form: FormData): {
           required_review_thread_resolution:
             form.get("pr_required_review_thread_resolution") === "on",
           require_code_owner_review: form.get("pr_require_code_owner_review") === "on",
-          allowed_merge_methods: allowed.length ? allowed : [...MERGE_METHODS],
+          allowed_merge_methods: allowed,
           allow_agent_approvals: form.get("pr_allow_agent_approvals") === "on",
         },
       });
@@ -255,18 +283,13 @@ export function rulesetFromForm(form: FormData): {
   if (someTypes && actorTypes.length === 0)
     errors.push("Choose who the ruleset applies to, or apply it to everyone.");
 
-  const bypass = form.get("bypass");
-  const bypassActors: RulesetBody["bypass_actors"] = isOneOf(REPO_ROLES, bypass)
-    ? [{ actor_type: "RepositoryRole", actor_id: bypass, bypass_mode: "always" }]
-    : [];
-
   const body: RulesetBody = {
     name,
     target,
     enforcement,
     conditions: { ref_name: { include, exclude } },
     rules,
-    bypass_actors: bypassActors,
+    bypass_actors: bypassActors(form),
     ...(someTypes && actorTypes.length > 0 && { actor_types: actorTypes }),
   };
   return {

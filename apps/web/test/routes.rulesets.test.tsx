@@ -83,12 +83,17 @@ const FULL: [string, string][] = [
   ["checks_strict", "on"],
 ];
 
-async function save(path: string, entries: [string, string][], reply: () => Response) {
+async function save(
+  path: string,
+  entries: [string, string][],
+  reply: () => Response,
+  current: object = stored,
+) {
   const { context, calls } = api({
     "POST /api/repos/ada/demo/rulesets": reply,
     "PUT /api/repos/ada/demo/rulesets/4": reply,
     "DELETE /api/repos/ada/demo/rulesets/4": reply,
-    "GET /api/repos/ada/demo/rulesets/4": () => json(stored),
+    "GET /api/repos/ada/demo/rulesets/4": () => json(current),
   });
   const result = await action({
     request: post(path, entries),
@@ -96,6 +101,55 @@ async function save(path: string, entries: [string, string][], reply: () => Resp
     params: path === NEW ? params : { ...params, id: "4" },
   } as never);
   return { result, calls };
+}
+
+const ENTITIES: Readonly<Record<string, string>> = { amp: "&", lt: "<", gt: ">", quot: '"' };
+const decoded = (text: string) =>
+  text.replace(/&(?:#x([0-9a-f]+)|#(\d+)|(amp|lt|gt|quot));/gi, (_, hex, dec, named) =>
+    hex
+      ? String.fromCodePoint(Number.parseInt(hex, 16))
+      : dec
+        ? String.fromCodePoint(Number(dec))
+        : (ENTITIES[named] ?? ""),
+  );
+/** HTML's input stream: every CR and CRLF arrives as LF. */
+const parsedText = (text: string) => decoded(text.replace(/\r\n?/g, "\n"));
+const attrOf = (tag: string, name: string) => {
+  const value = tag.match(new RegExp(`\\s${name}="([^"]*)"`))?.[1];
+  return value === undefined ? null : parsedText(value);
+};
+
+/**
+ * What a browser posts for the first form in `html`, submitted with its save button: a
+ * text field's value without line breaks, a textarea's without its first leading LF and
+ * with every line break as CRLF.
+ */
+function submitted(html: string): [string, string][] {
+  const form = html.match(/<form\b[^>]*\smethod="post"[^>]*>([\s\S]*?)<\/form>/)?.[1] ?? "";
+  const entries: [string, string][] = [];
+  for (const [, inputTag, kind = "input", fieldTag, inner = ""] of form.matchAll(
+    /<input\b([^>]*)>|<(select|textarea)\b([^>]*)>([\s\S]*?)<\/\2>/g,
+  )) {
+    const tag = inputTag ?? fieldTag ?? "";
+    const name = attrOf(tag, "name");
+    if (name === null) continue;
+    if (kind === "textarea") {
+      entries.push([name, parsedText(inner).replace(/^\n/, "").replace(/\n/g, "\r\n")]);
+    } else if (kind === "select") {
+      const options = [...inner.matchAll(/<option\b([^>]*)>/g)].map((o) => o[1] ?? "");
+      const chosen = options.find((o) => /\sselected=""/.test(o)) ?? options[0] ?? "";
+      entries.push([name, attrOf(chosen, "value") ?? ""]);
+    } else {
+      const type = attrOf(tag, "type") ?? "text";
+      const value = attrOf(tag, "value");
+      if (type === "checkbox" || type === "radio") {
+        if (/\schecked=""/.test(tag)) entries.push([name, value ?? "on"]);
+      } else
+        entries.push([name, type === "hidden" ? (value ?? "") : (value ?? "").replace(/\n/g, "")]);
+    }
+  }
+  entries.push(["intent", "save"]);
+  return entries;
 }
 
 describe("saving a ruleset", () => {
@@ -275,6 +329,74 @@ describe("saving a ruleset", () => {
     });
   });
 
+  it("sends what the admin left untouched exactly as stored, when another control changes", async () => {
+    const role = (actor_id: "write" | "admin") => ({
+      actor_type: "RepositoryRole" as const,
+      actor_id,
+      bypass_mode: "always" as const,
+    });
+    const awkward = {
+      ...stored,
+      name: " main ",
+      conditions: {
+        ref_name: { include: ["~DEFAULT_BRANCH"], exclude: ["refs/heads/keep\r\nrefs/heads/x"] },
+      },
+      bypass_actors: [role("write"), role("admin")],
+    };
+    const html = renderPage(RulesetPage, EDIT, {
+      repo: repoOf(ADMIN),
+      admin: true,
+      ruleset: awkward,
+    });
+    expect(html).toContain("This ruleset lists 2 roles");
+    const evaluate = submitted(html).map(([k, v]): [string, string] =>
+      k === "enforcement" ? [k, "evaluate"] : [k, v],
+    );
+    const { calls } = await save(EDIT, evaluate, () => json(awkward), awkward);
+    const { id, created_at, updated_at, ...fields } = awkward;
+    expect(calls.map(pathOf)).toEqual([
+      "GET /api/repos/ada/demo/rulesets/4",
+      "PUT /api/repos/ada/demo/rulesets/4",
+    ]);
+    expect(await calls[1]?.json()).toEqual({ ...fields, enforcement: "evaluate" });
+
+    const changed = submitted(html).map(([k, v]): [string, string] =>
+      k === "name" ? [k, " renamed "] : k === "bypass" ? [k, "maintain"] : [k, v],
+    );
+    const replaced = await save(EDIT, changed, () => json(awkward), awkward);
+    expect(await replaced.calls[1]?.json()).toMatchObject({
+      name: "renamed",
+      bypass_actors: [
+        { actor_type: "RepositoryRole", actor_id: "maintain", bypass_mode: "always" },
+      ],
+    });
+  });
+
+  it("keeps a refused draft's merge methods cleared, and does not save until one is chosen", async () => {
+    const { result, calls } = await save(
+      NEW,
+      [
+        ["name", "x"],
+        ["include", "~ALL"],
+        ["rule", "pull_request"],
+      ],
+      () => json({}, 500),
+    );
+    expect(calls).toHaveLength(0);
+    expect(result).toMatchObject({ errors: ["Allow at least one merge method."] });
+    const html = renderPage(
+      RulesetPage,
+      NEW,
+      { repo: repoOf(ADMIN), admin: true, ruleset: null },
+      result,
+    );
+    expect(html).toMatch(/<input[^>]*id="pr-method-squash"/);
+    expect(html).not.toMatch(/<input[^>]*id="pr-method-[a-z]+"[^>]*checked=""/);
+    const resubmitted = await save(NEW, submitted(html), () => json({}, 500));
+    expect(resubmitted.calls).toHaveLength(0);
+    expect(resubmitted.result).toMatchObject({ errors: ["Allow at least one merge method."] });
+  });
+
   it("keeps refusing a conflicting edit on resubmission, until their version is loaded", async () => {
     const entries: [string, string][] = [
       ["updated_at", "1"],
@@ -417,6 +539,14 @@ describe("the ruleset editor", () => {
       "an agent's approval does not count, and neither does an agent's request for changes",
     );
     expect(text).toContain("a person's own agents cannot approve that person's pull request");
+  });
+
+  it("says, by the agents choice, what else holds agents to pull requests", () => {
+    const hint = editor().match(/<p id="applies-some-hint"[^>]*>(.*?)<\/p>/)?.[1] ?? "";
+    const text = hint.replace(/<[^>]+>/g, "");
+    expect(text).toContain("Choosing only Agents holds agents to this ruleset and no one else.");
+    expect(text).toContain("when “Require a pull request” is on and enforcement is Active");
+    expect(text).toContain("unless their role bypasses it");
   });
 
   it("starts a new ruleset on the default branch, with three empty check rows", () => {

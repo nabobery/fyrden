@@ -272,8 +272,10 @@ function RulesetForm({ draft, admin }: { draft: RulesetDraft; admin: boolean }) 
           label="Only these kinds:"
           hint={
             <>
-              Choosing only <strong>Agents</strong> makes agents go through pull requests while
-              people push as before.
+              Choosing only <strong>Agents</strong> holds agents to this ruleset and no one else.
+              Agents then go through pull requests on the branches it matches when “
+              {RULE_TEXT.pull_request.label}” is on and enforcement is Active, unless their role
+              bypasses it.
             </>
           }
         />
@@ -306,6 +308,8 @@ function RulesetForm({ draft, admin }: { draft: RulesetDraft; admin: boolean }) 
         </select>
         <p id="bypass-hint" className="muted">
           Callers with this repository role, or a stronger one, are not held to the ruleset.
+          {draft.bypass_actors.length > 1 &&
+            ` This ruleset lists ${draft.bypass_actors.length} roles; the weakest, shown here, is the one that counts. Left as shown, saving keeps the list.`}
         </p>
       </div>
 
@@ -472,12 +476,17 @@ export default function RulesetPage({ loaderData }: Route.ComponentProps) {
             />
           )}
           {ruleset &&
-            (["include", "exclude"] as const).map((side) => (
+            Object.entries({
+              name: ruleset.name,
+              include: ruleset.conditions.ref_name.include,
+              exclude: ruleset.conditions.ref_name.exclude,
+              bypass: ruleset.bypass_actors,
+            }).map(([field, value]) => (
               <input
-                key={side}
+                key={field}
                 type="hidden"
-                name={`${side}_shown`}
-                value={JSON.stringify(ruleset.conditions.ref_name[side])}
+                name={`${field}_shown`}
+                value={JSON.stringify(value)}
               />
             ))}
           <RulesetForm draft={draft} admin={admin} />
