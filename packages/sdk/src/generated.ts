@@ -511,7 +511,7 @@ export type GrantsListOutput = {
     /** Fyrden: `repositories` in the same order, with their names; null when it is. */
     repository_targets: ({
       id: string;
-      /** `owner/name` now; null when the repository was deleted or you can no longer read it. */
+      /** `owner/name` now; null when the repository was deleted, you can no longer read it, or a transfer is changing its owner or name (list again once it ends). */
       full_name: string | null;
     })[] | null;
   })[];
