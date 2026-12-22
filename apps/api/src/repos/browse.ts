@@ -23,6 +23,7 @@ import {
   type ContentsView,
   type DirCursor,
   MAX_TREE_CURSOR_PATH_BYTES,
+  type TreeListing,
   type TreePosition,
 } from "../do/repo/contents.js";
 import type { PathCursor } from "../do/repo/path-lists.js";
@@ -361,6 +362,10 @@ async function contentsOf(
       }),
     }),
   );
+  // An earlier object (while a deploy rolls out) reads the whole file: try again.
+  if (input.start_line !== undefined || input.max_lines !== undefined)
+    if (found.view.type === "file" && found.view.window === undefined)
+      throw new OperationError(409, "busy", "The repository is busy; try again.");
   return contentsOutput(ctx, input, found);
 }
 
@@ -415,24 +420,40 @@ export async function getTreeOperation(
 ): Promise<Output<typeof getTree>> {
   const stub = await repoStub(ctx, input.owner, input.repo);
   const cursor = input.cursor === undefined ? undefined : decodeTreeCursor(input.cursor);
+  const recursive = isFlag(input.recursive) ?? false;
   const includeDirs = isFlag(input.include_dirs);
-  ctx.metrics.count("do.request", { class: "RepoDO", method: "browseTree" });
-  const listing = value(
-    await stub.browseTree({
-      ref: input.tree_sha,
-      recursive: isFlag(input.recursive) ?? false,
-      ...(input.prefix !== undefined && { prefix: input.prefix }),
-      ...(includeDirs !== undefined && { includeDirs }),
-      ...(isFlag(input.include_meta) && { includeMeta: true }),
-      ...(input.per_page !== undefined && { limit: input.per_page }),
-      ...(cursor && { after: cursor }),
-    }),
-  );
+  // Paged, through a method an earlier object lacks (it fails, never ignores the paging).
+  const paged =
+    cursor !== undefined ||
+    input.prefix !== undefined ||
+    includeDirs !== undefined ||
+    input.include_meta !== undefined ||
+    input.per_page !== undefined;
+  let listing: TreeListing;
+  if (paged) {
+    ctx.metrics.count("do.request", { class: "RepoDO", method: "browseTreePage" });
+    listing = value(
+      await stub.browseTreePage({
+        ref: input.tree_sha,
+        recursive,
+        ...(input.prefix !== undefined && { prefix: input.prefix }),
+        ...(includeDirs !== undefined && { includeDirs }),
+        ...(isFlag(input.include_meta) && { includeMeta: true }),
+        ...(input.per_page !== undefined && { limit: input.per_page }),
+        ...(cursor && { after: cursor }),
+      }),
+    );
+  } else {
+    ctx.metrics.count("do.request", { class: "RepoDO", method: "browseTree" });
+    listing = value(await stub.browseTree(input.tree_sha, recursive));
+  }
+  // An earlier object (while a deploy rolls out) answers without a position: none to go on from.
+  const next = listing.next ?? null;
   return {
     sha: listing.sha,
     tree: listing.entries,
     truncated: listing.truncated,
-    next_cursor: listing.next && encodeTreeCursor(listing.commit, listing.next),
+    next_cursor: next && listing.commit ? encodeTreeCursor(listing.commit, next) : null,
   };
 }
 

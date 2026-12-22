@@ -332,6 +332,7 @@ describe("a ref changed while it is written", () => {
     expect(made.status).toBe(201);
     const refused = await createRef("refs/heads/checked/x");
     expect(refused).toMatchObject({ status: 422, body: { code: "write_refused" } });
+    expect(JSON.stringify(refused.body)).toContain("ci/build");
     expect(await branchSha("checked/x")).toBe(404);
   });
 
