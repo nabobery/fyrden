@@ -566,6 +566,26 @@ describe("pull request file limits", () => {
     });
   });
 
+  it("lists nothing for identical trees without reading them, however large", async () => {
+    const { head_sha } = (await files()).body;
+    const listed = await inRepo(env.REPO.getByName(repo.id), async (r) => {
+      const browse = new RepoBrowse({ git: r.git, memoryBlocks: createClockBlockCache() });
+      try {
+        const head = oidFromHex(head_sha);
+        const page = await pullFiles(
+          browse,
+          r.git.commitGraph,
+          { mergeBase: head, head, start: 0, limit: 30 },
+          small({ maxTreeBytes: 10, maxTreeBytesTotal: 10 }),
+        );
+        return page.ok ? page.value : page;
+      } finally {
+        browse.close();
+      }
+    });
+    expect(listed).toMatchObject({ files: [], truncated: false, next: null });
+  });
+
   it("refuses trees past their limits as too expensive", async () => {
     expect(await listWith(small({ maxTreeBytesTotal: 10 }))).toMatchObject({
       code: "too_expensive",

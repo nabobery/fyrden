@@ -8,6 +8,7 @@ import {
   MissingCommitError,
   mergeBases,
   type Oid,
+  oidEquals,
   oidFromHex,
   oidToHex,
   reachableCommits,
@@ -221,12 +222,15 @@ export function diffFiles(
   });
 }
 
+const NO_CHANGES: ChangeList = { changes: [], truncated: false };
+
 async function changeList(
   browse: RepoBrowse,
   base: Oid | null,
   head: Oid,
   policy: PullFilesPolicy,
 ): Promise<Browsed<ChangeList>> {
+  if (base !== null && oidEquals(base, head)) return { ok: true, value: NO_CHANGES };
   const reader = await browse.reader();
   try {
     // Tree bodies, and what parsing makes of them, are held from the
