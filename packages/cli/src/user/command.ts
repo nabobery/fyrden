@@ -3,7 +3,7 @@ import { configPath } from "./config.ts";
 import { CliError, errorReport } from "./errors.ts";
 import { plain } from "./markdown.ts";
 import type { RepoRef } from "./remote.ts";
-import { envToken, openSession, resolveRepo, type Session, type UserIo } from "./session.ts";
+import { openSession, resolveRepo, type Session, type UserIo } from "./session.ts";
 
 /** The version of the `--json` envelope: a change that breaks its readers bumps it. */
 export const SCHEMA_VERSION = 1;
@@ -81,10 +81,20 @@ function subHelp(group: Group, name: string, sub: Subcommand): string {
 
 function redact(text: string, secrets: ReadonlySet<string>): string {
   let out = text;
-  for (const secret of secrets)
-    for (const form of [secret, JSON.stringify(secret).slice(1, -1)])
-      if (form) out = out.replaceAll(form, "<redacted>");
+  for (const secret of secrets) if (secret) out = out.replaceAll(secret, "<redacted>");
   return out;
+}
+
+// Redacted value by value before serializing, so a token that is a JSON delimiter cannot break
+// the envelope.
+function redactDeep(value: unknown, secrets: ReadonlySet<string>): unknown {
+  if (typeof value === "string") return redact(value, secrets);
+  if (Array.isArray(value)) return value.map((item) => redactDeep(item, secrets));
+  if (typeof value === "object" && value !== null)
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [key, redactDeep(item, secrets)]),
+    );
+  return value;
 }
 
 const HELP = new Set(["help", "--help", "-h"]);
@@ -95,17 +105,18 @@ const HELP = new Set(["help", "--help", "-h"]);
  */
 export async function runGroup(group: Group, argv: readonly string[], io: UserIo): Promise<number> {
   const [name, ...rest] = argv;
-  const json = argv.includes("--json");
+  // Until the arguments parse, `--json` before `--` picks the error format; after, the parser.
+  const end = rest.indexOf("--");
+  let json = (end === -1 ? rest : rest.slice(0, end)).includes("--json");
   const secrets = new Set<string>();
+  if (io.env.FYRDEN_TOKEN) secrets.add(io.env.FYRDEN_TOKEN);
   const write = (stream: "out" | "err", text: string) =>
-    io[stream](`${redact(json ? text : plain(text), secrets)}\n`);
+    io[stream](`${redact(plain(text), secrets)}\n`);
+  const writeJson = (stream: "out" | "err", envelope: Record<string, unknown>) =>
+    io[stream](`${JSON.stringify(redactDeep(envelope, secrets), null, 2)}\n`);
   const fail = async (command: string, error: unknown, usage?: string) => {
     const report = errorReport(error);
-    if (json)
-      await write(
-        "err",
-        JSON.stringify({ schemaVersion: SCHEMA_VERSION, command, error: report }, null, 2),
-      );
+    if (json) await writeJson("err", { schemaVersion: SCHEMA_VERSION, command, error: report });
     else {
       const extra = [
         report.status !== null ? `HTTP ${report.status}` : undefined,
@@ -118,12 +129,6 @@ export async function runGroup(group: Group, argv: readonly string[], io: UserIo
     }
     return report.code === "usage" ? 2 : 1;
   };
-  try {
-    const token = envToken(io.env);
-    if (token) secrets.add(token);
-  } catch (error) {
-    return fail(group.name, error);
-  }
 
   if (name === undefined || HELP.has(name)) {
     if (name === undefined) {
@@ -148,6 +153,7 @@ export async function runGroup(group: Group, argv: readonly string[], io: UserIo
   } catch (error) {
     return fail(command, error, usage);
   }
+  json = args.flags.get("--json") === true;
   if (args.flags.get("--help") === true) {
     await write("out", subHelp(group, name, sub));
     return 0;
@@ -190,11 +196,7 @@ export async function runGroup(group: Group, argv: readonly string[], io: UserIo
   };
   try {
     const output = await sub.run(ctx);
-    if (json)
-      await write(
-        "out",
-        JSON.stringify({ schemaVersion: SCHEMA_VERSION, command, data: output.data }, null, 2),
-      );
+    if (json) await writeJson("out", { schemaVersion: SCHEMA_VERSION, command, data: output.data });
     else await write("out", output.markdown);
     return 0;
   } catch (error) {

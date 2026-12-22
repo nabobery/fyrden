@@ -13,12 +13,7 @@ import {
 } from "../src/user/config.ts";
 import { CliError } from "../src/user/errors.ts";
 import { fence, fields, iso, plain, table } from "../src/user/markdown.ts";
-import {
-  parseRemoteConfig,
-  parseRepoRef,
-  repoFromRemotes,
-  repoFromRemoteUrl,
-} from "../src/user/remote.ts";
+import { parseRepoRef, repoFromRemotes, repoFromRemoteUrl } from "../src/user/remote.ts";
 import { TOKEN, tempConfigHome } from "./user-fakes.ts";
 
 const mode = async (path: string) => (await stat(path)).mode & 0o777;
@@ -173,19 +168,6 @@ describe("git remotes", () => {
     }
     expect(message).toMatch(/remote origin's URL/);
     expect(message).not.toContain("hunter2");
-  });
-
-  it("reads git config's remote URLs, keeping dotted names and the first URL", () => {
-    expect(
-      parseRemoteConfig(
-        "remote.origin.url https://f/a/b\nremote.my.fork.url git@f:c/d\nremote.origin.url https://f/x/y\n",
-      ),
-    ).toEqual(
-      new Map([
-        ["origin", "https://f/a/b"],
-        ["my.fork", "git@f:c/d"],
-      ]),
-    );
   });
 
   it("parses -R owner/name strictly", () => {

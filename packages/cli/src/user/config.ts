@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { chmod, mkdir, open, readFile, rename, rm } from "node:fs/promises";
+import { chmod, lstat, mkdir, open, readFile, rename, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { bareOrigin, TOKEN_SHAPE } from "../api.ts";
@@ -9,7 +9,8 @@ import { CliError } from "./errors.ts";
  * Saved logins: `$XDG_CONFIG_HOME/fyrden/config.json`, else `~/.config/fyrden/config.json`.
  * The file holds tokens, so it is written 0600 in a 0700 directory, by a new file renamed into
  * place (a mode given when opening applies only to a file that open creates). A saved token
- * belongs to the origin it is saved under and is never sent to another.
+ * belongs to the origin it is saved under and is never sent to another. A symlinked file is
+ * refused: written by rename, the link would be replaced while its target kept the old tokens.
  */
 
 export interface HostLogin {
@@ -38,7 +39,17 @@ function invalid(path: string): CliError {
   return new CliError("config_invalid", `${path} is not a fyrden config: fix or remove it`);
 }
 
+async function refuseSymlink(path: string): Promise<void> {
+  const found = await lstat(path).catch(() => undefined);
+  if (found?.isSymbolicLink())
+    throw new CliError(
+      "config_symlink",
+      `${path} is a symbolic link: point XDG_CONFIG_HOME at its directory instead`,
+    );
+}
+
 export async function readConfig(path: string): Promise<CliConfig> {
+  await refuseSymlink(path);
   let text: string;
   try {
     text = await readFile(path, "utf8");
@@ -82,6 +93,7 @@ export async function writeConfig(path: string, config: CliConfig): Promise<void
   const dir = dirname(path);
   await mkdir(dir, { recursive: true, mode: 0o700 });
   await chmod(dir, 0o700);
+  await refuseSymlink(path);
   const temporary = join(dir, `.config.${randomUUID()}.tmp`);
   const file = await open(temporary, "wx", 0o600);
   try {
@@ -97,6 +109,16 @@ export async function writeConfig(path: string, config: CliConfig): Promise<void
     await rm(temporary, { force: true });
     throw error;
   }
+}
+
+/** Applies `change` to the config as it is now, read again just before the write. */
+export async function updateConfig(
+  path: string,
+  change: (config: CliConfig) => CliConfig,
+): Promise<CliConfig> {
+  const next = change(await readConfig(path));
+  await writeConfig(path, next);
+  return next;
 }
 
 export function withLogin(config: CliConfig, origin: string, login: HostLogin): CliConfig {

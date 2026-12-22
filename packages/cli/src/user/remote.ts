@@ -79,16 +79,3 @@ export function repoFromRemotes(remotes: ReadonlyMap<string, string>): RepoRef {
     );
   return ref;
 }
-
-export function parseRemoteConfig(output: string): Map<string, string> {
-  const remotes = new Map<string, string>();
-  for (const line of output.split("\n")) {
-    const space = line.indexOf(" ");
-    if (space === -1) continue;
-    const key = line.slice(0, space);
-    if (!key.startsWith("remote.") || !key.endsWith(".url")) continue;
-    const name = key.slice("remote.".length, -".url".length);
-    if (name && !remotes.has(name)) remotes.set(name, line.slice(space + 1).trim());
-  }
-  return remotes;
-}

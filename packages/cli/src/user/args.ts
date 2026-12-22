@@ -9,7 +9,6 @@ export interface ParsedArgs {
   readonly positionals: readonly string[];
 }
 
-/** The flags every user command takes. `-R` is `--repo`, `-h` is `--help`. */
 export const COMMON_FLAGS: FlagSpec = {
   "--json": "boolean",
   "--url": "string",

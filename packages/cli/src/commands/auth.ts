@@ -1,7 +1,7 @@
 import { TOKEN_SHAPE } from "../api.ts";
 import { booleanFlag } from "../user/args.ts";
 import type { Group } from "../user/command.ts";
-import { readConfig, withLogin, withoutLogin, writeConfig } from "../user/config.ts";
+import { readConfig, updateConfig, withLogin, withoutLogin } from "../user/config.ts";
 import { CliError } from "../user/errors.ts";
 import { blocks, fields, iso, section, table } from "../user/markdown.ts";
 import { createClient, envToken, resolveOrigin } from "../user/session.ts";
@@ -35,7 +35,7 @@ export const authGroup: Group = {
           throw new CliError("usage", "pipe the token to --token-stdin, or set FYRDEN_TOKEN");
         const me = await createClient(ctx.io.fetch, origin, token).call("meta.whoami", {});
         const principal = me.handle ?? me.id;
-        await writeConfig(ctx.configFile, withLogin(config, origin, { token, principal }));
+        await updateConfig(ctx.configFile, (now) => withLogin(now, origin, { token, principal }));
         return {
           data: { host: origin, principal: { id: me.id, type: me.type, handle: me.handle } },
           markdown: `Logged in to ${origin} as ${principal} (${me.type}); saved in ${ctx.configFile}.`,
@@ -89,7 +89,7 @@ export const authGroup: Group = {
         const origin = resolveOrigin(ctx.args, ctx.io.env, config);
         if (!origin || !Object.hasOwn(config.hosts, origin))
           throw new CliError("not_logged_in", `no saved login for ${origin ?? "any host"}`);
-        await writeConfig(ctx.configFile, withoutLogin(config, origin));
+        await updateConfig(ctx.configFile, (now) => withoutLogin(now, origin));
         const stillSet = ctx.io.env.FYRDEN_TOKEN
           ? " FYRDEN_TOKEN is still set in this environment."
           : "";

@@ -2,7 +2,7 @@ import type { OutputOf } from "@fyrden/sdk";
 import { oneOf, optionalNumber, pageInput, stringFlag, wholeNumber } from "../user/args.ts";
 import { type Context, type Group, PAGE_FLAGS, PAGE_SYNOPSIS } from "../user/command.ts";
 import { CliError } from "../user/errors.ts";
-import { blocks, fence, fields, iso, nextPage, section, table } from "../user/markdown.ts";
+import { blocks, fence, fields, iso, nextPage, plain, section, table } from "../user/markdown.ts";
 
 type LogPage = OutputOf<"actions.runs.jobs.logs.read">;
 type LogRow = LogPage["rows"][number];
@@ -37,25 +37,36 @@ function attempt(ctx: Context) {
   return value === undefined ? {} : { attempt: value };
 }
 
-export function logLines(rows: readonly LogRow[]): string[] {
-  const lines: string[] = [];
+export interface LogLine {
+  readonly i: number;
+  readonly text: string;
+}
+
+export function logLines(rows: readonly LogRow[]): LogLine[] {
+  const lines: LogLine[] = [];
   let open: number | undefined;
   for (const row of rows) {
     if ("omitted" in row) {
-      lines.push(`[row ${row.i} omitted: ${row.bytes} bytes]`);
+      lines.push({ i: row.i, text: `[row ${row.i} omitted: ${row.bytes} bytes]` });
       open = undefined;
       continue;
     }
     if ("o" in row) {
-      if (open === row.i) lines[lines.length - 1] += row.c;
-      else lines.push(row.o > 0 ? `…${row.c}` : row.c);
+      const last = lines[lines.length - 1];
+      if (open === row.i && last) lines[lines.length - 1] = { i: row.i, text: last.text + row.c };
+      else lines.push({ i: row.i, text: row.o > 0 ? `…${row.c}` : row.c });
       open = row.end ? undefined : row.i;
       continue;
     }
-    lines.push(row.c);
+    lines.push({ i: row.i, text: row.c });
     open = undefined;
   }
   return lines;
+}
+
+function unfinished(rows: readonly LogRow[]): boolean {
+  const last = rows[rows.length - 1];
+  return last !== undefined && "o" in last && !last.end;
 }
 
 export const ciGroup: Group = {
@@ -106,17 +117,23 @@ export const ciGroup: Group = {
       flags: { "--attempt": "string" },
       async run(ctx) {
         const { client, ref, run_id } = await runTarget(ctx);
-        const [run, jobs] = await Promise.all([
-          client.call("actions.runs.get", { ...ref, run_id }),
-          client.call("actions.runs.jobs.list", { ...ref, run_id, per_page: 100, ...attempt(ctx) }),
-        ]);
+        const asked = optionalNumber(ctx.args, "--attempt", 1, Number.MAX_SAFE_INTEGER);
+        const run = await client.call("actions.runs.get", { ...ref, run_id });
+        // The run answers its current attempt; the jobs are read at one attempt so the two agree.
+        const jobsAttempt = asked ?? run.run_attempt;
+        const jobs = await client.call("actions.runs.jobs.list", {
+          ...ref,
+          run_id,
+          per_page: 100,
+          attempt: jobsAttempt,
+        });
         return {
-          data: { run, jobs },
+          data: { run, jobsAttempt, jobs },
           markdown: blocks(
             `# ${run.name}: ${run.display_title}`,
             fields([
               ["Run", run.id],
-              ["Attempt", run.run_attempt],
+              ["Current attempt", run.run_attempt],
               ["Status", run.status],
               ["Conclusion", run.conclusion],
               ["Event", run.event],
@@ -138,7 +155,7 @@ export const ciGroup: Group = {
                 )
               : undefined,
             section(
-              "Jobs",
+              `Jobs (attempt ${jobsAttempt})`,
               blocks(
                 table(
                   ["Job", "Name", "Status", "Conclusion", "Started", "Completed"],
@@ -207,6 +224,7 @@ export const ciGroup: Group = {
         const maxRows = optionalNumber(ctx.args, "--max-rows", 1, MAX_LOG_ROWS) ?? 10_000;
         const { client, ref, run_id } = await runTarget(ctx);
         const rows: LogRow[] = [];
+        const seen = new Set<number>();
         let page: LogPage | undefined;
         let cursor: string | undefined;
         do {
@@ -222,19 +240,35 @@ export const ciGroup: Group = {
                 }),
           });
           rows.push(...page.rows);
+          for (const row of page.rows) seen.add(row.i);
           // A page that moved no further, or one with no rows, has reached the end there is so far.
           if (page.rows.length === 0 || page.next_cursor === cursor) break;
           cursor = page.next_cursor ?? undefined;
-        } while (cursor !== undefined && rows.length < maxRows);
-        const data = { state: page.state, end: page.end, next_cursor: page.next_cursor, rows };
-        const lines = logLines(rows);
+        } while (cursor !== undefined && (seen.size < maxRows || unfinished(rows)));
+        const all = logLines(rows);
+        const lines = all.slice(0, maxRows);
+        const lastShown = lines[lines.length - 1]?.i;
+        // Rows past the cap were read but not shown, so the page's cursor would skip them.
+        const capped = all.length > maxRows || (page.next_cursor !== null && seen.size >= maxRows);
+        const nextFrom = capped
+          ? (all[maxRows]?.i ?? (lastShown === undefined ? null : lastShown + 1))
+          : null;
+        const data = {
+          state: page.state,
+          end: page.end,
+          next_cursor: capped ? null : page.next_cursor,
+          next_from: nextFrom,
+          rows: rows.filter((row) => lastShown !== undefined && row.i <= lastShown),
+        };
         return {
           data,
           markdown: blocks(
             `# Run ${run_id} job ${job_id} log (${page.state}, ${page.end} rows stored)`,
-            lines.length > 0 ? fence(lines.join("\n")) : "_No rows yet._",
-            page.next_cursor && rows.length >= maxRows
-              ? `Stopped at --max-rows ${maxRows}: more rows follow.`
+            lines.length > 0
+              ? fence(plain(lines.map((line) => line.text).join("\n")))
+              : "_No rows yet._",
+            capped
+              ? `Stopped at --max-rows ${maxRows}: continue with --from ${nextFrom}.`
               : undefined,
           ),
         };

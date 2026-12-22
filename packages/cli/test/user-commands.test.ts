@@ -1,10 +1,11 @@
 import { spawnSync } from "node:child_process";
-import { readFile, rm, stat } from "node:fs/promises";
+import { writeFileSync } from "node:fs";
+import { mkdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { runGroup } from "../src/user/command.ts";
 import { configPath, readConfig } from "../src/user/config.ts";
-import { USER_GROUPS } from "../src/user/node.ts";
+import { nodeUserIo, USER_GROUPS } from "../src/user/node.ts";
 import {
   ACTOR,
   fakeFetch,
@@ -616,8 +617,151 @@ describe("fyrden ci", () => {
       },
     });
     expect(tail.sent[0]?.url.searchParams.get("tail")).toBe("5");
-    expect(tail.json().data).toEqual({ state: "streaming", end: 0, next_cursor: "s", rows: [] });
+    expect(tail.json().data).toEqual({
+      state: "streaming",
+      end: 0,
+      next_cursor: "s",
+      next_from: null,
+      rows: [],
+    });
     expect((await cli(["ci", "logs", "run_abc", "1", "--tail", "1", "--from", "2"])).code).toBe(2);
+  });
+});
+
+describe("review regressions", () => {
+  it("keeps a logout that lands while a login waits on meta.whoami", async () => {
+    const path = configPath({ XDG_CONFIG_HOME: home });
+    await cli(["auth", "login", "--url", "https://a.example", "--token-stdin"], {
+      env: { FYRDEN_TOKEN: "" },
+      stdin: "token-a",
+      routes: { "GET /api/user": WHOAMI },
+    });
+    await cli(["auth", "login", "--url", ORIGIN, "--token-stdin"], {
+      env: { FYRDEN_TOKEN: "" },
+      stdin: TOKEN,
+      routes: {
+        "GET /api/user": () => {
+          writeFileSync(path, JSON.stringify({ version: 1, current: null, hosts: {} }));
+          return WHOAMI;
+        },
+      },
+    });
+    expect(Object.keys((await readConfig(path)).hosts)).toEqual([ORIGIN]);
+  });
+
+  it("keeps the JSON envelope whole when the token is a JSON delimiter", async () => {
+    const run = await cli(["repo", "view", "--json"], { env: { FYRDEN_TOKEN: '"' } });
+    expect(run.code).toBe(1);
+    expect(run.jsonError()).toMatchObject({ schemaVersion: 1, command: "repo view" });
+  });
+
+  it("reads --json as output mode only where it is a flag", async () => {
+    const asTitle = await cli(["issue", "create", "--title", "--json"], {
+      routes: { [`POST ${REPO_PATH}/issues`]: ISSUE },
+    });
+    expect(asTitle.sent[0]?.body).toEqual({ title: "--json" });
+    expect(asTitle.stdout).toBe("Opened #4: Something broke.\n");
+    const afterDashes = await cli(["repo", "view", "--", "--json"]);
+    expect(afterDashes.code).toBe(2);
+    expect(afterDashes.stderr).toMatch(/^fyrden repo view: --repo must be owner\/name/);
+  });
+
+  it("leaves a malformed FYRDEN_TOKEN out of commands that do not use it", async () => {
+    const env = { FYRDEN_TOKEN: "bad value" };
+    expect((await cli(["auth", "--help"], { env })).code).toBe(0);
+    expect((await cli(["auth", "hosts"], { env })).code).toBe(0);
+    const login = await cli(["auth", "login", "--url", ORIGIN, "--token-stdin"], {
+      env,
+      stdin: TOKEN,
+      routes: { "GET /api/user": WHOAMI },
+    });
+    expect(login.code).toBe(0);
+    const used = await cli(["repo", "view"], { env });
+    expect(used.code).toBe(2);
+    expect(used.stderr).toMatch(/FYRDEN_TOKEN is not a token/);
+    expect(used.stderr).not.toContain("bad value");
+  });
+
+  it("refuses a symlinked config without touching its target", async () => {
+    const target = join(home, "elsewhere.json");
+    const saved = {
+      version: 1,
+      current: ORIGIN,
+      hosts: { [ORIGIN]: { token: TOKEN, principal: null } },
+    };
+    await writeFile(target, JSON.stringify(saved));
+    await mkdir(join(home, "fyrden"));
+    await symlink(target, configPath({ XDG_CONFIG_HOME: home }));
+    const out = await cli(["auth", "logout", "--json"]);
+    expect(out.code).toBe(1);
+    expect(out.jsonError().error.code).toBe("config_symlink");
+    expect(JSON.parse(await readFile(target, "utf8"))).toEqual(saved);
+  });
+
+  it("pins ci view's jobs to the run's attempt, or the one asked for", async () => {
+    const run = `${REPO_PATH}/actions/runs/run_abc`;
+    const routes = {
+      [`GET ${run}`]: { ...RUN, run_attempt: 2, approval: null, errors: [], faults: [] },
+      [`GET ${run}/jobs`]: { jobs: [JOB], next_cursor: null },
+    };
+    const current = await cli(["ci", "view", "run_abc"], { routes });
+    expect(current.sent[1]?.url.searchParams.get("attempt")).toBe("2");
+    expect(current.stdout).toContain("## Jobs (attempt 2)");
+    const older = await cli(["ci", "view", "run_abc", "--attempt", "1", "--json"], { routes });
+    expect(older.sent[1]?.url.searchParams.get("attempt")).toBe("1");
+    expect(older.json().data.jobsAttempt).toBe(1);
+  });
+
+  it("caps ci logs at --max-rows logical rows and says where to continue", async () => {
+    const logs = await cli(["ci", "logs", "run_abc", "1", "--max-rows", "1", "--json"], {
+      routes: {
+        [`GET ${REPO_PATH}/actions/runs/run_abc/jobs/1/logs/rows`]: {
+          rows: [
+            { i: 0, t: 1, c: "a ", o: 0, end: false },
+            { i: 0, t: 1, c: "b", o: 2, end: true },
+            { i: 1, t: 2, c: "c" },
+            { i: 2, t: 3, c: "d" },
+          ],
+          state: "complete",
+          end: 3,
+          next_cursor: null,
+        },
+      },
+    });
+    expect(logs.json().data).toMatchObject({ next_cursor: null, next_from: 1 });
+    expect(logs.json().data.rows).toHaveLength(2);
+    const text = await cli(["ci", "logs", "run_abc", "1", "--max-rows", "1"], {
+      routes: {
+        [`GET ${REPO_PATH}/actions/runs/run_abc/jobs/1/logs/rows`]: {
+          rows: [
+            { i: 0, t: 1, c: "`\x1b[0m``" },
+            { i: 1, t: 2, c: "c" },
+          ],
+          state: "complete",
+          end: 2,
+          next_cursor: null,
+        },
+      },
+    });
+    expect(text.stdout).toBe(
+      "# Run run_abc job 1 log (complete, 2 rows stored)\n\n````\n```\n````\n\nStopped at --max-rows 1: continue with --from 1.\n",
+    );
+  });
+
+  it("infers the repository through git's own URL rewrites", async () => {
+    const dir = await tempConfigHome();
+    try {
+      const git = (...args: string[]) =>
+        expect(spawnSync("git", ["-C", dir, ...args], { encoding: "utf8" }).status).toBe(0);
+      git("init", "-q");
+      git("remote", "add", "origin", "fyr:demo.git");
+      git("config", "url.https://forge.example/alice/.insteadOf", "fyr:");
+      expect(await nodeUserIo(dir).gitRemotes()).toEqual(
+        new Map([["origin", "https://forge.example/alice/demo.git"]]),
+      );
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });
 
