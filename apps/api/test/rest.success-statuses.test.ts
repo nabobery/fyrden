@@ -35,7 +35,13 @@ const putOp = defineOperation({
   principals: ["user"],
   rateLimit: "write",
   idempotency: "key",
-  mcp: { tool: "put_test_thing", title: "Put a thing", description: "Put.", readOnly: false },
+  mcp: {
+    tool: "put_test_thing",
+    title: "Put a thing",
+    description: "Put.",
+    readOnly: false,
+    toolset: "repos",
+  },
 });
 
 const createOp = defineOperation({
