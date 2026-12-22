@@ -218,6 +218,7 @@ describe("ci.yml", () => {
     expect(upload?.if).toBe("always()");
     expect(upload?.with).toMatchObject({
       name: `web-ui-gallery-shard-\${{ matrix.shard }}`,
+      "include-hidden-files": true,
       "if-no-files-found": "ignore",
     });
     expect(steps.indexOf(upload as Step)).toBeGreaterThan(steps.indexOf(run as Step));

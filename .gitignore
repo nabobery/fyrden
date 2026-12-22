@@ -25,6 +25,8 @@ coverage/
 **/wrangler.deploy.jsonc
 # Written for a run by the e2e stack (removed when it stops)
 **/wrangler.e2e-*.jsonc
+# The e2e screenshot gallery, where CI's FYRDEN_GALLERY_DIR puts it
+tools/ci/.gallery/
 
 # Written for a Schemathesis run (rate limits raised), removed after it
 **/wrangler.schemathesis-*.jsonc

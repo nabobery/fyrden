@@ -270,6 +270,7 @@ jobs:
         with:
           name: web-ui-gallery-shard-${{ matrix.shard }}
           path: tools/ci/.gallery
+          include-hidden-files: true
           if-no-files-found: ignore
           retention-days: 14
       - uses: ./.github/actions/turbo-cache/save
