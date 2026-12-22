@@ -70,14 +70,15 @@ deleted.
 - **Restore** (a new restore generation): a detach not yet resolved,
   blocked or not, is queued again with its round begun again and its
   outputs dropped, since their bytes and its scratch objects may be gone
-  or of a later state than the restored cursor. Its slices wait until the restored repository has claimed its
-  networks' packs again (`network_reclaim`). One already past its swap
+  or of a later state than the restored cursor. Its slices wait until the
+  restored repository has claimed its networks' packs again (`network_reclaim`). One already past its swap
   sends its notification again. A cursor this version cannot read is left
   as it is. Restoring to a point before a detach that has since completed
   is not supported: the old network records the repository as `detached`,
-  and the restore's reconciliation can still answer `verified`. Check the
-  repository's membership in each network it reports; a `detached` one is
-  resolved by hand.
+  and the restore's reconciliation can still answer `verified`, with no
+  network listed when the fork has no packs. Check the repository's
+  membership in the network it records (and each network reconciliation
+  lists); a `detached` one is resolved by hand.
 - **Rollback.** The cursor's version stays 1; this release adds only
   optional fields, which the previous release ignores. That release cannot
   resume a blocked detach (it has no `resumeDetach`), and keeps its own

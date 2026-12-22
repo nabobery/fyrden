@@ -5,6 +5,7 @@
 // tried again without a limit.
 
 import { env } from "cloudflare:workers";
+import type { PackId } from "@fyrden/git-core";
 import { beforeAll, describe, expect, inject, it } from "vitest";
 import type { RepoDO } from "../src/do/RepoDO.js";
 import type { MaintenancePolicy } from "../src/git/maintenance/policy.js";
@@ -275,6 +276,24 @@ describe("detach recovery", () => {
     const status = await f.stub.detachStatus();
     expect(status).toMatchObject({ state: "blocked", blocked: { reason: "missing_object" } });
     expect(status?.blocked?.error).toContain(fx.side);
+
+    // Also from a saved round whose source pack was retired since.
+    const saved = (await readDetachCursor(f)) as DetachCursor;
+    const stale: DetachCursor = {
+      ...saved,
+      blocked: undefined,
+      round: 1,
+      rootsRound: 1,
+      version: 0,
+      sources: [{ id: "retired-pack" as PackId, count: 1, old: true }],
+    };
+    await inRepo(f.stub, ({ git }) => {
+      git.jobs.restart("detach", "detach", {
+        cursor: new TextEncoder().encode(JSON.stringify(stale)),
+      });
+    });
+    expect(await driveDetach(f.stub, 20)).toBe("failed");
+    expect(await f.stub.detachStatus()).toMatchObject({ blocked: { reason: "missing_object" } });
   });
 
   const steps: DetachNotifyStep[] = ["register_root", "complete_detach", "directory"];

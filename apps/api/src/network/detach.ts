@@ -496,6 +496,17 @@ class DetachTooLargeError extends Error {
   override readonly name = "DetachTooLargeError";
 }
 
+/** A round begun with no source packs while its roots name objects: blocks with that round's cursor. */
+class RootsUnheldError extends Error {
+  override readonly name = "RootsUnheldError";
+  constructor(
+    readonly cursor: DetachCursor,
+    readonly missing: MissingObjectError,
+  ) {
+    super(missing.message);
+  }
+}
+
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 const blockedError = (reason: DetachBlockReason, error?: string) =>
@@ -838,6 +849,8 @@ class DetachSlice {
     if (error instanceof FinalJobError) throw error;
     const saved = readCursor(this.git.jobs.get(DETACH_JOB_ID)?.cursor) ?? start;
     if (saved.phase === "notify") return this.#notifyFailed(saved, error);
+    if (error instanceof RootsUnheldError)
+      return this.#block(job, error.cursor, "missing_object", error.missing);
     if (error instanceof MissingObjectError) {
       if (!this.#readable(saved)) return this.#restartRound(saved);
       return this.#block(job, saved, "missing_object", error);
@@ -1059,7 +1072,8 @@ class DetachSlice {
     const { git } = this;
     if (!this.#readable(cursor)) return this.#restartRound(cursor);
     if (cursor.sources.length === 0) {
-      if (roots && roots.length > 0) throw new MissingObjectError(roots);
+      if (roots && roots.length > 0)
+        throw new RootsUnheldError(cursor, new MissingObjectError(roots));
       return this.#next({ ...cursor, phase: "verify" });
     }
     const session = await MarkSession.open(
@@ -1332,7 +1346,12 @@ class DetachSlice {
         runRoots.release();
       }
       // Counted as a failed attempt, so swaps whose reads keep outlasting the lock end up blocked.
-      if (committed === "lapsed") throw new Error("the commit lock lapsed before the swap");
+      if (committed === "lapsed") {
+        // At its deadline the freeze lapses in the next slice.
+        if (cursor.freezeUntil !== undefined && git.context.now() >= cursor.freezeUntil)
+          return this.#wait(cursor, 0);
+        throw new Error("the commit lock lapsed before the swap");
+      }
       if (committed === "outputs_gone") return this.#wait(cursor, 0);
       if (committed === "run_root_unverified") {
         // A run recorded since the verify: verified again with its commit, marking again only if

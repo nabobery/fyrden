@@ -136,6 +136,7 @@ describe("detach freeze deadline", () => {
   it("releases a held freeze when it blocks, before the freeze's deadline", async () => {
     const { f, networkId } = await forked();
     let frozen = 0;
+    let deadline = 0;
     await inRepo(f.stub, (repo: RepoDO) => {
       repo.detachHooks = {
         onSlice: (cursor: DetachCursor) => {
@@ -145,6 +146,7 @@ describe("detach freeze deadline", () => {
             return;
           }
           frozen++;
+          deadline = cursor.freezeUntil ?? 0;
           if (push(repo, "refs/heads/during-freeze"))
             throw new Error("a push landed in the freeze");
           throw new MissingObjectError([oidFromHex(main)]);
@@ -157,9 +159,8 @@ describe("detach freeze deadline", () => {
     expect(frozen).toBe(1);
     const status = await f.stub.detachStatus();
     expect(status).toMatchObject({ state: "blocked", blocked: { reason: "missing_object" } });
-    expect(await inRepo(f.stub, ({ git }) => git.context.now())).toBeLessThan(
-      (status?.blocked?.at ?? 0) + DETACH_FREEZE_MS,
-    );
+    expect(deadline).toBeGreaterThan(0);
+    expect(await inRepo(f.stub, ({ git }) => git.context.now())).toBeLessThan(deadline);
     expect(await inRepo(f.stub, (repo: RepoDO) => push(repo, "refs/heads/after-block"))).toBe(true);
   });
 });
