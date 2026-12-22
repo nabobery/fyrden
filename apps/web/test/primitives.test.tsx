@@ -364,12 +364,13 @@ describe("readRepoHeading", () => {
       "demo",
     );
 
-  it("takes the repository's own names and visibility", async () => {
-    expect(await read(() => json({ owner: "Ada", name: "Demo", visibility: "internal" }))).toEqual({
-      owner: "Ada",
-      name: "Demo",
-      visibility: "internal",
+  it("takes the repository's own names, visibility and default branch", async () => {
+    const repo = { owner: "Ada", name: "Demo", visibility: "internal" };
+    expect(await read(() => json({ ...repo, default_branch: "trunk" }))).toEqual({
+      ...repo,
+      defaultBranch: "trunk",
     });
+    expect(await read(() => json(repo))).toEqual({ ...repo, defaultBranch: null });
   });
 
   it.each([
@@ -379,7 +380,12 @@ describe("readRepoHeading", () => {
   ])(
     "names the repository as the URL does after %s, and never fails the page",
     async (_, answer) => {
-      expect(await read(answer)).toEqual({ owner: "ada", name: "demo", visibility: null });
+      expect(await read(answer)).toEqual({
+        owner: "ada",
+        name: "demo",
+        visibility: null,
+        defaultBranch: null,
+      });
     },
   );
 });
