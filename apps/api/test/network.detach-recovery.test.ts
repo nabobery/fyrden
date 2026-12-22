@@ -1,0 +1,291 @@
+// A detach the repository accepted only goes forward: before its swap, one
+// that cannot go on is blocked (its job failed, its intent unresolved, its
+// cursor kept with the reason) and an operator resumes it; failures with
+// progress between them never add up; after the swap its notification is
+// tried again without a limit.
+
+import { env } from "cloudflare:workers";
+import { beforeAll, describe, expect, inject, it } from "vitest";
+import type { RepoDO } from "../src/do/RepoDO.js";
+import type { MaintenancePolicy } from "../src/git/maintenance/policy.js";
+import type { DetachCursor, DetachNotifyStep } from "../src/network/detach.js";
+import { isDetaching } from "../src/network/view-cap.js";
+import {
+  driveDetach,
+  liveObjects,
+  moveRef,
+  networkMember,
+  readDetachCursor,
+} from "./helpers/detach.js";
+import { loadFixture, storeFixture } from "./helpers/fetch-repo.js";
+import { minus } from "./helpers/gc.js";
+import { createRepo, type TestRepo } from "./helpers/git-http.js";
+import { setPolicy } from "./helpers/maintenance.js";
+import { fork, inNetwork, type Owner } from "./helpers/network.js";
+import { principalWithToken } from "./helpers/principals.js";
+import { inRepo } from "./helpers/repo-git.js";
+
+const fx = inject("gcFixtures");
+const SIDE = "refs/heads/side";
+/** Objects only `side` reaches. */
+const sideOnly = minus(minus([...fx.all], fx.withoutSide), fx.afterForce);
+
+let owner: Owner;
+beforeAll(async () => {
+  owner = await principalWithToken("user", "git");
+});
+
+/** A fork of the whole fixture, or (not `stored`) of one without `side` nor its last commit. */
+async function forked({
+  stored = true,
+  policy = {},
+}: {
+  stored?: boolean;
+  policy?: Partial<MaintenancePolicy>;
+} = {}): Promise<{ f: TestRepo; networkId: string }> {
+  const p = await createRepo(owner.principalId);
+  await loadFixture(
+    p.stub,
+    stored
+      ? fx.repo
+      : {
+          ...fx.repo,
+          packs: [fx.withoutSideCommitPack],
+          refs: fx.repo.refs.filter((ref) => ref.name !== SIDE),
+        },
+    { allReachable: false },
+  );
+  const { repo: f } = await fork(owner, p, owner);
+  await setPolicy(f.stub, policy);
+  return { f, networkId: await inRepo(p.stub, ({ git }) => git.networkId()) };
+}
+
+async function startDetach(f: TestRepo, networkId: string) {
+  const begun = await inNetwork(networkId, (n) => n.detach({ networkId, repoId: f.id }));
+  if (!begun.ok) throw new Error(begun.error);
+  return begun;
+}
+
+const hooks = (f: TestRepo, set: (repo: RepoDO) => RepoDO["detachHooks"]) =>
+  inRepo(f.stub, (repo: RepoDO) => {
+    repo.detachHooks = set(repo);
+  });
+
+const setCursor = (f: TestRepo, cursor: Uint8Array | null) =>
+  inRepo(f.stub, ({ git }) => {
+    git.context.storage.sql.exec(
+      "UPDATE jobs SET cursor = ? WHERE job_id = 'detach'",
+      cursor ? cursor.slice().buffer : null,
+    );
+  });
+
+const fenceRows = (f: TestRepo) =>
+  inRepo(f.stub, ({ git }) =>
+    git.context.storage.sql.exec("SELECT network_id, seq FROM detach_fence").toArray(),
+  );
+
+const detaching = (f: TestRepo) => inRepo(f.stub, ({ git }) => isDetaching(git));
+
+async function expectDetached(f: TestRepo, oldNetworkId: string, newNetworkId: string) {
+  expect(await f.stub.detachStatus()).toMatchObject({ state: "detached", blocked: null });
+  expect(await detaching(f)).toBe(false);
+  const live = await liveObjects(f);
+  expect(live.networks).toEqual([newNetworkId]);
+  for (const o of fx.withoutSide) expect(live.objects).toContain(o);
+  expect(await networkMember(oldNetworkId, f.id)).toBe("detached");
+  expect(await networkMember(newNetworkId, f.id)).toBe("active");
+  const row = await env.DIRECTORY.prepare("SELECT network_id FROM repos WHERE id = ?")
+    .bind(f.id)
+    .first<{ network_id: string }>();
+  expect(row?.network_id).toBe(newNetworkId);
+}
+
+describe("detach recovery", () => {
+  it("a cursor of another version blocks, kept byte for byte with the intent and fence, never done", async () => {
+    const { f, networkId } = await forked();
+    const begun = await startDetach(f, networkId);
+    const fence = await fenceRows(f);
+    expect(fence).toHaveLength(1);
+    const foreign = new TextEncoder().encode(JSON.stringify({ v: 2, phase: "swap", next: [1] }));
+    await setCursor(f, foreign);
+
+    expect(await driveDetach(f.stub)).toBe("failed");
+    const status = await f.stub.detachStatus();
+    expect(status).toMatchObject({
+      state: "blocked",
+      operationId: begun.operationId,
+      oldNetworkId: networkId,
+      newNetworkId: begun.newNetworkId,
+      blocked: { reason: "unreadable_cursor" },
+    });
+    expect(Buffer.from(status?.cursor ?? [])).toEqual(Buffer.from(foreign));
+    expect(await detaching(f)).toBe(true);
+    expect(await fenceRows(f)).toEqual(fence);
+    expect(await networkMember(networkId, f.id)).toBe("detaching");
+
+    // Kept for the version that wrote it, unless asked to start again.
+    expect(await f.stub.resumeDetach()).toMatchObject({ ok: false, code: "unreadable_cursor" });
+    expect(Buffer.from((await f.stub.detachStatus())?.cursor ?? [])).toEqual(Buffer.from(foreign));
+    expect(await f.stub.resumeDetach({ fromStart: true })).toEqual({ ok: true, fromStart: true });
+    expect(await driveDetach(f.stub)).toBe("done");
+    await expectDetached(f, networkId, begun.newNetworkId);
+  });
+
+  it("a job queued again without its cursor blocks, and resumes from its saved networks", async () => {
+    const { f, networkId } = await forked();
+    const begun = await startDetach(f, networkId);
+    await setCursor(f, null);
+    expect(await driveDetach(f.stub)).toBe("failed");
+    expect(await f.stub.detachStatus()).toMatchObject({
+      state: "blocked",
+      cursor: null,
+      blocked: { reason: "unreadable_cursor" },
+    });
+    expect(await detaching(f)).toBe(true);
+    expect(await f.stub.resumeDetach()).toEqual({ ok: true, fromStart: true });
+    expect(await driveDetach(f.stub)).toBe("done");
+    await expectDetached(f, networkId, begun.newNetworkId);
+  });
+
+  it("a resolved detach whose job is queued again without a cursor stays resolved", async () => {
+    const { f, networkId } = await forked();
+    const begun = await startDetach(f, networkId);
+    expect(await driveDetach(f.stub)).toBe("done");
+    await inRepo(f.stub, ({ git }) => git.jobs.ensure("detach", "detach"));
+    expect(await driveDetach(f.stub)).toBe("done");
+    await expectDetached(f, networkId, begun.newNetworkId);
+  });
+
+  it("eleven scattered failures with progress between them do not fail the detach", async () => {
+    const { f, networkId } = await forked({ policy: { sliceObjects: 1 } });
+    let slices = 0;
+    let thrown = 0;
+    await hooks(f, () => ({
+      onSlice: () => {
+        slices++;
+        if (slices % 2 === 0 && thrown < 11) {
+          thrown++;
+          throw new Error("a transient outage");
+        }
+      },
+    }));
+    const begun = await startDetach(f, networkId);
+    expect(await driveDetach(f.stub, 2_000)).toBe("done");
+    expect(thrown).toBe(11);
+    await expectDetached(f, networkId, begun.newNetworkId);
+  });
+
+  it("failures in a row block it with the freeze released; resuming keeps its cursor", async () => {
+    const { f, networkId } = await forked({ policy: { sliceObjects: 2 } });
+    let failing = true;
+    const resumedAt: DetachCursor[] = [];
+    await hooks(f, () => ({
+      onSlice: (cursor) => {
+        if (!failing) resumedAt.push(cursor);
+        else if (cursor.phase === "verify" && (cursor.check ?? 0) > 0)
+          throw new Error("storage unavailable");
+      },
+    }));
+    const begun = await startDetach(f, networkId);
+    expect(await driveDetach(f.stub)).toBe("failed");
+    const status = await f.stub.detachStatus();
+    expect(status).toMatchObject({
+      state: "blocked",
+      phase: "verify",
+      blocked: { reason: "retries_exhausted", phase: "verify", error: "storage unavailable" },
+      job: { state: "failed" },
+    });
+    expect(await detaching(f)).toBe(true);
+    const blocked = await readDetachCursor(f);
+    expect(blocked?.freeze).toBeUndefined();
+    // Writes go on while it is blocked.
+    await inRepo(f.stub, (repo: RepoDO) =>
+      moveRef(repo, "refs/heads/while-blocked", null, fx.repo.refs[0]?.oid ?? ""),
+    );
+    // Not resumable twice, nor while it runs.
+    failing = false;
+    expect(await f.stub.resumeDetach()).toEqual({ ok: true, fromStart: false });
+    expect(await f.stub.resumeDetach()).toMatchObject({ ok: false, code: "not_blocked" });
+    expect(await driveDetach(f.stub)).toBe("done");
+    const { blocked: _, ...rest } = blocked as DetachCursor;
+    expect(resumedAt[0]).toEqual(rest);
+    await expectDetached(f, networkId, begun.newNetworkId);
+  });
+
+  it("an object no pack holds blocks at once with its reason, and resumes once it is pushed", async () => {
+    const { f, networkId } = await forked({ stored: false });
+    await inRepo(f.stub, (repo: RepoDO) => moveRef(repo, SIDE, null, fx.side));
+    let slices = 0;
+    await hooks(f, () => ({
+      onSlice: () => {
+        slices++;
+      },
+    }));
+    const begun = await startDetach(f, networkId);
+    expect(await driveDetach(f.stub)).toBe("failed");
+    expect(slices).toBe(1);
+    const status = await f.stub.detachStatus();
+    expect(status).toMatchObject({
+      state: "blocked",
+      blocked: { reason: "missing_object", phase: "mark" },
+      job: { attempts: 0 },
+    });
+    expect(status?.blocked?.error).toContain(fx.side);
+    expect(await detaching(f)).toBe(true);
+
+    // Mended: the missing commit pushed (to the new network).
+    await inRepo(f.stub, async (repo: RepoDO) => {
+      expect(repo.git.networkId()).toBe(begun.newNetworkId);
+      await storeFixture(
+        repo.git,
+        { ...fx.repo, packs: [fx.sideCommitPack], commits: [], refs: [] },
+        { allReachable: false },
+      );
+    });
+    expect(await f.stub.resumeDetach()).toEqual({ ok: true, fromStart: false });
+    expect(await driveDetach(f.stub)).toBe("done");
+    await expectDetached(f, networkId, begun.newNetworkId);
+    const live = await liveObjects(f);
+    for (const o of sideOnly) expect(live.objects).toContain(o);
+  });
+
+  const steps: DetachNotifyStep[] = ["register_root", "complete_detach", "directory"];
+  for (const step of steps)
+    for (const when of ["before", "after"] as const)
+      it(`after the swap, ${step} failing ${when} it took effect is tried again until it is done`, async () => {
+        const { f, networkId } = await forked();
+        let failures = 0;
+        await hooks(f, () => ({
+          onNotify: (at, moment) => {
+            if (at === step && moment === when && failures < 12) {
+              failures++;
+              throw new Error(`${step} unavailable`);
+            }
+          },
+        }));
+        const begun = await startDetach(f, networkId);
+        // More failures than a job's attempts: the job never fails.
+        expect(await driveDetach(f.stub)).toBe("done");
+        expect(failures).toBe(12);
+        await expectDetached(f, networkId, begun.newNetworkId);
+      });
+
+  it("a failure right after the swap transaction never blocks or swaps again", async () => {
+    const { f, networkId } = await forked();
+    let failures = 0;
+    const phases: string[] = [];
+    await hooks(f, () => ({
+      onSlice: (cursor) => {
+        phases.push(cursor.phase);
+      },
+      afterSwap: () => {
+        if (failures++ < 12) throw new Error("cleanup failed");
+      },
+    }));
+    const begun = await startDetach(f, networkId);
+    expect(await driveDetach(f.stub)).toBe("done");
+    expect(failures).toBe(1);
+    expect(phases.filter((p) => p === "swap")).toHaveLength(1);
+    await expectDetached(f, networkId, begun.newNetworkId);
+  });
+});

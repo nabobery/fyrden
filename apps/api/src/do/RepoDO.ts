@@ -106,6 +106,8 @@ import {
   type DetachHooks,
   type DetachLimits,
   type DetachOperation,
+  type DetachStatus,
+  type ResumeDetachResult,
 } from "../network/detach.js";
 import {
   collectionCompletes,
@@ -678,6 +680,8 @@ export class RepoDO extends MigratingDO {
       () => {
         this.pullSource.restored();
         reclaimAfterRestore(this.git, this.events.epochGen());
+        // A detach under way begins its round again once the packs are claimed again.
+        this.#network().restartDetachAfterRestore();
         // An ownership repaired may leave team requests of another owner to settle.
         this.#scheduleReviewTeams();
         // Code owners shown for pairs the restored state may not have: checked again.
@@ -6025,6 +6029,28 @@ export class RepoDO extends MigratingDO {
     if (this.#hasGitStorage()) recordNetwork(this.ctx.storage, this.git.networkId(), now);
     if (isNetworkId(newNetworkId)) recordNetwork(this.ctx.storage, newNetworkId, now);
     return network.beginDetach(newNetworkId, operation);
+  }
+
+  /** Where the repository's detach stands (blocked: why, its phase and its cursor), for operators. */
+  async detachStatus(): Promise<DetachStatus | undefined> {
+    await this.#epochFirst();
+    return this.#measured("detachStatus", () => this.#network().detachStatus());
+  }
+
+  /**
+   * Continues a blocked detach from its saved cursor, for an operator once
+   * its cause is mended (see `resumeDetach` in network/detach.ts). Refused
+   * for a repository being deleted: its deletion wins.
+   */
+  async resumeDetach(
+    options: { readonly fromStart?: boolean } = {},
+  ): Promise<ResumeDetachResult | { ok: false; code: "repo_deleted"; error: string }> {
+    await this.#epochFirst();
+    return this.#measured("resumeDetach", () => {
+      if (this.#closed || this.events.isDeleted())
+        return { ok: false as const, code: "repo_deleted" as const, error: REPO_DELETED };
+      return this.#network().resumeDetach(options);
+    });
   }
 
   /** Writes and reads back one value in this object's SQLite storage (used by /healthz). */

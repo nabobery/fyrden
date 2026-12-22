@@ -10,9 +10,14 @@ import {
   type DetachLimits,
   type DetachOperation,
   type DetachRefusal,
+  type DetachStatus,
   detachHandler,
+  detachStatus,
   detachTooLarge,
+  type ResumeDetachResult,
   refuseDetach,
+  restartDetachAfterRestore,
+  resumeDetach,
   startedDetach,
 } from "./detach.js";
 import {
@@ -199,7 +204,19 @@ export class RepoNetwork {
       hooks: this.wiring.detachHooks,
       roots: this.wiring.roots,
       ...(this.wiring.heldRoots && { heldRoots: this.wiring.heldRoots }),
-      notify: detachNotifier(this.wiring.env, this.wiring.repoId),
+      notify: detachNotifier(this.wiring.env, this.wiring.repoId, this.wiring.detachHooks),
     });
+  }
+
+  detachStatus(): DetachStatus | undefined {
+    return detachStatus(this.#git);
+  }
+
+  resumeDetach(options: { readonly fromStart?: boolean }): ResumeDetachResult {
+    return resumeDetach(this.#git, options);
+  }
+
+  restartDetachAfterRestore(): void {
+    restartDetachAfterRestore(this.#git);
   }
 }

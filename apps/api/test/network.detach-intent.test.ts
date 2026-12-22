@@ -282,7 +282,7 @@ describe("detach intent", () => {
     expect(await repoState(f)).toMatchObject({ job: "done", detaching: false });
   });
 
-  it("a job that finished without swapping (a cursor it cannot read) leaves the detach unresolved", async () => {
+  it("a job that stopped without swapping (a cursor it cannot read) leaves the detach unresolved", async () => {
     const { f, networkId } = await forked();
     const begun = await detach(networkId, f.id);
     if (!begun.ok) throw new Error(begun.error);
@@ -292,8 +292,8 @@ describe("detach intent", () => {
         new TextEncoder().encode(JSON.stringify({ v: 99 })),
       );
     });
-    expect(await runDetach(f.stub)).toBe("done");
-    expect(await repoState(f)).toMatchObject({ job: "done", detaching: true });
+    expect(await runDetach(f.stub)).toBe("failed");
+    expect(await repoState(f)).toMatchObject({ job: "failed", detaching: true });
   });
 
   it("a start the repository refused is undone with its intent, and the next start is a new operation", async () => {

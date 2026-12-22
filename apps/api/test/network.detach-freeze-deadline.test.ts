@@ -1,0 +1,135 @@
+// A detach's write freeze (from its third round, when pushes keep moving
+// the refs) lasts until a deadline fixed when it begins: renewed at each
+// slice up to it, then released so pushes land, the round going on after a
+// back-off; a detach whose freezes keep lapsing blocks as too busy.
+
+import { oidFromHex } from "@fyrden/git-core";
+import { beforeAll, describe, expect, inject, it } from "vitest";
+import type { RepoDO } from "../src/do/RepoDO.js";
+import {
+  DETACH_FREEZE_LAPSES,
+  DETACH_FREEZE_MS,
+  type DetachCursor,
+} from "../src/network/detach.js";
+import { driveDetach, liveObjects, moveRef, readDetachCursor } from "./helpers/detach.js";
+import { loadFixture } from "./helpers/fetch-repo.js";
+import { createRepo, type TestRepo } from "./helpers/git-http.js";
+import { setOffset, setPolicy } from "./helpers/maintenance.js";
+import { fork, inNetwork, type Owner } from "./helpers/network.js";
+import { principalWithToken } from "./helpers/principals.js";
+import { inRepo } from "./helpers/repo-git.js";
+
+const fx = inject("gcFixtures");
+const main = fx.repo.refs.find((r) => r.name === "refs/heads/main")?.oid as string;
+
+let owner: Owner;
+beforeAll(async () => {
+  owner = await principalWithToken("user", "git");
+});
+
+async function forked(): Promise<{ f: TestRepo; networkId: string }> {
+  const p = await createRepo(owner.principalId);
+  await loadFixture(p.stub, fx.repo, { allReachable: false });
+  const { repo: f } = await fork(owner, p, owner);
+  await setPolicy(f.stub);
+  return { f, networkId: await inRepo(p.stub, ({ git }) => git.networkId()) };
+}
+
+/** A push of one ref (created at main, or deleted): whether it was taken. */
+function push(repo: RepoDO, name: string): boolean {
+  const current = repo.git.refStore.readRefsSync().refs.get(name);
+  return repo.git.refStore.commitSync({
+    addPacks: [],
+    removePacks: [],
+    refUpdates: [{ name, oldOid: current ?? null, newOid: current ? null : oidFromHex(main) }],
+    expectedVersion: repo.git.refStore.state().version,
+  }).ok;
+}
+
+/**
+ * A busy repository: before the freeze, a push lands before every swap,
+ * so the third round's swap begins one. In a frozen round one push is
+ * tried (and must be refused); the first `stalls` freezes then take longer
+ * than their deadline. After each lapse one push lands; with `staysBusy`,
+ * one also lands before every later unfrozen swap.
+ */
+async function busy(f: TestRepo, stalls: number, staysBusy: boolean) {
+  const seen = { refused: 0, freezes: 0, landedAfterLapse: 0 };
+  await inRepo(f.stub, (repo: RepoDO) => {
+    let frozen: string | undefined;
+    let lapsesSeen = 0;
+    repo.detachHooks = {
+      onSlice: (cursor: DetachCursor) => {
+        if (cursor.freeze) {
+          if (frozen === cursor.freeze.token) return;
+          frozen = cursor.freeze.token;
+          seen.freezes++;
+          if (push(repo, "refs/heads/during-freeze"))
+            throw new Error("a push landed in the freeze");
+          seen.refused++;
+          if (seen.freezes <= stalls)
+            setOffset(repo.git, repo.git.context.now() - Date.now() + DETACH_FREEZE_MS + 1);
+          return;
+        }
+        const lapses = cursor.freezeLapses ?? 0;
+        if (lapses > lapsesSeen) {
+          lapsesSeen = lapses;
+          if (!push(repo, "refs/heads/busy")) throw new Error("a push after the lapse was refused");
+          seen.landedAfterLapse++;
+        } else if (
+          (lapses === 0 || staysBusy) &&
+          cursor.phase === "swap" &&
+          !push(repo, "refs/heads/busy")
+        )
+          throw new Error("an unfrozen push was refused");
+      },
+    };
+  });
+  return seen;
+}
+
+describe("detach freeze deadline", () => {
+  it("releases the freeze at its deadline so pushes land, and swaps on a later, quiet try", async () => {
+    const { f, networkId } = await forked();
+    const seen = await busy(f, 1, false);
+    const begun = await inNetwork(networkId, (n) => n.detach({ networkId, repoId: f.id }));
+    if (!begun.ok) throw new Error(begun.error);
+    expect(await driveDetach(f.stub)).toBe("done");
+    // The push after the lapse lands before the next round reads the refs: that round swaps.
+    expect(seen).toEqual({ freezes: 1, refused: 1, landedAfterLapse: 1 });
+    expect(await f.stub.detachStatus()).toMatchObject({ state: "detached", freezeLapses: 1 });
+    const live = await liveObjects(f);
+    expect(live.networks).toEqual([begun.newNetworkId]);
+  });
+
+  it("blocks as too busy once its freezes keep lapsing, the freeze released; resumed when quiet it swaps", async () => {
+    const { f, networkId } = await forked();
+    const seen = await busy(f, Number.POSITIVE_INFINITY, true);
+    const begun = await inNetwork(networkId, (n) => n.detach({ networkId, repoId: f.id }));
+    if (!begun.ok) throw new Error(begun.error);
+    expect(await driveDetach(f.stub)).toBe("failed");
+    expect(seen).toEqual({
+      freezes: DETACH_FREEZE_LAPSES,
+      refused: DETACH_FREEZE_LAPSES,
+      landedAfterLapse: DETACH_FREEZE_LAPSES - 1,
+    });
+    expect(await f.stub.detachStatus()).toMatchObject({
+      state: "blocked",
+      freezeLapses: DETACH_FREEZE_LAPSES,
+      freezeUntil: null,
+      blocked: { reason: "too_busy" },
+    });
+    expect((await readDetachCursor(f))?.freeze).toBeUndefined();
+    // Pushes are taken while it is blocked.
+    expect(await inRepo(f.stub, (repo: RepoDO) => push(repo, "refs/heads/after-block"))).toBe(true);
+
+    await inRepo(f.stub, (repo: RepoDO) => {
+      repo.detachHooks = {};
+    });
+    expect(await f.stub.resumeDetach()).toEqual({ ok: true, fromStart: false });
+    expect(await driveDetach(f.stub)).toBe("done");
+    const live = await liveObjects(f);
+    expect(live.networks).toEqual([begun.newNetworkId]);
+    await inRepo(f.stub, (repo: RepoDO) => moveRef(repo, "refs/heads/after-detach", null, main));
+  });
+});
