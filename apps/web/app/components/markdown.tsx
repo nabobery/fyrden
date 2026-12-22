@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { fenceLanguage } from "../lib/highlight-languages.js";
 import type { MarkdownPlace } from "../lib/markdown-place.js";
 import { drawDiagrams } from "../lib/mermaid.client.js";
+import "./markdown.css";
 
 /**
  * Markdown, rendered in the browser: the server never parses it (Markdown
@@ -24,10 +25,12 @@ export function Markdown({ source, at }: { source: string; at?: MarkdownPlace | 
   useEffect(() => {
     let live = true;
     setHtml(null);
-    void import("../lib/markdown.client.js").then(({ renderMarkdown }) => {
-      const place = base !== undefined ? { base, ref: gitRef ?? "", dir: dir ?? "" } : undefined;
-      if (live) setHtml(renderMarkdown(source, place));
-    });
+    void import("../lib/markdown.client.js")
+      .then(({ renderMarkdown }) => {
+        const place = base !== undefined ? { base, ref: gitRef ?? "", dir: dir ?? "" } : undefined;
+        if (live) setHtml(renderMarkdown(source, place));
+      })
+      .catch(() => undefined);
     return () => {
       live = false;
     };
@@ -44,18 +47,26 @@ export function Markdown({ source, at }: { source: string; at?: MarkdownPlace | 
   }, [html]);
   useEffect(() => {
     if (html === null) return;
-    const wrappers = [...(ref.current?.querySelectorAll<HTMLElement>(".table-scroll") ?? [])];
-    if (wrappers.length === 0) return;
-    const observer = new ResizeObserver(() => markScrollingTables(wrappers));
+    const tables = [...(ref.current?.querySelectorAll<HTMLElement>(".table-scroll") ?? [])];
+    const blocks = [...(ref.current?.querySelectorAll<HTMLElement>("pre") ?? [])].filter(
+      (pre) => pre.querySelector(":scope > code.language-mermaid") === null,
+    );
+    if (tables.length === 0 && blocks.length === 0) return;
+    const mark = (blurred?: HTMLElement) => {
+      markScrolling(tables, "Table", blurred);
+      markScrolling(blocks, "Code block", blurred);
+    };
+    const observer = new ResizeObserver(() => mark());
     const listeners = new AbortController();
-    for (const wrapper of wrappers) {
-      observer.observe(wrapper);
-      if (wrapper.firstElementChild) observer.observe(wrapper.firstElementChild);
-      wrapper.addEventListener("blur", () => markScrollingTables(wrappers, wrapper), {
-        signal: listeners.signal,
-      });
+    for (const region of [...tables, ...blocks]) {
+      observer.observe(region);
+      if (region.firstElementChild) observer.observe(region.firstElementChild);
+      region.addEventListener("blur", () => mark(region), { signal: listeners.signal });
     }
+    let live = true;
+    void document.fonts?.ready.then(() => live && mark()).catch(() => undefined);
     return () => {
+      live = false;
       observer.disconnect();
       listeners.abort();
     };
@@ -67,9 +78,9 @@ export function Markdown({ source, at }: { source: string; at?: MarkdownPlace | 
     );
     if (blocks.length === 0) return;
     let cancelled = false;
-    void import("../lib/highlight.client.js").then(({ highlightBlocks }) =>
-      highlightBlocks(blocks, () => cancelled),
-    );
+    void import("../lib/highlight.client.js")
+      .then(({ highlightBlocks }) => highlightBlocks(blocks, () => cancelled))
+      .catch(() => undefined);
     return () => {
       cancelled = true;
     };
@@ -84,11 +95,15 @@ export function Markdown({ source, at }: { source: string; at?: MarkdownPlace | 
   return <div ref={ref} className="markdown" dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
-function markScrollingTables(wrappers: readonly HTMLElement[], blurred?: HTMLElement): void {
-  for (const [index, wrapper] of wrappers.entries()) {
+function markScrolling(
+  regions: readonly HTMLElement[],
+  name: string,
+  blurred: HTMLElement | undefined,
+): void {
+  for (const [index, wrapper] of regions.entries()) {
     if (wrapper.scrollWidth > wrapper.clientWidth) {
       wrapper.setAttribute("role", "region");
-      wrapper.setAttribute("aria-label", `Table ${index + 1}`);
+      wrapper.setAttribute("aria-label", `${name} ${index + 1}`);
       wrapper.tabIndex = 0;
     } else if (wrapper !== blurred && wrapper === wrapper.ownerDocument.activeElement) {
       wrapper.tabIndex = -1;

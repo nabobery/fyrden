@@ -1,13 +1,27 @@
-import type { listBranches, Output } from "@fyrden/api-contract";
-import { data, Link } from "react-router";
-import { CloneBox } from "../components/clone-box.js";
+import type { listStarred, Output } from "@fyrden/api-contract";
+import { data, Link, redirect, useActionData } from "react-router";
+import { CodeMenu } from "../components/code-menu.js";
 import { FileFinder } from "../components/file-finder.js";
 import { Listing } from "../components/listing.js";
 import { Markdown } from "../components/markdown.js";
-import { RepoHeader } from "../components/repo-header.js";
-import { apiCall, apiGet } from "../lib/api.server.js";
+import { Message } from "../components/message.js";
+import { type RefChoices, RefSwitcher } from "../components/ref-switcher.js";
+import { RepoActions, RepoHeader, type RepoIntent } from "../components/repo-header.js";
+import {
+  apiCall,
+  apiGet,
+  assertSameOrigin,
+  type Problem,
+  readForm,
+  signedInUser,
+  signInUrl,
+} from "../lib/api.server.js";
+import { countOf } from "../lib/counts.js";
 import { dirOf } from "../lib/markdown-place.js";
+import { repoApiPath } from "../lib/pulls.js";
+import { readRefChoices } from "../lib/refs.server.js";
 import { type Contents, decodeText, type Repo } from "../lib/types.js";
+import { OTHER_VIEWER, sameViewer } from "../lib/viewer.server.js";
 import type { Route } from "./+types/repo";
 import "./repo.css";
 
@@ -15,30 +29,61 @@ export function meta({ params }: Route.MetaArgs): Route.MetaDescriptors {
   return [{ title: `${params.owner}/${params.repo} · Fyrden` }];
 }
 
+/** Stars a page reads to say whether its viewer starred this repository: one page of theirs. */
+const STARS_READ = 30;
+
+/**
+ * Whether the viewer starred `repo`, from the first page of their stars (no operation answers
+ * it for one repository): null when that page neither holds it nor is their last.
+ */
+async function starredBy(
+  context: Route.LoaderArgs["context"],
+  request: Request,
+  repo: Repo,
+): Promise<boolean | null> {
+  const page = await apiCall<Output<typeof listStarred>>(
+    context,
+    request,
+    "GET",
+    `/user/starred?per_page=${STARS_READ}`,
+  ).catch(() => null);
+  if (page?.status !== 200) return null;
+  if (page.body.repos.some((starred) => starred.id === repo.id)) return true;
+  return page.body.next_cursor === null ? false : null;
+}
+
 export async function loader({ request, context, params }: Route.LoaderArgs) {
-  const base = `/repos/${encodeURIComponent(params.owner)}/${encodeURIComponent(params.repo)}`;
-  const repo = await apiGet<Repo>(context, request, base);
+  const base = repoApiPath(params.owner, params.repo);
+  const [viewer, repo] = await Promise.all([
+    signedInUser(context, request),
+    apiGet<Repo>(context, request, base),
+  ]);
   const ref = encodeURIComponent(repo.default_branch);
   const cursor = new URL(request.url).searchParams.get("cursor");
   const page = `ref=${ref}&per_page=1000${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`;
-  const [root, readme] = await Promise.all([
+  const [root, readme, refs, starred] = await Promise.all([
     apiCall<Contents>(context, request, "GET", `${base}/contents?${page}`),
     apiCall<Contents>(context, request, "GET", `${base}/readme?ref=${ref}`),
+    readRefChoices(context, request, repo.owner, repo.name),
+    viewer ? starredBy(context, request, repo) : null,
   ]);
   if (root.status !== 200 && root.status !== 404)
     throw data("The repository's files could not be listed; try again.", { status: root.status });
-  const elsewhere = root.status === 404 ? await commitsBesideDefault(context, request, base) : null;
   const readmeText =
     readme.status === 200 && readme.body.type === "file" && readme.body.encoding === "base64"
       ? decodeText(readme.body.content)
       : undefined;
   return {
     repo,
+    viewer,
+    starred,
+    signIn: signInUrl(request),
     origin: new URL(request.url).origin,
+    refs,
     // An empty repository has no default branch to list (404); anything else failing is an error.
     entries: root.status === 200 && root.body.type === "dir" ? root.body.entries : null,
     next: root.status === 200 && root.body.type === "dir" ? root.body.next_cursor : null,
-    elsewhere,
+    elsewhere: root.status === 404 ? commitsBesideDefault(refs) : null,
     readme:
       readmeText === undefined
         ? null
@@ -58,36 +103,79 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
 type CommitsBesideDefault =
   { on: "no-branch" } | { on: "branch"; branch: string } | { on: "unknown" };
 
-async function commitsBesideDefault(
-  context: Route.LoaderArgs["context"],
-  request: Request,
-  base: string,
-): Promise<CommitsBesideDefault> {
-  const listed = await apiCall<Output<typeof listBranches>>(
-    context,
-    request,
-    "GET",
-    `${base}/branches?per_page=1`,
-  ).catch(() => null);
-  if (listed?.status !== 200) return { on: "unknown" };
-  const branch = listed.body.branches[0]?.name;
+function commitsBesideDefault(refs: RefChoices | null): CommitsBesideDefault {
+  if (refs === null) return { on: "unknown" };
+  const branch = refs.branches[0];
   return branch === undefined ? { on: "no-branch" } : { on: "branch", branch };
 }
 
+type Acted =
+  { intent: "star" | "unstar"; starred: boolean } | { intent: RepoIntent | null; error: string };
+
+const INTENTS: readonly string[] = ["star", "unstar", "fork", "generate"] satisfies RepoIntent[];
+
+export async function action({ request, context, params }: Route.ActionArgs): Promise<Acted> {
+  assertSameOrigin(request);
+  const form = await readForm(request);
+  const asked = String(form.get("intent") ?? "");
+  if (!INTENTS.includes(asked))
+    return { intent: null, error: "That is not something this page does." };
+  const intent = asked as RepoIntent;
+  if (!(await sameViewer(context, request, form))) return { intent, error: OTHER_VIEWER };
+  const named = `${encodeURIComponent(params.owner)}/${encodeURIComponent(params.repo)}`;
+  const name = String(form.get("name") ?? "").trim();
+  const answer =
+    intent === "star"
+      ? await apiCall<Problem>(context, request, "PUT", `/user/starred/${named}`)
+      : intent === "unstar"
+        ? await apiCall<Problem>(context, request, "DELETE", `/user/starred/${named}`)
+        : await apiCall<Problem | Repo>(
+            context,
+            request,
+            "POST",
+            `/repos/${named}/${intent === "fork" ? "forks" : "generate"}`,
+            name === "" ? {} : { name },
+          );
+  if (answer.status === 401) throw redirect(signInUrl(request));
+  if (answer.status >= 200 && answer.status < 300) {
+    if (intent === "star" || intent === "unstar") return { intent, starred: intent === "star" };
+    const made = answer.body as Repo;
+    throw redirect(`/${encodeURIComponent(made.owner)}/${encodeURIComponent(made.name)}`);
+  }
+  const said = (answer.body as Problem | null)?.detail;
+  return { intent, error: said ?? FAILED[intent] };
+}
+
+const FAILED: Record<RepoIntent, string> = {
+  star: "The repository was not starred; try again.",
+  unstar: "The star was not taken off; try again.",
+  fork: "The repository was not forked; try again.",
+  generate: "No repository was created; try again.",
+};
+
 export default function RepoHome({ loaderData }: Route.ComponentProps) {
-  const { repo, origin, entries, next, readme, elsewhere } = loaderData;
+  const { repo, viewer, signIn, origin, refs, entries, next, readme, elsewhere } = loaderData;
+  const acted = useActionData<typeof action>();
+  const starred = acted && "starred" in acted ? acted.starred : loaderData.starred;
   const base = `/${repo.owner}/${repo.name}`;
   const ref = encodeURIComponent(repo.default_branch);
   const writer = repo.permissions?.push === true;
   return (
     <main>
-      <RepoHeader repo={repo} active="code" />
+      <RepoHeader
+        repo={repo}
+        active="code"
+        actions={<RepoActions repo={repo} viewer={viewer} starred={starred} signIn={signIn} />}
+      />
+      {acted && "error" in acted && <Message tone="error">{acted.error}</Message>}
       <div className="repo-home">
         <div className="repo-home-main">
           <div className="repo-toolbar">
-            <span className="repo-branch">
-              Branch <code>{repo.default_branch}</code>
-            </span>
+            <RefSwitcher
+              current={repo.default_branch}
+              choices={refs}
+              hrefOf={(name) => `${base}/tree/${encodeURIComponent(name)}`}
+            />
             <div className="repo-toolbar-actions">
               {entries !== null && (
                 <FileFinder owner={repo.owner} repo={repo.name} gitRef={repo.default_branch} />
@@ -95,6 +183,12 @@ export default function RepoHome({ loaderData }: Route.ComponentProps) {
               <Link className="button" to={`${base}/edit/${ref}/?new=1`}>
                 Add a file
               </Link>
+              <CodeMenu
+                origin={origin}
+                owner={repo.owner}
+                repo={repo.name}
+                gitRef={repo.default_branch}
+              />
             </div>
           </div>
           {entries === null ? (
@@ -149,30 +243,26 @@ export default function RepoHome({ loaderData }: Route.ComponentProps) {
           {readme && (
             <section className="repo-readme" aria-labelledby="readme">
               <h2 id="readme">{readme.name}</h2>
-              <Markdown source={readme.source} at={readme.at} />
+              <div className="repo-readme-body">
+                <Markdown source={readme.source} at={readme.at} />
+              </div>
             </section>
           )}
         </div>
-        <aside className="repo-about" aria-label="About this repository">
-          {repo.description && (
-            <div className="repo-about-block">
-              <p className="repo-description">{repo.description}</p>
-            </div>
-          )}
-          <div className="repo-about-block">
-            <CloneBox cloneUrl={`${origin}${base}.git`} />
-          </div>
-          <div className="repo-about-block">
-            <h2 className="repo-about-label">Download</h2>
-            <p className="repo-downloads">
-              <a className="button" href={`${base}/archive/tar.gz?ref=${ref}`}>
-                Download .tar.gz
-              </a>
-              <a className="button" href={`${base}/archive/zip?ref=${ref}`}>
-                Download .zip
-              </a>
+        <aside className="repo-about" aria-labelledby="repo-about">
+          <h2 id="repo-about" className="repo-about-label">
+            About
+          </h2>
+          <p className={repo.description ? "repo-description" : "repo-description muted"}>
+            {repo.description || "No description."}
+          </p>
+          {(repo.fork || repo.is_template) && (
+            <p className="repo-badges">
+              {repo.fork && <span className="badge">Fork</span>}
+              {repo.is_template && <span className="badge">Template</span>}
             </p>
-          </div>
+          )}
+          <p className="repo-about-fact">{countOf(repo.stargazers_count, "star", "stars")}</p>
         </aside>
       </div>
     </main>

@@ -1,0 +1,73 @@
+@layer components {
+  .blame-scroll {
+    overflow-x: auto;
+  }
+  table.blame {
+    width: max-content;
+    min-width: 100%;
+    line-height: 20px;
+  }
+  table.blame td,
+  table.blame th {
+    padding: 0;
+    border: 0;
+  }
+  table.blame .blame-group th {
+    position: sticky;
+    left: 0;
+    padding: 0.4rem 1ch;
+    border-top: 1px solid var(--border);
+    background: var(--panel);
+    font-weight: normal;
+  }
+  table.blame tbody:first-of-type .blame-group th {
+    border-top: 0;
+  }
+  table.blame .blame-num {
+    position: sticky;
+    left: 0;
+    text-align: right;
+    background: var(--bg);
+    user-select: none;
+  }
+  table.blame .blame-num > a {
+    display: block;
+    padding-inline: 2ch 1ch;
+    color: var(--muted);
+    line-height: 24px;
+    text-decoration: none;
+    scroll-margin-top: 16px;
+  }
+  table.blame .blame-num > a:hover {
+    text-decoration: underline;
+  }
+  table.blame .blame-num > a:focus-visible {
+    outline-offset: -2px;
+  }
+  table.blame .blame-text {
+    padding-inline: 1ch;
+  }
+  table.blame .blame-text code {
+    white-space: pre;
+    font-family: var(--font-mono);
+  }
+  table.blame .selected td {
+    background: var(--diff-selected);
+  }
+  table.blame .selected .blame-num > a {
+    color: var(--accent);
+  }
+  /* A group's row in the renderer's drawing: light DOM in its annotation slot, so these apply. */
+  .blame-note {
+    padding: 0.25rem 1ch;
+    border-top: 1px solid var(--border);
+    background: var(--panel);
+    color: var(--fg);
+    font-family: var(--font-sans);
+    font-size: 13px;
+    line-height: 20px;
+  }
+  .blame-note a {
+    color: var(--accent);
+  }
+}

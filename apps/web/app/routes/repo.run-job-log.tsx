@@ -98,7 +98,7 @@ export default function JobLog({ loaderData }: Route.ComponentProps) {
   const name = repo.name;
   const here = jobLogPath(owner, name, runId, job.id);
   return (
-    <main>
+    <main className="wide">
       <RepoHeader repo={repo} active="actions" />
       <header className="run-header">
         <p className="run-crumbs">

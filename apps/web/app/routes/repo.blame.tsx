@@ -234,7 +234,7 @@ export default function BlamePage({ loaderData }: Route.ComponentProps) {
   const base = `/${owner}/${repo}`;
   const shownAt = commit ?? ref;
   return (
-    <main>
+    <main className="wide">
       <RepoHeader repo={heading} active="code" />
       <div className="code-toolbar">
         <CodePath repo={heading} gitRef={ref} path={path} />

@@ -2,8 +2,10 @@ import { Link } from "react-router";
 import { CodePath } from "../components/code-path.js";
 import { FileFinder } from "../components/file-finder.js";
 import { Listing } from "../components/listing.js";
+import { RefSwitcher } from "../components/ref-switcher.js";
 import { RepoHeader } from "../components/repo-header.js";
 import { apiGet } from "../lib/api.server.js";
+import { readRefChoices } from "../lib/refs.server.js";
 import { readRepoHeading } from "../lib/repo-heading.server.js";
 import { refAndPath } from "../lib/target.js";
 import { type Contents, encodePath } from "../lib/types.js";
@@ -25,9 +27,13 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
     path ? `${base}/contents/${encodePath(path)}?${at}` : `${base}/contents?${at}`,
   );
   if (contents.type !== "dir") throw new Response("Not a directory", { status: 404 });
-  const heading = await readRepoHeading(context, request, params.owner, params.repo);
+  const [heading, refs] = await Promise.all([
+    readRepoHeading(context, request, params.owner, params.repo),
+    readRefChoices(context, request, params.owner, params.repo),
+  ]);
   return {
     heading,
+    refs,
     owner: heading.owner,
     repo: heading.name,
     ref,
@@ -38,13 +44,18 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
 }
 
 export default function Tree({ loaderData }: Route.ComponentProps) {
-  const { heading, owner, repo, ref, path, entries, next } = loaderData;
-  const here = `/${owner}/${repo}/tree/${encodeURIComponent(ref)}${path ? `/${encodePath(path)}` : ""}`;
+  const { heading, refs, owner, repo, ref, path, entries, next } = loaderData;
+  const treeAt = (name: string) =>
+    `/${owner}/${repo}/tree/${encodeURIComponent(name)}${path ? `/${encodePath(path)}` : ""}`;
+  const here = treeAt(ref);
   return (
     <main>
       <RepoHeader repo={heading} active="code" />
       <div className="code-toolbar">
-        <CodePath repo={heading} gitRef={ref} path={path} />
+        <div className="code-toolbar-place">
+          <RefSwitcher current={ref} choices={refs} hrefOf={treeAt} />
+          <CodePath repo={heading} gitRef={ref} path={path} />
+        </div>
         <div className="code-toolbar-actions">
           <FileFinder owner={owner} repo={repo} gitRef={ref} />
           <Link

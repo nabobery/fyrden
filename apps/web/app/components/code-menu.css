@@ -1,0 +1,102 @@
+@layer components {
+  .code-menu {
+    position: relative;
+  }
+  .code-menu > summary {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    min-height: var(--control);
+    border-color: var(--accent);
+    background: var(--accent);
+    color: var(--accent-fg);
+    font-weight: 600;
+    list-style: none;
+  }
+  .code-menu > summary::-webkit-details-marker {
+    display: none;
+  }
+  .code-menu > summary:hover,
+  .code-menu[open] > summary {
+    border-color: var(--fg);
+    background: var(--accent);
+  }
+  .code-menu[open] .code-menu-chevron {
+    transform: rotate(180deg);
+  }
+  .code-menu-panel {
+    position: absolute;
+    top: calc(100% + var(--space-1));
+    right: 0;
+    z-index: 20;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    width: 24rem;
+    max-width: calc(100vw - 2 * var(--gutter));
+    padding: var(--space-4);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    background: var(--raised);
+    box-shadow: var(--shadow-popover);
+  }
+  .code-menu-panel p {
+    margin: 0;
+    font-size: 0.8125rem;
+  }
+  .code-menu-field {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+  }
+  .code-menu-field + p + .code-menu-field {
+    padding-top: var(--space-2);
+    border-top: 1px solid var(--border);
+  }
+  .code-menu-field label {
+    margin: 0;
+    font-size: 0.75rem;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+  .code-menu-value {
+    display: flex;
+    gap: var(--space-2);
+  }
+  .code-menu-value input {
+    flex: 1 1 auto;
+    min-width: 0;
+    background: var(--panel);
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+  }
+  .code-menu-downloads {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    padding-top: var(--space-2);
+    border-top: 1px solid var(--border);
+  }
+  .code-menu-downloads .button {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--control);
+  }
+  .copy-button {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+  }
+  .copy-button > button {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    min-height: var(--control);
+  }
+  .copy-said {
+    color: var(--danger);
+    font-size: 0.8125rem;
+  }
+}

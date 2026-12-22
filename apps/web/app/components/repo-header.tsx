@@ -1,5 +1,9 @@
-import { Link } from "react-router";
+import type { ReactNode } from "react";
+import { Form, Link } from "react-router";
+import { countOf } from "../lib/counts.js";
 import type { Repo } from "../lib/types.js";
+import { useMenuDetails } from "../lib/use-menu-details.js";
+import { ForkIcon, StarIcon } from "./icons.js";
 import "./repo-header.css";
 
 const VISIBILITY: Readonly<Record<string, string>> = {
@@ -32,9 +36,11 @@ export type RepoHeading = Pick<Repo, "owner" | "name"> & { visibility: Repo["vis
 export function RepoHeader({
   repo,
   active,
+  actions,
 }: {
   repo: RepoHeading;
   active: (typeof TABS)[number][0];
+  actions?: ReactNode;
 }) {
   const base = `/${repo.owner}/${repo.name}`;
   return (
@@ -50,6 +56,7 @@ export function RepoHeader({
           </Link>
         </h1>
         {repo.visibility !== null && <VisibilityTag visibility={repo.visibility} />}
+        {actions && <div className="repo-actions">{actions}</div>}
       </div>
       <nav aria-label="Repository" className="tab-strip">
         {TABS.map(([tab, path, label]) => (
@@ -64,5 +71,140 @@ export function RepoHeader({
         ))}
       </nav>
     </div>
+  );
+}
+
+/** The intents a repository's home page acts on, each a form posted to it. */
+export type RepoIntent = "star" | "unstar" | "fork" | "generate";
+
+function NameForm({
+  viewer,
+  intent,
+  label,
+  submit,
+  defaultName,
+}: {
+  viewer: string;
+  intent: RepoIntent;
+  label: string;
+  submit: string;
+  defaultName: string;
+}) {
+  const id = `repo-${intent}-name`;
+  return (
+    <Form method="post" className="repo-action-form">
+      <input type="hidden" name="intent" value={intent} />
+      <input type="hidden" name="viewer" value={viewer} />
+      <label htmlFor={id}>{label}</label>
+      <input
+        id={id}
+        name="name"
+        required
+        maxLength={100}
+        autoComplete="off"
+        spellCheck={false}
+        defaultValue={defaultName}
+      />
+      <button type="submit" className="primary">
+        {submit}
+      </button>
+    </Form>
+  );
+}
+
+function ActionMenu({
+  icon,
+  label,
+  children,
+}: {
+  icon: ReactNode;
+  label: string;
+  children: ReactNode;
+}) {
+  const menu = useMenuDetails();
+  return (
+    <details ref={menu} className="repo-action-menu">
+      <summary className="button">
+        {icon}
+        {label}
+      </summary>
+      <div className="repo-action-panel">{children}</div>
+    </details>
+  );
+}
+
+/**
+ * Star (or Unstar), Fork and, for a template, Use template. Signed out, links to sign in.
+ * `starred` null is not known: Star is offered, and starring a starred repository changes
+ * nothing.
+ */
+export function RepoActions({
+  repo,
+  viewer,
+  starred,
+  signIn,
+}: {
+  repo: Pick<Repo, "owner" | "name" | "stargazers_count" | "is_template">;
+  viewer: { id: string; handle: string } | null;
+  starred: boolean | null;
+  signIn: string;
+}) {
+  const stars = (
+    <>
+      <span className="repo-action-count" aria-hidden="true">
+        {repo.stargazers_count.toLocaleString("en")}
+      </span>
+      <span className="visually-hidden">{`, ${countOf(repo.stargazers_count, "star", "stars")}`}</span>
+    </>
+  );
+  if (viewer === null)
+    return (
+      <>
+        <Link className="button repo-action" to={signIn}>
+          <StarIcon />
+          Star{stars}
+        </Link>
+        <Link className="button repo-action" to={signIn}>
+          <ForkIcon />
+          Fork
+        </Link>
+      </>
+    );
+  const ownName = viewer.handle.toLowerCase() === repo.owner.toLowerCase();
+  return (
+    <>
+      <Form method="post" className="repo-star">
+        <input type="hidden" name="intent" value={starred ? "unstar" : "star"} />
+        <input type="hidden" name="viewer" value={viewer.id} />
+        <button type="submit" className="repo-action">
+          <StarIcon {...(starred && { className: "repo-starred" })} />
+          {starred ? "Unstar" : "Star"}
+          {stars}
+        </button>
+      </Form>
+      <ActionMenu icon={<ForkIcon />} label="Fork">
+        <NameForm
+          viewer={viewer.id}
+          intent="fork"
+          label="Name of your fork"
+          submit="Fork"
+          defaultName={ownName ? `${repo.name}-fork` : repo.name}
+        />
+      </ActionMenu>
+      {repo.is_template && (
+        <ActionMenu icon={null} label="Use template">
+          <NameForm
+            viewer={viewer.id}
+            intent="generate"
+            label="Name of the new repository"
+            submit="Create repository"
+            defaultName=""
+          />
+          <p className="muted">
+            It starts private, with this template's files as its first commit.
+          </p>
+        </ActionMenu>
+      )}
+    </>
   );
 }
