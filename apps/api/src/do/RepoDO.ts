@@ -155,6 +155,7 @@ import type { AclSnapshot, RoleConfirmation, TeamAudience } from "./OrgDO.js";
 import { type AclPurpose, RepoAcl } from "./repo/acl.js";
 import { RepoAdministration, type RepoDetails, type RulesetChange } from "./repo/administration.js";
 import { type ArchiveFormat, type ArchiveStatus, RepoArchives } from "./repo/archive.js";
+import { type AuditLogQuery, readAuditLog } from "./repo/audit-log.js";
 import { type PushRuleHooks, RepoAuthority } from "./repo/authority.js";
 import { type BlameRequest, RepoBlame } from "./repo/blame.js";
 import { blamePruneHandler } from "./repo/blame-prune.js";
@@ -3721,6 +3722,13 @@ export class RepoDO extends MigratingDO {
   pullStatus(number: number, sections: PullStatusSections) {
     return this.#measured("pullStatus", async () =>
       this.#refusesReads() ? null : this.#pullStatus.read(number, sections),
+    );
+  }
+
+  /** A page of the repository's audit log, newest first; null once the repository is gone. */
+  auditLog(query: AuditLogQuery) {
+    return this.#measured("auditLog", async () =>
+      this.#refusesReads() ? null : readAuditLog(this.ctx.storage, query, this.git.context.now()),
     );
   }
 

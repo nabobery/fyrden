@@ -7,11 +7,17 @@ import type {
   Output,
   revokeGrant,
 } from "@fyrden/api-contract";
-import { isScope, scopesAllow } from "@fyrden/domain";
+import { isScope, ownsUserAccount, scopesAllow } from "@fyrden/domain";
 import { keepCallerPayer } from "../costs/payer.js";
 import { decodeSeekCursor, encodeSeekCursor } from "../ops/cursor.js";
 import { type OpContext, OperationError } from "../ops/execute.js";
-import { authorize, resolveRepo } from "../repos/directory.js";
+import {
+  authorize,
+  findReposById,
+  ownAccessible,
+  type RepoEntry,
+  resolveRepo,
+} from "../repos/directory.js";
 import { clock, newId } from "../services.js";
 import { issuerRefused } from "./lifecycle.js";
 import { mintSource } from "./tokens.js";
@@ -319,6 +325,26 @@ async function ownerOf(ctx: OpContext, principalId: string): Promise<string | nu
   return row?.owner_id ?? null;
 }
 
+/**
+ * `owner/name` of those of `ids` the caller may read now, in one directory
+ * query and, for a repository outside its own account, one authorization
+ * each (deduplicated): a deleted repository, or one it lost access to, is
+ * not named.
+ */
+async function readableNames(ctx: OpContext, ids: readonly string[]): Promise<Map<string, string>> {
+  const entries = await findReposById(ctx.env, [...new Set(ids)], ctx.metrics);
+  const own = entries.filter((e) => ownsUserAccount(ctx.auth.principalId, e.ownerId));
+  const others = entries.filter((e) => !ownsUserAccount(ctx.auth.principalId, e.ownerId));
+  const [ownReadable, othersAllowed] = await Promise.all([
+    ownAccessible(ctx.env, ctx.auth, own, "metadata:read", ctx.metrics),
+    Promise.all(
+      others.map((entry) => authorize(ctx.env, ctx.auth, entry, "metadata:read", ctx.metrics)),
+    ),
+  ]);
+  const readable: RepoEntry[] = [...ownReadable, ...others.filter((_, i) => othersAllowed[i])];
+  return new Map(readable.map((e) => [e.id, `${e.ownerHandle}/${e.name}`]));
+}
+
 /** The `grants.list` operation: newest first. */
 export async function listGrantsOperation(
   ctx: OpContext,
@@ -342,8 +368,19 @@ export async function listGrantsOperation(
     .all<GrantRow>();
   const page = results.slice(0, input.per_page);
   const last = page.at(-1);
+  const names = await readableNames(
+    ctx,
+    page.flatMap((row) => list(row.repo_ids) ?? []),
+  );
   return {
-    grants: page.map(output),
+    grants: page.map((row) => {
+      const shown = output(row);
+      return {
+        ...shown,
+        repository_targets:
+          shown.repositories?.map((id) => ({ id, full_name: names.get(id) ?? null })) ?? null,
+      };
+    }),
     next_cursor:
       results.length > input.per_page && last
         ? encodeSeekCursor({ at: last.created_at, id: last.id })

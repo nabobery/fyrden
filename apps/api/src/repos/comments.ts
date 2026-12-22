@@ -10,6 +10,7 @@ import type {
 import { decodeCursor, encodeCursor } from "../ops/cursor.js";
 import { type OpContext, OperationError } from "../ops/execute.js";
 import { pageOf } from "../ops/pages.js";
+import { withActors } from "./actors.js";
 import type { RepoEntry } from "./directory.js";
 import { actorOf, failure, refusedVersion, staleError } from "./pulls.js";
 import { commentOutput } from "./shapes.js";
@@ -48,10 +49,10 @@ export async function listCommentsOperation(
   if (comments === null) throw failure(entry, "repo_not_found");
   if (comments === undefined) throw subjectNotFound(input.issue_number);
   const page = pageOf(comments, input.per_page, commentOutput);
-  return {
+  return withActors<Output<typeof listComments>>(ctx, {
     comments: page.shown,
     next_cursor: page.more && page.last ? encodeCursor(String(page.last.id)) : null,
-  };
+  });
 }
 
 export async function getCommentOperation(
@@ -62,7 +63,7 @@ export async function getCommentOperation(
   const comment = await repo(ctx, entry, "getComment").getComment(input.comment_id, kinds);
   if (comment === null) throw failure(entry, "repo_not_found");
   if (!comment) throw commentNotFound(input.comment_id);
-  return commentOutput(comment);
+  return withActors<Output<typeof getComment>>(ctx, commentOutput(comment));
 }
 
 export async function createCommentOperation(
@@ -77,7 +78,7 @@ export async function createCommentOperation(
     kinds,
   );
   if (!result.ok) throw commentFailure(entry, result.code, 0, input.issue_number);
-  return commentOutput(result.comment);
+  return withActors<Output<typeof createComment>>(ctx, commentOutput(result.comment));
 }
 
 export async function updateCommentOperation(
@@ -103,7 +104,7 @@ export async function updateCommentOperation(
         );
   if (!result.ok && result.code === "stale") throw staleError(refusedVersion(result));
   if (!result.ok) throw commentFailure(entry, result.code, input.comment_id);
-  return commentOutput(result.comment);
+  return withActors<Output<typeof updateComment>>(ctx, commentOutput(result.comment));
 }
 
 export async function deleteCommentOperation(

@@ -11,6 +11,7 @@ import {
 } from "@fyrden/domain";
 import { z } from "zod";
 import { defineOperation } from "../src/op.js";
+import { ActorSummary, PerformedViaAgentActors } from "./actors.js";
 import { BoundedPerPage } from "./pages.js";
 import { REPO_NAME_PATTERN } from "./repos.js";
 import { ExpectedVersion, ReactionRollup, SortingOutput, Version } from "./subject-meta.js";
@@ -77,18 +78,16 @@ export const Issue = z.object({
     ),
   title: z.string(),
   body: z.string().nullable(),
-  user: z
-    .object({ id: z.string() })
-    .describe("Who opened it (the user, when agents acted for one)."),
+  user: ActorSummary.describe("Who opened it (the user, when agents acted for one)."),
   performed_via_agents: z
     .array(z.string())
     .describe("Fyrden: the agents that opened it for `user`, the acting one first; empty if none."),
+  performed_via_agent_actors: PerformedViaAgentActors,
   locked: z.boolean(),
   active_lock_reason: z.enum(LOCK_REASONS).nullable(),
-  closed_by: z
-    .object({ id: z.string() })
-    .nullable()
-    .describe("Who closed it last, while closed; null for pull requests."),
+  closed_by: ActorSummary.nullable().describe(
+    "Who closed it last, while closed; null for pull requests.",
+  ),
   created_at: z.number().int().describe("Unix time in milliseconds."),
   updated_at: z.number().int().describe("Unix time in milliseconds."),
   version: Version,

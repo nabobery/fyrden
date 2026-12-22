@@ -24,6 +24,7 @@ import { decodeBytesCursor, decodeCursor, encodeBytesCursor, encodeCursor } from
 import { hasPermission, type OpContext, OperationError } from "../ops/execute.js";
 import { pageOf } from "../ops/pages.js";
 import { resolveVerification } from "../signing/verification.js";
+import { withActors } from "./actors.js";
 import { authorize, findReposById, networkReposOf, type RepoEntry } from "./directory.js";
 import { commitIdentityFor, commitIdentityOf } from "./file-writes.js";
 import { pullOutput } from "./shapes.js";
@@ -246,10 +247,10 @@ export async function listPullsOperation(
   );
   if (!pulls) throw repoNotFound(entry);
   const page = pageOf(pulls, input.per_page, (p) => pullOutput(p, readable(ctx, entry)));
-  return {
+  return withActors<Output<typeof listPulls>>(ctx, {
     pull_requests: page.shown,
     next_cursor: page.more && page.last ? encodeCursor(String(page.last.number)) : null,
-  };
+  });
 }
 
 export async function getPullOperation(
@@ -264,7 +265,7 @@ export async function getPullOperation(
   );
   if (pull === null) throw repoNotFound(entry);
   if (!pull) throw pullNotFound(input.pull_number);
-  return pullOutput(pull, readable(ctx, entry));
+  return withActors<Output<typeof getPull>>(ctx, pullOutput(pull, readable(ctx, entry)));
 }
 
 /** The `pulls.required_checks.get` operation (Fyrden's). */
@@ -333,7 +334,10 @@ export async function createPullOperation(
     );
   }
   if (!result.ok) throw failure(entry, result.code, "number" in result ? result.number : undefined);
-  return pullOutput(result.record, readable(ctx, entry));
+  return withActors<Output<typeof createPull>>(
+    ctx,
+    pullOutput(result.record, readable(ctx, entry)),
+  );
 }
 
 /**
@@ -409,7 +413,10 @@ export async function updatePullOperation(
   if (!result.ok && result.code === "stale") throw staleError(refusedVersion(result));
   if (!result.ok)
     throw failure(entry, result.code, "number" in result ? result.number : input.pull_number);
-  return pullOutput(result.record, readable(ctx, entry));
+  return withActors<Output<typeof updatePull>>(
+    ctx,
+    pullOutput(result.record, readable(ctx, entry)),
+  );
 }
 
 export async function mergePullOperation(

@@ -16,6 +16,7 @@ import { repoFor } from "../git/chunked/operations.js";
 import { decodeCursor, encodeCursor } from "../ops/cursor.js";
 import { hasPermission, type OpContext, OperationError } from "../ops/execute.js";
 import { pageOf } from "../ops/pages.js";
+import { withActors } from "./actors.js";
 import type { RepoEntry } from "./directory.js";
 import { authorize } from "./directory.js";
 import { actorOf, failure, readable, teamOwnerChanged } from "./pulls.js";
@@ -101,10 +102,10 @@ export async function listReviewsOperation(
   if (reviews === null) throw failure(entry, "repo_not_found");
   if (reviews === undefined) throw failure(entry, "not_found", input.pull_number);
   const page = pageOf(reviews, input.per_page, reviewOutput);
-  return {
+  return withActors<Output<typeof listReviews>>(ctx, {
     reviews: page.shown,
     next_cursor: page.more && page.last ? encodeCursor(String(page.last.id)) : null,
-  };
+  });
 }
 
 export async function getReviewOperation(
@@ -115,7 +116,7 @@ export async function getReviewOperation(
   const review = await repo(ctx, entry, "getReview").getReview(input.pull_number, input.review_id);
   if (review === null) throw failure(entry, "repo_not_found");
   if (!review) throw failure(entry, "review_not_found");
-  return reviewOutput(review);
+  return withActors<Output<typeof getReview>>(ctx, reviewOutput(review));
 }
 
 export async function createReviewOperation(
@@ -129,7 +130,7 @@ export async function createReviewOperation(
     actorOf(ctx),
   );
   if (!result.ok) throw failure(entry, result.code, input.pull_number);
-  return reviewOutput(result.review);
+  return withActors<Output<typeof createReview>>(ctx, reviewOutput(result.review));
 }
 
 export async function dismissReviewOperation(
@@ -144,7 +145,7 @@ export async function dismissReviewOperation(
     actorOf(ctx),
   );
   if (!result.ok) throw failure(entry, result.code, input.pull_number);
-  return reviewOutput(result.review);
+  return withActors<Output<typeof dismissReview>>(ctx, reviewOutput(result.review));
 }
 
 export async function listRequestedReviewersOperation(
@@ -204,7 +205,10 @@ async function requestReviewersOf(
           teams,
         );
   if (!result.ok) throw failure(entry, result.code, input.pull_number);
-  return pullOutput(result.pull, readable(ctx, entry));
+  return withActors<Output<typeof requestReviewers>>(
+    ctx,
+    pullOutput(result.pull, readable(ctx, entry)),
+  );
 }
 
 export async function removeRequestedReviewersOperation(
@@ -233,7 +237,10 @@ export async function removeRequestedReviewersOperation(
         input.team_reviewers ?? [],
       );
   if (!result.ok) throw failure(entry, result.code, input.pull_number);
-  return pullOutput(result.pull, readable(ctx, entry));
+  return withActors<Output<typeof removeRequestedReviewers>>(
+    ctx,
+    pullOutput(result.pull, readable(ctx, entry)),
+  );
 }
 
 /** A code-owners page's cursor: the evaluation and the last rule's line. */

@@ -1,6 +1,7 @@
 import { HANDLE_SHAPE, MAX_COMMENT_BODY_LENGTH, MAX_HANDLE_LENGTH } from "@fyrden/domain";
 import { z } from "zod";
 import { defineOperation } from "../src/op.js";
+import { ActorSummary, PerformedViaAgentActors } from "./actors.js";
 import { AfterId, BoundedPerPage } from "./pages.js";
 import { REPO_NAME_PATTERN } from "./repos.js";
 import { ExpectedVersion, ReactionRollup, Version } from "./subject-meta.js";
@@ -29,12 +30,11 @@ const Body = z
 export const Comment = z.object({
   id: z.number().int(),
   issue_number: z.number().int().describe("The issue or pull request it is on."),
-  user: z
-    .object({ id: z.string() })
-    .describe("Who wrote it (the user, when agents acted for one)."),
+  user: ActorSummary.describe("Who wrote it (the user, when agents acted for one)."),
   performed_via_agents: z
     .array(z.string())
     .describe("Fyrden: the agents that wrote it for `user`, the acting one first; empty if none."),
+  performed_via_agent_actors: PerformedViaAgentActors,
   body: z.string(),
   created_at: z.number().int().describe("Unix time in milliseconds."),
   updated_at: z.number().int().describe("Unix time in milliseconds."),

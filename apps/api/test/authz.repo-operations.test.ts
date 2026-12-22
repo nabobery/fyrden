@@ -33,6 +33,7 @@ const CASES: Record<
 > = {
   "repos.get": { input: {}, expected: { status: 200 } },
   "repos.update": { input: { description: "checked" }, expected: { status: 200 } },
+  "repos.audit.list": { input: {}, expected: { status: 200 } },
   // {username} is the owner itself: a collaborator role it already exceeds.
   "repos.collaborators.set": { input: { permission: "pull" }, expected: { status: 200 } },
   "repos.collaborators.remove": { input: {}, expected: { status: 200 } },

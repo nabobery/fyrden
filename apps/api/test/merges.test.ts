@@ -235,7 +235,11 @@ describe("merging", () => {
     expect(made.commit.message).toMatch(
       new RegExp(`\\n\\nCo-authored-by: ${owner.handle} <${owner.principalId}@[^>]+>\\n$`),
     );
-    expect((await pull()).merged_by).toEqual({ id: owner.principalId });
+    expect((await pull()).merged_by).toEqual({
+      id: owner.principalId,
+      login: owner.handle,
+      type: "user",
+    });
   });
 
   it("refuses conflicts, naming the paths, and leaves the pull request open", async () => {
