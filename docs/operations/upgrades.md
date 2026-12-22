@@ -181,9 +181,20 @@ A deployment made from `main` after releases were numbered and before
 `FYRDEN_RELEASE = 1`. Until `release-1` is tagged, upgrade it from an
 up-to-date `main` checkout (see [`fyrden upgrade`](#fyrden-upgrade)).
 `release-1` is the `main` head when it is tagged (see
-[For contributors](#for-contributors)), so it contains every such commit. If
-the deployed commit is an ancestor of `release-1`
-(`git merge-base --is-ancestor <deployed commit> refs/tags/release-1`), run
+[For contributors](#for-contributors)), so it contains every such commit.
+Read the deployed commit with `fyrden doctor`
+(`node packages/cli/src/index.ts doctor`): it prints the `FYRDEN_COMMIT`
+that `fyrden deploy` recorded on `fyrden-api` (`deployedCommit` in
+`packages/cli/src/commands/doctor.ts`). Go on only when it prints
+`ok   fyrden-api runs commit <sha>`. Doctor warns instead when the deploy
+came from a working tree with uncommitted changes (recorded as
+`<sha>-dirty`, `commitLabel` in `packages/cli/src/source.ts`) or from outside
+a git checkout (`unknown`), and says so when the Worker records no commit.
+In any of those cases the ancestry check below cannot vouch for the code, and
+resuming onto `release-1` is not supported. Doctor prints no commit line
+when it cannot read `fyrden-api`'s secrets; fix that and run it again. If
+`<sha>` is an ancestor of `release-1`
+(`git merge-base --is-ancestor <sha> refs/tags/release-1`), run
 `upgrade` from `release-1` first: the releases are equal, so it resumes
 (`upgradeVerdict` in `packages/cli/src/commands/upgrade.ts`) and deploys
 `release-1`. The deploy applies the D1 migrations the deployment lacks
@@ -311,9 +322,19 @@ without the bump. Cut a release in this order:
    git push origin release-N
    ```
 
-3. Rerun the `Released migrations unchanged` job on every open pull request
-   (or push to it).
-4. Resume merges.
+3. Start a fresh CI run on every open pull request: push to it, or update
+   its branch with `main`. Do not rerun an old run: a rerun uses the commit
+   and workflow file of the run it repeats
+   ([GitHub](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)),
+   so a run from before this check existed still skips it.
+4. Before merging a pull request again, open its run for the current head and
+   check that this step ran:
+   `A schema change since the latest release tag bumps FYRDEN_RELEASE`. It
+   must print
+   `Release bump: FYRDEN_RELEASE is <n> at <head>; latest tag release-N, ...`
+   (`tools/ci/src/check-release-bump.ts`). A run that prints
+   `no release-<N> tag yet` did not see the tag.
+5. Resume merges.
 
 CI's `Released migrations unchanged` job runs
 `tools/ci/src/check-release-bump.ts` on every pull request. It takes the
