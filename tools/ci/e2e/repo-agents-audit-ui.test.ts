@@ -133,8 +133,16 @@ describe("a repository's Agents tab", () => {
     await visit(page, agentsPage());
     await page.getByLabel("Action").fill("issue.open");
     await page.getByLabel("Done by").selectOption({ label: "ada" });
-    await page.getByRole("button", { name: "Filter" }).click();
+    const filter = page.getByRole("button", { name: "Filter" });
+    await filter.focus();
+    await page.keyboard.press("Enter");
     await see(page).toHaveURL(/action=issue\.open/);
+    await see(filter).toBeFocused();
+    await see(page.getByLabel("Action")).toHaveValue("issue.open");
+    await page.getByLabel("Action").fill("issue.opened");
+    await page.getByLabel("Action").press("Enter");
+    await see(page).toHaveURL(/action=issue\.opened/);
+    await see(page.getByLabel("Action")).toBeFocused();
     await page.getByRole("link", { name: "Clear filters" }).click();
     await see(page).toHaveURL(agentsPage());
     await see(page.getByLabel("Action")).toHaveValue("");
@@ -203,9 +211,9 @@ describe("a repository's Agents tab", () => {
   it("revokes the owner's own grant", async () => {
     await visit(page, agentsPage());
     await page.getByRole("button", { name: "Revoke atlas-bot's grant" }).click();
-    await see(page.getByRole("main").locator('.message[role="status"]')).toHaveText(
-      "Grant revoked.",
-    );
+    await see(
+      page.getByRole("main").getByRole("status").filter({ hasText: "Grant revoked." }),
+    ).toHaveText("Grant revoked.");
     await see(page.getByText("No grant of yours reaches this repository.")).toBeVisible();
   });
 

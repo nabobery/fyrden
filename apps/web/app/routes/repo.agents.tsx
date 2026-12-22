@@ -1,4 +1,5 @@
 import type { ActorSummary, listRepoAudit, Output } from "@fyrden/api-contract";
+import { useEffect, useRef } from "react";
 import { Form, Link, redirect, useActionData, useNavigation } from "react-router";
 import { ConnectAgentSheet, grantPathFor } from "../components/connect-agent-sheet.js";
 import {
@@ -360,12 +361,18 @@ function AuditFilterForm({
   filtered: boolean;
 }) {
   const actions = [...new Set(entries.map((e) => e.action))].sort();
+  const actionField = useRef<HTMLInputElement>(null);
+  const actorField = useRef<HTMLSelectElement>(null);
+  useEffect(() => {
+    if (actionField.current) actionField.current.value = filters.action;
+    if (actorField.current) actorField.current.value = filters.actorId;
+  }, [filters.action, filters.actorId]);
   return (
     <Form method="get" className="repo-audit-filters">
       <div className="repo-audit-field">
         <label htmlFor="audit-action">Action</label>
         <input
-          key={filters.action}
+          ref={actionField}
           id="audit-action"
           name="action"
           list="audit-actions"
@@ -383,12 +390,7 @@ function AuditFilterForm({
       </div>
       <div className="repo-audit-field">
         <label htmlFor="audit-actor">Done by</label>
-        <select
-          key={filters.actorId}
-          id="audit-actor"
-          name="actor_id"
-          defaultValue={filters.actorId}
-        >
+        <select ref={actorField} id="audit-actor" name="actor_id" defaultValue={filters.actorId}>
           <option value="">Anyone</option>
           {actorChoices(entries, filters.actorId).map((choice) => (
             <option key={choice.id} value={choice.id}>
@@ -411,9 +413,20 @@ function emptyText(pages: PageLinks, filtered: boolean): string {
   return filtered ? "No entries match these filters." : "Nothing has been recorded yet.";
 }
 
-function resultText(count: number, pages: PageLinks, filtered: boolean): string {
+function resultText(
+  count: number,
+  pages: PageLinks,
+  filters: AuditFilters,
+  actorLabel: string | undefined,
+): string {
+  const filtered = filters.action !== "" || filters.actorId !== "";
   if (count === 0) return emptyText(pages, filtered);
-  return `${count} ${count === 1 ? "entry" : "entries"} shown.`;
+  const what = [
+    filters.action && `of ${filters.action}`,
+    filters.actorId && `by ${actorLabel ?? "the account chosen"}`,
+    pages.first && "on a later page",
+  ].filter(Boolean);
+  return `${count} ${count === 1 ? "entry" : "entries"} shown${what.length ? ` ${what.join(", ")}` : ""}.`;
 }
 
 function AuditLog({
@@ -455,7 +468,15 @@ function AuditLog({
         filtered={filtered}
       />
       <p className="visually-hidden" role="status">
-        {audit.state === "read" ? resultText(audit.entries.length, audit.pages, filtered) : ""}
+        {audit.state === "read"
+          ? resultText(
+              audit.entries.length,
+              audit.pages,
+              filters,
+              actorChoices(audit.entries, filters.actorId).find((c) => c.id === filters.actorId)
+                ?.label,
+            )
+          : ""}
       </p>
       {audit.state === "stale" && (
         <Message tone="warning" announce={false}>
@@ -505,7 +526,13 @@ export default function RepoAgents({ loaderData }: Route.ComponentProps) {
   return (
     <main>
       <RepoHeader repo={repo} active="agents" />
-      {result && "done" in result && <Message tone="success">{result.done}</Message>}
+      <div role="status">
+        {result && "done" in result && (
+          <Message tone="success" announce={false}>
+            {result.done}
+          </Message>
+        )}
+      </div>
       {result && "error" in result && <Message tone="error">{result.error}</Message>}
       <SettingsSection
         id="repo-agents-grants"
