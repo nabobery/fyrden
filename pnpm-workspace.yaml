@@ -8,7 +8,7 @@ catalog:
   "@biomejs/biome": 2.6.11
   "@cloudflare/vite-plugin": 1.67.0
   "@cloudflare/vitest-plugin": 1.4.12
-  "@modelcontextprotocol/server": 2.5.0
+  "@modelcontextprotocol/server": 2.6.0
   "@msw/cloudflare": 0.2.0
   # Opening libsodium sealed boxes (XSalsa20-Poly1305, HSalsa20, BLAKE2b) for CI
   # secrets: Workers WebCrypto has X25519 but none of these (verified:
@@ -27,14 +27,17 @@ catalog:
   # at twice the memory (measured 2026-10-30: 4.6 GiB against 2.5 GiB on 5.0.3),
   # enough to take down a CI runner.
   "@vitest/coverage-istanbul": 5.0.3
+  # Not 5 yet: 5.0.1 has no default export, and every property suite imports
+  # `fc` as one (measured 2026-12-20: typecheck fails with TS1192 and every
+  # suite using @fyrden/testing/fast-check-seed fails to load).
   fast-check: 4.11.0
   # Not 5 yet: 5.0.1 has no `routePath` on HonoRequest (deprecated in 4), which the
   # API's request log and metrics read (measured 2026-12-13: typecheck fails in
   # apps/api/src/middleware/obs.ts). Taking it means moving to the `routePath`
   # helper of hono/route.
-  hono: 4.13.26
-  msw: 3.0.10
-  turbo: 2.11.14
+  hono: 4.13.27
+  msw: 3.0.11
+  turbo: 2.11.17
   typescript: 7.0.2
   # 8.3.7 is the first 8.3 release outside GHSA-p4f5-76q4-ffq7 (code execution
   # through a dev server exposed to the network, 8.3.0 to 8.3.6). From 8.3.5,
