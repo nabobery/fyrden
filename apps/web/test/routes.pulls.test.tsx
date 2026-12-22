@@ -327,13 +327,13 @@ describe("a pull request's conversation", () => {
     const mergedFork = page({ state: "closed", merged: true, head_repo_id: "rep_fork" }, VIEWER);
     expect(mergedFork).not.toContain("Allow edits by maintainers");
     expect(mergedFork).not.toContain("Reopen pull request");
-    expect(mergedFork).not.toContain('aria-labelledby="pull-state"');
+    expect(mergedFork).not.toContain("formNoValidate");
     for (const fork of [
       { head_repo_id: "rep_fork" },
       { state: "closed", closed_at: 5, head_repo_id: "rep_fork" },
     ]) {
       const panel = page(fork, VIEWER).match(
-        /<section[^>]*aria-labelledby="pull-state"[\s\S]*?<\/section>/,
+        /<section[^>]*aria-labelledby="composer-title"[\s\S]*?<\/section>/,
       )?.[0];
       expect(panel).toContain("Allow edits by maintainers");
       for (const form of panel?.match(/<form[\s\S]*?<\/form>/g) ?? [])
@@ -396,8 +396,9 @@ describe("a pull request's conversation", () => {
           expect(html.includes(action), `${role} on ${state}: ${action}`).toBe(
             shown.includes(action),
           );
-        expect(html.includes('aria-labelledby="pull-state"'), `${role} on ${state}`).toBe(
-          shown.length > 0,
+        // The state's buttons sit in the composer beside Comment, each sent without its text checked.
+        expect(html.match(/formNoValidate/g)?.length ?? 0, `${role} on ${state}`).toBe(
+          shown.length,
         );
       }
     }
@@ -835,5 +836,57 @@ describe("a pull request page whose session could not be checked", () => {
     expect(html).toContain("Merging and updating the branch need you signed in");
     expect(html).not.toContain('name="intent" value="merge"');
     expect(html).not.toContain('name="intent" value="update-branch"');
+  });
+});
+
+describe("the conversation's composer", () => {
+  async function send(fields: Record<string, string>, comment = 201, patch = 200) {
+    const { context, calls } = api({
+      "PATCH /api/repos/ada/demo/pulls/7": () =>
+        patch === 200
+          ? json(pullRequest())
+          : json({ code: "forbidden", detail: "Not yours." }, patch),
+      "POST /api/repos/ada/demo/issues/7/comments": () =>
+        comment === 201
+          ? json({ id: 1 }, 201)
+          : json({ code: "locked", detail: "Locked." }, comment),
+    });
+    const outcome = await pullAction({
+      request: formPost("/ada/demo/pull/7", { viewer: VIEWER, ...fields }),
+      context,
+      params,
+    } as never);
+    return { outcome, sent: calls.filter((c) => c.method !== "GET").map(pathOf) };
+  }
+
+  it("adds the text written as a comment, then closes or reopens", async () => {
+    expect(await send({ intent: "close", body: "Done here." })).toEqual({
+      outcome: { ok: "close-comment" },
+      sent: ["POST /api/repos/ada/demo/issues/7/comments", "PATCH /api/repos/ada/demo/pulls/7"],
+    });
+    expect((await send({ intent: "reopen", body: "Again." })).outcome).toEqual({
+      ok: "reopen-comment",
+    });
+    expect(await send({ intent: "close", body: "  " })).toEqual({
+      outcome: { ok: "close" },
+      sent: ["PATCH /api/repos/ada/demo/pulls/7"],
+    });
+  });
+
+  it("changes nothing when the comment is refused, and says the comment went when the state is", async () => {
+    expect(await send({ intent: "close", body: "x" }, 403)).toEqual({
+      outcome: { error: "Locked." },
+      sent: ["POST /api/repos/ada/demo/issues/7/comments"],
+    });
+    expect((await send({ intent: "close", body: "x" }, 201, 403)).outcome).toEqual({
+      error: "Your comment was added. Not yours.",
+    });
+  });
+
+  it("leaves the text alone when marking a draft or ready", async () => {
+    expect(await send({ intent: "draft", body: "kept" })).toEqual({
+      outcome: { ok: "draft" },
+      sent: ["PATCH /api/repos/ada/demo/pulls/7"],
+    });
   });
 });

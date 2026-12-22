@@ -1,6 +1,5 @@
-import { type ReactNode, useEffect, useRef } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Form, Link, redirect, useNavigation } from "react-router";
-import { ActionPanel } from "../components/action-panel.js";
 import { Principal } from "../components/identity.js";
 import {
   DraftDetails,
@@ -13,6 +12,7 @@ import {
   useDrafts,
 } from "../components/kept-drafts.js";
 import { Markdown } from "../components/markdown.js";
+import { MarkdownEditor } from "../components/markdown-editor.js";
 import { Message } from "../components/message.js";
 import { Pager } from "../components/pager.js";
 import { SubjectHeading } from "../components/pull-header.js";
@@ -144,6 +144,11 @@ function draftOf(form: FormData): Written | undefined {
   switch (field(form, "intent")) {
     case "comment":
       return { fields: { comment: rawField(form, "body") } };
+    case "close":
+    case "reopen": {
+      const body = rawField(form, "body");
+      return body.trim() ? { fields: { comment: body } } : undefined;
+    }
     case "edit":
       return { fields: { title: field(form, "title"), body: rawField(form, "body") } };
     case "edit-comment": {
@@ -176,6 +181,32 @@ export async function action({
   const api = issueApiPath(params.owner, params.repo, number);
   const repoApi = repoApiPath(params.owner, params.repo);
   const intent = field(form, "intent");
+  // The composer's text goes first, as a comment: a refused one changes no state.
+  const withComment = async (change: "close" | "reopen", body: Record<string, unknown>) => {
+    const comment = rawField(form, "body");
+    const commented = comment.trim() !== "";
+    if (commented) {
+      const sent = await send(
+        "POST",
+        `${api}/comments`,
+        { body: comment },
+        "comment",
+        "The comment was not added, and nothing else was changed.",
+        { fields: { comment } },
+      );
+      if (sent.error !== undefined) return sent;
+    }
+    const answer = await send(
+      "PATCH",
+      api,
+      body,
+      commented ? `${change}-comment` : change,
+      change === "close" ? "The issue was not closed." : "The issue was not reopened.",
+    );
+    return commented && answer.error !== undefined
+      ? { ...answer, error: `Your comment was added. ${answer.error}` }
+      : answer;
+  };
   if (isMetaIntent(intent)) {
     const call = metaCall(intent, form, api);
     if ("refused" in call) return { error: call.refused, scope };
@@ -240,20 +271,14 @@ export async function action({
       const duplicate = positiveId(field(form, "duplicate_of"));
       if (reason === "duplicate" && duplicate === null)
         return { error: "Name the issue or pull request it duplicates.", scope };
-      return send(
-        "PATCH",
-        api,
-        {
-          state: "closed",
-          state_reason: reason,
-          ...(reason === "duplicate" && { duplicate_of: duplicate }),
-        },
-        "close",
-        "The issue was not closed.",
-      );
+      return withComment("close", {
+        state: "closed",
+        state_reason: reason,
+        ...(reason === "duplicate" && { duplicate_of: duplicate }),
+      });
     }
     case "reopen":
-      return send("PATCH", api, { state: "open" }, "reopen", "The issue was not reopened.");
+      return withComment("reopen", { state: "open" });
     case "react":
     case "unreact": {
       const call = reactionCall(form, api, repoApi);
@@ -273,13 +298,18 @@ export async function action({
   }
 }
 
+/** Answers after which the composer's text was sent as a comment. */
+const SENDS_COMMENT: ReadonlySet<string> = new Set(["comment", "close-comment", "reopen-comment"]);
+
 const DONE: Record<string, string> = {
   comment: "Comment added.",
   edit: "Saved.",
   "edit-comment": "Comment saved.",
   "delete-comment": "Comment deleted.",
   close: "Closed.",
+  "close-comment": "Commented and closed.",
   reopen: "Reopened.",
+  "reopen-comment": "Commented and reopened.",
   react: "Reaction added.",
   unreact: "Reaction taken back.",
   ...META_DONE,
@@ -463,10 +493,12 @@ export default function IssuePage({ loaderData }: Route.ComponentProps) {
   const mayClose = viewer !== null && (isAuthor || triage);
   const status = issueStatus(issue);
   const commentForm = useRef<HTMLFormElement>(null);
+  const [written, setWritten] = useState(false);
   // Cleared after its comment is added, unless something new was written while it was sent.
   const commentWritten = useRef(false);
   useEffect(() => {
-    if (result?.ok === "comment" && !commentWritten.current) commentForm.current?.reset();
+    if (result?.ok && SENDS_COMMENT.has(result.ok) && !commentWritten.current)
+      commentForm.current?.reset();
   }, [result]);
   const viewerField = <input type="hidden" name="viewer" value={viewer ?? ""} />;
   // An answer is this page's only in its scope (a draft never shows under another viewer or issue).
@@ -633,98 +665,106 @@ export default function IssuePage({ loaderData }: Route.ComponentProps) {
             <Pager links={pages} label="Comment" />
           </section>
 
-          {mayClose && (
-            <ActionPanel titleId="issue-state" title="State">
-              {issue.state === "open" ? (
-                <Form method="post">
-                  <input type="hidden" name="intent" value="close" />
-                  {viewerField}
-                  <fieldset>
-                    <legend>Close as</legend>
-                    {(
-                      [
-                        ["completed", "Completed"],
-                        ["not_planned", "Not planned"],
-                        // Marking a duplicate takes triage, the author's own issue included.
-                        ...(triage ? ([["duplicate", "Duplicate of"]] as const) : []),
-                      ] as const
-                    ).map(([value, label]) => (
-                      <p key={value}>
-                        <input
-                          type="radio"
-                          id={`close-${value}`}
-                          name="state_reason"
-                          value={value}
-                          defaultChecked={value === "completed"}
-                        />{" "}
-                        <label htmlFor={`close-${value}`} className="inline">
-                          {label}
-                        </label>
-                      </p>
-                    ))}
-                    {triage && (
-                      <>
-                        <label htmlFor="duplicate-of">
-                          Duplicate of (a number, for a duplicate)
-                        </label>
-                        <input id="duplicate-of" name="duplicate_of" inputMode="numeric" size={8} />
-                      </>
-                    )}
-                  </fieldset>
-                  <p className="action-panel-actions">
-                    <button type="submit" disabled={busy}>
-                      Close issue
-                    </button>
-                  </p>
-                </Form>
-              ) : (
-                <Form method="post" className="action-panel-actions">
-                  <input type="hidden" name="intent" value="reopen" />
-                  {viewerField}
-                  <button type="submit" disabled={busy}>
-                    Reopen issue
-                  </button>
-                </Form>
-              )}
-            </ActionPanel>
-          )}
-
-          {mayTalk ? (
-            <ActionPanel titleId="add-comment" title="Add a comment">
+          {mayTalk || mayClose ? (
+            <section className="composer" aria-labelledby="composer-title">
+              <h2 id="composer-title" className="composer-title">
+                {mayTalk ? "Add a comment" : "State"}
+              </h2>
               <Form
                 method="post"
                 ref={commentForm}
                 onInput={(event) => {
+                  if (!mayTalk) return;
                   commentWritten.current = true;
-                  drafts.write("comment", {
-                    fields: { comment: fieldsOf(event, ["body"]).body ?? "" },
-                  });
+                  const body = fieldsOf(event, ["body"]).body;
+                  if (body !== undefined) {
+                    setWritten(body !== "");
+                    drafts.write("comment", { fields: { comment: body } });
+                  }
                 }}
+                onReset={() => setWritten(false)}
                 onSubmit={() => {
                   commentWritten.current = false;
-                  drafts.sent("comment");
+                  if (mayTalk) drafts.sent("comment");
                 }}
               >
-                <input type="hidden" name="intent" value="comment" />
                 {viewerField}
-                <label htmlFor="comment-body">Comment (Markdown)</label>
-                <textarea
-                  id="comment-body"
-                  name="body"
-                  className="short"
-                  required
-                  defaultValue={drafts.get("comment")?.fields.comment ?? ""}
-                />
-                <p className="action-panel-actions">
-                  <button type="submit" className="primary" disabled={busy}>
-                    Comment
-                  </button>
+                {mayTalk && (
+                  <MarkdownEditor
+                    id="comment-body"
+                    name="body"
+                    label="Comment (Markdown)"
+                    required
+                    defaultValue={drafts.get("comment")?.fields.comment ?? ""}
+                  />
+                )}
+                {mayClose && issue.state === "open" && (
+                  <p className="composer-close-as">
+                    <label htmlFor="close-reason" className="inline">
+                      Close as
+                    </label>{" "}
+                    <select id="close-reason" name="state_reason" defaultValue="completed">
+                      <option value="completed">Completed</option>
+                      <option value="not_planned">Not planned</option>
+                      {/* Marking a duplicate takes triage, the author's own issue included. */}
+                      {triage && <option value="duplicate">Duplicate</option>}
+                    </select>
+                    {triage && (
+                      <>
+                        {" "}
+                        <label htmlFor="duplicate-of" className="inline">
+                          Duplicate of (a number, for a duplicate)
+                        </label>{" "}
+                        <input id="duplicate-of" name="duplicate_of" inputMode="numeric" size={8} />
+                      </>
+                    )}
+                  </p>
+                )}
+                <p className="composer-actions">
+                  {mayTalk && (
+                    <button
+                      type="submit"
+                      name="intent"
+                      value="comment"
+                      className="primary"
+                      data-shortcut-submit
+                      disabled={busy}
+                    >
+                      Comment
+                    </button>
+                  )}
+                  {mayClose &&
+                    (issue.state === "open" ? (
+                      <button
+                        type="submit"
+                        name="intent"
+                        value="close"
+                        formNoValidate
+                        disabled={busy}
+                      >
+                        {written ? "Close with comment" : "Close issue"}
+                      </button>
+                    ) : (
+                      <button
+                        type="submit"
+                        name="intent"
+                        value="reopen"
+                        formNoValidate
+                        disabled={busy}
+                      >
+                        {written ? "Reopen with comment" : "Reopen issue"}
+                      </button>
+                    ))}
                 </p>
+                {mayTalk && mayClose && (
+                  <p className="muted composer-hint">
+                    Text written here is added as a comment before the issue is closed or reopened.
+                  </p>
+                )}
               </Form>
-            </ActionPanel>
-          ) : (
-            issue.locked && <p className="muted">This conversation is locked.</p>
-          )}
+            </section>
+          ) : null}
+          {issue.locked && !mayTalk && <p className="muted">This conversation is locked.</p>}
 
           <UnsentText
             unsent={unsent}

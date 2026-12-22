@@ -1,5 +1,6 @@
 import type { RouterContextProvider } from "react-router";
 import { apiCall, apiGet, checkSession } from "./api.server.js";
+import { MERGE_METHODS } from "./merge.js";
 import {
   field,
   type PullRequest,
@@ -102,7 +103,9 @@ export async function submitReview(
   );
 }
 
-export type MergeResult = ActionResult | { pending: true; ok?: undefined; error?: undefined };
+export type MergeResult =
+  | ActionResult
+  | { pending: true; method: "merge" | "squash" | "rebase"; ok?: undefined; error?: undefined };
 
 /** Merges with the form's method, at the head it showed; a long rebase answers `pending`. */
 export async function mergePull(
@@ -111,8 +114,8 @@ export async function mergePull(
   api: string,
   form: FormData,
 ): Promise<MergeResult> {
-  const method = field(form, "merge_method");
-  if (!["merge", "squash", "rebase"].includes(method)) return { error: "Choose a merge method." };
+  const method = MERGE_METHODS.find((m) => m === field(form, "merge_method"));
+  if (method === undefined) return { error: "Choose a merge method." };
   const title = field(form, "commit_title");
   const message = rawField(form, "commit_message");
   const sha = field(form, "sha");
@@ -124,6 +127,6 @@ export async function mergePull(
   });
   if (result.status === 200) return { ok: "merge" };
   if (result.status === 409 && problemCode(result.body) === "merge_in_progress")
-    return { pending: true };
+    return { pending: true, method };
   return { error: problemDetail(result.body, "The pull request was not merged.") };
 }

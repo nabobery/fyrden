@@ -141,7 +141,10 @@ export default function Reviewers({ loaderData }: Route.ComponentProps) {
     </Form>
   );
   return (
-    <main key={`${at.owner}/${at.repo}#${at.number}:${viewer ?? "anonymous"}`} className="pull-tab">
+    <main
+      key={`${at.owner}/${at.repo}#${at.number}:${viewer ?? "anonymous"}`}
+      className="wide pull-tab"
+    >
       <PullHeader
         owner={at.owner}
         repo={at.repo}

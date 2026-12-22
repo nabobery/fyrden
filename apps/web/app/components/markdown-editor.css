@@ -1,0 +1,38 @@
+@layer components {
+  .markdown-editor {
+    margin: 0 0 var(--space-3);
+  }
+  .markdown-editor-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    justify-content: space-between;
+    gap: var(--space-1) var(--space-3);
+  }
+  .markdown-editor-tabs {
+    display: flex;
+    gap: var(--space-1);
+  }
+  .markdown-editor-tabs button {
+    min-height: 1.5rem;
+    padding: 0 var(--space-3);
+    border-color: transparent;
+    background: transparent;
+  }
+  .markdown-editor-tabs button[aria-selected="true"] {
+    border-color: var(--border-strong);
+    background: var(--raised);
+    font-weight: 600;
+  }
+  .markdown-editor textarea {
+    width: 100%;
+  }
+  .markdown-editor-preview {
+    min-height: 8rem;
+    padding: var(--space-2) var(--space-3);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--bg);
+    overflow-wrap: anywhere;
+  }
+}

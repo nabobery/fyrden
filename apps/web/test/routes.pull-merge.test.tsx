@@ -1,11 +1,12 @@
-// Reviewing and merging: the methods and requirements the base branch's
-// active rulesets set, what the review, merge and update-branch forms send,
-// a long rebase answered as still going on, refusals shown with their
-// reason, and a draft that cannot be merged.
+// Reviewing and merging: the merge readiness card read from
+// `pulls.status.get` (keyed to the base tip and head, each section degrading
+// alone when the token lacks its permission), what the review, merge and
+// update-branch forms send, a long rebase answered as still going on (with
+// and without a script), refusals shown with their reason, and a draft that
+// cannot be merged.
 
-import { DEFAULT_PULL_REQUEST_PARAMETERS } from "@fyrden/domain";
 import { describe, expect, it } from "vitest";
-import { mergeRules } from "../app/lib/merge.server.js";
+import type { PullStatus } from "../app/lib/merge.js";
 import { action, loader, default as Pull } from "../app/routes/repo.pull.js";
 import { formPost, json, ORIGIN } from "./helpers/context.js";
 import { api, pathOf, pullRequest, repo, VIEWER } from "./helpers/pulls.js";
@@ -13,223 +14,321 @@ import { renderPage } from "./helpers/render.js";
 
 const params = { owner: "ada", repo: "demo", number: "7" };
 const HEAD = "b".repeat(40);
+const BASE = "a".repeat(40);
 
-function ruleset(extra: Record<string, unknown> = {}) {
+function readiness(overrides: Partial<PullStatus> = {}): PullStatus {
   return {
-    name: "main rules",
-    target: "branch",
-    enforcement: "active",
-    conditions: { ref_name: { include: ["~DEFAULT_BRANCH"], exclude: [] } },
-    rules: [
-      {
-        type: "pull_request",
-        parameters: {
-          ...DEFAULT_PULL_REQUEST_PARAMETERS,
-          allowed_merge_methods: ["squash", "rebase"],
-        },
-      },
-    ],
-    ...extra,
-  } as Parameters<typeof mergeRules>[0][number];
+    number: 7,
+    state: "open",
+    draft: false,
+    merged: false,
+    base_ref: "main",
+    base_sha: BASE,
+    head_ref: "topic",
+    head_sha: HEAD,
+    head_ref_deleted: false,
+    mergeability: { status: "clean", reason: null, stale: false },
+    conflicts: { status: "none", count: 0, snapshot: null },
+    reviews: {
+      approvals: 0,
+      changes_requested: 0,
+      commented: 0,
+      allow_agent_approvals: true,
+      required_approvals: 0,
+      require_last_push_approval: false,
+      require_code_owner_review: false,
+      satisfied: true,
+      status: "ready",
+    },
+    threads: { unresolved: 0, require_resolved: false, satisfied: true },
+    rules: {
+      require_up_to_date: false,
+      up_to_date: null,
+      require_signatures: false,
+      allowed_methods: ["merge", "squash", "rebase"],
+    },
+    required_checks: {
+      status: "ready",
+      head_sha: HEAD,
+      strict: false,
+      blocking: false,
+      stale: false,
+      checks: [],
+    },
+    failing_jobs: { status: "ready", truncated: false, jobs: [] },
+    ...overrides,
+  };
 }
 
-describe("what the base branch's rulesets ask of a merge", () => {
-  it("allows every method, and asks nothing, without a ruleset", () => {
-    expect(mergeRules([], "main", "main")).toEqual({
-      methods: ["merge", "squash", "rebase"],
-      approvals: 0,
-      threadsResolved: false,
-      lastPushApproval: false,
-      upToDate: false,
-      signatures: false,
-      rulesets: [],
-    });
+const conversation = (extra: Record<string, () => Response> = {}, pull = {}) =>
+  api({
+    "GET /api/repos/ada/demo/pulls/7": () => json(pullRequest(pull)),
+    "GET /api/repos/ada/demo/issues/7/comments": () => json({ comments: [], next_cursor: null }),
+    "GET /api/repos/ada/demo/pulls/7/reviews": () => json({ reviews: [], next_cursor: null }),
+    "GET /api/repos/ada/demo": () => json(repo),
+    ...extra,
   });
 
-  it("allows the methods every applicable rule allows, and the most any asks", () => {
-    const rules = mergeRules(
-      [
-        ruleset(),
-        ruleset({
-          name: "release",
-          conditions: { ref_name: { include: ["refs/heads/**"], exclude: [] } },
-          rules: [
-            {
-              type: "pull_request",
-              parameters: {
-                allowed_merge_methods: ["merge", "squash"],
-                required_approving_review_count: 2,
-                required_review_thread_resolution: true,
-              },
-            },
-            { type: "require_up_to_date" },
-            { type: "required_signatures" },
-          ],
-        }),
-      ],
-      "main",
-      "main",
-    );
-    expect(rules).toMatchObject({
-      methods: ["squash"],
-      approvals: 2,
-      threadsResolved: true,
-      upToDate: true,
-      signatures: true,
-      rulesets: ["main rules", "release"],
-    });
-  });
+async function load(extra: Record<string, () => Response> = {}, pull = {}) {
+  const { context, calls } = conversation(extra, pull);
+  const data = await loader({
+    request: new Request(`${ORIGIN}/ada/demo/pull/7`, {
+      headers: { Cookie: "__Host-fyrden_session=s" },
+    }),
+    context,
+    params,
+  } as never);
+  // Text React renders in pieces reads as one.
+  const html = () => renderPage(Pull, "/ada/demo/pull/7", data).replaceAll("<!-- -->", "");
+  return { data, calls, html };
+}
 
-  it("ignores rulesets that only evaluate, are disabled, target tags or leave the branch out", () => {
-    const ignored = [
-      ruleset({ enforcement: "evaluate" }),
-      ruleset({ enforcement: "disabled" }),
-      ruleset({ target: "tag" }),
-      ruleset({ conditions: { ref_name: { include: ["~ALL"], exclude: ["refs/heads/main"] } } }),
-      ruleset({ conditions: { ref_name: { include: ["refs/heads/release/*"], exclude: [] } } }),
-    ];
-    expect(mergeRules(ignored, "main", "main").methods).toEqual(["merge", "squash", "rebase"]);
-    expect(mergeRules([ruleset()], "main", "trunk").methods).toEqual(["merge", "squash", "rebase"]);
-  });
-});
-
-describe("the conversation's merge box", () => {
-  it("reads the base branch's rulesets for an open pull request only", async () => {
-    for (const [state, expected] of [
-      ["open", ["squash", "rebase"]],
-      ["closed", null],
-    ] as const) {
-      const { context, calls } = api({
-        "GET /api/repos/ada/demo/pulls/7": () => json(pullRequest({ state })),
-        "GET /api/repos/ada/demo/issues/7/comments": () =>
-          json({ comments: [], next_cursor: null }),
-        "GET /api/repos/ada/demo/pulls/7/reviews": () => json({ reviews: [], next_cursor: null }),
-        "GET /api/repos/ada/demo": () => json(repo),
-        "GET /api/repos/ada/demo/rulesets": () => json({ rulesets: [ruleset()] }),
-      });
-      const data = await loader({
-        request: new Request(`${ORIGIN}/ada/demo/pull/7`),
-        context,
-        params,
-      } as never);
-      expect(data.rules?.methods ?? null, state).toEqual(expected);
+describe("the conversation's merge readiness card", () => {
+  it("reads the readiness for an open pull request only, never the rulesets or required checks apart", async () => {
+    for (const state of ["open", "closed"] as const) {
+      const { data, calls } = await load(
+        { "GET /api/repos/ada/demo/pulls/7/status": () => json(readiness()) },
+        { state },
+      );
+      expect(data.status !== null, state).toBe(state === "open");
       expect(
-        calls.some((c) => pathOf(c).endsWith("/rulesets")),
+        calls.some((c) => pathOf(c).endsWith("/pulls/7/status")),
         state,
       ).toBe(state === "open");
+      expect(calls.some((c) => /\/rulesets|\/required-checks/.test(pathOf(c)))).toBe(false);
     }
   });
 
-  it("offers every method, saying so, when the rulesets cannot be read", async () => {
-    const { context } = api({
-      "GET /api/repos/ada/demo/pulls/7": () => json(pullRequest()),
-      "GET /api/repos/ada/demo/issues/7/comments": () => json({ comments: [], next_cursor: null }),
-      "GET /api/repos/ada/demo/pulls/7/reviews": () => json({ reviews: [], next_cursor: null }),
-      "GET /api/repos/ada/demo": () => json(repo),
+  it("is keyed to the base tip and head it was judged on, and left out for another head", async () => {
+    const { html } = await load({
+      "GET /api/repos/ada/demo/pulls/7/status": () => json(readiness()),
     });
-    const data = await loader({
-      request: new Request(`${ORIGIN}/ada/demo/pull/7`, {
-        headers: { Cookie: "__Host-fyrden_session=s" },
-      }),
-      context,
-      params,
-    } as never);
-    expect(data.rules).toBeNull();
-    const html = renderPage(Pull, "/ada/demo/pull/7", data);
-    expect(html).toContain("could not be read; every method is offered");
-    expect(html).toContain("Rebase and merge");
+    expect(html()).toContain(
+      `Base <code>${BASE.slice(0, 7)}</code> and head <code>${HEAD.slice(0, 7)}</code>`,
+    );
+    const moved = await load({
+      "GET /api/repos/ada/demo/pulls/7/status": () => json(readiness({ head_sha: "c".repeat(40) })),
+    });
+    expect(moved.data.status).toBeNull();
+    expect(moved.html()).toContain("The merge readiness could not be read just now");
   });
 
-  const page = (pull: Record<string, unknown>, rules: unknown, viewer: string | null = VIEWER) =>
-    renderPage(Pull, "/ada/demo/pull/7", {
-      owner: "ada",
-      repo: "demo",
-      pull: pullRequest(pull),
-      viewer,
-      body: null,
-      timeline: [],
-      commentPages: { next: null, first: null },
-      reviewPages: { next: null, first: null },
-      checkRuns: { state: "read", body: { total_count: 0, check_runs: [], next_cursor: null } },
-      statuses: { state: "read", body: { total_count: 0, statuses: [], next_cursor: null } },
-      rules,
+  it("offers every method, saying so, when the readiness cannot be read", async () => {
+    const { data, html } = await load({
+      "GET /api/repos/ada/demo/pulls/7/status": () => json({ code: "oops", detail: "No." }, 500),
     });
-
-  it("offers only the allowed methods and lists what the rulesets ask", () => {
-    const html = page(
-      {},
-      mergeRules(
-        [
-          ruleset({
-            rules: [
-              {
-                type: "pull_request",
-                parameters: {
-                  allowed_merge_methods: ["squash"],
-                  required_approving_review_count: 1,
-                },
-              },
-            ],
-          }),
-        ],
-        "main",
-        "main",
-      ),
-    );
-    expect(html).toContain("Squash and merge");
-    expect(html).not.toContain("Create a merge commit");
-    expect(html).not.toContain("Rebase and merge");
-    expect(html).toContain("1 approving review of the head");
-    expect(html).toContain("No conflicts with the base branch.");
+    expect(data.status).toBeNull();
+    const page = html();
+    expect(page).toContain("every method is offered");
+    for (const label of ["Create a merge commit", "Squash and merge", "Rebase and merge"])
+      expect(page).toContain(label);
+    // The pull request's own mergeability stands in.
+    expect(page).toContain("No conflicts with the base branch.");
   });
 
-  it("says when no method is allowed, or the pull request conflicts, is a draft or is being checked", () => {
-    expect(page({}, { ...mergeRules([], "main", "main"), methods: [] })).toContain(
-      "allow no merge method in common",
-    );
-    const dirty = page(
-      { mergeable: false, mergeable_state: "dirty" },
-      mergeRules([], "main", "main"),
-    );
-    expect(dirty).toContain("This branch has conflicts");
+  it("offers only the methods the rules allow, and says when none is", async () => {
+    const squash = await load({
+      "GET /api/repos/ada/demo/pulls/7/status": () =>
+        json(readiness({ rules: { ...readiness().rules, allowed_methods: ["squash"] } })),
+    });
+    expect(squash.html()).toContain("Squash and merge");
+    expect(squash.html()).not.toContain("Create a merge commit");
+    const none = await load({
+      "GET /api/repos/ada/demo/pulls/7/status": () =>
+        json(readiness({ rules: { ...readiness().rules, allowed_methods: [] } })),
+    });
+    expect(none.html()).toContain("allow no merge method in common");
+  });
+
+  it("says each mergeability: conflicts with a link, draft, pending, stale and unavailable", async () => {
+    const at = async (status: Partial<PullStatus>, pull = {}) =>
+      (
+        await load(
+          { "GET /api/repos/ada/demo/pulls/7/status": () => json(readiness(status)) },
+          pull,
+        )
+      ).html();
+    const dirty = await at({
+      mergeability: { status: "dirty", reason: null, stale: false },
+      conflicts: { status: "conflicts", count: null, snapshot: "x" },
+    });
+    expect(dirty).toContain("This branch has conflicts with the base branch.");
     expect(dirty).toContain('href="/ada/demo/pull/7/conflicts"');
-    const draft = page({ draft: true, mergeable_state: "draft" }, mergeRules([], "main", "main"));
+    const draft = await at(
+      { draft: true, mergeability: { status: "draft", reason: null, stale: false } },
+      { draft: true },
+    );
     expect(draft).toContain("A draft cannot be merged.");
     expect(draft).toMatch(
       /<button type="submit" class="primary" disabled=""[^>]*>Merge pull request/,
     );
-    expect(page({ mergeable: null, mergeable_state: "unknown" }, null)).toContain(
-      "Checking whether it merges cleanly",
-    );
-    expect(page({ state: "closed" }, null)).not.toContain("Merge pull request");
-  });
-
-  it("says why it is not known when the check went past its budget or could not read an object", () => {
-    const unknown = { mergeable: null, mergeable_state: "unknown" };
-    const pending = page({ ...unknown, mergeable_reason: "pending" }, null);
+    const pending = await at({
+      mergeability: { status: "pending", reason: "pending", stale: false },
+      conflicts: { status: "pending", count: null, snapshot: null },
+    });
     expect(pending).toContain("Checking whether it merges cleanly…");
-    expect(pending).not.toContain("went past its budget");
-    const expensive = page({ ...unknown, mergeable_reason: "too_expensive" }, null);
-    expect(expensive).toContain("Checking whether it merges cleanly went past its budget");
-    expect(expensive).toContain("it will be checked again later");
-    expect(expensive).toContain("If this persists, merge it locally.");
-    expect(expensive).toContain("Merge pull request");
-    expect(expensive).not.toContain("an object it needs could not be read");
-    const unreadable = page({ ...unknown, mergeable_reason: "unreadable" }, null);
-    expect(unreadable).toContain("an object it needs could not be read");
-    expect(unreadable).toContain("It will be checked again later.");
-    expect(unreadable).not.toContain("went past its budget");
     expect(pending).toMatch(/<button type="button"[^>]*>Check again<\/button>/);
-    for (const html of [expensive, unreadable]) {
-      expect(html).toMatch(/<button type="button"[^>]*>Refresh<\/button>/);
-      expect(html).not.toContain("Check again");
-    }
+    const stale = await at({ mergeability: { status: "clean", reason: null, stale: true } });
+    expect(stale).toContain("this pair waits its turn");
+    expect(stale).not.toContain("No conflicts with the base branch.");
+    const expensive = await at({
+      mergeability: { status: "unavailable", reason: "too_expensive", stale: false },
+    });
+    expect(expensive).toContain("Checking whether it merges cleanly went past its budget.");
+    expect(expensive).toContain("If this persists, merge it locally.");
+    expect(expensive).toMatch(/<button type="button"[^>]*>Refresh<\/button>/);
+    const unreadable = await at({
+      mergeability: { status: "unavailable", reason: "unreadable", stale: false },
+    });
+    expect(unreadable).toContain("An object it needs could not be read.");
+    const gone = await at({ mergeability: { status: "unavailable", reason: null, stale: false } });
+    expect(gone).toContain("The base branch could not be read.");
   });
 
-  it("lets the author only comment in a review", () => {
-    expect(page({}, null)).toContain("you may only comment");
-    expect(page({}, null, "usr_other")).not.toContain("you may only comment");
-    expect(page({}, null, null)).not.toContain("Submit review");
+  it("says why it is not known from the pull request's own state when the readiness is not read", async () => {
+    const unknown = { mergeable: null, mergeable_state: "unknown" };
+    const expensive = (await load({}, { ...unknown, mergeable_reason: "too_expensive" })).html();
+    expect(expensive).toContain("went past its budget");
+    expect(expensive).toContain("Merge pull request");
+    const unreadable = (await load({}, { ...unknown, mergeable_reason: "unreadable" })).html();
+    expect(unreadable).toContain("An object it needs could not be read.");
+    const pending = (await load({}, { ...unknown, mergeable_reason: "pending" })).html();
+    expect(pending).toContain("Checking whether it merges cleanly…");
+  });
+
+  it("counts reviews against the rules, leaving a code owners' review to the merge", async () => {
+    const reviews = (r: Partial<PullStatus["reviews"]>) =>
+      load({
+        "GET /api/repos/ada/demo/pulls/7/status": () =>
+          json(readiness({ reviews: { ...readiness().reviews, ...r } })),
+      });
+    const short = (
+      await reviews({ approvals: 1, required_approvals: 2, satisfied: false, commented: 2 })
+    ).html();
+    expect(short).toContain("Review required");
+    expect(short).toContain("1 of 2 required approvals, 2 people commented.");
+    const changes = (await reviews({ changes_requested: 1, satisfied: false })).html();
+    expect(changes).toContain("Changes requested");
+    expect(changes).toContain("1 request for changes");
+    const owners = (
+      await reviews({ require_code_owner_review: true, satisfied: null, status: "pending" })
+    ).html();
+    expect(owners).toContain("A code owners&#x27; review is asked for: the merge judges it.");
+    const unread = (await reviews({ status: "unavailable", satisfied: null })).html();
+    expect(unread).toContain("Reviews not counted");
+  });
+
+  it("shows unresolved threads, whether the head is up to date, and signed commits", async () => {
+    const { html } = await load({
+      "GET /api/repos/ada/demo/pulls/7/status": () =>
+        json(
+          readiness({
+            threads: { unresolved: 2, require_resolved: true, satisfied: false },
+            rules: {
+              require_up_to_date: true,
+              up_to_date: false,
+              require_signatures: true,
+              allowed_methods: ["merge"],
+            },
+          }),
+        ),
+    });
+    const page = html();
+    expect(page).toContain("2 unresolved review threads");
+    expect(page).toContain("A rule asks every review thread resolved.");
+    expect(page).toContain("Behind the base branch.");
+    expect(page).toContain("Signed commits required.");
+    const unknown = await load({
+      "GET /api/repos/ada/demo/pulls/7/status": () =>
+        json(readiness({ rules: { ...readiness().rules, require_up_to_date: true } })),
+    });
+    expect(unknown.html()).toContain("Not known whether the head is up to date.");
+  });
+
+  it("lists failing CI jobs by name, linked to their job or run, with no log", async () => {
+    const { html } = await load({
+      "GET /api/repos/ada/demo/pulls/7/status": () =>
+        json(
+          readiness({
+            failing_jobs: {
+              status: "ready",
+              truncated: true,
+              jobs: [
+                {
+                  run_id: "run_1",
+                  job_id: 3,
+                  name: "test <script>",
+                  status: "completed",
+                  conclusion: "timed_out",
+                  details_url: null,
+                },
+                {
+                  run_id: "run_2",
+                  job_id: null,
+                  name: "broken workflow",
+                  status: "completed",
+                  conclusion: "failure",
+                  details_url: null,
+                },
+              ],
+            },
+          }),
+        ),
+    });
+    const page = html();
+    expect(page).toContain("2 CI jobs failed on the head");
+    expect(page).toContain('href="/ada/demo/actions/runs/run_1/job/3"');
+    expect(page).toContain('href="/ada/demo/actions/runs/run_2"');
+    expect(page).toContain("Timed out");
+    expect(page).toContain("test &lt;script&gt;");
+    expect(page).toContain("the first 50 by name are listed");
+  });
+
+  it("degrades each section alone for a token without statuses:read or actions:read", async () => {
+    const { data, html } = await load({
+      "GET /api/repos/ada/demo/pulls/7/status": () =>
+        json(
+          readiness({
+            required_checks: { status: "unavailable", reason: "missing_permission", checks: [] },
+            failing_jobs: { status: "unavailable", reason: "missing_permission", jobs: [] },
+          }),
+        ),
+    });
+    expect(data.status).not.toBeNull();
+    const page = html();
+    expect(page).toContain("Required checks not shown");
+    expect(page).toContain("<code>statuses:read</code>");
+    expect(page).toContain("Failing CI jobs not shown");
+    expect(page).toContain("<code>actions:read</code>");
+    const card =
+      /<section class="action-panel merge-box"[\s\S]*?<\/section><section class="composer"/.exec(
+        page,
+      )?.[0] ?? "";
+    expect(card).toContain("Required checks not shown");
+    expect(card).not.toContain("reload");
+    // The rest is still answered, and the merge still offered.
+    expect(page).toContain("No conflicts with the base branch.");
+    expect(page).toMatch(/<button type="submit" class="primary">Merge pull request/);
+  });
+
+  it("keeps a named live region for the merge's announcement, empty until a merge", async () => {
+    const { html } = await load({
+      "GET /api/repos/ada/demo/pulls/7/status": () => json(readiness()),
+    });
+    expect(html()).toMatch(/<div role="status" aria-label="Merge status"[^>]*><\/div>/);
+    const merged = await load(
+      {},
+      { state: "closed", merged: true, merge_commit_sha: "c".repeat(40) },
+    );
+    expect(merged.html()).toMatch(/<div role="status" aria-label="Merge status"[^>]*><\/div>/);
+  });
+
+  it("offers the review from the card, the author's only as a comment", async () => {
+    const { html } = await load({
+      "GET /api/repos/ada/demo/pulls/7/status": () => json(readiness()),
+    });
+    expect(html()).toContain("<summary>Review changes</summary>");
+    expect(html()).toContain("you may only comment");
   });
 });
 
@@ -303,6 +402,7 @@ describe("reviewing, merging and updating the branch", () => {
       json({ code: "merge_in_progress", detail: "The rebase goes on in the background." }, 409);
     expect((await act({ intent: "merge", merge_method: "rebase" }, inProgress)).outcome).toEqual({
       pending: true,
+      method: "rebase",
     });
     const refused = () =>
       json(
@@ -339,33 +439,9 @@ describe("reviewing, merging and updating the branch", () => {
 });
 
 describe("the required status checks of a merge", () => {
-  const requiring = (strict: boolean) =>
-    ruleset({
-      name: "main needs CI",
-      rules: [
-        {
-          type: "required_status_checks",
-          parameters: {
-            required_status_checks: [{ context: "ci/build" }],
-            strict_required_status_checks_policy: strict,
-            do_not_enforce_on_create: false,
-          },
-        },
-      ],
-    });
-
-  it("count among the rulesets, and ask the head up to date when strict", () => {
-    expect(mergeRules([requiring(true)], "main", "main")).toMatchObject({
-      upToDate: true,
-      rulesets: ["main needs CI"],
-    });
-    expect(mergeRules([requiring(false)], "main", "main")).toMatchObject({
-      upToDate: false,
-      rulesets: ["main needs CI"],
-    });
-  });
-
-  const blocking = {
+  const blocking: PullStatus["required_checks"] = {
+    status: "failing",
+    stale: false,
     head_sha: HEAD,
     strict: true,
     blocking: true,
@@ -403,81 +479,45 @@ describe("the required status checks of a merge", () => {
     ],
   };
 
-  const loaded = async (requiredChecks: () => Response) => {
-    const { context, calls } = api({
-      "GET /api/repos/ada/demo/pulls/7": () => json(pullRequest()),
-      "GET /api/repos/ada/demo/issues/7/comments": () => json({ comments: [], next_cursor: null }),
-      "GET /api/repos/ada/demo/pulls/7/reviews": () => json({ reviews: [], next_cursor: null }),
-      "GET /api/repos/ada/demo": () => json(repo),
-      "GET /api/repos/ada/demo/rulesets": () => json({ rulesets: [requiring(true)] }),
-      "GET /api/repos/ada/demo/pulls/7/required-checks": requiredChecks,
+  const loaded = (checks: PullStatus["required_checks"]) =>
+    load({
+      "GET /api/repos/ada/demo/pulls/7/status": () => json(readiness({ required_checks: checks })),
     });
-    const data = await loader({
-      request: new Request(`${ORIGIN}/ada/demo/pull/7`, {
-        headers: { Cookie: "__Host-fyrden_session=s" },
-      }),
-      context,
-      params,
-    } as never);
-    return { data, calls };
-  };
 
-  it("are read for an open pull request and listed, each with where it stands", async () => {
-    const { data, calls } = await loaded(() => json(blocking));
-    expect(calls.some((c) => pathOf(c).endsWith("/pulls/7/required-checks"))).toBe(true);
-    expect(data.requiredChecks).toEqual(blocking);
-    // Text React renders in pieces reads as one.
-    const html = renderPage(Pull, "/ada/demo/pull/7", data).replaceAll("<!-- -->", "");
-    expect(html).toContain("Required checks");
+  it("are listed, each with where it stands", async () => {
+    const { html } = await loaded(blocking);
+    const page = html();
+    expect(page).toContain("Required checks");
     // A list to assistive technology even without its markers.
-    expect(html).toMatch(/<ul role="list" aria-labelledby="[^"]+-title">/);
-    expect(html).toContain("3 required checks have not passed.");
-    expect(html).toContain("Merging needs them to pass, or permission to bypass the ruleset.");
+    expect(page).toMatch(/<ul role="list" aria-labelledby="[^"]+-title">/);
+    expect(page).toContain("3 required checks have not passed");
+    expect(page).toContain("Merging needs them to pass, or permission to bypass the ruleset.");
     for (const [name, words] of [
       ["ci/build", "Passed"],
       ["test", "Pending"],
       ["lint", "Failing"],
       ["docs", "Expected"],
     ])
-      expect(html).toMatch(new RegExp(`${words}</span>.*<code>${name}</code>`, "s"));
-    expect(html).toContain("from <code>ci</code>");
-    expect(html).toContain('href="https://ci.example/1"');
+      expect(page).toMatch(new RegExp(`${words}</span>.*<code>${name}</code>`, "s"));
+    expect(page).toContain("from <code>ci</code>");
+    expect(page).toContain('href="https://ci.example/1"');
     // The server decides: a role that bypasses the ruleset may still merge.
-    expect(html).toMatch(/<button type="submit" class="primary">Merge pull request/);
+    expect(page).toMatch(/<button type="submit" class="primary">Merge pull request/);
   });
 
   it("say so when every required check passed", async () => {
-    const { data } = await loaded(() =>
-      json({
-        ...blocking,
-        blocking: false,
-        checks: [blocking.checks[0]],
-      }),
-    );
-    const html = renderPage(Pull, "/ada/demo/pull/7", data);
-    expect(html).toContain("All required checks passed.");
-    expect(html).not.toContain("have not passed");
+    const { html } = await loaded({
+      ...blocking,
+      status: "ready",
+      blocking: false,
+      checks: [blocking.checks[0] as PullStatus["required_checks"]["checks"][number]],
+    });
+    expect(html()).toContain("All required checks passed");
+    expect(html()).not.toContain("have not passed");
   });
 
-  it("are left out when they were judged on another head than the page shows", async () => {
-    const { data } = await loaded(() =>
-      json({
-        ...blocking,
-        head_sha: "c".repeat(40),
-        blocking: false,
-        checks: [blocking.checks[0]],
-      }),
-    );
-    expect(data.requiredChecks).toBeNull();
-    const html = renderPage(Pull, "/ada/demo/pull/7", data);
-    expect(html).not.toContain("All required checks passed.");
-    expect(html).toContain("The required checks of this head could not be read");
-  });
-
-  it("are left out, saying so, when they cannot be read", async () => {
-    const { data } = await loaded(() => json({ code: "missing_permission", detail: "No." }, 403));
-    expect(data.requiredChecks).toBeNull();
-    const html = renderPage(Pull, "/ada/demo/pull/7", data);
-    expect(html).toContain("The required checks of this head could not be read");
+  it("say when they were judged on another commit than the head", async () => {
+    const { html } = await loaded({ ...blocking, stale: true, head_sha: "c".repeat(40) });
+    expect(html()).toContain("not the head shown");
   });
 });
