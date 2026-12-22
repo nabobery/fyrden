@@ -173,19 +173,9 @@ const KNOWN: readonly {
   readonly finding: string;
 }[] = [
   {
-    screens: ["repo-home", "issue"],
-    viewports: SMALL,
-    finding: "axe: scrollable-region-focusable: pre",
-  },
-  {
     screens: ["blob"],
     viewports: SMALL,
     finding: 'axe: scrollable-region-focusable: diffs-container,code[data-code=""]',
-  },
-  {
-    screens: ["pull-files"],
-    viewports: SMALL,
-    finding: "axe: scrollable-region-focusable: .markdown > pre",
   },
 ];
 
