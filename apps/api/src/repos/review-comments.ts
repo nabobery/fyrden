@@ -11,6 +11,7 @@ import type {
   unresolveReviewThread,
   updateReviewComment,
 } from "@fyrden/api-contract";
+import { MAX_PAGE_BYTES } from "@fyrden/api-contract";
 import { coAuthorTrailers } from "@fyrden/domain";
 import { appendTrailers } from "@fyrden/git-core";
 import type { Reacted } from "../do/repo/reactions.js";
@@ -25,7 +26,7 @@ import { decodeCursor, encodeCursor } from "../ops/cursor.js";
 import { type OpContext, OperationError } from "../ops/execute.js";
 import { pageOf } from "../ops/pages.js";
 import { resolveOne } from "../signing/verification.js";
-import { type Unresolved, withActors } from "./actors.js";
+import { actorGrowth, type Unresolved, withActors } from "./actors.js";
 import type { RepoEntry } from "./directory.js";
 import { commitIdentityOf, noReplyPeople } from "./file-writes.js";
 import { actorOf, failure } from "./pulls.js";
@@ -105,7 +106,13 @@ export async function listReviewCommentsOperation(
   );
   if (listed === null) throw failure(entry, "repo_not_found");
   if (listed === undefined) throw failure(entry, "not_found", input.pull_number);
-  const page = pageOf(listed.comments, input.per_page, (c) => commentOutput(c, listed.comparison));
+  const page = pageOf(
+    listed.comments,
+    input.per_page,
+    (c) => commentOutput(c, listed.comparison),
+    MAX_PAGE_BYTES,
+    actorGrowth,
+  );
   return withActors<Output<typeof listReviewComments>>(ctx, {
     comments: page.shown,
     next_cursor: page.more && page.last ? encodeCursor(String(page.last.id)) : null,

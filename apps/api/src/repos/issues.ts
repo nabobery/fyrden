@@ -10,12 +10,13 @@ import type {
   unlockIssue,
   updateIssue,
 } from "@fyrden/api-contract";
+import { MAX_PAGE_BYTES } from "@fyrden/api-contract";
 import type { SubjectBoundary, SubjectFilter, SubjectKind } from "../do/repo/issues.js";
 import { repoFor } from "../git/chunked/operations.js";
 import { decodeBytesCursor, encodeBytesCursor, invalidCursor } from "../ops/cursor.js";
 import { type OpContext, OperationError } from "../ops/execute.js";
 import { pageOf } from "../ops/pages.js";
-import { withActors } from "./actors.js";
+import { actorGrowth, withActors } from "./actors.js";
 import { authorize, findReposById, type RepoEntry } from "./directory.js";
 import { actorOf, failure, refusedVersion, staleError } from "./pulls.js";
 import { principalsByLogin } from "./reviews.js";
@@ -241,7 +242,13 @@ export async function listIssuesOperation(
     filter: filtering.filter,
   });
   if (listing === null) throw failure(entry, "repo_not_found");
-  const page = pageOf(listing.subjects, input.per_page, (s) => subjectOutput(s, kinds));
+  const page = pageOf(
+    listing.subjects,
+    input.per_page,
+    (s) => subjectOutput(s, kinds),
+    MAX_PAGE_BYTES,
+    actorGrowth,
+  );
   // Cut short by its bytes: the next page starts after the last item carried.
   const last = page.last && (page.last.kind === "issue" ? page.last.issue : page.last.pull);
   const next =

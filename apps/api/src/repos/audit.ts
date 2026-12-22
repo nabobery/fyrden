@@ -39,16 +39,28 @@ const entryOutput = (entry: AuditLogEntry): Unresolved<Entry> => ({
   details: auditDetails(entry.details === null ? null : JSON.parse(entry.details)),
 });
 
+const CURSOR = /^(0|[1-9][0-9]{0,15})\.([1-9][0-9]{0,15})$/;
+
+function cursorOf(cursor: string | undefined): { epoch: number; seq: number } | null {
+  const raw = decodeCursor(cursor, (n) => {
+    const m = CURSOR.exec(n);
+    return m !== null && Number.isSafeInteger(Number(m[1])) && Number.isSafeInteger(Number(m[2]));
+  });
+  if (raw === "") return null;
+  const [epoch = "", seq = ""] = raw.split(".");
+  return { epoch: Number(epoch), seq: Number(seq) };
+}
+
 export async function listRepoAuditOperation(
   ctx: OpContext,
   input: Input<typeof listRepoAudit>,
 ): Promise<Output<typeof listRepoAudit>> {
-  const cursor = decodeCursor(input.cursor, (n) => /^[1-9][0-9]{0,15}$/.test(n));
+  const before = cursorOf(input.cursor);
   const entry = await repoFor(ctx, input.owner, input.repo, "administration:read");
   ctx.metrics.count("do.request", { class: "RepoDO", method: "auditLog" });
   const page = await ctx.env.REPO.getByName(entry.id).auditLog({
-    before: cursor === "" ? null : Number(cursor),
-    limit: input.per_page + 1,
+    before,
+    limit: input.per_page,
     action: input.action ?? null,
     actorId: input.actor_id ?? null,
   });
@@ -58,12 +70,15 @@ export async function listRepoAuditOperation(
       "repo_not_found",
       `No repository ${entry.ownerHandle}/${entry.name} was found.`,
     );
-  const shown = page.entries.slice(0, input.per_page);
-  const last = shown.at(-1);
+  if ("stale" in page)
+    throw new OperationError(
+      409,
+      "cursor_stale",
+      "The repository was restored since this cursor was made: start again without it.",
+    );
   return withActors<Output<typeof listRepoAudit>>(ctx, {
-    entries: shown.map(entryOutput),
+    entries: page.entries.map(entryOutput),
     archived_before: page.archivedBefore,
-    next_cursor:
-      page.entries.length > input.per_page && last ? encodeCursor(String(last.seq)) : null,
+    next_cursor: page.next === null ? null : encodeCursor(`${page.epoch}.${page.next}`),
   });
 }

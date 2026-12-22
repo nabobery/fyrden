@@ -13,8 +13,8 @@ import { decodeSeekCursor, encodeSeekCursor } from "../ops/cursor.js";
 import { type OpContext, OperationError } from "../ops/execute.js";
 import {
   authorize,
+  canAccessOwn,
   findReposById,
-  ownAccessible,
   type RepoEntry,
   resolveRepo,
 } from "../repos/directory.js";
@@ -325,25 +325,8 @@ async function ownerOf(ctx: OpContext, principalId: string): Promise<string | nu
   return row?.owner_id ?? null;
 }
 
-/**
- * `owner/name` of those of `ids` the caller may read now, in one directory
- * query and, for a repository outside its own account, one authorization
- * each (deduplicated): a deleted repository, or one it lost access to, is
- * not named.
- */
-async function readableNames(ctx: OpContext, ids: readonly string[]): Promise<Map<string, string>> {
-  const entries = await findReposById(ctx.env, [...new Set(ids)], ctx.metrics);
-  const own = entries.filter((e) => ownsUserAccount(ctx.auth.principalId, e.ownerId));
-  const others = entries.filter((e) => !ownsUserAccount(ctx.auth.principalId, e.ownerId));
-  const [ownReadable, othersAllowed] = await Promise.all([
-    ownAccessible(ctx.env, ctx.auth, own, "metadata:read", ctx.metrics),
-    Promise.all(
-      others.map((entry) => authorize(ctx.env, ctx.auth, entry, "metadata:read", ctx.metrics)),
-    ),
-  ]);
-  const readable: RepoEntry[] = [...ownReadable, ...others.filter((_, i) => othersAllowed[i])];
-  return new Map(readable.map((e) => [e.id, `${e.ownerHandle}/${e.name}`]));
-}
+/** Repository authorizations one `grants.list` page makes at most (each can be an object call). */
+export const MAX_GRANT_NAME_CHECKS = 100;
 
 /** The `grants.list` operation: newest first. */
 export async function listGrantsOperation(
@@ -351,6 +334,7 @@ export async function listGrantsOperation(
   input: Input<typeof listGrants>,
 ): Promise<Output<typeof listGrants>> {
   refuseDelegated(ctx);
+  keepCallerPayer();
   const before = decodeSeekCursor(input.cursor, "grt") ?? {
     at: Number.MAX_SAFE_INTEGER,
     id: "",
@@ -366,12 +350,45 @@ export async function listGrantsOperation(
     )
     .bind(me, before.at, before.id, input.per_page + 1)
     .all<GrantRow>();
-  const page = results.slice(0, input.per_page);
-  const last = page.at(-1);
-  const names = await readableNames(
-    ctx,
-    page.flatMap((row) => list(row.repo_ids) ?? []),
+  const candidates = results.slice(0, input.per_page);
+  const entries = new Map(
+    (
+      await findReposById(
+        ctx.env,
+        [...new Set(candidates.flatMap((row) => list(row.repo_ids) ?? []))],
+        ctx.metrics,
+      )
+    ).map((e) => [e.id, e]),
   );
+  const ownOutright = (e: RepoEntry) =>
+    ownsUserAccount(me, e.ownerId) && (ctx.auth.ceilingIds ?? []).every((o) => o === me);
+  // A page ends early rather than authorize more than its budget: the cursor
+  // follows the last grant whose repositories were all checked.
+  const checked = new Map<string, RepoEntry>();
+  const page: GrantRow[] = [];
+  for (const row of candidates) {
+    const costly = new Set(
+      (list(row.repo_ids) ?? []).filter((id) => {
+        const e = entries.get(id);
+        return e !== undefined && !ownOutright(e) && !checked.has(id);
+      }),
+    );
+    if (page.length > 0 && checked.size + costly.size > MAX_GRANT_NAME_CHECKS) break;
+    for (const id of costly) checked.set(id, entries.get(id) as RepoEntry);
+    page.push(row);
+  }
+  const shownIds = new Set(page.flatMap((row) => list(row.repo_ids) ?? []));
+  const cheap = [...entries.values()].filter((e) => shownIds.has(e.id) && ownOutright(e));
+  const costly = [...checked.values()];
+  const allowed = await Promise.all(
+    costly.map((e) => authorize(ctx.env, ctx.auth, e, "metadata:read", ctx.metrics)),
+  );
+  const readable = [
+    ...cheap.filter((e) => canAccessOwn(ctx.auth, e, "metadata:read")),
+    ...costly.filter((_, i) => allowed[i]),
+  ];
+  const names = new Map(readable.map((e) => [e.id, `${e.ownerHandle}/${e.name}`]));
+  const last = page.at(-1);
   return {
     grants: page.map((row) => {
       const shown = output(row);
@@ -382,7 +399,7 @@ export async function listGrantsOperation(
       };
     }),
     next_cursor:
-      results.length > input.per_page && last
+      results.length > page.length && last
         ? encodeSeekCursor({ at: last.created_at, id: last.id })
         : null,
   };

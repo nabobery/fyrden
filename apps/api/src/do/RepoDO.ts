@@ -3728,7 +3728,9 @@ export class RepoDO extends MigratingDO {
   /** A page of the repository's audit log, newest first; null once the repository is gone. */
   auditLog(query: AuditLogQuery) {
     return this.#measured("auditLog", async () =>
-      this.#refusesReads() ? null : readAuditLog(this.ctx.storage, query, this.git.context.now()),
+      this.#refusesReads()
+        ? null
+        : readAuditLog(this.ctx.storage, this.events.epochGen(), query, this.git.context.now()),
     );
   }
 

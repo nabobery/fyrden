@@ -14,6 +14,7 @@ import type {
   updatePull,
   updatePullBranch,
 } from "@fyrden/api-contract";
+import { MAX_PAGE_BYTES } from "@fyrden/api-contract";
 import {
   MAX_PULL_TEAM_REVIEWERS,
   MAX_REQUESTED_REVIEWERS,
@@ -24,7 +25,7 @@ import { decodeBytesCursor, decodeCursor, encodeBytesCursor, encodeCursor } from
 import { hasPermission, type OpContext, OperationError } from "../ops/execute.js";
 import { pageOf } from "../ops/pages.js";
 import { resolveVerification } from "../signing/verification.js";
-import { withActors } from "./actors.js";
+import { actorGrowth, withActors } from "./actors.js";
 import { authorize, findReposById, networkReposOf, type RepoEntry } from "./directory.js";
 import { commitIdentityFor, commitIdentityOf } from "./file-writes.js";
 import { pullOutput } from "./shapes.js";
@@ -246,7 +247,13 @@ export async function listPullsOperation(
     input.per_page + 1,
   );
   if (!pulls) throw repoNotFound(entry);
-  const page = pageOf(pulls, input.per_page, (p) => pullOutput(p, readable(ctx, entry)));
+  const page = pageOf(
+    pulls,
+    input.per_page,
+    (p) => pullOutput(p, readable(ctx, entry)),
+    MAX_PAGE_BYTES,
+    actorGrowth,
+  );
   return withActors<Output<typeof listPulls>>(ctx, {
     pull_requests: page.shown,
     next_cursor: page.more && page.last ? encodeCursor(String(page.last.number)) : null,

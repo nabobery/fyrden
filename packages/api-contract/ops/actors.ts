@@ -15,7 +15,6 @@ export const ActorSummary = z.object({
 });
 export type ActorSummary = z.infer<typeof ActorSummary>;
 
-/** The name of the summaries that go with an answer's `performed_via_agents`. */
 export const AGENT_ACTORS_FIELD = "performed_via_agent_actors";
 
 export const PerformedViaAgentActors = z

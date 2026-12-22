@@ -7,10 +7,11 @@ import type {
   Output,
   updateComment,
 } from "@fyrden/api-contract";
+import { MAX_PAGE_BYTES } from "@fyrden/api-contract";
 import { decodeCursor, encodeCursor } from "../ops/cursor.js";
 import { type OpContext, OperationError } from "../ops/execute.js";
 import { pageOf } from "../ops/pages.js";
-import { withActors } from "./actors.js";
+import { actorGrowth, withActors } from "./actors.js";
 import type { RepoEntry } from "./directory.js";
 import { actorOf, failure, refusedVersion, staleError } from "./pulls.js";
 import { commentOutput } from "./shapes.js";
@@ -48,7 +49,7 @@ export async function listCommentsOperation(
   );
   if (comments === null) throw failure(entry, "repo_not_found");
   if (comments === undefined) throw subjectNotFound(input.issue_number);
-  const page = pageOf(comments, input.per_page, commentOutput);
+  const page = pageOf(comments, input.per_page, commentOutput, MAX_PAGE_BYTES, actorGrowth);
   return withActors<Output<typeof listComments>>(ctx, {
     comments: page.shown,
     next_cursor: page.more && page.last ? encodeCursor(String(page.last.id)) : null,

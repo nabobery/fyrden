@@ -7,7 +7,7 @@ import { uniqueId } from "@fyrden/testing";
 import { beforeEach, describe, expect, it } from "vitest";
 import { auditArchiveHandler } from "../src/do/base/audit-archiver.js";
 import type { RepoDO } from "../src/do/RepoDO.js";
-import { readAuditLog } from "../src/do/repo/audit-log.js";
+import { AUDIT_SCAN_ROWS, readAuditLog } from "../src/do/repo/audit-log.js";
 import { auditDetails } from "../src/repos/audit.js";
 import { agentFor } from "./helpers/agents.js";
 import { api, json, user, type Who } from "./helpers/api.js";
@@ -163,6 +163,49 @@ describe("a repository's audit log", () => {
     expect(JSON.stringify(got.body)).not.toMatch(/secret|hidden|refusal|grt_|tok_|req_/);
   });
 
+  it("examines a bounded number of rows a page, a filter going on by cursor", async () => {
+    await runInDurableObject(env.REPO.getByName(repo.id), async (_: RepoDO, state) => {
+      for (let i = 0; i < AUDIT_SCAN_ROWS + 5; i++)
+        state.storage.sql.exec(
+          `INSERT INTO audit_log (epoch_gen, at, actor_id, action, target_id, result, details)
+           VALUES (0, ?, ?, ?, ?, 'ok', NULL)`,
+          i,
+          owner.principalId,
+          i === 0 ? "label.delete" : "refs.update",
+          repo.id,
+        );
+    });
+    const first = await audit(owner.token, "?action=label.delete");
+    expect(first.status).toBe(200);
+    expect(first.body.entries).toEqual([]);
+    expect(first.body.next_cursor).not.toBeNull();
+    const second = await audit(
+      owner.token,
+      `?action=label.delete&cursor=${encodeURIComponent(first.body.next_cursor ?? "")}`,
+    );
+    expect(second.body.entries.map((e) => e.action)).toEqual(["label.delete"]);
+    expect(second.body.next_cursor).toBeNull();
+  });
+
+  it("refuses a cursor made before a restore, and one it never made", async () => {
+    for (let i = 0; i < 2; i++)
+      expect((await api("POST", `${path}/issues`, owner.token, { title: "Bug" })).status).toBe(201);
+    const first = await audit(owner.token, "?per_page=1");
+    const cursor = encodeURIComponent(first.body.next_cursor ?? "");
+    await runInDurableObject(env.REPO.getByName(repo.id), async (_: RepoDO, state) => {
+      state.storage.sql.exec("UPDATE repo_meta SET epoch_gen = epoch_gen + 1");
+    });
+    expect(await audit(owner.token, `?cursor=${cursor}`)).toMatchObject({
+      status: 409,
+      body: { code: "cursor_stale" },
+    });
+    const unsafe = btoa("0.9999999999999999").replace(/=+$/, "");
+    expect(await audit(owner.token, `?cursor=${unsafe}`)).toMatchObject({
+      status: 422,
+      body: { code: "invalid_cursor" },
+    });
+  });
+
   it("is a tool", async () => {
     const result = await callTool(owner.token, "list_repository_audit_log", {
       owner: owner.handle,
@@ -195,7 +238,6 @@ describe("archived_before", () => {
   const DAY = 24 * 60 * 60 * 1000;
   const T0 = Date.UTC(2026, 9, 13, 10);
 
-  /** A fresh object, rows at `ats`, and an archiver on a test clock. */
   function withRows<R>(
     ats: number[],
     fn: (a: {
@@ -237,12 +279,17 @@ describe("archived_before", () => {
   }
 
   const query = { before: null, limit: 10, action: null, actorId: null };
+  const read = (storage: DurableObjectStorage, now: number) => {
+    const page = readAuditLog(storage, 1, query, now);
+    if ("stale" in page) throw new Error("stale");
+    return page;
+  };
 
   it("is null while nothing was pruned, archived or not", async () => {
     await withRows([T0, T0 + 1], async ({ storage, archive }) => {
-      expect(readAuditLog(storage, query, T0).archivedBefore).toBeNull();
+      expect(read(storage, T0).archivedBefore).toBeNull();
       await archive(T0);
-      const page = readAuditLog(storage, query, T0);
+      const page = read(storage, T0);
       expect(page.entries).toHaveLength(2);
       expect(page.archivedBefore).toBeNull();
     });
@@ -257,7 +304,7 @@ describe("archived_before", () => {
         T0 + 8 * DAY,
       );
       await archive(T0 + 8 * DAY);
-      const page = readAuditLog(storage, query, T0 + 8 * DAY);
+      const page = read(storage, T0 + 8 * DAY);
       expect(page.entries.map((e) => e.at)).toEqual([T0 + 8 * DAY]);
       expect(page.archivedBefore).toBe(T0 + 8 * DAY);
     });
@@ -267,7 +314,7 @@ describe("archived_before", () => {
     await withRows([T0, T0 + 1], async ({ storage, archive }) => {
       await archive(T0);
       await archive(T0 + 8 * DAY);
-      const page = readAuditLog(storage, query, T0 + 9 * DAY);
+      const page = read(storage, T0 + 9 * DAY);
       expect(page.entries).toEqual([]);
       expect(page.archivedBefore).toBe(T0 + 9 * DAY);
     });

@@ -41,7 +41,7 @@ export const listRepoAudit = defineOperation({
   path: "/repos/{owner}/{repo}/audit",
   summary: "List a repository's recent audit log",
   description:
-    "What was done in the repository, newest first: pushes, settings, rulesets, pull requests, issues, comments, labels, milestones and releases, with who did it and through which agents. Rows move to the archive and leave this list some days after they are written: `archived_before` says from when the list is complete. Repository administrators only.",
+    "The repository's own recent audit log, newest first: pushes, repository updates, rulesets, pull requests, issues, comments, labels, milestones and releases, with who did it and through which agents. Directory events (creation, transfer, deletion, Actions access and bindings) are not in it. Rows move to the archive and leave this list some days after they are written: `archived_before` says from when it is complete. One page examines at most 1,000 entries, so a filtered page may hold fewer than `per_page`, or none, with `next_cursor` to go on. 409 `cursor_stale` for a cursor made before the repository was restored. Repository administrators only.",
   input: z.object({
     owner: z
       .string()

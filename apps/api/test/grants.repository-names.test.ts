@@ -113,4 +113,53 @@ describe("a listed grant's repositories", () => {
     expect(got.status).toBe(200);
     expect(got.body.grants[0]?.repository_targets).toEqual([{ id: own.id, full_name: null }]);
   });
+  it("end a page before it authorizes more than its budget, every grant on the next", async () => {
+    const ada = await user();
+    const owners = await Promise.all(Array.from({ length: 12 }, () => user()));
+    const repos = (
+      await Promise.all(
+        owners.map(async (o) => {
+          const theirs = [];
+          for (let i = 0; i < 10; i++) {
+            const r = await newRepo(o);
+            expect(
+              (
+                await api("PUT", `/repos/${r.full}/collaborators/${ada.handle}`, o.token, {
+                  permission: "pull",
+                })
+              ).status,
+            ).toBe(200);
+            theirs.push(r);
+          }
+          return theirs;
+        }),
+      )
+    ).flat();
+    const agent = await newAgent(ada);
+    for (const half of [repos.slice(0, 60), repos.slice(60)])
+      expect(
+        (
+          await api("POST", "/grants", ada.token, {
+            agent,
+            scopes: ["contents:read"],
+            repositories: half.map((r) => r.full),
+          })
+        ).status,
+      ).toBe(201);
+
+    const first = await json<Listed & { next_cursor: string | null }>(
+      api("GET", "/grants", ada.token),
+    );
+    expect(first.body.grants).toHaveLength(1);
+    expect(first.body.next_cursor).not.toBeNull();
+    const second = await json<Listed & { next_cursor: string | null }>(
+      api("GET", `/grants?cursor=${encodeURIComponent(first.body.next_cursor ?? "")}`, ada.token),
+    );
+    expect(second.body.grants).toHaveLength(1);
+    expect(second.body.next_cursor).toBeNull();
+    const named = [...first.body.grants, ...second.body.grants].flatMap(
+      (g) => g.repository_targets ?? [],
+    );
+    expect(named.map((t) => t.full_name).sort()).toEqual(repos.map((r) => r.full).sort());
+  });
 });

@@ -11,12 +11,13 @@ import type {
   requestReviewers,
   requestTeamReviewers,
 } from "@fyrden/api-contract";
+import { MAX_PAGE_BYTES } from "@fyrden/api-contract";
 import { SHOWN_HANDLE } from "../accounts/handles.js";
 import { repoFor } from "../git/chunked/operations.js";
 import { decodeCursor, encodeCursor } from "../ops/cursor.js";
 import { hasPermission, type OpContext, OperationError } from "../ops/execute.js";
 import { pageOf } from "../ops/pages.js";
-import { withActors } from "./actors.js";
+import { actorGrowth, withActors } from "./actors.js";
 import type { RepoEntry } from "./directory.js";
 import { authorize } from "./directory.js";
 import { actorOf, failure, readable, teamOwnerChanged } from "./pulls.js";
@@ -101,7 +102,7 @@ export async function listReviewsOperation(
   );
   if (reviews === null) throw failure(entry, "repo_not_found");
   if (reviews === undefined) throw failure(entry, "not_found", input.pull_number);
-  const page = pageOf(reviews, input.per_page, reviewOutput);
+  const page = pageOf(reviews, input.per_page, reviewOutput, MAX_PAGE_BYTES, actorGrowth);
   return withActors<Output<typeof listReviews>>(ctx, {
     reviews: page.shown,
     next_cursor: page.more && page.last ? encodeCursor(String(page.last.id)) : null,

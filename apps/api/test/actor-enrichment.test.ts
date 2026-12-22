@@ -4,7 +4,7 @@ import { env } from "cloudflare:workers";
 import { uniqueId } from "@fyrden/testing";
 import { beforeEach, describe, expect, inject, it } from "vitest";
 import type { OpContext } from "../src/ops/execute.js";
-import { actorsOf } from "../src/repos/actors.js";
+import { actorGrowth, actorsOf, withActors } from "../src/repos/actors.js";
 import { agentFor } from "./helpers/agents.js";
 import { api, json, user, type Who } from "./helpers/api.js";
 import { scopedToken } from "./helpers/principals.js";
@@ -40,7 +40,6 @@ beforeEach(async () => {
   path = `/repos/${owner.handle}/${repo.name}`;
 });
 
-/** A directory binding that counts the statements prepared on it. */
 function countingContext() {
   const counts = { prepared: 0, metered: 0 };
   const wrap = (db: D1Database | D1DatabaseSession): D1Database =>
@@ -105,6 +104,30 @@ describe("the actor directory", () => {
     expect(found.has(gone.principalId)).toBe(false);
     expect(found.has(org)).toBe(false);
     expect(found.has(missing)).toBe(false);
+  });
+
+  it("grow an answer by no more than the page budget counts for them", async () => {
+    const author = await user();
+    const agent = await agentFor(owner, ["issues:read"]);
+    const bare = {
+      items: [
+        {
+          user: { id: author.principalId },
+          merged_by: null,
+          assignees: [{ id: owner.principalId }, { id: uniqueId("usr_") }],
+          performed_via_agents: [agent.id, uniqueId("agt_")],
+          milestone: { creator: { id: owner.principalId } },
+        },
+      ],
+    };
+    const { ctx } = countingContext();
+    const shown = await withActors<unknown>(ctx, bare as never);
+    const grown = JSON.stringify(shown).length - JSON.stringify(bare).length;
+    expect(grown).toBeGreaterThan(0);
+    expect(grown).toBeLessThanOrEqual(actorGrowth(bare));
+    expect((shown as typeof bare).items[0]?.milestone).toEqual({
+      creator: { id: owner.principalId },
+    });
   });
 
   it("reads nothing for an answer that names no one", async () => {

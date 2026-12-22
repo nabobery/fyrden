@@ -1,4 +1,5 @@
 import { type ActorSummary, AGENT_ACTORS_FIELD } from "@fyrden/api-contract";
+import { MAX_HANDLE_LENGTH } from "@fyrden/domain";
 import type { OpContext } from "../ops/execute.js";
 
 export type ActorRef = { readonly id: string };
@@ -53,6 +54,27 @@ export async function actorsOf(ctx: OpContext, ids: Iterable<string>): Promise<A
 
 const isRef = (value: unknown): value is ActorRef =>
   typeof value === "object" && value !== null && typeof (value as { id?: unknown }).id === "string";
+
+const SUMMARY_GROWTH = `,"login":${JSON.stringify("x".repeat(MAX_HANDLE_LENGTH))},"type":"unknown"`
+  .length;
+const AGENTS_FIELD_GROWTH = `,"${AGENT_ACTORS_FIELD}":[]`.length;
+
+/** The most bytes `withActors` adds to `value`'s JSON. */
+export function actorGrowth(value: unknown): number {
+  if (Array.isArray(value)) return value.reduce((n: number, item) => n + actorGrowth(item), 0);
+  if (typeof value !== "object" || value === null) return 0;
+  let n = 0;
+  for (const [key, item] of Object.entries(value)) {
+    if (ACTOR_FIELDS.has(key))
+      n += (Array.isArray(item) ? item : [item]).filter(isRef).length * SUMMARY_GROWTH;
+    else if (key === AGENTS_FIELD && Array.isArray(item))
+      n +=
+        AGENTS_FIELD_GROWTH +
+        item.reduce((m: number, id) => m + JSON.stringify({ id }).length + SUMMARY_GROWTH + 1, 0);
+    else n += actorGrowth(item);
+  }
+  return n;
+}
 
 function collect(value: unknown, ids: Set<string>): void {
   if (Array.isArray(value)) {
