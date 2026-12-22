@@ -1069,11 +1069,37 @@ self.postMessage = (m, t) => fyrdenPost(m && m.requestType === "diff" ? { type: 
     // With a range picked the button sits at its end and picks the whole range, so its
     // name has to cover that as well as a single line.
     await accessible(page, "a range picked from the gutter's button");
+    await see(file.locator(".line-fields > summary")).toContainText("Commenting on new lines 5–7");
+    await file.locator(".line-fields > summary").click();
     await first.fill("");
     await last.fill("");
     await button.click();
     await see(first).toHaveValue("5");
     await see(last).toHaveValue("7");
+  });
+
+  it("shows the first file's changes and the composer without JavaScript", async () => {
+    const number = await openPull(await pushTopic(), "Plain");
+    const context = await page
+      .context()
+      .browser()
+      ?.newContext({ javaScriptEnabled: false, storageState: await page.context().storageState() });
+    if (!context) throw new Error("no browser");
+    try {
+      const plain = await context.newPage();
+      await plain.goto(`${stack.origin}/${handle}/${name}/pull/${number}/files`);
+      const firstFile = plain.locator("section.file").first();
+      await see(firstFile.locator(".plain-diff-line").first()).toBeVisible();
+      await see(plain.getByText("Drawing changes")).toHaveCount(0);
+      await see(plain.getByRole("navigation", { name: "Changed files" })).toBeVisible();
+      await plain.goto(`${stack.origin}/${handle}/${name}/pull/${number}`);
+      const composer = plain.getByRole("region", { name: "Add a comment" });
+      await see(composer.getByLabel("Comment (Markdown)")).toBeVisible();
+      await see(composer.getByRole("tab")).toHaveCount(0);
+      await see(plain.getByRole("region", { name: "Merge readiness" })).toBeVisible();
+    } finally {
+      await context.close();
+    }
   });
 
   it("draws every diagram on the page, a later one leaving the earlier ones", async () => {
@@ -1393,13 +1419,8 @@ self.postMessage = (m, t) => fyrdenPost(m && m.requestType === "diff" ? { type: 
           };
           expect(
             await rightOf(layout.boundingBox()),
-            "the layout control ends where the file list does",
-          ).toBeCloseTo(
-            await rightOf(
-              main.getByRole("navigation", { name: "Changed files" }).first().boundingBox(),
-            ),
-            0,
-          );
+            "the layout control ends where the files do",
+          ).toBeCloseTo(await rightOf(main.locator("section.file").first().boundingBox()), 0);
         }
         await main.getByRole("navigation", { name: "Changed files" }).getByRole("link").click();
         await see(page).toHaveURL(/#file-0$/);
