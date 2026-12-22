@@ -198,22 +198,29 @@ describe("rules, audit and access", () => {
 
 /**
  * Writes `ref` (`sha` null deletes it) in the repository's object, running
- * `meanwhile` there after the push is planned and right before its commit.
+ * `meanwhile` there once, right before the push's `before` step (its commit by default).
  */
-async function raceRef(ref: string, sha: string | null, meanwhile: (object: RepoDO) => unknown) {
+async function raceRef(
+  ref: string,
+  sha: string | null,
+  meanwhile: (object: RepoDO) => unknown,
+  before: "status" | "finalize" = "finalize",
+) {
   const token = await env.DIRECTORY.prepare("SELECT id FROM tokens WHERE principal_id = ?")
     .bind(owner.principalId)
     .first<{ id: string }>();
   return inRepo(env.REPO.getByName(repoId), async (object) => {
     const push = new RepoPush(object.git, object.git.context.metrics, createLogger({}));
+    let ran = false;
     const racing = new Proxy(push, {
       get(target, property) {
         const value = Reflect.get(target, property);
-        if (property !== "finalize")
+        if (property !== before || ran)
           return typeof value === "function" ? value.bind(target) : value;
-        return async (...args: Parameters<RepoPush["finalize"]>) => {
+        return async (...args: unknown[]) => {
+          ran = true;
           await meanwhile(object);
-          return target.finalize(...args);
+          return (value as (...a: unknown[]) => unknown).apply(target, args);
         };
       },
     });
@@ -292,6 +299,40 @@ describe("a ref changed while it is written", () => {
     await createRef("refs/heads/gone");
     const gone = await raceRef("refs/heads/gone", null, () => deleteRef("heads/gone"));
     expect(gone).toMatchObject({ ok: false, status: 404, code: "ref_not_found" });
+  });
+
+  it("answers token_revoked for a token revoked before the commit", async () => {
+    const outcome = await raceRef(
+      "refs/heads/late",
+      main,
+      () =>
+        env.DIRECTORY.prepare("UPDATE tokens SET revoked_at = ? WHERE principal_id = ?")
+          .bind(Date.now(), owner.principalId)
+          .run(),
+      "status",
+    );
+    expect(outcome).toMatchObject({ ok: false, status: 403, code: "token_revoked" });
+  });
+
+  it("answers a rule refusing only at the commit with its reason, whatever the ruleset is named", async () => {
+    const made = await json(
+      api("POST", `${path}/rulesets`, owner.token, {
+        // Named as a revoked token's refusal reads: the answer must not take it for one.
+        name: "the token used for this push is no longer valid",
+        enforcement: "active",
+        conditions: { ref_name: { include: ["refs/heads/checked/**"] } },
+        rules: [
+          {
+            type: "required_status_checks",
+            parameters: { required_status_checks: [{ context: "ci/build" }] },
+          },
+        ],
+      }),
+    );
+    expect(made.status).toBe(201);
+    const refused = await createRef("refs/heads/checked/x");
+    expect(refused).toMatchObject({ status: 422, body: { code: "write_refused" } });
+    expect(await branchSha("checked/x")).toBe(404);
   });
 
   it("answers ref_exists and ref_conflict for refs created meanwhile", async () => {

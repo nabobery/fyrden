@@ -210,6 +210,8 @@ const RETRYABLE_STATUSES: ReadonlySet<number> = new Set([401, 403, 408, 429]);
 // export's fence ends, it is taken.
 // `export_running`: an organization export's start refused, nothing written, while another runs;
 // sent again once that one ends, it starts.
+// `rules_changed`: a ref write refused at its commit, nothing written, because the rulesets or
+// required checks changed while it was checked; sent again, it is checked afresh.
 const RETRYABLE_CODES: ReadonlySet<string> = new Set([
   "busy",
   "network_busy",
@@ -224,6 +226,7 @@ const RETRYABLE_CODES: ReadonlySet<string> = new Set([
   "artifact_unavailable",
   "repo_exporting",
   "export_running",
+  "rules_changed",
 ]);
 
 /** Answers that are not final: the same request has more to do when it is sent again. */

@@ -10,14 +10,15 @@ import {
   sortedRefNamespace,
 } from "@fyrden/git-core";
 import type { PushReportSummary } from "../../git/chunked/head.js";
+import { ACCESS_LOST, TOKEN_REVOKED } from "../../git/push/reauthorize.js";
 import { CHECKS_CHANGED, RULESETS_CHANGED } from "../../git/push/repo-push.js";
 import { type Browsed, fail } from "./browse.js";
+import { REPO_EXPORTING } from "./export-holds.js";
 import {
   type FileWriteDeps,
   type FileWriteInput,
   finishUpload,
   packOf,
-  refused,
   storeUpload,
   type WriterOf,
 } from "./file-writes.js";
@@ -148,8 +149,18 @@ function refusedAtCommit(
       return deleting && deps.git.refStore.head() === ref
         ? DEFAULT_BRANCH
         : fail(409, "rules_changed", `${reason}.`);
+    case TOKEN_REVOKED:
+      return fail(403, "token_revoked", "The token was revoked before the ref was written.");
+    case ACCESS_LOST:
+      return fail(404, "repo_not_found", "You no longer have write access to this repository.");
+    case REPO_EXPORTING:
+      return fail(409, "repo_exporting", REPO_EXPORTING);
     default:
-      return refused(report);
+      return fail(
+        422,
+        "write_refused",
+        reason ?? ((report.ok ? "" : report.error) || "The write was refused."),
+      );
   }
 }
 

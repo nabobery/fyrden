@@ -156,6 +156,19 @@ describe("Idempotency-Key", () => {
     });
   });
 
+  it("frees the key of a ref write refused because its rules changed meanwhile", async () => {
+    const { outcomeOf } = await import("../src/rest/idempotency.js");
+    const { registry } = await import("@fyrden/api-contract");
+    const create = registry.find((op) => op.id === "repos.refs.create");
+    if (!create) throw new Error("no repos.refs.create");
+    const problem = (code: string) => ({
+      ok: false as const,
+      problem: { status: 409, code } as never,
+    });
+    expect(outcomeOf(create, problem("rules_changed"))).toEqual({ kind: "forget" });
+    expect(outcomeOf(create, problem("ruleset_violation"))).toMatchObject({ kind: "answer" });
+  });
+
   it("never replays a secret: the token made is named, not shown", async () => {
     const admin = await user(true);
     const target = await user();
