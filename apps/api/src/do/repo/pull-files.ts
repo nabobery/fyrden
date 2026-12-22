@@ -112,7 +112,7 @@ const GITLINK = 0o160000;
 const isGitlink = (mode: number | null) => mode !== null && (mode & 0o170000) === GITLINK;
 
 const UNREADABLE = fail(422, "unreadable", "An object the comparison needs cannot be read.");
-const TOO_EXPENSIVE = fail(422, "too_expensive", "The pull request changes too much to list.");
+const TOO_EXPENSIVE = fail(422, "too_expensive", "The comparison changes too much to list.");
 const COMMIT_GONE = fail(422, "unreadable", "A commit the comparison needs is no longer stored.");
 
 /** The merge base of `base` and `head` (the first git would name), or a failure. */
@@ -675,7 +675,6 @@ export async function pullCommitsListing(
   return { ok: true as const, value: { ...page.value, listing } };
 }
 
-/** Where a later page of a commit's or a comparison's files starts: the commits it compares. */
 export interface DiffFilesCursor {
   readonly commits: readonly string[];
   readonly start: number;

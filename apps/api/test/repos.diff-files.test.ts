@@ -74,7 +74,6 @@ const compareFiles = (basehead: string, query = "", token = owner.token) =>
 const summary = (files: readonly File[]) =>
   files.map((f) => [f.filename, f.status, f.previous_filename ?? null]);
 
-/** The changes `featureHead` makes to `root`, in path order. */
 const FEATURE_CHANGES = [
   ["a.txt", "modified", null],
   ["b.txt", "removed", null],
@@ -184,7 +183,6 @@ describe("a commit's files", () => {
     const page = await commitFiles(merged.body.sha);
     expect(page.status).toBe(200);
     expect(page.body.base_sha).toBe(mainHead);
-    // The first parent is the base: the merge brings the feature's changes, not the base's.
     expect(summary(page.body.files)).toEqual(FEATURE_CHANGES);
   });
 

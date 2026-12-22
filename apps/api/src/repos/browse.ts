@@ -182,7 +182,6 @@ export async function getBlameOperation(
   return result.value;
 }
 
-/** The base and head of `base...head`. */
 function splitBasehead(basehead: string): [string, string] {
   const at = basehead.indexOf("...");
   if (at <= 0 || at + 3 >= basehead.length)
@@ -209,7 +208,6 @@ export async function compareCommitsOperation(
   };
 }
 
-/** A changed file as pull request, commit and comparison file listings show it. */
 export function changedFile(f: PullFileView): Output<typeof listCommitFiles>["files"][number] {
   return {
     sha: f.sha,

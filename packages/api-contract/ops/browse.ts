@@ -181,7 +181,6 @@ export const getCommit = defineOperation({
   },
 });
 
-/** A file a comparison changes, as GitHub's pull request files API shows it. */
 export const ChangedFile = z.object({
   sha: z.string().describe("The file's blob on the head side (the removed blob for a removal)."),
   filename: z.string(),

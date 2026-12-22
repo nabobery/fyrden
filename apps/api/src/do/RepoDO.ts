@@ -3978,7 +3978,6 @@ export class RepoDO extends MigratingDO {
     return this.#browse("browseCompare", (b) => b.compare(base, head));
   }
 
-  /** A page of the files commit `ref` changes against its first parent (see `commitFilesListing`). */
   listCommitFiles(ref: string, from: DiffFilesCursor | null, limit: number) {
     return this.#browse("listCommitFiles", async (browse) =>
       this.#refusesReads()
@@ -3987,7 +3986,6 @@ export class RepoDO extends MigratingDO {
     );
   }
 
-  /** A page of the files `base...head` changes (see `compareFilesListing`). */
   listCompareFiles(base: string, head: string, from: DiffFilesCursor | null, limit: number) {
     return this.#browse("listCompareFiles", async (browse) =>
       this.#refusesReads()
