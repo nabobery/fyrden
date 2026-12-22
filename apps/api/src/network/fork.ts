@@ -218,10 +218,8 @@ export async function forkRepository(
     if (exported.leaseId) await parentStub.releaseFetchLease(exported.leaseId).catch(() => {});
   }
 
-  // Published: the directory row is the last write. Held back (the caller's
-  // authority ended, the owner's deletion began, or a create took the name or
-  // the quota's last slot meanwhile), the same batch hands the fork to the
-  // deletion instead, whatever held it back, so it never stays a member
+  // Published: the directory row is the last write. Held back, the same batch
+  // hands the fork to the deletion instead, so it never stays a member
   // unpublished.
   await publishHooks.before?.();
   const now = clock();

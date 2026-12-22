@@ -12,6 +12,7 @@ import { MAX_JSON_BODY_BYTES, readBoundedBody } from "../http/body.js";
 import { NO_STORE, notModified } from "../http/cache.js";
 import { problem, problemResponse } from "../http/problem.js";
 import { type AuthVariables, requireAuth } from "../middleware/auth.js";
+import { bearerChallenge } from "../oauth/resources.js";
 import {
   executeOperation,
   type OpContext,
@@ -169,16 +170,28 @@ async function respondWithEtag(c: AppContext, output: unknown, status: number): 
   );
 }
 
+function problemHeaders(c: AppContext, code: string): Record<string, string> {
+  switch (code) {
+    case "rate_limited":
+      return { "Retry-After": "60" };
+    case "idempotency_key_in_use":
+      return { "Retry-After": "5" };
+    case "invalid_token":
+      return {
+        "WWW-Authenticate": bearerChallenge(new URL(c.req.url).origin, "api", "invalid_token"),
+      };
+    default:
+      return {};
+  }
+}
+
 function respond(c: AppContext, op: OperationDef, result: OpResult): Response | Promise<Response> {
   const headers: Record<string, string> = result.replayed ? { "Idempotent-Replayed": "true" } : {};
   if (!result.ok) {
-    const retry =
-      result.problem.code === "rate_limited"
-        ? { "Retry-After": "60" }
-        : result.problem.code === "idempotency_key_in_use"
-          ? { "Retry-After": "5" }
-          : {};
-    return problemResponse(c, result.problem, { ...retry, ...headers });
+    return problemResponse(c, result.problem, {
+      ...problemHeaders(c, result.problem.code),
+      ...headers,
+    });
   }
   if (op.etag) return respondWithEtag(c, result.output, result.status ?? op.successStatus ?? 200);
   // Nothing to answer: no body (a replay of it too), except a 201's `{}`, as

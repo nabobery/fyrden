@@ -300,9 +300,13 @@ async function publishAfterAuthorityEnds(
     if (oracle === "quota") await fill(ownerId, uniqueId("filler"));
   };
   const before = Date.now();
-  const res = await json<{ code?: string }>(send(name));
+  const sent = await send(name);
+  const res = await json<{ code?: string }>(sent);
   expect(publishHooks.before, "the request reached the publishing batch").toBeUndefined();
   expect(res).toMatchObject({ status: 401, body: { code: "invalid_token" } });
+  expect(sent.headers.get("WWW-Authenticate")).toBe(
+    `Bearer realm="fyrden", resource_metadata="${ORIGIN}/.well-known/oauth-protected-resource/api", error="invalid_token"`,
+  );
 
   const published = await env.DIRECTORY.prepare(
     `SELECT id, state FROM repos WHERE owner_id = ? AND name = ? COLLATE NOCASE
@@ -386,7 +390,6 @@ const tokenId = async (token: string) =>
       .first<{ id: string }>()
   )?.id as string;
 
-/** Revokes `token` alone: the ones minted from it, revoked with it by the directory, are restored. */
 async function revokeOnly(token: string, minted: readonly string[]) {
   await revokeToken(token);
   for (const child of minted)
