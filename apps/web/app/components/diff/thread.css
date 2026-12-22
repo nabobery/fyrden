@@ -1,0 +1,31 @@
+@layer components {
+  .diff-body {
+    overflow-x: auto;
+    margin: 0.5rem 0;
+  }
+  .diff-body:focus-visible {
+    outline-offset: 0;
+  }
+  .patch-text {
+    max-height: 40rem;
+    overflow: auto;
+  }
+  .thread {
+    margin: 0.5rem;
+    font-family: var(--font-sans);
+    white-space: normal;
+  }
+  .thread.resolved {
+    border-style: dashed;
+  }
+  .thread-comments {
+    list-style: none;
+    padding: 0;
+  }
+  .thread-anchor .badge {
+    margin-left: 0.25rem;
+  }
+  .threads h4 {
+    margin: 1rem 0 0.25rem;
+  }
+}

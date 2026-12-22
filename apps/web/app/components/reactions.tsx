@@ -2,6 +2,7 @@ import type { getIssue, Output } from "@fyrden/api-contract";
 import type { ReactionContent } from "@fyrden/domain";
 import { type ReactNode, useEffect, useRef } from "react";
 import { Form } from "react-router";
+import "./reactions.css";
 
 /** GitHub's eight contents, in its order, as the page shows each. */
 export const REACTIONS: readonly { content: ReactionContent; emoji: string; name: string }[] = [

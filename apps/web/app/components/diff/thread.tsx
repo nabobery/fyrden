@@ -3,6 +3,7 @@ import { useFetcher } from "react-router";
 import { type DiffSide, type Thread, when, who } from "../../lib/pulls.js";
 import { useDraft, useScopedKey, ViewerField } from "../drafts.js";
 import { Markdown } from "../markdown.js";
+import "./thread.css";
 
 type Answer = { ok?: string; error?: string } | undefined;
 

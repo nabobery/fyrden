@@ -1,6 +1,5 @@
-@layer tokens, base, legacy, components, routes;
+@layer tokens, base, components, routes;
 @import "./styles/base.css" layer(base);
-@import "./styles/legacy.css" layer(legacy);
 @import "./styles/components.css" layer(components);
 
 @layer tokens {

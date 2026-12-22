@@ -1,0 +1,7 @@
+@layer routes {
+  /* An Actions variable's value in a list: line breaks kept, long values wrapped. */
+  .ci-value {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+}

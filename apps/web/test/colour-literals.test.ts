@@ -132,7 +132,7 @@ describe("colour literals in CSS files (TSX inline styles are not checked)", () 
   it("are found", () => {
     expect(files.length).toBeGreaterThan(3);
     expect(files.map((file) => relative(app, file))).toEqual(
-      expect.arrayContaining(["styles/base.css", "styles/components.css", "styles/legacy.css"]),
+      expect.arrayContaining(["styles/base.css", "styles/components.css"]),
     );
   });
 

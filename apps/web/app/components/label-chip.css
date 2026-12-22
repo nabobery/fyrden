@@ -1,0 +1,10 @@
+@layer components {
+  /* A label by name only (its colour comes with the labels page, contrast checked). */
+  .label-chip {
+    border: 1px solid var(--border);
+    border-radius: 1rem;
+    padding: 0 0.5rem;
+    font-size: 12px;
+    overflow-wrap: anywhere;
+  }
+}

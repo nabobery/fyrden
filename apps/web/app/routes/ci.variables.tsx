@@ -15,6 +15,7 @@ import {
   shortValue,
 } from "../lib/ci-settings.server.js";
 import type { Route } from "./+types/ci.variables";
+import "./ci.variables.css";
 
 interface Variable {
   readonly name: string;
