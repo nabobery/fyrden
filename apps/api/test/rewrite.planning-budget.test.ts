@@ -1,8 +1,3 @@
-// A maintenance rewrite plans across slices, within each slice's R2 call
-// budget, and is refused before it reads an index or allocates an output
-// when it cannot fit the policy's limits: fresh, resumed while planning,
-// and resumed from a checkpoint saved before plans were (which must plan
-// again in one go).
 import { createWorkersZlib } from "@fyrden/adapters-cloudflare";
 import { type RepoGitStorage, scratchPrefix } from "@fyrden/adapters-cloudflare/git";
 import { compactPacks, type PackId } from "@fyrden/git-core";
@@ -34,7 +29,7 @@ import { inRepo, newRepo } from "./helpers/repo-git.js";
 
 const fixtures = inject("fetchFixtures");
 
-const SOURCES = 8;
+const SOURCES = 12;
 /** Per source, a base, a delta of it, and fillers; the last source repeats the first's base. */
 const versions = Array.from({ length: SOURCES }, (_, s) => {
   const base = encoder.encode(`${noise(s + 1, 2000)}\nversion 0\n`);
@@ -125,11 +120,35 @@ async function oneGo(git: RepoGitStorage, sources: readonly PackId[]): Promise<U
   }
 }
 
+/** Pack indexes read from the bucket while `run` runs. */
+async function indexReads<R>(git: RepoGitStorage, run: () => Promise<R>) {
+  const bucket = git.bucket;
+  let reads = 0;
+  (git as { bucket: R2Bucket }).bucket = new Proxy(bucket, {
+    get(target, key) {
+      if (key === "get")
+        return (k: string, options?: R2GetOptions) => {
+          if (k.endsWith(".idx")) reads++;
+          return target.get(k, options);
+        };
+      const value = Reflect.get(target, key);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  try {
+    const result = await run();
+    return { reads, result };
+  } finally {
+    (git as { bucket: R2Bucket }).bucket = bucket;
+  }
+}
+
 /**
  * The tightest budget every slice of `SOURCES` sources accepts: each index,
- * the plan's lookup, its place, its save (2) and one read.
+ * the plan's lookup, reading its place and deleting the one before, its
+ * save (2) and one read.
  */
-const TIGHT = SOURCES + 1 + 1 + 2 + 1;
+const TIGHT = SOURCES + 1 + 2 + 2 + 1;
 
 /** A policy that never writes keeping deltas (no source set fits one slice) and plans in many slices. */
 const tight = (): Partial<MaintenancePolicy> => ({ sliceObjects: 1, sliceR2Calls: TIGHT });
@@ -147,6 +166,7 @@ describe("a rewrite planned across slices", () => {
       let state: RewriteState | undefined;
       let outcome: RewriteOutcome | undefined;
       let lostOnce = false;
+      let lostTransition = false;
       for (let slice = 0; slice < 500; slice++) {
         const context = contextOf(git, runId, policy);
         outcome = await rewriteSlice(context, { kind: "gc", sources }, state);
@@ -158,6 +178,10 @@ describe("a rewrite planned across slices", () => {
           lostOnce = true;
           continue;
         }
+        if (outcome.state.phase === undefined && state?.phase === "plan" && !lostTransition) {
+          lostTransition = true;
+          continue;
+        }
         state = outcome.state;
       }
       if (!outcome?.done) throw new Error("the rewrite did not finish");
@@ -165,6 +189,7 @@ describe("a rewrite planned across slices", () => {
         maxCalls: Math.max(...calls),
         planningSlices: phases.filter((p) => p === "plan").length,
         lostOnce,
+        lostTransition,
         same: hex(await packBytes(git, outcome.packId)) === expected,
         scratch: await scratchNames(git, runId),
       };
@@ -172,6 +197,7 @@ describe("a rewrite planned across slices", () => {
     expect(result.maxCalls).toBeLessThanOrEqual(TIGHT);
     expect(result.planningSlices).toBeGreaterThan(2);
     expect(result.lostOnce).toBe(true);
+    expect(result.lostTransition).toBe(true);
     expect(result.same).toBe(true);
     expect(result.scratch).toEqual([]);
   });
@@ -261,26 +287,24 @@ describe("a rewrite over a limit", () => {
       const result = await inRepo(stub, async ({ git }) => {
         const sources = await storeSources(git);
         const runId = newRunId(git);
-        const first = await rewriteSlice(
-          contextOf(git, runId, tight()),
-          { kind: "gc", sources },
-          undefined,
+        const { reads: planned, result: first } = await indexReads(git, () =>
+          rewriteSlice(contextOf(git, runId, tight()), { kind: "gc", sources }, undefined),
         );
-        if (first.done || first.state.phase !== "plan")
-          throw new Error("planning did not span slices");
+        if (first.done || first.state.phase !== "plan" || planned !== SOURCES)
+          throw new Error("planning did not span slices, reading every index");
         const context = contextOf(git, runId, { ...tight(), ...policy });
-        const error = await rewriteSlice(context, { kind: "gc", sources }, first.state).catch(
-          (e) => e,
+        const { reads: indexes, result: error } = await indexReads(git, () =>
+          rewriteSlice(context, { kind: "gc", sources }, first.state).catch((e) => e),
         );
         return {
           limit: (error as RewriteRefusedError).limit,
-          calls: context.counter.calls,
+          indexes,
           output: git.registry.get(first.state.packId)?.state,
           leased: git.leases.leased([first.state.packId]).size,
           scratch: await scratchNames(git, runId),
         };
       });
-      expect(result).toEqual({ limit, calls: 0, output: "discarded", leased: 0, scratch: [] });
+      expect(result).toEqual({ limit, indexes: 0, output: "discarded", leased: 0, scratch: [] });
     },
   );
 
@@ -312,16 +336,17 @@ describe("a rewrite over a limit", () => {
         const runId = newRunId(git);
         const state = await withoutSavedPlan(git, runId, sources);
         const context = contextOf(git, runId, { sliceObjects: 1, ...policy });
-        const error = await rewriteSlice(context, { kind: "gc", sources }, state).catch((e) => e);
+        const { reads: indexes, result: error } = await indexReads(git, () =>
+          rewriteSlice(context, { kind: "gc", sources }, state).catch((e) => e),
+        );
         return {
           limit: (error as RewriteRefusedError).limit,
-          // The plan's lookup only: it tells whether the slice must plan again in one go.
-          calls: context.counter.calls,
+          indexes,
           output: git.registry.get(state.packId)?.state,
           leased: git.leases.leased([state.packId]).size,
         };
       });
-      expect(result).toEqual({ limit, calls: 1, output: "discarded", leased: 0 });
+      expect(result).toEqual({ limit, indexes: 0, output: "discarded", leased: 0 });
     },
   );
 
@@ -331,13 +356,14 @@ describe("a rewrite over a limit", () => {
       const sources = await storeSources(git);
       const runId = newRunId(git);
       const state = await withoutSavedPlan(git, runId, sources);
-      // Enough for a slice that resumes from a saved plan, not for one that reads every header too.
       const policy = { sliceObjects: 1, sliceR2Calls: TIGHT + SOURCES };
       const context = contextOf(git, runId, policy);
-      const error = await rewriteSlice(context, { kind: "gc", sources }, state).catch((e) => e);
-      return { limit: (error as RewriteRefusedError).limit, calls: context.counter.calls };
+      const { reads: indexes, result: error } = await indexReads(git, () =>
+        rewriteSlice(context, { kind: "gc", sources }, state).catch((e) => e),
+      );
+      return { limit: (error as RewriteRefusedError).limit, indexes };
     });
-    expect(result).toEqual({ limit: "r2-calls", calls: 1 });
+    expect(result).toEqual({ limit: "r2-calls", indexes: 0 });
   });
 
   it("ends the repack job failed with the refusal, its packs left as they were", async () => {

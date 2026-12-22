@@ -190,8 +190,11 @@ export async function deleteScratch(
   git: RepoGitStorage,
   run: ScratchRun,
   names: readonly string[],
+  counter?: CallCounter,
 ): Promise<void> {
-  if (names.length > 0) await git.bucket.delete(names.map((n) => scratchKey(run, n)));
+  if (names.length === 0) return;
+  if (counter) counter.calls++;
+  await git.bucket.delete(names.map((n) => scratchKey(run, n)));
 }
 
 /** Deletes every scratch object of a run (paged). */

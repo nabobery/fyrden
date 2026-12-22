@@ -726,24 +726,27 @@ every plan, and not measured:
 | Source packs | 128 (`maxRewriteSources`): every slice reads each source's index, one R2 call each |
 | Objects in the source packs | 500,000 (`maxRewriteObjects`). A pack without a recorded object count is counted once its index is read, before any output is allocated |
 | Bytes of the source packs | 16 GiB (`maxRewriteSourceBytes`) |
-| R2 calls a slice needs before it can save its place | 500 (`sliceR2Calls`): one per source index, the reads of its saved place, one read, and the two saves. A rewrite begun before plans were saved needs about two reads more per 8 MiB of source |
+| R2 calls a slice needs before it can save its place | 500 (`sliceR2Calls`): one per source index, the lookup of its saved plan, reading its saved place and deleting the one before, one read, and the two saves. A rewrite begun before plans were saved needs about two reads more per 8 MiB of source |
 
 A refused rewrite discards the output it was writing and its saved state.
 A refused repack, collection or merge of borrowed packs ends its job
 `failed` at once. The job's `last_error` starts with
 `rewrite_refused:` and names the limit, what the rewrite needed and the
-limit's value. The job also logs the warning `maintenance rewrite refused`
-with the fields `job`, `code`, `limit`, `needed` and `allowed`. The source
+limit's value. A repack or collection also logs the warning `maintenance
+rewrite refused` with the fields `job`, `code`, `limit`, `needed` and
+`allowed`. The source
 packs stay live and readable, and pushes go on merging small packs (see
 Pack count).
 
-Recovery depends on the limit. A rewrite begun before plans were saved
-that is refused for R2 calls recovers on its own: the next run starts a new
-output, which plans across slices. For the other limits, the next repack or
-collection is refused the same way while the packs stay over the limit.
+A failed job stays failed until its next run is scheduled or requested
+(a repack by a push, a collection on its schedule). Recovery then depends
+on the limit. A rewrite begun before plans were saved that was refused for
+R2 calls recovers on that run, which starts a new output that plans across
+slices. For the other limits, the next run is refused the same way while
+the packs stay over the limit.
 These limits are not configurable in this version. To raise one, change
 `MAINTENANCE_DEFAULTS` in `apps/api/src/git/maintenance/policy.ts` and
-redeploy. Keep `maxRewriteSources` at least 6 below `sliceR2Calls`, and
+redeploy. Keep `maxRewriteSources` at least 7 below `sliceR2Calls`, and
 keep `sliceR2Calls` within the per-invocation call budget (see Subrequest
 budgets).
 

@@ -136,11 +136,7 @@ async function oneShot(store: Stored, sources: readonly CompactionSource[], read
   return { plan, reads: counter.reads };
 }
 
-/**
- * Plans in steps of at most `perStep` range reads each (one fewer every
- * other step when `lose` is set, and that step's checkpoint is dropped: the
- * next resumes from the one before, as after a lost slice).
- */
+/** Plans in steps of at most `perStep[i]` range reads, each step resumed from the last checkpoint. */
 async function planInSteps(
   store: Stored,
   sources: readonly CompactionSource[],
@@ -306,6 +302,20 @@ describe("compaction planning in steps", () => {
     expect(await planning.run(() => true)).toBe(true);
     const plan = planning.finish();
     expect(hex(plan)).toBe(hex((await oneShot(store, sources, 1024)).plan));
+  });
+
+  it("holds no memory when its read size is refused", async () => {
+    const store = await stored();
+    const memory = tracked();
+    const options = { read: store.read, memory, readBytes: 0 };
+    await expect(CompactionPlanning.start(store.sources, options)).rejects.toThrow(RangeError);
+    const planning = await CompactionPlanning.start(store.sources, { read: store.read, memory });
+    const saved = planning.checkpoint();
+    planning.release();
+    await expect(CompactionPlanning.resume(store.sources, saved, options)).rejects.toThrow(
+      RangeError,
+    );
+    expect(memory.held()).toBe(0);
   });
 
   it("returns its memory when released or finished", async () => {

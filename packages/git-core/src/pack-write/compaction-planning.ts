@@ -35,10 +35,8 @@ export class CompactionPlanning {
     sources: readonly CompactionSource[],
     options: CompactionPlanningOptions,
   ): Promise<CompactionPlanning> {
-    return new CompactionPlanning(
-      await CompactionPlan.open(sources, options.memory),
-      reader(options),
-    );
+    const window = reader(options);
+    return new CompactionPlanning(await CompactionPlan.open(sources, options.memory), window);
   }
 
   /**
@@ -51,9 +49,10 @@ export class CompactionPlanning {
     checkpoint: Uint8Array,
     options: CompactionPlanningOptions,
   ): Promise<CompactionPlanning> {
+    const window = reader(options);
     return new CompactionPlanning(
       await CompactionPlan.reopen(sources, checkpoint, options.memory),
-      reader(options),
+      window,
     );
   }
 
