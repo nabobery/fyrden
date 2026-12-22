@@ -1432,6 +1432,19 @@ describe("the home header's New repository link", () => {
     await see(page.getByRole("dialog", { name: "New repository" })).toBeHidden();
     await see(page).toHaveURL(`${origin}/`);
   });
+
+  it("closes the New repository dialog on Escape and hands focus back", async () => {
+    await visit(page, `${origin}/`);
+    const open = page.getByRole("main").getByRole("link", { name: "New repository" });
+    await open.click();
+    const dialog = page.getByRole("dialog", { name: "New repository" });
+    await see(dialog).toBeVisible();
+    await see(dialog.getByRole("textbox", { name: "Name" })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await see(dialog).toBeHidden();
+    await see(open).toBeFocused();
+    await see(page).toHaveURL(`${origin}/`);
+  });
 });
 
 describe("the web UI without scripts", () => {
@@ -1485,8 +1498,8 @@ describe("connecting an agent", () => {
     await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
     await page.getByRole("button", { name: "Copy MCP server URL" }).click();
     await see(
-      page.getByRole("status").filter({ hasText: "MCP server URL copied." }),
-    ).toBeAttached();
+      page.locator(".copy-control").filter({ hasText: "MCP server URL" }).getByRole("status"),
+    ).toHaveText("MCP server URL copied.");
     expect(
       await page.evaluate(() =>
         (
@@ -1507,8 +1520,8 @@ describe("connecting an agent", () => {
     await see(page.getByRole("button", { name: "Not copied Codex setup" })).toBeVisible();
     await see(page.getByText("Select the text and copy it.")).toBeVisible();
     await see(
-      page.getByRole("status").filter({ hasText: "Codex setup was not copied" }),
-    ).toBeAttached();
+      page.locator(".copy-control").filter({ hasText: "Codex setup" }).getByRole("status"),
+    ).toHaveText("Codex setup was not copied: select it and copy it.");
     for (const width of [320, 390]) {
       await page.setViewportSize({ width, height: 800 });
       expect(
