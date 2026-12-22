@@ -1063,12 +1063,7 @@ describe("the repository's home", () => {
         ...html.matchAll(
           /<a [^>]*href="\/auth\/sign-in\?return_to=%2Fada%2Fdemo"[^>]*>(.*?)<\/a>/g,
         ),
-      ].map((m) =>
-        (m[1] ?? "")
-          .replace(/<[^>]*>/g, "")
-          .replace(/,.*$/, "")
-          .replace(/\d+$/, ""),
-      );
+      ].map((m) => /(?:^|>)([A-Z][A-Za-z ]*)(?=<|$)/.exec(m[1] ?? "")?.[1]);
       expect(signIns).toEqual(actions);
     },
   );
