@@ -8,7 +8,6 @@ import { RuledList, RuledRow } from "../components/ruled-list.js";
 import {
   type ApiResult,
   apiCall,
-  apiCallBounded,
   apiGet,
   assertSameOrigin,
   readForm,
@@ -21,10 +20,10 @@ import {
   commitPage,
   comparePage,
   compareSpecOf,
-  FILES_PER_PAGE,
   messageParts,
   shortSha,
 } from "../lib/commits.js";
+import { changedFilesPage, FILE_TOO_LARGE } from "../lib/commits.server.js";
 import { countOf } from "../lib/counts.js";
 import { type PageLinks, pageLinks } from "../lib/pages.js";
 import {
@@ -61,13 +60,14 @@ export type Compared =
     };
 
 function filesOf(
-  listed: ApiResult<CompareFilesPage> | null,
+  listed: ApiResult<CompareFilesPage> | "too-large" | null,
   url: URL,
   comparison: Comparison,
 ): CompareFiles {
   const mergeBase = comparison.merge_base_commit;
   if (comparison.ahead_by === 0 || mergeBase === null) return { state: "none" };
   if (listed === null) return { state: "refused", detail: "The changed files can't be listed." };
+  if (listed === "too-large") return { state: "refused", detail: FILE_TOO_LARGE };
   if (listed.status === 200) {
     const page = listed.body;
     const sameComparison =
@@ -124,18 +124,18 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
   };
   if (spec === null) return shared({ state: "none" });
   if (head.includes(":")) return shared({ state: "fork" });
-  const query = new URLSearchParams({ per_page: String(FILES_PER_PAGE) });
-  const cursor = url.searchParams.get("cursor");
-  if (cursor) query.set("cursor", cursor);
+  const at = `${api}/compare/${basehead(base, head)}`;
   const [compared, listed] = await Promise.all([
-    apiCall<Comparison>(context, request, "GET", `${api}/compare/${basehead(base, head)}`),
-    apiCallBounded<CompareFilesPage>(
+    apiCall<Comparison>(context, request, "GET", at),
+    changedFilesPage<CompareFilesPage>(
       context,
       request,
-      `${api}/compare/${basehead(base, head)}/files?${query.toString()}`,
-    ).catch(() => null),
+      `${at}/files`,
+      url.searchParams.get("cursor"),
+    ),
   ]);
-  if (compared.status === 401 || listed?.status === 401) throw redirect(signInUrl(request));
+  if (compared.status === 401 || (typeof listed === "object" && listed?.status === 401))
+    throw redirect(signInUrl(request));
   if (compared.status !== 200)
     return data(
       await shared({

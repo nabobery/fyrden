@@ -57,6 +57,12 @@ function changed(overrides: Record<string, unknown> = {}) {
 
 const NOW = Date.parse("2026-12-22T00:00:00Z");
 
+/** A files answer past the 2 MiB a page reads for the first `times` asks, then `fits`. */
+function oversized(times: number, fits: () => Response): () => Response {
+  let asked = 0;
+  return () => (asked++ < times ? json({ files: [{ patch: "\u0000".repeat(400_000) }] }) : fits());
+}
+
 describe("commit and compare helpers", () => {
   it("splits a message into its subject and body", () => {
     expect(messageParts("  Fix\r\n\r\n\r\nBody.\n\n")).toEqual({ subject: "Fix", body: "Body." });
@@ -175,9 +181,41 @@ describe("a commit's page", () => {
     expect(busy.data.files).toEqual({ state: "refused", detail: "Try again." });
   });
 
+  it("asks again for fewer files when a page's answer is more than it reads, keeping the pager", async () => {
+    const { data, calls } = await load(
+      `${A}?cursor=c2`,
+      oversized(2, () => json(filesPage({ next_cursor: "c3" }))),
+    );
+    expect(calls.filter((c) => c.includes("/files"))).toEqual([
+      `GET /api/repos/ada/demo/commits/${A}/files?per_page=20&cursor=c2`,
+      `GET /api/repos/ada/demo/commits/${A}/files?per_page=10&cursor=c2`,
+      `GET /api/repos/ada/demo/commits/${A}/files?per_page=5&cursor=c2`,
+    ]);
+    expect(data.files.state).toBe("listed");
+    expect(data.pages.next).toBe(`/ada/demo/commit/${A}?cursor=c3`);
+  });
+
+  it("refuses a page whose one file is more than a page reads", async () => {
+    const { data, calls } = await load(
+      A,
+      oversized(Number.POSITIVE_INFINITY, () => json({})),
+    );
+    expect(
+      calls.filter((c) => c.includes("/files")).map((c) => /per_page=(\d+)/.exec(c)?.[1]),
+    ).toEqual(["20", "10", "5", "3", "2", "1"]);
+    expect(data.files).toEqual({
+      state: "refused",
+      detail: "The next changed file is too large to show on a page.",
+    });
+  });
+
   it("shows the commit when its files can't be read at all", async () => {
-    const { data } = await load(A, () => new Response("<html>bad gateway</html>", { status: 502 }));
+    const { data, calls } = await load(
+      A,
+      () => new Response("<html>bad gateway</html>", { status: 502 }),
+    );
     expect(data.files).toEqual({ state: "refused", detail: "The changes can't be listed." });
+    expect(calls.filter((c) => c.includes("/files"))).toHaveLength(1);
     expect(data.commit.sha).toBe(A);
   });
 
@@ -370,6 +408,23 @@ describe("the compare page", () => {
       base: "main",
       head: "topic/next",
       compared: { state: "compared", files: { state: "listed" } },
+    });
+  });
+
+  it("asks again for fewer files when a page's answer is more than it reads", async () => {
+    const { outcome, calls } = await load("/main...topic?cursor=c2", {
+      "GET /api/repos/ada/demo/compare/main...topic": () => json(comparison()),
+      "GET /api/repos/ada/demo/compare/main...topic/files": oversized(1, () =>
+        json({ ...filesPage, next_cursor: "c3" }),
+      ),
+    });
+    expect(calls.filter((c) => c.includes("/files"))).toEqual([
+      "GET /api/repos/ada/demo/compare/main...topic/files?per_page=20&cursor=c2",
+      "GET /api/repos/ada/demo/compare/main...topic/files?per_page=10&cursor=c2",
+    ]);
+    expect(loaded(outcome).compared.files).toMatchObject({
+      state: "listed",
+      pages: { next: "/ada/demo/compare/main...topic?cursor=c3" },
     });
   });
 

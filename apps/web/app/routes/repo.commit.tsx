@@ -3,15 +3,15 @@ import { ChangedFiles } from "../components/changed-files.js";
 import { CommitTime, CopyButton, VerificationBadge } from "../components/commit-facts.js";
 import { Message } from "../components/message.js";
 import { RepoHeader } from "../components/repo-header.js";
-import { apiCall, apiCallBounded, apiGet, bodyOf } from "../lib/api.server.js";
+import { apiCall, apiGet, bodyOf } from "../lib/api.server.js";
 import {
   type Commit,
   type CommitFilesPage,
   commitPage,
-  FILES_PER_PAGE,
   messageParts,
   shortSha,
 } from "../lib/commits.js";
+import { changedFilesPage, FILE_TOO_LARGE } from "../lib/commits.server.js";
 import { pageLinks } from "../lib/pages.js";
 import { problemCode, problemDetail, repoApiPath } from "../lib/pulls.js";
 import { refAndPath } from "../lib/target.js";
@@ -34,33 +34,31 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
   const { ref } = refAndPath(request);
   const url = new URL(request.url);
   const api = repoApiPath(params.owner, params.repo);
-  const query = new URLSearchParams({ per_page: String(FILES_PER_PAGE) });
   const cursor = url.searchParams.get("cursor");
-  if (cursor) query.set("cursor", cursor);
   const at = `${api}/commits/${encodeURIComponent(ref)}`;
   const [repo, commit, listed] = await Promise.all([
     apiGet<Repo>(context, request, api),
     apiCall<Commit>(context, request, "GET", at),
-    apiCallBounded<CommitFilesPage>(context, request, `${at}/files?${query.toString()}`).catch(
-      () => null,
-    ),
+    changedFilesPage<CommitFilesPage>(context, request, `${at}/files`, cursor),
   ]);
   const shown = bodyOf(commit, request);
   const files: CommitFiles =
     listed === null
       ? { state: "refused", detail: "The changes can't be listed." }
-      : listed.status === 200
-        ? listed.body.head_sha === shown.sha
-          ? { state: "listed", page: listed.body }
-          : cursor
+      : listed === "too-large"
+        ? { state: "refused", detail: FILE_TOO_LARGE }
+        : listed.status === 200
+          ? listed.body.head_sha === shown.sha
+            ? { state: "listed", page: listed.body }
+            : cursor
+              ? { state: "stale-cursor" }
+              : { state: "refused", detail: "The branch moved while this page loaded: reload it." }
+          : listed.status === 422 && problemCode(listed.body) === "invalid_cursor"
             ? { state: "stale-cursor" }
-            : { state: "refused", detail: "The branch moved while this page loaded: reload it." }
-        : listed.status === 422 && problemCode(listed.body) === "invalid_cursor"
-          ? { state: "stale-cursor" }
-          : {
-              state: "refused",
-              detail: problemDetail(listed.body, "The changes can't be listed."),
-            };
+            : {
+                state: "refused",
+                detail: problemDetail(listed.body, "The changes can't be listed."),
+              };
   return {
     repo,
     commit: shown,
