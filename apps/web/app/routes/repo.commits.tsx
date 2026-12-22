@@ -1,8 +1,9 @@
 import { Link } from "react-router";
+import { VerificationBadge } from "../components/commit-facts.js";
 import { RepoHeader } from "../components/repo-header.js";
 import { RuledList, RuledRow } from "../components/ruled-list.js";
-import { StatusBadge } from "../components/status-badge.js";
 import { apiCall, apiGet, bodyOf, type Problem } from "../lib/api.server.js";
+import { commitPage, messageParts, shortSha } from "../lib/commits.js";
 import { when } from "../lib/pulls.js";
 import { refAndPath } from "../lib/target.js";
 import { type CommitsPage, encodePath, type Repo } from "../lib/types.js";
@@ -70,11 +71,16 @@ function shownDate(iso: string): string {
   return Number.isNaN(at) ? iso : when(at);
 }
 
-function commitTitle(sha: string, message: string): { shown: string; name?: string } {
-  const subject = (message.split("\n", 1)[0] ?? "").trim();
-  const short = sha.slice(0, 7);
-  if (subject === "") return { shown: `Files at ${short}` };
-  return { shown: subject, name: `${subject}, files at ${short}` };
+/** A row's links: the commit, and its files (named apart from another row's of one subject). */
+function rowNames(sha: string, message: string) {
+  const { subject } = messageParts(message);
+  const short = shortSha(sha);
+  if (subject === "") return { shown: `Commit ${short}`, files: `Files at ${short}` };
+  return {
+    shown: subject,
+    commit: `${subject}, commit ${short}`,
+    files: `${subject}, files at ${short}`,
+  };
 }
 
 /** What a page without rows says. The pager's link goes on from an empty stretch. */
@@ -125,28 +131,23 @@ export default function Commits({ loaderData }: Route.ComponentProps) {
       ) : (
         <RuledList label="Commits">
           {commits.map((c) => {
-            const title = commitTitle(c.sha, c.commit.message);
+            const names = rowNames(c.sha, c.commit.message);
             return (
-              <RuledRow key={c.sha} meta={<code className="commit-sha">{c.sha.slice(0, 7)}</code>}>
+              <RuledRow key={c.sha} meta={<code className="commit-sha">{shortSha(c.sha)}</code>}>
                 <Link
                   className="ruled-row-title"
-                  to={`${base}/tree/${c.sha}`}
-                  aria-label={title.name}
+                  to={commitPage(repo.owner, repo.name, c.sha)}
+                  aria-label={names.commit}
                 >
-                  {title.shown}
+                  {names.shown}
                 </Link>
                 <span className="ruled-row-detail commit-detail">
                   <span>{c.commit.author.name}</span>
                   <time dateTime={c.commit.author.date}>{shownDate(c.commit.author.date)}</time>
-                  {c.commit.verification.verified ? (
-                    <StatusBadge tone="active">Verified</StatusBadge>
-                  ) : (
-                    <span title={c.commit.verification.reason}>
-                      <StatusBadge tone="inactive">
-                        {c.commit.verification.reason === "unsigned" ? "Unsigned" : "Unverified"}
-                      </StatusBadge>
-                    </span>
-                  )}
+                  <VerificationBadge verification={c.commit.verification} />
+                  <Link to={`${base}/tree/${c.sha}`} aria-label={names.files}>
+                    Files
+                  </Link>
                   {path !== null && (
                     <Link to={`${base}/blob/${c.sha}/${encodePath(path)}`}>View file</Link>
                   )}

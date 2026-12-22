@@ -1,5 +1,4 @@
-// Pull requests: the list and its filters, opening one (from a branch here
-// or a fork's), and its conversation: what each form sends the API, the
+// Pull requests: the list and its filters, and a pull request's conversation: what each form sends the API, the
 // timeline in the order things happened, and hostile titles, bodies,
 // comments and branch names shown as text, never markup.
 
@@ -10,11 +9,7 @@ import {
   action as pullAction,
   loader as pullLoader,
 } from "../app/routes/repo.pull.js";
-import {
-  default as Pulls,
-  action as pullsAction,
-  loader as pullsLoader,
-} from "../app/routes/repo.pulls.js";
+import { default as Pulls, loader as pullsLoader } from "../app/routes/repo.pulls.js";
 import { fakeApi, formPost, json, ORIGIN } from "./helpers/context.js";
 import { api, NO_REACTIONS, pathOf, pullRequest, repo, VIEWER } from "./helpers/pulls.js";
 import { ACTIVE_TAG, escaped, HOSTILE, renderPage } from "./helpers/render.js";
@@ -32,8 +27,6 @@ describe("the pull request list", () => {
       const { context, calls } = api({
         "GET /api/repos/ada/demo": () => json(repo),
         "GET /api/repos/ada/demo/pulls": () => json({ pull_requests: [], next_cursor: null }),
-        "GET /api/repos/ada/demo/branches": () =>
-          json({ branches: [{ name: "main" }], next_cursor: null }),
       });
       const data = await pullsLoader({
         request: new Request(`${ORIGIN}/ada/demo/pulls${query}`),
@@ -44,7 +37,6 @@ describe("the pull request list", () => {
       const listed = calls.map(pathOf).find((p) => p.startsWith("GET /api/repos/ada/demo/pulls"));
       expect(listed).toContain(`state=${state}`);
       if (query.includes("cursor")) expect(listed).toContain("cursor=c2");
-      expect(data.branches).toEqual(["main"]);
     }
   });
 
@@ -54,76 +46,24 @@ describe("the pull request list", () => {
       state: "open",
       pulls: [pullRequest({ title: HOSTILE, head: { ref: HOSTILE, sha: "b".repeat(40) } })],
       pages: { next: null, first: null },
-      branches: [HOSTILE],
       viewer: VIEWER,
-      proposed: { open: true, head: HOSTILE, base: "" },
     });
     expect(html).not.toMatch(ACTIVE_TAG);
     expect(html).toContain(escaped(HOSTILE));
-    expect(html).toContain("Open pull request");
   });
-});
 
-describe("opening a pull request", () => {
-  async function open(fields: Record<string, string>, reply: () => Response) {
-    const { context, calls } = api({ "POST /api/repos/ada/demo/pulls": reply });
-    const outcome = await pullsAction({
-      request: formPost("/ada/demo/pulls", fields),
-      context,
-      params: { owner: "ada", repo: "demo" },
-    } as never);
-    const post = calls.find((c) => c.method === "POST");
-    return { outcome, sent: post ? await post.json() : undefined };
-  }
-
-  it("sends a branch of this repository, and goes to the new pull request", async () => {
-    const { outcome, sent } = await open(
-      {
-        title: " Fix ",
-        head: "topic",
-        base: "main",
-        body: "  indented",
-        maintainer_can_modify: "on",
-      },
-      () => json(pullRequest({ number: 12 }), 201),
-    );
-    expect(sent).toEqual({
-      title: "Fix",
-      head: "topic",
-      base: "main",
-      body: "  indented",
-      draft: false,
+  it("leads to the compare page to open a new pull request", () => {
+    const html = renderPage(Pulls, "/ada/demo/pulls", {
+      repo,
+      state: "open",
+      pulls: [],
+      pages: { next: null, first: null },
+      viewer: VIEWER,
     });
-    expect((outcome as Response).headers.get("Location")).toBe("/ada/demo/pull/12");
-  });
-
-  it("sends a fork's branch with its repository and the maintainers' consent", async () => {
-    const { sent } = await open(
-      {
-        title: "Fix",
-        head: "bob:topic",
-        head_repo: "demo-fork",
-        base: "main",
-        draft: "on",
-        maintainer_can_modify: "on",
-      },
-      () => json(pullRequest(), 201),
+    expect(html).toMatch(
+      /<a class="button pulls-new" href="\/ada\/demo\/compare"[^>]*>New pull request<\/a>/,
     );
-    expect(sent).toEqual({
-      title: "Fix",
-      head: "bob:topic",
-      head_repo: "demo-fork",
-      base: "main",
-      draft: true,
-      maintainer_can_modify: true,
-    });
-  });
-
-  it("says why the API refused it", async () => {
-    const { outcome } = await open({ title: "Fix", head: "main", base: "main" }, () =>
-      json({ code: "validation_failed", detail: "The head and base are the same branch." }, 422),
-    );
-    expect(outcome).toEqual({ error: "The head and base are the same branch." });
+    expect(html).not.toContain("<form");
   });
 });
 

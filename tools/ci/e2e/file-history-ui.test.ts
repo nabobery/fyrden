@@ -128,8 +128,12 @@ describe("a file's history", () => {
       timeout: FILE_VIEW_SETTLED_MS,
     });
     await page.goBack();
-    await commits().getByRole("listitem").first().getByRole("link").first().click();
+    const row = commits().getByRole("listitem").first();
+    await row.getByRole("link", { name: /files at [0-9a-f]{7}$/i }).click();
     await see(page).toHaveURL(/\/tree\/[0-9a-f]{40}/);
+    await page.goBack();
+    await row.getByRole("link").first().click();
+    await see(page).toHaveURL(/\/commit\/[0-9a-f]{40}$/);
   }, 180_000);
 
   it("stays on a tag", async () => {
