@@ -505,15 +505,18 @@ describe("the compare page", () => {
     expect(html).not.toMatch(ACTIVE_TAG);
   });
 
-  it("suggests a title no longer than a pull request's may be", () => {
-    const long = "x".repeat(300);
-    const html = render({
-      state: "compared",
-      comparison: comparison({ commits: [commit(A, { message: long })] }),
-      files: { state: "none" },
-    });
-    expect(html).toContain(`value="${"x".repeat(256)}"`);
-    expect(html).toContain('maxLength="256"');
+  it("suggests a title no longer than a pull request's may be, counted in characters", () => {
+    const suggested = (message: string) =>
+      /id="pr-title"[^>]*value="([^"]*)"/.exec(
+        render({
+          state: "compared",
+          comparison: comparison({ commits: [commit(A, { message })] }),
+          files: { state: "none" },
+        }),
+      )?.[1];
+    expect(suggested("x".repeat(300))).toBe("x".repeat(256));
+    expect(suggested(`${"x".repeat(255)}😀😀`)).toBe(`${"x".repeat(255)}😀`);
+    expect(suggested("😀".repeat(300))).toBe("😀".repeat(256));
   });
 
   it("says there is nothing to compare, and offers no pull request", () => {

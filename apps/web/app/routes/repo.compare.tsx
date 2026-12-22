@@ -389,10 +389,11 @@ export default function Compare({ loaderData }: Route.ComponentProps) {
               id="pr-title"
               name="title"
               required
-              maxLength={MAX_PULL_TITLE_LENGTH}
               defaultValue={
                 onlyCommit
-                  ? messageParts(onlyCommit.commit.message).subject.slice(0, MAX_PULL_TITLE_LENGTH)
+                  ? Array.from(messageParts(onlyCommit.commit.message).subject)
+                      .slice(0, MAX_PULL_TITLE_LENGTH)
+                      .join("")
                   : ""
               }
             />
