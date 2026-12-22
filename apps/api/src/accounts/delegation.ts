@@ -15,6 +15,7 @@ import {
   authorize,
   canAccessOwn,
   findReposById,
+  ownershipStates,
   type RepoEntry,
   resolveRepo,
 } from "../repos/directory.js";
@@ -154,6 +155,7 @@ function withinRepos(repoIds: readonly string[] | null, limit: readonly string[]
 export const grantHooks: {
   beforeInsert?: () => Promise<void>;
   beforeRevoke?: () => Promise<void>;
+  afterNameChecks?: () => Promise<void>;
 } = {};
 
 /** An SQL condition: the agent bound at `agent` and its owner are enabled. */
@@ -380,14 +382,37 @@ export async function listGrantsOperation(
   const shownIds = new Set(page.flatMap((row) => list(row.repo_ids) ?? []));
   const cheap = [...entries.values()].filter((e) => shownIds.has(e.id) && ownOutright(e));
   const costly = [...checked.values()];
+  const settledBefore = await ownershipStates(
+    ctx.env,
+    [...cheap, ...costly].map((e) => e.id),
+    ctx.metrics,
+  );
   const allowed = await Promise.all(
     costly.map((e) => authorize(ctx.env, ctx.auth, e, "metadata:read", ctx.metrics)),
   );
   const readable = [
     ...cheap.filter((e) => canAccessOwn(ctx.auth, e, "metadata:read")),
     ...costly.filter((_, i) => allowed[i]),
-  ];
-  const names = new Map(readable.map((e) => [e.id, `${e.ownerHandle}/${e.name}`]));
+  ].filter((e) => settledBefore.get(e.id)?.transferring === false);
+  await grantHooks.afterNameChecks?.();
+  const settledAfter = await ownershipStates(
+    ctx.env,
+    readable.map((e) => e.id),
+    ctx.metrics,
+  );
+  // A transfer moves the directory row before the repository object changes owners, so a
+  // decision made across one may name the destination to a caller only the source let in.
+  const settled = readable.filter((e) => {
+    const now = settledAfter.get(e.id);
+    return (
+      now !== undefined &&
+      !now.transferring &&
+      now.ownerId === e.ownerId &&
+      now.nameGen === e.nameGen &&
+      now.lastTransfer === settledBefore.get(e.id)?.lastTransfer
+    );
+  });
+  const names = new Map(settled.map((e) => [e.id, `${e.ownerHandle}/${e.name}`]));
   const last = page.at(-1);
   return {
     grants: page.map((row) => {

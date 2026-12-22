@@ -1,9 +1,15 @@
 // `grants.list` names a grant's repositories only while the caller can still
 // read them: a deleted repository, or one whose access was taken away, is
-// listed by id alone.
+// listed by id alone, and so is one whose ownership a transfer moved across the check.
+import { env } from "cloudflare:workers";
 import { uniqueId } from "@fyrden/testing";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
+import { grantHooks } from "../src/accounts/delegation.js";
 import { api, json, user, type Who } from "./helpers/api.js";
+
+afterEach(() => {
+  delete grantHooks.afterNameChecks;
+});
 
 type Listed = {
   grants: {
@@ -27,6 +33,49 @@ async function newAgent(owner: Who) {
   );
   expect(made.status).toBe(201);
   return made.body.handle;
+}
+
+const startTransfer = (repo: { id: string; name: string }, from: Who, to: Who, step: string) =>
+  env.DIRECTORY.prepare(
+    `INSERT INTO repo_transfers (repo_id, transfer_id, from_owner, from_name, to_owner, to_name,
+       step, requested_by, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, 1)`,
+  )
+    .bind(
+      repo.id,
+      uniqueId("trf"),
+      from.principalId,
+      repo.name,
+      to.principalId,
+      repo.name,
+      step,
+      from.principalId,
+    )
+    .run();
+
+async function grantOver(owner: Who, repos: readonly { full: string }[]) {
+  const agent = await newAgent(owner);
+  expect(
+    (
+      await api("POST", "/grants", owner.token, {
+        agent,
+        scopes: ["contents:read"],
+        repositories: repos.map((r) => r.full),
+      })
+    ).status,
+  ).toBe(201);
+}
+
+async function sharedWith(owner: Who, reader: Who) {
+  const repo = await newRepo(owner);
+  expect(
+    (
+      await api("PUT", `/repos/${repo.full}/collaborators/${reader.handle}`, owner.token, {
+        permission: "pull",
+      })
+    ).status,
+  ).toBe(200);
+  return repo;
 }
 
 const listed = async (who: Who) => {
@@ -161,5 +210,89 @@ describe("a listed grant's repositories", () => {
       (g) => g.repository_targets ?? [],
     );
     expect(named.map((t) => t.full_name).sort()).toEqual(repos.map((r) => r.full).sort());
+  });
+
+  it("are null while a transfer is moving them, the others still named", async () => {
+    const ada = await user();
+    const bob = await user();
+    const own = await newRepo(ada);
+    const ownMoving = await newRepo(ada);
+    const shared = await sharedWith(bob, ada);
+    const sharedMoving = await sharedWith(bob, ada);
+    await grantOver(ada, [own, ownMoving, shared, sharedMoving]);
+    await startTransfer(ownMoving, ada, bob, "grants");
+    await startTransfer(sharedMoving, bob, ada, "repo");
+
+    const [grant] = await listed(ada);
+    expect(grant?.repositories).toEqual([own.id, ownMoving.id, shared.id, sharedMoving.id]);
+    expect(grant?.repository_targets).toEqual([
+      { id: own.id, full_name: own.full },
+      { id: ownMoving.id, full_name: null },
+      { id: shared.id, full_name: shared.full },
+      { id: sharedMoving.id, full_name: null },
+    ]);
+  });
+
+  it("are null when a transfer started across the access check, even one that came back", async () => {
+    const ada = await user();
+    const bob = await user();
+    const own = await newRepo(ada);
+    const shared = await sharedWith(bob, ada);
+    const away = await sharedWith(bob, ada);
+    await grantOver(ada, [own, shared, away]);
+    grantHooks.afterNameChecks = async () => {
+      delete grantHooks.afterNameChecks;
+      await startTransfer(away, bob, bob, "done");
+    };
+
+    const [grant] = await listed(ada);
+    expect(grant?.repository_targets).toEqual([
+      { id: own.id, full_name: own.full },
+      { id: shared.id, full_name: shared.full },
+      { id: away.id, full_name: null },
+    ]);
+    const [again] = await listed(ada);
+    expect(again?.repository_targets?.[2]).toEqual({ id: away.id, full_name: away.full });
+  });
+
+  it("are null when a transfer under way at the access check finishes before it is re-read", async () => {
+    const ada = await user();
+    const bob = await user();
+    const shared = await sharedWith(bob, ada);
+    const finishing = await sharedWith(bob, ada);
+    await grantOver(ada, [shared, finishing]);
+    await startTransfer(finishing, bob, bob, "repo");
+    grantHooks.afterNameChecks = async () => {
+      delete grantHooks.afterNameChecks;
+      await env.DIRECTORY.prepare("UPDATE repo_transfers SET step = 'done' WHERE repo_id = ?")
+        .bind(finishing.id)
+        .run();
+    };
+
+    const [grant] = await listed(ada);
+    expect(grant?.repository_targets).toEqual([
+      { id: shared.id, full_name: shared.full },
+      { id: finishing.id, full_name: null },
+    ]);
+  });
+
+  it("are null when renamed across the access check", async () => {
+    const ada = await user();
+    const bob = await user();
+    const shared = await sharedWith(bob, ada);
+    const renamed = await sharedWith(bob, ada);
+    await grantOver(ada, [shared, renamed]);
+    grantHooks.afterNameChecks = async () => {
+      delete grantHooks.afterNameChecks;
+      await env.DIRECTORY.prepare("UPDATE repos SET name_gen = name_gen + 1 WHERE id = ?")
+        .bind(renamed.id)
+        .run();
+    };
+
+    const [grant] = await listed(ada);
+    expect(grant?.repository_targets).toEqual([
+      { id: shared.id, full_name: shared.full },
+      { id: renamed.id, full_name: null },
+    ]);
   });
 });
