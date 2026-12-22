@@ -1,5 +1,6 @@
 import type { RouterContextProvider } from "react-router";
 import { apiFetch } from "./api.server.js";
+import { logServerError } from "./log-error.server.js";
 
 /**
  * Refusals after which the form must keep sending the same key: the first request is
@@ -68,7 +69,8 @@ export async function keyedCall<T>(
     );
     status = res.status;
     answer = parsed(await res.text());
-  } catch {
+  } catch (error) {
+    logServerError(error, request);
     return unknown;
   }
   if (status >= 200 && status < 300) {
