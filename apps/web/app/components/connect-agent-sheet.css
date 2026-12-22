@@ -1,0 +1,111 @@
+@layer components {
+  .connect-agent {
+    display: grid;
+    gap: var(--space-5);
+  }
+  .connect-step > :is(h2, h3) {
+    margin: 0 0 var(--space-2);
+    font-size: 0.9375rem;
+  }
+  .connect-step > p {
+    margin: var(--space-2) 0 0;
+  }
+  .connect-copyable {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-2);
+  }
+  .connect-snippet {
+    flex: 1 1 auto;
+    min-width: 0;
+    margin: 0;
+    padding: var(--space-2) var(--space-3);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--panel);
+    font-family: var(--font-mono);
+    font-size: 0.8125rem;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .copy-button {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: var(--space-1);
+    min-height: var(--control);
+  }
+  .connect-client + .connect-client {
+    margin-top: var(--space-4);
+  }
+  .connect-client-name {
+    margin: 0 0 var(--space-1);
+    font-size: 0.875rem;
+  }
+  .connect-repository {
+    overflow-wrap: anywhere;
+  }
+  .connect-warning {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-2);
+    padding: var(--space-3);
+    border: 1px solid var(--border-strong);
+    border-inline-start: 0.25rem solid var(--danger);
+    border-radius: var(--radius-md);
+    background: var(--danger-wash);
+  }
+  .connect-warning > svg {
+    flex: none;
+    margin-top: 0.125rem;
+    color: var(--danger);
+  }
+  .connect-warning > p {
+    margin: 0;
+  }
+  .connect-agent-sheet {
+    position: relative;
+    display: inline-block;
+  }
+  .connect-agent-sheet > summary {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-height: var(--control);
+    list-style: none;
+  }
+  .connect-agent-sheet > summary::-webkit-details-marker {
+    display: none;
+  }
+  .connect-agent-sheet-panel {
+    position: absolute;
+    z-index: 20;
+    inset-inline-end: 0;
+    width: min(36rem, calc(100vw - 2rem));
+    max-height: min(80vh, 48rem);
+    margin-top: var(--space-2);
+    padding: var(--space-4);
+    overflow-y: auto;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-lg);
+    background: var(--raised);
+    box-shadow: var(--shadow-popover);
+  }
+  .connect-agent-sheet-more {
+    margin: var(--space-4) 0 0;
+  }
+  @media (max-width: 47.99rem) {
+    .connect-agent-sheet {
+      position: static;
+    }
+    .connect-agent-sheet-panel {
+      inset-inline: var(--space-4);
+      width: auto;
+    }
+  }
+  @media (forced-colors: active) {
+    .connect-warning {
+      border-inline-start-color: CanvasText;
+    }
+  }
+}
