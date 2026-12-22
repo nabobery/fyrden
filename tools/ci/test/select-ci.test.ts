@@ -121,6 +121,7 @@ describe("selectCi", () => {
     "CODE_OF_CONDUCT.md",
     "AGENTS.md",
     "CLAUDE.md",
+    "REVIEW.md",
   ])("runs static checks alone for %s, which no test reads", (path) => {
     expect(select({ paths: [path, "docs/testing.md"] })).toMatchObject(NO_JOBS);
   });

@@ -55,7 +55,7 @@ const REVIEW_POLICY = /^\.coderabbit\.yaml$|^\.coderabbit\/.+\.md$/;
  */
 const STATIC_ONLY: readonly RegExp[] = [
   /^docs\/.+\.md$/,
-  /^(README|CONTRIBUTING|SECURITY|CODE_OF_CONDUCT|AGENTS|CLAUDE)\.md$/,
+  /^(README|CONTRIBUTING|SECURITY|CODE_OF_CONDUCT|AGENTS|CLAUDE|REVIEW)\.md$/,
 ];
 
 /** Inside a workspace package: placed by the files the coverage tasks read. */
