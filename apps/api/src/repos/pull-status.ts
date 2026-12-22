@@ -8,7 +8,6 @@ type Status = Output<typeof getPullStatus>;
 
 const unavailable = { status: "unavailable", reason: "missing_permission" } as const;
 
-/** Whether the caller may read `permission` on `entry` too: its token, and its role. */
 async function mayRead(ctx: OpContext, entry: RepoEntry, permission: RepoPermission) {
   return (
     hasPermission(permission, ctx.auth) &&

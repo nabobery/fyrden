@@ -247,6 +247,26 @@ describe("a pull request's status", () => {
     expect(queued).toEqual([]);
   });
 
+  it("refreshes only the access snapshot when it is cold", async () => {
+    await open();
+    await runJobs();
+    const cold = await inRepo(stub(), (r: RepoDO) => {
+      const sql = r.git.context.storage.sql;
+      const rows = sql.exec("UPDATE acl_snapshot SET pulled_at = 0").rowsWritten;
+      return { rows, counting: countSql(sql, /^(?![\s\S]*(acl_snapshot|review_team_epochs))/) };
+    });
+    expect(cold.rows).toBe(1);
+    await read();
+    const stats = await inRepo(stub(), () => cold.counting.stop());
+    expect(stats.written).toBe(0);
+    const pulled = await inRepo(stub(), (r: RepoDO) =>
+      r.git.context.storage.sql
+        .exec<{ at: number }>("SELECT pulled_at AS at FROM acl_snapshot")
+        .one(),
+    );
+    expect(pulled.at).toBeGreaterThan(0);
+  });
+
   it("is stale when the base moves, then dirty with the conflict snapshot of the new pair", async () => {
     await open();
     await runJobs();
@@ -329,6 +349,22 @@ describe("a pull request's status reviews", () => {
       approvals: 2,
       changes_requested: 0,
       satisfied: true,
+    });
+  });
+
+  it("counts a request for changes any rule counts, and the fewest approvals any counts", async () => {
+    await open();
+    await pullRule({ required_approving_review_count: 1, dismiss_stale_reviews_on_push: true });
+    await pullRule({ required_approving_review_count: 0 });
+    const [alice, bob] = [await collaborator(), await collaborator()];
+    await review(alice.token, "REQUEST_CHANGES");
+    head = await commitOn("feature", [{ path: "c.txt", content: "c\n" }]);
+    await review(bob.token, "APPROVE");
+    expect((await read()).reviews).toMatchObject({
+      approvals: 1,
+      changes_requested: 1,
+      required_approvals: 1,
+      satisfied: false,
     });
   });
 

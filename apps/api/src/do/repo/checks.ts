@@ -739,16 +739,20 @@ export class RepoChecks {
   /**
    * The checks of Fyrden's runs failing on `sha` (`isFailing`) that came
    * from a run still kept, by folded name, at most `limit`: reads the
-   * commit's completed checks one at a time until `limit` more are found
-   * (at most `MAX_SUMMARIES_PER_SHA`), and two rows for each failing one.
+   * commit's failing checks one at a time, without their output, until
+   * `limit` more are found (at most `MAX_SUMMARIES_PER_SHA`), and at most
+   * two rows more for each.
    */
   failingRunChecksOn(
     sha: string,
     limit: number,
   ): { checks: (Omit<CheckRunRecord, "output"> & { origin: CheckOrigin })[]; more: boolean } {
-    const cursor = this.#storage().sql.exec<SummaryRow>(
-      `SELECT * FROM check_summaries WHERE sha = ? AND kind = 'check' AND gen = ?
-         AND status = 'completed' ORDER BY name_key`,
+    const cursor = this.#storage().sql.exec<Omit<SummaryRow, "output">>(
+      `SELECT sha, name_key, source, name, kind, attempt, status, conclusion, settled,
+         settled_attempt, settled_actor_id, status_id, actor_id, details_url, updated_at, gen
+       FROM check_summaries WHERE sha = ? AND kind = 'check' AND gen = ?
+         AND status = 'completed' AND conclusion IN ('failure', 'error', 'timed_out')
+       ORDER BY name_key`,
       sha,
       this.#gen(sha),
     );
@@ -799,7 +803,9 @@ export class RepoChecks {
     );
   }
 
-  #originOf(row: SummaryRow): CheckOrigin | null {
+  #originOf(
+    row: Pick<SummaryRow, "sha" | "name_key" | "source" | "attempt" | "gen">,
+  ): CheckOrigin | null {
     const [attempt] = this.#exec<{ start_key: string }>(
       "checks.read",
       `SELECT start_key FROM check_attempts

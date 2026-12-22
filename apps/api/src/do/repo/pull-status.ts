@@ -31,22 +31,17 @@ import type { RepoRulesets } from "./rulesets.js";
 /** Commits a status read walks at most to tell whether the head contains the base tip. Proposed. */
 export const STATUS_WALK_COMMITS = 1_000;
 
-/** Failing CI jobs a status lists at most. */
 export const MAX_STATUS_FAILING_JOBS = 50;
 
-/** Reads of a pull request's status, its awaits taken again when it moved meanwhile. */
 const STATUS_ATTEMPTS = 3;
 
 export interface PullStatusSections {
-  /** The caller reads commit statuses: the required checks are answered. */
   readonly checks: boolean;
-  /** The caller reads CI runs: the failing jobs are answered. */
   readonly jobs: boolean;
 }
 
 export type FailingRunCheck = Omit<CheckRunRecord, "output"> & { readonly origin: CheckOrigin };
 
-/** A pull request's readiness, keyed to `baseSha` and its head (see `pulls.status.get`). */
 export interface PullStatusView {
   readonly pull: PullRecord;
   readonly baseSha: string;
@@ -147,6 +142,7 @@ export class PullStatusReader {
       base && oidToHex(base),
       this.deps.reviews.stamp(pull.number),
       this.deps.rulesets().current().version,
+      this.deps.git.refStore.head(),
     ]);
   }
 
@@ -188,7 +184,6 @@ export class PullStatusReader {
     return { stamp, approvals, upToDate };
   }
 
-  /** Whether `head` contains `base`, within `STATUS_WALK_COMMITS`; null past it. */
   async #contains(head: Oid, base: Oid): Promise<boolean | null> {
     try {
       return await isAncestor(this.deps.git.commitGraph, "verified", base, head, {
@@ -286,11 +281,13 @@ export class PullStatusReader {
         satisfied: null,
         status: "unavailable",
       };
-    const counted = evaluateApprovals(approvals, strictest);
-    const met = asks.pullRules.every((rule) => evaluateApprovals(approvals, rule).satisfied);
+    const outcomes = (asks.pullRules.length > 0 ? asks.pullRules : [strictest]).map((rule) =>
+      evaluateApprovals(approvals, rule),
+    );
+    const met = asks.pullRules.length === 0 || outcomes.every((o) => o.satisfied);
     return {
-      approvals: counted.approvals,
-      changesRequested: counted.changesRequested.length,
+      approvals: Math.min(...outcomes.map((o) => o.approvals)),
+      changesRequested: new Set(outcomes.flatMap((o) => o.changesRequested)).size,
       commented: this.deps.reviews.commenters(pull.number),
       ...settings,
       satisfied: asks.requireCodeOwnerReview ? null : met,
