@@ -207,6 +207,21 @@ describe("ci.yml", () => {
       "merge-multiple": true,
     });
   });
+
+  it("hands the e2e run a gallery directory and uploads it whether or not the run passed", () => {
+    const steps = job("e2e").steps ?? [];
+    const run = steps.find(({ run }) => run?.includes("turbo run test:e2e"));
+    expect(run?.env?.FYRDEN_GALLERY_DIR).toBe("tools/ci/.gallery");
+    expect(run?.run).toContain("--env-mode=loose");
+    const upload = steps.find(({ with: w }) => w?.path === "tools/ci/.gallery");
+    expect(upload?.uses).toMatch(/^actions\/upload-artifact@/);
+    expect(upload?.if).toBe("always()");
+    expect(upload?.with).toMatchObject({
+      name: `web-ui-gallery-shard-\${{ matrix.shard }}`,
+      "if-no-files-found": "ignore",
+    });
+    expect(steps.indexOf(upload as Step)).toBeGreaterThan(steps.indexOf(run as Step));
+  });
 });
 
 const hasJq = spawnSync("jq", ["--version"]).status === 0;

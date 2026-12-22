@@ -244,10 +244,15 @@ jobs:
       - uses: ./.github/actions/turbo-cache
         with:
           partition: e2e-playwright-1.66.0-noble-${{ matrix.shard }}
+      # Strict env mode hides FYRDEN_GALLERY_DIR from the task (measured); loose mode passes
+      # every variable to it and the web build it depends on, while hashes still take only
+      # those turbo.json names (verified:
+      # https://turborepo.dev/docs/reference/run#--env-mode-option).
       - name: Both Workers together locally, through the service binding
         env:
           SHARD: ${{ matrix.shard }}
-        run: pnpm turbo run test:e2e -- --shard="$SHARD/2"
+          FYRDEN_GALLERY_DIR: tools/ci/.gallery
+        run: pnpm turbo run test:e2e --env-mode=loose -- --shard="$SHARD/2"
       - name: Record passed shard
         env:
           SHARD: ${{ matrix.shard }}
@@ -260,6 +265,13 @@ jobs:
           path: .ci-shards/e2e/shard-${{ matrix.shard }}.ok
           if-no-files-found: error
           retention-days: 1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: web-ui-gallery-shard-${{ matrix.shard }}
+          path: tools/ci/.gallery
+          if-no-files-found: ignore
+          retention-days: 14
       - uses: ./.github/actions/turbo-cache/save
 
   # The check the main branch's ruleset requires, by this name: passed only

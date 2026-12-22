@@ -1,5 +1,5 @@
 // Both Workers under one wrangler dev (the real service binding), a first
-// user made through bootstrap, and a Chromium page signed in as that user:
+// user made through bootstrap, and a browser page (Chromium unless asked) signed in as that user:
 // what a browser test of the web UI starts from. Needs `pnpm --filter
 // @fyrden/web build` first (turbo does it).
 import { spawn } from "node:child_process";
@@ -11,11 +11,16 @@ import AxeBuilder from "@axe-core/playwright";
 import { uniqueId } from "@fyrden/testing";
 import {
   type Browser,
+  type BrowserContext,
+  type BrowserContextOptions,
   chromium,
+  firefox,
   type Locator,
   type Page,
+  type Response as PageResponse,
   expect as playwrightExpect,
   type Route,
+  webkit,
 } from "@playwright/test";
 import { expect } from "vitest";
 import { FJORD } from "../../../apps/web/app/lib/fjord.js";
@@ -51,19 +56,36 @@ export interface WebStack {
   readonly scratch: string;
   /** The key unsubscribe links are signed with (base64url), to make one as an email would. */
   readonly emailKey: string;
-  /** What the browser refused under the pages' Content Security Policy, on any page. */
+  readonly browser: BrowserName;
+  /**
+   * What the browser refused under the pages' Content Security Policy, on any page of the
+   * stack's own context or of one `open` made, as each engine reports it in the console.
+   */
   readonly refused: string[];
   /** A REST call as `token` (the first user's by default) that must succeed: its JSON answer. */
   rest<T>(method: string, path: string, body?: unknown, token?: string): Promise<T>;
   /** A page of a new browser context signed in with `token` through the sign-in page. */
   signedIn(token: string): Promise<{ page: Page; close(): Promise<void> }>;
+  /**
+   * A page of a new browser context with `options`, its refusals recorded in its own
+   * `refused` and in the stack's; signed in with `token` through the sign-in page when given.
+   */
+  open(
+    options?: BrowserContextOptions,
+    token?: string,
+  ): Promise<{ page: Page; refused: string[]; close(): Promise<void> }>;
   /** Runs `use` on a page of the first user's session with no JavaScript. */
   withoutScript<T>(use: (plain: Page) => Promise<T>): Promise<T>;
   /**
-   * Stock git with no user or system config, never prompting, `input` on its stdin: its
-   * output, or a failure with the token of a remote's URL redacted.
+   * Stock git with no user or system config, never prompting, `input` on its stdin and `env`
+   * over its environment: its output, or a failure with the token of a remote's URL redacted.
    */
-  git(args: readonly string[], cwd: string, input?: string): Promise<string>;
+  git(
+    args: readonly string[],
+    cwd: string,
+    input?: string,
+    env?: Readonly<Record<string, string>>,
+  ): Promise<string>;
   output(): string;
   /**
    * The lines the Workers wrote after `from` (an offset into `output()`),
@@ -104,10 +126,53 @@ function wrangler(args: string[], cwd: string): Promise<{ code: number | null; o
   });
 }
 
+const isWebKit = (page: Page) => page.context().browser()?.browserType().name() === "webkit";
+
+const COOKIE_PAIR = /^([!#$%&'*+\-.^_`|~0-9A-Za-z]+)=([^;]*)(.*)$/;
+
+/**
+ * WebKit keeps no `Secure` cookie set over `http://localhost` (measured: Playwright 1.66.0's
+ * WebKit 27.2), so on WebKit the cookies `answer` set or removed are applied to the context as
+ * a browser would over HTTPS. Elsewhere it does nothing.
+ */
+async function keepSetCookies(page: Page, answer: PageResponse): Promise<void> {
+  if (!isWebKit(page)) return;
+  const url = new URL(answer.url()).origin;
+  const lines = (await answer.headersArray())
+    .filter((header) => header.name.toLowerCase() === "set-cookie")
+    .flatMap((header) => header.value.split("\n"));
+  for (const line of lines) {
+    const [, name, value, attributes] = COOKIE_PAIR.exec(line.trim()) ?? [];
+    if (name === undefined || value === undefined) continue;
+    if (/;\s*max-age=0\b/i.test(attributes ?? "")) await page.context().clearCookies({ name });
+    else
+      await page.context().addCookies([
+        {
+          name,
+          value,
+          url,
+          httpOnly: /;\s*httponly\b/i.test(attributes ?? ""),
+          sameSite: /;\s*samesite=strict\b/i.test(attributes ?? "")
+            ? "Strict"
+            : /;\s*samesite=none\b/i.test(attributes ?? "")
+              ? "None"
+              : "Lax",
+        },
+      ]);
+  }
+}
+
 async function signIn(page: Page, origin: string, token: string): Promise<void> {
   await page.goto(`${origin}/auth/sign-in?return_to=%2F`);
   await page.getByLabel(/personal access token/i).fill(token);
+  const answered = isWebKit(page)
+    ? page.waitForResponse(
+        (r) => new URL(r.url()).pathname === "/auth/token" && r.request().method() === "POST",
+      )
+    : undefined;
+  answered?.catch(() => undefined);
   await page.getByRole("button", { name: "Sign in with the token" }).click();
+  if (answered !== undefined) await keepSetCookies(page, await answered);
   await page.getByRole("button", { name: "Not now" }).click();
   await see(page).toHaveURL(`${origin}/`);
 }
@@ -140,6 +205,7 @@ function git(
   args: readonly string[],
   cwd: string,
   input?: string,
+  env: Readonly<Record<string, string>> = {},
 ): Promise<string> {
   return new Promise((done, fail) => {
     const child = spawn("git", args, {
@@ -154,6 +220,7 @@ function git(
         GIT_AUTHOR_EMAIL: "e2e@fyrden.invalid",
         GIT_COMMITTER_NAME: "Fyrden E2E",
         GIT_COMMITTER_EMAIL: "e2e@fyrden.invalid",
+        ...env,
       },
     });
     let out = "";
@@ -171,9 +238,43 @@ function git(
   });
 }
 
+export type BrowserName = "chromium" | "firefox" | "webkit";
+
+const ENGINES = { chromium, firefox, webkit } as const;
+
+/**
+ * Chromium and WebKit say "Content Security Policy", Firefox "Content-Security-Policy"
+ * (measured: Playwright 1.66.0's Chromium 160, Firefox 162 and WebKit 27.2).
+ */
+const POLICY_IN_CONSOLE = /Content[- ]Security[- ]Policy/;
+
+/**
+ * Firefox reports its own modules' refusals (its favicon loader's, say) from `resource:` URLs
+ * (measured: Playwright 1.66.0's Firefox 162).
+ */
+const FROM_FIREFOX_ITSELF = /\{file: "resource:/;
+
+/**
+ * Zod 4's capability check (`allowsEval`, a `Function("")` it catches; measured in the built
+ * `assets/src-*.js`), refused under the pages' `script-src`: Zod then validates without
+ * generated code. Firefox 162 reports it in the console as this; Chromium 160 does not.
+ */
+export const ZOD_EVAL_PROBE =
+  /blocked a JavaScript eval \(script-src\).*\{file: "[^"]*\/assets\/src-[\w-]+\.js" line: 1\}/;
+
+function recordRefusals(context: BrowserContext, ...into: string[][]): void {
+  context.on("console", (message) => {
+    const text = message.text();
+    if (POLICY_IN_CONSOLE.test(text) && !FROM_FIREFOX_ITSELF.test(text))
+      for (const refused of into) refused.push(text);
+  });
+}
+
 export interface WebStackOptions {
   /** Sign the user in through the sign-in page before returning (default true). */
   readonly signIn?: boolean;
+  readonly browser?: BrowserName;
+  /** Granted to the stack's own context. */
   readonly permissions?: string[];
   /** fyrden-api's variables (`FYRDEN_LIVE`, say), set in a copy of its configuration. */
   readonly vars?: Readonly<Record<string, string>>;
@@ -283,14 +384,14 @@ export async function startWebStack(
     });
     expect(boot.status, await boot.clone().text()).toBe(201);
     const token = ((await boot.json()) as { token: string }).token;
-    browser = await chromium.launch();
-    const page = await (
-      await browser.newContext(options.permissions ? { permissions: options.permissions } : {})
-    ).newPage();
+    const browserName = options.browser ?? "chromium";
+    browser = await ENGINES[browserName].launch();
     const refused: string[] = [];
-    page.on("console", (message) => {
-      if (message.text().includes("Content Security Policy")) refused.push(message.text());
-    });
+    const context = await browser.newContext(
+      options.permissions ? { permissions: options.permissions } : {},
+    );
+    recordRefusals(context, refused);
+    const page = await context.newPage();
     if (options.signIn !== false) await signIn(page, origin, token);
     const launched = browser;
     return {
@@ -301,6 +402,7 @@ export async function startWebStack(
       page,
       scratch,
       emailKey,
+      browser: browserName,
       refused,
       rest: (method, path, body, as = token) => rest(origin, as, method, path, body),
       async signedIn(theirs) {
@@ -308,6 +410,19 @@ export async function startWebStack(
         const tab = await context.newPage();
         await signIn(tab, origin, theirs);
         return { page: tab, close: () => context.close() };
+      },
+      async open(contextOptions = {}, as) {
+        const opened = await launched.newContext(contextOptions);
+        try {
+          const own: string[] = [];
+          recordRefusals(opened, refused, own);
+          const tab = await opened.newPage();
+          if (as !== undefined) await signIn(tab, origin, as);
+          return { page: tab, refused: own, close: () => opened.close() };
+        } catch (error) {
+          await opened.close();
+          throw error;
+        }
       },
       async withoutScript(use) {
         const context = await launched.newContext({
@@ -320,7 +435,7 @@ export async function startWebStack(
           await context.close();
         }
       },
-      git: (args, cwd, input) => git(scratch, args, cwd, input),
+      git: (args, cwd, input, env) => git(scratch, args, cwd, input, env),
       output: () => output,
       workerLines,
       waitForLine,
@@ -552,13 +667,34 @@ export async function consoleDrained(page: Page): Promise<void> {
   await logged;
 }
 
-async function violations(page: Page): Promise<string[]> {
-  const result = await new AxeBuilder({ page })
-    .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
+/**
+ * Targets in `apps/web` smaller than 24 px without the spacing WCAG 2.2 success criterion 2.5.8
+ * allows (https://www.w3.org/WAI/WCAG22/Understanding/target-size-minimum): axe's `target-size`
+ * rule skips these alone, and every other rule still checks them.
+ */
+const UNDERSIZED_TARGETS = [
+  ".reaction-picker > summary",
+  ".reaction button",
+  ".file-line > a",
+  ".blame-num > a",
+  ".log-step > button",
+];
+
+const described = (found: { violations: { id: string; nodes: { target: unknown[] }[] }[] }) =>
+  found.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`);
+
+/**
+ * What axe finds against WCAG 2.0, 2.1 and 2.2 A and AA on `page` as it is now, but
+ * `target-size` on `UNDERSIZED_TARGETS`.
+ */
+export async function violations(page: Page): Promise<string[]> {
+  const everyRule = await new AxeBuilder({ page })
+    .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
+    .disableRules(["target-size"])
     .analyze();
-  return result.violations.map(
-    (v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`,
-  );
+  const targetSize = new AxeBuilder({ page }).withRules(["target-size"]);
+  for (const selector of UNDERSIZED_TARGETS) targetSize.exclude(selector);
+  return [...described(everyRule), ...described(await targetSize.analyze())];
 }
 
 /** `page` has no WCAG 2.x A or AA violation axe can find, in either colour scheme. */
@@ -629,8 +765,10 @@ async function pickScheme(page: Page, pick: Pick): Promise<void> {
   // An answer that did arrive says, and a refusal is one whatever the cookie (System keeps
   // none, so a refused System pick from System would look kept).
   const answer = await post.response().catch(() => null);
-  if (answer !== null)
+  if (answer !== null) {
     expect(answer.status(), `the server answered ${pick}'s post`).toBeLessThan(400);
+    await keepSetCookies(page, answer);
+  }
   const cookie = (await page.context().cookies()).find((c) => c.name === "fyrden_theme");
   expect(cookie?.value ?? "system", `the server kept ${pick}`).toBe(pick);
 }
