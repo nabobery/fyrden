@@ -11,6 +11,10 @@
     border-radius: var(--radius-md);
     background: var(--raised);
   }
+  .grant-chain .identity-handle {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
   .grant-chain-arrow {
     flex: none;
     color: var(--muted);

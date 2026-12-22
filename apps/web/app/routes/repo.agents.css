@@ -21,6 +21,7 @@
   }
   .repo-agents-links {
     margin: var(--space-3) 0 0;
+    overflow-wrap: anywhere;
   }
   .repo-audit-who {
     display: flex;

@@ -177,6 +177,17 @@ describe("the repository's agents page", () => {
     expect(html).toContain("Next page");
   });
 
+  it("says a later filtered page holds no more matches, rather than none at all", async () => {
+    const { context } = api(() => json({ entries: [], archived_before: null, next_cursor: null }));
+    const data = await load("/ada/demo/agents?action=label.create&cursor=C2", context);
+    const html = renderPage(RepoAgents, "/ada/demo/agents", { ...data, now: NOW });
+    expect(html).toContain("No more matching entries.");
+    expect(html).not.toContain("No entries match these filters.");
+    expect(html).toMatch(
+      /<p class="visually-hidden" role="status">No more matching entries\.<\/p>/,
+    );
+  });
+
   it("draws each entry's actor through its agents, its action, details and age, inertly", async () => {
     const { context } = api(() =>
       json({

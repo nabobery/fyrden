@@ -238,7 +238,7 @@ export function detailPhrases(details: AuditEntry["details"]): string[] {
   return phrases;
 }
 
-// `actor_id` matches an entry's actor, never its agents: offering an agent would match nothing.
+// `actor_id` matches an entry's actor, never an agent in its delegation chain.
 export function actorChoices(
   entries: readonly AuditEntry[],
   chosen: string,
@@ -365,6 +365,7 @@ function AuditFilterForm({
       <div className="repo-audit-field">
         <label htmlFor="audit-action">Action</label>
         <input
+          key={filters.action}
           id="audit-action"
           name="action"
           list="audit-actions"
@@ -382,7 +383,12 @@ function AuditFilterForm({
       </div>
       <div className="repo-audit-field">
         <label htmlFor="audit-actor">Done by</label>
-        <select id="audit-actor" name="actor_id" defaultValue={filters.actorId}>
+        <select
+          key={filters.actorId}
+          id="audit-actor"
+          name="actor_id"
+          defaultValue={filters.actorId}
+        >
           <option value="">Anyone</option>
           {actorChoices(entries, filters.actorId).map((choice) => (
             <option key={choice.id} value={choice.id}>
@@ -397,6 +403,17 @@ function AuditFilterForm({
       </p>
     </Form>
   );
+}
+
+function emptyText(pages: PageLinks, filtered: boolean): string {
+  if (pages.next) return "None of the entries this page looked at match: go on to the next page.";
+  if (pages.first) return filtered ? "No more matching entries." : "No more entries.";
+  return filtered ? "No entries match these filters." : "Nothing has been recorded yet.";
+}
+
+function resultText(count: number, pages: PageLinks, filtered: boolean): string {
+  if (count === 0) return emptyText(pages, filtered);
+  return `${count} ${count === 1 ? "entry" : "entries"} shown.`;
 }
 
 function AuditLog({
@@ -432,12 +449,14 @@ function AuditLog({
   return (
     <>
       <AuditFilterForm
-        key={`${filters.action}\n${filters.actorId}`}
         filters={filters}
         entries={entries}
         unfiltered={unfiltered}
         filtered={filtered}
       />
+      <p className="visually-hidden" role="status">
+        {audit.state === "read" ? resultText(audit.entries.length, audit.pages, filtered) : ""}
+      </p>
       {audit.state === "stale" && (
         <Message tone="warning" announce={false}>
           The repository was restored since that page was listed.{" "}
@@ -457,15 +476,7 @@ function AuditLog({
             </p>
           )}
           {entries.length === 0 ? (
-            <p className="muted" role="status">
-              {audit.pages.next
-                ? "None of the entries this page looked at match: go on to the next page."
-                : filtered
-                  ? "No entries match these filters."
-                  : audit.pages.first
-                    ? "No more entries."
-                    : "Nothing has been recorded yet."}
-            </p>
+            <p className="muted">{emptyText(audit.pages, filtered)}</p>
           ) : (
             <RuledList label="Audit log">
               {entries.map((entry) => (

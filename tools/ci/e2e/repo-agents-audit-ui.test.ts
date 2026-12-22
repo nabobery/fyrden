@@ -3,14 +3,7 @@ import { createDpopKey, exchangeToken } from "@fyrden/sdk";
 import type { Page } from "@playwright/test";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { mcpClient } from "./forge.js";
-import {
-  accessible as axe,
-  see,
-  startWebStack,
-  statusOf,
-  visit,
-  type WebStack,
-} from "./web-stack.js";
+import { accessible as axe, see, startWebStack, visit, type WebStack } from "./web-stack.js";
 
 let stack: WebStack;
 let page: Page;
@@ -167,7 +160,12 @@ describe("a repository's Agents tab", () => {
         await page.setViewportSize({ width, height: 800 });
         await visit(page, agentsPage());
         const widest = () => page.locator("html").evaluate((html) => html.scrollWidth);
-        await see(page.getByText(long)).toHaveCount(1);
+        const shown = page.locator(".grant-chain .identity-handle", { hasText: long });
+        await see(shown).toBeVisible();
+        expect(
+          await shown.evaluate((h) => h.scrollWidth <= h.clientWidth),
+          `${long} unclipped at ${width}px`,
+        ).toBe(true);
         expect(await widest(), `agents at ${width}px`).toBeLessThanOrEqual(width);
         const revoke = page.getByRole("button", { name: `Revoke ${long}'s grant` });
         await revoke.scrollIntoViewIfNeeded();
@@ -187,6 +185,16 @@ describe("a repository's Agents tab", () => {
         expect(await widest(), `home at ${width}px, the sheet open`).toBeLessThanOrEqual(width);
       }
       await accessible("the Connect agent sheet open");
+      const longName = `r${"e".repeat(98)}o`;
+      await stack.rest("POST", "/user/repos", { name: longName });
+      for (const width of [320, 390, 480]) {
+        await page.setViewportSize({ width, height: 800 });
+        await visit(page, `${stack.origin}/${handle}/${longName}/agents`);
+        expect(
+          await page.locator("html").evaluate((html) => html.scrollWidth),
+          `a 100-character name's agents page at ${width}px`,
+        ).toBeLessThanOrEqual(width);
+      }
     } finally {
       await stack.rest("DELETE", `/grants/${wide.id}`);
       if (before) await page.setViewportSize(before);
@@ -195,7 +203,9 @@ describe("a repository's Agents tab", () => {
   it("revokes the owner's own grant", async () => {
     await visit(page, agentsPage());
     await page.getByRole("button", { name: "Revoke atlas-bot's grant" }).click();
-    await see(statusOf(page.getByRole("main"))).toHaveText("Grant revoked.");
+    await see(page.getByRole("main").locator('.message[role="status"]')).toHaveText(
+      "Grant revoked.",
+    );
     await see(page.getByText("No grant of yours reaches this repository.")).toBeVisible();
   });
 
