@@ -12,10 +12,10 @@ const RELEASE_TAG = /^release-([1-9][0-9]{0,8})$/;
 // The form `checkoutRelease` in packages/cli/src/commands/upgrade.ts accepts.
 const RELEASE_DECLARATION =
   /^(?:\r?\n)?export const FYRDEN_RELEASE = ([1-9][0-9]{0,8});(?:\r?\n)?$/;
-const ENVELOPE_DECLARATION = /^export const ENVELOPE_FORMAT = ([0-9]+);$/;
-// Any line declaring ENVELOPE_FORMAT, in any form or inside a comment, so a stale plain copy
-// cannot stand in for a live declaration written another way.
-const ENVELOPE_DECLARING_LINE = /\b(?:const|let|var)\s+ENVELOPE_FORMAT\b/;
+const ENVELOPE_DECLARATION = /^export const ENVELOPE_FORMAT = ([0-9]+);$/m;
+// Every declaration of ENVELOPE_FORMAT, in any form, across lines, through an export alias or
+// inside a comment, so a stale plain copy cannot stand in for a live declaration written another way.
+const ENVELOPE_DECLARING = /\b(?:(?:const|let|var)\s+|as\s+)ENVELOPE_FORMAT\b/g;
 
 export interface ReleaseTag {
   tag: string;
@@ -119,18 +119,16 @@ export function compatibilityChanges(tag: string, head: string, cwd = process.cw
     .filter((path) => MIGRATION_FILE.test(path) || path.startsWith(DO_SCHEMAS));
 
   const format = (ref: string, required: boolean) => {
-    const declarations = (fileAt(ref, ENVELOPE_FILE, cwd) ?? "")
-      .split("\n")
-      .filter((line) => ENVELOPE_DECLARING_LINE.test(line));
+    const text = fileAt(ref, ENVELOPE_FILE, cwd) ?? "";
+    const declarations = [...text.matchAll(ENVELOPE_DECLARING)];
     const [declaration] = declarations;
     if (declarations.length === 0 && !required) return undefined;
-    const format =
-      declarations.length === 1 ? declaration?.match(ENVELOPE_DECLARATION)?.[1] : undefined;
+    const format = declarations.length === 1 ? text.match(ENVELOPE_DECLARATION)?.[1] : undefined;
     if (format !== undefined) return format;
     const found =
-      declarations.length === 1
-        ? `it is declared as \`${declaration?.trim()}\``
-        : `${declarations.length} lines declare it`;
+      declaration && declarations.length === 1
+        ? `it is declared as \`${declaringLines(text, declaration)}\``
+        : `it is declared ${declarations.length} times`;
     throw new Error(
       `${ENVELOPE_FILE} at ${ref} must declare ENVELOPE_FORMAT on exactly one line, as \`export const ENVELOPE_FORMAT = <n>;\`, but ${found}: update this check to watch where the envelope format is defined`,
     );
@@ -140,6 +138,15 @@ export function compatibilityChanges(tag: string, head: string, cwd = process.cw
   if (baseFormat !== headFormat)
     paths.push(`${ENVELOPE_FILE}: ENVELOPE_FORMAT ${baseFormat ?? "(none)"} -> ${headFormat}`);
   return paths;
+}
+
+function declaringLines(text: string, declaration: RegExpExecArray): string {
+  const start = text.lastIndexOf("\n", declaration.index) + 1;
+  const end = text.indexOf("\n", declaration.index + declaration[0].length);
+  return text
+    .slice(start, end === -1 ? undefined : end)
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 function isAncestor(ancestor: string, descendant: string, cwd: string): boolean {
