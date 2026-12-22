@@ -1,8 +1,6 @@
-// Makes every pinned image of the runner and corpus suites present in Docker:
-// loaded from the archive when there is one, pulled when still missing. Pulled
-// images are archived for the next run. The docker-images action caches it.
 //   node tools/ci/src/docker-images.ts <archive>
-// Writes `archived=true|false` to $GITHUB_OUTPUT.
+// Prefetches the runner and corpus suites' pinned images and writes `archived=true|false` to
+// $GITHUB_OUTPUT.
 import { spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, rmSync } from "node:fs";
 import { dirname } from "node:path";
@@ -23,7 +21,6 @@ export interface DockerResult {
 }
 export type Docker = (args: readonly string[]) => DockerResult;
 
-/** `name:tag` of a `name:tag@sha256:...` pin. */
 export function tagOf(image: string): string {
   const tag = /^([^@]+:[^@:/]+)@sha256:[0-9a-f]{64}$/.exec(image)?.[1];
   if (!tag) throw new Error(`${image} is not pinned as name:tag@sha256:<digest>`);
@@ -41,7 +38,8 @@ export interface PrepareOptions {
 
 /**
  * Whether a new archive of every image was written, which happens only when there was no archive
- * to load. Throws when an image cannot be pulled or tagged.
+ * to load and every pull succeeded. A pull that fails after its retries is a warning, as the suites
+ * pull what is missing themselves. Throws when an image cannot be tagged.
  */
 export async function prepareImages(options: PrepareOptions): Promise<boolean> {
   const { archive, images, platform, docker, log, retryDelaysMs = [5_000, 15_000] } = options;
@@ -60,6 +58,7 @@ export async function prepareImages(options: PrepareOptions): Promise<boolean> {
   }
 
   const pulls = missing();
+  let complete = true;
   for (const image of pulls) {
     log(`pulling ${image}`);
     let pulled = docker(["pull", "--quiet", image]);
@@ -69,9 +68,12 @@ export async function prepareImages(options: PrepareOptions): Promise<boolean> {
       await sleep(delay);
       pulled = docker(["pull", "--quiet", image]);
     }
-    if (!pulled.ok) throw new Error(`docker pull ${image}: ${pulled.output.trim()}`);
+    if (!pulled.ok) {
+      complete = false;
+      warn(`Could not pull ${image}: ${pulled.output}`);
+    }
   }
-  if (!pulls.length || cached) return false;
+  if (!pulls.length || cached || !complete) return false;
 
   // Docker saves an image named by digest without its name, and the loaded copy then answers to
   // neither name nor digest. Saved by tag, it answers to both (measured on 2026-12-17).
@@ -84,8 +86,8 @@ export async function prepareImages(options: PrepareOptions): Promise<boolean> {
   // plain save then leaves them out and succeeds. With a platform named, the save fails
   // (https://github.com/moby/moby/pull/53615). That archive is no use: it has lost the index
   // digests the pins name.
-  const complete = docker(["save", "--platform", platform, "--output", archive, ...tags]);
-  const saved = complete.ok ? docker(["save", "--output", archive, ...tags]) : complete;
+  const checked = docker(["save", "--platform", platform, "--output", archive, ...tags]);
+  const saved = checked.ok ? docker(["save", "--output", archive, ...tags]) : checked;
   if (!saved.ok) {
     rmSync(archive, { force: true });
     warn(`Not caching the images: ${saved.output}`);

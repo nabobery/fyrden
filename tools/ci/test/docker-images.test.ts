@@ -93,13 +93,18 @@ describe("prepareImages", () => {
     expect(readFileSync(archive, "utf8")).toBe("cached");
   });
 
-  it("retries a refused pull, then fails naming the image", async () => {
+  it("retries a refused pull", async () => {
     const pulls = (calls: string[][]) => calls.filter(([command]) => command === "pull").length;
-    const once = await prepare({ refuse: ([c], calls) => c === "pull" && pulls(calls) === 1 });
-    expect(once).toMatchObject({ archived: true, pulled: [NODE, NODE, REDIS] });
-    const always = await prepare({ refuse: ([command]) => command === "pull" });
-    expect(always.pulled).toEqual([NODE, NODE, NODE]);
-    expect(String(always.archived)).toContain(`docker pull ${NODE}: 429 Too Many Requests`);
+    const run = await prepare({ refuse: ([c], calls) => c === "pull" && pulls(calls) === 1 });
+    expect(run).toMatchObject({ archived: true, pulled: [NODE, NODE, REDIS], warnings: [] });
+  });
+
+  it("warns naming an image it cannot pull, pulls the rest, and archives nothing", async () => {
+    const run = await prepare({ refuse: (args) => args[0] === "pull" && args.at(-1) === NODE });
+    expect(run).toMatchObject({ archived: false, pulled: [NODE, NODE, NODE, REDIS] });
+    expect(run.warnings).toEqual([`::warning::Could not pull ${NODE}: 429 Too Many Requests`]);
+    expect(run.calls.filter(([command]) => command === "tag" || command === "save")).toEqual([]);
+    expect(() => readFileSync(archive)).toThrow("ENOENT");
   });
 
   it("keeps no archive of an incomplete image, and lets the run go on", async () => {
