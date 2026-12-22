@@ -120,7 +120,6 @@ async function oneGo(git: RepoGitStorage, sources: readonly PackId[]): Promise<U
   }
 }
 
-/** Pack indexes read from the bucket while `run` runs. */
 async function indexReads<R>(git: RepoGitStorage, run: () => Promise<R>) {
   const bucket = git.bucket;
   let reads = 0;
@@ -154,7 +153,7 @@ const TIGHT = SOURCES + 1 + 2 + 2 + 1;
 const tight = (): Partial<MaintenancePolicy> => ({ sliceObjects: 1, sliceR2Calls: TIGHT });
 
 describe("a rewrite planned across slices", () => {
-  it("stays within each slice's R2 calls, resumes after a lost slice, cleans its scratch, and writes the one-go pack", async () => {
+  it("stays within each slice's counted R2 calls, resumes after a lost slice, cleans its scratch, and writes the one-go pack", async () => {
     const { stub } = await newRepo();
     const result = await inRepo(stub, async ({ git }) => {
       const sources = await storeSources(git);
@@ -167,6 +166,7 @@ describe("a rewrite planned across slices", () => {
       let outcome: RewriteOutcome | undefined;
       let lostOnce = false;
       let lostTransition = false;
+      let lostFirstWrite = false;
       for (let slice = 0; slice < 500; slice++) {
         const context = contextOf(git, runId, policy);
         outcome = await rewriteSlice(context, { kind: "gc", sources }, state);
@@ -182,6 +182,11 @@ describe("a rewrite planned across slices", () => {
           lostTransition = true;
           continue;
         }
+        // Lost after it deleted the planning checkpoint the writer cursor before it named.
+        if (state?.planningSeq !== undefined && !lostFirstWrite) {
+          lostFirstWrite = true;
+          continue;
+        }
         state = outcome.state;
       }
       if (!outcome?.done) throw new Error("the rewrite did not finish");
@@ -190,6 +195,7 @@ describe("a rewrite planned across slices", () => {
         planningSlices: phases.filter((p) => p === "plan").length,
         lostOnce,
         lostTransition,
+        lostFirstWrite,
         same: hex(await packBytes(git, outcome.packId)) === expected,
         scratch: await scratchNames(git, runId),
       };
@@ -198,6 +204,7 @@ describe("a rewrite planned across slices", () => {
     expect(result.planningSlices).toBeGreaterThan(2);
     expect(result.lostOnce).toBe(true);
     expect(result.lostTransition).toBe(true);
+    expect(result.lostFirstWrite).toBe(true);
     expect(result.same).toBe(true);
     expect(result.scratch).toEqual([]);
   });

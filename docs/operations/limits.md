@@ -707,7 +707,9 @@ clone before it switches; the old packs stay readable either way.
 
 A repack, a collection, and a merge of borrowed packs each rewrite their
 source packs into one new pack, across as many alarm slices as needed. Each
-slice makes at most 500 R2 calls (`sliceR2Calls`) and then saves its place.
+slice stops at 500 counted R2 calls (`sliceR2Calls`: index, range and
+scratch reads, scratch writes and deletes) and then saves its place. The
+calls that upload the new pack's bytes are not counted toward it.
 Before it can copy anything, a rewrite reads the header of every source
 entry it keeps. That is about one R2 range read per 8 MiB of source. This
 planning runs across slices too. A slice stops before the read that would

@@ -136,7 +136,6 @@ async function oneShot(store: Stored, sources: readonly CompactionSource[], read
   return { plan, reads: counter.reads };
 }
 
-/** Plans in steps of at most `perStep[i]` range reads, each step resumed from the last checkpoint. */
 async function planInSteps(
   store: Stored,
   sources: readonly CompactionSource[],
