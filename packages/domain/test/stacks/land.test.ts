@@ -590,6 +590,42 @@ describe("advanceStackLand", () => {
     ).toStrictEqual({ ok: false, refusal: "invalid_head_sha" });
   });
 
+  it("refuses a layer number or an event value a stored state could not hold", () => {
+    expect(planStackLand(request([0, 1]))).toStrictEqual({
+      ok: false,
+      refusal: "invalid_pull_number",
+    });
+    let current = started([1, 2]);
+    for (let i = 0; i < 3; i++) current = step(current.state, succeed(current.action));
+    const at = { revision: current.state.revision, number: 2 };
+    expect(advanceStackLand(current.state, { ...at, type: "rebased", headSha: "" })).toStrictEqual({
+      ok: false,
+      refusal: "invalid_event",
+    });
+    expect(
+      advanceStackLand(current.state, {
+        ...at,
+        type: "rebase_head_moved",
+        observedHeadSha: "HEAD",
+      }),
+    ).toStrictEqual({ ok: false, refusal: "invalid_event" });
+  });
+
+  it("reads back no run that skipped its stop_on_layer", () => {
+    const { state } = started([1, 2], { stopOnLayer: 1 });
+    expect(StackLandStateSchema.safeParse(state).success).toBe(true);
+    expect(
+      StackLandStateSchema.safeParse({ ...state, status: "running", pause: null }).success,
+    ).toBe(false);
+    const late = started([1, 2], { stopOnLayer: 2 });
+    let current = late;
+    for (let i = 0; i < 5; i++) current = step(current.state, succeed(current.action));
+    expect(current.state.pause?.reason).toBe("stop_on_layer");
+    expect(
+      StackLandStateSchema.safeParse({ ...current.state, status: "running", pause: null }).success,
+    ).toBe(false);
+  });
+
   it("reads back no state the reducer could not have reached", () => {
     const { state } = started([1]);
     const forged = (patch: Partial<StackLandState>) =>

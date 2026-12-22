@@ -168,15 +168,18 @@ function stronglyConnected<T>(nodes: Iterable<T>, edges: ReadonlyMap<T, readonly
 function cyclesOf(local: readonly StackPull[]): number[][] {
   const edges = new Map<string, string[]>();
   for (const p of local) append(edges, p.headRef, p.baseRef);
+  const componentOf = new Map<string, number>();
   const cycles: number[][] = [];
   for (const component of stronglyConnected(edges.keys(), edges)) {
-    const refs = new Set(component);
     const [only] = component;
     if (component.length === 1 && !(only !== undefined && edges.get(only)?.includes(only)))
       continue;
-    cycles.push(
-      local.filter((p) => refs.has(p.headRef) && refs.has(p.baseRef)).map((p) => p.number),
-    );
+    for (const ref of component) componentOf.set(ref, cycles.length);
+    cycles.push([]);
+  }
+  for (const p of local) {
+    const at = componentOf.get(p.headRef);
+    if (at !== undefined && at === componentOf.get(p.baseRef)) cycles[at]?.push(p.number);
   }
   return cycles;
 }
@@ -187,9 +190,10 @@ function goneReason(parent: StackPull): StackBrokenLinkReason {
 
 /**
  * Links open same-repository pull requests through their base and head branches. `branches`
- * are the repository's branches now (without `refs/heads/`): a pull request whose base is the
- * head branch of another, now missing, is a broken link; one whose base still exists is on the
- * trunk.
+ * are the repository's branches now (without `refs/heads/`). A pull request based on an open
+ * pull request's head branch is linked to it, and broken when that branch is missing. One
+ * based on the head branch of a merged or closed pull request is on the trunk while that
+ * branch exists, and broken once it is missing.
  */
 export function discoverStacks(
   pulls: readonly StackPull[],
@@ -214,43 +218,36 @@ export function discoverStacks(
   const linkedRefs = new Set<string>();
   const diagnostics: StackDiagnostic[] = [];
 
-  for (const p of local) {
+  for (const p of [...local, ...forks]) {
     sets.find(p.number);
     const parents = openByHead.get(p.baseRef);
     const parent = parents?.[0];
-    if (parent !== undefined) {
-      sets.union(p.number, parent.number);
-      append(localChildren, p.baseRef, p.number);
-      linkedRefs.add(p.baseRef);
-      if (
-        parents?.length === 1 &&
-        parent.number !== p.number &&
-        (parent.headRefDeleted || !live.has(parent.headRef))
-      )
+    if (parent === undefined) {
+      const gone = latestClosedByHead.get(p.baseRef);
+      if (gone !== undefined && !live.has(p.baseRef))
         diagnostics.push({
           kind: "broken_link",
           pull: p.number,
-          parent: parent.number,
-          reason: "parent_head_deleted",
+          parent: gone.number,
+          reason: goneReason(gone),
         });
       continue;
     }
-    const gone = latestClosedByHead.get(p.baseRef);
-    if (gone !== undefined && !live.has(p.baseRef))
+    sets.union(p.number, parent.number);
+    linkedRefs.add(p.baseRef);
+    if (p.headRepoId === null) append(localChildren, p.baseRef, p.number);
+    else diagnostics.push({ kind: "fork_layer", pull: p.number, parent: parent.number });
+    if (
+      parents?.length === 1 &&
+      parent.number !== p.number &&
+      (parent.headRefDeleted || !live.has(parent.headRef))
+    )
       diagnostics.push({
         kind: "broken_link",
         pull: p.number,
-        parent: gone.number,
-        reason: goneReason(gone),
+        parent: parent.number,
+        reason: "parent_head_deleted",
       });
-  }
-  for (const f of forks) {
-    sets.find(f.number);
-    const parent = openByHead.get(f.baseRef)?.[0];
-    if (parent === undefined) continue;
-    sets.union(f.number, parent.number);
-    linkedRefs.add(f.baseRef);
-    diagnostics.push({ kind: "fork_layer", pull: f.number, parent: parent.number });
   }
   for (const ref of linkedRefs) {
     const parents = openByHead.get(ref) ?? [];

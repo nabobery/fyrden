@@ -278,6 +278,50 @@ describe("discoverStacks", () => {
     ]);
   });
 
+  it("reports each of many independent cycles with its own members", () => {
+    const n = 400;
+    const pulls = Array.from({ length: n }, (_, i) => [
+      pull(2 * i + 1, `y${i}`, `x${i}`),
+      pull(2 * i + 2, `x${i}`, `y${i}`),
+    ]).flat();
+    const { stacks, rejected } = discoverStacks(pulls);
+    expect(stacks).toStrictEqual([]);
+    expect(rejected).toStrictEqual(
+      Array.from({ length: n }, (_, i) => ({
+        pulls: [2 * i + 1, 2 * i + 2],
+        diagnostics: [{ kind: "cycle", pulls: [2 * i + 1, 2 * i + 2] }],
+      })),
+    );
+  });
+
+  it("checks a fork pull request's parent branch as a local one's", () => {
+    const fork = { headRepoId: "repo_fork" };
+    expect(
+      resolveStackForPull(
+        [pull(1, "main", "a", { state: "merged" }), pull(2, "a", "x", fork)],
+        ["main"],
+        2,
+      ),
+    ).toStrictEqual({
+      kind: "rejected",
+      rejected: {
+        pulls: [2],
+        diagnostics: [{ kind: "broken_link", pull: 2, parent: 1, reason: "parent_merged" }],
+      },
+    });
+    expect(
+      discoverWith([pull(1, "main", "a"), pull(2, "a", "x", fork)], ["main"]).rejected,
+    ).toStrictEqual([
+      {
+        pulls: [1, 2],
+        diagnostics: [
+          { kind: "fork_layer", pull: 2, parent: 1 },
+          { kind: "broken_link", pull: 2, parent: 1, reason: "parent_head_deleted" },
+        ],
+      },
+    ]);
+  });
+
   it("refuses an input naming one pull request twice", () => {
     expect(() => discoverStacks([pull(1, "main", "a"), pull(1, "a", "b")])).toThrow(RangeError);
   });

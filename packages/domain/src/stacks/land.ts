@@ -204,7 +204,12 @@ export type StackLandTransition =
   | { readonly ok: true; readonly state: StackLandState; readonly action: StackLandAction | null }
   | {
       readonly ok: false;
-      readonly refusal: "finished" | "not_running" | "stale_event" | "unexpected_event";
+      readonly refusal:
+        | "finished"
+        | "not_running"
+        | "stale_event"
+        | "unexpected_event"
+        | "invalid_event";
     };
 
 export interface StackLandRequestLayer extends StackLayerFacts {
@@ -230,6 +235,7 @@ export type StackLandPlanRefusal =
   | "empty"
   | "too_large"
   | "invalid_trunk"
+  | "invalid_pull_number"
   | "invalid_head_sha"
   | "duplicate_layer"
   | "merged_above_unmerged"
@@ -314,11 +320,22 @@ function inconsistency(state: StackLandState): string | null {
     return "merged out of plan order";
   if (state.revision === 0 && (state.step !== "verify_head" || state.position !== 0))
     return "revision 0 is not the start";
-  if (state.status === "completed")
-    return state.merged.length === plan.layers.length ? null : "completed with layers unmerged";
+  const stopAt = plan.layers.findIndex((l) => l.number === plan.stopOnLayer);
+  if (state.status === "completed") {
+    if (state.merged.length !== plan.layers.length) return "completed with layers unmerged";
+    return stopAt !== -1 && !state.stopPassed ? "completed without stopping" : null;
+  }
   if (state.status === "aborted") return null;
   if (!stepFits(state, state.step)) return "step does not fit position and merged layers";
   const pause = state.pause;
+  if (stopAt !== -1 && state.stopPassed && state.position < stopAt)
+    return "stop passed before its layer";
+  if (
+    stopAt !== -1 &&
+    !state.stopPassed &&
+    (state.position > stopAt || (state.position === stopAt && pause?.reason !== "stop_on_layer"))
+  )
+    return "stop_on_layer skipped";
   if (pause === null) return null;
   if (!stepFits(state, pause.resumeAt)) return "pause resumes where it cannot";
   if (pause.number !== pauseTarget(state, pause.resumeAt)) return "pause names another layer";
@@ -616,6 +633,8 @@ export function planStackLand(request: StackLandRequest): StackLandPlanResult {
   if (layers.length === 0) return { ok: false, refusal: "empty" };
   if (layers.length > MAX_STACK_SIZE) return { ok: false, refusal: "too_large" };
   if (request.trunk.length === 0) return { ok: false, refusal: "invalid_trunk" };
+  if (layers.some((l) => !Number.isSafeInteger(l.number) || l.number < 1))
+    return { ok: false, refusal: "invalid_pull_number" };
   if (layers.some((l) => !SHA.test(l.headSha))) return { ok: false, refusal: "invalid_head_sha" };
   if (new Set(layers.map((l) => l.number)).size !== layers.length)
     return { ok: false, refusal: "duplicate_layer" };
@@ -715,6 +734,22 @@ export function nextStackLandAction(state: StackLandState): StackLandAction | nu
   }
 }
 
+function eventShasValid(event: Exclude<StackLandEvent, { type: "abort" }>): boolean {
+  switch (event.type) {
+    case "head_observed":
+    case "rebased":
+    case "checks_settled":
+      return SHA.test(event.headSha);
+    case "layer_merged":
+      return SHA.test(event.mergeCommitSha);
+    case "merge_refused":
+    case "rebase_head_moved":
+      return event.observedHeadSha === null || SHA.test(event.observedHeadSha);
+    default:
+      return true;
+  }
+}
+
 export function advanceStackLand(
   state: StackLandState,
   event: StackLandEvent,
@@ -724,6 +759,7 @@ export function advanceStackLand(
   if (event.type === "abort") return aborted(state, "requested", null);
   if (state.status === "paused") return { ok: false, refusal: "not_running" };
   if (event.revision !== state.revision) return { ok: false, refusal: "stale_event" };
+  if (!eventShasValid(event)) return { ok: false, refusal: "invalid_event" };
   return advanceRunning(state, event);
 }
 
