@@ -20,12 +20,14 @@ import {
   DELIVERY_TONE,
   type Delivery,
   type Hook,
+  type HookBaseline,
   type HookFormError,
   hookChanges,
   hookErrorOf,
   hookPagePath,
   hooksPath,
   lastResponseText,
+  shownOf,
 } from "../lib/hooks.js";
 import { keyedCall } from "../lib/keyed-call.server.js";
 import { pageLinks, pageQuery, positiveId } from "../lib/pages.js";
@@ -92,8 +94,12 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
 type Draft = { url: string; events: string[]; active: boolean };
 type Outcome =
   | { readonly done: string; readonly secret?: string }
-  | { readonly error: string; readonly at: "secret" | "deliveries" | "danger" }
-  | { readonly saveError: HookFormError; readonly draft: Draft };
+  | {
+      readonly error: string;
+      readonly at: "secret" | "deliveries" | "danger";
+      readonly opKey?: string;
+    }
+  | { readonly saveError: HookFormError; readonly draft: Draft; readonly shown: HookBaseline };
 
 const detailOf = (body: unknown, fallback: string): string =>
   (body as Problem | null)?.detail ?? fallback;
@@ -115,14 +121,26 @@ export async function action({
       const events = chosenEvents(form);
       const draft = { url, events: form.getAll("events").map(String), active };
       if (!url)
-        return { saveError: { field: "url", message: "Enter the URL to deliver to." }, draft };
+        return {
+          saveError: { field: "url", message: "Enter the URL to deliver to." },
+          draft,
+          shown: shownOf(form),
+        };
       if (!events)
-        return { saveError: { field: "events", message: "Choose at least one event." }, draft };
+        return {
+          saveError: { field: "events", message: "Choose at least one event." },
+          draft,
+          shown: shownOf(form),
+        };
       const changes = hookChanges(form, url, events, active);
       if (Object.keys(changes).length === 0) return { done: "Nothing to save: nothing changed." };
       const saved = await apiCall(context, request, "PATCH", path, changes);
       if (saved.status !== 200)
-        return { saveError: hookErrorOf(saved.body, "The webhook was not saved."), draft };
+        return {
+          saveError: hookErrorOf(saved.body, "The webhook was not saved."),
+          draft,
+          shown: shownOf(form),
+        };
       return { done: "Saved the webhook." };
     }
     case "ping": {
@@ -140,7 +158,11 @@ export async function action({
         `${path}/secret`,
       );
       if (rotated.status !== 200 || typeof rotated.body?.secret !== "string")
-        return { error: detailOf(rotated.body, "The secret was not rotated."), at: "secret" };
+        return {
+          error: detailOf(rotated.body, "The secret was not rotated."),
+          at: "secret",
+          ...(rotated.retryWithKey && { opKey: rotated.key }),
+        };
       return {
         done: "Rotated the signing secret: deliveries are signed with the new and the previous secret for a week, or until you drop the previous one.",
         secret: rotated.body.secret,
@@ -266,7 +288,13 @@ export default function HookPage({ loaderData }: Route.ComponentProps) {
             events={refusedSave?.draft.events ?? hook.events}
             active={refusedSave?.draft.active ?? hook.active}
             error={refusedSave?.saveError}
-            shown={{ url: hook.config.url, events: hook.events, active: hook.active }}
+            shown={
+              refusedSave?.shown ?? {
+                url: hook.config.url,
+                events: hook.events,
+                active: hook.active,
+              }
+            }
           />
           <p className="settings-form-actions">
             <button className="primary" type="submit" name="intent" value="save">
@@ -283,7 +311,7 @@ export default function HookPage({ loaderData }: Route.ComponentProps) {
         </p>
         {errorAt("secret")}
         <Form method="post" className="settings-form-actions">
-          <input type="hidden" name="op_key" value={opKey} />
+          <input type="hidden" name="op_key" value={failed?.opKey ?? opKey} />
           <button type="submit" name="intent" value="rotate">
             Rotate secret
           </button>

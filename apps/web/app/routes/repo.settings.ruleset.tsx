@@ -61,7 +61,12 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
   return { repo, admin, ruleset };
 }
 
-type Outcome = { readonly errors: readonly string[]; readonly draft?: RulesetDraft };
+type Outcome = {
+  readonly errors: readonly string[];
+  readonly draft?: RulesetDraft;
+  readonly editedAt?: string;
+  readonly conflict?: true;
+};
 
 export async function action({ request, context, params }: Route.ActionArgs) {
   assertSameOrigin(request);
@@ -80,15 +85,29 @@ export async function action({ request, context, params }: Route.ActionArgs) {
     return redirect(`${list}?deleted=${encodeURIComponent(name || String(id))}`);
   }
   const { body, draft, errors } = rulesetFromForm(form);
-  if (errors.length > 0) return { errors, draft } satisfies Outcome;
+  const editedAt = String(form.get("updated_at") ?? "");
+  if (errors.length > 0) return { errors, draft, editedAt } satisfies Outcome;
   if (id !== null) {
-    const current = await apiCall<Ruleset | null>(context, request, "GET", `${base}/${id}`);
-    if (current.status === 200 && String(current.body?.updated_at) !== form.get("updated_at"))
+    const current = await apiCall<(Ruleset & Partial<Problem>) | null>(
+      context,
+      request,
+      "GET",
+      `${base}/${id}`,
+    );
+    if (current.status !== 200)
+      return {
+        errors: [current.body?.detail ?? "The ruleset could not be read to save it; try again."],
+        draft,
+        editedAt,
+      } satisfies Outcome;
+    if (String(current.body?.updated_at) !== editedAt)
       return {
         errors: [
-          "Someone changed this ruleset after you opened it. Reload the page to see their change before saving yours.",
+          "Someone changed this ruleset after you opened it. Your edit is kept below but was not saved: load their version and make your change again.",
         ],
         draft,
+        editedAt,
+        conflict: true,
       } satisfies Outcome;
   }
   const saved = await apiCall<(Ruleset & Partial<Problem>) | null>(
@@ -102,6 +121,7 @@ export async function action({ request, context, params }: Route.ActionArgs) {
     return {
       errors: [saved.body?.detail ?? "The ruleset was not saved."],
       draft,
+      editedAt,
     } satisfies Outcome;
   const done = `${id === null ? "created" : "saved"}=${encodeURIComponent(saved.body.name)}`;
   return redirect(`${rulesPagePath(params.owner, params.repo, saved.body.id)}?${done}`);
@@ -376,7 +396,6 @@ function RulesetForm({ draft, admin }: { draft: RulesetDraft; admin: boolean }) 
                 <input
                   id={`check-context-${i}`}
                   name="check_context"
-                  maxLength={255}
                   spellCheck={false}
                   defaultValue={c.context}
                 />
@@ -435,10 +454,23 @@ export default function RulesetPage({ loaderData }: Route.ComponentProps) {
             {result.errors.map((e) => (
               <p key={e}>{e}</p>
             ))}
+            {result.conflict && ruleset && (
+              <p>
+                <Link to={rulesPagePath(repo.owner, repo.name, ruleset.id)}>
+                  Load their version
+                </Link>
+              </p>
+            )}
           </Message>
         )}
         <Form method="post" key={ruleset?.updated_at ?? "new"}>
-          {ruleset && <input type="hidden" name="updated_at" value={ruleset.updated_at} />}
+          {ruleset && (
+            <input
+              type="hidden"
+              name="updated_at"
+              value={result?.editedAt ?? String(ruleset.updated_at)}
+            />
+          )}
           <RulesetForm draft={draft} admin={admin} />
           {admin && (
             <p className="settings-form-actions">

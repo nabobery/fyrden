@@ -165,7 +165,8 @@ export default function Access({ loaderData }: Route.ComponentProps) {
                 <span className="settings-row-name">{c.login}</span>
                 {c.login === DELETED_ACCOUNT_LOGIN && (
                   <span className="settings-row-facts">
-                    An account being deleted: its access ends with it.
+                    Listed as ghost, as an account being deleted is: change a user who has this
+                    handle with the forms below.
                   </span>
                 )}
               </RuledRow>
@@ -216,6 +217,24 @@ export default function Access({ loaderData }: Route.ComponentProps) {
                 Add collaborator
               </button>
             </p>
+          </Form>
+        </SettingsSection>
+      ) : null}
+      {admin ? (
+        <SettingsSection id="remove-collaborator" title="Remove a collaborator by handle">
+          <Form method="post" className="settings-inline-form">
+            <label htmlFor="remove-username">Username to remove</label>
+            <input
+              id="remove-username"
+              name="username"
+              required
+              autoComplete="off"
+              spellCheck={false}
+              maxLength={MAX_HANDLE_LENGTH}
+            />
+            <button className="danger" type="submit" name="intent" value="remove">
+              Remove access
+            </button>
           </Form>
         </SettingsSection>
       ) : (

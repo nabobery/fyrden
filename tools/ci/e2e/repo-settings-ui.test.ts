@@ -1,12 +1,11 @@
-// A repository's rulesets, collaborators and webhooks settings, in a real
-// browser against both Workers, with and without JavaScript, in every theme.
 // Needs `pnpm --filter @fyrden/web build` first (turbo does it).
 //
-// Adding a webhook resolves its host over DNS-over-HTTPS, pings it and seals
-// its secret with the API's WEBHOOKS_KEY, so that flow runs only with
-// FYRDEN_E2E_WEBHOOK_URL set to a public https URL (as
-// webhook-redelivery.test.ts takes it) and a web stack that sets that key
-// (web-stack.ts sets none yet); the rest always run.
+// The webhook secret flow needs two things this file cannot set: FYRDEN_E2E_WEBHOOK_URL, a
+// public https URL (as webhook-redelivery.test.ts takes it: adding a hook resolves its host
+// over DNS-over-HTTPS and pings it), and an API with WEBHOOKS_KEY. That key is a required
+// secret, read from web-stack.ts's env file, which sets none yet: neither `vars` nor this
+// process's environment reaches the auxiliary API Worker (measured, wrangler 4.156.1). It
+// is skipped without the URL and fails, saying so, without the key.
 import type { Page } from "@playwright/test";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
@@ -153,7 +152,7 @@ describe("collaborators", () => {
     await nav(page).getByRole("link", { name: "Access" }).click();
     await see(page.getByText("No one has been given direct access.")).toBeVisible();
     await accessibleInEveryTheme(page, "access, none");
-    await page.getByLabel("Username").fill("cy");
+    await page.getByLabel("Username", { exact: true }).fill("cy");
     await page.getByLabel("Write", { exact: true }).check();
     await page.getByRole("button", { name: "Add collaborator" }).click();
     await see(statusOf(page)).toHaveText("Gave cy the Write role.");
@@ -234,6 +233,10 @@ describe("webhooks", () => {
       await visit(page, `${settings()}/hooks`);
       await page.getByLabel("Payload URL").fill(RECEIVER_URL ?? "");
       await page.getByRole("button", { name: "Add webhook" }).click();
+      await see(
+        page.getByText("The server has no key to keep webhook secrets with"),
+        "the API has a WEBHOOKS_KEY (set one in web-stack.ts's env file)",
+      ).toHaveCount(0);
       await see(
         page.getByRole("heading", { name: "Your new webhook's signing secret" }),
       ).toBeVisible();

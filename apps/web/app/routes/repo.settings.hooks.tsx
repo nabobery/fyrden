@@ -58,7 +58,7 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
 type Draft = { url: string; events: string[]; active: boolean };
 type Outcome =
   | { readonly created: { id: number; url: string; secret: string } }
-  | { readonly error: HookFormError; readonly draft: Draft };
+  | { readonly error: HookFormError; readonly draft: Draft; readonly opKey?: string };
 
 export async function action({ request, context, params }: Route.ActionArgs): Promise<Outcome> {
   assertSameOrigin(request);
@@ -83,7 +83,11 @@ export async function action({ request, context, params }: Route.ActionArgs): Pr
     typeof made.body.id !== "number" ||
     !made.body.config
   )
-    return { error: hookErrorOf(made.body, "The webhook was not created."), draft };
+    return {
+      error: hookErrorOf(made.body, "The webhook was not created."),
+      draft,
+      ...(made.retryWithKey && { opKey: made.key }),
+    };
   return { created: { id: made.body.id, url: made.body.config.url, secret: made.body.secret } };
 }
 
@@ -159,7 +163,7 @@ export default function Hooks({ loaderData }: Route.ComponentProps) {
       {hooks !== null && (
         <SettingsSection id="new-hook" title="Add a webhook">
           <Form method="post" key={result && "created" in result ? result.created.id : "new"}>
-            <input type="hidden" name="op_key" value={opKey} />
+            <input type="hidden" name="op_key" value={failed?.opKey ?? opKey} />
             <HookFields
               url={failed?.draft.url ?? ""}
               events={failed?.draft.events ?? ["push"]}

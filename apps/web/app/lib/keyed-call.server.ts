@@ -1,6 +1,16 @@
 import type { RouterContextProvider } from "react-router";
 import { type ApiResult, apiFetch } from "./api.server.js";
 
+/**
+ * Refusals after which the form must keep sending the same key: the first request is
+ * running, may have run, or ran and showed its secret. A fresh key would write again.
+ */
+const KEEPS_KEY = new Set([
+  "idempotency_key_in_use",
+  "idempotent_outcome_unknown",
+  "secret_already_disclosed",
+]);
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 /**
@@ -15,7 +25,7 @@ export async function keyedCall<T>(
   method: string,
   path: string,
   body?: unknown,
-): Promise<ApiResult<T>> {
+): Promise<ApiResult<T> & { key: string; retryWithKey: boolean }> {
   const given = String(form.get("op_key") ?? "");
   const key = UUID.test(given) ? given : crypto.randomUUID();
   const res = await apiFetch(
@@ -27,5 +37,12 @@ export async function keyedCall<T>(
     key,
   );
   const text = await res.text();
-  return { status: res.status, body: (text ? JSON.parse(text) : null) as T };
+  const answer = (text ? JSON.parse(text) : null) as T;
+  const code = (answer as { code?: unknown } | null)?.code;
+  return {
+    status: res.status,
+    body: answer,
+    key,
+    retryWithKey: typeof code === "string" && KEEPS_KEY.has(code),
+  };
 }

@@ -164,6 +164,22 @@ describe("adding a webhook", () => {
     expect(html).toMatch(/<input[^>]*id="hook-url"[^>]*aria-invalid="true"/);
   });
 
+  it("keeps a creation's key after a refusal saying the first request runs or ran", async () => {
+    const key = "4b6c2f0e-6a52-4d1e-9a39-1d2b3c4d5e6f";
+    const { result } = await add(
+      { url: "https://example.com/hook", events: "push", op_key: key },
+      () => json({ code: "idempotent_outcome_unknown", detail: "Check first." }, 409),
+    );
+    expect(result).toMatchObject({ opKey: key });
+    const html = renderPage(
+      Hooks,
+      LIST,
+      { repo, hooks: [], refusal: undefined, opKey: "fresh" },
+      result,
+    );
+    expect(html).toContain(`name="op_key" value="${key}"`);
+  });
+
   it("sends the key its form was drawn with, so a resubmission replays instead of adding another", async () => {
     const key = "0b6c2f0e-6a52-4d1e-9a39-1d2b3c4d5e6f";
     const replayed = await add(
@@ -336,6 +352,63 @@ describe("one webhook", () => {
     ]);
     expect(unchanged.calls).toHaveLength(0);
     expect(unchanged.result).toEqual({ done: "Nothing to save: nothing changed." });
+  });
+
+  it("keeps the baseline a refused edit was made against, so its resubmission still compares to it", async () => {
+    const refused = await (async () => {
+      const { context } = api({
+        "PATCH /api/repos/ada/demo/hooks/7": () =>
+          json({ code: "invalid_url", detail: "A webhook URL must be https." }, 422),
+      });
+      const request = new Request(`${ORIGIN}${PAGE}`, {
+        method: "POST",
+        headers: { Origin: ORIGIN, Cookie: "__Host-fyrden_session=s" },
+        body: new URLSearchParams([
+          ["intent", "save"],
+          ...SHOWN,
+          ["shown_active", "on"],
+          ["url", "http://example.com/hook"],
+          ["events", "push"],
+          ["events", "issues"],
+          ["active", "on"],
+        ]),
+      });
+      return hookAction({ request, context, params: hookParams } as never);
+    })();
+    const html = renderPage(HookPage, PAGE, loaded({ hook: hook({ active: false }) }), refused);
+    expect(html).toContain('name="shown_active" value="on"');
+    const corrected = await save([
+      ...SHOWN,
+      ["shown_active", "on"],
+      ["url", "https://example.com/fixed"],
+      ["events", "push"],
+      ["events", "issues"],
+      ["active", "on"],
+    ]);
+    expect(await corrected.calls[0]?.json()).toEqual({
+      config: { url: "https://example.com/fixed", content_type: "json" },
+    });
+  });
+
+  it("keeps a rotation's key while its first request is running or ran", async () => {
+    const key = "3b6c2f0e-6a52-4d1e-9a39-1d2b3c4d5e6f";
+    const { result } = await act(
+      { intent: "rotate", op_key: key },
+      {
+        "POST /api/repos/ada/demo/hooks/7/secret": () =>
+          json({ code: "idempotency_key_in_use", detail: "Still running." }, 409),
+      },
+    );
+    expect(result).toMatchObject({ error: "Still running.", opKey: key });
+    expect(renderPage(HookPage, PAGE, loaded(), result)).toContain(`name="op_key" value="${key}"`);
+    const other = await act(
+      { intent: "rotate", op_key: key },
+      {
+        "POST /api/repos/ada/demo/hooks/7/secret": () =>
+          json({ code: "forbidden", detail: "No." }, 403),
+      },
+    );
+    expect(other.result).not.toHaveProperty("opKey");
   });
 
   it("draws the edit form with what it shows, to compare against", () => {

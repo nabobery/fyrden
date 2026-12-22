@@ -223,7 +223,7 @@ describe("saving a ruleset", () => {
       ["include", many(50).join("\n")],
       ["exclude", many(50).join("\n")],
       ["rule", "required_status_checks"],
-      ...Array.from({ length: 53 }, (_, i): [string, string][] => [
+      ...Array.from({ length: 50 }, (_, i): [string, string][] => [
         ["check_context", `${"ü".repeat(250)}${i}`],
         ["check_integration_id", "ci"],
       ]).flat(),
@@ -231,8 +231,68 @@ describe("saving a ruleset", () => {
     const size = new TextEncoder().encode(new URLSearchParams(entries).toString()).length;
     expect(size).toBeGreaterThan(64 * 1024);
     expect(size).toBeLessThanOrEqual(RULESET_FORM_MAX_BYTES);
-    const { result } = await save(NEW, entries, () => json({}, 500));
-    expect((result as { errors: string[] }).errors).toEqual(["At most 50 required status checks."]);
+    const { result, calls } = await save(NEW, entries, () =>
+      json({ ...stored, id: 9, name: "n" }, 201),
+    );
+    expect(calls.map(pathOf)).toEqual(["POST /api/repos/ada/demo/rulesets"]);
+    expect(result).toBeInstanceOf(Response);
+  });
+
+  it("keeps every character of a pattern, Unicode spaces included, dropping blank lines only", async () => {
+    const nbsp = "refs/heads/release\u00a0";
+    const { calls } = await save(
+      NEW,
+      [
+        ["name", "x"],
+        ["include", `${nbsp}\r\n   \r\n ~ALL`],
+        ["rule", "deletion"],
+      ],
+      () => json({ ...stored, id: 9, name: "x" }, 201),
+    );
+    expect(await calls[0]?.json()).toMatchObject({
+      conditions: { ref_name: { include: [nbsp, " ~ALL"] } },
+    });
+  });
+
+  it("keeps refusing a conflicting edit on resubmission, until their version is loaded", async () => {
+    const entries: [string, string][] = [
+      ["updated_at", "1"],
+      ["name", "mine"],
+      ["include", "~ALL"],
+      ["rule", "deletion"],
+    ];
+    const first = await save(EDIT, entries, () => json(stored));
+    expect(first.result).toMatchObject({ conflict: true, editedAt: "1" });
+    const html = renderPage(
+      RulesetPage,
+      EDIT,
+      { repo: repoOf(ADMIN), admin: true, ruleset: stored },
+      first.result,
+    );
+    expect(html).toContain('name="updated_at" value="1"');
+    expect(html).toMatch(/<a href="\/ada\/demo\/settings\/rules\/4"[^>]*>Load their version<\/a>/);
+    expect(
+      renderPage(RulesetPage, EDIT, { repo: repoOf(ADMIN), admin: true, ruleset: stored }),
+    ).toContain('name="updated_at" value="2"');
+  });
+
+  it("does not save when the ruleset cannot be read first", async () => {
+    const { context, calls } = api({
+      "GET /api/repos/ada/demo/rulesets/4": () => json({ detail: "Slow down." }, 429),
+      "PUT /api/repos/ada/demo/rulesets/4": () => json(stored),
+    });
+    const result = await action({
+      request: post(EDIT, [
+        ["updated_at", "2"],
+        ["name", "main"],
+        ["include", "~ALL"],
+        ["rule", "deletion"],
+      ]),
+      context,
+      params: { ...params, id: "4" },
+    } as never);
+    expect(calls.map(pathOf)).toEqual(["GET /api/repos/ada/demo/rulesets/4"]);
+    expect(result).toMatchObject({ errors: ["Slow down."] });
   });
 
   it("names every problem at once without calling the API, and shows the form as sent", async () => {

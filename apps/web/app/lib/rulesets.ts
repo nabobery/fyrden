@@ -145,8 +145,7 @@ export function bypassRole(draft: Pick<RulesetDraft, "bypass_actors">): RepoRole
 const lines = (value: FormDataEntryValue | null) =>
   String(value ?? "")
     .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter(Boolean);
+    .filter((l) => l.trim() !== "");
 
 const isOneOf = <T extends string>(values: readonly T[], value: unknown): value is T =>
   typeof value === "string" && (values as readonly string[]).includes(value);

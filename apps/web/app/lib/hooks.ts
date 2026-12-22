@@ -26,7 +26,6 @@ export type HookEvent = (typeof HOOK_EVENTS)[number];
 const isHookEvent = (value: string): value is HookEvent =>
   (HOOK_EVENTS as readonly string[]).includes(value);
 
-/** The events a form chose: `*` alone when it is among them; null when none (or one unknown). */
 export function chosenEvents(form: FormData): HookEvent[] | null {
   const chosen = form.getAll("events").map(String);
   if (chosen.length === 0 || !chosen.every(isHookEvent)) return null;
@@ -74,6 +73,20 @@ const sameEvents = (a: readonly string[], b: readonly string[]) =>
  * a field left as shown is not sent, so a stale form never puts back an old URL, event
  * list or state (a hook the server turned off stays off unless switched on here).
  */
+export interface HookBaseline {
+  readonly url: string;
+  readonly events: readonly string[];
+  readonly active: boolean;
+}
+
+export function shownOf(form: FormData): HookBaseline {
+  return {
+    url: String(form.get("shown_url") ?? ""),
+    events: form.getAll("shown_events").map(String),
+    active: form.get("shown_active") === "on",
+  };
+}
+
 export function hookChanges(
   form: FormData,
   url: string,

@@ -83,7 +83,8 @@ describe("the collaborators list", () => {
     });
     expect(html).not.toContain('aria-label="Role for ghost"');
     expect(html).not.toContain('name="username" value="ghost"');
-    expect(html).toContain("An account being deleted");
+    expect(html).toContain("Listed as ghost, as an account being deleted is");
+    expect(html).toContain("Remove a collaborator by handle");
   });
 
   it("writes a hostile login as text", () => {
