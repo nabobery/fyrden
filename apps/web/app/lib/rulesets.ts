@@ -1,5 +1,6 @@
 import type { createRuleset, getRuleset, Input, Output } from "@fyrden/api-contract";
 import {
+  checkText,
   MAX_CHECK_NAME_LENGTH,
   MAX_REQUIRED_CHECKS,
   MERGE_METHODS,
@@ -21,7 +22,6 @@ type PullRequestParameters = NonNullable<PullRequestRule["parameters"]>;
 type StatusChecksRule = Extract<Rule, { type: "required_status_checks" }>;
 type StatusChecksParameters = StatusChecksRule["parameters"];
 
-/** What the editor shows: a stored ruleset, or what a refused save sent. */
 export type RulesetDraft = Omit<RulesetBody, "actor_types"> & {
   readonly actor_types?: readonly PrincipalType[] | null | undefined;
 };
@@ -102,6 +102,21 @@ export const PULL_REQUEST_FLAGS = [
   ["require_code_owner_review", "Require a review from code owners"],
 ] as const satisfies readonly (readonly [keyof PullRequestParameters, string])[];
 
+export const SPARE_CHECK_ROWS = 3;
+
+const MAX_PATTERNS = 100;
+const MAX_PATTERN_LENGTH = 255;
+const MAX_PUBLISHER_LENGTH = 64;
+/**
+ * A ruleset form with every field at the contract's limits, each code point taken as
+ * four UTF-8 bytes and each byte percent-encoded (three): a stored ruleset always saves.
+ */
+export const RULESET_FORM_MAX_BYTES =
+  64 * 1024 +
+  12 *
+    (MAX_PATTERNS * MAX_PATTERN_LENGTH +
+      (MAX_REQUIRED_CHECKS + SPARE_CHECK_ROWS) * (MAX_CHECK_NAME_LENGTH + MAX_PUBLISHER_LENGTH));
+
 export const NEW_RULESET: RulesetDraft = {
   name: "",
   target: "branch",
@@ -136,11 +151,7 @@ const lines = (value: FormDataEntryValue | null) =>
 const isOneOf = <T extends string>(values: readonly T[], value: unknown): value is T =>
   typeof value === "string" && (values as readonly string[]).includes(value);
 
-/**
- * The editor's form as the body `repos.rulesets.create` and `.update` take (a whole
- * ruleset: an update replaces it), with what it shows again when refused; errors name
- * what the API would refuse, so a person sees all of them at once.
- */
+/** The whole ruleset the form describes: `repos.rulesets.update` replaces, never merges. */
 export function rulesetFromForm(form: FormData): {
   body: RulesetBody;
   draft: RulesetDraft;
@@ -187,17 +198,19 @@ export function rulesetFromForm(form: FormData): {
         },
       });
     } else if (type === "required_status_checks") {
-      const contexts = form.getAll("check_context").map((c) => String(c).trim());
+      const contexts = form.getAll("check_context").map(String);
       const sources = form.getAll("check_integration_id").map((c) => String(c).trim());
       const checks: StatusChecksParameters["required_status_checks"] = [];
       contexts.forEach((context, i) => {
         const source = sources[i] ?? "";
-        if (!context) {
+        if (context === "") {
           if (source) errors.push(`A check's publisher (${source}) needs the check's name.`);
           return;
         }
-        if (context.length > MAX_CHECK_NAME_LENGTH)
-          errors.push(`A check name is at most ${MAX_CHECK_NAME_LENGTH} characters.`);
+        if (!checkText(context, MAX_CHECK_NAME_LENGTH).ok)
+          errors.push(
+            `A check name is 1-${MAX_CHECK_NAME_LENGTH} characters, with no control characters.`,
+          );
         checks.push(source ? { context, integration_id: source } : { context });
       });
       if (checks.length === 0) errors.push("Name at least one required status check.");

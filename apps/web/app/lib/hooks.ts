@@ -55,3 +55,35 @@ export function lastResponseText(hook: Hook): string {
   const code = last.code === null ? "no response" : String(last.code);
   return last.status === "active" ? `Last delivery: ${code}` : `Last delivery failed: ${code}`;
 }
+
+export interface HookFormError {
+  readonly field: "url" | "events" | "form";
+  readonly message: string;
+}
+
+export function hookErrorOf(problem: unknown, fallback: string): HookFormError {
+  const p = problem as { code?: string; detail?: string } | null;
+  return { field: p?.code === "invalid_url" ? "url" : "form", message: p?.detail ?? fallback };
+}
+
+const sameEvents = (a: readonly string[], b: readonly string[]) =>
+  a.length === b.length && a.every((e) => b.includes(e));
+
+/**
+ * What an edit changed against what the form showed, as `repos.hooks.update` takes it:
+ * a field left as shown is not sent, so a stale form never puts back an old URL, event
+ * list or state (a hook the server turned off stays off unless switched on here).
+ */
+export function hookChanges(
+  form: FormData,
+  url: string,
+  events: readonly HookEvent[],
+  active: boolean,
+): { config?: { url: string; content_type: "json" }; events?: HookEvent[]; active?: boolean } {
+  const shownEvents = form.getAll("shown_events").map(String);
+  return {
+    ...(url !== form.get("shown_url") && { config: { url, content_type: "json" as const } }),
+    ...(!sameEvents(events, shownEvents) && { events: [...events] }),
+    ...(active !== (form.get("shown_active") === "on") && { active }),
+  };
+}

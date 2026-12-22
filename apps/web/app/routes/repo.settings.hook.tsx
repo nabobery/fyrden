@@ -20,10 +20,14 @@ import {
   DELIVERY_TONE,
   type Delivery,
   type Hook,
+  type HookFormError,
+  hookChanges,
+  hookErrorOf,
   hookPagePath,
   hooksPath,
   lastResponseText,
 } from "../lib/hooks.js";
+import { keyedCall } from "../lib/keyed-call.server.js";
 import { pageLinks, pageQuery, positiveId } from "../lib/pages.js";
 import { relativeWhen } from "../lib/pulls.js";
 import type { Repo } from "../lib/types.js";
@@ -51,14 +55,17 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
   );
   const path = `${hooksPath(params.owner, params.repo)}/${id}`;
   const got = await apiCall<Hook>(context, request, "GET", path);
-  if (got.status === 403)
+  const problem = got.body as unknown as Problem | null;
+  // The repository was read: its 404 here is the caller's want of the hook permissions.
+  if (got.status === 403 || (got.status === 404 && problem?.code === "repo_not_found"))
     return {
       repo,
-      refusal: (got.body as unknown as Problem | null)?.detail ?? null,
+      refusal: got.status === 403 ? (problem?.detail ?? null) : null,
       hook: null,
       deliveries: [],
       pages: { next: null, first: null },
       now: Date.now(),
+      opKey: "",
     };
   const hook = bodyOf(got, request);
   const url = new URL(request.url);
@@ -78,17 +85,15 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
     deliveries: page.deliveries,
     pages: pageLinks(url, "cursor", page.next_cursor),
     now: Date.now(),
+    opKey: crypto.randomUUID(),
   };
 }
 
 type Draft = { url: string; events: string[]; active: boolean };
 type Outcome =
   | { readonly done: string; readonly secret?: string }
-  | {
-      readonly error: string;
-      readonly at: "save" | "secret" | "deliveries" | "danger";
-      readonly draft?: Draft;
-    };
+  | { readonly error: string; readonly at: "secret" | "deliveries" | "danger" }
+  | { readonly saveError: HookFormError; readonly draft: Draft };
 
 const detailOf = (body: unknown, fallback: string): string =>
   (body as Problem | null)?.detail ?? fallback;
@@ -109,15 +114,15 @@ export async function action({
       const active = form.get("active") === "on";
       const events = chosenEvents(form);
       const draft = { url, events: form.getAll("events").map(String), active };
-      if (!url) return { error: "Enter the URL to deliver to.", at: "save", draft };
-      if (!events) return { error: "Choose at least one event.", at: "save", draft };
-      const saved = await apiCall(context, request, "PATCH", path, {
-        config: { url, content_type: "json" },
-        events,
-        active,
-      });
+      if (!url)
+        return { saveError: { field: "url", message: "Enter the URL to deliver to." }, draft };
+      if (!events)
+        return { saveError: { field: "events", message: "Choose at least one event." }, draft };
+      const changes = hookChanges(form, url, events, active);
+      if (Object.keys(changes).length === 0) return { done: "Nothing to save: nothing changed." };
+      const saved = await apiCall(context, request, "PATCH", path, changes);
       if (saved.status !== 200)
-        return { error: detailOf(saved.body, "The webhook was not saved."), at: "save", draft };
+        return { saveError: hookErrorOf(saved.body, "The webhook was not saved."), draft };
       return { done: "Saved the webhook." };
     }
     case "ping": {
@@ -127,9 +132,10 @@ export async function action({
       return { done: "Sent a ping: its delivery is listed below once it is made." };
     }
     case "rotate": {
-      const rotated = await apiCall<{ secret?: string }>(
+      const rotated = await keyedCall<{ secret?: string } | null>(
         context,
         request,
+        form,
         "POST",
         `${path}/secret`,
       );
@@ -166,16 +172,13 @@ export async function action({
       return { done: `Queued ${delivery} to be delivered again.` };
     }
     case "delete": {
-      const url = String(form.get("url") ?? "");
       const removed = await apiCall(context, request, "DELETE", path);
       if (removed.status !== 200)
         return { error: detailOf(removed.body, "The webhook was not deleted."), at: "danger" };
-      return redirect(
-        `${hookPagePath(params.owner, params.repo)}${url ? `?deleted=${encodeURIComponent(url)}` : ""}`,
-      );
+      return redirect(`${hookPagePath(params.owner, params.repo)}?deleted=1`);
     }
     default:
-      return { error: "Choose what to do.", at: "save" };
+      return { error: "Choose what to do.", at: "danger" };
   }
 }
 
@@ -221,8 +224,9 @@ function DeliveryRow({ d, now, redeliver }: { d: Delivery; now: number; redelive
 
 export default function HookPage({ loaderData }: Route.ComponentProps) {
   const result = useActionData<typeof action>();
-  const { repo, refusal, hook, deliveries, pages, now } = loaderData;
+  const { repo, refusal, hook, deliveries, pages, now, opKey } = loaderData;
   const failed = result && "error" in result ? result : null;
+  const refusedSave = result && "saveError" in result ? result : null;
   const done = result && "done" in result ? result : null;
   const errorAt = (at: string) =>
     failed?.at === at ? <Message tone="error">{failed.error}</Message> : null;
@@ -258,10 +262,11 @@ export default function HookPage({ loaderData }: Route.ComponentProps) {
         )}
         <Form method="post">
           <HookFields
-            url={failed?.at === "save" && failed.draft ? failed.draft.url : hook.config.url}
-            events={failed?.at === "save" && failed.draft ? failed.draft.events : hook.events}
-            active={failed?.at === "save" && failed.draft ? failed.draft.active : hook.active}
-            error={failed?.at === "save" ? failed.error : undefined}
+            url={refusedSave?.draft.url ?? hook.config.url}
+            events={refusedSave?.draft.events ?? hook.events}
+            active={refusedSave?.draft.active ?? hook.active}
+            error={refusedSave?.saveError}
+            shown={{ url: hook.config.url, events: hook.events, active: hook.active }}
           />
           <p className="settings-form-actions">
             <button className="primary" type="submit" name="intent" value="save">
@@ -278,6 +283,7 @@ export default function HookPage({ loaderData }: Route.ComponentProps) {
         </p>
         {errorAt("secret")}
         <Form method="post" className="settings-form-actions">
+          <input type="hidden" name="op_key" value={opKey} />
           <button type="submit" name="intent" value="rotate">
             Rotate secret
           </button>
@@ -316,7 +322,6 @@ export default function HookPage({ loaderData }: Route.ComponentProps) {
         <p className="muted">Its waiting deliveries are cancelled.</p>
         {errorAt("danger")}
         <Form method="post">
-          <input type="hidden" name="url" value={hook.config.url} />
           <p className="settings-form-actions">
             <button className="danger" type="submit" name="intent" value="delete">
               Delete webhook

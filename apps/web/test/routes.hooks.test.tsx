@@ -1,7 +1,3 @@
-// A repository's webhooks: listed, added (its signing secret shown in that
-// answer alone), changed, pinged, their secrets rotated, their deliveries
-// listed and sent again; a refused list answers on the page.
-
 import { createHook } from "@fyrden/api-contract";
 import { describe, expect, it } from "vitest";
 import { HOOK_EVENTS } from "../app/lib/hooks.js";
@@ -146,11 +142,14 @@ describe("adding a webhook", () => {
   it("asks for an event and a URL before calling the API, and keeps what was typed", async () => {
     const none = await add({ url: "https://example.com/x", active: "on" }, () => json({}, 500));
     expect(none.calls).toHaveLength(0);
-    expect(none.result).toMatchObject({ error: "Choose at least one event." });
+    expect(none.result).toMatchObject({
+      error: { field: "events", message: "Choose at least one event." },
+    });
     const html = renderPage(Hooks, LIST, { repo, hooks: [], refusal: undefined }, none.result);
-    expect(html).toMatch(
-      /<input[^>]*id="hook-url"[^>]*aria-invalid="true"[^>]*value="https:\/\/example.com\/x"/,
-    );
+    expect(html).toMatch(/<input[^>]*id="hook-url"[^>]*value="https:\/\/example.com\/x"/);
+    expect(html).not.toMatch(/<input[^>]*id="hook-url"[^>]*aria-invalid/);
+    expect(html).toMatch(/<fieldset[^>]*aria-describedby="hook-events-error"/);
+    expect(html).toMatch(/<p id="hook-events-error" class="error" role="alert">Choose at least/);
     expect(html).not.toContain("whsec_");
   });
 
@@ -158,7 +157,35 @@ describe("adding a webhook", () => {
     const { result } = await add({ url: "http://10.0.0.1/", events: "push" }, () =>
       json({ code: "invalid_url", detail: "A webhook URL must be https." }, 422),
     );
-    expect(result).toMatchObject({ error: "A webhook URL must be https." });
+    expect(result).toMatchObject({
+      error: { field: "url", message: "A webhook URL must be https." },
+    });
+    const html = renderPage(Hooks, LIST, { repo, hooks: [], refusal: undefined }, result);
+    expect(html).toMatch(/<input[^>]*id="hook-url"[^>]*aria-invalid="true"/);
+  });
+
+  it("sends the key its form was drawn with, so a resubmission replays instead of adding another", async () => {
+    const key = "0b6c2f0e-6a52-4d1e-9a39-1d2b3c4d5e6f";
+    const replayed = await add(
+      { url: "https://example.com/hook", events: "push", op_key: key },
+      () => json({ code: "secret_already_disclosed", detail: "This request already made 7." }, 409),
+    );
+    expect(replayed.calls[0]?.headers.get("Idempotency-Key")).toBe(key);
+    expect(replayed.result).toMatchObject({ error: { message: "This request already made 7." } });
+    const forged = await add({ url: "https://example.com/hook", events: "push", op_key: "x" }, () =>
+      json({ ...hook(), secret: SECRET }, 201),
+    );
+    expect(forged.calls[0]?.headers.get("Idempotency-Key")).toMatch(/^[0-9a-f-]{36}$/);
+    const { context } = api({
+      "GET /api/repos/ada/demo": () => json(repo),
+      "GET /api/repos/ada/demo/hooks": () => json([]),
+    });
+    const data = await loader({
+      request: new Request(`${ORIGIN}${LIST}`),
+      context,
+      params,
+    } as never);
+    expect(renderPage(Hooks, LIST, data)).toContain(`name="op_key" value="${data.opKey}"`);
   });
 });
 
@@ -166,6 +193,7 @@ describe("one webhook", () => {
   const PAGE = "/ada/demo/settings/hooks/7";
   const hookParams = { ...params, hook_id: "7" };
   const loaded = (extra: Record<string, unknown> = {}) => ({
+    opKey: "2b6c2f0e-6a52-4d1e-9a39-1d2b3c4d5e6f",
     repo,
     refusal: null,
     hook: hook(),
@@ -233,13 +261,15 @@ describe("one webhook", () => {
   };
 
   it("rotates the secret and shows the new one once", async () => {
+    const key = "1b6c2f0e-6a52-4d1e-9a39-1d2b3c4d5e6f";
     const { result, calls } = await act(
-      { intent: "rotate" },
+      { intent: "rotate", op_key: key },
       {
         "POST /api/repos/ada/demo/hooks/7/secret": () => json({ id: 7, secret: SECRET }),
       },
     );
     expect(calls.map(pathOf)).toEqual(["POST /api/repos/ada/demo/hooks/7/secret"]);
+    expect(calls[0]?.headers.get("Idempotency-Key")).toBe(key);
     const html = renderPage(HookPage, PAGE, loaded({ hook: hook({ secrets: 2 }) }), result);
     expect(count(html, SECRET)).toBe(1);
     expect(html).toContain("Copy it now: it is not shown again.");
@@ -260,15 +290,79 @@ describe("one webhook", () => {
       },
     );
     expect(pinged.result).toMatchObject({ done: expect.stringContaining("ping") });
-    const saved = await act(
-      { intent: "save", url: "https://example.com/new", events: "release" },
-      { "PATCH /api/repos/ada/demo/hooks/7": () => json(hook()) },
-    );
-    expect(await saved.calls[0]?.json()).toEqual({
+  });
+
+  const save = async (entries: [string, string][]) => {
+    const { context, calls } = api({ "PATCH /api/repos/ada/demo/hooks/7": () => json(hook()) });
+    const request = new Request(`${ORIGIN}${PAGE}`, {
+      method: "POST",
+      headers: { Origin: ORIGIN, Cookie: "__Host-fyrden_session=s" },
+      body: new URLSearchParams([["intent", "save"], ...entries]),
+    });
+    const result = await hookAction({ request, context, params: hookParams } as never);
+    return { result, calls };
+  };
+  const SHOWN: [string, string][] = [
+    ["shown_url", "https://example.com/hook"],
+    ["shown_events", "push"],
+    ["shown_events", "issues"],
+  ];
+
+  it("sends only what the edit changed, so a stale form never turns a disabled hook on", async () => {
+    const edited = await save([
+      ...SHOWN,
+      ["url", "https://example.com/hook"],
+      ["events", "issues"],
+      ["events", "push"],
+      ["events", "release"],
+    ]);
+    expect(await edited.calls[0]?.json()).toEqual({ events: ["issues", "push", "release"] });
+    const moved = await save([
+      ...SHOWN,
+      ["shown_active", "on"],
+      ["url", "https://example.com/new"],
+      ["events", "push"],
+      ["events", "issues"],
+    ]);
+    expect(await moved.calls[0]?.json()).toEqual({
       config: { url: "https://example.com/new", content_type: "json" },
-      events: ["release"],
       active: false,
     });
+    const unchanged = await save([
+      ...SHOWN,
+      ["url", "https://example.com/hook"],
+      ["events", "push"],
+      ["events", "issues"],
+    ]);
+    expect(unchanged.calls).toHaveLength(0);
+    expect(unchanged.result).toEqual({ done: "Nothing to save: nothing changed." });
+  });
+
+  it("draws the edit form with what it shows, to compare against", () => {
+    const html = renderPage(HookPage, PAGE, loaded({ hook: hook({ active: false }) }));
+    expect(html).toContain('name="shown_url" value="https://example.com/hook"');
+    expect(html).toContain('name="shown_events" value="issues"');
+    expect(html).not.toContain('name="shown_active"');
+  });
+
+  it("answers a writer's concealing 404 on the page, and a missing hook with 404", async () => {
+    const at = (reply: () => Response) => {
+      const { context } = api({
+        "GET /api/repos/ada/demo": () => json(repo),
+        "GET /api/repos/ada/demo/hooks/7": reply,
+      });
+      return hookLoader({
+        request: new Request(`${ORIGIN}${PAGE}`),
+        context,
+        params: hookParams,
+      } as never);
+    };
+    const hidden = await at(() => json({ code: "repo_not_found", detail: "No repository." }, 404));
+    expect(hidden).toMatchObject({ hook: null, refusal: null });
+    expect(renderPage(HookPage, PAGE, hidden)).toContain("You cannot see this webhook.");
+    await expect(
+      at(() => json({ code: "hook_not_found", detail: "No webhook 7." }, 404)),
+    ).rejects.toMatchObject({ init: { status: 404 } });
   });
 
   it("redelivers by the delivery's id, and refuses one that is not an id", async () => {
@@ -296,16 +390,17 @@ describe("one webhook", () => {
     expect(pending.result).toEqual({ error: "It is still pending.", at: "deliveries" });
   });
 
-  it("deletes and goes back to the list, naming the URL", async () => {
+  it("deletes and goes back to the list, keeping the receiver's URL out of the address", async () => {
     const { result } = await act(
-      { intent: "delete", url: "https://example.com/hook" },
+      { intent: "delete" },
       {
         "DELETE /api/repos/ada/demo/hooks/7": () => json({ id: 7, state: "deleted" }),
       },
     );
     expect(result).toBeInstanceOf(Response);
-    expect((result as Response).headers.get("Location")).toBe(
-      `${LIST}?deleted=${encodeURIComponent("https://example.com/hook")}`,
-    );
+    expect((result as Response).headers.get("Location")).toBe(`${LIST}?deleted=1`);
+    expect(
+      renderPage(Hooks, `${LIST}?deleted=1`, { repo, hooks: [], refusal: undefined }),
+    ).toContain("Deleted the webhook.");
   });
 });

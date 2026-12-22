@@ -12,7 +12,8 @@
     grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr));
     column-gap: var(--space-4);
   }
-  .hook-events > legend {
+  .hook-events > legend,
+  .hook-events > .error {
     grid-column: 1 / -1;
   }
 

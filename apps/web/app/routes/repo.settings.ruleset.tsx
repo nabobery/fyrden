@@ -16,19 +16,18 @@ import {
   PULL_REQUEST_FLAGS,
   pullRequestParameters,
   RULE_TEXT,
+  RULESET_FORM_MAX_BYTES,
   type Ruleset,
   type RulesetDraft,
   ruleOf,
   rulesetFromForm,
   rulesetsPath,
   rulesPagePath,
+  SPARE_CHECK_ROWS,
 } from "../lib/rulesets.js";
 import type { Repo } from "../lib/types.js";
 import type { Route } from "./+types/repo.settings.ruleset";
 import "./repo.settings.css";
-
-/** Blank rows for more required checks, past those already set. */
-const SPARE_CHECK_ROWS = 3;
 
 export function meta({ params, loaderData }: Route.MetaArgs): Route.MetaDescriptors {
   const name = loaderData?.ruleset?.name ?? "New ruleset";
@@ -67,7 +66,7 @@ type Outcome = { readonly errors: readonly string[]; readonly draft?: RulesetDra
 export async function action({ request, context, params }: Route.ActionArgs) {
   assertSameOrigin(request);
   const id = rulesetId(params);
-  const form = await readForm(request);
+  const form = await readForm(request, RULESET_FORM_MAX_BYTES);
   const list = rulesPagePath(params.owner, params.repo);
   const base = rulesetsPath(params.owner, params.repo);
   if (form.get("intent") === "delete") {
@@ -82,6 +81,16 @@ export async function action({ request, context, params }: Route.ActionArgs) {
   }
   const { body, draft, errors } = rulesetFromForm(form);
   if (errors.length > 0) return { errors, draft } satisfies Outcome;
+  if (id !== null) {
+    const current = await apiCall<Ruleset | null>(context, request, "GET", `${base}/${id}`);
+    if (current.status === 200 && String(current.body?.updated_at) !== form.get("updated_at"))
+      return {
+        errors: [
+          "Someone changed this ruleset after you opened it. Reload the page to see their change before saving yours.",
+        ],
+        draft,
+      } satisfies Outcome;
+  }
   const saved = await apiCall<(Ruleset & Partial<Problem>) | null>(
     context,
     request,
@@ -429,6 +438,7 @@ export default function RulesetPage({ loaderData }: Route.ComponentProps) {
           </Message>
         )}
         <Form method="post" key={ruleset?.updated_at ?? "new"}>
+          {ruleset && <input type="hidden" name="updated_at" value={ruleset.updated_at} />}
           <RulesetForm draft={draft} admin={admin} />
           {admin && (
             <p className="settings-form-actions">

@@ -74,7 +74,7 @@ afterAll(async () => {
   const lines = stack?.workerLines() ?? [];
   await stack?.stop();
   const leaked = [...lines, ...(stack?.workerLines() ?? [])].filter((l) => l.includes("whsec_"));
-  expect(leaked).toEqual([]);
+  expect(leaked.length, "Worker lines holding a webhook secret").toBe(0);
 });
 
 describe("rulesets", () => {
@@ -221,7 +221,7 @@ describe("webhooks", () => {
     await accessibleInEveryTheme(page, "webhooks, none");
     await page.getByLabel("Payload URL").fill("http://example.com/hook");
     await page.getByRole("button", { name: "Add webhook" }).click();
-    await see(page.locator("#hook-error")).toContainText("must be https");
+    await see(page.locator("#hook-url-error")).toContainText("must be https");
     await see(page.getByLabel("Payload URL")).toHaveValue("http://example.com/hook");
     await see(page.getByLabel("Payload URL")).toHaveAttribute("aria-invalid", "true");
     expect(await shownSecrets(page, /^whsec_/)).toEqual([]);
@@ -261,7 +261,7 @@ describe("webhooks", () => {
       );
 
       await page.getByRole("button", { name: "Delete webhook" }).click();
-      await see(statusOf(page)).toContainText("Deleted the webhook to");
+      await see(statusOf(page)).toHaveText("Deleted the webhook.");
       await see(page.getByText("No webhooks.")).toBeVisible();
     },
   );

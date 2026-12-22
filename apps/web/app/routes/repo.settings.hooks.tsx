@@ -15,10 +15,13 @@ import {
 import {
   chosenEvents,
   type Hook,
+  type HookFormError,
+  hookErrorOf,
   hookPagePath,
   hooksPath,
   lastResponseText,
 } from "../lib/hooks.js";
+import { keyedCall } from "../lib/keyed-call.server.js";
 import type { Repo } from "../lib/types.js";
 import type { Route } from "./+types/repo.settings.hooks";
 import "./repo.settings.css";
@@ -39,6 +42,7 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
     "GET",
     hooksPath(params.owner, params.repo),
   );
+  const opKey = crypto.randomUUID();
   // The repository was read: a 404 here, as a 403, is the caller's want of the hook permissions.
   if (listed.status === 403 || listed.status === 404)
     return {
@@ -46,14 +50,15 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
       hooks: null,
       refusal:
         listed.status === 403 ? (listed.body as unknown as Problem | null)?.detail : undefined,
+      opKey,
     };
-  return { repo, hooks: bodyOf(listed, request), refusal: undefined };
+  return { repo, hooks: bodyOf(listed, request), refusal: undefined, opKey };
 }
 
 type Draft = { url: string; events: string[]; active: boolean };
 type Outcome =
   | { readonly created: { id: number; url: string; secret: string } }
-  | { readonly error: string; readonly draft: Draft };
+  | { readonly error: HookFormError; readonly draft: Draft };
 
 export async function action({ request, context, params }: Route.ActionArgs): Promise<Outcome> {
   assertSameOrigin(request);
@@ -62,29 +67,32 @@ export async function action({ request, context, params }: Route.ActionArgs): Pr
   const active = form.get("active") === "on";
   const events = chosenEvents(form);
   const draft = { url, events: form.getAll("events").map(String), active };
-  if (!url) return { error: "Enter the URL to deliver to.", draft };
-  if (!events) return { error: "Choose at least one event.", draft };
-  const made = await apiCall<(Hook & { secret: string }) | Problem>(
+  if (!url) return { error: { field: "url", message: "Enter the URL to deliver to." }, draft };
+  if (!events) return { error: { field: "events", message: "Choose at least one event." }, draft };
+  const made = await keyedCall<Partial<Hook & { secret: string }> | null>(
     context,
     request,
+    form,
     "POST",
     hooksPath(params.owner, params.repo),
     { config: { url, content_type: "json" }, events, active },
   );
-  if (made.status !== 201 || !("secret" in made.body))
-    return {
-      error: ("detail" in made.body && made.body.detail) || "The webhook was not created.",
-      draft,
-    };
+  if (
+    made.status !== 201 ||
+    typeof made.body?.secret !== "string" ||
+    typeof made.body.id !== "number" ||
+    !made.body.config
+  )
+    return { error: hookErrorOf(made.body, "The webhook was not created."), draft };
   return { created: { id: made.body.id, url: made.body.config.url, secret: made.body.secret } };
 }
 
 export default function Hooks({ loaderData }: Route.ComponentProps) {
   const result = useActionData<typeof action>();
   const [search] = useSearchParams();
-  const { repo, hooks, refusal } = loaderData;
+  const { repo, hooks, refusal, opKey } = loaderData;
   const failed = result && "error" in result ? result : null;
-  const deleted = search.get("deleted");
+  const deleted = search.has("deleted");
   return (
     <SettingsShell scope={{ kind: "repository", repo }} active="hooks">
       {result && "created" in result && (
@@ -100,7 +108,7 @@ export default function Hooks({ loaderData }: Route.ComponentProps) {
           </p>
         </>
       )}
-      {deleted && <Message tone="success">Deleted the webhook to {deleted}.</Message>}
+      {deleted && <Message tone="success">Deleted the webhook.</Message>}
       <SettingsSection id="hooks" title="Webhooks">
         <p className="muted">
           Fyrden posts an event to each active webhook as it happens, and retries a failed delivery.
@@ -151,6 +159,7 @@ export default function Hooks({ loaderData }: Route.ComponentProps) {
       {hooks !== null && (
         <SettingsSection id="new-hook" title="Add a webhook">
           <Form method="post" key={result && "created" in result ? result.created.id : "new"}>
+            <input type="hidden" name="op_key" value={opKey} />
             <HookFields
               url={failed?.draft.url ?? ""}
               events={failed?.draft.events ?? ["push"]}

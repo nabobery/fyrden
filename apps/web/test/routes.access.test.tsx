@@ -1,6 +1,3 @@
-// A repository's direct collaborators: listed a page at a time, added,
-// given another role and removed by its administrators only.
-
 import { describe, expect, it } from "vitest";
 import Access, { action, loader } from "../app/routes/repo.settings.access.js";
 import { formPost, json, ORIGIN } from "./helpers/context.js";
@@ -77,6 +74,16 @@ describe("the collaborators list", () => {
       repo: repoOf(ADMIN, "Organization"),
     });
     expect(html).toContain("its teams get access through the organization");
+  });
+
+  it("gives a deleted account's placeholder row no controls, so they never reach a user named ghost", () => {
+    const html = renderPage(Access, PATH, {
+      ...page(),
+      collaborators: [{ id: "usr_9", login: "ghost", permission: "admin" }],
+    });
+    expect(html).not.toContain('aria-label="Role for ghost"');
+    expect(html).not.toContain('name="username" value="ghost"');
+    expect(html).toContain("An account being deleted");
   });
 
   it("writes a hostile login as text", () => {

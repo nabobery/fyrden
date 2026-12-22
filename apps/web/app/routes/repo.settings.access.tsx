@@ -34,6 +34,12 @@ const isHandle = (value: string) => value.length <= MAX_HANDLE_LENGTH && HANDLE_
 
 const PER_PAGE = 30;
 
+/**
+ * The login the API lists for an account being deleted (`GHOST_LOGIN`, apps/api): the
+ * name may also be a real user's, so a row showing it must not target that user.
+ */
+const DELETED_ACCOUNT_LOGIN = "ghost";
+
 export function meta({ params }: Route.MetaArgs): Route.MetaDescriptors {
   return [{ title: `Access · ${params.owner}/${params.repo} · Fyrden` }];
 }
@@ -136,7 +142,7 @@ export default function Access({ loaderData }: Route.ComponentProps) {
               <RuledRow
                 key={c.id}
                 meta={
-                  admin ? (
+                  admin && c.login !== DELETED_ACCOUNT_LOGIN ? (
                     <Form method="post" className="settings-row-actions">
                       <input type="hidden" name="username" value={c.login} />
                       <RoleSelect
@@ -157,6 +163,11 @@ export default function Access({ loaderData }: Route.ComponentProps) {
                 }
               >
                 <span className="settings-row-name">{c.login}</span>
+                {c.login === DELETED_ACCOUNT_LOGIN && (
+                  <span className="settings-row-facts">
+                    An account being deleted: its access ends with it.
+                  </span>
+                )}
               </RuledRow>
             ))}
           </RuledList>

@@ -1,4 +1,4 @@
-import { HOOK_EVENTS, type HookEvent } from "../lib/hooks.js";
+import { HOOK_EVENTS, type HookEvent, type HookFormError } from "../lib/hooks.js";
 import { Message } from "./message.js";
 import { SecretValue } from "./secret-value.js";
 
@@ -16,19 +16,22 @@ export function NewSigningSecret({ title, secret }: { title: string; secret: str
   );
 }
 
-/** A webhook's URL, events and state, as the create and edit forms both ask for them. */
 export function HookFields({
   url,
   events,
   active,
   error,
+  shown,
 }: {
   url: string;
   events: readonly string[];
   active: boolean;
-  error?: string | undefined;
+  error?: HookFormError | undefined;
+  shown?: { url: string; events: readonly string[]; active: boolean };
 }) {
   const every = events.includes("*");
+  const urlError = error?.field === "url" ? error.message : undefined;
+  const eventsError = error?.field === "events" ? error.message : undefined;
   return (
     <>
       <label htmlFor="hook-url">Payload URL</label>
@@ -43,20 +46,29 @@ export function HookFields({
         autoComplete="off"
         placeholder="https://example.com/webhooks"
         defaultValue={url}
-        aria-describedby={error ? "hook-url-hint hook-error" : "hook-url-hint"}
-        aria-invalid={error ? true : undefined}
+        aria-describedby={urlError ? "hook-url-hint hook-url-error" : "hook-url-hint"}
+        aria-invalid={urlError ? true : undefined}
       />
       <p id="hook-url-hint" className="muted">
         Fyrden posts JSON here, signed with Standard Webhooks headers. https only (http for a public
         repository); private and loopback addresses are refused.
       </p>
-      {error && (
-        <p id="hook-error" className="error">
-          {error}
+      {urlError && (
+        <p id="hook-url-error" className="error" role="alert">
+          {urlError}
         </p>
       )}
-      <fieldset className="choice-list hook-events">
+      {error?.field === "form" && <Message tone="error">{error.message}</Message>}
+      <fieldset
+        className="choice-list hook-events"
+        aria-describedby={eventsError ? "hook-events-error" : undefined}
+      >
         <legend>Events</legend>
+        {eventsError && (
+          <p id="hook-events-error" className="error" role="alert">
+            {eventsError}
+          </p>
+        )}
         {HOOK_EVENTS.map((e: HookEvent) => (
           <div key={e}>
             <input
@@ -79,6 +91,15 @@ export function HookFields({
           <p className="muted">Deliver events as they happen; off, nothing is sent.</p>
         </div>
       </div>
+      {shown && (
+        <>
+          <input type="hidden" name="shown_url" value={shown.url} />
+          {shown.events.map((e) => (
+            <input key={e} type="hidden" name="shown_events" value={e} />
+          ))}
+          {shown.active && <input type="hidden" name="shown_active" value="on" />}
+        </>
+      )}
     </>
   );
 }

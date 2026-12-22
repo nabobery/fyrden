@@ -1,9 +1,5 @@
-// A repository's rulesets: listed for anyone who reads it, made, replaced
-// and deleted by its administrators; who a ruleset holds for, who bypasses it
-// and whether agents' reviews count are three separate choices.
-
 import { describe, expect, it } from "vitest";
-import { NEW_RULESET } from "../app/lib/rulesets.js";
+import { NEW_RULESET, RULESET_FORM_MAX_BYTES } from "../app/lib/rulesets.js";
 import Rulesets from "../app/routes/repo.settings.rules.js";
 import RulesetPage, { action, loader } from "../app/routes/repo.settings.ruleset.js";
 import { formPost, json, ORIGIN } from "./helpers/context.js";
@@ -92,6 +88,7 @@ async function save(path: string, entries: [string, string][], reply: () => Resp
     "POST /api/repos/ada/demo/rulesets": reply,
     "PUT /api/repos/ada/demo/rulesets/4": reply,
     "DELETE /api/repos/ada/demo/rulesets/4": reply,
+    "GET /api/repos/ada/demo/rulesets/4": () => json(stored),
   });
   const result = await action({
     request: post(path, entries),
@@ -157,6 +154,7 @@ describe("saving a ruleset", () => {
     const { result, calls } = await save(
       EDIT,
       [
+        ["updated_at", "2"],
         ["name", "main"],
         ["include", "~ALL"],
         ["applies_to", "all"],
@@ -166,13 +164,75 @@ describe("saving a ruleset", () => {
       ],
       () => json(stored),
     );
-    expect(calls.map(pathOf)).toEqual(["PUT /api/repos/ada/demo/rulesets/4"]);
-    const body = await calls[0]?.json();
+    expect(calls.map(pathOf)).toEqual([
+      "GET /api/repos/ada/demo/rulesets/4",
+      "PUT /api/repos/ada/demo/rulesets/4",
+    ]);
+    const body = await calls[1]?.json();
     expect(body).not.toHaveProperty("actor_types");
     expect(body).toMatchObject({ bypass_actors: [], rules: [{ type: "deletion" }] });
     expect((result as Response).headers.get("Location")).toBe(
       "/ada/demo/settings/rules/4?saved=main",
     );
+  });
+
+  it("refuses to replace a ruleset changed since the form was drawn, keeping the edit", async () => {
+    const { result, calls } = await save(
+      EDIT,
+      [
+        ["updated_at", "1"],
+        ["name", "mine"],
+        ["include", "~ALL"],
+        ["rule", "deletion"],
+      ],
+      () => json(stored),
+    );
+    expect(calls.map(pathOf)).toEqual(["GET /api/repos/ada/demo/rulesets/4"]);
+    expect(result).toMatchObject({
+      errors: [expect.stringContaining("Someone changed this ruleset")],
+      draft: { name: "mine" },
+    });
+  });
+
+  it("keeps a check's name exactly as typed, and refuses one with a control character", async () => {
+    const base: [string, string][] = [
+      ["name", "x"],
+      ["include", "~ALL"],
+      ["rule", "required_status_checks"],
+      ["check_integration_id", ""],
+    ];
+    const kept = await save(NEW, [...base, ["check_context", " build "]], () =>
+      json({ ...stored, id: 9, name: "x" }, 201),
+    );
+    expect(await kept.calls[0]?.json()).toMatchObject({
+      rules: [{ parameters: { required_status_checks: [{ context: " build " }] } }],
+    });
+    const refused = await save(NEW, [...base, ["check_context", "a\u0007b"]], () => json({}, 500));
+    expect(refused.calls).toHaveLength(0);
+    expect((refused.result as { errors: string[] }).errors).toEqual([
+      "A check name is 1-255 characters, with no control characters.",
+    ]);
+  });
+
+  it("reads a form holding a ruleset at the contract's limits, non-ASCII names and all", async () => {
+    const pattern = `refs/heads/${"é".repeat(244)}`;
+    const many = (n: number) =>
+      Array.from({ length: n }, (_, i) => `${pattern.slice(0, -2)}${i}`.slice(0, 255));
+    const entries: [string, string][] = [
+      ["name", "n".repeat(100)],
+      ["include", many(50).join("\n")],
+      ["exclude", many(50).join("\n")],
+      ["rule", "required_status_checks"],
+      ...Array.from({ length: 53 }, (_, i): [string, string][] => [
+        ["check_context", `${"ü".repeat(250)}${i}`],
+        ["check_integration_id", "ci"],
+      ]).flat(),
+    ];
+    const size = new TextEncoder().encode(new URLSearchParams(entries).toString()).length;
+    expect(size).toBeGreaterThan(64 * 1024);
+    expect(size).toBeLessThanOrEqual(RULESET_FORM_MAX_BYTES);
+    const { result } = await save(NEW, entries, () => json({}, 500));
+    expect((result as { errors: string[] }).errors).toEqual(["At most 50 required status checks."]);
   });
 
   it("names every problem at once without calling the API, and shows the form as sent", async () => {
