@@ -41,6 +41,23 @@ export function comparePage(owner: string, repo: string, base: string | null, he
   return `${repoPage(owner, repo)}/compare/${spec}`;
 }
 
+/** A ref as typed, without the ASCII spaces git never allows in one (others are kept). */
+export function refText(value: FormDataEntryValue | null): string {
+  return typeof value === "string" ? value.replace(/^[\t\n\r ]+|[\t\n\r ]+$/g, "") : "";
+}
+
+/**
+ * The compare page a query's `base` and `head` name (as the compare picker
+ * sends them); without a head, the bare compare page keeping its `base`.
+ */
+export function pickedComparePage(owner: string, repo: string, query: URLSearchParams): string {
+  const head = refText(query.get("head"));
+  const base = refText(query.get("base"));
+  if (head !== "") return comparePage(owner, repo, base === "" ? null : base, head);
+  const kept = base === "" ? "" : `?${new URLSearchParams({ base }).toString()}`;
+  return `${repoPage(owner, repo)}/compare${kept}`;
+}
+
 /** A commit message's first line (trimmed) and the rest, without its outer blank lines. */
 export function messageParts(message: string): { subject: string; body: string } {
   const cut = message.indexOf("\n");

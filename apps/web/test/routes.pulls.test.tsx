@@ -40,6 +40,25 @@ describe("the pull request list", () => {
     }
   });
 
+  it("sends an old link to a new pull request to the compare page, its branches kept", async () => {
+    for (const [query, location] of [
+      ["?new=1&base=release&head=topic%2Fnext", "/ada/demo/compare/release...topic%2Fnext"],
+      ["?new=1&base=main&head=bob%3Atopic", "/ada/demo/compare/main...bob%3Atopic"],
+      ["?new=1&head=topic", "/ada/demo/compare/topic"],
+      ["?new=1&base=release%2F1", "/ada/demo/compare?base=release%2F1"],
+      ["?new=1", "/ada/demo/compare"],
+    ] as const) {
+      const { context, calls } = fakeApi(() => json({}));
+      const outcome = await pullsLoader({
+        request: new Request(`${ORIGIN}/ada/demo/pulls${query}`),
+        context,
+        params: { owner: "ada", repo: "demo" },
+      } as never).catch((e: unknown) => e);
+      expect((outcome as Response).headers.get("Location"), query).toBe(location);
+      expect(calls).toEqual([]);
+    }
+  });
+
   it("shows hostile titles and branch names as text", () => {
     const html = renderPage(Pulls, "/ada/demo/pulls", {
       repo,

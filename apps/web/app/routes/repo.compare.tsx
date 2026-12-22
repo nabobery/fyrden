@@ -21,6 +21,8 @@ import {
   comparePage,
   compareSpecOf,
   messageParts,
+  pickedComparePage,
+  refText,
   shortSha,
 } from "../lib/commits.js";
 import { changedFilesPage, FILE_TOO_LARGE } from "../lib/commits.server.js";
@@ -87,21 +89,12 @@ function filesOf(
   };
 }
 
-/** A ref as typed, without the ASCII spaces git never allows in one (others are kept). */
-function refText(value: FormDataEntryValue | null): string {
-  return typeof value === "string" ? value.replace(/^[\t\n\r ]+|[\t\n\r ]+$/g, "") : "";
-}
-
 export async function loader({ request, context, params }: Route.LoaderArgs) {
   const url = new URL(request.url);
   const api = repoApiPath(params.owner, params.repo);
   const spec = compareSpecOf(request);
-  if (spec === null) {
-    const head = refText(url.searchParams.get("head"));
-    const base = refText(url.searchParams.get("base"));
-    if (head !== "")
-      throw redirect(comparePage(params.owner, params.repo, base === "" ? null : base, head));
-  }
+  if (spec === null && refText(url.searchParams.get("head")) !== "")
+    throw redirect(pickedComparePage(params.owner, params.repo, url.searchParams));
   const branchesRead = apiCall<{ branches: { name: string }[] }>(
     context,
     request,

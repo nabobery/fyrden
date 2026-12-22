@@ -1,4 +1,4 @@
-import { Link } from "react-router";
+import { Link, redirect } from "react-router";
 import { FilterTabs } from "../components/filter-tabs.js";
 import { Principal } from "../components/identity.js";
 import { LabelChip } from "../components/label-chip.js";
@@ -7,6 +7,7 @@ import { BranchName, PullStatusBadge } from "../components/pull-header.js";
 import { RepoHeader } from "../components/repo-header.js";
 import { RuledList, RuledRow } from "../components/ruled-list.js";
 import { apiGet, signedInUser } from "../lib/api.server.js";
+import { pickedComparePage } from "../lib/commits.js";
 import { pageLinks, pageQuery } from "../lib/pages.js";
 import { type PullRequest, pullPage, repoApiPath, when } from "../lib/pulls.js";
 import type { Repo } from "../lib/types.js";
@@ -28,6 +29,8 @@ function stateFilter(url: URL): StateFilter {
 
 export async function loader({ request, context, params }: Route.LoaderArgs) {
   const url = new URL(request.url);
+  if (url.searchParams.get("new") === "1")
+    throw redirect(pickedComparePage(params.owner, params.repo, url.searchParams));
   const base = repoApiPath(params.owner, params.repo);
   const state = stateFilter(url);
   const [repo, page, user] = await Promise.all([
