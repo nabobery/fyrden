@@ -22,7 +22,8 @@ export interface KeyedFailure {
   readonly retryWithKey: boolean;
   /**
    * No answer arrived, or a success arrived that could not be read: the write may have
-   * been made. Resubmitting with `key` gets the API's first answer.
+   * been made. Resubmitting with `key` replays the API's first answer: for a secret, a 409
+   * naming what was made.
    */
   readonly outcomeUnknown: boolean;
 }

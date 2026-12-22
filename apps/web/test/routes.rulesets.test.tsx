@@ -112,7 +112,10 @@ const decoded = (text: string) =>
         ? String.fromCodePoint(Number(dec))
         : (ENTITIES[named] ?? ""),
   );
-/** HTML's input stream: every CR and CRLF arrives as LF. */
+/**
+ * Every CR and CRLF in HTML arrives as LF (verified:
+ * https://html.spec.whatwg.org/multipage/parsing.html#preprocessing-the-input-stream).
+ */
 const parsedText = (text: string) => decoded(text.replace(/\r\n?/g, "\n"));
 const attrOf = (tag: string, name: string) => {
   const value = tag.match(new RegExp(`\\s${name}="([^"]*)"`))?.[1];
@@ -122,7 +125,10 @@ const attrOf = (tag: string, name: string) => {
 /**
  * What a browser posts for the first form in `html`, submitted with its save button: a
  * text field's value without line breaks, a textarea's without its first leading LF and
- * with every line break as CRLF.
+ * with every line break as CRLF (verified:
+ * https://html.spec.whatwg.org/multipage/input.html#text-(type=text)-state-and-search-state-(type=search),
+ * https://html.spec.whatwg.org/multipage/parsing.html#parsing-main-inbody (a `textarea`
+ * start tag), https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#converting-an-entry-list-to-a-list-of-name-value-pairs).
  */
 function submitted(html: string): [string, string][] {
   const form = html.match(/<form\b[^>]*\smethod="post"[^>]*>([\s\S]*?)<\/form>/)?.[1] ?? "";
