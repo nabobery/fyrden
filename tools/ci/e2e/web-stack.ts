@@ -429,9 +429,10 @@ export async function startWebStack(
     const signingSeed = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64");
     const emailKey = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url");
     const ciSecretsKey = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64");
+    const webhooksKey = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64");
     await writeFile(
       envFile,
-      `BOOTSTRAP_SECRET=${bootstrapSecret}\nSIGNING_KEY=${signingSeed}\nEMAIL_KEY=${emailKey}\nCI_SECRETS_KEY=${ciSecretsKey}\n`,
+      `BOOTSTRAP_SECRET=${bootstrapSecret}\nSIGNING_KEY=${signingSeed}\nEMAIL_KEY=${emailKey}\nCI_SECRETS_KEY=${ciSecretsKey}\nWEBHOOKS_KEY=${webhooksKey}\n`,
     );
     const config = await auxiliaryApiConfig(apiConfig, join(scratch, "api"), envFile, {
       ...(options.vars && { vars: options.vars }),

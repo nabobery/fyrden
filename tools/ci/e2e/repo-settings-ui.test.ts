@@ -1,11 +1,10 @@
 // Needs `pnpm --filter @fyrden/web build` first (turbo does it).
 //
-// The webhook secret flow needs two things this file cannot set: FYRDEN_E2E_WEBHOOK_URL, a
-// public https URL (as webhook-redelivery.test.ts takes it: adding a hook resolves its host
-// over DNS-over-HTTPS and pings it), and an API with WEBHOOKS_KEY. That key is a required
-// secret, read from web-stack.ts's env file, which sets none yet: neither `vars` nor this
-// process's environment reaches the auxiliary API Worker (measured, wrangler 4.156.1). It
-// is skipped without the URL and fails, saying so, without the key.
+// The webhook secret flow needs FYRDEN_E2E_WEBHOOK_URL, a public https URL (as
+// webhook-redelivery.test.ts takes it: adding a hook resolves its host over DNS-over-HTTPS
+// and pings it), and is skipped without it. Its WEBHOOKS_KEY comes from web-stack.ts's env
+// file, made for each run: neither `vars` nor this process's environment reaches the
+// auxiliary API Worker (measured, wrangler 4.156.1).
 import type { Page } from "@playwright/test";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
@@ -236,10 +235,7 @@ describe("webhooks", () => {
       const noKey = page.getByText("The server has no key to keep webhook secrets with");
       const madeHeading = page.getByRole("heading", { name: "Your new webhook's signing secret" });
       await see(madeHeading.or(noKey)).toBeVisible();
-      await see(
-        noKey,
-        "the API has a WEBHOOKS_KEY (set one in web-stack.ts's env file)",
-      ).toHaveCount(0);
+      await see(noKey, "the API has the WEBHOOKS_KEY web-stack.ts's env file sets").toHaveCount(0);
       await see(madeHeading).toBeVisible();
       const [made, ...more] = await shownSecrets(page, /^whsec_/);
       expect(more).toEqual([]);
