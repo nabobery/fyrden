@@ -138,6 +138,22 @@ const ruleset = async (rules: unknown[]) =>
       })
     ).status,
   ).toBe(201);
+const setRole = (r: RepoDO, principal: string, role: string) =>
+  r.git.context.storage.sql.exec(
+    `UPDATE acl_snapshot SET roles = json_set(roles, '$."' || ? || '"', ?),
+       version = version + 1`,
+    principal,
+    role,
+  );
+const roleDuringWalk = (principal: string, role: string) =>
+  inRepo(stub(), (r: RepoDO) => {
+    const graph = r.git.commitGraph;
+    const original = graph.read.bind(graph);
+    vi.spyOn(graph, "read").mockImplementationOnce((...args) => {
+      setRole(r, principal, role);
+      return original(...args);
+    });
+  });
 const pullRule = (parameters: Record<string, unknown>) =>
   ruleset([{ type: "pull_request", parameters }]);
 
@@ -375,22 +391,31 @@ describe("a pull request's status reviews", () => {
     const alice = await collaborator();
     await review(alice.token, "APPROVE");
     expect((await read()).reviews).toMatchObject({ approvals: 1, satisfied: true });
-    await inRepo(stub(), (r: RepoDO) => {
-      const graph = r.git.commitGraph;
-      const original = graph.read.bind(graph);
-      vi.spyOn(graph, "read").mockImplementationOnce((...args) => {
-        r.git.context.storage.sql.exec(
-          `UPDATE acl_snapshot SET roles = json_set(roles, '$."' || ? || '"', 'read'),
-             version = version + 1`,
-          alice.principalId,
-        );
-        return original(...args);
-      });
-    });
+    await roleDuringWalk(alice.principalId, "read");
     try {
       expect((await read()).reviews).toMatchObject({
         approvals: 0,
         satisfied: false,
+        status: "ready",
+      });
+    } finally {
+      await inRepo(stub(), () => vi.restoreAllMocks());
+    }
+  });
+
+  it("reads its reviews again when an approver gains write while the head is walked", async () => {
+    await open();
+    await pullRule({ required_approving_review_count: 1 });
+    await ruleset([{ type: "require_up_to_date" }]);
+    const alice = await collaborator();
+    await review(alice.token, "APPROVE");
+    await inRepo(stub(), (r: RepoDO) => setRole(r, alice.principalId, "read"));
+    expect((await read()).reviews).toMatchObject({ approvals: 0, satisfied: false });
+    await roleDuringWalk(alice.principalId, "write");
+    try {
+      expect((await read()).reviews).toMatchObject({
+        approvals: 1,
+        satisfied: true,
         status: "ready",
       });
     } finally {

@@ -112,23 +112,17 @@ export function protectsBranch(
   name: string,
   defaultBranch: string | null,
 ): boolean {
-  return activeOnBranch(rulesets, `refs/heads/${name}`, defaultBranch).some(
-    (ruleset) => ruleset.rules.length > 0,
+  const ref = `refs/heads/${name}`;
+  return rulesets.some(
+    (ruleset) => ruleset.rules.length > 0 && coversBranch(ruleset, ref, defaultBranch),
   );
 }
 
-/** The active branch rulesets whose conditions cover branch `ref`, whoever acts. */
-function activeOnBranch(
-  rulesets: readonly Ruleset[],
-  ref: string,
-  defaultBranch: string | null,
-): Ruleset[] {
-  return rulesets.filter((ruleset) => {
-    if (ruleset.enforcement !== "active" || ruleset.target !== "branch") return false;
-    const { include, exclude } = ruleset.conditions.ref_name;
-    const matches = (p: string) => refPatternMatches(p, ref, "branch", defaultBranch);
-    return include.some(matches) && !exclude.some(matches);
-  });
+function coversBranch(ruleset: Ruleset, ref: string, defaultBranch: string | null): boolean {
+  if (ruleset.enforcement !== "active" || ruleset.target !== "branch") return false;
+  const { include, exclude } = ruleset.conditions.ref_name;
+  const matches = (p: string) => refPatternMatches(p, ref, "branch", defaultBranch);
+  return include.some(matches) && !exclude.some(matches);
 }
 
 /**
@@ -147,7 +141,8 @@ export function requiredChecksOn(
 } {
   const checks = new Map<string, { check: RequiredStatusCheck; rulesets: string[] }>();
   let strict = false;
-  for (const ruleset of activeOnBranch(rulesets, ref, defaultBranch)) {
+  for (const ruleset of rulesets) {
+    if (!coversBranch(ruleset, ref, defaultBranch)) continue;
     for (const rule of ruleset.rules) {
       if (rule.type !== "required_status_checks") continue;
       const parameters = requiredChecksOf(rule);
@@ -189,7 +184,8 @@ export function mergeAsks(
   let requireUpToDate = false;
   let requireSignatures = false;
   let allowedMethods: readonly MergeMethod[] = MERGE_METHODS;
-  for (const ruleset of activeOnBranch(rulesets, ref, defaultBranch))
+  for (const ruleset of rulesets) {
+    if (!coversBranch(ruleset, ref, defaultBranch)) continue;
     for (const rule of ruleset.rules)
       switch (rule.type) {
         case "pull_request": {
@@ -212,6 +208,7 @@ export function mergeAsks(
         default:
           break;
       }
+  }
   return {
     pullRules,
     requireCodeOwnerReview,

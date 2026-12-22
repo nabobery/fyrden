@@ -107,7 +107,7 @@ export class PullStatusReader {
       const awaited = await this.#awaited(pull, this.#asks(pull.baseRef));
       const now = this.deps.pulls.get(number);
       if (!now) return undefined;
-      if (this.#stamp(now) === awaited.stamp && awaited.writers?.now() === awaited.writers?.asRead)
+      if (this.#stamp(now) === awaited.stamp && !awaited.writersMoved())
         return this.#view(now, this.#asks(now.baseRef), awaited, sections);
     }
     const pull = this.deps.pulls.get(number);
@@ -137,7 +137,7 @@ export class PullStatusReader {
     asks: MergeAsks,
   ): Promise<{
     stamp: string;
-    writers: { asRead: string; now: () => string } | undefined;
+    writersMoved: () => boolean;
     approvals: ApprovalInput | undefined;
     upToDate: boolean | null;
   }> {
@@ -168,11 +168,14 @@ export class PullStatusReader {
       pull.state === "open" && asks.requireUpToDate && base
         ? await this.#contains(oidFromHex(pull.headSha), base)
         : null;
-    const writers = now && {
-      asRead: JSON.stringify([[...now.eligibleRoots], [...now.eligiblePrincipals]]),
-      now: () => JSON.stringify([now.writers(now.roots), now.writers(now.principals)]),
-    };
-    return { stamp, writers, approvals, upToDate };
+    const eligible = (roots: Iterable<string>, principals: Iterable<string>) =>
+      JSON.stringify([[...roots], [...principals]]);
+    const writersMoved = () =>
+      now !== undefined &&
+      (now.promoted().length > 0 ||
+        eligible(now.writers(now.roots), now.writers(now.principals)) !==
+          eligible(now.eligibleRoots, now.eligiblePrincipals));
+    return { stamp, writersMoved, approvals, upToDate };
   }
 
   async #contains(head: Oid, base: Oid): Promise<boolean | null> {
