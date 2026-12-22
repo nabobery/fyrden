@@ -1292,9 +1292,10 @@ dispatches every tool, whatever the list showed, and the executor checks each
 call as REST does. The list is worked out from the credential as the
 isolate's token cache has it (up to 30 seconds old), while a write, or a
 read that asks for it, re-verifies the token on the directory's primary
-before it runs. A refusal names the tool by its MCP name; a refused resource read carries
-the problem document as its JSON-RPC error's `data`, except a missing or
-hidden file, which is the MCP resource-not-found error. A request refused
+before it runs. A refusal names the tool by its MCP name; a resource read the operation
+refuses carries the problem document as its JSON-RPC error's `data`, except
+a missing or hidden file and another principal's feed, which are the MCP
+resource-not-found error. A request refused
 by an operation's rate limit carries `retry_after` (60 seconds, the limits'
 period) in the problem, over MCP as over REST, where it is also the
 `Retry-After` header; the rate limit binding tells only whether a request may
