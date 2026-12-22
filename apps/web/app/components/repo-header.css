@@ -117,3 +117,19 @@
     min-height: var(--control);
   }
 }
+@layer components {
+  @media (max-width: 47.99rem) {
+    .repo-title {
+      position: relative;
+    }
+    .repo-actions,
+    .repo-action-menu {
+      position: static;
+    }
+    .repo-action-panel {
+      left: 0;
+      width: auto;
+      max-width: none;
+    }
+  }
+}

@@ -82,14 +82,18 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
   const readHeading = () => readRepoHeading(context, request, params.owner, params.repo);
   // A commit that deleted a file links here from its history, so this page leads back to it.
   if (answer.status === 404) {
-    const heading =
+    const [heading, refs] =
       (answer.body as Problem | null)?.code === "repo_not_found"
-        ? { owner: params.owner, name: params.repo, visibility: null }
-        : await readHeading();
+        ? [{ owner: params.owner, name: params.repo, visibility: null }, null]
+        : await Promise.all([
+            readHeading(),
+            readRefChoices(context, request, params.owner, params.repo),
+          ]);
     return data(
       {
         kind: "missing" as const,
         heading,
+        refs,
         owner: heading.owner,
         repo: heading.name,
         ref,
@@ -156,13 +160,22 @@ const MESSAGES: Partial<Record<FileState["state"], string>> = {
 
 export default function Blob({ loaderData }: Route.ComponentProps) {
   if (loaderData.kind === "missing") {
-    const { heading, owner, repo, ref, path } = loaderData;
+    const { heading, refs, owner, repo, ref, path } = loaderData;
     const history = `/${owner}/${repo}/commits/${encodeURIComponent(ref)}/${encodePath(path)}`;
     return (
       <main className="wide">
         <RepoHeader repo={heading} active="code" />
         <div className="code-toolbar">
-          <CodePath repo={heading} gitRef={ref} path={path} />
+          <div className="code-toolbar-place">
+            <RefSwitcher
+              current={ref}
+              choices={refs}
+              hrefOf={(name) =>
+                `/${owner}/${repo}/blob/${encodeURIComponent(name)}/${encodePath(path)}`
+              }
+            />
+            <CodePath repo={heading} gitRef={ref} path={path} />
+          </div>
         </div>
         <h2>Not found</h2>
         <p>
@@ -170,6 +183,10 @@ export default function Blob({ loaderData }: Route.ComponentProps) {
         </p>
         <p>
           <Link to={history}>See this path's history</Link>
+          {" · "}
+          <Link to={`/${owner}/${repo}/tree/${encodeURIComponent(ref)}`}>
+            See the top of <code>{ref}</code>
+          </Link>
         </p>
       </main>
     );
@@ -221,7 +238,12 @@ export default function Blob({ loaderData }: Route.ComponentProps) {
         </h2>
         <div className="file-bar-actions">
           {file.state === "text" && <GoToLine file={file} at={`${base}/blob/${at}`} />}
-          {file.state === "text" && <CopyButton what="file" write={copyRaw(raw)} />}
+          {file.state === "text" && (
+            <CopyButton
+              what="file"
+              write={copyRaw(rawBytesUrl(owner, repo, file.commit ?? ref, path))}
+            />
+          )}
           {kind === "file" && file.state !== "too-large-for-raw" && (
             <a className="button" href={raw}>
               Raw
@@ -288,9 +310,8 @@ export default function Blob({ loaderData }: Route.ComponentProps) {
 }
 
 /**
- * The file's bytes as text on the clipboard, read from Raw: the page holds only a block of a
- * long file, and no final line ending. The read is the clipboard item's promise, so Safari still
- * counts the write as the click's.
+ * The read is the clipboard item's promise, so Safari still counts the write as the click's
+ * (verified: https://webkit.org/blog/10855/async-clipboard-api/).
  */
 const copyRaw = (raw: string) => () => {
   const text = fetch(raw).then(async (answer) => {

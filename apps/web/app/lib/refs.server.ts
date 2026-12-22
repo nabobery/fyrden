@@ -3,7 +3,6 @@ import type { RouterContextProvider } from "react-router";
 import type { RefChoices } from "../components/ref-switcher.js";
 import { apiCall } from "./api.server.js";
 
-/** Branches and tags a switcher lists at most, each: one page of the API's. */
 export const REF_CHOICES = 100;
 
 /**

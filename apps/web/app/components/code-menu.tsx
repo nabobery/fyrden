@@ -76,11 +76,6 @@ function CopyField({
   );
 }
 
-/**
- * How to take a repository's code: its HTTPS clone URL, the MCP endpoint agents connect to and
- * archives of `gitRef`, behind one `Code` button (a native `<details>`, so it opens without a
- * script).
- */
 export function CodeMenu({
   origin,
   owner,

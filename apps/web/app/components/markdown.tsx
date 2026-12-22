@@ -40,7 +40,7 @@ export function Markdown({ source, at }: { source: string; at?: MarkdownPlace | 
     const blocks = [...(ref.current?.querySelectorAll("pre > code.language-mermaid") ?? [])];
     if (blocks.length === 0) return;
     let cancelled = false;
-    void drawDiagrams(blocks, () => cancelled);
+    void drawDiagrams(blocks, () => cancelled).catch(() => undefined);
     return () => {
       cancelled = true;
     };
@@ -48,9 +48,7 @@ export function Markdown({ source, at }: { source: string; at?: MarkdownPlace | 
   useEffect(() => {
     if (html === null) return;
     const tables = [...(ref.current?.querySelectorAll<HTMLElement>(".table-scroll") ?? [])];
-    const blocks = [...(ref.current?.querySelectorAll<HTMLElement>("pre") ?? [])].filter(
-      (pre) => pre.querySelector(":scope > code.language-mermaid") === null,
-    );
+    const blocks = [...(ref.current?.querySelectorAll<HTMLElement>("pre") ?? [])];
     if (tables.length === 0 && blocks.length === 0) return;
     const mark = (blurred?: HTMLElement) => {
       markScrolling(tables, "Table", blurred);

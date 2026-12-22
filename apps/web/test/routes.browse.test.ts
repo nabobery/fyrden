@@ -117,7 +117,16 @@ describe("the header's read of the repository", () => {
 describe("a file page's 404", () => {
   it.each([
     ["the repository", "repo_not_found", ["/api/repos/ada/demo/contents/a"]],
-    ["only the file", "path_not_found", ["/api/repos/ada/demo/contents/a", "/api/repos/ada/demo"]],
+    [
+      "only the file",
+      "path_not_found",
+      [
+        "/api/repos/ada/demo/contents/a",
+        "/api/repos/ada/demo",
+        "/api/repos/ada/demo/branches",
+        "/api/repos/ada/demo/tags",
+      ],
+    ],
   ])("reads the header only when %s is missing", async (_, code, asked) => {
     const { value, calls } = (await run(blob, "/ada/demo/blob/main/a", () =>
       json({ code }, 404),
@@ -712,6 +721,48 @@ describe("the ref switcher", () => {
     expect(html).toContain('<span class="ref-switcher-kind">Tag</span>');
     expect(html).toContain("Only the first 1 branches are listed.");
     expect(hrefs(html)).toContain("/ada/demo/tree/main/docs");
+  });
+
+  it("reaches a tag that shares a branch's name by its full name, marking only the one shown", async () => {
+    const path = "/ada/demo/blob/v1.0/docs/a.ts";
+    const { value } = (await run(blob, path, refs(["main", "v1.0"], ["v1.0"]))) as {
+      value: unknown;
+    };
+    const html = renderPage(Blob, path, value);
+    expect(hrefs(html)).toContain("/ada/demo/blob/refs%2Ftags%2Fv1.0/docs/a.ts");
+    expect(html.match(/aria-current="page" href="\/ada\/demo\/blob\/[^"]*"/g)).toEqual([
+      'aria-current="page" href="/ada/demo/blob/v1.0/docs/a.ts"',
+    ]);
+    const atTag = "/ada/demo/blob/refs%2Ftags%2Fv1.0/docs/a.ts";
+    const tagged = (await run(blob, atTag, refs(["main", "v1.0"], ["v1.0"]))) as { value: unknown };
+    const tagHtml = renderPage(Blob, atTag, tagged.value);
+    expect(tagHtml).toContain('<span class="ref-switcher-kind">Tag</span>');
+    expect(tagHtml.match(/aria-current="page" href="\/ada\/demo\/blob\/[^"]*"/g)).toEqual([
+      'aria-current="page" href="/ada/demo/blob/refs%2Ftags%2Fv1.0/docs/a.ts"',
+    ]);
+  });
+
+  it("keeps the switcher, and a way to the ref's top, where the path is missing", async () => {
+    const gone = (r: Request) =>
+      new URL(r.url).pathname.startsWith("/api/repos/ada/demo/contents")
+        ? json({ code: "path_not_found" }, 404)
+        : refs(["main", "feature/x"], [])(r);
+    const file = (await run(blob, "/ada/demo/blob/feature%2Fx/docs/a.ts", gone)) as {
+      value: { init: { status: number }; data: unknown };
+    };
+    expect(file.value.init.status).toBe(404);
+    const fileHtml = renderPage(Blob, "/ada/demo/blob/feature%2Fx/docs/a.ts", file.value.data);
+    expect(fileHtml).toContain('<details class="ref-switcher">');
+    expect(hrefs(fileHtml)).toContain("/ada/demo/tree/feature%2Fx");
+    const folder = (await run(tree, "/ada/demo/tree/feature%2Fx/docs", gone)) as {
+      value: { init: { status: number }; data: unknown };
+    };
+    expect(folder.value.init.status).toBe(404);
+    const folderHtml = renderPage(Tree, "/ada/demo/tree/feature%2Fx/docs", folder.value.data);
+    expect(folderHtml).toContain("This folder doesn");
+    expect(hrefs(folderHtml)).toEqual(
+      expect.arrayContaining(["/ada/demo/tree/main/docs", "/ada/demo/tree/feature%2Fx"]),
+    );
   });
 
   it("names the ref alone when the branches or tags can't be read, and still shows the file", async () => {

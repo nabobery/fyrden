@@ -37,7 +37,6 @@
   .log-spacer {
     position: relative;
     overflow-y: clip;
-    overflow-clip-margin: 2px;
     min-width: 100%;
     width: max-content;
   }
@@ -47,7 +46,7 @@
     white-space: pre;
     font-family: var(--font-mono);
     font-size: 13px;
-    line-height: 20px;
+    line-height: 24px;
     padding-right: 1rem;
   }
   .log-probe {
@@ -66,12 +65,8 @@
     width: 100%;
     padding-left: 0.5rem;
   }
-  /* Its 24 px reach 2 px into the rows either side, above whose (inline) line numbers it lies. */
   .log-step > button {
-    position: relative;
-    z-index: 1;
     min-height: 24px;
-    margin-block: -2px;
     border: none;
     background: none;
     padding: 0 0.25rem;

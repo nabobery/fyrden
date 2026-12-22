@@ -17,6 +17,7 @@ import {
   signInUrl,
 } from "../lib/api.server.js";
 import { countOf } from "../lib/counts.js";
+import { logServerError } from "../lib/log-error.server.js";
 import { dirOf } from "../lib/markdown-place.js";
 import { repoApiPath } from "../lib/pulls.js";
 import { readRefChoices } from "../lib/refs.server.js";
@@ -29,7 +30,6 @@ export function meta({ params }: Route.MetaArgs): Route.MetaDescriptors {
   return [{ title: `${params.owner}/${params.repo} · Fyrden` }];
 }
 
-/** Stars a page reads to say whether its viewer starred this repository: one page of theirs. */
 const STARS_READ = 30;
 
 /**
@@ -55,20 +55,25 @@ async function starredBy(
 export async function loader({ request, context, params }: Route.LoaderArgs) {
   const base = repoApiPath(params.owner, params.repo);
   const [viewer, repo] = await Promise.all([
-    signedInUser(context, request),
+    signedInUser(context, request).catch((error: unknown) => {
+      logServerError(error, request);
+      return null;
+    }),
     apiGet<Repo>(context, request, base),
   ]);
   const ref = encodeURIComponent(repo.default_branch);
   const cursor = new URL(request.url).searchParams.get("cursor");
   const page = `ref=${ref}&per_page=1000${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`;
-  const [root, readme, refs, starred] = await Promise.all([
+  const [root, readme] = await Promise.all([
     apiCall<Contents>(context, request, "GET", `${base}/contents?${page}`),
     apiCall<Contents>(context, request, "GET", `${base}/readme?ref=${ref}`),
-    readRefChoices(context, request, repo.owner, repo.name),
-    viewer ? starredBy(context, request, repo) : null,
   ]);
   if (root.status !== 200 && root.status !== 404)
     throw data("The repository's files could not be listed; try again.", { status: root.status });
+  const [refs, starred] = await Promise.all([
+    readRefChoices(context, request, repo.owner, repo.name),
+    viewer ? starredBy(context, request, repo) : null,
+  ]);
   const readmeText =
     readme.status === 200 && readme.body.type === "file" && readme.body.encoding === "base64"
       ? decodeText(readme.body.content)

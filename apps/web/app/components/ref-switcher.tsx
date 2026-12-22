@@ -12,18 +12,33 @@ export type RefChoices = {
 };
 
 const FULL_SHA = /^[0-9a-f]{40}$/i;
+const HEADS = "refs/heads/";
+const TAGS = "refs/tags/";
 
-function kindOf(current: string, choices: RefChoices | null): "Branch" | "Tag" | "Commit" {
-  if (choices?.tags.includes(current) && !choices.branches.includes(current)) return "Tag";
-  if (FULL_SHA.test(current) && !choices?.branches.includes(current)) return "Commit";
-  return "Branch";
+type Kind = "Branch" | "Tag" | "Commit";
+
+/**
+ * What `current` names, as the API resolves it: a branch before a tag of the same name, so a
+ * tag that shares a branch's name is reached by its full name.
+ */
+function placeOf(current: string, choices: RefChoices | null): { kind: Kind; name: string } {
+  if (current.startsWith(TAGS)) return { kind: "Tag", name: current.slice(TAGS.length) };
+  if (current.startsWith(HEADS)) return { kind: "Branch", name: current.slice(HEADS.length) };
+  const branch = choices?.branches.includes(current) ?? false;
+  if (!branch && choices?.tags.includes(current)) return { kind: "Tag", name: current };
+  if (!branch && FULL_SHA.test(current)) return { kind: "Commit", name: current.slice(0, 7) };
+  return { kind: "Branch", name: current };
 }
+
+/** The ref a tag's link names: its full name when a branch shares it. */
+const tagRef = (name: string, choices: RefChoices) =>
+  choices.branches.includes(name) ? `${TAGS}${name}` : name;
 
 function RefList({
   label,
   names,
   more,
-  current,
+  isCurrent,
   hrefOf,
   icon,
   filtering,
@@ -31,8 +46,8 @@ function RefList({
   label: "Branches" | "Tags";
   names: readonly string[];
   more: boolean;
-  current: string;
-  hrefOf: (ref: string) => string;
+  isCurrent: (name: string) => boolean;
+  hrefOf: (name: string) => string;
   icon: ReactNode;
   filtering: boolean;
 }) {
@@ -49,7 +64,7 @@ function RefList({
         <ul role="list">
           {names.map((name) => (
             <li key={name}>
-              <Link to={hrefOf(name)} aria-current={name === current ? "page" : undefined}>
+              <Link to={hrefOf(name)} aria-current={isCurrent(name) ? "page" : undefined}>
                 {icon}
                 <code>{name}</code>
               </Link>
@@ -64,39 +79,24 @@ function RefList({
   );
 }
 
-/**
- * The ref a code page shows, and a menu of the repository's branches and tags that opens it
- * at another (`hrefOf`): a native `<details>` of plain links, so it works with no script. With
- * no choices (they couldn't be read), the ref alone.
- */
-export function RefSwitcher({
-  current,
+function RefMenu({
+  place,
+  named,
   choices,
   hrefOf,
 }: {
-  current: string;
-  choices: RefChoices | null;
+  place: { kind: Kind; name: string };
+  named: ReactNode;
+  choices: RefChoices;
   hrefOf: (ref: string) => string;
 }) {
   const menu = useMenuDetails();
   const [hydrated, setHydrated] = useState(false);
   const [filter, setFilter] = useState("");
   useEffect(() => setHydrated(true), []);
-  const kind = kindOf(current, choices);
-  const shown = kind === "Commit" ? current.slice(0, 7) : current;
-  const named = (
-    <>
-      {kind === "Tag" ? <TagIcon /> : <BranchIcon />}
-      <span className="ref-switcher-kind">{kind}</span>
-      <code>{shown}</code>
-    </>
-  );
-  if (choices === null) return <span className="repo-branch">{named}</span>;
   const wanted = filter.trim().toLowerCase();
   const matching = (names: readonly string[]) =>
     wanted === "" ? names : names.filter((name) => name.toLowerCase().includes(wanted));
-  const branches = matching(choices.branches);
-  const tags = matching(choices.tags);
   return (
     <details ref={menu} className="ref-switcher">
       <summary className="repo-branch">
@@ -117,23 +117,49 @@ export function RefSwitcher({
         )}
         <RefList
           label="Branches"
-          names={branches}
+          names={matching(choices.branches)}
           more={wanted === "" && choices.moreBranches}
           filtering={wanted !== ""}
-          current={current}
+          isCurrent={(name) => place.kind === "Branch" && name === place.name}
           hrefOf={hrefOf}
           icon={<BranchIcon />}
         />
         <RefList
           label="Tags"
-          names={tags}
+          names={matching(choices.tags)}
           more={wanted === "" && choices.moreTags}
           filtering={wanted !== ""}
-          current={current}
-          hrefOf={hrefOf}
+          isCurrent={(name) => place.kind === "Tag" && name === place.name}
+          hrefOf={(name) => hrefOf(tagRef(name, choices))}
           icon={<TagIcon />}
         />
       </div>
     </details>
   );
+}
+
+/**
+ * The ref a code page shows, and a menu of the repository's branches and tags that opens it
+ * at another (`hrefOf`): a native `<details>` of plain links, so it works with no script. With
+ * no choices (they couldn't be read), the ref alone.
+ */
+export function RefSwitcher({
+  current,
+  choices,
+  hrefOf,
+}: {
+  current: string;
+  choices: RefChoices | null;
+  hrefOf: (ref: string) => string;
+}) {
+  const place = placeOf(current, choices);
+  const named = (
+    <>
+      {place.kind === "Tag" ? <TagIcon /> : <BranchIcon />}
+      <span className="ref-switcher-kind">{place.kind}</span>
+      <code>{place.name}</code>
+    </>
+  );
+  if (choices === null) return <span className="repo-branch">{named}</span>;
+  return <RefMenu place={place} named={named} choices={choices} hrefOf={hrefOf} />;
 }

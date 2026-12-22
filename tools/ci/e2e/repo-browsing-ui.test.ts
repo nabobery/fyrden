@@ -1,9 +1,4 @@
-// Browsing a repository in a real browser against both Workers, with and without JavaScript:
-// folders first, the branch and tag switcher (a branch with a slash, one with a literal %2F),
-// the Code menu and its copy feedback, Star, Fork and Use template, the README card, Go to
-// line and Copy file in the file bar, and the WCAG 2.2 fixes: a Markdown code block that
-// scrolls takes focus, and line links pass axe's target-size at phone widths. Needs
-// `pnpm --filter @fyrden/web build` first (turbo does it).
+// Needs `pnpm --filter @fyrden/web build` first (turbo does it).
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import AxeBuilder from "@axe-core/playwright";
@@ -16,6 +11,7 @@ const NAME = "browse";
 const SLASHED = "feature/x";
 const PERCENT = "a%2Fb";
 const TAG = "v1.0";
+const SHARED = "same";
 const LINES = Array.from({ length: 40 }, (_, i) => `const line${i + 1} = ${i + 1};`).join("\n");
 const WIDE_CODE = `const wide = "${"w".repeat(400)}";`;
 
@@ -46,6 +42,7 @@ beforeAll(async () => {
   );
   await writeFile(join(work, "a.txt"), "a\n");
   await writeFile(join(work, "lines.ts"), `${LINES}\n`);
+  await writeFile(join(work, "pinned.ts"), `${LINES}\n`);
   await writeFile(join(work, "src", "main.ts"), "export {};\n");
   await writeFile(join(work, "docs", "guide.md"), "# Guide\n");
   await stack.git(["add", "-A"], work);
@@ -53,7 +50,25 @@ beforeAll(async () => {
   await stack.git(["branch", SLASHED], work);
   await stack.git(["branch", PERCENT], work);
   await stack.git(["tag", TAG], work);
-  await stack.git(["push", "-q", remote, "main", SLASHED, PERCENT, TAG], work);
+  await stack.git(["tag", SHARED], work);
+  await stack.git(["checkout", "-q", "-b", SHARED], work);
+  await writeFile(join(work, "a.txt"), "on the branch\n");
+  await stack.git(["commit", "-q", "-am", "branch only"], work);
+  await stack.git(["checkout", "-q", "main"], work);
+  await stack.git(
+    [
+      "push",
+      "-q",
+      remote,
+      "main",
+      SLASHED,
+      PERCENT,
+      TAG,
+      `refs/heads/${SHARED}`,
+      `refs/tags/${SHARED}`,
+    ],
+    work,
+  );
   await stack.rest("PATCH", `/repos/${OWNER}/${NAME}`, {
     description: "A repository to browse",
     is_template: true,
@@ -71,7 +86,7 @@ describe("the repository home", () => {
       .getByRole("list", { name: "Files" })
       .locator(".entry-name")
       .allTextContents();
-    expect(names).toEqual(["docs/", "src/", "README.md", "a.txt", "lines.ts"]);
+    expect(names).toEqual(["docs/", "src/", "README.md", "a.txt", "lines.ts", "pinned.ts"]);
   });
 
   it("switches branch and tag, a slash and a literal %2F each one segment of the URL", async () => {
@@ -94,6 +109,55 @@ describe("the repository home", () => {
     await page.locator(".ref-switcher").getByRole("link", { name: TAG }).click();
     await see(page).toHaveURL(`${R()}/tree/${TAG}`);
     await see(page.locator(".ref-switcher-kind")).toHaveText("Tag");
+  });
+
+  it("opens a tag that shares a branch's name at the tag's own commit", async () => {
+    await visit(page, `${R()}/blob/main/a.txt`);
+    await page.locator(".ref-switcher summary").click();
+    const tags = page.locator(".ref-switcher-group").filter({ hasText: "Tags" });
+    await tags.getByRole("link", { name: SHARED }).click();
+    await see(page).toHaveURL(`${R()}/blob/refs%2Ftags%2F${SHARED}/a.txt`);
+    await see(page.locator(".ref-switcher-kind")).toHaveText("Tag");
+    await see(page.locator(".file-view")).toContainText("a");
+    await see(page.locator(".file-view")).not.toContainText("on the branch");
+    await page.locator(".ref-switcher summary").click();
+    const branches = page.locator(".ref-switcher-group").filter({ hasText: "Branches" });
+    await branches.getByRole("link", { name: SHARED }).click();
+    await see(page).toHaveURL(`${R()}/blob/${SHARED}/a.txt`);
+    await see(page.locator(".file-view")).toContainText("on the branch");
+  });
+
+  it("keeps the switcher where the file is missing at the ref chosen", async () => {
+    await visit(page, `${R()}/blob/${TAG}/new.txt`);
+    await see(page.getByText("This file doesn't exist at")).toBeVisible();
+    await see(page.locator(".ref-switcher summary")).toBeVisible();
+    await see(page.getByRole("link", { name: `See the top of ${TAG}` })).toBeVisible();
+  });
+
+  it("opens Code, Fork and Use template inside the window at 390 and 320 px", async () => {
+    for (const width of [390, 320]) {
+      await page.setViewportSize({ width, height: 900 });
+      await visit(page, R());
+      for (const [summary, panel] of [
+        [".code-menu > summary", ".code-menu-panel"],
+        [".repo-action-menu > summary >> text=Fork", ".repo-action-menu[open] .repo-action-panel"],
+        [
+          ".repo-action-menu > summary >> text=Use template",
+          ".repo-action-menu[open] .repo-action-panel",
+        ],
+        [".ref-switcher > summary", ".ref-switcher-panel"],
+      ] as const) {
+        await page.locator(summary).click();
+        const box = await page.locator(panel).boundingBox();
+        expect(box, `${panel} at ${width}px`).not.toBeNull();
+        expect(box?.x ?? -1, `${panel} at ${width}px`).toBeGreaterThanOrEqual(0);
+        expect((box?.x ?? 0) + (box?.width ?? 0), `${panel} at ${width}px`).toBeLessThanOrEqual(
+          width,
+        );
+        await page.keyboard.press("Escape");
+      }
+    }
+    await page.setViewportSize({ width: 1280, height: 900 });
   });
 
   it("keeps the file open when switching ref on a file page, and closes on Escape", async () => {
@@ -209,6 +273,29 @@ describe("a file page", () => {
     await bar.getByLabel("Go to line").fill("30");
     await bar.getByRole("button", { name: "Go" }).click();
     await see(page).toHaveURL(`${R()}/blob/main/lines.ts?line=30#L30`);
+  });
+
+  it("copies the file as shown, though its branch moved since", async () => {
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"], {
+      origin: stack.origin,
+    });
+    await visit(page, `${R()}/blob/main/pinned.ts`);
+    const { sha } = await stack.rest<{ sha: string }>(
+      "GET",
+      `/repos/${OWNER}/${NAME}/contents/pinned.ts?ref=main`,
+    );
+    await stack.rest("PUT", `/repos/${OWNER}/${NAME}/contents/pinned.ts`, {
+      message: "Change pinned",
+      content: Buffer.from("changed\n").toString("base64"),
+      sha,
+    });
+    const read = page.waitForResponse((res) => new URL(res.url()).pathname.includes("/raw/"));
+    await page.locator(".file-bar").getByRole("button", { name: "Copy file" }).click();
+    const answer = await read;
+    expect(new URL(answer.url()).pathname).toMatch(/\/raw\/[0-9a-f]{40}\/pinned\.ts/);
+    expect(await answer.text()).toBe(`${LINES}\n`);
+    await see(page.locator(".file-bar [role=status]")).toHaveText("Copied.");
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(`${LINES}\n`);
   });
 
   it("uses the wide container on blob, blame and log pages", async () => {

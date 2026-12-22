@@ -15,7 +15,6 @@ const EXECUTABLE = "100755";
 
 const holdsFiles = (type: Entry["type"]) => type === "dir" || type === "submodule";
 
-/** Folders and submodules first, then files and links, each group in the API's order. */
 export function foldersFirst(entries: readonly Entry[]): Entry[] {
   return [
     ...entries.filter((e) => holdsFiles(e.type)),

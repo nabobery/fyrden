@@ -74,7 +74,6 @@ export function RepoHeader({
   );
 }
 
-/** The intents a repository's home page acts on, each a form posted to it. */
 export type RepoIntent = "star" | "unstar" | "fork" | "generate";
 
 function NameForm({
@@ -188,7 +187,7 @@ export function RepoActions({
           intent="fork"
           label="Name of your fork"
           submit="Fork"
-          defaultName={ownName ? `${repo.name}-fork` : repo.name}
+          defaultName={ownName ? `${repo.name.slice(0, 95)}-fork` : repo.name}
         />
       </ActionMenu>
       {repo.is_template && (

@@ -100,3 +100,15 @@
     font-size: 0.8125rem;
   }
 }
+@layer components {
+  @media (max-width: 47.99rem) {
+    .code-menu {
+      position: static;
+    }
+    .code-menu-panel {
+      left: 0;
+      width: auto;
+      max-width: none;
+    }
+  }
+}
