@@ -1,25 +1,35 @@
 // Branches and tags created and deleted through the REST API (GitHub's
-// `git/refs`), made through the push path: rulesets, compare-and-set,
-// the token checked again at the commit point, and a push's audit row.
+// `git/refs`): rulesets, refs changed between planning and the commit,
+// idempotent replays and the audit log.
 
-import { exports } from "cloudflare:workers";
+import { env, exports } from "cloudflare:workers";
+import { createClockBlockCache } from "@fyrden/adapters-cloudflare";
+import { createLogger } from "@fyrden/adapters-cloudflare/obs";
 import { uniqueId } from "@fyrden/testing";
 import { beforeEach, describe, expect, it } from "vitest";
+import type { RepoDO } from "../src/do/RepoDO.js";
+import { writeRef } from "../src/do/repo/ref-writes.js";
+import { RepoPush } from "../src/git/push/repo-push.js";
 import { api, json, user } from "./helpers/api.js";
 import { ORIGIN } from "./helpers/git-http.js";
 import { principalWithToken, scopedToken } from "./helpers/principals.js";
+import { inRepo } from "./helpers/repo-git.js";
 
 type Who = Awaited<ReturnType<typeof user>>;
 
 let owner: Who;
 let path: string;
 let main: string;
+let repoId: string;
 
 beforeEach(async () => {
   owner = await user();
   const repo = (
-    await json<{ name: string }>(api("POST", "/user/repos", owner.token, { name: uniqueId("r") }))
+    await json<{ id: string; name: string }>(
+      api("POST", "/user/repos", owner.token, { name: uniqueId("r") }),
+    )
   ).body;
+  repoId = repo.id;
   path = `/repos/${owner.handle}/${repo.name}`;
   const first = await json<{ commit: { sha: string } }>(
     api("POST", `${path}/file-commits`, owner.token, {
@@ -174,7 +184,6 @@ describe("rules, audit and access", () => {
     const audit = await json<{ entries: { action: string; actor: { id: string } | null }[] }>(
       api("GET", `${path}/audit?action=refs.update`, owner.token),
     );
-    // The first commit, the creation and the deletion.
     expect(audit.body.entries).toHaveLength(3);
     for (const entry of audit.body.entries) expect(entry.actor?.id).toBe(owner.principalId);
   });
@@ -188,5 +197,84 @@ describe("rules, audit and access", () => {
       "repo_not_found",
     );
     expect((await deleteRef("heads/main", stranger.token)).body?.code).toBe("repo_not_found");
+  });
+});
+
+/**
+ * Writes `ref` (`sha` null deletes it) in the repository's object, running
+ * `meanwhile` there after the push is planned and right before its commit.
+ */
+async function raceRef(ref: string, sha: string | null, meanwhile: (object: RepoDO) => unknown) {
+  const token = await env.DIRECTORY.prepare("SELECT id FROM tokens WHERE principal_id = ?")
+    .bind(owner.principalId)
+    .first<{ id: string }>();
+  return inRepo(env.REPO.getByName(repoId), async (object) => {
+    const push = new RepoPush(object.git, object.git.context.metrics, createLogger({}));
+    const racing = new Proxy(push, {
+      get(target, property) {
+        const value = Reflect.get(target, property);
+        if (property !== "finalize")
+          return typeof value === "function" ? value.bind(target) : value;
+        return async (...args: Parameters<RepoPush["finalize"]>) => {
+          await meanwhile(object);
+          return target.finalize(...args);
+        };
+      },
+    });
+    return writeRef(
+      {
+        git: object.git,
+        push: racing,
+        db: env.DIRECTORY,
+        memoryBlocks: createClockBlockCache(),
+        metrics: object.git.context.metrics,
+        writerRole: async () => "admin" as const,
+      },
+      {
+        principal: owner.principalId,
+        tokenId: token?.id as string,
+        repoId,
+        ref,
+        sha,
+      },
+    );
+  });
+}
+
+describe("a ref changed while it is written", () => {
+  it("keeps a branch made the default after its deletion was planned", async () => {
+    await createRef("refs/heads/feature");
+    const outcome = await raceRef("refs/heads/feature", null, (object) =>
+      object.git.refStore.setHead("refs/heads/feature"),
+    );
+    expect(outcome).toMatchObject({ ok: false, status: 422, code: "default_branch" });
+    expect(await branchSha("feature")).toBe(main);
+  });
+
+  it("answers ref_moved for a branch that moved, ref_not_found for one deleted", async () => {
+    await createRef("refs/heads/feature");
+    const moved = await raceRef("refs/heads/feature", null, () =>
+      json(
+        api("POST", `${path}/file-commits`, owner.token, {
+          branch: "feature",
+          message: "move",
+          changes: [{ path: "b.txt", content: "b\n" }],
+        }),
+      ),
+    );
+    expect(moved).toMatchObject({ ok: false, status: 409, code: "ref_moved" });
+    expect(await branchSha("feature")).not.toBe(main);
+    await createRef("refs/heads/gone");
+    const gone = await raceRef("refs/heads/gone", null, () => deleteRef("heads/gone"));
+    expect(gone).toMatchObject({ ok: false, status: 404, code: "ref_not_found" });
+  });
+
+  it("answers ref_exists and ref_conflict for refs created meanwhile", async () => {
+    expect(
+      await raceRef("refs/heads/twice", main, () => createRef("refs/heads/twice")),
+    ).toMatchObject({ ok: false, status: 422, code: "ref_exists" });
+    expect(
+      await raceRef("refs/heads/nest/a", main, () => createRef("refs/heads/nest")),
+    ).toMatchObject({ ok: false, status: 422, code: "ref_conflict" });
   });
 });

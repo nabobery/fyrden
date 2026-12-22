@@ -25,9 +25,7 @@ const utf8 = (base64: string) =>
 
 const hundred = (i: number) => `${String(i).padStart(5, "0")} ${"x".repeat(93)}\n`;
 const LONG_LINES = Array.from({ length: 2000 }, (_, i) => hundred(i + 1)).join("");
-/** One line over the window: an ASCII byte, then two-byte characters. */
 const WIDE = `a${"é".repeat(40_000)}\nnext\n`;
-/** Over the 1 MiB the contents API carries whole. */
 const LARGE = Array.from({ length: 12_000 }, (_, i) => hundred(i + 1)).join("");
 
 beforeAll(async () => {
@@ -145,7 +143,6 @@ describe("line windows", () => {
     expect(bytes.length).toBe(fit * 100);
     expect(bytes.length).toBeLessThanOrEqual(CONTENTS_POLICY.maxWindowBytes);
     expect(new TextDecoder().decode(bytes)).toBe(LONG_LINES.slice(200, 200 + fit * 100));
-    // Fewer lines than fit: not truncated.
     expect((await read("long.txt", { start_line: 3, max_lines: 10 })).body).toMatchObject({
       end_line: 12,
       truncated: false,

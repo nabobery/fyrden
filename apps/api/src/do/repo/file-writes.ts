@@ -474,7 +474,7 @@ export async function storeUpload(
   write: {
     readonly ref: string;
     readonly head: Oid | undefined;
-    /** Null deletes the ref (with an empty pack). */
+    /** Null deletes the ref (and `pack` has no bytes). */
     readonly commit: Oid | null;
     readonly pack: Uint8Array;
   },

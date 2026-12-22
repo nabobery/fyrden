@@ -1,4 +1,5 @@
 import {
+  ATOMIC_TRANSACTION_FAILED,
   DEFAULT_PUSH_POLICY,
   isValidRefname,
   type Oid,
@@ -20,15 +21,6 @@ import {
   type WriterOf,
 } from "./file-writes.js";
 
-/*
- * Branches and tags created or deleted through the API, as a push of that
- * one ref update with no new objects: the update goes to the upload's R2
- * keys (an empty pack for a creation, none for a deletion), the push path
- * checks it (rulesets, connectivity, the writer's token again on the D1
- * primary) and its commit moves the ref with compare-and-set, recording
- * its audit row and events as a push's.
- */
-
 const MAX_REF_NAME_BYTES = DEFAULT_PUSH_POLICY.maxRefNameBytes;
 const WRITABLE_PREFIXES = ["refs/heads/", "refs/tags/"] as const;
 
@@ -47,7 +39,11 @@ export interface RefWriteResult {
   readonly sha: string;
 }
 
-/** Creates or deletes the ref `input` names through the push path. */
+/**
+ * Creates or deletes a branch or tag as a push of that one update with no
+ * new objects: its rulesets, compare-and-set, the writer's token checked
+ * again on the D1 primary, and a push's audit row and events.
+ */
 export async function writeRef(
   deps: FileWriteDeps,
   input: RefWriteInput,
@@ -74,17 +70,19 @@ export async function writeRef(
       return fail(422, "commit_not_found", `The repository has no commit ${input.sha}.`);
     update = { old: undefined, new: target };
   }
-  const refusedByRules = await deps.precheck?.(
-    input.principal,
-    [
-      {
-        ref: input.ref,
-        old: update.old ? oidToHex(update.old) : null,
-        new: update.new ? oidToHex(update.new) : null,
-      },
-    ],
-    input.grantId ?? null,
-  );
+  const precheck = () =>
+    deps.precheck?.(
+      input.principal,
+      [
+        {
+          ref: input.ref,
+          old: update.old ? oidToHex(update.old) : null,
+          new: update.new ? oidToHex(update.new) : null,
+        },
+      ],
+      input.grantId ?? null,
+    );
+  const refusedByRules = await precheck();
   if (refusedByRules) return fail(409, "ruleset_violation", refusedByRules);
   const pack = update.new ? await packOf(deps.git, []) : new Uint8Array(0);
   const upload = await storeUpload(deps, input, {
@@ -94,14 +92,31 @@ export async function writeRef(
     pack,
   });
   if (!upload.ok) return upload;
-  const committed = await finishUpload(deps, input, upload.value, {}, (report) =>
-    refusedAtCommit(input.ref, report),
+  let atCommit: Browsed<never> | undefined;
+  const committed = await finishUpload(
+    deps,
+    input,
+    upload.value,
+    // The default branch can change after the push is planned: its deletion is refused in the commit.
+    {
+      fence: () =>
+        update.new === null && deps.git.refStore.head() === input.ref
+          ? DEFAULT_BRANCH_FENCE
+          : undefined,
+    },
+    (report) => {
+      atCommit = refusedAtCommit(deps, input.ref, report);
+      return atCommit ?? refused(report);
+    },
   );
-  if (!committed.ok) return committed;
+  if (!committed.ok) {
+    if (atCommit) return atCommit;
+    const rule = committed.code === "write_refused" ? await precheck() : undefined;
+    return rule ? fail(409, "ruleset_violation", rule) : committed;
+  }
   return { ok: true, value: { ref: input.ref, sha: oidToHex(update.new ?? (current as Oid)) } };
 }
 
-/** Why `ref` cannot be created or deleted here, or undefined when it can. */
 export function invalidRefName(ref: string): string | undefined {
   const prefix = WRITABLE_PREFIXES.find((p) => ref.startsWith(p));
   if (!prefix) return "A ref name starts with refs/heads/ or refs/tags/.";
@@ -113,23 +128,37 @@ export function invalidRefName(ref: string): string | undefined {
   return undefined;
 }
 
-/** A refusal at the commit point: the ref created or moved meanwhile, or a rule's. */
-function refusedAtCommit(ref: string, report: PushReportSummary): Browsed<never> {
-  const reason = report.ok ? "" : report.error;
-  if (reason.includes("reference already exists")) return refExists(ref);
-  if (reason.includes("reference does not exist")) return refNotFound(ref);
-  if (reason.includes("incorrect old value provided"))
-    return fail(409, "ref_moved", `${ref} moved while it was being deleted; try again.`);
-  if (reason.includes("deletion of the current branch prohibited")) return DEFAULT_BRANCH;
-  if (report.refs.some((r) => r.reason === REFNAME_CONFLICT))
-    return fail(422, "ref_conflict", `${ref} conflicts with a ref created meanwhile.`);
-  return refused(report);
+function refusedAtCommit(
+  deps: FileWriteDeps,
+  ref: string,
+  report: PushReportSummary,
+): Browsed<never> | undefined {
+  const reason = report.ok ? undefined : report.refs.find((r) => r.ref === ref)?.reason;
+  switch (reason) {
+    case "reference already exists":
+      return refExists(ref);
+    // A lost compare-and-set of a deletion reads so whether the ref went or moved.
+    case "reference does not exist":
+    case "incorrect old value provided":
+      return deps.git.refStore.readRefsSync().refs.has(ref)
+        ? fail(409, "ref_moved", `${ref} moved while it was being deleted; try again.`)
+        : refNotFound(ref);
+    case "deletion of the current branch prohibited":
+    case DEFAULT_BRANCH_FENCE:
+      return DEFAULT_BRANCH;
+    case REFNAME_CONFLICT:
+    case ATOMIC_TRANSACTION_FAILED:
+      return fail(422, "ref_conflict", `${ref} conflicts with a ref created meanwhile.`);
+    default:
+      return undefined;
+  }
 }
 
 const refExists = (ref: string) => fail(422, "ref_exists", `${ref} already exists.`);
 const refConflict = (ref: string, existing: string) =>
   fail(422, "ref_conflict", `${ref} cannot be created while ${existing} exists.`);
 const refNotFound = (ref: string) => fail(404, "ref_not_found", `No ref ${ref} was found.`);
+const DEFAULT_BRANCH_FENCE = "the ref became the default branch";
 const DEFAULT_BRANCH = fail(
   422,
   "default_branch",

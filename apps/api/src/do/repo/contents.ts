@@ -10,6 +10,7 @@ import {
   isTreeMode,
   type ObjectReader,
   type Oid,
+  oidFromHex,
   oidToHex,
   type TreeEntry,
   treeEntries,
@@ -44,7 +45,7 @@ export const CONTENTS_POLICY = {
    * it is inside, while it lists a deeper one); it stops there, `truncated`.
    */
   maxHeldTreeBytes: 32 * 1024 * 1024,
-  /** Largest file a line window is cut from (blame's largest object). */
+  /** Largest file a line window is cut from (blame's largest object). Proposed. */
   maxWindowFileBytes: 4 * 1024 * 1024,
   /** Bytes of the file one line window holds at most, counted as stored (before base64). */
   maxWindowBytes: 64 * 1024,
@@ -130,7 +131,6 @@ export interface TreeItem {
 }
 
 export interface TreeListing {
-  /** The commit listed. */
   readonly commit: string;
   /** The tree listed: the commit's, or the directory's below it. */
   readonly sha: string;
@@ -141,7 +141,7 @@ export interface TreeListing {
    */
   readonly truncated: boolean;
   /** Where another request goes on; null when the listing is whole or cannot go on. */
-  readonly next: DiffCursor | null;
+  readonly next: TreePosition | null;
 }
 
 const PREFETCH_BATCH = 1_000;
@@ -194,7 +194,7 @@ async function windowOf(
   window: LineWindow,
   policy: Pick<typeof CONTENTS_POLICY, "maxWindowFileBytes" | "maxWindowBytes">,
 ): Promise<Browsed<ContentsView>> {
-  if (entry.mode !== FILE_MODES.file && entry.mode !== FILE_MODES.executable)
+  if (entryType(entry.mode) !== "file")
     return fail(
       422,
       "not_a_file",
@@ -278,7 +278,6 @@ export function lineWindow(
   return { bytes: bytes.subarray(from, to < 0 ? bytes.length : to), lines, totalLines, truncated };
 }
 
-/** `at`, or the start of the UTF-8 character it is inside of (never before `floor`). */
 function codePointStart(bytes: Uint8Array, at: number, floor: number): number {
   let cut = at;
   for (let back = 0; back < 3 && cut > floor && ((bytes[cut] as number) & 0xc0) === 0x80; back++)
@@ -359,11 +358,14 @@ export function treeListing(
   const includeDirs = input.includeDirs ?? true;
   const limit = Math.min(input.limit ?? limits.maxTreeEntries, limits.maxTreeEntries);
   return guarded(async () => {
-    const at = await browse.resolveTree(input.ref);
+    const at = input.after
+      ? browse.verifiedTree(oidFromHex(input.after.commit))
+      : await browse.resolveTree(input.ref);
+    if (!at) return fail(409, "cursor_stale", "The cursor's commit is not in the repository.");
     if (!at.ok) return at;
     const base = input.prefix === undefined ? [] : pathSegments(input.prefix);
     if (!base) return invalidPath(input.prefix as string);
-    const resume = input.after ? resumeBelow(input.after, base) : null;
+    const resume = input.after ? resumeBelow(positionOf(input.after), base) : null;
     if (resume === undefined)
       return fail(422, "invalid_cursor", "The cursor is not below the listed directory.");
     return browse.reading(async (reader) => {
@@ -402,7 +404,6 @@ export function treeListing(
       const dirs: CursorName[] = base.map((name) => ({ name, tree: true }));
       const rootPrefix = base.length === 0 ? "" : `${base.map((n) => utf8.decode(n)).join("/")}/`;
       let position: DiffCursor | null = null;
-      /** Why the listing ended early: `final` when no later request can go on from there. */
       let stopped: "resumable" | "final" | undefined;
       const stop = (why: "resumable" | "final") => {
         stopped = why;
@@ -411,36 +412,36 @@ export function treeListing(
       const visited = (name: Uint8Array, tree: boolean, enter: boolean) => {
         position = { path: [...dirs, { name, tree }], enter };
       };
-      /**
-       * Lists `body` (a tree) under `prefix`, holding `held` bytes of tree
-       * bodies (this one and its ancestors'), from `tail` (the rest of the
-       * cursor's path below it, when it is on it); false once the listing
-       * has to end.
-       */
       const list = async (
         body: Uint8Array,
         prefix: string,
         held: number,
         tail: readonly CursorName[] | null,
       ): Promise<boolean> => {
+        const seek = tail?.[0];
+        const seekOrder = (e: TreeEntry) =>
+          seek
+            ? compareTreeEntries(e, {
+                name: seek.name,
+                mode: seek.tree ? FILE_MODES.tree : FILE_MODES.file,
+                oid: e.oid,
+              })
+            : 1;
         if (recursive || input.includeMeta) {
+          const room = Math.min(PREFETCH_BATCH, Math.max(1, limit - entries.length));
           const ahead: Oid[] = [];
           for (const e of treeEntries(body)) {
-            if (ahead.length >= PREFETCH_BATCH) break;
+            if (ahead.length >= room) break;
+            if (seekOrder(e) < 0) continue;
             if (isTreeMode(e.mode) ? recursive : input.includeMeta && isBlobMode(e.mode))
               ahead.push(e.oid);
           }
           await reader.prefetch(ahead);
         }
-        const seek = tail?.[0];
         for (const e of treeEntries(body)) {
           let enterOnly = false;
           if (seek && tail) {
-            const order = compareTreeEntries(e, {
-              name: seek.name,
-              mode: seek.tree ? FILE_MODES.tree : FILE_MODES.file,
-              oid: e.oid,
-            });
+            const order = seekOrder(e);
             if (order < 0) continue;
             if (order === 0) {
               // The cursor's own name: handled, unless the cursor goes on below it (or enters it).
@@ -465,7 +466,7 @@ export function treeListing(
               size = header.size;
             }
             if (type !== "tree" || includeDirs) {
-              browse.take(2 * path.length + 140);
+              browse.take(2 * path.length + (size === undefined ? 120 : 140));
               entries.push({
                 path,
                 mode: modeText(e.mode),
@@ -513,7 +514,7 @@ export function treeListing(
         if (!(error instanceof ReadBudgetError) || position === null) throw error;
         stopped = "resumable";
       }
-      const next = stopped === "resumable" ? position : null;
+      const next = stopped === "resumable" && position ? cursorOf(position) : null;
       return {
         ok: true,
         value: {
@@ -529,14 +530,15 @@ export function treeListing(
 }
 
 /** Where a tree listing goes on: after a path, or entering a directory to list from its first entry. */
-export interface TreeCursor {
-  /** The commit listed, hex. */
-  readonly commit: string;
-  /** The last path the listing passed, its bytes from the root. */
+export interface TreePosition {
+  /** The last path the listing passed, its bytes from the root (at most `MAX_TREE_CURSOR_PATH_BYTES`). */
   readonly path: Uint8Array;
   /** 0 a file handled, 1 a directory handled (everything below it too), 2 a directory to enter. */
   readonly kind: 0 | 1 | 2;
 }
+
+/** The longest path a tree position holds; a listing stopped past a longer one cannot go on. */
+export const MAX_TREE_CURSOR_PATH_BYTES = 4096;
 
 export interface TreeListingInput {
   readonly ref?: string;
@@ -545,16 +547,14 @@ export interface TreeListingInput {
   readonly prefix?: string;
   /** List directories as entries (they are entered either way); default true. */
   readonly includeDirs?: boolean;
-  /** Give each blob's size. */
   readonly includeMeta?: boolean;
   /** Entries at most; `maxTreeEntries` when absent. */
   readonly limit?: number;
-  /** Where to go on from (a previous listing's `next`, of the same commit). */
-  readonly after?: DiffCursor;
+  /** Where to go on from: a previous listing's `next`, and its commit (`ref` is then not read). */
+  readonly after?: TreePosition & { readonly commit: string };
 }
 
-/** A tree cursor as a position of the walk. */
-export function positionOf(cursor: Pick<TreeCursor, "path" | "kind">): DiffCursor {
+function positionOf(cursor: TreePosition): DiffCursor {
   const names: CursorName[] = [];
   let at = 0;
   for (;;) {
@@ -567,9 +567,10 @@ export function positionOf(cursor: Pick<TreeCursor, "path" | "kind">): DiffCurso
   return { path: names, enter: cursor.kind === 2 };
 }
 
-/** A position as a tree cursor's path and kind. */
-export function cursorOf(position: DiffCursor): Pick<TreeCursor, "path" | "kind"> {
+/** `position` in owned bytes (not views of the tree bodies read); null when its path is too long. */
+function cursorOf(position: DiffCursor): TreePosition | null {
   const size = position.path.reduce((n, name) => n + name.name.length + 1, -1);
+  if (size > MAX_TREE_CURSOR_PATH_BYTES) return null;
   const path = new Uint8Array(size);
   let at = 0;
   for (const [i, name] of position.path.entries()) {
@@ -581,7 +582,6 @@ export function cursorOf(position: DiffCursor): Pick<TreeCursor, "path" | "kind"
   return { path, kind: position.enter ? 2 : last?.tree ? 1 : 0 };
 }
 
-/** `position` if it is below the directory `base` names; undefined if not. */
 function resumeBelow(position: DiffCursor, base: readonly Uint8Array[]): DiffCursor | undefined {
   if (position.path.length <= base.length) return undefined;
   return base.every((name, i) => sameBytes(name, position.path[i]?.name ?? new Uint8Array(0)))
@@ -590,7 +590,7 @@ function resumeBelow(position: DiffCursor, base: readonly Uint8Array[]): DiffCur
 }
 
 function isBlobMode(mode: number): boolean {
-  return mode === FILE_MODES.file || mode === FILE_MODES.executable || mode === FILE_MODES.symlink;
+  return !isTreeMode(mode) && mode !== FILE_MODES.gitlink;
 }
 
 /** The bytes of the file (or symlink target) `path` names in the commit `ref` names. */

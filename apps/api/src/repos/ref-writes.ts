@@ -3,12 +3,6 @@ import type { RefWriteResult } from "../do/repo/ref-writes.js";
 import { repoFor } from "../git/chunked/operations.js";
 import { type OpContext, OperationError } from "../ops/execute.js";
 
-/*
- * Branches and tags created and deleted through the API. The Worker checks
- * `contents:write` on the repository; its object makes the update through
- * the push path, where the token is checked again at the commit point.
- */
-
 async function writeRef(
   ctx: OpContext,
   input: { readonly owner: string; readonly repo: string },

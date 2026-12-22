@@ -314,7 +314,6 @@ describe("trees", () => {
     next_cursor: string | null;
   };
 
-  /** Every page of a listing, following `next_cursor`. */
   async function pages(query: Record<string, string>, ref = "main") {
     const listed: TreePage[] = [];
     let cursor: string | null = null;
@@ -400,6 +399,34 @@ describe("trees", () => {
     ).toMatchObject({ code: "invalid_cursor" });
   });
 
+  it("resumes only at the cursor's own commit, and takes paths up to 4,096 bytes", async () => {
+    const cursor = (commit: string, path: Uint8Array) => {
+      const bytes = new Uint8Array(21 + path.length);
+      bytes.set(Uint8Array.from(commit.match(/../g) ?? [], (b) => Number.parseInt(b, 16)));
+      bytes[20] = 0;
+      bytes.set(path, 21);
+      return btoa(String.fromCharCode(...bytes))
+        .replaceAll("+", "-")
+        .replaceAll("/", "_")
+        .replaceAll("=", "");
+    };
+    const name = (n: number) => new Uint8Array(n).fill(0xff);
+    const main = fx.revs.main as string;
+    expect(
+      (await json(`${base}/git/trees/main?cursor=${cursor("0".repeat(40), name(1))}`)).body,
+    ).toMatchObject({ code: "cursor_stale" });
+    // Past every root entry: an empty last page.
+    expect((await json(`${base}/git/trees/main?cursor=${cursor(main, name(4096))}`)).body).toEqual({
+      sha: fx.commits[main]?.tree,
+      tree: [],
+      truncated: false,
+      next_cursor: null,
+    });
+    expect(
+      (await json(`${base}/git/trees/main?cursor=${cursor(main, name(4097))}`)).body,
+    ).toMatchObject({ code: "invalid_cursor" });
+  });
+
   it("gives a cursor where a listing ran out of reads, and none from a page that got nowhere", async () => {
     const whole = fx.trees.recursive.map((l) => l.path);
     let resumed = 0;
@@ -425,8 +452,11 @@ describe("trees", () => {
         pageCount++;
         listed.push(...last.value.entries.map((e) => e.path));
         if (!last.value.next) break;
-        after = last.value.next;
+        const next = { ...last.value.next, commit: last.value.commit };
+        expect(next).not.toEqual(after);
+        after = next;
       }
+      expect(last?.ok && last.value.next, `${reads} reads ended`).toBeFalsy();
       expect(whole.slice(0, listed.length), `${reads} reads`).toEqual(listed);
       if (last?.ok && !last.value.truncated) expect(listed).toEqual(whole);
       if (pageCount > 1) resumed++;

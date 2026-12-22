@@ -458,6 +458,7 @@ export {
   type StoredBody,
 } from "./receive-pack/body.js";
 export {
+  ATOMIC_TRANSACTION_FAILED,
   type CommandKind,
   casConflict,
   DEFAULT_PUSH_POLICY,

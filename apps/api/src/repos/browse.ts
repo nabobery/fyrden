@@ -21,10 +21,9 @@ import type {
 import type { Browsed } from "../do/repo/browse.js";
 import {
   type ContentsView,
-  cursorOf,
   type DirCursor,
-  positionOf,
-  type TreeCursor,
+  MAX_TREE_CURSOR_PATH_BYTES,
+  type TreePosition,
 } from "../do/repo/contents.js";
 import type { PathCursor } from "../do/repo/path-lists.js";
 import type { DiffFilesCursor, PullFileView } from "../do/repo/pull-files.js";
@@ -420,25 +419,25 @@ export async function getTreeOperation(
   ctx.metrics.count("do.request", { class: "RepoDO", method: "browseTree" });
   const listing = value(
     await stub.browseTree({
-      ref: cursor?.commit ?? input.tree_sha,
+      ref: input.tree_sha,
       recursive: isFlag(input.recursive) ?? false,
       ...(input.prefix !== undefined && { prefix: input.prefix }),
       ...(includeDirs !== undefined && { includeDirs }),
       ...(isFlag(input.include_meta) && { includeMeta: true }),
       ...(input.per_page !== undefined && { limit: input.per_page }),
-      ...(cursor && { after: positionOf(cursor) }),
+      ...(cursor && { after: cursor }),
     }),
   );
   return {
     sha: listing.sha,
     tree: listing.entries,
     truncated: listing.truncated,
-    next_cursor: listing.next && encodeTreeCursor(listing.commit, cursorOf(listing.next)),
+    next_cursor: listing.next && encodeTreeCursor(listing.commit, listing.next),
   };
 }
 
 /** A tree cursor: the commit (20 bytes), the position's kind (1), then its path's bytes. */
-function encodeTreeCursor(commit: string, at: Pick<TreeCursor, "path" | "kind">): string {
+function encodeTreeCursor(commit: string, at: TreePosition): string {
   const bytes = new Uint8Array(OID_BYTES + 1 + at.path.length);
   bytes.set(Uint8Array.from(commit.match(/../g) ?? [], (b) => Number.parseInt(b, 16)));
   bytes[OID_BYTES] = at.kind;
@@ -446,12 +445,12 @@ function encodeTreeCursor(commit: string, at: Pick<TreeCursor, "path" | "kind">)
   return encodeBytesCursor(bytes);
 }
 
-function decodeTreeCursor(cursor: string): TreeCursor {
+function decodeTreeCursor(cursor: string): TreePosition & { readonly commit: string } {
   const bytes = decodeBytesCursor(cursor);
   if (
     !bytes ||
     bytes.length <= OID_BYTES + 1 ||
-    bytes.length > OID_BYTES + 1 + MAX_CURSOR_PATH_BYTES
+    bytes.length > OID_BYTES + 1 + MAX_TREE_CURSOR_PATH_BYTES
   )
     throw invalidCursor();
   const kind = bytes[OID_BYTES];
