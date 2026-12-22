@@ -147,6 +147,7 @@ pulls.merge  PUT /repos/{owner}/{repo}/pulls/{pull_number}/merge  200  contents:
 pulls.conflicts.get  GET /repos/{owner}/{repo}/pulls/{pull_number}/conflicts  200  contents:read  user,agent
 pulls.conflicts.resolve  POST /repos/{owner}/{repo}/pulls/{pull_number}/conflicts  201  contents:write  user,agent
 pulls.required_checks.get  GET /repos/{owner}/{repo}/pulls/{pull_number}/required-checks  200  pull_requests:read  user,agent
+pulls.status.get  GET /repos/{owner}/{repo}/pulls/{pull_number}/status  200  pull_requests:read  user,agent
 pulls.branch.update  PUT /repos/{owner}/{repo}/pulls/{pull_number}/update-branch  202  contents:write  user,agent
 pulls.files.list  GET /repos/{owner}/{repo}/pulls/{pull_number}/files  200  pull_requests:read  user,agent
 pulls.commits.list  GET /repos/{owner}/{repo}/pulls/{pull_number}/commits  200  pull_requests:read  user,agent

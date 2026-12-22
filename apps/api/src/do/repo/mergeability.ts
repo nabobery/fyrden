@@ -199,6 +199,21 @@ export class RepoMergeability {
     };
   }
 
+  /**
+   * Read alone, nothing asked for: the state kept for the pull request's
+   * pair of `baseTip` and head (undefined when none is), and whether the
+   * one kept is for another pair.
+   */
+  keptFor(
+    pull: PullRecord,
+    baseTip: Oid,
+  ): { readonly state: MergeabilityState | undefined; readonly stale: boolean } {
+    const row = this.#row(pull.number);
+    if (!row) return { state: undefined, stale: false };
+    const current = row.base_sha === oidToHex(baseTip) && row.head_sha === pull.headSha;
+    return current ? { state: row.state, stale: false } : { state: undefined, stale: true };
+  }
+
   /** The kept result, when it is for the pull request's current base tip and head. */
   #current(pull: PullRecord): Kept | undefined {
     const row = this.#row(pull.number);
@@ -425,7 +440,7 @@ function retryAt(kept: Kept): number | undefined {
   return kept.computed_at + mergeabilityRetryDelay(kept.attempts);
 }
 
-function reasonOf(state: MergeabilityState | undefined): MergeableReason | null {
+export function reasonOf(state: MergeabilityState | undefined): MergeableReason | null {
   switch (state) {
     case undefined:
       return "pending";

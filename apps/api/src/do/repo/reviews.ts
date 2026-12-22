@@ -246,6 +246,17 @@ export class RepoReviews {
     return row ? `${row.reviews_revision}:${row.approvals_after}` : "";
   }
 
+  /** The people (root identities) with a review of comments only that is not dismissed. */
+  commenters(number: number): number {
+    return this.deps.git.context.storage.sql
+      .exec<{ n: number }>(
+        `SELECT count(DISTINCT reviewer_root) AS n FROM reviews
+         WHERE pr_number = ? AND state = 'COMMENTED' AND dismissed_at IS NULL`,
+        number,
+      )
+      .one().n;
+  }
+
   get(number: number, id: number): ReviewRecord | undefined {
     const [row] = this.#rows(
       "SELECT * FROM reviews WHERE pr_number = ? AND review_id = ?",

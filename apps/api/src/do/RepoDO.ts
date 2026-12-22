@@ -294,6 +294,7 @@ import {
 import { type ListingCursor, pullCommitsListing, pullFilesListing } from "./repo/pull-files.js";
 import { type MergePullInput, PullMerging } from "./repo/pull-merging.js";
 import { type ForkPullOpened, type PullOpened, PullOpening } from "./repo/pull-opening.js";
+import { PullStatusReader, type PullStatusSections } from "./repo/pull-status.js";
 import {
   type OpenPull,
   type PullCaller,
@@ -501,6 +502,7 @@ export class RepoDO extends MigratingDO {
   readonly #storageCharges: StorageCharges;
 
   readonly #discussion: PullDiscussion;
+  readonly #pullStatus: PullStatusReader;
   readonly #codeOwnerFacts: CodeOwnerFacts;
   readonly #codeOwnerRequests: CodeOwnerRequests;
 
@@ -1165,6 +1167,17 @@ export class RepoDO extends MigratingDO {
       audienceFit: (audience) => this.#audienceFit(audience),
       adoptAudience: (audience) =>
         this.acl.invalidate(audience.accountId, audience.epochGen, audience.version),
+    });
+    this.#pullStatus = new PullStatusReader({
+      git: this.git,
+      pulls: this.pulls,
+      mergeability: this.mergeability,
+      discussion: this.#discussion,
+      authority: this.#authority,
+      rulesets: () => this.rulesetStore,
+      reviews: this.reviews,
+      reviewComments: this.reviewComments,
+      checks: this.checks,
     });
     this.#codeOwnerRequests = new CodeOwnerRequests({
       git: this.git,
@@ -3698,6 +3711,17 @@ export class RepoDO extends MigratingDO {
       const pull = this.pulls.get(number);
       return pull ? this.#authority.pullRequiredChecks(pull) : undefined;
     });
+  }
+
+  /**
+   * A pull request's readiness snapshot, with its required checks and
+   * failing CI jobs only for the `sections` the caller may read; undefined
+   * for no such pull request, null once the repository is gone.
+   */
+  pullStatus(number: number, sections: PullStatusSections) {
+    return this.#measured("pullStatus", async () =>
+      this.#refusesReads() ? null : this.#pullStatus.read(number, sections),
+    );
   }
 
   pullConflicts(number: number): Promise<Browsed<ConflictsView>> {

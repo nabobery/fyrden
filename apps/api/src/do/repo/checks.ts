@@ -736,6 +736,42 @@ export class RepoChecks {
     };
   }
 
+  /**
+   * The checks of Fyrden's runs failing on `sha` (`isFailing`) that came
+   * from a run still kept, by folded name, at most `limit`: reads the
+   * commit's completed checks one at a time until `limit` more are found
+   * (at most `MAX_SUMMARIES_PER_SHA`), and two rows for each failing one.
+   */
+  failingRunChecksOn(
+    sha: string,
+    limit: number,
+  ): { checks: (Omit<CheckRunRecord, "output"> & { origin: CheckOrigin })[]; more: boolean } {
+    const cursor = this.#storage().sql.exec<SummaryRow>(
+      `SELECT * FROM check_summaries WHERE sha = ? AND kind = 'check' AND gen = ?
+         AND status = 'completed' ORDER BY name_key`,
+      sha,
+      this.#gen(sha),
+    );
+    const checks: (Omit<CheckRunRecord, "output"> & { origin: CheckOrigin })[] = [];
+    for (const row of cursor) {
+      if (!isFailing(row.conclusion)) continue;
+      const origin = this.#originOf(row);
+      if (!origin) continue;
+      if (checks.length === limit) return { checks, more: true };
+      checks.push({
+        name: row.name,
+        sha: row.sha,
+        status: row.status,
+        conclusion: row.conclusion,
+        attempt: row.attempt as number,
+        detailsUrl: row.details_url,
+        updatedAt: row.updated_at,
+        origin,
+      });
+    }
+    return { checks, more: false };
+  }
+
   #checkRun(row: SummaryRow): CheckRunRecord {
     return {
       name: row.name,

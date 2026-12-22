@@ -267,6 +267,7 @@ const CASES: Record<
   },
   "pulls.code_owners.get": { input: {}, expected: { status: 404, code: "pull_not_found" } },
   "pulls.required_checks.get": { input: {}, expected: { status: 404, code: "pull_not_found" } },
+  "pulls.status.get": { input: {}, expected: { status: 404, code: "pull_not_found" } },
   // The owner itself, found by handle: the missing pull request is what answers.
   "pulls.requested_reviewers.add": {
     input: {
