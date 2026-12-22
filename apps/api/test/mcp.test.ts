@@ -206,6 +206,29 @@ describe("MCP endpoint", () => {
     expect(withConvertedJsonSchema(mcpInput(keyed))).toBe(withConvertedJsonSchema(mcpInput(keyed)));
   });
 
+  it("passes on a valid value as sent, and an async refusal as a refusal", async () => {
+    const issues = [{ message: "no" }];
+    const schema = (validate: (value: unknown) => unknown): StandardSchemaWithJSON => ({
+      "~standard": {
+        version: 1,
+        vendor: "test",
+        validate: validate as StandardSchemaWithJSON["~standard"]["validate"],
+        jsonSchema: { input: () => ({}), output: () => ({}) },
+      },
+    });
+    const transforming = withConvertedJsonSchema(
+      schema((value) => ({ value: { changed: value } })),
+    );
+    expect(await transforming["~standard"].validate("sent")).toEqual({ value: "sent" });
+    const refusing = withConvertedJsonSchema(
+      schema(() => ({
+        // biome-ignore lint/suspicious/noThenProperty: a thenable that is no Promise, as another realm's is.
+        then: (done: (r: unknown) => void) => done({ issues }),
+      })),
+    );
+    expect(await refusing["~standard"].validate("sent")).toEqual({ issues });
+  });
+
   it("lists tools without converting a schema again, across servers (the SDK uses the memo)", async () => {
     const conversions = { input: 0, output: 0 };
     const counting: StandardSchemaWithJSON = {

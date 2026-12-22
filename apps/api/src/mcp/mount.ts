@@ -299,10 +299,8 @@ export function withConvertedJsonSchema(schema: StandardSchemaWithJSON): Standar
   const wrapped: StandardSchemaWithJSON = {
     "~standard": {
       ...standard,
-      validate: (value) => {
-        const result = standard.validate(value);
-        return result instanceof Promise ? result.then(asSent(value)) : asSent(value)(result);
-      },
+      validate: async (value, ...options) =>
+        asSent(value)(await standard.validate(value, ...options)),
       jsonSchema: {
         input: once(standard.jsonSchema.input),
         output: once(standard.jsonSchema.output),

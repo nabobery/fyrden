@@ -9,7 +9,7 @@ export function serverInstructions({ listen }: { listen: boolean }): string {
     listen
       ? "Follow your activity with subscriptions/listen on fyrden://feed/{your principal id}, or by polling: start from sync_feed's head_cursor, then call get_feed with since set to the last next_cursor, waiting poll_after_ms between calls; on cursor_expired, call sync_feed again."
       : "Follow your activity by polling: start from sync_feed's head_cursor, then call get_feed with since set to the last next_cursor, waiting poll_after_ms between calls; on cursor_expired, call sync_feed again.",
-    "Pass the same idempotency_key to retry a write safely. Errors are problem documents (status, code, detail), with retry_after in seconds when waiting will help, as for a rate limit's 429.",
+    "Pass the same idempotency_key to retry a write safely. A refused call answers a problem document (status, code, detail), with retry_after in seconds when waiting will help, as for a rate limit's 429; arguments that do not match a tool's input schema are refused before it runs.",
   ].join("\n");
 }
 
