@@ -130,14 +130,29 @@ describe("changing access", () => {
     }
   });
 
-  it("shows the API's refusal by the add form, keeping the handle typed", async () => {
-    const { result } = await act({ intent: "add", username: "bo", permission: "push" }, () =>
+  it("shows the API's refusal by the add form, keeping the handle and role chosen", async () => {
+    const { result } = await act({ intent: "add", username: "bo", permission: "triage" }, () =>
       json({ detail: "No such user." }, 404),
     );
-    expect(result).toEqual({ error: "No such user.", at: "add", username: "bo" });
+    expect(result).toEqual({
+      error: "No such user.",
+      at: "add",
+      username: "bo",
+      permission: "triage",
+    });
     const html = renderPage(Access, PATH, page(), result);
     expect(html).toMatch(/<input[^>]*id="username"[^>]*aria-invalid="true"[^>]*value="bo"/);
     expect(html).toContain('id="username-error"');
+    expect(html).toMatch(/<input[^>]*id="add-role-triage"[^>]*checked=""/);
+    expect(html).not.toMatch(/<input[^>]*id="add-role-push"[^>]*checked=""/);
+  });
+
+  it("keeps the role chosen when the handle is malformed", async () => {
+    const { result } = await act({ intent: "add", username: "../x", permission: "pull" });
+    expect(result).toMatchObject({ at: "add", permission: "pull" });
+    expect(renderPage(Access, PATH, page(), result)).toMatch(
+      /<input[^>]*id="add-role-pull"[^>]*checked=""/,
+    );
   });
 
   it("shows a remove-by-handle refusal by that field, even for the handle add", async () => {

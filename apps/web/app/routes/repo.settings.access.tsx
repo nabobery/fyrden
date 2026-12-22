@@ -69,7 +69,12 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
 
 type Outcome =
   | { readonly done: string }
-  | { readonly error: string; readonly at: FormAt; readonly username?: string };
+  | {
+      readonly error: string;
+      readonly at: FormAt;
+      readonly username?: string;
+      readonly permission?: Role;
+    };
 
 type FormAt = "add" | "by-handle" | "row";
 
@@ -80,23 +85,24 @@ export async function action({ request, context, params }: Route.ActionArgs): Pr
   const username = String(form.get("username") ?? "").trim();
   const at: FormAt =
     intent === "add" ? "add" : form.get("form") === "by-handle" ? "by-handle" : "row";
+  const permission = form.get("permission");
+  const typed = { username, ...(isRole(permission) && { permission }) };
   if (!isHandle(username))
-    return { error: "Enter a user's handle (letters, digits and single hyphens).", at, username };
+    return { error: "Enter a user's handle (letters, digits and single hyphens).", at, ...typed };
   const path = `${repoPath(params.owner, params.repo)}/collaborators/${encodeURIComponent(username)}`;
   if (intent === "remove") {
     const removed = await apiCall<Problem | null>(context, request, "DELETE", path);
     if (removed.status !== 200)
-      return { error: removed.body?.detail ?? `${username} was not removed.`, at, username };
+      return { error: removed.body?.detail ?? `${username} was not removed.`, at, ...typed };
     return { done: `Removed ${username}'s direct access.` };
   }
-  const permission = form.get("permission");
   if (!isRole(permission)) return { error: "Choose a role.", at, username };
   const set = await apiCall<Problem | null>(context, request, "PUT", path, { permission });
   if (set.status !== 200)
     return {
       error: set.body?.detail ?? `${username}'s role was not saved.`,
       at,
-      username,
+      ...typed,
     };
   return {
     done:
@@ -208,7 +214,7 @@ export default function Access({ loaderData }: Route.ComponentProps) {
                     type="radio"
                     name="permission"
                     value={r.value}
-                    defaultChecked={r.value === "push"}
+                    defaultChecked={r.value === (addFailed?.permission ?? "push")}
                   />
                   <label htmlFor={`add-role-${r.value}`}>{r.label}</label>
                   <p className="muted">{r.hint}</p>
