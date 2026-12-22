@@ -12,6 +12,7 @@ import { NETWORK_DELETE_JOB_ID, NETWORK_GC_JOB_ID } from "../../src/network/runt
 import { type RepoEntry, resolveRepo } from "../../src/repos/directory.js";
 import { fetchBody, packObjects, parseFetchResponse, throughWorker } from "./fetch-repo.js";
 import { basic, ORIGIN, type TestRepo } from "./git-http.js";
+import { authorityOf } from "./principals.js";
 import { inRepo } from "./repo-git.js";
 
 export type Owner = { principalId: string; token: string };
@@ -58,6 +59,7 @@ export async function fork(
       parent: await entryOf(parentOwner, parent),
       ownerId: owner.principalId,
       ownerHandle: handleOf(owner),
+      authority: await authorityOf(owner.token),
       name,
       maxRepos: Number.MAX_SAFE_INTEGER,
     },

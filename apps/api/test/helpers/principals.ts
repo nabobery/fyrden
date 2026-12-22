@@ -2,6 +2,7 @@ import { env, waitUntil } from "cloudflare:workers";
 import { D1TokenStore } from "@fyrden/adapters-cloudflare/auth";
 import type { PrincipalType, TokenType } from "@fyrden/domain";
 import { createIdFactory, PRINCIPAL_ID_PREFIX, secureRandomBytes } from "@fyrden/domain";
+import { type CallerAuthority, callerAuthority } from "../../src/auth/authority.js";
 
 const newId = createIdFactory(() => Date.now(), secureRandomBytes);
 
@@ -55,4 +56,16 @@ export async function scopedToken(
     audit: { actorId: principalId },
   });
   return token;
+}
+
+/** The authority of a request authenticated with `token` now, as an operation takes it. */
+export async function authorityOf(token: string): Promise<CallerAuthority> {
+  const verified = await new D1TokenStore(env.DIRECTORY, {
+    defer: waitUntil,
+    clock: () => Date.now(),
+    newId,
+    randomBytes: secureRandomBytes,
+  }).verify(token, "write");
+  if (!verified.ok) throw new Error(`the token does not verify: ${verified.reason}`);
+  return callerAuthority(verified.record);
 }

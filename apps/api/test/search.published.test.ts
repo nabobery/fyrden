@@ -11,7 +11,7 @@ import { publishHooks } from "../src/repos/directory.js";
 import { api, json, user } from "./helpers/api.js";
 import { loadFixture } from "./helpers/fetch-repo.js";
 import { entryOf } from "./helpers/network.js";
-import { principalWithToken } from "./helpers/principals.js";
+import { authorityOf, principalWithToken } from "./helpers/principals.js";
 
 const fetched = inject("fetchFixtures").single;
 
@@ -82,6 +82,7 @@ describe("a repository's publication", () => {
       parent: await entryOf(parentOwner, { id: made.body.id, name, stub }),
       ownerId: forker.principalId,
       ownerHandle: forker.handle,
+      authority: await authorityOf(forker.token),
       name: uniqueId("fork"),
       maxRepos: Number.MAX_SAFE_INTEGER,
     });

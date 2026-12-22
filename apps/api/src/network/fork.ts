@@ -1,5 +1,6 @@
 import { MAX_REFS } from "@fyrden/adapters-cloudflare/git";
 import { createLogger, type Metrics } from "@fyrden/adapters-cloudflare/obs";
+import type { CallerAuthority } from "../auth/authority.js";
 import type { RepoDO } from "../do/RepoDO.js";
 import { allocateEpoch } from "../events/epochs.js";
 import { DEFAULT_ORG_SHARD } from "../events/read-model.js";
@@ -8,11 +9,13 @@ import { packCapPolicy } from "../git/maintenance/tail-merge-plan.js";
 import { advanceDeletion } from "../repos/deletion.js";
 import {
   agentRepoQuotaError,
+  authorityRevokedError,
   defaultBranchOf,
   forgetResolved,
   heldBack,
   type NewRepoRow,
   newRepoStatements,
+  type PublishRefusal,
   publishHooks,
   type RepoEntry,
 } from "../repos/directory.js";
@@ -67,6 +70,8 @@ export interface ForkRequest {
   readonly ownerId: string;
   readonly ownerHandle: string;
   readonly name: string;
+  /** The caller's credential: the fork is published only while it holds. */
+  readonly authority: CallerAuthority;
   /** When the fork is deleted (Unix ms); null to keep it. */
   readonly expiresAt?: number | null;
   /** The owner's repository quota, checked again as the fork is published. */
@@ -113,7 +118,7 @@ export type ForkResult =
     }
   | {
       readonly ok: false;
-      readonly status: 409 | 404 | 403 | 422;
+      readonly status: 409 | 404 | 403 | 422 | 401;
       readonly code: string;
       readonly error: string;
     };
@@ -213,9 +218,10 @@ export async function forkRepository(
     if (exported.leaseId) await parentStub.releaseFetchLease(exported.leaseId).catch(() => {});
   }
 
-  // Published: the directory row is the last write. Held back (a create
-  // took the name or the quota's last slot meanwhile), the same batch hands
-  // the fork to the deletion instead, so it never stays a member unpublished.
+  // Published: the directory row is the last write. Held back, the same batch
+  // hands the fork to the deletion instead, so it never stays a member
+  // unpublished.
+  await publishHooks.before?.();
   const now = clock();
   const row = {
     id: forkId,
@@ -230,7 +236,6 @@ export async function forkRepository(
     createdBy: request.createdBy ?? null,
   };
   request.metrics?.count("d1.query", { db: "directory", op: "repo_create" }, 6);
-  await publishHooks.before?.();
   const refused = heldBack(
     await env.DIRECTORY.batch([
       ...newRepoStatements(
@@ -244,6 +249,7 @@ export async function forkRepository(
           ...(request.act && { act: request.act }),
         },
         request.maxRepos,
+        request.authority,
       ),
       ...discardStatements(env.DIRECTORY, row),
     ]),
@@ -253,25 +259,7 @@ export async function forkRepository(
     await advanceDeletion(env, forkId, request.metrics ? { metrics: request.metrics } : {}).catch(
       () => "deleting",
     );
-    if (refused === "owner_gone")
-      return {
-        ok: false,
-        status: 404,
-        code: "owner_not_found",
-        error: `No account ${request.ownerHandle} was found.`,
-      };
-    if (refused === "agent_quota_exceeded") {
-      const { message } = agentRepoQuotaError(request.createdBy?.maxRepos ?? 0);
-      return { ok: false, status: 403, code: "quota_exceeded", error: message };
-    }
-    return refused === "name_taken"
-      ? { ok: false, status: 409, code: "name_taken", error: nameTaken(request.name) }
-      : {
-          ok: false,
-          status: 403,
-          code: "quota_exceeded",
-          error: `You have ${request.maxRepos} repositories, as many as your quota allows; delete one first.`,
-        };
+    return forkRefused(refused, request);
   }
   // The name may have redirected to another repository here.
   forgetResolved(request.ownerHandle, request.name);
@@ -355,6 +343,35 @@ async function compactBase(
     runId = slice.runId;
     if (slice.outcome.done) return fork.swapCompactedView(slice.outcome.packId, sources);
     state = slice.outcome.state;
+  }
+}
+
+function forkRefused(refused: PublishRefusal, request: ForkRequest): ForkResult {
+  switch (refused) {
+    case "authority_revoked": {
+      const { message } = authorityRevokedError();
+      return { ok: false, status: 401, code: "invalid_token", error: message };
+    }
+    case "owner_gone":
+      return {
+        ok: false,
+        status: 404,
+        code: "owner_not_found",
+        error: `No account ${request.ownerHandle} was found.`,
+      };
+    case "agent_quota_exceeded": {
+      const { message } = agentRepoQuotaError(request.createdBy?.maxRepos ?? 0);
+      return { ok: false, status: 403, code: "quota_exceeded", error: message };
+    }
+    case "name_taken":
+      return { ok: false, status: 409, code: "name_taken", error: nameTaken(request.name) };
+    case "quota_exceeded":
+      return {
+        ok: false,
+        status: 403,
+        code: "quota_exceeded",
+        error: `You have ${request.maxRepos} repositories, as many as your quota allows; delete one first.`,
+      };
   }
 }
 
