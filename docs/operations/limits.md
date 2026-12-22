@@ -705,6 +705,48 @@ alarm. These periods are defaults and are not configurable in this version:
 A repack that replaces packs a clone is reading waits up to 1 hour for that
 clone before it switches; the old packs stay readable either way.
 
+A repack, a collection, and a merge of borrowed packs each rewrite their
+source packs into one new pack, across as many alarm slices as needed. Each
+slice makes at most 500 R2 calls (`sliceR2Calls`) and then saves its place.
+Before it can copy anything, a rewrite reads the header of every source
+entry it keeps. That is about one R2 range read per 8 MiB of source. This
+planning runs across slices too. A slice stops before the read that would
+leave it too few calls to save its place, and saves what it has read. The
+next slice continues from there without reading those headers again. The
+slice that finishes planning saves the plan, which the later slices reuse.
+A rewrite begun before plans were saved must plan again in one slice. Its
+next slice saves that plan, so the slices after it do not plan again.
+
+A rewrite is refused before it reads any pack index or allocates an output
+if it would pass any of these limits. Each value is Proposed, the same on
+every plan, and not measured:
+
+| Limit | Value |
+|---|---|
+| Source packs | 128 (`maxRewriteSources`): every slice reads each source's index, one R2 call each |
+| Objects in the source packs | 500,000 (`maxRewriteObjects`). A pack without a recorded object count is counted once its index is read, before any output is allocated |
+| Bytes of the source packs | 16 GiB (`maxRewriteSourceBytes`) |
+| R2 calls a slice needs before it can save its place | 500 (`sliceR2Calls`): one per source index, the reads of its saved place, one read, and the two saves. A rewrite begun before plans were saved needs about two reads more per 8 MiB of source |
+
+A refused rewrite discards the output it was writing and its saved state.
+A refused repack, collection or merge of borrowed packs ends its job
+`failed` at once. The job's `last_error` starts with
+`rewrite_refused:` and names the limit, what the rewrite needed and the
+limit's value. The job also logs the warning `maintenance rewrite refused`
+with the fields `job`, `code`, `limit`, `needed` and `allowed`. The source
+packs stay live and readable, and pushes go on merging small packs (see
+Pack count).
+
+Recovery depends on the limit. A rewrite begun before plans were saved
+that is refused for R2 calls recovers on its own: the next run starts a new
+output, which plans across slices. For the other limits, the next repack or
+collection is refused the same way while the packs stay over the limit.
+These limits are not configurable in this version. To raise one, change
+`MAINTENANCE_DEFAULTS` in `apps/api/src/git/maintenance/policy.ts` and
+redeploy. Keep `maxRewriteSources` at least 6 below `sliceR2Calls`, and
+keep `sliceR2Calls` within the per-invocation call budget (see Subrequest
+budgets).
+
 A fork network (a repository and its forks) is also collected as a whole,
 daily while it has more than one member, in the network's own Durable Object
 alarm. Each member reports which of the network's shared packs it still
