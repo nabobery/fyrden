@@ -45,9 +45,10 @@
   }
   .repo-empty {
     padding: 1.25rem;
-    border: 1px solid var(--border-strong);
-    border-radius: 8px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
     background: var(--raised);
+    box-shadow: var(--shadow-card);
   }
   .repo-empty h2 {
     margin-top: 0;
@@ -65,9 +66,6 @@
   }
   .repo-readme {
     padding-top: 1.5rem;
-  }
-  .repo-home-main > .ruled-list .ruled-row:last-child {
-    border-bottom-color: var(--border-strong);
   }
   .repo-readme > h2 {
     margin: 0 0 0.75rem;

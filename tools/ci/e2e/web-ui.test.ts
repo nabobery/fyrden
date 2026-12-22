@@ -40,6 +40,18 @@ let page: Page;
 let origin = "";
 let token = "";
 
+const accountMenu = (on: Page = page) => on.locator("header.site details.account-menu");
+/** A colour scheme button, found by CSS: closed, the account menu keeps it out of the accessibility tree. */
+const schemeButton = (name: string, on: Page = page) =>
+  on.locator(`form[action="/appearance"] button[name="mode"][value="${name.toLowerCase()}"]`);
+
+async function openAccountMenu(on: Page = page): Promise<Locator> {
+  const menu = accountMenu(on);
+  if ((await menu.getAttribute("open")) === null) await menu.locator("summary").click();
+  await see(menu).toHaveAttribute("open", "");
+  return menu;
+}
+
 async function pickScheme(name: "System" | "Light" | "Dark"): Promise<void> {
   // Its own post's answer, not one of an earlier pick still on its way.
   const kept = page.waitForResponse(
@@ -47,7 +59,8 @@ async function pickScheme(name: "System" | "Light" | "Dark"): Promise<void> {
       new URL(res.url()).pathname === "/appearance" &&
       new URLSearchParams(res.request().postData() ?? "").get("mode") === name.toLowerCase(),
   );
-  await page.getByRole("button", { name, exact: true }).click();
+  await openAccountMenu();
+  await schemeButton(name).click();
   await kept;
 }
 
@@ -299,7 +312,7 @@ describe("the web UI", () => {
       see(page.locator("body")).toHaveCSS("background-color", colour);
     const theme = () => page.locator("html").getAttribute("data-theme");
     const pressed = (name: string) =>
-      see(page.getByRole("button", { name, exact: true })).toHaveAttribute("aria-pressed", "true");
+      see(schemeButton(name)).toHaveAttribute("aria-pressed", "true");
     const LIGHT = rgbOf(FJORD.light.page.bg);
     const DARK = rgbOf(FJORD.dark.page.bg);
     const path = "/ada/demo/commits";
@@ -359,11 +372,9 @@ describe("the web UI", () => {
     await see(page.locator("html")).toHaveAttribute("data-theme", "dark");
 
     await page.route("**/appearance", (route) => route.abort());
-    await page.getByRole("button", { name: "Light", exact: true }).click();
-    await see(page.getByRole("button", { name: "Dark", exact: true })).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
+    await openAccountMenu();
+    await schemeButton("Light").click();
+    await see(schemeButton("Dark")).toHaveAttribute("aria-pressed", "true");
     await see(page.locator("html")).toHaveAttribute("data-theme", "dark");
     await page.unroute("**/appearance");
     await pickScheme("System");
@@ -424,10 +435,7 @@ describe("the web UI", () => {
       await restored;
       page.off("request", noted);
       expect(posted).toEqual(["system", "light", "dark", "light"]);
-      await see(page.getByRole("button", { name: "Light", exact: true })).toHaveAttribute(
-        "aria-pressed",
-        "true",
-      );
+      await see(schemeButton("Light")).toHaveAttribute("aria-pressed", "true");
       expect(await page.evaluate('matchMedia("(prefers-color-scheme: dark)").matches')).toBe(true);
       const kept = (await page.context().cookies()).find((c) => c.name === "fyrden_theme");
       expect(kept?.value).toBe("light");
@@ -456,15 +464,13 @@ describe("the web UI", () => {
     });
     try {
       // A pick of Light whose post is held on its way; the page shows it at once.
-      await page.getByRole("button", { name: "Light", exact: true }).click();
+      await openAccountMenu();
+      await schemeButton("Light").click();
       await see(page.locator("html")).toHaveAttribute("data-theme", "light");
       const checked = accessibleInEveryTheme(page, "commits, with a pick still on its way");
       // The check's own first pick (System) is shown, its post queued behind Light's: let
       // Light's land now, which must not count as System's.
-      await see(page.getByRole("button", { name: "System", exact: true })).toHaveAttribute(
-        "aria-pressed",
-        "true",
-      );
+      await see(schemeButton("System")).toHaveAttribute("aria-pressed", "true");
       release();
       await checked;
     } finally {
@@ -477,10 +483,7 @@ describe("the web UI", () => {
 
   it("doesn't take a pick the server refused for one it kept", async () => {
     await visit(page, `${origin}/ada/demo/commits`);
-    await see(page.getByRole("button", { name: "System", exact: true })).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
+    await see(schemeButton("System")).toHaveAttribute("aria-pressed", "true");
     await page.route("**/appearance", (route) =>
       new URLSearchParams(route.request().postData() ?? "").get("mode") === "system"
         ? route.fulfill({ status: 503, body: "" })
@@ -505,9 +508,10 @@ describe("the web UI", () => {
     const before = page.viewportSize();
     for (const width of [320, 390]) {
       await page.setViewportSize({ width, height: 800 });
-      await page.goto(`${origin}/ada/demo`);
+      await visit(page, `${origin}/ada/demo`);
+      await openAccountMenu();
       for (const name of ["System", "Light", "Dark"]) {
-        await see(page.getByRole("button", { name, exact: true })).toBeInViewport({ ratio: 1 });
+        await see(schemeButton(name)).toBeInViewport({ ratio: 1 });
       }
       const widest = await page.locator("html").evaluate((html) => html.scrollWidth);
       expect(widest, `${width}px wide`).toBeLessThanOrEqual(width);
@@ -518,6 +522,7 @@ describe("the web UI", () => {
   it("reaches every site and repository destination from 320 to 480 px, nothing clipped, the current one marked", async () => {
     const before = page.viewportSize();
     const site = page.getByRole("navigation", { name: "Site" });
+    const account = page.getByRole("navigation", { name: "Account", exact: true });
     const tabs = page.getByRole("navigation", { name: "Repository" });
     const whole = async (nav: typeof site, count: number, where: string) => {
       await see(nav.getByRole("link")).toHaveCount(count);
@@ -531,7 +536,7 @@ describe("the web UI", () => {
     for (const width of [320, 390, 480]) {
       await page.setViewportSize({ width, height: 800 });
       await visit(page, `${origin}/ada/demo/pulls`);
-      await whole(site, 6, `site at ${width}px`);
+      await whole(site, 3, `site at ${width}px`);
       await whole(tabs, 8, `repository tabs at ${width}px`);
       await see(tabs.getByRole("link", { name: "Pull requests" })).toHaveAttribute(
         "aria-current",
@@ -540,15 +545,19 @@ describe("the web UI", () => {
       await see(
         page.getByRole("searchbox", { name: "Search issues, pull requests and repositories" }),
       ).toBeInViewport({ ratio: 1 });
+      await openAccountMenu();
+      await whole(account, 3, `account menu at ${width}px`);
       for (const name of ["System", "Light", "Dark"])
-        await see(page.getByRole("button", { name, exact: true })).toBeInViewport({ ratio: 1 });
+        await see(schemeButton(name)).toBeInViewport({ ratio: 1 });
       expect(
         await page.locator("html").evaluate((html) => html.scrollWidth),
-        `${width}px`,
+        `${width}px, the account menu open`,
       ).toBeLessThanOrEqual(width);
-      await site.getByRole("link", { name: "Organizations" }).click();
+      await account.getByRole("link", { name: "Organizations" }).click();
       await see(page).toHaveURL(`${origin}/settings/organizations`);
-      await see(site.getByRole("link", { name: "Organizations" })).toHaveAttribute(
+      await see(accountMenu()).not.toHaveAttribute("open");
+      await openAccountMenu();
+      await see(account.getByRole("link", { name: "Organizations" })).toHaveAttribute(
         "aria-current",
         "page",
       );
@@ -673,7 +682,7 @@ describe("the web UI", () => {
 
     const before = page.viewportSize();
     const longest = "a".repeat(39);
-    const handle = page.locator(".site-account .identity-handle");
+    const handle = page.locator("header.site .account-menu .identity-handle");
     const widen = () =>
       handle.evaluate((span, handle) => {
         span.textContent = handle;
@@ -685,6 +694,23 @@ describe("the web UI", () => {
             .fonts.ready,
       );
     const pageWidth = () => page.locator("html").evaluate((html) => html.scrollWidth);
+    const headerRows = () =>
+      page.locator("header.site .site-inner").evaluate((inner) => {
+        const boxes = [...(inner as unknown as { children: Iterable<unknown> }).children]
+          .map((child) =>
+            (
+              child as { getBoundingClientRect(): { top: number; bottom: number } }
+            ).getBoundingClientRect(),
+          )
+          .sort((a, b) => a.top - b.top);
+        let rows = 0;
+        let bottom = Number.NEGATIVE_INFINITY;
+        for (const box of boxes) {
+          if (box.top >= bottom - 1) rows++;
+          bottom = Math.max(bottom, box.bottom);
+        }
+        return rows;
+      });
     const visitAtTop = async (url: string) => {
       await visit(page, url);
       await page.evaluate(() =>
@@ -697,8 +723,15 @@ describe("the web UI", () => {
       await fontsReady();
       await see(handle).toHaveAttribute("title", "ada");
       await widen();
-      await see(page.getByRole("button", { name: "Sign out" })).toBeInViewport({ ratio: 1 });
+      expect(await headerRows(), `header rows at ${width}px`).toBeLessThanOrEqual(2);
       expect(await pageWidth(), `${width}px with the longest handle`).toBeLessThanOrEqual(width);
+      await openAccountMenu();
+      const signOut = page.getByRole("button", { name: "Sign out" });
+      await see(signOut).toBeInViewport({ ratio: 1 });
+      const signOutBox = await signOut.boundingBox();
+      expect(signOutBox?.height ?? 0, `Sign out's height at ${width}px`).toBeGreaterThanOrEqual(44);
+      expect(signOutBox?.height ?? 0, `Sign out's height at ${width}px`).toBeLessThanOrEqual(48);
+      expect(await pageWidth(), `${width}px, the account menu open`).toBeLessThanOrEqual(width);
       const grants = page.getByRole("list", { name: "Delegation grants" });
       await grants.getByText("1 repository", { exact: true }).click();
       const ids = grants.getByRole("list", { name: "Repository ids" });
@@ -724,8 +757,7 @@ describe("the web UI", () => {
         page.locator("header.site .brand"),
         ...links,
         page.locator("header.site .site-search"),
-        page.locator("header.site .theme-control"),
-        page.locator("header.site .site-account"),
+        page.locator("header.site .account-menu > summary"),
       ];
       const boxes = await Promise.all(controls.map((control) => control.boundingBox()));
       const search = boxes[links.length + 1];
@@ -742,10 +774,175 @@ describe("the web UI", () => {
           expect(apart, `header controls apart at ${width}px`).toBe(true);
         }
       }
+      expect(await headerRows(), `header rows at ${width}px`).toBe(1);
       expect(await pageWidth(), `${width}px wide`).toBeLessThanOrEqual(width);
+      await openAccountMenu();
       await see(page.getByRole("button", { name: "Sign out" })).toBeInViewport({ ratio: 1 });
+      expect(await pageWidth(), `${width}px, the account menu open`).toBeLessThanOrEqual(width);
     }
     if (before) await page.setViewportSize(before);
+  });
+
+  it("keeps Organizations, the colour scheme and Sign out in the account menu, which closes on Escape, a press outside and a link followed", async () => {
+    await visit(page, `${origin}/ada/demo`);
+    const menu = accountMenu();
+    const summary = menu.locator("summary");
+    const signOut = page.getByRole("button", { name: "Sign out" });
+    await see(summary).toHaveAccessibleName("Account: ada");
+    await see(menu).not.toHaveAttribute("open");
+    await see(signOut).toBeHidden();
+
+    await summary.click();
+    await see(menu).toHaveAttribute("open", "");
+    await see(signOut).toBeVisible();
+    await page.keyboard.press("Escape");
+    await see(menu).not.toHaveAttribute("open");
+    await see(summary).toBeFocused();
+
+    await summary.click();
+    await see(menu).toHaveAttribute("open", "");
+    await page.locator(".repo-visibility").click();
+    await see(menu).not.toHaveAttribute("open");
+
+    await pickScheme("Dark");
+    await see(menu, "a pick leaves the menu open").toHaveAttribute("open", "");
+    await pickScheme("System");
+    await accessibleInEveryTheme(page, "a repository, the account menu open");
+    await see(menu).toHaveAttribute("open", "");
+
+    const account = page.getByRole("navigation", { name: "Account", exact: true });
+    await see(account.getByRole("link")).toHaveText(["Tokens", "Organizations", "Notifications"]);
+    await account.getByRole("link", { name: "Organizations" }).click();
+    await see(page).toHaveURL(`${origin}/settings/organizations`);
+    await see(menu).not.toHaveAttribute("open");
+
+    const { page: tab, close } = await (stack as WebStack).signedIn(token);
+    try {
+      await visit(tab, `${origin}/settings/tokens`);
+      await openAccountMenu(tab);
+      await tab.getByRole("button", { name: "Sign out" }).click();
+      await see(tab).toHaveURL(`${origin}/`);
+      const banner = tab.getByRole("banner");
+      await see(banner.getByRole("link", { name: "Sign in" })).toBeVisible();
+      await see(accountMenu(tab)).toHaveCount(0);
+      for (const name of ["System", "Light", "Dark"]) {
+        const button = banner.getByRole("button", { name, exact: true });
+        await see(button).toBeVisible();
+        const box = await button.boundingBox();
+        expect(box?.height ?? 0, `${name} signed out`).toBeGreaterThanOrEqual(24);
+      }
+    } finally {
+      await close();
+    }
+  });
+
+  it("closes the account menu when focus leaves it, so the panel never covers the focused control", async () => {
+    const before = page.viewportSize();
+    await page.setViewportSize({ width: 320, height: 800 });
+    try {
+      await visit(page, `${origin}/ada/demo`);
+      const menu = accountMenu();
+      const focusedUncovered = () =>
+        page.evaluate<boolean>(
+          `(() => {
+            const at = document.activeElement;
+            const box = at.getBoundingClientRect();
+            const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+            return !!hit && at.contains(hit);
+          })()`,
+        );
+
+      await openAccountMenu();
+      await menu.locator("summary").focus();
+      await page.keyboard.press("Shift+Tab");
+      await see(page.locator("header.site .site-search input")).toBeFocused();
+      await see(menu).not.toHaveAttribute("open");
+      expect(await focusedUncovered(), "search").toBe(true);
+      await page.keyboard.press("Shift+Tab");
+      await see(
+        page.getByRole("navigation", { name: "Site" }).getByRole("link", { name: "Agents" }),
+      ).toBeFocused();
+      expect(await focusedUncovered(), "Agents").toBe(true);
+
+      await openAccountMenu();
+      await schemeButton("Dark").focus();
+      await see(menu, "focus on a scheme button keeps it open").toHaveAttribute("open", "");
+      const signOut = page.getByRole("button", { name: "Sign out" });
+      await signOut.focus();
+      await see(menu, "focus on Sign out keeps it open").toHaveAttribute("open", "");
+      await page.keyboard.press("Tab");
+      await see(menu).not.toHaveAttribute("open");
+      expect(
+        await page.evaluate<boolean>(
+          `!document.querySelector("header.site details.account-menu").contains(document.activeElement)`,
+        ),
+      ).toBe(true);
+      expect(await focusedUncovered(), "past Sign out").toBe(true);
+    } finally {
+      if (before) await page.setViewportSize(before);
+    }
+  });
+
+  it("keeps the site nav's current page apart from its other links in forced colours", async () => {
+    await page.emulateMedia({ forcedColors: "active" });
+    try {
+      await visit(page, `${origin}/settings/agents`);
+      const site = page.getByRole("navigation", { name: "Site" });
+      const current = site.getByRole("link", { name: "Agents" });
+      const other = site.getByRole("link", { name: "Inbox" });
+      await see(current).toHaveAttribute("aria-current", "page");
+      await see(other).not.toHaveAttribute("aria-current");
+      await see(current).toHaveCSS("border-bottom-style", "solid");
+      await see(current).toHaveCSS("border-bottom-width", "2px");
+      await see(other).toHaveCSS("border-bottom-style", "none");
+      const heights = await Promise.all(
+        [current, other].map(async (link) => (await link.boundingBox())?.height),
+      );
+      expect(heights[0]).toBe(heights[1]);
+      await other.hover();
+      await see(other).toHaveCSS("border-bottom-style", "solid");
+      expect((await other.boundingBox())?.height).toBe(heights[1]);
+      await page.mouse.move(0, 0);
+    } finally {
+      await page.emulateMedia({ forcedColors: "none" });
+    }
+  });
+
+  it("draws code in Geist Mono, on the server's lines and in the renderer's, with the page's own font", async () => {
+    const families = (on: Page, selector: string) =>
+      on
+        .locator(selector)
+        .first()
+        .evaluate((element) => {
+          const { getComputedStyle, document } = globalThis as unknown as {
+            getComputedStyle(element: unknown): { fontFamily: string };
+            document: { fonts: Iterable<{ family: string; status: string }> };
+          };
+          const loaded = [...document.fonts].some(
+            (face) =>
+              face.family.replace(/^"|"$/g, "") === "Geist Mono Variable" &&
+              face.status === "loaded",
+          );
+          return { fontFamily: getComputedStyle(element).fontFamily, loaded };
+        });
+    await stack?.withoutScript(async (plain) => {
+      await plain.goto(`${origin}/ada/demo/blob/main/notes.data/`);
+      await see(plain.locator(".file-lines code").first()).toBeVisible();
+      const server = await families(plain, ".file-lines code");
+      expect(server.fontFamily).toMatch(/^"Geist Mono Variable"/);
+    });
+    await visit(page, `${origin}/ada/demo/blob/main/notes.data/`);
+    await see(page.locator(".file-view")).toHaveAttribute("data-drawn", "file", {
+      timeout: FILE_VIEW_SETTLED_MS,
+    });
+    await page.evaluate(
+      () =>
+        (globalThis as unknown as { document: { fonts: { ready: Promise<unknown> } } }).document
+          .fonts.ready,
+    );
+    const drawn = await families(page, ".file-view diffs-container [data-line]");
+    expect(drawn.fontFamily).toMatch(/^"Geist Mono Variable"/);
+    expect(drawn.loaded, "Geist Mono is loaded, not a fallback").toBe(true);
   });
 
   it("wraps a long refused repository name on a phone", async () => {
@@ -959,7 +1156,7 @@ describe("the web UI", () => {
         );
         for (const path of ["/settings/agents", "/settings/tokens"]) {
           await visit(page, `${origin}${path}`);
-          await see(page.getByRole("main")).toHaveCSS("max-width", "1024px");
+          await see(page.getByRole("main")).toHaveCSS("max-width", "1216px");
           const account = await span('nav[aria-label="Account settings"]', "main");
           expect(account, `${path} at ${width}px`).toEqual(repository);
         }
@@ -1059,7 +1256,7 @@ describe("the web UI", () => {
     await see(row.locator(".identity")).toHaveAttribute("data-kind", "agent");
     await see(row.locator(".identity-mark")).toHaveAttribute("aria-hidden", "true");
     await see(row.locator(".status-badge")).toHaveText("Active");
-    const you = page.locator("header.site .site-account .identity");
+    const you = page.locator("header.site .account-menu > summary .identity");
     await see(you).toHaveAttribute("data-kind", "human");
     await see(you.locator(".identity-mark")).toHaveAttribute("aria-hidden", "true");
     await see(you.locator(".identity-handle")).toHaveText("ada");

@@ -1,8 +1,8 @@
 /**
  * Fjord, the web app's one palette: page colours, code colours and diff fills
- * for each colour scheme. `app.css` repeats the page and diff values, so a page
- * paints before any script runs; a test keeps the two equal, and another checks
- * every colour against every surface it can land on (4.5:1 or more, WCAG AA).
+ * for each colour scheme. `app.css` repeats the page and diff values, each token
+ * as `light-dark(light, dark)`, so a page paints before any script runs; a test
+ * keeps the two equal.
  */
 
 import type { Theme } from "@pierre/highlights";
@@ -19,7 +19,10 @@ export interface Scheme {
     readonly danger: string;
     readonly ok: string;
   };
-  /** Rules, quiet text and the fills behind states; `beacon` marks live work and is never text. */
+  /**
+   * Rules, quiet text and the fills behind states; `beacon` marks live work and is never text,
+   * and `shadow` is only mixed into shadows and scrims.
+   */
   readonly chrome: {
     readonly borderStrong: string;
     readonly faint: string;
@@ -32,6 +35,7 @@ export interface Scheme {
     readonly mergedWash: string;
     readonly pending: string;
     readonly pendingWash: string;
+    readonly shadow: string;
   };
   readonly diff: {
     readonly added: string;
@@ -79,6 +83,7 @@ export const FJORD: { readonly light: Scheme; readonly dark: Scheme } = {
       mergedWash: "#eee9f7",
       pending: "#8a5d00",
       pendingWash: "#faf0d7",
+      shadow: "#0f1b20",
     },
     diff: {
       added: "#e2eee5",
@@ -140,6 +145,7 @@ export const FJORD: { readonly light: Scheme; readonly dark: Scheme } = {
       mergedWash: "#261f3d",
       pending: "#e2b24a",
       pendingWash: "#33270c",
+      shadow: "#000000",
     },
     diff: {
       added: "#1a302a",
@@ -241,12 +247,15 @@ export function themeOf(name: string, appearance: Appearance, palette: Palette):
 }
 
 /**
- * The renderers' final diff fills, set inside their shadow root (its stylesheet
- * otherwise mixes each fill from a base colour). The values come from the page's
- * custom properties, which inherit into the shadow root, so they follow the scheme.
+ * The renderers' fonts and final diff fills, set inside their shadow root (its stylesheet
+ * otherwise mixes each fill from a base colour and falls back to system fonts). The values
+ * come from the page's custom properties, which inherit into the shadow root, so they follow
+ * the scheme and match the page's server-drawn lines.
  */
 export const FJORD_RENDERER_CSS = `
 :host {
+  --diffs-font-family: var(--font-mono);
+  --diffs-header-font-family: var(--font-sans);
   --diffs-bg-addition-emphasis-override: var(--diff-added-word);
   --diffs-bg-deletion-emphasis-override: var(--diff-removed-word);
   --diffs-fg-number-override: var(--muted);

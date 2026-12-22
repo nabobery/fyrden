@@ -1,9 +1,10 @@
 @layer components {
   .action-panel {
     margin: 1.5rem 0;
-    border: 1px solid var(--border-strong);
-    border-radius: 8px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
     background: var(--raised);
+    box-shadow: var(--shadow-card);
   }
   .action-panel-title {
     margin: 0;

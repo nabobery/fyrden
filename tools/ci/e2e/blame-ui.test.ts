@@ -25,7 +25,7 @@ const OVER_FILE_LIMIT = 1024 * 1024 + 4096;
 /** Lines alternating between two commits: one display group each. */
 const UNDER_CUTOFF_LINES = 3_000;
 const OVER_CUTOFF_LINES = 5_002;
-const TALL_SUMMARY = `Start tall ${"with a summary long enough to wrap ".repeat(60).trim()}`;
+const TALL_SUMMARY = `Start tall ${"with a summary long enough to wrap ".repeat(90).trim()}`;
 
 const blame = (ref: string, path: string, query = "") =>
   `${stack.origin}${REPO}/blame/${ref}/${path}${query}`;

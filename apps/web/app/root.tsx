@@ -17,7 +17,7 @@ import type { Route } from "./+types/root";
 import "@fontsource-variable/schibsted-grotesk/wght.css";
 import "@fontsource-variable/geist-mono/wght.css";
 import "./app.css";
-import { Identity } from "./components/identity.js";
+import { AccountMenu } from "./components/account-menu.js";
 import { Message } from "./components/message.js";
 import { type SessionUser, signedInUser } from "./lib/api.server.js";
 import { api } from "./lib/cloudflare.server.js";
@@ -58,9 +58,14 @@ export function shouldRevalidate({
   return defaultShouldRevalidate;
 }
 
+/** The API's version stays in the page, unseen, for the deployment smoke check (`tools/ci/src/smoke.ts`). */
 function SiteFooter() {
   const data = useRouteLoaderData("root") as { apiRpcVersion: number | null } | undefined;
-  return <footer className="site">Fyrden · API RPC version {data?.apiRpcVersion ?? "?"}</footer>;
+  return (
+    <footer className="site">
+      Fyrden<span hidden>API RPC version {data?.apiRpcVersion ?? "?"}</span>
+    </footer>
+  );
 }
 
 /** Asks the server to keep `mode`. A redirect means kept: following it would read a page nobody shows. */
@@ -138,49 +143,44 @@ function SiteHeader() {
   const user = data?.user ?? null;
   return (
     <header className="site">
-      <Link className="brand" to="/">
-        <BrandMark />
-        Fyrden
-      </Link>
-      <nav aria-label="Site">
-        {user && (
+      <div className="site-inner">
+        <Link className="brand" to="/">
+          <BrandMark />
+          Fyrden
+        </Link>
+        {user ? (
           <>
-            <NavLink to="/" end>
-              Repositories
-            </NavLink>
-            <NavLink to="/notifications">Inbox</NavLink>
-            <NavLink to="/settings/agents">Agents</NavLink>
-            <NavLink className="secondary" to="/settings/tokens">
-              Tokens
-            </NavLink>
-            <NavLink className="secondary" to="/settings/organizations">
-              Organizations
-            </NavLink>
-            <NavLink className="secondary" to="/settings/notifications">
-              Notifications
-            </NavLink>
+            <nav aria-label="Site" className="site-nav">
+              <NavLink to="/" end>
+                Repositories
+              </NavLink>
+              <NavLink to="/notifications">Inbox</NavLink>
+              <NavLink to="/settings/agents">Agents</NavLink>
+            </nav>
+            <Form method="get" action="/search" role="search" className="site-search">
+              <label htmlFor="site-search" className="visually-hidden">
+                Search issues, pull requests and repositories
+              </label>
+              <input
+                id="site-search"
+                name="q"
+                type="search"
+                placeholder="Search (repo:owner/name …)"
+              />
+            </Form>
+            <AccountMenu handle={user.handle}>
+              <ThemeControl />
+            </AccountMenu>
+          </>
+        ) : (
+          <>
+            <ThemeControl />
+            <a className="site-sign-in" href="/auth/sign-in?return_to=%2F">
+              Sign in
+            </a>
           </>
         )}
-      </nav>
-      {user && (
-        <Form method="get" action="/search" role="search" className="site-search">
-          <label htmlFor="site-search" className="visually-hidden">
-            Search issues, pull requests and repositories
-          </label>
-          <input id="site-search" name="q" type="search" placeholder="Search (repo:owner/name …)" />
-        </Form>
-      )}
-      <ThemeControl />
-      {user ? (
-        <form method="post" action="/sign-out" className="site-account">
-          <Identity kind="human" handle={user.handle} />
-          <button type="submit">Sign out</button>
-        </form>
-      ) : (
-        <span className="site-account">
-          <a href="/auth/sign-in?return_to=%2F">Sign in</a>
-        </span>
-      )}
+      </div>
     </header>
   );
 }

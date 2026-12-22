@@ -1,150 +1,86 @@
 @layer tokens, base, legacy, components, routes;
+@import "./styles/base.css" layer(base);
 @import "./styles/legacy.css" layer(legacy);
 @import "./styles/components.css" layer(components);
 
-:root {
-  --bg: #fcfdfd;
-  --fg: #0f1b20;
-  --muted: #4f626a;
-  --border: #d6dee1;
-  --accent: #00616b;
-  --accent-fg: #fcfdfd;
-  --panel: #f2f5f6;
-  --danger: #b3261e;
-  --ok: #1b6f38;
-  --diff-added: #e2eee5;
-  --diff-removed: #f4e5e4;
-  --diff-added-word: #d6e7dc;
-  --diff-removed-word: #ecd9d7;
-  --diff-selected: #dce9eb;
-  --border-strong: #7a8c93;
-  --faint: #5e7077;
-  --raised: #ffffff;
-  --accent-wash: #e2f0f1;
-  --beacon: #f2a900;
-  --ok-wash: #e4f2e8;
-  --danger-wash: #f9e7e5;
-  --merged: #6b4fa8;
-  --merged-wash: #eee9f7;
-  --pending: #8a5d00;
-  --pending-wash: #faf0d7;
-  --ansi-0: #1f2a2e;
-  --ansi-1: #a1222b;
-  --ansi-2: #1d6b33;
-  --ansi-3: #715500;
-  --ansi-4: #0b4fb8;
-  --ansi-5: #8a2f8f;
-  --ansi-6: #00626b;
-  --ansi-7: #4b5b61;
-  --ansi-8: #52676f;
-  --ansi-9: #a3121c;
-  --ansi-10: #17602b;
-  --ansi-11: #664c00;
-  --ansi-12: #1a52bf;
-  --ansi-13: #8f2794;
-  --ansi-14: #005861;
-  --ansi-15: #36454b;
-  --font-sans: "Schibsted Grotesk Variable", ui-sans-serif, system-ui, sans-serif;
-  --font-mono: "Geist Mono Variable", ui-monospace, SFMono-Regular, Menlo, monospace;
-  --control: 2rem;
-  --gutter: 1.5rem;
-  color-scheme: light dark;
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --bg: #0e171b;
-    --fg: #e6edef;
-    --muted: #a0b0b7;
-    --border: #22323a;
-    --accent: #7bc9cf;
-    --accent-fg: #0e171b;
-    --panel: #0a1114;
-    --danger: #f0857c;
-    --ok: #5fcb85;
-    --diff-added: #1a302a;
-    --diff-removed: #342529;
-    --diff-added-word: #224034;
-    --diff-removed-word: #483037;
-    --diff-selected: #1f3a42;
-    --border-strong: #647a83;
-    --faint: #84969d;
-    --raised: #16232a;
-    --accent-wash: #12333a;
-    --beacon: #f2a900;
-    --ok-wash: #12301f;
-    --danger-wash: #3a1917;
-    --merged: #b49ceb;
-    --merged-wash: #261f3d;
-    --pending: #e2b24a;
-    --pending-wash: #33270c;
-    --ansi-0: #a0b0b7;
-    --ansi-1: #ff8f8a;
-    --ansi-2: #7fd492;
-    --ansi-3: #e6c75a;
-    --ansi-4: #8cb4ff;
-    --ansi-5: #e59cf0;
-    --ansi-6: #6fd6dc;
-    --ansi-7: #dce6e8;
-    --ansi-8: #a0b0b7;
-    --ansi-9: #ffa5a0;
-    --ansi-10: #99e2a8;
-    --ansi-11: #f0d878;
-    --ansi-12: #a8c6ff;
-    --ansi-13: #f0b0f8;
-    --ansi-14: #8fe3e8;
-    --ansi-15: #ffffff;
-  }
-}
-:root[data-theme="light"] {
-  color-scheme: light;
-}
-:root[data-theme="dark"] {
-  color-scheme: dark;
-  --bg: #0e171b;
-  --fg: #e6edef;
-  --muted: #a0b0b7;
-  --border: #22323a;
-  --accent: #7bc9cf;
-  --accent-fg: #0e171b;
-  --panel: #0a1114;
-  --danger: #f0857c;
-  --ok: #5fcb85;
-  --diff-added: #1a302a;
-  --diff-removed: #342529;
-  --diff-added-word: #224034;
-  --diff-removed-word: #483037;
-  --diff-selected: #1f3a42;
-  --border-strong: #647a83;
-  --faint: #84969d;
-  --raised: #16232a;
-  --accent-wash: #12333a;
-  --beacon: #f2a900;
-  --ok-wash: #12301f;
-  --danger-wash: #3a1917;
-  --merged: #b49ceb;
-  --merged-wash: #261f3d;
-  --pending: #e2b24a;
-  --pending-wash: #33270c;
-  --ansi-0: #a0b0b7;
-  --ansi-1: #ff8f8a;
-  --ansi-2: #7fd492;
-  --ansi-3: #e6c75a;
-  --ansi-4: #8cb4ff;
-  --ansi-5: #e59cf0;
-  --ansi-6: #6fd6dc;
-  --ansi-7: #dce6e8;
-  --ansi-8: #a0b0b7;
-  --ansi-9: #ffa5a0;
-  --ansi-10: #99e2a8;
-  --ansi-11: #f0d878;
-  --ansi-12: #a8c6ff;
-  --ansi-13: #f0b0f8;
-  --ansi-14: #8fe3e8;
-  --ansi-15: #ffffff;
-}
-@media (max-width: 47.99rem) {
+@layer tokens {
   :root {
-    --control: 2.75rem;
-    --gutter: 1rem;
+    --bg: light-dark(#fcfdfd, #0e171b);
+    --fg: light-dark(#0f1b20, #e6edef);
+    --muted: light-dark(#4f626a, #a0b0b7);
+    --border: light-dark(#d6dee1, #22323a);
+    --accent: light-dark(#00616b, #7bc9cf);
+    --accent-fg: light-dark(#fcfdfd, #0e171b);
+    --panel: light-dark(#f2f5f6, #0a1114);
+    --danger: light-dark(#b3261e, #f0857c);
+    --ok: light-dark(#1b6f38, #5fcb85);
+    --diff-added: light-dark(#e2eee5, #1a302a);
+    --diff-removed: light-dark(#f4e5e4, #342529);
+    --diff-added-word: light-dark(#d6e7dc, #224034);
+    --diff-removed-word: light-dark(#ecd9d7, #483037);
+    --diff-selected: light-dark(#dce9eb, #1f3a42);
+    --border-strong: light-dark(#7a8c93, #647a83);
+    --faint: light-dark(#5e7077, #84969d);
+    --raised: light-dark(#ffffff, #16232a);
+    --accent-wash: light-dark(#e2f0f1, #12333a);
+    --beacon: light-dark(#f2a900, #f2a900);
+    --ok-wash: light-dark(#e4f2e8, #12301f);
+    --danger-wash: light-dark(#f9e7e5, #3a1917);
+    --merged: light-dark(#6b4fa8, #b49ceb);
+    --merged-wash: light-dark(#eee9f7, #261f3d);
+    --pending: light-dark(#8a5d00, #e2b24a);
+    --pending-wash: light-dark(#faf0d7, #33270c);
+    --shadow: light-dark(#0f1b20, #000000);
+    --ansi-0: light-dark(#1f2a2e, #a0b0b7);
+    --ansi-1: light-dark(#a1222b, #ff8f8a);
+    --ansi-2: light-dark(#1d6b33, #7fd492);
+    --ansi-3: light-dark(#715500, #e6c75a);
+    --ansi-4: light-dark(#0b4fb8, #8cb4ff);
+    --ansi-5: light-dark(#8a2f8f, #e59cf0);
+    --ansi-6: light-dark(#00626b, #6fd6dc);
+    --ansi-7: light-dark(#4b5b61, #dce6e8);
+    --ansi-8: light-dark(#52676f, #a0b0b7);
+    --ansi-9: light-dark(#a3121c, #ffa5a0);
+    --ansi-10: light-dark(#17602b, #99e2a8);
+    --ansi-11: light-dark(#664c00, #f0d878);
+    --ansi-12: light-dark(#1a52bf, #a8c6ff);
+    --ansi-13: light-dark(#8f2794, #f0b0f8);
+    --ansi-14: light-dark(#005861, #8fe3e8);
+    --ansi-15: light-dark(#36454b, #ffffff);
+    --font-sans: "Schibsted Grotesk Variable", ui-sans-serif, system-ui, sans-serif;
+    --font-mono: "Geist Mono Variable", ui-monospace, SFMono-Regular, Menlo, monospace;
+    --control: 2rem;
+    --gutter: 1.5rem;
+    --space-1: 0.25rem;
+    --space-2: 0.5rem;
+    --space-3: 0.75rem;
+    --space-4: 1rem;
+    --space-5: 1.25rem;
+    --space-6: 1.5rem;
+    --space-7: 2rem;
+    --space-8: 2.5rem;
+    --radius-sm: 4px;
+    --radius-md: 6px;
+    --radius-lg: 8px;
+    --shadow-card: 0 1px 2px color-mix(in srgb, var(--shadow) 6%, transparent);
+    --shadow-popover:
+      0 8px 24px color-mix(in srgb, var(--shadow) 16%, transparent),
+      0 1px 3px color-mix(in srgb, var(--shadow) 10%, transparent);
+    --container: 76rem;
+    --container-wide: 92rem;
+    --transition-fast: 120ms ease;
+    color-scheme: light dark;
+  }
+  :root[data-theme="light"] {
+    color-scheme: light;
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+  }
+  @media (max-width: 47.99rem) {
+    :root {
+      --control: 2.75rem;
+      --gutter: 1rem;
+    }
   }
 }

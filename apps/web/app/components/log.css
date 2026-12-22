@@ -4,7 +4,7 @@
     position: relative;
     overflow: auto;
     background: var(--panel);
-    border: 1px solid var(--border-strong);
+    border: 1px solid var(--border);
     border-radius: 6px;
   }
   .log-scroller {

@@ -1,7 +1,7 @@
 // The Fjord palette: every colour readable on every surface it can land on, the page's
 // CSS tokens equal to the palette, and both highlighters' themes drawn from one table.
 
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { DARK, FJORD, FJORD_THEME_NAMES, LIGHT, type Scheme } from "../app/lib/fjord.js";
 import { textMateTheme, zedTheme } from "../app/lib/fjord-themes.js";
@@ -27,13 +27,65 @@ const SCHEMES: readonly (readonly [string, Scheme])[] = [
   ["dark", FJORD.dark],
 ];
 
-function tokensIn(css: string, opening: string): Record<string, string> {
+const HEX = "#[0-9a-f]{6}";
+const PAIR = new RegExp(`^light-dark\\((${HEX}), (${HEX})\\)$`);
+
+function rootTokens(css: string): Map<string, string> {
+  const opening = "@layer tokens {\n  :root {";
   const start = css.indexOf(opening);
   expect(start, opening).toBeGreaterThanOrEqual(0);
-  const body = css.slice(start + opening.length, css.indexOf("}", start));
-  return Object.fromEntries(
-    [...body.matchAll(/(--[\w-]+):\s*(#[0-9a-f]{6});/g)].map((m) => [m[1], m[2]]),
+  const body = css.slice(start + opening.length, css.indexOf("\n  }", start));
+  return new Map(
+    [...body.matchAll(/(--[\w-]+):\s*([^;]+);/g)].map((m) => [m[1] ?? "", (m[2] ?? "").trim()]),
   );
+}
+
+function schemesIn(css: string): { light: Record<string, string>; dark: Record<string, string> } {
+  const light: Record<string, string> = {};
+  const dark: Record<string, string> = {};
+  for (const [token, value] of rootTokens(css)) {
+    if (!value.includes("#")) continue;
+    const pair = PAIR.exec(value);
+    expect(pair, `${token}: ${value}`).not.toBeNull();
+    light[token] = pair?.[1] ?? "";
+    dark[token] = pair?.[2] ?? "";
+  }
+  return { light, dark };
+}
+
+const APP = new URL("../app/", import.meta.url);
+
+function otherStylesheets(): string[] {
+  return readdirSync(APP, { recursive: true, encoding: "utf8" })
+    .filter((path) => path.endsWith(".css") && path !== "app.css")
+    .map((path) => readFileSync(new URL(path, APP), "utf8"));
+}
+
+function themeFaults(css: string, others: readonly string[], palette: readonly string[]): string[] {
+  const faults: string[] = [];
+  for (const theme of ["light", "dark"]) {
+    const selector = `:root[data-theme="${theme}"]`;
+    const count = css.split(selector).length - 1;
+    if (count !== 1) faults.push(`${selector} appears ${count} times`);
+    const at = css.indexOf(selector);
+    const open = at < 0 ? -1 : css.indexOf("{", at + selector.length);
+    const close = open < 0 ? -1 : css.indexOf("}", open);
+    const body =
+      close >= 0 && css.slice(at + selector.length, open).trim() === ""
+        ? css.slice(open + 1, close).trim()
+        : undefined;
+    if (body !== `color-scheme: ${theme};`) faults.push(`${selector} holds ${body}`);
+  }
+  const opening = "@layer tokens {\n  :root {";
+  const start = css.indexOf(opening);
+  const end = css.indexOf("\n  }", start);
+  const outside = [css.slice(0, start) + css.slice(end), ...others];
+  for (const token of palette) {
+    const declared = new RegExp(`(?<![\\w-])${token}\\s*:`);
+    if (outside.some((text) => declared.test(text)))
+      faults.push(`${token} declared outside the tokens :root`);
+  }
+  return faults;
 }
 
 describe("Fjord", () => {
@@ -67,6 +119,8 @@ describe("Fjord", () => {
       const { bg, panel, fg, accent, danger, ok } = scheme.page;
       const chrome = scheme.chrome;
       for (const surface of [bg, panel, chrome.raised]) {
+        for (const text of [scheme.page.muted, accent, danger, ok])
+          expect(contrast(text, surface), `${text} on ${surface}`).toBeGreaterThanOrEqual(4.5);
         expect(contrast(chrome.faint, surface), surface).toBeGreaterThanOrEqual(4.5);
         expect(contrast(fg, surface), surface).toBeGreaterThanOrEqual(4.5);
         expect(contrast(chrome.borderStrong, surface), surface).toBeGreaterThanOrEqual(3);
@@ -102,7 +156,7 @@ describe("Fjord", () => {
     });
   });
 
-  it("app.css declares exactly the palette's tokens for each scheme", () => {
+  it("app.css declares exactly the palette's tokens, once, as light-dark pairs", () => {
     const css = readFileSync(new URL("../app/app.css", import.meta.url), "utf8");
     const expected = (scheme: Scheme) => ({
       "--bg": scheme.page.bg,
@@ -125,6 +179,7 @@ describe("Fjord", () => {
       "--merged-wash": scheme.chrome.mergedWash,
       "--pending": scheme.chrome.pending,
       "--pending-wash": scheme.chrome.pendingWash,
+      "--shadow": scheme.chrome.shadow,
       "--diff-added": scheme.diff.added,
       "--diff-removed": scheme.diff.removed,
       "--diff-added-word": scheme.diff.addedWord,
@@ -132,9 +187,39 @@ describe("Fjord", () => {
       "--diff-selected": scheme.diff.selected,
       ...Object.fromEntries(scheme.ansi.map((c, k) => [`--ansi-${k}`, c])),
     });
-    expect(tokensIn(css, ":root {")).toEqual(expected(FJORD.light));
-    expect(tokensIn(css, ':root:not([data-theme="light"]) {')).toEqual(expected(FJORD.dark));
-    expect(tokensIn(css, ':root[data-theme="dark"] {')).toEqual(expected(FJORD.dark));
+    const { light, dark } = schemesIn(css);
+    expect(light).toEqual(expected(FJORD.light));
+    expect(dark).toEqual(expected(FJORD.dark));
+    const pairs = [...css.matchAll(/light-dark\(/g)].length;
+    expect(pairs, "every hex sits in a :root token").toBe(Object.keys(light).length);
+    expect(css.match(/#[0-9a-f]{3,8}\b/gi)).toHaveLength(2 * pairs);
+    expect(css).not.toContain("prefers-color-scheme");
+    expect(rootTokens(css).size).toBeGreaterThan(Object.keys(light).length);
+    const opening = "@layer tokens {\n  :root {";
+    const root = css.slice(css.indexOf(opening), css.indexOf("\n  }", css.indexOf(opening)));
+    expect(root).toContain("color-scheme: light dark;");
+    expect(css.match(/\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(/gi)).toBeNull();
+    expect(themeFaults(css, otherStylesheets(), Object.keys(light))).toEqual([]);
+  });
+
+  it("refuses a theme block that sets more than its scheme and a palette token set anywhere else", () => {
+    const css = readFileSync(new URL("app.css", APP), "utf8");
+    const palette = Object.keys(schemesIn(css).light);
+    const dark = ':root[data-theme="dark"] {\n    color-scheme: dark;\n  }';
+    expect(css).toContain(dark);
+    const mutations = {
+      "a second dark block": `${css}\n:root[data-theme="dark"] { color-scheme: light; }`,
+      "a dark block that swaps a token": css.replace(
+        dark,
+        ':root[data-theme="dark"] {\n    color-scheme: dark;\n    --fg: var(--bg);\n  }',
+      ),
+      "a token set in a later layer": `${css}\n@layer routes { :root { --bg: var(--fg); } }`,
+    };
+    for (const [name, mutated] of Object.entries(mutations))
+      expect(themeFaults(mutated, [], palette), name).not.toEqual([]);
+    expect(themeFaults(css, [".repo { --accent: var(--danger); }"], palette)).toEqual([
+      "--accent declared outside the tokens :root",
+    ]);
   });
 
   it("gives Highlights and Shiki the same colours for the same kinds of code", () => {

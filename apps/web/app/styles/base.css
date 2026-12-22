@@ -1,0 +1,232 @@
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font: 400 0.875rem / 1.5 var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+a {
+  color: var(--accent);
+}
+main {
+  max-width: var(--container);
+  margin: 0 auto;
+  padding: 1.25rem var(--gutter) 3rem;
+}
+h1 {
+  font-size: clamp(1.375rem, 1rem + 1.2vw, 1.75rem);
+  line-height: 1.2;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  margin: 0.5rem 0 1rem;
+  text-wrap: balance;
+}
+h2 {
+  font-size: 1.125rem;
+  font-weight: 600;
+  margin: 1.75rem 0 0.5rem;
+}
+table {
+  width: 100%;
+  border-collapse: collapse;
+}
+th,
+td {
+  text-align: left;
+  padding: 0.625rem 0.5rem;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+}
+thead th {
+  padding-block: 0.5rem;
+  border-bottom-color: var(--fg);
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+pre,
+code {
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+pre {
+  background: var(--panel);
+  border: 0;
+  border-radius: 6px;
+  padding: 0.75rem;
+  overflow-x: auto;
+}
+.panel {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--raised);
+  box-shadow: var(--shadow-card);
+  padding: 1rem;
+  margin: 1rem 0;
+}
+.pager {
+  display: flex;
+  gap: 1rem;
+  margin: 0.75rem 0;
+}
+.muted {
+  color: var(--muted);
+}
+.row {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  flex-wrap: wrap;
+}
+label {
+  display: block;
+  font-weight: 600;
+  margin: 0.5rem 0 0.25rem;
+}
+input,
+select,
+textarea {
+  font: inherit;
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  padding: 0.3125rem 0.625rem;
+  min-height: var(--control);
+  max-width: 100%;
+}
+input[type="checkbox"],
+input[type="radio"] {
+  min-height: 0;
+  accent-color: var(--accent);
+}
+textarea {
+  width: 100%;
+  min-height: 20rem;
+  font-family: var(--font-mono);
+}
+button,
+.button {
+  font: inherit;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  padding: 0.3125rem 0.75rem;
+  background: var(--bg);
+  color: var(--fg);
+  cursor: pointer;
+  text-decoration: none;
+  display: inline-block;
+}
+button:hover,
+.button:hover {
+  background: var(--panel);
+  border-color: var(--fg);
+}
+button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-fg);
+  font-weight: 600;
+}
+button.primary:hover:not(:disabled) {
+  background: var(--accent);
+  border-color: var(--fg);
+}
+button.danger {
+  color: var(--danger);
+}
+button:disabled {
+  cursor: not-allowed;
+  border-color: var(--border);
+  color: var(--muted);
+  background: var(--panel);
+}
+.badge {
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  padding: 0.0625rem 0.5rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+.pre-wrap {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.inline-form {
+  display: inline;
+}
+.markdown thead th {
+  font-size: inherit;
+  letter-spacing: normal;
+  text-transform: none;
+}
+.error {
+  color: var(--danger);
+  overflow-wrap: break-word;
+}
+/* Not `anywhere`: that also lets a table's columns shrink until its words break. */
+.markdown {
+  overflow-wrap: break-word;
+}
+.markdown img {
+  max-width: 100%;
+}
+.markdown table {
+  width: auto;
+}
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+label.inline {
+  display: inline;
+}
+textarea.short {
+  min-height: 8rem;
+}
+nav [aria-current="page"] {
+  font-weight: 600;
+  text-decoration: none;
+  color: var(--fg);
+}
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+main.wide {
+  max-width: var(--container-wide);
+}
+fieldset {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  margin: 0.5rem 0;
+}
+fieldset p {
+  margin: 0.25rem 0;
+}
+.notice {
+  border-left: 3px solid var(--border);
+  padding-left: 0.5rem;
+}
+.page-numbers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+dialog.panel {
+  margin: auto;
+  max-width: min(32rem, calc(100vw - 2rem));
+}

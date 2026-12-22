@@ -821,6 +821,7 @@ describe("Fjord on the file view", () => {
       for (const element of elements) (element as unknown as Kept).kept = true;
       (globalThis as unknown as Kept).kept = true;
     });
+    await page.locator("header.site .account-menu > summary").click();
     await page.getByRole("button", { name: "Dark", exact: true }).click();
     await see(page.locator("html")).toHaveAttribute("data-theme", "dark");
     await coloured(view, FJORD.dark);

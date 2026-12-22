@@ -2,9 +2,10 @@
   .search-form {
     margin: 0 0 1.25rem;
     padding: 1rem;
-    border: 1px solid var(--border-strong);
-    border-radius: 8px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
     background: var(--raised);
+    box-shadow: var(--shadow-card);
   }
   .search-form > label {
     margin-top: 0;

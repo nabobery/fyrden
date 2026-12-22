@@ -7,7 +7,7 @@
     margin-top: 1.5rem;
   }
   .settings-account {
-    max-width: 64rem;
+    max-width: var(--container);
     margin: 0 auto;
     padding: 1.75rem var(--gutter) 3rem;
   }
@@ -282,14 +282,6 @@
     }
     .settings-nav a {
       min-height: var(--control);
-      padding: 0 0.875rem;
-      border: 1px solid var(--border-strong);
-      border-radius: 6px;
-    }
-    .settings-nav a[aria-current="page"] {
-      border-color: var(--accent);
-      background: var(--accent);
-      color: var(--accent-fg);
     }
     .settings-facts {
       grid-template-columns: minmax(0, 1fr);
