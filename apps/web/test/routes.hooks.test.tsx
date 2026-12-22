@@ -72,6 +72,19 @@ describe("the webhooks list", () => {
     expect(html).not.toContain("Add webhook");
   });
 
+  it("answers a writer's 404 on the page too, since the repository itself was read", async () => {
+    const { context } = api({ "GET /api/repos/ada/demo": () => json(repo) });
+    const data = await loader({
+      request: new Request(`${ORIGIN}${LIST}`),
+      context,
+      params,
+    } as never);
+    expect(data).toMatchObject({ hooks: null, refusal: undefined });
+    expect(renderPage(Hooks, LIST, data)).toContain(
+      "You cannot see this repository&#x27;s webhooks.",
+    );
+  });
+
   it("shows each hook's URL, state, events, last answer and secrets", () => {
     const html = renderPage(Hooks, LIST, {
       repo,

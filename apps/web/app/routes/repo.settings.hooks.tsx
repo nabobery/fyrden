@@ -39,8 +39,14 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
     "GET",
     hooksPath(params.owner, params.repo),
   );
-  if (listed.status === 403)
-    return { repo, hooks: null, refusal: (listed.body as unknown as Problem | null)?.detail };
+  // The repository was read: a 404 here, as a 403, is the caller's want of the hook permissions.
+  if (listed.status === 403 || listed.status === 404)
+    return {
+      repo,
+      hooks: null,
+      refusal:
+        listed.status === 403 ? (listed.body as unknown as Problem | null)?.detail : undefined,
+    };
   return { repo, hooks: bodyOf(listed, request), refusal: undefined };
 }
 
