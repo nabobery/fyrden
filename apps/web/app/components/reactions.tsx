@@ -2,6 +2,7 @@ import type { getIssue, Output } from "@fyrden/api-contract";
 import type { ReactionContent } from "@fyrden/domain";
 import { type ReactNode, useEffect, useRef } from "react";
 import { Form } from "react-router";
+import { useMenuDetails } from "../lib/use-menu-details.js";
 import "./reactions.css";
 
 /** GitHub's eight contents, in its order, as the page shows each. */
@@ -39,6 +40,7 @@ export function Reactions({
   hidden?: ReactNode;
 }) {
   const list = useRef<HTMLUListElement>(null);
+  const picker = useMenuDetails();
   // The content last sent from here: its toggle moves (into the counted ones, or back into the
   // picker) when the page is read again, and focus goes with it rather than to the page.
   const sent = useRef<ReactionContent | undefined>(undefined);
@@ -111,8 +113,11 @@ export function Reactions({
       )}
       {canReact && others.length > 0 && (
         <li>
-          <details className="reaction-picker">
-            <summary>Add a reaction</summary>
+          <details className="reaction-picker" ref={picker}>
+            <summary title="Add a reaction">
+              <span aria-hidden="true">☺+</span>
+              <span className="visually-hidden">Add a reaction</span>
+            </summary>
             <ul className="reactions row" aria-label="More reactions">
               {others.map(toggle)}
             </ul>
