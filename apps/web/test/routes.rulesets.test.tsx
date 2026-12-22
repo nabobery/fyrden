@@ -1,0 +1,329 @@
+// A repository's rulesets: listed for anyone who reads it, made, replaced
+// and deleted by its administrators; who a ruleset holds for, who bypasses it
+// and whether agents' reviews count are three separate choices.
+
+import { describe, expect, it } from "vitest";
+import { NEW_RULESET } from "../app/lib/rulesets.js";
+import Rulesets from "../app/routes/repo.settings.rules.js";
+import RulesetPage, { action, loader } from "../app/routes/repo.settings.ruleset.js";
+import { formPost, json, ORIGIN } from "./helpers/context.js";
+import { api, repo as baseRepo, pathOf } from "./helpers/pulls.js";
+import { renderPage } from "./helpers/render.js";
+
+const ADMIN = { admin: true, maintain: true, push: true, triage: true, pull: true };
+const WRITER = { admin: false, maintain: false, push: true, triage: true, pull: true };
+const params = { owner: "ada", repo: "demo" };
+const repoOf = (permissions: typeof ADMIN) => ({ ...baseRepo, owner_type: "User", permissions });
+const NEW = "/ada/demo/settings/rules/new";
+const EDIT = "/ada/demo/settings/rules/4";
+
+const stored = {
+  id: 4,
+  name: "main",
+  target: "branch" as const,
+  enforcement: "active" as const,
+  conditions: { ref_name: { include: ["~DEFAULT_BRANCH"], exclude: [] } },
+  rules: [
+    { type: "deletion" as const },
+    {
+      type: "pull_request" as const,
+      parameters: {
+        required_approving_review_count: 1,
+        dismiss_stale_reviews_on_push: true,
+        require_last_push_approval: false,
+        required_review_thread_resolution: false,
+        require_code_owner_review: false,
+        allowed_merge_methods: ["squash" as const],
+        allow_agent_approvals: false,
+      },
+    },
+  ],
+  bypass_actors: [
+    {
+      actor_type: "RepositoryRole" as const,
+      actor_id: "admin" as const,
+      bypass_mode: "always" as const,
+    },
+  ],
+  actor_types: ["agent" as const],
+  created_at: 1,
+  updated_at: 2,
+};
+
+function post(path: string, entries: [string, string][]): Request {
+  const request = formPost(path, {});
+  return new Request(request.url, {
+    method: "POST",
+    headers: request.headers,
+    body: new URLSearchParams(entries),
+  });
+}
+
+const FULL: [string, string][] = [
+  ["intent", "save"],
+  ["name", " release "],
+  ["target", "branch"],
+  ["enforcement", "evaluate"],
+  ["include", "refs/heads/release/*\r\n\r\n~DEFAULT_BRANCH\n"],
+  ["exclude", "refs/heads/release/old"],
+  ["applies_to", "some"],
+  ["actor_types", "agent"],
+  ["actor_types", "user"],
+  ["bypass", "maintain"],
+  ["rule", "non_fast_forward"],
+  ["rule", "pull_request"],
+  ["rule", "required_status_checks"],
+  ["pr_required_approving_review_count", "2"],
+  ["pr_require_code_owner_review", "on"],
+  ["pr_allowed_merge_methods", "squash"],
+  ["pr_allowed_merge_methods", "rebase"],
+  ["pr_allow_agent_approvals", "on"],
+  ["check_context", "build"],
+  ["check_integration_id", "ci"],
+  ["check_context", ""],
+  ["check_integration_id", ""],
+  ["check_context", "lint / node 22"],
+  ["check_integration_id", ""],
+  ["checks_strict", "on"],
+];
+
+async function save(path: string, entries: [string, string][], reply: () => Response) {
+  const { context, calls } = api({
+    "POST /api/repos/ada/demo/rulesets": reply,
+    "PUT /api/repos/ada/demo/rulesets/4": reply,
+    "DELETE /api/repos/ada/demo/rulesets/4": reply,
+  });
+  const result = await action({
+    request: post(path, entries),
+    context,
+    params: path === NEW ? params : { ...params, id: "4" },
+  } as never);
+  return { result, calls };
+}
+
+describe("saving a ruleset", () => {
+  it("sends the whole ruleset the form describes, and goes to it", async () => {
+    const { result, calls } = await save(NEW, FULL, () =>
+      json({ ...stored, id: 9, name: "release" }, 201),
+    );
+    expect(calls.map(pathOf)).toEqual(["POST /api/repos/ada/demo/rulesets"]);
+    expect(await calls[0]?.json()).toEqual({
+      name: "release",
+      target: "branch",
+      enforcement: "evaluate",
+      conditions: {
+        ref_name: {
+          include: ["refs/heads/release/*", "~DEFAULT_BRANCH"],
+          exclude: ["refs/heads/release/old"],
+        },
+      },
+      rules: [
+        { type: "non_fast_forward" },
+        {
+          type: "pull_request",
+          parameters: {
+            required_approving_review_count: 2,
+            dismiss_stale_reviews_on_push: false,
+            require_last_push_approval: false,
+            required_review_thread_resolution: false,
+            require_code_owner_review: true,
+            allowed_merge_methods: ["squash", "rebase"],
+            allow_agent_approvals: true,
+          },
+        },
+        {
+          type: "required_status_checks",
+          parameters: {
+            required_status_checks: [
+              { context: "build", integration_id: "ci" },
+              { context: "lint / node 22" },
+            ],
+            strict_required_status_checks_policy: true,
+            do_not_enforce_on_create: false,
+          },
+        },
+      ],
+      bypass_actors: [
+        { actor_type: "RepositoryRole", actor_id: "maintain", bypass_mode: "always" },
+      ],
+      actor_types: ["user", "agent"],
+    });
+    expect((result as Response).headers.get("Location")).toBe(
+      "/ada/demo/settings/rules/9?created=release",
+    );
+  });
+
+  it("leaves actor_types out for everyone, and bypass empty for no one, replacing by id", async () => {
+    const { result, calls } = await save(
+      EDIT,
+      [
+        ["name", "main"],
+        ["include", "~ALL"],
+        ["applies_to", "all"],
+        ["actor_types", "agent"],
+        ["bypass", ""],
+        ["rule", "deletion"],
+      ],
+      () => json(stored),
+    );
+    expect(calls.map(pathOf)).toEqual(["PUT /api/repos/ada/demo/rulesets/4"]);
+    const body = await calls[0]?.json();
+    expect(body).not.toHaveProperty("actor_types");
+    expect(body).toMatchObject({ bypass_actors: [], rules: [{ type: "deletion" }] });
+    expect((result as Response).headers.get("Location")).toBe(
+      "/ada/demo/settings/rules/4?saved=main",
+    );
+  });
+
+  it("names every problem at once without calling the API, and shows the form as sent", async () => {
+    const { result, calls } = await save(
+      NEW,
+      [
+        ["name", "tags"],
+        ["target", "tag"],
+        ["include", ""],
+        ["applies_to", "some"],
+        ["rule", "required_signatures"],
+      ],
+      () => json({}, 500),
+    );
+    expect(calls).toHaveLength(0);
+    expect(result).toMatchObject({
+      errors: [
+        "Name at least one branch or tag pattern to include.",
+        "Signed commits and status checks apply to branch rulesets only.",
+        "Choose who the ruleset applies to, or apply it to everyone.",
+      ],
+    });
+    const html = renderPage(
+      RulesetPage,
+      NEW,
+      { repo: repoOf(ADMIN), admin: true, ruleset: null },
+      result,
+    );
+    expect(html).toContain('role="alert"');
+    expect(html).toMatch(/<input[^>]*id="target-tag"[^>]*checked=""/);
+    expect(html).toMatch(/<input[^>]*id="applies-some"[^>]*checked=""/);
+  });
+
+  it("asks for a check's name when only its publisher is given", async () => {
+    const { result } = await save(
+      NEW,
+      [
+        ["name", "x"],
+        ["include", "~ALL"],
+        ["rule", "required_status_checks"],
+        ["check_context", ""],
+        ["check_integration_id", "ci"],
+      ],
+      () => json({}, 500),
+    );
+    expect((result as { errors: string[] }).errors).toEqual([
+      "A check's publisher (ci) needs the check's name.",
+      "Name at least one required status check.",
+    ]);
+  });
+
+  it("shows the API's refusal with the form as sent", async () => {
+    const { result } = await save(NEW, FULL, () =>
+      json({ code: "validation_failed", detail: "Not a publisher." }, 422),
+    );
+    expect(result).toMatchObject({ errors: ["Not a publisher."], draft: { name: "release" } });
+  });
+
+  it("deletes and goes back to the list", async () => {
+    const { result, calls } = await save(
+      EDIT,
+      [
+        ["intent", "delete"],
+        ["name_shown", "main"],
+      ],
+      () => json({ id: 4, state: "deleted" }),
+    );
+    expect(calls.map(pathOf)).toEqual(["DELETE /api/repos/ada/demo/rulesets/4"]);
+    expect((result as Response).headers.get("Location")).toBe(
+      "/ada/demo/settings/rules?deleted=main",
+    );
+  });
+});
+
+describe("the ruleset editor", () => {
+  const editor = (permissions = ADMIN, ruleset: typeof stored | null = stored) =>
+    renderPage(RulesetPage, ruleset ? EDIT : NEW, {
+      repo: repoOf(permissions),
+      admin: permissions.admin,
+      ruleset,
+    });
+
+  it("keeps who it applies to, who bypasses and agents' reviews as three labelled choices", () => {
+    const html = editor();
+    expect(html).toContain("<legend>Applies to</legend>");
+    expect(html).toMatch(/<input[^>]*id="applies-some"[^>]*checked=""/);
+    expect(html).toMatch(/<input[^>]*id="actor-agent"[^>]*checked=""/);
+    expect(html).toMatch(/<input[^>]*id="actor-user"(?![^>]*checked)[^>]*>/);
+    expect(html).toContain('<label for="bypass">Bypass list</label>');
+    expect(html).toMatch(/<option value="admin" selected="">Admins only<\/option>/);
+    expect(html).toContain("<legend>Agent reviews</legend>");
+    expect(html).toContain('<label for="pr-allow_agent_approvals">Count reviews by agents</label>');
+    expect(html).toMatch(/<input[^>]*id="pr-allow_agent_approvals"(?![^>]*checked)[^>]*>/);
+  });
+
+  it("says, by the agent reviews choice, that only people count by default and agents' change requests are ignored too", () => {
+    const hint = editor().match(/<p id="pr-allow_agent_approvals-hint"[^>]*>(.*?)<\/p>/)?.[1] ?? "";
+    const text = hint.replace(/<[^>]+>/g, "").replaceAll("&#x27;", "'");
+    expect(text).toContain("Off (the default), only people's reviews count");
+    expect(text).toContain(
+      "an agent's approval does not count, and neither does an agent's request for changes",
+    );
+    expect(text).toContain("a person's own agents cannot approve that person's pull request");
+  });
+
+  it("starts a new ruleset on the default branch, with three empty check rows", () => {
+    const html = editor(ADMIN, null);
+    expect(html).toContain(">~DEFAULT_BRANCH</textarea>");
+    expect(html).toMatch(/<input[^>]*id="applies-all"[^>]*checked=""/);
+    expect(html).toContain('id="check-context-2"');
+    expect(html).not.toContain('id="check-context-3"');
+    expect(html).toContain("Create ruleset");
+    expect(NEW_RULESET.rules.map((r) => r.type)).toEqual(["deletion", "non_fast_forward"]);
+  });
+
+  it("shows a writer the ruleset, disabled, with no way to save or delete it", () => {
+    const html = editor(WRITER);
+    expect(html).toMatch(/<fieldset class="ruleset-form" disabled="">/);
+    expect(html).not.toContain("Save ruleset");
+    expect(html).not.toContain("Delete ruleset");
+    expect(html).toContain("Only the repository&#x27;s administrators change rulesets");
+  });
+
+  it("answers 404 for a new ruleset to a non-administrator, and for an id that is not one", async () => {
+    const { context } = api({ "GET /api/repos/ada/demo": () => json(repoOf(WRITER)) });
+    await expect(
+      loader({ request: new Request(`${ORIGIN}${NEW}`), context, params } as never),
+    ).rejects.toMatchObject({ init: { status: 404 } });
+    await expect(
+      loader({
+        request: new Request(`${ORIGIN}/ada/demo/settings/rules/abc`),
+        context,
+        params: { ...params, id: "abc" },
+      } as never),
+    ).rejects.toMatchObject({ init: { status: 404 } });
+  });
+});
+
+describe("the rulesets list", () => {
+  it("summarises each ruleset and offers a new one to an administrator alone", () => {
+    const list = (permissions: typeof ADMIN) =>
+      renderPage(Rulesets, "/ada/demo/settings/rules", {
+        repo: repoOf(permissions),
+        rulesets: [stored],
+      });
+    const html = list(ADMIN);
+    expect(html).toContain('href="/ada/demo/settings/rules/4"');
+    expect(html).toContain("Applies to agents");
+    expect(html).toContain("Bypass: Admins only");
+    expect(html).toContain("Restrict deletion, Require a pull request");
+    expect(html).toContain("New ruleset");
+    expect(list(WRITER)).not.toContain("New ruleset");
+  });
+});

@@ -1,9 +1,10 @@
-import { Form, redirect, useActionData } from "react-router";
+import { Form, Link, redirect, useActionData } from "react-router";
 import { Message } from "../components/message.js";
 import { RuledList, RuledRow } from "../components/ruled-list.js";
 import { SettingsSection, SettingsShell } from "../components/settings-shell.js";
-import { StatusBadge, type StatusTone } from "../components/status-badge.js";
+import { StatusBadge } from "../components/status-badge.js";
 import { apiCall, apiGet, assertSameOrigin, readForm } from "../lib/api.server.js";
+import { ENFORCEMENT_TONE, type Ruleset } from "../lib/rulesets.js";
 import type { Repo } from "../lib/types.js";
 import type { Route } from "./+types/repo.settings";
 
@@ -16,7 +17,7 @@ const repoPath = (owner: string, repo: string) =>
 
 export async function loader({ request, context, params }: Route.LoaderArgs) {
   const repo = await apiGet<Repo>(context, request, repoPath(params.owner, params.repo));
-  const rulesets = await apiCall<{ rulesets: { id: number; name: string; enforcement: string }[] }>(
+  const rulesets = await apiCall<{ rulesets: Ruleset[] }>(
     context,
     request,
     "GET",
@@ -60,12 +61,6 @@ export async function action({ request, context, params }: Route.ActionArgs) {
     } as const;
   return { saved: true };
 }
-
-const ENFORCEMENT_TONE: Readonly<Record<string, StatusTone>> = {
-  active: "active",
-  evaluate: "draft",
-  disabled: "inactive",
-};
 
 export default function Settings({ loaderData }: Route.ComponentProps) {
   const result = useActionData<typeof action>();
@@ -114,21 +109,28 @@ export default function Settings({ loaderData }: Route.ComponentProps) {
         {result && "saved" in result && <Message tone="success">Saved.</Message>}
         {failed?.failed === "save" && <Message tone="error">{failed.error}</Message>}
       </SettingsSection>
-      <SettingsSection id="rulesets" title="Rulesets">
+      <SettingsSection
+        id="rulesets"
+        title="Rulesets"
+        actions={<Link to={`/${repo.owner}/${repo.name}/settings/rules`}>Manage rulesets</Link>}
+      >
         {rulesets.length === 0 ? (
-          <p className="muted">None. Rulesets are managed through the API for now.</p>
+          <p className="muted">No rulesets.</p>
         ) : (
           <RuledList label="Rulesets">
             {rulesets.map((r) => (
               <RuledRow
                 key={r.id}
                 meta={
-                  <StatusBadge tone={ENFORCEMENT_TONE[r.enforcement] ?? "inactive"}>
-                    {r.enforcement}
-                  </StatusBadge>
+                  <StatusBadge tone={ENFORCEMENT_TONE[r.enforcement]}>{r.enforcement}</StatusBadge>
                 }
               >
-                <span className="settings-row-name">{r.name}</span>
+                <Link
+                  className="settings-row-name"
+                  to={`/${repo.owner}/${repo.name}/settings/rules/${r.id}`}
+                >
+                  {r.name}
+                </Link>
               </RuledRow>
             ))}
           </RuledList>

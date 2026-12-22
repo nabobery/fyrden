@@ -22,7 +22,10 @@ const repoBase = (s: RepositoryScope) => `/${s.repo.owner}/${s.repo.name}/settin
 const orgBase = (s: OrganizationScope) => `/settings/orgs/${s.org}`;
 const isAdmin = (s: RepositoryScope) => s.repo.permissions?.admin === true;
 
-/** A repository's settings pages; the API decides who may use each (Actions, secrets and variables: admins). */
+/**
+ * A repository's settings pages; the API decides who may use each (rulesets and collaborators:
+ * readers see them, admins change them; webhooks, Actions, secrets and variables: admins).
+ */
 export const REPO_SETTINGS: readonly SettingsEntry<RepositoryScope>[] = [
   { key: "general", label: "General", path: repoBase, visible: () => true },
   {
@@ -47,6 +50,24 @@ export const REPO_SETTINGS: readonly SettingsEntry<RepositoryScope>[] = [
     key: "environments",
     label: "Environments",
     path: (s) => `${repoBase(s)}/environments`,
+    visible: isAdmin,
+  },
+  {
+    key: "rulesets",
+    label: "Rulesets",
+    path: (s) => `${repoBase(s)}/rules`,
+    visible: () => true,
+  },
+  {
+    key: "access",
+    label: "Access",
+    path: (s) => `${repoBase(s)}/access`,
+    visible: () => true,
+  },
+  {
+    key: "hooks",
+    label: "Webhooks",
+    path: (s) => `${repoBase(s)}/hooks`,
     visible: isAdmin,
   },
 ];

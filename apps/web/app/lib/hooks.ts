@@ -1,0 +1,57 @@
+import type { listHookDeliveries, listHooks, Output } from "@fyrden/api-contract";
+import type { StatusTone } from "../components/status-badge.js";
+
+export type Hook = Output<typeof listHooks>[number];
+export type Delivery = Output<typeof listHookDeliveries>["deliveries"][number];
+
+/** `repos.hooks.create`'s events, in its order; `*` is every event, later ones included. */
+export const HOOK_EVENTS = [
+  "push",
+  "pull_request",
+  "pull_request_review",
+  "pull_request_review_comment",
+  "issue_comment",
+  "issues",
+  "label",
+  "milestone",
+  "release",
+  "status",
+  "check_run",
+  "workflow_run",
+  "workflow_job",
+  "*",
+] as const;
+export type HookEvent = (typeof HOOK_EVENTS)[number];
+
+const isHookEvent = (value: string): value is HookEvent =>
+  (HOOK_EVENTS as readonly string[]).includes(value);
+
+/** The events a form chose: `*` alone when it is among them; null when none (or one unknown). */
+export function chosenEvents(form: FormData): HookEvent[] | null {
+  const chosen = form.getAll("events").map(String);
+  if (chosen.length === 0 || !chosen.every(isHookEvent)) return null;
+  return chosen.includes("*") ? ["*"] : [...new Set(chosen)];
+}
+
+export const DELIVERY_TONE: Readonly<Record<Delivery["state"], StatusTone>> = {
+  pending: "running",
+  done: "passed",
+  failed: "failed",
+  cancelled: "cancelled",
+  dropped: "skipped",
+};
+
+export const DELIVERY_ID = /^msg_[0-9a-f]{32}$/;
+
+export const hooksPath = (owner: string, repo: string) =>
+  `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/hooks`;
+
+export const hookPagePath = (owner: string, repo: string, id?: number) =>
+  `/${owner}/${repo}/settings/hooks${id === undefined ? "" : `/${id}`}`;
+
+export function lastResponseText(hook: Hook): string {
+  const { last_response: last } = hook;
+  if (last.status === "unused") return "No deliveries yet";
+  const code = last.code === null ? "no response" : String(last.code);
+  return last.status === "active" ? `Last delivery: ${code}` : `Last delivery failed: ${code}`;
+}

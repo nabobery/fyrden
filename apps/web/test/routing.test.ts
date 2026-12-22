@@ -1,4 +1,5 @@
 import { isReservedHandle } from "@fyrden/domain";
+import { matchRoutes } from "react-router";
 import { describe, expect, it } from "vitest";
 import routes from "../app/routes.js";
 import * as entry from "../workers/app.js";
@@ -190,6 +191,26 @@ describe("the web Worker's routing", () => {
     names.push("assets");
     expect(names).toContain("settings");
     for (const name of names) expect(isReservedHandle(name), name).toBe(true);
+  });
+
+  it("serves the repository's rulesets, access and webhooks settings as pages", () => {
+    const routeOf = (path: string) =>
+      matchRoutes(
+        routes.map((r) => ({ path: r.path ?? "", id: r.id ?? r.file })),
+        path,
+      )?.at(-1)?.route.id;
+    expect(routeOf("/ada/demo/settings/rules")).toBe("routes/repo.settings.rules.tsx");
+    expect(routeOf("/ada/demo/settings/rules/new")).toBe("repo.ruleset.new");
+    expect(routeOf("/ada/demo/settings/rules/4")).toBe("repo.ruleset.edit");
+    expect(routeOf("/ada/demo/settings/access")).toBe("routes/repo.settings.access.tsx");
+    expect(routeOf("/ada/demo/settings/hooks")).toBe("routes/repo.settings.hooks.tsx");
+    expect(routeOf("/ada/demo/settings/hooks/7")).toBe("routes/repo.settings.hook.tsx");
+    for (const path of [
+      "/ada/demo/settings/rules/new",
+      "/ada/demo/settings/access",
+      "/ada/demo/settings/hooks/7",
+    ])
+      expect(isApiPath(path), path).toBe(false);
   });
 
   it("exports only what workerd takes as an entrypoint: a function or an object", () => {
