@@ -263,6 +263,11 @@ export default function HookPage({ loaderData }: Route.ComponentProps) {
         </SettingsSection>
       </SettingsShell>
     );
+  const baseline: HookBaseline = refusedSave?.shown ?? {
+    url: hook.config.url,
+    events: hook.events,
+    active: hook.active,
+  };
   return (
     <SettingsShell scope={{ kind: "repository", repo }} active="hooks">
       {done?.secret && <NewSigningSecret title="Your new signing secret" secret={done.secret} />}
@@ -282,19 +287,13 @@ export default function HookPage({ loaderData }: Route.ComponentProps) {
             deliveries.
           </Message>
         )}
-        <Form method="post">
+        <Form method="post" key={JSON.stringify(baseline)}>
           <HookFields
             url={refusedSave?.draft.url ?? hook.config.url}
             events={refusedSave?.draft.events ?? hook.events}
             active={refusedSave?.draft.active ?? hook.active}
             error={refusedSave?.saveError}
-            shown={
-              refusedSave?.shown ?? {
-                url: hook.config.url,
-                events: hook.events,
-                active: hook.active,
-              }
-            }
+            shown={baseline}
           />
           <p className="settings-form-actions">
             <button className="primary" type="submit" name="intent" value="save">

@@ -29,6 +29,7 @@ async function act(fields: Record<string, string>, reply = () => json({}, 200)) 
   const { context, calls } = api({
     "PUT /api/repos/ada/demo/collaborators/bo": reply,
     "DELETE /api/repos/ada/demo/collaborators/bo": reply,
+    "DELETE /api/repos/ada/demo/collaborators/add": reply,
   });
   const result = await action({ request: formPost(PATH, fields), context, params } as never);
   return { result, calls };
@@ -137,6 +138,20 @@ describe("changing access", () => {
     const html = renderPage(Access, PATH, page(), result);
     expect(html).toMatch(/<input[^>]*id="username"[^>]*aria-invalid="true"[^>]*value="bo"/);
     expect(html).toContain('id="username-error"');
+  });
+
+  it("shows a remove-by-handle refusal by that field, even for the handle add", async () => {
+    const { result } = await act({ intent: "remove", username: "add", form: "by-handle" }, () =>
+      json({ detail: "add has no direct access." }, 404),
+    );
+    expect(result).toEqual({
+      error: "add has no direct access.",
+      at: "by-handle",
+      username: "add",
+    });
+    const html = renderPage(Access, PATH, page(), result);
+    expect(html).toMatch(/<input[^>]*id="remove-username"[^>]*aria-invalid="true"[^>]*value="add"/);
+    expect(html).not.toMatch(/<input[^>]*id="username"[^>]*aria-invalid/);
   });
 
   it("refuses a post from another origin", async () => {

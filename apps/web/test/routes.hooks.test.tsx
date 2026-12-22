@@ -180,6 +180,15 @@ describe("adding a webhook", () => {
     expect(html).toContain(`name="op_key" value="${key}"`);
   });
 
+  it("keeps the key after a 5xx, which may come after the hook was made", async () => {
+    const key = "5b6c2f0e-6a52-4d1e-9a39-1d2b3c4d5e6f";
+    const { result } = await add(
+      { url: "https://example.com/hook", events: "push", op_key: key },
+      () => new Response("upstream gone", { status: 502 }),
+    );
+    expect(result).toMatchObject({ opKey: key });
+  });
+
   it("sends the key its form was drawn with, so a resubmission replays instead of adding another", async () => {
     const key = "0b6c2f0e-6a52-4d1e-9a39-1d2b3c4d5e6f";
     const replayed = await add(

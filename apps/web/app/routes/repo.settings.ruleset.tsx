@@ -456,7 +456,7 @@ export default function RulesetPage({ loaderData }: Route.ComponentProps) {
             ))}
             {result.conflict && ruleset && (
               <p>
-                <Link to={rulesPagePath(repo.owner, repo.name, ruleset.id)}>
+                <Link reloadDocument to={rulesPagePath(repo.owner, repo.name, ruleset.id)}>
                   Load their version
                 </Link>
               </p>
@@ -471,6 +471,15 @@ export default function RulesetPage({ loaderData }: Route.ComponentProps) {
               value={result?.editedAt ?? String(ruleset.updated_at)}
             />
           )}
+          {ruleset &&
+            (["include", "exclude"] as const).map((side) => (
+              <input
+                key={side}
+                type="hidden"
+                name={`${side}_shown`}
+                value={JSON.stringify(ruleset.conditions.ref_name[side])}
+              />
+            ))}
           <RulesetForm draft={draft} admin={admin} />
           {admin && (
             <p className="settings-form-actions">

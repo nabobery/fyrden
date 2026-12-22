@@ -3,7 +3,8 @@ import { type ApiResult, apiFetch } from "./api.server.js";
 
 /**
  * Refusals after which the form must keep sending the same key: the first request is
- * running, may have run, or ran and showed its secret. A fresh key would write again.
+ * running, may have run, or ran and showed its secret. A fresh key would write again, as
+ * it would after any 5xx, which may come after the write committed.
  */
 const KEEPS_KEY = new Set([
   "idempotency_key_in_use",
@@ -36,13 +37,21 @@ export async function keyedCall<T>(
     body === undefined ? undefined : JSON.stringify(body),
     key,
   );
-  const text = await res.text();
-  const answer = (text ? JSON.parse(text) : null) as T;
+  const answer = (await jsonOrNull(res)) as T;
   const code = (answer as { code?: unknown } | null)?.code;
   return {
     status: res.status,
     body: answer,
     key,
-    retryWithKey: typeof code === "string" && KEEPS_KEY.has(code),
+    retryWithKey: res.status >= 500 || (typeof code === "string" && KEEPS_KEY.has(code)),
   };
+}
+
+async function jsonOrNull(res: Response): Promise<unknown> {
+  const text = await res.text();
+  try {
+    return text ? JSON.parse(text) : null;
+  } catch {
+    return null;
+  }
 }

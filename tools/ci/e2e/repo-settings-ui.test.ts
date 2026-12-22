@@ -233,13 +233,14 @@ describe("webhooks", () => {
       await visit(page, `${settings()}/hooks`);
       await page.getByLabel("Payload URL").fill(RECEIVER_URL ?? "");
       await page.getByRole("button", { name: "Add webhook" }).click();
+      const noKey = page.getByText("The server has no key to keep webhook secrets with");
+      const madeHeading = page.getByRole("heading", { name: "Your new webhook's signing secret" });
+      await see(madeHeading.or(noKey)).toBeVisible();
       await see(
-        page.getByText("The server has no key to keep webhook secrets with"),
+        noKey,
         "the API has a WEBHOOKS_KEY (set one in web-stack.ts's env file)",
       ).toHaveCount(0);
-      await see(
-        page.getByRole("heading", { name: "Your new webhook's signing secret" }),
-      ).toBeVisible();
+      await see(madeHeading).toBeVisible();
       const [made, ...more] = await shownSecrets(page, /^whsec_/);
       expect(more).toEqual([]);
       expect(made).toMatchObject({ shaped: true, visible: true });

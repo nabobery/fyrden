@@ -68,11 +68,6 @@ export function hookErrorOf(problem: unknown, fallback: string): HookFormError {
 const sameEvents = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && a.every((e) => b.includes(e));
 
-/**
- * What an edit changed against what the form showed, as `repos.hooks.update` takes it:
- * a field left as shown is not sent, so a stale form never puts back an old URL, event
- * list or state (a hook the server turned off stays off unless switched on here).
- */
 export interface HookBaseline {
   readonly url: string;
   readonly events: readonly string[];
@@ -87,6 +82,11 @@ export function shownOf(form: FormData): HookBaseline {
   };
 }
 
+/**
+ * What an edit changed against what the form showed, as `repos.hooks.update` takes it:
+ * a field left as shown is not sent, so a stale form never puts back an old URL, event
+ * list or state (a hook the server turned off stays off unless switched on here).
+ */
 export function hookChanges(
   form: FormData,
   url: string,

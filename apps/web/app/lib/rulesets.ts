@@ -109,12 +109,13 @@ const MAX_PATTERN_LENGTH = 255;
 const MAX_PUBLISHER_LENGTH = 64;
 /**
  * A ruleset form with every field at the contract's limits, each code point taken as
- * four UTF-8 bytes and each byte percent-encoded (three): a stored ruleset always saves.
+ * four UTF-8 bytes and each byte percent-encoded (three), patterns twice (as typed and as
+ * shown): a stored ruleset always saves.
  */
 export const RULESET_FORM_MAX_BYTES =
   64 * 1024 +
   12 *
-    (MAX_PATTERNS * MAX_PATTERN_LENGTH +
+    (2 * MAX_PATTERNS * MAX_PATTERN_LENGTH +
       (MAX_REQUIRED_CHECKS + SPARE_CHECK_ROWS) * (MAX_CHECK_NAME_LENGTH + MAX_PUBLISHER_LENGTH));
 
 export const NEW_RULESET: RulesetDraft = {
@@ -147,6 +148,26 @@ const lines = (value: FormDataEntryValue | null) =>
     .split(/\r?\n/)
     .filter((l) => l.trim() !== "");
 
+/**
+ * The patterns a textarea gives, or the ones it was drawn from (`<name>_shown`, JSON) when
+ * it is left as drawn: a stored pattern may hold a line break, which a line split would cut.
+ */
+function patterns(form: FormData, name: "include" | "exclude"): string[] {
+  const typed = String(form.get(name) ?? "").replace(/\r\n/g, "\n");
+  const shown = parseShown(form.get(`${name}_shown`));
+  return shown && shown.join("\n") === typed ? shown : lines(typed);
+}
+
+function parseShown(value: FormDataEntryValue | null): string[] | null {
+  if (typeof value !== "string") return null;
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return Array.isArray(parsed) && parsed.every((p) => typeof p === "string") ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
 const isOneOf = <T extends string>(values: readonly T[], value: unknown): value is T =>
   typeof value === "string" && (values as readonly string[]).includes(value);
 
@@ -164,8 +185,8 @@ export function rulesetFromForm(form: FormData): {
   const target = isOneOf(TARGETS, targetValue) ? targetValue : "branch";
   const enforcementValue = form.get("enforcement");
   const enforcement = isOneOf(ENFORCEMENTS, enforcementValue) ? enforcementValue : "active";
-  const include = lines(form.get("include"));
-  const exclude = lines(form.get("exclude"));
+  const include = patterns(form, "include");
+  const exclude = patterns(form, "exclude");
   if (include.length === 0) errors.push("Name at least one branch or tag pattern to include.");
   if (include.length > 50 || exclude.length > 50)
     errors.push("At most 50 patterns to include and 50 to exclude.");

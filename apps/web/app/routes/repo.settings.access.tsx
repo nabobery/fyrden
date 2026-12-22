@@ -69,21 +69,24 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
 
 type Outcome =
   | { readonly done: string }
-  | { readonly error: string; readonly at: string; readonly username?: string };
+  | { readonly error: string; readonly at: FormAt; readonly username?: string };
+
+type FormAt = "add" | "by-handle" | "row";
 
 export async function action({ request, context, params }: Route.ActionArgs): Promise<Outcome> {
   assertSameOrigin(request);
   const form = await readForm(request);
   const intent = String(form.get("intent") ?? "");
   const username = String(form.get("username") ?? "").trim();
-  const at = intent === "add" ? "add" : username;
+  const at: FormAt =
+    intent === "add" ? "add" : form.get("form") === "by-handle" ? "by-handle" : "row";
   if (!isHandle(username))
     return { error: "Enter a user's handle (letters, digits and single hyphens).", at, username };
   const path = `${repoPath(params.owner, params.repo)}/collaborators/${encodeURIComponent(username)}`;
   if (intent === "remove") {
     const removed = await apiCall<Problem | null>(context, request, "DELETE", path);
     if (removed.status !== 200)
-      return { error: removed.body?.detail ?? `${username} was not removed.`, at };
+      return { error: removed.body?.detail ?? `${username} was not removed.`, at, username };
     return { done: `Removed ${username}'s direct access.` };
   }
   const permission = form.get("permission");
@@ -121,6 +124,7 @@ export default function Access({ loaderData }: Route.ComponentProps) {
   const admin = repo.permissions?.admin === true;
   const failed = result && "error" in result ? result : null;
   const addFailed = failed?.at === "add" ? failed : null;
+  const byHandleFailed = failed?.at === "by-handle" ? failed : null;
   return (
     <SettingsShell scope={{ kind: "repository", repo }} active="access">
       {result && "done" in result && <Message tone="success">{result.done}</Message>}
@@ -131,7 +135,7 @@ export default function Access({ loaderData }: Route.ComponentProps) {
             ? `Members of ${repo.owner} and its teams get access through the organization, managed in its own settings, and are not listed here.`
             : "The owner always has full access and is not listed."}
         </p>
-        {failed && failed.at !== "add" && <Message tone="error">{failed.error}</Message>}
+        {failed?.at === "row" && <Message tone="error">{failed.error}</Message>}
         {collaborators.length === 0 ? (
           <p className="muted">
             {pages.first ? "No more collaborators." : "No one has been given direct access."}
@@ -222,11 +226,20 @@ export default function Access({ loaderData }: Route.ComponentProps) {
       ) : null}
       {admin ? (
         <SettingsSection id="remove-collaborator" title="Remove a collaborator by handle">
+          {byHandleFailed && (
+            <p id="remove-username-error" className="error" role="alert">
+              {byHandleFailed.error}
+            </p>
+          )}
           <Form method="post" className="settings-inline-form">
+            <input type="hidden" name="form" value="by-handle" />
             <label htmlFor="remove-username">Username to remove</label>
             <input
               id="remove-username"
               name="username"
+              defaultValue={byHandleFailed?.username}
+              aria-invalid={byHandleFailed ? true : undefined}
+              aria-describedby={byHandleFailed ? "remove-username-error" : undefined}
               required
               autoComplete="off"
               spellCheck={false}

@@ -254,6 +254,27 @@ describe("saving a ruleset", () => {
     });
   });
 
+  it("keeps a stored pattern holding a line break when its field is left as drawn", async () => {
+    const odd = "refs/heads/main\nrefs/heads/x";
+    const entries = (exclude: string): [string, string][] => [
+      ["updated_at", String(stored.updated_at)],
+      ["name", "renamed"],
+      ["include", "~ALL"],
+      ["include_shown", JSON.stringify(["~ALL"])],
+      ["exclude", exclude],
+      ["exclude_shown", JSON.stringify([odd])],
+      ["rule", "deletion"],
+    ];
+    const kept = await save(EDIT, entries(odd.replace("\n", "\r\n")), () => json(stored));
+    expect(await kept.calls[1]?.json()).toMatchObject({
+      conditions: { ref_name: { include: ["~ALL"], exclude: [odd] } },
+    });
+    const split = await save(EDIT, entries(`${odd}\r\nrefs/heads/y`), () => json(stored));
+    expect(await split.calls[1]?.json()).toMatchObject({
+      conditions: { ref_name: { exclude: ["refs/heads/main", "refs/heads/x", "refs/heads/y"] } },
+    });
+  });
+
   it("keeps refusing a conflicting edit on resubmission, until their version is loaded", async () => {
     const entries: [string, string][] = [
       ["updated_at", "1"],
