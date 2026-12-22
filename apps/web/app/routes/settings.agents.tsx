@@ -48,6 +48,7 @@ interface Grant {
 
 const REPOSITORY_NAME = /^[^/\s]+\/[^/\s]+$/;
 const MAX_GRANT_REPOSITORIES = 100;
+const MAX_GRANT_DAYS = 365;
 const EXPIRY_PRESETS = ["7", "30", "90"] as const;
 const DEFAULT_EXPIRY = "30";
 
@@ -102,10 +103,18 @@ const SCOPE_WARNINGS: Partial<Record<Permission, string>> = {
   "contents:write": "Includes merging pull requests, as well as pushing.",
 };
 
-function grantDays(form: FormData): number {
+const SCOPE_NOTES: Partial<Record<Permission, string>> = {
+  "repos:create":
+    "Only with every repository you can reach: a grant limited to some cannot create one.",
+};
+
+function grantDays(form: FormData): { days: number } | { error: string } {
   const preset = String(form.get("expiry") ?? "");
-  if ((EXPIRY_PRESETS as readonly string[]).includes(preset)) return Number(preset);
-  return Number(form.get("days") ?? DEFAULT_EXPIRY);
+  if ((EXPIRY_PRESETS as readonly string[]).includes(preset)) return { days: Number(preset) };
+  const days = Number(form.get("days") ?? DEFAULT_EXPIRY);
+  return Number.isInteger(days) && days >= 1 && days <= MAX_GRANT_DAYS
+    ? { days }
+    : { error: `A grant lasts 1 to ${MAX_GRANT_DAYS} whole days: pick a length or write one.` };
 }
 
 type GrantReach = { repositories?: string[] } | { error: string };
@@ -152,18 +161,21 @@ export async function loader({ request, context }: Route.LoaderArgs) {
   if (!viewer) throw redirect(signInUrl(request));
   const url = new URL(request.url);
   type Page<K extends string, T> = Record<K, T[]> & { next_cursor: string | null };
-  const [agentPage, grantPage, repoPage] = await Promise.all([
+  const [agentPage, grantPage, repoAnswer] = await Promise.all([
     apiGet<Page<"agents", Agent>>(context, request, `/agents?${pageQuery(url, "agents")}`),
     apiGet<Page<"grants", Grant>>(context, request, `/grants?${pageQuery(url, "grants")}`),
-    apiGet<ReposPage>(context, request, `/user/repos?per_page=${MAX_GRANT_REPOSITORIES}`),
+    apiCall<ReposPage>(context, request, "GET", `/user/repos?per_page=${MAX_GRANT_REPOSITORIES}`),
   ]);
+  if (repoAnswer.status === 401) throw redirect(signInUrl(request));
+  const repoPage = repoAnswer.status === 200 ? repoAnswer.body : null;
   const asked = url.searchParams.get("repository")?.trim() ?? "";
   return {
     viewer: viewer.handle,
     agents: agentPage.agents,
     grants: grantPage.grants,
-    repositories: repoPage.repos.map((r) => r.full_name),
-    moreRepositories: repoPage.next_cursor !== null,
+    repositories: repoPage?.repos.map((r) => r.full_name) ?? [],
+    moreRepositories: repoPage !== null && repoPage.next_cursor !== null,
+    repositoriesUnlisted: repoPage === null,
     askedRepository: REPOSITORY_NAME.test(asked) ? asked : null,
     agentPages: pageLinks(url, "agents", agentPage.next_cursor),
     grantPages: pageLinks(url, "grants", grantPage.next_cursor),
@@ -212,11 +224,13 @@ export async function action({ request, context }: Route.ActionArgs) {
     const submitted = typedGrant(form);
     const reach = grantReach(form);
     if ("error" in reach) return { error: reach.error, submittedGrant: submitted };
+    const lifetime = grantDays(form);
+    if ("error" in lifetime) return { error: lifetime.error, submittedGrant: submitted };
     const made = await apiCall<Output<typeof createGrant>>(context, request, "POST", "/grants", {
       agent: submitted.agent,
       scopes: submitted.scopes,
       ...reach,
-      expires_in_days: grantDays(form),
+      expires_in_days: lifetime.days,
     });
     return made.status === 201
       ? { done: `Grant created for ${reachOf(made.body.repositories)}.` }
@@ -273,6 +287,7 @@ function ScopeCards({ submitted }: { submitted: SubmittedGrant | undefined }) {
           {group.scopes.map((scope) => {
             const id = `grant-${scope}`;
             const warning = SCOPE_WARNINGS[scope];
+            const note = SCOPE_NOTES[scope];
             return (
               <div key={scope} className="grant-scope">
                 <input
@@ -293,6 +308,7 @@ function ScopeCards({ submitted }: { submitted: SubmittedGrant | undefined }) {
                       <AlertTriangleIcon /> {warning}
                     </strong>
                   )}
+                  {note && <span className="grant-scope-note">{note}</span>}
                 </span>
               </div>
             );
@@ -399,8 +415,7 @@ function ExpiryChoice({ submitted }: { submitted: SubmittedGrant | undefined }) 
         id="grant-days"
         name="days"
         type="number"
-        min={1}
-        max={365}
+        step="any"
         defaultValue={submitted?.days || DEFAULT_EXPIRY}
         aria-describedby="grant-days-hint"
         onInput={(event) => {
@@ -411,7 +426,7 @@ function ExpiryChoice({ submitted }: { submitted: SubmittedGrant | undefined }) 
         }}
       />
       <p id="grant-days-hint" className="muted">
-        Used when Custom is picked, 365 at most.
+        Used when Custom is picked, {MAX_GRANT_DAYS} at most.
       </p>
     </fieldset>
   );
@@ -582,7 +597,17 @@ export default function Agents({ loaderData }: Route.ComponentProps) {
               />{" "}
               <label htmlFor="grant-reach-selected">Only these repositories</label>
             </div>
-            <RepositoryPicker repositories={repositories} more={moreRepositories} chosen={chosen} />
+            {loaderData.repositoriesUnlisted ? (
+              <p className="muted">
+                Your repositories could not be listed just now: name them below.
+              </p>
+            ) : (
+              <RepositoryPicker
+                repositories={repositories}
+                more={moreRepositories}
+                chosen={chosen}
+              />
+            )}
             <label htmlFor="grant-repositories" className="visually-hidden">
               Repositories, as owner/name, one on each line
             </label>

@@ -523,6 +523,73 @@ describe("the grant builder", () => {
     });
   });
 
+  it.each([
+    ["more than a year", "366"],
+    ["no days", ""],
+    ["part of a day", "1.5"],
+    ["none at all", "0"],
+  ])(
+    "refuses a custom lifetime of %s before calling the API, keeping what was typed",
+    async (_case, days) => {
+      const { done, calls } = post([
+        ["repository", "ada/tides"],
+        ["expiry", "custom"],
+        ["days", days],
+      ]);
+      expect(await done).toMatchObject({
+        error: "A grant lasts 1 to 365 whole days: pick a length or write one.",
+        submittedGrant: { expiry: "custom", days, picked: ["ada/tides"] },
+      });
+      expect(calls).toEqual([]);
+    },
+  );
+
+  it("takes a preset whatever the custom field holds", async () => {
+    expect(
+      await sent([
+        ["repository", "ada/tides"],
+        ["expiry", "7"],
+        ["days", "366"],
+      ]),
+    ).toMatchObject({ expires_in_days: 7 });
+  });
+
+  it("keeps the page when the viewer's repositories cannot be listed", async () => {
+    const { loader } = await import("../app/routes/settings.agents.js");
+    const { context } = fakeApi((request) => {
+      const path = new URL(request.url).pathname;
+      if (path === "/auth/session") return json({ user: { id: "usr_1", handle: "ada" } });
+      if (path === "/api/user/repos") return json({ status: 503, code: "unavailable" }, 503);
+      if (path === "/api/agents") return json({ agents: [], next_cursor: null });
+      return json({ grants: [], next_cursor: null });
+    });
+    const request = new Request("https://fyrden.test/settings/agents", {
+      headers: { Cookie: "__Host-fyrden_session=s" },
+    });
+    const data = await loader({ request, context, params: {} } as never);
+    expect(data).toMatchObject({ repositories: [], repositoriesUnlisted: true });
+    const html = renderPage(Agents, "/settings/agents", data);
+    expect(textOf(html)).toContain("Your repositories could not be listed just now");
+    expect(html).toMatch(/<textarea[^>]*id="grant-repositories"/);
+  });
+
+  it("sends a viewer whose session ends while listing repositories to sign in", async () => {
+    const { loader } = await import("../app/routes/settings.agents.js");
+    const { context } = fakeApi((request) => {
+      const path = new URL(request.url).pathname;
+      if (path === "/auth/session") return json({ user: { id: "usr_1", handle: "ada" } });
+      if (path === "/api/user/repos") return json({}, 401);
+      if (path === "/api/agents") return json({ agents: [], next_cursor: null });
+      return json({ grants: [], next_cursor: null });
+    });
+    const request = new Request("https://fyrden.test/settings/agents", {
+      headers: { Cookie: "__Host-fyrden_session=s" },
+    });
+    await expect(loader({ request, context, params: {} } as never)).rejects.toSatisfy(
+      (thrown) => thrown instanceof Response && thrown.status === 302,
+    );
+  });
+
   const builder = (extra: Record<string, unknown> = {}, path = "/settings/agents") =>
     renderPage(Agents, path, {
       ...PICKER,
@@ -545,6 +612,7 @@ describe("the grant builder", () => {
     expect(textOf(card("read").split('data-risk="write"')[0] ?? "")).not.toContain("merging");
     for (const risk of ["read", "write", "admin"]) expect(html).toContain(`data-risk="${risk}"`);
     expect(html).toMatch(/aria-describedby="grant-contents:write-about"/);
+    expect(textOf(card("write"))).toContain("Only with every repository you can reach");
   });
 
   it("offers the viewer's repositories to pick, the one asked for already picked", () => {

@@ -1418,6 +1418,22 @@ describe("the web UI", () => {
   });
 });
 
+describe("the home header's New repository link", () => {
+  it("leaves a modified click to the browser, as a link", async () => {
+    await visit(page, `${origin}/`);
+    const opened = page.context().waitForEvent("page");
+    await page
+      .getByRole("link", { name: "New repository" })
+      .click({ modifiers: ["ControlOrMeta"] });
+    const tab = await opened;
+    await tab.waitForLoadState();
+    expect(new URL(tab.url()).search).toBe("?new=1");
+    await tab.close();
+    await see(page.getByRole("dialog", { name: "New repository" })).toBeHidden();
+    await see(page).toHaveURL(`${origin}/`);
+  });
+});
+
 describe("the web UI without scripts", () => {
   it("opens New repository as a form on the page, keeping a refused name", async () => {
     await stack?.withoutScript(async (plain) => {
@@ -1434,6 +1450,25 @@ describe("the web UI without scripts", () => {
       await refused.getByRole("button", { name: "Create" }).click();
       await see(plain).toHaveURL(`${origin}/ada/plain-made`);
     });
+  });
+
+  it("takes an expiry preset whatever the custom length holds", async () => {
+    await stack?.rest("POST", "/agents", { handle: "plain-bot" });
+    await stack?.withoutScript(async (plain) => {
+      await plain.goto(`${origin}/settings/agents`);
+      await plain.getByLabel("Agent handle").fill("plain-bot");
+      await plain.getByLabel("contents:read").check();
+      await plain.getByLabel("Repositories, as owner/name, one on each line").fill("ada/demo");
+      await plain.getByLabel("Custom length, in days").fill("366");
+      await plain.getByLabel("7 days").check();
+      await plain.getByRole("button", { name: "Create grant" }).click();
+      await see(statusOf(plain.getByRole("main"))).toHaveText("Grant created for 1 repository.");
+    });
+    const listed = await stack?.rest<{
+      grants: { agent: string; created_at: number; expires_at: number }[];
+    }>("GET", "/grants");
+    const made = listed?.grants.find((g) => g.agent === "plain-bot");
+    expect((made?.expires_at ?? 0) - (made?.created_at ?? 0)).toBe(7 * 86_400_000);
   });
 });
 
@@ -1460,6 +1495,20 @@ describe("connecting an agent", () => {
       ),
     ).toBe(`${origin}/mcp`);
     await accessible("connect an agent");
+    await page.evaluate(() => {
+      Object.defineProperty(
+        (globalThis as unknown as { navigator: object }).navigator,
+        "clipboard",
+        { value: undefined, configurable: true },
+      );
+    });
+    const codex = page.getByRole("button", { name: "Copy Codex setup" });
+    await codex.click();
+    await see(page.getByRole("button", { name: "Not copied Codex setup" })).toBeVisible();
+    await see(page.getByText("Select the text and copy it.")).toBeVisible();
+    await see(
+      page.getByRole("status").filter({ hasText: "Codex setup was not copied" }),
+    ).toBeAttached();
     for (const width of [320, 390]) {
       await page.setViewportSize({ width, height: 800 });
       expect(
@@ -1498,10 +1547,11 @@ describe("connecting an agent", () => {
       .getByRole("listitem")
       .filter({ hasText: "picker-bot" });
     await see(row.locator(".grant-chain")).toHaveText(/ada.*picker-bot/);
-    const expires = await row.locator("time").getAttribute("datetime");
-    const days = (Date.parse(expires ?? "") - Date.now()) / 86_400_000;
-    expect(days).toBeGreaterThan(6);
-    expect(days).toBeLessThan(8);
+    const listed = await stack?.rest<{
+      grants: { agent: string; created_at: number; expires_at: number }[];
+    }>("GET", "/grants");
+    const made = listed?.grants.find((g) => g.agent === "picker-bot");
+    expect((made?.expires_at ?? 0) - (made?.created_at ?? 0)).toBe(7 * 86_400_000);
   });
 
   it("passes axe under forced colours on the pages this changes", async () => {
@@ -1514,7 +1564,19 @@ describe("connecting an agent", () => {
       }
       await visit(page, `${origin}/`);
       await page.emulateMedia({ forcedColors: "active" });
-      await page.getByRole("link", { name: "New repository" }).click();
+      const open = page.getByRole("link", { name: "New repository" });
+      const resting = await open.evaluate((link) => {
+        const style = (
+          globalThis as unknown as {
+            getComputedStyle(e: unknown): { backgroundColor: string; color: string };
+          }
+        ).getComputedStyle(link);
+        return [style.backgroundColor, style.color];
+      });
+      await open.hover();
+      await see(open).toHaveCSS("background-color", resting[0] ?? "");
+      await see(open).toHaveCSS("color", resting[1] ?? "");
+      await open.click();
       await accessible("the new repository dialog in forced colours");
     } finally {
       await page.emulateMedia({ forcedColors: null });

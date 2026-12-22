@@ -1,4 +1,4 @@
-import { data, Form, Link, redirect } from "react-router";
+import { data, Form, Link, redirect, useLocation } from "react-router";
 import { LabelChip } from "../components/label-chip.js";
 import { Message } from "../components/message.js";
 import { VisibilityTag } from "../components/repo-header.js";
@@ -315,15 +315,12 @@ function RepositoryList({ hits }: { hits: RepositoryHit[] }) {
 
 export default function Search({ loaderData }: Route.ComponentProps) {
   const { form, outcome } = loaderData;
+  const { key: navigation } = useLocation();
   return (
     <main className="search-page">
       <h1>Search</h1>
-      {/* Keyed by what was asked: its fields always show the search the page answers. */}
-      <SearchControls
-        key={JSON.stringify(form)}
-        form={form}
-        scopeNeeded={outcome.state === "scope"}
-      />
+      {/* Keyed by each navigation: its fields and Options always show the search the page answers. */}
+      <SearchControls key={navigation} form={form} scopeNeeded={outcome.state === "scope"} />
       {outcome.state === "scope" && (
         <Message tone="error">
           Choose where to search: a repository, an organization or a user, with Scope in Options

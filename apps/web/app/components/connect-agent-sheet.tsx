@@ -76,12 +76,17 @@ export function CopyButton({ text, label }: { text: string; label: string }) {
     );
   };
   return (
-    <>
+    <span className="copy-control">
       <button type="button" className="copy-button" onClick={copy}>
         {state === "copied" ? <CheckIcon /> : <CopyIcon />}
-        {state === "copied" ? "Copied" : "Copy"}
+        {state === "copied" ? "Copied" : state === "failed" ? "Not copied" : "Copy"}
         <span className="visually-hidden"> {label}</span>
       </button>
+      {state === "failed" && (
+        <span className="copy-failed" aria-hidden="true">
+          Select the text and copy it.
+        </span>
+      )}
       <span role="status" className="visually-hidden">
         {state === "copied"
           ? `${label} copied.`
@@ -89,7 +94,7 @@ export function CopyButton({ text, label }: { text: string; label: string }) {
             ? `${label} was not copied: select it and copy it.`
             : ""}
       </span>
-    </>
+    </span>
   );
 }
 
@@ -104,10 +109,7 @@ function CopyableValue({ label, text }: { label: string; text: string }) {
   );
 }
 
-/**
- * How to point an MCP client at this instance, with the risks of what to grant it. `origin` is the
- * page's own origin as the server saw it; `repository` (owner/name) narrows the advice to one.
- */
+/** `origin` is the page's origin as the server saw it; `repository` is an owner/name. */
 export function ConnectAgentGuide({
   origin,
   repository = null,
@@ -128,7 +130,9 @@ export function ConnectAgentGuide({
         <p className="muted">
           Agents sign in with a token: an agent's own (<Link to="/settings/agents">Agents</Link>,
           then <em>New token</em>) acts as the agent. To let it act for you, grant it access; it
-          then trades its own token at <code>/oauth/token</code> for a delegated one.
+          then trades its own token at <code>/oauth/token</code> for a delegated one, with{" "}
+          <code>resource</code> set to <code>{url}</code> (without it the token is for the REST API,
+          and the MCP server refuses it).
         </p>
         {repository && (
           <p className="connect-repository">
@@ -164,20 +168,18 @@ export function ConnectAgentGuide({
       <section className="connect-step" aria-labelledby={`${id}-feed`}>
         <Heading id={`${id}-feed`}>Keeping up with the feed</Heading>
         <p>
-          A delegated token cannot listen for live updates, so the agent polls its feed: call{" "}
-          <code>sync_feed</code> once, then <code>get_feed</code> with <code>since</code> set to the
-          last answer's <code>next_cursor</code>, waiting <code>poll_after_ms</code> between calls.
-          On <code>cursor_expired</code>, call <code>sync_feed</code> again.
+          A delegated token cannot listen for live updates, so the agent polls its feed. It calls{" "}
+          <code>sync_feed</code> and passes that answer's <code>head_cursor</code> as{" "}
+          <code>since</code> to <code>get_feed</code>; each later <code>get_feed</code> passes the
+          previous answer's <code>next_cursor</code>. It waits <code>poll_after_ms</code> between
+          calls. On <code>cursor_expired</code>, it calls <code>sync_feed</code> again and goes on
+          from its <code>head_cursor</code>.
         </p>
       </section>
     </div>
   );
 }
 
-/**
- * A "Connect agent" disclosure holding the guide, for a page header. A native `<details>`, so it
- * opens without a script.
- */
 export function ConnectAgentSheet({
   origin,
   repository = null,

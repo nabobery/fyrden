@@ -151,7 +151,9 @@ button:disabled {
 }
 @media (forced-colors: active) {
   button.primary,
-  .button.primary {
+  button.primary:hover:not(:disabled),
+  .button.primary,
+  .button.primary:hover {
     forced-color-adjust: none;
     border-color: ButtonText;
     background: ButtonText;

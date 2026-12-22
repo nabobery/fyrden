@@ -272,6 +272,11 @@ describe("search in the web UI", () => {
 
   it("searches the scope chosen beside the query, from the first page", async () => {
     await see(options()).toHaveAttribute("open", "");
+    await options().locator("summary").click();
+    await see(options()).not.toHaveAttribute("open");
+    await page.getByRole("button", { name: "Search", exact: true }).click();
+    await see(page.getByRole("alert")).toContainText("Choose where to search");
+    await see(options()).toHaveAttribute("open", "");
     await page.getByLabel("Scope", { exact: true }).selectOption("repo");
     await page.getByLabel("Repository (owner/name) or handle").fill(`${handle}/${name}`);
     await page.getByLabel("Results a page").fill("10");

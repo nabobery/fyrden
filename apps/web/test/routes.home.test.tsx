@@ -1,6 +1,4 @@
-// The home page: a signed-out visitor's landing keeps its points a list; a
-// signed-in person's New repository opens from the header, as a dialog with
-// scripts and as a form on the page without them or after a refusal.
+// The home page: a signed-out visitor's landing keeps its points a list.
 
 import { describe, expect, it } from "vitest";
 import Index, { action, loader } from "../app/routes/_index.js";

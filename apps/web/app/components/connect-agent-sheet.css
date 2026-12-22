@@ -35,6 +35,19 @@
     gap: var(--space-1);
     min-height: var(--control);
   }
+  .copy-control {
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: var(--space-1);
+    max-width: 9rem;
+  }
+  .copy-failed {
+    color: var(--danger);
+    font-size: 0.75rem;
+    text-align: end;
+  }
   .connect-client + .connect-client {
     margin-top: var(--space-4);
   }

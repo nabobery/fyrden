@@ -1,8 +1,3 @@
-// Connecting an agent: the page and the sheet show this instance's MCP URL and
-// each client's setup from the origin the server saw, warn that contents:write
-// merges, explain polling for delegated tokens, and narrow to one repository
-// only when its name is well formed.
-
 import { renderToString } from "react-dom/server";
 import { createRoutesStub, matchRoutes } from "react-router";
 import { describe, expect, it } from "vitest";
@@ -69,10 +64,12 @@ describe("the connection guide", () => {
     inRouter(<ConnectAgentGuide origin={ORIGIN_SEEN} repository={repository} />);
 
   it("warns that contents:write includes merging, and explains polling the feed", () => {
-    const text = textOf(guide());
+    const text = textOf(guide()).replace(/ ([.;,)])/g, "$1");
     expect(text).toContain("contents:write includes merging pull requests");
-    for (const word of ["sync_feed", "get_feed", "next_cursor", "poll_after_ms", "cursor_expired"])
-      expect(text).toContain(word);
+    expect(text).toMatch(
+      /calls sync_feed and passes that answer's head_cursor as since to get_feed; each later get_feed passes the previous answer's next_cursor\. It waits poll_after_ms between calls\. On cursor_expired, it calls sync_feed again and goes on from its head_cursor\./,
+    );
+    expect(text).toContain(`with resource set to ${ORIGIN_SEEN}/mcp`);
     expect(text).toContain(`${ORIGIN_SEEN}/mcp`);
   });
 

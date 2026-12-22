@@ -118,6 +118,10 @@
     margin-top: var(--space-1);
     color: var(--danger);
   }
+  .grant-scope-note {
+    display: block;
+    margin-top: var(--space-1);
+  }
   .grant-repo-picker {
     display: grid;
     gap: var(--space-2);

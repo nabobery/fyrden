@@ -105,6 +105,8 @@ export default function Index({ loaderData }: Route.ComponentProps) {
     );
   const inline = loaderData.newRepository || (refused !== undefined && !openedHere);
   const openDialog = (event: MouseEvent) => {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
+      return;
     const shown = dialog.current;
     if (!shown || typeof shown.showModal !== "function") return;
     event.preventDefault();
