@@ -628,7 +628,7 @@ describe("fyrden ci", () => {
   });
 });
 
-describe("review regressions", () => {
+describe("config, output and log edge cases", () => {
   it("keeps a logout that lands while a login waits on meta.whoami", async () => {
     const path = configPath({ XDG_CONFIG_HOME: home });
     await cli(["auth", "login", "--url", "https://a.example", "--token-stdin"], {
@@ -729,7 +729,7 @@ describe("review regressions", () => {
       },
     });
     expect(logs.json().data).toMatchObject({ next_cursor: null, next_from: 1 });
-    expect(logs.json().data.rows).toHaveLength(2);
+    expect(logs.json().data.rows).toEqual([{ i: 0, t: 1, c: "a b" }]);
     const text = await cli(["ci", "logs", "run_abc", "1", "--max-rows", "1"], {
       routes: {
         [`GET ${REPO_PATH}/actions/runs/run_abc/jobs/1/logs/rows`]: {
@@ -765,7 +765,7 @@ describe("review regressions", () => {
   });
 });
 
-describe("second review regressions", () => {
+describe("error format, redaction and log paging", () => {
   const rowsPath = `${REPO_PATH}/actions/runs/run_abc/jobs/1/logs/rows`;
 
   it("picks the error format from where --json is a flag, even when parsing fails", async () => {
@@ -853,7 +853,10 @@ describe("second review regressions", () => {
     });
     expect(split.sent).toHaveLength(2);
     expect(split.json().data).toMatchObject({ next_cursor: null, next_from: 2 });
-    expect(split.json().data.rows.map((r: { i: number }) => r.i)).toEqual([0, 1, 1]);
+    expect(split.json().data.rows).toEqual([
+      { i: 0, t: 1, c: "a" },
+      { i: 1, t: 1, c: "b1 b2" },
+    ]);
   });
 
   it("stops after --max-pages pages with a cursor to resume from", async () => {
@@ -882,6 +885,50 @@ describe("second review regressions", () => {
       },
     );
     expect(resumed.sent[0]?.url.searchParams.get("cursor")).toBe("c2");
+  });
+});
+
+describe("split log rows", () => {
+  const rowsPath = `${REPO_PATH}/actions/runs/run_abc/jobs/1/logs/rows`;
+  const halves: Record<string, unknown> = {
+    "": {
+      rows: [{ i: 0, t: 1, c: `key=${TOKEN.slice(0, 8)}`, o: 0, end: false }],
+      state: "complete",
+      end: 1,
+      next_cursor: "p2",
+    },
+    p2: {
+      rows: [{ i: 0, t: 1, c: TOKEN.slice(8), o: 12, end: true }],
+      state: "complete",
+      end: 1,
+      next_cursor: null,
+    },
+  };
+
+  it("redacts a token split across a row's pieces in JSON as in Markdown", async () => {
+    const routes = {
+      [`GET ${rowsPath}`]: (sent: { url: URL }) =>
+        halves[sent.url.searchParams.get("cursor") ?? ""],
+    };
+    const json = await cli(["ci", "logs", "run_abc", "1", "--json"], { routes });
+    expect(json.json().data.rows).toEqual([{ i: 0, t: 1, c: "key=<redacted>" }]);
+    const text = await cli(["ci", "logs", "run_abc", "1"], { routes });
+    expect(text.stdout).toContain("key=<redacted>");
+  });
+
+  it("holds --max-pages mid-row and resumes at the piece's offset", async () => {
+    const routes = {
+      [`GET ${rowsPath}`]: (sent: { url: URL }) =>
+        halves[sent.url.searchParams.get("cursor") ?? ""],
+    };
+    const first = await cli(["ci", "logs", "run_abc", "1", "--max-pages", "1", "--json"], {
+      routes,
+    });
+    expect(first.sent).toHaveLength(1);
+    expect(first.json().data).toMatchObject({ next_cursor: "p2", next_from: null });
+    const resumed = await cli(["ci", "logs", "run_abc", "1", "--cursor", "p2"], { routes });
+    expect(resumed.sent).toHaveLength(1);
+    expect(resumed.stdout).toContain(`\`\`\`\n…${TOKEN.slice(8)}\n\`\`\``);
   });
 });
 

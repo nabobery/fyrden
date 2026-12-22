@@ -43,26 +43,28 @@ export interface LogLine {
   readonly text: string;
 }
 
-export function logLines(rows: readonly LogRow[]): LogLine[] {
-  const lines: LogLine[] = [];
-  let open: number | undefined;
+/**
+ * Rows with each row's pieces joined into one, so a value split across pieces (a token the
+ * output must redact) is whole; a row still unfinished, or begun mid-row, stays a piece.
+ */
+export function joinRows(rows: readonly LogRow[]): LogRow[] {
+  const joined: LogRow[] = [];
   for (const row of rows) {
-    if ("omitted" in row) {
-      lines.push({ i: row.i, text: `[row ${row.i} omitted: ${row.bytes} bytes]` });
-      open = undefined;
-      continue;
-    }
-    if ("o" in row) {
-      const last = lines[lines.length - 1];
-      if (open === row.i && last) lines[lines.length - 1] = { i: row.i, text: last.text + row.c };
-      else lines.push({ i: row.i, text: row.o > 0 ? `…${row.c}` : row.c });
-      open = row.end ? undefined : row.i;
-      continue;
-    }
-    lines.push({ i: row.i, text: row.c });
-    open = undefined;
+    const last = joined[joined.length - 1];
+    if ("o" in row && last && "o" in last && !last.end && last.i === row.i)
+      joined[joined.length - 1] = { ...last, c: last.c + row.c, end: row.end };
+    else joined.push({ ...row });
   }
-  return lines;
+  return joined.map((row) =>
+    "o" in row && row.o === 0 && row.end ? { i: row.i, t: row.t, c: row.c } : row,
+  );
+}
+
+export function logLines(rows: readonly LogRow[]): LogLine[] {
+  return joinRows(rows).map((row) => {
+    if ("omitted" in row) return { i: row.i, text: `[row ${row.i} omitted: ${row.bytes} bytes]` };
+    return { i: row.i, text: "o" in row && row.o > 0 ? `…${row.c}` : row.c };
+  });
 }
 
 function unfinished(rows: readonly LogRow[]): boolean {
@@ -258,10 +260,16 @@ export const ciGroup: Group = {
           // A page that moved no further, or one with no rows, has reached the end there is so far.
           if (page.rows.length === 0 || !page.next_cursor || page.next_cursor === cursor) break;
           cursor = page.next_cursor;
+          // The page budget holds even mid-row: the cursor resumes at the piece's offset.
+          if (pages >= maxPages) {
+            stopped = "--max-pages";
+            break;
+          }
           if (unfinished(rows)) continue;
-          if (seen.size >= maxRows) stopped = "--max-rows";
-          else if (pages >= maxPages) stopped = "--max-pages";
-          if (stopped) break;
+          if (seen.size >= maxRows) {
+            stopped = "--max-rows";
+            break;
+          }
         }
         const all = logLines(rows);
         const lines = all.slice(0, maxRows);
@@ -277,9 +285,9 @@ export const ciGroup: Group = {
             end: page.end,
             next_cursor: nextCursor,
             next_from: nextFrom,
-            rows: dropped
-              ? rows.filter((row) => lastShown !== undefined && row.i <= lastShown)
-              : rows,
+            rows: joinRows(
+              dropped ? rows.filter((row) => lastShown !== undefined && row.i <= lastShown) : rows,
+            ),
           },
           markdown: () =>
             blocks(
