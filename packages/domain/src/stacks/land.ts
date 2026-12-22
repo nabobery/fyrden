@@ -235,6 +235,7 @@ export type StackLandPlanRefusal =
   | "empty"
   | "too_large"
   | "invalid_trunk"
+  | "missing_layer"
   | "invalid_pull_number"
   | "invalid_head_sha"
   | "duplicate_layer"
@@ -318,7 +319,10 @@ function inconsistency(state: StackLandState): string | null {
     return "stop_on_layer is not merged";
   if (state.merged.some((m, i) => m.number !== plan.layers[i]?.number))
     return "merged out of plan order";
-  if (state.revision === 0 && (state.step !== "verify_head" || state.position !== 0))
+  if (
+    state.revision === 0 &&
+    (state.step !== "verify_head" || state.position !== 0 || state.stopPassed)
+  )
     return "revision 0 is not the start";
   const stopAt = plan.layers.findIndex((l) => l.number === plan.stopOnLayer);
   if (state.status === "completed") {
@@ -632,6 +636,8 @@ export function planStackLand(request: StackLandRequest): StackLandPlanResult {
   const { layers } = request;
   if (layers.length === 0) return { ok: false, refusal: "empty" };
   if (layers.length > MAX_STACK_SIZE) return { ok: false, refusal: "too_large" };
+  for (let i = 0; i < layers.length; i++)
+    if (layers[i] === undefined) return { ok: false, refusal: "missing_layer" };
   if (request.trunk.length === 0) return { ok: false, refusal: "invalid_trunk" };
   if (layers.some((l) => !Number.isSafeInteger(l.number) || l.number < 1))
     return { ok: false, refusal: "invalid_pull_number" };

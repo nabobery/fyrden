@@ -611,11 +611,28 @@ describe("advanceStackLand", () => {
     ).toStrictEqual({ ok: false, refusal: "invalid_event" });
   });
 
+  it("refuses a request with a missing layer", () => {
+    const layers = [requestLayer(1), requestLayer(2), requestLayer(3)];
+    delete layers[1];
+    expect(planStackLand({ ...request([]), layers })).toStrictEqual({
+      ok: false,
+      refusal: "missing_layer",
+    });
+  });
+
   it("reads back no run that skipped its stop_on_layer", () => {
     const { state } = started([1, 2], { stopOnLayer: 1 });
     expect(StackLandStateSchema.safeParse(state).success).toBe(true);
     expect(
       StackLandStateSchema.safeParse({ ...state, status: "running", pause: null }).success,
+    ).toBe(false);
+    expect(
+      StackLandStateSchema.safeParse({
+        ...state,
+        status: "running",
+        pause: null,
+        stopPassed: true,
+      }).success,
     ).toBe(false);
     const late = started([1, 2], { stopOnLayer: 2 });
     let current = late;
