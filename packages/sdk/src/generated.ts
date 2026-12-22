@@ -2985,7 +2985,7 @@ export type ReposAuditListOutput = {
       via?: string;
     };
   })[];
-  /** Unix time in milliseconds: entries older than this have been moved to the archive and are not listed (all of them when there is none left); null when none have. */
+  /** Unix time in milliseconds: the list is complete only for entries after this time; entries at or before it may have been moved to the archive and not be listed. Null when none have been. */
   archived_before: number | null;
   /** Pass as `cursor` for the next page; null on the last page. */
   next_cursor: string | null;
@@ -12642,7 +12642,7 @@ export interface Operations {
   "repos.actions.retention.set": { input: ReposActionsRetentionSetInput; output: ReposActionsRetentionSetOutput };
   /** Clear artifact and log retention settings for a repository. Fyrden (GitHub has no such endpoint): clears the repository's value, so its new runs take the organization's (or the deployment's) again. Clearing none answers 204 too. Repository administrators only. */
   "repos.actions.retention.delete": { input: ReposActionsRetentionDeleteInput; output: ReposActionsRetentionDeleteOutput };
-  /** List a repository's recent audit log. The repository's own recent audit log, newest first: pushes, repository updates, rulesets, pull requests, issues, comments, labels, milestones and releases, with who did it and through which agents. Directory events (creation, transfer, deletion, Actions access and bindings) are not in it. Rows move to the archive and leave this list some days after they are written: `archived_before` says from when it is complete. One page examines at most 1,000 entries, so a filtered page may hold fewer than `per_page`, or none, with `next_cursor` to go on. 409 `cursor_stale` for a cursor made before the repository was restored. Repository administrators only. */
+  /** List a repository's recent audit log. The repository's own recent audit log, newest first: pushes, repository updates, rulesets, pull requests, issues, comments, labels, milestones and releases, with who did it and through which agents. Directory events (creation, transfer, deletion, Actions access and bindings) are not in it. Rows move to the archive and leave this list some days after they are written: `archived_before` says after when it is complete. One page examines at most 1,000 entries, so a filtered page may hold fewer than `per_page`, or none, with `next_cursor` to go on. 409 `cursor_stale` for a cursor made before the repository was restored. Repository administrators only. */
   "repos.audit.list": { input: ReposAuditListInput; output: ReposAuditListOutput };
   /** Get artifact and log retention settings for an organization. How long the organization's runs are kept, where its repositories set none. Organization owners only. A user's namespace has no account-wide value: its handle answers 404 `not_an_org`. */
   "orgs.actions.retention.get": { input: OrgsActionsRetentionGetInput; output: OrgsActionsRetentionGetOutput };

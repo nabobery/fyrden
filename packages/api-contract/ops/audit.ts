@@ -41,7 +41,7 @@ export const listRepoAudit = defineOperation({
   path: "/repos/{owner}/{repo}/audit",
   summary: "List a repository's recent audit log",
   description:
-    "The repository's own recent audit log, newest first: pushes, repository updates, rulesets, pull requests, issues, comments, labels, milestones and releases, with who did it and through which agents. Directory events (creation, transfer, deletion, Actions access and bindings) are not in it. Rows move to the archive and leave this list some days after they are written: `archived_before` says from when it is complete. One page examines at most 1,000 entries, so a filtered page may hold fewer than `per_page`, or none, with `next_cursor` to go on. 409 `cursor_stale` for a cursor made before the repository was restored. Repository administrators only.",
+    "The repository's own recent audit log, newest first: pushes, repository updates, rulesets, pull requests, issues, comments, labels, milestones and releases, with who did it and through which agents. Directory events (creation, transfer, deletion, Actions access and bindings) are not in it. Rows move to the archive and leave this list some days after they are written: `archived_before` says after when it is complete. One page examines at most 1,000 entries, so a filtered page may hold fewer than `per_page`, or none, with `next_cursor` to go on. 409 `cursor_stale` for a cursor made before the repository was restored. Repository administrators only.",
   input: z.object({
     owner: z
       .string()
@@ -68,7 +68,7 @@ export const listRepoAudit = defineOperation({
       .int()
       .nullable()
       .describe(
-        "Unix time in milliseconds: entries older than this have been moved to the archive and are not listed (all of them when there is none left); null when none have.",
+        "Unix time in milliseconds: the list is complete only for entries after this time; entries at or before it may have been moved to the archive and not be listed. Null when none have been.",
       ),
     next_cursor: z
       .string()

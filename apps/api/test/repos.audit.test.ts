@@ -310,6 +310,21 @@ describe("archived_before", () => {
     });
   });
 
+  it("is an exclusive bound: a row pruned at the same time as one held may be missing", async () => {
+    await withRows([T0], async ({ storage, archive }) => {
+      await archive(T0);
+      storage.sql.exec(
+        `INSERT INTO audit_log (epoch_gen, at, actor_id, action, target_id, result, details)
+         VALUES (1, ?, 'usr_actor', 'refs.update', 'rep_x', 'ok', NULL)`,
+        T0,
+      );
+      await archive(T0 + 8 * DAY);
+      const page = read(storage, T0 + 8 * DAY);
+      expect(page.entries.map((e) => [e.seq, e.at])).toEqual([[2, T0]]);
+      expect(page.archivedBefore).toBe(T0);
+    });
+  });
+
   it("is the time asked when every row was pruned", async () => {
     await withRows([T0, T0 + 1], async ({ storage, archive }) => {
       await archive(T0);

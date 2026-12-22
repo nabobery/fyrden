@@ -24,11 +24,15 @@ export type AuditLogPage =
   | {
       readonly epoch: number;
       readonly entries: AuditLogEntry[];
-      /** Where the next read starts: below the last row examined; null when none is left. */
+      /**
+       * The next read's `before.seq`: the last entry returned when another
+       * match follows it, else the last row examined when the scan stopped
+       * at its bound; null when no row is left.
+       */
       readonly next: number | null;
       /**
-       * Rows of this storage's history written before this time were
-       * pruned after archiving; null when none were.
+       * Rows of this storage's history written at or before this time may
+       * have been pruned after archiving; null when none were.
        */
       readonly archivedBefore: number | null;
     }
@@ -65,17 +69,19 @@ export function readAuditLog(
   now: number,
 ): AuditLogPage {
   if (query.before !== null && query.before.epoch !== epoch) return { stale: true };
-  const scanned = storage.sql
-    .exec<Row>(
-      `SELECT seq, at, actor_id, act_chain, action, details FROM audit_log
-       WHERE seq < ? ORDER BY seq DESC LIMIT ?`,
-      query.before?.seq ?? Number.MAX_SAFE_INTEGER,
-      AUDIT_SCAN_ROWS,
-    )
-    .toArray();
+  const rows = storage.sql.exec<Row>(
+    `SELECT seq, at, actor_id, act_chain, action, details FROM audit_log
+     WHERE seq < ? ORDER BY seq DESC LIMIT ?`,
+    query.before?.seq ?? Number.MAX_SAFE_INTEGER,
+    AUDIT_SCAN_ROWS,
+  );
   const entries: AuditLogEntry[] = [];
   let next: number | null = null;
-  for (const row of scanned) {
+  let examined = 0;
+  let lastExamined: number | null = null;
+  for (const row of rows) {
+    examined++;
+    lastExamined = row.seq;
     if (query.action !== null && row.action !== query.action) continue;
     if (query.actorId !== null && row.actor_id !== query.actorId) continue;
     if (entries.length === query.limit) {
@@ -91,7 +97,6 @@ export function readAuditLog(
       details: row.details,
     });
   }
-  const last = scanned.at(-1);
-  if (next === null && scanned.length === AUDIT_SCAN_ROWS && last) next = last.seq;
+  if (next === null && examined === AUDIT_SCAN_ROWS) next = lastExamined;
   return { epoch, entries, next, archivedBefore: archivedBefore(storage, now) };
 }
