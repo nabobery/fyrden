@@ -2,8 +2,7 @@
  * Fjord, the web app's one palette: page colours, code colours and diff fills
  * for each colour scheme. `app.css` repeats the page and diff values, each token
  * as `light-dark(light, dark)`, so a page paints before any script runs; a test
- * keeps the two equal, and another checks every colour against every surface it
- * can land on (4.5:1 or more, WCAG AA).
+ * keeps the two equal.
  */
 
 import type { Theme } from "@pierre/highlights";

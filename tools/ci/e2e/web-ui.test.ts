@@ -836,6 +836,78 @@ describe("the web UI", () => {
     }
   });
 
+  it("closes the account menu when focus leaves it, so the panel never covers the focused control", async () => {
+    const before = page.viewportSize();
+    await page.setViewportSize({ width: 320, height: 800 });
+    try {
+      await visit(page, `${origin}/ada/demo`);
+      const menu = accountMenu();
+      const focusedUncovered = () =>
+        page.evaluate<boolean>(
+          `(() => {
+            const at = document.activeElement;
+            const box = at.getBoundingClientRect();
+            const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+            return !!hit && at.contains(hit);
+          })()`,
+        );
+
+      await openAccountMenu();
+      await menu.locator("summary").focus();
+      await page.keyboard.press("Shift+Tab");
+      await see(page.locator("header.site .site-search input")).toBeFocused();
+      await see(menu).not.toHaveAttribute("open");
+      expect(await focusedUncovered(), "search").toBe(true);
+      await page.keyboard.press("Shift+Tab");
+      await see(
+        page.getByRole("navigation", { name: "Site" }).getByRole("link", { name: "Agents" }),
+      ).toBeFocused();
+      expect(await focusedUncovered(), "Agents").toBe(true);
+
+      await openAccountMenu();
+      await schemeButton("Dark").focus();
+      await see(menu, "focus on a scheme button keeps it open").toHaveAttribute("open", "");
+      const signOut = page.getByRole("button", { name: "Sign out" });
+      await signOut.focus();
+      await see(menu, "focus on Sign out keeps it open").toHaveAttribute("open", "");
+      await page.keyboard.press("Tab");
+      await see(menu).not.toHaveAttribute("open");
+      expect(
+        await page.evaluate<boolean>(
+          `!document.querySelector("header.site details.account-menu").contains(document.activeElement)`,
+        ),
+      ).toBe(true);
+      expect(await focusedUncovered(), "past Sign out").toBe(true);
+    } finally {
+      if (before) await page.setViewportSize(before);
+    }
+  });
+
+  it("keeps the site nav's current page apart from its other links in forced colours", async () => {
+    await page.emulateMedia({ forcedColors: "active" });
+    try {
+      await visit(page, `${origin}/settings/agents`);
+      const site = page.getByRole("navigation", { name: "Site" });
+      const current = site.getByRole("link", { name: "Agents" });
+      const other = site.getByRole("link", { name: "Inbox" });
+      await see(current).toHaveAttribute("aria-current", "page");
+      await see(other).not.toHaveAttribute("aria-current");
+      await see(current).toHaveCSS("border-bottom-style", "solid");
+      await see(current).toHaveCSS("border-bottom-width", "2px");
+      await see(other).toHaveCSS("border-bottom-style", "none");
+      const heights = await Promise.all(
+        [current, other].map(async (link) => (await link.boundingBox())?.height),
+      );
+      expect(heights[0]).toBe(heights[1]);
+      await other.hover();
+      await see(other).toHaveCSS("border-bottom-style", "solid");
+      expect((await other.boundingBox())?.height).toBe(heights[1]);
+      await page.mouse.move(0, 0);
+    } finally {
+      await page.emulateMedia({ forcedColors: "none" });
+    }
+  });
+
   it("draws code in Geist Mono, on the server's lines and in the renderer's, with the page's own font", async () => {
     const families = (on: Page, selector: string) =>
       on

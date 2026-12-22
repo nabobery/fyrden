@@ -98,7 +98,7 @@ header.site .brand svg {
   display: inline-flex;
   align-items: center;
   min-height: var(--control);
-  border-bottom: 2px solid transparent;
+  padding-block-end: 2px;
   color: var(--fg);
   font-weight: 500;
   text-decoration: none;
@@ -106,12 +106,14 @@ header.site .brand svg {
 }
 .site-nav a:hover,
 .site-sign-in:hover {
-  border-bottom-color: var(--border-strong);
+  padding-block-end: 0;
+  border-bottom: 2px solid var(--border-strong);
 }
 .site-nav a[aria-current="page"] {
+  padding-block-end: 0;
   color: var(--fg);
   font-weight: 600;
-  border-bottom-color: var(--fg);
+  border-bottom: 2px solid var(--fg);
 }
 .site-nav a:focus-visible {
   outline-offset: -2px;

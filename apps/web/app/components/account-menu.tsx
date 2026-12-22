@@ -5,8 +5,7 @@ import { Identity } from "./identity.js";
 
 /**
  * The signed-in person's links, `children` (the colour scheme control) and Sign out, behind
- * their handle. A native `<details>`, so it opens without a script; with one it also closes
- * on Escape, a press outside it, a link followed and any change of page.
+ * their handle: a native `<details>`, so it works without a script.
  */
 export function AccountMenu({ handle, children }: { handle: string; children: ReactNode }) {
   const menu = useRef<HTMLDetailsElement>(null);
@@ -37,12 +36,18 @@ export function AccountMenu({ handle, children }: { handle: string; children: Re
       details.open = false;
       if (focusInside) details.querySelector("summary")?.focus();
     };
+    const closeLeft = (event: FocusEvent) => {
+      const to = event.relatedTarget;
+      if (details.open && to instanceof Node && !details.contains(to)) details.open = false;
+    };
     document.addEventListener("pointerdown", closeOutside);
     details.addEventListener("click", closeFollowed);
+    details.addEventListener("focusout", closeLeft);
     document.addEventListener("keydown", closeOnEscape);
     return () => {
       document.removeEventListener("pointerdown", closeOutside);
       details.removeEventListener("click", closeFollowed);
+      details.removeEventListener("focusout", closeLeft);
       document.removeEventListener("keydown", closeOnEscape);
     };
   }, []);
