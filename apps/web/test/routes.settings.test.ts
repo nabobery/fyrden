@@ -12,10 +12,12 @@ import { renderPage } from "./helpers/render.js";
 
 const refused = () => json({ status: 429, code: "rate_limited", detail: "Slow down." }, 429);
 
+const PICKER = { viewer: "ada", repositories: [], moreRepositories: false, askedRepository: null };
+
 const run = async (
   act: typeof agentsAction | typeof tokensAction,
   path: string,
-  fields: Record<string, string>,
+  fields: Parameters<typeof formPost>[1],
   answer: () => Response,
 ) => {
   const { context, calls } = fakeApi(answer);
@@ -73,15 +75,48 @@ describe("creating a grant", () => {
   });
 
   it("reports the repositories the API stored, not the names sent", async () => {
-    const fields = { ...grant, reach: "selected", repositories: "ada/tides\nADA/TIDES" };
+    const fields = { ...grant, reach: "selected", repositories: "ada/tides\nada/tides-moved" };
     const { result, call } = await run(
       agentsAction,
       "/settings/agents",
       fields,
       stored(["repo_1"]),
     );
-    expect(await call?.json()).toMatchObject({ repositories: ["ada/tides", "ADA/TIDES"] });
+    expect(await call?.json()).toMatchObject({ repositories: ["ada/tides", "ada/tides-moved"] });
     expect(result).toEqual({ done: "Grant created for 1 repository." });
+  });
+
+  const pickedAndTyped = (picked: string[], typed: string) => [
+    ...Object.entries({ ...grant, reach: "selected", repositories: typed }),
+    ...picked.map((name) => ["repository", name] as const),
+  ];
+
+  it("counts a name once whatever its case, keeping the first spelling", async () => {
+    const fields = pickedAndTyped(["ada/Tides", "ada/charts"], "ADA/TIDES\nada/CHARTS\nada/maps");
+    const { call } = await run(agentsAction, "/settings/agents", fields, stored(["repo_1"]));
+    expect(await call?.json()).toMatchObject({
+      repositories: ["ada/Tides", "ada/charts", "ada/maps"],
+    });
+  });
+
+  it("sends 100 picked repositories with one of them typed again in another case", async () => {
+    const fields = pickedAndTyped(names(100), "ADA/R0");
+    const { call } = await run(agentsAction, "/settings/agents", fields, stored(["repo_1"]));
+    expect(await call?.json()).toMatchObject({ repositories: names(100) });
+  });
+
+  it("refuses 100 picked repositories and one more typed, counting each once", async () => {
+    const fields = pickedAndTyped(names(100), "ADA/R0\nada/other");
+    const { context, calls } = fakeApi(stored(null));
+    const result = await agentsAction({
+      request: formPost("/settings/agents", fields),
+      context,
+      params: {},
+    } as never);
+    expect(result).toMatchObject({
+      error: "A grant names 100 repositories at most; this one names 101.",
+    });
+    expect(calls).toEqual([]);
   });
 
   it("covers every repository only when that was chosen", async () => {
@@ -104,7 +139,9 @@ describe("creating a grant", () => {
         agent: "bot",
         scopes: ["contents:read"],
         reach: "selected",
+        picked: [],
         repositories: "ada/tides",
+        expiry: "",
         days: "7",
       },
     });
@@ -149,6 +186,7 @@ describe("creating a grant", () => {
   });
 
   const emptyPage = {
+    ...PICKER,
     agents: [],
     grants: [],
     agentPages: { next: null, first: null },
@@ -175,7 +213,9 @@ describe("creating a grant", () => {
         agent: "bot",
         scopes: ["contents:read"],
         reach: "selected",
+        picked: [],
         repositories: typed,
+        expiry: "",
         days: "7",
       },
     });
@@ -246,7 +286,9 @@ describe("creating a grant", () => {
 describe("the grants listing", () => {
   const listed = (id: string, repositories: string[] | null) => ({
     id,
+    grantor: "ada",
     agent: "bot",
+    parent_id: null,
     scopes: ["contents:read"],
     expires_at: Date.UTC(2027, 0, 15),
     revoked_at: null,
@@ -254,6 +296,7 @@ describe("the grants listing", () => {
     repositories,
   });
   const page = {
+    ...PICKER,
     agents: [],
     grants: [
       listed("grt_A", ["repo_tides"]),
@@ -277,6 +320,13 @@ describe("the grants listing", () => {
     expect(row("grt_C")).toContain("every repository you can reach");
     expect(row("grt_C")).not.toContain("<details");
   });
+
+  it("shows each grant's id, which the agent exchanges its token under", () => {
+    const html = renderPage(Agents, "/settings/agents", page);
+    for (const id of ["grt_A", "grt_B", "grt_C"]) {
+      expect(html).toContain(`<span class="visually-hidden">Grant id: </span><code>${id}</code>`);
+    }
+  });
 });
 
 describe("the settings pages' listings", () => {
@@ -286,6 +336,7 @@ describe("the settings pages' listings", () => {
       const path = new URL(request.url).pathname;
       if (path === "/auth/session") return json({ user: { id: "usr_1", handle: "ada" } });
       if (path === "/api/agents") return json({ agents: [], next_cursor: "A2" });
+      if (path === "/api/user/repos") return json({ repos: [], next_cursor: null });
       return json({ grants: [], next_cursor: null });
     });
     const request = new Request("https://fyrden.test/settings/agents?agents=A1&grants=G1", {
@@ -295,6 +346,7 @@ describe("the settings pages' listings", () => {
     const asked = calls.map((c) => `${new URL(c.url).pathname}${new URL(c.url).search}`);
     expect(asked).toContain("/api/agents?per_page=100&cursor=A1");
     expect(asked).toContain("/api/grants?per_page=100&cursor=G1");
+    expect(asked).toContain("/api/user/repos?per_page=100");
     expect(data).toMatchObject({
       agentPages: {
         next: "/settings/agents?agents=A2&grants=G1",
@@ -364,7 +416,13 @@ describe("an empty listing page", () => {
   const laterPage: Pages = { next: null, first: "/settings/agents" };
   const agentsPage = (agentPages: Pages, grantPages = firstPage) =>
     textOf(
-      renderPage(Agents, "/settings/agents", { agents: [], grants: [], agentPages, grantPages }),
+      renderPage(Agents, "/settings/agents", {
+        ...PICKER,
+        agents: [],
+        grants: [],
+        agentPages,
+        grantPages,
+      }),
     );
   const tokensPage = (pages: Pages) =>
     textOf(renderPage(Tokens, "/settings/tokens", { tokens: [], pages, host: "fyrden.test" }));
@@ -411,11 +469,14 @@ describe("a listed token or grant", () => {
     expect(tokens).toContain("Scopes: all your rights");
     const grants = textOf(
       renderPage(Agents, "/settings/agents", {
+        ...PICKER,
         agents: [],
         grants: [
           {
             id: "grt_A",
+            grantor: "ada",
             agent: "bot",
+            parent_id: null,
             scopes: ["metadata:read", "contents:write"],
             expires_at: Date.UTC(2027, 0, 15),
             revoked_at: null,
@@ -432,11 +493,14 @@ describe("a listed token or grant", () => {
 
   it("lists a grant's repository ids as a list, whatever the browser does with a markerless one", () => {
     const html = renderPage(Agents, "/settings/agents", {
+      ...PICKER,
       agents: [],
       grants: [
         {
           id: "grt_A",
+          grantor: "ada",
           agent: "bot",
+          parent_id: null,
           scopes: ["contents:read"],
           expires_at: Date.UTC(2027, 0, 15),
           revoked_at: null,
@@ -448,5 +512,262 @@ describe("a listed token or grant", () => {
       grantPages: { next: null, first: null },
     });
     expect(html).toMatch(/<ul(?=[^>]*\brole="list")(?=[^>]*aria-label="Repository ids")[^>]*>/);
+  });
+});
+
+describe("the grant builder", () => {
+  const post = (fields: [string, string][]) => {
+    const { context, calls } = fakeApi(() =>
+      json({ id: "grt_1", agent: "bot", scopes: ["contents:read"], repositories: ["r"] }, 201),
+    );
+    const request = new Request("https://fyrden.test/settings/agents", {
+      method: "POST",
+      headers: { Origin: "https://fyrden.test", Cookie: "__Host-fyrden_session=s" },
+      body: new URLSearchParams([
+        ["intent", "grant"],
+        ["agent", "bot"],
+        ["scopes", "contents:read"],
+        ["reach", "selected"],
+        ...fields,
+      ]),
+    });
+    return { done: agentsAction({ request, context, params: {} } as never), calls };
+  };
+  const sent = async (fields: [string, string][]) => {
+    const { done, calls } = post(fields);
+    await done;
+    return calls[0]?.json();
+  };
+
+  it("sends the repositories picked and those typed, each once", async () => {
+    expect(
+      await sent([
+        ["repository", "ada/tides"],
+        ["repository", "ada/charts"],
+        ["repositories", "ada/charts\nada/buoys"],
+        ["days", "30"],
+      ]),
+    ).toMatchObject({ repositories: ["ada/tides", "ada/charts", "ada/buoys"] });
+  });
+
+  it("takes a preset's lifetime over the typed days, and the typed days for Custom", async () => {
+    const reach: [string, string][] = [["repository", "ada/tides"]];
+    expect(await sent([...reach, ["expiry", "90"], ["days", "12"]])).toMatchObject({
+      expires_in_days: 90,
+    });
+    expect(await sent([...reach, ["expiry", "custom"], ["days", "12"]])).toMatchObject({
+      expires_in_days: 12,
+    });
+    expect(await sent([...reach, ["expiry", "1000"], ["days", "12"]])).toMatchObject({
+      expires_in_days: 12,
+    });
+  });
+
+  it.each([
+    ["more than a year", "366"],
+    ["no days", ""],
+    ["part of a day", "1.5"],
+    ["none at all", "0"],
+  ])(
+    "refuses a custom lifetime of %s before calling the API, keeping what was typed",
+    async (_case, days) => {
+      const { done, calls } = post([
+        ["repository", "ada/tides"],
+        ["expiry", "custom"],
+        ["days", days],
+      ]);
+      expect(await done).toMatchObject({
+        error: "A grant lasts 1 to 365 whole days: pick a length or write one.",
+        submittedGrant: { expiry: "custom", days, picked: ["ada/tides"] },
+      });
+      expect(calls).toEqual([]);
+    },
+  );
+
+  it("keeps picked repositories it can no longer list, beside those typed, after a refusal", () => {
+    const refusedGrant = {
+      error: "A grant lasts 1 to 365 whole days: pick a length or write one.",
+      submittedGrant: {
+        agent: "bot",
+        scopes: ["contents:read"],
+        reach: "selected",
+        picked: ["ada/tides"],
+        repositories: "ada/charts",
+        expiry: "custom",
+        days: "",
+      },
+    };
+    const html = renderPage(
+      Agents,
+      "/settings/agents",
+      {
+        ...PICKER,
+        repositoriesUnlisted: true,
+        agents: [],
+        grants: [],
+        agentPages: { next: null, first: null },
+        grantPages: { next: null, first: null },
+      },
+      refusedGrant,
+    );
+    expect(html).toMatch(
+      /<textarea[^>]*id="grant-repositories"[^>]*>ada\/tides\nada\/charts<\/textarea>/,
+    );
+    expect(html).toMatch(/<input[^>]*id="grant-days"[^>]*value=""/);
+    expect(html).toMatch(/<input[^>]*id="grant-expiry-custom"[^>]*checked=""/);
+  });
+
+  it.each(["1e", "0x10", "1.0000000000000001", "+7"])(
+    "refuses a custom length of %s, which is not written as whole days",
+    async (days) => {
+      const { done, calls } = post([
+        ["repository", "ada/tides"],
+        ["expiry", "custom"],
+        ["days", days],
+      ]);
+      expect(await done).toMatchObject({
+        error: "A grant lasts 1 to 365 whole days: pick a length or write one.",
+      });
+      expect(calls).toEqual([]);
+    },
+  );
+
+  it("takes a preset whatever the custom field holds", async () => {
+    expect(
+      await sent([
+        ["repository", "ada/tides"],
+        ["expiry", "7"],
+        ["days", "366"],
+      ]),
+    ).toMatchObject({ expires_in_days: 7 });
+  });
+
+  it.each([
+    ["refuses", () => json({ status: 503, code: "unavailable" }, 503)],
+    ["answers what is not JSON", () => new Response("upstream down", { status: 503 })],
+    [
+      "cannot be reached",
+      () => {
+        throw new TypeError("network connection lost");
+      },
+    ],
+  ])("keeps the page when listing the viewer's repositories %s", async (_case, listing) => {
+    const { loader } = await import("../app/routes/settings.agents.js");
+    const { context } = fakeApi((request) => {
+      const path = new URL(request.url).pathname;
+      if (path === "/auth/session") return json({ user: { id: "usr_1", handle: "ada" } });
+      if (path === "/api/user/repos") return listing();
+      if (path === "/api/agents") return json({ agents: [], next_cursor: null });
+      return json({ grants: [], next_cursor: null });
+    });
+    const request = new Request("https://fyrden.test/settings/agents", {
+      headers: { Cookie: "__Host-fyrden_session=s" },
+    });
+    const data = await loader({ request, context, params: {} } as never);
+    expect(data).toMatchObject({ repositories: [], repositoriesUnlisted: true });
+    const html = renderPage(Agents, "/settings/agents", data);
+    expect(textOf(html)).toContain("Your repositories could not be listed just now");
+    expect(html).toMatch(/<textarea[^>]*id="grant-repositories"/);
+  });
+
+  it("sends a viewer whose session ends while listing repositories to sign in", async () => {
+    const { loader } = await import("../app/routes/settings.agents.js");
+    const { context } = fakeApi((request) => {
+      const path = new URL(request.url).pathname;
+      if (path === "/auth/session") return json({ user: { id: "usr_1", handle: "ada" } });
+      if (path === "/api/user/repos") return json({}, 401);
+      if (path === "/api/agents") return json({ agents: [], next_cursor: null });
+      return json({ grants: [], next_cursor: null });
+    });
+    const request = new Request("https://fyrden.test/settings/agents", {
+      headers: { Cookie: "__Host-fyrden_session=s" },
+    });
+    await expect(loader({ request, context, params: {} } as never)).rejects.toSatisfy(
+      (thrown) => thrown instanceof Response && thrown.status === 302,
+    );
+  });
+
+  const builder = (extra: Record<string, unknown> = {}, path = "/settings/agents") =>
+    renderPage(Agents, path, {
+      ...PICKER,
+      repositories: ["ada/tides", "ada/charts"],
+      agents: [],
+      grants: [],
+      agentPages: { next: null, first: null },
+      grantPages: { next: null, first: null },
+      ...extra,
+    });
+
+  it("warns that contents:write includes merging, beside that scope alone", () => {
+    const html = builder();
+    const card = (risk: string) =>
+      html.slice(
+        html.indexOf(`data-risk="${risk}"`),
+        html.indexOf("</fieldset>", html.indexOf(`data-risk="${risk}"`)),
+      );
+    expect(textOf(card("write"))).toContain("Includes merging pull requests");
+    expect(textOf(card("read").split('data-risk="write"')[0] ?? "")).not.toContain("merging");
+    for (const risk of ["read", "write", "admin"]) expect(html).toContain(`data-risk="${risk}"`);
+    expect(html).toMatch(/aria-describedby="grant-contents:write-about"/);
+    expect(textOf(card("write"))).toContain("Only with every repository you can reach");
+  });
+
+  it("offers the viewer's repositories to pick, the one asked for already picked", () => {
+    const html = builder({ askedRepository: "ada/charts" });
+    const box = (name: string) =>
+      html.match(new RegExp(`<input[^>]*name="repository"[^>]*value="${name}"[^>]*>`))?.[0] ?? "";
+    expect(box("ada/tides")).not.toContain('checked=""');
+    expect(box("ada/charts")).toContain('checked=""');
+    expect(html).toMatch(/<textarea[^>]*id="grant-repositories"[^>]*><\/textarea>/);
+  });
+
+  it("types an asked-for repository it does not list", () => {
+    const html = builder({ askedRepository: "zed/elsewhere" });
+    expect(html).toMatch(/<textarea[^>]*id="grant-repositories"[^>]*>zed\/elsewhere<\/textarea>/);
+  });
+
+  it("starts at 30 days, with the presets beside the typed length", () => {
+    const html = builder();
+    expect(html).toMatch(/<input[^>]*id="grant-expiry-30"[^>]*checked=""/);
+    for (const days of ["7", "90", "custom"])
+      expect(html).not.toMatch(new RegExp(`<input[^>]*id="grant-expiry-${days}"[^>]*checked=""`));
+    expect(html).toMatch(/<input[^>]*id="grant-days"[^>]*value="30"/);
+  });
+
+  it("draws each grant's delegation chain, through the agent that passed it down", () => {
+    const grant = (id: string, agent: string, parent: string | null) => ({
+      id,
+      grantor: "ada",
+      agent,
+      parent_id: parent,
+      scopes: ["contents:read"],
+      expires_at: Date.UTC(2027, 0, 15),
+      revoked_at: null,
+      depth: parent ? 2 : 1,
+      repositories: null,
+    });
+    const html = builder({
+      grants: [
+        grant("grt_A", "atlas-bot", null),
+        grant("grt_B", "scout-bot", "grt_A"),
+        grant("grt_C", "lone-bot", "grt_gone"),
+      ],
+    });
+    const chains = [
+      ...html.matchAll(
+        /<span class="grant-chain">([\s\S]*?)<\/span><span class="settings-row-facts"/g,
+      ),
+    ].map((m) => textOf(m[1] ?? ""));
+    expect(chains).toEqual([
+      "Acts for AD ada ab atlas-bot agent",
+      "Acts for AD ada ab atlas-bot agent sb scout-bot agent",
+      "Acts for AD ada another agent lb lone-bot agent",
+    ]);
+  });
+
+  it("leads to the connection guide", () => {
+    expect(builder()).toMatch(
+      /<a[^>]*href="\/settings\/agents\/connect"[^>]*>[\s\S]*?Connect an agent<\/a>/,
+    );
   });
 });

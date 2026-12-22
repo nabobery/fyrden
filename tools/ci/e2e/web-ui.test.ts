@@ -139,9 +139,14 @@ describe("the web UI", () => {
   });
 
   it("creates a repository, adds a README and renders it with its diagram", async () => {
-    await page.getByLabel("Name").fill("demo");
-    await page.getByLabel("Description (optional)").fill("A demonstration");
-    await page.getByRole("button", { name: "Create" }).click();
+    await page.getByRole("link", { name: "New repository" }).click();
+    const dialog = page.getByRole("dialog", { name: "New repository" });
+    await see(dialog).toBeVisible();
+    await see(dialog.getByLabel("Name")).toBeFocused();
+    await accessible("new repository dialog");
+    await dialog.getByLabel("Name").fill("demo");
+    await dialog.getByLabel("Description (optional)").fill("A demonstration");
+    await dialog.getByRole("button", { name: "Create" }).click();
     await see(page).toHaveURL(`${origin}/ada/demo`);
     await see(
       page.getByRole("heading", { level: 2, name: "This repository has no branches" }),
@@ -582,16 +587,33 @@ describe("the web UI", () => {
       await see(row.getByText("Private", { exact: true })).toBeVisible();
       await see(row.getByText("A demonstration", { exact: true })).toBeVisible();
       await see(row.getByText(/^created \d{4}-\d{2}-\d{2}/)).toBeVisible();
-      await see(content.getByRole("heading", { name: "New repository" })).toBeVisible();
+      const open = content.getByRole("link", { name: "New repository" });
+      await see(open).toBeInViewport({ ratio: 1 });
+      await see(content.getByRole("heading", { name: "New repository" })).toBeHidden();
+      await open.click();
+      const dialog = page.getByRole("dialog", { name: "New repository" });
+      await see(dialog).toBeInViewport({ ratio: 1 });
+      await see(page).toHaveURL(`${origin}/`);
+      expect(
+        await page.locator("html").evaluate((html) => html.scrollWidth),
+        `${width}px, the dialog open`,
+      ).toBeLessThanOrEqual(width);
+      await page.keyboard.press("Escape");
+      await see(dialog).toBeHidden();
       expect(
         await page.locator("html").evaluate((html) => html.scrollWidth),
         `${width}px`,
       ).toBeLessThanOrEqual(width);
     }
-    await page.getByRole("main").getByLabel("Name").fill("demo");
-    await page.getByRole("main").getByRole("button", { name: "Create" }).click();
-    await see(page.getByRole("main").getByRole("alert")).toBeVisible();
+    await page.getByRole("main").getByRole("link", { name: "New repository" }).click();
+    const dialog = page.getByRole("dialog", { name: "New repository" });
+    await dialog.getByLabel("Name").fill("demo");
+    await dialog.getByRole("button", { name: "Create" }).click();
+    await see(dialog.getByRole("alert")).toBeVisible();
+    await see(dialog.getByLabel("Name")).toHaveValue("demo");
     await accessible("home with a refused name");
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await see(dialog).toBeHidden();
     if (before) await page.setViewportSize(before);
   });
 
@@ -1393,5 +1415,205 @@ describe("the web UI", () => {
     const forged = await fetch(`${origin}/unsubscribe?t=v1.forged`, { method: "POST" });
     // On a wrong answer, what the Workers logged says why.
     expect(forged.status, `${await forged.text()}\n${stack?.output().slice(-6000)}`).toBe(400);
+  });
+});
+
+describe("the home header's New repository link", () => {
+  it("leaves a modified click to the browser, as a link", async () => {
+    await visit(page, `${origin}/`);
+    const opened = page.context().waitForEvent("page");
+    await page
+      .getByRole("link", { name: "New repository" })
+      .click({ modifiers: ["ControlOrMeta"] });
+    const tab = await opened;
+    await tab.waitForLoadState();
+    expect(new URL(tab.url()).search).toBe("?new=1");
+    await tab.close();
+    await see(page.getByRole("dialog", { name: "New repository" })).toBeHidden();
+    await see(page).toHaveURL(`${origin}/`);
+  });
+
+  it("closes the New repository dialog on Escape and hands focus back", async () => {
+    await visit(page, `${origin}/`);
+    const open = page.getByRole("main").getByRole("link", { name: "New repository" });
+    await open.click();
+    const dialog = page.getByRole("dialog", { name: "New repository" });
+    await see(dialog).toBeVisible();
+    await see(dialog.getByRole("textbox", { name: "Name" })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await see(dialog).toBeHidden();
+    await see(open).toBeFocused();
+    await see(page).toHaveURL(`${origin}/`);
+  });
+});
+
+describe("the web UI without scripts", () => {
+  it("opens New repository as a form on the page, keeping a refused name", async () => {
+    await stack?.withoutScript(async (plain) => {
+      await plain.goto(`${origin}/`);
+      await plain.getByRole("link", { name: "New repository" }).click();
+      await see(plain).toHaveURL(`${origin}/?new=1`);
+      const form = plain.getByRole("region", { name: "New repository" });
+      await form.getByLabel("Name").fill("demo");
+      await form.getByRole("button", { name: "Create" }).click();
+      const refused = plain.getByRole("region", { name: "New repository" });
+      await see(refused.getByRole("alert")).toBeVisible();
+      await see(refused.getByLabel("Name")).toHaveValue("demo");
+      await refused.getByLabel("Name").fill("plain-made");
+      await refused.getByRole("button", { name: "Create" }).click();
+      await see(plain).toHaveURL(`${origin}/ada/plain-made`);
+    });
+  });
+
+  it("takes an expiry preset whatever the custom length holds", async () => {
+    await stack?.rest("POST", "/agents", { handle: "plain-bot" });
+    await stack?.withoutScript(async (plain) => {
+      await plain.goto(`${origin}/settings/agents`);
+      await plain.getByLabel("Agent handle").fill("plain-bot");
+      await plain.getByLabel("contents:read").check();
+      await plain.getByLabel("Repositories, as owner/name, one on each line").fill("ada/demo");
+      await plain.getByLabel("Custom length, in days").fill("1e");
+      await plain.getByLabel("7 days").check();
+      await plain.getByRole("button", { name: "Create grant" }).click();
+      await see(statusOf(plain.getByRole("main"))).toHaveText("Grant created for 1 repository.");
+    });
+    const listed = await stack?.rest<{
+      grants: { agent: string; created_at: number; expires_at: number }[];
+    }>("GET", "/grants");
+    const made = listed?.grants.find((g) => g.agent === "plain-bot");
+    expect((made?.expires_at ?? 0) - (made?.created_at ?? 0)).toBe(7 * 86_400_000);
+  });
+});
+
+describe("connecting an agent", () => {
+  it("shows this instance's MCP URL and each client's setup, from the agents page", async () => {
+    await visit(page, `${origin}/settings/agents`);
+    await page.getByRole("link", { name: "Connect an agent" }).click();
+    await see(page).toHaveURL(`${origin}/settings/agents/connect`);
+    await see(page.getByRole("heading", { level: 1, name: "Connect an agent" })).toBeVisible();
+    await see(page.locator(".connect-snippet").first()).toHaveText(`${origin}/mcp`);
+    await see(page.getByText("contents:write includes merging pull requests")).toBeVisible();
+    for (const client of ["Claude Code", "Codex", "Other MCP clients"])
+      await see(page.getByRole("button", { name: `Copy ${client} setup` })).toBeVisible();
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+    await page.getByRole("button", { name: "Copy MCP server URL" }).click();
+    await see(
+      page.locator(".copy-control").filter({ hasText: "MCP server URL" }).getByRole("status"),
+    ).toHaveText("MCP server URL copied.");
+    expect(
+      await page.evaluate(() =>
+        (
+          globalThis as unknown as { navigator: { clipboard: { readText(): Promise<string> } } }
+        ).navigator.clipboard.readText(),
+      ),
+    ).toBe(`${origin}/mcp`);
+    await accessible("connect an agent");
+    await page.evaluate(() => {
+      Object.defineProperty(
+        (globalThis as unknown as { navigator: object }).navigator,
+        "clipboard",
+        { value: undefined, configurable: true },
+      );
+    });
+    const codex = page.getByRole("button", { name: "Copy Codex setup" });
+    await codex.click();
+    await see(page.getByRole("button", { name: "Not copied Codex setup" })).toBeVisible();
+    await see(page.getByText("Select the text and copy it.")).toBeVisible();
+    await see(
+      page.locator(".copy-control").filter({ hasText: "Codex setup" }).getByRole("status"),
+    ).toHaveText("Codex setup was not copied: select it and copy it.");
+    for (const width of [320, 390]) {
+      await page.setViewportSize({ width, height: 800 });
+      expect(
+        await page.locator("html").evaluate((html) => html.scrollWidth),
+        `connect at ${width}px`,
+      ).toBeLessThanOrEqual(width);
+    }
+    await page.setViewportSize({ width: 1280, height: 720 });
+  });
+
+  it("grants a picked repository with a preset lifetime, and draws the chain", async () => {
+    await visit(page, `${origin}/settings/agents/connect?repository=ada%2Fdemo`);
+    await page.getByRole("link", { name: "grant it only that repository" }).click();
+    await see(page).toHaveURL(`${origin}/settings/agents?repository=ada%2Fdemo#new-grant`);
+    await page.locator("html[data-hydrated]").waitFor({ state: "attached" });
+    await page.getByPlaceholder("handle").fill("picker-bot");
+    await page.getByRole("button", { name: "Create agent" }).click();
+    await see(page.getByRole("main").getByText("Agent created.")).toBeVisible();
+    const picker = page.getByRole("list", { name: "Your repositories" });
+    await see(picker.getByLabel("ada/demo")).toBeChecked();
+    await page.getByLabel("Filter your repositories").fill("plain");
+    await see(picker.getByLabel("ada/demo")).toBeHidden();
+    await see(picker.getByLabel("ada/plain-made")).toBeVisible();
+    await page.getByLabel("Filter your repositories").press("Enter");
+    await see(page.getByRole("main").getByRole("alert")).toHaveCount(0);
+    await page.getByLabel("Agent handle").fill("picker-bot");
+    await page.getByLabel("pull_requests:read").check();
+    await see(page.getByText("Includes merging pull requests, as well as pushing.")).toBeVisible();
+    await page.getByLabel("7 days").check();
+    await see(page.getByLabel("Custom length, in days")).toHaveValue("7");
+    await accessible("the grant builder");
+    await page.getByRole("button", { name: "Create grant" }).click();
+    await see(statusOf(page.getByRole("main"))).toHaveText("Grant created for 1 repository.");
+    const row = page
+      .getByRole("list", { name: "Delegation grants" })
+      .getByRole("listitem")
+      .filter({ hasText: "picker-bot" });
+    await see(row.locator(".grant-chain")).toHaveText(/ada.*picker-bot/);
+    const listed = await stack?.rest<{
+      grants: { agent: string; created_at: number; expires_at: number }[];
+    }>("GET", "/grants");
+    const made = listed?.grants.find((g) => g.agent === "picker-bot");
+    expect((made?.expires_at ?? 0) - (made?.created_at ?? 0)).toBe(7 * 86_400_000);
+  });
+
+  it("keeps a picked repository the page can no longer list, after a refusal", async () => {
+    await stack?.rest("POST", "/user/repos", { name: "gone-soon" });
+    await visit(page, `${origin}/settings/agents`);
+    await page.getByLabel("Agent handle").fill("picker-bot");
+    await page.getByLabel("contents:read").check();
+    await page.getByRole("list", { name: "Your repositories" }).getByLabel("ada/gone-soon").check();
+    const typed = page.getByLabel("Repositories, as owner/name, one on each line");
+    await typed.fill("ada/demo");
+    await page.getByLabel("Custom", { exact: true }).check();
+    await page.getByLabel("Custom length, in days").fill("0");
+    await stack?.rest("DELETE", "/repos/ada/gone-soon");
+    await page.getByRole("button", { name: "Create grant" }).click();
+    await see(page.getByRole("main").getByRole("alert")).toHaveText(
+      "A grant lasts 1 to 365 whole days: pick a length or write one.",
+    );
+    await see(
+      page.getByRole("list", { name: "Your repositories" }).getByLabel("ada/gone-soon"),
+    ).toHaveCount(0);
+    await see(typed).toHaveValue("ada/gone-soon\nada/demo");
+  });
+
+  it("passes axe under forced colours on the pages this changes", async () => {
+    try {
+      for (const path of ["/", "/settings/agents", "/settings/agents/connect", "/search"]) {
+        await visit(page, `${origin}${path}`);
+        await page.emulateMedia({ forcedColors: "active" });
+        await accessible(`${path} in forced colours`);
+        await page.emulateMedia({ forcedColors: null });
+      }
+      await visit(page, `${origin}/`);
+      await page.emulateMedia({ forcedColors: "active" });
+      const open = page.getByRole("link", { name: "New repository" });
+      const resting = await open.evaluate((link) => {
+        const style = (
+          globalThis as unknown as {
+            getComputedStyle(e: unknown): { backgroundColor: string; color: string };
+          }
+        ).getComputedStyle(link);
+        return [style.backgroundColor, style.color];
+      });
+      await open.hover();
+      await see(open).toHaveCSS("background-color", resting[0] ?? "");
+      await see(open).toHaveCSS("color", resting[1] ?? "");
+      await open.click();
+      await accessible("the new repository dialog in forced colours");
+    } finally {
+      await page.emulateMedia({ forcedColors: null });
+    }
   });
 });

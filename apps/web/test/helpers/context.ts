@@ -32,10 +32,13 @@ export const json = (body: unknown, status = 200, headers: Record<string, string
   });
 
 /** A same-origin form post to `path` with a session cookie. */
-export function formPost(path: string, fields: Record<string, string>): Request {
+export function formPost(
+  path: string,
+  fields: Record<string, string> | readonly (readonly [string, string])[],
+): Request {
   return new Request(`${ORIGIN}${path}`, {
     method: "POST",
     headers: { Origin: ORIGIN, Cookie: "__Host-fyrden_session=s" },
-    body: new URLSearchParams(fields),
+    body: new URLSearchParams(fields as Record<string, string> | [string, string][]),
   });
 }

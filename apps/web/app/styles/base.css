@@ -128,13 +128,15 @@ button:hover,
   background: var(--panel);
   border-color: var(--fg);
 }
-button.primary {
+button.primary,
+.button.primary {
   background: var(--accent);
   border-color: var(--accent);
   color: var(--accent-fg);
   font-weight: 600;
 }
-button.primary:hover:not(:disabled) {
+button.primary:hover:not(:disabled),
+.button.primary:hover {
   background: var(--accent);
   border-color: var(--fg);
 }
@@ -146,6 +148,23 @@ button:disabled {
   border-color: var(--border);
   color: var(--muted);
   background: var(--panel);
+}
+@media (forced-colors: active) {
+  button.primary,
+  button.primary:hover:not(:disabled),
+  .button.primary,
+  .button.primary:hover {
+    forced-color-adjust: none;
+    border-color: ButtonText;
+    background: ButtonText;
+    color: ButtonFace;
+    outline-color: CanvasText;
+  }
+  button.primary:disabled {
+    border-color: GrayText;
+    background: ButtonFace;
+    color: GrayText;
+  }
 }
 .badge {
   border: 1px solid var(--border-strong);

@@ -24,16 +24,27 @@
     min-height: var(--control);
   }
   .search-form #search-q-help {
-    margin: 0.375rem 0 0.75rem;
+    margin: 0.375rem 0 var(--space-2);
     font-size: 0.8125rem;
+  }
+  .search-advanced {
+    padding-top: var(--space-1);
+    border-top: 1px solid var(--border);
+  }
+  .search-advanced > summary {
+    color: var(--muted);
+    font-size: 0.8125rem;
+    font-weight: 600;
+  }
+  .search-advanced > summary:hover {
+    color: var(--fg);
   }
   .search-options {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(min(100%, 16rem), 1fr));
     align-items: end;
-    gap: 0.75rem;
-    padding-top: 0.75rem;
-    border-top: 1px solid var(--border);
+    gap: var(--space-3);
+    padding-top: var(--space-2);
   }
   .search-options p {
     margin: 0;

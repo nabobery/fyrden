@@ -45,6 +45,11 @@ afterAll(async () => {
 const headerBox = () =>
   page.getByRole("searchbox", { name: "Search issues, pull requests and repositories" });
 const query = () => page.getByRole("searchbox", { name: "Query" });
+const options = () => page.locator("details.search-advanced");
+async function openOptions(): Promise<void> {
+  if ((await options().getAttribute("open")) === null) await options().locator("summary").click();
+  await see(options()).toHaveAttribute("open", "");
+}
 
 describe("search in the web UI", () => {
   it("keeps its controls within 320 and 1280 pixels, the query and its button side by side", async () => {
@@ -57,6 +62,9 @@ describe("search in the web UI", () => {
         await see(button).toBeInViewport({ ratio: 1 });
         const [field, send] = await Promise.all([query().boundingBox(), button.boundingBox()]);
         expect(send?.x ?? 0, `${width}px`).toBeGreaterThan((field?.x ?? 0) + (field?.width ?? 0));
+        await see(options()).not.toHaveAttribute("open");
+        await see(page.getByLabel("Search for", { exact: true })).toBeHidden();
+        await openOptions();
         for (const label of ["Search for", "Results a page"])
           await see(page.getByLabel(label, { exact: true })).toBeVisible();
         expect(await page.locator("html").evaluate((html) => html.scrollWidth), `${width}px`).toBe(
@@ -73,6 +81,7 @@ describe("search in the web UI", () => {
       for (const width of [320, 390, 1280]) {
         await page.setViewportSize({ width, height: 900 });
         await visit(page, `${stack.origin}/search`);
+        await openOptions();
         await see(page.getByLabel("Order", { exact: true })).toBeVisible();
         const found = await page.locator(".search-options").evaluate((grid) => {
           type Box = { top: number; bottom: number; left: number; right: number; width: number };
@@ -262,6 +271,18 @@ describe("search in the web UI", () => {
   });
 
   it("searches the scope chosen beside the query, from the first page", async () => {
+    await see(options()).toHaveAttribute("open", "");
+    await options().locator("summary").click();
+    await see(options()).not.toHaveAttribute("open");
+    await query().press("Enter");
+    await see(options()).toHaveAttribute("open", "");
+    await see(page.getByRole("alert")).toContainText("Choose where to search");
+    await see(query()).toBeFocused();
+    await query().fill("unsent edit");
+    await headerBox().fill("lantern");
+    await headerBox().press("Enter");
+    await see(query()).toHaveValue("lantern");
+    await see(options()).toHaveAttribute("open", "");
     await page.getByLabel("Scope", { exact: true }).selectOption("repo");
     await page.getByLabel("Repository (owner/name) or handle").fill(`${handle}/${name}`);
     await page.getByLabel("Results a page").fill("10");
@@ -314,9 +335,12 @@ describe("search in the web UI", () => {
       `${stack.origin}/search?q=&type=repositories&scope=user&scope_value=${handle}`,
     );
     await see(page.getByRole("alert")).toContainText("needs words to match");
+    await see(options()).toHaveAttribute("open", "");
     await see(page.getByLabel("Search for")).toHaveValue("repositories");
     await visit(page, `${stack.origin}/search?q=${encodeURIComponent("日本 repo:ada/forge")}`);
     await see(page.getByRole("alert")).toContainText("text search cannot match");
+    await see(options()).not.toHaveAttribute("open");
+    await openOptions();
     await page.getByLabel("Scope", { exact: true }).selectOption("repo");
     await page.getByLabel("Repository (owner/name) or handle").fill(`${handle} org:other`);
     await page.getByRole("button", { name: "Search", exact: true }).click();
