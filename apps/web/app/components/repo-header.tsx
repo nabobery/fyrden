@@ -188,6 +188,11 @@ export function RepoActions({
           <ForkIcon />
           Fork
         </Link>
+        {repo.is_template && (
+          <Link className="button repo-action" to={signIn}>
+            Use template
+          </Link>
+        )}
       </>
     );
   const ownName = viewer.handle.toLowerCase() === repo.owner.toLowerCase();

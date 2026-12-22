@@ -1019,12 +1019,38 @@ describe("the repository's home", () => {
     expect(html).not.toContain("repo-downloads");
   });
 
-  it("sends a signed-out visitor to sign in to star or fork, and reads no stars", async () => {
-    const { calls, html } = await home(starredPage([], null), new Request(`${ORIGIN}/ada/demo`));
-    expect(calls).not.toContain("/api/user/starred?per_page=30");
-    expect(html).not.toContain('name="intent"');
-    expect(html.match(/href="\/auth\/sign-in\?return_to=%2Fada%2Fdemo"/g)).toHaveLength(2);
-  });
+  it.each([
+    ["a template", true, ["Star", "Fork", "Use template"]],
+    ["a repository", false, ["Star", "Fork"]],
+  ])(
+    "sends a signed-out visitor to sign in to act on %s, and reads no stars",
+    async (_, template, actions) => {
+      const anonymous = new Request(`${ORIGIN}/ada/demo`);
+      const { value, calls } = (await run(
+        repoHome,
+        "/ada/demo",
+        (r) =>
+          new URL(r.url).pathname === "/api/repos/ada/demo"
+            ? json({ ...REPO, is_template: template })
+            : answer(starredPage([], null))(r),
+        anonymous,
+      )) as { value: unknown; calls: Request[] };
+      const html = renderPage(RepoHome, "/ada/demo", value);
+      expect(calls.map(apiPath)).not.toContain("/api/user/starred?per_page=30");
+      expect(html).not.toContain('name="intent"');
+      const signIns = [
+        ...html.matchAll(
+          /<a [^>]*href="\/auth\/sign-in\?return_to=%2Fada%2Fdemo"[^>]*>(.*?)<\/a>/g,
+        ),
+      ].map((m) =>
+        (m[1] ?? "")
+          .replace(/<[^>]*>/g, "")
+          .replace(/,.*$/, "")
+          .replace(/\d+$/, ""),
+      );
+      expect(signIns).toEqual(actions);
+    },
+  );
 });
 
 describe("the repository home's actions", () => {
