@@ -99,11 +99,7 @@ export function MarkdownEditor({
       <div className="markdown-editor-head">
         <label htmlFor={fieldId}>{label}</label>
         {hydrated && (
-          <div
-            role="tablist"
-            aria-label={`${label}: write or preview`}
-            className="markdown-editor-tabs"
-          >
+          <div role="tablist" aria-label="Write or preview" className="markdown-editor-tabs">
             <button {...tabProps("write")}>Write</button>
             <button {...tabProps("preview")}>Preview</button>
           </div>
