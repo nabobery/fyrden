@@ -93,7 +93,6 @@ export interface PullStatusDeps {
   readonly checks: RepoChecks;
 }
 
-/** What the active branch rulesets covering a base branch ask of a merge into it, whoever merges. */
 interface MergeAsks {
   readonly pullRules: readonly ApprovalSettings[];
   readonly requireCodeOwnerReview: boolean;
@@ -111,7 +110,8 @@ export class PullStatusReader {
    * Never works anything out nor asks for it: the awaits (reviewers'
    * activity, the last pusher's owners, a bounded walk) come first, and
    * the rest is read with none between, again when the pull request, its
-   * base tip or its reviews moved meanwhile.
+   * base tip, its reviews, the rulesets or the default branch moved
+   * meanwhile.
    */
   async read(number: number, sections: PullStatusSections): Promise<PullStatusView | undefined> {
     for (let tries = 0; tries < STATUS_ATTEMPTS; tries++) {
@@ -331,11 +331,6 @@ function conflictsOf(
   }
 }
 
-/**
- * The approval settings counting fewest: the most approvals, any setting
- * that discounts a review, agents' approvals only when every rule counts
- * them (none when no rule asks for reviews).
- */
 function strictestOf(rules: readonly ApprovalSettings[]): ApprovalSettings {
   if (rules.length === 0) return approvalSettings(DEFAULT_PULL_REQUEST_PARAMETERS);
   return {

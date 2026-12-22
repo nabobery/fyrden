@@ -738,10 +738,10 @@ export class RepoChecks {
 
   /**
    * The checks of Fyrden's runs failing on `sha` (`isFailing`) that came
-   * from a run still kept, by folded name, at most `limit`: reads the
-   * commit's failing checks one at a time, without their output, until
-   * `limit` more are found (at most `MAX_SUMMARIES_PER_SHA`), and at most
-   * two rows more for each.
+   * from a run still kept, by folded name, at most `limit`: scans the
+   * commit's summaries (bounded by `MAX_SUMMARIES_PER_SHA` a kind), reads
+   * its failing checks without their output one at a time until `limit`
+   * more are found, and at most two rows more for each.
    */
   failingRunChecksOn(
     sha: string,

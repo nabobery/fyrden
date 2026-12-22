@@ -15,7 +15,6 @@ async function mayRead(ctx: OpContext, entry: RepoEntry, permission: RepoPermiss
   );
 }
 
-/** The `pulls.status.get` operation (Fyrden's). */
 export async function getPullStatusOperation(
   ctx: OpContext,
   input: Input<typeof getPullStatus>,

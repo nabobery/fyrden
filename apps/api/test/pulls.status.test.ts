@@ -154,7 +154,6 @@ const submit = (token: string, event: "APPROVE" | "REQUEST_CHANGES" | "COMMENT")
   );
 const review = async (token: string, event: "APPROVE" | "REQUEST_CHANGES" | "COMMENT") =>
   expect((await submit(token, event)).status).toBe(200);
-/** The author's own agent cannot approve: refused, and never counted. */
 const refusedOwnApproval = async (token: string) =>
   expect(await submit(token, "APPROVE")).toMatchObject({
     status: 422,
@@ -253,11 +252,21 @@ describe("a pull request's status", () => {
     const cold = await inRepo(stub(), (r: RepoDO) => {
       const sql = r.git.context.storage.sql;
       const rows = sql.exec("UPDATE acl_snapshot SET pulled_at = 0").rowsWritten;
-      return { rows, counting: countSql(sql, /^(?![\s\S]*(acl_snapshot|review_team_epochs))/) };
+      return {
+        rows,
+        counting: countSql(
+          sql,
+          /^(?!\s*(?:INSERT(?:\s+OR\s+\w+)?\s+INTO|UPDATE(?:\s+OR\s+\w+)?|DELETE\s+FROM)\s+acl_snapshot\b)/i,
+        ),
+      };
     });
     expect(cold.rows).toBe(1);
-    await read();
-    const stats = await inRepo(stub(), () => cold.counting.stop());
+    let stats: { written: number };
+    try {
+      await read();
+    } finally {
+      stats = await inRepo(stub(), () => cold.counting.stop());
+    }
     expect(stats.written).toBe(0);
     const pulled = await inRepo(stub(), (r: RepoDO) =>
       r.git.context.storage.sql
@@ -356,8 +365,9 @@ describe("a pull request's status reviews", () => {
     await open();
     await pullRule({ required_approving_review_count: 1, dismiss_stale_reviews_on_push: true });
     await pullRule({ required_approving_review_count: 0 });
-    const [alice, bob] = [await collaborator(), await collaborator()];
+    const [alice, bob, carol] = [await collaborator(), await collaborator(), await collaborator()];
     await review(alice.token, "REQUEST_CHANGES");
+    await review(carol.token, "APPROVE");
     head = await commitOn("feature", [{ path: "c.txt", content: "c\n" }]);
     await review(bob.token, "APPROVE");
     expect((await read()).reviews).toMatchObject({
@@ -382,7 +392,6 @@ describe("a pull request's status reviews", () => {
       satisfied: false,
     });
     await pullRule({ required_approving_review_count: 1, allow_agent_approvals: true });
-    // The strictest rule counts: one still leaves agents out.
     expect((await read()).reviews).toMatchObject({ approvals: 0, allow_agent_approvals: false });
   });
 
@@ -465,7 +474,6 @@ describe("a pull request's status threads and rules", () => {
         parameters: { required_status_checks: [{ context: "ci/build" }] },
       },
     ]);
-    // Strict required checks ask what require_up_to_date asks.
     expect((await read()).rules).toMatchObject({ require_up_to_date: true, up_to_date: false });
   });
 });
