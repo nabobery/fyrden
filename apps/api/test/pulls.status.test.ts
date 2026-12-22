@@ -368,6 +368,36 @@ describe("a pull request's status reviews", () => {
     });
   });
 
+  it("reads its reviews again when an approver loses write while the head is walked", async () => {
+    await open();
+    await pullRule({ required_approving_review_count: 1 });
+    await ruleset([{ type: "require_up_to_date" }]);
+    const alice = await collaborator();
+    await review(alice.token, "APPROVE");
+    expect((await read()).reviews).toMatchObject({ approvals: 1, satisfied: true });
+    await inRepo(stub(), (r: RepoDO) => {
+      const graph = r.git.commitGraph;
+      const original = graph.read.bind(graph);
+      vi.spyOn(graph, "read").mockImplementationOnce((...args) => {
+        r.git.context.storage.sql.exec(
+          `UPDATE acl_snapshot SET roles = json_set(roles, '$."' || ? || '"', 'read'),
+             version = version + 1`,
+          alice.principalId,
+        );
+        return original(...args);
+      });
+    });
+    try {
+      expect((await read()).reviews).toMatchObject({
+        approvals: 0,
+        satisfied: false,
+        status: "ready",
+      });
+    } finally {
+      await inRepo(stub(), () => vi.restoreAllMocks());
+    }
+  });
+
   it("counts a request for changes any rule counts, and the fewest approvals any counts", async () => {
     await open();
     await pullRule({ required_approving_review_count: 1, dismiss_stale_reviews_on_push: true });

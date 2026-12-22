@@ -1,16 +1,12 @@
 import type { RepoGitStorage } from "@fyrden/adapters-cloudflare/git";
 import {
   type ApprovalInput,
-  type ApprovalSettings,
-  DEFAULT_PULL_REQUEST_PARAMETERS,
   evaluateApprovals,
-  MERGE_METHODS,
+  type MergeAsks,
   type MergeMethod,
-  pullRequestParameters,
-  type Ruleset,
-  refPatternMatches,
-  requiredChecksOf,
+  mergeAsks,
   rootIdentity,
+  strictestApprovals,
 } from "@fyrden/domain";
 import { isAncestor, type Oid, oidFromHex, oidToHex, WalkLimitError } from "@fyrden/git-core";
 import type { CheckOrigin } from "../run/check-key.js";
@@ -93,15 +89,6 @@ export interface PullStatusDeps {
   readonly checks: RepoChecks;
 }
 
-interface MergeAsks {
-  readonly pullRules: readonly ApprovalSettings[];
-  readonly requireCodeOwnerReview: boolean;
-  readonly requireResolved: boolean;
-  readonly requireUpToDate: boolean;
-  readonly requireSignatures: boolean;
-  readonly allowedMethods: readonly MergeMethod[];
-}
-
 export class PullStatusReader {
   constructor(private readonly deps: PullStatusDeps) {}
 
@@ -110,8 +97,8 @@ export class PullStatusReader {
    * Never works anything out nor asks for it: the awaits (reviewers'
    * activity, the last pusher's owners, a bounded walk) come first, and
    * the rest is read with none between, again when the pull request, its
-   * base tip, its reviews, the rulesets or the default branch moved
-   * meanwhile.
+   * base tip, its reviews, who of its reviewers writes, the rulesets or the
+   * default branch moved meanwhile.
    */
   async read(number: number, sections: PullStatusSections): Promise<PullStatusView | undefined> {
     for (let tries = 0; tries < STATUS_ATTEMPTS; tries++) {
@@ -120,7 +107,7 @@ export class PullStatusReader {
       const awaited = await this.#awaited(pull, this.#asks(pull.baseRef));
       const now = this.deps.pulls.get(number);
       if (!now) return undefined;
-      if (this.#stamp(now) === awaited.stamp)
+      if (this.#stamp(now) === awaited.stamp && awaited.writers?.now() === awaited.writers?.asRead)
         return this.#view(now, this.#asks(now.baseRef), awaited, sections);
     }
     const pull = this.deps.pulls.get(number);
@@ -150,6 +137,7 @@ export class PullStatusReader {
     asks: MergeAsks,
   ): Promise<{
     stamp: string;
+    writers: { asRead: string; now: () => string } | undefined;
     approvals: ApprovalInput | undefined;
     upToDate: boolean | null;
   }> {
@@ -180,7 +168,11 @@ export class PullStatusReader {
       pull.state === "open" && asks.requireUpToDate && base
         ? await this.#contains(oidFromHex(pull.headSha), base)
         : null;
-    return { stamp, approvals, upToDate };
+    const writers = now && {
+      asRead: JSON.stringify([[...now.eligibleRoots], [...now.eligiblePrincipals]]),
+      now: () => JSON.stringify([now.writers(now.roots), now.writers(now.principals)]),
+    };
+    return { stamp, writers, approvals, upToDate };
   }
 
   async #contains(head: Oid, base: Oid): Promise<boolean | null> {
@@ -264,7 +256,7 @@ export class PullStatusReader {
     asks: MergeAsks,
     approvals: ApprovalInput | undefined,
   ): PullStatusView["reviews"] {
-    const strictest = strictestOf(asks.pullRules);
+    const strictest = strictestApprovals(asks.pullRules);
     const settings = {
       allowAgentApprovals: strictest.allowAgentApprovals,
       requiredApprovals: strictest.required,
@@ -328,77 +320,4 @@ function conflictsOf(
     case "error":
       return { status: "unavailable", count: null, snapshot: null };
   }
-}
-
-function strictestOf(rules: readonly ApprovalSettings[]): ApprovalSettings {
-  if (rules.length === 0) return approvalSettings(DEFAULT_PULL_REQUEST_PARAMETERS);
-  return {
-    required: Math.max(...rules.map((r) => r.required)),
-    dismissStale: rules.some((r) => r.dismissStale),
-    requireLastPushApproval: rules.some((r) => r.requireLastPushApproval),
-    allowAgentApprovals: rules.every((r) => r.allowAgentApprovals),
-  };
-}
-
-function approvalSettings(p: ReturnType<typeof pullRequestParameters>): ApprovalSettings {
-  return {
-    required: p.required_approving_review_count,
-    dismissStale: p.dismiss_stale_reviews_on_push,
-    requireLastPushApproval: p.require_last_push_approval,
-    allowAgentApprovals: p.allow_agent_approvals,
-  };
-}
-
-/**
- * What the active rulesets on branch `ref` ask of a merge into it, as
- * `requiredChecksOn` reads them: whoever merges (a bypass or an actor type
- * changes whom they stop, decided at the merge).
- */
-function mergeAsks(
-  rulesets: readonly Ruleset[],
-  ref: string,
-  defaultBranch: string | null,
-): MergeAsks {
-  const pullRules: ApprovalSettings[] = [];
-  let requireCodeOwnerReview = false;
-  let requireResolved = false;
-  let requireUpToDate = false;
-  let requireSignatures = false;
-  let allowedMethods: readonly MergeMethod[] = MERGE_METHODS;
-  for (const ruleset of rulesets) {
-    if (ruleset.enforcement !== "active" || ruleset.target !== "branch") continue;
-    const { include, exclude } = ruleset.conditions.ref_name;
-    const matches = (p: string) => refPatternMatches(p, ref, "branch", defaultBranch);
-    if (!include.some(matches) || exclude.some(matches)) continue;
-    for (const rule of ruleset.rules)
-      switch (rule.type) {
-        case "pull_request": {
-          const p = pullRequestParameters(rule);
-          pullRules.push(approvalSettings(p));
-          requireCodeOwnerReview ||= p.require_code_owner_review;
-          requireResolved ||= p.required_review_thread_resolution;
-          allowedMethods = allowedMethods.filter((m) => p.allowed_merge_methods.includes(m));
-          break;
-        }
-        case "require_up_to_date":
-          requireUpToDate = true;
-          break;
-        case "required_status_checks":
-          requireUpToDate ||= requiredChecksOf(rule).strict_required_status_checks_policy;
-          break;
-        case "required_signatures":
-          requireSignatures = true;
-          break;
-        default:
-          break;
-      }
-  }
-  return {
-    pullRules,
-    requireCodeOwnerReview,
-    requireResolved,
-    requireUpToDate,
-    requireSignatures,
-    allowedMethods,
-  };
 }

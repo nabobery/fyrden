@@ -1,11 +1,18 @@
 import { atLeast, type RepoRole } from "../authz/roles.js";
 import { checkNameKey } from "../checks/checks.js";
 import type { PrincipalType } from "../principals/principal.js";
-import { type ApprovalInput, evaluateApprovals } from "../pulls/approvals.js";
+import {
+  type ApprovalInput,
+  type ApprovalSettings,
+  evaluateApprovals,
+} from "../pulls/approvals.js";
 import { type CodeOwnersInput, codeOwnerRefusal } from "../pulls/code-owner-approvals.js";
 import {
+  DEFAULT_PULL_REQUEST_PARAMETERS,
+  MERGE_METHODS,
   type MergeMethod,
   PRECHECK_RULES,
+  type PullRequestParameters,
   pullRequestParameters,
   type Rule,
   type Ruleset,
@@ -105,10 +112,19 @@ export function protectsBranch(
   name: string,
   defaultBranch: string | null,
 ): boolean {
-  const ref = `refs/heads/${name}`;
-  return rulesets.some((ruleset) => {
+  return activeOnBranch(rulesets, `refs/heads/${name}`, defaultBranch).some(
+    (ruleset) => ruleset.rules.length > 0,
+  );
+}
+
+/** The active branch rulesets whose conditions cover branch `ref`, whoever acts. */
+function activeOnBranch(
+  rulesets: readonly Ruleset[],
+  ref: string,
+  defaultBranch: string | null,
+): Ruleset[] {
+  return rulesets.filter((ruleset) => {
     if (ruleset.enforcement !== "active" || ruleset.target !== "branch") return false;
-    if (ruleset.rules.length === 0) return false;
     const { include, exclude } = ruleset.conditions.ref_name;
     const matches = (p: string) => refPatternMatches(p, ref, "branch", defaultBranch);
     return include.some(matches) && !exclude.some(matches);
@@ -131,11 +147,7 @@ export function requiredChecksOn(
 } {
   const checks = new Map<string, { check: RequiredStatusCheck; rulesets: string[] }>();
   let strict = false;
-  for (const ruleset of rulesets) {
-    if (ruleset.enforcement !== "active" || ruleset.target !== "branch") continue;
-    const { include, exclude } = ruleset.conditions.ref_name;
-    const matches = (p: string) => refPatternMatches(p, ref, "branch", defaultBranch);
-    if (!include.some(matches) || exclude.some(matches)) continue;
+  for (const ruleset of activeOnBranch(rulesets, ref, defaultBranch)) {
     for (const rule of ruleset.rules) {
       if (rule.type !== "required_status_checks") continue;
       const parameters = requiredChecksOf(rule);
@@ -149,6 +161,85 @@ export function requiredChecksOn(
     }
   }
   return { strict, checks: [...checks.values()] };
+}
+
+export interface MergeAsks {
+  /** Each `pull_request` rule's review settings, kept apart: a merge must meet every one. */
+  readonly pullRules: readonly ApprovalSettings[];
+  readonly requireCodeOwnerReview: boolean;
+  readonly requireResolved: boolean;
+  readonly requireUpToDate: boolean;
+  readonly requireSignatures: boolean;
+  readonly allowedMethods: readonly MergeMethod[];
+}
+
+/**
+ * What the active rulesets on branch `ref` ask of a merge into it, as
+ * `requiredChecksOn` reads them: whoever merges (a bypass or an actor type
+ * changes whom they stop, decided at the merge).
+ */
+export function mergeAsks(
+  rulesets: readonly Ruleset[],
+  ref: string,
+  defaultBranch: string | null,
+): MergeAsks {
+  const pullRules: ApprovalSettings[] = [];
+  let requireCodeOwnerReview = false;
+  let requireResolved = false;
+  let requireUpToDate = false;
+  let requireSignatures = false;
+  let allowedMethods: readonly MergeMethod[] = MERGE_METHODS;
+  for (const ruleset of activeOnBranch(rulesets, ref, defaultBranch))
+    for (const rule of ruleset.rules)
+      switch (rule.type) {
+        case "pull_request": {
+          const p = pullRequestParameters(rule);
+          pullRules.push(approvalSettingsOf(p));
+          requireCodeOwnerReview ||= p.require_code_owner_review;
+          requireResolved ||= p.required_review_thread_resolution;
+          allowedMethods = allowedMethods.filter((m) => p.allowed_merge_methods.includes(m));
+          break;
+        }
+        case "require_up_to_date":
+          requireUpToDate = true;
+          break;
+        case "required_status_checks":
+          requireUpToDate ||= requiredChecksOf(rule).strict_required_status_checks_policy;
+          break;
+        case "required_signatures":
+          requireSignatures = true;
+          break;
+        default:
+          break;
+      }
+  return {
+    pullRules,
+    requireCodeOwnerReview,
+    requireResolved,
+    requireUpToDate,
+    requireSignatures,
+    allowedMethods,
+  };
+}
+
+/** The strictest of `rules` in each setting; the defaults with none. */
+export function strictestApprovals(rules: readonly ApprovalSettings[]): ApprovalSettings {
+  if (rules.length === 0) return approvalSettingsOf(DEFAULT_PULL_REQUEST_PARAMETERS);
+  return {
+    required: Math.max(...rules.map((r) => r.required)),
+    dismissStale: rules.some((r) => r.dismissStale),
+    requireLastPushApproval: rules.some((r) => r.requireLastPushApproval),
+    allowAgentApprovals: rules.every((r) => r.allowAgentApprovals),
+  };
+}
+
+function approvalSettingsOf(p: PullRequestParameters): ApprovalSettings {
+  return {
+    required: p.required_approving_review_count,
+    dismissStale: p.dismiss_stale_reviews_on_push,
+    requireLastPushApproval: p.require_last_push_approval,
+    allowAgentApprovals: p.allow_agent_approvals,
+  };
 }
 
 function bypasses(ruleset: Ruleset, actor: RuleActor): boolean {
@@ -259,12 +350,7 @@ function pullRequestRefusal(rule: Rule, merge: MergeContext | undefined): string
   const parameters = pullRequestParameters(rule);
   if (!parameters.allowed_merge_methods.includes(merge.method))
     return `pull request #${merge.number} cannot be merged by ${merge.method} (allowed: ${parameters.allowed_merge_methods.join(", ")})`;
-  const settings = {
-    required: parameters.required_approving_review_count,
-    dismissStale: parameters.dismiss_stale_reviews_on_push,
-    requireLastPushApproval: parameters.require_last_push_approval,
-    allowAgentApprovals: parameters.allow_agent_approvals,
-  };
+  const settings = approvalSettingsOf(parameters);
   const outcome = evaluateApprovals(merge.approvals, settings);
   const reasons = [...outcome.reasons];
   if (parameters.require_code_owner_review) {

@@ -2,11 +2,13 @@ import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import {
   type MergeContext,
+  mergeAsks,
   protectsBranch,
   type RefChange,
   type RuleActor,
   requiredChecksOn,
   ruleViolations,
+  strictestApprovals,
 } from "../../src/rulesets/evaluate.js";
 import {
   pullRequestParameters,
@@ -640,5 +642,129 @@ describe("the required checks of a branch", () => {
     expect(
       requiredChecksOn([ruleset({ rules: [{ type: "deletion" }] })], "refs/heads/main", "main"),
     ).toEqual({ strict: false, checks: [] });
+  });
+});
+
+describe("what a merge is asked", () => {
+  const main = "refs/heads/main";
+  const pullRule = (parameters: Record<string, unknown>): Rule => ({
+    type: "pull_request",
+    parameters,
+  });
+  const none = {
+    pullRules: [],
+    requireCodeOwnerReview: false,
+    requireResolved: false,
+    requireUpToDate: false,
+    requireSignatures: false,
+    allowedMethods: ["merge", "squash", "rebase"],
+  };
+
+  it("ignores rulesets only evaluated or disabled, and those excluding the branch", () => {
+    const rules: Rule[] = [
+      pullRule({ required_approving_review_count: 2 }),
+      { type: "require_up_to_date" },
+    ];
+    expect(
+      mergeAsks(
+        [
+          ruleset({ enforcement: "evaluate", rules }),
+          ruleset({ enforcement: "disabled", rules }),
+          ruleset({
+            conditions: { ref_name: { include: ["~ALL"], exclude: ["refs/heads/main"] } },
+            rules,
+          }),
+          ruleset({ target: "tag", rules }),
+        ],
+        main,
+        "main",
+      ),
+    ).toEqual(none);
+  });
+
+  it("keeps each pull_request rule apart and intersects their merge methods", () => {
+    const asks = mergeAsks(
+      [
+        ruleset({
+          rules: [
+            pullRule({
+              required_approving_review_count: 2,
+              allowed_merge_methods: ["merge", "squash"],
+            }),
+          ],
+        }),
+        ruleset({
+          rules: [
+            pullRule({
+              require_last_push_approval: true,
+              required_review_thread_resolution: true,
+              allowed_merge_methods: ["squash", "rebase"],
+            }),
+          ],
+        }),
+      ],
+      main,
+      "main",
+    );
+    expect(asks.pullRules).toEqual([
+      {
+        required: 2,
+        dismissStale: false,
+        requireLastPushApproval: false,
+        allowAgentApprovals: false,
+      },
+      {
+        required: 0,
+        dismissStale: false,
+        requireLastPushApproval: true,
+        allowAgentApprovals: false,
+      },
+    ]);
+    expect(asks).toMatchObject({ requireResolved: true, allowedMethods: ["squash"] });
+    expect(strictestApprovals(asks.pullRules)).toEqual({
+      required: 2,
+      dismissStale: false,
+      requireLastPushApproval: true,
+      allowAgentApprovals: false,
+    });
+  });
+
+  it("asks for an up-to-date head when a required checks rule is strict", () => {
+    const checks = (strict: boolean): Rule => ({
+      type: "required_status_checks",
+      parameters: {
+        required_status_checks: [{ context: "ci" }],
+        strict_required_status_checks_policy: strict,
+      },
+    });
+    expect(mergeAsks([ruleset({ rules: [checks(false)] })], main, "main").requireUpToDate).toBe(
+      false,
+    );
+    expect(mergeAsks([ruleset({ rules: [checks(true)] })], main, "main").requireUpToDate).toBe(
+      true,
+    );
+  });
+
+  it("asks for signatures and code owners' reviews when a rule does", () => {
+    expect(
+      mergeAsks(
+        [
+          ruleset({
+            rules: [{ type: "required_signatures" }, pullRule({ require_code_owner_review: true })],
+          }),
+        ],
+        main,
+        "main",
+      ),
+    ).toMatchObject({ requireSignatures: true, requireCodeOwnerReview: true });
+  });
+
+  it("takes the defaults as the strictest of no rules", () => {
+    expect(strictestApprovals([])).toEqual({
+      required: 0,
+      dismissStale: false,
+      requireLastPushApproval: false,
+      allowAgentApprovals: false,
+    });
   });
 });
