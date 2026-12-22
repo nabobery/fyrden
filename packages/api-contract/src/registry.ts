@@ -58,7 +58,9 @@ import {
   getBranch,
   getCommit,
   listBranches,
+  listCommitFiles,
   listCommits,
+  listCompareFiles,
   listTags,
 } from "../ops/browse.js";
 import { listCheckRuns } from "../ops/checks.js";
@@ -646,12 +648,15 @@ export const registry = defineRegistry([
   getBranch,
   listTags,
   listCommits,
-  // Before `getCommit`: its greedy `{ref+}` would take `.../{ref}/statuses`, `.../{ref}/status`
-  // and `.../{ref}/check-runs`.
+  // Before `getCommit`: its greedy `{ref+}` would take `.../{ref}/statuses`, `.../{ref}/status`,
+  // `.../{ref}/check-runs` and `.../{ref}/files`.
   listStatuses,
   getCombinedStatus,
   listCheckRuns,
+  listCommitFiles,
   getCommit,
+  // Before `compareCommits`, whose greedy `{basehead+}` would take `.../{basehead}/files`.
+  listCompareFiles,
   compareCommits,
   createStatus,
   listWorkflowRuns,

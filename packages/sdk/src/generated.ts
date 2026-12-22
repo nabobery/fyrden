@@ -9764,6 +9764,50 @@ export type ChecksRunsListOutput = {
   next_cursor: string | null;
 };
 
+/** Input of `repos.commits.files.list`: List a commit's files. */
+export type ReposCommitsFilesListInput = {
+  /** The owner's handle. */
+  owner: string;
+  /** The repository's name. */
+  repo: string;
+  /** A branch, a tag, a full ref name (`refs/...`) or a full commit SHA. */
+  ref: string;
+  /** Page size, 1-100. */
+  per_page?: number;
+  /** From a previous page's `next_cursor`. */
+  cursor?: string;
+};
+
+/** Output of `repos.commits.files.list`. */
+export type ReposCommitsFilesListOutput = {
+  /** The first parent; null for a root commit. */
+  base_sha: string | null;
+  /** A full commit SHA (40 hex digits). */
+  head_sha: string;
+  files: ({
+    /** The file's blob on the head side (the removed blob for a removal). */
+    sha: string;
+    filename: string;
+    /** For a renamed file, where it was. */
+    previous_filename?: string;
+    /** `changed` is a change of mode or kind only. */
+    status: "added" | "removed" | "modified" | "renamed" | "changed";
+    additions: number;
+    deletions: number;
+    changes: number;
+    /** The file's hunks as unified diff text; left out when `patch_omitted` says why. */
+    patch?: string;
+    /** Fyrden: why there is no patch: a binary file, a side over 1 MiB (or too many lines), a patch over 64 KiB, a submodule, or this page's read budget (ask for a smaller page). */
+    patch_omitted?: "binary" | "too_large" | "patch_too_large" | "submodule" | "budget";
+    /** Fyrden: true when the hunks are right but not the shortest (comparing cost too much). */
+    approximate?: boolean;
+  })[];
+  /** More than 3,000 files changed: the listing stops there. */
+  truncated: boolean;
+  /** Pass as `cursor` for the next page; null on the last page. */
+  next_cursor: string | null;
+};
+
 /** Input of `repos.commits.get`: Get a commit. */
 export type ReposCommitsGetInput = {
   /** The owner's handle. */
@@ -9811,6 +9855,52 @@ export type ReposCommitsGetOutput = {
     /** A full commit SHA (40 hex digits). */
     sha: string;
   }[];
+};
+
+/** Input of `repos.compare.files.list`: List a comparison's files. */
+export type ReposCompareFilesListInput = {
+  /** The owner's handle. */
+  owner: string;
+  /** The repository's name. */
+  repo: string;
+  /** `base...head`. */
+  basehead: string;
+  /** Page size, 1-100. */
+  per_page?: number;
+  /** From a previous page's `next_cursor`. */
+  cursor?: string;
+};
+
+/** Output of `repos.compare.files.list`. */
+export type ReposCompareFilesListOutput = {
+  /** A full commit SHA (40 hex digits). */
+  base_sha: string;
+  /** A full commit SHA (40 hex digits). */
+  merge_base_sha: string;
+  /** A full commit SHA (40 hex digits). */
+  head_sha: string;
+  files: ({
+    /** The file's blob on the head side (the removed blob for a removal). */
+    sha: string;
+    filename: string;
+    /** For a renamed file, where it was. */
+    previous_filename?: string;
+    /** `changed` is a change of mode or kind only. */
+    status: "added" | "removed" | "modified" | "renamed" | "changed";
+    additions: number;
+    deletions: number;
+    changes: number;
+    /** The file's hunks as unified diff text; left out when `patch_omitted` says why. */
+    patch?: string;
+    /** Fyrden: why there is no patch: a binary file, a side over 1 MiB (or too many lines), a patch over 64 KiB, a submodule, or this page's read budget (ask for a smaller page). */
+    patch_omitted?: "binary" | "too_large" | "patch_too_large" | "submodule" | "budget";
+    /** Fyrden: true when the hunks are right but not the shortest (comparing cost too much). */
+    approximate?: boolean;
+  })[];
+  /** More than 3,000 files changed: the listing stops there. */
+  truncated: boolean;
+  /** Pass as `cursor` for the next page; null on the last page. */
+  next_cursor: string | null;
 };
 
 /** Input of `repos.compare`: Compare two commits. */
@@ -12355,7 +12445,9 @@ export const OPERATIONS = {
   "statuses.list": { method: "GET", path: "/repos/{owner}/{repo}/commits/{ref}/statuses", pathParams: ["owner","repo","ref"], idempotent: false, items: "statuses" },
   "statuses.combined": { method: "GET", path: "/repos/{owner}/{repo}/commits/{ref}/status", pathParams: ["owner","repo","ref"], idempotent: false, items: "statuses" },
   "checks.runs.list": { method: "GET", path: "/repos/{owner}/{repo}/commits/{ref}/check-runs", pathParams: ["owner","repo","ref"], idempotent: false, items: "check_runs" },
+  "repos.commits.files.list": { method: "GET", path: "/repos/{owner}/{repo}/commits/{ref}/files", pathParams: ["owner","repo","ref"], idempotent: false, items: "files" },
   "repos.commits.get": { method: "GET", path: "/repos/{owner}/{repo}/commits/{ref+}", pathParams: ["owner","repo","ref"], idempotent: false },
+  "repos.compare.files.list": { method: "GET", path: "/repos/{owner}/{repo}/compare/{basehead}/files", pathParams: ["owner","repo","basehead"], idempotent: false, items: "files" },
   "repos.compare": { method: "GET", path: "/repos/{owner}/{repo}/compare/{basehead+}", pathParams: ["owner","repo","basehead"], idempotent: false },
   "statuses.create": { method: "POST", path: "/repos/{owner}/{repo}/statuses/{sha}", pathParams: ["owner","repo","sha"], idempotent: true },
   "actions.runs.list": { method: "GET", path: "/repos/{owner}/{repo}/actions/runs", pathParams: ["owner","repo"], idempotent: false, items: "workflow_runs" },
@@ -12968,9 +13060,13 @@ export interface Operations {
   "statuses.combined": { input: StatusesCombinedInput; output: StatusesCombinedOutput };
   /** List check runs for a reference. The checks Fyrden's CI published on the commit `ref` names, in name order: the latest of each name, so of two runs whose jobs share a name on one commit, the later start. Commit statuses, which others post, are `statuses.combined`'s; what a pull request's base branch requires of both is `pulls.required_checks.get`'s. GitHub's shape in part: Fyrden's run and job ids in place of check run, suite and app ids, times in milliseconds and cursor paging; `total_count` counts every match, whatever the page. `filter=all` and `app_id` are refused (422 `unsupported_parameter`). Takes the `statuses:read` permission. */
   "checks.runs.list": { input: ChecksRunsListInput; output: ChecksRunsListOutput };
-  /** Get a commit. One commit, named by its SHA or by a branch or tag. Percent-encode a slash in a branch or tag (`feature%2Fstatus`): raw, a name ending in `/status` or `/statuses` reads that commit's commit statuses instead, and one ending in `/check-runs` its check runs. */
+  /** List a commit's files. The files a commit changes, compared with its first parent (a merge commit too); a root commit is compared with the empty tree, so every file is `added` and `base_sha` is null. Percent-encode a slash in a branch or tag (`feature%2Fx`). In path order, with each file's patch, as `pulls.files.list` lists them: at most 3,000 files, renames with unchanged content found. Pages keep the comparison they started with: the cursor carries its commits, whatever the refs do after. */
+  "repos.commits.files.list": { input: ReposCommitsFilesListInput; output: ReposCommitsFilesListOutput };
+  /** Get a commit. One commit, named by its SHA or by a branch or tag. Percent-encode a slash in a branch or tag (`feature%2Fstatus`): raw, a name ending in `/status` or `/statuses` reads that commit's commit statuses instead, one ending in `/check-runs` its check runs, and one ending in `/files` the files it changes. */
   "repos.commits.get": { input: ReposCommitsGetInput; output: ReposCommitsGetOutput };
-  /** Compare two commits. Compares `base...head` (branches, tags or SHAs): how far head is ahead of and behind base, their merge base, and the commits in head and not in base, oldest first (the newest 100). File differences are not included. */
+  /** List a comparison's files. The files `base...head` (branches, tags or SHAs of this repository) changes, compared from the merge base of base and head to head, as GitHub's three-dot comparison: none when head is base or behind it. Percent-encode a slash in a branch or tag (`main...feature%2Fx`). Histories that share no commit are refused (`no_merge_base`). In path order, with each file's patch, as `pulls.files.list` lists them: at most 3,000 files, renames with unchanged content found. Pages keep the comparison they started with: the cursor carries its commits, whatever the refs do after. */
+  "repos.compare.files.list": { input: ReposCompareFilesListInput; output: ReposCompareFilesListOutput };
+  /** Compare two commits. Compares `base...head` (branches, tags or SHAs): how far head is ahead of and behind base, their merge base, and the commits in head and not in base, oldest first (the newest 100). File differences are listed by `repos.compare.files.list`. Percent-encode a slash in a branch or tag (`main...feature%2Fx`): raw, a `basehead` ending in `/files` lists the files instead. */
   "repos.compare": { input: ReposCompareInput; output: ReposCompareOutput };
   /** Create a commit status. Posts a status on a commit: `state` is `pending`, `success`, `failure` or `error`, under a `context` (default `default`, compared ignoring case) that tells one system's statuses from another's. The commit must be one this repository has (422 `commit_not_found`). A commit takes 1,000 statuses of one context and 10,000 in all (422 `status_limit`), and 1,000 status summaries (each publisher's contexts, counted across publishers; 422 `check_limit`). The status is attributed to the principal that posts it (for an agent acting for a user, the agent): it is the status's publisher, and the creator this answers with. GitHub's shape, with Fyrden's cursor paging in place of `page`, times in milliseconds, and the creator as an id. Takes the `statuses:write` permission. */
   "statuses.create": { input: StatusesCreateInput; output: StatusesCreateOutput };

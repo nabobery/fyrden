@@ -23,7 +23,12 @@ import {
   guarded,
   type RepoBrowse,
 } from "./browse.js";
-import type { ChangeList, ChangeLists, ListedChange } from "./change-lists.js";
+import {
+  type ChangeList,
+  type ChangeLists,
+  EMPTY_TREE_KEY,
+  type ListedChange,
+} from "./change-lists.js";
 import { ReadsTooLargeError, UnreadableObjectError, withHeldReads } from "./held-reads.js";
 import type { RepoPulls } from "./pulls.js";
 
@@ -83,15 +88,24 @@ export interface PullFileView {
   readonly approximate: boolean;
 }
 
-export interface PullFilesPage {
-  /** The commits compared: the merge base of base and head, and the head. */
-  readonly mergeBase: string;
-  readonly head: string;
+interface FilesPage {
   readonly files: readonly PullFileView[];
   /** Where the next page starts; null on the last one. */
   readonly next: number | null;
   /** More files changed than are listed: the listing stops there. */
   readonly truncated: boolean;
+}
+
+export interface PullFilesPage extends FilesPage {
+  /** The commits compared: the merge base of base and head, and the head. */
+  readonly mergeBase: string;
+  readonly head: string;
+}
+
+/** A page of the files changed from commit `base` (null: the empty tree) to `head`. */
+export interface DiffFilesPage extends FilesPage {
+  readonly base: string | null;
+  readonly head: string;
 }
 
 const GITLINK = 0o160000;
@@ -142,11 +156,9 @@ function utf8Length(text: string): number {
 /**
  * One page of the files a pull request changes, compared from `mergeBase`
  * (the merge base of its base and head) to `head`, as GitHub's three-dot
- * comparison. The whole listing is worked out from the trees (renames pair
- * across it), or taken from `lists` when it was worked out before; only the
- * page's files are read for their patches.
+ * comparison (see `diffFiles`).
  */
-export function pullFiles(
+export async function pullFiles(
   browse: RepoBrowse,
   graph: SqliteCommitGraph,
   input: {
@@ -158,27 +170,50 @@ export function pullFiles(
   policy: PullFilesPolicy = PULL_FILES_POLICY,
   lists?: ChangeLists,
 ): Promise<Browsed<PullFilesPage>> {
+  const page = await diffFiles(browse, graph, { ...input, base: input.mergeBase }, policy, lists);
+  if (!page.ok) return page;
+  const { base: _, ...rest } = page.value;
+  return { ok: true, value: { ...rest, mergeBase: oidToHex(input.mergeBase) } };
+}
+
+/**
+ * One page of the files changed from commit `base` (null for none: the
+ * empty tree) to commit `head`. The whole listing is worked out from the
+ * trees (renames pair across it), or taken from `lists` when it was worked
+ * out before; only the page's files are read for their patches.
+ */
+export function diffFiles(
+  browse: RepoBrowse,
+  graph: SqliteCommitGraph,
+  input: {
+    readonly base: Oid | null;
+    readonly head: Oid;
+    readonly start: number;
+    readonly limit: number;
+  },
+  policy: PullFilesPolicy = PULL_FILES_POLICY,
+  lists?: ChangeLists,
+): Promise<Browsed<DiffFilesPage>> {
   return guarded(async () => {
-    const [baseRow, headRow] = graph.readSync([input.mergeBase, input.head], "verified");
-    if (!baseRow || !headRow) return UNREADABLE;
-    const comparison = { mergeBase: oidToHex(input.mergeBase), head: oidToHex(input.head) };
+    const [headRow, baseRow] = graph.readSync(
+      input.base ? [input.head, input.base] : [input.head],
+      "verified",
+    );
+    if (!headRow || (input.base && !baseRow)) return UNREADABLE;
+    const comparison = { base: input.base && oidToHex(input.base), head: oidToHex(input.head) };
+    const key = comparison.base ?? EMPTY_TREE_KEY;
     // The limits that shape a listing: one worked out with others is not this one.
     const limits = `${policy.maxFiles} ${policy.maxRawChanges}`;
-    let list = lists?.get(comparison.mergeBase, comparison.head, limits);
+    let list = lists?.get(key, comparison.head, limits);
     if (!list) {
-      const listed = await changeList(browse, baseRow.tree, headRow.tree, policy);
+      const listed = await changeList(browse, baseRow?.tree ?? null, headRow.tree, policy);
       if (!listed.ok) return listed;
       list = listed.value;
-      lists?.keep(comparison.mergeBase, comparison.head, limits, list);
+      lists?.keep(key, comparison.head, limits, list);
     }
     try {
-      return {
-        ok: true,
-        value: await page(browse, list.changes, input, policy, {
-          ...comparison,
-          truncated: list.truncated,
-        }),
-      };
+      const { files, next } = await page(browse, list.changes, input, policy);
+      return { ok: true, value: { ...comparison, files, next, truncated: list.truncated } };
     } catch (error) {
       if (error instanceof UnreadableObjectError) return UNREADABLE;
       throw error;
@@ -186,10 +221,10 @@ export function pullFiles(
   });
 }
 
-/** The changes from tree `base` to tree `head`, renames paired, within the policy's bounds. */
+/** The changes from tree `base` (null: empty) to tree `head`, renames paired, within the policy's bounds. */
 async function changeList(
   browse: RepoBrowse,
-  base: Oid,
+  base: Oid | null,
   head: Oid,
   policy: PullFilesPolicy,
 ): Promise<Browsed<ChangeList>> {
@@ -258,8 +293,7 @@ async function page(
   changes: readonly ListedChange[],
   input: { readonly start: number; readonly limit: number },
   policy: PullFilesPolicy,
-  comparison: Omit<PullFilesPage, "files" | "next">,
-): Promise<PullFilesPage> {
+): Promise<Pick<FilesPage, "files" | "next">> {
   const listed = changes.slice(input.start, input.start + input.limit);
   const blobs = listed
     .filter(patched)
@@ -315,7 +349,7 @@ async function page(
     await Promise.all(views);
   }
   const end = input.start + files.length;
-  return { ...comparison, files, next: end < changes.length ? end : null };
+  return { files, next: end < changes.length ? end : null };
 }
 
 /** A file's listing without its patch. */
@@ -639,4 +673,104 @@ export async function pullCommitsListing(
   if (!listing && page.value.next !== null)
     listing = pulls.startListing(number, "commits", oidToHex(base), oidToHex(head));
   return { ok: true as const, value: { ...page.value, listing } };
+}
+
+/** Where a later page of a commit's or a comparison's files starts: the commits it compares. */
+export interface DiffFilesCursor {
+  readonly commits: readonly string[];
+  readonly start: number;
+}
+
+const INVALID_CURSOR = fail(422, "invalid_cursor", "The cursor is not one this API returned.");
+
+function cursorCommits(graph: SqliteCommitGraph, commits: readonly string[]): Oid[] | undefined {
+  const oids = commits.map(oidFromHex);
+  const rows = graph.readSync(oids, "verified");
+  return rows.every((row) => row?.state === "verified") ? oids : undefined;
+}
+
+/**
+ * A page of the files commit `ref` changes, compared with its first
+ * parent, or with the empty tree for a root commit. `from` names the
+ * commit a first page resolved `ref` to, so later pages compare it
+ * whatever `ref` does after; its parent is read again, never taken from
+ * the cursor.
+ */
+export function commitFilesListing(
+  browse: RepoBrowse,
+  graph: SqliteCommitGraph,
+  lists: ChangeLists,
+  input: { readonly ref: string; readonly from: DiffFilesCursor | null; readonly limit: number },
+): Promise<Browsed<DiffFilesPage>> {
+  return guarded(async () => {
+    let head: Oid;
+    if (input.from) {
+      const named = cursorCommits(graph, input.from.commits);
+      if (named?.length !== 1) return INVALID_CURSOR;
+      head = named[0] as Oid;
+    } else {
+      const resolved = await browse.resolveTree(input.ref);
+      if (!resolved.ok) return resolved;
+      head = resolved.value.commit;
+    }
+    const [row] = graph.readSync([head], "verified");
+    if (!row) return UNREADABLE;
+    return diffFiles(
+      browse,
+      graph,
+      { base: row.parents[0] ?? null, head, start: input.from?.start ?? 0, limit: input.limit },
+      PULL_FILES_POLICY,
+      lists,
+    );
+  });
+}
+
+/**
+ * A page of the files `base...head` changes: from the merge base of the
+ * two commits to head, as GitHub's three-dot comparison. `from` names the
+ * base and head a first page resolved, so later pages compare them
+ * whatever the refs do after; the merge base is worked out from them
+ * again, never taken from the cursor.
+ */
+export function compareFilesListing(
+  browse: RepoBrowse,
+  graph: SqliteCommitGraph,
+  lists: ChangeLists,
+  input: {
+    readonly base: string;
+    readonly head: string;
+    readonly from: DiffFilesCursor | null;
+    readonly limit: number;
+  },
+): Promise<Browsed<DiffFilesPage & { readonly mergeBase: string; readonly base: string }>> {
+  return guarded(async () => {
+    let base: Oid;
+    let head: Oid;
+    if (input.from) {
+      const named = cursorCommits(graph, input.from.commits);
+      if (named?.length !== 2) return INVALID_CURSOR;
+      [base, head] = named as [Oid, Oid];
+    } else {
+      const from = await browse.resolveTree(input.base);
+      if (!from.ok) return from;
+      const to = await browse.resolveTree(input.head);
+      if (!to.ok) return to;
+      base = from.value.commit;
+      head = to.value.commit;
+    }
+    const mergeBase = await mergeBaseOf(graph, base, head);
+    if (!mergeBase.ok) return mergeBase;
+    const page = await diffFiles(
+      browse,
+      graph,
+      { base: mergeBase.value, head, start: input.from?.start ?? 0, limit: input.limit },
+      PULL_FILES_POLICY,
+      lists,
+    );
+    if (!page.ok) return page;
+    return {
+      ok: true,
+      value: { ...page.value, base: oidToHex(base), mergeBase: oidToHex(mergeBase.value) },
+    };
+  });
 }
