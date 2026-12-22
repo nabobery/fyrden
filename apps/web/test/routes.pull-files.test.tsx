@@ -758,33 +758,51 @@ describe("diff comments", () => {
         start: "",
         line: "99",
         body: "nit",
+        head: HEAD,
+        viewer: VIEWER,
       },
     });
-    const html = renderPage(
-      PullFiles,
-      "/ada/demo/pull/7/files",
-      {
-        owner: "ada",
-        repo: "demo",
-        pull: pullRequest(),
-        viewer: VIEWER,
-        viewerKnown: true,
-        cursor: null,
-        files: [{ ...file("dir/a b.ts"), patch: undefined, hasPatch: true }],
-        headSha: HEAD,
-        mergeBaseSha: BASE,
-        truncated: false,
-        pages: { next: null, first: null },
-        threads: [],
-        threadPages: { next: null, first: null },
-        diffStyle: "unified",
-      },
-      outcome,
-    ).replaceAll("<!-- -->", "");
+    const pageOf = (answer: unknown) =>
+      renderPage(
+        PullFiles,
+        "/ada/demo/pull/7/files",
+        {
+          owner: "ada",
+          repo: "demo",
+          pull: pullRequest(),
+          viewer: VIEWER,
+          viewerKnown: true,
+          cursor: null,
+          files: [{ ...file("dir/a b.ts"), patch: undefined, hasPatch: true }],
+          headSha: HEAD,
+          mergeBaseSha: BASE,
+          truncated: false,
+          pages: { next: null, first: null },
+          threads: [],
+          threadPages: { next: null, first: null },
+          diffStyle: "unified",
+        },
+        answer,
+      ).replaceAll("<!-- -->", "");
+    const html = pageOf(outcome);
     expect(html).toMatch(/<details class="line-comment" open="">/);
     expect(html).toContain('<p class="error" role="alert">Line 99 is not in the diff.</p>');
     expect(html).toMatch(/name="line" value="99"/);
     expect(html).toMatch(/<textarea[^>]*name="body"[^>]*>nit<\/textarea>/);
+    const refused = (outcome as unknown as { lineComment: Record<string, string> }).lineComment;
+    const moved = pageOf({
+      ...(outcome as object),
+      lineComment: { ...refused, head: "c".repeat(40) },
+    });
+    expect(moved).toContain("The pull request moved to");
+    expect(moved).toMatch(/name="line" value=""/);
+    expect(moved).toMatch(/<textarea[^>]*name="body"[^>]*>nit<\/textarea>/);
+    const another = pageOf({
+      ...(outcome as object),
+      lineComment: { ...refused, viewer: "usr_other" },
+    });
+    expect(another).not.toContain("nit</textarea>");
+    expect(another).not.toContain("Line 99 is not in the diff.");
   });
 
   it("are refused without asking the API when their lines are not lines", async () => {

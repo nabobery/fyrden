@@ -812,6 +812,12 @@ describe("an issue's composer", () => {
       ...(refused.outcome as object),
     }).replaceAll("<!-- -->", "");
     expect(html).toMatch(/<option value="duplicate" selected="">Duplicate<\/option>/);
+    const byApi = await close(
+      { intent: "close", state_reason: "duplicate", duplicate_of: "7", body: "" },
+      201,
+      422,
+    );
+    expect(byApi.outcome).toMatchObject({ error: "Not yours.", duplicateOf: "7" });
     expect(html).toMatch(/<textarea[^>]*name="body"[^>]*>Same as before\.<\/textarea>/);
   });
 });

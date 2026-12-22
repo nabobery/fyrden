@@ -146,6 +146,8 @@ export async function action({
           start: field(form, "start_line"),
           line: field(form, "line"),
           body,
+          head: field(form, "commit_id"),
+          viewer: field(form, "viewer"),
         },
       });
       if (!body.trim()) return refuse("Write a comment first.");
@@ -291,7 +293,6 @@ function FileSection({
   headSha: string;
   mergeBaseSha: string;
   diffStyle: "unified" | "split";
-  /** This file's line comment as a form sent without a script was refused. */
   refused: RefusedLineComment | undefined;
 }) {
   const body = useRef<HTMLElement>(null);
@@ -471,6 +472,9 @@ export default function PullFiles({ loaderData }: Route.ComponentProps) {
           ]}
         />
       </div>
+      {answer?.error !== undefined && answer.lineComment === undefined && (
+        <Message tone="error">{answer.error}</Message>
+      )}
       {truncated && (
         <Message tone="warning" announce={false}>
           More than 3,000 files changed: only the first 3,000 are listed.
@@ -529,7 +533,10 @@ export default function PullFiles({ loaderData }: Route.ComponentProps) {
                       mergeBaseSha={mergeBaseSha}
                       diffStyle={diffStyle}
                       refused={
-                        answer?.lineComment?.path === f.filename ? answer.lineComment : undefined
+                        answer?.lineComment?.path === f.filename &&
+                        answer.lineComment.viewer === viewer
+                          ? answer.lineComment
+                          : undefined
                       }
                     />
                   ))}

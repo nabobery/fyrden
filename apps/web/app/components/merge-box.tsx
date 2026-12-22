@@ -39,7 +39,6 @@ const CHECK_STATE = {
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
-/** A readiness row: its state's mark and words, never its colour alone. */
 function Row({
   tone,
   title,

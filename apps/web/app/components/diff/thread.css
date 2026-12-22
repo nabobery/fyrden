@@ -13,6 +13,9 @@
   .line-fields {
     margin: 0 0 var(--space-2);
   }
+  .line-fields > .row[hidden] {
+    display: none;
+  }
   .line-fields > legend {
     font-weight: 600;
   }

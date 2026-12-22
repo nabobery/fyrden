@@ -1084,13 +1084,47 @@ self.postMessage = (m, t) => fyrdenPost(m && m.requestType === "diff" ? { type: 
     await accessible(page, "a range picked from the gutter's button");
     const lineToggle = file.getByRole("button", { name: /^Commenting on new lines 5–7/ });
     await see(lineToggle).toHaveAttribute("aria-expanded", "false");
+    await see(first).toBeHidden();
+    await see(last).toBeHidden();
     await lineToggle.click();
     await see(lineToggle).toHaveAttribute("aria-expanded", "true");
+    await see(first).toBeVisible();
     await first.fill("");
     await last.fill("");
     await button.click();
     await see(first).toHaveValue("5");
     await see(last).toHaveValue("7");
+  });
+
+  it("keeps a line comment written before the page's scripts ran", async () => {
+    const number = await openPull(await pushTopic(), "Early");
+    const early = await page.context().newPage();
+    let release = () => {};
+    const scripts = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await early.route(/\.js(\?|$)/, async (route) => {
+      await scripts;
+      await route.continue();
+    });
+    try {
+      await early.goto(`${stack.origin}/${handle}/${name}/pull/${number}/files`, {
+        waitUntil: "commit",
+      });
+      const app = early.locator("section.file", { hasText: "src/app.ts" });
+      await app.getByText("Comment on lines").click();
+      await app.getByLabel("Line", { exact: true }).fill("3");
+      const text = app.getByLabel(/^Comment \(Markdown/);
+      await text.fill("Written before hydration");
+      await see(app.locator(".line-fields-toggle")).toHaveCount(0);
+      release();
+      await see(app.getByRole("button", { name: /^Commenting on new line 3/ })).toBeVisible();
+      await see(app.getByLabel("Line", { exact: true })).toHaveValue("3");
+      await see(text).toHaveValue("Written before hydration");
+    } finally {
+      release();
+      await early.close();
+    }
   });
 
   it("shows the first file's changes and the composer without JavaScript", async () => {

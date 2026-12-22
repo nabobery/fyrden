@@ -280,11 +280,14 @@ export async function action({
           draft: { fields: { comment: rawField(form, "body") }, version: sender.version },
           duplicateOf: field(form, "duplicate_of"),
         };
-      return withComment("close", {
+      const closed = await withComment("close", {
         state: "closed",
         state_reason: reason,
         ...(reason === "duplicate" && { duplicate_of: duplicate }),
       });
+      return reason === "duplicate" && closed.error !== undefined
+        ? { ...closed, duplicateOf: field(form, "duplicate_of") }
+        : closed;
     }
     case "reopen":
       return withComment("reopen", { state: "open" });
@@ -683,7 +686,7 @@ export default function IssuePage({ loaderData }: Route.ComponentProps) {
                 method="post"
                 ref={commentForm}
                 onInput={(event) => {
-                  if (!mayTalk) return;
+                  if (!mayTalk || (event.target as Element).getAttribute("name") !== "body") return;
                   commentWritten.current = true;
                   const body = fieldsOf(event, ["body"]).body;
                   if (body !== undefined) {

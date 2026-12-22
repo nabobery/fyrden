@@ -343,11 +343,29 @@ describe("the conversation's merge readiness card", () => {
       "GET /api/repos/ada/demo/pulls/7/status": () =>
         json(
           readiness({
+            required_checks: {
+              status: "ready",
+              head_sha: HEAD,
+              strict: false,
+              blocking: false,
+              stale: false,
+              checks: [
+                {
+                  context: "ci/lint",
+                  integration_id: null,
+                  state: "passed",
+                  rulesets: [],
+                  deciding: [],
+                },
+              ],
+            },
             failing_jobs: { status: "unavailable", reason: "missing_permission", jobs: [] },
           }),
         ),
     });
     expect(noActions.html()).toContain("Failing CI jobs not shown");
+    expect(noActions.html()).toContain("All required checks passed");
+    expect(noActions.html()).toContain("ci/lint");
     expect(noActions.html()).not.toContain("Required checks not shown");
   });
 

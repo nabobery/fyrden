@@ -15,6 +15,9 @@ export interface RefusedLineComment {
   readonly start: string;
   readonly line: string;
   readonly body: string;
+  /** The head its lines were picked on: shown at another, they are asked for again. */
+  readonly head: string;
+  readonly viewer: string;
 }
 
 function Outcome({ answer, done }: { answer: Answer; done: string }) {
@@ -274,11 +277,11 @@ export function LineCommentForm({
     refused ? { side: refused.side, start: refused.start, line: refused.line } : fieldsOf(pick),
   );
   const [body, setBody] = useState(refused?.body ?? "");
-  const [shown, setShown] = useState({ pick, head: headSha });
+  const [shown, setShown] = useState({ pick, head: refused?.head ?? headSha });
   const [fieldsOpen, setFieldsOpen] = useState(pick === null);
   const [hydrated, setHydrated] = useState(false);
   const fields = useRef<HTMLDivElement>(null);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: read once, as the page hydrates: a line typed before then is kept.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: read once, as the page hydrates: what was typed before then is kept.
   useEffect(() => {
     const typed = (name: string) =>
       (fields.current?.querySelector(`[name="${name}"]`) as HTMLInputElement | null)?.value;
@@ -289,6 +292,8 @@ export function LineCommentForm({
         start: early.start ?? "",
         line: early.line ?? "",
       });
+    const text = bodyField.current?.value;
+    if (text !== undefined && text !== body) setBody(text);
     setHydrated(true);
   }, []);
   const picked = pickedLines(lines);
