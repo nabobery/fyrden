@@ -10,6 +10,7 @@ import {
   sortedRefNamespace,
 } from "@fyrden/git-core";
 import type { PushReportSummary } from "../../git/chunked/head.js";
+import { CHECKS_CHANGED, RULESETS_CHANGED } from "../../git/push/repo-push.js";
 import { type Browsed, fail } from "./browse.js";
 import {
   type FileWriteDeps,
@@ -70,19 +71,17 @@ export async function writeRef(
       return fail(422, "commit_not_found", `The repository has no commit ${input.sha}.`);
     update = { old: undefined, new: target };
   }
-  const precheck = () =>
-    deps.precheck?.(
-      input.principal,
-      [
-        {
-          ref: input.ref,
-          old: update.old ? oidToHex(update.old) : null,
-          new: update.new ? oidToHex(update.new) : null,
-        },
-      ],
-      input.grantId ?? null,
-    );
-  const refusedByRules = await precheck();
+  const refusedByRules = await deps.precheck?.(
+    input.principal,
+    [
+      {
+        ref: input.ref,
+        old: update.old ? oidToHex(update.old) : null,
+        new: update.new ? oidToHex(update.new) : null,
+      },
+    ],
+    input.grantId ?? null,
+  );
   if (refusedByRules) return fail(409, "ruleset_violation", refusedByRules);
   const pack = update.new ? await packOf(deps.git, []) : new Uint8Array(0);
   const upload = await storeUpload(deps, input, {
@@ -92,8 +91,7 @@ export async function writeRef(
     pack,
   });
   if (!upload.ok) return upload;
-  let atCommit: Browsed<never> | undefined;
-  const committed = await finishUpload(
+  return finishUpload(
     deps,
     input,
     upload.value,
@@ -104,17 +102,12 @@ export async function writeRef(
           ? DEFAULT_BRANCH_FENCE
           : undefined,
     },
-    (report) => {
-      atCommit = refusedAtCommit(deps, input.ref, report);
-      return atCommit ?? refused(report);
-    },
+    (report) => refusedAtCommit(deps, input.ref, update.new === null, report),
+  ).then((committed) =>
+    committed.ok
+      ? { ok: true, value: { ref: input.ref, sha: oidToHex(update.new ?? (current as Oid)) } }
+      : committed,
   );
-  if (!committed.ok) {
-    if (atCommit) return atCommit;
-    const rule = committed.code === "write_refused" ? await precheck() : undefined;
-    return rule ? fail(409, "ruleset_violation", rule) : committed;
-  }
-  return { ok: true, value: { ref: input.ref, sha: oidToHex(update.new ?? (current as Oid)) } };
 }
 
 export function invalidRefName(ref: string): string | undefined {
@@ -131,13 +124,13 @@ export function invalidRefName(ref: string): string | undefined {
 function refusedAtCommit(
   deps: FileWriteDeps,
   ref: string,
+  deleting: boolean,
   report: PushReportSummary,
-): Browsed<never> | undefined {
+): Browsed<never> {
   const reason = report.ok ? undefined : report.refs.find((r) => r.ref === ref)?.reason;
   switch (reason) {
     case "reference already exists":
       return refExists(ref);
-    // A lost compare-and-set of a deletion reads so whether the ref went or moved.
     case "reference does not exist":
     case "incorrect old value provided":
       return deps.git.refStore.readRefsSync().refs.has(ref)
@@ -149,8 +142,14 @@ function refusedAtCommit(
     case REFNAME_CONFLICT:
     case ATOMIC_TRANSACTION_FAILED:
       return fail(422, "ref_conflict", `${ref} conflicts with a ref created meanwhile.`);
+    // HEAD is in the rules' stamp: a deletion target made the default after the rules were checked.
+    case RULESETS_CHANGED:
+    case CHECKS_CHANGED:
+      return deleting && deps.git.refStore.head() === ref
+        ? DEFAULT_BRANCH
+        : fail(409, "rules_changed", `${reason}.`);
     default:
-      return undefined;
+      return refused(report);
   }
 }
 

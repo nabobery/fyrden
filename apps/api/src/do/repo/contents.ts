@@ -419,37 +419,37 @@ export function treeListing(
         tail: readonly CursorName[] | null,
       ): Promise<boolean> => {
         const seek = tail?.[0];
-        const seekOrder = (e: TreeEntry) =>
-          seek
-            ? compareTreeEntries(e, {
-                name: seek.name,
-                mode: seek.tree ? FILE_MODES.tree : FILE_MODES.file,
-                oid: e.oid,
-              })
-            : 1;
+        const below = (tail?.length ?? 0) > 1 || (resume?.enter ?? false);
+        // The cursor's own name was handled, unless the cursor goes on below it (or enters it).
+        const placeOf = (e: TreeEntry): "skip" | "enter" | "list" => {
+          if (!seek) return "list";
+          const order = compareTreeEntries(e, {
+            name: seek.name,
+            mode: seek.tree ? FILE_MODES.tree : FILE_MODES.file,
+            oid: e.oid,
+          });
+          if (order > 0) return "list";
+          return order === 0 && below && recursive && isTreeMode(e.mode) ? "enter" : "skip";
+        };
         if (recursive || input.includeMeta) {
           const room = Math.min(PREFETCH_BATCH, Math.max(1, limit - entries.length));
           const ahead: Oid[] = [];
           for (const e of treeEntries(body)) {
             if (ahead.length >= room) break;
-            if (seekOrder(e) < 0) continue;
-            if (isTreeMode(e.mode) ? recursive : input.includeMeta && isBlobMode(e.mode))
+            const place = placeOf(e);
+            if (place === "skip") continue;
+            if (
+              place === "enter" ||
+              (isTreeMode(e.mode) ? recursive : input.includeMeta && isBlobMode(e.mode))
+            )
               ahead.push(e.oid);
           }
           await reader.prefetch(ahead);
         }
         for (const e of treeEntries(body)) {
-          let enterOnly = false;
-          if (seek && tail) {
-            const order = seekOrder(e);
-            if (order < 0) continue;
-            if (order === 0) {
-              // The cursor's own name: handled, unless the cursor goes on below it (or enters it).
-              const below = tail.length > 1 || (resume?.enter ?? false);
-              if (!(below && recursive && isTreeMode(e.mode))) continue;
-              enterOnly = true;
-            }
-          }
+          const place = placeOf(e);
+          if (place === "skip") continue;
+          const enterOnly = place === "enter";
           if (!enterOnly && entries.length >= limit) return stop("resumable");
           const path = prefix + utf8.decode(e.name);
           const type = isTreeMode(e.mode)
@@ -495,8 +495,8 @@ export function treeListing(
             }
             if (!child) return stop("final");
             dirs.push({ name: e.name, tree: true });
-            const below = enterOnly && tail ? tail.slice(1) : null;
-            const whole = await list(child, `${path}/`, held + child.length, below);
+            const rest = enterOnly && tail ? tail.slice(1) : null;
+            const whole = await list(child, `${path}/`, held + child.length, rest);
             dirs.pop();
             if (!whole) return false;
           } finally {

@@ -162,7 +162,7 @@ export const createFileCommit = defineOperation({
 });
 
 const RefRules =
-  "Only branches (`refs/heads/`) and tags (`refs/tags/`), named as `git check-ref-format` allows. The update goes through the push path: the repository's rulesets apply (409 `ruleset_violation`), and its audit log and events record it as a push.";
+  "Only branches (`refs/heads/`) and tags (`refs/tags/`), named as `git check-ref-format` allows. The update goes through the push path: the repository's rulesets apply (409 `ruleset_violation`, checked before the update; a rule refusing only at the commit, such as a required status check, answers 422 `write_refused` with its reason), 409 `rules_changed` when the rulesets or required checks changed while it was checked (send it again), and its audit log and events record it as a push.";
 
 export const createRef = defineOperation({
   id: "repos.refs.create",

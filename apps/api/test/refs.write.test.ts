@@ -1,7 +1,3 @@
-// Branches and tags created and deleted through the REST API (GitHub's
-// `git/refs`): rulesets, refs changed between planning and the commit,
-// idempotent replays and the audit log.
-
 import { env, exports } from "cloudflare:workers";
 import { createClockBlockCache } from "@fyrden/adapters-cloudflare";
 import { createLogger } from "@fyrden/adapters-cloudflare/obs";
@@ -248,6 +244,35 @@ describe("a ref changed while it is written", () => {
       object.git.refStore.setHead("refs/heads/feature"),
     );
     expect(outcome).toMatchObject({ ok: false, status: 422, code: "default_branch" });
+    expect(await branchSha("feature")).toBe(main);
+  });
+
+  it("keeps a branch made the default after the rules were checked, through the API", async () => {
+    await createRef("refs/heads/feature");
+    const made = await json(
+      api("POST", `${path}/rulesets`, owner.token, {
+        name: uniqueId("rs"),
+        enforcement: "active",
+        conditions: { ref_name: { include: ["refs/heads/stable"] } },
+        rules: [{ type: "deletion" }],
+      }),
+    );
+    expect(made.status).toBe(201);
+    let ran = false;
+    await inRepo(env.REPO.getByName(repoId), (r: RepoDO) => {
+      r.pushRuleHooks = {
+        afterChecked: async () => {
+          r.pushRuleHooks = {};
+          ran = true;
+          r.git.refStore.setHead("refs/heads/feature");
+        },
+      };
+    });
+    expect(await deleteRef("heads/feature")).toMatchObject({
+      status: 422,
+      body: { code: "default_branch" },
+    });
+    expect(await inRepo(env.REPO.getByName(repoId), () => ran)).toBe(true);
     expect(await branchSha("feature")).toBe(main);
   });
 
