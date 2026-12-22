@@ -1,4 +1,5 @@
 import { createLogger, type Metrics } from "@fyrden/adapters-cloudflare/obs";
+import { MAINTENANCE_RETRY_MS, readModelMaintenance } from "../read-model/maintenance.js";
 import { markDeletions } from "../repos/deletion.js";
 import { forgetResolved, NOT_TRANSFERRING } from "../repos/directory.js";
 import { clock } from "../services.js";
@@ -83,7 +84,9 @@ export const deletionRunHooks: { beforeCheckpoint?: () => Promise<void> } = {};
  * One run of `userId`'s deletion: takes the lease if the job is due and
  * free, does a slice, saves its progress (only while it still holds the
  * lease and the job is where it read it), releases the lease. A failure
- * backs off. Returns when the job runs next.
+ * backs off. Returns when the job runs next; while the read model's
+ * maintenance holds ordinary work back, nothing is read or run and the
+ * answer is when to look again, whatever the job's state.
  */
 export async function runDeletionSlice(
   env: Env,
@@ -91,8 +94,9 @@ export async function runDeletionSlice(
   options: { metrics?: Metrics } = {},
 ): Promise<SliceOutcome> {
   const { metrics } = options;
-  const db = env.DIRECTORY.withSession("first-primary");
   const now = clock();
+  if (readModelMaintenance(env)) return { next: now + MAINTENANCE_RETRY_MS };
+  const db = env.DIRECTORY.withSession("first-primary");
   const lease = crypto.randomUUID();
   metrics?.count("d1.query", { db: "directory", op: "user_deletion_lease" });
   const job = await db

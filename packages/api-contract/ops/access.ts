@@ -87,6 +87,7 @@ export const removeCollaborator = defineOperation({
   principals: ["user", "agent"],
   rateLimit: "write",
   idempotency: "key",
+  duringMaintenance: true,
   mcp: {
     tool: "remove_collaborator",
     title: "Remove a repository collaborator",
@@ -201,6 +202,7 @@ export const removeTeamMembership = defineOperation({
   principals: ["user"],
   rateLimit: "write",
   idempotency: "key",
+  duringMaintenance: true,
   mcp: {
     tool: "remove_team_member",
     title: "Remove a team member",

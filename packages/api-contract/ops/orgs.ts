@@ -152,6 +152,7 @@ export const removeMembership = defineOperation({
   principals: ["user"],
   rateLimit: "write",
   idempotency: "key",
+  duringMaintenance: true,
   mcp: {
     tool: "remove_org_membership",
     title: "Remove an organization member",
