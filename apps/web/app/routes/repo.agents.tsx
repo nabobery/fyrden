@@ -42,7 +42,6 @@ export function meta({ params }: Route.MetaArgs): Route.MetaDescriptors {
 type AuditPage = Output<typeof listRepoAudit>;
 export type AuditEntry = AuditPage["entries"][number];
 
-/** Grants the page reads: one page of the viewer's newest, at the API's largest page. */
 export const GRANTS_READ = 100;
 const AUDIT_PAGE = 30;
 const GRANT_ID = /^grt_[0-9A-HJKMNP-TV-Z]{26}$/;
@@ -71,7 +70,6 @@ export type AuditRead =
 export type GrantsRead =
   { state: "read"; grants: ListedGrant[]; partial: boolean } | { state: "unavailable" };
 
-/** The filters as asked, and why the API would refuse them, before asking it. */
 export function auditFilters(url: URL): AuditFilters & { refusal: string | null } {
   const action = url.searchParams.get("action")?.trim() ?? "";
   const actorId = url.searchParams.get("actor_id")?.trim() ?? "";
@@ -87,7 +85,6 @@ export function auditFilters(url: URL): AuditFilters & { refusal: string | null 
   return { action, actorId, refusal };
 }
 
-/** The API query for one page of the log: only the filters asked, never an empty one. */
 export function auditQuery(url: URL, filters: AuditFilters): string {
   const query = new URLSearchParams({ per_page: String(AUDIT_PAGE) });
   if (filters.action) query.set("action", filters.action);
@@ -97,7 +94,6 @@ export function auditQuery(url: URL, filters: AuditFilters): string {
   return query.toString();
 }
 
-/** This page with its filters kept and its cursor dropped: the log's first page again. */
 export function firstPageOf(url: URL): string {
   const page = pageUrl(url);
   page.searchParams.delete("cursor");
@@ -105,10 +101,6 @@ export function firstPageOf(url: URL): string {
   return search ? `${page.pathname}?${search}` : page.pathname;
 }
 
-/**
- * The viewer's grants that let an agent act in `repoId` now: not revoked, not expired, and
- * limited to it or to every repository the viewer can reach.
- */
 export function activeGrantsFor(
   grants: readonly ListedGrant[],
   repoId: string,
@@ -151,23 +143,26 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
   const base = repoApiPath(params.owner, params.repo);
   const filters = auditFilters(url);
   const unread = { status: 503, body: null };
+  const repoAnswer = apiGet<Repo>(context, request, base);
   const [viewer, repo, grantAnswer, auditAnswer] = await Promise.all([
     signedInUser(context, request),
-    apiGet<Repo>(context, request, base),
+    repoAnswer,
     apiCall<{ grants: ListedGrant[]; next_cursor: string | null }>(
       context,
       request,
       "GET",
       `/grants?per_page=${GRANTS_READ}`,
     ).catch(() => unread),
-    filters.refusal === null
-      ? apiCall<AuditPage>(
-          context,
-          request,
-          "GET",
-          `${base}/audit?${auditQuery(url, filters)}`,
-        ).catch(() => unread)
-      : null,
+    repoAnswer.then((repo) =>
+      repo.permissions?.admin === false || filters.refusal !== null
+        ? null
+        : apiCall<AuditPage>(
+            context,
+            request,
+            "GET",
+            `${base}/audit?${auditQuery(url, filters)}`,
+          ).catch(() => unread),
+    ),
   ]);
   if (!viewer) throw redirect(signInUrl(request));
   const now = Date.now();
@@ -181,9 +176,11 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
         }
       : { state: "unavailable" };
   const audit: AuditRead =
-    auditAnswer === null
-      ? { state: "refused", detail: filters.refusal ?? "" }
-      : readAudit(auditAnswer, url, request);
+    repo.permissions?.admin === false
+      ? { state: "forbidden" }
+      : auditAnswer === null
+        ? { state: "refused", detail: filters.refusal ?? "" }
+        : readAudit(auditAnswer, url, request);
   return {
     repo,
     viewer,
@@ -227,7 +224,6 @@ const DETAIL_LABELS: readonly [keyof AuditEntry["details"], string][] = [
   ["reason", "reason: "],
 ];
 
-/** An entry's details as short phrases, in a fixed order: "#12", "label bug", "a1b2c3d". */
 export function detailPhrases(details: AuditEntry["details"]): string[] {
   const phrases: string[] = [];
   for (const [key, label] of DETAIL_LABELS) {
@@ -242,7 +238,7 @@ export function detailPhrases(details: AuditEntry["details"]): string[] {
   return phrases;
 }
 
-/** The actors a page of the log names, once each: `actor_id` matches an entry's actor, never its agents. */
+// `actor_id` matches an entry's actor, never its agents: offering an agent would match nothing.
 export function actorChoices(
   entries: readonly AuditEntry[],
   chosen: string,
@@ -436,6 +432,7 @@ function AuditLog({
   return (
     <>
       <AuditFilterForm
+        key={`${filters.action}\n${filters.actorId}`}
         filters={filters}
         entries={entries}
         unfiltered={unfiltered}
@@ -447,11 +444,7 @@ function AuditLog({
           <Link to={audit.restart}>Start again from the newest entries</Link>.
         </Message>
       )}
-      {audit.state === "refused" && (
-        <Message tone="error" announce={false}>
-          {audit.detail}
-        </Message>
-      )}
+      {audit.state === "refused" && <Message tone="error">{audit.detail}</Message>}
       {audit.state === "read" && (
         <>
           {audit.archivedBefore !== null && (
@@ -464,7 +457,7 @@ function AuditLog({
             </p>
           )}
           {entries.length === 0 ? (
-            <p className="muted">
+            <p className="muted" role="status">
               {audit.pages.next
                 ? "None of the entries this page looked at match: go on to the next page."
                 : filtered
@@ -509,14 +502,19 @@ export default function RepoAgents({ loaderData }: Route.ComponentProps) {
         actions={<ConnectAgentSheet origin={origin} repository={fullName} />}
       >
         <p className="muted">
-          Agents you let act for you here, now. Only you, or the agents themselves, can revoke them.
+          Your unrevoked, unexpired grants that reach this repository. Only you, or the agents
+          themselves, can revoke them.
         </p>
         {grants.state === "unavailable" ? (
           <Message tone="warning" announce={false}>
             Your grants could not be read just now; reload to try again.
           </Message>
         ) : grants.grants.length === 0 ? (
-          <p className="muted">No agent acts for you in this repository.</p>
+          <p className="muted">
+            {grants.partial
+              ? "None of the grants checked reaches this repository."
+              : "No grant of yours reaches this repository."}
+          </p>
         ) : (
           <RuledList label="Your grants for this repository">
             {grants.grants.map((grant) => (
@@ -532,7 +530,7 @@ export default function RepoAgents({ loaderData }: Route.ComponentProps) {
         )}
         {grants.state === "read" && grants.partial && (
           <p className="muted">
-            Only your {GRANTS_READ} newest grants were checked:{" "}
+            Only your newest grants were checked:{" "}
             <Link to="/settings/agents#grants">see them all</Link>.
           </p>
         )}

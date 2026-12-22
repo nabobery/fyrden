@@ -1,10 +1,4 @@
-// A repository's Agents tab in a real browser (Chromium through Playwright)
-// against both Workers under one wrangler dev: the owner sees their grants
-// for it and its audit log, an agent's work named as acting for them; a
-// reader sees only their own grants and why the log is not theirs to read;
-// nobody revokes another person's grant. Every page it visits is checked
-// with axe for WCAG 2.x A and AA. Needs `pnpm --filter @fyrden/web build`
-// first (turbo does it).
+// Needs `pnpm --filter @fyrden/web build` first (turbo does it).
 import { createDpopKey, exchangeToken } from "@fyrden/sdk";
 import type { Page } from "@playwright/test";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -143,17 +137,66 @@ describe("a repository's Agents tab", () => {
       );
     });
 
+    await visit(page, agentsPage());
+    await page.getByLabel("Action").fill("issue.open");
+    await page.getByLabel("Done by").selectOption({ label: "ada" });
+    await page.getByRole("button", { name: "Filter" }).click();
+    await see(page).toHaveURL(/action=issue\.open/);
+    await page.getByRole("link", { name: "Clear filters" }).click();
+    await see(page).toHaveURL(agentsPage());
+    await see(page.getByLabel("Action")).toHaveValue("");
+    await see(page.getByLabel("Done by")).toHaveValue("");
+
     await visit(page, `${agentsPage()}?action=Not%20one`);
     await see(page.getByText("An action is lower-case words joined by dots")).toBeVisible();
     await visit(page, `${agentsPage()}?cursor=${"x".repeat(40)}`);
     await see(page.getByRole("main")).not.toContainText("Application Error");
   });
 
+  it("fits every width, the Connect agent sheet open on the repository's home", async () => {
+    const before = page.viewportSize();
+    const long = "agent-with-a-very-long-handle-and-name";
+    await stack.rest("POST", "/agents", { handle: long });
+    const wide = await stack.rest<{ id: string }>("POST", "/grants", {
+      agent: long,
+      scopes: ["metadata:read"],
+      repositories: [`${handle}/${name}`],
+    });
+    try {
+      for (const width of [320, 390, 480, 1440]) {
+        await page.setViewportSize({ width, height: 800 });
+        await visit(page, agentsPage());
+        const widest = () => page.locator("html").evaluate((html) => html.scrollWidth);
+        await see(page.getByText(long)).toHaveCount(1);
+        expect(await widest(), `agents at ${width}px`).toBeLessThanOrEqual(width);
+        const revoke = page.getByRole("button", { name: `Revoke ${long}'s grant` });
+        await revoke.scrollIntoViewIfNeeded();
+        await see(revoke).toBeInViewport({ ratio: 1 });
+        await visit(page, `${stack.origin}/${handle}/${name}`);
+        await page.locator(".repo-actions .connect-agent-sheet > summary").click();
+        const panel = page.locator(".repo-actions .connect-agent-sheet-panel");
+        await see(panel).toBeVisible();
+        await see(panel.locator(".connect-snippet").first()).toHaveText(`${stack.origin}/mcp`);
+        await see(panel.getByText(`${handle}/${name}`, { exact: true }).first()).toBeVisible();
+        const box = await panel.boundingBox();
+        expect((box?.x ?? -1) >= 0, `sheet's left edge at ${width}px`).toBe(true);
+        expect(
+          (box?.x ?? 0) + (box?.width ?? 0),
+          `sheet's right edge at ${width}px`,
+        ).toBeLessThanOrEqual(width);
+        expect(await widest(), `home at ${width}px, the sheet open`).toBeLessThanOrEqual(width);
+      }
+      await accessible("the Connect agent sheet open");
+    } finally {
+      await stack.rest("DELETE", `/grants/${wide.id}`);
+      if (before) await page.setViewportSize(before);
+    }
+  });
   it("revokes the owner's own grant", async () => {
     await visit(page, agentsPage());
     await page.getByRole("button", { name: "Revoke atlas-bot's grant" }).click();
     await see(statusOf(page.getByRole("main"))).toHaveText("Grant revoked.");
-    await see(page.getByText("No agent acts for you in this repository.")).toBeVisible();
+    await see(page.getByText("No grant of yours reaches this repository.")).toBeVisible();
   });
 
   it("tells a reader the log is for administrators, and shows them their own grant", async () => {
@@ -172,34 +215,6 @@ describe("a repository's Agents tab", () => {
       await axe(theirs, "repository agents, as a reader");
     } finally {
       await close();
-    }
-  });
-
-  it("fits every width, the Connect agent sheet open on the repository's home", async () => {
-    const before = page.viewportSize();
-    try {
-      for (const width of [320, 390, 480, 1440]) {
-        await page.setViewportSize({ width, height: 800 });
-        await visit(page, agentsPage());
-        const widest = () => page.locator("html").evaluate((html) => html.scrollWidth);
-        expect(await widest(), `agents at ${width}px`).toBeLessThanOrEqual(width);
-        await visit(page, `${stack.origin}/${handle}/${name}`);
-        await page.locator(".repo-actions .connect-agent-sheet > summary").click();
-        const panel = page.locator(".repo-actions .connect-agent-sheet-panel");
-        await see(panel).toBeVisible();
-        await see(panel.locator(".connect-snippet").first()).toHaveText(`${stack.origin}/mcp`);
-        await see(panel.getByText(`${handle}/${name}`, { exact: true }).first()).toBeVisible();
-        const box = await panel.boundingBox();
-        expect((box?.x ?? -1) >= 0, `sheet's left edge at ${width}px`).toBe(true);
-        expect(
-          (box?.x ?? 0) + (box?.width ?? 0),
-          `sheet's right edge at ${width}px`,
-        ).toBeLessThanOrEqual(width);
-        expect(await widest(), `home at ${width}px, the sheet open`).toBeLessThanOrEqual(width);
-      }
-      await accessible("the Connect agent sheet open");
-    } finally {
-      if (before) await page.setViewportSize(before);
     }
   });
 });

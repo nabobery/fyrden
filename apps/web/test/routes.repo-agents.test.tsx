@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import RepoAgents, {
   activeGrantsFor,
   auditFilters,
@@ -51,17 +51,26 @@ const entry = (overrides: Record<string, unknown> = {}) => ({
   ...overrides,
 });
 
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(NOW);
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
+
 const get = (path: string) =>
   new Request(`${ORIGIN}${path}`, { headers: { Cookie: "__Host-fyrden_session=s" } });
 
 function api(
   audit: () => Response,
   grants: () => Response = () => json({ grants: [], next_cursor: null }),
+  repo: Record<string, unknown> = REPO,
 ) {
   return fakeApi((request) => {
     const path = new URL(request.url).pathname;
     if (path === "/auth/session") return json({ user: VIEWER });
-    if (path === "/api/repos/ada/demo") return json(REPO);
+    if (path === "/api/repos/ada/demo") return json(repo);
     if (path === "/api/grants" || path.startsWith("/api/grants/")) return grants();
     if (path === "/api/repos/ada/demo/audit") return audit();
     return json({ code: "not_found", detail: "Not found" }, 404);
@@ -126,6 +135,16 @@ describe("the repository's agents page", () => {
       expect(html).not.toContain("Audit log pages");
     },
   );
+
+  it("tells a non-administrator so before judging their filters, never asking for the log", async () => {
+    const { context, calls } = api(() => json({}, 500), undefined, {
+      ...REPO,
+      permissions: { admin: false, maintain: false, push: false, triage: false, pull: true },
+    });
+    const data = await load("/ada/demo/agents?action=Not%20one&cursor=junk", context);
+    expect(data.audit).toEqual({ state: "forbidden" });
+    expect(auditCalls(calls)).toEqual([]);
+  });
 
   it("offers a stale cursor's way back: the newest entries, its filters kept", async () => {
     const { context } = api(() =>
@@ -238,7 +257,7 @@ describe("the grants it lists", () => {
     expect(html.match(/value="revoke-grant"/g)).toHaveLength(1);
     expect(html).toContain(`<input type="hidden" name="grant" value="${GRANT_ID}"/>`);
     expect(html).not.toContain('value="grt_01J0000000000000000000000B"');
-    expect(html.replaceAll("<!-- -->", "")).toContain("Only your 100 newest grants were checked");
+    expect(html).toContain("Only your newest grants were checked");
   });
 
   it("are revoked for the viewer the form was drawn for, by a well-formed id only", async () => {

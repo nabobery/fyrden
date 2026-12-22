@@ -161,11 +161,7 @@ function StarForm({
   );
 }
 
-/**
- * Connect agent, Star (or Unstar), Fork and, for a template, Use template. Signed out, links
- * to sign in. `starred` null is not known: both Star and Unstar are offered. `origin` is the
- * page's origin as the server saw it.
- */
+/** `starred` null is not known: both Star and Unstar are offered. `origin` is the page's origin as the server saw it. */
 export function RepoActions({
   repo,
   viewer,

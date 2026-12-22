@@ -70,7 +70,6 @@ function ago(count: number, unit: string): string {
   return `${count} ${unit}${count === 1 ? "" : "s"} ago`;
 }
 
-/** A principal as an answer names it: inline, or by id alone where an answer has only that. */
 export type ActorRef = ActorSummary | string;
 
 export const UNAVAILABLE_ACTOR = "unavailable account";
@@ -85,10 +84,10 @@ export function who(actor: ActorRef, viewer: string | null): string {
   return actor.login ?? UNAVAILABLE_ACTOR;
 }
 
-/** Principals by id from answers that name them inline, to name ones another answer gives by id alone. */
 export function actorsById(actors: Iterable<ActorSummary>): ReadonlyMap<string, ActorSummary> {
   const known = new Map<string, ActorSummary>();
-  for (const actor of actors) if (actor.login !== null) known.set(actor.id, actor);
+  for (const actor of actors)
+    if (actor.login !== null || !known.has(actor.id)) known.set(actor.id, actor);
   return known;
 }
 

@@ -14,7 +14,7 @@ import { RunState } from "../app/components/run-ui.js";
 import { StatusBadge } from "../app/components/status-badge.js";
 import { countOf } from "../app/lib/counts.js";
 import { issueStatus } from "../app/lib/issues.js";
-import { type PullRequest, who, whoActed } from "../app/lib/pulls.js";
+import { actorsById, type PullRequest, who, whoActed } from "../app/lib/pulls.js";
 import { readRepoHeading } from "../app/lib/repo-heading.server.js";
 import type { Entry, Repo } from "../app/lib/types.js";
 import { fakeApi, json, ORIGIN } from "./helpers/context.js";
@@ -286,6 +286,16 @@ describe("Author", () => {
     expect(html).not.toContain("agt_gone");
     expect(textOutsideHiddenWithLabels(html)).toBe("unavailable account acting for ada");
     expect(who(gone, null)).toBe("unavailable account");
+  });
+});
+
+describe("actorsById", () => {
+  it("keeps an unavailable principal, a named summary of it winning", () => {
+    const gone = { id: "usr_d", login: null, type: "unknown" } as const;
+    const named = { id: "usr_d", login: "dee", type: "user" } as const;
+    expect(actorsById([gone]).get("usr_d")).toEqual(gone);
+    expect(actorsById([gone, named]).get("usr_d")).toEqual(named);
+    expect(actorsById([named, gone]).get("usr_d")).toEqual(named);
   });
 });
 

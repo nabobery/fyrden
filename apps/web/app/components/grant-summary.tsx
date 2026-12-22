@@ -11,7 +11,6 @@ export function reachOf(repositories: readonly unknown[] | null): string {
   return repositories.length === 1 ? "1 repository" : `${repositories.length} repositories`;
 }
 
-/** Whom an agent acts for: the person, then the agent that passed the grant down, if any. */
 export function DelegationChain({
   grant,
   grants,
@@ -43,7 +42,6 @@ export function DelegationChain({
 
 const UNREADABLE_REPOSITORY = "a repository you can no longer read";
 
-/** The repositories a grant reaches, by `owner/name` where the viewer can still read each. */
 export function GrantRepositories({ grant }: { grant: Pick<ListedGrant, "repository_targets"> }) {
   const targets = grant.repository_targets;
   if (targets === null) return <span>{reachOf(null)}</span>;

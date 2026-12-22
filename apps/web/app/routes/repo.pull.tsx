@@ -198,6 +198,8 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
   const known = actorsById([
     pull.user,
     ...pull.performed_via_agent_actors,
+    ...(pull.merged_by ? [pull.merged_by] : []),
+    ...pull.assignees,
     ...shownComments.items.flatMap((c) => [c.user, ...c.performed_via_agent_actors]),
     ...shownReviews.items.flatMap((r) => [r.user, ...r.performed_via_agent_actors]),
   ]);
