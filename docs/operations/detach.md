@@ -1,0 +1,88 @@
+# A blocked detach
+
+A fork leaving its network (detach) copies its reachable history into packs
+of its own, then swaps to them. Nothing exposes detach yet: no REST route,
+MCP tool or command starts one, and only tests call `NetworkDO.detach`. This
+page is for when one runs.
+
+Once the repository accepts the start, the detach only goes forward. Before
+its swap, one that cannot go on stops as **blocked**:
+
+- its write freeze is released, so pushes and ref changes work as before;
+- the repository still counts as detaching: no fork of it is created, and
+  its network membership stays `detaching`;
+- its job is `failed` and its cursor is kept, with the reason, the phase and
+  the time it blocked.
+
+After the swap a detach never blocks: telling the networks and the
+directory is retried without a limit (see
+[limits.md](limits.md#maintenance-and-retention) for the intervals).
+
+## Reading where it stands
+
+`RepoDO.detachStatus()` answers, for operators:
+
+| Field | Meaning |
+|---|---|
+| `state` | `detaching` (its job is queued or running), `blocked`, or `detached` |
+| `operationId`, `oldNetworkId`, `newNetworkId`, `begunAt`, `resolvedAt` | The start the repository accepted |
+| `job` | The job's state, its failed attempts in a row and its last error |
+| `phase`, `round`, `outputs` | Where the cursor is: `mark`, `write`, `verify`, `prune`, `swap` or `notify`; the round; the finished output packs waiting for the swap |
+| `freezeUntil`, `freezeLapses` | The current write freeze's deadline, and how many freezes lapsed |
+| `notifyFailures` | After the swap: notifications that failed in a row |
+| `blocked` | `reason`, `at`, `phase` and `error`, while blocked |
+| `cursor` | The job's cursor as stored, also when this version cannot read it |
+
+There is no admin route or CLI command for it or for `resumeDetach` yet:
+both are RPC methods of the repository's Durable Object.
+
+The metric `git.maintenance` with `job = detach` counts `blocked_<reason>`,
+`freeze_lapsed`, `notify_failed`, `resumed` and `swapped`
+([metrics.md](metrics.md)).
+
+## What to do, by reason
+
+Mend the cause, then call `RepoDO.resumeDetach()`. It continues from the
+saved cursor (its round, outputs and run), and answers `not_blocked` for a
+detach that is not blocked, and `repo_deleted` for a repository being
+deleted.
+
+| `blocked.reason` | Cause | Before resuming |
+|---|---|---|
+| `missing_object` | The closure (refs, recent reflog entries, published releases) names an object no pack the repository reads holds; `error` names it | Push the object again, or move the ref off it. Resuming begins the round again, so the new pack is read |
+| `too_large` | A round would rewrite more objects than garbage collection may | Nothing makes it fit today; leave it blocked. Resuming begins the round again |
+| `retries_exhausted` | A step kept failing: an R2, D1 or Durable Object outage, say; `error` is the last failure | Wait for the outage to end |
+| `too_busy` | Its write freeze lapsed 3 times: pushes kept moving the refs faster than a round finishes | Resume at a quieter time. Its lapses are reset |
+| `unreadable_cursor` | The job has no cursor, or one this version cannot read (a newer release wrote it, and the deployment was rolled back) | A missing cursor resumes from the start. For one of another version, deploy that version again and the detach continues there; or call `resumeDetach({ fromStart: true })` to begin its rounds again from its saved networks (safe before and after the swap; that version's scratch objects are left until the repository is deleted) |
+| `stopped` | The job ended without blocking itself: stopped by the repository's deletion, or failed by an older version | Resume, unless the repository is being deleted |
+
+## With the repository's other lifecycles
+
+- **Deletion wins.** The deletion's first step stops every job, the
+  detach's included, and resuming is refused from then on. The erase
+  leaves every network the repository was recorded in, the old and the new
+  one. A notification is never sent after the deletion stopped the job: the
+  erase waits while any slice runs in the object. Not ruled out: a
+  notification call already on its way when the object reset; it would
+  record the deleted repository as the new network's only member.
+- **Transfer** does not touch it: the detach is keyed by the repository, not
+  its owner. A blocked detach can be resumed after the transfer.
+- **Restore** (a new restore generation): a detach not yet resolved,
+  blocked or not, is queued again with its round begun again, since its
+  scratch objects and outputs may be of a later state than the restored
+  cursor. Its slices wait until the restored repository has claimed its
+  networks' packs again (`network_reclaim`). One already past its swap
+  sends its notification again. A cursor this version cannot read is left
+  as it is.
+- **Rollback.** The cursor's version stays 1; this release adds only
+  optional fields, which the previous release ignores. That release cannot
+  resume a blocked detach (it has no `resumeDetach`), and keeps its own
+  10-minute freeze for a detach it runs.
+
+## Not measured
+
+The freeze deadline, the back-off and the number of lapses are Proposed.
+No bench has timed a round, the freeze or the swap on a deployment, so it
+is not known how large a repository can detach within the freeze. Until a
+detach copies only what moved since its last round, a large busy repository
+may end as `too_busy`.

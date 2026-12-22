@@ -808,9 +808,53 @@ measured:
 | Objects in those packs | 250,000. A live pack without a recorded object count is refused too; the completion pack of a thin push has none (its unit's count is recorded on the pack received), so a repository is refused while such a pack is live, its own or borrowed, until a repack replaces it |
 | Commit-graph rows | 50,000 (the swap drops rows the new packs lack in one transaction) |
 
-Once started, a round whose write would read old-network packs of more than
-500,000 objects (garbage collection's limit, `maxRewriteObjects`) fails its
-attempt, and the detach job fails when its attempts run out.
+Once the repository accepts the start, the detach only goes forward: pushes
+already go to the new network, so there is no undo. A detach that cannot go
+on before its swap is **blocked**: its write freeze is released, writes and
+reads work as before, the repository still counts as detaching (no fork of
+it is created), and its cursor is kept with the reason. An operator resumes
+it from that cursor once the cause is mended (see
+[detach.md](detach.md)). It blocks:
+
+- at once, on an object its closure names that no pack it reads holds, or
+  on a round whose write would read old-network packs of more than 500,000
+  objects (garbage collection's limit, `maxRewriteObjects`);
+- on a failure of a job's last attempt: 10 failed attempts in a row, retried
+  after 1 second doubling per attempt. A slice that moves the work forward
+  resets the count, so failures with progress between them never add up.
+  After 2 failures in a row from one saved state its round begins again, at
+  most twice a detach;
+- when its write freeze lapsed 3 times (below);
+- on a cursor this version cannot read (one another version saved, or none).
+  Such a detach is never marked done.
+
+The write freeze, which holds pushes from its third round when pushes keep
+moving the refs, lasts at most until a deadline fixed when it begins. Each
+slice renews the commit lock up to that deadline, never past it. At the
+deadline the lock is released, so pushes land, and the round goes on
+unfrozen after a back-off; the next round may freeze again with a new
+deadline.
+
+Finished outputs wait for the swap leased, renewed whenever less than half
+the 2-hour lease is left, so neither retire job reclaims them however long
+the detach runs. Outputs reclaimed while it was blocked are dropped on
+resume and their round is written again. After the swap, telling the
+networks and the directory is retried without a limit, at an interval that
+doubles per failure.
+
+| Detach recovery | Value (Proposed, the same on every plan, not measured) |
+|---|---|
+| Write freeze, from when it begins | 2 minutes in all |
+| Back-off after a lapsed freeze | 1 minute |
+| Lapsed freezes before `too_busy` | 3 |
+| Notification retry after the swap | 10 seconds, doubling, at most 15 minutes |
+| A restored repository's detach | Waits for its packs to be claimed again (checked every 30 seconds), then begins its round again |
+
+What these values cost on a real repository is not measured: no bench has
+timed a round, the freeze or the swap on a deployment, so the size limits
+above and the freeze deadline are unchecked against each other. A large
+busy repository may block as `too_busy` until a detach copies only what
+moved since its last round.
 
 ## Repository deletion
 
