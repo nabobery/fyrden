@@ -680,7 +680,6 @@ export class RepoDO extends MigratingDO {
       () => {
         this.pullSource.restored();
         reclaimAfterRestore(this.git, this.events.epochGen());
-        // A detach under way begins its round again once the packs are claimed again.
         this.#network().restartDetachAfterRestore();
         // An ownership repaired may leave team requests of another owner to settle.
         this.#scheduleReviewTeams();

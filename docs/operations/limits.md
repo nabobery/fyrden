@@ -822,8 +822,9 @@ it from that cursor once the cause is mended (see
 - on a failure of a job's last attempt: 10 failed attempts in a row, retried
   after 1 second doubling per attempt. A slice that moves the work forward
   resets the count, so failures with progress between them never add up.
-  After 2 failures in a row from one saved state its round begins again, at
-  most twice a detach;
+  After 2 failures in a row its round begins again, and after 4 once more,
+  without resetting the count; slices lost with their lease (the object
+  reset mid-slice) 10 times in a row block it too;
 - when its write freeze lapsed 3 times (below);
 - on a cursor this version cannot read (one another version saved, or none).
   Such a detach is never marked done.
@@ -848,7 +849,7 @@ doubles per failure.
 | Back-off after a lapsed freeze | 1 minute |
 | Lapsed freezes before `too_busy` | 3 |
 | Notification retry after the swap | 10 seconds, doubling, at most 15 minutes |
-| A restored repository's detach | Waits for its packs to be claimed again (checked every 30 seconds), then begins its round again |
+| A restored repository's detach | Waits for its packs to be claimed again (checked every 30 seconds), then begins its round again with its outputs dropped |
 
 What these values cost on a real repository is not measured: no bench has
 timed a round, the freeze or the swap on a deployment, so the size limits

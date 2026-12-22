@@ -124,6 +124,12 @@ describe("detach reconciliation", () => {
     expect(await advanceDeletion(env, f.id)).toBe("deleted");
     expect(await networkMember(networkId, f.id)).toBeNull();
     expect(await networkMember(begun.newNetworkId, f.id)).toBeNull();
+
+    // A notification sent before the deletion, delivered after it.
+    await inNetwork(begun.newNetworkId, (n) =>
+      n.registerRoot({ networkId: begun.newNetworkId, repoId: f.id }),
+    );
+    expect(await networkMember(begun.newNetworkId, f.id)).toBeNull();
   });
 
   it("a transfer leaves a blocked detach as it is: resumed after it, the detach completes", async () => {
@@ -157,7 +163,7 @@ describe("detach reconciliation", () => {
     const f = await takeRestoreGeneration(original);
     await setPolicy(f.stub, { sliceObjects: 2 });
     const restored = await readDetachCursor(f);
-    expect(restored).toMatchObject({ phase: before?.phase, round: before?.round });
+    expect(restored).toMatchObject({ phase: before?.phase, round: before?.round, outputs: [] });
     expect(restored?.blocked).toBeUndefined();
     expect(restored?.rootsRound).toBeUndefined();
     expect(await f.stub.detachStatus()).toMatchObject({ state: "detaching" });
@@ -174,6 +180,8 @@ describe("detach reconciliation", () => {
       };
     });
     expect(await driveDetach(f.stub)).toBe("done");
+    const waiting = seen.filter((s) => s.reclaim === "queued" || s.reclaim === "running");
+    expect(waiting.length).toBeGreaterThan(0);
     // Slices before the reclaim finished changed nothing.
     for (const slice of seen.filter((s) => s.reclaim === "queued" || s.reclaim === "running"))
       expect(slice.cursor).toBe(JSON.stringify(restored));

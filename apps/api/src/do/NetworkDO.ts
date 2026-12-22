@@ -512,10 +512,20 @@ export class NetworkDO extends MigratingDO {
     this.registry.endDetach(input.repoId, "detached");
   }
 
-  /** Records `repoId` as the root of a network created for it (a detached repository's new network). */
-  registerRoot(input: { networkId: string; repoId: string }): void {
+  /**
+   * Records `repoId` as the root of a network created for it (a detached
+   * repository's new network). A repository no longer active in the
+   * directory is removed again: its deletion is marked there before it
+   * leaves its networks, so a late call never leaves a member behind.
+   */
+  async registerRoot(input: { networkId: string; repoId: string }): Promise<void> {
     this.registry.ensure(input.networkId);
     if (!this.registry.member(input.repoId)) this.registry.addMember(input.repoId, null, "active");
+    const row = await this.env.DIRECTORY.withSession("first-primary")
+      .prepare("SELECT state FROM repos WHERE id = ?")
+      .bind(input.repoId)
+      .first<{ state: string }>();
+    if (row?.state !== "active") this.removeMember(input);
   }
 
   /**

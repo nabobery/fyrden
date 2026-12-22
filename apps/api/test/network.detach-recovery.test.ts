@@ -131,6 +131,21 @@ describe("detach recovery", () => {
     await expectDetached(f, networkId, begun.newNetworkId);
   });
 
+  it("a cursor of this version missing its fields blocks as unreadable, kept until started again", async () => {
+    const { f, networkId } = await forked();
+    const begun = await startDetach(f, networkId);
+    const malformed = new TextEncoder().encode(JSON.stringify({ v: 1, phase: "mark" }));
+    await setCursor(f, malformed);
+    expect(await driveDetach(f.stub)).toBe("failed");
+    const status = await f.stub.detachStatus();
+    expect(status).toMatchObject({ state: "blocked", blocked: { reason: "unreadable_cursor" } });
+    expect(Buffer.from(status?.cursor ?? [])).toEqual(Buffer.from(malformed));
+    expect(await f.stub.resumeDetach()).toMatchObject({ ok: false, code: "unreadable_cursor" });
+    expect(await f.stub.resumeDetach({ fromStart: true })).toEqual({ ok: true, fromStart: true });
+    expect(await driveDetach(f.stub)).toBe("done");
+    await expectDetached(f, networkId, begun.newNetworkId);
+  });
+
   it("a job queued again without its cursor blocks, and resumes from its saved networks", async () => {
     const { f, networkId } = await forked();
     const begun = await startDetach(f, networkId);
@@ -288,4 +303,68 @@ describe("detach recovery", () => {
     expect(phases.filter((p) => p === "swap")).toHaveLength(1);
     await expectDetached(f, networkId, begun.newNetworkId);
   });
+
+  it("slices lost with their lease until attempts run out block it before the swap", async () => {
+    const { f, networkId } = await forked();
+    const begun = await startDetach(f, networkId);
+    await loseLease(f, 9);
+    expect(await driveDetach(f.stub)).toBe("failed");
+    expect(await f.stub.detachStatus()).toMatchObject({
+      state: "blocked",
+      phase: "mark",
+      blocked: { reason: "retries_exhausted", phase: "mark" },
+    });
+    expect(await detaching(f)).toBe(true);
+    expect(await f.stub.resumeDetach()).toEqual({ ok: true, fromStart: false });
+    expect(await driveDetach(f.stub)).toBe("done");
+    await expectDetached(f, networkId, begun.newNetworkId);
+  });
+
+  it("after the swap, slices lost with their lease until attempts run out queue it again", async () => {
+    const { f, networkId } = await forked();
+    let failing = true;
+    await hooks(f, () => ({
+      onNotify: () => {
+        if (failing) throw new Error("directory unavailable");
+      },
+    }));
+    const begun = await startDetach(f, networkId);
+    expect(await driveDetach(f.stub, 40)).toBe("unfinished");
+    expect((await readDetachCursor(f))?.phase).toBe("notify");
+    await loseLease(f, 9);
+    failing = false;
+    expect(await driveDetach(f.stub)).toBe("done");
+    await expectDetached(f, networkId, begun.newNetworkId);
+  });
+
+  it("starting again from the start keeps a cursor past the swap", async () => {
+    const { f, networkId } = await forked();
+    let failing = true;
+    await hooks(f, () => ({
+      onNotify: () => {
+        if (failing) throw new Error("directory unavailable");
+      },
+    }));
+    const begun = await startDetach(f, networkId);
+    expect(await driveDetach(f.stub, 40)).toBe("unfinished");
+    // A job an older version failed.
+    await inRepo(f.stub, ({ git }) => {
+      git.context.storage.sql.exec("UPDATE jobs SET state = 'failed' WHERE job_id = 'detach'");
+    });
+    failing = false;
+    expect(await f.stub.resumeDetach({ fromStart: true })).toEqual({ ok: true, fromStart: false });
+    expect((await readDetachCursor(f))?.phase).toBe("notify");
+    expect(await driveDetach(f.stub)).toBe("done");
+    await expectDetached(f, networkId, begun.newNetworkId);
+  });
 });
+
+/** The detach job as left by an object reset mid-slice, `attempts` failed attempts in a row before. */
+const loseLease = (f: TestRepo, attempts: number) =>
+  inRepo(f.stub, ({ git }) => {
+    git.context.storage.sql.exec(
+      "UPDATE jobs SET state = 'running', attempts = ?, lease_expires_at = ? WHERE job_id = 'detach'",
+      attempts,
+      git.context.now() - 1,
+    );
+  });

@@ -56,12 +56,19 @@ describe("detach outputs", () => {
     });
     const begun = await startDetach(f, networkId);
     let state = "queued";
+    let first: string | undefined;
     for (let i = 0; i < 500 && (state === "queued" || state === "running"); i++) {
       state = await driveDetach(f.stub, 1);
       if (state === "unfinished") state = "queued";
+      const cursor = await readDetachCursor(f);
+      first ??= cursor?.outputs[0];
       await runJob(f.stub, "retire-packs");
+      if (first && cursor && cursor.phase !== "notify")
+        expect(await stateOf(f, first)).toBe("indexing");
     }
     expect(state).toBe("done");
+    expect(first).toBeDefined();
+    expect(await stateOf(f, first ?? "")).toBe("live");
     expect(advanced * STEP).toBeGreaterThan(24 * HOUR);
     const live = await liveObjects(f);
     expect(live.networks).toEqual([begun.newNetworkId]);
