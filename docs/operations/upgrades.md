@@ -74,11 +74,22 @@ deploy flags you deploy with. For release N:
 
 ```sh
 git fetch --tags origin
-git checkout release-N                             # e.g. release-1, then release-2
+git checkout --detach refs/tags/release-N          # e.g. release-1, then release-2
+pnpm install --frozen-lockfile
 API_URL='https://fyrden-api.example.workers.dev'   # your fyrden-api origin
 node packages/cli/src/index.ts upgrade --url "$API_URL" --check --plan free
 node packages/cli/src/index.ts upgrade --url "$API_URL" --plan free
 ```
+
+Until `release-1` is tagged there is no tag to check out: run the same
+commands from an up-to-date `main` checkout instead (`git checkout main`,
+`git pull --ff-only origin main`, then `pnpm install --frozen-lockfile`).
+Once release tags exist, install from the tag.
+
+Install the dependencies after every checkout: the CLI runs the wrangler
+installed in this checkout's `node_modules` (`nodeWranglerRunner` in
+`packages/cli/src/wrangler.ts`), so the previous checkout's install would
+deploy with its pinned wrangler.
 
 Add every other flag your deployment uses (email, CI, live, discretionary)
 to both commands, exactly as you give them to `fyrden deploy`. The check
@@ -167,21 +178,43 @@ recognizes, so `upgrade` refuses it. Bring it up to date with
 
 A deployment made from `main` after releases were numbered and before
 `release-1` was tagged reports release 1: every such commit names
-`FYRDEN_RELEASE = 1`. Run `upgrade` from `release-1` first: the releases are
-equal, so it resumes (`upgradeVerdict` in
-`packages/cli/src/commands/upgrade.ts`) and deploys `release-1`. The deploy
-applies the D1 migrations the deployment lacks, and each Durable Object
-applies the schema migrations it lacks when it next starts on `release-1`'s
-code. From then on, install `release-2` and later in order. A deployment
-from before releases were numbered reports none: `upgrade` takes release 1
-as an upgrade from release 0, or refuses it as described in
-[First install](#first-install).
+`FYRDEN_RELEASE = 1`. Until `release-1` is tagged, upgrade it from an
+up-to-date `main` checkout (see [`fyrden upgrade`](#fyrden-upgrade)).
+`release-1` is the `main` head when it is tagged (see
+[For contributors](#for-contributors)), so it contains every such commit. If
+the deployed commit is an ancestor of `release-1`
+(`git merge-base --is-ancestor <deployed commit> refs/tags/release-1`), run
+`upgrade` from `release-1` first: the releases are equal, so it resumes
+(`upgradeVerdict` in `packages/cli/src/commands/upgrade.ts`) and deploys
+`release-1`. The deploy applies the D1 migrations the deployment lacks
+(`wrangler d1 migrations apply` in `packages/cli/src/commands/deploy.ts`,
+checked against the expected schema by `packages/cli/src/d1-schema.ts`),
+and each Durable Object applies the schema migrations it lacks when it next
+starts on `release-1`'s code (the `MigratingDO` constructor in
+`apps/api/src/do/base/MigratingDO.ts` runs `applyDoMigrations` from
+`packages/adapters-cloudflare/src/migrations/runner.ts`). From then on,
+install `release-2` and later in order. A deployed commit that is not an
+ancestor of `release-1` (another branch or fork) may hold migrations or
+schemas `release-1` lacks; resuming onto `release-1` from it is not
+supported. A deployment from before releases were numbered reports none:
+`upgrade` takes release 1 as an upgrade from release 0, or refuses it as
+described in [First install](#first-install).
 
-A deployment from a commit after `release-1` that still names release 1 has
-the D1 migrations, Durable Object schemas and envelope format of `release-1`:
-CI refuses a change to them without the next release number (see
-[For contributors](#for-contributors)). Resuming onto `release-1` from such a
-deployment redeploys `release-1`'s code over the same schemas.
+Never deploy an older release over a newer deployment. A deployment from a
+commit after `release-1` that still names release 1 has the D1 migrations,
+Durable Object schemas and envelope format of `release-1` (CI refuses a
+change to them without the next release number, see
+[For contributors](#for-contributors)), but its events can carry fields
+`release-1` does not know. `release-1`'s consumer rejects them: the envelope
+and event schemas refuse unknown keys (`z.strictObject` in
+`packages/domain/src/events/envelope.ts`) whatever `ENVELOPE_FORMAT` says.
+The consumer retries such an envelope (`message.retry` in
+`apps/api/src/queues/events-consumer.ts`), then the `fyrden-events-dlq`
+dead-letter queue takes it (`max_retries` and `dead_letter_queue` in
+`apps/api/wrangler.jsonc`), and the dead-letter consumer records it as
+`malformed` (`apps/api/src/queues/events-dlq.ts`); a repository's asks for
+its search repair. Upgrade forward instead, to a release that contains the
+deployed commit.
 
 ### Traffic split
 
@@ -259,12 +292,28 @@ sends with a stored answer. A cache that sends neither is not detected.
 A release increments `FYRDEN_RELEASE` by one and changes nothing else in
 `release.ts`: `upgrade` reads that one line as text and refuses any other
 form. Once the release's commit is on `main`, tag it `release-N`, with N its
-`FYRDEN_RELEASE`, and push the tag:
+`FYRDEN_RELEASE`, and push the tag. Tag `release-1` on the `main` head, so
+it contains every D1 migration, Durable Object schema and envelope format
+change already deployed from `main`.
 
-```sh
-git tag release-N <commit>
-git push origin release-N
-```
+Pushing a tag does not rerun pull request checks (CI runs on
+`pull_request`, pushes to `main` and `workflow_dispatch`, and the job only
+on `pull_request`: the `on:` block and the job's `if:` in
+`.github/workflows/ci.yml`), so a pull request that passed
+`Released migrations unchanged` before the tag could merge a schema change
+without the bump. Cut a release in this order:
+
+1. Pause merges to `main`.
+2. Tag the release's commit and push the tag:
+
+   ```sh
+   git tag release-N <commit>
+   git push origin release-N
+   ```
+
+3. Rerun the `Released migrations unchanged` job on every open pull request
+   (or push to it).
+4. Resume merges.
 
 CI's `Released migrations unchanged` job runs
 `tools/ci/src/check-release-bump.ts` on every pull request. It takes the

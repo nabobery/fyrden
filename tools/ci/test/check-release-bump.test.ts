@@ -249,6 +249,40 @@ describe("check-release-bump", () => {
     });
   });
 
+  it("refuses a release number below the latest tag it contains", async () => {
+    await repo();
+    await write("apps/api/migrations/org/0002_more.sql", "CREATE TABLE b (x);\n");
+    await write(RELEASE_FILE, releaseFile(2));
+    await commit("release 2");
+    await git(["tag", "release-2"]);
+    await write(RELEASE_FILE, releaseFile(1));
+    await commit("back to 1");
+    expect(check()).toMatchObject({
+      kind: "refused",
+      tag: "release-2",
+      head: 1,
+      changes: [],
+      reason: expect.stringContaining("FYRDEN_RELEASE is 1, but HEAD contains release-2"),
+    });
+  });
+
+  it("passes a lower release number on a branch that left main before the tag", async () => {
+    await repo();
+    await git(["checkout", "-q", "-b", "docs"]);
+    await write("README.md", "docs\n");
+    await commit("docs");
+    await git(["checkout", "-q", "main"]);
+    await write(RELEASE_FILE, releaseFile(2));
+    await commit("release 2");
+    await git(["tag", "release-2"]);
+    expect(checkReleaseBump("docs", dir())).toMatchObject({
+      kind: "passed",
+      tag: "release-2",
+      head: 1,
+      changes: [],
+    });
+  });
+
   it("refuses a release.ts upgrade could not read", async () => {
     await repo();
     await write(RELEASE_FILE, "export const FYRDEN_RELEASE = 1; // one\n");
@@ -260,7 +294,14 @@ describe("check-release-bump", () => {
     await repo();
     await write(ENVELOPE_FILE, "export const ENVELOPE_FORMAT: number = 1;\n");
     await commit("moved");
-    expect(check).toThrow(/no `export const ENVELOPE_FORMAT = <n>;` line/);
+    expect(check).toThrow(/exactly one `export const ENVELOPE_FORMAT = <n>;` line, not 0/);
+  });
+
+  it("refuses to pass when a stale envelope format declaration sits beside the live one", async () => {
+    await repo();
+    await write(ENVELOPE_FILE, envelopeFile(2, "/*\nexport const ENVELOPE_FORMAT = 1;\n*/\n"));
+    await commit("format 2, old line kept in a comment");
+    expect(check).toThrow(/exactly one `export const ENVELOPE_FORMAT = <n>;` line, not 2/);
   });
 
   it("reads release.ts as fyrden upgrade does", async () => {
@@ -286,6 +327,6 @@ describe("check-release-bump", () => {
 
   it("watches the envelope format this repository defines", async () => {
     const text = await readFile(join(root, ENVELOPE_FILE), "utf8");
-    expect(text).toMatch(/^export const ENVELOPE_FORMAT = [0-9]+;$/m);
+    expect(text.match(/^export const ENVELOPE_FORMAT = [0-9]+;$/gm)).toHaveLength(1);
   });
 });

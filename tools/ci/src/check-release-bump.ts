@@ -1,9 +1,5 @@
-// Fails when a change since the latest `release-<N>` tag alters what one
-// release assumes of the release before it (a D1 migration, a Durable Object
-// schema, the event envelope format) while `FYRDEN_RELEASE` is not N + 1.
-// `fyrden upgrade` resumes when the checkout names the release already
-// deployed, so without this bump a deployment of release N would take such a
-// change as a resume of N instead of as release N + 1.
+// `fyrden upgrade` resumes when the checkout names the release already deployed, so a
+// compatibility change that keeps release N's number would install as a resume of N.
 import { execFileSync } from "node:child_process";
 
 export const RELEASE_FILE = "packages/api-contract/src/release.ts";
@@ -16,7 +12,7 @@ const RELEASE_TAG = /^release-([1-9][0-9]{0,8})$/;
 // The form `checkoutRelease` in packages/cli/src/commands/upgrade.ts accepts.
 const RELEASE_DECLARATION =
   /^(?:\r?\n)?export const FYRDEN_RELEASE = ([1-9][0-9]{0,8});(?:\r?\n)?$/;
-const ENVELOPE_DECLARATION = /^export const ENVELOPE_FORMAT = ([0-9]+);$/m;
+const ENVELOPE_DECLARATION = /^export const ENVELOPE_FORMAT = ([0-9]+);$/gm;
 
 export interface ReleaseTag {
   tag: string;
@@ -73,7 +69,6 @@ function releaseAt(ref: string, cwd: string): number {
   return release;
 }
 
-/** The `release-<N>` tag with the highest N, compared as numbers. */
 export function latestReleaseTag(cwd = process.cwd()): ReleaseTag | undefined {
   let latest: ReleaseTag | undefined;
   const tags = git(["for-each-ref", "--format=%(refname:strip=2)", "refs/tags/release-*"], cwd);
@@ -120,17 +115,29 @@ export function compatibilityChanges(tag: string, head: string, cwd = process.cw
     .split("\0")
     .filter((path) => MIGRATION_FILE.test(path) || path.startsWith(DO_SCHEMAS));
 
-  const format = (ref: string) =>
-    ENVELOPE_DECLARATION.exec(fileAt(ref, ENVELOPE_FILE, cwd) ?? "")?.[1];
-  const headFormat = format(head);
-  if (headFormat === undefined)
+  const format = (ref: string, required: boolean) => {
+    const formats = [...(fileAt(ref, ENVELOPE_FILE, cwd) ?? "").matchAll(ENVELOPE_DECLARATION)];
+    if (formats.length === 1) return formats[0]?.[1];
+    if (formats.length === 0 && !required) return undefined;
     throw new Error(
-      `${ENVELOPE_FILE} at ${head} has no \`export const ENVELOPE_FORMAT = <n>;\` line: update this check to watch where the envelope format is defined`,
+      `${ENVELOPE_FILE} at ${ref} must have exactly one \`export const ENVELOPE_FORMAT = <n>;\` line, not ${formats.length}: update this check to watch where the envelope format is defined`,
     );
-  const baseFormat = format(base);
+  };
+  const headFormat = format(head, true);
+  const baseFormat = format(base, false);
   if (baseFormat !== headFormat)
     paths.push(`${ENVELOPE_FILE}: ENVELOPE_FORMAT ${baseFormat ?? "(none)"} -> ${headFormat}`);
   return paths;
+}
+
+function isAncestor(ancestor: string, descendant: string, cwd: string): boolean {
+  try {
+    git(["merge-base", "--is-ancestor", "--end-of-options", ancestor, descendant], cwd);
+    return true;
+  } catch (error) {
+    if ((error as { status?: number }).status === 1) return false;
+    throw error;
+  }
 }
 
 export function checkReleaseBump(head: string, cwd = process.cwd()): ReleaseBump {
@@ -156,6 +163,12 @@ export function checkReleaseBump(head: string, cwd = process.cwd()): ReleaseBump
       kind: "refused",
       ...result,
       reason: `FYRDEN_RELEASE is ${current}, but the latest release is ${tag}: a release increments it by one, to ${released + 1}`,
+    };
+  if (current < released && isAncestor(ref, head, cwd))
+    return {
+      kind: "refused",
+      ...result,
+      reason: `FYRDEN_RELEASE is ${current}, but ${head} contains ${tag}: a release number never goes back, so set it to ${released} or ${released + 1}`,
     };
   if (changes.length > 0 && current !== released + 1)
     return {
