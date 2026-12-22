@@ -107,6 +107,14 @@ describe("prepareImages", () => {
     expect(() => readFileSync(archive)).toThrow("ENOENT");
   });
 
+  it("warns naming an image it cannot tag, and archives nothing", async () => {
+    const run = await prepare({ refuse: (args) => args[0] === "tag" && args[1] === REDIS });
+    expect(run).toMatchObject({ archived: false, pulled: [NODE, REDIS] });
+    expect(run.warnings).toEqual([`::warning::Could not tag ${REDIS}: 429 Too Many Requests`]);
+    expect(run.calls.filter(([command]) => command === "save")).toEqual([]);
+    expect(() => readFileSync(archive)).toThrow("ENOENT");
+  });
+
   it("keeps no archive of an incomplete image, and lets the run go on", async () => {
     const run = await prepare({ refuse: (args) => args.includes("--platform") });
     expect(run.archived).toBe(false);

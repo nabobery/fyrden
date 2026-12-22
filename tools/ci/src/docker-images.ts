@@ -39,7 +39,7 @@ export interface PrepareOptions {
 /**
  * Whether a new archive of every image was written, which happens only when there was no archive
  * to load and every pull succeeded. A pull that fails after its retries is a warning, as the suites
- * pull what is missing themselves. Throws when an image cannot be tagged.
+ * pull what is missing themselves. So is an image that cannot be tagged for the archive.
  */
 export async function prepareImages(options: PrepareOptions): Promise<boolean> {
   const { archive, images, platform, docker, log, retryDelaysMs = [5_000, 15_000] } = options;
@@ -79,7 +79,10 @@ export async function prepareImages(options: PrepareOptions): Promise<boolean> {
   // neither name nor digest. Saved by tag, it answers to both (measured on 2026-12-17).
   for (const image of images) {
     const tagged = docker(["tag", image, tagOf(image)]);
-    if (!tagged.ok) throw new Error(`docker tag ${image}: ${tagged.output.trim()}`);
+    if (!tagged.ok) {
+      warn(`Could not tag ${image}: ${tagged.output}`);
+      return false;
+    }
   }
   const tags = images.map(tagOf);
   // Docker before 29.9.0 can skip layers of a pulled image that another one already has, and a
