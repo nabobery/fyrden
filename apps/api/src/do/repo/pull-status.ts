@@ -134,8 +134,7 @@ export class PullStatusReader {
     );
   }
 
-  #stamp(pull: PullRecord): string {
-    const base = this.deps.pulls.branchTip(pull.baseRef);
+  #stamp(pull: PullRecord, base = this.deps.pulls.branchTip(pull.baseRef)): string {
     return JSON.stringify([
       pull.version,
       pull.headSha,
@@ -154,7 +153,8 @@ export class PullStatusReader {
     approvals: ApprovalInput | undefined;
     upToDate: boolean | null;
   }> {
-    const stamp = this.#stamp(pull);
+    const base = this.deps.pulls.branchTip(pull.baseRef);
+    const stamp = this.#stamp(pull, base);
     const { authority, discussion } = this.deps;
     const now = await discussion.reviewersNow(pull.number);
     const lastPush =
@@ -176,7 +176,6 @@ export class PullStatusReader {
       eligibleRoots: now.eligibleRoots,
       eligiblePrincipals: now.eligiblePrincipals,
     };
-    const base = this.deps.pulls.branchTip(pull.baseRef);
     const upToDate =
       pull.state === "open" && asks.requireUpToDate && base
         ? await this.#contains(oidFromHex(pull.headSha), base)
@@ -323,8 +322,8 @@ function conflictsOf(
     case "clean":
       return { status: "none", count: 0, snapshot: null };
     case "conflicts":
-    case "manual":
       return { status: "conflicts", count: null, snapshot };
+    case "manual":
     case "unknown":
     case "error":
       return { status: "unavailable", count: null, snapshot: null };

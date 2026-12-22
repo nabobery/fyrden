@@ -1,6 +1,3 @@
-// A pull request's readiness snapshot: its mergeability, conflicts, reviews,
-// threads and rules keyed to its base tip and head, with the required checks
-// and failing CI jobs shown only to a token that may read them.
 import { env } from "cloudflare:workers";
 import { uniqueId } from "@fyrden/testing";
 import { beforeEach, describe, expect, inject, it, vi } from "vitest";
@@ -83,7 +80,7 @@ const commitOn = async (branch: string, changes: Record<string, unknown>[]) => {
   return made.body.commit.sha;
 };
 
-async function branchAt(name: string, sha: string) {
+async function branchAt(name: string, sha: string, pack = fx.packEmpty) {
   const target: PushTarget = {
     repo: { id: repo.id, name: repo.name, stub: stub() },
     owner: {
@@ -94,7 +91,7 @@ async function branchAt(name: string, sha: string) {
   };
   const pushed = await postPush(
     target,
-    pushBody([{ old: ZERO, new: sha, ref: `refs/heads/${name}` }], { pack: fx.packEmpty }),
+    pushBody([{ old: ZERO, new: sha, ref: `refs/heads/${name}` }], { pack }),
   );
   expect(pushed.report).toContain(`ok refs/heads/${name}\n`);
 }
@@ -230,7 +227,6 @@ describe("a pull request's status", () => {
     await read();
     const stats = await inRepo(stub(), () => counting.stop());
     expect(stats.written).toBe(0);
-    // A result kept for another pair: shown as stale and pending, never worked out by the read.
     mainTip = await commitOn("main", [{ path: "b.txt", content: "b\n" }]);
     await inRepo(stub(), (r: RepoDO) =>
       r.git.context.storage.sql.exec("DELETE FROM mergeability_jobs"),
@@ -291,6 +287,17 @@ describe("a pull request's status", () => {
       base_sha: moved,
       mergeability: { status: "dirty", reason: null, stale: false },
       conflicts: { status: "conflicts", count: null, snapshot: moved + head },
+    });
+  });
+
+  it("is dirty with no conflict snapshot when the head shares no history with the base", async () => {
+    await branchAt("unrelated", fx.c2, fx.packC2);
+    await open({ head: "unrelated" });
+    await runJobs();
+    expect(await read()).toMatchObject({
+      head_sha: fx.c2,
+      mergeability: { status: "dirty", reason: null, stale: false },
+      conflicts: { status: "unavailable", count: null, snapshot: null },
     });
   });
 
@@ -481,7 +488,6 @@ describe("a pull request's status threads and rules", () => {
 describe("a pull request's status by permission", () => {
   let runId: string;
 
-  /** A required check failing on the head, and a CI run whose job failed there. */
   beforeEach(async () => {
     await open();
     await ruleset([
