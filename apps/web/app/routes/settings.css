@@ -124,8 +124,15 @@
   }
   .grant-repo-picker {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: var(--space-2);
     margin: var(--space-2) 0;
+  }
+  .grant-repo-picker > * {
+    grid-column: 1;
+  }
+  .grant-repo-picker > input {
+    transform: none;
   }
   .grant-repo-picker input[type="search"] {
     width: 100%;

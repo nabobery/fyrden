@@ -61,6 +61,17 @@ export function connectSnippets(origin: string): ConnectSnippet[] {
   ];
 }
 
+export function exchangeSnippet(origin: string): string {
+  return [
+    `curl ${origin}/oauth/token \\`,
+    "  -d grant_type=urn:ietf:params:oauth:grant-type:token-exchange \\",
+    '  -d subject_token="$AGENT_TOKEN" \\',
+    "  -d subject_token_type=urn:ietf:params:oauth:token-type:access_token \\",
+    '  -d grant_id="$GRANT_ID" \\',
+    `  -d resource=${mcpUrlOf(origin)}`,
+  ].join("\n");
+}
+
 type CopyState = "idle" | "copied" | "failed";
 
 export function CopyButton({ text, label }: { text: string; label: string }) {
@@ -132,7 +143,12 @@ export function ConnectAgentGuide({
           then <em>New token</em>) acts as the agent. To let it act for you, grant it access; it
           then trades its own token at <code>/oauth/token</code> for a delegated one, with{" "}
           <code>resource</code> set to <code>{url}</code> (without it the token is for the REST API,
-          and the MCP server refuses it).
+          and the MCP server refuses it). The grant's id is listed with the grant under{" "}
+          <Link to="/settings/agents">Agents</Link>.
+        </p>
+        <CopyableValue label="token exchange command" text={exchangeSnippet(origin)} />
+        <p className="muted">
+          The answer's <code>access_token</code> is the token for the setup below.
         </p>
         {repository && (
           <p className="connect-repository">

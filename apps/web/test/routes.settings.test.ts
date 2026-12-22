@@ -17,7 +17,7 @@ const PICKER = { viewer: "ada", repositories: [], moreRepositories: false, asked
 const run = async (
   act: typeof agentsAction | typeof tokensAction,
   path: string,
-  fields: Record<string, string>,
+  fields: Parameters<typeof formPost>[1],
   answer: () => Response,
 ) => {
   const { context, calls } = fakeApi(answer);
@@ -75,15 +75,48 @@ describe("creating a grant", () => {
   });
 
   it("reports the repositories the API stored, not the names sent", async () => {
-    const fields = { ...grant, reach: "selected", repositories: "ada/tides\nADA/TIDES" };
+    const fields = { ...grant, reach: "selected", repositories: "ada/tides\nada/tides-moved" };
     const { result, call } = await run(
       agentsAction,
       "/settings/agents",
       fields,
       stored(["repo_1"]),
     );
-    expect(await call?.json()).toMatchObject({ repositories: ["ada/tides", "ADA/TIDES"] });
+    expect(await call?.json()).toMatchObject({ repositories: ["ada/tides", "ada/tides-moved"] });
     expect(result).toEqual({ done: "Grant created for 1 repository." });
+  });
+
+  const pickedAndTyped = (picked: string[], typed: string) => [
+    ...Object.entries({ ...grant, reach: "selected", repositories: typed }),
+    ...picked.map((name) => ["repository", name] as const),
+  ];
+
+  it("counts a name once whatever its case, keeping the first spelling", async () => {
+    const fields = pickedAndTyped(["ada/Tides", "ada/charts"], "ADA/TIDES\nada/CHARTS\nada/maps");
+    const { call } = await run(agentsAction, "/settings/agents", fields, stored(["repo_1"]));
+    expect(await call?.json()).toMatchObject({
+      repositories: ["ada/Tides", "ada/charts", "ada/maps"],
+    });
+  });
+
+  it("sends 100 picked repositories with one of them typed again in another case", async () => {
+    const fields = pickedAndTyped(names(100), "ADA/R0");
+    const { call } = await run(agentsAction, "/settings/agents", fields, stored(["repo_1"]));
+    expect(await call?.json()).toMatchObject({ repositories: names(100) });
+  });
+
+  it("refuses 100 picked repositories and one more typed, counting each once", async () => {
+    const fields = pickedAndTyped(names(100), "ADA/R0\nada/other");
+    const { context, calls } = fakeApi(stored(null));
+    const result = await agentsAction({
+      request: formPost("/settings/agents", fields),
+      context,
+      params: {},
+    } as never);
+    expect(result).toMatchObject({
+      error: "A grant names 100 repositories at most; this one names 101.",
+    });
+    expect(calls).toEqual([]);
   });
 
   it("covers every repository only when that was chosen", async () => {
@@ -286,6 +319,13 @@ describe("the grants listing", () => {
     expect(row("grt_B")).not.toContain("repo_tides");
     expect(row("grt_C")).toContain("every repository you can reach");
     expect(row("grt_C")).not.toContain("<details");
+  });
+
+  it("shows each grant's id, which the agent exchanges its token under", () => {
+    const html = renderPage(Agents, "/settings/agents", page);
+    for (const id of ["grt_A", "grt_B", "grt_C"]) {
+      expect(html).toContain(`<span class="visually-hidden">Grant id: </span><code>${id}</code>`);
+    }
   });
 });
 

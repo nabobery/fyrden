@@ -5,6 +5,7 @@ import {
   ConnectAgentGuide,
   ConnectAgentSheet,
   connectSnippets,
+  exchangeSnippet,
   grantPathFor,
 } from "../app/components/connect-agent-sheet.js";
 import ConnectAgent, { loader } from "../app/routes/settings.agents.connect.js";
@@ -53,6 +54,19 @@ describe("the connection snippets", () => {
     });
   });
 
+  it("exchange the agent's own token for one for this instance's /mcp, with no token in it", () => {
+    expect(exchangeSnippet(ORIGIN_SEEN)).toBe(
+      [
+        `curl ${ORIGIN_SEEN}/oauth/token \\`,
+        "  -d grant_type=urn:ietf:params:oauth:grant-type:token-exchange \\",
+        '  -d subject_token="$AGENT_TOKEN" \\',
+        "  -d subject_token_type=urn:ietf:params:oauth:token-type:access_token \\",
+        '  -d grant_id="$GRANT_ID" \\',
+        `  -d resource=${ORIGIN_SEEN}/mcp`,
+      ].join("\n"),
+    );
+  });
+
   it("lead to a grant of the repository named", () => {
     expect(grantPathFor(null)).toBe("/settings/agents#new-grant");
     expect(grantPathFor("ada/atlas")).toBe("/settings/agents?repository=ada%2Fatlas#new-grant");
@@ -70,6 +84,9 @@ describe("the connection guide", () => {
       /calls sync_feed and passes that answer's head_cursor as since to get_feed; each later get_feed passes the previous answer's next_cursor\. It waits poll_after_ms between calls\. On cursor_expired, it calls sync_feed again and goes on from its head_cursor\./,
     );
     expect(text).toContain(`with resource set to ${ORIGIN_SEEN}/mcp`);
+    expect(text).toContain("The grant's id is listed with the grant under Agents.");
+    expect(text).toContain("The answer's access_token is the token for the setup below.");
+    expect(text).toContain(`grant_id="$GRANT_ID"`);
     expect(text).toContain(`${ORIGIN_SEEN}/mcp`);
   });
 
@@ -91,6 +108,7 @@ describe("the connection guide", () => {
     expect(new Set(ids).size).toBe(ids.length);
     expect(textOf(html)).toContain("Copy MCP server URL");
     expect(textOf(html)).toContain("Copy Claude Code setup");
+    expect(textOf(html)).toContain("Copy token exchange command");
   });
 
   it("shows a hostile repository name as text", () => {

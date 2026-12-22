@@ -131,7 +131,9 @@ function grantReach(form: FormData): GrantReach {
   if (names.length === 0) return { error: "Name at least one repository, as owner/name." };
   const malformed = names.find((name) => !REPOSITORY_NAME.test(name));
   if (malformed) return { error: `${malformed} is not a repository name: write owner/name.` };
-  const repositories = [...new Set(names)];
+  const byKey = new Map<string, string>();
+  for (const name of names) if (!byKey.has(name.toLowerCase())) byKey.set(name.toLowerCase(), name);
+  const repositories = [...byKey.values()];
   if (repositories.length > MAX_GRANT_REPOSITORIES) {
     return {
       error: `A grant names ${MAX_GRANT_REPOSITORIES} repositories at most; this one names ${repositories.length}.`,
@@ -547,6 +549,10 @@ export default function Agents({ loaderData }: Route.ComponentProps) {
               >
                 <DelegationChain grant={g} grants={grants} />
                 <span className="settings-row-facts">
+                  <span>
+                    <span className="visually-hidden">Grant id: </span>
+                    <code>{g.id}</code>
+                  </span>
                   <span>
                     <span className="visually-hidden">Scopes: </span>
                     <code>{g.scopes.join(", ")}</code>
