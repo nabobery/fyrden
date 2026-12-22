@@ -345,6 +345,7 @@ describe("pull requests in the web UI", () => {
     expect(await renderedFills(file)).toEqual(fillsOf(FJORD.dark));
     await page.emulateMedia({ colorScheme: "light" });
     await accessible(page, "files");
+    await page.locator("header.site .account-menu > summary").click();
     await page.getByRole("button", { name: "Dark", exact: true }).click();
     await see(page.locator("html")).toHaveAttribute("data-theme", "dark");
     await filledAs(file, FJORD.dark);

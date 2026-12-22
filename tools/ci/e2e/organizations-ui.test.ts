@@ -34,8 +34,15 @@ async function signedInAs(login: string) {
   return stack.signedIn(token);
 }
 
+const accountMenu = (on: Page) => on.locator("header.site details.account-menu");
 const siteLink = (on: Page) =>
-  on.getByRole("navigation", { name: "Site" }).getByRole("link", { name: "Organizations" });
+  on.getByRole("navigation", { name: "Account" }).getByRole("link", { name: "Organizations" });
+
+async function organizationsLink(on: Page): Promise<Locator> {
+  await accountMenu(on).locator("summary").click();
+  await see(accountMenu(on)).toHaveAttribute("open", "");
+  return siteLink(on);
+}
 const row = (on: Page, org: string) =>
   on
     .getByRole("list", { name: "Organizations", exact: true })
@@ -64,7 +71,7 @@ afterAll(async () => {
 describe("the viewer's organizations", () => {
   it("are none at first", async () => {
     await visit(page, `${stack.origin}/`);
-    await siteLink(page).click();
+    await (await organizationsLink(page)).click();
     await see(page).toHaveURL(`${stack.origin}/settings/organizations`);
     await see(page.getByRole("heading", { name: "Your organizations" })).toBeVisible();
     await see(page.getByText("You are not a member of any organization.")).toBeVisible();
@@ -75,8 +82,10 @@ describe("the viewer's organizations", () => {
     await ok("POST", "/admin/organizations", { login: "acme", admin: "ada" });
     for (const name of PAGES) {
       await visit(page, `${stack.origin}/`);
-      const nav = siteLink(page);
-      await tabTo(page, nav);
+      await tabTo(page, accountMenu(page).locator("summary"));
+      await page.keyboard.press("Enter");
+      await see(accountMenu(page)).toHaveAttribute("open", "");
+      await tabTo(page, siteLink(page));
       await page.keyboard.press("Enter");
       await see(row(page, "acme").getByText("Owner", { exact: true })).toBeVisible();
       const link = page.getByRole("link", { name: `acme: ${name}` });
@@ -118,7 +127,7 @@ describe("the viewer's organizations", () => {
       const plain = await context.newPage();
       for (const name of PAGES) {
         await plain.goto(`${stack.origin}/`);
-        await siteLink(plain).click();
+        await (await organizationsLink(plain)).click();
         await plain.getByRole("link", { name: `acme: ${name}` }).click();
         await see(
           plain
@@ -135,7 +144,7 @@ describe("the viewer's organizations", () => {
     const cy = await signedInAs("cy");
     try {
       await ok("PUT", "/orgs/acme/memberships/cy", { role: "member" });
-      await siteLink(cy.page).click();
+      await (await organizationsLink(cy.page)).click();
       await see(row(cy.page, "acme").getByText("Member", { exact: true })).toBeVisible();
       await see(cy.page.getByRole("main").getByRole("link")).toHaveCount(0);
       await accessibleInEveryTheme(cy.page, "organizations, a member's");
@@ -156,6 +165,7 @@ describe("the viewer's organizations", () => {
       await see(anyone).toHaveURL(/\/auth\/sign-in\?return_to=%2Fsettings%2Forganizations/);
       await anyone.goto(`${stack.origin}/`);
       await see(siteLink(anyone)).toHaveCount(0);
+      await see(accountMenu(anyone)).toHaveCount(0);
     } finally {
       await context.close();
     }

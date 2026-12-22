@@ -48,6 +48,27 @@ export function when(ms: number): string {
   return `${day} ${time?.slice(0, 5)} UTC`;
 }
 
+/**
+ * How long before `now` a moment was: "just now" under 45 s (or ahead of `now`), then whole
+ * minutes, hours and days up to 30, then its UTC `YYYY-MM-DD`. "" for an unusable `ms`,
+ * `when(ms)` for an unusable `now`. Callers pass `now` so server and client draw the same text.
+ */
+export function relativeWhen(ms: number, now: number): string {
+  const moment = new Date(ms);
+  if (Number.isNaN(moment.getTime())) return "";
+  if (!Number.isFinite(now)) return when(ms);
+  const age = now - ms;
+  if (age < 45_000) return "just now";
+  if (age < 3_600_000) return ago(Math.max(1, Math.floor(age / 60_000)), "minute");
+  if (age < 86_400_000) return ago(Math.floor(age / 3_600_000), "hour");
+  if (age <= 30 * 86_400_000) return ago(Math.floor(age / 86_400_000), "day");
+  return moment.toISOString().slice(0, 10);
+}
+
+function ago(count: number, unit: string): string {
+  return `${count} ${unit}${count === 1 ? "" : "s"} ago`;
+}
+
 /** Who a principal is to the viewer: "you", or its id (the API names principals by id only). */
 export function who(id: string, viewer: string | null): string {
   return id === viewer ? "you" : id;

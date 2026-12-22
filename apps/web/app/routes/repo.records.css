@@ -14,9 +14,6 @@
     padding-top: 0.25rem;
     font-size: 0.8125rem;
   }
-  .records .ruled-row:last-child {
-    border-bottom-color: var(--border-strong);
-  }
   .record-title {
     display: inline;
     margin: 0;

@@ -814,6 +814,7 @@ describe("release assets", () => {
         const cookie = (await tab.context().cookies())
           .map((c) => `${c.name}=${c.value}`)
           .join("; ");
+        await tab.locator("header.site .account-menu > summary").click();
         await tab.getByRole("button", { name: "Sign out" }).click();
         await see(tab.getByRole("banner").getByRole("link", { name: "Sign in" })).toBeVisible();
         const replayed = await answers(async (headers) => {

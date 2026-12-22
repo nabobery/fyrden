@@ -9,7 +9,7 @@ this file before changing code. `CONTRIBUTING.md` covers the human process;
 | Path | What it is | Rule |
 |---|---|---|
 | `apps/api` | `fyrden-api` Worker (Hono): REST, MCP, git smart HTTP, runner protocol, all Durable Object classes in `src/do/` | Wires packages together; no business rules that belong in `domain` |
-| `apps/web` | `fyrden-web` Worker (React Router SSR) | Talks to the API only through the `API` service binding and `ApiRpcContract` |
+| `apps/web` | `fyrden-web` Worker (React Router SSR) | Talks to the API only through the `API` service binding and `ApiRpcContract`. Hand-written CSS sits in `@layer tokens, base, legacy, components, routes`. Colours come from Fjord tokens (`app.css`, each a `light-dark()` pair kept equal to `lib/fjord.ts` by `fjord.test.ts`) and fonts from `--font-sans`/`--font-mono`, enforced by `apps/web/test/colour-literals.test.ts`; new rules use `--space-*`, `--radius-*`, `--shadow-*` and `--container*` |
 | `packages/git-core` | Pure TypeScript git engine | **No Cloudflare imports.** Storage only through ports |
 | `packages/domain` | Principals, repos, PRs, issues, rulesets, releases, CI, costs, events | **No Cloudflare imports** |
 | `packages/runner-providers` | CI runner providers: the interface, the scheduler, bring-your-own runners (the contract suite and fake are in `@fyrden/runner-providers/testing`) | **No Cloudflare imports** |

@@ -43,8 +43,13 @@ const COLOUR_FUNCTIONS = new Set([
   "color",
 ]);
 
-function declarationValues(css: string): string[] {
-  const values: string[] = [];
+interface Declaration {
+  readonly property: string;
+  readonly value: string;
+}
+
+function declarations(css: string): Declaration[] {
+  const found: Declaration[] = [];
   let segment = "";
   let quote = "";
   for (let i = 0; i < css.length; i++) {
@@ -68,13 +73,17 @@ function declarationValues(css: string): string[] {
     }
     if (c === "{" || c === "}" || c === ";") {
       const colon = segment.indexOf(":");
-      if (c !== "{" && colon !== -1) values.push(segment.slice(colon + 1));
+      if (c !== "{" && colon !== -1)
+        found.push({
+          property: segment.slice(0, colon).trim().toLowerCase(),
+          value: segment.slice(colon + 1),
+        });
       segment = "";
       continue;
     }
     segment += c;
   }
-  return values;
+  return found;
 }
 
 function rawColoursInValue(value: string): string[] {
@@ -94,18 +103,37 @@ function rawColoursInValue(value: string): string[] {
 }
 
 function rawColours(css: string): string[] {
-  return declarationValues(css).flatMap(rawColoursInValue);
+  return declarations(css).flatMap(({ value }) => rawColoursInValue(value));
 }
 
-describe("colour literals in CSS files (TSX inline styles are not checked)", () => {
-  const files = [
-    ...cssUnder(join(app, "components")),
-    ...cssUnder(join(app, "routes")),
-    join(app, "styles/components.css"),
-  ];
+const FONT_TOKEN = String.raw`var\(--font-(?:sans|mono)\)`;
+const FONT_FAMILY = new RegExp(`^(?:${FONT_TOKEN}|inherit)$`);
+const FONT_SHORTHAND = new RegExp(`^(?:inherit|.*[^,\\s]\\s+${FONT_TOKEN})$`);
 
+function rawFonts(css: string): string[] {
+  return declarations(css).flatMap(({ property, value }) => {
+    const shown = value
+      .replace(/!important\s*$/i, "")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (property === "font-family") return FONT_FAMILY.test(shown) ? [] : [shown];
+    if (property === "font") return FONT_SHORTHAND.test(shown) ? [] : [shown];
+    return [];
+  });
+}
+
+const files = [
+  ...cssUnder(join(app, "components")),
+  ...cssUnder(join(app, "routes")),
+  ...cssUnder(join(app, "styles")),
+];
+
+describe("colour literals in CSS files (TSX inline styles are not checked)", () => {
   it("are found", () => {
     expect(files.length).toBeGreaterThan(3);
+    expect(files.map((file) => relative(app, file))).toEqual(
+      expect.arrayContaining(["styles/base.css", "styles/components.css", "styles/legacy.css"]),
+    );
   });
 
   it.each(files.map((file) => [relative(app, file), file]))(
@@ -154,5 +182,48 @@ describe("colour literals in CSS files (TSX inline styles are not checked)", () 
     ".x { color: re/*x*/d; }",
   ])("allows %s", (css) => {
     expect(rawColours(css)).toEqual([]);
+  });
+});
+
+describe("font families in CSS files", () => {
+  it.each(files.map((file) => [relative(app, file), file]))(
+    "%s takes every font family from --font-sans or --font-mono",
+    (_name, file) => {
+      expect(rawFonts(readFileSync(file, "utf8"))).toEqual([]);
+    },
+  );
+
+  it.each([
+    [".x { font-family: monospace; }", ["monospace"]],
+    ['.x { font-family: "SF Mono", Monaco, monospace; }', ['"SF Mono", Monaco, monospace']],
+    [".x { font-family: system-ui, sans-serif; }", ["system-ui, sans-serif"]],
+    [".x { font-family: var(--font-mono), monospace; }", ["var(--font-mono), monospace"]],
+    [".x { font-family: var(--font-serif); }", ["var(--font-serif)"]],
+    [".x { FONT-FAMILY: Menlo; }", ["Menlo"]],
+    [".x{font-family:Menlo}", ["Menlo"]],
+    [".x { font: 12px Menlo; }", ["12px Menlo"]],
+    [
+      ".x { font: 600 1rem / 1 ui-monospace, var(--font-mono); }",
+      ["600 1rem / 1 ui-monospace, var(--font-mono)"],
+    ],
+    [".x { font: caption; }", ["caption"]],
+    [".x { font-family: /*x*/ Menlo; }", ["Menlo"]],
+  ])("catches the family in %s", (css, families) => {
+    expect(rawFonts(css)).toEqual(families);
+  });
+
+  it.each([
+    ".x { font-family: var(--font-sans); }",
+    ".x { font-family: var(--font-mono); }",
+    ".x { font-family: inherit; }",
+    ".x { font-family: var(--font-mono) !important; }",
+    ".x { font: inherit; }",
+    ".x { font: 400 0.875rem / 1.5 var(--font-sans); }",
+    ".x { font: 600 clamp(3rem, 2rem + 6vw, 5rem) / 1 var(--font-mono); }",
+    '.x { font-size: 13px; font-weight: 600; font-feature-settings: "tnum"; }',
+    '.x::before { content: "font-family: Menlo"; }',
+    "/* font-family: Menlo */ .x { font-family: var(--font-sans); }",
+  ])("allows %s", (css) => {
+    expect(rawFonts(css)).toEqual([]);
   });
 });

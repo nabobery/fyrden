@@ -29,119 +29,255 @@
   font-weight: 500;
 }
 
+.theme-control {
+  display: flex;
+}
+.theme-control button {
+  min-height: var(--control);
+  border-radius: 0;
+  margin-left: -1px;
+}
+.theme-control button:first-of-type {
+  border-radius: var(--radius-md) 0 0 var(--radius-md);
+  margin-left: 0;
+}
+.theme-control button:last-of-type {
+  border-radius: 0 var(--radius-md) var(--radius-md) 0;
+}
+.theme-control button[aria-pressed="true"] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-fg);
+}
+.theme-control button:focus-visible {
+  position: relative;
+}
+@media (pointer: coarse) {
+  .theme-control button {
+    min-height: 2.75rem;
+  }
+}
+
 header.site {
+  border-bottom: 1px solid var(--border);
+}
+.site-inner {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.25rem 1.25rem;
+  gap: var(--space-1) var(--space-5);
+  max-width: var(--container);
   min-height: 3.25rem;
-  padding: 0.5rem var(--gutter);
-  border-bottom: 1px solid var(--border);
+  margin: 0 auto;
+  padding: var(--space-2) var(--gutter);
 }
 header.site .brand {
   display: inline-flex;
+  grid-area: brand;
   align-items: center;
-  gap: 0.5rem;
+  gap: var(--space-2);
   min-height: var(--control);
   font-weight: 600;
   letter-spacing: -0.01em;
   text-decoration: none;
+  white-space: nowrap;
   color: var(--fg);
 }
 header.site .brand svg {
   flex: none;
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   box-shadow: 0 0 0 1px var(--border-strong);
 }
-header.site nav {
+.site-nav {
   display: flex;
-  flex: 1 1 auto;
-  gap: 1.25rem;
-  min-width: max-content;
+  grid-area: nav;
+  gap: var(--space-5);
 }
-header.site nav a,
-.site-account a {
+.site-nav a,
+.site-sign-in {
   display: inline-flex;
   align-items: center;
   min-height: var(--control);
+  border-bottom: 2px solid transparent;
   color: var(--fg);
   font-weight: 500;
   text-decoration: none;
   white-space: nowrap;
 }
-header.site nav a:focus-visible {
+.site-nav a:hover,
+.site-sign-in:hover {
+  border-bottom-color: var(--border-strong);
+}
+.site-nav a[aria-current="page"] {
+  color: var(--fg);
+  font-weight: 600;
+  border-bottom-color: var(--fg);
+}
+.site-nav a:focus-visible {
   outline-offset: -2px;
-}
-header.site nav a.secondary {
-  color: var(--muted);
-  font-weight: 400;
-}
-header.site nav a:hover,
-.site-account a:hover {
-  text-decoration: underline;
-  text-underline-offset: 0.2em;
 }
 header.site .site-search {
   flex: 1 1 12rem;
+  grid-area: search;
   max-width: 20rem;
+  min-width: 0;
 }
 header.site .site-search input {
   width: 100%;
   background: var(--panel);
   font-size: 0.8125rem;
 }
-.site-account {
-  display: flex;
-  flex: 0 1 auto;
-  align-items: center;
-  gap: 0.75rem;
-  min-width: 0;
+header.site > .site-inner > .theme-control {
+  margin-left: auto;
 }
-.site-account .identity-handle {
+.site-sign-in {
+  margin-left: var(--space-1);
+}
+
+.account-menu {
+  position: relative;
+  flex: 0 1 auto;
+  grid-area: account;
+  min-width: 0;
+  margin-left: auto;
+}
+.account-menu > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: 16rem;
+  min-height: var(--control);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  list-style: none;
+}
+.account-menu > summary::-webkit-details-marker {
+  display: none;
+}
+.account-menu > summary:hover,
+.account-menu[open] > summary {
+  background: var(--panel);
+}
+.account-menu > summary .identity {
+  flex: 0 1 auto;
+}
+.account-menu .identity-handle {
   font-family: var(--font-mono);
   font-size: 0.8125rem;
   font-weight: 400;
   color: var(--muted);
 }
-.site-account button {
+.account-menu-chevron {
   flex: none;
+  color: var(--muted);
+}
+.account-menu-panel {
+  position: absolute;
+  top: calc(100% + var(--space-1));
+  right: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  width: 15rem;
+  max-width: calc(100vw - 2 * var(--gutter));
+  padding: var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--raised);
+  box-shadow: var(--shadow-popover);
+}
+.account-menu-panel nav {
+  display: flex;
+  flex-direction: column;
+}
+.account-menu-panel nav a {
+  display: flex;
+  align-items: center;
+  min-height: var(--control);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-sm);
+  color: var(--fg);
+  text-decoration: none;
+}
+.account-menu-panel nav a:hover {
+  background: var(--panel);
+}
+.account-menu-panel nav a[aria-current="page"] {
+  background: var(--accent-wash);
+  color: var(--accent);
+  font-weight: 600;
+}
+@media (forced-colors: active) {
+  .account-menu-panel nav a[aria-current="page"] {
+    border-inline-start: 0.25rem solid CanvasText;
+  }
+  .theme-control button[aria-pressed="true"] {
+    forced-color-adjust: none;
+    border-color: Highlight;
+    background: Highlight;
+    color: HighlightText;
+    outline-color: CanvasText;
+  }
+}
+.account-menu-panel nav a:focus-visible {
+  outline-offset: -2px;
+}
+.account-menu-panel .theme-control {
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--border);
+}
+.account-menu-panel .theme-control button {
+  flex: 1 1 0;
+  font-size: 0.8125rem;
+}
+.account-menu-sign-out {
+  margin: 0;
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--border);
+}
+.account-menu-sign-out button {
+  width: 100%;
   min-height: var(--control);
 }
+
 @media (max-width: 63.99rem) {
-  header.site nav {
-    order: 3;
-    flex-wrap: wrap;
-    flex-basis: 100%;
-    gap: 0 1.25rem;
-    min-width: 0;
+  .site-inner:has(.site-nav) {
+    display: grid;
+    grid-template-columns: auto minmax(6rem, 1fr) minmax(0, auto);
+    grid-template-areas:
+      "brand search account"
+      "nav nav nav";
+    column-gap: var(--space-3);
   }
   header.site .site-search {
-    flex: 1 1 8rem;
     max-width: none;
+  }
+  .site-inner:has(.site-nav) .account-menu {
+    margin-left: 0;
+  }
+  .account-menu > summary {
+    max-width: none;
+  }
+  .site-nav {
+    flex-wrap: wrap;
+    gap: 0 var(--space-5);
   }
 }
 @media (max-width: 47.99rem) {
-  header.site .brand {
-    flex: 1 1 auto;
+  .site-inner:has(.site-nav) {
+    column-gap: var(--space-2);
   }
-  header.site .site-search {
-    order: 2;
-    flex-basis: 100%;
+  .account-menu > summary {
+    padding: 0 var(--space-1);
   }
-}
-header.site .theme-control {
-  margin-left: auto;
-}
-header.site .theme-control button {
-  min-height: 0;
-  padding: 0.125rem 0.5rem;
-  font-size: 0.75rem;
 }
 
 footer.site {
-  max-width: 64rem;
+  max-width: var(--container);
   margin: 0 auto;
-  padding: 1rem var(--gutter) 2rem;
+  padding: var(--space-4) var(--gutter) var(--space-7);
   border-top: 1px solid var(--border);
   color: var(--muted);
   font-size: 0.8125rem;
@@ -150,7 +286,7 @@ footer.site {
 .tab-strip {
   display: flex;
   gap: 1.75rem;
-  margin: 0 calc(-1 * var(--gutter)) 1.25rem;
+  margin: 0 calc(-1 * var(--gutter)) var(--space-5);
   padding: 0 var(--gutter);
   border-bottom: 1px solid var(--border);
   overflow-x: auto;
@@ -183,10 +319,57 @@ footer.site {
     overflow-x: visible;
   }
 }
-header.site nav a[aria-current="page"] {
-  color: var(--fg);
-  font-weight: 600;
-  box-shadow: inset 0 -2px 0 var(--fg);
+
+.disclosure > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: var(--control);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  list-style: none;
+}
+.disclosure > summary::-webkit-details-marker {
+  display: none;
+}
+.disclosure > summary::before {
+  content: "";
+  flex: none;
+  width: 0.4rem;
+  height: 0.4rem;
+  margin-right: var(--space-1);
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(-45deg);
+}
+.disclosure[open] > summary::before {
+  transform: rotate(45deg);
+}
+.disclosure > summary:focus-visible {
+  outline-offset: 0;
+}
+.disclosure-chevron,
+.disclosure > summary::before {
+  transition: transform var(--transition-fast);
+}
+.account-menu[open] .account-menu-chevron {
+  transform: rotate(180deg);
+}
+@media (prefers-reduced-motion: reduce) {
+  .disclosure-chevron,
+  .disclosure > summary::before {
+    transition: none;
+  }
+}
+
+.ruled-row-title a,
+a.ruled-row-title {
+  text-decoration: none;
+}
+.ruled-row-title a:is(:hover, :focus-visible),
+a.ruled-row-title:is(:hover, :focus-visible) {
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
 }
 
 .table-scroll {
