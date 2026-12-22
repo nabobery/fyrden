@@ -127,7 +127,7 @@ describe("issues in the web UI", () => {
   });
 
   it("closes it as not planned and reopens it; the list filters by state", async () => {
-    await page.getByLabel("Not planned").check();
+    await page.getByLabel("Close as").selectOption("not_planned");
     await page.getByRole("button", { name: "Close issue" }).click();
     await see(page.getByText("Closed as not planned")).toBeVisible();
     await visit(page, `${stack.origin}/${handle}/${name}/issues`);
@@ -256,7 +256,7 @@ describe("issues in the web UI", () => {
       has: page.getByRole("heading", { name: "Description" }),
     });
     const reactions = description.getByRole("list", { name: "Reactions" });
-    await reactions.getByText("Add a reaction").click();
+    await reactions.locator(".reaction-picker > summary").click();
     await accessible("reaction picker");
     await reactions.getByRole("button", { name: "Heart" }).click();
     await see(statusOf(page)).toHaveText("Reaction added.");
@@ -266,7 +266,7 @@ describe("issues in the web UI", () => {
     await see(statusOf(page)).toHaveText("Reaction taken back.");
     await see(reactions.getByRole("button", { name: /^Heart \d/ })).toHaveCount(0);
     const first = page.locator(".timeline li").first();
-    await first.getByText("Add a reaction").click();
+    await first.locator(".reaction-picker > summary").click();
     await first.getByRole("button", { name: "Rocket" }).click();
     await see(first.getByRole("button", { name: "Rocket 1" })).toHaveAttribute(
       "aria-pressed",
@@ -285,7 +285,7 @@ describe("issues in the web UI", () => {
     const reactions = page
       .locator("section", { has: page.getByRole("heading", { name: "Description" }) })
       .getByRole("list", { name: "Reactions" });
-    await reactions.getByText("Add a reaction").focus();
+    await reactions.locator(".reaction-picker > summary").focus();
     await page.keyboard.press("Enter");
     await page.keyboard.press("Tab");
     await see(reactions.getByRole("button", { name: "Thumbs up" })).toBeFocused();

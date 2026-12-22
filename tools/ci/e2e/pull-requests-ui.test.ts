@@ -109,6 +109,17 @@ async function headOf(number: number): Promise<string> {
 }
 
 /** A pull request of a new topic branch, its conversation open in the page: its number. */
+/** The review form: on the conversation, behind the readiness card's Review changes. */
+async function reviewForm(on: Page): Promise<Locator> {
+  const disclosure = on.locator("details.review-disclosure");
+  if (
+    (await disclosure.count()) > 0 &&
+    !(await disclosure.evaluate((d: HTMLDetailsElement) => d.open))
+  )
+    await disclosure.locator("summary").click();
+  return on.locator("section.review-form");
+}
+
 async function visitTopicPull(title: string): Promise<number> {
   const number = await openPull(await pushTopic(), title);
   await visit(page, `${stack.origin}/${handle}/${name}/pull/${number}`);
@@ -281,11 +292,19 @@ describe("pull requests in the web UI", () => {
 
   it("comments on the conversation, drafts it and makes it ready again", async () => {
     await visitTopicPull("Discussed");
-    await page
-      .getByLabel("Comment (Markdown)")
-      .fill("Looks **good** <img src=x onerror=window.pwned=7>");
-    await page.getByRole("button", { name: "Comment", exact: true }).click();
+    const composer = page.getByRole("region", { name: "Add a comment" });
+    const editor = composer.getByLabel("Comment (Markdown)");
+    await editor.fill("Looks **good** <img src=x onerror=window.pwned=7>");
+    await composer.getByRole("tab", { name: "Preview" }).click();
+    await see(composer.getByRole("tabpanel").locator("strong", { hasText: "good" })).toBeVisible();
+    await inert();
+    await accessible(page, "comment preview");
+    await composer.getByRole("tab", { name: "Write" }).click();
+    await see(composer.getByRole("button", { name: "Close with comment" })).toBeVisible();
+    await editor.press(process.platform === "darwin" ? "Meta+Enter" : "Control+Enter");
     await see(statusOf(page)).toHaveText("Comment added.");
+    await see(editor).toHaveValue("");
+    await see(composer.getByRole("button", { name: "Close pull request" })).toBeVisible();
     await see(page.locator(".timeline strong", { hasText: "good" })).toBeVisible();
     await page.getByRole("button", { name: "Convert to draft" }).click();
     await see(visiblePullState(page)).toHaveText("Draft");
@@ -300,7 +319,17 @@ describe("pull requests in the web UI", () => {
     const reactions = page
       .locator("section", { has: page.getByRole("heading", { name: "Description" }) })
       .getByRole("list", { name: "Reactions" });
-    await reactions.getByText("Add a reaction").click();
+    const picker = reactions.locator(".reaction-picker > summary");
+    for (const target of [picker, reactions.getByRole("button")])
+      for (const box of await Promise.all((await target.all()).map((t) => t.boundingBox())))
+        expect(Math.min(box?.width ?? 0, box?.height ?? 0)).toBeGreaterThanOrEqual(24);
+    await picker.click();
+    for (const box of await Promise.all(
+      (await reactions.getByRole("list", { name: "More reactions" }).getByRole("button").all()).map(
+        (b) => b.boundingBox(),
+      ),
+    ))
+      expect(Math.min(box?.width ?? 0, box?.height ?? 0)).toBeGreaterThanOrEqual(24);
     await reactions.getByRole("button", { name: "Hooray" }).click();
     const hooray = reactions.getByRole("button", { name: "Hooray 1" });
     await see(hooray).toHaveAttribute("aria-pressed", "true");
@@ -676,7 +705,7 @@ self.postMessage = (m, t) => fyrdenPost(m && m.requestType === "diff" ? { type: 
       content: Buffer.from("later\n").toString("base64"),
     });
     await visit(page, `${stack.origin}/${handle}/${name}/pull/${number}`);
-    const review = page.locator("section", { has: page.getByRole("heading", { name: "Review" }) });
+    const review = await reviewForm(page);
     await see(review.getByLabel("Approve")).toBeDisabled();
     await review.getByLabel(/^Review comment/).fill("Reviewed the change.");
     await review.getByRole("button", { name: "Submit review" }).click();
@@ -690,9 +719,13 @@ self.postMessage = (m, t) => fyrdenPost(m && m.requestType === "diff" ? { type: 
     });
     await accessible(page, "merge box");
     await merge.getByLabel("Squash and merge").check();
+    await merge.locator("summary", { hasText: "Commit message" }).click();
     await merge.getByLabel("Commit title (optional)").fill(`Change things (#${number})`);
     await merge.getByRole("button", { name: "Merge pull request" }).click();
     await see(visiblePullState(page)).toHaveText("Merged", { timeout: 30_000 });
+    await see(page.getByRole("log", { name: "Merge status" })).toHaveText(
+      /^Merged into main as [0-9a-f]{7}\.$/,
+    );
     await see(page.locator(".timeline-event")).toContainText("Merged");
     const main = await stack.rest<{ commit: { message: string } }>(
       "GET",
@@ -761,8 +794,29 @@ self.postMessage = (m, t) => fyrdenPost(m && m.requestType === "diff" ? { type: 
       sha: readme.sha,
       content: Buffer.from("# Main\n").toString("base64"),
     });
-    await visit(page, `${stack.origin}/${handle}/${name}/pull/${number}/conflicts`);
+    await visit(page, `${stack.origin}/${handle}/${name}/pull/${number}`);
+    const banner = page.getByRole("region", { name: /^This branch has conflicts with/ });
+    await see(banner).toBeVisible({ timeout: 60_000 });
+    await see(page.locator("section.merge-box")).toContainText(
+      "This branch has conflicts with the base branch.",
+    );
+    for (const width of [320, 390, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      for (const forcedColors of ["none", "active"] as const)
+        for (const colorScheme of ["light", "dark"] as const) {
+          await page.emulateMedia({ colorScheme, forcedColors });
+          const box = await banner.boundingBox();
+          expect(box && box.x >= 0 && box.x + box.width <= width, `${width}px`).toBe(true);
+          await see(banner.getByRole("link", { name: "Resolve conflicts" })).toBeVisible();
+        }
+    }
+    await page.emulateMedia({ colorScheme: "light", forcedColors: "none" });
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await accessible(page, "conversation with conflicts");
+    await banner.getByRole("link", { name: "Resolve conflicts" }).click();
+    await see(page).toHaveURL(new RegExp(`/pull/${number}/conflicts$`));
     await see(page.getByText("1 conflict left in this file.")).toBeVisible();
+    await see(page.getByRole("region", { name: /^This branch has conflicts with/ })).toHaveCount(0);
     await accessible(page, "conflicts");
     for (const width of [320, 1280]) {
       await page.setViewportSize({ width, height: 900 });
@@ -873,7 +927,7 @@ self.postMessage = (m, t) => fyrdenPost(m && m.requestType === "diff" ? { type: 
     const number = await openPull("verdict", "Verdict", { token });
     const first = await headOf(number);
     await visit(page, `${stack.origin}/${handle}/${name}/pull/${number}`);
-    const review = page.locator("section", { has: page.getByRole("heading", { name: "Review" }) });
+    const review = await reviewForm(page);
     await see(review.locator("legend")).toContainText(first.slice(0, 7));
     await review.getByLabel("Approve").check();
     await review.getByLabel(/^Review comment/).fill("Read the first version.");
@@ -917,7 +971,7 @@ self.postMessage = (m, t) => fyrdenPost(m && m.requestType === "diff" ? { type: 
     await comment(6, "A plain remark.");
     await visit(page, `${stack.origin}/${handle}/${name}/pull/${number}`);
     await page.locator("#comment-body").fill("An unsent comment.");
-    const review = page.locator("section", { has: page.getByRole("heading", { name: "Review" }) });
+    const review = await reviewForm(page);
     await review.getByLabel(/^Review comment/).fill("A review meanwhile.");
     await review.getByRole("button", { name: "Submit review" }).click();
     await see(statusOf(review)).toHaveText("Review submitted.");
@@ -960,7 +1014,7 @@ self.postMessage = (m, t) => fyrdenPost(m && m.requestType === "diff" ? { type: 
     await file.getByLabel(/^Comment \(Markdown/).fill("About the third line.");
     await pushFile("relined", "later.txt");
     const moved = await headOf(number);
-    const review = page.locator("section", { has: page.getByRole("heading", { name: "Review" }) });
+    const review = await reviewForm(page);
     await review.getByLabel(/^Review comment/).fill("A review meanwhile.");
     await review.getByRole("button", { name: "Submit review" }).click();
     await see(statusOf(review)).toHaveText("Review submitted.");
