@@ -56,13 +56,18 @@ export default function Tree({ loaderData }: Route.ComponentProps) {
   const treeAt = (name: string) =>
     `/${owner}/${repo}/tree/${encodeURIComponent(name)}${path ? `/${encodePath(path)}` : ""}`;
   const here = treeAt(ref);
-  const branch = branchOf(ref, refs);
+  const branch = branchOf(ref, refs, heading.defaultBranch);
   return (
     <main>
       <RepoHeader repo={heading} active="code" />
       <div className="code-toolbar">
         <div className="code-toolbar-place">
-          <RefSwitcher current={ref} choices={refs} hrefOf={treeAt} />
+          <RefSwitcher
+            current={ref}
+            choices={refs}
+            defaultBranch={heading.defaultBranch}
+            hrefOf={treeAt}
+          />
           <CodePath repo={heading} gitRef={ref} path={path} />
         </div>
         <div className="code-toolbar-actions">

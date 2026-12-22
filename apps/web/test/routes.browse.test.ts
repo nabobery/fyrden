@@ -664,7 +664,7 @@ describe("a repository whose default branch has no commits", () => {
 
 describe("the ref switcher", () => {
   const refs =
-    (branches: string[], tags: string[], more = false) =>
+    (branches: string[], tags: string[], more = false, moreTags = false) =>
     (r: Request) => {
       const at = new URL(r.url).pathname;
       if (at === "/api/repos/ada/demo/branches")
@@ -679,10 +679,10 @@ describe("the ref switcher", () => {
       if (at === "/api/repos/ada/demo/tags")
         return json({
           tags: tags.map((name) => ({ name, commit: { sha: "b".repeat(40) } })),
-          next_cursor: null,
+          next_cursor: moreTags ? "N" : null,
         });
       if (at.startsWith("/api/repos/ada/demo/contents")) return file("docs/a.ts");
-      return json({ owner: "ada", name: "demo", visibility: "public" });
+      return json({ owner: "ada", name: "demo", visibility: "public", default_branch: "main" });
     };
   const hrefs = (html: string) =>
     [...html.matchAll(/<a [^>]*href="([^"]*)"/g)].map((m) => m[1] ?? "");
@@ -711,14 +711,19 @@ describe("the ref switcher", () => {
 
   it("names a tag the page is at as one, and says when only the first branches are listed", async () => {
     const path = "/ada/demo/tree/v1.0/docs";
-    const answer = refs(["main"], ["v1.0"], true);
-    const { value } = (await run(tree, path, (r) =>
-      new URL(r.url).pathname.startsWith("/api/repos/ada/demo/contents")
-        ? json({ type: "dir", entries: [], next_cursor: null })
-        : answer(r),
-    )) as { value: unknown };
-    const html = renderPage(Tree, path, value);
-    expect(html).toContain('<span class="ref-switcher-kind">Tag</span>');
+    const folder = async (more: boolean) => {
+      const answer = refs(["main"], ["v1.0"], more);
+      const { value } = (await run(tree, path, (r) =>
+        new URL(r.url).pathname.startsWith("/api/repos/ada/demo/contents")
+          ? json({ type: "dir", entries: [], next_cursor: null })
+          : answer(r),
+      )) as { value: unknown };
+      return renderPage(Tree, path, value);
+    };
+    expect(await folder(false)).toContain('<span class="ref-switcher-kind">Tag</span>');
+    // A branch of that name past the first page would be read first.
+    const html = await folder(true);
+    expect(html).toContain('<span class="ref-switcher-kind">Ref</span>');
     expect(html).toContain("Only the first 1 branches are listed.");
     expect(hrefs(html)).toContain("/ada/demo/tree/main/docs");
   });
@@ -781,6 +786,110 @@ describe("the ref switcher", () => {
     expect(await folder("/ada/demo/tree/main/docs")).toEqual(["/ada/demo/edit/main/docs?new=1"]);
     expect(await folder("/ada/demo/tree/refs%2Ftags%2Fv1.0/docs")).toEqual([]);
   });
+
+  it("writes to a branch named like a full ref, which the API reads before the ref it names", async () => {
+    const edits = (html: string) => hrefs(html).filter((href) => href.includes("/edit/"));
+    const page = async (path: string, branches: string[], tags: string[]) => {
+      const { value } = (await run(blob, path, refs(branches, tags))) as { value: unknown };
+      return renderPage(Blob, path, value);
+    };
+    const literal = await page(
+      "/ada/demo/blob/refs%2Fheads%2Frelease/docs/a.ts",
+      ["main", "release", "refs/heads/release"],
+      [],
+    );
+    expect(literal).toContain('<span class="ref-switcher-kind">Branch</span>');
+    expect(literal).toContain("<code>refs/heads/release</code>");
+    expect(edits(literal)).toEqual(["/ada/demo/edit/refs%2Fheads%2Frelease/docs/a.ts"]);
+    expect(literal.match(/aria-current="page" href="\/ada\/demo\/blob\/[^"]*"/g)).toEqual([
+      'aria-current="page" href="/ada/demo/blob/refs%2Fheads%2Frelease/docs/a.ts"',
+    ]);
+    const shadowed = await page(
+      "/ada/demo/blob/refs%2Ftags%2Fx/docs/a.ts",
+      ["main", "refs/tags/x"],
+      ["x"],
+    );
+    expect(shadowed).toContain('<span class="ref-switcher-kind">Branch</span>');
+    expect(edits(shadowed)).toEqual(["/ada/demo/edit/refs%2Ftags%2Fx/docs/a.ts"]);
+    const short = await page(
+      "/ada/demo/blob/refs%2Fheads%2Frelease/docs/a.ts",
+      ["main", "release"],
+      [],
+    );
+    expect(edits(short)).toEqual(["/ada/demo/edit/release/docs/a.ts"]);
+
+    // The editor reads and writes that same branch: the API reads `refs/heads/<name>` first.
+    const LITERAL = "1".repeat(40);
+    const SHORT = "2".repeat(40);
+    const path = "/ada/demo/edit/refs%2Fheads%2Frelease/docs/a.ts";
+    const editing = (await run(editor, path, (r) => {
+      const ref = new URL(r.url).searchParams.get("ref");
+      return json({
+        type: "file",
+        path: "docs/a.ts",
+        sha: ref === "refs/heads/release" ? LITERAL : SHORT,
+        size: 2,
+        encoding: "base64",
+        content: "aGk=",
+      });
+    })) as { value: { sha: string }; calls: Request[] };
+    expect(apiPath(editing.calls[0])).toBe(
+      "/api/repos/ada/demo/contents/docs/a.ts?ref=refs%2Fheads%2Frelease",
+    );
+    expect(editing.value.sha).toBe(LITERAL);
+    const saved = await run(
+      edit,
+      path,
+      (r) =>
+        new URL(r.url).pathname === "/auth/session"
+          ? json({ user: { id: "usr_1", handle: "ada" } })
+          : json({}, 200),
+      formPost(path, { content: "hi", sha: LITERAL }),
+    );
+    const put = saved.calls.find((c) => c.method === "PUT");
+    expect(await put?.json()).toMatchObject({ branch: "refs/heads/release", sha: LITERAL });
+  });
+
+  const unreadTags = (answer: (r: Request) => Response) => (r: Request) =>
+    new URL(r.url).pathname === "/api/repos/ada/demo/tags"
+      ? json({ code: "rate_limited" }, 429)
+      : answer(r);
+  it.each([
+    ["a tag past the first page of tags", "v9", refs(["main"], ["v1.0"], false, true), "Ref", null],
+    [
+      "a tag that may share a branch's name past its first page",
+      "v1.0",
+      refs(["dev"], ["v1.0"], true),
+      "Ref",
+      null,
+    ],
+    ["a ref when the tags can't be read", "topic", unreadTags(refs(["topic"], [])), "Ref", null],
+    [
+      "the default branch when the tags can't be read",
+      "main",
+      unreadTags(refs(["main"], [])),
+      "Branch",
+      "main",
+    ],
+    [
+      "the default branch past the first page of branches",
+      "main",
+      refs(["dev"], [], true),
+      "Branch",
+      "main",
+    ],
+  ])(
+    "offers writes only where the ref is known to be a branch: %s",
+    async (_, ref, answer, kind, branch) => {
+      const path = `/ada/demo/blob/${ref}/docs/a.ts`;
+      const { value } = (await run(blob, path, answer)) as { value: unknown };
+      const html = renderPage(Blob, path, value);
+      expect(/<span class="ref-switcher-kind">(\w+)<\/span>/.exec(html)?.[1]).toBe(kind);
+      expect(hrefs(html).filter((href) => href.includes("/edit/"))).toEqual(
+        branch === null ? [] : [`/ada/demo/edit/${branch}/docs/a.ts`],
+      );
+    },
+  );
 
   it("opens a file that a folder became at the ref chosen", async () => {
     const path = "/ada/demo/tree/v1.0/docs";

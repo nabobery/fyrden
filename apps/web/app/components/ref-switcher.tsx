@@ -15,24 +15,52 @@ const FULL_SHA = /^[0-9a-f]{40}$/;
 const HEADS = "refs/heads/";
 const TAGS = "refs/tags/";
 
-type Kind = "Branch" | "Tag" | "Commit";
+type Kind = "Branch" | "Tag" | "Commit" | "Ref";
 
-function placeOf(current: string, choices: RefChoices | null): { kind: Kind; name: string } {
-  if (current.startsWith(TAGS)) return { kind: "Tag", name: current.slice(TAGS.length) };
-  if (current.startsWith(HEADS)) return { kind: "Branch", name: current.slice(HEADS.length) };
+/**
+ * Where the API reads `current` (`apps/api/src/git/resolve-ref.ts`): a commit id, else the
+ * first of the branch, the tag, and the full ref of that name that exists. A plain "Ref" when
+ * the lists can't settle which: one of them is past its first page, or they couldn't be read.
+ */
+function placeOf(
+  current: string,
+  choices: RefChoices | null,
+  defaultBranch: string | null,
+): { kind: Kind; name: string } {
   if (FULL_SHA.test(current)) return { kind: "Commit", name: current.slice(0, 7) };
-  const branch = choices?.branches.includes(current) ?? false;
-  if (!branch && choices?.tags.includes(current)) return { kind: "Tag", name: current };
-  return { kind: "Branch", name: current };
+  const isBranch = (name: string) =>
+    name === defaultBranch || choices?.branches.includes(name)
+      ? true
+      : choices && !choices.moreBranches
+        ? false
+        : null;
+  const isTag = (name: string) =>
+    choices?.tags.includes(name) ? true : choices && !choices.moreTags ? false : null;
+  const tried: [Kind, string][] = [
+    ["Branch", current],
+    ["Tag", current],
+  ];
+  if (current.startsWith(HEADS)) tried.push(["Branch", current.slice(HEADS.length)]);
+  else if (current.startsWith(TAGS)) tried.push(["Tag", current.slice(TAGS.length)]);
+  for (const [kind, name] of tried) {
+    const found = kind === "Branch" ? isBranch(name) : isTag(name);
+    if (found === null) break;
+    if (found) return { kind, name };
+  }
+  return { kind: "Ref", name: current };
 }
 
 /** The API reads a commit id before a branch, and a branch before a tag. */
 const branchRef = (name: string) => (FULL_SHA.test(name) ? `${HEADS}${name}` : name);
 const tagRef = (name: string) => `${TAGS}${name}`;
 
-/** The branch a write to `current` goes to, or null for a tag or a commit. */
-export function branchOf(current: string, choices: RefChoices | null): string | null {
-  const place = placeOf(current, choices);
+/** The branch a write to `current` goes to, or null unless `current` is known to be one. */
+export function branchOf(
+  current: string,
+  choices: RefChoices | null,
+  defaultBranch: string | null,
+): string | null {
+  const place = placeOf(current, choices, defaultBranch);
   return place.kind === "Branch" ? place.name : null;
 }
 
@@ -148,13 +176,15 @@ function RefMenu({
 export function RefSwitcher({
   current,
   choices,
+  defaultBranch,
   hrefOf,
 }: {
   current: string;
   choices: RefChoices | null;
+  defaultBranch: string | null;
   hrefOf: (ref: string) => string;
 }) {
-  const place = placeOf(current, choices);
+  const place = placeOf(current, choices, defaultBranch);
   const named = (
     <>
       {place.kind === "Tag" ? <TagIcon /> : <BranchIcon />}

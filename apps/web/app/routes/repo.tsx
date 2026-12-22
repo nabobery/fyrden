@@ -179,6 +179,7 @@ export default function RepoHome({ loaderData }: Route.ComponentProps) {
             <RefSwitcher
               current={repo.default_branch}
               choices={refs}
+              defaultBranch={repo.default_branch}
               hrefOf={(name) => `${base}/tree/${encodeURIComponent(name)}`}
             />
             <div className="repo-toolbar-actions">

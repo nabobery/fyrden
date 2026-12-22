@@ -84,7 +84,7 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
   if (answer.status === 404) {
     const [heading, refs] =
       (answer.body as Problem | null)?.code === "repo_not_found"
-        ? [{ owner: params.owner, name: params.repo, visibility: null }, null]
+        ? [{ owner: params.owner, name: params.repo, visibility: null, defaultBranch: null }, null]
         : await Promise.all([
             readHeading(),
             readRefChoices(context, request, params.owner, params.repo),
@@ -170,6 +170,7 @@ export default function Blob({ loaderData }: Route.ComponentProps) {
             <RefSwitcher
               current={ref}
               choices={refs}
+              defaultBranch={heading.defaultBranch}
               hrefOf={(name) =>
                 `/${owner}/${repo}/blob/${encodeURIComponent(name)}/${encodePath(path)}`
               }
@@ -207,7 +208,7 @@ export default function Blob({ loaderData }: Route.ComponentProps) {
   } = loaderData;
   const base = `/${owner}/${repo}`;
   const at = `${encodeURIComponent(ref)}/${encodePath(path)}`;
-  const branch = branchOf(ref, refs);
+  const branch = branchOf(ref, refs, heading.defaultBranch);
   const raw = rawBytesUrl(owner, repo, ref, path);
   const message = MESSAGES[file.state];
   const facts = [
@@ -224,6 +225,7 @@ export default function Blob({ loaderData }: Route.ComponentProps) {
           <RefSwitcher
             current={ref}
             choices={refs}
+            defaultBranch={heading.defaultBranch}
             hrefOf={(name) => `${base}/blob/${encodeURIComponent(name)}/${encodePath(path)}`}
           />
           <CodePath repo={heading} gitRef={ref} path={path} />
