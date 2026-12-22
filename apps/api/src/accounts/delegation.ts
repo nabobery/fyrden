@@ -7,11 +7,18 @@ import type {
   Output,
   revokeGrant,
 } from "@fyrden/api-contract";
-import { isScope, scopesAllow } from "@fyrden/domain";
+import { isScope, ownsUserAccount, scopesAllow } from "@fyrden/domain";
 import { keepCallerPayer } from "../costs/payer.js";
 import { decodeSeekCursor, encodeSeekCursor } from "../ops/cursor.js";
 import { type OpContext, OperationError } from "../ops/execute.js";
-import { authorize, resolveRepo } from "../repos/directory.js";
+import {
+  authorize,
+  canAccessOwn,
+  findReposById,
+  ownershipStates,
+  type RepoEntry,
+  resolveRepo,
+} from "../repos/directory.js";
 import { clock, newId } from "../services.js";
 import { issuerRefused } from "./lifecycle.js";
 import { mintSource } from "./tokens.js";
@@ -148,6 +155,7 @@ function withinRepos(repoIds: readonly string[] | null, limit: readonly string[]
 export const grantHooks: {
   beforeInsert?: () => Promise<void>;
   beforeRevoke?: () => Promise<void>;
+  afterNameChecks?: () => Promise<void>;
 } = {};
 
 /** An SQL condition: the agent bound at `agent` and its owner are enabled. */
@@ -319,12 +327,15 @@ async function ownerOf(ctx: OpContext, principalId: string): Promise<string | nu
   return row?.owner_id ?? null;
 }
 
+export const MAX_GRANT_NAME_CHECKS = 100;
+
 /** The `grants.list` operation: newest first. */
 export async function listGrantsOperation(
   ctx: OpContext,
   input: Input<typeof listGrants>,
 ): Promise<Output<typeof listGrants>> {
   refuseDelegated(ctx);
+  keepCallerPayer();
   const before = decodeSeekCursor(input.cursor, "grt") ?? {
     at: Number.MAX_SAFE_INTEGER,
     id: "",
@@ -340,12 +351,79 @@ export async function listGrantsOperation(
     )
     .bind(me, before.at, before.id, input.per_page + 1)
     .all<GrantRow>();
-  const page = results.slice(0, input.per_page);
+  const candidates = results.slice(0, input.per_page);
+  const entries = new Map(
+    (
+      await findReposById(
+        ctx.env,
+        [...new Set(candidates.flatMap((row) => list(row.repo_ids) ?? []))],
+        ctx.metrics,
+      )
+    ).map((e) => [e.id, e]),
+  );
+  const ownOutright = (e: RepoEntry) =>
+    ownsUserAccount(me, e.ownerId) && (ctx.auth.ceilingIds ?? []).every((o) => o === me);
+  // A page ends early rather than authorize more than its budget: the cursor
+  // follows the last grant whose repositories were all checked.
+  const checked = new Map<string, RepoEntry>();
+  const page: GrantRow[] = [];
+  for (const row of candidates) {
+    const costly = new Set(
+      (list(row.repo_ids) ?? []).filter((id) => {
+        const e = entries.get(id);
+        return e !== undefined && !ownOutright(e) && !checked.has(id);
+      }),
+    );
+    if (page.length > 0 && checked.size + costly.size > MAX_GRANT_NAME_CHECKS) break;
+    for (const id of costly) checked.set(id, entries.get(id) as RepoEntry);
+    page.push(row);
+  }
+  const shownIds = new Set(page.flatMap((row) => list(row.repo_ids) ?? []));
+  const cheap = [...entries.values()].filter((e) => shownIds.has(e.id) && ownOutright(e));
+  const costly = [...checked.values()];
+  const settledBefore = await ownershipStates(
+    ctx.env,
+    [...cheap, ...costly].map((e) => e.id),
+    ctx.metrics,
+  );
+  const allowed = await Promise.all(
+    costly.map((e) => authorize(ctx.env, ctx.auth, e, "metadata:read", ctx.metrics)),
+  );
+  const readable = [
+    ...cheap.filter((e) => canAccessOwn(ctx.auth, e, "metadata:read")),
+    ...costly.filter((_, i) => allowed[i]),
+  ].filter((e) => settledBefore.get(e.id)?.transferring === false);
+  await grantHooks.afterNameChecks?.();
+  const settledAfter = await ownershipStates(
+    ctx.env,
+    readable.map((e) => e.id),
+    ctx.metrics,
+  );
+  // A transfer moves the directory row before the repository object changes owners, so a
+  // decision made across one may name the destination to a caller only the source let in.
+  const settled = readable.filter((e) => {
+    const now = settledAfter.get(e.id);
+    return (
+      now !== undefined &&
+      !now.transferring &&
+      now.ownerId === e.ownerId &&
+      now.nameGen === e.nameGen &&
+      now.lastTransfer === settledBefore.get(e.id)?.lastTransfer
+    );
+  });
+  const names = new Map(settled.map((e) => [e.id, `${e.ownerHandle}/${e.name}`]));
   const last = page.at(-1);
   return {
-    grants: page.map(output),
+    grants: page.map((row) => {
+      const shown = output(row);
+      return {
+        ...shown,
+        repository_targets:
+          shown.repositories?.map((id) => ({ id, full_name: names.get(id) ?? null })) ?? null,
+      };
+    }),
     next_cursor:
-      results.length > input.per_page && last
+      results.length > page.length && last
         ? encodeSeekCursor({ at: last.created_at, id: last.id })
         : null,
   };

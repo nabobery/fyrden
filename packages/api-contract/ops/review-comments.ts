@@ -1,6 +1,7 @@
 import { HANDLE_SHAPE, MAX_COMMENT_BODY_LENGTH, MAX_HANDLE_LENGTH } from "@fyrden/domain";
 import { z } from "zod";
 import { defineOperation } from "../src/op.js";
+import { ActorSummary, PerformedViaAgentActors } from "./actors.js";
 import { CommitObject } from "./browse.js";
 import { AfterId, BoundedPerPage } from "./pages.js";
 import { REPO_NAME_PATTERN } from "./repos.js";
@@ -39,12 +40,11 @@ export const ReviewComment = z.object({
     .describe("Always null: comments are not part of a review yet."),
   in_reply_to_id: z.number().int().optional().describe("The comment this one answers."),
   thread_id: z.number().int().describe("Fyrden: the thread it is in."),
-  user: z
-    .object({ id: z.string() })
-    .describe("Who wrote it (the user, when agents acted for one)."),
+  user: ActorSummary.describe("Who wrote it (the user, when agents acted for one)."),
   performed_via_agents: z
     .array(z.string())
     .describe("Fyrden: the agents that wrote it for `user`, the acting one first; empty if none."),
+  performed_via_agent_actors: PerformedViaAgentActors,
   body: z.string(),
   commit_id: z.string().describe("The head the thread was started on."),
   original_commit_id: z.string(),
@@ -74,7 +74,7 @@ export const ReviewThread = z.object({
   commit_id: z.string(),
   outdated: z.boolean(),
   resolved: z.boolean(),
-  resolved_by: z.object({ id: z.string() }).nullable(),
+  resolved_by: ActorSummary.nullable(),
   comments: z.number().int().describe("Its comments now."),
 });
 

@@ -19,6 +19,7 @@ import type { ReleaseRecord } from "../do/repo/releases.js";
 import type { ReviewCommentRecord } from "../do/repo/review-comments.js";
 import type { ReviewRecord } from "../do/repo/reviews.js";
 import type { LabelRecord, MilestoneRecord, SubjectMeta } from "../do/repo/subject-meta.js";
+import type { Unresolved } from "./actors.js";
 
 /*
  * Issues, pull requests, reviews, comments, labels and milestones as the
@@ -26,7 +27,7 @@ import type { LabelRecord, MilestoneRecord, SubjectMeta } from "../do/repo/subje
  * which webhook captures take too.
  */
 
-type IssueOutput = Output<typeof getIssue>;
+type IssueOutput = Unresolved<Output<typeof getIssue>>;
 
 export function labelOutput(label: LabelRecord): Output<typeof getLabel> {
   return {
@@ -139,7 +140,9 @@ export function reactionRollup(
 export function sortingOutput(
   meta: SubjectMeta,
   readable: readonly SubjectKind[],
-): Pick<Output<typeof getIssue>, "labels" | "assignee" | "assignees" | "milestone" | "reactions"> {
+): Unresolved<
+  Pick<Output<typeof getIssue>, "labels" | "assignee" | "assignees" | "milestone" | "reactions">
+> {
   const assignees = meta.assignees.map((id) => ({ id }));
   return {
     labels: meta.labels.map(labelOutput),
@@ -214,7 +217,9 @@ export const subjectOutput = (subject: Subject, readable: readonly SubjectKind[]
     ? issueOutput(subject.issue, readable, subject.meta)
     : pullAsIssue(subject.pull, subject.meta, readable);
 
-export function commentOutput(comment: Reacted<CommentRecord>): Output<typeof getComment> {
+export function commentOutput(
+  comment: Reacted<CommentRecord>,
+): Unresolved<Output<typeof getComment>> {
   return {
     id: comment.id,
     issue_number: comment.number,
@@ -232,7 +237,7 @@ export function commentOutput(comment: Reacted<CommentRecord>): Output<typeof ge
 export function pullOutput(
   pull: PullView,
   readable: readonly SubjectKind[],
-): Output<typeof getPull> {
+): Unresolved<Output<typeof getPull>> {
   return {
     number: pull.number,
     state: pull.state === "open" ? "open" : "closed",
@@ -264,7 +269,7 @@ export function pullOutput(
 }
 
 /** A review as the API answers it (a dismissed one's state `DISMISSED`). */
-export function reviewOutput(review: ReviewRecord): Output<typeof getReview> {
+export function reviewOutput(review: ReviewRecord): Unresolved<Output<typeof getReview>> {
   const dismissed = review.dismissedAt !== null;
   return {
     id: review.id,
@@ -291,7 +296,7 @@ export function reviewOutput(review: ReviewRecord): Output<typeof getReview> {
 export function reviewCommentOutput(
   comment: Reacted<ReviewCommentRecord>,
   outdated: boolean,
-): Output<typeof getReviewComment> {
+): Unresolved<Output<typeof getReviewComment>> {
   const { anchor } = comment;
   return {
     id: comment.id,

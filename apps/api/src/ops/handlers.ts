@@ -180,6 +180,7 @@ import {
   listRepoActionBindingsOperation,
   setRepoActionsAccessOperation,
 } from "../repos/actions-access.js";
+import { listRepoAuditOperation } from "../repos/audit.js";
 import {
   compareCommitsOperation,
   getArchiveOperation,
@@ -601,6 +602,7 @@ export const handlers: Handlers = {
   },
 
   "repos.update": updateRepoOperation,
+  "repos.audit.list": listRepoAuditOperation,
   "repos.delete": deleteRepoOperation,
   "repos.delete_many": deleteReposOperation,
 

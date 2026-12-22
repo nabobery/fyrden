@@ -1,5 +1,6 @@
 import { MILESTONE_STATES, REACTION_CONTENTS } from "@fyrden/domain";
 import { z } from "zod";
+import { ActorSummary } from "./actors.js";
 
 /** Fyrden's version of what an answer shows: an update's `expected_version`. */
 export const Version = z
@@ -52,11 +53,10 @@ export const Milestone = z.object({
 
 export const SortingOutput = {
   labels: z.array(Label),
-  assignee: z
-    .object({ id: z.string() })
-    .nullable()
-    .describe("The first of `assignees` (GitHub's older field); null for none."),
-  assignees: z.array(z.object({ id: z.string() })),
+  assignee: ActorSummary.nullable().describe(
+    "The first of `assignees` (GitHub's older field); null for none.",
+  ),
+  assignees: z.array(ActorSummary),
   milestone: Milestone.nullable(),
 };
 

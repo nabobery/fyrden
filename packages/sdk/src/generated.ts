@@ -508,6 +508,12 @@ export type GrantsListOutput = {
     /** Unix time in milliseconds. */
     created_at: number;
     revoked_at: number | null;
+    /** Fyrden: `repositories` in the same order, with their names; null when it is. */
+    repository_targets: ({
+      id: string;
+      /** `owner/name` now; null when the repository was deleted, you can no longer read it, or a transfer is changing its owner or name (list again once it ends). */
+      full_name: string | null;
+    })[] | null;
   })[];
   /** Pass as `cursor` for the next page; null on the last page. */
   next_cursor: string | null;
@@ -2916,6 +2922,75 @@ export type ReposActionsRetentionDeleteInput = {
 /** Output of `repos.actions.retention.delete`. */
 export type ReposActionsRetentionDeleteOutput = null;
 
+/** Input of `repos.audit.list`: List a repository's recent audit log. */
+export type ReposAuditListInput = {
+  /** The owner's handle. */
+  owner: string;
+  /** The repository's name. */
+  repo: string;
+  /** Only entries of this action. */
+  action?: string;
+  /** Only entries by this principal id. */
+  actor_id?: string;
+  /** Page size, 1-100. */
+  per_page?: number;
+  /** From a previous page's `next_cursor`. */
+  cursor?: string;
+};
+
+/** Output of `repos.audit.list`. */
+export type ReposAuditListOutput = {
+  entries: ({
+    /** Its sequence number in the repository's log: newer is greater. */
+    id: number;
+    /** Unix time in milliseconds. */
+    at: number;
+    /** What was done, such as `pull_request.merge` or `refs.update`. */
+    action: string;
+    /** Who did it (the user, when agents acted for one); null for the system. */
+    actor: {
+      id: string;
+      /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+      login: string | null;
+      type: "user" | "agent" | "unknown";
+    } | null;
+    /** The agents that did it for `actor`, the acting one first; empty if none. */
+    performed_via_agents: string[];
+    /** Fyrden: the agents of `performed_via_agents`, in the same order, with their handles. */
+    performed_via_agent_actors: ({
+      id: string;
+      /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+      login: string | null;
+      type: "user" | "agent" | "unknown";
+    })[];
+    /** What it was done to, where the action names one; any other detail is left out. */
+    details: {
+      /** The issue or pull request. */
+      number?: number;
+      comment?: number;
+      thread?: number;
+      milestone?: number;
+      label?: string;
+      release?: number;
+      tag?: string;
+      sha?: string;
+      /** How a pull request was merged. */
+      method?: string;
+      reason?: string;
+      base?: string;
+      head?: string;
+      /** How many refs a push changed. */
+      refs?: number;
+      /** How refs changed: `push`, `merge`, `api`, `import`. */
+      via?: string;
+    };
+  })[];
+  /** Unix time in milliseconds: the list is complete only for entries after this time; entries at or before it may have been moved to the archive and not be listed. Null when none have been. */
+  archived_before: number | null;
+  /** Pass as `cursor` for the next page; null on the last page. */
+  next_cursor: string | null;
+};
+
 /** Input of `orgs.actions.retention.get`: Get artifact and log retention settings for an organization. */
 export type OrgsActionsRetentionGetInput = {
   /** The organization's handle. */
@@ -3733,9 +3808,19 @@ export type PullsListOutput = {
     /** Who opened it (the user, when agents acted for one). */
     user: {
       id: string;
+      /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+      login: string | null;
+      type: "user" | "agent" | "unknown";
     };
     /** Fyrden: the agents that opened it for `user`, the acting one first; empty if none. */
     performed_via_agents: string[];
+    /** Fyrden: the agents of `performed_via_agents`, in the same order, with their handles. */
+    performed_via_agent_actors: ({
+      id: string;
+      /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+      login: string | null;
+      type: "user" | "agent" | "unknown";
+    })[];
     /** The branch with the changes. `refs/pull/{number}/head` points at `head.sha` and can be fetched. */
     head: {
       /** The branch, without refs/heads/. */
@@ -3767,6 +3852,9 @@ export type PullsListOutput = {
     /** Who merged it (the user, when agents acted for one). */
     merged_by: {
       id: string;
+      /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+      login: string | null;
+      type: "user" | "agent" | "unknown";
     } | null;
     labels: ({
       id: number;
@@ -3781,10 +3869,16 @@ export type PullsListOutput = {
     /** The first of `assignees` (GitHub's older field); null for none. */
     assignee: {
       id: string;
+      /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+      login: string | null;
+      type: "user" | "agent" | "unknown";
     } | null;
-    assignees: {
+    assignees: ({
       id: string;
-    }[];
+      /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+      login: string | null;
+      type: "user" | "agent" | "unknown";
+    })[];
     milestone: {
       /** Fyrden: the number again (milestones have no separate id space). */
       id: number;
@@ -3876,9 +3970,19 @@ export type PullsCreateOutput = {
   /** Who opened it (the user, when agents acted for one). */
   user: {
     id: string;
+    /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+    login: string | null;
+    type: "user" | "agent" | "unknown";
   };
   /** Fyrden: the agents that opened it for `user`, the acting one first; empty if none. */
   performed_via_agents: string[];
+  /** Fyrden: the agents of `performed_via_agents`, in the same order, with their handles. */
+  performed_via_agent_actors: ({
+    id: string;
+    /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+    login: string | null;
+    type: "user" | "agent" | "unknown";
+  })[];
   /** The branch with the changes. `refs/pull/{number}/head` points at `head.sha` and can be fetched. */
   head: {
     /** The branch, without refs/heads/. */
@@ -3910,6 +4014,9 @@ export type PullsCreateOutput = {
   /** Who merged it (the user, when agents acted for one). */
   merged_by: {
     id: string;
+    /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+    login: string | null;
+    type: "user" | "agent" | "unknown";
   } | null;
   labels: ({
     id: number;
@@ -3924,10 +4031,16 @@ export type PullsCreateOutput = {
   /** The first of `assignees` (GitHub's older field); null for none. */
   assignee: {
     id: string;
+    /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+    login: string | null;
+    type: "user" | "agent" | "unknown";
   } | null;
-  assignees: {
+  assignees: ({
     id: string;
-  }[];
+    /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+    login: string | null;
+    type: "user" | "agent" | "unknown";
+  })[];
   milestone: {
     /** Fyrden: the number again (milestones have no separate id space). */
     id: number;
@@ -4006,9 +4119,19 @@ export type PullsGetOutput = {
   /** Who opened it (the user, when agents acted for one). */
   user: {
     id: string;
+    /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+    login: string | null;
+    type: "user" | "agent" | "unknown";
   };
   /** Fyrden: the agents that opened it for `user`, the acting one first; empty if none. */
   performed_via_agents: string[];
+  /** Fyrden: the agents of `performed_via_agents`, in the same order, with their handles. */
+  performed_via_agent_actors: ({
+    id: string;
+    /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+    login: string | null;
+    type: "user" | "agent" | "unknown";
+  })[];
   /** The branch with the changes. `refs/pull/{number}/head` points at `head.sha` and can be fetched. */
   head: {
     /** The branch, without refs/heads/. */
@@ -4040,6 +4163,9 @@ export type PullsGetOutput = {
   /** Who merged it (the user, when agents acted for one). */
   merged_by: {
     id: string;
+    /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+    login: string | null;
+    type: "user" | "agent" | "unknown";
   } | null;
   labels: ({
     id: number;
@@ -4054,10 +4180,16 @@ export type PullsGetOutput = {
   /** The first of `assignees` (GitHub's older field); null for none. */
   assignee: {
     id: string;
+    /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+    login: string | null;
+    type: "user" | "agent" | "unknown";
   } | null;
-  assignees: {
+  assignees: ({
     id: string;
-  }[];
+    /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+    login: string | null;
+    type: "user" | "agent" | "unknown";
+  })[];
   milestone: {
     /** Fyrden: the number again (milestones have no separate id space). */
     id: number;
@@ -4148,9 +4280,19 @@ export type PullsUpdateOutput = {
   /** Who opened it (the user, when agents acted for one). */
   user: {
     id: string;
+    /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+    login: string | null;
+    type: "user" | "agent" | "unknown";
   };
   /** Fyrden: the agents that opened it for `user`, the acting one first; empty if none. */
   performed_via_agents: string[];
+  /** Fyrden: the agents of `performed_via_agents`, in the same order, with their handles. */
+  performed_via_agent_actors: ({
+    id: string;
+    /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+    login: string | null;
+    type: "user" | "agent" | "unknown";
+  })[];
   /** The branch with the changes. `refs/pull/{number}/head` points at `head.sha` and can be fetched. */
   head: {
     /** The branch, without refs/heads/. */
@@ -4182,6 +4324,9 @@ export type PullsUpdateOutput = {
   /** Who merged it (the user, when agents acted for one). */
   merged_by: {
     id: string;
+    /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+    login: string | null;
+    type: "user" | "agent" | "unknown";
   } | null;
   labels: ({
     id: number;
@@ -4196,10 +4341,16 @@ export type PullsUpdateOutput = {
   /** The first of `assignees` (GitHub's older field); null for none. */
   assignee: {
     id: string;
+    /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+    login: string | null;
+    type: "user" | "agent" | "unknown";
   } | null;
-  assignees: {
+  assignees: ({
     id: string;
-  }[];
+    /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+    login: string | null;
+    type: "user" | "agent" | "unknown";
+  })[];
   milestone: {
     /** Fyrden: the number again (milestones have no separate id space). */
     id: number;
@@ -4641,9 +4792,19 @@ export type PullsCommentsListOutput = {
     /** Who wrote it (the user, when agents acted for one). */
     user: {
       id: string;
+      /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+      login: string | null;
+      type: "user" | "agent" | "unknown";
     };
     /** Fyrden: the agents that wrote it for `user`, the acting one first; empty if none. */
     performed_via_agents: string[];
+    /** Fyrden: the agents of `performed_via_agents`, in the same order, with their handles. */
+    performed_via_agent_actors: ({
+      id: string;
+      /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+      login: string | null;
+      type: "user" | "agent" | "unknown";
+    })[];
     body: string;
     /** The head the thread was started on. */
     commit_id: string;
@@ -4723,9 +4884,19 @@ export type PullsCommentsCreateOutput = {
   /** Who wrote it (the user, when agents acted for one). */
   user: {
     id: string;
+    /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+    login: string | null;
+    type: "user" | "agent" | "unknown";
   };
   /** Fyrden: the agents that wrote it for `user`, the acting one first; empty if none. */
   performed_via_agents: string[];
+  /** Fyrden: the agents of `performed_via_agents`, in the same order, with their handles. */
+  performed_via_agent_actors: ({
+    id: string;
+    /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+    login: string | null;
+    type: "user" | "agent" | "unknown";
+  })[];
   body: string;
   /** The head the thread was started on. */
   commit_id: string;
@@ -4788,9 +4959,19 @@ export type PullsCommentsGetOutput = {
   /** Who wrote it (the user, when agents acted for one). */
   user: {
     id: string;
+    /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+    login: string | null;
+    type: "user" | "agent" | "unknown";
   };
   /** Fyrden: the agents that wrote it for `user`, the acting one first; empty if none. */
   performed_via_agents: string[];
+  /** Fyrden: the agents of `performed_via_agents`, in the same order, with their handles. */
+  performed_via_agent_actors: ({
+    id: string;
+    /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+    login: string | null;
+    type: "user" | "agent" | "unknown";
+  })[];
   body: string;
   /** The head the thread was started on. */
   commit_id: string;
@@ -4854,9 +5035,19 @@ export type PullsCommentsUpdateOutput = {
   /** Who wrote it (the user, when agents acted for one). */
   user: {
     id: string;
+    /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+    login: string | null;
+    type: "user" | "agent" | "unknown";
   };
   /** Fyrden: the agents that wrote it for `user`, the acting one first; empty if none. */
   performed_via_agents: string[];
+  /** Fyrden: the agents of `performed_via_agents`, in the same order, with their handles. */
+  performed_via_agent_actors: ({
+    id: string;
+    /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+    login: string | null;
+    type: "user" | "agent" | "unknown";
+  })[];
   body: string;
   /** The head the thread was started on. */
   commit_id: string;
@@ -4940,6 +5131,9 @@ export type PullsThreadsListOutput = {
     resolved: boolean;
     resolved_by: {
       id: string;
+      /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+      login: string | null;
+      type: "user" | "agent" | "unknown";
     } | null;
     /** Its comments now. */
     comments: number;
@@ -4972,6 +5166,9 @@ export type PullsThreadsResolveOutput = {
   resolved: boolean;
   resolved_by: {
     id: string;
+    /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+    login: string | null;
+    type: "user" | "agent" | "unknown";
   } | null;
   /** Its comments now. */
   comments: number;
@@ -5001,6 +5198,9 @@ export type PullsThreadsUnresolveOutput = {
   resolved: boolean;
   resolved_by: {
     id: string;
+    /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+    login: string | null;
+    type: "user" | "agent" | "unknown";
   } | null;
   /** Its comments now. */
   comments: number;
@@ -5091,9 +5291,19 @@ export type PullsReviewsListOutput = {
     /** Who submitted it (the user, when agents acted for one). */
     user: {
       id: string;
+      /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+      login: string | null;
+      type: "user" | "agent" | "unknown";
     };
     /** Fyrden: the agents that submitted it for `user`, the acting one first; empty if none. */
     performed_via_agents: string[];
+    /** Fyrden: the agents of `performed_via_agents`, in the same order, with their handles. */
+    performed_via_agent_actors: ({
+      id: string;
+      /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+      login: string | null;
+      type: "user" | "agent" | "unknown";
+    })[];
     state: "APPROVED" | "CHANGES_REQUESTED" | "COMMENTED" | "DISMISSED";
     body: string | null;
     /** The head commit it reviewed: it counts for that commit only. */
@@ -5130,9 +5340,19 @@ export type PullsReviewsGetOutput = {
   /** Who submitted it (the user, when agents acted for one). */
   user: {
     id: string;
+    /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+    login: string | null;
+    type: "user" | "agent" | "unknown";
   };
   /** Fyrden: the agents that submitted it for `user`, the acting one first; empty if none. */
   performed_via_agents: string[];
+  /** Fyrden: the agents of `performed_via_agents`, in the same order, with their handles. */
+  performed_via_agent_actors: ({
+    id: string;
+    /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+    login: string | null;
+    type: "user" | "agent" | "unknown";
+  })[];
   state: "APPROVED" | "CHANGES_REQUESTED" | "COMMENTED" | "DISMISSED";
   body: string | null;
   /** The head commit it reviewed: it counts for that commit only. */
@@ -5168,9 +5388,19 @@ export type PullsReviewsCreateOutput = {
   /** Who submitted it (the user, when agents acted for one). */
   user: {
     id: string;
+    /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+    login: string | null;
+    type: "user" | "agent" | "unknown";
   };
   /** Fyrden: the agents that submitted it for `user`, the acting one first; empty if none. */
   performed_via_agents: string[];
+  /** Fyrden: the agents of `performed_via_agents`, in the same order, with their handles. */
+  performed_via_agent_actors: ({
+    id: string;
+    /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+    login: string | null;
+    type: "user" | "agent" | "unknown";
+  })[];
   state: "APPROVED" | "CHANGES_REQUESTED" | "COMMENTED" | "DISMISSED";
   body: string | null;
   /** The head commit it reviewed: it counts for that commit only. */
@@ -5207,9 +5437,19 @@ export type PullsReviewsDismissOutput = {
   /** Who submitted it (the user, when agents acted for one). */
   user: {
     id: string;
+    /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+    login: string | null;
+    type: "user" | "agent" | "unknown";
   };
   /** Fyrden: the agents that submitted it for `user`, the acting one first; empty if none. */
   performed_via_agents: string[];
+  /** Fyrden: the agents of `performed_via_agents`, in the same order, with their handles. */
+  performed_via_agent_actors: ({
+    id: string;
+    /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+    login: string | null;
+    type: "user" | "agent" | "unknown";
+  })[];
   state: "APPROVED" | "CHANGES_REQUESTED" | "COMMENTED" | "DISMISSED";
   body: string | null;
   /** The head commit it reviewed: it counts for that commit only. */
@@ -5287,9 +5527,19 @@ export type PullsRequestedReviewersAddOutput = {
   /** Who opened it (the user, when agents acted for one). */
   user: {
     id: string;
+    /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+    login: string | null;
+    type: "user" | "agent" | "unknown";
   };
   /** Fyrden: the agents that opened it for `user`, the acting one first; empty if none. */
   performed_via_agents: string[];
+  /** Fyrden: the agents of `performed_via_agents`, in the same order, with their handles. */
+  performed_via_agent_actors: ({
+    id: string;
+    /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+    login: string | null;
+    type: "user" | "agent" | "unknown";
+  })[];
   /** The branch with the changes. `refs/pull/{number}/head` points at `head.sha` and can be fetched. */
   head: {
     /** The branch, without refs/heads/. */
@@ -5321,6 +5571,9 @@ export type PullsRequestedReviewersAddOutput = {
   /** Who merged it (the user, when agents acted for one). */
   merged_by: {
     id: string;
+    /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+    login: string | null;
+    type: "user" | "agent" | "unknown";
   } | null;
   labels: ({
     id: number;
@@ -5335,10 +5588,16 @@ export type PullsRequestedReviewersAddOutput = {
   /** The first of `assignees` (GitHub's older field); null for none. */
   assignee: {
     id: string;
+    /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+    login: string | null;
+    type: "user" | "agent" | "unknown";
   } | null;
-  assignees: {
+  assignees: ({
     id: string;
-  }[];
+    /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+    login: string | null;
+    type: "user" | "agent" | "unknown";
+  })[];
   milestone: {
     /** Fyrden: the number again (milestones have no separate id space). */
     id: number;
@@ -5422,9 +5681,19 @@ export type PullsRequestedReviewersAddTeamsOutput = {
   /** Who opened it (the user, when agents acted for one). */
   user: {
     id: string;
+    /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+    login: string | null;
+    type: "user" | "agent" | "unknown";
   };
   /** Fyrden: the agents that opened it for `user`, the acting one first; empty if none. */
   performed_via_agents: string[];
+  /** Fyrden: the agents of `performed_via_agents`, in the same order, with their handles. */
+  performed_via_agent_actors: ({
+    id: string;
+    /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+    login: string | null;
+    type: "user" | "agent" | "unknown";
+  })[];
   /** The branch with the changes. `refs/pull/{number}/head` points at `head.sha` and can be fetched. */
   head: {
     /** The branch, without refs/heads/. */
@@ -5456,6 +5725,9 @@ export type PullsRequestedReviewersAddTeamsOutput = {
   /** Who merged it (the user, when agents acted for one). */
   merged_by: {
     id: string;
+    /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+    login: string | null;
+    type: "user" | "agent" | "unknown";
   } | null;
   labels: ({
     id: number;
@@ -5470,10 +5742,16 @@ export type PullsRequestedReviewersAddTeamsOutput = {
   /** The first of `assignees` (GitHub's older field); null for none. */
   assignee: {
     id: string;
+    /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+    login: string | null;
+    type: "user" | "agent" | "unknown";
   } | null;
-  assignees: {
+  assignees: ({
     id: string;
-  }[];
+    /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+    login: string | null;
+    type: "user" | "agent" | "unknown";
+  })[];
   milestone: {
     /** Fyrden: the number again (milestones have no separate id space). */
     id: number;
@@ -5560,9 +5838,19 @@ export type PullsRequestedReviewersRemoveOutput = {
   /** Who opened it (the user, when agents acted for one). */
   user: {
     id: string;
+    /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+    login: string | null;
+    type: "user" | "agent" | "unknown";
   };
   /** Fyrden: the agents that opened it for `user`, the acting one first; empty if none. */
   performed_via_agents: string[];
+  /** Fyrden: the agents of `performed_via_agents`, in the same order, with their handles. */
+  performed_via_agent_actors: ({
+    id: string;
+    /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+    login: string | null;
+    type: "user" | "agent" | "unknown";
+  })[];
   /** The branch with the changes. `refs/pull/{number}/head` points at `head.sha` and can be fetched. */
   head: {
     /** The branch, without refs/heads/. */
@@ -5594,6 +5882,9 @@ export type PullsRequestedReviewersRemoveOutput = {
   /** Who merged it (the user, when agents acted for one). */
   merged_by: {
     id: string;
+    /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+    login: string | null;
+    type: "user" | "agent" | "unknown";
   } | null;
   labels: ({
     id: number;
@@ -5608,10 +5899,16 @@ export type PullsRequestedReviewersRemoveOutput = {
   /** The first of `assignees` (GitHub's older field); null for none. */
   assignee: {
     id: string;
+    /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+    login: string | null;
+    type: "user" | "agent" | "unknown";
   } | null;
-  assignees: {
+  assignees: ({
     id: string;
-  }[];
+    /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+    login: string | null;
+    type: "user" | "agent" | "unknown";
+  })[];
   milestone: {
     /** Fyrden: the number again (milestones have no separate id space). */
     id: number;
@@ -5748,14 +6045,27 @@ export type IssuesListOutput = {
     /** Who opened it (the user, when agents acted for one). */
     user: {
       id: string;
+      /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+      login: string | null;
+      type: "user" | "agent" | "unknown";
     };
     /** Fyrden: the agents that opened it for `user`, the acting one first; empty if none. */
     performed_via_agents: string[];
+    /** Fyrden: the agents of `performed_via_agents`, in the same order, with their handles. */
+    performed_via_agent_actors: ({
+      id: string;
+      /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+      login: string | null;
+      type: "user" | "agent" | "unknown";
+    })[];
     locked: boolean;
     active_lock_reason: "off-topic" | "too heated" | "resolved" | "spam" | null;
     /** Who closed it last, while closed; null for pull requests. */
     closed_by: {
       id: string;
+      /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+      login: string | null;
+      type: "user" | "agent" | "unknown";
     } | null;
     /** Unix time in milliseconds. */
     created_at: number;
@@ -5778,10 +6088,16 @@ export type IssuesListOutput = {
     /** The first of `assignees` (GitHub's older field); null for none. */
     assignee: {
       id: string;
+      /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+      login: string | null;
+      type: "user" | "agent" | "unknown";
     } | null;
-    assignees: {
+    assignees: ({
       id: string;
-    }[];
+      /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+      login: string | null;
+      type: "user" | "agent" | "unknown";
+    })[];
     milestone: {
       /** Fyrden: the number again (milestones have no separate id space). */
       id: number;
@@ -5866,14 +6182,27 @@ export type IssuesCreateOutput = {
   /** Who opened it (the user, when agents acted for one). */
   user: {
     id: string;
+    /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+    login: string | null;
+    type: "user" | "agent" | "unknown";
   };
   /** Fyrden: the agents that opened it for `user`, the acting one first; empty if none. */
   performed_via_agents: string[];
+  /** Fyrden: the agents of `performed_via_agents`, in the same order, with their handles. */
+  performed_via_agent_actors: ({
+    id: string;
+    /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+    login: string | null;
+    type: "user" | "agent" | "unknown";
+  })[];
   locked: boolean;
   active_lock_reason: "off-topic" | "too heated" | "resolved" | "spam" | null;
   /** Who closed it last, while closed; null for pull requests. */
   closed_by: {
     id: string;
+    /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+    login: string | null;
+    type: "user" | "agent" | "unknown";
   } | null;
   /** Unix time in milliseconds. */
   created_at: number;
@@ -5896,10 +6225,16 @@ export type IssuesCreateOutput = {
   /** The first of `assignees` (GitHub's older field); null for none. */
   assignee: {
     id: string;
+    /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+    login: string | null;
+    type: "user" | "agent" | "unknown";
   } | null;
-  assignees: {
+  assignees: ({
     id: string;
-  }[];
+    /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+    login: string | null;
+    type: "user" | "agent" | "unknown";
+  })[];
   milestone: {
     /** Fyrden: the number again (milestones have no separate id space). */
     id: number;
@@ -5975,14 +6310,27 @@ export type IssuesGetOutput = {
   /** Who opened it (the user, when agents acted for one). */
   user: {
     id: string;
+    /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+    login: string | null;
+    type: "user" | "agent" | "unknown";
   };
   /** Fyrden: the agents that opened it for `user`, the acting one first; empty if none. */
   performed_via_agents: string[];
+  /** Fyrden: the agents of `performed_via_agents`, in the same order, with their handles. */
+  performed_via_agent_actors: ({
+    id: string;
+    /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+    login: string | null;
+    type: "user" | "agent" | "unknown";
+  })[];
   locked: boolean;
   active_lock_reason: "off-topic" | "too heated" | "resolved" | "spam" | null;
   /** Who closed it last, while closed; null for pull requests. */
   closed_by: {
     id: string;
+    /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+    login: string | null;
+    type: "user" | "agent" | "unknown";
   } | null;
   /** Unix time in milliseconds. */
   created_at: number;
@@ -6005,10 +6353,16 @@ export type IssuesGetOutput = {
   /** The first of `assignees` (GitHub's older field); null for none. */
   assignee: {
     id: string;
+    /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+    login: string | null;
+    type: "user" | "agent" | "unknown";
   } | null;
-  assignees: {
+  assignees: ({
     id: string;
-  }[];
+    /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+    login: string | null;
+    type: "user" | "agent" | "unknown";
+  })[];
   milestone: {
     /** Fyrden: the number again (milestones have no separate id space). */
     id: number;
@@ -6100,14 +6454,27 @@ export type IssuesUpdateOutput = {
   /** Who opened it (the user, when agents acted for one). */
   user: {
     id: string;
+    /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+    login: string | null;
+    type: "user" | "agent" | "unknown";
   };
   /** Fyrden: the agents that opened it for `user`, the acting one first; empty if none. */
   performed_via_agents: string[];
+  /** Fyrden: the agents of `performed_via_agents`, in the same order, with their handles. */
+  performed_via_agent_actors: ({
+    id: string;
+    /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+    login: string | null;
+    type: "user" | "agent" | "unknown";
+  })[];
   locked: boolean;
   active_lock_reason: "off-topic" | "too heated" | "resolved" | "spam" | null;
   /** Who closed it last, while closed; null for pull requests. */
   closed_by: {
     id: string;
+    /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+    login: string | null;
+    type: "user" | "agent" | "unknown";
   } | null;
   /** Unix time in milliseconds. */
   created_at: number;
@@ -6130,10 +6497,16 @@ export type IssuesUpdateOutput = {
   /** The first of `assignees` (GitHub's older field); null for none. */
   assignee: {
     id: string;
+    /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+    login: string | null;
+    type: "user" | "agent" | "unknown";
   } | null;
-  assignees: {
+  assignees: ({
     id: string;
-  }[];
+    /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+    login: string | null;
+    type: "user" | "agent" | "unknown";
+  })[];
   milestone: {
     /** Fyrden: the number again (milestones have no separate id space). */
     id: number;
@@ -6573,14 +6946,27 @@ export type IssuesAssigneesAddOutput = {
   /** Who opened it (the user, when agents acted for one). */
   user: {
     id: string;
+    /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+    login: string | null;
+    type: "user" | "agent" | "unknown";
   };
   /** Fyrden: the agents that opened it for `user`, the acting one first; empty if none. */
   performed_via_agents: string[];
+  /** Fyrden: the agents of `performed_via_agents`, in the same order, with their handles. */
+  performed_via_agent_actors: ({
+    id: string;
+    /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+    login: string | null;
+    type: "user" | "agent" | "unknown";
+  })[];
   locked: boolean;
   active_lock_reason: "off-topic" | "too heated" | "resolved" | "spam" | null;
   /** Who closed it last, while closed; null for pull requests. */
   closed_by: {
     id: string;
+    /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+    login: string | null;
+    type: "user" | "agent" | "unknown";
   } | null;
   /** Unix time in milliseconds. */
   created_at: number;
@@ -6603,10 +6989,16 @@ export type IssuesAssigneesAddOutput = {
   /** The first of `assignees` (GitHub's older field); null for none. */
   assignee: {
     id: string;
+    /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+    login: string | null;
+    type: "user" | "agent" | "unknown";
   } | null;
-  assignees: {
+  assignees: ({
     id: string;
-  }[];
+    /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+    login: string | null;
+    type: "user" | "agent" | "unknown";
+  })[];
   milestone: {
     /** Fyrden: the number again (milestones have no separate id space). */
     id: number;
@@ -6686,14 +7078,27 @@ export type IssuesAssigneesRemoveOutput = {
   /** Who opened it (the user, when agents acted for one). */
   user: {
     id: string;
+    /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+    login: string | null;
+    type: "user" | "agent" | "unknown";
   };
   /** Fyrden: the agents that opened it for `user`, the acting one first; empty if none. */
   performed_via_agents: string[];
+  /** Fyrden: the agents of `performed_via_agents`, in the same order, with their handles. */
+  performed_via_agent_actors: ({
+    id: string;
+    /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+    login: string | null;
+    type: "user" | "agent" | "unknown";
+  })[];
   locked: boolean;
   active_lock_reason: "off-topic" | "too heated" | "resolved" | "spam" | null;
   /** Who closed it last, while closed; null for pull requests. */
   closed_by: {
     id: string;
+    /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+    login: string | null;
+    type: "user" | "agent" | "unknown";
   } | null;
   /** Unix time in milliseconds. */
   created_at: number;
@@ -6716,10 +7121,16 @@ export type IssuesAssigneesRemoveOutput = {
   /** The first of `assignees` (GitHub's older field); null for none. */
   assignee: {
     id: string;
+    /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+    login: string | null;
+    type: "user" | "agent" | "unknown";
   } | null;
-  assignees: {
+  assignees: ({
     id: string;
-  }[];
+    /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+    login: string | null;
+    type: "user" | "agent" | "unknown";
+  })[];
   milestone: {
     /** Fyrden: the number again (milestones have no separate id space). */
     id: number;
@@ -7561,9 +7972,19 @@ export type IssuesCommentsListOutput = {
     /** Who wrote it (the user, when agents acted for one). */
     user: {
       id: string;
+      /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+      login: string | null;
+      type: "user" | "agent" | "unknown";
     };
     /** Fyrden: the agents that wrote it for `user`, the acting one first; empty if none. */
     performed_via_agents: string[];
+    /** Fyrden: the agents of `performed_via_agents`, in the same order, with their handles. */
+    performed_via_agent_actors: ({
+      id: string;
+      /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+      login: string | null;
+      type: "user" | "agent" | "unknown";
+    })[];
     body: string;
     /** Unix time in milliseconds. */
     created_at: number;
@@ -7612,9 +8033,19 @@ export type IssuesCommentsCreateOutput = {
   /** Who wrote it (the user, when agents acted for one). */
   user: {
     id: string;
+    /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+    login: string | null;
+    type: "user" | "agent" | "unknown";
   };
   /** Fyrden: the agents that wrote it for `user`, the acting one first; empty if none. */
   performed_via_agents: string[];
+  /** Fyrden: the agents of `performed_via_agents`, in the same order, with their handles. */
+  performed_via_agent_actors: ({
+    id: string;
+    /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+    login: string | null;
+    type: "user" | "agent" | "unknown";
+  })[];
   body: string;
   /** Unix time in milliseconds. */
   created_at: number;
@@ -7659,9 +8090,19 @@ export type IssuesCommentsGetOutput = {
   /** Who wrote it (the user, when agents acted for one). */
   user: {
     id: string;
+    /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+    login: string | null;
+    type: "user" | "agent" | "unknown";
   };
   /** Fyrden: the agents that wrote it for `user`, the acting one first; empty if none. */
   performed_via_agents: string[];
+  /** Fyrden: the agents of `performed_via_agents`, in the same order, with their handles. */
+  performed_via_agent_actors: ({
+    id: string;
+    /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+    login: string | null;
+    type: "user" | "agent" | "unknown";
+  })[];
   body: string;
   /** Unix time in milliseconds. */
   created_at: number;
@@ -7709,9 +8150,19 @@ export type IssuesCommentsUpdateOutput = {
   /** Who wrote it (the user, when agents acted for one). */
   user: {
     id: string;
+    /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+    login: string | null;
+    type: "user" | "agent" | "unknown";
   };
   /** Fyrden: the agents that wrote it for `user`, the acting one first; empty if none. */
   performed_via_agents: string[];
+  /** Fyrden: the agents of `performed_via_agents`, in the same order, with their handles. */
+  performed_via_agent_actors: ({
+    id: string;
+    /** Fyrden: its handle now; null (with `type` `unknown`) when the principal is deleted, being deleted or not found, or when its handle could not be read while answering a change that was made. */
+    login: string | null;
+    type: "user" | "agent" | "unknown";
+  })[];
   body: string;
   /** Unix time in milliseconds. */
   created_at: number;
@@ -11741,6 +12192,7 @@ export const OPERATIONS = {
   "repos.actions.retention.get": { method: "GET", path: "/repos/{owner}/{repo}/actions/permissions/artifact-and-log-retention", pathParams: ["owner","repo"], idempotent: false },
   "repos.actions.retention.set": { method: "PUT", path: "/repos/{owner}/{repo}/actions/permissions/artifact-and-log-retention", pathParams: ["owner","repo"], idempotent: true, noContent: [204] },
   "repos.actions.retention.delete": { method: "DELETE", path: "/repos/{owner}/{repo}/actions/permissions/artifact-and-log-retention", pathParams: ["owner","repo"], idempotent: true, noContent: [204] },
+  "repos.audit.list": { method: "GET", path: "/repos/{owner}/{repo}/audit", pathParams: ["owner","repo"], idempotent: false, items: "entries" },
   "orgs.actions.retention.get": { method: "GET", path: "/orgs/{org}/actions/permissions/artifact-and-log-retention", pathParams: ["org"], idempotent: false },
   "orgs.actions.retention.set": { method: "PUT", path: "/orgs/{org}/actions/permissions/artifact-and-log-retention", pathParams: ["org"], idempotent: true, noContent: [204] },
   "orgs.actions.retention.delete": { method: "DELETE", path: "/orgs/{org}/actions/permissions/artifact-and-log-retention", pathParams: ["org"], idempotent: true, noContent: [204] },
@@ -12190,6 +12642,8 @@ export interface Operations {
   "repos.actions.retention.set": { input: ReposActionsRetentionSetInput; output: ReposActionsRetentionSetOutput };
   /** Clear artifact and log retention settings for a repository. Fyrden (GitHub has no such endpoint): clears the repository's value, so its new runs take the organization's (or the deployment's) again. Clearing none answers 204 too. Repository administrators only. */
   "repos.actions.retention.delete": { input: ReposActionsRetentionDeleteInput; output: ReposActionsRetentionDeleteOutput };
+  /** List a repository's recent audit log. The repository's own recent audit log, newest first: pushes, repository updates, rulesets, pull requests, issues, comments, labels, milestones and releases, with who did it and through which agents. Directory events (creation, transfer, deletion, Actions access and bindings) are not in it. Rows move to the archive and leave this list some days after they are written: `archived_before` says after when it is complete. One page examines at most 1,000 entries, so a filtered page may hold fewer than `per_page`, or none, with `next_cursor` to go on. 409 `cursor_stale` for a cursor made before the repository was restored. Repository administrators only. */
+  "repos.audit.list": { input: ReposAuditListInput; output: ReposAuditListOutput };
   /** Get artifact and log retention settings for an organization. How long the organization's runs are kept, where its repositories set none. Organization owners only. A user's namespace has no account-wide value: its handle answers 404 `not_an_org`. */
   "orgs.actions.retention.get": { input: OrgsActionsRetentionGetInput; output: OrgsActionsRetentionGetOutput };
   /** Set artifact and log retention settings for an organization. Sets how long the organization's runs are kept, at most the deployment's value; it is also the most each of its repositories may set. A value applies to runs created after it is set: a run keeps the value it was created under, and the deployment's `FYRDEN_CI_RUN_RETENTION_DAYS` caps every run, whenever it changes. A value above a ceiling lowered since is kept and clamped where it is used. 422 `invalid_retention`, naming the maximum, below 7 or above `maximum_allowed_days` (GitHub allows 1 to 90 days for public repositories; Fyrden's range is the same for every repository). A value that is not a whole number is 422 `invalid_input`. Organization owners only. A user's namespace has no account-wide value: its handle answers 404 `not_an_org`. */

@@ -24,6 +24,7 @@ import { issueHooks } from "../../src/oauth/issue.js";
 import { barrierHooks } from "../../src/read-model/maintenance.js";
 import { handshakeHooks } from "../../src/read-model/restore-token.js";
 import { actionsAccessHooks } from "../../src/repos/actions-access.js";
+import { actorHooks } from "../../src/repos/actors.js";
 import { deletionHooks } from "../../src/repos/deletion.js";
 import { publishHooks } from "../../src/repos/directory.js";
 import { exportHooks } from "../../src/repos/exports.js";
@@ -57,6 +58,7 @@ export const MODULE_HOOKS: Readonly<Record<string, Readonly<Record<string, objec
   "read-model/maintenance.ts": { barrierHooks },
   "read-model/restore-token.ts": { handshakeHooks },
   "repos/actions-access.ts": { actionsAccessHooks },
+  "repos/actors.ts": { actorHooks },
   "repos/deletion.ts": { deletionHooks },
   "repos/directory.ts": { publishHooks },
   "repos/exports.ts": { exportHooks },

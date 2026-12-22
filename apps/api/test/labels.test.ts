@@ -407,7 +407,9 @@ describe("assignees", () => {
         assignees: [owner.handle, stranger.handle],
       }),
     );
-    expect(removed.body.assignees).toEqual([{ id: reader.principalId }]);
+    expect(removed.body.assignees).toEqual([
+      { id: reader.principalId, login: reader.handle, type: "user" },
+    ]);
   });
 
   it("answer the issue as the caller reads it (a duplicate target of a kind it reads only)", async () => {
@@ -587,7 +589,9 @@ describe("issues sorted on creation and update", () => {
     });
     expect(made.status).toBe(201);
     expect(names(made.body.labels)).toEqual(["bug", "question"]);
-    expect(made.body.assignees).toEqual([{ id: reader.principalId }]);
+    expect(made.body.assignees).toEqual([
+      { id: reader.principalId, login: reader.handle, type: "user" },
+    ]);
     expect(made.body.milestone).toMatchObject({ number: m, open_issues: 1 });
     // A refused part refuses all of it.
     const refused = await patchIssue(owner, made.body.number, {

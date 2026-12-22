@@ -31,6 +31,23 @@ export const Grant = z.object({
   revoked_at: z.number().int().nullable(),
 });
 
+export const ListedGrant = Grant.extend({
+  repository_targets: z
+    .array(
+      z.object({
+        id: z.string(),
+        full_name: z
+          .string()
+          .nullable()
+          .describe(
+            "`owner/name` now; null when the repository was deleted, you can no longer read it, or a transfer is changing its owner or name (list again once it ends).",
+          ),
+      }),
+    )
+    .nullable()
+    .describe("Fyrden: `repositories` in the same order, with their names; null when it is."),
+});
+
 export const createGrant = defineOperation({
   id: "grants.create",
   method: "POST",
@@ -90,7 +107,7 @@ export const listGrants = defineOperation({
     cursor: z.string().max(200).optional().describe("From a previous page's `next_cursor`."),
   }),
   output: z.object({
-    grants: z.array(Grant),
+    grants: z.array(ListedGrant),
     next_cursor: z
       .string()
       .nullable()

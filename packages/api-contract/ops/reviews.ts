@@ -11,6 +11,7 @@ import {
 import { z } from "zod";
 import { defineOperation } from "../src/op.js";
 import { TeamSlug } from "./access.js";
+import { ActorSummary, PerformedViaAgentActors } from "./actors.js";
 import { AfterId, BoundedPerPage } from "./pages.js";
 import { PullRequest } from "./pulls.js";
 import { REPO_NAME_PATTERN } from "./repos.js";
@@ -29,14 +30,13 @@ const ReviewId = z.coerce.number().int().positive().describe("The review's id.")
 
 export const Review = z.object({
   id: z.number().int(),
-  user: z
-    .object({ id: z.string() })
-    .describe("Who submitted it (the user, when agents acted for one)."),
+  user: ActorSummary.describe("Who submitted it (the user, when agents acted for one)."),
   performed_via_agents: z
     .array(z.string())
     .describe(
       "Fyrden: the agents that submitted it for `user`, the acting one first; empty if none.",
     ),
+  performed_via_agent_actors: PerformedViaAgentActors,
   state: z.enum(["APPROVED", "CHANGES_REQUESTED", "COMMENTED", "DISMISSED"]),
   body: z.string().nullable(),
   commit_id: z.string().describe("The head commit it reviewed: it counts for that commit only."),

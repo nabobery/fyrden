@@ -10,11 +10,13 @@ import type {
   unlockIssue,
   updateIssue,
 } from "@fyrden/api-contract";
+import { MAX_PAGE_BYTES } from "@fyrden/api-contract";
 import type { SubjectBoundary, SubjectFilter, SubjectKind } from "../do/repo/issues.js";
 import { repoFor } from "../git/chunked/operations.js";
 import { decodeBytesCursor, encodeBytesCursor, invalidCursor } from "../ops/cursor.js";
 import { type OpContext, OperationError } from "../ops/execute.js";
 import { pageOf } from "../ops/pages.js";
+import { actorGrowth, withActors, withActorsAfterWrite } from "./actors.js";
 import { authorize, findReposById, type RepoEntry } from "./directory.js";
 import { actorOf, failure, refusedVersion, staleError } from "./pulls.js";
 import { principalsByLogin } from "./reviews.js";
@@ -240,17 +242,23 @@ export async function listIssuesOperation(
     filter: filtering.filter,
   });
   if (listing === null) throw failure(entry, "repo_not_found");
-  const page = pageOf(listing.subjects, input.per_page, (s) => subjectOutput(s, kinds));
+  const page = pageOf(
+    listing.subjects,
+    input.per_page,
+    (s) => subjectOutput(s, kinds),
+    MAX_PAGE_BYTES,
+    actorGrowth,
+  );
   // Cut short by its bytes: the next page starts after the last item carried.
   const last = page.last && (page.last.kind === "issue" ? page.last.issue : page.last.pull);
   const next =
     page.more && last
       ? { key: input.sort === "created" ? last.number : last.updatedAt, number: last.number }
       : listing.next;
-  return {
+  return withActors<Output<typeof listIssues>>(ctx, {
     issues: page.shown,
     next_cursor: next ? encodeListingCursor(context, next) : null,
-  };
+  });
 }
 
 export async function getIssueOperation(
@@ -265,7 +273,7 @@ export async function getIssueOperation(
   );
   if (subject === null) throw failure(entry, "repo_not_found");
   if (!subject) throw subjectNotFound(input.issue_number);
-  return subjectOutput(subject, kinds);
+  return withActors<Output<typeof getIssue>>(ctx, subjectOutput(subject, kinds));
 }
 
 export async function createIssueOperation(
@@ -279,7 +287,10 @@ export async function createIssueOperation(
     await sortingInput(ctx, input),
   );
   if (!result.ok) throw issueFailure(entry, result.code, 0);
-  return subjectOutput(result.subject, tokenKinds(ctx, entry, "read"));
+  return withActorsAfterWrite<Output<typeof createIssue>>(
+    ctx,
+    subjectOutput(result.subject, tokenKinds(ctx, entry, "read")),
+  );
 }
 
 export async function updateIssueOperation(
@@ -320,7 +331,10 @@ export async function updateIssueOperation(
         );
   if (!result.ok && result.code === "stale") throw staleError(refusedVersion(result));
   if (!result.ok) throw issueFailure(entry, result.code, input.issue_number);
-  return subjectOutput(result.subject, readable);
+  return withActorsAfterWrite<Output<typeof updateIssue>>(
+    ctx,
+    subjectOutput(result.subject, readable),
+  );
 }
 
 async function setLock(

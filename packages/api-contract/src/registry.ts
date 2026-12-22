@@ -51,6 +51,7 @@ import {
   revokeAgentToken,
 } from "../ops/agents.js";
 import { getArchive } from "../ops/archives.js";
+import { listRepoAudit } from "../ops/audit.js";
 import {
   compareCommits,
   getBlame,
@@ -485,6 +486,7 @@ export const registry = defineRegistry([
   getRepoRetention,
   setRepoRetention,
   deleteRepoRetention,
+  listRepoAudit,
   getOrgRetention,
   setOrgRetention,
   deleteOrgRetention,

@@ -11,6 +11,7 @@ import type {
   unresolveReviewThread,
   updateReviewComment,
 } from "@fyrden/api-contract";
+import { MAX_PAGE_BYTES } from "@fyrden/api-contract";
 import { coAuthorTrailers } from "@fyrden/domain";
 import { appendTrailers } from "@fyrden/git-core";
 import type { Reacted } from "../do/repo/reactions.js";
@@ -25,6 +26,7 @@ import { decodeCursor, encodeCursor } from "../ops/cursor.js";
 import { type OpContext, OperationError } from "../ops/execute.js";
 import { pageOf } from "../ops/pages.js";
 import { resolveOne } from "../signing/verification.js";
+import { actorGrowth, type Unresolved, withActors, withActorsAfterWrite } from "./actors.js";
 import type { RepoEntry } from "./directory.js";
 import { commitIdentityOf, noReplyPeople } from "./file-writes.js";
 import { actorOf, failure } from "./pulls.js";
@@ -37,7 +39,7 @@ const commentOutput = (comment: Reacted<ReviewCommentRecord>, now: Comparison | 
 function threadOutput(
   thread: ThreadRecord,
   now: Comparison | null,
-): Output<typeof resolveReviewThread> {
+): Unresolved<Output<typeof resolveReviewThread>> {
   return {
     id: thread.id,
     path: thread.path,
@@ -104,11 +106,17 @@ export async function listReviewCommentsOperation(
   );
   if (listed === null) throw failure(entry, "repo_not_found");
   if (listed === undefined) throw failure(entry, "not_found", input.pull_number);
-  const page = pageOf(listed.comments, input.per_page, (c) => commentOutput(c, listed.comparison));
-  return {
+  const page = pageOf(
+    listed.comments,
+    input.per_page,
+    (c) => commentOutput(c, listed.comparison),
+    MAX_PAGE_BYTES,
+    actorGrowth,
+  );
+  return withActors<Output<typeof listReviewComments>>(ctx, {
     comments: page.shown,
     next_cursor: page.more && page.last ? encodeCursor(String(page.last.id)) : null,
-  };
+  });
 }
 
 export async function getReviewCommentOperation(
@@ -119,7 +127,10 @@ export async function getReviewCommentOperation(
   const found = await repo(ctx, entry, "getReviewComment").getReviewComment(input.comment_id);
   if (found === null) throw failure(entry, "repo_not_found");
   if (!found) throw commentNotFound(input.comment_id);
-  return commentOutput(found.comment, found.comparison);
+  return withActors<Output<typeof getReviewComment>>(
+    ctx,
+    commentOutput(found.comment, found.comparison),
+  );
 }
 
 /** The `pulls.comments.create` operation: a new thread, or a reply in one. */
@@ -162,7 +173,10 @@ export async function createReviewCommentOperation(
       ...(input.in_reply_to !== undefined && { comment: input.in_reply_to }),
       number: input.pull_number,
     });
-  return commentOutput(result.comment, result.comparison);
+  return withActorsAfterWrite<Output<typeof createReviewComment>>(
+    ctx,
+    commentOutput(result.comment, result.comparison),
+  );
 }
 
 export async function updateReviewCommentOperation(
@@ -176,7 +190,10 @@ export async function updateReviewCommentOperation(
     actorOf(ctx),
   );
   if (!result.ok) throw refusal(entry, result, { comment: input.comment_id });
-  return commentOutput(result.comment, result.comparison);
+  return withActorsAfterWrite<Output<typeof updateReviewComment>>(
+    ctx,
+    commentOutput(result.comment, result.comparison),
+  );
 }
 
 export async function deleteReviewCommentOperation(
@@ -207,11 +224,11 @@ export async function listReviewThreadsOperation(
   if (listed === undefined) throw failure(entry, "not_found", input.pull_number);
   const page = listed.threads.slice(0, input.per_page);
   const last = page.at(-1);
-  return {
+  return withActors<Output<typeof listReviewThreads>>(ctx, {
     threads: page.map((t) => threadOutput(t, listed.comparison)),
     next_cursor:
       listed.threads.length > input.per_page && last ? encodeCursor(String(last.id)) : null,
-  };
+  });
 }
 
 async function resolution(
@@ -227,7 +244,10 @@ async function resolution(
     actorOf(ctx),
   );
   if (!result.ok) throw refusal(entry, result, { number: input.pull_number });
-  return threadOutput(result.thread, result.comparison);
+  return withActorsAfterWrite<Output<typeof resolveReviewThread>>(
+    ctx,
+    threadOutput(result.thread, result.comparison),
+  );
 }
 
 export const resolveReviewThreadOperation = (

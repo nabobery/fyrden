@@ -7,6 +7,7 @@ import {
 } from "@fyrden/domain";
 import { z } from "zod";
 import { defineOperation } from "../src/op.js";
+import { ActorSummary, PerformedViaAgentActors } from "./actors.js";
 import { CommitObject } from "./browse.js";
 import { BoundedPerPage } from "./pages.js";
 import { REPO_NAME_PATTERN } from "./repos.js";
@@ -74,12 +75,11 @@ export const PullRequest = z.object({
   active_lock_reason: z.enum(LOCK_REASONS).nullable(),
   title: z.string(),
   body: z.string().nullable(),
-  user: z
-    .object({ id: z.string() })
-    .describe("Who opened it (the user, when agents acted for one)."),
+  user: ActorSummary.describe("Who opened it (the user, when agents acted for one)."),
   performed_via_agents: z
     .array(z.string())
     .describe("Fyrden: the agents that opened it for `user`, the acting one first; empty if none."),
+  performed_via_agent_actors: PerformedViaAgentActors,
   head: Side.describe(
     "The branch with the changes. `refs/pull/{number}/head` points at `head.sha` and can be fetched.",
   ),
@@ -98,10 +98,9 @@ export const PullRequest = z.object({
     .string()
     .nullable()
     .describe("Once merged, the commit the base branch moved to."),
-  merged_by: z
-    .object({ id: z.string() })
-    .nullable()
-    .describe("Who merged it (the user, when agents acted for one)."),
+  merged_by: ActorSummary.nullable().describe(
+    "Who merged it (the user, when agents acted for one).",
+  ),
   ...SortingOutput,
   reactions: ReactionRollup,
 });

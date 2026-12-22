@@ -720,6 +720,27 @@ export async function renameRepo(
   return row && { value: row.name, gen: row.name_gen };
 }
 
+type OwnershipRow = {
+  id: string;
+  owner_id: string;
+  visibility: RepoEntry["visibility"];
+  name_gen: number;
+  transfer_id: string | null;
+  step: string | null;
+};
+
+const OWNERSHIP_COLUMNS = "r.id, r.owner_id, r.visibility, r.name_gen, t.transfer_id, t.step";
+
+function ownershipOf(row: OwnershipRow) {
+  return {
+    ownerId: row.owner_id,
+    visibility: row.visibility,
+    nameGen: row.name_gen,
+    transferring: row.step !== null && row.step !== "done" && row.step !== "failed",
+    lastTransfer: row.transfer_id,
+  };
+}
+
 /**
  * Who owns `repoId` now, its visibility and name generation now, whether a
  * transfer is moving it, and the id of the last transfer started for it
@@ -730,38 +751,35 @@ export async function ownershipState(
   env: Env,
   repoId: string,
   metrics?: Metrics,
-): Promise<
-  | {
-      ownerId: string;
-      visibility: RepoEntry["visibility"];
-      nameGen: number;
-      transferring: boolean;
-      lastTransfer: string | null;
-    }
-  | undefined
-> {
+): Promise<ReturnType<typeof ownershipOf> | undefined> {
   metrics?.count("d1.query", { db: "directory", op: "ownership_state" });
   const row = await env.DIRECTORY.withSession("first-primary")
     .prepare(
-      `SELECT r.owner_id, r.visibility, r.name_gen, t.transfer_id, t.step
+      `SELECT ${OWNERSHIP_COLUMNS}
        FROM repos r LEFT JOIN repo_transfers t ON t.repo_id = r.id WHERE r.id = ?`,
     )
     .bind(repoId)
-    .first<{
-      owner_id: string;
-      visibility: RepoEntry["visibility"];
-      name_gen: number;
-      transfer_id: string | null;
-      step: string | null;
-    }>();
-  if (!row) return undefined;
-  return {
-    ownerId: row.owner_id,
-    visibility: row.visibility,
-    nameGen: row.name_gen,
-    transferring: row.step !== null && row.step !== "done" && row.step !== "failed",
-    lastTransfer: row.transfer_id,
-  };
+    .first<OwnershipRow>();
+  return row ? ownershipOf(row) : undefined;
+}
+
+/** `ownershipState` of each of `ids` that is a repository, by id, in one query. */
+export async function ownershipStates(
+  env: Env,
+  ids: readonly string[],
+  metrics?: Metrics,
+): Promise<Map<string, ReturnType<typeof ownershipOf>>> {
+  if (ids.length === 0) return new Map();
+  metrics?.count("d1.query", { db: "directory", op: "ownership_states" });
+  const { results } = await env.DIRECTORY.withSession("first-primary")
+    .prepare(
+      `SELECT ${OWNERSHIP_COLUMNS}
+       FROM repos r LEFT JOIN repo_transfers t ON t.repo_id = r.id
+       WHERE r.id IN (SELECT value FROM json_each(?))`,
+    )
+    .bind(JSON.stringify(ids))
+    .all<OwnershipRow>();
+  return new Map(results.map((row) => [row.id, ownershipOf(row)]));
 }
 
 /**
