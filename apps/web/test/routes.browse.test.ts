@@ -855,7 +855,28 @@ describe("the ref switcher", () => {
       ? json({ code: "rate_limited" }, 429)
       : answer(r);
   it.each([
-    ["a tag past the first page of tags", "v9", refs(["main"], ["v1.0"], false, true), "Ref", null],
+    ["a tag past the first page of tags", "v9", refs(["main"], ["v1.0"], false, true), "Tag", null],
+    [
+      "a full tag name past the first page of tags",
+      "refs%2Ftags%2Fv9",
+      refs(["main"], ["v1.0"], false, true),
+      "Tag",
+      null,
+    ],
+    [
+      "a full tag name that may be a branch's past its first page",
+      "refs%2Ftags%2Fv1.0",
+      refs(["dev"], ["v1.0"], true),
+      "Ref",
+      null,
+    ],
+    [
+      "a full branch name past the first page of tags",
+      "refs%2Fheads%2Fdev",
+      refs(["dev"], [], false, true),
+      "Ref",
+      null,
+    ],
     [
       "a tag that may share a branch's name past its first page",
       "v1.0",

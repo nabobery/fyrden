@@ -19,8 +19,9 @@ type Kind = "Branch" | "Tag" | "Commit" | "Ref";
 
 /**
  * Where the API reads `current` (`apps/api/src/git/resolve-ref.ts`): a commit id, else the
- * first of the branch, the tag, and the full ref of that name that exists. A plain "Ref" when
- * the lists can't settle which: one of them is past its first page, or they couldn't be read.
+ * first of the branch, the tag, and the full ref of that name that exists. A tag, by the name
+ * as written, when only tags are left to try; a plain "Ref" when the lists can't settle whether
+ * it is a branch: one of them is past its first page, or they couldn't be read.
  */
 function placeOf(
   current: string,
@@ -42,9 +43,12 @@ function placeOf(
   ];
   if (current.startsWith(HEADS)) tried.push(["Branch", current.slice(HEADS.length)]);
   else if (current.startsWith(TAGS)) tried.push(["Tag", current.slice(TAGS.length)]);
-  for (const [kind, name] of tried) {
+  for (const [at, [kind, name]] of tried.entries()) {
     const found = kind === "Branch" ? isBranch(name) : isTag(name);
-    if (found === null) break;
+    if (found === null)
+      return tried.slice(at).every(([left]) => left === "Tag")
+        ? { kind: "Tag", name: current }
+        : { kind: "Ref", name: current };
     if (found) return { kind, name };
   }
   return { kind: "Ref", name: current };

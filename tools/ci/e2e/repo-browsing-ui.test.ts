@@ -443,6 +443,7 @@ describe("a file page", () => {
       "GET",
       `/repos/${OWNER}/${NAME}/actions/runs/${runId}/jobs`,
     );
+    expect(jobs[0]?.id).toBeDefined();
     const log = `actions/runs/${runId}/job/${jobs[0]?.id}/log`;
     for (const path of ["blob/main/lines.ts", "blame/main/lines.ts", log]) {
       await visit(page, `${R()}/${path}`);
