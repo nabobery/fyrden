@@ -194,7 +194,8 @@ describe("the web UI", () => {
     await see(page.locator("figure.mermaid img")).toBeVisible({ timeout: 20_000 });
     expect(await gapAboveFileList(".repo-toolbar")).toBe(14);
     await accessible("repository with README");
-    await page.getByRole("button", { name: "Copy" }).click();
+    await page.locator(".code-menu summary").click();
+    await page.getByRole("button", { name: "Copy clone URL" }).click();
     expect(
       await page.evaluate(() =>
         (
@@ -277,6 +278,7 @@ describe("the web UI", () => {
 
   it("downloads an archive, and shows the repository's settings", async () => {
     await visit(page, `${origin}/ada/demo`);
+    await page.locator(".code-menu summary").click();
     const [download] = await Promise.all([
       page.waitForEvent("download", { timeout: 60_000 }),
       page.getByRole("link", { name: "Download .zip" }).click(),
@@ -1297,6 +1299,7 @@ describe("the web UI", () => {
       await see(files.getByRole("img")).toHaveCount(3);
       await see(page.getByRole("link", { name: "Add a file" })).toBeInViewport();
       await see(page.getByRole("link", { name: "Go to file" })).toBeVisible();
+      await page.locator(".code-menu summary").click();
       await see(page.getByRole("link", { name: "Download .tar.gz" })).toBeVisible();
       const widest = await page.locator("html").evaluate((html) => html.scrollWidth);
       expect(widest, `repository home at ${width}px`).toBeLessThanOrEqual(width);

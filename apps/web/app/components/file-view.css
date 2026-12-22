@@ -57,13 +57,6 @@
     user-select: none;
     scroll-margin-top: 16px;
   }
-  .file-line > a:hover {
-    text-decoration: underline;
-  }
-  /* A fragment focuses its line, whose ring the rows around it would otherwise paint over. */
-  .file-line > a:focus-visible {
-    outline-offset: -2px;
-  }
   .file-line > span {
     padding-inline: 1ch;
     white-space: pre;
@@ -74,6 +67,13 @@
   }
   mark.file-line > a {
     color: var(--accent);
+  }
+  .file-line > a:hover {
+    text-decoration: underline;
+  }
+  /* A fragment focuses its line, whose ring the rows around it would otherwise paint over. */
+  .file-line > a:focus-visible {
+    outline-offset: -2px;
   }
   .file-paging,
   .file-goto {

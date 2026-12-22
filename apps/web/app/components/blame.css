@@ -1,4 +1,17 @@
 @layer components {
+  /* A group's row in the renderer's drawing: light DOM in its annotation slot, so these apply. */
+  .blame-note {
+    padding: 0.25rem 1ch;
+    border-top: 1px solid var(--border);
+    background: var(--panel);
+    color: var(--fg);
+    font-family: var(--font-sans);
+    font-size: 13px;
+    line-height: 20px;
+  }
+  .blame-note a {
+    color: var(--accent);
+  }
   .blame-scroll {
     overflow-x: auto;
   }
@@ -38,12 +51,6 @@
     text-decoration: none;
     scroll-margin-top: 16px;
   }
-  table.blame .blame-num > a:hover {
-    text-decoration: underline;
-  }
-  table.blame .blame-num > a:focus-visible {
-    outline-offset: -2px;
-  }
   table.blame .blame-text {
     padding-inline: 1ch;
   }
@@ -57,17 +64,10 @@
   table.blame .selected .blame-num > a {
     color: var(--accent);
   }
-  /* A group's row in the renderer's drawing: light DOM in its annotation slot, so these apply. */
-  .blame-note {
-    padding: 0.25rem 1ch;
-    border-top: 1px solid var(--border);
-    background: var(--panel);
-    color: var(--fg);
-    font-family: var(--font-sans);
-    font-size: 13px;
-    line-height: 20px;
+  table.blame .blame-num > a:hover {
+    text-decoration: underline;
   }
-  .blame-note a {
-    color: var(--accent);
+  table.blame .blame-num > a:focus-visible {
+    outline-offset: -2px;
   }
 }
