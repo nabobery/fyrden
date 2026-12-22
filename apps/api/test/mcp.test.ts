@@ -1,6 +1,6 @@
 import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
-import { mcpInput, mcpTools, registry } from "@fyrden/api-contract";
+import { mcpInput, mcpTools, type OperationDef, registry } from "@fyrden/api-contract";
 import {
   createMcpHandler,
   McpServer,
@@ -9,11 +9,30 @@ import {
 import { beforeAll, describe, expect, it } from "vitest";
 import { createApp } from "../src/app.js";
 import { mcpOriginAllowed, withConvertedJsonSchema } from "../src/mcp/mount.js";
+import { agentFor } from "./helpers/agents.js";
 import { api, json, user } from "./helpers/api.js";
 import { createRepo } from "./helpers/git-http.js";
 import { callTool } from "./helpers/mcp.js";
-import { principalWithToken } from "./helpers/principals.js";
+import { principalWithToken, scopedToken } from "./helpers/principals.js";
 import { logs } from "./setup/log-capture.js";
+
+const MCP = "https://fyrden.test/mcp";
+
+/**
+ * Byte budgets of a `tools/list` JSON-RPC answer (UTF-8), by credential:
+ * the measured sizes in docs/operations/limits.md with some headroom.
+ * Raising one needs the measurement there updated.
+ */
+const TOOLS_LIST_BUDGET_BYTES = {
+  admin: 900_000,
+  user: 880_000,
+  agent: 820_000,
+  userReadOnly: 360_000,
+  delegatedRead: 300_000,
+  userCode: 72_000,
+  userPulls: 180_000,
+};
+type Credential = keyof typeof TOOLS_LIST_BUDGET_BYTES;
 
 let token = "";
 let principalId = "";
@@ -82,11 +101,18 @@ describe("MCP endpoint", () => {
     expect(res.status).toBe(401);
   });
 
-  it("lists one tool per MCP-exposed operation, with the registry's schemas", async () => {
-    const res = await rpc("tools/list");
+  it("lists a user one tool per MCP-exposed operation a user may call, with the registry's schemas", async () => {
+    const res = await rpc(
+      "tools/list",
+      {},
+      `Bearer ${(await principalWithToken("user", "pat", { admin: true })).token}`,
+    );
     expect(res.status).toBe(200);
     const { tools } = await result<{ tools: Record<string, unknown>[] }>(res);
-    const expected = mcpTools(registry);
+    const userOps = new Set<string>(
+      registry.filter((op) => op.principals.includes("user")).map((op) => op.id),
+    );
+    const expected = mcpTools(registry).filter((t) => userOps.has(t.operationId));
     expect(tools.map((t) => t.name)).toEqual(expected.map((t) => t.name));
     for (const want of expected) {
       const tool = tools.find((t) => t.name === want.name);
@@ -108,17 +134,20 @@ describe("MCP endpoint", () => {
     );
     const annotations = Object.fromEntries(tools.map((t) => [t.name, t.annotations]));
     expect(annotations).toMatchObject({
-      update_review_comment: { readOnlyHint: false, idempotentHint: false },
-      delete_review_comment: { readOnlyHint: false, idempotentHint: true },
-      unresolve_thread: { readOnlyHint: false, idempotentHint: true },
+      update_review_comment: { readOnlyHint: false, idempotentHint: false, destructiveHint: true },
+      delete_review_comment: { readOnlyHint: false, idempotentHint: true, destructiveHint: true },
+      unresolve_thread: { readOnlyHint: false, idempotentHint: true, destructiveHint: true },
     });
   });
 
-  it("offers what an agent's workflow needs, and mints no credential but a short-lived git token", async () => {
+  it("offers what an agent's owner needs, and mints no credential but a short-lived git token", async () => {
+    const owner = await principalWithToken("user");
     const names = new Set(
-      (await result<{ tools: { name: string }[] }>(await rpc("tools/list"))).tools.map(
-        (t) => t.name,
-      ),
+      (
+        await result<{ tools: { name: string }[] }>(
+          await rpc("tools/list", {}, `Bearer ${owner.token}`),
+        )
+      ).tools.map((t) => t.name),
     );
     for (const need of [
       "whoami",
@@ -268,6 +297,227 @@ describe("MCP endpoint", () => {
     }>(res);
     expect(call.isError ?? false).toBe(false);
     expect(call.structuredContent).toMatchObject({ id: principalId, type: "agent" });
+  });
+});
+
+/** A `tools/list` answer's tool names and its JSON-RPC message's size in UTF-8 bytes. */
+async function listed(token: string, query = "") {
+  const res = await rpc("tools/list", {}, `Bearer ${token}`, (url, init) =>
+    worker(`${url}${query}`, init),
+  );
+  expect(res.status).toBe(200);
+  const text = await res.text();
+  const message = text.startsWith("{")
+    ? text
+    : (text
+        .split("\n")
+        .find((l) => l.startsWith("data: "))
+        ?.slice(6) ?? "");
+  const { result: answer } = JSON.parse(message) as { result: { tools: { name: string }[] } };
+  return {
+    names: answer.tools.map((t) => t.name),
+    bytes: new TextEncoder().encode(message).length,
+  };
+}
+
+const toolOf = (id: string) => {
+  const op = (registry as readonly OperationDef[]).find((o) => o.id === id);
+  if (!op?.mcp) throw new Error(`${id} has no tool`);
+  return op.mcp.tool;
+};
+
+async function call(token: string, name: string, args: Record<string, unknown>, query = "") {
+  const res = await rpc("tools/call", { name, arguments: args }, `Bearer ${token}`, (url, init) =>
+    worker(`${url}${query}`, init),
+  );
+  return result<{ isError?: boolean; content: { text: string }[] }>(res);
+}
+
+describe("tools/list narrowing", () => {
+  it("lists only what each credential may call: its principal type, scopes and delegation", async () => {
+    const owner = await user();
+    const ownerList = new Set((await listed(owner.token)).names);
+    expect(ownerList.has(toolOf("agents.create"))).toBe(true);
+    expect(ownerList.has(toolOf("admin.users.create"))).toBe(false);
+    // No operation a session alone may call is a tool, so a token lists none.
+    expect(registry.some((op) => op.mcp && op.permission.startsWith("emails:"))).toBe(false);
+
+    const admin = new Set(
+      (await listed((await principalWithToken("user", "pat", { admin: true })).token)).names,
+    );
+    expect(admin.has(toolOf("admin.users.create"))).toBe(true);
+    expect(admin.has(toolOf("admin.costs.get"))).toBe(true);
+
+    const agent = new Set((await listed(token)).names);
+    expect(agent.has("whoami")).toBe(true);
+    expect(agent.has(toolOf("agents.create"))).toBe(false);
+    expect(agent.has(toolOf("grants.list"))).toBe(true);
+
+    const readOnly = await scopedToken(owner.principalId, ["metadata:read", "contents:read"]);
+    const reads = new Set((await listed(readOnly)).names);
+    expect(reads.has(toolOf("repos.contents.get"))).toBe(true);
+    expect(reads.has(toolOf("repos.contents.put"))).toBe(false);
+    expect(reads.has(toolOf("issues.create"))).toBe(false);
+
+    const delegated = await agentFor(owner, ["metadata:read", "contents:read"], undefined, MCP);
+    const granted = new Set((await listed(delegated.delegated)).names);
+    expect(granted.has(toolOf("repos.contents.get"))).toBe(true);
+    expect(granted.has(toolOf("issues.create"))).toBe(false);
+    for (const op of registry.filter((o) => o.refusesDelegated && o.mcp))
+      expect([op.id, granted.has(toolOf(op.id))]).toEqual([op.id, false]);
+  });
+
+  it("still dispatches a tool left out of the list, for the executor to answer by its tool name", async () => {
+    const agentList = new Set((await listed(token)).names);
+    const createAgent = toolOf("agents.create");
+    expect(agentList.has(createAgent)).toBe(false);
+    const refused = await call(token, createAgent, { handle: "never" });
+    expect(refused.isError).toBe(true);
+    expect(JSON.parse(refused.content[0]?.text ?? "{}")).toMatchObject({
+      status: 403,
+      code: "principal_type_not_allowed",
+      detail: `agent principals cannot call ${createAgent}.`,
+    });
+
+    const owner = await user();
+    const readOnly = await scopedToken(owner.principalId, ["metadata:read"]);
+    const createIssue = toolOf("issues.create");
+    expect((await listed(readOnly)).names).not.toContain(createIssue);
+    const missing = await call(readOnly, createIssue, { owner: "o", repo: "r", title: "t" });
+    expect(JSON.parse(missing.content[0]?.text ?? "{}")).toMatchObject({
+      status: 403,
+      code: "missing_permission",
+      detail: `${createIssue} needs the issues:write permission.`,
+    });
+
+    const delegated = await agentFor(owner, ["grants:read"], undefined, MCP);
+    const listGrants = toolOf("grants.list");
+    expect((await listed(delegated.delegated)).names).not.toContain(listGrants);
+    const handler = await call(delegated.delegated, listGrants, {});
+    expect(JSON.parse(handler.content[0]?.text ?? "{}")).toMatchObject({
+      status: 403,
+      code: "delegated_token",
+    });
+  });
+
+  it("lists only the toolsets asked for, refuses an unknown one, and leaves calls alone", async () => {
+    const owner = await user();
+    const pulls = await listed(owner.token, "?toolset=pulls");
+    const userOps = new Set<string>(
+      registry.filter((op) => op.principals.includes("user")).map((op) => op.id),
+    );
+    const expected = mcpTools(registry)
+      .filter((t) => t.toolset === "pulls" && userOps.has(t.operationId))
+      .map((t) => t.name);
+    expect(expected).toContain(toolOf("reactions.review_comment.create"));
+    expect(pulls.names).toEqual(expected);
+    const both = await listed(owner.token, "?toolset=pulls,code");
+    const again = await listed(owner.token, "?toolset=pulls&toolset=code");
+    expect(both.names).toEqual(again.names);
+    expect(both.names).toEqual(expect.arrayContaining([...expected, toolOf("repos.contents.get")]));
+    expect(both.names).not.toContain(toolOf("issues.create"));
+    for (const query of ["?toolset=everything", "?toolset=", "?toolset=pulls,"]) {
+      const res = await rpc("tools/list", {}, `Bearer ${owner.token}`, (url, init) =>
+        worker(`${url}${query}`, init),
+      );
+      expect([query, res.status]).toEqual([query, 400]);
+      expect(await res.json()).toMatchObject({ code: "invalid_toolset" });
+    }
+    const whoamiCall = await call(owner.token, "whoami", {}, "?toolset=pulls");
+    expect(whoamiCall.isError ?? false).toBe(false);
+  });
+
+  it("measures tools/list by credential within its byte budgets", async () => {
+    const owner = await user();
+    const admin = (await principalWithToken("user", "pat", { admin: true })).token;
+    const readOnly = await scopedToken(owner.principalId, [
+      "metadata:read",
+      "contents:read",
+      "pull_requests:read",
+      "issues:read",
+    ]);
+    const delegated = (await agentFor(owner, ["metadata:read", "contents:read"], undefined, MCP))
+      .delegated;
+    const measured = {
+      admin: await listed(admin),
+      user: await listed(owner.token),
+      agent: await listed(token),
+      userReadOnly: await listed(readOnly),
+      delegatedRead: await listed(delegated),
+      userCode: await listed(owner.token, "?toolset=code"),
+      userPulls: await listed(owner.token, "?toolset=pulls"),
+    };
+    for (const [credential, { bytes }] of Object.entries(measured))
+      expect([credential, bytes <= TOOLS_LIST_BUDGET_BYTES[credential as Credential]]).toEqual([
+        credential,
+        true,
+      ]);
+    // Each narrowing lists fewer tools than everything an instance administrator may call.
+    for (const credential of [
+      "user",
+      "agent",
+      "userReadOnly",
+      "delegatedRead",
+      "userCode",
+    ] as const)
+      expect(measured[credential].names.length).toBeLessThan(measured.admin.names.length);
+    expect(measured.delegatedRead.names.length).toBeLessThan(measured.userReadOnly.names.length);
+  });
+});
+
+describe("public reads", () => {
+  it("stay off: an operation marked publicRead still refuses an anonymous caller, over REST and MCP", async () => {
+    const reads = registry.filter((op) => op.publicRead);
+    expect(reads.length).toBeGreaterThan(0);
+    for (const op of reads) {
+      const path = op.path.replace(/\{[a-z_]+\+?\}/g, "x");
+      const res = await worker(`https://fyrden.test/api${path}`, { method: "GET", headers: {} });
+      expect([op.id, res.status]).toEqual([op.id, 401]);
+    }
+    const anonymous = await worker(MCP, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }),
+    });
+    expect(anonymous.status).toBe(401);
+  });
+});
+
+describe("MCP guide", () => {
+  const NOT_TOOLS = new Set([
+    "next_cursor",
+    "poll_after_ms",
+    "cursor_expired",
+    "idempotency_key",
+    "retry_after",
+  ]);
+
+  it("names only registered tools in its instructions and prompts", async () => {
+    const tools = new Set(mcpTools(registry).map((t) => t.name));
+    const discovered = await result<{ instructions?: string }>(await rpc("server/discover"));
+    const prompts = await result<{ prompts: { name: string }[] }>(await rpc("prompts/list"));
+    expect(prompts.prompts.map((p) => p.name)).toEqual([
+      "review_pull_request",
+      "triage_issue",
+      "catch_up_on_activity",
+    ]);
+    const texts = [discovered.instructions ?? ""];
+    for (const { name } of prompts.prompts) {
+      const got = await result<{ messages: { content: { text: string } }[] }>(
+        await rpc("prompts/get", {
+          name,
+          arguments: { owner: "o", repo: "r", pull_number: "1", issue_number: "2" },
+        }),
+      );
+      texts.push(...got.messages.map((m) => m.content.text));
+    }
+    expect(texts[0]).toContain("toolset=");
+    const named = new Set(texts.join("\n").match(/\b[a-z]+(?:_[a-z]+)+\b/g) ?? []);
+    for (const word of named)
+      if (!NOT_TOOLS.has(word)) expect([word, tools.has(word)]).toEqual([word, true]);
   });
 });
 

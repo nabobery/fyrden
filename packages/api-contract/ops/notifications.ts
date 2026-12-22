@@ -105,6 +105,7 @@ export const listNotifications = defineOperation({
   principals: ["user", "agent"],
   rateLimit: "read",
   idempotency: "none",
+  refusesDelegated: true,
   mcp: {
     tool: "list_notifications",
     title: "List notifications",
@@ -126,7 +127,12 @@ export const listRepoNotifications = defineOperation({
   principals: ["user", "agent"],
   rateLimit: "read",
   idempotency: "none",
-  mcp: false,
+  mcp: {
+    tool: "list_repository_notifications",
+    title: "List repository notifications",
+    description: "List your notifications for one repository.",
+    readOnly: true,
+  },
 });
 
 export const getNotificationThread = defineOperation({
@@ -142,7 +148,12 @@ export const getNotificationThread = defineOperation({
   principals: ["user", "agent"],
   rateLimit: "read",
   idempotency: "none",
-  mcp: false,
+  mcp: {
+    tool: "get_notification",
+    title: "Get a notification",
+    description: "Get one notification thread of yours by its id.",
+    readOnly: true,
+  },
 });
 
 export const markNotificationThreadRead = defineOperation({
@@ -212,6 +223,7 @@ export const markNotificationsRead = defineOperation({
   principals: ["user", "agent"],
   rateLimit: "write",
   idempotency: "key",
+  refusesDelegated: true,
   mcp: false,
 });
 
@@ -260,7 +272,12 @@ export const getNotificationThreadSubscription = defineOperation({
   principals: ["user", "agent"],
   rateLimit: "read",
   idempotency: "none",
-  mcp: false,
+  mcp: {
+    tool: "get_notification_subscription",
+    title: "Get a notification thread subscription",
+    description: "Get whether a notification thread of yours is ignored.",
+    readOnly: true,
+  },
 });
 
 export const setNotificationThreadSubscription = defineOperation({
@@ -315,5 +332,6 @@ export const issueLiveTicket = defineOperation({
   rateLimit: "write",
   idempotency: "key",
   secretResponse: true,
+  refusesDelegated: true,
   mcp: false,
 });

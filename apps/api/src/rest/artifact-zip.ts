@@ -10,7 +10,13 @@ import type { ArtifactDownloadAnswer } from "../do/run/artifacts.js";
 import { repoFor } from "../git/chunked/operations.js";
 import { problem, problemResponse } from "../http/problem.js";
 import { type AuthVariables, requireAuth } from "../middleware/auth.js";
-import { hasPermission, OperationError, rateLimiter, rateLimitKey } from "../ops/execute.js";
+import {
+  hasPermission,
+  OperationError,
+  RATE_LIMIT_RETRY_AFTER_S,
+  rateLimiter,
+  rateLimitKey,
+} from "../ops/execute.js";
 import {
   artifactNotFound,
   artifactRunStub,
@@ -95,7 +101,7 @@ export function mountArtifactZip(app: Hono<{ Bindings: Env; Variables: AuthVaria
       const ctx = opContext(c);
       if (!(await rateLimiter(c.env, op.rateLimit).limit({ key: rateLimitKey(ctx.auth) })).success)
         return problem(c, 429, "rate_limited", "Too many requests for this token.", {
-          "Retry-After": "60",
+          "Retry-After": String(RATE_LIMIT_RETRY_AFTER_S),
         });
       if (!op.principals.includes(ctx.auth.principalType))
         return problem(

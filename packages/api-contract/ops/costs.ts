@@ -88,7 +88,12 @@ export const getCostReport = defineOperation({
   principals: ["user"],
   rateLimit: "read",
   idempotency: "none",
-  mcp: false,
+  mcp: {
+    tool: "get_cost_report",
+    title: "Get the deployment's cost report",
+    description: "Get the deployment's cost report. Instance administrators only.",
+    readOnly: true,
+  },
 });
 
 export const getOrgCosts = defineOperation({

@@ -7,7 +7,12 @@ import { contentDispositionFor } from "../http/content-disposition.js";
 import { problem } from "../http/problem.js";
 import { downloadPlan } from "../http/range.js";
 import { type AuthVariables, requireAuth } from "../middleware/auth.js";
-import { hasPermission, OperationError, rateLimitKey } from "../ops/execute.js";
+import {
+  hasPermission,
+  OperationError,
+  RATE_LIMIT_RETRY_AFTER_S,
+  rateLimitKey,
+} from "../ops/execute.js";
 import { authorize } from "../repos/directory.js";
 import { API_PREFIX, opContext } from "./mount.js";
 import { readAccess } from "./raw.js";
@@ -42,7 +47,7 @@ async function uploadAssetPart(c: AppContext): Promise<Response> {
   const { owner, repo } = c.req.param() as { owner: string; repo: string };
   if (!(await c.env.RATE_LIMIT_WRITE.limit({ key: rateLimitKey(ctx.auth) })).success)
     return problem(c, 429, "rate_limited", "Too many requests for this token.", {
-      "Retry-After": "60",
+      "Retry-After": String(RATE_LIMIT_RETRY_AFTER_S),
     });
   if (ctx.auth.principalType !== "user" && ctx.auth.principalType !== "agent")
     return problem(

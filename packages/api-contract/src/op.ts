@@ -96,6 +96,16 @@ export interface OperationDef<
   freshAuth?: boolean;
   /** Its REST answers, refusals too, are kept by no cache (`Cache-Control: private, no-store`). */
   noStore?: boolean;
+  /**
+   * A read of one repository that a public repository's visibility could
+   * let an anonymous caller make. Metadata only: no surface serves an
+   * anonymous request, whatever this says.
+   */
+  publicRead?: true;
+  /** A write whose `dry_run` input previews what it would do and changes nothing. */
+  dryRun?: true;
+  /** Its handler refuses every token delegated under a grant, whatever the grant holds. */
+  refusesDelegated?: true;
   mcp:
     | false
     | {
@@ -108,7 +118,93 @@ export interface OperationDef<
          * more; by default when it reads, sets (PUT) or removes (DELETE).
          */
         idempotent?: boolean;
+        /**
+         * Whether it may change or remove what is there, rather than only add;
+         * by default when it sets (PUT), updates (PATCH) or removes (DELETE).
+         */
+        destructive?: boolean;
+        /** Its toolset when its id's area does not decide it (`TOOLSET_AREAS`). */
+        toolset?: Toolset;
       };
+}
+
+/** The groups of MCP tools a client may ask `tools/list` for (`/mcp?toolset=`). */
+export const TOOLSETS = [
+  "account",
+  "activity",
+  "admin",
+  "ci",
+  "code",
+  "issues",
+  "orgs",
+  "pulls",
+  "releases",
+  "repos",
+] as const;
+export type Toolset = (typeof TOOLSETS)[number];
+
+/**
+ * Each operation's toolset by the longest of these prefixes its id starts
+ * with. An MCP operation that matches none must name its own.
+ */
+export const TOOLSET_AREAS: Readonly<Record<string, Toolset>> = {
+  "meta.": "account",
+  "users.": "account",
+  "agents.": "account",
+  "grants.": "account",
+  "quotas.user": "account",
+  "feed.": "activity",
+  "notifications.": "activity",
+  "watching.": "activity",
+  "admin.": "admin",
+  "actions.": "ci",
+  "checks.": "ci",
+  "statuses.": "ci",
+  "repos.actions.": "ci",
+  "repos.environments.": "ci",
+  "orgs.actions.": "ci",
+  "orgs.runners.": "ci",
+  "repos.archives.": "code",
+  "repos.blame.": "code",
+  "repos.branches.": "code",
+  "repos.codeowners.": "code",
+  "repos.commits.": "code",
+  "repos.compare.": "code",
+  "repos.contents.": "code",
+  "repos.file_commits.": "code",
+  "repos.paths.": "code",
+  "repos.readme.": "code",
+  "repos.tags.": "code",
+  "repos.trees.": "code",
+  "uploads.": "code",
+  "issues.": "issues",
+  "labels.": "issues",
+  "milestones.": "issues",
+  "reactions.": "issues",
+  "search.issues": "issues",
+  "orgs.": "orgs",
+  "quotas.org": "orgs",
+  "costs.org": "orgs",
+  "pulls.": "pulls",
+  "reactions.review_comment.": "pulls",
+  "releases.": "releases",
+  "repos.": "repos",
+  "imports.": "repos",
+  "stars.": "repos",
+  "search.repositories": "repos",
+};
+
+const areaToolset = (id: string): Toolset | undefined => {
+  let best: string | undefined;
+  for (const prefix of Object.keys(TOOLSET_AREAS))
+    if (id.startsWith(prefix) && (best === undefined || prefix.length > best.length)) best = prefix;
+  return best === undefined ? undefined : TOOLSET_AREAS[best];
+};
+
+/** An MCP operation's toolset: its own, or its id's area's. */
+export function toolsetOf(def: Pick<OperationDef, "id" | "mcp">): Toolset | undefined {
+  if (def.mcp === false) return undefined;
+  return def.mcp.toolset ?? areaToolset(def.id);
 }
 
 /** The statuses an operation may answer with no body. */
@@ -215,9 +311,34 @@ function validate(def: OperationDef): void {
   if (def.secretResponse && answersNothing(def))
     fail("an operation answering nothing has no secret response");
   if (def.etag && def.method !== "GET") fail("only a GET operation answers with an ETag");
-  if (def.mcp && !TOOL.test(def.mcp.tool)) fail(`MCP tool name ${def.mcp.tool} is invalid`);
-  if (def.mcp && def.mcp.readOnly !== (def.method === "GET"))
-    fail("MCP readOnly must match the HTTP method");
+  if (def.mcp) {
+    const { tool, readOnly, destructive, toolset } = def.mcp;
+    if (!TOOL.test(tool)) fail(`MCP tool name ${tool} is invalid`);
+    if (readOnly !== (def.method === "GET")) fail("MCP readOnly must match the HTTP method");
+    if (readOnly && destructive !== undefined)
+      fail("a read-only MCP tool declares no destructive hint");
+    if (toolset !== undefined && !TOOLSETS.includes(toolset)) fail(`unknown toolset ${toolset}`);
+    if (toolset !== undefined && toolset === areaToolset(def.id))
+      fail("a toolset its id's area already gives is not named again");
+    if (toolsetOf(def) === undefined) fail("an MCP tool needs a toolset");
+  }
+  if (def.publicRead) {
+    if (def.method !== "GET") fail("a public read is a GET");
+    if (!`${def.path}/`.startsWith("/repos/{owner}/{repo}/"))
+      fail("a public read reads one repository, whose visibility decides it");
+    if (!isPermission(def.permission) || permissionDef(def.permission).resource !== "repo")
+      fail("a public read needs a repository permission");
+    if (def.secretResponse || def.freshAuth)
+      fail("a public read answers no secret, nor fresh auth");
+  }
+  const dryRunInput = def.input.shape.dry_run as z.ZodType | undefined;
+  if (def.dryRun) {
+    if (def.method === "GET") fail("a dry run previews a write");
+    if (!dryRunInput?.safeParse(true).success || dryRunInput.safeParse("true").success)
+      fail("a dry run needs a boolean dry_run input");
+  } else if (dryRunInput !== undefined) fail("an operation taking dry_run declares dryRun");
+  if (def.refusesDelegated && !def.principals.includes("agent"))
+    fail("only an operation an agent may call refuses delegated tokens");
   const shape = def.input.shape;
   for (const param of pathParams(def.path))
     if (!(param in shape)) fail(`path parameter {${param}} missing from input`);

@@ -4,6 +4,8 @@ import { generateToken, secureRandomBytes } from "@fyrden/domain";
 import { uniqueId } from "@fyrden/testing";
 import { describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/app.js";
+import { RATE_LIMIT_RETRY_AFTER_S } from "../src/ops/execute.js";
+import wranglerConfig from "../wrangler.jsonc?raw";
 import { principalWithToken } from "./helpers/principals.js";
 import { logs } from "./setup/log-capture.js";
 
@@ -124,7 +126,11 @@ describe("rate limits", () => {
       limited,
     );
     expect(rest.res.status).toBe(429);
-    expect(rest.res.headers.get("Retry-After")).toBe("60");
+    expect(rest.res.headers.get("Retry-After")).toBe(String(RATE_LIMIT_RETRY_AFTER_S));
+    expect(await rest.res.json()).toMatchObject({
+      code: "rate_limited",
+      retry_after: RATE_LIMIT_RETRY_AFTER_S,
+    });
 
     const mcp = await call(
       "/mcp",
@@ -133,8 +139,30 @@ describe("rate limits", () => {
     );
     const text = await mcp.res.text();
     expect(text).toContain('"isError":true');
-    expect(text).toContain("rate_limited");
     expect(text).not.toContain("structuredContent");
+    const data = text.startsWith("{")
+      ? text
+      : (text
+          .split("\n")
+          .find((l) => l.startsWith("data: "))
+          ?.slice(6) ?? "");
+    const answer = JSON.parse(data) as { result: { content: { text: string }[] } };
+    expect(JSON.parse(answer.result.content[0]?.text ?? "{}")).toMatchObject({
+      code: "rate_limited",
+      retry_after: RATE_LIMIT_RETRY_AFTER_S,
+    });
+  });
+
+  it("tells a refused token to wait the operation rate limits' period, as wrangler.jsonc sets it", () => {
+    for (const name of [
+      "RATE_LIMIT_READ",
+      "RATE_LIMIT_WRITE",
+      "RATE_LIMIT_EXPENSIVE",
+      "RATE_LIMIT_LIVE",
+    ]) {
+      const period = new RegExp(`"name": "${name}"[^}]*"period": (\\d+)`).exec(wranglerConfig)?.[1];
+      expect([name, Number(period)]).toEqual([name, RATE_LIMIT_RETRY_AFTER_S]);
+    }
   });
 
   it("limits expensive operations from their own bucket, apart from writes", async () => {

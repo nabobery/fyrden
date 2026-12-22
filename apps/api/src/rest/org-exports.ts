@@ -5,7 +5,12 @@ import { contentDispositionFor } from "../http/content-disposition.js";
 import { problem } from "../http/problem.js";
 import { downloadPlan } from "../http/range.js";
 import { type AuthVariables, requireAuth } from "../middleware/auth.js";
-import { hasPermission, OperationError, rateLimitKey } from "../ops/execute.js";
+import {
+  hasPermission,
+  OperationError,
+  RATE_LIMIT_RETRY_AFTER_S,
+  rateLimitKey,
+} from "../ops/execute.js";
 import { API_PREFIX, opContext } from "./mount.js";
 
 type AppContext = Context<{ Bindings: Env; Variables: AuthVariables }>;
@@ -58,7 +63,7 @@ async function downloadArchiveFile(c: AppContext): Promise<Response> {
   const ctx = opContext(c);
   if (!(await c.env.RATE_LIMIT_READ.limit({ key: rateLimitKey(ctx.auth) })).success)
     return problem(c, 429, "rate_limited", "Too many requests for this token.", {
-      "Retry-After": "60",
+      "Retry-After": String(RATE_LIMIT_RETRY_AFTER_S),
     });
   if (ctx.auth.principalType !== "user")
     return problem(

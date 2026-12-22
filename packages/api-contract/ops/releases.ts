@@ -126,6 +126,7 @@ export const listReleases = defineOperation({
   principals: ["user", "agent"],
   rateLimit: "read",
   idempotency: "none",
+  publicRead: true,
   mcp: {
     tool: "list_releases",
     title: "List releases",
@@ -148,6 +149,7 @@ export const getLatestRelease = defineOperation({
   principals: ["user", "agent"],
   rateLimit: "read",
   idempotency: "none",
+  publicRead: true,
   mcp: {
     tool: "get_latest_release",
     title: "Get the latest release",
@@ -168,6 +170,7 @@ export const getReleaseByTag = defineOperation({
   principals: ["user", "agent"],
   rateLimit: "read",
   idempotency: "none",
+  publicRead: true,
   mcp: {
     tool: "get_release_by_tag",
     title: "Get a release by its tag",
@@ -188,6 +191,7 @@ export const getRelease = defineOperation({
   principals: ["user", "agent"],
   rateLimit: "read",
   idempotency: "none",
+  publicRead: true,
   mcp: {
     tool: "get_release",
     title: "Get a release",

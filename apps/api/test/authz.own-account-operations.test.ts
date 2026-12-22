@@ -900,6 +900,19 @@ describe("operations on the caller's own account", () => {
     expect(Object.keys(AGENT_CASES).sort()).toEqual(agentOps.map((o) => o.id).sort());
   });
 
+  it("declare refusesDelegated exactly where a delegated token is refused whatever its grant holds", () => {
+    const refused = Object.entries(AGENT_CASES)
+      .filter(([, c]) => c.granted.status === 403)
+      .map(([id]) => id)
+      .sort();
+    expect(
+      registry
+        .filter((o) => o.refusesDelegated)
+        .map((o) => o.id)
+        .sort(),
+    ).toEqual(refused);
+  });
+
   it.each(Object.entries(CASES))("%s reaches nothing of another user's", async (_, check) => {
     await check();
   });

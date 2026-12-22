@@ -96,6 +96,7 @@ export const getContents = defineOperation({
   principals: ["user", "agent"],
   rateLimit: "read",
   idempotency: "none",
+  publicRead: true,
   mcp: {
     tool: "get_file_contents",
     title: "Get a file or directory",
@@ -116,6 +117,7 @@ export const getRootContents = defineOperation({
   principals: ["user", "agent"],
   rateLimit: "read",
   idempotency: "none",
+  publicRead: true,
   mcp: {
     tool: "get_root_contents",
     title: "List the root directory",
@@ -137,6 +139,7 @@ export const getReadme = defineOperation({
   principals: ["user", "agent"],
   rateLimit: "read",
   idempotency: "none",
+  publicRead: true,
   mcp: {
     tool: "get_readme",
     title: "Get the README",
@@ -221,6 +224,7 @@ export const getTree = defineOperation({
   principals: ["user", "agent"],
   rateLimit: "read",
   idempotency: "none",
+  publicRead: true,
   mcp: {
     tool: "list_files",
     title: "List a repository's files",

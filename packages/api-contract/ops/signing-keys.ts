@@ -36,6 +36,7 @@ export const listSshSigningKeys = defineOperation({
   principals: ["user", "agent"],
   rateLimit: "read",
   idempotency: "none",
+  refusesDelegated: true,
   mcp: {
     tool: "list_ssh_signing_keys",
     title: "List your SSH signing keys",
@@ -65,6 +66,7 @@ export const createSshSigningKey = defineOperation({
   rateLimit: "write",
   idempotency: "key",
   successStatus: 201,
+  refusesDelegated: true,
   mcp: {
     tool: "create_ssh_signing_key",
     title: "Add an SSH signing key",
@@ -85,6 +87,7 @@ export const getSshSigningKey = defineOperation({
   principals: ["user", "agent"],
   rateLimit: "read",
   idempotency: "none",
+  refusesDelegated: true,
   mcp: {
     tool: "get_ssh_signing_key",
     title: "Get an SSH signing key",
@@ -107,6 +110,7 @@ export const deleteSshSigningKey = defineOperation({
   rateLimit: "write",
   idempotency: "key",
   duringMaintenance: true,
+  refusesDelegated: true,
   mcp: {
     tool: "delete_ssh_signing_key",
     title: "Delete an SSH signing key",

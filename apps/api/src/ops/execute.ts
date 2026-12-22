@@ -162,14 +162,24 @@ function fail(
 export function sessionRefusal(
   op: OperationDef,
   auth: Pick<TokenRecord, "type">,
+  name: string = op.id,
 ): { code: string; detail: string } | undefined {
   if (!isPermission(op.permission) || permissionDef(op.permission).sessionOnly !== true) return;
   if (auth.type === "ses") return;
   return {
     code: "session_required",
-    detail: `${op.id} is done from Fyrden's web pages, signed in, with no token.`,
+    detail: `${name} is done from Fyrden's web pages, signed in, with no token.`,
   };
 }
+
+/**
+ * Seconds a token waits after the operation rate limits refuse it: their
+ * period, as `wrangler.jsonc` sets it for `RATE_LIMIT_READ`, `_WRITE` and
+ * `_EXPENSIVE`. The binding answers only whether a request may go on
+ * (https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/),
+ * so no remaining count is known.
+ */
+export const RATE_LIMIT_RETRY_AFTER_S = 60;
 
 /** Whose budget a request spends: a token's own, or the token it was minted from (minting more resets nothing). */
 export function rateLimitKey(auth: Pick<TokenRecord, "id" | "sourceId">): string {
@@ -196,7 +206,10 @@ export function rateLimiter(
  * whole check. The handler checks repository and account permissions again,
  * completely, once it has resolved the repository or account.
  */
-export function hasPermission(permission: OperationDef["permission"], auth: TokenRecord): boolean {
+export function hasPermission(
+  permission: OperationDef["permission"],
+  auth: Pick<TokenRecord, "principalType" | "isInstanceAdmin" | "scopes">,
+): boolean {
   return checkOperation(permission, {
     actorType: auth.principalType,
     isInstanceAdmin: auth.isInstanceAdmin,
@@ -267,10 +280,15 @@ export async function executeOperation(
   handler: OpHandler<OperationDef>,
   ctx: OpContext,
   rawInput: unknown,
-  /** A REST write's `Idempotency-Key`, checked once the request may run at all. */
-  options: { readonly idempotencyKey?: string } = {},
+  options: {
+    /** A REST write's `Idempotency-Key`, checked once the request may run at all. */
+    readonly idempotencyKey?: string;
+    /** What refusals call the operation: its MCP tool name over MCP; its id by default. */
+    readonly name?: string;
+  } = {},
 ): Promise<OpResult> {
-  const refused = sessionRefusal(op, ctx.auth);
+  const name = options.name ?? op.id;
+  const refused = sessionRefusal(op, ctx.auth, name);
   if (refused) return fail(ctx, 403, refused.code, refused.detail);
 
   // A write may write the read model (directly or through what it starts): none while its
@@ -287,7 +305,9 @@ export async function executeOperation(
   // Keyed by token (or its source) id, which re-verification cannot change, so
   // a flood is limited before it drives D1 primary lookups.
   if (!(await rateLimiter(ctx.env, op.rateLimit).limit({ key: rateLimitKey(ctx.auth) })).success) {
-    return fail(ctx, 429, "rate_limited", "Too many requests for this token.");
+    return fail(ctx, 429, "rate_limited", "Too many requests for this token.", {
+      retryAfter: RATE_LIMIT_RETRY_AFTER_S,
+    });
   }
 
   // A write (and a read that asks for it) must see revocation immediately, even if the request
@@ -308,12 +328,12 @@ export async function executeOperation(
       ctx,
       403,
       "principal_type_not_allowed",
-      `${auth.principalType} principals cannot call ${op.id}.`,
+      `${auth.principalType} principals cannot call ${name}.`,
     );
   }
 
   if (!hasPermission(op.permission, auth)) {
-    return fail(ctx, 403, "missing_permission", `${op.id} needs the ${op.permission} permission.`, {
+    return fail(ctx, 403, "missing_permission", `${name} needs the ${op.permission} permission.`, {
       missingPermission: op.permission,
     });
   }

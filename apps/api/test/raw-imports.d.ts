@@ -1,10 +1,15 @@
-// Vite `?raw` imports used by tests to load SQL fixtures.
+// Vite `?raw` imports used by tests to load SQL fixtures and Wrangler configuration.
 declare module "*.ts?raw" {
   const source: string;
   export default source;
 }
 
 declare module "*.sql?raw" {
+  const sql: string;
+  export default sql;
+}
+
+declare module "*.jsonc?raw" {
   const sql: string;
   export default sql;
 }

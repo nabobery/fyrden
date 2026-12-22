@@ -39,7 +39,12 @@ export const getRepoSubscription = defineOperation({
   principals: ["user", "agent"],
   rateLimit: "read",
   idempotency: "none",
-  mcp: false,
+  mcp: {
+    tool: "get_repository_watch",
+    title: "Get a repository subscription",
+    description: "Get whether you watch a repository, and how (all activity, or ignored).",
+    readOnly: true,
+  },
 });
 
 export const setRepoSubscription = defineOperation({
@@ -110,7 +115,13 @@ export const listSubscriptions = defineOperation({
   principals: ["user", "agent"],
   rateLimit: "read",
   idempotency: "none",
-  mcp: false,
+  refusesDelegated: true,
+  mcp: {
+    tool: "list_watched_repositories",
+    title: "List watched repositories",
+    description: "List the repositories you watch. Refused to a token delegated under a grant.",
+    readOnly: true,
+  },
 });
 
 const IssueNumber = z.coerce
@@ -150,7 +161,12 @@ export const getThreadSubscription = defineOperation({
   principals: ["user", "agent"],
   rateLimit: "read",
   idempotency: "none",
-  mcp: false,
+  mcp: {
+    tool: "get_thread_subscription",
+    title: "Get a thread subscription",
+    description: "Get whether you are subscribed to an issue's or pull request's thread.",
+    readOnly: true,
+  },
 });
 
 export const setThreadSubscription = defineOperation({

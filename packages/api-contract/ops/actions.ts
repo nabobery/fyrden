@@ -546,6 +546,7 @@ export const cancelWorkflowRun = defineOperation({
     description:
       "Cancel a CI run; jobs with if: always() still run. Give the attempt you saw to refuse a newer one.",
     readOnly: false,
+    destructive: true,
   },
 });
 
@@ -567,6 +568,7 @@ export const forceCancelWorkflowRun = defineOperation({
     title: "Force cancel a workflow run",
     description: "Cancel every unfinished job of a CI run at once, ignoring if: always().",
     readOnly: false,
+    destructive: true,
   },
 });
 

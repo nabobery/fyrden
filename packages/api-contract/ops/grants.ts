@@ -86,6 +86,7 @@ export const createGrant = defineOperation({
   rateLimit: "write",
   idempotency: "key",
   successStatus: 201,
+  refusesDelegated: true,
   mcp: {
     tool: "create_grant",
     title: "Create a delegation grant",
@@ -117,6 +118,7 @@ export const listGrants = defineOperation({
   principals: ["user", "agent"],
   rateLimit: "read",
   idempotency: "none",
+  refusesDelegated: true,
   mcp: {
     tool: "list_grants",
     title: "List delegation grants",
@@ -139,6 +141,7 @@ export const revokeGrant = defineOperation({
   rateLimit: "write",
   idempotency: "key",
   duringMaintenance: true,
+  refusesDelegated: true,
   mcp: {
     tool: "revoke_grant",
     title: "Revoke a delegation grant",
