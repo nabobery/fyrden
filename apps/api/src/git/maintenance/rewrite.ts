@@ -1,17 +1,21 @@
 import { createWorkersZlib } from "@fyrden/adapters-cloudflare";
 import {
+  FinalJobError,
   type PackKind,
   type PackUploadState,
   packObjectKey,
   type RepoGitStorage,
   ResumablePackUpload,
 } from "@fyrden/adapters-cloudflare/git";
+import type { Logger } from "@fyrden/adapters-cloudflare/obs";
 import {
   type BitSet,
   type BlockCache,
   Compaction,
   type CompactionOptions,
+  CompactionPlanning,
   type CompactionSource,
+  DEFAULT_COMPACTION_READ_BYTES,
   type ObjectReader,
   type PackId,
   PackWriteError,
@@ -45,18 +49,26 @@ import {
  * waiting for its swap.
  *
  * Planning reads the header of every entry not left out, about one range
- * read per 8 MiB of source. The slice that starts an output saves the plan beside its
- * first checkpoint, and later slices resume from it without reading the
- * headers again. That first slice still plans before its budget check: on
- * sources large enough, planning alone passes the slice's R2 call budget.
- * A checkpoint saved before plans were saved has none; its slices plan
- * again, as before.
+ * read per 8 MiB of source. It is the output's first phase (`phase:
+ * "plan"`), run across slices: a slice stops before the read that would
+ * leave too few of its R2 calls to save its place, and saves what it read
+ * to a numbered scratch object as the checkpoints are. The slice that
+ * finishes planning saves the plan (`planName`) and goes on writing;
+ * later slices resume from the plan without reading the headers again. A
+ * checkpoint saved before plans were saved has none: its slice plans again
+ * in one go, and is refused if that cannot fit the slice.
  *
- * A new output whose sources fit one slice (by entries and by bytes) is
- * first written keeping stored deltas, which has no checkpoint. If it
- * still runs out of slice, it is given up (its row discarded) and the
- * cursor names it with no checkpoint: the next slice writes the output
- * again, resumable, as after a refused checkpoint.
+ * Before it reads an index or allocates an output, a slice checks the
+ * rewrite against the policy's limits (sources, objects, source bytes, and
+ * the R2 calls a slice needs before it can save its place). One over a
+ * limit is refused (`RewriteRefusedError`, code `rewrite_refused`); the
+ * output it was writing, if any, is discarded first.
+ *
+ * A new output whose sources fit one slice (by entries, bytes and the
+ * reads planning them takes) is first written keeping stored deltas,
+ * which has no checkpoint. If it still runs out of slice, it is given up
+ * (its row discarded) and the cursor names it with no checkpoint: the next
+ * slice writes the output again, resumable, as after a refused checkpoint.
  *
  * The pack is leased (kind `maintenance`) while it is written, so the
  * reapers leave it alone until its run is over or has been dead a while.
@@ -73,9 +85,11 @@ export interface RewriteSpec {
 export interface RewriteState {
   readonly packId: PackId;
   readonly upload: PackUploadState;
-  /** The scratch checkpoint the next slice continues from. */
+  /** The scratch checkpoint the next slice continues from (of planning, in phase `plan`); 0: none. */
   readonly seq: number;
   readonly leaseId: string | null;
+  /** Planning: the output's entry headers are being read. Absent: its pack is being written. */
+  readonly phase?: "plan";
 }
 
 export type RewriteOutcome =
@@ -99,11 +113,65 @@ export interface RewriteContext {
   readonly deadline: number;
 }
 
+/** The stable code of a refused rewrite, at the start of its message. */
+export const REWRITE_REFUSED = "rewrite_refused";
+
+export type RewriteLimit = "sources" | "objects" | "source-bytes" | "r2-calls";
+
+const LIMIT_UNITS: Record<RewriteLimit, string> = {
+  sources: "source packs",
+  objects: "source objects",
+  "source-bytes": "source pack bytes",
+  "r2-calls": "R2 calls in a slice before it can save its place",
+};
+
+/**
+ * A rewrite over one of the policy's limits, refused before any index is
+ * read or output allocated. Retrying refuses it again.
+ */
+export class RewriteRefusedError extends Error {
+  override readonly name = "RewriteRefusedError";
+  readonly code = REWRITE_REFUSED;
+  constructor(
+    readonly limit: RewriteLimit,
+    readonly needed: number,
+    readonly allowed: number,
+  ) {
+    super(
+      `${REWRITE_REFUSED}: the rewrite needs ${needed} ${LIMIT_UNITS[limit]}, over the limit of ${allowed}`,
+    );
+  }
+}
+
+/**
+ * The failure a job ends with for a refused rewrite: final, since its next
+ * attempt is refused the same way.
+ */
+export function refusedRewriteFailure(
+  error: RewriteRefusedError,
+  job: string,
+  log?: Logger,
+): FinalJobError {
+  log?.warn("maintenance rewrite refused", {
+    job,
+    code: error.code,
+    limit: error.limit,
+    needed: error.needed,
+    allowed: error.allowed,
+  });
+  return new FinalJobError(error.message);
+}
+
 /** Entries copied between budget checks. */
 const STEP_ENTRIES = 256;
+/** R2 calls a slice keeps to save its place: the plan and a checkpoint. */
+const SAVE_CALLS = 2;
+/** R2 calls a slice makes to read its place (a checkpoint) besides the sources' indexes. */
+const RESUME_CALLS = 1;
 
 const checkpointName = (packId: PackId, seq: number) => `rw-${packId.toLowerCase()}-${seq}`;
 const planName = (packId: PackId) => `rw-${packId.toLowerCase()}-plan`;
+const planningName = (packId: PackId, seq: number) => `rw-${packId.toLowerCase()}-planning-${seq}`;
 
 /** Runs one slice of an output; resumes from `state` when given. */
 export async function rewriteSlice(
@@ -118,7 +186,27 @@ export async function rewriteSlice(
     const finished = finishedOutput(git, state.packId);
     if (finished) return finished;
   }
+  const row = state === undefined ? undefined : git.registry.get(state.packId);
+  // An output given up (below), or a restart whose slice was lost before
+  // its cursor was saved; the reaper may have deleted its row since.
+  const restart = state !== undefined && (!row || row.state === "discarded");
+  const writing = state !== undefined && !restart && state.phase !== "plan";
+  const plan = writing
+    ? await findScratch(git, context.run, planName(state.packId), counter)
+    : undefined;
+  const refused = refusal(context, spec, writing && plan === undefined);
+  if (refused) {
+    if (state !== undefined) await giveUpOutput(context, state);
+    throw refused;
+  }
   const loaded = await LoadedPacks.load(git, spec.sources, counter);
+  const entries = loaded.packs.reduce((n, p) => n + p.idx.count, 0);
+  if (entries > policy.maxRewriteObjects) {
+    // Packs without a recorded object count pass the check before loading.
+    loaded.release();
+    if (state !== undefined) await giveUpOutput(context, state);
+    throw new RewriteRefusedError("objects", entries, policy.maxRewriteObjects);
+  }
   const partReservation = await git.memory.reserve(policy.partBytes);
   const sources: CompactionSource[] = loaded.packs.map((p, i) => {
     const keep = spec.keep?.[i];
@@ -127,8 +215,9 @@ export async function rewriteSlice(
   const zlib = createWorkersZlib();
   let reader: Promise<ObjectReader> | undefined;
   let siblings: Promise<LoadedPacks> | undefined;
+  const read = countingStore(git, counter).openRange;
   const options = (sink: ResumablePackUpload): CompactionOptions => ({
-    read: countingStore(git, counter).openRange,
+    read,
     sink,
     zlib,
     memory: git.memory,
@@ -147,36 +236,62 @@ export async function rewriteSlice(
       return found && { type: found.type, data: found.bytes };
     },
   });
+  const planningOptions = { read, memory: git.memory };
+  /** Calls the slice may make before it must stop and save its place. */
+  const callLimit = policy.sliceR2Calls - SAVE_CALLS;
   let compaction: Compaction | undefined;
+  let planning: CompactionPlanning | undefined;
   // An output begun in this slice: no cursor names it until the slice returns.
   let begun: ResumablePackUpload | undefined;
+  const begin = () => {
+    begun = ResumablePackUpload.begin(git, spec.kind, { partBytes: policy.partBytes });
+    return begun;
+  };
   try {
     let upload: ResumablePackUpload;
     let seq: number;
     let leaseId = state?.leaseId ?? null;
-    let started = true;
-    const begin = async (keepDeltas = false) => {
-      const output = ResumablePackUpload.begin(git, spec.kind, { partBytes: policy.partBytes });
-      begun = output;
-      return {
-        upload: output,
-        compaction: await Compaction.start(sources, { ...options(output), keepDeltas }),
-      };
-    };
-    const row = state === undefined ? undefined : git.registry.get(state.packId);
-    if (state === undefined) {
-      ({ upload, compaction } = await begin(fitsOneSlice(loaded, policy)));
+    // This slice made the plan of a compaction that is written keeping no
+    // stored delta: it is saved before the first checkpoint.
+    let started = false;
+    if (state === undefined || restart) {
+      if (state !== undefined) {
+        // Its multipart abort may not have reached R2.
+        await abortUpload(git, state);
+        releaseOutputLease(git, state);
+        await deleteScratch(git, context.run, outputScratch(state));
+        leaseId = null;
+      }
+      upload = begin();
+      if (state === undefined && fitsOneSlice(loaded, policy, counter))
+        compaction = await Compaction.start(sources, { ...options(upload), keepDeltas: true });
+      else planning = await CompactionPlanning.start(sources, planningOptions);
       seq = 0;
-    } else if (!row || row.state === "discarded") {
-      // An output given up (below), or a restart whose slice was lost before
-      // its cursor was saved; the reaper may have deleted its row since. Its
-      // multipart abort may not have reached R2.
-      await abortUpload(git, state);
-      releaseOutputLease(git, state);
-      await deleteScratch(git, context.run, [planName(state.packId)]);
-      ({ upload, compaction } = await begin());
-      seq = 0;
-      leaseId = null;
+    } else if (state.phase === "plan") {
+      upload = ResumablePackUpload.resume(git, state.upload, new Uint8Array(0));
+      seq = state.seq;
+      try {
+        planning =
+          seq === 0
+            ? await CompactionPlanning.start(sources, planningOptions)
+            : await CompactionPlanning.resume(
+                sources,
+                await getScratch(git, context.run, planningName(state.packId, seq), counter),
+                planningOptions,
+              );
+        if (seq > 1) await deleteScratch(git, context.run, [planningName(state.packId, seq - 1)]);
+      } catch (error) {
+        // Planning saved by another version, or for other sources: planned
+        // again from the start, in a new output.
+        if (!(error instanceof PackWriteError && error.code === "bad-checkpoint")) throw error;
+        await upload.abort();
+        releaseOutputLease(git, state);
+        await deleteScratch(git, context.run, outputScratch(state));
+        upload = begin();
+        planning = await CompactionPlanning.start(sources, planningOptions);
+        seq = 0;
+        leaseId = null;
+      }
     } else {
       const saved = await getScratch(
         git,
@@ -187,13 +302,13 @@ export async function rewriteSlice(
       const { tail, checkpoint } = splitCheckpoint(saved);
       upload = ResumablePackUpload.resume(git, state.upload, tail);
       seq = state.seq;
-      const plan = await findScratch(git, context.run, planName(state.packId), counter);
       try {
         compaction = await Compaction.resume(sources, checkpoint, {
           ...options(upload),
           ...(plan ? { plan } : {}),
         });
-        started = false;
+        // A checkpoint saved before plans were: its plan, just computed, is saved with the next one.
+        started = plan === undefined;
         // The cursor has moved past the previous checkpoint: it is not needed again.
         if (seq > 1) await deleteScratch(git, context.run, [checkpointName(state.packId, seq - 1)]);
       } catch (error) {
@@ -207,27 +322,66 @@ export async function rewriteSlice(
         await upload.abort();
         releaseOutputLease(git, state);
         await deleteScratch(git, context.run, [planName(state.packId)]);
-        ({ upload, compaction } = await begin());
+        upload = begin();
+        planning = await CompactionPlanning.start(sources, planningOptions);
         seq = 0;
         leaseId = null;
       }
     }
     leaseId = holdLease(context, upload.packId, leaseId);
+    let planned = false;
+    if (planning !== undefined) {
+      const before = counter.calls;
+      // The deadline stops a slice only once it has read something, so every slice moves on.
+      const done = await planning.run(
+        () =>
+          counter.calls >= callLimit ||
+          (counter.calls > before && git.context.now() >= context.deadline),
+      );
+      if (!done) {
+        const progress = planning.checkpoint();
+        planning.release();
+        planning = undefined;
+        await putScratch(git, context.run, planningName(upload.packId, seq + 1), progress, counter);
+        return {
+          done: false,
+          state: {
+            packId: upload.packId,
+            upload: upload.save().state,
+            seq: seq + 1,
+            leaseId,
+            phase: "plan",
+          },
+        };
+      }
+      const finishedPlan = planning.finish();
+      planning = undefined;
+      await putScratch(git, context.run, planName(upload.packId), finishedPlan, counter);
+      if (seq > 0) await deleteScratch(git, context.run, [planningName(upload.packId, seq)]);
+      compaction = await Compaction.start(sources, { ...options(upload), plan: finishedPlan });
+      planned = true;
+      seq = 0;
+    }
+    if (compaction === undefined) throw new Error("rewrite slice has no compaction");
     const startBytes = upload.bytes;
     let done = false;
     let copied = 0;
-    for (;;) {
-      const step = Math.max(1, Math.min(STEP_ENTRIES, policy.sliceObjects - copied));
-      done = await compaction.run(step);
-      copied += step;
-      if (done) break;
-      if (
-        copied >= policy.sliceObjects ||
-        git.context.now() >= context.deadline ||
-        upload.bytes - startBytes >= policy.sliceBytes ||
-        counter.calls >= policy.sliceR2Calls
-      )
-        break;
+    const outOfSlice = () =>
+      copied >= policy.sliceObjects ||
+      git.context.now() >= context.deadline ||
+      upload.bytes - startBytes >= policy.sliceBytes ||
+      counter.calls >= callLimit;
+    // A slice that planned may have no budget left to copy: it saves its place at once.
+    if (!(planned && outOfSlice())) {
+      for (;;) {
+        const step = Math.max(
+          1,
+          Math.min(STEP_ENTRIES, policy.sliceObjects - copied, callLimit - counter.calls),
+        );
+        done = await compaction.run(step);
+        copied += step;
+        if (done || outOfSlice()) break;
+      }
     }
     if (!done && !compaction.resumable) {
       compaction.release();
@@ -291,11 +445,11 @@ export async function rewriteSlice(
         objectCount: finished.objectCount,
         trailerSha: new Uint8Array(finished.checksum).buffer,
       });
-      if (seq > 0)
-        await deleteScratch(git, context.run, [
-          checkpointName(upload.packId, seq),
-          planName(upload.packId),
-        ]);
+      const left = [
+        ...(seq > 0 ? [checkpointName(upload.packId, seq)] : []),
+        ...(seq > 0 || planned ? [planName(upload.packId)] : []),
+      ];
+      if (left.length > 0) await deleteScratch(git, context.run, left);
       return {
         done: true,
         packId: upload.packId,
@@ -313,6 +467,7 @@ export async function rewriteSlice(
     }
     throw error;
   } finally {
+    planning?.release();
     compaction?.release();
     partReservation.release();
     if (reader) void reader.then((r) => r.release()).catch(() => {});
@@ -321,14 +476,80 @@ export async function rewriteSlice(
   }
 }
 
-function fitsOneSlice(loaded: LoadedPacks, policy: MaintenancePolicy): boolean {
+/**
+ * Why this slice cannot run within the policy, from the registry alone
+ * (nothing read yet), or undefined. `replan`: the slice must plan in one go
+ * (a checkpoint saved before plans were).
+ */
+function refusal(
+  context: RewriteContext,
+  spec: RewriteSpec,
+  replan: boolean,
+): RewriteRefusedError | undefined {
+  const { git, policy, counter } = context;
+  const count = spec.sources.length;
+  if (count > policy.maxRewriteSources)
+    return new RewriteRefusedError("sources", count, policy.maxRewriteSources);
+  let objects = 0;
+  let bytes = 0;
+  let windows = 0;
+  for (const packId of spec.sources) {
+    const row = git.registry.get(packId);
+    // A pack without a row or size is refused as unreadable when loaded.
+    objects += row?.objectCount ?? 0;
+    bytes += row?.bytes ?? 0;
+    windows += Math.ceil((row?.bytes ?? 0) / DEFAULT_COMPACTION_READ_BYTES);
+  }
+  if (objects > policy.maxRewriteObjects)
+    return new RewriteRefusedError("objects", objects, policy.maxRewriteObjects);
+  if (bytes > policy.maxRewriteSourceBytes)
+    return new RewriteRefusedError("source-bytes", bytes, policy.maxRewriteSourceBytes);
+  // Every slice reads each index and its place, then must read once more and save its
+  // place. Planning again in one go reads every header window, and as many to check the
+  // copies already written.
+  const calls = counter.calls + count + RESUME_CALLS + 1 + SAVE_CALLS + (replan ? 2 * windows : 0);
+  if (calls > policy.sliceR2Calls)
+    return new RewriteRefusedError("r2-calls", calls, policy.sliceR2Calls);
+  return undefined;
+}
+
+/** Scratch objects of an output besides its writer checkpoints (deleted with the run). */
+function outputScratch(state: RewriteState): string[] {
+  const names = [planName(state.packId)];
+  if (state.phase === "plan" && state.seq > 0) {
+    names.push(planningName(state.packId, state.seq));
+    if (state.seq > 1) names.push(planningName(state.packId, state.seq - 1));
+  }
+  return names;
+}
+
+/** Discards the output `state` names, before the slice is refused. */
+async function giveUpOutput(context: RewriteContext, state: RewriteState): Promise<void> {
+  const { git } = context;
+  await abortUpload(git, state);
+  releaseOutputLease(git, state);
+  await discardOutput(git, state.packId);
+  await deleteScratch(git, context.run, outputScratch(state));
+}
+
+function fitsOneSlice(
+  loaded: LoadedPacks,
+  policy: MaintenancePolicy,
+  counter: CallCounter,
+): boolean {
   let entries = 0;
   let bytes = 0;
+  let windows = 0;
   for (const pack of loaded.packs) {
     entries += pack.idx.count;
     bytes += pack.bytes;
+    windows += Math.ceil(pack.bytes / DEFAULT_COMPACTION_READ_BYTES);
   }
-  return entries <= policy.sliceObjects && bytes <= policy.sliceBytes;
+  return (
+    entries <= policy.sliceObjects &&
+    bytes <= policy.sliceBytes &&
+    counter.calls + windows + SAVE_CALLS < policy.sliceR2Calls
+  );
 }
 
 /**

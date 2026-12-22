@@ -445,7 +445,7 @@ describe("a rewrite's saved plan", () => {
     });
   });
 
-  it("is computed again when the checkpoint has none, as one saved before plans were", async () => {
+  it("is computed again once when the checkpoint has none, as one saved before plans were, then saved", async () => {
     const { stub } = await newRepo();
     const result = await inRepo(stub, async ({ git }) => {
       const sources = await storeLayout(git, "A T");
@@ -470,15 +470,18 @@ describe("a rewrite's saved plan", () => {
         }),
       );
       return {
-        planSavedLater: planFound.some(Boolean),
-        thinReadsWhileCopyingA: copiesOnlyA.every((s) => (reads[s] ?? []).includes(thin)),
+        planFound,
+        thinReadsWhileCopyingA: copiesOnlyA.map((s) => (reads[s] ?? []).includes(thin)),
         samePack: done.packId === planned,
         read: await readCold(git, done.packId),
       };
     });
-    expect(result).toEqual({
-      planSavedLater: false,
-      thinReadsWhileCopyingA: true,
+    // The slice that resumes the checkpoint without a plan plans again and checks the copies
+    // already written; it saves the plan, and the slices after it read the thin pack no more.
+    expect(result.planFound.slice(0, 4)).toEqual([true, true, true, true]);
+    expect({ ...result, planFound: undefined }).toEqual({
+      planFound: undefined,
+      thinReadsWhileCopyingA: [true, false, false, false],
       samePack: true,
       read: [...oids].sort(),
     });

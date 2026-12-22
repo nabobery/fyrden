@@ -236,11 +236,12 @@ describe("a rewrite whose sources fit one slice", () => {
         given.state,
       );
       if (next.done) throw new Error("the restarted output finished in one step");
-      const planSaved =
+      // Out of time after its first read, the restarted output saves where its planning is.
+      const planningSaved =
         (await findScratch(
           git,
           { runId, networkId: git.networkId() },
-          planName(next.state.packId),
+          `rw-${next.state.packId.toLowerCase()}-planning-1`,
           { calls: 0 },
         )) !== undefined;
       const done = await finish(git, runId, sources, next.state);
@@ -250,8 +251,8 @@ describe("a rewrite whose sources fit one slice", () => {
         noExtraReads: sources.every(
           (id) => (givingUp.reads.get(id) ?? 0) <= (oneGo.reads.get(id) ?? 0),
         ),
-        nextSeq: next.state.seq,
-        planSaved,
+        nextState: { seq: next.state.seq, phase: next.state.phase },
+        planningSaved,
         restarted: next.state.packId !== givenUp && done.packId === next.state.packId,
         read: await readCold(git, done.packId),
       };
@@ -260,8 +261,8 @@ describe("a rewrite whose sources fit one slice", () => {
     expect(result.givenState.upload.multipartId).toBeNull();
     expect(result.afterGiveUp).toEqual({ state: "discarded", leased: 0, plan: false });
     expect(result.noExtraReads).toBe(true);
-    expect(result.nextSeq).toBe(1);
-    expect(result.planSaved).toBe(true);
+    expect(result.nextState).toEqual({ seq: 1, phase: "plan" });
+    expect(result.planningSaved).toBe(true);
     expect(result.restarted).toBe(true);
     expect(result.read).toEqual(allOids);
   });

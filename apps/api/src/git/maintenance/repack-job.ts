@@ -20,7 +20,14 @@ import {
   restartAfterFailures,
   restartsOf,
 } from "./restarts.js";
-import { discardRewrite, type RewriteState, releaseOutputLease, rewriteSlice } from "./rewrite.js";
+import {
+  discardRewrite,
+  RewriteRefusedError,
+  type RewriteState,
+  refusedRewriteFailure,
+  releaseOutputLease,
+  rewriteSlice,
+} from "./rewrite.js";
 import { GC_JOB_ID, inProgress, REPACK_JOB_ID } from "./schedule.js";
 import {
   attemptEach,
@@ -157,6 +164,10 @@ class RepackSlice {
         cursor.rewrite,
       );
     } catch (error) {
+      if (error instanceof RewriteRefusedError) {
+        await this.#release(cursor, cursor.rewrite?.packId);
+        throw refusedRewriteFailure(error, "repack", this.log);
+      }
       if (looksLikeDamage(error) && !this.#sourcesLive(cursor))
         return this.#abandon(cursor, cursor.rewrite?.packId);
       const probe: DamageProbe = new Set();

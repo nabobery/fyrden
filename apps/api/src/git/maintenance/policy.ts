@@ -44,6 +44,19 @@ export interface MaintenancePolicy {
    */
   readonly maxRewriteObjects: number;
   /**
+   * Most source packs one rewrite may read. Every slice of an output reads
+   * each source's `.idx` (an R2 call each) before it copies anything; a
+   * rewrite whose indexes, place and save leave no call of `sliceR2Calls`
+   * is refused too.
+   */
+  readonly maxRewriteSources: number;
+  /**
+   * Most source pack bytes one rewrite may read. Planning reads about one
+   * R2 range read per 8 MiB of source, across as many slices as it needs,
+   * and copying reads the sources again.
+   */
+  readonly maxRewriteSourceBytes: number;
+  /**
    * How long a swap waits for leases on the packs it replaces. After that
    * it replaces them anyway: a superseded pack stays readable, and is never
    * deleted while a lease from before its condemnation is unexpired, so the
@@ -82,6 +95,8 @@ export const MAINTENANCE_DEFAULTS: MaintenancePolicy = Object.freeze({
   partBytes: DEFAULT_PART_BYTES,
   geometricFactor: 2,
   maxRewriteObjects: 500_000,
+  maxRewriteSources: 128,
+  maxRewriteSourceBytes: 16 * 1024 * MiB,
   leaseWaitMs: HOUR,
   indexingWaitMs: 10 * MINUTE,
   retryMs: MINUTE,

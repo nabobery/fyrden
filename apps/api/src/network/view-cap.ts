@@ -12,7 +12,9 @@ import { newRunId } from "../git/maintenance/ids.js";
 import type { MaintenancePolicy } from "../git/maintenance/policy.js";
 import {
   type RewriteOutcome,
+  RewriteRefusedError,
   type RewriteState,
+  refusedRewriteFailure,
   releaseOutputLease,
   rewriteSlice,
 } from "../git/maintenance/rewrite.js";
@@ -582,6 +584,7 @@ export function viewCompactionHandler(deps: {
         // A run its checkpoint cannot go on from (its output's index not written, say): discarded
         // and begun again; after a few such, left until the view is compacted again.
         await discardRun(git, { ...cursor, runId });
+        if (error instanceof RewriteRefusedError) throw refusedRewriteFailure(error, "view-cap");
         const failures = (cursor.failures ?? 0) + 1;
         if (failures >= MAX_RUN_FAILURES) throw error;
         return {

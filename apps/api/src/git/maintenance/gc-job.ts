@@ -21,7 +21,14 @@ import {
   restartAfterFailures,
   restartsOf,
 } from "./restarts.js";
-import { discardRewrite, type RewriteState, releaseOutputLease, rewriteSlice } from "./rewrite.js";
+import {
+  discardRewrite,
+  RewriteRefusedError,
+  type RewriteState,
+  refusedRewriteFailure,
+  releaseOutputLease,
+  rewriteSlice,
+} from "./rewrite.js";
 import { GC_JOB_ID } from "./schedule.js";
 import {
   attemptEach,
@@ -217,6 +224,10 @@ class GcSlice {
           return await this.#swap(job, cursor);
       }
     } catch (error) {
+      if (cursor && error instanceof RewriteRefusedError) {
+        await this.#cleanup(cursor);
+        throw refusedRewriteFailure(error, "gc", this.log);
+      }
       // Packs replaced under the run (a detach, say): what it read is no longer the view.
       if (cursor && looksLikeDamage(error) && !this.#viewUnchanged(cursor))
         return this.#restart(cursor);
