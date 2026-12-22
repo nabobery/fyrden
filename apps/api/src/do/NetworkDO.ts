@@ -514,18 +514,22 @@ export class NetworkDO extends MigratingDO {
 
   /**
    * Records `repoId` as the root of a network created for it (a detached
-   * repository's new network). A repository no longer active in the
-   * directory is removed again: its deletion is marked there before it
-   * leaves its networks, so a late call never leaves a member behind.
+   * repository's new network), only while the directory lists it as
+   * active: its deletion is marked there before it leaves its networks,
+   * so a late call never leaves a member behind.
    */
-  async registerRoot(input: { networkId: string; repoId: string }): Promise<void> {
-    this.registry.ensure(input.networkId);
-    if (!this.registry.member(input.repoId)) this.registry.addMember(input.repoId, null, "active");
-    const row = await this.env.DIRECTORY.withSession("first-primary")
-      .prepare("SELECT state FROM repos WHERE id = ?")
-      .bind(input.repoId)
-      .first<{ state: string }>();
-    if (row?.state !== "active") this.removeMember(input);
+  registerRoot(input: { networkId: string; repoId: string }): Promise<void> {
+    // No `removeMember` runs between the read and the insert.
+    return this.ctx.blockConcurrencyWhile(async () => {
+      const row = await this.env.DIRECTORY.withSession("first-primary")
+        .prepare("SELECT state FROM repos WHERE id = ?")
+        .bind(input.repoId)
+        .first<{ state: string }>();
+      if (row?.state !== "active") return;
+      this.registry.ensure(input.networkId);
+      if (!this.registry.member(input.repoId))
+        this.registry.addMember(input.repoId, null, "active");
+    });
   }
 
   /**

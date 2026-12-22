@@ -298,7 +298,7 @@ const MAX_FAILED_RESTARTS = 2;
 /** After the swap, how soon a failed notification is tried again: doubling per failure, capped. Proposed. */
 const NOTIFY_RETRY_MS = 10_000;
 const NOTIFY_RETRY_MAX_MS = 15 * 60 * 1000;
-/** How soon a detach waiting for a restored repository's reclaim looks again. Proposed. */
+/** Proposed. */
 const RECLAIM_WAIT_MS = 30_000;
 
 /**
@@ -733,6 +733,10 @@ export function restartDetachAfterRestore(git: RepoGitStorage): void {
   const cursor = job?.state === "done" ? undefined : readCursor(job?.cursor);
   if (!cursor) return;
   if (cursor.freeze) git.locks.release(cursor.freeze);
+  if (cursor.phase !== "notify") {
+    git.leases.releaseHolder(DETACH_JOB_ID);
+    schedulePackRetire(git.jobs, git.context.now());
+  }
   const restored: DetachCursor =
     cursor.phase === "notify"
       ? { ...cursor, notifyFailures: undefined }
@@ -1054,7 +1058,10 @@ class DetachSlice {
   ): Promise<SliceResult> {
     const { git } = this;
     if (!this.#readable(cursor)) return this.#restartRound(cursor);
-    if (cursor.sources.length === 0) return this.#next({ ...cursor, phase: "verify" });
+    if (cursor.sources.length === 0) {
+      if (roots && roots.length > 0) throw new MissingObjectError(roots);
+      return this.#next({ ...cursor, phase: "verify" });
+    }
     const session = await MarkSession.open(
       this.#context(cursor.runId),
       cursor.sources.map((s) => s.id),
@@ -1324,8 +1331,9 @@ class DetachSlice {
       } finally {
         runRoots.release();
       }
-      // The lock lapsed while the dropped rows were read, or an output was reclaimed: look again.
-      if (committed === "lapsed" || committed === "outputs_gone") return this.#wait(cursor, 0);
+      // Counted as a failed attempt, so swaps whose reads keep outlasting the lock end up blocked.
+      if (committed === "lapsed") throw new Error("the commit lock lapsed before the swap");
+      if (committed === "outputs_gone") return this.#wait(cursor, 0);
       if (committed === "run_root_unverified") {
         // A run recorded since the verify: verified again with its commit, marking again only if
         // the new packs lack part of what it reaches. The freeze, if any, keeps its deadline.

@@ -442,7 +442,6 @@ export class JobQueue {
     return written > 0;
   }
 
-  /** Whether `job`'s slice still holds its claim (it was not taken over). */
   isClaimed(job: Job): boolean {
     return this.#owns(job);
   }

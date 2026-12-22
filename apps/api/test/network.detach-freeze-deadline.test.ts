@@ -3,7 +3,7 @@
 // slice up to it, then released so pushes land, the round going on after a
 // back-off; a detach whose freezes keep lapsing blocks as too busy.
 
-import { oidFromHex } from "@fyrden/git-core";
+import { MissingObjectError, oidFromHex } from "@fyrden/git-core";
 import { beforeAll, describe, expect, inject, it } from "vitest";
 import type { RepoDO } from "../src/do/RepoDO.js";
 import {
@@ -131,5 +131,35 @@ describe("detach freeze deadline", () => {
     const live = await liveObjects(f);
     expect(live.networks).toEqual([begun.newNetworkId]);
     await inRepo(f.stub, (repo: RepoDO) => moveRef(repo, "refs/heads/after-detach", null, main));
+  });
+
+  it("releases a held freeze when it blocks, before the freeze's deadline", async () => {
+    const { f, networkId } = await forked();
+    let frozen = 0;
+    await inRepo(f.stub, (repo: RepoDO) => {
+      repo.detachHooks = {
+        onSlice: (cursor: DetachCursor) => {
+          if (!cursor.freeze) {
+            if (cursor.phase === "swap" && !push(repo, "refs/heads/busy"))
+              throw new Error("an unfrozen push was refused");
+            return;
+          }
+          frozen++;
+          if (push(repo, "refs/heads/during-freeze"))
+            throw new Error("a push landed in the freeze");
+          throw new MissingObjectError([oidFromHex(main)]);
+        },
+      };
+    });
+    const begun = await inNetwork(networkId, (n) => n.detach({ networkId, repoId: f.id }));
+    if (!begun.ok) throw new Error(begun.error);
+    expect(await driveDetach(f.stub)).toBe("failed");
+    expect(frozen).toBe(1);
+    const status = await f.stub.detachStatus();
+    expect(status).toMatchObject({ state: "blocked", blocked: { reason: "missing_object" } });
+    expect(await inRepo(f.stub, ({ git }) => git.context.now())).toBeLessThan(
+      (status?.blocked?.at ?? 0) + DETACH_FREEZE_MS,
+    );
+    expect(await inRepo(f.stub, (repo: RepoDO) => push(repo, "refs/heads/after-block"))).toBe(true);
   });
 });

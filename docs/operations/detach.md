@@ -75,8 +75,9 @@ deleted.
   sends its notification again. A cursor this version cannot read is left
   as it is. Restoring to a point before a detach that has since completed
   is not supported: the old network records the repository as `detached`,
-  and the restore's reconciliation reports that membership as a pack
-  problem to resolve by hand.
+  and the restore's reconciliation can still answer `verified`. Check the
+  repository's membership in each network it reports; a `detached` one is
+  resolved by hand.
 - **Rollback.** The cursor's version stays 1; this release adds only
   optional fields, which the previous release ignores. That release cannot
   resume a blocked detach (it has no `resumeDetach`), and keeps its own

@@ -264,6 +264,19 @@ describe("detach recovery", () => {
     for (const o of sideOnly) expect(live.objects).toContain(o);
   });
 
+  it("a ref naming an object while the repository has no pack blocks at once", async () => {
+    const p = await createRepo(owner.principalId);
+    const { repo: f } = await fork(owner, p, owner);
+    await setPolicy(f.stub);
+    const networkId = await inRepo(p.stub, ({ git }) => git.networkId());
+    await inRepo(f.stub, (repo: RepoDO) => moveRef(repo, SIDE, null, fx.side));
+    await startDetach(f, networkId);
+    expect(await driveDetach(f.stub, 20)).toBe("failed");
+    const status = await f.stub.detachStatus();
+    expect(status).toMatchObject({ state: "blocked", blocked: { reason: "missing_object" } });
+    expect(status?.blocked?.error).toContain(fx.side);
+  });
+
   const steps: DetachNotifyStep[] = ["register_root", "complete_detach", "directory"];
   for (const step of steps)
     for (const when of ["before", "after"] as const)
