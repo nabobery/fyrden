@@ -2,9 +2,11 @@
 // browser against both Workers, with and without JavaScript, in every theme.
 // Needs `pnpm --filter @fyrden/web build` first (turbo does it).
 //
-// Adding a webhook resolves its host over DNS-over-HTTPS and pings it, so the
-// flows that need one run only with FYRDEN_E2E_WEBHOOK_URL set to a public
-// https URL (as webhook-redelivery.test.ts takes it); the rest always run.
+// Adding a webhook resolves its host over DNS-over-HTTPS, pings it and seals
+// its secret with the API's WEBHOOKS_KEY, so that flow runs only with
+// FYRDEN_E2E_WEBHOOK_URL set to a public https URL (as
+// webhook-redelivery.test.ts takes it) and a web stack that sets that key
+// (web-stack.ts sets none yet); the rest always run.
 import type { Page } from "@playwright/test";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
