@@ -435,6 +435,24 @@ export const getPullConflicts = defineOperation({
   },
 });
 
+const RequiredCheck = z.object({
+  context: z.string(),
+  integration_id: z
+    .string()
+    .nullable()
+    .describe("The publisher it must come from (`ci` or a principal id); null for any."),
+  state: z.enum(["passed", "pending", "failing", "expected"]),
+  rulesets: z.array(z.string()).describe("The rulesets requiring it."),
+  deciding: z.array(
+    z.object({
+      kind: z.enum(["status", "check"]),
+      source: z.string().describe("Who published it: a principal id, or `ci`."),
+      state: z.enum(["passed", "pending", "failing"]),
+      details_url: z.string().nullable(),
+    }),
+  ),
+});
+
 export const getPullRequiredChecks = defineOperation({
   id: "pulls.required_checks.get",
   method: "GET",
@@ -449,25 +467,7 @@ export const getPullRequiredChecks = defineOperation({
       .boolean()
       .describe("A rule also asks the head to contain the base branch's latest commit."),
     blocking: z.boolean().describe("A required check has not passed."),
-    checks: z.array(
-      z.object({
-        context: z.string(),
-        integration_id: z
-          .string()
-          .nullable()
-          .describe("The publisher it must come from (`ci` or a principal id); null for any."),
-        state: z.enum(["passed", "pending", "failing", "expected"]),
-        rulesets: z.array(z.string()).describe("The rulesets requiring it."),
-        deciding: z.array(
-          z.object({
-            kind: z.enum(["status", "check"]),
-            source: z.string().describe("Who published it: a principal id, or `ci`."),
-            state: z.enum(["passed", "pending", "failing"]),
-            details_url: z.string().nullable(),
-          }),
-        ),
-      }),
-    ),
+    checks: z.array(RequiredCheck),
   }),
   permission: "pull_requests:read",
   principals: ["user", "agent"],
@@ -478,6 +478,154 @@ export const getPullRequiredChecks = defineOperation({
     title: "Get a pull request's required checks",
     description:
       "Get the status checks a pull request's base branch requires and where each stands on its head, with what decided each: which have not passed. The merge itself decides (a role that bypasses a ruleset may merge anyway, and strict rulesets also need the head up to date). Needs pull_requests:read and statuses:read.",
+    readOnly: true,
+  },
+});
+
+const MissingPermission = z
+  .enum(["missing_permission"])
+  .describe("The token lacks the permission this section needs; the rest is still answered.");
+
+const FailingJob = z.object({
+  run_id: z.string(),
+  job_id: z
+    .number()
+    .int()
+    .nullable()
+    .describe("Null for a check no job published (a workflow file that could not run)."),
+  name: z.string(),
+  status: z.enum(["queued", "in_progress", "completed"]),
+  conclusion: z
+    .enum([
+      "success",
+      "failure",
+      "neutral",
+      "cancelled",
+      "skipped",
+      "timed_out",
+      "action_required",
+      "error",
+    ])
+    .nullable(),
+  details_url: z.string().nullable(),
+});
+
+export const getPullStatus = defineOperation({
+  id: "pulls.status.get",
+  method: "GET",
+  path: "/repos/{owner}/{repo}/pulls/{pull_number}/status",
+  summary: "Get a pull request's merge readiness",
+  description:
+    "Fyrden: an advisory readiness snapshot of a pull request, keyed to `(base_sha, head_sha)`: the base branch's tip and the head while open, the base it closed or merged at otherwise. Nothing is worked out for it: mergeability and conflicts are those worked out in the background for this pair (`pending` until then, `stale` when the one known is for another pair, `unavailable` past its budgets, when unreadable or with the base branch gone); conflicts are not counted (`count` is null), and are `unavailable` when the merge is `dirty` without conflicts to list (unrelated histories, or merge bases that cannot be combined); `up_to_date` is read within a bound, only when a rule asks for it. Reviews, threads and rules are judged as the active rulesets on the base branch ask, whoever merges (a role that bypasses a ruleset, or an actor type it leaves out, may meet less); each `pull_request` rule counts reviews with its own settings (`approvals` is the fewest any counts, `changes_requested` every request for changes any counts), and a code owners' review is left to the merge (`satisfied` null, `status` `pending`). `required_checks` needs `statuses:read` and `failing_jobs` (the checks of Fyrden's CI runs still kept that failed on the head, as `failure`, `error` or `timed_out`, at most 50 by name, with no logs or output) `actions:read`: without one, that section alone is `unavailable` with `missing_permission`. Like any authorized read, it may refresh the repository's cached snapshot of who has access (here as fresh as a merge needs it), with what a refresh records (the access epoch a team review request waits on); like any read of a commit's checks, it expires those past their retention. `pulls.merge`, with its own authorization and `sha`, decides.",
+  input: z.object({ ...RepoInput, pull_number: PullNumber }),
+  output: z.object({
+    number: z.number().int(),
+    state: z.enum(["open", "closed"]),
+    draft: z.boolean(),
+    merged: z.boolean(),
+    base_ref: z.string(),
+    base_sha: z
+      .string()
+      .describe(
+        "The base branch's tip while open (`base.sha` when the branch is gone); once closed, `base.sha`.",
+      ),
+    head_ref: z.string(),
+    head_sha: z.string(),
+    head_ref_deleted: z.boolean(),
+    mergeability: z.object({
+      status: z.enum(["clean", "dirty", "draft", "pending", "unavailable", "closed"]),
+      reason: z.enum(["pending", "too_expensive", "unreadable"]).nullable(),
+      stale: z
+        .boolean()
+        .describe("The result kept is for another base tip or head: this pair waits its turn."),
+    }),
+    conflicts: z.object({
+      status: z.enum(["none", "conflicts", "pending", "unavailable", "closed"]),
+      count: z
+        .number()
+        .int()
+        .nullable()
+        .describe("0 with none; null otherwise (`pulls.conflicts.get` lists them)."),
+      snapshot: z
+        .string()
+        .nullable()
+        .describe("With conflicts, the `conflict_snapshot` naming this pair."),
+    }),
+    reviews: z.object({
+      approvals: z.number().int(),
+      changes_requested: z.number().int(),
+      commented: z.number().int().describe("People who left a review with comments only."),
+      allow_agent_approvals: z.boolean(),
+      required_approvals: z.number().int(),
+      require_last_push_approval: z.boolean(),
+      require_code_owner_review: z.boolean(),
+      satisfied: z
+        .boolean()
+        .nullable()
+        .describe(
+          "Whether every `pull_request` rule's review requirements are met; null when not judged here.",
+        ),
+      status: z
+        .enum(["ready", "pending", "unavailable"])
+        .describe(
+          "`pending`: a code owners' review is asked for, which the merge judges; `unavailable`: too many reviewers to read, or the pull request kept changing while read (counts are 0).",
+        ),
+    }),
+    threads: z.object({
+      unresolved: z.number().int(),
+      require_resolved: z.boolean(),
+      satisfied: z.boolean(),
+    }),
+    rules: z.object({
+      require_up_to_date: z
+        .boolean()
+        .describe("`require_up_to_date`, or strict required status checks."),
+      up_to_date: z
+        .boolean()
+        .nullable()
+        .describe(
+          "Whether the head contains the base tip; null unless asked for, open and read within its bound.",
+        ),
+      require_signatures: z.boolean(),
+      allowed_methods: z.array(z.enum(["merge", "squash", "rebase"])),
+    }),
+    required_checks: z.union([
+      z.object({
+        status: z.enum(["ready", "pending", "failing"]),
+        head_sha: z.string().describe("The commit the checks are judged on."),
+        strict: z.boolean(),
+        blocking: z.boolean(),
+        stale: z.boolean().describe("Judged on another commit than `head_sha`."),
+        checks: z.array(RequiredCheck),
+      }),
+      z.object({
+        status: z.enum(["unavailable"]),
+        reason: MissingPermission,
+        checks: z.array(RequiredCheck).max(0),
+      }),
+    ]),
+    failing_jobs: z.union([
+      z.object({
+        status: z.enum(["ready"]),
+        truncated: z.boolean().describe("More than 50 fail: the first 50 by name are listed."),
+        jobs: z.array(FailingJob),
+      }),
+      z.object({
+        status: z.enum(["unavailable"]),
+        reason: MissingPermission,
+        jobs: z.array(FailingJob).max(0),
+      }),
+    ]),
+  }),
+  permission: "pull_requests:read",
+  principals: ["user", "agent"],
+  rateLimit: "read",
+  idempotency: "none",
+  mcp: {
+    tool: "get_pull_request_status",
+    title: "Get pull request status",
+    description:
+      "Get an advisory readiness snapshot of a pull request, keyed to its (base_sha, head_sha): mergeability, conflicts, reviews, unresolved threads and the base branch's rules, with required checks (statuses:read) and failing CI jobs, no logs (actions:read), each left out without its permission. merge_pull_request, with its own authorization and its sha check, decides.",
     readOnly: true,
   },
 });

@@ -268,6 +268,7 @@ import {
   updateMilestoneOperation,
 } from "../repos/milestones.js";
 import { networkSource, repoOutput, starCounts, visibleParents } from "../repos/output.js";
+import { getPullStatusOperation } from "../repos/pull-status.js";
 import {
   createPullOperation,
   getPullConflictsOperation,
@@ -724,6 +725,7 @@ export const handlers: Handlers = {
   "pulls.merge": mergePullOperation,
   "pulls.conflicts.get": getPullConflictsOperation,
   "pulls.required_checks.get": getPullRequiredChecksOperation,
+  "pulls.status.get": getPullStatusOperation,
   "pulls.conflicts.resolve": resolvePullConflictsOperation,
   "pulls.branch.update": updatePullBranchOperation,
   "pulls.comments.list": listReviewCommentsOperation,

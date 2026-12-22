@@ -330,6 +330,7 @@ describe("generated artifacts", () => {
       "repos.environments.secrets.public_key > repos.environments.secrets.get",
       "pulls.conflicts.get > pulls.comments.get",
       "pulls.required_checks.get > pulls.comments.get",
+      "pulls.status.get > pulls.comments.get",
       "pulls.files.list > pulls.comments.get",
       "pulls.commits.list > pulls.comments.get",
       "pulls.comments.list > pulls.comments.get",

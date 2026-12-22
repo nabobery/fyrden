@@ -4331,6 +4331,140 @@ export type PullsRequiredChecksGetOutput = {
   })[];
 };
 
+/** Input of `pulls.status.get`: Get a pull request's merge readiness. */
+export type PullsStatusGetInput = {
+  /** The owner's handle. */
+  owner: string;
+  /** The repository's name. */
+  repo: string;
+  /** The pull request's number. */
+  pull_number: number;
+};
+
+/** Output of `pulls.status.get`. */
+export type PullsStatusGetOutput = {
+  number: number;
+  state: "open" | "closed";
+  draft: boolean;
+  merged: boolean;
+  base_ref: string;
+  /** The base branch's tip while open (`base.sha` when the branch is gone); once closed, `base.sha`. */
+  base_sha: string;
+  head_ref: string;
+  head_sha: string;
+  head_ref_deleted: boolean;
+  mergeability: {
+    status: "clean" | "dirty" | "draft" | "pending" | "unavailable" | "closed";
+    reason: "pending" | "too_expensive" | "unreadable" | null;
+    /** The result kept is for another base tip or head: this pair waits its turn. */
+    stale: boolean;
+  };
+  conflicts: {
+    status: "none" | "conflicts" | "pending" | "unavailable" | "closed";
+    /** 0 with none; null otherwise (`pulls.conflicts.get` lists them). */
+    count: number | null;
+    /** With conflicts, the `conflict_snapshot` naming this pair. */
+    snapshot: string | null;
+  };
+  reviews: {
+    approvals: number;
+    changes_requested: number;
+    /** People who left a review with comments only. */
+    commented: number;
+    allow_agent_approvals: boolean;
+    required_approvals: number;
+    require_last_push_approval: boolean;
+    require_code_owner_review: boolean;
+    /** Whether every `pull_request` rule's review requirements are met; null when not judged here. */
+    satisfied: boolean | null;
+    /** `pending`: a code owners' review is asked for, which the merge judges; `unavailable`: too many reviewers to read, or the pull request kept changing while read (counts are 0). */
+    status: "ready" | "pending" | "unavailable";
+  };
+  threads: {
+    unresolved: number;
+    require_resolved: boolean;
+    satisfied: boolean;
+  };
+  rules: {
+    /** `require_up_to_date`, or strict required status checks. */
+    require_up_to_date: boolean;
+    /** Whether the head contains the base tip; null unless asked for, open and read within its bound. */
+    up_to_date: boolean | null;
+    require_signatures: boolean;
+    allowed_methods: ("merge" | "squash" | "rebase")[];
+  };
+  required_checks: {
+    status: "ready" | "pending" | "failing";
+    /** The commit the checks are judged on. */
+    head_sha: string;
+    strict: boolean;
+    blocking: boolean;
+    /** Judged on another commit than `head_sha`. */
+    stale: boolean;
+    checks: ({
+      context: string;
+      /** The publisher it must come from (`ci` or a principal id); null for any. */
+      integration_id: string | null;
+      state: "passed" | "pending" | "failing" | "expected";
+      /** The rulesets requiring it. */
+      rulesets: string[];
+      deciding: ({
+        kind: "status" | "check";
+        /** Who published it: a principal id, or `ci`. */
+        source: string;
+        state: "passed" | "pending" | "failing";
+        details_url: string | null;
+      })[];
+    })[];
+  } | {
+    status: "unavailable";
+    /** The token lacks the permission this section needs; the rest is still answered. */
+    reason: "missing_permission";
+    checks: ({
+      context: string;
+      /** The publisher it must come from (`ci` or a principal id); null for any. */
+      integration_id: string | null;
+      state: "passed" | "pending" | "failing" | "expected";
+      /** The rulesets requiring it. */
+      rulesets: string[];
+      deciding: ({
+        kind: "status" | "check";
+        /** Who published it: a principal id, or `ci`. */
+        source: string;
+        state: "passed" | "pending" | "failing";
+        details_url: string | null;
+      })[];
+    })[];
+  };
+  failing_jobs: {
+    status: "ready";
+    /** More than 50 fail: the first 50 by name are listed. */
+    truncated: boolean;
+    jobs: ({
+      run_id: string;
+      /** Null for a check no job published (a workflow file that could not run). */
+      job_id: number | null;
+      name: string;
+      status: "queued" | "in_progress" | "completed";
+      conclusion: "success" | "failure" | "neutral" | "cancelled" | "skipped" | "timed_out" | "action_required" | "error" | null;
+      details_url: string | null;
+    })[];
+  } | {
+    status: "unavailable";
+    /** The token lacks the permission this section needs; the rest is still answered. */
+    reason: "missing_permission";
+    jobs: ({
+      run_id: string;
+      /** Null for a check no job published (a workflow file that could not run). */
+      job_id: number | null;
+      name: string;
+      status: "queued" | "in_progress" | "completed";
+      conclusion: "success" | "failure" | "neutral" | "cancelled" | "skipped" | "timed_out" | "action_required" | "error" | null;
+      details_url: string | null;
+    })[];
+  };
+};
+
 /** Input of `pulls.conflicts.resolve`: Resolve a pull request's conflicts. */
 export type PullsConflictsResolveInput = {
   /** The owner's handle. */
@@ -11644,6 +11778,7 @@ export const OPERATIONS = {
   "pulls.merge": { method: "PUT", path: "/repos/{owner}/{repo}/pulls/{pull_number}/merge", pathParams: ["owner","repo","pull_number"], idempotent: true },
   "pulls.conflicts.get": { method: "GET", path: "/repos/{owner}/{repo}/pulls/{pull_number}/conflicts", pathParams: ["owner","repo","pull_number"], idempotent: false },
   "pulls.required_checks.get": { method: "GET", path: "/repos/{owner}/{repo}/pulls/{pull_number}/required-checks", pathParams: ["owner","repo","pull_number"], idempotent: false },
+  "pulls.status.get": { method: "GET", path: "/repos/{owner}/{repo}/pulls/{pull_number}/status", pathParams: ["owner","repo","pull_number"], idempotent: false },
   "pulls.conflicts.resolve": { method: "POST", path: "/repos/{owner}/{repo}/pulls/{pull_number}/conflicts", pathParams: ["owner","repo","pull_number"], idempotent: true },
   "pulls.branch.update": { method: "PUT", path: "/repos/{owner}/{repo}/pulls/{pull_number}/update-branch", pathParams: ["owner","repo","pull_number"], idempotent: true },
   "pulls.files.list": { method: "GET", path: "/repos/{owner}/{repo}/pulls/{pull_number}/files", pathParams: ["owner","repo","pull_number"], idempotent: false, items: "files" },
@@ -12129,6 +12264,8 @@ export interface Operations {
   "pulls.conflicts.get": { input: PullsConflictsGetInput; output: PullsConflictsGetOutput };
   /** Get a pull request's required checks. Fyrden: the status checks the active rulesets on the pull request's base branch require (`required_status_checks`), each judged on its head as a merge judges it: `passed` (success, skipped or neutral), `pending` (pending, queued, in progress, or a re-run started), `failing` (anything else) or `expected` (not reported). `deciding` lists the statuses and checks that decided each, with their links. `blocking` when any has not passed. Who merges plays no part: a role that bypasses a ruleset, or an actor type it leaves out, may merge anyway, and the merge decides. Needs `statuses:read` too. */
   "pulls.required_checks.get": { input: PullsRequiredChecksGetInput; output: PullsRequiredChecksGetOutput };
+  /** Get a pull request's merge readiness. Fyrden: an advisory readiness snapshot of a pull request, keyed to `(base_sha, head_sha)`: the base branch's tip and the head while open, the base it closed or merged at otherwise. Nothing is worked out for it: mergeability and conflicts are those worked out in the background for this pair (`pending` until then, `stale` when the one known is for another pair, `unavailable` past its budgets, when unreadable or with the base branch gone); conflicts are not counted (`count` is null), and are `unavailable` when the merge is `dirty` without conflicts to list (unrelated histories, or merge bases that cannot be combined); `up_to_date` is read within a bound, only when a rule asks for it. Reviews, threads and rules are judged as the active rulesets on the base branch ask, whoever merges (a role that bypasses a ruleset, or an actor type it leaves out, may meet less); each `pull_request` rule counts reviews with its own settings (`approvals` is the fewest any counts, `changes_requested` every request for changes any counts), and a code owners' review is left to the merge (`satisfied` null, `status` `pending`). `required_checks` needs `statuses:read` and `failing_jobs` (the checks of Fyrden's CI runs still kept that failed on the head, as `failure`, `error` or `timed_out`, at most 50 by name, with no logs or output) `actions:read`: without one, that section alone is `unavailable` with `missing_permission`. Like any authorized read, it may refresh the repository's cached snapshot of who has access (here as fresh as a merge needs it), with what a refresh records (the access epoch a team review request waits on); like any read of a commit's checks, it expires those past their retention. `pulls.merge`, with its own authorization and `sha`, decides. */
+  "pulls.status.get": { input: PullsStatusGetInput; output: PullsStatusGetOutput };
   /** Resolve a pull request's conflicts. Fyrden: merges the base branch's tip into the head branch with the given contents for every file whose lines conflict, as one merge commit (parents: the head, then the base tip) made and signed by the server. Write access; the head branch's rulesets apply. A head branch in a fork is written there: the caller needs write access to the fork, or the pull request's `maintainer_can_modify` (the author still writing the fork); that repository's rulesets apply. Refused when either branch moved since the conflicts were read (409 `head_moved`, `base_moved`), when a conflict cannot be resolved here (422 `not_editable`), when a conflicted file is missing (422 `unresolved`), or when a given file has no conflict (422 `not_conflicted`). Contents that still hold conflict markers are accepted and named in `markers`. */
   "pulls.conflicts.resolve": { input: PullsConflictsResolveInput; output: PullsConflictsResolveOutput };
   /** Update a pull request branch. Merges the base branch's tip into an open pull request's head branch (a merge commit made and signed by the server; parents: the head, then the base tip). Write access; the head branch's rulesets apply. A head branch in a fork is written there: the caller needs write access to the fork, or the pull request's `maintainer_can_modify` (the author still writing the fork); that repository's rulesets apply. Refused (422) when it conflicts (resolve the conflicts instead) or when the head already contains the base tip; refused (409) when `expected_head_sha` is not the head. Done before the answer, which is GitHub's 202. */
