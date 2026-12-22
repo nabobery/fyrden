@@ -31,8 +31,9 @@ There is no CLA.
 1. Open or find an issue for anything non-trivial, so the approach can be
    agreed first.
 2. Branch from `main`, keep the change focused, and follow `AGENTS.md`.
-3. Run `pnpm lint`, `pnpm turbo run typecheck test` and, for Worker changes,
-   `pnpm turbo run deploy:dry-run` before pushing.
+3. Before pushing, run the checks the change affects, at least `pnpm lint` and
+   the affected typechecks and tests, as
+   [Verification by stage](docs/testing.md#verification-by-stage) describes.
 4. Open a pull request that explains what changed and why. CI must be green and
    a maintainer must approve it.
 

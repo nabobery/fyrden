@@ -110,10 +110,12 @@ from review to commit or push does not itself invalidate a result.
   [Coverage and mutation testing](#coverage-and-mutation-testing).
 - **Integration and load.** Check the workflow on the branch being tested for
   runner and other conditional jobs. Verify changed user or API flows that
-  existing checks do not exercise. CI runs no load scenarios, so for
-  concurrency or load changes run a relevant scenario from `tools/loadtest`
-  (see `tools/loadtest/README.md`) and restore any temporary overrides
-  afterward. Record unavailable runtimes, credentials and skipped
+  existing checks do not exercise. The end-to-end suite's
+  `tools/ci/e2e/push-load.test.ts` runs four agents pushing three commits
+  each to their own branches with stock git, but CI runs none of the
+  `tools/loadtest` scenarios. For concurrency or load changes, run a relevant
+  scenario from `tools/loadtest` (see `tools/loadtest/README.md`) and restore
+  any temporary overrides afterward. Record unavailable runtimes, credentials and skipped
   cases as gaps rather than passes.
 
 When CI is unavailable or lacks a needed case, run the corresponding checks in
