@@ -179,13 +179,34 @@ export function ThreadView({
   );
 }
 
+/** The threads on lines of a file whose lines are not drawn by the renderer, listed after it. */
+export function LineThreads({
+  threads,
+  viewer,
+  canAct,
+}: {
+  threads: Thread[];
+  viewer: string | null;
+  canAct: boolean;
+}) {
+  if (threads.length === 0) return null;
+  return (
+    <div className="threads">
+      <h4>Comments on its lines</h4>
+      {threads.map((t) => (
+        <ThreadView key={t.id} thread={t} viewer={viewer} canAct={canAct} />
+      ))}
+    </div>
+  );
+}
+
 export interface LinePick {
   side: DiffSide;
   start: number;
   end: number;
 }
 
-interface LineFields {
+export interface LineFields {
   side: DiffSide;
   start: string;
   line: string;
@@ -197,6 +218,17 @@ function fieldsOf(pick: LinePick | null): LineFields {
     start: pick && pick.start !== pick.end ? String(pick.start) : "",
     line: pick ? String(pick.end) : "",
   };
+}
+
+const isLine = (value: string) => /^[1-9][0-9]*$/.test(value);
+
+/** The lines the fields name, as a phrase; null while they don't name any that could be sent. */
+export function pickedLines({ side, start, line }: LineFields): string | null {
+  if (!isLine(line) || (start !== "" && !isLine(start)) || Number(start) > Number(line))
+    return null;
+  return start === "" || start === line
+    ? `${sideName(side)} line ${line}`
+    : `${sideName(side)} lines ${start}–${line}`;
 }
 
 /**
@@ -228,20 +260,27 @@ export function LineCommentForm({
   const [lines, setLines] = useState(() => fieldsOf(pick));
   const [body, setBody] = useState("");
   const [shown, setShown] = useState({ pick, head: headSha });
+  const [fieldsOpen, setFieldsOpen] = useState(pick === null);
+  // A closed fold must never hide a field the browser refuses to send: it would say nothing.
+  const picked = pickedLines(lines);
+  const linesOpen = fieldsOpen || picked === null;
   /** The head moved under a comment being written (to the one shown now). */
   const [moved, setMoved] = useState(false);
   if (shown.head !== headSha) {
     setShown({ pick, head: headSha });
     setLines(fieldsOf(null));
+    setFieldsOpen(true);
     setMoved(body.trim() !== "");
   } else if (shown.pick !== pick) {
     // Lines picked again fill the fields in afresh; the comment written so far stays.
     setShown({ pick, head: headSha });
     setLines(fieldsOf(pick));
+    setFieldsOpen(pick === null);
     setMoved(false);
   }
   const edit = (change: Partial<LineFields>) => {
     setLines({ ...lines, ...change });
+    setFieldsOpen(true);
     setMoved(false);
   };
   useEffect(() => {
@@ -274,45 +313,60 @@ export function LineCommentForm({
           <input type="hidden" name="previous_path" value={previousPath} />
         )}
         <input type="hidden" name="commit_id" value={shown.head} />
-        <div className="row">
-          <span>
-            <label htmlFor={`${id}-side`}>Side</label>
-            <select
-              id={`${id}-side`}
-              name="side"
-              value={lines.side}
-              onChange={(e) => edit({ side: e.currentTarget.value === "LEFT" ? "LEFT" : "RIGHT" })}
-            >
-              <option value="RIGHT">New file (head)</option>
-              <option value="LEFT">Old file (base)</option>
-            </select>
-          </span>
-          <span>
-            <label htmlFor={`${id}-start`}>First line (for a range)</label>
-            <input
-              id={`${id}-start`}
-              name="start_line"
-              type="number"
-              min={1}
-              inputMode="numeric"
-              value={lines.start}
-              onChange={(e) => edit({ start: e.currentTarget.value })}
-            />
-          </span>
-          <span>
-            <label htmlFor={`${id}-line`}>Line</label>
-            <input
-              id={`${id}-line`}
-              name="line"
-              type="number"
-              min={1}
-              required
-              inputMode="numeric"
-              value={lines.line}
-              onChange={(e) => edit({ line: e.currentTarget.value })}
-            />
-          </span>
-        </div>
+        <details
+          className="disclosure line-fields"
+          open={linesOpen}
+          onToggle={(e) => {
+            if (picked === null) e.currentTarget.open = true;
+            else setFieldsOpen(e.currentTarget.open);
+          }}
+        >
+          <summary id={`${id}-lines`}>
+            {picked === null ? "Choose lines" : `Commenting on ${picked}`}
+            {!linesOpen && " · Change"}
+          </summary>
+          <div className="row">
+            <span>
+              <label htmlFor={`${id}-side`}>Side</label>
+              <select
+                id={`${id}-side`}
+                name="side"
+                value={lines.side}
+                onChange={(e) =>
+                  edit({ side: e.currentTarget.value === "LEFT" ? "LEFT" : "RIGHT" })
+                }
+              >
+                <option value="RIGHT">New file (head)</option>
+                <option value="LEFT">Old file (base)</option>
+              </select>
+            </span>
+            <span>
+              <label htmlFor={`${id}-start`}>First line (for a range)</label>
+              <input
+                id={`${id}-start`}
+                name="start_line"
+                type="number"
+                min={1}
+                inputMode="numeric"
+                value={lines.start}
+                onChange={(e) => edit({ start: e.currentTarget.value })}
+              />
+            </span>
+            <span>
+              <label htmlFor={`${id}-line`}>Line</label>
+              <input
+                id={`${id}-line`}
+                name="line"
+                type="number"
+                min={1}
+                required
+                inputMode="numeric"
+                value={lines.line}
+                onChange={(e) => edit({ line: e.currentTarget.value })}
+              />
+            </span>
+          </div>
+        </details>
         <label htmlFor={`${id}-body`}>
           Comment (Markdown; a ```suggestion block suggests a change)
         </label>
@@ -320,6 +374,7 @@ export function LineCommentForm({
           id={`${id}-body`}
           name="body"
           className="short"
+          aria-describedby={`${id}-lines`}
           required
           ref={bodyField}
           value={body}

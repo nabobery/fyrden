@@ -1,0 +1,61 @@
+@layer components {
+  /* The line and separator heights of @pierre/diffs 1.7.3, so its rows land where these were. */
+  .plain-diff {
+    width: max-content;
+    min-width: 100%;
+    margin: 0;
+    padding: var(--space-2) 0;
+    overflow: visible;
+    border-radius: 0;
+    background: none;
+    line-height: 1.25rem;
+  }
+  .plain-diff-line {
+    display: block;
+    min-height: 1.25rem;
+    padding-inline-end: var(--space-4);
+  }
+  .plain-diff-line[data-kind="added"] {
+    background: var(--diff-added);
+  }
+  .plain-diff-line[data-kind="removed"] {
+    background: var(--diff-removed);
+  }
+  .plain-diff-line[data-kind="hunk"] {
+    margin-block: var(--space-2);
+    padding-inline-start: var(--space-3);
+    line-height: 2rem;
+    background: var(--panel);
+    color: var(--muted);
+  }
+  .plain-diff-line[data-kind="hunk"]:first-child {
+    margin-block-start: 0;
+  }
+  .plain-diff-line[data-kind="note"] {
+    color: var(--muted);
+  }
+  .plain-diff-numbers {
+    display: inline-block;
+    padding-inline: var(--space-3);
+    color: var(--muted);
+    user-select: none;
+  }
+  p.plain-diff-cut {
+    margin: 0;
+    padding: var(--space-2) var(--space-4);
+  }
+  /* The renderer's drawing is laid out unseen over the plain one, so nothing moves to its top
+     when it takes over. */
+  .diff-stack {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-items: start;
+  }
+  .diff-stack > * {
+    grid-area: 1 / 1;
+    min-width: 0;
+  }
+  .diff-unseen {
+    visibility: hidden;
+  }
+}

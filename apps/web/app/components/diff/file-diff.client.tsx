@@ -4,13 +4,14 @@
  * highlighter chosen for the session (`highlighter.ts`: Highlights'
  * WebAssembly lexers where they run, else Shiki's JavaScript RegExp
  * engine; Shiki on the page's own thread once workers fail; the patch as
- * text once nothing highlights). Only the
+ * text once nothing highlights). It is laid out unseen over the plain diff
+ * until it has rows to show. Only the
  * lines near the screen are in the page: the renderer's virtualizer
  * follows the window's scroll. Its review threads sit under their lines;
  * a click on a line's gutter, or a selection of lines, picks them for a
  * new comment.
  */
-import { InteractionManager, Virtualizer } from "@pierre/diffs";
+import { InteractionManager } from "@pierre/diffs";
 import {
   type DiffLineAnnotation,
   FileDiff,
@@ -30,8 +31,10 @@ import {
   THEMES,
 } from "./highlighter.js";
 import { apiSide, rendererSide } from "./patch.js";
+import { UndrawnDiff } from "./plain-diff.js";
 import { newPoolWorker } from "./pool-worker.client.js";
-import { type LinePick, ThreadView } from "./thread.js";
+import { steadyVirtualizer } from "./steady-virtualizer.client.js";
+import { type LinePick, LineThreads, ThreadView } from "./thread.js";
 import { useWindowVirtualizer } from "./window-virtualizer.js";
 
 const choice = await sessionHighlighter();
@@ -101,14 +104,19 @@ export default function FileDiffView({
   // The drawing the renderer failed (it shows its own error in its place, and draws none
   // of the file's threads): that file is shown as text instead, the session unchanged.
   const [failedOn, setFailedOn] = useState<object | null>(null);
+  // The step that has drawn rows here; until one has, the plain diff holds the place (and the
+  // threads, which are never on the page twice).
+  const [drawnOn, setDrawnOn] = useState<number | null>(null);
+  const step = highlighter?.step ?? null;
+  const revealed = step !== null && drawnOn === step;
   const annotations = useMemo(
     () =>
-      threads.flatMap((t): DiffLineAnnotation<{ thread: number }>[] =>
+      (revealed ? threads : []).flatMap((t): DiffLineAnnotation<{ thread: number }>[] =>
         t.line === null
           ? []
           : [{ side: rendererSide(t.side), lineNumber: t.line, metadata: { thread: t.id } }],
       ),
-    [threads],
+    [threads, revealed],
   );
   const mode = useThemeMode();
   const options = useMemo(() => {
@@ -147,13 +155,17 @@ export default function FileDiffView({
       onLineSelected: pick,
       onPostRender: (node: HTMLElement) => {
         if (node.shadowRoot?.querySelector("[data-error-wrapper]")) setFailedOn(fileDiff ?? null);
+        else if (node.shadowRoot?.querySelector("[data-line]")) setDrawnOn(step);
         nameScrollingColumns(node, path);
       },
     };
-  }, [diffStyle, canAct, onPick, engine, fileDiff, mode, path]);
-  const virtualizer = useWindowVirtualizer(() => new Virtualizer());
+  }, [diffStyle, canAct, onPick, engine, fileDiff, mode, path, step]);
+  const virtualizer = useWindowVirtualizer(steadyVirtualizer);
   if (!fileDiff) return <p className="error">These changes could not be read.</p>;
-  if (!highlighter) return <p className="muted">Drawing changes…</p>;
+  const undrawn = !revealed && (
+    <UndrawnDiff patch={patch} threads={threads} viewer={viewer} canAct={canAct} />
+  );
+  if (!highlighter) return <div className="diff-stack">{undrawn}</div>;
   const failed = failedOn !== null && failedOn === fileDiff;
   if (!engine || failed) {
     // Nothing highlights in this session, or this file failed to draw: the patch as text,
@@ -168,14 +180,7 @@ export default function FileDiffView({
           <p className="error">These changes could not be drawn; here they are as text.</p>
         )}
         <pre className="patch-text">{patch}</pre>
-        {threads.length > 0 && (
-          <div className="threads">
-            <h4>Comments on its lines</h4>
-            {threads.map((t) => (
-              <ThreadView key={t.id} thread={t} viewer={viewer} canAct={canAct} />
-            ))}
-          </div>
-        )}
+        <LineThreads threads={threads} viewer={viewer} canAct={canAct} />
       </div>
     );
   }
@@ -195,21 +200,25 @@ export default function FileDiffView({
     step: highlighter.step,
   });
   return (
-    <VirtualizerContext.Provider value={virtualizer}>
-      <div
-        key={highlighter.step}
-        data-highlighter={highlighter.name}
-        data-pool={highlighter.pool ? "workers" : "none"}
-      >
-        {highlighter.pool ? (
-          <WorkerPoolContextProvider poolOptions={pool} highlighterOptions={highlighting}>
-            <PoolWatch choice={choice} step={highlighter.step} />
-            {drawn}
-          </WorkerPoolContextProvider>
-        ) : (
-          drawn
-        )}
-      </div>
-    </VirtualizerContext.Provider>
+    <div className="diff-stack">
+      {undrawn}
+      <VirtualizerContext.Provider value={virtualizer}>
+        <div
+          key={highlighter.step}
+          className={revealed ? undefined : "diff-unseen"}
+          data-highlighter={highlighter.name}
+          data-pool={highlighter.pool ? "workers" : "none"}
+        >
+          {highlighter.pool ? (
+            <WorkerPoolContextProvider poolOptions={pool} highlighterOptions={highlighting}>
+              <PoolWatch choice={choice} step={highlighter.step} />
+              {drawn}
+            </WorkerPoolContextProvider>
+          ) : (
+            drawn
+          )}
+        </div>
+      </VirtualizerContext.Provider>
+    </div>
   );
 }

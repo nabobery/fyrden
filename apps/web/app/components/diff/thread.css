@@ -10,6 +10,12 @@
     max-height: 40rem;
     overflow: auto;
   }
+  .line-fields {
+    margin: 0 0 var(--space-2);
+  }
+  .line-fields > summary {
+    font-weight: 600;
+  }
   .thread {
     margin: 0.5rem;
     font-family: var(--font-sans);

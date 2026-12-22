@@ -1,9 +1,14 @@
 // A pull request's files: the server lists them (with their review threads)
-// and leaves the hunks out of the page, which loads them a page at a time
-// from its own route; diff comments, replies, resolving and suggestions
+// and draws the start of the first one's hunks, leaving the rest out of the
+// page, which loads them a page at a time from its own route; diff comments, replies, resolving and suggestions
 // reach the API as it takes them; hostile file names and comments stay text.
 
-import { describe, expect, it } from "vitest";
+import { type ComponentProps, use } from "react";
+import { describe, expect, it, vi } from "vitest";
+import { FileChanges, type Patches } from "../app/components/diff/file-changes.js";
+import { PLAIN_DIFF_MAX_BYTES, PLAIN_DIFF_MAX_LINES } from "../app/components/diff/patch.js";
+import { LineCommentForm, pickedLines } from "../app/components/diff/thread.js";
+import { Drafts } from "../app/components/drafts.js";
 import { type ReviewComment, sameComparison } from "../app/lib/pulls.js";
 import { filesByPath, threadsOf } from "../app/lib/review-threads.server.js";
 import { holdsSuggestion } from "../app/lib/suggestion.client.js";
@@ -12,6 +17,9 @@ import { loader as patches } from "../app/routes/repo.pull.patches.js";
 import { formPost, json, ORIGIN } from "./helpers/context.js";
 import { api, pathOf, pullRequest, VIEWER } from "./helpers/pulls.js";
 import { ACTIVE_TAG, escaped, HOSTILE, renderPage } from "./helpers/render.js";
+
+const neverReady = new Promise<never>(() => {});
+vi.mock("../app/components/diff/file-diff.client.js", () => ({ default: () => use(neverReady) }));
 
 const params = { owner: "ada", repo: "demo", number: "7" };
 const HEAD = "b".repeat(40);
@@ -68,12 +76,16 @@ function comment(extra: Record<string, unknown>): ReviewComment {
 }
 
 describe("the files page", () => {
-  it("lists a page of files without their hunks, and their threads", async () => {
+  it("lists a page of files, only the first one's hunks with them, and their threads", async () => {
     const { context, calls } = api({
       "GET /api/repos/ada/demo/pulls/7": () => json(pullRequest()),
       "GET /api/repos/ada/demo/pulls/7/files": () =>
         filesPage(
-          [file("a.ts"), file("b.bin", { patch: undefined, patch_omitted: "binary" })],
+          [
+            file("b.bin", { patch: undefined, patch_omitted: "binary" }),
+            file("a.ts"),
+            file("c.ts", { patch: "@@ -8 +8 @@\n-c\n+d\n" }),
+          ],
           "n2",
         ),
       "GET /api/repos/ada/demo/pulls/7/comments": () =>
@@ -95,13 +107,45 @@ describe("the files page", () => {
       "GET /api/repos/ada/demo/pulls/7/files?per_page=30&cursor=c1",
     );
     expect(data.files.map((f) => [f.filename, f.hasPatch, "patch" in f])).toEqual([
-      ["a.ts", true, false],
       ["b.bin", false, false],
+      ["a.ts", true, false],
+      ["c.ts", true, false],
     ]);
+    expect(data.firstPatch).toEqual({
+      filename: "a.ts",
+      patch: "@@ -1 +1 @@\n-a\n+b\n",
+      cut: false,
+    });
+    expect([data.headSha, data.mergeBaseSha]).toEqual([HEAD, BASE]);
     expect(data.threads.map((t) => [t.id, t.comments.map((c) => c.id)])).toEqual([[1, [1, 2]]]);
     expect(data.diffStyle).toBe("split");
     expect(data.pages.next).toBe("/ada/demo/pull/7/files?cursor=n2&style=split");
-    expect(JSON.stringify(data)).not.toContain("@@ -1 +1 @@");
+    expect(JSON.stringify(data)).not.toContain("@@ -8 +8 @@");
+  });
+
+  it("sends no more of the first file's hunks than a plain diff may hold", async () => {
+    const sent = async (patch: string) => {
+      const { context } = api({
+        "GET /api/repos/ada/demo/pulls/7": () => json(pullRequest()),
+        "GET /api/repos/ada/demo/pulls/7/files": () => filesPage([file("a.ts", { patch })]),
+        "GET /api/repos/ada/demo/pulls/7/comments": () => json({ comments: [], next_cursor: null }),
+      });
+      const data = await loader({
+        request: new Request(`${ORIGIN}/ada/demo/pull/7/files`),
+        context,
+        params,
+      } as never);
+      return data.firstPatch;
+    };
+    const long = await sent(`@@ -0,0 +1,3000 @@\n${"+line\n".repeat(3000)}`);
+    expect(long?.cut).toBe(true);
+    expect(long?.patch.match(/\n/g)).toHaveLength(PLAIN_DIFF_MAX_LINES);
+    const wide = await sent(`@@ -0,0 +1,100 @@\n${`+${"é".repeat(500)}\n`.repeat(100)}`);
+    expect(wide?.cut).toBe(true);
+    const bytes = Buffer.byteLength(wide?.patch ?? "");
+    expect(bytes).toBeLessThanOrEqual(PLAIN_DIFF_MAX_BYTES);
+    expect(bytes).toBeGreaterThan(PLAIN_DIFF_MAX_BYTES - 1002);
+    expect(await sent(`@@ -0,0 +1 @@\n+${"x".repeat(1024 * 1024)}`)).toBeNull();
   });
 
   it("reads one page of review comments a navigation, within a source budget, losing none", async () => {
@@ -397,13 +441,10 @@ describe("a file named only by whitespace", () => {
 
   it("is named escaped in the index and its heading, as its path does", () => {
     const html = draw([file(" "), file("src/ "), file("a/ /b", { previous_filename: " /b" })]);
-    expect(html).toContain('<a href="#file-0"><span class="path-base">%20</span></a>');
-    expect(html).toContain(
-      '<a href="#file-1"><span class="path-folder">src/</span><span class="path-base">%20</span></a>',
-    );
-    expect(html).toContain(
-      '<a href="#file-2"><span class="path-folder">a/%20/</span><span class="path-base">b</span></a>',
-    );
+    expect(html).toContain('<a href="#file-0" title="%20">%20</a>');
+    expect(html).toContain('<a href="#file-1" title="src/%20">%20</a>');
+    expect(html).toContain("<summary>a/%20</summary>");
+    expect(html).toContain('<a href="#file-2" title="a/%20/b">b</a>');
     expect(html).toContain(
       '<h3 id="file-0-name" class="file-name"><span class="path-base">%20</span></h3>',
     );
@@ -413,6 +454,203 @@ describe("a file named only by whitespace", () => {
     expect(html).toMatch(
       /<h3 id="file-2-name" class="file-name"><span class="path-folder">%20\/b<\/span> →/,
     );
+  });
+});
+
+describe("a file's changes before the renderer draws them", () => {
+  const PATCH = "@@ -7,3 +7,3 @@ <b>\n same\n-old <i>\n+new\n end\n\\ No newline at end of file\n";
+  const changes = (extra: Partial<ComponentProps<typeof FileChanges>>) =>
+    renderPage(
+      () => (
+        <Drafts viewer={VIEWER} page="/ada/demo/pull/7">
+          <FileChanges
+            file={{ ...file("a.ts"), hasPatch: true } as never}
+            patches={{ state: "loading" }}
+            preview={undefined}
+            near={false}
+            threads={[]}
+            viewer={VIEWER}
+            canAct
+            headSha={HEAD}
+            mergeBaseSha={BASE}
+            diffStyle="unified"
+            onPick={() => {}}
+            {...extra}
+          />
+        </Drafts>
+      ),
+      "/ada/demo/pull/7/files",
+      null,
+    );
+  const rows = (html: string) =>
+    [
+      ...html.matchAll(
+        /<span class="plain-diff-line" data-kind="(\w+)">(?:<span class="plain-diff-numbers">([^<]*)<\/span>)?<span class="plain-diff-text">([^<]*)<\/span>/g,
+      ),
+    ].map((m) => m.slice(1));
+  const drawn = [
+    ["hunk", undefined, "@@ -7,3 +7,3 @@ &lt;b&gt;"],
+    ["context", "7 7", " same"],
+    ["removed", "8  ", "-old &lt;i&gt;"],
+    ["added", "  8", "+new"],
+    ["context", "9 9", " end"],
+    ["note", "   ", "\\ No newline at end of file"],
+  ];
+  const loaded = (patch: string): Patches => ({
+    state: "loaded",
+    byName: new Map([["a.ts", patch]]),
+  });
+
+  it("are the numbered lines sent with the page, while its patches load or fail to", () => {
+    const preview = { patch: PATCH, cut: false };
+    expect(rows(changes({ preview }))).toEqual(drawn);
+    const failed = changes({ preview, patches: { state: "failed" } });
+    expect(failed).toContain("could not be loaded");
+    expect(rows(failed)).toEqual(drawn);
+    expect(changes({})).toContain("Loading changes…");
+  });
+
+  it("give way to a reload when the pull request moved on", () => {
+    const html = changes({ preview: { patch: PATCH, cut: false }, patches: { state: "stale" } });
+    expect(html).toContain("The pull request changed since this page was loaded.");
+    expect(html).toContain(">Reload</button>");
+    expect(rows(html)).toEqual([]);
+  });
+
+  it("are the loaded patch's lines and its threads, whichever file it is, until it is drawn", () => {
+    const threads = threadsOf(
+      [comment({ body: "on a line" })],
+      pullRequest() as never,
+      new Map([["a.ts", "a.ts"]]),
+    );
+    const html = changes({ patches: loaded(PATCH), near: true, threads });
+    expect(rows(html)).toEqual(drawn);
+    expect(html).toContain("on a line");
+    expect(html).not.toMatch(/Drawing/);
+    expect(changes({ patches: loaded(PATCH) })).toContain("when you scroll to them");
+  });
+
+  it("never draw more rows than the bound, and say so", () => {
+    // The hunk's own header, from the top of the file, counts and is not drawn.
+    const patch = `@@ -0,0 +1,3000 @@\n${"+line\n".repeat(3000)}`;
+    const html = changes({ patches: loaded(patch), near: true });
+    expect(rows(html)).toHaveLength(PLAIN_DIFF_MAX_LINES - 1);
+    expect(html).toContain("Only the start of these changes is shown");
+    expect(changes({ patches: loaded(PATCH), near: true })).not.toContain("Only the start");
+  });
+});
+
+describe("the files page as served", () => {
+  const served = (extra: Record<string, unknown> = {}) =>
+    renderPage(PullFiles, "/ada/demo/pull/7/files", {
+      owner: "ada",
+      repo: "demo",
+      pull: pullRequest(),
+      viewer: VIEWER,
+      cursor: null,
+      files: [file("src/a.ts"), file("src/lib/b.ts", { status: "added" }), file("c.ts")].map(
+        (f) => ({ ...f, patch: undefined, hasPatch: true }),
+      ),
+      firstPatch: { filename: "src/a.ts", patch: "@@ -1 +1 @@\n-a\n+b\n", cut: false },
+      headSha: HEAD,
+      mergeBaseSha: BASE,
+      truncated: false,
+      pages: { next: null, first: null },
+      threads: [],
+      threadPages: { next: null, first: null },
+      diffStyle: "unified",
+      ...extra,
+    });
+
+  it("holds the first file's changes, and no other's", () => {
+    const html = served();
+    expect(html).not.toMatch(/Drawing/);
+    expect(html.match(/class="plain-diff"/g)).toHaveLength(1);
+    expect(html).toMatch(
+      /aria-label="Changes to src\/a\.ts" tabindex="0"><pre class="plain-diff">/i,
+    );
+    expect(html.match(/Loading changes…/g)).toHaveLength(2);
+  });
+
+  it("nests the files by folder, each with its status in words and an unread Viewed mark", () => {
+    const nav = /<nav aria-label="Changed files"[\s\S]*?<\/nav>/.exec(served())?.[0] ?? "";
+    expect([...nav.matchAll(/<summary>([^<]*)<\/summary>/g)].map((m) => m[1])).toEqual([
+      "Files",
+      "src",
+      "lib",
+    ]);
+    expect([...nav.matchAll(/<a href="([^"]*)" title="([^"]*)"/g)].map((m) => m.slice(1))).toEqual([
+      ["#file-0", "src/a.ts"],
+      ["#file-1", "src/lib/b.ts"],
+      ["#file-2", "c.ts"],
+    ]);
+    expect(nav.match(/<details[^>]* open=""/g)).toHaveLength(3);
+    expect(nav).toContain('data-status="added">added<');
+    expect(nav).toMatch(/<input type="checkbox" aria-label="Viewed src\/a\.ts" disabled=""\/>/);
+  });
+
+  it("offers to jump to the review only where there is a form for one", () => {
+    const link = 'href="#submit-review"';
+    expect(served()).toContain(link);
+    expect(served()).toContain('id="submit-review"');
+    for (const html of [
+      served({ viewer: null }),
+      served({ pull: pullRequest({ state: "closed" }) }),
+    ]) {
+      expect(html).not.toContain(link);
+      expect(html).not.toContain('id="submit-review"');
+    }
+  });
+});
+
+describe("a line comment's lines", () => {
+  const fold = (pick: ComponentProps<typeof LineCommentForm>["pick"]) => {
+    const html = renderPage(
+      () => (
+        <Drafts viewer={VIEWER} page="/ada/demo/pull/7">
+          <LineCommentForm path="a.ts" headSha={HEAD} pick={pick} open onToggle={() => {}} />
+        </Drafts>
+      ),
+      "/ada/demo/pull/7/files",
+      null,
+    );
+    const [, open, said] =
+      /<details class="disclosure line-fields"( open="")?><summary[^>]*>([\s\S]*?)<\/summary>/.exec(
+        html,
+      ) ?? [];
+    return { open: open !== undefined, said: said?.replaceAll("<!-- -->", "") };
+  };
+
+  it("are asked for in the open while none are picked: a folded empty field blocks sending", () => {
+    expect(fold(null)).toEqual({ open: true, said: "Choose lines" });
+  });
+
+  it("are folded under what was picked in the diff", () => {
+    expect(fold({ side: "RIGHT", start: 3, end: 5 })).toEqual({
+      open: false,
+      said: "Commenting on new lines 3–5 · Change",
+    });
+    expect(fold({ side: "LEFT", start: 4, end: 4 })).toEqual({
+      open: false,
+      said: "Commenting on old line 4 · Change",
+    });
+  });
+
+  it("are named only when they could be sent", () => {
+    const right = { side: "RIGHT" as const };
+    expect(pickedLines({ ...right, start: "", line: "4" })).toBe("new line 4");
+    expect(pickedLines({ ...right, start: "4", line: "4" })).toBe("new line 4");
+    expect(pickedLines({ ...right, start: "9", line: "10" })).toBe("new lines 9–10");
+    for (const [start, line] of [
+      ["", ""],
+      ["3", ""],
+      ["", "0"],
+      ["", "1.5"],
+      ["", "1e3"],
+      ["-1", "4"],
+      ["5", "4"],
+    ] as const)
+      expect(pickedLines({ ...right, start, line }), `${start}-${line}`).toBeNull();
   });
 });
 

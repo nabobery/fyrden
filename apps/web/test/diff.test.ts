@@ -5,7 +5,15 @@
 import { preloadDiffHTML } from "@pierre/diffs/ssr";
 import { describe, expect, it } from "vitest";
 import { fileDiffOf } from "../app/components/diff/file-diff.js";
-import { changeType, isShown, shownLines } from "../app/components/diff/patch.js";
+import {
+  changeType,
+  isShown,
+  PLAIN_DIFF_MAX_BYTES,
+  PLAIN_DIFF_MAX_LINES,
+  plainLines,
+  shownLines,
+  startOfPatch,
+} from "../app/components/diff/patch.js";
 import { HOSTILE } from "./helpers/render.js";
 
 const HUNKS =
@@ -33,6 +41,50 @@ describe("the lines a file's hunks show", () => {
   it("are none for an empty patch, and ignore a line that only looks like a header", () => {
     expect(shownLines("")).toEqual({ LEFT: [], RIGHT: [] });
     expect(shownLines("@@ -1 +1 @@\n-@@ -5,2 +5,2 @@\n+x\n").LEFT).toEqual([[1, 1]]);
+  });
+});
+
+describe("the start of a patch", () => {
+  it("is all of one within the bounds, with or without a last line ending", () => {
+    for (const patch of ["", "@@ -1 +1 @@\n-a\n+b", HUNKS])
+      expect(startOfPatch(patch)).toEqual({ patch, cut: false });
+  });
+
+  it("stops at a whole line on either bound, exactly", () => {
+    const lines = (n: number) => "+\n".repeat(n);
+    expect(startOfPatch(lines(PLAIN_DIFF_MAX_LINES)).cut).toBe(false);
+    expect(startOfPatch(lines(PLAIN_DIFF_MAX_LINES + 1))).toEqual({
+      patch: lines(PLAIN_DIFF_MAX_LINES),
+      cut: true,
+    });
+    const full = `+${"x".repeat(PLAIN_DIFF_MAX_BYTES - 2)}\n`;
+    expect(startOfPatch(full)).toEqual({ patch: full, cut: false });
+    expect(startOfPatch(`${full}+\n`)).toEqual({ patch: full, cut: true });
+    expect(startOfPatch(`+${full}`)).toEqual({ patch: "", cut: true });
+  });
+
+  it("counts bytes, not characters", () => {
+    const line = `+${"é".repeat(PLAIN_DIFF_MAX_BYTES / 2)}\n`;
+    expect(line.length).toBeLessThan(PLAIN_DIFF_MAX_BYTES);
+    expect(startOfPatch(line)).toEqual({ patch: "", cut: true });
+  });
+});
+
+describe("a plain diff's lines", () => {
+  it("are numbered from each hunk's header, whatever they look like", () => {
+    const patch =
+      "@@ -3,3 +3,3 @@ f()\n-- a/x\n++ b/x\n @@ -1 +1 @@\n-z\r\n\\ No newline\n@@ -40 +41,0 @@\n-y\n";
+    expect(plainLines(patch).map((l) => [l.kind, l.oldLine, l.newLine, l.text])).toEqual([
+      ["hunk", 3, 3, "@@ -3,3 +3,3 @@ f()"],
+      ["removed", 3, null, "-- a/x"],
+      ["added", null, 3, "++ b/x"],
+      ["context", 4, 4, " @@ -1 +1 @@"],
+      ["removed", 5, null, "-z"],
+      ["note", null, null, "\\ No newline"],
+      ["hunk", 40, 41, "@@ -40 +41,0 @@"],
+      ["removed", 40, null, "-y"],
+    ]);
+    expect(plainLines("")).toEqual([]);
   });
 });
 
