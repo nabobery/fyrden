@@ -70,6 +70,71 @@ a machine short of memory add `--concurrency=1` to heavy runs (`test`,
 `test:coverage`, `test:shuffle`), for example
 `FYRDEN_TEST_WORKERS=1 pnpm turbo run test --concurrency=1`.
 
+## Verification by stage
+
+Use local checks for development feedback and pull request CI for broad
+automated verification. Select checks from the changed behavior, affected
+callers and test infrastructure. Record each command, its result and the
+revision or uncommitted diff it covers. Reuse a result while its relevant
+source, configuration, fixtures and runtime inputs remain unchanged. Moving
+from review to commit or push does not itself invalidate a result.
+
+| Stage | Evidence needed |
+|---|---|
+| Implementation and initial review | Observe the regression fail for the intended reason, then pass with the fix. Run affected unit and workerd tests, relevant caller tests, and lint and typechecks affected by the change. For browser behavior, exercise the affected journey. Documentation-only changes need consistency, link and diff checks. |
+| Review fixes and push | Rerun checks whose inputs or covered behavior changed. Expand coverage when a finding exposes a broader failure. A full local suite is not a prerequisite for every commit or push. Publication still needs the task's authorization. |
+| Pull request CI | Use the configured coverage, shuffle, end-to-end, interoperability, contract, dry-run and applicable mutation or runner jobs. Inspect job selection and actual results for the current PR revision. |
+| Merge | Require all required checks and applicable additional jobs to pass. Close the gaps below and verify behavior not established by automated checks. Record the tested head and base, including the merge revision when CI tests it. Pending, failed, cancelled, missing or unexpectedly skipped checks remain unresolved. |
+
+### Close coverage gaps before merge
+
+- **Whole-suite order.** Changes to alarms, the outbox, jobs, concurrency or
+  workerd test setup require `pnpm turbo run test:shuffle` on the final relevant
+  inputs, or equivalent recorded whole-suite evidence for those inputs. The
+  shuffle jobs in `ci.yml` split each seed of the API suite across shards, so
+  they do not establish order coverage across shards. A nightly result for an
+  older revision is not evidence for a changed branch. Run this check once for
+  the reviewed inputs and repeat it only when a later change invalidates it.
+- **Mutation.** Require passing results for affected `git-core` scopes even
+  though mutation jobs are not repository-required checks. The CI selector
+  selects scopes from changed source directories or mutation configuration;
+  changes only to tests or shared helpers can select no scope. Incremental
+  results also reuse outcomes for unchanged mutants. When a scope's test
+  assertions, fixtures or helpers change, require a full run under the current
+  inputs, such as `FYRDEN_MUTATION_SCOPE=<scope> pnpm --filter @fyrden/git-core
+  exec stryker run --incremental --force`. A passing `--force` CI run on the
+  same inputs, such as the nightly mutation job, can supply this evidence. Each
+  scope's score uses only the fast tests that
+  `packages/git-core/stryker/scopes.mjs` selects for it, so a new exported
+  function needs a test in that set. See
+  [Coverage and mutation testing](#coverage-and-mutation-testing).
+- **Integration and load.** Check the workflow on the branch being tested for
+  runner and other conditional jobs. Verify changed user or API flows that
+  existing checks do not exercise. The end-to-end suite's
+  `tools/ci/e2e/push-load.test.ts` runs four agents pushing three commits
+  each to their own branches with stock git, but CI runs none of the
+  `tools/loadtest` scenarios. For concurrency or load changes, run a relevant
+  scenario from `tools/loadtest` (see `tools/loadtest/README.md`) and restore
+  any temporary overrides afterward. Record unavailable runtimes, credentials and skipped
+  cases as gaps rather than passes.
+
+When CI is unavailable or lacks a needed case, run the corresponding checks in
+a supported local environment or report the missing evidence. A clean code
+review does not replace execution evidence. Once broad CI results cover the
+current change, independent verification targets remaining behavior and
+boundaries rather than repeating the same suites.
+
+### Wait for actionable results
+
+Run long local commands with a completion notification and retain their logs.
+Use event-driven CI watching when available. The coordinating session yields
+while checks run, then reads the failing job and relevant excerpts when action
+is needed. Keep full logs on disk and pass concise failure summaries to the
+worker responsible for the fix. Keep local checks within the worker and
+concurrency limits in
+[Test workers on a local machine](#test-workers-on-a-local-machine), including
+focused checks that start workerd or build the application.
+
 ## Writing workerd tests
 
 - **Fixtures a global setup provides go to every file of their Vitest
@@ -147,8 +212,9 @@ a machine short of memory add `--concurrency=1` to heavy runs (`test`,
   the state directory after it, never before. The e2e `hookTimeout` (60 s,
   `tools/ci/vitest.e2e.config.ts`) leaves a teardown room for the browser's
   close, the grace and the cleanup.
-- Run `pnpm turbo run test:shuffle` before review on any change to alarms, the
-  outbox, jobs or a test's setup: it runs the workerd suites in random orders.
+- For changes to alarms, the outbox, jobs, concurrency or workerd test setup,
+  complete the
+  [whole-suite order checks](#close-coverage-gaps-before-merge) before merge.
 
 ## Flake triage
 

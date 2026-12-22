@@ -345,10 +345,12 @@ describe("CodeRabbit V3 configuration", () => {
     expect(strings(metadata.paths)).toEqual(expect.arrayContaining([...paths]));
   });
 
-  it("requires shuffle verification for stateful changes and keeps determinism scoped to tests and config", () => {
+  it("requires shuffle verification before merge for stateful changes and keeps determinism scoped to tests and config", () => {
     const statefulFile = ".coderabbit/instructions/stateful-do-and-migrations.md";
     const { body } = parseFrontMatter(statefulFile, read(statefulFile));
     expect(body).toContain("pnpm turbo run test:shuffle");
+    expect(body).toContain("before merge");
+    expect(body).not.toContain("before review");
 
     const testsFile = ".coderabbit/instructions/tests-determinism.md";
     const { metadata } = parseFrontMatter(testsFile, read(testsFile));
