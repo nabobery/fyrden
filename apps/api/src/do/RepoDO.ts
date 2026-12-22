@@ -209,9 +209,11 @@ import {
   type ContentsView,
   contents,
   type DirCursor,
+  type LineWindow,
   rawFile,
   readme,
   type TreeListing,
+  type TreeListingInput,
   treeListing,
 } from "./repo/contents.js";
 import {
@@ -322,6 +324,7 @@ import {
 } from "./repo/reactions.js";
 import { REBASE_POLICY, type RebasePolicy } from "./repo/rebase-replay.js";
 import { RebaseSagas } from "./repo/rebase-saga.js";
+import { type RefWriteInput, type RefWriteResult, writeRef } from "./repo/ref-writes.js";
 import { type IncomingReferences, RepoReferences } from "./repo/references.js";
 import {
   type AssetCaller,
@@ -4034,6 +4037,20 @@ export class RepoDO extends MigratingDO {
     });
   }
 
+  /**
+   * Creates or deletes a branch or tag through the push path (see
+   * `writeRef`): the Worker has checked `contents:write`; the token is
+   * checked again at the commit point.
+   */
+  writeRef(input: RefWriteInput): Promise<Browsed<RefWriteResult>> {
+    const refused = this.#captureRefusal();
+    if (refused) return Promise.resolve(fail(refused.status, refused.code, refused.error));
+    return this.#measured("writeRef", async () => {
+      await this.checkEpoch();
+      return writeRef(await this.#writeDeps(), input);
+    });
+  }
+
   /** The trees and files of the default branch, for a repository generated from this one. */
   templateTree(): Promise<Browsed<TemplateTree>> {
     // Called by id (a generation's source): what the restore generation says decides.
@@ -4109,6 +4126,7 @@ export class RepoDO extends MigratingDO {
     readonly path: string;
     readonly after?: DirCursor;
     readonly limit: number;
+    readonly window?: LineWindow;
   }): Promise<Browsed<{ commit: string; view: ContentsView }>> {
     return this.#browse("browseContents", (b) => contents(b, input));
   }
@@ -4134,8 +4152,8 @@ export class RepoDO extends MigratingDO {
     });
   }
 
-  browseTree(ref: string | undefined, recursive: boolean): Promise<Browsed<TreeListing>> {
-    return this.#browse("browseTree", (b) => treeListing(b, ref, recursive));
+  browseTree(input: TreeListingInput): Promise<Browsed<TreeListing>> {
+    return this.#browse("browseTree", (b) => treeListing(b, input));
   }
 
   browsePaths(input: PathsInput): Promise<Browsed<PathsPage>> {

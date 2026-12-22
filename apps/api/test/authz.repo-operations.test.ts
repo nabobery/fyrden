@@ -446,6 +446,12 @@ const CASES: Record<
     expected: { status: 201 },
     ownRepo: true,
   },
+  // The repository is empty: no commit to point a ref at, and {ref+} is no branch or tag.
+  "repos.refs.create": {
+    input: { ref: "refs/heads/checked", sha: SHA },
+    expected: { status: 422, code: "commit_not_found" },
+  },
+  "repos.refs.delete": { input: {}, expected: { status: 422, code: "invalid_ref" } },
   "uploads.create": {
     input: { size: 32, ref_updates: [{ ref: "refs/heads/main", old: null, new: SHA }] },
     expected: { status: 201 },

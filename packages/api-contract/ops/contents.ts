@@ -54,8 +54,23 @@ export const Contents = z.discriminatedUnion("type", [
     mode: Mode,
     size: z.number().int(),
     encoding: z.enum(["base64", "none"]).describe("`none` when the file is too large to include."),
-    content: z.string().describe("The file's bytes, base64; empty when `encoding` is `none`."),
+    content: z
+      .string()
+      .describe(
+        "The file's bytes, base64; empty when `encoding` is `none`. With `start_line` or `max_lines`: the window's bytes.",
+      ),
     download_url: z.string().describe("The raw bytes at the same commit (the same token works)."),
+    start_line: z.number().int().optional().describe("With a window: its first line, from 1."),
+    end_line: z
+      .number()
+      .int()
+      .optional()
+      .describe("With a window: its last line; `start_line - 1` when it holds none."),
+    total_lines: z.number().int().optional().describe("With a window: the file's lines."),
+    truncated: z
+      .boolean()
+      .optional()
+      .describe("With a window: it holds fewer lines than asked for, or than are left (64 KiB)."),
   }),
   z.object({
     type: z.literal("symlink"),
@@ -83,14 +98,23 @@ const ContentsInput = {
   cursor: z.string().max(64).optional().describe("From a previous page's `next_cursor`."),
 };
 
+const LineNumber = z.coerce.number().int().min(1);
+
 export const getContents = defineOperation({
   id: "repos.contents.get",
   method: "GET",
   path: "/repos/{owner}/{repo}/contents/{path+}",
   summary: "Get repository content",
   description:
-    "What a path names at a branch, tag or commit: a directory's entries (in git's order, a page at a time), a file and its content (base64, up to 1 MiB; larger files have `encoding: none` and are read through `download_url`), a symlink and its target, or a submodule and its commit.",
-  input: z.object({ ...ContentsInput, path: Path }),
+    "What a path names at a branch, tag or commit: a directory's entries (in git's order, a page at a time), a file and its content (base64, up to 1 MiB; larger files have `encoding: none` and are read through `download_url`), a symlink and its target, or a submodule and its commit. With `start_line` or `max_lines`, a file's lines instead: from `start_line` (1 without it), `max_lines` at most, in `content` (base64 of the file's bytes as stored: they need not be UTF-8), with `start_line`, `end_line`, `total_lines` and `truncated`. Lines end at a line feed, and a last line without one counts. A window holds at most 64 KiB of the file's bytes, counted before base64: it ends at the last whole line that fits (`truncated`), or, when its first line alone is larger, within that line at the start of a UTF-8 character. A `start_line` past the end answers no lines. A window is read from a regular file of at most 4 MiB (422 `too_large` above that, `binary_file` for one with a NUL in its first 8,000 bytes, `not_a_file` for a directory, a symlink or a submodule).",
+  input: z.object({
+    ...ContentsInput,
+    path: Path,
+    start_line: LineNumber.max(10_000_000)
+      .optional()
+      .describe("A file's first line to read, from 1."),
+    max_lines: LineNumber.max(65_536).optional().describe("A file's lines to read at most."),
+  }),
   output: Contents,
   permission: "contents:read",
   principals: ["user", "agent"],
@@ -192,33 +216,54 @@ export const getCodeOwnersErrors = defineOperation({
   },
 });
 
+const Flag = z.enum(["1", "true", "0", "false"]);
+
 export const getTree = defineOperation({
   id: "repos.trees.get",
   method: "GET",
   path: "/repos/{owner}/{repo}/git/trees/{tree_sha+}",
   summary: "Get a tree",
   description:
-    "The root tree of a branch, tag or commit (`tree_sha` names one of them: a bare tree SHA is not accepted), with `recursive` every file and directory below it, as `git ls-tree -r -t` lists them. A listing of more than 10,000 entries, or of more trees than one request may read, is `truncated`.",
+    "The root tree of a branch, tag or commit (`tree_sha` names one of them: a bare tree SHA is not accepted), with `recursive` every file and directory below it, as `git ls-tree -r -t` lists them. `prefix` lists a directory below the root in its place (paths are still from the root; 404 `path_not_found` when nothing is there, 422 `not_a_directory` for a file). A listing holds `per_page` entries at most (10,000 without it); one that holds fewer than every entry, or ends at a tree one request may not read (too many reads, too large, unreadable), is `truncated`. Follow `next_cursor` while it is not null for the rest: it pins the commit, so `tree_sha` is ignored, and `prefix` must be the same. A page can be short, even empty, and still have a next one. A truncated answer with a null `next_cursor` cannot go on.",
   input: z.object({
     owner: Owner,
     repo: Repo,
     tree_sha: z.string().min(1).max(1024).describe("A branch, a tag or a commit SHA."),
-    recursive: z
-      .enum(["1", "true", "0", "false"])
+    recursive: Flag.optional().describe("`1` or `true` lists every entry below the root."),
+    prefix: Path.optional().describe("A directory to list in place of the root, `a/b`."),
+    include_dirs: Flag.optional().describe(
+      "`0` or `false` leaves directories out of the entries (they are still listed into).",
+    ),
+    include_meta: Flag.optional().describe("`1` or `true` gives each blob's `size`."),
+    per_page: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(10_000)
       .optional()
-      .describe("`1` or `true` lists every entry below the root."),
+      .describe("Entries per page at most, 1-10000; 10000 without it."),
+    cursor: z
+      .string()
+      .max(8192)
+      .optional()
+      .describe("From a previous page's `next_cursor`; it pins the commit."),
   }),
   output: z.object({
-    sha: Sha.describe("The root tree's SHA."),
+    sha: Sha.describe("The tree listed: the root tree's SHA, or the `prefix` directory's."),
     tree: z.array(
       z.object({
         path: z.string(),
         mode: Mode,
         type: z.enum(["blob", "tree", "commit"]),
         sha: Sha,
+        size: z.number().int().optional().describe("With `include_meta`: a blob's size in bytes."),
       }),
     ),
     truncated: z.boolean(),
+    next_cursor: z
+      .string()
+      .nullable()
+      .describe("Pass as `cursor` for the next page; null when there is none."),
   }),
   permission: "contents:read",
   principals: ["user", "agent"],
@@ -228,7 +273,8 @@ export const getTree = defineOperation({
   mcp: {
     tool: "list_files",
     title: "List a repository's files",
-    description: "List every file and directory of a branch, tag or commit.",
+    description:
+      "List the files and directories of a branch, tag or commit, or of a directory in it, in pages.",
     readOnly: true,
   },
 });

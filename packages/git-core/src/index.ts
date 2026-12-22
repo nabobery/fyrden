@@ -468,6 +468,7 @@ export {
   type PushPlan,
   type PushPolicy,
   planPush,
+  REFNAME_CONFLICT,
 } from "./receive-pack/commands.js";
 export type { IndexPhase, PushTip, UnpackFailure } from "./receive-pack/cursor.js";
 export {
