@@ -166,7 +166,7 @@ export const getCommit = defineOperation({
   path: "/repos/{owner}/{repo}/commits/{ref+}",
   summary: "Get a commit",
   description:
-    "One commit, named by its SHA or by a branch or tag. Percent-encode a slash in a branch or tag (`feature%2Fstatus`): raw, a name ending in `/status` or `/statuses` reads that commit's commit statuses instead, one ending in `/check-runs` its check runs, and one ending in `/files` the files it changes.",
+    "One commit, named by its SHA or by a branch or tag. Percent-encode a slash in a branch or tag (`feature%2Fstatus`): raw, a name ending in `/status` or `/statuses` reads that commit's commit statuses instead, one ending in `/check-runs` its check runs, and `{name}/files` with a one-segment `{name}` (`topic/files`) the files it changes, while `topic/sub/files` stays this commit's.",
   input: z.object({ owner: Owner, repo: Repo, ref: Ref }),
   output: CommitObject,
   permission: "contents:read",
@@ -256,7 +256,7 @@ export const compareCommits = defineOperation({
   path: "/repos/{owner}/{repo}/compare/{basehead+}",
   summary: "Compare two commits",
   description:
-    "Compares `base...head` (branches, tags or SHAs): how far head is ahead of and behind base, their merge base, and the commits in head and not in base, oldest first (the newest 100). File differences are listed by `repos.compare.files.list`. Percent-encode a slash in a branch or tag (`main...feature%2Fx`): raw, a `basehead` ending in `/files` lists the files instead.",
+    "Compares `base...head` (branches, tags or SHAs): how far head is ahead of and behind base, their merge base, and the commits in head and not in base, oldest first (the newest 100). File differences are listed by `repos.compare.files.list`. Percent-encode a slash in a branch or tag (`main...feature%2Fx`): raw, a `basehead` with no slash followed by `/files` (`main...topic/files`) lists the files instead, while `main...topic/sub/files` stays this comparison.",
   input: z.object({
     owner: Owner,
     repo: Repo,

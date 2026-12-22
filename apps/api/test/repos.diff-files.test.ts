@@ -1,6 +1,3 @@
-// The files a commit changes (against its first parent, or the empty tree
-// for a root commit) and the files of a `base...head` comparison, through
-// REST and MCP, with pages pinned to the commits they started with.
 import { env } from "cloudflare:workers";
 import { uniqueId } from "@fyrden/testing";
 import { beforeEach, describe, expect, inject, it } from "vitest";

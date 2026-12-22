@@ -221,7 +221,6 @@ export function diffFiles(
   });
 }
 
-/** The changes from tree `base` (null: empty) to tree `head`, renames paired, within the policy's bounds. */
 async function changeList(
   browse: RepoBrowse,
   base: Oid | null,

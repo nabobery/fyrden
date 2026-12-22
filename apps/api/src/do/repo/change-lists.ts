@@ -2,9 +2,8 @@ import type { RepoGitStorage } from "@fyrden/adapters-cloudflare/git";
 import { type Oid, oidFromHex, oidToHex } from "@fyrden/git-core";
 
 /*
- * The changes between two commits as a file listing (a pull request's, a
- * commit's or a comparison's) works them out from their trees, kept in the repository's object so that its
- * later pages and the same comparison listed again read no trees. Commits
+ * Changes between two commits, kept in the repository's object so that a
+ * listing's later pages and the same comparison listed again read no trees. Commits
  * never change, so a kept list stays right: it is found by the two
  * commits and the listing limits it was worked out with, and nothing has
  * to invalidate it. The object keeps a bounded number and size of lists
