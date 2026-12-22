@@ -12,8 +12,10 @@ rest of the answer is the API's health report with a read model protocol
 (`readModel`, which the API's source has reported since 2026-11-01). `upgrade` refuses an older report: see
 [First install](#first-install).
 
-Releases are installed one at a time: to go from release N to release N+2,
-install N+1 first, then N+2. Each release may change the databases, the
+Release N is the commit tagged `release-N` in this repository (`release-1`
+is the first; until it is tagged, no release has a tag). Releases are
+installed one at a time: to go from release N to release N+2, install N+1
+first, then N+2. Each release may change the databases, the
 Durable Objects and the messages the Workers exchange on the assumption
 that the release before it is what is running.
 
@@ -68,13 +70,26 @@ preset even when the Worker already has a bootstrap secret. Changing the
 preset does not replace that stored secret.
 
 Run it from the checkout of the release you are installing, with the same
-deploy flags you deploy with:
+deploy flags you deploy with. For release N:
 
 ```sh
+git fetch --tags origin
+git checkout --detach refs/tags/release-N          # e.g. release-1, then release-2
+pnpm install --frozen-lockfile
 API_URL='https://fyrden-api.example.workers.dev'   # your fyrden-api origin
 node packages/cli/src/index.ts upgrade --url "$API_URL" --check --plan free
 node packages/cli/src/index.ts upgrade --url "$API_URL" --plan free
 ```
+
+Until `release-1` is tagged there is no tag to check out: run the same
+commands from an up-to-date `main` checkout instead (`git checkout main`,
+`git pull --ff-only origin main`, then `pnpm install --frozen-lockfile`).
+Once release tags exist, install from the tag.
+
+Install the dependencies after every checkout: the CLI runs the wrangler
+installed in this checkout's `node_modules` (`nodeWranglerRunner` in
+`packages/cli/src/wrangler.ts`), so the previous checkout's install would
+deploy with its pinned wrangler.
 
 Add every other flag your deployment uses (email, CI, live, discretionary)
 to both commands, exactly as you give them to `fyrden deploy`. The check
@@ -159,6 +174,59 @@ An API deployed before 2026-11-01 sends no health report `upgrade`
 recognizes, so `upgrade` refuses it. Bring it up to date with
 `fyrden deploy` first.
 
+### Deployments from before release tags
+
+A deployment made from `main` after releases were numbered and before
+`release-1` was tagged reports release 1: every such commit names
+`FYRDEN_RELEASE = 1`. Until `release-1` is tagged, upgrade it from an
+up-to-date `main` checkout (see [`fyrden upgrade`](#fyrden-upgrade)).
+`release-1` is the `main` head when it is tagged (see
+[For contributors](#for-contributors)), so it contains every such commit.
+Read the deployed commit with `fyrden doctor`
+(`node packages/cli/src/index.ts doctor`): it prints the `FYRDEN_COMMIT`
+that `fyrden deploy` recorded on `fyrden-api` (`deployedCommit` in
+`packages/cli/src/commands/doctor.ts`). Go on only when it prints
+`ok   fyrden-api runs commit <sha>`. Doctor warns instead when the deploy
+came from a working tree with uncommitted changes (recorded as
+`<sha>-dirty`, `commitLabel` in `packages/cli/src/source.ts`) or from outside
+a git checkout (`unknown`), and says so when the Worker records no commit.
+In any of those cases the ancestry check below cannot vouch for the code, and
+resuming onto `release-1` is not supported. Doctor prints no commit line
+when it cannot read `fyrden-api`'s secrets; fix that and run it again. If
+`<sha>` is an ancestor of `release-1`
+(`git merge-base --is-ancestor <sha> refs/tags/release-1`), run
+`upgrade` from `release-1` first: the releases are equal, so it resumes
+(`upgradeVerdict` in `packages/cli/src/commands/upgrade.ts`) and deploys
+`release-1`. The deploy applies the D1 migrations the deployment lacks
+(`wrangler d1 migrations apply` in `packages/cli/src/commands/deploy.ts`,
+checked against the expected schema by `packages/cli/src/d1-schema.ts`),
+and each Durable Object applies the schema migrations it lacks when it next
+starts on `release-1`'s code (the `MigratingDO` constructor in
+`apps/api/src/do/base/MigratingDO.ts` runs `applyDoMigrations` from
+`packages/adapters-cloudflare/src/migrations/runner.ts`). From then on,
+install `release-2` and later in order. A deployed commit that is not an
+ancestor of `release-1` (another branch or fork) may hold migrations or
+schemas `release-1` lacks; resuming onto `release-1` from it is not
+supported. A deployment from before releases were numbered reports none:
+`upgrade` takes release 1 as an upgrade from release 0, or refuses it as
+described in [First install](#first-install).
+
+Never deploy an older release over a newer deployment. A deployment from a
+commit after `release-1` that still names release 1 has the D1 migrations,
+Durable Object schemas and envelope format of `release-1` (CI refuses a
+change to them without the next release number, see
+[For contributors](#for-contributors)), but its events can carry fields
+`release-1` does not know. `release-1`'s consumer rejects them: the envelope
+and event schemas refuse unknown keys (`z.strictObject` in
+`packages/domain/src/events/envelope.ts`) whatever `ENVELOPE_FORMAT` says.
+The consumer retries such an envelope (`message.retry` in
+`apps/api/src/queues/events-consumer.ts`), then the `fyrden-events-dlq`
+dead-letter queue takes it (`max_retries` and `dead_letter_queue` in
+`apps/api/wrangler.jsonc`), and the dead-letter consumer records it as
+`malformed` (`apps/api/src/queues/events-dlq.ts`); a repository's asks for
+its search repair. Upgrade forward instead, to a release that contains the
+deployed commit.
+
 ### Traffic split
 
 `upgrade` refuses while `fyrden-api`'s deployment holds more than one
@@ -234,4 +302,55 @@ sends with a stored answer. A cache that sends neither is not detected.
 
 A release increments `FYRDEN_RELEASE` by one and changes nothing else in
 `release.ts`: `upgrade` reads that one line as text and refuses any other
-form. Nothing enforces a bump yet.
+form. Once the release's commit is on `main`, tag it `release-N`, with N its
+`FYRDEN_RELEASE`, and push the tag. Tag `release-1` on the `main` head, so
+it contains every D1 migration, Durable Object schema and envelope format
+change already deployed from `main`.
+
+Pushing a tag does not rerun pull request checks (CI runs on
+`pull_request`, pushes to `main` and `workflow_dispatch`, and the job only
+on `pull_request`: the `on:` block and the job's `if:` in
+`.github/workflows/ci.yml`), so a pull request that passed
+`Released migrations unchanged` before the tag could merge a schema change
+without the bump. Cut a release in this order:
+
+1. Pause merges to `main`.
+2. Tag the release's commit and push the tag:
+
+   ```sh
+   git tag release-N <commit>
+   git push origin release-N
+   ```
+
+3. Start a fresh CI run on every open pull request: push to it, or update
+   its branch with `main`. Do not rerun an old run: a rerun uses the commit
+   and workflow file of the run it repeats
+   ([GitHub](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)),
+   so a run from before this check existed still skips it.
+4. Before merging a pull request again, open its run for the current head and
+   check that this step ran:
+   `A schema change since the latest release tag bumps FYRDEN_RELEASE`. It
+   must print
+   `Release bump: FYRDEN_RELEASE is <n> at <head>; latest tag release-N, ...`
+   (`tools/ci/src/check-release-bump.ts`). A run that prints
+   `no release-<N> tag yet` did not see the tag.
+5. Resume merges.
+
+CI's `Released migrations unchanged` job runs
+`tools/ci/src/check-release-bump.ts` on every pull request. It takes the
+`release-N` tag with the highest N (compared as numbers) and fails when the
+tag's commit does not name release N, or when the pull request names a
+release above N+1. Since it left that tag (`release-N...head`), a pull request
+that
+
+- adds, changes or deletes a D1 migration (`apps/api/migrations/<database>/*.sql`;
+  the `<database>.expected.sql` snapshots are not counted),
+- changes a Durable Object schema (any file in `apps/api/src/do/schema/`), or
+- changes the value of `ENVELOPE_FORMAT` in
+  `packages/domain/src/events/envelope.ts`
+
+must set `FYRDEN_RELEASE` to N+1. The changes that follow, until N+1 is
+tagged, belong to that same release. Before the first tag exists the check
+prints that there is nothing to compare with and passes. It does not judge
+other changes to what one release sends another, such as a new field in the
+events an envelope carries.
