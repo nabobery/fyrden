@@ -97,7 +97,16 @@ export function Markdown({ source, at }: { source: string; at?: MarkdownPlace | 
   if (html === null)
     return (
       <div className="markdown">
-        <pre className="markdown-source">{source}</pre>
+        {/* biome-ignore lint/a11y/useSemanticElements: the pre is what scrolls, as a rendered code block's pre is when it is marked a region. */}
+        <pre
+          className="markdown-source"
+          role="region"
+          aria-label="Markdown source"
+          // biome-ignore lint/a11y/noNoninteractiveTabindex: shown without scripts, where its overflow can't be measured, so the keyboard can always scroll it (verified: https://dequeuniversity.com/rules/axe/4.10/scrollable-region-focusable).
+          tabIndex={0}
+        >
+          {source}
+        </pre>
       </div>
     );
   // biome-ignore lint/security/noDangerouslySetInnerHtml: rendered by micromark with raw HTML escaped and unsafe URLs dropped.

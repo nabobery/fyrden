@@ -9,11 +9,11 @@ import { renderMarkdown } from "../app/lib/markdown.client.js";
 import { ACTIVE_TAG, escaped, HOSTILE } from "./helpers/render.js";
 
 describe("Markdown on the server's page", () => {
-  it("is its source as escaped plain text, whitespace kept, until the browser renders it", () => {
+  it("is its source as escaped plain text, whitespace kept and reachable by keyboard, until the browser renders it", () => {
     const source = `# Title\n\n    indented\n${HOSTILE}\n[x](javascript:alert(1))`;
     const html = renderToString(<Markdown source={source} />);
     expect(html).toBe(
-      `<div class="markdown"><pre class="markdown-source">${escaped(source)}</pre></div>`,
+      `<div class="markdown"><pre class="markdown-source" role="region" aria-label="Markdown source" tabindex="0">${escaped(source)}</pre></div>`,
     );
     expect(html).not.toMatch(ACTIVE_TAG);
     expect(html).not.toContain("<h1>");
