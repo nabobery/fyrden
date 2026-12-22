@@ -1,5 +1,7 @@
+import { type MouseEvent, useRef, useState } from "react";
 import { Form, Link, redirect, useActionData } from "react-router";
 import { ActionPanel } from "../components/action-panel.js";
+import { PlusIcon } from "../components/icons.js";
 import { Message } from "../components/message.js";
 import { Pager } from "../components/pager.js";
 import { VisibilityTag } from "../components/repo-header.js";
@@ -15,12 +17,21 @@ export function meta(): Route.MetaDescriptors {
   return [{ title: "Fyrden" }];
 }
 
+const NEW_REPOSITORY = "new";
+
 export async function loader({ request, context }: Route.LoaderArgs) {
   const user = await signedInUser(context, request);
   const url = new URL(request.url);
-  if (!user) return { user: null, repos: [], pages: pageLinks(url, "cursor", null) };
+  const newRepository = url.searchParams.get(NEW_REPOSITORY) === "1";
+  url.searchParams.delete(NEW_REPOSITORY);
+  if (!user) return { user: null, repos: [], pages: pageLinks(url, "cursor", null), newRepository };
   const page = await apiGet<ReposPage>(context, request, `/user/repos?${pageQuery(url, "cursor")}`);
-  return { user, repos: page.repos, pages: pageLinks(url, "cursor", page.next_cursor) };
+  return {
+    user,
+    repos: page.repos,
+    pages: pageLinks(url, "cursor", page.next_cursor),
+    newRepository,
+  };
 }
 
 export async function action({ request, context }: Route.ActionArgs) {
@@ -31,7 +42,8 @@ export async function action({ request, context }: Route.ActionArgs) {
   const made = await apiCall<Repo & { detail?: string }>(context, request, "POST", "/user/repos", {
     name,
   });
-  if (made.status !== 201) return { error: made.body.detail ?? "The repository was not created." };
+  if (made.status !== 201)
+    return { error: made.body.detail ?? "The repository was not created.", name, description };
   if (description)
     await apiCall(context, request, "PATCH", `/repos/${made.body.owner}/${made.body.name}`, {
       description,
@@ -39,8 +51,40 @@ export async function action({ request, context }: Route.ActionArgs) {
   return redirect(`/${made.body.owner}/${made.body.name}`);
 }
 
+type Refused = { error: string; name: string; description: string };
+
+function NewRepositoryForm({ refused }: { refused: Refused | undefined }) {
+  return (
+    <Form method="post" className="new-repository-form">
+      <label htmlFor="name">Name</label>
+      <input
+        id="name"
+        name="name"
+        required
+        pattern="[A-Za-z0-9._\-]{1,100}"
+        defaultValue={refused?.name}
+      />
+      <label htmlFor="description">Description (optional)</label>
+      <input
+        id="description"
+        name="description"
+        maxLength={350}
+        defaultValue={refused?.description}
+      />
+      {refused && <Message tone="error">{refused.error}</Message>}
+      <p className="action-panel-actions">
+        <button className="primary" type="submit">
+          Create
+        </button>
+      </p>
+    </Form>
+  );
+}
+
 export default function Index({ loaderData }: Route.ComponentProps) {
-  const failed = useActionData<typeof action>();
+  const refused = useActionData<typeof action>();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [openedHere, setOpenedHere] = useState(false);
   if (!loaderData.user)
     return (
       <main className="landing">
@@ -59,9 +103,33 @@ export default function Index({ loaderData }: Route.ComponentProps) {
         </p>
       </main>
     );
+  const inline = loaderData.newRepository || (refused !== undefined && !openedHere);
+  const openDialog = (event: MouseEvent) => {
+    const shown = dialog.current;
+    if (!shown || typeof shown.showModal !== "function") return;
+    event.preventDefault();
+    if (!shown.open) shown.showModal();
+    setOpenedHere(true);
+    shown.querySelector<HTMLInputElement>("#name")?.focus();
+  };
   return (
     <main>
-      <h1>Your repositories</h1>
+      <div className="home-head">
+        <h1>Your repositories</h1>
+        <a
+          className="button primary home-new-repository"
+          href={`/?${NEW_REPOSITORY}=1`}
+          onClick={openDialog}
+        >
+          <PlusIcon />
+          New repository
+        </a>
+      </div>
+      {inline && (
+        <ActionPanel titleId="new-repo" title="New repository">
+          <NewRepositoryForm refused={refused} />
+        </ActionPanel>
+      )}
       {loaderData.repos.length === 0 ? (
         <Message tone="info" announce={false}>
           No repositories yet.
@@ -83,20 +151,17 @@ export default function Index({ loaderData }: Route.ComponentProps) {
         </div>
       )}
       <Pager links={loaderData.pages} label="Repositories" />
-      <ActionPanel titleId="new-repo" title="New repository">
-        <Form method="post">
-          <label htmlFor="name">Name</label>
-          <input id="name" name="name" required pattern="[A-Za-z0-9._\-]{1,100}" />
-          <label htmlFor="description">Description (optional)</label>
-          <input id="description" name="description" maxLength={350} />
-          <p className="action-panel-actions">
-            <button className="primary" type="submit">
-              Create
+      {!inline && (
+        <dialog ref={dialog} className="panel new-repository" aria-labelledby="new-repo">
+          <div className="new-repository-head">
+            <h2 id="new-repo">New repository</h2>
+            <button type="button" onClick={() => dialog.current?.close()}>
+              Cancel
             </button>
-          </p>
-          {failed?.error && <Message tone="error">{failed.error}</Message>}
-        </Form>
-      </ActionPanel>
+          </div>
+          <NewRepositoryForm refused={refused} />
+        </dialog>
+      )}
     </main>
   );
 }

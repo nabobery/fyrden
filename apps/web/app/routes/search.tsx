@@ -133,7 +133,18 @@ export async function loader({ request, context }: Route.LoaderArgs) {
   });
 }
 
-function SearchControls({ form }: { form: SearchForm }) {
+function optionsChosen(form: SearchForm): boolean {
+  return (
+    form.type !== "issues" ||
+    form.scope !== "" ||
+    form.scopeValue !== "" ||
+    form.perPage !== String(SEARCH_LIMITS.defaultPerPage) ||
+    form.sort !== "" ||
+    form.order !== "desc"
+  );
+}
+
+function SearchControls({ form, scopeNeeded }: { form: SearchForm; scopeNeeded: boolean }) {
   return (
     <Form method="get" action="/search" className="search-form" role="search" aria-label="Search">
       <label htmlFor="search-q">Query</label>
@@ -154,58 +165,61 @@ function SearchControls({ form }: { form: SearchForm }) {
         Words, "quoted phrases" and qualifiers such as is:open, label:bug or author:handle. A scope
         may be written here too: repo:owner/name, org:handle or user:handle.
       </p>
-      <div className="search-options">
-        <p>
-          <label htmlFor="search-type">Search for</label>
-          <select id="search-type" name="type" defaultValue={form.type}>
-            <option value="issues">Issues and pull requests</option>
-            <option value="repositories">Repositories</option>
-          </select>
-        </p>
-        <p>
-          <label htmlFor="search-scope">Scope</label>
-          <select id="search-scope" name="scope" defaultValue={form.scope}>
-            <option value="">Written in the query</option>
-            <option value="repo">Repository</option>
-            <option value="org">Organization</option>
-            <option value="user">User</option>
-          </select>
-        </p>
-        <p>
-          <label htmlFor="search-scope-value">Repository (owner/name) or handle</label>
-          <input id="search-scope-value" name="scope_value" defaultValue={form.scopeValue} />
-        </p>
-        <p>
-          <label htmlFor="search-per-page">Results a page</label>
-          <input
-            id="search-per-page"
-            name="per_page"
-            type="number"
-            min={1}
-            max={SEARCH_LIMITS.perPage}
-            defaultValue={form.perPage}
-          />
-        </p>
-        {form.type === "issues" && (
-          <>
-            <p>
-              <label htmlFor="search-sort">Sort</label>
-              <select id="search-sort" name="sort" defaultValue={form.sort}>
-                <option value="">Best match</option>
-                <option value="created">Opened</option>
-                <option value="updated">Updated</option>
-              </select>
-            </p>
-            <p>
-              <label htmlFor="search-order">Order</label>
-              <select id="search-order" name="order" defaultValue={form.order}>
-                <option value="desc">Newest first</option>
-                <option value="asc">Oldest first</option>
-              </select>
-            </p>
-          </>
-        )}
-      </div>
+      <details className="disclosure search-advanced" open={scopeNeeded || optionsChosen(form)}>
+        <summary>Options</summary>
+        <div className="search-options">
+          <p>
+            <label htmlFor="search-type">Search for</label>
+            <select id="search-type" name="type" defaultValue={form.type}>
+              <option value="issues">Issues and pull requests</option>
+              <option value="repositories">Repositories</option>
+            </select>
+          </p>
+          <p>
+            <label htmlFor="search-scope">Scope</label>
+            <select id="search-scope" name="scope" defaultValue={form.scope}>
+              <option value="">Written in the query</option>
+              <option value="repo">Repository</option>
+              <option value="org">Organization</option>
+              <option value="user">User</option>
+            </select>
+          </p>
+          <p>
+            <label htmlFor="search-scope-value">Repository (owner/name) or handle</label>
+            <input id="search-scope-value" name="scope_value" defaultValue={form.scopeValue} />
+          </p>
+          <p>
+            <label htmlFor="search-per-page">Results a page</label>
+            <input
+              id="search-per-page"
+              name="per_page"
+              type="number"
+              min={1}
+              max={SEARCH_LIMITS.perPage}
+              defaultValue={form.perPage}
+            />
+          </p>
+          {form.type === "issues" && (
+            <>
+              <p>
+                <label htmlFor="search-sort">Sort</label>
+                <select id="search-sort" name="sort" defaultValue={form.sort}>
+                  <option value="">Best match</option>
+                  <option value="created">Opened</option>
+                  <option value="updated">Updated</option>
+                </select>
+              </p>
+              <p>
+                <label htmlFor="search-order">Order</label>
+                <select id="search-order" name="order" defaultValue={form.order}>
+                  <option value="desc">Newest first</option>
+                  <option value="asc">Oldest first</option>
+                </select>
+              </p>
+            </>
+          )}
+        </div>
+      </details>
     </Form>
   );
 }
@@ -305,11 +319,15 @@ export default function Search({ loaderData }: Route.ComponentProps) {
     <main className="search-page">
       <h1>Search</h1>
       {/* Keyed by what was asked: its fields always show the search the page answers. */}
-      <SearchControls key={JSON.stringify(form)} form={form} />
+      <SearchControls
+        key={JSON.stringify(form)}
+        form={form}
+        scopeNeeded={outcome.state === "scope"}
+      />
       {outcome.state === "scope" && (
         <Message tone="error">
-          Choose where to search: a repository, an organization or a user, with Scope above or in
-          the query (repo:owner/name, org:handle or user:handle).
+          Choose where to search: a repository, an organization or a user, with Scope in Options
+          above or in the query (repo:owner/name, org:handle or user:handle).
         </Message>
       )}
       {(outcome.state === "invalid" || outcome.state === "refused") && (

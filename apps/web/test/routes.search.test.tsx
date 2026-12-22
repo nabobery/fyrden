@@ -510,3 +510,39 @@ describe("caching", () => {
     ).toBe(NO_STORE);
   });
 });
+
+describe("the search options", () => {
+  const optionsOpen = async (path: string) => {
+    const html = render(path, await load(path));
+    const details = /<details class="disclosure search-advanced"[^>]*>/.exec(html)?.[0];
+    expect(details, path).toBeDefined();
+    return details?.includes('open=""') ?? false;
+  };
+
+  it("stay folded away when every option is the default, the query field and button in view", async () => {
+    expect(await optionsOpen("/search")).toBe(false);
+    expect(await optionsOpen("/search?q=lantern+repo%3Aada%2Fforge")).toBe(false);
+    expect(
+      await optionsOpen(
+        "/search?q=lantern+repo%3Aada%2Fforge&type=issues&scope=&scope_value=&per_page=30&order=desc",
+      ),
+    ).toBe(false);
+    const html = render("/search", await load("/search"));
+    expect(html.indexOf('id="search-q"')).toBeLessThan(html.indexOf("<details"));
+    expect(html.indexOf(">Search</button>")).toBeLessThan(html.indexOf("<details"));
+  });
+
+  it.each([
+    ["type", "/search?q=lantern+user%3Aada&type=repositories"],
+    ["scope", "/search?q=lantern&scope=repo&scope_value=ada%2Fforge"],
+    ["page size", "/search?q=lantern+repo%3Aada%2Fforge&per_page=10"],
+    ["sort", "/search?q=is%3Aopen+repo%3Aada%2Fforge&sort=created"],
+    ["order", "/search?q=lantern+repo%3Aada%2Fforge&order=asc"],
+  ])("open when the %s is chosen", async (_option, path) => {
+    expect(await optionsOpen(path)).toBe(true);
+  });
+
+  it("open when the search needs a scope chosen there", async () => {
+    expect(await optionsOpen("/search?q=lantern")).toBe(true);
+  });
+});

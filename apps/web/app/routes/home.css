@@ -63,4 +63,47 @@
     margin-left: 0.25rem;
     vertical-align: 0.0625rem;
   }
+  .home-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2) var(--space-4);
+    margin-bottom: var(--space-4);
+  }
+  .home-head h1 {
+    margin: 0;
+  }
+  .home-new-repository {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-height: var(--control);
+  }
+  dialog.new-repository {
+    width: min(32rem, calc(100vw - 2rem));
+    padding: var(--space-4) var(--space-5) var(--space-5);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-lg);
+    background: var(--raised);
+    color: var(--fg);
+    box-shadow: var(--shadow-popover);
+  }
+  dialog.new-repository::backdrop {
+    background: color-mix(in srgb, var(--shadow) 40%, transparent);
+  }
+  .new-repository-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    margin-bottom: var(--space-2);
+  }
+  .new-repository-head h2 {
+    margin: 0;
+    font-size: 1rem;
+  }
+  .new-repository-form input {
+    width: 100%;
+  }
 }
