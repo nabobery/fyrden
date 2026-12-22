@@ -18,6 +18,8 @@ import "./markdown.css";
  */
 export function Markdown({ source, at }: { source: string; at?: MarkdownPlace | undefined }) {
   const [html, setHtml] = useState<string | null>(null);
+  const [drawnFor, setDrawnFor] = useState<string | null>(null);
+  const drawn = html !== null && drawnFor === html;
   const ref = useRef<HTMLDivElement>(null);
   const base = at?.base;
   const gitRef = at?.ref;
@@ -38,9 +40,14 @@ export function Markdown({ source, at }: { source: string; at?: MarkdownPlace | 
   useEffect(() => {
     if (html === null) return;
     const blocks = [...(ref.current?.querySelectorAll("pre > code.language-mermaid") ?? [])];
-    if (blocks.length === 0) return;
+    if (blocks.length === 0) {
+      setDrawnFor(html);
+      return;
+    }
     let cancelled = false;
-    void drawDiagrams(blocks, () => cancelled).catch(() => undefined);
+    void drawDiagrams(blocks, () => cancelled)
+      .catch(() => undefined)
+      .then(() => cancelled || setDrawnFor(html));
     return () => {
       cancelled = true;
     };
@@ -48,7 +55,9 @@ export function Markdown({ source, at }: { source: string; at?: MarkdownPlace | 
   useEffect(() => {
     if (html === null) return;
     const tables = [...(ref.current?.querySelectorAll<HTMLElement>(".table-scroll") ?? [])];
-    const blocks = [...(ref.current?.querySelectorAll<HTMLElement>("pre") ?? [])];
+    const blocks = [...(ref.current?.querySelectorAll<HTMLElement>("pre") ?? [])].filter(
+      (pre) => drawn || !pre.querySelector(":scope > code.language-mermaid"),
+    );
     if (tables.length === 0 && blocks.length === 0) return;
     const mark = (blurred?: HTMLElement) => {
       markScrolling(tables, "Table", blurred);
@@ -68,7 +77,7 @@ export function Markdown({ source, at }: { source: string; at?: MarkdownPlace | 
       observer.disconnect();
       listeners.abort();
     };
-  }, [html]);
+  }, [html, drawn]);
   useEffect(() => {
     if (html === null) return;
     const blocks = [...(ref.current?.querySelectorAll("pre > code") ?? [])].filter(

@@ -873,6 +873,21 @@ describe("the log viewer", () => {
       buttons.map((b) => b.getBoundingClientRect().height),
     );
     expect(Math.min(...sizes)).toBeGreaterThanOrEqual(24);
+    const missed = await steps.evaluateAll((buttons) => {
+      const { document, innerHeight } = globalThis as unknown as {
+        document: { elementFromPoint(x: number, y: number): unknown };
+        innerHeight: number;
+      };
+      return buttons.flatMap((button) => {
+        const box = button.getBoundingClientRect();
+        if (box.top < 0 || box.bottom > innerHeight) return [];
+        const x = box.left + box.width / 2;
+        return [box.top + 1, box.bottom - 1]
+          .filter((y) => !button.contains(document.elementFromPoint(x, y) as typeof button | null))
+          .map((y) => `${button.textContent} at ${y - box.top}px`);
+      });
+    });
+    expect(missed).toEqual([]);
     const undersized = await new AxeBuilder({ page })
       .withRules(["target-size"])
       .include(".log-step > button")

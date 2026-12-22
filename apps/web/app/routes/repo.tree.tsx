@@ -1,4 +1,4 @@
-import { data, Link } from "react-router";
+import { data, Link, redirect } from "react-router";
 import { CodePath } from "../components/code-path.js";
 import { FileFinder } from "../components/file-finder.js";
 import { Listing } from "../components/listing.js";
@@ -31,7 +31,9 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
     answer.status === 404 && (answer.body as Problem | null)?.code === "path_not_found";
   const contents = missing ? null : (bodyOf(answer, request) as Contents);
   if (contents !== null && contents.type !== "dir")
-    throw new Response("Not a directory", { status: 404 });
+    throw redirect(
+      `/${params.owner}/${params.repo}/blob/${encodeURIComponent(ref)}/${encodePath(path)}`,
+    );
   const [heading, refs] = await Promise.all([
     readRepoHeading(context, request, params.owner, params.repo),
     readRefChoices(context, request, params.owner, params.repo),

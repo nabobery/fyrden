@@ -702,7 +702,7 @@ describe("the ref switcher", () => {
         "/ada/demo/blob/main/docs/a.ts",
         "/ada/demo/blob/feature%2Fx/docs/a.ts",
         "/ada/demo/blob/a%252Fb/docs/a.ts",
-        "/ada/demo/blob/v1.0/docs/a.ts",
+        "/ada/demo/blob/refs%2Ftags%2Fv1.0/docs/a.ts",
       ]),
     );
     expect(html).toMatch(/<a aria-current="page" href="\/ada\/demo\/blob\/main\/docs\/a.ts"/);
@@ -723,13 +723,20 @@ describe("the ref switcher", () => {
     expect(hrefs(html)).toContain("/ada/demo/tree/main/docs");
   });
 
-  it("reaches a tag that shares a branch's name by its full name, marking only the one shown", async () => {
+  it("links each tag, and a branch named like a commit id, by its full name, marking only the one shown", async () => {
+    const sha = "c".repeat(40);
     const path = "/ada/demo/blob/v1.0/docs/a.ts";
-    const { value } = (await run(blob, path, refs(["main", "v1.0"], ["v1.0"]))) as {
+    const { value } = (await run(blob, path, refs(["main", "v1.0", sha], ["v1.0"]))) as {
       value: unknown;
     };
     const html = renderPage(Blob, path, value);
-    expect(hrefs(html)).toContain("/ada/demo/blob/refs%2Ftags%2Fv1.0/docs/a.ts");
+    expect(hrefs(html)).toEqual(
+      expect.arrayContaining([
+        "/ada/demo/blob/v1.0/docs/a.ts",
+        "/ada/demo/blob/refs%2Ftags%2Fv1.0/docs/a.ts",
+        `/ada/demo/blob/refs%2Fheads%2F${sha}/docs/a.ts`,
+      ]),
+    );
     expect(html.match(/aria-current="page" href="\/ada\/demo\/blob\/[^"]*"/g)).toEqual([
       'aria-current="page" href="/ada/demo/blob/v1.0/docs/a.ts"',
     ]);
@@ -740,6 +747,23 @@ describe("the ref switcher", () => {
     expect(tagHtml.match(/aria-current="page" href="\/ada\/demo\/blob\/[^"]*"/g)).toEqual([
       'aria-current="page" href="/ada/demo/blob/refs%2Ftags%2Fv1.0/docs/a.ts"',
     ]);
+    const atCommit = `/ada/demo/blob/${sha}/docs/a.ts`;
+    const pinned = (await run(blob, atCommit, refs(["main", sha], []))) as { value: unknown };
+    const pinnedHtml = renderPage(Blob, atCommit, pinned.value);
+    expect(pinnedHtml).toContain('<span class="ref-switcher-kind">Commit</span>');
+    expect(pinnedHtml).not.toContain('aria-current="page" href="/ada/demo/blob/');
+  });
+
+  it("opens a file that a folder became at the ref chosen", async () => {
+    const path = "/ada/demo/tree/v1.0/docs";
+    const answer = await run(tree, path, (r) =>
+      new URL(r.url).pathname.startsWith("/api/repos/ada/demo/contents")
+        ? file("docs")
+        : refs(["main"], ["v1.0"])(r),
+    );
+    const response = (answer as { thrown: Response }).thrown;
+    expect(response.status).toBe(302);
+    expect(response.headers.get("Location")).toBe("/ada/demo/blob/v1.0/docs");
   });
 
   it("keeps the switcher, and a way to the ref's top, where the path is missing", async () => {

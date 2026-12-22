@@ -12,12 +12,23 @@ const SLASHED = "feature/x";
 const PERCENT = "a%2Fb";
 const TAG = "v1.0";
 const SHARED = "same";
+const FLATTENED = "flat";
 const LINES = Array.from({ length: 40 }, (_, i) => `const line${i + 1} = ${i + 1};`).join("\n");
 const WIDE_CODE = `const wide = "${"w".repeat(400)}";`;
+const BLOCKS = Array.from({ length: 2_500 }, (_, i) => `const line${i + 1} = ${i + 1};`).join("\n");
+const DIAGRAM = `graph LR\n  A["${"d".repeat(300)}"] --> B`;
+const MERMAID = /\/assets\/mermaid(\.core)?-[\w-]{8}\.js$/;
 
 let stack: WebStack;
 let page: Page;
 const R = () => `${stack.origin}/${OWNER}/${NAME}`;
+
+type Browser = {
+  navigator: { clipboard: { readText(): Promise<string> } };
+  getComputedStyle(element: unknown): { borderTopStyle: string };
+};
+const clipboard = (on: Page) =>
+  on.evaluate(() => (globalThis as unknown as Browser).navigator.clipboard.readText());
 
 async function axe(on: Page, rules: string[]): Promise<string[]> {
   const found = await new AxeBuilder({ page: on }).withRules(rules).analyze();
@@ -44,13 +55,24 @@ beforeAll(async () => {
   await writeFile(join(work, "lines.ts"), `${LINES}\n`);
   await writeFile(join(work, "pinned.ts"), `${LINES}\n`);
   await writeFile(join(work, "src", "main.ts"), "export {};\n");
-  await writeFile(join(work, "docs", "guide.md"), "# Guide\n");
+  await writeFile(join(work, "big.ts"), `${BLOCKS}\n`);
+  await writeFile(
+    join(work, "docs", "guide.md"),
+    `# Guide\n\n\`\`\`ts\n${WIDE_CODE}\n\`\`\`\n\n\`\`\`mermaid\n${DIAGRAM}\n\`\`\`\n`,
+  );
   await stack.git(["add", "-A"], work);
   await stack.git(["commit", "-q", "-m", "first"], work);
   await stack.git(["branch", SLASHED], work);
   await stack.git(["branch", PERCENT], work);
   await stack.git(["tag", TAG], work);
   await stack.git(["tag", SHARED], work);
+  await stack.git(["checkout", "-q", "--detach"], work);
+  await stack.git(["rm", "-rq", "src"], work);
+  await writeFile(join(work, "src"), "now a file\n");
+  await stack.git(["add", "src"], work);
+  await stack.git(["commit", "-q", "-m", "src is a file"], work);
+  await stack.git(["tag", FLATTENED], work);
+  await stack.git(["checkout", "-q", "main"], work);
   await stack.git(["checkout", "-q", "-b", SHARED], work);
   await writeFile(join(work, "a.txt"), "on the branch\n");
   await stack.git(["commit", "-q", "-am", "branch only"], work);
@@ -64,6 +86,7 @@ beforeAll(async () => {
       SLASHED,
       PERCENT,
       TAG,
+      FLATTENED,
       `refs/heads/${SHARED}`,
       `refs/tags/${SHARED}`,
     ],
@@ -86,7 +109,15 @@ describe("the repository home", () => {
       .getByRole("list", { name: "Files" })
       .locator(".entry-name")
       .allTextContents();
-    expect(names).toEqual(["docs/", "src/", "README.md", "a.txt", "lines.ts", "pinned.ts"]);
+    expect(names).toEqual([
+      "docs/",
+      "src/",
+      "README.md",
+      "a.txt",
+      "big.ts",
+      "lines.ts",
+      "pinned.ts",
+    ]);
   });
 
   it("switches branch and tag, a slash and a literal %2F each one segment of the URL", async () => {
@@ -107,8 +138,18 @@ describe("the repository home", () => {
 
     await page.locator(".ref-switcher summary").click();
     await page.locator(".ref-switcher").getByRole("link", { name: TAG }).click();
-    await see(page).toHaveURL(`${R()}/tree/${TAG}`);
+    await see(page).toHaveURL(`${R()}/tree/refs%2Ftags%2F${TAG}`);
     await see(page.locator(".ref-switcher-kind")).toHaveText("Tag");
+    await see(page.locator(".ref-switcher summary code")).toHaveText(TAG);
+  });
+
+  it("opens the file a folder became at the ref chosen, the switcher kept", async () => {
+    await visit(page, `${R()}/tree/main/src`);
+    await page.locator(".ref-switcher summary").click();
+    await page.locator(".ref-switcher").getByRole("link", { name: FLATTENED }).click();
+    await see(page).toHaveURL(`${R()}/blob/refs%2Ftags%2F${FLATTENED}/src`);
+    await see(page.locator(".file-view")).toContainText("now a file");
+    await see(page.locator(".ref-switcher summary")).toBeVisible();
   });
 
   it("opens a tag that shares a branch's name at the tag's own commit", async () => {
@@ -197,10 +238,10 @@ describe("the repository home", () => {
     await see(said.first()).toHaveText("");
     await page.getByRole("button", { name: "Copy clone URL" }).click();
     await see(said.first()).toHaveText("Copied.");
-    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(`${R()}.git`);
+    expect(await clipboard(page)).toBe(`${R()}.git`);
     await page.getByRole("button", { name: "Copy MCP endpoint" }).click();
     await see(said.nth(1)).toHaveText("Copied.");
-    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(`${stack.origin}/mcp`);
+    expect(await clipboard(page)).toBe(`${stack.origin}/mcp`);
     await accessible(page, "the repository home with Code open");
   });
 
@@ -217,7 +258,9 @@ describe("the repository home", () => {
       expect(widest, `repository home at ${width}px`).toBeLessThanOrEqual(width);
       const card = await page
         .locator(".repo-readme")
-        .evaluate((element) => getComputedStyle(element).borderTopStyle);
+        .evaluate(
+          (element) => (globalThis as unknown as Browser).getComputedStyle(element).borderTopStyle,
+        );
       expect(card).toBe("solid");
     }
     await page.setViewportSize({ width: 1280, height: 900 });
@@ -259,17 +302,62 @@ describe("the repository home", () => {
   });
 });
 
+describe("a Markdown file's diagram", () => {
+  it("keeps its source out of the tab order until it is drawn", async () => {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await withRoute(
+      page,
+      MERMAID,
+      async (route) => {
+        await held;
+        await route.continue();
+      },
+      async () => {
+        await visit(page, `${R()}/blob/main/docs/guide.md`);
+        await see(page.getByRole("region", { name: "Code block 1" })).toHaveAttribute(
+          "tabindex",
+          "0",
+        );
+        const source = page.locator(".markdown pre:has(> code.language-mermaid)");
+        await see(source).toBeVisible();
+        await see(source).not.toHaveAttribute("tabindex");
+        release();
+        await see(page.locator("figure.mermaid img")).toBeVisible({ timeout: 30_000 });
+      },
+    );
+  });
+
+  it("makes its source reachable by keyboard when it can't be drawn", async () => {
+    await withRoute(
+      page,
+      MERMAID,
+      (route) => route.abort(),
+      async () => {
+        await visit(page, `${R()}/blob/main/docs/guide.md`);
+        const source = page.locator(".markdown pre:has(> code.language-mermaid)");
+        await see(source).toHaveAttribute("tabindex", "0");
+        await see(source).toHaveAttribute("aria-label", "Code block 2");
+      },
+    );
+  });
+});
+
 describe("a file page", () => {
   it("has Go to line and Copy file in its file bar, and copies the whole file", async () => {
     await page.context().grantPermissions(["clipboard-read", "clipboard-write"], {
       origin: stack.origin,
     });
-    await visit(page, `${R()}/blob/main/lines.ts`);
+    await visit(page, `${R()}/blob/main/big.ts`);
     const bar = page.locator(".file-bar");
+    await see(page.locator(".file-line")).toHaveCount(2_000);
     await see(bar.getByLabel("Go to line")).toBeVisible();
     await bar.getByRole("button", { name: "Copy file" }).click();
     await see(bar.locator("[role=status]")).toHaveText("Copied.");
-    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(`${LINES}\n`);
+    expect(await clipboard(page)).toBe(`${BLOCKS}\n`);
+    await visit(page, `${R()}/blob/main/lines.ts`);
     await bar.getByLabel("Go to line").fill("30");
     await bar.getByRole("button", { name: "Go" }).click();
     await see(page).toHaveURL(`${R()}/blob/main/lines.ts?line=30#L30`);
@@ -295,7 +383,7 @@ describe("a file page", () => {
     expect(new URL(answer.url()).pathname).toMatch(/\/raw\/[0-9a-f]{40}\/pinned\.ts/);
     expect(await answer.text()).toBe(`${LINES}\n`);
     await see(page.locator(".file-bar [role=status]")).toHaveText("Copied.");
-    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(`${LINES}\n`);
+    expect(await clipboard(page)).toBe(`${LINES}\n`);
   });
 
   it("uses the wide container on blob, blame and log pages", async () => {

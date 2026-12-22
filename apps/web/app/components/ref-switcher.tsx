@@ -11,28 +11,28 @@ export type RefChoices = {
   readonly moreTags: boolean;
 };
 
-const FULL_SHA = /^[0-9a-f]{40}$/i;
+const FULL_SHA = /^[0-9a-f]{40}$/;
 const HEADS = "refs/heads/";
 const TAGS = "refs/tags/";
 
 type Kind = "Branch" | "Tag" | "Commit";
 
-/**
- * What `current` names, as the API resolves it: a branch before a tag of the same name, so a
- * tag that shares a branch's name is reached by its full name.
- */
 function placeOf(current: string, choices: RefChoices | null): { kind: Kind; name: string } {
   if (current.startsWith(TAGS)) return { kind: "Tag", name: current.slice(TAGS.length) };
   if (current.startsWith(HEADS)) return { kind: "Branch", name: current.slice(HEADS.length) };
+  if (FULL_SHA.test(current)) return { kind: "Commit", name: current.slice(0, 7) };
   const branch = choices?.branches.includes(current) ?? false;
   if (!branch && choices?.tags.includes(current)) return { kind: "Tag", name: current };
-  if (!branch && FULL_SHA.test(current)) return { kind: "Commit", name: current.slice(0, 7) };
   return { kind: "Branch", name: current };
 }
 
-/** The ref a tag's link names: its full name when a branch shares it. */
-const tagRef = (name: string, choices: RefChoices) =>
-  choices.branches.includes(name) ? `${TAGS}${name}` : name;
+/**
+ * The ref a link names, so it opens what it lists: the API reads a commit id before a branch
+ * and a branch before a tag, so a tag, and a branch named like a commit id, go by their full
+ * names.
+ */
+const branchRef = (name: string) => (FULL_SHA.test(name) ? `${HEADS}${name}` : name);
+const tagRef = (name: string) => `${TAGS}${name}`;
 
 function RefList({
   label,
@@ -121,7 +121,7 @@ function RefMenu({
           more={wanted === "" && choices.moreBranches}
           filtering={wanted !== ""}
           isCurrent={(name) => place.kind === "Branch" && name === place.name}
-          hrefOf={hrefOf}
+          hrefOf={(name) => hrefOf(branchRef(name))}
           icon={<BranchIcon />}
         />
         <RefList
@@ -130,7 +130,7 @@ function RefMenu({
           more={wanted === "" && choices.moreTags}
           filtering={wanted !== ""}
           isCurrent={(name) => place.kind === "Tag" && name === place.name}
-          hrefOf={(name) => hrefOf(tagRef(name, choices))}
+          hrefOf={(name) => hrefOf(tagRef(name))}
           icon={<TagIcon />}
         />
       </div>
