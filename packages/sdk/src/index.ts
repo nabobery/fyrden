@@ -7,9 +7,9 @@ export {
   type ItemOf,
   type OperationId,
   type OutputOf,
-} from "./client.js";
-export { createDpopKey, type DpopKey } from "./dpop.js";
-export * from "./generated.js";
+} from "./client.ts";
+export { createDpopKey, type DpopKey } from "./dpop.ts";
+export * from "./generated.ts";
 export {
   authorizationUrl,
   createPkce,
@@ -19,4 +19,4 @@ export {
   refreshToken,
   type TokenOptions,
   type TokenResponse,
-} from "./oauth.js";
+} from "./oauth.ts";

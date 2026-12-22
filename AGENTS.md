@@ -16,7 +16,7 @@ this file before changing code. `CONTRIBUTING.md` covers the human process;
 | `packages/adapters-cloudflare` | R2, D1, Durable Object SQLite and Cache API implementations; logging, redaction, SSRF guard | The only package that implements ports with Cloudflare APIs |
 | `packages/api-contract` | Zod operation registry → REST routes, OpenAPI, MCP tools | Every API capability is one operation here |
 | `packages/sdk` | Typed TypeScript client for the API | `src/generated.ts` is generated from `packages/api-contract`: run `pnpm --filter @fyrden/sdk generate` |
-| `packages/cli` | `fyrden deploy`, `upgrade`, `doctor`, `destroy`, `push`, `read-model` (`export`, `handshake`, `recover`) and `effects repair` | Commands that change Cloudflare resources wrap the pinned wrangler |
+| `packages/cli` | Operator commands `fyrden deploy`, `upgrade`, `doctor`, `destroy`, `push`, `read-model` (`export`, `handshake`, `recover`) and `effects repair`; user commands `auth`, `repo`, `pr`, `issue` and `ci` on `@fyrden/sdk` | Commands that change Cloudflare resources wrap the pinned wrangler. It runs under Node's type stripping, so it and `@fyrden/sdk` import with `.ts` extensions and use only erasable syntax |
 | `packages/search` | Placeholder for code search: exports nothing, and no package depends on it | |
 | `packages/testing` | Test helpers: unique ids, log capture, SSRF cases (the git CLI sandbox and port fakes live in `@fyrden/git-core/testing`) | Test code only |
 | `tools/ci` | What CI runs: DCO, migration and release bump checks, job selection, the smoke test, and the end-to-end, interoperability, conformance, API fuzzing, runner and workflow corpus suites | |

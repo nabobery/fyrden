@@ -1,5 +1,5 @@
-import type { DpopKey } from "./dpop.js";
-import { OPERATIONS, type Operations } from "./generated.js";
+import type { DpopKey } from "./dpop.ts";
+import { OPERATIONS, type Operations } from "./generated.ts";
 
 export type OperationId = keyof Operations;
 export type InputOf<K extends OperationId> = Operations[K]["input"];
@@ -28,30 +28,51 @@ type AllOf<U> = (U extends unknown ? (u: U) => void : never) extends (all: infer
 /** A refusal from the API: its problem document (RFC 9457), typed. */
 export class FyrdenError extends Error {
   override name = "FyrdenError";
+  readonly status: number;
+  /** The problem's stable code (`repo_not_found`, `name_taken`, ...). */
+  readonly code: string;
+  readonly detail: string;
+  readonly requestId: string | undefined;
+  /** The permission the token lacked, for `missing_permission`. */
+  readonly missingPermission: string | undefined;
+  /** Where to start over, for `cursor_expired` (a REST path). */
+  readonly resync: string | undefined;
+  /** For `stale` (Fyrden's): the version it is at now. */
+  readonly currentVersion: number | undefined;
+  /** With a 429 or a 503: seconds to wait before asking again (`retry_after`, or the `Retry-After` header). */
+  readonly retryAfter: number | undefined;
+  /**
+   * With a refusal of several things at once, each one: `invalid_inputs`
+   * (`input`, `message`), `invalid_workflow` (`code`, `feature`, `path`,
+   * `line`, `column`, `message`).
+   */
+  readonly errors: readonly Readonly<Record<string, string | number | null>>[] | undefined;
+  /** With a refusal lasting until a known time (a spent daily allowance): when to ask again, Unix ms (`retry_at`). */
+  readonly retryAt: number | undefined;
+
   constructor(
-    readonly status: number,
-    /** The problem's stable code (`repo_not_found`, `name_taken`, ...). */
-    readonly code: string,
-    readonly detail: string,
-    readonly requestId: string | undefined,
-    /** The permission the token lacked, for `missing_permission`. */
-    readonly missingPermission: string | undefined,
-    /** Where to start over, for `cursor_expired` (a REST path). */
-    readonly resync?: string,
-    /** For `stale` (Fyrden's): the version it is at now. */
-    readonly currentVersion?: number,
-    /** With a 429 or a 503: seconds to wait before asking again (`retry_after`, or the `Retry-After` header). */
-    readonly retryAfter?: number,
-    /**
-     * With a refusal of several things at once, each one: `invalid_inputs`
-     * (`input`, `message`), `invalid_workflow` (`code`, `feature`, `path`,
-     * `line`, `column`, `message`).
-     */
-    readonly errors?: readonly Readonly<Record<string, string | number | null>>[],
-    /** With a refusal lasting until a known time (a spent daily allowance): when to ask again, Unix ms (`retry_at`). */
-    readonly retryAt?: number,
+    status: number,
+    code: string,
+    detail: string,
+    requestId: string | undefined,
+    missingPermission: string | undefined,
+    resync?: string,
+    currentVersion?: number,
+    retryAfter?: number,
+    errors?: readonly Readonly<Record<string, string | number | null>>[],
+    retryAt?: number,
   ) {
     super(`${code}: ${detail}`);
+    this.status = status;
+    this.code = code;
+    this.detail = detail;
+    this.requestId = requestId;
+    this.missingPermission = missingPermission;
+    this.resync = resync;
+    this.currentVersion = currentVersion;
+    this.retryAfter = retryAfter;
+    this.errors = errors;
+    this.retryAt = retryAt;
   }
 }
 
@@ -83,10 +104,12 @@ export interface CallOptions {
  * GET or the JSON body otherwise); writes carry an `Idempotency-Key`.
  */
 export class FyrdenClient {
+  readonly #options: ClientOptions;
   readonly #base: string;
   readonly #fetch: typeof fetch;
 
-  constructor(private readonly options: ClientOptions) {
+  constructor(options: ClientOptions) {
+    this.#options = options;
     // A loop, not /\/+$/: that regex is quadratic on many slashes that do not
     // end the string, and the base URL is whatever the caller passes.
     let end = options.baseUrl.length;
@@ -123,10 +146,10 @@ export class FyrdenClient {
     const url = new URL(`${this.#base}${path}`);
     const headers: Record<string, string> = { Accept: "application/json" };
     const token =
-      typeof this.options.token === "function" ? await this.options.token() : this.options.token;
-    if (token && this.options.dpop) {
+      typeof this.#options.token === "function" ? await this.#options.token() : this.#options.token;
+    if (token && this.#options.dpop) {
       headers.Authorization = `DPoP ${token}`;
-      headers.DPoP = await this.options.dpop.proof(op.method, url, token);
+      headers.DPoP = await this.#options.dpop.proof(op.method, url, token);
     } else if (token) headers.Authorization = `Bearer ${token}`;
     let body: string | undefined;
     if (op.method === "GET") {
@@ -159,7 +182,7 @@ export class FyrdenClient {
         typeof problem.missing_permission === "string" ? problem.missing_permission : undefined,
         typeof problem.resync === "string" ? problem.resync : undefined,
         typeof problem.current_version === "number" ? problem.current_version : undefined,
-        retryAfterOf(problem, response, this.options.now ?? Date.now),
+        retryAfterOf(problem, response, this.#options.now ?? Date.now),
         Array.isArray(problem.errors)
           ? (problem.errors as unknown[]).filter(
               (e): e is Record<string, string | number | null> =>

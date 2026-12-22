@@ -17,7 +17,7 @@ export interface ApiTarget {
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
 /** What a bearer token may hold. */
-const TOKEN_SHAPE = /^[\x21-\x7e]{1,4096}$/;
+export const TOKEN_SHAPE = /^[\x21-\x7e]{1,4096}$/;
 
 /** `url` parsed if it is https, or http on localhost; undefined otherwise. */
 export function secureUrl(url: string | undefined): URL | undefined {
@@ -29,6 +29,15 @@ export function secureUrl(url: string | undefined): URL | undefined {
     parsed?.protocol === "https:" ||
     (parsed?.protocol === "http:" && LOCAL_HOSTS.has(parsed.hostname));
   return secure ? parsed : undefined;
+}
+
+const BARE_ORIGIN = /^https?:\/\/[^/?#@\\\s]+\/?$/i;
+
+/** `text`'s origin if it is only an origin (https, or http on localhost): no path, query or credentials. */
+export function bareOrigin(text: string | undefined): string | undefined {
+  // Checked as typed, before URL normalizes away a path such as `/a/..` or an empty `@`.
+  const parsed = text !== undefined && BARE_ORIGIN.test(text) ? secureUrl(text) : undefined;
+  return parsed && parsed.href === `${parsed.origin}/` ? parsed.origin : undefined;
 }
 
 /** The API's origin from `url` and the token from the environment, or why not. */

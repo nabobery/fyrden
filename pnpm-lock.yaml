@@ -458,6 +458,9 @@ importers:
 
   packages/cli:
     dependencies:
+      '@fyrden/sdk':
+        specifier: workspace:*
+        version: link:../sdk
       wrangler:
         specifier: 'catalog:'
         version: 4.156.1(@types/node@24.19.5)
