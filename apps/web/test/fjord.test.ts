@@ -67,8 +67,13 @@ function themeFaults(css: string, others: readonly string[], palette: readonly s
     const selector = `:root[data-theme="${theme}"]`;
     const count = css.split(selector).length - 1;
     if (count !== 1) faults.push(`${selector} appears ${count} times`);
-    const block = new RegExp(`${selector.replace(/[[\]]/g, "\\$&")}\\s*\\{([^}]*)\\}`).exec(css);
-    const body = block?.[1]?.trim();
+    const at = css.indexOf(selector);
+    const open = at < 0 ? -1 : css.indexOf("{", at + selector.length);
+    const close = open < 0 ? -1 : css.indexOf("}", open);
+    const body =
+      close >= 0 && css.slice(at + selector.length, open).trim() === ""
+        ? css.slice(open + 1, close).trim()
+        : undefined;
     if (body !== `color-scheme: ${theme};`) faults.push(`${selector} holds ${body}`);
   }
   const opening = "@layer tokens {\n  :root {";
