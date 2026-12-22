@@ -29,8 +29,15 @@ export const commitPage = (owner: string, repo: string, sha: string): string =>
 export const basehead = (base: string, head: string): string =>
   `${encodeURIComponent(base)}...${encodeURIComponent(head)}`;
 
+/**
+ * A comparison's page. React Router reads a path ending `/_.data` or `.data`
+ * as a data request (see `environmentPath`), so a spec of `_`, or one ending
+ * `.data`, has those characters escaped: its page is never read as another's.
+ */
 export function comparePage(owner: string, repo: string, base: string | null, head: string) {
-  const spec = base === null ? encodeURIComponent(head) : basehead(base, head);
+  let spec = base === null ? encodeURIComponent(head) : basehead(base, head);
+  if (spec === "_") spec = "%5F";
+  else if (spec.endsWith(".data")) spec = `${spec.slice(0, -5)}%2Edata`;
   return `${repoPage(owner, repo)}/compare/${spec}`;
 }
 
@@ -78,14 +85,19 @@ export type DiffRow =
 
 const HUNK_HEADER = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/;
 
-/** A file's hunks (the API's `patch`, from its first `@@` line) as rows, numbered per side. */
-export function diffRows(patch: string): DiffRow[] {
-  const lines = patch.split("\n");
-  if (lines.at(-1) === "") lines.pop();
+/**
+ * A file's hunks (the API's `patch`, from its first `@@` line) as rows, numbered per side;
+ * null, having read no further, when they are more than `limit` rows.
+ */
+export function diffRows(patch: string, limit = Number.POSITIVE_INFINITY): DiffRow[] | null {
   const rows: DiffRow[] = [];
   let oldLine = 0;
   let newLine = 0;
-  for (const line of lines) {
+  for (let start = 0; start < patch.length; ) {
+    if (rows.length >= limit) return null;
+    const end = patch.indexOf("\n", start);
+    const line = patch.slice(start, end === -1 ? patch.length : end);
+    start = end === -1 ? patch.length : end + 1;
     const hunk = HUNK_HEADER.exec(line);
     if (hunk) {
       oldLine = Number(hunk[1]);

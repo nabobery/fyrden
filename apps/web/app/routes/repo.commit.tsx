@@ -41,19 +41,26 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
   const [repo, commit, listed] = await Promise.all([
     apiGet<Repo>(context, request, api),
     apiCall<Commit>(context, request, "GET", at),
-    apiCallBounded<CommitFilesPage>(context, request, `${at}/files?${query.toString()}`),
+    apiCallBounded<CommitFilesPage>(context, request, `${at}/files?${query.toString()}`).catch(
+      () => null,
+    ),
   ]);
   const shown = bodyOf(commit, request);
   const files: CommitFiles =
-    listed.status === 200
-      ? listed.body.head_sha === shown.sha
-        ? { state: "listed", page: listed.body }
-        : cursor
+    listed === null
+      ? { state: "refused", detail: "The changes can't be listed." }
+      : listed.status === 200
+        ? listed.body.head_sha === shown.sha
+          ? { state: "listed", page: listed.body }
+          : cursor
+            ? { state: "stale-cursor" }
+            : { state: "refused", detail: "The branch moved while this page loaded: reload it." }
+        : listed.status === 422 && problemCode(listed.body) === "invalid_cursor"
           ? { state: "stale-cursor" }
-          : { state: "refused", detail: "The branch moved while this page loaded: reload it." }
-      : listed.status === 422 && problemCode(listed.body) === "invalid_cursor"
-        ? { state: "stale-cursor" }
-        : { state: "refused", detail: problemDetail(listed.body, "The changes can't be listed.") };
+          : {
+              state: "refused",
+              detail: problemDetail(listed.body, "The changes can't be listed."),
+            };
   return {
     repo,
     commit: shown,

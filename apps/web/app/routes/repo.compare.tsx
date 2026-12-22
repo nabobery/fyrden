@@ -59,21 +59,31 @@ export type Compared =
       readonly files: CompareFiles;
     };
 
-function filesOf(listed: ApiResult<CompareFilesPage>, url: URL, comparison: Comparison) {
-  if (comparison.ahead_by === 0 || comparison.merge_base_commit === null)
-    return { state: "none" } as const;
-  if (listed.status === 200)
-    return {
-      state: "listed",
-      page: listed.body,
-      pages: pageLinks(url, "cursor", listed.body.next_cursor),
-    } as const;
+function filesOf(
+  listed: ApiResult<CompareFilesPage> | null,
+  url: URL,
+  comparison: Comparison,
+): CompareFiles {
+  const mergeBase = comparison.merge_base_commit;
+  if (comparison.ahead_by === 0 || mergeBase === null) return { state: "none" };
+  if (listed === null) return { state: "refused", detail: "The changed files can't be listed." };
+  if (listed.status === 200) {
+    const page = listed.body;
+    const sameComparison =
+      page.base_sha === comparison.base_commit.sha &&
+      page.merge_base_sha === mergeBase.sha &&
+      page.head_sha === comparison.commits.at(-1)?.sha;
+    if (sameComparison)
+      return { state: "listed", page, pages: pageLinks(url, "cursor", page.next_cursor) };
+    if (url.searchParams.has("cursor")) return { state: "stale-cursor" };
+    return { state: "refused", detail: "A branch moved while this page loaded: reload it." };
+  }
   if (listed.status === 422 && problemCode(listed.body) === "invalid_cursor")
-    return { state: "stale-cursor" } as const;
+    return { state: "stale-cursor" };
   return {
     state: "refused",
     detail: problemDetail(listed.body, "The changed files can't be listed."),
-  } as const;
+  };
 }
 
 export async function loader({ request, context, params }: Route.LoaderArgs) {
@@ -91,7 +101,7 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
     request,
     "GET",
     `${api}/branches?per_page=100`,
-  );
+  ).catch(() => null);
   const repo = await apiGet<Repo>(context, request, api);
   const base = spec?.base ?? (url.searchParams.get("base")?.trim() || repo.default_branch);
   const head = spec?.head ?? "";
@@ -102,13 +112,11 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
       base,
       head,
       compared,
-      // Suggestions only: a failure leaves the fields free text.
-      branches: branches.status === 200 ? branches.body.branches.map((b) => b.name) : [],
+      branches: branches?.status === 200 ? branches.body.branches.map((b) => b.name) : [],
       now: Date.now(),
     };
   };
   if (spec === null) return shared({ state: "none" });
-  // A fork's branch is compared by the pull request it opens, not here.
   if (head.includes(":")) return shared({ state: "fork" });
   const query = new URLSearchParams({ per_page: String(FILES_PER_PAGE) });
   const cursor = url.searchParams.get("cursor");
@@ -119,9 +127,9 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
       context,
       request,
       `${api}/compare/${basehead(base, head)}/files?${query.toString()}`,
-    ),
+    ).catch(() => null),
   ]);
-  if (compared.status === 401 || listed.status === 401) throw redirect(signInUrl(request));
+  if (compared.status === 401 || listed?.status === 401) throw redirect(signInUrl(request));
   if (compared.status !== 200)
     return data(
       await shared({
@@ -291,7 +299,6 @@ function Files({ files, page }: { files: CompareFiles; page: string }) {
   }
 }
 
-/** Why a comparison has nothing to open a pull request with, or null when it has. */
 function nothingToOpen(compared: Compared): string | null {
   if (compared.state !== "compared") return null;
   const { comparison } = compared;

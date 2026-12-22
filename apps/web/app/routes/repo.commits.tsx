@@ -71,7 +71,6 @@ function shownDate(iso: string): string {
   return Number.isNaN(at) ? iso : when(at);
 }
 
-/** A row's links: the commit, and its files (named apart from another row's of one subject). */
 function rowNames(sha: string, message: string) {
   const { subject } = messageParts(message);
   const short = shortSha(sha);

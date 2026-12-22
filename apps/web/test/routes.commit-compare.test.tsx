@@ -5,7 +5,7 @@
 
 import { describe, expect, it } from "vitest";
 import { DRAWN_ROWS_PER_PAGE } from "../app/components/changed-files.js";
-import { compareSpecOf, diffRows, messageParts } from "../app/lib/commits.js";
+import { comparePage, compareSpecOf, diffRows, messageParts } from "../app/lib/commits.js";
 import { default as CommitPage, loader as commitLoader } from "../app/routes/repo.commit.js";
 import {
   default as ComparePage,
@@ -87,6 +87,26 @@ describe("commit and compare helpers", () => {
       expect(() => spec(bad), bad).toThrow();
   });
 
+  it("escapes a comparison React Router would read as a data request, and reads it back", () => {
+    expect(comparePage("ada", "demo", null, "_")).toBe("/ada/demo/compare/%5F");
+    expect(comparePage("ada", "demo", null, "report.data")).toBe("/ada/demo/compare/report%2Edata");
+    expect(comparePage("ada", "demo", "main", "x.data")).toBe("/ada/demo/compare/main...x%2Edata");
+    expect(comparePage("ada", "demo", "_", "main")).toBe("/ada/demo/compare/_...main");
+    const spec = (path: string) => compareSpecOf(new Request(`${ORIGIN}${path}`));
+    expect(spec("/ada/demo/compare/%5F")).toEqual({ base: null, head: "_" });
+    expect(spec("/ada/demo/compare/%5F.data")).toEqual({ base: null, head: "_" });
+    expect(spec("/ada/demo/compare/main...x%2Edata.data")).toEqual({
+      base: "main",
+      head: "x.data",
+    });
+  });
+
+  it("stops reading a patch past the rows asked for", () => {
+    const patch = `@@ -1,3 +1,0 @@\n-a\n-b\n-c\n`;
+    expect(diffRows(patch, 4)).toHaveLength(4);
+    expect(diffRows(patch, 3)).toBeNull();
+  });
+
   it("numbers a patch's lines per side, from each hunk's start", () => {
     expect(
       diffRows(
@@ -153,6 +173,12 @@ describe("a commit's page", () => {
     expect(moved.data.files.state).toBe("refused");
     const busy = await load(A, () => json({ code: "busy", detail: "Try again." }, 409));
     expect(busy.data.files).toEqual({ state: "refused", detail: "Try again." });
+  });
+
+  it("shows the commit when its files can't be read at all", async () => {
+    const { data } = await load(A, () => new Response("<html>bad gateway</html>", { status: 502 }));
+    expect(data.files).toEqual({ state: "refused", detail: "The changes can't be listed." });
+    expect(data.commit.sha).toBe(A);
   });
 
   it("answers 404 for a commit the repository doesn't have", async () => {
@@ -223,6 +249,7 @@ describe("a commit's page", () => {
     expect(html).toContain("approximate");
     expect(html).toContain("only the first 3,000 are listed");
     expect(html).toContain("not counting 1 file");
+    expect(html.match(/lines not counted/g)).toHaveLength(2);
   });
 
   it("shows hostile messages, file names and patches as text", () => {
@@ -245,12 +272,17 @@ describe("a commit's page", () => {
       files: {
         state: "listed",
         page: filesPage({
-          files: [changed({ filename: "small" }), changed({ filename: "big", patch: big })],
+          files: [
+            changed({ filename: "small" }),
+            changed({ filename: "big", patch: big }),
+            changed({ filename: "after", patch: "@@ -1 +1 @@\n-late\n+later\n" }),
+          ],
         }),
       },
     });
     expect(html.match(/<table/g)).toHaveLength(1);
     expect(html).toContain('<pre class="changed-plain">@@ -1,');
+    expect(html).toContain('<pre class="changed-plain">@@ -1 +1 @@\n-late');
   });
 });
 
@@ -355,6 +387,54 @@ describe("the compare page", () => {
       });
       expect(loaded(outcome).compared.files).toEqual({ state: "none" });
     }
+  });
+
+  it("shows no files of another comparison than the one shown", async () => {
+    for (const [cursor, other, state] of [
+      ["?cursor=old", { head_sha: M }, "stale-cursor"],
+      ["", { merge_base_sha: M }, "refused"],
+      ["", { base_sha: M }, "refused"],
+    ] as const) {
+      const { outcome } = await load(`/main...topic${cursor}`, {
+        "GET /api/repos/ada/demo/compare/main...topic": () => json(comparison()),
+        "GET /api/repos/ada/demo/compare/main...topic/files": () =>
+          json({ ...filesPage, ...other }),
+      });
+      expect(loaded(outcome).compared.files?.state).toBe(state);
+    }
+  });
+
+  it("keeps the comparison when the suggestions or the files can't be read", async () => {
+    const { context } = fakeApi((request) => {
+      const path = new URL(request.url).pathname;
+      if (path.endsWith("/branches")) throw new Error("unavailable");
+      if (path.endsWith("/files")) return new Response("not json", { status: 502 });
+      if (path.endsWith("/compare/main...topic")) return json(comparison());
+      return json(repo);
+    });
+    const outcome = await compareLoader({
+      request: new Request(`${ORIGIN}/ada/demo/compare/main...topic`),
+      context,
+      params: { ...repoParams, "*": "main...topic" },
+    } as never);
+    expect(loaded(outcome)).toMatchObject({
+      branches: [],
+      compared: { state: "compared", files: { state: "refused" } },
+    });
+  });
+
+  it("answers the repository's own refusal when the suggestions fail too", async () => {
+    const { context } = fakeApi((request) =>
+      new URL(request.url).pathname.endsWith("/branches")
+        ? Promise.reject(new Error("unavailable"))
+        : json({ detail: "Not found" }, 404),
+    );
+    const outcome = await compareLoader({
+      request: new Request(`${ORIGIN}/ada/demo/compare`),
+      context,
+      params: repoParams,
+    } as never).catch((e: unknown) => e);
+    expect(outcome).toMatchObject({ init: { status: 404 } });
   });
 
   it("shows a refused comparison beside the picker, with the API's status", async () => {

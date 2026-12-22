@@ -8,7 +8,7 @@ import { Pager } from "./pager.js";
 import "./changed-files.css";
 
 /** Diff rows a page draws as a table at most; files past it are shown as plain text. */
-export const DRAWN_ROWS_PER_PAGE = 4_000;
+export const DRAWN_ROWS_PER_PAGE = 2_000;
 
 const STATUS_TEXT: Record<ChangedFile["status"], string> = {
   added: "added",
@@ -100,19 +100,29 @@ type Drawn =
   | { readonly as: "text"; readonly patch: string }
   | { readonly as: "none" };
 
-/** Each file's hunks as table rows while the page's budget lasts, then as plain text. */
 function drawnFiles(files: readonly ChangedFile[]): Drawn[] {
   let left = DRAWN_ROWS_PER_PAGE;
   return files.map((file) => {
     if (!file.patch) return { as: "none" };
-    const rows = diffRows(file.patch);
-    if (rows.length > left) {
+    const rows = left > 0 ? diffRows(file.patch, left) : null;
+    if (rows === null) {
       left = 0;
       return { as: "text", patch: file.patch };
     }
     left -= rows.length;
     return { as: "table", rows };
   });
+}
+
+const linesCounted = (file: ChangedFile) =>
+  !file.patch_omitted || !LINES_UNCOUNTED.has(file.patch_omitted);
+
+function FileStat({ file }: { file: ChangedFile }) {
+  return linesCounted(file) ? (
+    <DiffStat additions={file.additions} deletions={file.deletions} />
+  ) : (
+    <span className="changed-stat">lines not counted</span>
+  );
 }
 
 function FileSection({ file, index, drawn }: { file: ChangedFile; index: number; drawn: Drawn }) {
@@ -130,7 +140,7 @@ function FileSection({ file, index, drawn }: { file: ChangedFile; index: number;
         </h3>
         <p className="changed-facts">
           <span className="changed-status">{STATUS_TEXT[file.status]}</span>
-          <DiffStat additions={file.additions} deletions={file.deletions} />
+          <FileStat file={file} />
           {file.approximate && (
             <span title="The comparison stopped early: these are right but may not be the shortest changes.">
               approximate
@@ -163,7 +173,6 @@ function FileSection({ file, index, drawn }: { file: ChangedFile; index: number;
   );
 }
 
-/** A page of changed files: a summary, an index, each file's diff, and the pages after. */
 export function ChangedFiles({
   files,
   truncated,
@@ -173,7 +182,7 @@ export function ChangedFiles({
   truncated: boolean;
   pages: PageLinks;
 }) {
-  const counted = files.filter((f) => !f.patch_omitted || !LINES_UNCOUNTED.has(f.patch_omitted));
+  const counted = files.filter(linesCounted);
   const uncounted = files.length - counted.length;
   const added = counted.reduce((sum, f) => sum + f.additions, 0);
   const removed = counted.reduce((sum, f) => sum + f.deletions, 0);
@@ -214,7 +223,7 @@ export function ChangedFiles({
                   </a>
                   <span className="changed-facts">
                     <span className="changed-status">{STATUS_TEXT[f.status]}</span>
-                    <DiffStat additions={f.additions} deletions={f.deletions} />
+                    <FileStat file={f} />
                   </span>
                 </li>
               ))}
