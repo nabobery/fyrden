@@ -1,4 +1,11 @@
-import { type FlagSpec, type ParsedArgs, parseArgs, stringFlag } from "./args.ts";
+import {
+  ArgsError,
+  asksForJson,
+  type FlagSpec,
+  type ParsedArgs,
+  parseArgs,
+  stringFlag,
+} from "./args.ts";
 import { configPath } from "./config.ts";
 import { CliError, errorReport } from "./errors.ts";
 import { plain } from "./markdown.ts";
@@ -9,9 +16,10 @@ import { openSession, resolveRepo, type Session, type UserIo } from "./session.t
 export const SCHEMA_VERSION = 1;
 
 export interface Output {
-  /** What `--json` prints as `data`: the API's answer, unchanged. */
+  /** What `--json` prints as `data`, with every token redacted. */
   readonly data: unknown;
-  readonly markdown: string;
+  /** Rendered only when the output is Markdown. */
+  readonly markdown: string | (() => string);
 }
 
 export interface Context {
@@ -79,9 +87,12 @@ function subHelp(group: Group, name: string, sub: Subcommand): string {
   return [`usage: ${subUsage(group, name, sub)}`, "", sub.summary, "", COMMON_HELP].join("\n");
 }
 
+// A token is also matched as JSON escapes it, for text that quotes a serialized value.
 function redact(text: string, secrets: ReadonlySet<string>): string {
   let out = text;
-  for (const secret of secrets) if (secret) out = out.replaceAll(secret, "<redacted>");
+  for (const secret of secrets)
+    for (const form of new Set([secret, JSON.stringify(secret).slice(1, -1)]))
+      if (form) out = out.replaceAll(form, "<redacted>");
   return out;
 }
 
@@ -105,9 +116,7 @@ const HELP = new Set(["help", "--help", "-h"]);
  */
 export async function runGroup(group: Group, argv: readonly string[], io: UserIo): Promise<number> {
   const [name, ...rest] = argv;
-  // Until the arguments parse, `--json` before `--` picks the error format; after, the parser.
-  const end = rest.indexOf("--");
-  let json = (end === -1 ? rest : rest.slice(0, end)).includes("--json");
+  let json = asksForJson(rest);
   const secrets = new Set<string>();
   if (io.env.FYRDEN_TOKEN) secrets.add(io.env.FYRDEN_TOKEN);
   const write = (stream: "out" | "err", text: string) =>
@@ -151,6 +160,7 @@ export async function runGroup(group: Group, argv: readonly string[], io: UserIo
   try {
     args = parseArgs(rest, sub.flags ?? {});
   } catch (error) {
+    if (error instanceof ArgsError) json = error.json;
     return fail(command, error, usage);
   }
   json = args.flags.get("--json") === true;
@@ -197,7 +207,8 @@ export async function runGroup(group: Group, argv: readonly string[], io: UserIo
   try {
     const output = await sub.run(ctx);
     if (json) await writeJson("out", { schemaVersion: SCHEMA_VERSION, command, data: output.data });
-    else await write("out", output.markdown);
+    else
+      await write("out", typeof output.markdown === "string" ? output.markdown : output.markdown());
     return 0;
   } catch (error) {
     return fail(command, error, errorReport(error).code === "usage" ? usage : undefined);

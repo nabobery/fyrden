@@ -765,6 +765,126 @@ describe("review regressions", () => {
   });
 });
 
+describe("second review regressions", () => {
+  const rowsPath = `${REPO_PATH}/actions/runs/run_abc/jobs/1/logs/rows`;
+
+  it("picks the error format from where --json is a flag, even when parsing fails", async () => {
+    const asValue = await cli(["issue", "create", "--title", "--json", "--invalid"]);
+    expect(asValue.code).toBe(2);
+    expect(asValue.stderr).toMatch(/^fyrden issue create: unknown flag --invalid/);
+    const asFlag = await cli(["issue", "create", "--title", "--", "--json", "--invalid"]);
+    expect(asFlag.code).toBe(2);
+    expect(asFlag.jsonError().error).toMatchObject({
+      code: "usage",
+      message: "unknown flag --invalid",
+    });
+  });
+
+  it("redacts a token as JSON escapes it inside text", async () => {
+    const token = String.raw`tok\en`;
+    const run = await cli(["ci", "logs", "run_abc", "1"], {
+      env: { FYRDEN_TOKEN: token },
+      routes: {
+        [`GET ${rowsPath}`]: {
+          rows: [{ i: 0, t: 1, c: JSON.stringify({ token }) }],
+          state: "complete",
+          end: 1,
+          next_cursor: null,
+        },
+      },
+    });
+    expect(run.stdout).toContain('{"token":"<redacted>"}');
+    expect(run.stdout).not.toContain(String.raw`tok\\en`);
+  });
+
+  it("reads a tail once, keeping its cursor to follow the log", async () => {
+    const run = await cli(["ci", "logs", "run_abc", "1", "--tail", "1", "--json"], {
+      routes: {
+        [`GET ${rowsPath}`]: {
+          rows: [{ i: 9, t: 1, c: "last" }],
+          state: "streaming",
+          end: 10,
+          next_cursor: "follow",
+        },
+      },
+    });
+    expect(run.sent).toHaveLength(1);
+    expect(run.json().data).toMatchObject({ next_cursor: "follow", next_from: null });
+  });
+
+  it("keeps the cursor when the cap drops no stored row, and finishes a row split across it", async () => {
+    const exact = await cli(["ci", "logs", "run_abc", "1", "--max-rows", "2"], {
+      routes: {
+        [`GET ${rowsPath}`]: {
+          rows: [
+            { i: 0, t: 1, c: "a" },
+            { i: 1, t: 1, c: "b" },
+          ],
+          state: "streaming",
+          end: 2,
+          next_cursor: "more",
+        },
+      },
+    });
+    expect(exact.sent).toHaveLength(1);
+    expect(exact.stdout).toContain("Stopped at --max-rows: continue with --cursor more.");
+    const pages: Record<string, unknown> = {
+      "": {
+        rows: [
+          { i: 0, t: 1, c: "a" },
+          { i: 1, t: 1, c: "b1 ", o: 0, end: false },
+        ],
+        state: "complete",
+        end: 3,
+        next_cursor: "p2",
+      },
+      p2: {
+        rows: [
+          { i: 1, t: 1, c: "b2", o: 3, end: true },
+          { i: 2, t: 1, c: "c" },
+        ],
+        state: "complete",
+        end: 3,
+        next_cursor: null,
+      },
+    };
+    const split = await cli(["ci", "logs", "run_abc", "1", "--max-rows", "2", "--json"], {
+      routes: { [`GET ${rowsPath}`]: (sent) => pages[sent.url.searchParams.get("cursor") ?? ""] },
+    });
+    expect(split.sent).toHaveLength(2);
+    expect(split.json().data).toMatchObject({ next_cursor: null, next_from: 2 });
+    expect(split.json().data.rows.map((r: { i: number }) => r.i)).toEqual([0, 1, 1]);
+  });
+
+  it("stops after --max-pages pages with a cursor to resume from", async () => {
+    let n = 0;
+    const run = await cli(["ci", "logs", "run_abc", "1", "--max-pages", "2"], {
+      routes: {
+        [`GET ${rowsPath}`]: () => {
+          const i = n++;
+          return {
+            rows: [{ i, t: 1, c: `row ${i}` }],
+            state: "streaming",
+            end: 99,
+            next_cursor: `c${i + 1}`,
+          };
+        },
+      },
+    });
+    expect(run.sent).toHaveLength(2);
+    expect(run.stdout).toContain("Stopped at --max-pages: continue with --cursor c2.");
+    const resumed = await cli(
+      ["ci", "logs", "run_abc", "1", "--cursor", "c2", "--max-pages", "1"],
+      {
+        routes: {
+          [`GET ${rowsPath}`]: { rows: [], state: "streaming", end: 99, next_cursor: "c2" },
+        },
+      },
+    );
+    expect(resumed.sent[0]?.url.searchParams.get("cursor")).toBe("c2");
+  });
+});
+
 describe("the fyrden binary", () => {
   it("runs a user command under Node's own type stripping, loading @fyrden/sdk", () => {
     const env: Record<string, string> = {

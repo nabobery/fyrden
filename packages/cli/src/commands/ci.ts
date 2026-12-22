@@ -25,6 +25,7 @@ const RUN_STATUSES = [
 ] as const;
 
 const MAX_LOG_ROWS = 100_000;
+const MAX_LOG_PAGES = 100;
 
 async function runTarget(ctx: Context) {
   const [{ client }, ref] = await Promise.all([ctx.session(), ctx.repo()]);
@@ -119,7 +120,6 @@ export const ciGroup: Group = {
         const { client, ref, run_id } = await runTarget(ctx);
         const asked = optionalNumber(ctx.args, "--attempt", 1, Number.MAX_SAFE_INTEGER);
         const run = await client.call("actions.runs.get", { ...ref, run_id });
-        // The run answers its current attempt; the jobs are read at one attempt so the two agree.
         const jobsAttempt = asked ?? run.run_attempt;
         const jobs = await client.call("actions.runs.jobs.list", {
           ...ref,
@@ -206,10 +206,17 @@ export const ciGroup: Group = {
     },
     logs: {
       summary:
-        "a job's log rows as stored so far (actions.runs.jobs.logs.read), from the start, a row or the last rows",
+        "a job's log rows as stored so far (actions.runs.jobs.logs.read): from the start, a row, the last rows or a cursor",
       positionals: ["run-id", "job-id"],
-      synopsis: "[--from ROW | --tail ROWS] [--max-rows N (default 10000)]",
-      flags: { "--from": "string", "--tail": "string", "--max-rows": "string" },
+      synopsis:
+        "[--from ROW | --tail ROWS | --cursor CURSOR] [--max-rows N (default 10000)] [--max-pages N (default 20)]",
+      flags: {
+        "--from": "string",
+        "--tail": "string",
+        "--cursor": "string",
+        "--max-rows": "string",
+        "--max-pages": "string",
+      },
       async run(ctx) {
         const job_id = wholeNumber(
           ctx.positionals[1] as string,
@@ -219,15 +226,19 @@ export const ciGroup: Group = {
         );
         const from = optionalNumber(ctx.args, "--from", 0, Number.MAX_SAFE_INTEGER);
         const tail = optionalNumber(ctx.args, "--tail", 1, MAX_LOG_ROWS);
-        if (from !== undefined && tail !== undefined)
-          throw new CliError("usage", "give --from or --tail, not both");
+        const startCursor = stringFlag(ctx.args, "--cursor");
+        if ([from, tail, startCursor].filter((v) => v !== undefined).length > 1)
+          throw new CliError("usage", "give one of --from, --tail or --cursor");
         const maxRows = optionalNumber(ctx.args, "--max-rows", 1, MAX_LOG_ROWS) ?? 10_000;
+        const maxPages = optionalNumber(ctx.args, "--max-pages", 1, MAX_LOG_PAGES) ?? 20;
         const { client, ref, run_id } = await runTarget(ctx);
         const rows: LogRow[] = [];
         const seen = new Set<number>();
         let page: LogPage | undefined;
-        let cursor: string | undefined;
-        do {
+        let cursor = startCursor;
+        let pages = 0;
+        let stopped: "--max-rows" | "--max-pages" | undefined;
+        for (;;) {
           page = await client.call("actions.runs.jobs.logs.read", {
             ...ref,
             run_id,
@@ -239,38 +250,49 @@ export const ciGroup: Group = {
                   ...(tail !== undefined && { tail }),
                 }),
           });
+          pages++;
           rows.push(...page.rows);
           for (const row of page.rows) seen.add(row.i);
+          // A tail page is the log's end when it was read; its cursor follows rows printed since.
+          if (tail !== undefined && pages === 1) break;
           // A page that moved no further, or one with no rows, has reached the end there is so far.
-          if (page.rows.length === 0 || page.next_cursor === cursor) break;
-          cursor = page.next_cursor ?? undefined;
-        } while (cursor !== undefined && (seen.size < maxRows || unfinished(rows)));
+          if (page.rows.length === 0 || !page.next_cursor || page.next_cursor === cursor) break;
+          cursor = page.next_cursor;
+          if (unfinished(rows)) continue;
+          if (seen.size >= maxRows) stopped = "--max-rows";
+          else if (pages >= maxPages) stopped = "--max-pages";
+          if (stopped) break;
+        }
         const all = logLines(rows);
         const lines = all.slice(0, maxRows);
         const lastShown = lines[lines.length - 1]?.i;
-        // Rows past the cap were read but not shown, so the page's cursor would skip them.
-        const capped = all.length > maxRows || (page.next_cursor !== null && seen.size >= maxRows);
-        const nextFrom = capped
-          ? (all[maxRows]?.i ?? (lastShown === undefined ? null : lastShown + 1))
-          : null;
-        const data = {
-          state: page.state,
-          end: page.end,
-          next_cursor: capped ? null : page.next_cursor,
-          next_from: nextFrom,
-          rows: rows.filter((row) => lastShown !== undefined && row.i <= lastShown),
-        };
+        // Rows read but not shown would be skipped by the page's cursor: continue from the first.
+        const dropped = all.length > maxRows;
+        const nextFrom = dropped ? (all[maxRows] as LogLine).i : null;
+        const nextCursor = dropped ? null : page.next_cursor;
+        const finalPage = page;
         return {
-          data,
-          markdown: blocks(
-            `# Run ${run_id} job ${job_id} log (${page.state}, ${page.end} rows stored)`,
-            lines.length > 0
-              ? fence(plain(lines.map((line) => line.text).join("\n")))
-              : "_No rows yet._",
-            capped
-              ? `Stopped at --max-rows ${maxRows}: continue with --from ${nextFrom}.`
-              : undefined,
-          ),
+          data: {
+            state: page.state,
+            end: page.end,
+            next_cursor: nextCursor,
+            next_from: nextFrom,
+            rows: dropped
+              ? rows.filter((row) => lastShown !== undefined && row.i <= lastShown)
+              : rows,
+          },
+          markdown: () =>
+            blocks(
+              `# Run ${run_id} job ${job_id} log (${finalPage.state}, ${finalPage.end} rows stored)`,
+              lines.length > 0
+                ? fence(plain(lines.map((line) => line.text).join("\n")))
+                : "_No rows yet._",
+              dropped
+                ? `Stopped at --max-rows ${maxRows}: continue with --from ${nextFrom}.`
+                : stopped && nextCursor
+                  ? `Stopped at ${stopped}: continue with --cursor ${nextCursor}.`
+                  : undefined,
+            ),
         };
       },
     },

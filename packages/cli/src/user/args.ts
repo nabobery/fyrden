@@ -18,16 +18,27 @@ export const COMMON_FLAGS: FlagSpec = {
 
 const ALIASES: Readonly<Record<string, string>> = { "-R": "--repo", "-h": "--help" };
 
-/**
- * `args` read against `spec` and the common flags: `--flag value`, `--flag=value`, and
- * positionals; `--` ends the flags. The argument after a value flag is its value, even when
- * it starts with `-`. An unknown flag, a missing value or a single-value flag given twice is
- * a usage error.
- */
-export function parseArgs(args: readonly string[], spec: FlagSpec): ParsedArgs {
+/** A usage error from parsing, and whether `--json` was given as a flag around it. */
+export class ArgsError extends CliError {
+  readonly json: boolean;
+
+  constructor(message: string, json: boolean) {
+    super("usage", message);
+    this.json = json;
+  }
+}
+
+function scan(
+  args: readonly string[],
+  spec: FlagSpec,
+): { parsed: ParsedArgs; error: string | undefined } {
   const kinds: FlagSpec = { ...COMMON_FLAGS, ...spec };
   const flags = new Map<string, string | true | string[]>();
   const positionals: string[] = [];
+  let error: string | undefined;
+  const refuse = (message: string) => {
+    error ??= message;
+  };
   for (let i = 0; i < args.length; i++) {
     const arg = args[i] as string;
     if (arg === "--") {
@@ -42,25 +53,46 @@ export function parseArgs(args: readonly string[], spec: FlagSpec): ParsedArgs {
     const written = eq === -1 ? arg : arg.slice(0, eq);
     const name = ALIASES[written] ?? written;
     const kind = kinds[name];
-    if (kind === undefined) throw new CliError("usage", `unknown flag ${written}`);
+    if (kind === undefined) {
+      refuse(`unknown flag ${written}`);
+      continue;
+    }
     if (kind === "boolean") {
-      if (eq !== -1) throw new CliError("usage", `${written} takes no value`);
+      if (eq !== -1) refuse(`${written} takes no value`);
       flags.set(name, true);
       continue;
     }
-    let value: string | undefined;
-    if (eq !== -1) value = arg.slice(eq + 1);
-    else value = args[++i];
-    if (value === undefined) throw new CliError("usage", `${written} needs a value`);
+    const value = eq !== -1 ? arg.slice(eq + 1) : args[++i];
+    if (value === undefined) {
+      refuse(`${written} needs a value`);
+      break;
+    }
     if (kind === "list") {
       const list = flags.get(name);
       flags.set(name, [...(Array.isArray(list) ? list : []), value]);
       continue;
     }
-    if (flags.has(name)) throw new CliError("usage", `${written} given twice`);
-    flags.set(name, value);
+    if (flags.has(name)) refuse(`${written} given twice`);
+    else flags.set(name, value);
   }
-  return { flags, positionals };
+  return { parsed: { flags, positionals }, error };
+}
+
+/**
+ * `args` read against `spec` and the common flags: `--flag value`, `--flag=value`, and
+ * positionals; `--` ends the flags. The argument after a value flag is its value, even when
+ * it starts with `-`. An unknown flag, a missing value or a single-value flag given twice is
+ * an `ArgsError`, read to its end so it knows whether `--json` was a flag.
+ */
+export function parseArgs(args: readonly string[], spec: FlagSpec): ParsedArgs {
+  const { parsed, error } = scan(args, spec);
+  if (error !== undefined) throw new ArgsError(error, parsed.flags.get("--json") === true);
+  return parsed;
+}
+
+/** Whether `--json` is a flag in `args`, read with the common flags only. */
+export function asksForJson(args: readonly string[]): boolean {
+  return scan(args, {}).parsed.flags.get("--json") === true;
 }
 
 export function stringFlag(args: ParsedArgs, name: string): string | undefined {
