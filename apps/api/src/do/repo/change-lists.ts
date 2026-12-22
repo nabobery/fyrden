@@ -2,14 +2,16 @@ import type { RepoGitStorage } from "@fyrden/adapters-cloudflare/git";
 import { type Oid, oidFromHex, oidToHex } from "@fyrden/git-core";
 
 /*
- * The changes between two commits as a pull request's file listing works
- * them out from their trees, kept in the repository's object so that its
- * later pages and the same comparison listed again read no trees. Commits
+ * Changes between two commits, kept in the repository's object so that a
+ * listing's later pages and the same comparison listed again read no trees. Commits
  * never change, so a kept list stays right: it is found by the two
  * commits and the listing limits it was worked out with, and nothing has
  * to invalidate it. The object keeps a bounded number and size of lists
  * and drops the oldest first.
  */
+
+/** The base a list from no commit (a root commit's) is kept under: git's empty tree. */
+export const EMPTY_TREE_KEY = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
 export interface ListedChange {
   readonly status: "added" | "removed" | "modified" | "type_changed" | "renamed";

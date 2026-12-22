@@ -11,7 +11,9 @@ import type {
   getTree,
   Input,
   listBranches,
+  listCommitFiles,
   listCommits,
+  listCompareFiles,
   listPaths,
   listTags,
   Output,
@@ -19,6 +21,7 @@ import type {
 import type { Browsed } from "../do/repo/browse.js";
 import type { ContentsView, DirCursor } from "../do/repo/contents.js";
 import type { PathCursor } from "../do/repo/path-lists.js";
+import type { DiffFilesCursor, PullFileView } from "../do/repo/pull-files.js";
 import { repoFor } from "../git/chunked/operations.js";
 import {
   decodeBytesCursor,
@@ -179,18 +182,21 @@ export async function getBlameOperation(
   return result.value;
 }
 
+function splitBasehead(basehead: string): [string, string] {
+  const at = basehead.indexOf("...");
+  if (at <= 0 || at + 3 >= basehead.length)
+    throw new OperationError(422, "invalid_basehead", "Compare `base...head`.");
+  return [basehead.slice(0, at), basehead.slice(at + 3)];
+}
+
 export async function compareCommitsOperation(
   ctx: OpContext,
   input: Input<typeof compareCommits>,
 ): Promise<Output<typeof compareCommits>> {
   const stub = await repoStub(ctx, input.owner, input.repo);
-  const at = input.basehead.indexOf("...");
-  if (at <= 0 || at + 3 >= input.basehead.length)
-    throw new OperationError(422, "invalid_basehead", "Compare `base...head`.");
+  const [base, head] = splitBasehead(input.basehead);
   ctx.metrics.count("do.request", { class: "RepoDO", method: "browseCompare" });
-  const compared = value(
-    await stub.browseCompare(input.basehead.slice(0, at), input.basehead.slice(at + 3)),
-  );
+  const compared = value(await stub.browseCompare(base, head));
   return {
     status: compared.status,
     ahead_by: compared.aheadBy,
@@ -199,6 +205,69 @@ export async function compareCommitsOperation(
     base_commit: await resolveOne(ctx, compared.baseCommit),
     merge_base_commit: await resolveOne(ctx, compared.mergeBaseCommit),
     commits: await resolveVerification(ctx, compared.commits),
+  };
+}
+
+export function changedFile(f: PullFileView): Output<typeof listCommitFiles>["files"][number] {
+  return {
+    sha: f.sha,
+    filename: f.filename,
+    ...(f.previousFilename !== null && { previous_filename: f.previousFilename }),
+    status: f.status,
+    additions: f.additions,
+    deletions: f.deletions,
+    changes: f.additions + f.deletions,
+    ...(f.patch !== null && { patch: f.patch }),
+    ...(f.patchOmitted !== null && { patch_omitted: f.patchOmitted }),
+    ...(f.approximate && { approximate: true }),
+  };
+}
+
+const COMMIT_FILES_CURSOR = /^c ([0-9a-f]{40}) ([1-9][0-9]{0,5})$/;
+const COMPARE_FILES_CURSOR = /^m ([0-9a-f]{40}) ([0-9a-f]{40}) ([1-9][0-9]{0,5})$/;
+
+function decodeFilesCursor(cursor: string | undefined, shape: RegExp): DiffFilesCursor | null {
+  if (cursor === undefined) return null;
+  const [, ...parts] = shape.exec(decodeCursor(cursor, (text) => shape.test(text))) ?? [];
+  return { commits: parts.slice(0, -1), start: Number(parts.at(-1)) };
+}
+
+const encodeFilesCursor = (kind: "c" | "m", commits: readonly string[], next: number | null) =>
+  next === null ? null : encodeCursor(`${kind} ${commits.join(" ")} ${next}`);
+
+export async function listCommitFilesOperation(
+  ctx: OpContext,
+  input: Input<typeof listCommitFiles>,
+): Promise<Output<typeof listCommitFiles>> {
+  const stub = await repoStub(ctx, input.owner, input.repo);
+  const from = decodeFilesCursor(input.cursor, COMMIT_FILES_CURSOR);
+  ctx.metrics.count("do.request", { class: "RepoDO", method: "listCommitFiles" });
+  const page = value(await stub.listCommitFiles(input.ref, from, input.per_page));
+  return {
+    base_sha: page.base,
+    head_sha: page.head,
+    files: page.files.map(changedFile),
+    truncated: page.truncated,
+    next_cursor: encodeFilesCursor("c", [page.head], page.next),
+  };
+}
+
+export async function listCompareFilesOperation(
+  ctx: OpContext,
+  input: Input<typeof listCompareFiles>,
+): Promise<Output<typeof listCompareFiles>> {
+  const stub = await repoStub(ctx, input.owner, input.repo);
+  const [base, head] = splitBasehead(input.basehead);
+  const from = decodeFilesCursor(input.cursor, COMPARE_FILES_CURSOR);
+  ctx.metrics.count("do.request", { class: "RepoDO", method: "listCompareFiles" });
+  const page = value(await stub.listCompareFiles(base, head, from, input.per_page));
+  return {
+    base_sha: page.base,
+    merge_base_sha: page.mergeBase,
+    head_sha: page.head,
+    files: page.files.map(changedFile),
+    truncated: page.truncated,
+    next_cursor: encodeFilesCursor("m", [page.base, page.head], page.next),
   };
 }
 

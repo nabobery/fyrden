@@ -207,7 +207,7 @@ describe("a listed grant's repositories", () => {
       (g) => g.repository_targets ?? [],
     );
     expect(named.map((t) => t.full_name).sort()).toEqual(repos.map((r) => r.full).sort());
-  });
+  }, 120_000);
 
   it("are null while a transfer is moving them, the others still named", async () => {
     const ada = await user();

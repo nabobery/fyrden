@@ -8,7 +8,7 @@ import {
 import { z } from "zod";
 import { defineOperation } from "../src/op.js";
 import { ActorSummary, PerformedViaAgentActors } from "./actors.js";
-import { CommitObject } from "./browse.js";
+import { ChangedFile, CommitObject } from "./browse.js";
 import { BoundedPerPage } from "./pages.js";
 import { REPO_NAME_PATTERN } from "./repos.js";
 import { ExpectedVersion, ReactionRollup, SortingOutput, Version } from "./subject-meta.js";
@@ -239,34 +239,6 @@ export const updatePull = defineOperation({
   },
 });
 
-const PullFile = z.object({
-  sha: z.string().describe("The file's blob on the head side (the removed blob for a removal)."),
-  filename: z.string(),
-  previous_filename: z.string().optional().describe("For a renamed file, where it was."),
-  status: z
-    .enum(["added", "removed", "modified", "renamed", "changed"])
-    .describe("`changed` is a change of mode or kind only."),
-  additions: z.number().int(),
-  deletions: z.number().int(),
-  changes: z.number().int(),
-  patch: z
-    .string()
-    .optional()
-    .describe("The file's hunks as unified diff text; left out when `patch_omitted` says why."),
-  patch_omitted: z
-    .enum(["binary", "too_large", "patch_too_large", "submodule", "budget"])
-    .optional()
-    .describe(
-      "Fyrden: why there is no patch: a binary file, a side over 1 MiB (or too many lines), a patch over 64 KiB, a submodule, or this page's read budget (ask for a smaller page).",
-    ),
-  approximate: z
-    .boolean()
-    .optional()
-    .describe(
-      "Fyrden: true when the hunks are right but not the shortest (comparing cost too much).",
-    ),
-});
-
 export const listPullFiles = defineOperation({
   id: "pulls.files.list",
   method: "GET",
@@ -281,7 +253,7 @@ export const listPullFiles = defineOperation({
     cursor: z.string().max(400).optional().describe("From a previous page's `next_cursor`."),
   }),
   output: z.object({
-    files: z.array(PullFile),
+    files: z.array(ChangedFile),
     merge_base_sha: z.string(),
     head_sha: z.string(),
     truncated: z.boolean().describe("More than 3,000 files changed: the listing stops there."),

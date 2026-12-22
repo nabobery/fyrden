@@ -1,7 +1,7 @@
 import { isPermission } from "@fyrden/domain";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import { getCommit } from "../ops/browse.js";
+import { compareCommits, getCommit, listCommitFiles, listCompareFiles } from "../ops/browse.js";
 import { whoami } from "../ops/meta.js";
 import { listStatuses } from "../ops/statuses.js";
 import { IDEMPOTENCY_KEY, mcpInput, mcpTools } from "../src/mcp.js";
@@ -355,11 +355,19 @@ describe("generated artifacts", () => {
       "statuses.list > repos.commits.get",
       "statuses.combined > repos.commits.get",
       "checks.runs.list > repos.commits.get",
+      "repos.commits.files.list > repos.commits.get",
+      "repos.compare.files.list > repos.compare",
       "orgs.runners.registration_tokens.cancel > orgs.runners.delete",
     ]);
     const reordered = registry.filter((op) => op !== getCommit);
     reordered.splice(reordered.indexOf(listStatuses), 0, getCommit);
     expect(precedence(reordered)).toContain(`${getCommit.id} > ${listStatuses.id}`);
+    const commitFilesLast = registry.filter((op) => op !== listCommitFiles);
+    commitFilesLast.splice(commitFilesLast.indexOf(getCommit) + 1, 0, listCommitFiles);
+    expect(precedence(commitFilesLast)).toContain(`${getCommit.id} > ${listCommitFiles.id}`);
+    const compareFilesLast = registry.filter((op) => op !== listCompareFiles);
+    compareFilesLast.splice(compareFilesLast.indexOf(compareCommits) + 1, 0, listCompareFiles);
+    expect(precedence(compareFilesLast)).toContain(`${compareCommits.id} > ${listCompareFiles.id}`);
   });
 
   it("marks a request body optional only when the operation accepts a request without one", () => {

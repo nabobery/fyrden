@@ -272,7 +272,9 @@ repos.commits.list  GET /repos/{owner}/{repo}/commits  200  contents:read  user,
 statuses.list  GET /repos/{owner}/{repo}/commits/{ref}/statuses  200  statuses:read  user,agent
 statuses.combined  GET /repos/{owner}/{repo}/commits/{ref}/status  200  statuses:read  user,agent
 checks.runs.list  GET /repos/{owner}/{repo}/commits/{ref}/check-runs  200  statuses:read  user,agent
+repos.commits.files.list  GET /repos/{owner}/{repo}/commits/{ref}/files  200  contents:read  user,agent
 repos.commits.get  GET /repos/{owner}/{repo}/commits/{ref}  200  contents:read  user,agent
+repos.compare.files.list  GET /repos/{owner}/{repo}/compare/{basehead}/files  200  contents:read  user,agent
 repos.compare  GET /repos/{owner}/{repo}/compare/{basehead}  200  contents:read  user,agent
 statuses.create  POST /repos/{owner}/{repo}/statuses/{sha}  201  statuses:write  user,agent
 actions.runs.list  GET /repos/{owner}/{repo}/actions/runs  200  actions:read  user,agent

@@ -166,7 +166,7 @@ export const getCommit = defineOperation({
   path: "/repos/{owner}/{repo}/commits/{ref+}",
   summary: "Get a commit",
   description:
-    "One commit, named by its SHA or by a branch or tag. Percent-encode a slash in a branch or tag (`feature%2Fstatus`): raw, a name ending in `/status` or `/statuses` reads that commit's commit statuses instead, and one ending in `/check-runs` its check runs.",
+    "One commit, named by its SHA or by a branch or tag. Percent-encode a slash in a branch or tag (`feature%2Fstatus`): raw, a name ending in `/status` or `/statuses` reads that commit's commit statuses instead, one ending in `/check-runs` its check runs, and `{name}/files` with a one-segment `{name}` (`topic/files`) the files it changes, while `topic/sub/files` stays this commit's.",
   input: z.object({ owner: Owner, repo: Repo, ref: Ref }),
   output: CommitObject,
   permission: "contents:read",
@@ -181,13 +181,82 @@ export const getCommit = defineOperation({
   },
 });
 
+export const ChangedFile = z.object({
+  sha: z.string().describe("The file's blob on the head side (the removed blob for a removal)."),
+  filename: z.string(),
+  previous_filename: z.string().optional().describe("For a renamed file, where it was."),
+  status: z
+    .enum(["added", "removed", "modified", "renamed", "changed"])
+    .describe("`changed` is a change of mode or kind only."),
+  additions: z.number().int(),
+  deletions: z.number().int(),
+  changes: z.number().int(),
+  patch: z
+    .string()
+    .optional()
+    .describe("The file's hunks as unified diff text; left out when `patch_omitted` says why."),
+  patch_omitted: z
+    .enum(["binary", "too_large", "patch_too_large", "submodule", "budget"])
+    .optional()
+    .describe(
+      "Fyrden: why there is no patch: a binary file, a side over 1 MiB (or too many lines), a patch over 64 KiB, a submodule, or this page's read budget (ask for a smaller page).",
+    ),
+  approximate: z
+    .boolean()
+    .optional()
+    .describe(
+      "Fyrden: true when the hunks are right but not the shortest (comparing cost too much).",
+    ),
+});
+
+const FILES_LISTED =
+  "In path order, with each file's patch, as `pulls.files.list` lists them: at most 3,000 files, renames with unchanged content found. Pages keep the comparison they started with: the cursor carries its commits, whatever the refs do after.";
+const FilesCursor = z
+  .string()
+  .max(400)
+  .optional()
+  .describe("From a previous page's `next_cursor`.");
+const Truncated = z.boolean().describe("More than 3,000 files changed: the listing stops there.");
+
+export const listCommitFiles = defineOperation({
+  id: "repos.commits.files.list",
+  method: "GET",
+  path: "/repos/{owner}/{repo}/commits/{ref}/files",
+  summary: "List a commit's files",
+  description: `The files a commit changes, compared with its first parent (a merge commit too); a root commit is compared with the empty tree, so every file is \`added\` and \`base_sha\` is null. Percent-encode a slash in a branch or tag (\`feature%2Fx\`). ${FILES_LISTED}`,
+  input: z.object({
+    owner: Owner,
+    repo: Repo,
+    ref: Ref,
+    per_page: Page.per_page,
+    cursor: FilesCursor,
+  }),
+  output: z.object({
+    base_sha: Sha.nullable().describe("The first parent; null for a root commit."),
+    head_sha: Sha,
+    files: z.array(ChangedFile),
+    truncated: Truncated,
+    next_cursor: NextCursor,
+  }),
+  permission: "contents:read",
+  principals: ["user", "agent"],
+  rateLimit: "read",
+  idempotency: "none",
+  mcp: {
+    tool: "list_commit_files",
+    title: "List a commit's files",
+    description: "List the files a commit changes against its first parent, with each file's diff.",
+    readOnly: true,
+  },
+});
+
 export const compareCommits = defineOperation({
   id: "repos.compare",
   method: "GET",
   path: "/repos/{owner}/{repo}/compare/{basehead+}",
   summary: "Compare two commits",
   description:
-    "Compares `base...head` (branches, tags or SHAs): how far head is ahead of and behind base, their merge base, and the commits in head and not in base, oldest first (the newest 100). File differences are not included.",
+    "Compares `base...head` (branches, tags or SHAs): how far head is ahead of and behind base, their merge base, and the commits in head and not in base, oldest first (the newest 100). File differences are listed by `repos.compare.files.list`. Percent-encode a slash in a branch or tag (`main...feature%2Fx`): raw, a `basehead` with no slash followed by `/files` (`main...topic/files`) lists the files instead, while `main...topic/sub/files` stays this comparison.",
   input: z.object({
     owner: Owner,
     repo: Repo,
@@ -210,6 +279,40 @@ export const compareCommits = defineOperation({
     tool: "compare_commits",
     title: "Compare two commits",
     description: "Compare two branches, tags or commits: ahead, behind, merge base and commits.",
+    readOnly: true,
+  },
+});
+
+export const listCompareFiles = defineOperation({
+  id: "repos.compare.files.list",
+  method: "GET",
+  path: "/repos/{owner}/{repo}/compare/{basehead}/files",
+  summary: "List a comparison's files",
+  description: `The files \`base...head\` (branches, tags or SHAs of this repository) changes, compared from the merge base of base and head to head, as GitHub's three-dot comparison: none when head is base or behind it. Percent-encode a slash in a branch or tag (\`main...feature%2Fx\`). Histories that share no commit are refused (\`no_merge_base\`). ${FILES_LISTED}`,
+  input: z.object({
+    owner: Owner,
+    repo: Repo,
+    basehead: z.string().min(1).max(2051).describe("`base...head`."),
+    per_page: Page.per_page,
+    cursor: FilesCursor,
+  }),
+  output: z.object({
+    base_sha: Sha,
+    merge_base_sha: Sha,
+    head_sha: Sha,
+    files: z.array(ChangedFile),
+    truncated: Truncated,
+    next_cursor: NextCursor,
+  }),
+  permission: "contents:read",
+  principals: ["user", "agent"],
+  rateLimit: "read",
+  idempotency: "none",
+  mcp: {
+    tool: "list_compare_files",
+    title: "List a comparison's files",
+    description:
+      "List the files `base...head` changes since their merge base, with each file's diff.",
     readOnly: true,
   },
 });

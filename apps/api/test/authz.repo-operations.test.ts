@@ -47,7 +47,9 @@ const CASES: Record<
   "repos.commits.list": { input: {}, expected: { status: 409, code: "repo_empty" } },
   "repos.blame.get": { input: { path: "f" }, expected: { status: 409, code: "repo_empty" } },
   "repos.commits.get": { input: {}, expected: { status: 404, code: "ref_not_found" } },
+  "repos.commits.files.list": { input: {}, expected: { status: 404, code: "ref_not_found" } },
   "repos.compare": { input: {}, expected: { status: 404, code: "ref_not_found" } },
+  "repos.compare.files.list": { input: {}, expected: { status: 404, code: "ref_not_found" } },
   "repos.contents.get": { input: {}, expected: { status: 409, code: "repo_empty" } },
   "repos.contents.root": { input: {}, expected: { status: 409, code: "repo_empty" } },
   "repos.readme.get": { input: {}, expected: { status: 409, code: "repo_empty" } },
@@ -524,6 +526,7 @@ function call(op: OperationDef, token: string, name = repo.name) {
     .replace("{ref}", "main")
     .replace("{sha}", "0".repeat(40))
     .replace("{basehead+}", "main...main")
+    .replace("{basehead}", "main...main")
     .replace("{path+}", "README.md")
     .replace("{tree_sha+}", "main")
     .replace("{format}", "zip")

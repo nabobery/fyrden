@@ -292,7 +292,14 @@ import {
   type PullChangeRefusal,
   PullDiscussion,
 } from "./repo/pull-discussion.js";
-import { type ListingCursor, pullCommitsListing, pullFilesListing } from "./repo/pull-files.js";
+import {
+  commitFilesListing,
+  compareFilesListing,
+  type DiffFilesCursor,
+  type ListingCursor,
+  pullCommitsListing,
+  pullFilesListing,
+} from "./repo/pull-files.js";
 import { type MergePullInput, PullMerging } from "./repo/pull-merging.js";
 import { type ForkPullOpened, type PullOpened, PullOpening } from "./repo/pull-opening.js";
 import { PullStatusReader, type PullStatusSections } from "./repo/pull-status.js";
@@ -3969,6 +3976,27 @@ export class RepoDO extends MigratingDO {
 
   browseCompare(base: string, head: string): Promise<Browsed<CompareView>> {
     return this.#browse("browseCompare", (b) => b.compare(base, head));
+  }
+
+  listCommitFiles(ref: string, from: DiffFilesCursor | null, limit: number) {
+    return this.#browse("listCommitFiles", async (browse) =>
+      this.#refusesReads()
+        ? fail(404, "repo_not_found", REPO_DELETED)
+        : commitFilesListing(browse, this.git.commitGraph, this.changeLists, { ref, from, limit }),
+    );
+  }
+
+  listCompareFiles(base: string, head: string, from: DiffFilesCursor | null, limit: number) {
+    return this.#browse("listCompareFiles", async (browse) =>
+      this.#refusesReads()
+        ? fail(404, "repo_not_found", REPO_DELETED)
+        : compareFilesListing(browse, this.git.commitGraph, this.changeLists, {
+            base,
+            head,
+            from,
+            limit,
+          }),
+    );
   }
 
   /** What a write this object makes itself needs (file writes, generation from a template). */

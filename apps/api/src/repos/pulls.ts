@@ -26,6 +26,7 @@ import { hasPermission, type OpContext, OperationError } from "../ops/execute.js
 import { pageOf } from "../ops/pages.js";
 import { resolveVerification } from "../signing/verification.js";
 import { actorGrowth, withActors, withActorsAfterWrite } from "./actors.js";
+import { changedFile } from "./browse.js";
 import { authorize, findReposById, networkReposOf, type RepoEntry } from "./directory.js";
 import { commitIdentityFor, commitIdentityOf } from "./file-writes.js";
 import { pullOutput } from "./shapes.js";
@@ -496,18 +497,7 @@ export async function listPullFilesOperation(
   if (!result.ok) throw new OperationError(result.status, result.code, result.error);
   const page = result.value;
   return {
-    files: page.files.map((f) => ({
-      sha: f.sha,
-      filename: f.filename,
-      ...(f.previousFilename !== null && { previous_filename: f.previousFilename }),
-      status: f.status,
-      additions: f.additions,
-      deletions: f.deletions,
-      changes: f.additions + f.deletions,
-      ...(f.patch !== null && { patch: f.patch }),
-      ...(f.patchOmitted !== null && { patch_omitted: f.patchOmitted }),
-      ...(f.approximate && { approximate: true }),
-    })),
+    files: page.files.map(changedFile),
     merge_base_sha: page.mergeBase,
     head_sha: page.head,
     truncated: page.truncated,
