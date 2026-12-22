@@ -38,7 +38,7 @@ async function axe(on: Page, rules: string[]): Promise<string[]> {
 }
 
 beforeAll(async () => {
-  stack = await startWebStack(OWNER);
+  stack = await startWebStack(OWNER, { runSeam: true });
   ({ page } = stack);
   await stack.rest("POST", "/user/repos", { name: NAME });
   const { token } = await stack.rest<{ token: string }>("POST", "/user/git-tokens", {});
@@ -414,7 +414,37 @@ describe("a file page", () => {
   });
 
   it("uses the wide container on blob, blame and log pages", async () => {
-    for (const path of ["blob/main/lines.ts", "blame/main/lines.ts"]) {
+    const [{ id: repoId }, { commit }, { id: actor }] = await Promise.all([
+      stack.rest<{ id: string }>("GET", `/repos/${OWNER}/${NAME}`),
+      stack.rest<{ commit: { sha: string } }>("GET", `/repos/${OWNER}/${NAME}/branches/main`),
+      stack.rest<{ id: string }>("GET", "/user"),
+    ]);
+    const started = await fetch(`${stack.origin}/__runs/start`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        repoId,
+        sha: commit.sha,
+        ref: "refs/heads/main",
+        event: "push",
+        actor,
+        workflow: {
+          path: ".github/workflows/ci.yml",
+          source:
+            "on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo",
+        },
+        github: { ref: "refs/heads/main", event_name: "push" },
+      }),
+    });
+    expect(started.status, await started.clone().text()).toBe(200);
+    const { runId, answer } = (await started.json()) as { runId: string; answer: { ok: boolean } };
+    expect(answer.ok).toBe(true);
+    const { jobs } = await stack.rest<{ jobs: { id: number }[] }>(
+      "GET",
+      `/repos/${OWNER}/${NAME}/actions/runs/${runId}/jobs`,
+    );
+    const log = `actions/runs/${runId}/job/${jobs[0]?.id}/log`;
+    for (const path of ["blob/main/lines.ts", "blame/main/lines.ts", log]) {
       await visit(page, `${R()}/${path}`);
       await see(page.locator("main.wide")).toHaveCount(1);
     }
