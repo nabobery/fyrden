@@ -860,19 +860,14 @@ class DetachSlice {
     throw error;
   }
 
-  /**
-   * Stops the detach before its swap: the freeze released, the reason
-   * saved in the cursor (kept for `resumeDetach`), the job failed. The
-   * intent stays unresolved, so the repository still counts as detaching.
-   */
   #block(job: Job, cursor: DetachCursor, reason: DetachBlockReason, error?: unknown): never {
     const message = error === undefined ? undefined : errorText(error);
     blockCursor(this.git, this.wiring, job, cursor, reason, message);
     throw new FinalJobError(blockedError(reason, message));
   }
 
-  /** Everything after the swap, each part idempotent (a replay repeats it); a failure is tried again. */
   async #notify(cursor: DetachCursor): Promise<SliceResult> {
+    // Every step is idempotent: a slice replayed after a reset repeats it.
     try {
       this.git.leases.releaseHolder(DETACH_JOB_ID);
       await deleteRun(this.git, cursor.runId);
@@ -890,7 +885,6 @@ class DetachSlice {
     return { done: true };
   }
 
-  /** The swap is done: never blocked, never failed; tried again at a capped interval. */
   #notifyFailed(cursor: DetachCursor, error: unknown): SliceResult {
     const failures = (cursor.notifyFailures ?? 0) + 1;
     this.git.context.metrics.count("git.maintenance", { job: "detach", what: "notify_failed" }, 1);
@@ -905,16 +899,11 @@ class DetachSlice {
     };
   }
 
-  /**
-   * Keeps the write freeze up to its deadline (`freezeUntil`, fixed when it
-   * began; a freeze an older version began gets one from now). Past it the
-   * lock is released and the round goes on unfrozen after a back-off, for
-   * pushes to land; at `DETACH_FREEZE_LAPSES` lapses the detach blocks.
-   */
   #holdFreeze(job: Job, cursor: DetachCursor): DetachCursor | SliceResult {
     if (!cursor.freeze && cursor.freezeUntil === undefined) return cursor;
     const { git } = this;
     const now = git.context.now();
+    // A freeze an older version began, without a deadline, gets one from now.
     const until = cursor.freezeUntil ?? now + DETACH_FREEZE_MS;
     if (now < until) {
       const freeze = cursor.freeze ? git.locks.renew(cursor.freeze, until - now) : undefined;
@@ -937,18 +926,11 @@ class DetachSlice {
     return this.#wait(lapsed, DETACH_FREEZE_BACKOFF_MS);
   }
 
-  /** Whether a restored repository is still claiming its networks' packs again. */
   #reclaiming(): boolean {
     const state = this.git.jobs.get(NETWORK_RECLAIM_JOB)?.state;
     return state === "queued" || state === "running";
   }
 
-  /**
-   * Keeps the finished outputs leased (renewed once half the lease has
-   * passed, so neither retire job reclaims them while the detach runs);
-   * `gone` with the outputs still there when one was reclaimed (a detach
-   * blocked longer than the lease, say) or the output being written was.
-   */
   #holdOutputs(cursor: DetachCursor): { cursor: DetachCursor } | { gone: DetachCursor } {
     const { git, policy } = this;
     const kept = cursor.outputs.filter((id) => git.registry.get(id)?.state === "indexing");
