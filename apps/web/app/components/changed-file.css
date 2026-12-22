@@ -13,7 +13,6 @@
     font: 400 0.75rem / 1.45 var(--font-mono);
     white-space: nowrap;
   }
-  /* Drawn as a border, which forced colours keep; the word beside it says the same. */
   .file-status::before {
     content: "";
     flex: none;

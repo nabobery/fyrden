@@ -318,6 +318,39 @@ describe("the conversation's merge readiness card", () => {
     expect(page).toContain("the first 50 by name are listed");
   });
 
+  it("leaves the failing jobs shown without statuses:read, and the required checks without actions:read", async () => {
+    const job = {
+      run_id: "run_1",
+      job_id: 3,
+      name: "lint job",
+      status: "completed" as const,
+      conclusion: "failure" as const,
+      details_url: null,
+    };
+    const noStatuses = await load({
+      "GET /api/repos/ada/demo/pulls/7/status": () =>
+        json(
+          readiness({
+            required_checks: { status: "unavailable", reason: "missing_permission", checks: [] },
+            failing_jobs: { status: "ready", truncated: false, jobs: [job] },
+          }),
+        ),
+    });
+    expect(noStatuses.html()).toContain("Required checks not shown");
+    expect(noStatuses.html()).toContain("lint job");
+    expect(noStatuses.html()).not.toContain("Failing CI jobs not shown");
+    const noActions = await load({
+      "GET /api/repos/ada/demo/pulls/7/status": () =>
+        json(
+          readiness({
+            failing_jobs: { status: "unavailable", reason: "missing_permission", jobs: [] },
+          }),
+        ),
+    });
+    expect(noActions.html()).toContain("Failing CI jobs not shown");
+    expect(noActions.html()).not.toContain("Required checks not shown");
+  });
+
   it("degrades each section alone for a token without statuses:read or actions:read", async () => {
     const { data, html } = await load({
       "GET /api/repos/ada/demo/pulls/7/status": () =>

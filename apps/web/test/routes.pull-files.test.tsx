@@ -734,6 +734,59 @@ describe("diff comments", () => {
     });
   });
 
+  it("come back, refused, with their fields and why, to a page drawn without a script", async () => {
+    const { context } = api({
+      "POST /api/repos/ada/demo/pulls/7/comments": () =>
+        json({ code: "invalid", detail: "Line 99 is not in the diff." }, 422),
+    });
+    const outcome = await action({
+      request: formPost("/ada/demo/pull/7/files", {
+        viewer: VIEWER,
+        ...line,
+        side: "RIGHT",
+        line: "99",
+      }),
+      context,
+      params,
+    } as never);
+    expect(outcome).toEqual({
+      error: "Line 99 is not in the diff.",
+      lineComment: {
+        error: "Line 99 is not in the diff.",
+        path: "dir/a b.ts",
+        side: "RIGHT",
+        start: "",
+        line: "99",
+        body: "nit",
+      },
+    });
+    const html = renderPage(
+      PullFiles,
+      "/ada/demo/pull/7/files",
+      {
+        owner: "ada",
+        repo: "demo",
+        pull: pullRequest(),
+        viewer: VIEWER,
+        viewerKnown: true,
+        cursor: null,
+        files: [{ ...file("dir/a b.ts"), patch: undefined, hasPatch: true }],
+        headSha: HEAD,
+        mergeBaseSha: BASE,
+        truncated: false,
+        pages: { next: null, first: null },
+        threads: [],
+        threadPages: { next: null, first: null },
+        diffStyle: "unified",
+      },
+      outcome,
+    ).replaceAll("<!-- -->", "");
+    expect(html).toMatch(/<details class="line-comment" open="">/);
+    expect(html).toContain('<p class="error" role="alert">Line 99 is not in the diff.</p>');
+    expect(html).toMatch(/name="line" value="99"/);
+    expect(html).toMatch(/<textarea[^>]*name="body"[^>]*>nit<\/textarea>/);
+  });
+
   it("are refused without asking the API when their lines are not lines", async () => {
     for (const fields of [
       { ...line, line: "" },

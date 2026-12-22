@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Form, Link, redirect, useNavigation } from "react-router";
 import { Principal } from "../components/identity.js";
 import {
@@ -138,7 +138,12 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
 
 type IssueScope = Scope & { owner: string; repo: string; number: number };
 
-type Result = EditResult<IssueScope>;
+type Result = EditResult<IssueScope> & {
+  /** The composer's text was added as a comment before the state change was refused. */
+  commented?: true;
+  /** A duplicate close refused, with the number it was sent with. */
+  duplicateOf?: string;
+};
 
 function draftOf(form: FormData): Written | undefined {
   switch (field(form, "intent")) {
@@ -269,9 +274,12 @@ export async function action({
         return { error: "Choose why it is closed.", scope };
       const duplicate = positiveId(field(form, "duplicate_of"));
       if (reason === "duplicate" && duplicate === null)
-        return refuse("Name the issue or pull request it duplicates.", {
-          fields: { comment: rawField(form, "body") },
-        });
+        return {
+          error: "Name the issue or pull request it duplicates.",
+          scope,
+          draft: { fields: { comment: rawField(form, "body") }, version: sender.version },
+          duplicateOf: field(form, "duplicate_of"),
+        };
       return withComment("close", {
         state: "closed",
         state_reason: reason,
@@ -497,7 +505,7 @@ export default function IssuePage({ loaderData }: Route.ComponentProps) {
   // Cleared after its comment is added, unless something new was written while it was sent.
   const commentWritten = useRef(false);
   useEffect(() => {
-    const sent = (result?.ok && SENDS_COMMENT.has(result.ok)) || (result && "commented" in result);
+    const sent = (result?.ok && SENDS_COMMENT.has(result.ok)) || result?.commented;
     if (sent && !commentWritten.current) commentForm.current?.reset();
   }, [result]);
   const viewerField = <input type="hidden" name="viewer" value={viewer ?? ""} />;
@@ -510,9 +518,10 @@ export default function IssuePage({ loaderData }: Route.ComponentProps) {
       result.scope.number === issue.number)
       ? result
       : undefined;
+  const duplicateOf = own?.duplicateOf;
   const drafts = useDrafts(
     `${owner}/${repo}#${issue.number}:${viewer ?? "anonymous"}`,
-    own && "commented" in own ? { ok: "comment" } : own,
+    useMemo(() => (own?.commented ? { ok: "comment" } : own), [own]),
     EDITORS,
   );
   // A kept draft whose editor is not on this page now: shown to copy, never lost.
@@ -703,7 +712,11 @@ export default function IssuePage({ loaderData }: Route.ComponentProps) {
                     <label htmlFor="close-reason" className="inline">
                       Close as
                     </label>{" "}
-                    <select id="close-reason" name="state_reason" defaultValue="completed">
+                    <select
+                      id="close-reason"
+                      name="state_reason"
+                      defaultValue={duplicateOf === undefined ? "completed" : "duplicate"}
+                    >
                       <option value="completed">Completed</option>
                       <option value="not_planned">Not planned</option>
                       {/* Marking a duplicate takes triage, the author's own issue included. */}
@@ -715,7 +728,13 @@ export default function IssuePage({ loaderData }: Route.ComponentProps) {
                         <label htmlFor="duplicate-of" className="inline">
                           Duplicate of (a number, for a duplicate)
                         </label>{" "}
-                        <input id="duplicate-of" name="duplicate_of" inputMode="numeric" size={8} />
+                        <input
+                          id="duplicate-of"
+                          name="duplicate_of"
+                          inputMode="numeric"
+                          size={8}
+                          defaultValue={duplicateOf}
+                        />
                       </>
                     )}
                   </p>

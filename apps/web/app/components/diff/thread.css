@@ -13,8 +13,32 @@
   .line-fields {
     margin: 0 0 var(--space-2);
   }
-  .line-fields > summary {
+  .line-fields > legend {
     font-weight: 600;
+  }
+  .line-fields-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    min-height: var(--control);
+    padding: 0 var(--space-1);
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+  }
+  .line-fields-toggle::before {
+    content: "";
+    width: 0.4rem;
+    height: 0.4rem;
+    margin-right: var(--space-1);
+    border-right: 1.5px solid currentColor;
+    border-bottom: 1.5px solid currentColor;
+    transform: rotate(-45deg);
+  }
+  .line-fields-toggle[aria-expanded="true"]::before {
+    transform: rotate(45deg);
   }
   .thread {
     margin: 0.5rem;

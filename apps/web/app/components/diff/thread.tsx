@@ -7,6 +7,16 @@ import "./thread.css";
 
 type Answer = { ok?: string; error?: string } | undefined;
 
+/** A line comment the action refused, as its form sent it. */
+export interface RefusedLineComment {
+  readonly error: string;
+  readonly path: string;
+  readonly side: "LEFT" | "RIGHT";
+  readonly start: string;
+  readonly line: string;
+  readonly body: string;
+}
+
 function Outcome({ answer, done }: { answer: Answer; done: string }) {
   if (answer?.error)
     return (
@@ -245,6 +255,7 @@ export function LineCommentForm({
   pick,
   open,
   onToggle,
+  refused,
 }: {
   path: string;
   /** A renamed file's old path: comments on its old side name it. */
@@ -253,16 +264,33 @@ export function LineCommentForm({
   pick: LinePick | null;
   open: boolean;
   onToggle: (open: boolean) => void;
+  /** Refused when sent without a script: its fields and error, shown again. */
+  refused?: RefusedLineComment | undefined;
 }) {
   const fetcher = useFetcher<Answer>();
   const id = useId();
   const bodyField = useRef<HTMLTextAreaElement>(null);
-  const [lines, setLines] = useState(() => fieldsOf(pick));
-  const [body, setBody] = useState("");
+  const [lines, setLines] = useState(() =>
+    refused ? { side: refused.side, start: refused.start, line: refused.line } : fieldsOf(pick),
+  );
+  const [body, setBody] = useState(refused?.body ?? "");
   const [shown, setShown] = useState({ pick, head: headSha });
   const [fieldsOpen, setFieldsOpen] = useState(pick === null);
   const [hydrated, setHydrated] = useState(false);
-  useEffect(() => setHydrated(true), []);
+  const fields = useRef<HTMLDivElement>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: read once, as the page hydrates: a line typed before then is kept.
+  useEffect(() => {
+    const typed = (name: string) =>
+      (fields.current?.querySelector(`[name="${name}"]`) as HTMLInputElement | null)?.value;
+    const early = { side: typed("side"), start: typed("start_line"), line: typed("line") };
+    if (early.start !== lines.start || early.line !== lines.line || early.side !== lines.side)
+      setLines({
+        side: early.side === "LEFT" ? "LEFT" : "RIGHT",
+        start: early.start ?? "",
+        line: early.line ?? "",
+      });
+    setHydrated(true);
+  }, []);
   const picked = pickedLines(lines);
   const linesOpen = fieldsOpen || picked === null;
   /** The head moved under a comment being written (to the one shown now). */
@@ -293,47 +321,6 @@ export function LineCommentForm({
       setMoved(false);
     }
   }, [fetcher.state, fetcher.data]);
-  const lineFields = (
-    <div className="row">
-      <span>
-        <label htmlFor={`${id}-side`}>Side</label>
-        <select
-          id={`${id}-side`}
-          name="side"
-          value={lines.side}
-          onChange={(e) => edit({ side: e.currentTarget.value === "LEFT" ? "LEFT" : "RIGHT" })}
-        >
-          <option value="RIGHT">New file (head)</option>
-          <option value="LEFT">Old file (base)</option>
-        </select>
-      </span>
-      <span>
-        <label htmlFor={`${id}-start`}>First line (for a range)</label>
-        <input
-          id={`${id}-start`}
-          name="start_line"
-          type="number"
-          min={1}
-          inputMode="numeric"
-          value={lines.start}
-          onChange={(e) => edit({ start: e.currentTarget.value })}
-        />
-      </span>
-      <span>
-        <label htmlFor={`${id}-line`}>Line</label>
-        <input
-          id={`${id}-line`}
-          name="line"
-          type="number"
-          min={1}
-          required
-          inputMode="numeric"
-          value={lines.line}
-          onChange={(e) => edit({ line: e.currentTarget.value })}
-        />
-      </span>
-    </div>
-  );
   return (
     <details
       className="line-comment"
@@ -355,27 +342,72 @@ export function LineCommentForm({
           <input type="hidden" name="previous_path" value={previousPath} />
         )}
         <input type="hidden" name="commit_id" value={shown.head} />
-        {hydrated ? (
-          <details
-            className="disclosure line-fields"
-            open={linesOpen}
-            onToggle={(e) => {
-              if (picked === null) e.currentTarget.open = true;
-              else setFieldsOpen(e.currentTarget.open);
-            }}
+        <fieldset className="line-fields">
+          <legend id={`${id}-lines`}>
+            {hydrated ? (
+              <button
+                type="button"
+                className="line-fields-toggle"
+                aria-expanded={linesOpen}
+                aria-controls={`${id}-line-fields`}
+                onClick={() => {
+                  if (picked !== null) setFieldsOpen(!linesOpen);
+                }}
+              >
+                {picked === null ? "Choose lines" : `Commenting on ${picked}`}
+                {!linesOpen && " · Change"}
+              </button>
+            ) : (
+              "Lines"
+            )}
+          </legend>
+          <div
+            ref={fields}
+            className="row"
+            id={`${id}-line-fields`}
+            hidden={hydrated && !linesOpen}
           >
-            <summary id={`${id}-lines`}>
-              {picked === null ? "Choose lines" : `Commenting on ${picked}`}
-              {!linesOpen && " · Change"}
-            </summary>
-            {lineFields}
-          </details>
-        ) : (
-          <fieldset className="line-fields">
-            <legend id={`${id}-lines`}>Lines</legend>
-            {lineFields}
-          </fieldset>
-        )}
+            <span>
+              <label htmlFor={`${id}-side`}>Side</label>
+              <select
+                id={`${id}-side`}
+                name="side"
+                value={lines.side}
+                onChange={(e) =>
+                  edit({ side: e.currentTarget.value === "LEFT" ? "LEFT" : "RIGHT" })
+                }
+              >
+                <option value="RIGHT">New file (head)</option>
+                <option value="LEFT">Old file (base)</option>
+              </select>
+            </span>
+            <span>
+              <label htmlFor={`${id}-start`}>First line (for a range)</label>
+              <input
+                id={`${id}-start`}
+                name="start_line"
+                type="number"
+                min={1}
+                inputMode="numeric"
+                value={lines.start}
+                onChange={(e) => edit({ start: e.currentTarget.value })}
+              />
+            </span>
+            <span>
+              <label htmlFor={`${id}-line`}>Line</label>
+              <input
+                id={`${id}-line`}
+                name="line"
+                type="number"
+                min={1}
+                required
+                inputMode="numeric"
+                value={lines.line}
+                onChange={(e) => edit({ line: e.currentTarget.value })}
+              />
+            </span>
+          </div>
+        </fieldset>
         <label htmlFor={`${id}-body`}>
           Comment (Markdown; a ```suggestion block suggests a change)
         </label>
@@ -395,7 +427,7 @@ export function LineCommentForm({
           </button>
         </p>
       </fetcher.Form>
-      <Outcome answer={fetcher.data} done="Comment added." />
+      <Outcome answer={fetcher.data ?? refused} done="Comment added." />
     </details>
   );
 }

@@ -806,6 +806,12 @@ describe("an issue's composer", () => {
     expect(refused.outcome).toMatchObject({
       error: "Name the issue or pull request it duplicates.",
       draft: { fields: { comment: "Same as before." } },
+      duplicateOf: "",
     });
+    const html = renderPage(IssuePage, "/ada/demo/issues/7", pageData({ permissions: ALL }), {
+      ...(refused.outcome as object),
+    }).replaceAll("<!-- -->", "");
+    expect(html).toMatch(/<option value="duplicate" selected="">Duplicate<\/option>/);
+    expect(html).toMatch(/<textarea[^>]*name="body"[^>]*>Same as before\.<\/textarea>/);
   });
 });

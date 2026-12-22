@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link } from "react-router";
+import { Link, useActionData } from "react-router";
 import {
   DiffStat,
   type FileEntry,
@@ -19,6 +19,7 @@ import {
   AppliedSuggestion,
   LineCommentForm,
   type LinePick,
+  type RefusedLineComment,
   SentReply,
   ThreadView,
 } from "../components/diff/thread.js";
@@ -121,7 +122,7 @@ export async function action({
   request,
   context,
   params,
-}: Route.ActionArgs): Promise<ActionResult> {
+}: Route.ActionArgs): Promise<ActionResult & { lineComment?: RefusedLineComment }> {
   assertSameOrigin(request);
   const form = await readForm(request, FILES_FORM_MAX_BYTES);
   // The form was made for one viewer: another signed in since (another tab) sends nothing.
@@ -135,12 +136,23 @@ export async function action({
       const body = rawField(form, "body");
       const line = lineOf(form, "line");
       const start = lineOf(form, "start_line");
-      const side = field(form, "side") === "LEFT" ? "LEFT" : "RIGHT";
-      if (!body.trim()) return { error: "Write a comment first." };
-      if (line === undefined) return { error: "Name the line to comment on." };
+      const side: "LEFT" | "RIGHT" = field(form, "side") === "LEFT" ? "LEFT" : "RIGHT";
+      const refuse = (error: string) => ({
+        error,
+        lineComment: {
+          error,
+          path: rawField(form, "path"),
+          side,
+          start: field(form, "start_line"),
+          line: field(form, "line"),
+          body,
+        },
+      });
+      if (!body.trim()) return refuse("Write a comment first.");
+      if (line === undefined) return refuse("Name the line to comment on.");
       if (field(form, "start_line") && (start === undefined || start > line))
-        return { error: "The first line must be a line number no later than the last." };
-      return post(
+        return refuse("The first line must be a line number no later than the last.");
+      const sent = await post(
         "/comments",
         {
           body,
@@ -154,6 +166,7 @@ export async function action({
         "comment",
         "The comment was not added.",
       );
+      return sent.error === undefined ? sent : refuse(sent.error);
     }
     case "reply": {
       const body = rawField(form, "body");
@@ -265,6 +278,7 @@ function FileSection({
   headSha,
   mergeBaseSha,
   diffStyle,
+  refused,
 }: {
   file: FileEntry;
   index: number;
@@ -277,11 +291,13 @@ function FileSection({
   headSha: string;
   mergeBaseSha: string;
   diffStyle: "unified" | "split";
+  /** This file's line comment as a form sent without a script was refused. */
+  refused: RefusedLineComment | undefined;
 }) {
   const body = useRef<HTMLElement>(null);
   const near = useNearScreen(body);
   const [pick, setPick] = useState<LinePick | null>(null);
-  const [formOpen, setFormOpen] = useState(false);
+  const [formOpen, setFormOpen] = useState(refused !== undefined);
   const onPick = useCallback((p: LinePick) => {
     setPick(p);
     setFormOpen(true);
@@ -331,6 +347,7 @@ function FileSection({
           pick={pick}
           open={formOpen}
           onToggle={setFormOpen}
+          refused={refused}
         />
       )}
       <section
@@ -375,6 +392,7 @@ function FileSection({
 }
 
 export default function PullFiles({ loaderData }: Route.ComponentProps) {
+  const answer = useActionData<typeof action>();
   // The viewer as last known: a session that could not be checked keeps it (and its drafts).
   const known = useRef(loaderData.viewer);
   if (loaderData.viewerKnown) known.current = loaderData.viewer;
@@ -510,6 +528,9 @@ export default function PullFiles({ loaderData }: Route.ComponentProps) {
                       headSha={headSha}
                       mergeBaseSha={mergeBaseSha}
                       diffStyle={diffStyle}
+                      refused={
+                        answer?.lineComment?.path === f.filename ? answer.lineComment : undefined
+                      }
                     />
                   ))}
                 </WindowVirtualizer>

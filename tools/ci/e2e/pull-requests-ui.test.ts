@@ -1082,8 +1082,10 @@ self.postMessage = (m, t) => fyrdenPost(m && m.requestType === "diff" ? { type: 
     // With a range picked the button sits at its end and picks the whole range, so its
     // name has to cover that as well as a single line.
     await accessible(page, "a range picked from the gutter's button");
-    await see(file.locator(".line-fields > summary")).toContainText("Commenting on new lines 5–7");
-    await file.locator(".line-fields > summary").click();
+    const lineToggle = file.getByRole("button", { name: /^Commenting on new lines 5–7/ });
+    await see(lineToggle).toHaveAttribute("aria-expanded", "false");
+    await lineToggle.click();
+    await see(lineToggle).toHaveAttribute("aria-expanded", "true");
     await first.fill("");
     await last.fill("");
     await button.click();
@@ -1112,6 +1114,11 @@ self.postMessage = (m, t) => fyrdenPost(m && m.requestType === "diff" ? { type: 
       await app.getByRole("button", { name: "Add comment" }).click();
       await see(lineField).toBeVisible();
       await see(plain).toHaveURL(new RegExp(`/pull/${number}/files$`));
+      await lineField.fill("999");
+      await app.getByRole("button", { name: "Add comment" }).click();
+      await see(app.getByRole("alert")).toBeVisible();
+      await see(app.getByLabel(/^Comment \(Markdown/)).toHaveValue("Said without a script");
+      await see(lineField).toHaveValue("999");
       await lineField.fill("3");
       await app.getByRole("button", { name: "Add comment" }).click();
       await see(plain.getByText("Said without a script")).toBeVisible();

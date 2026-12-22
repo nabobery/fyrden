@@ -340,11 +340,15 @@ export async function action({ request, context, params }: Route.ActionArgs): Pr
         if (sent.error !== undefined) return { ...sent, unsent };
       }
       const closing = intent === "close";
-      const changed = await patch(
+      const changing = patch(
         { state: closing ? "closed" : "open" },
         `${intent}${commented ? "-comment" : ""}`,
         closing ? "The pull request was not closed." : "The pull request was not reopened.",
       );
+      if (!commented) return changing;
+      const changed = await changing.catch(() => ({
+        error: `Fyrden could not be reached, or its answer read: reload to see whether the pull request was ${closing ? "closed" : "reopened"}.`,
+      }));
       return commented && changed.error !== undefined
         ? { error: `Your comment was added. ${changed.error}`, commented: true }
         : changed;
@@ -537,9 +541,10 @@ export default function Pull({ loaderData }: Route.ComponentProps) {
   // A comment being written stays as the page is read again; only its own sending clears it.
   const commentForm = useRef<HTMLFormElement>(null);
   const [written, setWritten] = useState(false);
+  const writtenSinceSent = useRef(false);
   useEffect(() => {
-    if ((result?.ok && SENDS_COMMENT.has(result.ok)) || (result && "commented" in result))
-      commentForm.current?.reset();
+    const sent = (result?.ok && SENDS_COMMENT.has(result.ok)) || (result && "commented" in result);
+    if (sent && !writtenSinceSent.current) commentForm.current?.reset();
   }, [result]);
   return (
     // Drawn anew for another viewer (signed in from another tab): what one account wrote in the
@@ -654,7 +659,13 @@ export default function Pull({ loaderData }: Route.ComponentProps) {
                 <Form
                   method="post"
                   ref={commentForm}
-                  onInput={(e) => setWritten(new FormData(e.currentTarget).get("body") !== "")}
+                  onInput={(e) => {
+                    writtenSinceSent.current = true;
+                    setWritten(new FormData(e.currentTarget).get("body") !== "");
+                  }}
+                  onSubmit={() => {
+                    writtenSinceSent.current = false;
+                  }}
                   onReset={() => setWritten(false)}
                 >
                   {viewerField}

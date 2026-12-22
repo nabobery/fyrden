@@ -621,7 +621,6 @@ export function MergeAnnouncer({
     if (before.number === pull.number && !before.merged && pull.merged) setWords(mergedWords(pull));
   }, [pull]);
   return (
-    // A log, not a status: the page's other status messages stay the only ones of that role.
     <div role="log" aria-label="Merge status" aria-live="polite" className="visually-hidden">
       {words}
     </div>

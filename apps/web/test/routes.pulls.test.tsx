@@ -839,12 +839,18 @@ describe("a pull request page whose session could not be checked", () => {
 });
 
 describe("the conversation's composer", () => {
-  async function send(fields: Record<string, string>, comment = 201, patch = 200) {
+  async function send(
+    fields: Record<string, string>,
+    comment = 201,
+    patch: number | "thrown" = 200,
+  ) {
     const { context, calls } = api({
-      "PATCH /api/repos/ada/demo/pulls/7": () =>
-        patch === 200
+      "PATCH /api/repos/ada/demo/pulls/7": () => {
+        if (patch === "thrown") throw new TypeError("fetch failed");
+        return patch === 200
           ? json(pullRequest())
-          : json({ code: "forbidden", detail: "Not yours." }, patch),
+          : json({ code: "forbidden", detail: "Not yours." }, patch);
+      },
       "POST /api/repos/ada/demo/issues/7/comments": () =>
         comment === 201
           ? json({ id: 1 }, 201)
@@ -879,6 +885,11 @@ describe("the conversation's composer", () => {
     });
     expect((await send({ intent: "close", body: "x" }, 201, 403)).outcome).toEqual({
       error: "Your comment was added. Not yours.",
+      commented: true,
+    });
+    expect((await send({ intent: "reopen", body: "x" }, 201, "thrown")).outcome).toEqual({
+      error:
+        "Your comment was added. Fyrden could not be reached, or its answer read: reload to see whether the pull request was reopened.",
       commented: true,
     });
   });
