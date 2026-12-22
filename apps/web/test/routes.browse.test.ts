@@ -850,6 +850,38 @@ describe("the ref switcher", () => {
     expect(await put?.json()).toMatchObject({ branch: "refs/heads/release", sha: LITERAL });
   });
 
+  it("edits a branch named like a commit id as that branch, not the commit", async () => {
+    const name = "c".repeat(40);
+    const path = `/ada/demo/edit/${name}/docs/a.ts`;
+    const editing = (await run(editor, path, () =>
+      json({
+        type: "file",
+        path: "docs/a.ts",
+        sha: "3".repeat(40),
+        size: 2,
+        encoding: "base64",
+        content: "aGk=",
+      }),
+    )) as { calls: Request[] };
+    expect(apiPath(editing.calls[0])).toBe(
+      `/api/repos/ada/demo/contents/docs/a.ts?ref=refs%2Fheads%2F${name}`,
+    );
+    const saved = (await run(
+      edit,
+      path,
+      (r) =>
+        new URL(r.url).pathname === "/auth/session"
+          ? json({ user: { id: "usr_1", handle: "ada" } })
+          : json({}, 200),
+      formPost(path, { content: "hi", sha: "3".repeat(40) }),
+    )) as { value: Response; calls: Request[] };
+    const put = saved.calls.find((c) => c.method === "PUT");
+    expect(await put?.json()).toMatchObject({ branch: name });
+    expect(saved.value.headers.get("Location")).toBe(
+      `/ada/demo/blob/refs%2Fheads%2F${name}/docs/a.ts`,
+    );
+  });
+
   const unreadTags = (answer: (r: Request) => Response) => (r: Request) =>
     new URL(r.url).pathname === "/api/repos/ada/demo/tags"
       ? json({ code: "rate_limited" }, 429)

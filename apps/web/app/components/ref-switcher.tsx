@@ -55,7 +55,7 @@ function placeOf(
 }
 
 /** The API reads a commit id before a branch, and a branch before a tag. */
-const branchRef = (name: string) => (FULL_SHA.test(name) ? `${HEADS}${name}` : name);
+export const branchRef = (name: string) => (FULL_SHA.test(name) ? `${HEADS}${name}` : name);
 const tagRef = (name: string) => `${TAGS}${name}`;
 
 /** The branch a write to `current` goes to, or null unless `current` is known to be one. */

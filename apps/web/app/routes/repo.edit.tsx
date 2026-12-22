@@ -1,6 +1,7 @@
 import { Form, redirect, useActionData } from "react-router";
 import { CodePath } from "../components/code-path.js";
 import { Message } from "../components/message.js";
+import { branchRef } from "../components/ref-switcher.js";
 import { RepoHeader } from "../components/repo-header.js";
 import {
   apiCall,
@@ -53,7 +54,7 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
   const contents = await apiGet<Contents>(
     context,
     request,
-    `${repoPath(params.owner, params.repo)}/contents/${encodePath(path)}?ref=${encodeURIComponent(ref)}`,
+    `${repoPath(params.owner, params.repo)}/contents/${encodePath(path)}?ref=${encodeURIComponent(branchRef(ref))}`,
   );
   const text =
     contents.type === "file" && contents.encoding === "base64"
@@ -110,7 +111,7 @@ export async function action({ request, context, params }: Route.ActionArgs) {
   if (written.status !== 200 && written.status !== 201)
     return { error: written.body?.detail ?? "The file was not saved." };
   return redirect(
-    `/${params.owner}/${params.repo}/blob/${encodeURIComponent(ref)}/${encodePath(path)}`,
+    `/${params.owner}/${params.repo}/blob/${encodeURIComponent(branchRef(ref))}/${encodePath(path)}`,
   );
 }
 

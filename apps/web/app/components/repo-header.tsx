@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Form, Link } from "react-router";
+import { Form, Link, useNavigation } from "react-router";
 import { countOf } from "../lib/counts.js";
 import type { Repo } from "../lib/types.js";
 import { useMenuDetails } from "../lib/use-menu-details.js";
@@ -141,11 +141,16 @@ function StarForm({
   intent: "star" | "unstar";
   count: ReactNode;
 }) {
+  const pending = useNavigation().formData?.get("intent");
   return (
     <Form method="post" className="repo-star">
       <input type="hidden" name="intent" value={intent} />
       <input type="hidden" name="viewer" value={viewer} />
-      <button type="submit" className="repo-action">
+      <button
+        type="submit"
+        className="repo-action"
+        disabled={pending === "star" || pending === "unstar"}
+      >
         <StarIcon {...(intent === "unstar" && { className: "repo-starred" })} />
         {intent === "unstar" ? "Unstar" : "Star"}
         {count}
