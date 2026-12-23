@@ -2,6 +2,7 @@
 // signed in: after the account changes (in another tab), the page never
 // shows or sends one account's draft, or its reply's answer, as another's.
 
+import { createContext, type ReactNode, useContext } from "react";
 import { renderToString } from "react-dom/server";
 import { createRoutesStub } from "react-router";
 import { describe, expect, it } from "vitest";
@@ -53,23 +54,32 @@ function Written({ name, text }: { name: string; text: string }) {
   return null;
 }
 
+const Routed = createContext<ReactNode>(null);
+
+function RoutedPage() {
+  return <>{useContext(Routed)}</>;
+}
+
+const RoutedStub = createRoutesStub([{ path: "/", Component: RoutedPage }]);
+
+function routed(page: ReactNode): string {
+  return renderToString(
+    <Routed.Provider value={page}>
+      <RoutedStub initialEntries={["/"]} />
+    </Routed.Provider>,
+  );
+}
+
 describe("line comments kept for files the page no longer shows", () => {
-  const drawn = (paths: string[]) => {
-    const Stub = createRoutesStub([
-      {
-        path: "/",
-        Component: () => (
-          <Drafts viewer="usr_a" page={PAGE}>
-            <Written name="line-comment:gone.ts" text="About a removed line." />
-            <Written name="line-comment:here.ts" text="About a shown line." />
-            <Written name="reply:3" text="A reply." />
-            <UnplacedLineDrafts paths={paths} />
-          </Drafts>
-        ),
-      },
-    ]);
-    return renderToString(<Stub initialEntries={["/"]} />);
-  };
+  const drawn = (paths: string[]) =>
+    routed(
+      <Drafts viewer="usr_a" page={PAGE}>
+        <Written name="line-comment:gone.ts" text="About a removed line." />
+        <Written name="line-comment:here.ts" text="About a shown line." />
+        <Written name="reply:3" text="A reply." />
+        <UnplacedLineDrafts paths={paths} />
+      </Drafts>,
+    );
 
   it("are shown with their text, apart from the files that are shown", () => {
     const html = drawn(["here.ts"]);
@@ -82,20 +92,14 @@ describe("line comments kept for files the page no longer shows", () => {
   });
 
   it("take in a comment refused without a script on a file no longer shown", () => {
-    const Stub = createRoutesStub([
-      {
-        path: "/",
-        Component: () => (
-          <Drafts viewer="usr_a" page={PAGE}>
-            <UnplacedLineDrafts
-              paths={["here.ts"]}
-              refused={{ ...REFUSED, path: "gone.ts", body: "Refused.", error: "Line 9 is gone." }}
-            />
-          </Drafts>
-        ),
-      },
-    ]);
-    const html = renderToString(<Stub initialEntries={["/"]} />);
+    const html = routed(
+      <Drafts viewer="usr_a" page={PAGE}>
+        <UnplacedLineDrafts
+          paths={["here.ts"]}
+          refused={{ ...REFUSED, path: "gone.ts", body: "Refused.", error: "Line 9 is gone." }}
+        />
+      </Drafts>,
+    );
     expect(html).toContain('role="alert"');
     expect(html).toContain("Line 9 is gone.");
     expect(html).toMatch(/<textarea[^>]*readOnly=""[^>]*>Refused\.<\/textarea>/);
