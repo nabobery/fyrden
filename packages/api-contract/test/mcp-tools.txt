@@ -116,7 +116,7 @@ merge_pull_request  pulls.merge  pulls  !read  idempotent  destructive
 get_conflicts  pulls.conflicts.get  pulls  read  idempotent  -
 get_required_checks  pulls.required_checks.get  pulls  read  idempotent  -
 get_pull_request_status  pulls.status.get  pulls  read  idempotent  -
-resolve_conflicts  pulls.conflicts.resolve  pulls  !read  !idempotent  !destructive
+resolve_conflicts  pulls.conflicts.resolve  pulls  !read  !idempotent  destructive
 update_pull_request_branch  pulls.branch.update  pulls  !read  idempotent  destructive
 list_pull_request_files  pulls.files.list  pulls  read  idempotent  -
 list_pull_request_commits  pulls.commits.list  pulls  read  idempotent  -
@@ -128,7 +128,7 @@ delete_review_comment  pulls.comments.delete  pulls  !read  idempotent  destruct
 list_review_threads  pulls.threads.list  pulls  read  idempotent  -
 resolve_thread  pulls.threads.resolve  pulls  !read  idempotent  destructive
 unresolve_thread  pulls.threads.unresolve  pulls  !read  idempotent  destructive
-apply_suggestions  pulls.suggestions.apply  pulls  !read  !idempotent  !destructive
+apply_suggestions  pulls.suggestions.apply  pulls  !read  !idempotent  destructive
 list_reviews  pulls.reviews.list  pulls  read  idempotent  -
 get_review  pulls.reviews.get  pulls  read  idempotent  -
 submit_review  pulls.reviews.create  pulls  !read  !idempotent  !destructive
@@ -171,7 +171,7 @@ create_release  releases.create  releases  !read  !idempotent  !destructive
 update_release  releases.update  releases  !read  !idempotent  destructive
 delete_release  releases.delete  releases  !read  idempotent  destructive
 create_release_asset_upload  releases.assets.uploads.create  releases  !read  !idempotent  !destructive
-complete_release_asset_upload  releases.assets.uploads.complete  releases  !read  !idempotent  !destructive
+complete_release_asset_upload  releases.assets.uploads.complete  releases  !read  !idempotent  destructive
 abort_release_asset_upload  releases.assets.uploads.abort  releases  !read  idempotent  destructive
 list_milestones  milestones.list  issues  read  idempotent  -
 get_milestone  milestones.get  issues  read  idempotent  -
@@ -226,7 +226,7 @@ list_check_runs  checks.runs.list  ci  read  idempotent  -
 list_commit_files  repos.commits.files.list  code  read  idempotent  -
 get_commit  repos.commits.get  code  read  idempotent  -
 list_compare_files  repos.compare.files.list  code  read  idempotent  -
-compare_commits  repos.compare  repos  read  idempotent  -
+compare_commits  repos.compare  code  read  idempotent  -
 create_commit_status  statuses.create  ci  !read  !idempotent  !destructive
 list_workflow_runs  actions.runs.list  ci  read  idempotent  -
 get_workflow_run  actions.runs.get  ci  read  idempotent  -
@@ -254,7 +254,7 @@ list_paths  repos.paths.list  code  read  idempotent  -
 get_archive  repos.archives.get  code  read  idempotent  -
 create_or_update_file  repos.contents.put  code  !read  !idempotent  destructive
 delete_file  repos.contents.delete  code  !read  idempotent  destructive
-commit_files  repos.file_commits.create  code  !read  !idempotent  !destructive
+commit_files  repos.file_commits.create  code  !read  !idempotent  destructive
 set_org_membership  orgs.memberships.set  orgs  !read  idempotent  destructive
 remove_org_membership  orgs.memberships.remove  orgs  !read  idempotent  destructive
 add_org_owner  admin.orgs.owners.add  admin  !read  idempotent  destructive

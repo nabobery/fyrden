@@ -1308,13 +1308,13 @@ every credential was listed all 275 tools, 805,281 bytes.
 
 | Credential | Tools | Bytes |
 |---|---|---|
-| Instance administrator's token (no scopes: all its rights) | 286 | 839,011 |
-| User's token (no scopes) | 279 | 829,298 |
-| Agent's own token (no scopes) | 248 | 770,720 |
+| Instance administrator's token (no scopes: all its rights) | 286 | 839,007 |
+| User's token (no scopes) | 279 | 829,294 |
+| Agent's own token (no scopes) | 248 | 770,716 |
 | User's token, `metadata:read`, `contents:read`, `pull_requests:read`, `issues:read` | 91 | 336,642 |
 | Delegated token, grant of `metadata:read` and `contents:read` | 77 | 265,564 |
-| User's token, `?toolset=code` | 22 | 65,594 |
-| User's token, `?toolset=pulls` | 32 | 166,672 |
+| User's token, `?toolset=code` | 23 | 72,866 |
+| User's token, `?toolset=pulls` | 32 | 166,670 |
 
 | What | Value |
 |---|---|

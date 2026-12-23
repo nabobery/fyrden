@@ -319,5 +319,6 @@ export const applySuggestions = defineOperation({
     description:
       "Apply suggested changes from a pull request's diff comments to its head branch as one commit.",
     readOnly: false,
+    destructive: true,
   },
 });

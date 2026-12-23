@@ -422,6 +422,7 @@ export const completeAssetUpload = defineOperation({
     title: "Complete a release asset upload",
     description: "Complete an asset upload with the etags its parts answered.",
     readOnly: false,
+    destructive: true,
   },
 });
 
