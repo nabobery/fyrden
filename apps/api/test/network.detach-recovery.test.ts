@@ -576,6 +576,39 @@ describe("detach recovery without its cursor", () => {
       (await git.bucket.list({ prefix })).objects.map((o) => o.key),
     );
 
+  const freezeHeld = (f: TestRepo) =>
+    inRepo(
+      f.stub,
+      ({ git }) =>
+        git.context.storage.sql
+          .exec(
+            "SELECT 1 AS one FROM locks WHERE name = ? AND holder = ? AND expires_at > ?",
+            LOCK_REF_COMMIT,
+            DETACH_FREEZE_HOLDER,
+            git.context.now(),
+          )
+          .toArray().length > 0,
+    );
+
+  const takeFreeze = (f: TestRepo) =>
+    inRepo(f.stub, ({ git }) => {
+      if (!git.locks.tryAcquire(LOCK_REF_COMMIT, DETACH_FREEZE_HOLDER, 10 * 60_000))
+        throw new Error("the freeze was not taken");
+    });
+
+  const failLockRelease = (f: TestRepo, failing: boolean) =>
+    inRepo(f.stub, ({ git }) => {
+      git.context.storage.sql.exec(
+        failing
+          ? `CREATE TRIGGER fail_lock_release BEFORE DELETE ON locks
+             BEGIN SELECT RAISE(ABORT, 'lock release failed'); END`
+          : "DROP TRIGGER fail_lock_release",
+      );
+    });
+
+  const jobState = (f: TestRepo) =>
+    inRepo(f.stub, ({ git }) => git.jobs.get("detach")?.state ?? "missing");
+
   type Loss = "deleted" | "not JSON";
   const loseCursor = (f: TestRepo, loss: Loss) =>
     loss === "deleted"
@@ -697,6 +730,71 @@ describe("detach recovery without its cursor", () => {
     expect((await readDetachCursor(f))?.runId).toBe(saved.runId);
     expect(await driveDetach(f.stub)).toBe("done");
     await expectDetached(f, networkId, begun.newNetworkId);
+  });
+
+  it("slices lost with their lease until attempts run out, over a cursor of another version, release the freeze", async () => {
+    const { f, networkId } = await forked();
+    await startDetach(f, networkId);
+    await takeFreeze(f);
+    await setCursor(f, encoded({ v: 2, phase: "swap" }));
+    await loseLease(f, 9);
+    expect(await driveDetach(f.stub)).toBe("failed");
+    expect(await f.stub.detachStatus()).toMatchObject({
+      state: "blocked",
+      blocked: { reason: "unreadable_cursor" },
+    });
+    expect(await freezeHeld(f)).toBe(false);
+  });
+
+  it("a freeze release failing on the last attempt over a cursor of another version is tried again", async () => {
+    const { f, networkId } = await forked();
+    await startDetach(f, networkId);
+    await takeFreeze(f);
+    await setCursor(f, encoded({ v: 2, phase: "swap" }));
+    await failLockRelease(f, true);
+    await inRepo(f.stub, ({ git }) => {
+      git.context.storage.sql.exec("UPDATE jobs SET attempts = 9 WHERE job_id = 'detach'");
+    });
+    expect(await driveDetach(f.stub, 3)).toBe("unfinished");
+    expect(await jobState(f)).toBe("queued");
+    expect(await freezeHeld(f)).toBe(true);
+    await failLockRelease(f, false);
+    expect(await driveDetach(f.stub)).toBe("failed");
+    expect(await f.stub.detachStatus()).toMatchObject({
+      state: "blocked",
+      blocked: { reason: "unreadable_cursor" },
+    });
+    expect(await freezeHeld(f)).toBe(false);
+  });
+
+  it("a block whose freeze release fails on the last attempt is tried again", async () => {
+    const { f, networkId } = await forked();
+    await startDetach(f, networkId);
+    await setPolicy(f.stub, { maxRewriteObjects: 0 });
+    await inRepo(f.stub, ({ git }) => {
+      const freeze = git.locks.tryAcquire(LOCK_REF_COMMIT, DETACH_FREEZE_HOLDER, DETACH_FREEZE_MS);
+      if (!freeze) throw new Error("the freeze was not taken");
+      const cursor = JSON.parse(
+        new TextDecoder().decode(git.jobs.get("detach")?.cursor ?? new Uint8Array()),
+      ) as DetachCursor;
+      const frozen = { ...cursor, freeze, freezeUntil: git.context.now() + DETACH_FREEZE_MS };
+      git.context.storage.sql.exec(
+        "UPDATE jobs SET cursor = ?, attempts = 9 WHERE job_id = 'detach'",
+        encoded(frozen).buffer,
+      );
+    });
+    await failLockRelease(f, true);
+    expect(await driveDetach(f.stub, 3)).toBe("unfinished");
+    expect(await jobState(f)).toBe("queued");
+    expect((await readDetachCursor(f))?.blocked).toBeUndefined();
+    expect(await freezeHeld(f)).toBe(true);
+    await failLockRelease(f, false);
+    expect(await driveDetach(f.stub)).toBe("failed");
+    expect(await f.stub.detachStatus()).toMatchObject({
+      state: "blocked",
+      blocked: { reason: "too_large" },
+    });
+    expect(await freezeHeld(f)).toBe(false);
   });
 });
 

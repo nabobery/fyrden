@@ -307,6 +307,8 @@ export const DETACH_FREEZE_BACKOFF_MS = 60 * 1000;
 export const DETACH_FREEZE_LAPSES = 3;
 const SWAP_LOCK_MS = 30_000;
 const BUSY_RETRY_MS = 5_000;
+/** How soon a block that failed on the job's last attempt is tried again. Proposed. */
+const BLOCK_RETRY_MS = 10_000;
 /** Failed attempts in a row from one saved state before its round starts again. Proposed. */
 const RESTART_AFTER_FAILURES = 2;
 /** Rounds started again after failures, per detach, before failures run out its attempts. Proposed. */
@@ -538,18 +540,20 @@ export function detachHandler(git: RepoGitStorage, wiring: DetachWiring): JobHan
       if (savedIntent(git)?.resolved) return { done: true };
       const cursor = readCursor(job.cursor);
       if (!cursor) {
+        wiring.log.error("a detach cursor this version cannot read; the detach is blocked", {
+          cursorBytes: job.cursor?.length ?? 0,
+        });
+        try {
+          releaseFreezeHolder(git, job);
+        } catch (error) {
+          if (!job.lastAttempt) throw error;
+          return blockRetried(git, wiring, error);
+        }
         git.context.metrics.count(
           "git.maintenance",
           { job: "detach", what: "blocked_unreadable_cursor" },
           1,
         );
-        wiring.log.error("a detach cursor this version cannot read; the detach is blocked", {
-          cursorBytes: job.cursor?.length ?? 0,
-        });
-        git.context.storage.transactionSync(() => {
-          if (git.jobs.isClaimed(job))
-            git.locks.releaseHolder(LOCK_REF_COMMIT, DETACH_FREEZE_HOLDER);
-        });
         throw new FinalJobError(blockedError("unreadable_cursor"));
       }
       if (cursor.blocked) throw new FinalJobError(blockedError(cursor.blocked.reason));
@@ -563,15 +567,48 @@ export function detachHandler(git: RepoGitStorage, wiring: DetachWiring): JobHan
     },
     // Slices lost with their lease (the object reset) `maxAttempts` times in a row: before the
     // swap the detach blocks; after it the job is queued afresh, as its notification never fails.
+    // Runs under the claim that found the attempts spent; a throw is retried with it.
     exhausted: async (job) => {
+      if (savedIntent(git)?.resolved) return;
       const cursor = readCursor(git.jobs.get(DETACH_JOB_ID)?.cursor);
-      if (!cursor || savedIntent(git)?.resolved) return;
+      if (!cursor) {
+        releaseFreezeHolder(git, job);
+        return;
+      }
       if (cursor.phase === "notify") {
         git.jobs.restart("detach", DETACH_JOB_ID, { cursor: encodeJson(cursor) });
         return;
       }
       blockCursor(git, wiring, job, cursor, "retries_exhausted", "slices lost with their lease");
     },
+  };
+}
+
+/**
+ * Releases the commit lock the detach's freeze holds, by its holder (a
+ * cursor that cannot be read has lost its handle), while `job`'s claim is
+ * the job's.
+ */
+function releaseFreezeHolder(git: RepoGitStorage, job: Job): void {
+  git.context.storage.transactionSync(() => {
+    if (git.jobs.isClaimed(job)) git.locks.releaseHolder(LOCK_REF_COMMIT, DETACH_FREEZE_HOLDER);
+  });
+}
+
+/**
+ * A block that failed on the job's last attempt (its freeze release, say):
+ * the job would fail with the freeze held, so it is queued again from its
+ * stored cursor, its failed attempts kept, to block again later.
+ */
+function blockRetried(git: RepoGitStorage, wiring: DetachWiring, error: unknown): SliceResult {
+  git.context.metrics.count("git.maintenance", { job: "detach", what: "block_retried" }, 1);
+  wiring.log.warn("blocking the detach failed on its last attempt; trying again", {
+    error: errorText(error),
+  });
+  return {
+    done: false,
+    cursor: git.jobs.get(DETACH_JOB_ID)?.cursor ?? null,
+    runAfterMs: BLOCK_RETRY_MS,
   };
 }
 
@@ -898,9 +935,14 @@ class DetachSlice {
     throw error;
   }
 
-  #block(job: Job, cursor: DetachCursor, reason: DetachBlockReason, error?: unknown): never {
+  #block(job: Job, cursor: DetachCursor, reason: DetachBlockReason, error?: unknown): SliceResult {
     const message = error === undefined ? undefined : errorText(error);
-    blockCursor(this.git, this.wiring, job, cursor, reason, message);
+    try {
+      blockCursor(this.git, this.wiring, job, cursor, reason, message);
+    } catch (failure) {
+      if (!job.lastAttempt) throw failure;
+      return blockRetried(this.git, this.wiring, failure);
+    }
     throw new FinalJobError(blockedError(reason, message));
   }
 
