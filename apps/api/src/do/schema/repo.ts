@@ -2124,7 +2124,7 @@ export const repoSchema: readonly DoMigration[] = [
     // under it, and its cleanup and the repository's erase delete it even
     // without the job's cursor. When its swap committed (in the swap's
     // transaction): a start from the start then only sends the
-    // notification. Null on an intent begun before this version.
+    // notification.
     name: "detach_intent_run",
     sql: `
       ALTER TABLE detach_intent ADD COLUMN run_id TEXT;

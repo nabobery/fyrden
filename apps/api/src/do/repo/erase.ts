@@ -174,7 +174,6 @@ export async function eraseRepository(
     }
   }
   sql.exec("DELETE FROM blame_runs");
-  // A detach's run, recorded with its intent, is found without its job's cursor too.
   const detachRun = sql
     .exec<{ run_id: string | null }>("SELECT run_id FROM detach_intent")
     .toArray()[0]?.run_id;
