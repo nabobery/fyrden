@@ -1,11 +1,4 @@
-// A commit's page and the compare page in a real browser against both Workers:
-// from the history to a commit, its parent and its files; comparing a branch
-// whose name holds a slash, with and without script; every state a comparison
-// can be in; opening a pull request from one; and hostile file names and lines
-// staying inert. A commit, a comparison, nothing to compare and a fork's
-// branch are checked with axe in every colour scheme; a commit, a comparison
-// and the bare compare page at 320, 390 and 1440 px for overflow. Needs
-// `pnpm --filter @fyrden/web build` first (turbo does it).
+// Needs `pnpm --filter @fyrden/web build` first (turbo does it).
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { Page } from "@playwright/test";

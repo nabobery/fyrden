@@ -31,7 +31,9 @@ export const basehead = (base: string, head: string): string =>
 
 /**
  * A comparison's page. React Router reads a path ending `/_.data` or `.data`
- * as a data request (see `environmentPath`), so a spec of `_`, or one ending
+ * as a data request (verified in react-router 8.5.3's `getNormalizedPath`:
+ * https://github.com/remix-run/react-router/blob/react-router%408.5.3/packages/react-router/lib/server-runtime/urls.ts),
+ * so a spec of `_`, or one ending
  * `.data`, has those characters escaped: its page is never read as another's.
  */
 export function comparePage(owner: string, repo: string, base: string | null, head: string) {

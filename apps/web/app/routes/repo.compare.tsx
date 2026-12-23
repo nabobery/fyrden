@@ -119,7 +119,7 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
   if (head.includes(":")) return shared({ state: "fork" });
   const at = `${api}/compare/${basehead(base, head)}`;
   const [compared, listed] = await Promise.all([
-    apiCall<Comparison>(context, request, "GET", at),
+    apiCall<Comparison>(context, request, "GET", at).catch(() => null),
     changedFilesPage<CompareFilesPage>(
       context,
       request,
@@ -127,8 +127,12 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
       url.searchParams.get("cursor"),
     ),
   ]);
-  if (compared.status === 401 || (typeof listed === "object" && listed?.status === 401))
+  if (compared?.status === 401 || (typeof listed === "object" && listed?.status === 401))
     throw redirect(signInUrl(request));
+  if (compared === null)
+    return data(await shared({ state: "refused", detail: "These can't be compared just now." }), {
+      status: 502,
+    });
   if (compared.status !== 200)
     return data(
       await shared({

@@ -32,7 +32,7 @@ export function CommitTime({ iso, now }: { iso: string; now: number }) {
 /** A button copying `text`, drawn once the page runs script (without it the text is selectable). */
 export function CopyButton({ text, label }: { text: string; label: string }) {
   const [ready, setReady] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<boolean | null>(null);
   useEffect(() => setReady(true), []);
   if (!ready) return null;
   return (
@@ -40,6 +40,7 @@ export function CopyButton({ text, label }: { text: string; label: string }) {
       <button
         type="button"
         onClick={() => {
+          if (!navigator.clipboard) return setCopied(false);
           navigator.clipboard.writeText(text).then(
             () => setCopied(true),
             () => setCopied(false),
@@ -48,8 +49,9 @@ export function CopyButton({ text, label }: { text: string; label: string }) {
       >
         {label}
       </button>
+      {copied === false && <span className="muted"> Not copied: select it and copy it.</span>}
       <span role="status" className="visually-hidden">
-        {copied ? "Copied" : ""}
+        {copied ? "Copied" : copied === false ? "Not copied: select it and copy it." : ""}
       </span>
     </>
   );

@@ -214,8 +214,7 @@ export function ChangedFiles({
       ) : (
         <>
           <nav aria-label="Changed files" className="changed-index">
-            {/* biome-ignore lint/a11y/noRedundantRoles: Safari drops a markerless list's semantics (verified: https://developer.mozilla.org/en-US/docs/Web/CSS/list-style#accessibility). */}
-            <ol role="list">
+            <ol>
               {files.map((f, i) => (
                 <li key={f.filename}>
                   <a href={`#file-${i}`}>

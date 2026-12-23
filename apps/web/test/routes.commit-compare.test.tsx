@@ -1,8 +1,3 @@
-// A commit's page and the compare page: what each asks the API (a ref or
-// comparison as written, slashes encoded), the states a comparison can be in,
-// opening a pull request from one (or a fork's branch), and hostile messages,
-// file names and patches shown as text, drawn without script.
-
 import { describe, expect, it } from "vitest";
 import { DRAWN_ROWS_PER_PAGE } from "../app/components/changed-files.js";
 import { comparePage, compareSpecOf, diffRows, messageParts } from "../app/lib/commits.js";
@@ -57,7 +52,6 @@ function changed(overrides: Record<string, unknown> = {}) {
 
 const NOW = Date.parse("2026-12-22T00:00:00Z");
 
-/** A files answer past the 2 MiB a page reads for the first `times` asks, then `fits`. */
 function oversized(times: number, fits: () => Response): () => Response {
   let asked = 0;
   return () => (asked++ < times ? json({ files: [{ patch: "\u0000".repeat(400_000) }] }) : fits());
@@ -508,6 +502,18 @@ describe("the compare page", () => {
     expect(loaded(outcome).compared).toEqual({
       state: "refused",
       detail: "No commit nope was found.",
+    });
+  });
+
+  it("shows a comparison it couldn't read as refused, so a refused submission keeps its draft", async () => {
+    const { outcome } = await load("/main...topic", {
+      "GET /api/repos/ada/demo/compare/main...topic": () =>
+        new Response("<html>bad gateway</html>"),
+    });
+    expect((outcome as { init: { status: number } }).init.status).toBe(502);
+    expect(loaded(outcome).compared).toEqual({
+      state: "refused",
+      detail: "These can't be compared just now.",
     });
   });
 
