@@ -370,6 +370,13 @@ export function UnplacedLineDrafts({
     focusNext.current = null;
     (buttons.current.get(next) ?? note.current)?.focus();
   });
+  const region = useRef<HTMLDivElement>(null);
+  const count = useRef(0);
+  useEffect(() => {
+    const lost = document.activeElement === null || document.activeElement === document.body;
+    if (listed.length > count.current && lost) region.current?.focus();
+    count.current = listed.length;
+  });
   return (
     <>
       {pending && <KeepRefused refused={pending} onKept={setTaken} />}
@@ -378,22 +385,26 @@ export function UnplacedLineDrafts({
           <Message tone="info">{`The comment on ${discarded} is discarded.`}</Message>
         </div>
       )}
-      {listed.map(([path, text], at) => (
-        <UnplacedLineDraft
-          key={path}
-          path={path}
-          text={text}
-          refused={pending?.path === path ? pending.error : undefined}
-          discardRef={(button) => {
-            if (button) buttons.current.set(path, button);
-            else buttons.current.delete(path);
-          }}
-          onDiscard={() => {
-            focusNext.current = (listed[at + 1] ?? listed[at - 1])?.[0] ?? "";
-            setDiscarded(path);
-          }}
-        />
-      ))}
+      {listed.length > 0 && (
+        <div ref={region} tabIndex={-1}>
+          {listed.map(([path, text], at) => (
+            <UnplacedLineDraft
+              key={path}
+              path={path}
+              text={text}
+              refused={pending?.path === path ? pending.error : undefined}
+              discardRef={(button) => {
+                if (button) buttons.current.set(path, button);
+                else buttons.current.delete(path);
+              }}
+              onDiscard={() => {
+                focusNext.current = (listed[at + 1] ?? listed[at - 1])?.[0] ?? "";
+                setDiscarded(path);
+              }}
+            />
+          ))}
+        </div>
+      )}
     </>
   );
 }

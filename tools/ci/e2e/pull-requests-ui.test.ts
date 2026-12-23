@@ -1096,9 +1096,9 @@ self.postMessage = (m, t) => fyrdenPost(m && m.requestType === "diff" ? { type: 
     await dropped.getByRole("button", { name: "Add comment" }).click();
     await see(fileOf("dropped.txt")).toHaveCount(0);
     await see(fileOf("stays.txt")).toHaveCount(1);
-    await see(page.getByRole("alert").filter({ hasText: "dropped.txt" })).toContainText(
-      "is kept here",
-    );
+    const refusal = page.getByRole("alert").filter({ hasText: "dropped.txt" });
+    await see(refusal).toContainText("is kept here");
+    await see(refusal.locator("..")).toBeFocused();
     await see(page.getByLabel("Your unsent comment on dropped.txt")).toHaveValue(
       "About a line that goes.",
     );
