@@ -213,7 +213,7 @@ describe("a borrowed thin pack whose merge record the output's cap dropped", () 
         {
           git: r.git,
           ownCap: () => r.packCap.cap,
-          rewriteObjects: () => r.maintenance.maxRewriteObjects,
+          rewriteBudget: () => r.maintenance,
         },
         {
           importId: uniqueId("import"),

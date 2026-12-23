@@ -4896,7 +4896,7 @@ export class RepoDO extends MigratingDO {
       env: this.env,
       repoId: () => this.#repoId(),
       ownCap: () => this.packCap.cap,
-      rewriteObjects: () => this.maintenance.maxRewriteObjects,
+      rewriteBudget: () => this.maintenance,
       log: () => this.#log(),
     };
   }

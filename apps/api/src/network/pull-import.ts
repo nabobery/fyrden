@@ -2,6 +2,7 @@ import type { JobHandler, RepoGitStorage, SliceResult } from "@fyrden/adapters-c
 import type { Logger } from "@fyrden/adapters-cloudflare/obs";
 import { oidFromBytes, oidFromHex, oidToHex } from "@fyrden/git-core";
 import { collectionCutoff } from "../git/maintenance/gc-job.js";
+import type { RewriteBudget } from "../git/maintenance/rewrite.js";
 import {
   GC_JOB_ID,
   inProgress,
@@ -120,13 +121,13 @@ export interface ImportDeps {
   readonly repoId: () => string;
   /** Own packs a view may have (the pack-count cap). */
   readonly ownCap: () => number;
-  /** Objects one compaction of the view may rewrite (the maintenance policy's budget). */
-  readonly rewriteObjects: () => number;
+  /** What one compaction of the view may rewrite (the maintenance policy's budget). */
+  readonly rewriteBudget: () => RewriteBudget;
   readonly log: () => Logger;
 }
 
 /** What judging the base's view of borrowed packs needs. */
-export type ViewDeps = Pick<ImportDeps, "git" | "ownCap" | "rewriteObjects">;
+export type ViewDeps = Pick<ImportDeps, "git" | "ownCap" | "rewriteBudget">;
 
 /** Calls to other objects an invocation may make for imports, and how many it has made. */
 export interface CallBudget {
@@ -225,7 +226,7 @@ export async function runImportStep(
         return { ...work, step: "share" };
       }
       // Over the cap: compacted on the view's own job; the import goes on meanwhile.
-      if (adopted.length > compactionLimits(deps.ownCap(), deps.rewriteObjects()).limit)
+      if (adopted.length > compactionLimits(deps.ownCap(), deps.rewriteBudget()).limit)
         scheduleViewCompaction(git);
       return { ...work, step: "graph" };
     }
@@ -407,7 +408,7 @@ function borrowedWith(git: RepoGitStorage, packs: readonly ViewPack[]): ViewPack
  * sizes.
  */
 function admit(deps: ViewDeps, view: readonly ViewPack[], current: readonly ViewPack[]): void {
-  const limits = compactionLimits(deps.ownCap(), deps.rewriteObjects());
+  const limits = compactionLimits(deps.ownCap(), deps.rewriteBudget());
   const decision = admission(view, current, limits, runUnderWay(deps.git));
   if (decision === "admit") return;
   if (decision === "full")

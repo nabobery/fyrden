@@ -145,6 +145,28 @@ export class RewriteRefusedError extends Error {
   }
 }
 
+/** The policy's limits on what one rewrite reads, checked from the source packs' registry rows. */
+export type RewriteBudget = Pick<
+  MaintenancePolicy,
+  "maxRewriteSources" | "maxRewriteObjects" | "maxRewriteSourceBytes"
+>;
+
+/** The refusal of a rewrite of `sources` packs holding `objects` objects in `bytes` bytes, or undefined. */
+export function overRewriteBudget(
+  budget: RewriteBudget,
+  sources: number,
+  objects: number,
+  bytes: number,
+): RewriteRefusedError | undefined {
+  if (sources > budget.maxRewriteSources)
+    return new RewriteRefusedError("sources", sources, budget.maxRewriteSources);
+  if (objects > budget.maxRewriteObjects)
+    return new RewriteRefusedError("objects", objects, budget.maxRewriteObjects);
+  if (bytes > budget.maxRewriteSourceBytes)
+    return new RewriteRefusedError("source-bytes", bytes, budget.maxRewriteSourceBytes);
+  return undefined;
+}
+
 /** The failure a job ends with for a refused rewrite: final, so the job does not retry it. */
 export function refusedRewriteFailure(
   error: RewriteRefusedError,
@@ -498,8 +520,6 @@ function refusal(
 ): RewriteRefusedError | undefined {
   const { git, policy, counter } = context;
   const count = spec.sources.length;
-  if (count > policy.maxRewriteSources)
-    return new RewriteRefusedError("sources", count, policy.maxRewriteSources);
   let objects = 0;
   let bytes = 0;
   let windows = 0;
@@ -510,10 +530,8 @@ function refusal(
     bytes += row?.bytes ?? 0;
     windows += Math.ceil((row?.bytes ?? 0) / DEFAULT_COMPACTION_READ_BYTES);
   }
-  if (objects > policy.maxRewriteObjects)
-    return new RewriteRefusedError("objects", objects, policy.maxRewriteObjects);
-  if (bytes > policy.maxRewriteSourceBytes)
-    return new RewriteRefusedError("source-bytes", bytes, policy.maxRewriteSourceBytes);
+  const over = overRewriteBudget(policy, count, objects, bytes);
+  if (over) return over;
   // Every slice reads each index and its place, then must read once more and save its
   // place. Planning again in one go reads every header window, and as many to check the
   // copies already written.

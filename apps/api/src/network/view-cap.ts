@@ -11,6 +11,8 @@ import type { BlockCache, PackId } from "@fyrden/git-core";
 import { newRunId } from "../git/maintenance/ids.js";
 import type { MaintenancePolicy } from "../git/maintenance/policy.js";
 import {
+  overRewriteBudget,
+  type RewriteBudget,
   type RewriteOutcome,
   RewriteRefusedError,
   type RewriteState,
@@ -226,29 +228,38 @@ export function forgetMerged(git: RepoGitStorage, packId: string): void {
 /** Packs one view compaction merges at most (their indexes are loaded per slice). Proposed. */
 export const MAX_COMPACTION_SOURCES = 16;
 
-/** What a view compaction works within: the borrowed packs the view may hold, and one run's limits. */
-export interface CompactionLimits {
+/**
+ * What a view compaction works within: the borrowed packs the view may
+ * hold, and one run's limits (at most `maxPacks` packs, and the rewrite
+ * budget the run's rewrite refuses past).
+ */
+export interface CompactionLimits extends RewriteBudget {
   readonly limit: number;
   readonly maxPacks: number;
-  readonly maxObjects: number;
 }
 
 /**
  * The limits of a view whose own packs are capped at `ownCap`, compacted
- * within `maxObjects` a run (the maintenance policy's rewrite budget).
+ * within `budget` a run (the maintenance policy's rewrite budget).
  */
-export function compactionLimits(ownCap: number, maxObjects: number): CompactionLimits {
-  // At least one borrowed pack, even if the own-pack cap was raised to the view cap.
-  return { limit: Math.max(1, VIEW_CAP - ownCap), maxPacks: MAX_COMPACTION_SOURCES, maxObjects };
+export function compactionLimits(ownCap: number, budget: RewriteBudget): CompactionLimits {
+  return {
+    // At least one borrowed pack, even if the own-pack cap was raised to the view cap.
+    limit: Math.max(1, VIEW_CAP - ownCap),
+    maxPacks: MAX_COMPACTION_SOURCES,
+    maxRewriteSources: budget.maxRewriteSources,
+    maxRewriteObjects: budget.maxRewriteObjects,
+    maxRewriteSourceBytes: budget.maxRewriteSourceBytes,
+  };
 }
 
 /**
  * One run's sources for a view of `packs` (borrowed, live) over `limit`:
  * whole units, oldest first, skipping a unit that does not fit what is
- * left of the run's limits (at most `maxPacks` packs and `maxObjects`
- * objects: each slice loads every source's index), until merging them
- * would bring the view within `limit` or the run is full. Fewer than two
- * packs is no run.
+ * left of the run's limits (at most `maxPacks` packs, and within the
+ * rewrite budget by packs, objects and bytes: each slice loads every
+ * source's index), until merging them would bring the view within `limit`
+ * or the run is full. Fewer than two packs is no run.
  */
 export function batchOf(packs: readonly ViewPack[], limits: CompactionLimits): ViewPack[] {
   const needed = packs.length - limits.limit + 1;
@@ -265,13 +276,17 @@ export function batchOf(packs: readonly ViewPack[], limits: CompactionLimits): V
   for (let start = 0; start < units.length; start++) {
     const out: ViewPack[] = [];
     let objects = 0;
+    let bytes = 0;
     for (const unit of units.slice(start)) {
       if (out.length >= needed) break;
       const unitObjects = unit.reduce((n, p) => n + (p.objectCount ?? 0), 0);
-      if (out.length + unit.length > Math.max(2, limits.maxPacks)) continue;
-      if (objects + unitObjects > limits.maxObjects) continue;
+      const unitBytes = unit.reduce((n, p) => n + p.bytes, 0);
+      const packs = out.length + unit.length;
+      if (packs > Math.max(2, limits.maxPacks)) continue;
+      if (overRewriteBudget(limits, packs, objects + unitObjects, bytes + unitBytes)) continue;
       out.push(...unit);
       objects += unitObjects;
+      bytes += unitBytes;
     }
     if (out.length >= 2) return out;
   }
@@ -281,18 +296,19 @@ export function batchOf(packs: readonly ViewPack[], limits: CompactionLimits): V
 /**
  * A run of the view's compaction under way: its sources, its output once
  * its upload began (where it sorts: packs added since sort after it), and
- * the output's objects once written.
+ * the output's objects and bytes once written.
  */
 export interface RunUnderWay {
   readonly sources: readonly string[];
   readonly output?: PackKey;
   readonly objects?: number;
+  readonly bytes?: number;
 }
 
 /**
  * What a merged pack is taken to hold before it is written: at most every
- * object of its sources (`upper`: none shared), at least those of its
- * largest source (`lower`: the others' all among them).
+ * object and byte of its sources (`upper`: none shared), at least those of
+ * its largest source (`lower`: the others' all among them).
  */
 export type OutputBound = "upper" | "lower";
 
@@ -313,18 +329,24 @@ export function fitsAfterCompaction(
   underWay?: RunUnderWay,
 ): boolean {
   let view = [...packs];
-  const merge = (batch: readonly ViewPack[], run: number, objects?: number, begun?: PackKey) => {
+  const sized = (values: number[]) =>
+    bound === "upper" ? values.reduce((n, v) => n + v, 0) : Math.max(...values);
+  const merge = (
+    batch: readonly ViewPack[],
+    run: number,
+    written?: { objects?: number; bytes?: number },
+    begun?: PackKey,
+  ) => {
     const [first] = batch;
     if (!first) return;
-    const counts = batch.map((p) => p.objectCount ?? 0);
     const merged = new Set(batch.map((p) => p.packId));
     const output: ViewPack = {
       ...first,
       packId: `compacted:${run}`,
       ...begun,
       unitId: null,
-      objectCount:
-        objects ?? (bound === "upper" ? counts.reduce((n, c) => n + c, 0) : Math.max(...counts)),
+      objectCount: written?.objects ?? sized(batch.map((p) => p.objectCount ?? 0)),
+      bytes: written?.bytes ?? sized(batch.map((p) => p.bytes)),
     };
     view = [...view.filter((p) => !merged.has(p.packId)), output];
     // An output sorts where its upload began; one not begun yet is newer than every pack of the
@@ -333,7 +355,7 @@ export function fitsAfterCompaction(
   };
   const running = view.filter((p) => underWay?.sources.includes(p.packId));
   if (underWay && running.length === underWay.sources.length)
-    merge(running, -1, underWay.objects, underWay.output);
+    merge(running, -1, underWay, underWay.output);
   for (let run = 0; view.length > limits.limit; run++) {
     const batch = batchOf(view, limits);
     if (batch.length < 2) return false;
@@ -393,7 +415,7 @@ export function runUnderWay(git: RepoGitStorage): RunUnderWay | undefined {
   return {
     sources: cursor.sources,
     ...(outputId && output && { output: { packId: outputId, createdAt: output.created_at } }),
-    ...(written && { objects: output.object_count ?? 0 }),
+    ...(written && { objects: output.object_count ?? 0, bytes: output.bytes ?? 0 }),
   };
 }
 
@@ -523,7 +545,7 @@ export function viewCompactionHandler(deps: {
         // A bounded batch at a time (each run loads its sources' indexes): whole units, oldest
         // first; the view is looked at again once it is recorded.
         const view = borrowedLive();
-        const limits = compactionLimits(deps.ownCap(), deps.policy().maxRewriteObjects);
+        const limits = compactionLimits(deps.ownCap(), deps.policy());
         sources = batchOf(view, limits).map((p) => p.packId);
         if (sources.length === 0) {
           if (view.length <= limits.limit) return { done: true };
@@ -531,7 +553,8 @@ export function viewCompactionHandler(deps: {
           // budget lowered since) fails the job, tried again in case a collection drops packs.
           throw new ViewOverCap(
             `the view holds ${view.length} borrowed packs, over its cap of ${limits.limit}, ` +
-              `and no two of them fit one compaction of ${limits.maxObjects} objects`,
+              `and no two of them fit one compaction of ${limits.maxRewriteObjects} objects and ` +
+              `${limits.maxRewriteSourceBytes} bytes`,
           );
         }
         // The run's id is stored before its first slice writes anything under it: an eviction
