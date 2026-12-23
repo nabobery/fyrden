@@ -1,0 +1,73 @@
+@layer routes {
+  .ruleset-check input {
+    width: 100%;
+  }
+  .hook-url {
+    font-family: var(--font-mono);
+    font-size: 0.875rem;
+    overflow-wrap: anywhere;
+  }
+  .hook-events {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr));
+    column-gap: var(--space-4);
+  }
+  .hook-events > legend,
+  .hook-events > .error {
+    grid-column: 1 / -1;
+  }
+
+  .ruleset-form {
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+  .ruleset-form input:not([type="checkbox"], [type="radio"]),
+  .ruleset-form textarea,
+  .ruleset-form select {
+    max-width: min(100%, 32rem);
+  }
+  .ruleset-form textarea {
+    width: 100%;
+    font-family: var(--font-mono);
+  }
+  .ruleset-group {
+    min-width: 0;
+    margin: var(--space-4) 0;
+    padding: 0;
+    border: 0;
+  }
+  .ruleset-group > legend {
+    margin-bottom: var(--space-1);
+    padding: 0;
+    font-weight: 600;
+  }
+  .ruleset-agents {
+    padding: var(--space-2) var(--space-3);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+  }
+  .ruleset-agents > legend {
+    padding-inline: var(--space-1);
+  }
+  .ruleset-checks {
+    display: grid;
+    gap: var(--space-2);
+  }
+  .ruleset-check {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+    gap: var(--space-2) var(--space-3);
+  }
+  .ruleset-check label {
+    margin: 0;
+    font-size: 0.8125rem;
+  }
+  .ruleset-patterns {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-2);
+    min-width: 0;
+  }
+}

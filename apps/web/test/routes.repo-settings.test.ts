@@ -45,6 +45,19 @@ describe("saving a repository's settings", () => {
   });
 });
 
+describe("the general page's rulesets", () => {
+  it("lists each by name, linked to its editor, and links to manage them", () => {
+    const html = renderPage(Settings, "/ada/demo/settings", {
+      repo: { ...repo, permissions: { admin: true } },
+      rulesets: [{ id: 4, name: "main", enforcement: "evaluate" }],
+    });
+    expect(html).toContain('href="/ada/demo/settings/rules/4"');
+    expect(html).toMatch(/data-tone="draft"[^>]*>evaluate</);
+    expect(html).toMatch(/<a href="\/ada\/demo\/settings\/rules"[^>]*>Manage rulesets<\/a>/);
+    expect(html).not.toContain("managed through the API");
+  });
+});
+
 describe("a refused change, on the page", () => {
   const ADMIN = { admin: true, maintain: true, push: true, triage: true, pull: true };
   const answer = async (fields: Record<string, string>, reply: () => Response) => {

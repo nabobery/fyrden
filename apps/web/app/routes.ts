@@ -61,6 +61,16 @@ export default [
   route(":owner/:repo/actions/runs/:run_id/job/:job_id/live", "routes/repo.run-job-live.ts"),
   route(":owner/:repo/actions/runs/:run_id/artifacts/:artifact_id", "routes/repo.run-artifact.ts"),
   route(":owner/:repo/settings", "routes/repo.settings.tsx"),
+  route(":owner/:repo/settings/rules", "routes/repo.settings.rules.tsx"),
+  route(":owner/:repo/settings/rules/new", "routes/repo.settings.ruleset.tsx", {
+    id: "repo.ruleset.new",
+  }),
+  route(":owner/:repo/settings/rules/:id", "routes/repo.settings.ruleset.tsx", {
+    id: "repo.ruleset.edit",
+  }),
+  route(":owner/:repo/settings/access", "routes/repo.settings.access.tsx"),
+  route(":owner/:repo/settings/hooks", "routes/repo.settings.hooks.tsx"),
+  route(":owner/:repo/settings/hooks/:hook_id", "routes/repo.settings.hook.tsx"),
   // Edit pages end in /edit: matching ignores case, so `…/actions/:name` would
   // send a secret named NEW to the new page.
   route(":owner/:repo/settings/actions", "routes/ci.retention.tsx", { id: "repo.actions" }),
