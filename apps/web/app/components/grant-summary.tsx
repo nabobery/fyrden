@@ -40,7 +40,7 @@ export function DelegationChain({
   );
 }
 
-const UNREADABLE_REPOSITORY = "a repository you can no longer read";
+const UNNAMED_REPOSITORY = "repository name unavailable";
 
 export function GrantRepositories({ grant }: { grant: Pick<ListedGrant, "repository_targets"> }) {
   const targets = grant.repository_targets;
@@ -57,7 +57,7 @@ export function GrantRepositories({ grant }: { grant: Pick<ListedGrant, "reposit
         {targets.map((target) => (
           <li key={target.id}>
             {target.full_name === null ? (
-              <span className="muted">{UNREADABLE_REPOSITORY}</span>
+              <span className="muted">{UNNAMED_REPOSITORY}</span>
             ) : (
               <Link to={`/${target.full_name.split("/").map(encodeURIComponent).join("/")}`}>
                 {target.full_name}

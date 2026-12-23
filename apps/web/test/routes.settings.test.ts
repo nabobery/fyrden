@@ -495,7 +495,7 @@ describe("a listed token or grant", () => {
     expect(grants).toContain("Scopes: metadata:read, contents:write");
   });
 
-  it("lists a grant's repositories by name, linked, and one the viewer can no longer read without its id", () => {
+  it("lists a grant's repositories by name, linked, and one whose name is unavailable without its id", () => {
     const html = renderPage(Agents, "/settings/agents", {
       ...PICKER,
       agents: [],
@@ -522,7 +522,7 @@ describe("a listed token or grant", () => {
     expect(html).toMatch(/<ul(?=[^>]*\brole="list")(?=[^>]*aria-label="Its repositories")[^>]*>/);
     expect(html).toContain("<summary>2 repositories</summary>");
     expect(html).toContain('<a href="/ada/tides" data-discover="true">ada/tides</a>');
-    expect(html).toContain("a repository you can no longer read");
+    expect(html).toContain("repository name unavailable");
     expect(html).not.toMatch(/rep_tides|rep_gone/);
   });
 });
