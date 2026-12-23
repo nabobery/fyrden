@@ -195,7 +195,6 @@ export function gcHandler(
 class GcSlice {
   readonly counter: CallCounter = { calls: 0 };
   readonly deadline: number;
-  /** The run this slice works on, once it has one (the snapshot's, in a run's first slice). */
   #run: { readonly job: Job; cursor: GcCursor | undefined } | undefined;
 
   constructor(
@@ -704,13 +703,10 @@ class GcSlice {
     );
   }
 
-  /**
-   * Starts the run again at once after a changed plan, keeping its count of
-   * failed restarts. Its state is given up first, the cursor saying so saved
-   * before: a cleanup that fails is retried from it, never the run.
-   */
+  /** Starts the run again at once after a changed plan, keeping its count of failed restarts. */
   async #restart(cursor: GcCursor): Promise<SliceResult> {
-    if (this.#run) this.git.jobs.checkpoint(this.#run.job, withCleanupPending(cursor));
+    if (this.#run && !this.git.jobs.checkpoint(this.#run.job, withCleanupPending(cursor)))
+      return { done: false, cursor: null };
     await this.#cleanup(cursor);
     return this.#restarted(cursor);
   }

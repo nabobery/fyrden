@@ -3420,24 +3420,33 @@ export class RepoDO extends MigratingDO {
     });
   }
 
-  /** The stops of the repository's maintenance (`maintenanceStops`); null when it is gone. */
+  /** The stops of the repository's maintenance (`maintenanceStops`), each with the restore generation; null when it is gone. */
   maintenanceStops() {
     return this.#measured("maintenanceStops", async () => {
       await this.#epochFirst();
-      return this.#refusesReads() ? null : maintenanceStops(this.git);
+      if (this.#refusesReads()) return null;
+      const epoch = this.events.epochGen();
+      return maintenanceStops(this.git).map((s) => ({ ...s, epoch }));
     });
   }
 
-  /** Clears the maintenance stop `stop` of `job` (an admin), audited. */
-  clearMaintenanceStop(job: MaintenanceJobId, stop: number, actor: RefActor) {
+  /**
+   * Clears the maintenance stop `stop` of `job` (an admin) listed in restore
+   * generation `epoch`; the clear and its audit entry commit together.
+   */
+  clearMaintenanceStop(job: MaintenanceJobId, stop: number, epoch: number, actor: RefActor) {
     return this.#pullChange("clearMaintenanceStop", actor, (caller) =>
       this.#withIdentity(() => {
         if (caller.role === null || !atLeast(caller.role, "admin"))
           return { ok: false as const, code: "forbidden" as const };
-        const outcome = clearMaintenanceStop(this.git, job, stop);
-        if (outcome !== "cleared") return { ok: false as const, code: outcome };
-        this.events.auditChange("maintenance.clear_stop", caller.actor, { job, stop });
-        return { ok: true as const };
+        if (epoch !== this.events.epochGen())
+          return { ok: false as const, code: "stop_changed" as const };
+        return this.git.context.storage.transactionSync(() => {
+          const outcome = clearMaintenanceStop(this.git, job, stop);
+          if (outcome !== "cleared") return { ok: false as const, code: outcome };
+          this.events.auditChange("maintenance.clear_stop", caller.actor, { job, stop, epoch });
+          return { ok: true as const };
+        });
       }),
     );
   }

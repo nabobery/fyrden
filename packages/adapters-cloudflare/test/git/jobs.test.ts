@@ -306,6 +306,42 @@ describe("JobQueue and the reflog prune job", () => {
     expect(result.otherwise).toBe(0);
   });
 
+  it("neither rechecks nor records a final failure from a slice taken over meanwhile", async () => {
+    const { stub } = await newProbe();
+    const result = await inProbe(stub, async ({ git }) => {
+      const jobs = new JobQueue(git.context, () => {}, policy);
+      const jobId = jobs.enqueue("archive", new TextEncoder().encode("started"));
+      const called: string[] = [];
+      const handler = {
+        async runSlice(): Promise<never> {
+          git.context.storage.sql
+            .exec("UPDATE jobs SET claim = claim + 1 WHERE job_id = ?", jobId)
+            .toArray();
+          throw new FinalJobError("the stored bytes are damaged", {
+            holds: () => {
+              called.push("holds");
+              return true;
+            },
+            otherwise: () => {
+              called.push("otherwise");
+              return null;
+            },
+          });
+        },
+      };
+      const ran = await jobs.runJob(
+        jobId,
+        handler,
+        createDoMemoryBudget(1024),
+        Date.now() + 10_000,
+      );
+      return { ran, called, job: jobs.get(jobId) };
+    });
+    expect(result.ran).toMatchObject({ state: "busy" });
+    expect(result.called).toEqual([]);
+    expect(result.job).toMatchObject({ state: "running", lastError: null });
+  });
+
   it("restarts a failed job only while it is still the failure named: its claim and error", async () => {
     const { stub } = await newProbe();
     const result = await inProbe(stub, async ({ git }) => {

@@ -23,6 +23,12 @@ const Stop = z.object({
     .number()
     .int()
     .describe("The stop's generation: a later stop of the same job has another. Pass it to clear."),
+  epoch: z
+    .number()
+    .int()
+    .describe(
+      "The repository's restore generation: a restore to an earlier point takes a new one. Pass it to clear.",
+    ),
   error: z
     .string()
     .describe(
@@ -53,11 +59,16 @@ export const clearMaintenanceStop = defineOperation({
   path: "/repos/{owner}/{repo}/maintenance/clear-stop",
   summary: "Clear a repository's maintenance stop",
   description:
-    "Fyrden: clears the stop `stop` of `job` (as `repos.maintenance.get` gives them): the job is queued again, first giving up what is left of the run that stopped, then starting a new run with no failed restarts counted; with no stop left, the repack and the reachability check are queued too. Damage that is still there stops the job again when a run reads it. Refused (409 `maintenance_not_stopped`) when the job did not stop on damage, and (409 `stop_changed`) when the stop is another generation (cleared already, and the job stopped again since): read the stops again. A retry with the request's `Idempotency-Key` answers the clear again. Audited. Takes the `administration:write` permission; users only.",
+    "Fyrden: clears the stop `stop` of `job` (as `repos.maintenance.get` gives them): the job is queued again, first giving up what is left of the run that stopped, then starting a new run with no failed restarts counted; with no stop left, the repack and the reachability check are queued too. Damage that is still there stops the job again when a run reads it. Refused (409 `maintenance_not_stopped`) when the job did not stop on damage, and (409 `stop_changed`) when the stop or the restore generation is another (cleared already and stopped again since, or the repository restored since): read the stops again. A retry with the request's `Idempotency-Key` answers the clear again. Audited. Takes the `administration:write` permission; users only.",
   input: z.object({
     ...RepoInput,
     job: MaintenanceJob,
     stop: z.number().int().min(0).describe("The generation of the stop to clear."),
+    epoch: z
+      .number()
+      .int()
+      .min(0)
+      .describe("The repository's restore generation the stop was listed in."),
   }),
   output: z.object({
     cleared: z.literal(true),

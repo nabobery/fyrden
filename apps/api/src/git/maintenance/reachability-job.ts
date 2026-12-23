@@ -59,7 +59,6 @@ export function reachabilityHandler(
       try {
         return await reachabilitySlice(git, policy(), log, job, blocks?.(), marking);
       } catch (error) {
-        // The run marking, a new one in its first slice included; else the one saved.
         const cursor = marking.cursor ?? decodeJson<Cursor>(job.cursor);
         // A source replaced under the run: the next slice starts it again from the new packs.
         const sourcesLive = () => {
@@ -117,7 +116,7 @@ async function reachabilitySlice(
     // Flags cleared meanwhile, saved by a release that recorded no network (see
     // `deleteRunScratch`), or a source replaced: start over from the current refs and packs.
     // The cursor saying its scratch goes is saved first: a delete that fails is retried from it.
-    git.jobs.checkpoint(job, withCleanupPending(saved));
+    if (!git.jobs.checkpoint(job, withCleanupPending(saved))) return { done: false, cursor: null };
     await deleteRunScratch(git, saved.runId, saved.networkId);
     return startOver(git, restarts);
   }

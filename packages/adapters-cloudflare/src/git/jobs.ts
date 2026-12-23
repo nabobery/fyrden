@@ -769,18 +769,14 @@ export class JobQueue {
       : this.#update(job, cursor, attempts, this.#retryDelay(attempts), message);
   }
 
-  /**
-   * Ends the job failed under its claim, whatever was asked for while it
-   * ran; queues it again from `recheck.otherwise` instead when the recheck no
-   * longer holds, in one transaction with that check.
-   */
   #finishFailed(job: Job, error: string, recheck?: FinalRecheck): boolean {
     if (!recheck) return this.#writeFailed(job, error);
-    return this.context.storage.transactionSync(() =>
-      recheck.holds()
+    return this.context.storage.transactionSync(() => {
+      if (!this.#owns(job)) return false;
+      return recheck.holds()
         ? this.#writeFailed(job, error)
-        : this.#update(job, recheck.otherwise(), job.attempts, 0, null),
-    );
+        : this.#update(job, recheck.otherwise(), job.attempts, 0, null);
+    });
   }
 
   #writeFailed(job: Job, error: string): boolean {

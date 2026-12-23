@@ -113,7 +113,6 @@ export function clearMaintenanceStop(
   return "cleared";
 }
 
-/** A stopped run's cursor, marked to be given up; null when it names no run. */
 function cleanupOf(saved: Uint8Array | null): Uint8Array | null {
   const cursor = decodeJson<{ readonly v?: unknown; readonly restarts?: unknown }>(saved);
   if (cursor?.v !== 1) return null;

@@ -390,7 +390,7 @@ const CASES: Record<
   "releases.retained.purge": { input: {}, expected: { status: 409, code: "repo_not_ready" } },
   "repos.maintenance.get": { input: {}, expected: { status: 200 } },
   "repos.maintenance.clear_stop": {
-    input: { job: "repack", stop: 1 },
+    input: { job: "repack", stop: 1, epoch: 0 },
     expected: { status: 409, code: "repo_not_ready" },
   },
   "releases.assets.get": { input: {}, expected: { status: 404, code: "asset_not_found" } },

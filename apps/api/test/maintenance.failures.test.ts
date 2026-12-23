@@ -23,7 +23,9 @@ import { damageFound, stopOnDamage } from "../src/git/maintenance/damage.js";
 import { maintenanceHandlers } from "../src/git/maintenance/handlers.js";
 import { MarkSession, markName } from "../src/git/maintenance/mark.js";
 import {
+  clearMaintenanceStop,
   maintenanceStopped,
+  maintenanceStops,
   scheduleAfterCommit,
   scheduleGc,
 } from "../src/git/maintenance/schedule.js";
@@ -204,10 +206,8 @@ async function splitRepo(policy: Parameters<typeof setPolicy>[1] = {}) {
 const missingBase = () =>
   new PackWriteError("missing-base", `REF_DELTA base ${"ab".repeat(20)} is not in the pack`);
 
-/** What `stopOnDamage` returns to start the run again, in the tests that call it directly. */
 const RESTARTED: SliceResult = { done: false, cursor: null, runAfterMs: 0 };
 
-/** A run that saved nothing, given up by `cleanup`, for `stopOnDamage` called directly. */
 const damagedRun = (cleanup: () => Promise<void> = async () => {}) => ({
   job: {
     jobId: "repack",
@@ -922,7 +922,6 @@ describe("a damage stop and what changes before it is recorded", () => {
 });
 
 describe("a run given up whose cleanup fails", () => {
-  /** Sets the saved run's count of failed restarts to the cap. */
   const atLastRestart = (stub: Stub, jobId: JobId) =>
     inRepo(stub, ({ git }) => {
       const saved = JSON.parse(
@@ -1043,6 +1042,33 @@ describe("a run given up whose cleanup fails", () => {
     expect(step.state).toBe("failed");
     expect(step.lastError).toMatch(/^storage damaged: /);
     expect(await savedCursor(stub, "repack")).toMatchObject({ v: 1, cleanupPending: true });
+  });
+
+  it("a job queued before the stop whose run fails to be given up finishes that cleanup once the stop is cleared", async () => {
+    const { stub } = await splitRepo({ sliceObjects: 2 });
+    await queue(stub, "repack");
+    expect((await slices(stub, "repack", 2)).at(-1)?.cursor).toBe(true);
+    await inRepo(stub, ({ git }) => {
+      const now = git.context.now();
+      git.context.storage.sql
+        .exec(
+          `INSERT INTO jobs (job_id, kind, state, next_run_at, last_error, created_at, updated_at)
+           VALUES ('gc', 'gc', 'failed', ?, 'storage damaged: gc mark-all, reading packs x: y', ?, ?)`,
+          now,
+          now,
+          now,
+        )
+        .toArray();
+    });
+    await firstDeleteFails(stub);
+    expect(await slice(stub, "repack")).toMatchObject({ state: "queued", attempts: 1 });
+    expect(await savedCursor(stub, "repack")).toMatchObject({ v: 1, cleanupPending: true });
+    const stop = await inRepo(stub, ({ git }) => maintenanceStops(git)[0]?.stop as number);
+    expect(await inRepo(stub, ({ git }) => clearMaintenanceStop(git, "gc", stop))).toBe("cleared");
+    const cleaned = await slice(stub, "repack");
+    expect(cleaned).toMatchObject({ state: "queued", lastError: null });
+    expect(await savedCursor(stub, "repack")).toBeNull();
+    expect(await scratchLeft(stub)).toEqual([]);
   });
 });
 
@@ -1496,13 +1522,13 @@ describe("clearing a maintenance stop through the API", () => {
   }
 
   const stops = (r: ReleaseRepo, token = r.owner.token) =>
-    json<{ stops: { job: string; stop: number; error: string; stopped_at: number }[] }>(
-      api("GET", `${r.path}/maintenance`, token),
-    );
+    json<{
+      stops: { job: string; stop: number; epoch: number; error: string; stopped_at: number }[];
+    }>(api("GET", `${r.path}/maintenance`, token));
   const clear = (r: ReleaseRepo, body: Record<string, unknown>, token = r.owner.token) =>
     json<Record<string, unknown>>(api("POST", `${r.path}/maintenance/clear-stop`, token, body));
 
-  it("lists the stop, refuses a clear naming another job or generation, and clears the one named", async () => {
+  it("lists the stop, refuses a clear naming another job, generation or restore generation, and clears the one named", async () => {
     const r = await stoppedRepo();
     const listed = await stops(r);
     expect(listed.status).toBe(200);
@@ -1510,27 +1536,32 @@ describe("clearing a maintenance stop through the API", () => {
       {
         job: "repack",
         stop: expect.any(Number),
+        epoch: expect.any(Number),
         error: expect.stringMatching(/^storage damaged: repack write, .*missing-base/),
         stopped_at: expect.any(Number),
       },
     ]);
-    const stop = listed.body.stops[0]?.stop as number;
-    expect(await clear(r, { job: "gc", stop })).toMatchObject({
+    const { stop, epoch } = listed.body.stops[0] as { stop: number; epoch: number };
+    expect(await clear(r, { job: "gc", stop, epoch })).toMatchObject({
       status: 409,
       body: { code: "maintenance_not_stopped" },
     });
-    expect(await clear(r, { job: "repack", stop: stop - 1 })).toMatchObject({
+    expect(await clear(r, { job: "repack", stop: stop - 1, epoch })).toMatchObject({
+      status: 409,
+      body: { code: "stop_changed" },
+    });
+    expect(await clear(r, { job: "repack", stop, epoch: epoch + 1 })).toMatchObject({
       status: 409,
       body: { code: "stop_changed" },
     });
     expect((await stops(r)).body.stops).toHaveLength(1);
-    expect(await clear(r, { job: "repack", stop })).toEqual({
+    expect(await clear(r, { job: "repack", stop, epoch })).toEqual({
       status: 200,
       body: { cleared: true, job: "repack", stop },
     });
     expect((await stops(r)).body.stops).toEqual([]);
     // Cleared already: the same generation names no stop.
-    expect(await clear(r, { job: "repack", stop })).toMatchObject({
+    expect(await clear(r, { job: "repack", stop, epoch })).toMatchObject({
       status: 409,
       body: { code: "maintenance_not_stopped" },
     });
@@ -1540,13 +1571,32 @@ describe("clearing a maintenance stop through the API", () => {
     expect(audit.body.entries.map((e) => e.action)).toEqual(["maintenance.clear_stop"]);
   });
 
+  it("keeps the stop when its audit entry cannot be written", async () => {
+    const r = await stoppedRepo();
+    const { stop, epoch } = (await stops(r)).body.stops[0] as { stop: number; epoch: number };
+    await inRepo(r.stub, ({ git }) => {
+      git.context.storage.sql
+        .exec(
+          `CREATE TRIGGER refuse_audit BEFORE INSERT ON audit_log
+           BEGIN SELECT RAISE(ABORT, 'audit refused'); END`,
+        )
+        .toArray();
+    });
+    expect((await clear(r, { job: "repack", stop, epoch })).status).toBe(500);
+    expect(await inRepo(r.stub, ({ git }) => git.jobs.get("repack")?.state)).toBe("failed");
+    await inRepo(r.stub, ({ git }) => {
+      git.context.storage.sql.exec("DROP TRIGGER refuse_audit").toArray();
+    });
+    expect((await stops(r)).body.stops).toMatchObject([{ job: "repack", stop, epoch }]);
+  });
+
   it("queues the job again from its run marked to be given up, then the run starts over and completes", async () => {
     const r = await stoppedRepo();
-    const stop = (await stops(r)).body.stops[0]?.stop as number;
+    const { stop, epoch } = (await stops(r)).body.stops[0] as { stop: number; epoch: number };
     await inRepo(r.stub, ({ git }) => {
       git.context.storage.sql.exec("DELETE FROM jobs WHERE job_id = 'reachability'").toArray();
     });
-    expect((await clear(r, { job: "repack", stop })).status).toBe(200);
+    expect((await clear(r, { job: "repack", stop, epoch })).status).toBe(200);
     expect(await savedCursor(r.stub, "repack")).toMatchObject({ v: 1, cleanupPending: true });
     // With no stop left, the reachability check is queued too.
     expect(await inRepo(r.stub, ({ git }) => git.jobs.get("reachability")?.state)).toBe("queued");
@@ -1560,7 +1610,7 @@ describe("clearing a maintenance stop through the API", () => {
 
   it("clears a stop recorded before runs were marked, giving up its run and its failed restarts", async () => {
     const r = await stoppedRepo();
-    const stop = (await stops(r)).body.stops[0]?.stop as number;
+    const { stop, epoch } = (await stops(r)).body.stops[0] as { stop: number; epoch: number };
     await inRepo(r.stub, ({ git }) => {
       const saved = JSON.parse(
         new TextDecoder().decode(git.jobs.get("repack")?.cursor as Uint8Array),
@@ -1573,7 +1623,7 @@ describe("clearing a maintenance stop through the API", () => {
         )
         .toArray();
     });
-    expect((await clear(r, { job: "repack", stop })).status).toBe(200);
+    expect((await clear(r, { job: "repack", stop, epoch })).status).toBe(200);
     const cursor = await savedCursor(r.stub, "repack");
     expect(cursor).toMatchObject({ v: 1, cleanupPending: true });
     expect(cursor).not.toHaveProperty("restarts");
@@ -1581,7 +1631,7 @@ describe("clearing a maintenance stop through the API", () => {
 
   it("is refused to a collaborator without admin access", async () => {
     const r = await stoppedRepo();
-    const stop = (await stops(r)).body.stops[0]?.stop as number;
+    const { stop, epoch } = (await stops(r)).body.stops[0] as { stop: number; epoch: number };
     const writer = await user();
     expect(
       (
@@ -1591,7 +1641,7 @@ describe("clearing a maintenance stop through the API", () => {
       ).status,
     ).toBe(200);
     expect((await stops(r, writer.token)).status).toBe(404);
-    expect((await clear(r, { job: "repack", stop }, writer.token)).status).toBe(404);
+    expect((await clear(r, { job: "repack", stop, epoch }, writer.token)).status).toBe(404);
     expect((await stops(r)).body.stops).toHaveLength(1);
   });
 });

@@ -65,7 +65,6 @@ export function damageStillInView(
   return state === "live" || state === "garbage";
 }
 
-/** The objects a damage check looks for in the live packs; none for a corrupt entry. */
 function objectsToFind(error: unknown): Oid[] {
   if (error instanceof PackWriteError && error.code === "corrupt-source") return [];
   return error instanceof MissingObjectError
@@ -123,7 +122,6 @@ async function liveHoldsAny(
   }
 }
 
-/** Whether a pack went live that the check of `error` did not read (it may hold the object). */
 function unreadLivePack(git: RepoGitStorage, error: unknown, probe: DamageProbe): boolean {
   return (
     objectsToFind(error).length > 0 &&
@@ -185,7 +183,8 @@ export async function stopOnDamage(
   probe: DamageProbe,
   run: DamagedRun,
 ): Promise<SliceResult | FinalJobError> {
-  if (run.pending) git.jobs.checkpoint(run.job, run.pending);
+  if (run.pending && !git.jobs.checkpoint(run.job, run.pending))
+    return { done: false, cursor: run.pending };
   let cleanupFailed: { readonly error: unknown } | undefined;
   try {
     await run.cleanup();

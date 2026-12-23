@@ -11228,6 +11228,8 @@ export type ReposMaintenanceGetOutput = {
     job: "repack" | "gc" | "reachability";
     /** The stop's generation: a later stop of the same job has another. Pass it to clear. */
     stop: number;
+    /** The repository's restore generation: a restore to an earlier point takes a new one. Pass it to clear. */
+    epoch: number;
     /** What the job found, beginning `storage damaged:`: the phase, up to eight packs read, the error. */
     error: string;
     /** When the job stopped; Unix ms. */
@@ -11245,6 +11247,8 @@ export type ReposMaintenanceClearStopInput = {
   job: "repack" | "gc" | "reachability";
   /** The generation of the stop to clear. */
   stop: number;
+  /** The repository's restore generation the stop was listed in. */
+  epoch: number;
 };
 
 /** Output of `repos.maintenance.clear_stop`. */
@@ -13245,7 +13249,7 @@ export interface Operations {
   "repos.archives.get": { input: ReposArchivesGetInput; output: ReposArchivesGetOutput };
   /** Get a repository's maintenance stops. Fyrden: the stops of the repository's storage maintenance. A repack, collection or reachability check that found damaged stored data (a delta base no live pack holds, an entry whose bytes fail their check, a reachable object missing) ends failed, and all three stop for the repository until the stop is cleared (`repos.maintenance.clear_stop`); retiring packs and pruning the reflog go on. `stops` is empty while maintenance runs. Takes the `administration:read` permission; users only. */
   "repos.maintenance.get": { input: ReposMaintenanceGetInput; output: ReposMaintenanceGetOutput };
-  /** Clear a repository's maintenance stop. Fyrden: clears the stop `stop` of `job` (as `repos.maintenance.get` gives them): the job is queued again, first giving up what is left of the run that stopped, then starting a new run with no failed restarts counted; with no stop left, the repack and the reachability check are queued too. Damage that is still there stops the job again when a run reads it. Refused (409 `maintenance_not_stopped`) when the job did not stop on damage, and (409 `stop_changed`) when the stop is another generation (cleared already, and the job stopped again since): read the stops again. A retry with the request's `Idempotency-Key` answers the clear again. Audited. Takes the `administration:write` permission; users only. */
+  /** Clear a repository's maintenance stop. Fyrden: clears the stop `stop` of `job` (as `repos.maintenance.get` gives them): the job is queued again, first giving up what is left of the run that stopped, then starting a new run with no failed restarts counted; with no stop left, the repack and the reachability check are queued too. Damage that is still there stops the job again when a run reads it. Refused (409 `maintenance_not_stopped`) when the job did not stop on damage, and (409 `stop_changed`) when the stop or the restore generation is another (cleared already and stopped again since, or the repository restored since): read the stops again. A retry with the request's `Idempotency-Key` answers the clear again. Audited. Takes the `administration:write` permission; users only. */
   "repos.maintenance.clear_stop": { input: ReposMaintenanceClearStopInput; output: ReposMaintenanceClearStopOutput };
   /** Create or update a file. Writes one file as a new commit on a branch (GitHub's contents API). To update a file, give its current blob `sha`; without `sha` the file must not exist yet. Fails with 409 when the file or the branch changed meanwhile. */
   "repos.contents.put": { input: ReposContentsPutInput; output: ReposContentsPutOutput };

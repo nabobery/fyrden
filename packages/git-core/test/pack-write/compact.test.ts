@@ -241,7 +241,6 @@ describe("compaction of git-made packs", () => {
   });
 
   describe("names the source pack a damaged entry is in", () => {
-    /** Entry offsets of a pack in pack order, then where its entries end. */
     const bounds = (bytes: Uint8Array, idx: PackIdx) => {
       const offsets = Array.from({ length: idx.count }, (_, p) => idx.offsetAt(p)).sort(
         (a, b) => a - b,

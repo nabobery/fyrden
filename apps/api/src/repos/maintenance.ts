@@ -10,7 +10,6 @@ const repo = (ctx: OpContext, entry: RepoEntry, method: string) => {
   return ctx.env.REPO.getByName(entry.id);
 };
 
-/** The `repos.maintenance.get` operation (an admin). */
 export async function getMaintenanceOperation(
   ctx: OpContext,
   input: Input<typeof getMaintenance>,
@@ -22,13 +21,13 @@ export async function getMaintenanceOperation(
     stops: stops.map((s) => ({
       job: s.job,
       stop: s.stop,
+      epoch: s.epoch,
       error: s.error,
       stopped_at: s.stoppedAt,
     })),
   };
 }
 
-/** The `repos.maintenance.clear_stop` operation (an admin). */
 export async function clearMaintenanceStopOperation(
   ctx: OpContext,
   input: Input<typeof clearMaintenanceStop>,
@@ -37,6 +36,7 @@ export async function clearMaintenanceStopOperation(
   const answer = await repo(ctx, entry, "clearMaintenanceStop").clearMaintenanceStop(
     input.job,
     input.stop,
+    input.epoch,
     actorOf(ctx),
   );
   if (answer.ok) return { cleared: true, job: input.job, stop: input.stop };

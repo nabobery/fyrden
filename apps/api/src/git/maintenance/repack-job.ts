@@ -270,13 +270,10 @@ class RepackSlice {
     return { done: false, cursor: null, runAfterMs: 0, progress: true };
   }
 
-  /**
-   * Starts the run again from nothing after a changed plan: its count of
-   * failed restarts kept. Its state is given up first, the cursor saying so
-   * saved before: a cleanup that fails is retried from it, never the run.
-   */
+  /** Starts the run again from nothing after a changed plan: its count of failed restarts kept. */
   async #abandon(job: Job, cursor: Cursor, output: PackId | undefined): Promise<SliceResult> {
-    this.git.jobs.checkpoint(job, withCleanupPending(cursor));
+    if (!this.git.jobs.checkpoint(job, withCleanupPending(cursor)))
+      return { done: false, cursor: null };
     await this.#release(cursor, output);
     return this.#restarted(cursor);
   }
