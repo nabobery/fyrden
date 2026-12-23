@@ -73,7 +73,8 @@ import { NETWORK_RECLAIM_JOB } from "./reclaim.js";
  *    releases the network's claims or deletes unshared bytes after the
  *    retention), the commit graph keeps only commits the new packs hold,
  *    and the job's cursor moves to the next step, so a replay after any
- *    failure from here on never swaps again.
+ *    failure from here on never swaps again. The intent records the swap
+ *    too: started again without its cursor, the detach only notifies.
  * 5. Clean up the run's scratch objects and leases, and tell the networks
  *    (the old one: detached; the new one: its root) and the directory,
  *    retried without a limit at a capped interval; every part of it is safe
@@ -154,6 +155,8 @@ interface DetachIntent {
   readonly resolved: boolean;
   /** Null on an intent begun before it was recorded. */
   readonly runId: string | null;
+  /** When its swap committed; null before it, and on an intent swapped before it was recorded. */
+  readonly swappedAt: number | null;
 }
 
 function savedIntent(git: RepoGitStorage): DetachIntent | undefined {
@@ -165,8 +168,10 @@ function savedIntent(git: RepoGitStorage): DetachIntent | undefined {
       begun_at: number;
       resolved_at: number | null;
       run_id: string | null;
+      swapped_at: number | null;
     }>(
-      `SELECT operation_id, old_network_id, new_network_id, begun_at, resolved_at, run_id
+      `SELECT operation_id, old_network_id, new_network_id, begun_at, resolved_at, run_id,
+         swapped_at
        FROM detach_intent`,
     )
     .toArray()[0];
@@ -179,6 +184,7 @@ function savedIntent(git: RepoGitStorage): DetachIntent | undefined {
         resolvedAt: row.resolved_at,
         resolved: row.resolved_at !== null,
         runId: row.run_id,
+        swappedAt: row.swapped_at,
       }
     : undefined;
 }
@@ -612,6 +618,8 @@ export interface DetachStatus {
   readonly newNetworkId: string | null;
   readonly begunAt: number | null;
   readonly resolvedAt: number | null;
+  /** When the swap committed, as the intent recorded it. */
+  readonly swappedAt: number | null;
   readonly job: {
     readonly state: string;
     readonly attempts: number;
@@ -655,6 +663,7 @@ export function detachStatus(git: RepoGitStorage): DetachStatus | undefined {
     newNetworkId: intent?.newNetworkId ?? cursor?.newNetworkId ?? null,
     begunAt: intent?.begunAt ?? null,
     resolvedAt: intent?.resolvedAt ?? null,
+    swappedAt: intent?.swappedAt ?? null,
     job: job ? { state: job.state, attempts: job.attempts, lastError: job.lastError } : null,
     phase: cursor?.phase ?? null,
     round: cursor?.round ?? null,
@@ -688,8 +697,10 @@ export type ResumeDetachResult =
  * cleared: a round blocked as `missing_object` or `too_large` is begun
  * again, and a `too_busy` one gets its freeze lapses back. A cursor this
  * version cannot read is kept unless `fromStart`: then the detach starts
- * its rounds again from its saved networks (safe before the swap and
- * after it). A missing cursor starts from there too.
+ * again from its intent (its networks and its run), and a missing cursor
+ * does too. Before the swap that begins its rounds again (`fromStart` in
+ * the result); once the intent recorded the swap, it only sends the
+ * notification. A cursor this version reads past the swap is continued.
  */
 export function resumeDetach(
   git: RepoGitStorage,
@@ -700,6 +711,8 @@ export function resumeDetach(
     return { ok: false, code: "not_blocked", error: "the repository has no blocked detach" };
   const stored = git.jobs.get(DETACH_JOB_ID)?.cursor ?? null;
   const saved = readCursor(stored);
+  const intent = savedIntent(git);
+  const swapped = intent !== undefined && intent.swappedAt !== null;
   let cursor: DetachCursor;
   const fromStart = !saved || (options.fromStart === true && saved.phase !== "notify");
   if (!fromStart) cursor = resumed(saved);
@@ -719,8 +732,8 @@ export function resumeDetach(
       };
     cursor = {
       v: 1,
-      runId: savedIntent(git)?.runId ?? saved?.runId ?? storedRunId(stored) ?? newRunId(git),
-      phase: "mark",
+      runId: intent?.runId ?? saved?.runId ?? storedRunId(stored) ?? newRunId(git),
+      phase: swapped ? "notify" : "mark",
       oldNetworkId,
       newNetworkId,
       round: saved?.round ?? 0,
@@ -738,7 +751,7 @@ export function resumeDetach(
     );
   });
   git.context.metrics.count("git.maintenance", { job: "detach", what: "resumed" }, 1);
-  return { ok: true, fromStart };
+  return { ok: true, fromStart: fromStart && !swapped };
 }
 
 function storedRunId(bytes: Uint8Array | null): string | undefined {
@@ -1417,7 +1430,8 @@ class DetachSlice {
   }
 
   /**
-   * The swap transaction, with the job's next cursor (`notify`): `lapsed`,
+   * The swap transaction, with the job's next cursor (`notify`) and the
+   * intent's swap time: `lapsed`,
    * changing nothing, when the lock lapsed or the refs moved since the
    * mark (an await in between); `run_root_unverified` when a CI run names a
    * commit the round's packs hold and its verify did not cover (a run
@@ -1455,6 +1469,11 @@ class DetachSlice {
       storage.sql.exec("DELETE FROM view_merged");
       for (const oid of dropCommits)
         storage.sql.exec("DELETE FROM commits WHERE oid = ?", oid).toArray();
+      storage.sql.exec(
+        "UPDATE detach_intent SET swapped_at = ? WHERE new_network_id = ? AND resolved_at IS NULL",
+        now,
+        cursor.newNetworkId,
+      );
       if (!git.jobs.checkpoint(job, encodeJson(notify)))
         throw new Error("the detach job was taken over during its swap");
       return "ok";

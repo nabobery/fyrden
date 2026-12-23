@@ -632,6 +632,55 @@ describe("detach recovery without its cursor", () => {
       expect(outcome).toBe("erased");
       expect(await scratchKeys(f, prefix)).toEqual([]);
     });
+
+    it(`a cursor ${loss} after the swap: starting again only notifies, never swapping again`, async () => {
+      const { f, networkId } = await forked();
+      let failing = true;
+      let swaps = 0;
+      let notified = 0;
+      const phases: string[] = [];
+      await hooks(f, () => ({
+        onSlice: (cursor) => {
+          phases.push(cursor.phase);
+        },
+        afterSwap: () => {
+          swaps++;
+        },
+        onNotify: (step, when) => {
+          if (failing) throw new Error("directory unavailable");
+          if (step === "directory" && when === "after") notified++;
+        },
+      }));
+      const begun = await startDetach(f, networkId);
+      expect(await driveDetach(f.stub, 40)).toBe("unfinished");
+      expect(swaps).toBe(1);
+      const swappedAt = (await f.stub.detachStatus())?.swappedAt;
+      expect(swappedAt).toEqual(expect.any(Number));
+      const { runId } = (await readDetachCursor(f)) as DetachCursor;
+      const prefix = scratchPrefix(begun.newNetworkId, runId);
+      await inRepo(f.stub, async ({ git }) => {
+        const run = { runId, networkId: git.networkId() };
+        await putScratch(git, run, "left", new Uint8Array([1]), { calls: 0 });
+      });
+      await loseCursor(f, loss);
+      if (loss === "not JSON") expect(await driveDetach(f.stub)).toBe("failed");
+      expect(await f.stub.detachStatus()).toMatchObject({ state: "blocked", swappedAt });
+      expect(await f.stub.resumeDetach({ fromStart: true })).toEqual({
+        ok: true,
+        fromStart: false,
+      });
+      phases.length = 0;
+      // Still failing: tried again, never blocked.
+      expect(await driveDetach(f.stub, 5)).toBe("unfinished");
+      expect(await f.stub.detachStatus()).toMatchObject({ state: "detaching", phase: "notify" });
+      failing = false;
+      expect(await driveDetach(f.stub)).toBe("done");
+      expect(swaps).toBe(1);
+      expect(notified).toBe(1);
+      expect(new Set(phases)).toEqual(new Set(["notify"]));
+      await expectDetached(f, networkId, begun.newNetworkId);
+      expect(await scratchKeys(f, prefix)).toEqual([]);
+    });
   }
 
   it("a cursor whose run id is no run id blocks as unreadable and starts again from the start", async () => {
