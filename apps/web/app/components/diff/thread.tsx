@@ -252,6 +252,7 @@ function useLineCommentSend(path: string) {
   const [sent, setSent] = useDraft(lineCommentSentKey(path));
   const [, setRefusal] = useDraft(lineCommentRefusalKey(path));
   const submitted = fetcher.state !== "idle" ? fetcher.formData?.get("body") : undefined;
+  const settled = useRef<Answer>(undefined);
   useEffect(() => {
     const body = sent || (typeof submitted === "string" ? submitted : "");
     if (fetcher.state === "submitting") {
@@ -259,8 +260,9 @@ function useLineCommentSend(path: string) {
       setRefusal("");
       return;
     }
-    if (body === "") return;
     const answer = fetcher.data;
+    if (body === "" || (answer !== undefined && answer === settled.current)) return;
+    settled.current = answer;
     if (answer?.ok) {
       if (draft === body) setDraft("");
       setRefusal("");
@@ -291,6 +293,8 @@ function UnplacedLineDraft({
   const [, setDraft] = useDraft(lineCommentKey(path));
   const [stored, setRefusal] = useDraft(lineCommentRefusalKey(path));
   const id = useId();
+  const [hydrated, setHydrated] = useState(false);
+  useEffect(() => setHydrated(true), []);
   const refusal = stored || refused;
   return (
     <Message tone={refusal ? "error" : "warning"} announce={refusal !== undefined}>
@@ -302,19 +306,21 @@ function UnplacedLineDraft({
       </p>
       <label htmlFor={`${id}-text`}>{`Your unsent comment on ${path}`}</label>
       <textarea id={`${id}-text`} className="short" readOnly value={text} />
-      <p>
-        <button
-          type="button"
-          ref={discardRef}
-          onClick={() => {
-            onDiscard();
-            setRefusal("");
-            setDraft("");
-          }}
-        >
-          Discard<span className="visually-hidden">{` the comment on ${path}`}</span>
-        </button>
-      </p>
+      {hydrated && (
+        <p>
+          <button
+            type="button"
+            ref={discardRef}
+            onClick={() => {
+              onDiscard();
+              setRefusal("");
+              setDraft("");
+            }}
+          >
+            Discard<span className="visually-hidden">{` the comment on ${path}`}</span>
+          </button>
+        </p>
+      )}
     </Message>
   );
 }
@@ -440,7 +446,10 @@ export function LineCommentForm({
   const body = draft || seed;
   // biome-ignore lint/correctness/useExhaustiveDependencies: a refused comment is kept once, as the form mounts.
   useEffect(() => {
-    if (seed !== "" && draft === "") setBody(seed);
+    if (seed !== "" && draft === "") {
+      setBody(seed);
+      if (refused) setRefusal(refused.error);
+    }
     setSeed("");
   }, []);
   const [shown, setShown] = useState({

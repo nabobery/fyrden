@@ -77,7 +77,7 @@ describe("line comments kept for files the page no longer shows", () => {
     expect(html).toMatch(/<textarea[^>]*readOnly=""[^>]*>About a removed line\.<\/textarea>/);
     expect(html).not.toContain("About a shown line.");
     expect(html).not.toContain("A reply.");
-    expect(html).toContain("Discard");
+    expect(html).not.toContain("Discard");
     expect(drawn(["here.ts", "gone.ts"])).not.toContain("is kept here");
   });
 
