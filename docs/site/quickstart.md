@@ -104,7 +104,7 @@ You can run `fyrden-api` on your machine with `wrangler dev --local`, which emul
 From a checkout, after `pnpm install`, write the five secrets the API needs to an env file, apply the D1 migrations and start the Worker:
 
 ```sh
-STATE="$PWD/.fyrden-local"
+STATE="$HOME/.fyrden-local"   # outside the checkout: dev.env holds secrets
 mkdir -p "$STATE"
 {
   echo "BOOTSTRAP_SECRET=$(openssl rand -hex 32)"

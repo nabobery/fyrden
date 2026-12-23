@@ -62,14 +62,14 @@ Follow-ups (**Open** unless noted):
 - Policy for recomputing mergeability when many PRs target a hot branch (batching, priority, limits).
 - Rename detection in tree merges: deferred after v1.
 - Long merges run in `RepoDO` alarm slices (resolved); Workflows are not used for them.
-- Auto-merge and merge queue are not part of this decision (merge queue is "later" in the feature inventory; ADR-0028).
+- Auto-merge and merge queue are not part of this decision (merge queue was planned for later; ADR-0028).
 - GitHub's conflict-editor limits as listed here were not re-checked against GitHub's current docs (unverified).
 
 ## Alternatives considered
 
 - **Merge commit only in v1.** Rejected: squash and rebase are standard expectations and the strategies share most code.
 - **Uncapped rebase.** Rejected: unbounded work and saga length; 250 commits is a configurable default.
-- **Compute mergeability on demand.** Rejected: slow page loads and repeated work; the feature inventory already describes a cached background check.
+- **Compute mergeability on demand.** Rejected: slow page loads and repeated work; the minimum feature set already describes a cached background check.
 - **No web conflict editor (Forgejo-style, resolve locally).** Rejected: agents and quick human fixes benefit from server-side resolution.
 - **Run merges in Containers.** Not needed: the measured DO budget and alarm slicing cover the expected sizes.
 

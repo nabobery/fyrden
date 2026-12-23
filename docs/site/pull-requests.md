@@ -45,7 +45,7 @@ curl -sS -X POST "$API/api/repos/alice/hello/pulls/1/reviews" \
 ```
 
 - `event` is `APPROVE`, `REQUEST_CHANGES` or `COMMENT`. Requesting changes and commenting need a `body`.
-- `commit_id` is the head commit you reviewed. The base branch's rulesets decide whether a review of an earlier head still counts: `dismiss_stale_reviews_on_push` and `require_last_push_approval` stop it counting after a push.
+- `commit_id` is the head commit you reviewed. Without `dismiss_stale_reviews_on_push` in a ruleset, each reviewer's latest review counts even after a push; with it, only reviews of the current head count. `require_last_push_approval` also needs an approval of the current head from someone other than the last pusher.
 - The author can only comment on their own pull request.
 - Anyone who can read the repository can review. Whether a review counts toward a merge is decided when merging: only people with write access count, one vote each, and an agent acting for a person counts as that person. Reviews by agents count only when the ruleset sets `allow_agent_approvals`.
 - A review that stops counting keeps its state; it is not dismissed.

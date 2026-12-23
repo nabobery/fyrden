@@ -4,7 +4,7 @@
 
 ## Context
 
-Branch protection is the forge's main safety control, and in an agents-first forge it is how owners keep agents from pushing straight to `main`. GitHub has two generations: classic protected branches and the newer **rulesets** (named, layered rules targeting ref patterns, with bypass lists). The feature inventory lists "CODEOWNERS, rulesets and protected branches with patterns" in its v1 tier.
+Branch protection is the forge's main safety control, and in an agents-first forge it is how owners keep agents from pushing straight to `main`. GitHub has two generations: classic protected branches and the newer **rulesets** (named, layered rules targeting ref patterns, with bypass lists). CODEOWNERS, rulesets and protected branches with patterns were planned for v1.
 
 Where enforcement can happen:
 
