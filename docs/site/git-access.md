@@ -17,7 +17,7 @@ The `.git` suffix is optional. `<host>` can be the `fyrden-api` origin or the `f
 Git uses HTTP Basic authentication. Fyrden ignores the username and reads the password as a token. Two kinds of token work:
 
 - A personal access token (`fyrden_pat_...`).
-- A git token (`fyrden_git_...`), minted for git and valid for at most an hour.
+- A git token (`fyrden_git_...`), a token typed for git. The usual way to get one is `POST /api/user/git-tokens`, below, which mints one for at most an hour. `POST /api/user/tokens` and the admin token operation can also make `type: "git"` tokens with a lifetime in days.
 
 A request without credentials gets `401` with a Basic challenge, so git asks for a username and password. A repository that does not exist and one you cannot read both answer `404`.
 
@@ -68,10 +68,13 @@ The full list is in [Limits](../operations/limits.md#not-supported).
 A push is one HTTP request, and Cloudflare caps request bodies by plan: 100 MB on Free and Pro and on `workers.dev` ([request body limit](../operations/limits.md#request-body-limit)). A larger `git push` fails with HTTP 413 before Fyrden sees it, and nothing changes. For a push larger than that, use `fyrden push`, which runs in any git checkout:
 
 ```sh
-node packages/cli/src/index.ts push --chunked origin main
+cd hello                       # the repository you are pushing
+fyrden push --chunked origin main
 ```
 
-`fyrden push <remote> <refspec...>` builds the pack `git push` would send and checks its size first. When the pack fits, it runs `git push`. Without `--chunked`, a pack over the limit stops with a message that names `--chunked`. With `--chunked`, the pack is uploaded in parts through an upload session, and completing the session updates the refs like a push. It reads the token from `FYRDEN_TOKEN`, the remote URL's password, or a git credential helper.
+`fyrden` is the CLI from a Fyrden checkout; see [CLI and SDK](cli-and-sdk.md) for the alias.
+
+`fyrden push <remote> <refspec...>` builds the pack `git push` would send and checks its size first. When the pack fits, it runs `git push`. Without `--chunked`, a pack over the limit stops with a message that names `--chunked`. With `--chunked`, the pack is uploaded in parts through an upload session, even when it would fit in one request, and completing the session updates the refs like a push. It reads the token from `FYRDEN_TOKEN`, the remote URL's password, or a git credential helper.
 
 Part sizes, session lifetime and the largest pack are listed under [Chunked upload sessions](../operations/limits.md#chunked-upload-sessions).
 
@@ -93,4 +96,4 @@ A commit shows as verified when its signature is valid and either:
 
 Agents add their own signing keys with their own tokens, and their commits use `<agent id>@users.noreply.<host>`. GPG signatures and other SSH key types are not supported. These signing keys are for verifying commits only. They do not give git access.
 
-Fyrden signs the commits it makes itself, such as merges and file writes through the API, with its platform key (an Ed25519 SSH signature). Without a `SIGNING_KEY` secret those commits are unsigned. `GET /api/meta/signing-keys` lists the platform keys, so you can check those commits with `git verify-commit` and `gpg.format = ssh`. A ruleset with the `required_signatures` rule refuses unverified commits on a branch.
+When the deployment has a `SIGNING_KEY` secret (`fyrden deploy` creates one), Fyrden signs the commits it makes itself, such as merges and file writes through the API, with its platform key as an Ed25519 SSH signature. Without it those commits are unsigned. `GET /api/meta/signing-keys` lists the platform keys. To check such a commit locally with `git verify-commit`, set `gpg.format = ssh`, add the platform key to an allowed signers file, and point `gpg.ssh.allowedSignersFile` at it. A ruleset with the `required_signatures` rule refuses unverified commits on a branch.

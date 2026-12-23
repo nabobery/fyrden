@@ -5,7 +5,7 @@
   - D3 items 1 to 3: Accepted and implemented (`pulls.status.get` in `#361`; per-caller `tools/list` and `toolset` in `#379`).
   - D3 item 4: Proposed (waits on a measurement).
 
-> **As built (2026-12-24):** This page publishes decisions D1 and D3. Decision D2, about delegated listening, is not published here.
+> **As built (2026-12-24):** This page publishes decisions D1 and D3 only. `pulls.status.get` as shipped lists failing CI jobs by name and conclusion, without a log tail.
 
 ## Context
 

@@ -11,7 +11,7 @@ Facts:
 - GitHub moved merges from libgit2 to merge-ort, cutting the average merge on github/github from 71 ms to 7.74 ms. Merges are CPU-bound tree and text work.
 - The DO budget is 30 s CPU per request (measured), reset per request; alarms can continue work across requests (ADR-0003, ADR-0012).
 - chr33s/git has `diff3`, `mergeText` and `mergeTrees` (recursive/ours/theirs); rename-aware tree merge was not found (unverified).
-- The feature inventory lists merge, squash and rebase as MVP, and "conflict detection (mergeability): background three-way merge check cached per head SHA". A search summary says Forgejo lacks on-website conflict resolution (unverified).
+- Merge, squash and rebase were judged minimum features, together with conflict detection as a background three-way merge check cached per head SHA. A search summary says Forgejo lacks on-website conflict resolution (unverified).
 - The data model makes approvals and checks SHA-bound and checks them inside the merge's ref transaction (ADR-0009).
 - The strategy and conflict-handling choices were reopened once; the answers below are final, including the rebase-merge gates.
 

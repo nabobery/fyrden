@@ -69,7 +69,7 @@ Once release tags exist, you will install release N from `refs/tags/release-N`, 
 | A fork detach that stopped | [A blocked detach](../operations/detach.md) |
 | Registering CI runners | [Self-hosted runners](../ci/runners.md) |
 
-`GET /healthz` on `fyrden-api` reports the D1, Durable Object and R2 checks, plus effects and deletions, with the release and Worker version. It answers `200` when healthy and `503` when degraded.
+`GET /healthz` on `fyrden-api` reports its checks with the release and Worker version. It answers `200` when the D1, Durable Object and R2 checks pass and `503` when one fails. The effects and deletions checks are reported but do not change the status, so read them too. A probe past its rate limit gets `429`. See [Monitoring](../operations/monitoring.md#get-healthz).
 
 ## Removing a deployment
 

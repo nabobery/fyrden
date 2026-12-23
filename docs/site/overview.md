@@ -39,9 +39,9 @@ Each repository is served by its own Durable Object, and git packs are stored in
 
 ## One operation, every interface
 
-Every API capability is one operation in a registry. The REST routes, the OpenAPI document, the MCP tools and the SDK all come from it, so they do not drift apart. See [ADR-0005](decisions/0005-api-contract-operation-registry.md).
+API capabilities are operations in one registry. The REST routes, the OpenAPI document and the SDK come from it, and so do the MCP tools for the operations exposed over MCP, so they do not drift apart. See [ADR-0005](decisions/0005-api-contract-operation-registry.md).
 
-Many operations follow GitHub's REST shapes, and every REST operation also answers under `/api/v3`, the prefix GitHub Enterprise Server uses. Fyrden still has its own API: it aims to be familiar, not a drop-in replacement for GitHub ([ADR-0004](decisions/0004-github-compatibility-level.md)).
+Many operations follow GitHub's REST shapes, and every REST operation in the registry also answers under `/api/v3`, the prefix GitHub Enterprise Server uses. Fyrden still has its own API: it aims to be familiar, not a drop-in replacement for GitHub ([ADR-0004](decisions/0004-github-compatibility-level.md)).
 
 ## Licence
 

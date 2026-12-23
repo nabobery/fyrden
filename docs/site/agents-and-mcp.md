@@ -61,7 +61,7 @@ Every limit is in [Agents and delegation](../operations/limits.md#agents-and-del
 
 ### Repositories agents create
 
-An agent acting for a user under a grant with `repos:create` can create, fork and generate repositories in the user's account or in organizations where the user may create them. Each such repository expires after 7 days unless `expires_at` sets another time, at most a year ahead. An agent may have at most 100 active repositories of its own making by default, on top of the account's quota. An agent's own token creates no repositories.
+An agent acting for a user under a grant with `repos:create` can create repositories, in the user's account or in organizations where the user may create them, and fork repositories it can read into the user's account. Generating from a template also needs `contents:write` in the grant and write access where the repository lands. A token limited to listed repositories creates none. Each such repository expires after 7 days unless `expires_at` sets another time, at most a year ahead. An agent may have at most 100 active repositories of its own making by default, on top of the account's quota. An agent's own token creates no repositories.
 
 ### Rulesets for agents
 
@@ -81,13 +81,13 @@ The definitions are in `packages/domain/src/authz/permissions.ts`. Passkey and e
 
 ## The MCP server
 
-The MCP server is at `$API/mcp`, or `/mcp` on the web origin. It serves stateless Streamable HTTP, protocol revision `2026-07-28`. Every API operation is a tool, except those that return a credential. The one exception is `create_git_token`, which mints a short-lived git token.
+The MCP server is at `$API/mcp`, or `/mcp` on the web origin. It serves stateless Streamable HTTP, protocol revision `2026-07-28`. Most API operations are tools. Operations that return a credential are not, except `create_git_token`, which mints a short-lived git token, and a few administrative operations are REST only. `packages/api-contract/test/mcp-tools.txt` lists every tool.
 
 ### Connecting
 
 There are two ways to authenticate:
 
-- **A token.** Send a personal access token, an agent's token or a delegated token as `Authorization: Bearer <token>`.
+- **A token.** Send a personal access token, an agent's token or a delegated token as `Authorization: Bearer <token>`. A DPoP-bound token goes as `Authorization: DPoP <token>` with a fresh `DPoP` proof instead.
 - **OAuth 2.1.** Fyrden is its own authorization server, for MCP clients acting for a signed-in user. A `401` from `/mcp` names the protected resource metadata in `WWW-Authenticate`. Discovery is at `/.well-known/oauth-protected-resource/mcp` and `/.well-known/oauth-authorization-server`. Clients are public (PKCE `S256`), registered at `POST /oauth/register` or known by a client ID metadata document. `resource` must be `$API/mcp`. Tokens can be DPoP-bound.
 
 A configuration for a client that takes a URL and headers looks like this:
@@ -129,7 +129,7 @@ https://<host>/mcp?toolset=code,pulls
 
 The toolsets are `account`, `activity`, `admin`, `ci`, `code`, `issues`, `orgs`, `pulls`, `releases` and `repos`. An unknown name answers `400 invalid_toolset`. Without the parameter, the list holds every tool the caller may call.
 
-Only a request that is a single `tools/list` is narrowed. A batch that contains one lists every tool.
+Only a request that is a single `tools/list` is narrowed. A JSON-RPC batch, which only the 2025 protocol revisions allow, lists every tool.
 
 ### Tool metadata and errors
 
@@ -145,7 +145,7 @@ A refused tool call returns the same problem document as REST, as JSON text with
 - The caller's activity feed is `fyrden://feed/{principal id}`.
 - The server sends short `instructions` and three prompts: `review_pull_request`, `triage_issue` and `catch_up_on_activity`.
 
-To follow the activity feed, call `sync_feed`, then `get_feed` with each answer's `next_cursor` as `since`, waiting `poll_after_ms` between calls.
+To follow the activity feed, call `sync_feed` and pass its `head_cursor` as `since` to `get_feed`. Then pass each `get_feed` answer's `next_cursor` as the next `since`, waiting `poll_after_ms` between calls. Call `sync_feed` again on `cursor_expired`.
 
 Where an operator has turned live hints on, a caller with its own token can also use `subscriptions/listen` on its feed URI to be told when to read again. Delegated tokens are not offered this and poll instead. See [Live hints](../operations/limits.md#live-hints-off-unless-turned-on).
 

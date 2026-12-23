@@ -1,10 +1,12 @@
 # Pull requests and reviews
 
-Open a pull request, review it, resolve its conflicts and merge it, from the web UI, the REST API, MCP or the CLI.
+Open a pull request, review it, resolve its conflicts and merge it, from the web UI, the REST API or MCP. The CLI covers opening, reviewing and merging.
 
 Pull requests use GitHub's REST shape under `$API/api/repos/{owner}/{repo}/pulls`. All limits are in [Pull requests](../operations/limits.md#pull-requests).
 
 ## Opening a pull request
+
+Push the head branch first, here `greeting`, then open the pull request:
 
 ```sh
 curl -sS -X POST "$API/api/repos/alice/hello/pulls" \
@@ -30,18 +32,23 @@ The author edits, retargets, closes and reopens their own pull request. On someo
 
 ## Reviews
 
+A review names the head commit it reviewed. Read it from the pull request, then review as someone other than the author (here `$REVIEWER_TOKEN`, a collaborator's token):
+
 ```sh
+HEAD_SHA=$(curl -sS "$API/api/repos/alice/hello/pulls/1" \
+  -H "Authorization: Bearer $TOKEN" | jq -r .head.sha)
+
 curl -sS -X POST "$API/api/repos/alice/hello/pulls/1/reviews" \
-  -H "Authorization: Bearer $TOKEN" \
+  -H "Authorization: Bearer $REVIEWER_TOKEN" \
   -H "Content-Type: application/json" \
   -d "{\"event\": \"APPROVE\", \"commit_id\": \"$HEAD_SHA\"}"
 ```
 
 - `event` is `APPROVE`, `REQUEST_CHANGES` or `COMMENT`. Requesting changes and commenting need a `body`.
-- `commit_id` is the head commit you reviewed. A review counts for that commit only.
+- `commit_id` is the head commit you reviewed. The base branch's rulesets decide whether a review of an earlier head still counts: `dismiss_stale_reviews_on_push` and `require_last_push_approval` stop it counting after a push.
 - The author can only comment on their own pull request.
 - Anyone who can read the repository can review. Whether a review counts toward a merge is decided when merging: only people with write access count, one vote each, and an agent acting for a person counts as that person. Reviews by agents count only when the ruleset sets `allow_agent_approvals`.
-- With `dismiss_stale_reviews_on_push` in a ruleset, approvals of an earlier head stop counting after a push. The review itself keeps its state.
+- A review that stops counting keeps its state; it is not dismissed.
 - `PUT /repos/{owner}/{repo}/pulls/{number}/reviews/{review_id}/dismissals` dismisses a review, with a message. It needs write access.
 
 Request reviewers at `/pulls/{number}/requested_reviewers`. `GET /pulls/{number}/code-owners` shows who owns the changed paths under the base branch's `CODEOWNERS`, and a ruleset can require their approval.
@@ -52,7 +59,7 @@ Request reviewers at `/pulls/{number}/requested_reviewers`. `GET /pulls/{number}
 
 Comments form threads. `PUT /pulls/{number}/threads/{thread_id}/resolution` resolves a thread and `DELETE` on the same path reopens it. A ruleset with `required_review_thread_resolution` refuses a merge while any thread is unresolved.
 
-A suggestion is a fenced ```` ```suggestion ```` block in a line comment. `POST /pulls/{number}/suggestions/apply` applies up to 50 of them as one commit on the head branch. Fyrden makes and signs that commit, credits the suggestions' authors with `Co-authored-by`, and resolves their threads.
+A suggestion is a fenced ```` ```suggestion ```` block in a line comment. `POST /pulls/{number}/suggestions/apply` applies up to 50 of them as one commit on the head branch. Fyrden makes and signs that commit, credits the suggestions' authors with `Co-authored-by`, and resolves their threads. Check `threads_resolved` in the answer: when it is `false` the commit still stands, but the threads were left as they were.
 
 ## Is it ready to merge?
 
@@ -62,9 +69,9 @@ A suggestion is a fenced ```` ```suggestion ```` block in a line comment. `POST 
 
 ## Conflicts
 
-`GET /repos/{owner}/{repo}/pulls/{number}/conflicts` lists the conflicts of merging the base branch into the head. Each file has a kind: `content`, `add_add`, `modify_delete`, `file_directory`, `mode`, `symlink` or `submodule`. Text conflicts (`content`, `add_add`) come with git's conflict markers and can be resolved without a clone.
+`GET /repos/{owner}/{repo}/pulls/{number}/conflicts` lists the conflicts of merging the base branch into the head. Each file has a kind: `content`, `add_add`, `modify_delete`, `file_directory`, `mode`, `symlink`, `submodule`, `binary` or `too_large`. Files marked `editable` (text conflicts) come with git's conflict markers and can be resolved without a clone. A pull request with any other conflict has to be merged locally and pushed.
 
-`POST /pulls/{number}/conflicts` takes the `conflict_snapshot` from that answer and the resolved content of every editable file. Fyrden commits one merge of the base into the head branch, signed with its platform key. If either branch moved since the snapshot, it refuses with `409` so you can read the conflicts again.
+`POST /pulls/{number}/conflicts` takes the `conflict_snapshot` from that answer and `files`, a list of `{"path", "content"}` with the resolved content of every conflicted file. Fyrden commits one merge of the base into the head branch, signed with its platform key. If either branch moved since the snapshot, it refuses with `409` so you can read the conflicts again.
 
 The web UI has a conflict editor that does the same ([ADR-0013](decisions/0013-merge-strategies-mergeability-and-conflict-editor.md)).
 
@@ -82,18 +89,18 @@ curl -sS -X PUT "$API/api/repos/alice/hello/pulls/1/merge" \
 - `merge_method` is `merge` (default), `squash` or `rebase`.
 - `sha` makes the merge fail if the head is not that commit.
 - Merging needs write access. Drafts, pull requests with conflicts, and pull requests the base branch's rulesets refuse answer `405` with the reason.
-- Fyrden makes the merge commit itself and signs it with its platform key. A rebase merge replays up to 250 commits and refuses a pull request that contains a merge commit.
+- Fyrden makes the merge commit itself and signs it with its platform key when the deployment has one. A rebase merge replays up to 250 commits and refuses a pull request that contains a merge commit.
 
 Required checks are judged on the pull request's head. Fyrden does not build a test merge commit.
 
 ## From the CLI
 
-The `fyrden pr` commands cover the same steps:
+The `fyrden pr` commands cover opening, reviewing and merging. `pr conflicts` lists conflicts but does not resolve them. The reviewer runs `pr review` with their own login or `FYRDEN_TOKEN`:
 
 ```sh
 fyrden pr create --title "Add greeting" --head greeting
 fyrden pr status 1
-fyrden pr review 1 --approve
+FYRDEN_TOKEN="$REVIEWER_TOKEN" fyrden pr review 1 --approve
 fyrden pr merge 1 --method squash
 ```
 

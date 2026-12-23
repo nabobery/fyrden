@@ -51,7 +51,7 @@ In an organization, owners administer every repository, and members get the orga
 
 An instance administrator creates an organization with `POST /admin/organizations`, naming its first owner. Owners then manage it:
 
-- Members: `PUT /orgs/{org}/memberships/{username}` with role `member` or `owner`; `DELETE` removes them.
+- Members: `PUT /orgs/{org}/memberships/{username}` with role `member` or `admin` (GitHub's name for an owner); `DELETE` removes them.
 - Teams: `POST /orgs/{org}/teams`, membership at `/orgs/{org}/teams/{team_slug}/memberships/{username}`, and repository access at `/orgs/{org}/teams/{team_slug}/repos/{owner}/{repo}`.
 
 An organization can require DPoP-bound tokens for its agents with `PATCH /orgs/{org}` and `require_dpop`. See [Agents and MCP](agents-and-mcp.md).
@@ -90,7 +90,7 @@ A refused push shows `ng <ref> <reason> (ruleset "<name>")` in git's output. Rul
 
 ## Writing files without git
 
-The API can make a commit without a clone. Fyrden builds the commit, signs it with its platform key, and commits it through the same checks as a push, rulesets included.
+The API can make a commit without a clone. Fyrden builds the commit, signs it with its platform key when the deployment has one, and commits it through the same checks as a push, rulesets included.
 
 | What | Operation |
 |---|---|

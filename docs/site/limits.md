@@ -7,7 +7,8 @@ The full reference is [Limits](../operations/limits.md) in the operations docs. 
 - **Platform limit:** set by Cloudflare and linked to Cloudflare's documentation. It can change without a Fyrden release.
 - **Measured:** observed by the project on a real deployment, with the date and plan.
 - **Default:** a Fyrden setting chosen as a starting point. Many can be changed per deployment with a Worker variable.
-- **Proposed:** a Fyrden value set from the design or measured locally, not yet measured on a deployment. It can change in any release.
+
+A Fyrden value marked **Proposed** was set from the design or measured locally, and has not been measured on a deployment yet. It can change in any release.
 
 This page summarises a few of them with those labels. When the two pages disagree, the operations page is right.
 
@@ -26,7 +27,7 @@ This page summarises a few of them with those labels. When the two pages disagre
 | Commits in a rebase merge | 250 | Default | [Pull requests](../operations/limits.md#pull-requests) |
 | Rulesets per repository | 50 | Default | [Rulesets](../operations/limits.md#rulesets) |
 | Personal access token lifetime | 1 to 365 days, default 30 | Default | [Security](security.md#credentials) |
-| Git token lifetime | Up to 1 hour | Default | [Git access](git-access.md#git-tokens) |
+| Git token lifetime from `POST /user/git-tokens` | Up to 1 hour | Default | [Git access](git-access.md#git-tokens) |
 | Idempotency keys | Kept 24 hours | Default | [Idempotent requests](../operations/limits.md#idempotent-requests) |
 
 ## Free and Paid

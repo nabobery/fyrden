@@ -16,7 +16,7 @@ The examples below assume that alias.
 ## Signing in
 
 ```sh
-printf '%s' "$TOKEN" | fyrden auth login --url https://<host> --token-stdin
+printf '%s' "$TOKEN" | fyrden auth login --url "$API" --token-stdin
 fyrden auth status
 ```
 
@@ -63,7 +63,7 @@ fyrden pr merge 1 --method squash
 fyrden issue create --title "Broken link" --label docs
 fyrden issue close 3 --reason completed
 fyrden ci list --branch main
-fyrden ci logs <run-id> <job-id> --tail 200
+fyrden ci logs "$RUN_ID" "$JOB_ID" --tail 200   # ids from ci list and ci view
 ```
 
 Bodies come from `--body TEXT` or `--body-file PATH`, where `-` reads standard input. Writes that can conflict take `--expected-version`, and `pr merge` takes `--expected-head-sha`.
@@ -98,7 +98,7 @@ See [Self-hosting and upgrades](self-hosting.md) and [Git access](git-access.md#
 
 ## GitHub CLI
 
-Every REST operation also answers under `/api/v3`, the path stock `gh` uses for a GitHub Enterprise host, and `Authorization: token <token>` is accepted. Point `gh` at a deployment with `GH_HOST` and `GH_ENTERPRISE_TOKEN`; `gh` reaches a host over HTTPS only. `gh api`, `gh secret` and `gh variable` use REST. Commands that read through GraphQL, such as `gh pr`, `gh issue` and `gh auth login`, do not work, because Fyrden has no GraphQL API. Details are in [GitHub CLI](../operations/limits.md#github-cli).
+Every REST operation in the registry also answers under `/api/v3`, the path stock `gh` uses for a GitHub Enterprise host, and `Authorization: token <token>` is accepted. Point `gh` at a deployment with `GH_HOST` and `GH_ENTERPRISE_TOKEN`; `gh` reaches a host over HTTPS only. `gh api`, `gh secret` and `gh variable` use REST. Commands that read through GraphQL, such as `gh pr`, `gh issue` and `gh auth login`, do not work, because Fyrden has no GraphQL API. Details are in [GitHub CLI](../operations/limits.md#github-cli).
 
 ## TypeScript SDK
 
