@@ -42,7 +42,6 @@ export function routablePath(path: string): string {
   return path;
 }
 
-/** A comparison's page, routable whatever its refs are named (see `routablePath`). */
 export function comparePage(owner: string, repo: string, base: string | null, head: string) {
   const spec = base === null ? encodeURIComponent(head) : basehead(base, head);
   return routablePath(`${repoPage(owner, repo)}/compare/${spec}`);

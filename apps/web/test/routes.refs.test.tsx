@@ -165,6 +165,16 @@ describe("the tags page", () => {
     expect(html).toContain('aria-current="page" href="/ada/demo/tags"');
   });
 
+  it("says a page is empty, keeping the pager, when a next page has tags", () => {
+    const html = renderPage(
+      Tags,
+      "/ada/demo/tags",
+      page([], { next: "/ada/demo/tags?cursor=n", first: null }),
+    );
+    expect(html).toContain("No tags on this page.");
+    expect(hrefs(html)).toContain("/ada/demo/tags?cursor=n");
+  });
+
   it("links a branch or tag named _ or ending .data so it is never read as a data request", () => {
     const html = renderPage(
       Branches,

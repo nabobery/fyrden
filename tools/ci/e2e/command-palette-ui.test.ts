@@ -1,8 +1,16 @@
 // Needs `pnpm --filter @fyrden/web build` first (turbo does it).
 
-import type { Page } from "@playwright/test";
+import type { Page, Route } from "@playwright/test";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { accessible, see, startWebStack, visit, type WebStack } from "./web-stack.js";
+import {
+  accessible,
+  route,
+  see,
+  startWebStack,
+  unroute,
+  visit,
+  type WebStack,
+} from "./web-stack.js";
 
 let stack: WebStack;
 let page: Page;
@@ -16,6 +24,7 @@ const active = () => dialog().locator('[role="option"][aria-selected="true"]');
 const finder = () => page.getByRole("dialog", { name: "Go to file" });
 
 async function openByKey(): Promise<void> {
+  await see(opener()).toBeVisible();
   await page.keyboard.press("ControlOrMeta+k");
   await see(dialog()).toBeVisible();
   await see(box()).toBeFocused();
@@ -25,6 +34,7 @@ beforeAll(async () => {
   stack = await startWebStack("ada");
   page = stack.page;
   await stack.rest("POST", "/user/repos", { name: "palette" });
+  await stack.rest("POST", "/user/repos", { name: "_" });
   await stack.rest("PUT", "/repos/ada/palette/contents/README.md", {
     message: "add README.md",
     content: btoa("# Palette\n"),
@@ -131,14 +141,64 @@ describe("the command palette", () => {
 
   it("closes when the page changes under it, and lists the new page's choices next time", async () => {
     await visit(page, `${stack.origin}${REPO}`);
-    await visit(page, `${stack.origin}${REPO}/issues`);
+    await page.evaluate(() => {
+      (globalThis as unknown as { sameDocument: boolean }).sameDocument = true;
+    });
+    await page
+      .getByRole("navigation", { name: "Repository" })
+      .getByRole("link", { name: "Issues" })
+      .click();
+    await see(page).toHaveURL(`${stack.origin}${REPO}/issues`);
     await openByKey();
     await see(options().filter({ hasText: "Go to file" })).toHaveCount(0);
     await page.goBack();
     await see(dialog()).toHaveCount(0);
     await see(page).toHaveURL(`${stack.origin}${REPO}`);
+    expect(
+      await page.evaluate(
+        () => (globalThis as unknown as { sameDocument?: boolean }).sameDocument === true,
+      ),
+    ).toBe(true);
     await openByKey();
     await see(options().filter({ hasText: "Go to file" })).toHaveCount(1);
+  });
+
+  it("keeps focus on its opener when scripts take the page over", async () => {
+    let release = () => {};
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await route(page, "**/assets/*.js", async (held: Route) => {
+      await released;
+      await held.continue();
+    });
+    try {
+      await page.goto(`${stack.origin}/`, { waitUntil: "commit" });
+      await page.getByRole("link", { name: "Go to a page" }).focus();
+      await see(page.locator("html[data-hydrated]")).toHaveCount(0);
+      release();
+      await page.locator("html[data-hydrated]").waitFor({ state: "attached" });
+      await see(opener()).toBeFocused();
+    } finally {
+      release();
+      await unroute(page, "**/assets/*.js");
+    }
+  });
+
+  it("opens a repository named _ from its ref lists' Code tab and its own Code entry", async () => {
+    await visit(page, `${stack.origin}/ada/_/branches`);
+    await page
+      .getByRole("navigation", { name: "Repository" })
+      .getByRole("link", { name: "Code" })
+      .click();
+    await see(page).toHaveURL(`${stack.origin}/ada/%5F`);
+    await see(page.locator(".repo-head h1")).toHaveText(/ada\s*\/\s*_/);
+    await see(page.getByText("Error 500")).toHaveCount(0);
+    await visit(page, `${stack.origin}/ada/_/tags`);
+    await openByKey();
+    await page.keyboard.press("Enter");
+    await see(page).toHaveURL(`${stack.origin}/ada/%5F`);
+    await see(page.locator(".repo-head h1")).toHaveText(/ada\s*\/\s*_/);
   });
 
   it("offers the repository's pages on a repository, and its search", async () => {

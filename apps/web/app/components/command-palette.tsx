@@ -47,8 +47,6 @@ export function CommandPalette() {
     dialog.current?.close();
   }
 
-  useEffect(() => setApple(onApple()), []);
-
   useEffect(() => {
     if (shownAt.current === at) return;
     shownAt.current = at;
@@ -62,17 +60,28 @@ export function CommandPalette() {
 
   const toggle = useRef(open);
   toggle.current = () => (dialog.current?.open ? close() : open());
+  const fallback = useRef<HTMLAnchorElement>(null);
+  const opener = useRef<HTMLButtonElement>(null);
+  const refocus = useRef(false);
   useEffect(() => {
-    if (apple === null) return;
+    const onThis = onApple();
     const onKey = (event: globalThis.KeyboardEvent) => {
-      if (event.defaultPrevented || event.isComposing || !isPaletteKey(event, apple)) return;
+      if (event.defaultPrevented || event.isComposing || !isPaletteKey(event, onThis)) return;
       const other = document.querySelector("dialog[open]");
       if (other && other !== dialog.current) return;
       event.preventDefault();
       toggle.current();
     };
     document.addEventListener("keydown", onKey);
+    refocus.current = fallback.current !== null && document.activeElement === fallback.current;
+    setApple(onThis);
     return () => document.removeEventListener("keydown", onKey);
+  }, []);
+
+  useEffect(() => {
+    if (apple === null || !refocus.current) return;
+    refocus.current = false;
+    opener.current?.focus();
   }, [apple]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: the option to show is `active`'s
@@ -105,12 +114,13 @@ export function CommandPalette() {
   return (
     <>
       {apple === null ? (
-        <a className="site-palette" href="/search">
+        <a ref={fallback} className="site-palette" href="/search">
           <CommandIcon />
           <span className="visually-hidden">Go to a page</span>
         </a>
       ) : (
         <button
+          ref={opener}
           type="button"
           className="site-palette"
           onClick={open}

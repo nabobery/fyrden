@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Form, Link, useNavigation } from "react-router";
 import { countOf } from "../lib/counts.js";
+import { repoHomePage } from "../lib/ref-pages.js";
 import type { Repo } from "../lib/types.js";
 import { useMenuDetails } from "../lib/use-menu-details.js";
 import { CONNECT_AGENT_PATH, ConnectAgentSheet } from "./connect-agent-sheet.js";
@@ -45,6 +46,7 @@ export function RepoHeader({
   actions?: ReactNode;
 }) {
   const base = `/${repo.owner}/${repo.name}`;
+  const home = repoHomePage(repo.owner, repo.name);
   return (
     <div className="repo-head">
       <div className="repo-title">
@@ -53,7 +55,7 @@ export function RepoHeader({
             {repo.owner}
           </Link>
           <span className="repo-slash"> / </span>
-          <Link className="repo-name" to={base}>
+          <Link className="repo-name" to={home}>
             {repo.name}
           </Link>
         </h1>
@@ -64,7 +66,7 @@ export function RepoHeader({
         {TABS.map(([tab, path, label]) => (
           <Link
             key={tab}
-            to={`${base}${path}`}
+            to={path === "" ? home : `${base}${path}`}
             aria-current={active === tab ? "page" : undefined}
             className={tab === "settings" ? "tab-end" : undefined}
           >

@@ -42,7 +42,6 @@ export function useSingleKeyShortcuts(): readonly [boolean, (on: boolean) => voi
   return [useSyncExternalStore(subscribe, snapshot, () => true), store];
 }
 
-/** Whether a key pressed in `target` is typing. */
 export function isEditable(target: EventTarget | null | undefined): boolean {
   return (
     typeof Element !== "undefined" &&
