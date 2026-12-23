@@ -35,7 +35,6 @@ export async function driveDetach(stub: Stub, max = 500): Promise<string> {
   return "unfinished";
 }
 
-/** The detach job's cursor as stored, decoded. */
 export const readDetachCursor = (repo: TestRepo) =>
   inRepo(repo.stub, ({ git }) => {
     const bytes = git.jobs.get("detach")?.cursor;

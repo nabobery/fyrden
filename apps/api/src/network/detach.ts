@@ -676,10 +676,12 @@ export type ResumeDetachResult =
     };
 
 /**
- * Continues a blocked detach from its saved cursor (see `resumed`). A
- * cursor this version cannot read is kept unless `fromStart`: then the
- * detach starts its rounds again from its saved networks (safe before the
- * swap and after it). A missing cursor starts from there too.
+ * Continues a blocked detach from its saved cursor, what blocked it
+ * cleared: a round blocked as `missing_object` or `too_large` is begun
+ * again, and a `too_busy` one gets its freeze lapses back. A cursor this
+ * version cannot read is kept unless `fromStart`: then the detach starts
+ * its rounds again from its saved networks (safe before the swap and
+ * after it). A missing cursor starts from there too.
  */
 export function resumeDetach(
   git: RepoGitStorage,
@@ -725,18 +727,11 @@ export function resumeDetach(
   return { ok: true, fromStart };
 }
 
-/** The run a cursor this version cannot read names, so its scratch is deleted with the new round's. */
 function storedRunId(bytes: Uint8Array | null): string | undefined {
   const runId = decodeJson<{ runId?: unknown } | null>(bytes)?.runId;
   return typeof runId === "string" && isUlid(runId) ? runId : undefined;
 }
 
-/**
- * A blocked cursor made to go on: what blocked it is cleared; a round that
- * found an object missing (or too much to rewrite) is begun again, as what
- * it read may have changed since (the object pushed again, say); a detach
- * too busy for its freeze gets its lapses back.
- */
 function resumed(cursor: DetachCursor): DetachCursor {
   const next: DetachCursor = { ...cursor, blocked: undefined, notifyFailures: undefined };
   switch (cursor.blocked?.reason) {
@@ -859,14 +854,6 @@ class DetachSlice {
     }
   }
 
-  /**
-   * A slice that threw: after the swap (its transaction saved `notify`),
-   * tried again later without counting; before it, a missing object (in
-   * packs still readable) or too much to rewrite (a closure over the
-   * object limit, or a rewrite over any of the policy's rewrite limits)
-   * blocks at once, and so does any failure of the last attempt. Others are
-   * thrown, to be retried.
-   */
   async failed(job: Job, start: DetachCursor, error: unknown): Promise<SliceResult> {
     if (error instanceof FinalJobError) throw error;
     const saved = readCursor(this.git.jobs.get(DETACH_JOB_ID)?.cursor) ?? start;
