@@ -12,6 +12,7 @@ import {
   type CleanupPending,
   type DamageProbe,
   damageFound,
+  looksLikeDamage,
   stopOnDamage,
   withCleanupPending,
 } from "./damage.js";
@@ -65,7 +66,13 @@ export function reachabilityHandler(
           const live = new Set(git.registry.liveForFetch().map((p) => p.packId));
           return !cursor || cursor.sources.every((id) => live.has(id));
         };
-        if (!sourcesLive()) throw error;
+        if (!sourcesLive()) {
+          if (!looksLikeDamage(error) || !cursor) throw error;
+          if (!git.jobs.checkpoint(job, withCleanupPending(cursor)))
+            return { done: false, cursor: null };
+          await deleteRunScratch(git, cursor.runId, cursor.networkId);
+          return startOver(git, restartsOf(cursor));
+        }
         const probe: DamageProbe = new Set();
         if (!(await damageFound(git, error, probe))) throw error;
         const stop = await stopOnDamage(

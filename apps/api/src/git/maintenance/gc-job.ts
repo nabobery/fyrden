@@ -377,7 +377,9 @@ class GcSlice {
       await this.hooks.afterSnapshot?.();
       return await this.#mark(cursor, refRoots);
     } catch (error) {
-      // No cursor names this run yet: nothing else would find its scratch objects.
+      // A run named by no saved cursor: only this slice would find its scratch objects.
+      const named = this.#run?.cursor;
+      if (named && !git.jobs.checkpoint(job, withCleanupPending(named))) throw error;
       await deleteRunScratch(git, runId, networkId).catch(() => {});
       throw error;
     }

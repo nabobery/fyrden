@@ -108,7 +108,8 @@ export function clearMaintenanceStop(
   if (!cleared) return "stop_changed";
   if (!maintenanceStopped(git)) {
     for (const other of [REACHABILITY_JOB_ID, REPACK_JOB_ID] as const)
-      if (other !== job) git.jobs.ensure(other, other);
+      if (other !== job)
+        git.jobs.ensure(other, other, { cursor: cleanupOf(git.jobs.get(other)?.cursor ?? null) });
   }
   return "cleared";
 }

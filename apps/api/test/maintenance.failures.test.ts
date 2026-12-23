@@ -825,6 +825,26 @@ describe("a damage stop and what changes before it is recorded", () => {
     expect(await inRepo(stub, ({ git }) => maintenanceStopped(git))).toBe(false);
   });
 
+  it("reachability: a source replaced while its first slice reads starts the run again uncounted, its scratch deleted", async () => {
+    const { stub } = await splitRepo();
+    await queue(stub, "reachability");
+    await inRepo(stub, ({ git }) => {
+      (git.packStore as { openRange: RepoGitStorage["packStore"]["openRange"] }).openRange = () => {
+        // As a detach does, while the slice reads.
+        git.context.storage.sql
+          .exec("UPDATE packs SET state = 'superseded' WHERE state IN ('live', 'garbage')")
+          .toArray();
+        return Promise.reject(
+          new PackWriteError("corrupt-source", "copied entry does not match its CRC32"),
+        );
+      };
+    });
+    const step = await slice(stub, "reachability");
+    expect(step).toMatchObject({ state: "queued", attempts: 0, lastError: null });
+    expect(step.errors).toEqual([]);
+    expect(await inRepo(stub, ({ git }) => maintenanceStopped(git))).toBe(false);
+  });
+
   it("reachability: the stop is recorded when nothing changed after the last look", async () => {
     const { stub, held } = await secondSuperseded();
     await queue(stub, "reachability");
@@ -1499,7 +1519,12 @@ describe("a collection's snapshot while a detach begins", () => {
       };
     });
     expect(await slice(stub, "gc")).toMatchObject({ state: "queued" });
-    expect(await savedCursor(stub, "gc")).toEqual({ beganAt: expect.any(Number) });
+    // The run is named, marked to be given up: a cleanup that failed is finished by the retry.
+    expect(await savedCursor(stub, "gc")).toMatchObject({
+      v: 1,
+      networkId: begunIn,
+      cleanupPending: true,
+    });
     expect(await networkNow(stub)).toBe(movedTo);
     expect(await scratchUnder(stub, begunIn)).toBe(0);
   });
@@ -1606,6 +1631,24 @@ describe("clearing a maintenance stop through the API", () => {
     const rest = await slices(r.stub, "repack", 40);
     expect(rest.at(-1)?.state).toBe("done");
     expect(await inRepo(r.stub, ({ git }) => maintenanceStopped(git))).toBe(false);
+  });
+
+  it("queues a sibling job that failed from its run marked to be given up", async () => {
+    const r = await stoppedRepo();
+    const { stop, epoch } = (await stops(r)).body.stops[0] as { stop: number; epoch: number };
+    const run = { v: 1, runId: "01J00000000000000000000000", nonff: 0, sources: [], seq: 1 };
+    await inRepo(r.stub, ({ git }) => {
+      git.context.storage.sql
+        .exec(
+          `UPDATE jobs SET state = 'failed', last_error = 'R2 delete failed', cursor = ?
+           WHERE job_id = 'reachability'`,
+          new TextEncoder().encode(JSON.stringify(run)),
+        )
+        .toArray();
+    });
+    expect((await clear(r, { job: "repack", stop, epoch })).status).toBe(200);
+    expect(await inRepo(r.stub, ({ git }) => git.jobs.get("reachability")?.state)).toBe("queued");
+    expect(await savedCursor(r.stub, "reachability")).toEqual({ ...run, cleanupPending: true });
   });
 
   it("clears a stop recorded before runs were marked, giving up its run and its failed restarts", async () => {
