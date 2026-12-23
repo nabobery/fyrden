@@ -75,13 +75,14 @@ export type ActorRef = ActorSummary | string;
 export const UNAVAILABLE_ACTOR = "unavailable account";
 
 /**
- * Who a principal is to the viewer, as text: "you"; else its handle; "unavailable account"
- * when the answer names it inline without one; its id where an answer names it by id alone.
+ * Who a principal is to the viewer, as text: "unavailable account" when the answer names it
+ * inline without a handle (as `Principal` shows it, the viewer included); else "you"; else its
+ * handle; its id where an answer names it by id alone.
  */
 export function who(actor: ActorRef, viewer: string | null): string {
   if (typeof actor === "string") return actor === viewer ? "you" : actor;
-  if (actor.id === viewer) return "you";
-  return actor.login ?? UNAVAILABLE_ACTOR;
+  if (actor.login === null) return UNAVAILABLE_ACTOR;
+  return actor.id === viewer ? "you" : actor.login;
 }
 
 export function actorsById(actors: Iterable<ActorSummary>): ReadonlyMap<string, ActorSummary> {

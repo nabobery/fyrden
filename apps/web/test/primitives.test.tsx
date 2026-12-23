@@ -250,6 +250,9 @@ describe("Principal", () => {
     expect(html).not.toContain("usr_01GONE");
     expect(html).not.toContain("identity-mark");
     expect(textOutsideHiddenWithLabels(html)).toBe("unavailable account");
+    expect(who({ id: "usr_01GONE", login: null, type: "unknown" }, "usr_01GONE")).toBe(
+      "unavailable account",
+    );
   });
 });
 
