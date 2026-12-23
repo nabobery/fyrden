@@ -103,6 +103,13 @@
   .ref-switcher-group a:focus-visible {
     outline-offset: -2px;
   }
+  .ref-switcher-group .ref-switcher-all {
+    min-height: 1.5rem;
+    margin-top: var(--space-1);
+    color: var(--accent);
+    font-size: 0.8125rem;
+    text-decoration: underline;
+  }
   .ref-switcher-group p {
     margin: 0;
     font-size: 0.8125rem;

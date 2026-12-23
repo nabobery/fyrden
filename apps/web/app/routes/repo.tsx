@@ -185,6 +185,8 @@ export default function RepoHome({ loaderData }: Route.ComponentProps) {
         <div className="repo-home-main">
           <div className="repo-toolbar">
             <RefSwitcher
+              owner={repo.owner}
+              repo={repo.name}
               current={repo.default_branch}
               choices={refs}
               defaultBranch={repo.default_branch}

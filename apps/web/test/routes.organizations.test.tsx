@@ -80,7 +80,7 @@ describe("the organizations page", () => {
     const html = shown([acme]);
     const expected = ORG_SETTINGS.map((p) => p.path({ kind: "organization", org: "acme" }));
     expect(expected.length).toBeGreaterThan(0);
-    expect(hrefs(html)).toEqual(expected);
+    expect(hrefs(html)).toEqual(["/acme", ...expected]);
     for (const path of expected) expect(matchRoutes(routes as never, path), path).not.toBeNull();
     expect(html).toContain("Owner");
   });
@@ -89,7 +89,16 @@ describe("the organizations page", () => {
     const html = shown([beta]);
     expect(html).toContain("beta");
     expect(html).toContain("Member");
-    expect(hrefs(html)).toEqual([]);
+    expect(hrefs(html)).toEqual(["/beta"]);
+  });
+
+  it("links each organization to its own page", () => {
+    const routeOf = (path: string) => matchRoutes(routes as never, path)?.at(-1)?.route;
+    expect(routeOf("/acme")).toMatchObject({ file: "routes/org.tsx" });
+    expect(hrefs(shown([acme, beta])).filter((href) => !href.includes("/settings/"))).toEqual([
+      "/acme",
+      "/beta",
+    ]);
   });
 
   it("names the organization in each link", () => {
@@ -106,6 +115,7 @@ describe("the organizations page", () => {
 
   it("pages many with plain links", () => {
     expect(hrefs(shown([beta], { next: `${PAGE}?page=3`, first: PAGE }))).toEqual([
+      "/beta",
       PAGE,
       `${PAGE}?page=3`,
     ]);

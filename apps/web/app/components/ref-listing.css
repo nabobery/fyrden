@@ -1,0 +1,49 @@
+@layer components {
+  .ref-listing {
+    margin: var(--space-2) 0 var(--space-4);
+  }
+  .ref-listing .ruled-row {
+    flex-wrap: wrap;
+    align-items: flex-start;
+  }
+  .ref-listing .ruled-row-main {
+    flex-basis: 16rem;
+  }
+  .ref-listing-name {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+  }
+  .ref-listing-name a,
+  .ref-listing-compare,
+  .ref-listing-sha {
+    display: inline-flex;
+    align-items: center;
+    min-height: 1.5rem;
+    overflow-wrap: anywhere;
+  }
+  .ref-listing-name code {
+    font-family: var(--font-mono);
+    overflow-wrap: anywhere;
+  }
+  .ref-listing-sha code {
+    font-family: var(--font-mono);
+    font-size: 0.8125rem;
+  }
+  .ref-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    padding: 0 var(--space-2);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-sm);
+    color: var(--muted);
+    font-size: 0.75rem;
+    line-height: 1.5;
+  }
+  .ref-badge svg {
+    width: 0.75rem;
+    height: 0.75rem;
+  }
+}

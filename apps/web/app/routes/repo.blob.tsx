@@ -168,6 +168,8 @@ export default function Blob({ loaderData }: Route.ComponentProps) {
         <div className="code-toolbar">
           <div className="code-toolbar-place">
             <RefSwitcher
+              owner={owner}
+              repo={repo}
               current={ref}
               choices={refs}
               defaultBranch={heading.defaultBranch}
@@ -223,6 +225,8 @@ export default function Blob({ loaderData }: Route.ComponentProps) {
       <div className="code-toolbar">
         <div className="code-toolbar-place">
           <RefSwitcher
+            owner={owner}
+            repo={repo}
             current={ref}
             choices={refs}
             defaultBranch={heading.defaultBranch}
