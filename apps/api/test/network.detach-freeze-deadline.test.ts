@@ -3,6 +3,7 @@
 // slice up to it, then released so pushes land, the round going on after a
 // back-off; a detach whose freezes keep lapsing blocks as too busy.
 
+import { LOCK_REF_COMMIT } from "@fyrden/adapters-cloudflare/git";
 import { MissingObjectError, oidFromHex } from "@fyrden/git-core";
 import { beforeAll, describe, expect, inject, it } from "vitest";
 import type { RepoDO } from "../src/do/RepoDO.js";
@@ -131,6 +132,53 @@ describe("detach freeze deadline", () => {
     const live = await liveObjects(f);
     expect(live.networks).toEqual([begun.newNetworkId]);
     await inRepo(f.stub, (repo: RepoDO) => moveRef(repo, "refs/heads/after-detach", null, main));
+  });
+
+  it("counts the freeze's deadline from when the swap took the commit lock, however long its cleanup takes", async () => {
+    const { f, networkId } = await forked();
+    const CLEANUP_MS = 20_000;
+    const seen: { freezeUntil?: number; acquiredAt?: number } = {};
+    await inRepo(f.stub, (repo: RepoDO) => {
+      const { git } = repo;
+      let slowCleanup = false;
+      const bucket = git.bucket;
+      (git as { bucket: R2Bucket }).bucket = new Proxy(bucket, {
+        get: (target, key) => {
+          if (key === "list" && slowCleanup) {
+            slowCleanup = false;
+            setOffset(git, git.context.now() - Date.now() + CLEANUP_MS);
+          }
+          const value = Reflect.get(target, key);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
+      repo.detachHooks = {
+        onSlice: (cursor: DetachCursor) => {
+          if (cursor.freeze) {
+            if (seen.freezeUntil === undefined) {
+              seen.freezeUntil = cursor.freezeUntil;
+              seen.acquiredAt = git.context.storage.sql
+                .exec<{ acquired_at: number }>(
+                  "SELECT acquired_at FROM locks WHERE name = ?",
+                  LOCK_REF_COMMIT,
+                )
+                .one().acquired_at;
+            }
+            return;
+          }
+          if (cursor.phase !== "swap" || seen.freezeUntil !== undefined) return;
+          if (!push(repo, "refs/heads/busy")) throw new Error("an unfrozen push was refused");
+          slowCleanup = cursor.round >= 3;
+        },
+      };
+    });
+    const begun = await inNetwork(networkId, (n) => n.detach({ networkId, repoId: f.id }));
+    if (!begun.ok) throw new Error(begun.error);
+    expect(await driveDetach(f.stub)).toBe("done");
+    expect(seen.acquiredAt).toBeDefined();
+    const budget = (seen.freezeUntil ?? 0) - (seen.acquiredAt ?? 0);
+    expect(budget).toBeLessThanOrEqual(DETACH_FREEZE_MS);
+    expect(budget).toBeGreaterThan(DETACH_FREEZE_MS - CLEANUP_MS);
   });
 
   it("releases a held freeze when it blocks, before the freeze's deadline", async () => {

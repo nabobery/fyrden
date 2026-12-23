@@ -1301,9 +1301,9 @@ class DetachSlice {
   async #swap(job: Job, cursor: DetachCursor): Promise<SliceResult> {
     const { git } = this;
     const frozen = cursor.freeze && git.locks.isHeld(cursor.freeze) ? cursor.freeze : undefined;
+    const lockedAt = git.context.now();
     // Never past the deadline of a freeze under way, whatever lock the swap takes.
-    const window =
-      cursor.freezeUntil === undefined ? SWAP_LOCK_MS : cursor.freezeUntil - git.context.now();
+    const window = cursor.freezeUntil === undefined ? SWAP_LOCK_MS : cursor.freezeUntil - lockedAt;
     if (!frozen && window <= 0) return this.#wait(cursor, 0);
     const lock =
       frozen ??
@@ -1317,7 +1317,7 @@ class DetachSlice {
         let freezeUntil: number | undefined;
         if (cursor.round >= FREEZE_AFTER_ROUNDS) {
           const now = git.context.now();
-          freezeUntil = cursor.freezeUntil ?? now + DETACH_FREEZE_MS;
+          freezeUntil = cursor.freezeUntil ?? lockedAt + DETACH_FREEZE_MS;
           freeze = now < freezeUntil ? git.locks.renew(lock, freezeUntil - now) : undefined;
         }
         keepLock = freeze !== undefined;
