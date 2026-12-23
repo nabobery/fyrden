@@ -5,13 +5,21 @@
 // tried again without a limit.
 
 import { env } from "cloudflare:workers";
-import { scratchPrefix } from "@fyrden/adapters-cloudflare/git";
+import {
+  DETACH_FREEZE_HOLDER,
+  LOCK_REF_COMMIT,
+  scratchPrefix,
+} from "@fyrden/adapters-cloudflare/git";
 import type { PackId } from "@fyrden/git-core";
 import { beforeAll, describe, expect, inject, it } from "vitest";
 import type { RepoDO } from "../src/do/RepoDO.js";
 import type { MaintenancePolicy } from "../src/git/maintenance/policy.js";
 import { putScratch } from "../src/git/maintenance/storage.js";
-import type { DetachCursor, DetachNotifyStep } from "../src/network/detach.js";
+import {
+  DETACH_FREEZE_MS,
+  type DetachCursor,
+  type DetachNotifyStep,
+} from "../src/network/detach.js";
 import { isDetaching } from "../src/network/view-cap.js";
 import {
   driveDetach,
@@ -30,6 +38,7 @@ import { inRepo } from "./helpers/repo-git.js";
 
 const fx = inject("gcFixtures");
 const SIDE = "refs/heads/side";
+const main = fx.repo.refs.find((r) => r.name === "refs/heads/main")?.oid as string;
 /** Objects only `side` reaches. */
 const sideOnly = minus(minus([...fx.all], fx.withoutSide), fx.afterForce);
 
@@ -466,6 +475,20 @@ describe("detach recovery cleanup", () => {
       (await git.bucket.list({ prefix })).objects.map((o) => o.key),
     );
 
+  const freezeHeld = (f: TestRepo) =>
+    inRepo(
+      f.stub,
+      ({ git }) =>
+        git.context.storage.sql
+          .exec(
+            "SELECT 1 AS one FROM locks WHERE name = ? AND holder = ? AND expires_at > ?",
+            LOCK_REF_COMMIT,
+            DETACH_FREEZE_HOLDER,
+            git.context.now(),
+          )
+          .toArray().length > 0,
+    );
+
   it("starting again over a cursor of another version deletes the scratch of the run it named", async () => {
     const { f, networkId } = await forked();
     const begun = await startDetach(f, networkId);
@@ -483,6 +506,64 @@ describe("detach recovery cleanup", () => {
     expect(await driveDetach(f.stub)).toBe("done");
     await expectDetached(f, networkId, begun.newNetworkId);
     expect(await scratchKeys(f, prefix)).toEqual([]);
+  });
+
+  it("a cursor of another version blocks with the detach's write freeze released", async () => {
+    const { f, networkId } = await forked();
+    await startDetach(f, networkId);
+    await inRepo(f.stub, ({ git }) => {
+      if (!git.locks.tryAcquire(LOCK_REF_COMMIT, DETACH_FREEZE_HOLDER, 10 * 60_000))
+        throw new Error("the freeze was not taken");
+    });
+    await setCursor(f, encoded({ v: 2, phase: "swap" }));
+    expect(await driveDetach(f.stub)).toBe("failed");
+    expect(await f.stub.detachStatus()).toMatchObject({
+      state: "blocked",
+      blocked: { reason: "unreadable_cursor" },
+    });
+    expect(await freezeHeld(f)).toBe(false);
+    await inRepo(f.stub, (repo: RepoDO) => moveRef(repo, "refs/heads/after-block", null, main));
+  });
+
+  it("a block whose freeze release fails is not saved, and blocks with the freeze released once it succeeds", async () => {
+    const { f, networkId } = await forked();
+    await startDetach(f, networkId);
+    await setPolicy(f.stub, { maxRewriteObjects: 0 });
+    await inRepo(f.stub, ({ git }) => {
+      const freeze = git.locks.tryAcquire(LOCK_REF_COMMIT, DETACH_FREEZE_HOLDER, DETACH_FREEZE_MS);
+      if (!freeze) throw new Error("the freeze was not taken");
+      const cursor = JSON.parse(
+        new TextDecoder().decode(git.jobs.get("detach")?.cursor ?? new Uint8Array()),
+      ) as DetachCursor;
+      const frozen = { ...cursor, freeze, freezeUntil: git.context.now() + DETACH_FREEZE_MS };
+      git.context.storage.sql.exec(
+        "UPDATE jobs SET cursor = ? WHERE job_id = 'detach'",
+        encoded(frozen).buffer,
+      );
+      git.context.storage.sql.exec(
+        `CREATE TRIGGER fail_lock_release BEFORE DELETE ON locks
+         BEGIN SELECT RAISE(ABORT, 'lock release failed'); END`,
+      );
+    });
+    let failedRelease = false;
+    for (let i = 0; i < 50 && !failedRelease; i++)
+      failedRelease = await inRepo(f.stub, async (repo: RepoDO) => {
+        await repo.alarm();
+        return /lock release failed/.test(repo.git.jobs.get("detach")?.lastError ?? "");
+      });
+    expect(failedRelease).toBe(true);
+    expect((await readDetachCursor(f))?.blocked).toBeUndefined();
+    expect(await freezeHeld(f)).toBe(true);
+
+    await inRepo(f.stub, ({ git }) => {
+      git.context.storage.sql.exec("DROP TRIGGER fail_lock_release");
+    });
+    expect(await driveDetach(f.stub)).toBe("failed");
+    expect(await f.stub.detachStatus()).toMatchObject({
+      state: "blocked",
+      blocked: { reason: "too_large" },
+    });
+    expect(await freezeHeld(f)).toBe(false);
   });
 });
 

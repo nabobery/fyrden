@@ -77,6 +77,23 @@ describe("RepoLocks", () => {
     expect(result).toEqual({ now: false, later: "next" });
   });
 
+  it("releases a lock by its holder, leaving one another holder holds, and wakes a waiter", async () => {
+    const { stub } = await newProbe();
+    const result = await inProbe(stub, async ({ git }) => {
+      const held = git.locks.tryAcquire(LOCK_REF_COMMIT, "detach", 60 * 60_000);
+      git.locks.releaseHolder(LOCK_REF_COMMIT, "push");
+      const keptForOthers = held ? git.locks.isHeld(held) : false;
+      const waiter = git.locks.acquire(LOCK_REF_COMMIT, "push", {
+        ttlMs: 60_000,
+        waitMs: 60 * 60_000,
+      });
+      git.locks.releaseHolder(LOCK_REF_COMMIT, "detach");
+      const next = await waiter;
+      return { keptForOthers, released: held ? !git.locks.isHeld(held) : false, woken: !!next };
+    });
+    expect(result).toEqual({ keptForOthers: true, released: true, woken: true });
+  });
+
   it("withLock releases even when the work throws", async () => {
     const { stub } = await newProbe();
     const result = await inProbe(stub, async ({ git }) => {

@@ -532,6 +532,10 @@ export function detachHandler(git: RepoGitStorage, wiring: DetachWiring): JobHan
         wiring.log.error("a detach cursor this version cannot read; the detach is blocked", {
           cursorBytes: job.cursor?.length ?? 0,
         });
+        git.context.storage.transactionSync(() => {
+          if (git.jobs.isClaimed(job))
+            git.locks.releaseHolder(LOCK_REF_COMMIT, DETACH_FREEZE_HOLDER);
+        });
         throw new FinalJobError(blockedError("unreadable_cursor"));
       }
       if (cursor.blocked) throw new FinalJobError(blockedError(cursor.blocked.reason));
@@ -558,9 +562,10 @@ export function detachHandler(git: RepoGitStorage, wiring: DetachWiring): JobHan
 }
 
 /**
- * Saves `cursor` as blocked under the job's claim, then releases its
- * freeze (a slice that lost its claim releases nothing its successor may
- * hold). Throws when the claim is lost.
+ * Saves `cursor` as blocked and releases its freeze in one transaction
+ * under the job's claim (a slice that lost its claim releases nothing its
+ * successor may hold). Throws, saving nothing, when the claim is lost or
+ * the release fails.
  */
 function blockCursor(
   git: RepoGitStorage,
@@ -576,9 +581,12 @@ function blockCursor(
     freezeUntil: undefined,
     blocked: { reason, at: git.context.now(), phase: cursor.phase, error: message },
   };
-  if (!git.jobs.checkpoint(job, encodeJson(blocked)))
-    throw new Error("the detach job was taken over while it blocked");
-  if (cursor.freeze) git.locks.release(cursor.freeze);
+  const saved = git.context.storage.transactionSync(() => {
+    if (!git.jobs.checkpoint(job, encodeJson(blocked))) return false;
+    if (cursor.freeze) git.locks.release(cursor.freeze);
+    return true;
+  });
+  if (!saved) throw new Error("the detach job was taken over while it blocked");
   git.context.metrics.count("git.maintenance", { job: "detach", what: `blocked_${reason}` }, 1);
   wiring.log.warn("detach blocked", {
     reason,
