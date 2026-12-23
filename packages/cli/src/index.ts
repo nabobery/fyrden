@@ -5,7 +5,7 @@ import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
-import { secureUrl } from "./api.ts";
+import { bareOrigin } from "./api.ts";
 import { type CiSettings, type DeployDeps, deploy, type Plan } from "./commands/deploy.ts";
 import { destroy } from "./commands/destroy.ts";
 import { doctor } from "./commands/doctor.ts";
@@ -22,6 +22,8 @@ import {
 import { upgrade } from "./commands/upgrade.ts";
 import { fetchWithoutRedirect, RedirectRefused } from "./no-redirect.ts";
 import { readSource, type SourceState } from "./source.ts";
+import { runGroup } from "./user/command.ts";
+import { nodeUserIo, USER_GROUPS } from "./user/node.ts";
 import { nodeWranglerRunner, type WranglerRunner } from "./wrangler.ts";
 
 const UPGRADE_USAGE = "fyrden upgrade --url <API origin> [--check] [deploy flags]";
@@ -93,7 +95,18 @@ const USAGE = `usage:
                                      manifest of digests to a new directory, then resume them
                                      (FYRDEN_TOKEN: an instance administrator's token)
   ${PUSH_USAGE}
-                                     push, checking the size first; --chunked uploads a large push in parts`;
+                                     push, checking the size first; --chunked uploads a large push in parts
+  fyrden auth login|status|logout|hosts
+  fyrden repo list|view|create|fork|branches|tags|commits
+  fyrden pr list|view|create|edit|merge|status|conflicts|comment|review
+  fyrden issue list|view|create|edit|close|reopen|comment
+  fyrden ci list|view|cancel|rerun|logs
+                                     use a deployment's API as a user or agent (fyrden <group> --help):
+                                     Markdown by default, --json for a versioned envelope; the host from
+                                     --url, FYRDEN_URL or fyrden auth login, the token from FYRDEN_TOKEN
+                                     or the saved login. The API also answers GitHub's REST paths under
+                                     /api/v3 for gh api; gh's GraphQL-backed commands do not work
+                                     (docs/operations/limits.md)`;
 
 function findRepoRoot(from: string): string {
   let dir = resolve(from);
@@ -455,6 +468,9 @@ function upgradeFlags(args: readonly string[]): string[] {
 export async function main(argv: string[]): Promise<number> {
   const [command, ...rest] = argv;
   const log = (line: string) => console.log(line);
+  // Before the help check: a user command's values (a comment body, say) may be "help" or "-h".
+  const group = command === undefined ? undefined : USER_GROUPS.get(command);
+  if (group) return runGroup(group, rest, nodeUserIo());
   if (command === undefined || asksForHelp(argv)) {
     console.log(USAGE);
     return command === undefined ? 2 : 0;
@@ -610,8 +626,6 @@ async function deployDeps(args: DeployArgs, io: DeployIo): Promise<DeployDeps> {
   };
 }
 
-const BARE_ORIGIN = /^https?:\/\/[^/?#@\\\s]+\/?$/i;
-
 /**
  * `upgrade`'s origin, `--check` and deploy flags if `args` are exactly what it accepts, or
  * why not. Read flag by flag, so a deploy flag's value (even `--check`) stays its value.
@@ -637,15 +651,14 @@ export function parseUpgradeArgs(
       deployPairs.push(...args.slice(i, i + 2));
     }
   }
-  // Checked as typed, before URL normalizes away a path such as `/a/..` or an empty `@`.
-  const parsed = url !== undefined && BARE_ORIGIN.test(url) ? secureUrl(url) : undefined;
-  if (!parsed || parsed.href !== `${parsed.origin}/`)
+  const origin = bareOrigin(url);
+  if (!origin)
     return {
       error: `--url must be fyrden-api's origin: https (http only on localhost), no path, query or credentials\n${usage}`,
     };
   const deploy = parseDeployArgs(deployPairs);
   if (!deploy) return { error: `the deploy flags are not ones fyrden deploy accepts\n${usage}` };
-  return { origin: parsed.origin, check, deploy };
+  return { origin, check, deploy };
 }
 
 /**

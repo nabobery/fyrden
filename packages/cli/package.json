@@ -23,6 +23,7 @@
     "fyrden": "./src/index.ts"
   },
   "dependencies": {
+    "@fyrden/sdk": "workspace:*",
     "wrangler": "catalog:"
   }
 }

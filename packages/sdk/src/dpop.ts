@@ -4,7 +4,7 @@
  * token bound to the key is useless to anyone without it.
  */
 
-import { base64url } from "./base64url.js";
+import { base64url } from "./base64url.ts";
 
 const encoder = new TextEncoder();
 

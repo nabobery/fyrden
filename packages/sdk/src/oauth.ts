@@ -6,9 +6,9 @@
  * to it (RFC 9449); use the same key with `FyrdenClient`.
  */
 
-import { base64url } from "./base64url.js";
-import { FyrdenError, refuseRedirect } from "./client.js";
-import type { DpopKey } from "./dpop.js";
+import { base64url } from "./base64url.ts";
+import { FyrdenError, refuseRedirect } from "./client.ts";
+import type { DpopKey } from "./dpop.ts";
 
 export interface TokenResponse {
   readonly access_token: string;
