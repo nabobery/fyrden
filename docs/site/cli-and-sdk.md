@@ -60,7 +60,7 @@ fyrden pr list --state open
 fyrden pr view 1
 fyrden pr review 1 --approve
 fyrden pr merge 1 --method squash
-fyrden issue create --title "Broken link" --label docs
+fyrden issue create --title "Broken link" --body "The install link is broken."
 fyrden issue close 3 --reason completed
 fyrden ci list --branch main
 fyrden ci logs "$RUN_ID" "$JOB_ID" --tail 200   # ids from ci list and ci view
