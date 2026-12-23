@@ -277,7 +277,7 @@ describe("deleting a branch or tag", () => {
       { viewer: "usr_1", name: "feature/x#1" },
       () => new Response(null, { status: 204 }),
     );
-    expect(branch.sent).toEqual(["DELETE /api/repos/ada/demo/git/refs/heads/feature/x%231"]);
+    expect(branch.sent).toEqual(["DELETE /api/repos/ada/demo/git/refs/heads/feature%2Fx%231"]);
     expect(branch.outcome).toEqual({ deleted: "feature/x#1" });
     const tag = await post(
       "tags",
@@ -285,6 +285,14 @@ describe("deleting a branch or tag", () => {
       () => new Response(null, { status: 204 }),
     );
     expect(tag.sent).toEqual(["DELETE /api/repos/ada/demo/git/refs/tags/v1%252"]);
+    const dotted = await post("branches", { viewer: "usr_1", name: "x/../main" }, () =>
+      json({ status: 422, code: "invalid_ref", detail: "not a valid ref name" }, 422),
+    );
+    expect(dotted.sent).toEqual(["DELETE /api/repos/ada/demo/git/refs/heads/x%2F..%2Fmain"]);
+    const doubled = await post("branches", { viewer: "usr_1", name: "a//b" }, () =>
+      json({ status: 422, code: "invalid_ref", detail: "not a valid ref name" }, 422),
+    );
+    expect(doubled.sent).toEqual(["DELETE /api/repos/ada/demo/git/refs/heads/a%2F%2Fb"]);
   });
 
   it("says why the API refused it, a rule's refusal at the commit too", async () => {

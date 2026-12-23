@@ -13,7 +13,7 @@ import {
 import { viewerRefusal } from "./edits.server.js";
 import { type PageLinks, pageLinks, pageQuery } from "./pages.js";
 import { problemDetail, rawField, repoApiPath } from "./pulls.js";
-import { encodePath, type Repo } from "./types.js";
+import type { Repo } from "./types.js";
 
 export const REFS_PER_PAGE = 30;
 
@@ -83,7 +83,7 @@ export async function deleteRef(
   const refused = await viewerRefusal(context, request, form);
   if (refused) return { name, error: refused };
   if (!name) return { name, error: "No such ref." };
-  const ref = `${kind === "branches" ? "heads" : "tags"}/${encodePath(name)}`;
+  const ref = `${kind === "branches" ? "heads" : "tags"}/${encodeURIComponent(name)}`;
   const answer = await apiCall(
     context,
     request,
