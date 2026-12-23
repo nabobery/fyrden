@@ -5,10 +5,12 @@
 // tried again without a limit.
 
 import { env } from "cloudflare:workers";
+import { scratchPrefix } from "@fyrden/adapters-cloudflare/git";
 import type { PackId } from "@fyrden/git-core";
 import { beforeAll, describe, expect, inject, it } from "vitest";
 import type { RepoDO } from "../src/do/RepoDO.js";
 import type { MaintenancePolicy } from "../src/git/maintenance/policy.js";
+import { putScratch } from "../src/git/maintenance/storage.js";
 import type { DetachCursor, DetachNotifyStep } from "../src/network/detach.js";
 import { isDetaching } from "../src/network/view-cap.js";
 import {
@@ -453,6 +455,34 @@ describe("detach recovery", () => {
     expect((await readDetachCursor(f))?.phase).toBe("notify");
     expect(await driveDetach(f.stub)).toBe("done");
     await expectDetached(f, networkId, begun.newNetworkId);
+  });
+});
+
+describe("detach recovery cleanup", () => {
+  const encoded = (value: unknown) => new TextEncoder().encode(JSON.stringify(value));
+
+  const scratchKeys = (f: TestRepo, prefix: string) =>
+    inRepo(f.stub, async ({ git }) =>
+      (await git.bucket.list({ prefix })).objects.map((o) => o.key),
+    );
+
+  it("starting again over a cursor of another version deletes the scratch of the run it named", async () => {
+    const { f, networkId } = await forked();
+    const begun = await startDetach(f, networkId);
+    const runId = (await readDetachCursor(f))?.runId as string;
+    const prefix = await inRepo(f.stub, async ({ git }) => {
+      const run = { runId, networkId: git.networkId() };
+      await putScratch(git, run, "checkpoint", new Uint8Array([1, 2, 3]), { calls: 0 });
+      return scratchPrefix(run.networkId, runId);
+    });
+    expect(await scratchKeys(f, prefix)).toHaveLength(1);
+    await setCursor(f, encoded({ v: 2, runId, phase: "write" }));
+    expect(await driveDetach(f.stub)).toBe("failed");
+
+    expect(await f.stub.resumeDetach({ fromStart: true })).toEqual({ ok: true, fromStart: true });
+    expect(await driveDetach(f.stub)).toBe("done");
+    await expectDetached(f, networkId, begun.newNetworkId);
+    expect(await scratchKeys(f, prefix)).toEqual([]);
   });
 });
 

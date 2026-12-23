@@ -1,6 +1,7 @@
 import {
   DETACH_FREEZE_HOLDER,
   FinalJobError,
+  isUlid,
   type Job,
   type JobHandler,
   LOCK_REF_COMMIT,
@@ -700,7 +701,7 @@ export function resumeDetach(
       };
     cursor = {
       v: 1,
-      runId: saved?.runId ?? newRunId(git),
+      runId: saved?.runId ?? storedRunId(stored) ?? newRunId(git),
       phase: "mark",
       oldNetworkId,
       newNetworkId,
@@ -714,6 +715,12 @@ export function resumeDetach(
   git.jobs.restart("detach", DETACH_JOB_ID, { cursor: encodeJson(cursor) });
   git.context.metrics.count("git.maintenance", { job: "detach", what: "resumed" }, 1);
   return { ok: true, fromStart };
+}
+
+/** The run a cursor this version cannot read names, so its scratch is deleted with the new round's. */
+function storedRunId(bytes: Uint8Array | null): string | undefined {
+  const runId = decodeJson<{ runId?: unknown } | null>(bytes)?.runId;
+  return typeof runId === "string" && isUlid(runId) ? runId : undefined;
 }
 
 /**
