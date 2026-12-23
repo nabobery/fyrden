@@ -22,7 +22,6 @@ const handle = "ada";
 
 let stack: WebStack;
 let page: Page;
-/** Each test's own repository, so each passes alone and in any order. */
 let name = "";
 let repoCount = 0;
 
@@ -49,7 +48,6 @@ async function userToken(login: string): Promise<string> {
   return token;
 }
 
-/** A ruleset like the one the first test makes through the page. */
 async function seedRuleset(): Promise<Ruleset> {
   return stack.rest<Ruleset>("POST", `${repoApi()}/rulesets`, {
     name: "agents-use-prs",

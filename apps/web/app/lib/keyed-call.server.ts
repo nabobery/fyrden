@@ -18,7 +18,6 @@ const NOT_WRITTEN_5XX = new Set(["read_model_maintenance"]);
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
-/** The form's `op_key`, when it is one this server made. */
 export function formKey(form: FormData): string | undefined {
   const given = String(form.get("op_key") ?? "");
   return UUID.test(given) ? given : undefined;

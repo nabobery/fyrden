@@ -124,7 +124,6 @@ export async function action({
   return answer instanceof Response || !given ? answer : { ...answer, opKey: given };
 }
 
-/** Rotates the secret; its key is kept until an answer to the rotation is read. */
 async function rotate(
   context: Route.ActionArgs["context"],
   request: Request,
