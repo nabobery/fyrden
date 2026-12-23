@@ -21,9 +21,13 @@ the detach's cleanup and the repository's erase delete that run's scratch
 objects with or without it, and a detach started again without it after
 its swap only sends the notification.
 
-After the swap a detach never blocks: telling the networks and the
-directory is retried without a limit (see
-[limits.md](limits.md#maintenance-and-retention) for the intervals).
+After the swap a detach whose cursor this version reads never blocks:
+telling the networks and the directory is retried without a limit (see
+[limits.md](limits.md#maintenance-and-retention) for the intervals). One
+whose cursor is lost or unreadable after the swap blocks as
+`unreadable_cursor` until an operator resumes it (see that reason below);
+with the swap recorded in its intent, the resume only sends the
+notification.
 
 ## Reading where it stands
 
