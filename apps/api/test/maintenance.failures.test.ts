@@ -1064,6 +1064,33 @@ describe("a run given up whose cleanup fails", () => {
     expect(await savedCursor(stub, "repack")).toMatchObject({ v: 1, cleanupPending: true });
   });
 
+  it("reachability: a source replaced while a saved run reads finishes the cleanup before marking again", async () => {
+    const { stub } = await splitRepo({ sliceObjects: 1 });
+    await queue(stub, "reachability");
+    expect(await slice(stub, "reachability")).toMatchObject({ state: "queued", cursor: true });
+    const runId = (await savedCursor(stub, "reachability"))?.runId as string;
+    expect((await scratchLeft(stub)).some((k) => k.includes(runId))).toBe(true);
+    await inRepo(stub, ({ git }) => {
+      (git.packStore as { openRange: RepoGitStorage["packStore"]["openRange"] }).openRange = () => {
+        git.context.storage.sql
+          .exec("UPDATE packs SET state = 'superseded' WHERE state IN ('live', 'garbage')")
+          .toArray();
+        return Promise.reject(
+          new PackWriteError("corrupt-source", "copied entry does not match its CRC32"),
+        );
+      };
+    });
+    await firstDeleteFails(stub);
+    expect(await slice(stub, "reachability")).toMatchObject({ state: "queued", attempts: 1 });
+    expect(await savedCursor(stub, "reachability")).toMatchObject({ runId, cleanupPending: true });
+    await inRepo(stub, ({ git }) => {
+      delete (git.packStore as { openRange?: unknown }).openRange;
+    });
+    expect(await slice(stub, "reachability")).toMatchObject({ state: "queued" });
+    expect((await scratchLeft(stub)).filter((k) => k.includes(runId))).toEqual([]);
+    expect((await savedCursor(stub, "reachability"))?.runId).not.toBe(runId);
+  });
+
   it("a job queued before the stop whose run fails to be given up finishes that cleanup once the stop is cleared", async () => {
     const { stub } = await splitRepo({ sliceObjects: 2 });
     await queue(stub, "repack");
