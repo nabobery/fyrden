@@ -157,12 +157,29 @@ export class SliceLostError extends Error {
 }
 
 /**
+ * What a final failure depends on that may change after its slice looked
+ * (another request publishing data, say), checked again as it is recorded.
+ */
+export interface FinalRecheck {
+  /** Whether the failure still holds. Synchronous: read in the transaction that records it. */
+  readonly holds: () => boolean;
+  /** Otherwise: the cursor the job is queued again from at once, the attempt not counted. */
+  readonly otherwise: () => Uint8Array | null;
+}
+
+/**
  * A slice's failure that no retry can mend: the job is marked failed at
  * once, with this message, even when it was asked for again while the slice
- * ran (that request is dropped).
+ * ran (that request is dropped), unless its `recheck` no longer holds.
  */
 export class FinalJobError extends Error {
   override readonly name = "FinalJobError";
+  constructor(
+    message: string,
+    readonly recheck?: FinalRecheck,
+  ) {
+    super(message);
+  }
 }
 
 export interface JobPolicy {
@@ -442,6 +459,55 @@ export class JobQueue {
     return written > 0;
   }
 
+  /**
+   * Queues afresh, as `restart` does, the failed job `jobId` only while it is
+   * still the failure `failure` names: failed under its `claim` (every claim
+   * takes a new one, so a later failure has another), its `last_error`
+   * beginning with `errorPrefix`. `cursor` maps the failed job's cursor to
+   * the one it starts from. False, with nothing changed, otherwise.
+   */
+  restartFailed(
+    kind: JobKind,
+    jobId: string,
+    failure: {
+      readonly claim: number;
+      readonly errorPrefix: string;
+      readonly cursor: (stored: Uint8Array | null) => Uint8Array | null;
+    },
+  ): boolean {
+    if (!JOB_KINDS.includes(kind)) throw new RangeError(`unknown job kind ${kind}`);
+    const { storage } = this.context;
+    const now = this.context.now();
+    const written = storage.transactionSync(() => {
+      const row = first<{ cursor: ArrayBuffer | null }>(
+        storage,
+        `SELECT cursor FROM jobs WHERE job_id = ? AND kind = ? AND state = 'failed' AND claim = ?
+           AND substr(last_error, 1, ?) = ?`,
+        jobId,
+        kind,
+        failure.claim,
+        failure.errorPrefix.length,
+        failure.errorPrefix,
+      );
+      if (!row) return 0;
+      const cursor = failure.cursor(row.cursor ? new Uint8Array(row.cursor) : null);
+      return run(
+        storage,
+        `UPDATE jobs SET state = 'queued', cursor = ?, attempts = 0, claim = claim + 1,
+           next_run_at = ?, lease_expires_at = NULL, last_error = NULL, updated_at = ?
+         WHERE job_id = ?`,
+        cursor ? new Uint8Array(cursor).buffer : null,
+        now,
+        now,
+        jobId,
+      );
+    });
+    countRowsWritten(this.context, "jobs.restart", written);
+    if (written === 0) return false;
+    this.rearm();
+    return true;
+  }
+
   isClaimed(job: Job): boolean {
     return this.#owns(job);
   }
@@ -639,7 +705,7 @@ export class JobQueue {
         const { error } = outcome;
         recorded =
           error instanceof FinalJobError
-            ? this.#finishFailed(job, error.message)
+            ? this.#finishFailed(job, error.message, error.recheck)
             : // The cursor stays as it is: the one the slice started from, or its checkpoint.
               this.#failed(job, undefined, error);
       }
@@ -703,8 +769,21 @@ export class JobQueue {
       : this.#update(job, cursor, attempts, this.#retryDelay(attempts), message);
   }
 
-  /** Ends the job failed under its claim, whatever was asked for while it ran. */
-  #finishFailed(job: Job, error: string): boolean {
+  /**
+   * Ends the job failed under its claim, whatever was asked for while it
+   * ran; queues it again from `recheck.otherwise` instead when the recheck no
+   * longer holds, in one transaction with that check.
+   */
+  #finishFailed(job: Job, error: string, recheck?: FinalRecheck): boolean {
+    if (!recheck) return this.#writeFailed(job, error);
+    return this.context.storage.transactionSync(() =>
+      recheck.holds()
+        ? this.#writeFailed(job, error)
+        : this.#update(job, recheck.otherwise(), job.attempts, 0, null),
+    );
+  }
+
+  #writeFailed(job: Job, error: string): boolean {
     const written = run(
       this.context.storage,
       `UPDATE jobs SET state = 'failed', next_run_at = ?, lease_expires_at = NULL, last_error = ?,
