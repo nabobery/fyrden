@@ -24,7 +24,11 @@ import { newRunId } from "../git/maintenance/ids.js";
 import { decodeBitSets, encodeBitSets, MarkSession, markName } from "../git/maintenance/mark.js";
 import type { MaintenancePolicy } from "../git/maintenance/policy.js";
 import { reflogRoots } from "../git/maintenance/reflog-roots.js";
-import { type RewriteState, rewriteSlice } from "../git/maintenance/rewrite.js";
+import {
+  RewriteRefusedError,
+  type RewriteState,
+  rewriteSlice,
+} from "../git/maintenance/rewrite.js";
 import {
   type CallCounter,
   decodeJson,
@@ -306,7 +310,8 @@ const RECLAIM_WAIT_MS = 30_000;
  * - `unreadable_cursor`: this version cannot read the job's cursor (none,
  *   or one another version wrote).
  * - `missing_object`: the closure names an object no pack it reads holds.
- * - `too_large`: a round would rewrite more than garbage collection may.
+ * - `too_large`: a round would rewrite more than garbage collection may
+ *   (objects, source packs, their bytes, or a slice's R2 calls).
  * - `retries_exhausted`: a step kept failing (an outage, say).
  * - `too_busy`: its write freeze lapsed `DETACH_FREEZE_LAPSES` times.
  * - `stopped`: its job ended without saying why (stopped by the
@@ -842,8 +847,10 @@ class DetachSlice {
   /**
    * A slice that threw: after the swap (its transaction saved `notify`),
    * tried again later without counting; before it, a missing object (in
-   * packs still readable) or too much to rewrite blocks at once, and so
-   * does any failure of the last attempt. Others are thrown, to be retried.
+   * packs still readable) or too much to rewrite (a closure over the
+   * object limit, or a rewrite over any of the policy's rewrite limits)
+   * blocks at once, and so does any failure of the last attempt. Others are
+   * thrown, to be retried.
    */
   async failed(job: Job, start: DetachCursor, error: unknown): Promise<SliceResult> {
     if (error instanceof FinalJobError) throw error;
@@ -856,6 +863,8 @@ class DetachSlice {
       return this.#block(job, saved, "missing_object", error);
     }
     if (error instanceof DetachTooLargeError) return this.#block(job, saved, "too_large", error);
+    if (error instanceof RewriteRefusedError)
+      return this.#block(job, { ...saved, rewrite: undefined }, "too_large", error);
     if (job.lastAttempt) return this.#block(job, saved, "retries_exhausted", error);
     throw error;
   }

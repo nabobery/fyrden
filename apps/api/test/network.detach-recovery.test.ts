@@ -296,6 +296,71 @@ describe("detach recovery", () => {
     expect(await f.stub.detachStatus()).toMatchObject({ blocked: { reason: "missing_object" } });
   });
 
+  for (const when of ["from its first write slice", "part-way through its output"] as const)
+    it(`a round whose rewrite is over a budget ${when} blocks at once as too_large, its output discarded, and resumes`, async () => {
+      const { f, networkId } = await forked({ policy: { sliceObjects: 1 } });
+      const budget = await inRepo(f.stub, (repo: RepoDO) => repo.maintenance.maxRewriteSourceBytes);
+      const setBudget = (bytes: number) => (repo: RepoDO) => {
+        repo.maintenance = { ...repo.maintenance, maxRewriteSourceBytes: bytes };
+      };
+      let counting = true;
+      let lowered = when === "from its first write slice";
+      let output: PackId | undefined;
+      let refusedSlices = 0;
+      await hooks(f, (repo) => ({
+        onSlice: (cursor) => {
+          if (!counting || cursor.phase !== "write") return;
+          if (lowered) refusedSlices++;
+          else if (cursor.rewrite) {
+            output = cursor.rewrite.packId;
+            setBudget(1)(repo);
+            lowered = true;
+          }
+        },
+      }));
+      if (lowered) await inRepo(f.stub, setBudget(1));
+      const begun = await startDetach(f, networkId);
+      expect(await driveDetach(f.stub)).toBe("failed");
+      counting = false;
+      expect(lowered).toBe(true);
+      expect(refusedSlices).toBe(1);
+      const status = await f.stub.detachStatus();
+      expect(status).toMatchObject({
+        state: "blocked",
+        blocked: { reason: "too_large", phase: "write" },
+        job: { state: "failed", attempts: 0 },
+      });
+      expect(status?.blocked?.error).toMatch(
+        /^rewrite_refused: the rewrite needs \d+ source pack bytes, over the limit of 1$/,
+      );
+      expect(status?.job?.lastError).toMatch(/^detach blocked \(too_large\): rewrite_refused: /);
+      const blocked = await readDetachCursor(f);
+      expect(blocked?.freeze).toBeUndefined();
+      expect(blocked?.rewrite).toBeUndefined();
+      const pending = await inRepo(
+        f.stub,
+        ({ git }) =>
+          git.context.storage.sql
+            .exec<{ n: number }>("SELECT count(*) AS n FROM packs WHERE state = 'pending'")
+            .one().n,
+      );
+      expect(pending).toBe(0);
+      if (when === "part-way through its output") {
+        const id = output as PackId;
+        const left = await inRepo(f.stub, ({ git }) => ({
+          state: git.registry.get(id)?.state ?? "gone",
+          leased: git.leases.leased([id]).size,
+        }));
+        expect(["discarded", "gone"]).toContain(left.state);
+        expect(left.leased).toBe(0);
+      }
+
+      await inRepo(f.stub, setBudget(budget));
+      expect(await f.stub.resumeDetach()).toEqual({ ok: true, fromStart: false });
+      expect(await driveDetach(f.stub)).toBe("done");
+      await expectDetached(f, networkId, begun.newNetworkId);
+    });
+
   const steps: DetachNotifyStep[] = ["register_root", "complete_detach", "directory"];
   for (const step of steps)
     for (const when of ["before", "after"] as const)

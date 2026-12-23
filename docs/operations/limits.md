@@ -754,13 +754,15 @@ A refused repack, collection or merge of borrowed packs ends its job
 `failed` at once, unless deleting what it wrote fails: that storage error
 ends the attempt instead, the job is tried again, and the retry, which
 cleans up again, is refused for the same limit (one refused for R2 calls
-may start a new output instead, as its recovery below does). A job
-refused this way has a `last_error` that starts with `rewrite_refused:`
-and names the limit, what the rewrite needed and the limit's value. If
-the deletes keep failing until the job's attempts are spent, it stays
-`failed` with the storage error as its `last_error` instead. A repack or collection also logs
-the warning `maintenance rewrite refused` with the fields `job`, `code`,
-`limit`, `needed` and `allowed`. The source
+may start a new output instead, as its recovery below does). A refused
+detach round blocks at once as `too_large` (below), its `last_error`
+starting `detach blocked (too_large): rewrite_refused:`. A job refused
+this way has a `last_error` that starts with `rewrite_refused:` and names
+the limit, what the rewrite needed and the limit's value. If the deletes
+keep failing until the job's attempts are spent, it stays `failed` with
+the storage error as its `last_error` instead. A repack or collection
+also logs the warning `maintenance rewrite refused` with the fields
+`job`, `code`, `limit`, `needed` and `allowed`. The source
 packs stay live and readable, and pushes go on merging small packs (see
 Pack count).
 
@@ -816,9 +818,10 @@ it is created), and its cursor is kept with the reason. An operator resumes
 it from that cursor once the cause is mended (see
 [detach.md](detach.md)). It blocks:
 
-- at once, on an object its closure names that no pack it reads holds, or
-  on a round whose write would read old-network packs of more than 500,000
-  objects (garbage collection's limit, `maxRewriteObjects`);
+- at once, on an object its closure names that no pack it reads holds, on
+  a round whose write would read old-network packs of more than 500,000
+  objects (garbage collection's limit, `maxRewriteObjects`), or on a round
+  whose rewrite is refused by one of the rewrite limits above;
 - on a failure of a job's last attempt: 10 failed attempts in a row, retried
   after 1 second doubling per attempt. A slice that moves the work forward
   resets the count, so failures with progress between them never add up.
