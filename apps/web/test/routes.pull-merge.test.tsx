@@ -160,6 +160,17 @@ describe("the conversation's merge readiness card", () => {
     expect(page).toContain("No conflicts with the base branch.");
   });
 
+  it("links a pull request the API calls dirty to its conflicts when the readiness cannot be read", async () => {
+    const { html } = await load(
+      {
+        "GET /api/repos/ada/demo/pulls/7/status": () => json({ code: "oops", detail: "No." }, 500),
+      },
+      { mergeable: false, mergeable_state: "dirty" },
+    );
+    expect(html()).toContain("This branch has conflicts with the base branch.");
+    expect(html()).toContain('href="/ada/demo/pull/7/conflicts"');
+  });
+
   it("offers only the methods the rules allow, and says when none is", async () => {
     const squash = await load({
       "GET /api/repos/ada/demo/pulls/7/status": () =>
@@ -188,6 +199,15 @@ describe("the conversation's merge readiness card", () => {
     });
     expect(dirty).toContain("This branch has conflicts with the base branch.");
     expect(dirty).toContain('href="/ada/demo/pull/7/conflicts"');
+    // Unrelated histories, or merge bases that cannot be combined: nothing to resolve here.
+    const manual = await at({
+      mergeability: { status: "dirty", reason: null, stale: false },
+      conflicts: { status: "unavailable", count: null, snapshot: null },
+    });
+    expect(manual).toContain("This branch cannot be merged into the base branch here.");
+    expect(manual).toContain("merge it locally");
+    expect(manual).not.toContain("This branch has conflicts with the base branch.");
+    expect(manual).not.toContain('href="/ada/demo/pull/7/conflicts"');
     const draft = await at(
       { draft: true, mergeability: { status: "draft", reason: null, stale: false } },
       { draft: true },

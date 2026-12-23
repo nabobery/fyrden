@@ -274,6 +274,15 @@ function MergeabilityRow({
     case "clean":
       return <Row tone="ok" title="No conflicts with the base branch." />;
     case "dirty":
+      if (status && status.conflicts.status !== "conflicts")
+        return (
+          <Row tone="bad" title="This branch cannot be merged into the base branch here.">
+            <p>
+              Its history cannot be combined with the base branch's here (unrelated histories, or
+              merge bases that cannot be combined): merge it locally and push the result.
+            </p>
+          </Row>
+        );
       return (
         <Row tone="bad" title="This branch has conflicts with the base branch.">
           <Link to={conflictsPage}>Resolve conflicts</Link>

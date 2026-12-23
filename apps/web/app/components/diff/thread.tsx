@@ -17,6 +17,8 @@ export interface RefusedLineComment {
   readonly body: string;
   /** The head its lines were picked on: shown at another, they are asked for again. */
   readonly head: string;
+  /** The merge base its old side's lines were picked on: shown at another, those are asked for again. */
+  readonly base: string;
   readonly viewer: string;
 }
 
@@ -255,6 +257,7 @@ export function LineCommentForm({
   path,
   previousPath,
   headSha,
+  mergeBaseSha,
   pick,
   open,
   onToggle,
@@ -264,6 +267,7 @@ export function LineCommentForm({
   /** A renamed file's old path: comments on its old side name it. */
   previousPath?: string | undefined;
   headSha: string;
+  mergeBaseSha: string;
   pick: LinePick | null;
   open: boolean;
   onToggle: (open: boolean) => void;
@@ -277,7 +281,11 @@ export function LineCommentForm({
     refused ? { side: refused.side, start: refused.start, line: refused.line } : fieldsOf(pick),
   );
   const [body, setBody] = useState(refused?.body ?? "");
-  const [shown, setShown] = useState({ pick, head: refused?.head ?? headSha });
+  const [shown, setShown] = useState({
+    pick,
+    head: refused?.head ?? headSha,
+    base: refused?.base ?? mergeBaseSha,
+  });
   const [fieldsOpen, setFieldsOpen] = useState(pick === null);
   const [hydrated, setHydrated] = useState(false);
   const fields = useRef<HTMLDivElement>(null);
@@ -298,24 +306,31 @@ export function LineCommentForm({
   }, []);
   const picked = pickedLines(lines);
   const linesOpen = fieldsOpen || picked === null;
-  /** The head moved under a comment being written (to the one shown now). */
-  const [moved, setMoved] = useState(false);
+  /** What moved under a comment being written (to the one shown now). */
+  const [moved, setMoved] = useState<"head" | "base" | null>(null);
+  const next = { pick, head: headSha, base: mergeBaseSha };
   if (shown.head !== headSha) {
-    setShown({ pick, head: headSha });
+    setShown(next);
     setLines(fieldsOf(null));
     setFieldsOpen(true);
-    setMoved(body.trim() !== "");
+    setMoved(body.trim() !== "" ? "head" : null);
+  } else if (shown.base !== mergeBaseSha && lines.side === "LEFT") {
+    // Old-side lines are lines at the merge base; new-side ones stay those of the same head.
+    setShown(next);
+    setLines(fieldsOf(null));
+    setFieldsOpen(true);
+    setMoved(body.trim() !== "" ? "base" : null);
   } else if (shown.pick !== pick) {
     // Lines picked again fill the fields in afresh; the comment written so far stays.
-    setShown({ pick, head: headSha });
+    setShown(next);
     setLines(fieldsOf(pick));
     setFieldsOpen(pick === null);
-    setMoved(false);
-  }
+    setMoved(null);
+  } else if (shown.base !== mergeBaseSha) setShown(next);
   const edit = (change: Partial<LineFields>) => {
     setLines({ ...lines, ...change });
     setFieldsOpen(true);
-    setMoved(false);
+    setMoved(null);
   };
   useEffect(() => {
     if (pick && open) bodyField.current?.focus();
@@ -323,7 +338,7 @@ export function LineCommentForm({
   useEffect(() => {
     if (fetcher.state === "idle" && fetcher.data?.ok) {
       setBody("");
-      setMoved(false);
+      setMoved(null);
     }
   }, [fetcher.state, fetcher.data]);
   return (
@@ -333,10 +348,16 @@ export function LineCommentForm({
       onToggle={(e) => onToggle((e.currentTarget as HTMLDetailsElement).open)}
     >
       <summary>Comment on lines</summary>
-      {moved && (
+      {moved === "head" && (
         <p className="error" role="alert">
           The pull request moved to <code>{headSha.slice(0, 7)}</code> since you started this
           comment: pick its lines again in these changes.
+        </p>
+      )}
+      {moved === "base" && (
+        <p className="error" role="alert">
+          The merge base moved to <code>{mergeBaseSha.slice(0, 7)}</code> since you started this
+          comment: pick its old file's lines again in these changes.
         </p>
       )}
       <fetcher.Form method="post">
@@ -347,6 +368,7 @@ export function LineCommentForm({
           <input type="hidden" name="previous_path" value={previousPath} />
         )}
         <input type="hidden" name="commit_id" value={shown.head} />
+        <input type="hidden" name="merge_base_sha" value={shown.base} />
         <fieldset className="line-fields">
           <legend id={`${id}-lines`}>
             {hydrated ? (

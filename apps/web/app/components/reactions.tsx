@@ -77,8 +77,9 @@ export function Reactions({
         <Form
           method="post"
           className="reaction"
-          onSubmit={() => {
+          onSubmit={(event) => {
             sent.current = r.content;
+            if (picker.current?.contains(event.currentTarget)) picker.current.open = false;
           }}
         >
           <input type="hidden" name="intent" value={mine === undefined ? "react" : "unreact"} />

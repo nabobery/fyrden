@@ -365,6 +365,29 @@ describe("pull requests in the web UI", () => {
     await see(first.locator("article.linked")).toHaveCount(1);
   });
 
+  it("keeps the reaction picker on screen at 320 pixels beside four reactions", async () => {
+    const number = await openPull(await pushTopic(), "Reacted to");
+    for (const content of ["+1", "laugh", "heart", "rocket"])
+      await stack.rest("POST", `/repos/${handle}/${name}/issues/${number}/reactions`, { content });
+    try {
+      await page.setViewportSize({ width: 320, height: 900 });
+      await visit(page, `${stack.origin}/${handle}/${name}/pull/${number}`);
+      const reactions = page
+        .locator("section", { has: page.getByRole("heading", { name: "Description" }) })
+        .getByRole("list", { name: "Reactions" });
+      await see(reactions.getByRole("button", { name: /^Rocket 1/ })).toBeVisible();
+      await reactions.locator(".reaction-picker > summary").click();
+      const more = reactions.getByRole("list", { name: "More reactions" });
+      await see(more).toBeVisible();
+      const box = await more.boundingBox();
+      expect(box?.x ?? -1).toBeGreaterThanOrEqual(0);
+      expect((box?.x ?? 0) + (box?.width ?? Number.POSITIVE_INFINITY)).toBeLessThanOrEqual(320);
+      expect(await page.locator("html").evaluate((html) => html.scrollWidth)).toBe(320);
+    } finally {
+      await page.setViewportSize({ width: 1280, height: 720 });
+    }
+  });
+
   it("draws the files' changes, hostile names and lines as text", async () => {
     const number = await visitTopicPull("Drawn");
     await page.getByRole("link", { name: "Files changed" }).click();

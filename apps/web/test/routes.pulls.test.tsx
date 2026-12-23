@@ -841,7 +841,7 @@ describe("a pull request page whose session could not be checked", () => {
 describe("the conversation's composer", () => {
   async function send(
     fields: Record<string, string>,
-    comment = 201,
+    comment: number | "thrown" | "unreadable" = 201,
     patch: number | "thrown" = 200,
   ) {
     const { context, calls } = api({
@@ -851,10 +851,13 @@ describe("the conversation's composer", () => {
           ? json(pullRequest())
           : json({ code: "forbidden", detail: "Not yours." }, patch);
       },
-      "POST /api/repos/ada/demo/issues/7/comments": () =>
-        comment === 201
+      "POST /api/repos/ada/demo/issues/7/comments": () => {
+        if (comment === "thrown") throw new TypeError("fetch failed");
+        if (comment === "unreadable") return new Response("<html>", { status: 502 });
+        return comment === 201
           ? json({ id: 1 }, 201)
-          : json({ code: "locked", detail: "Locked." }, comment),
+          : json({ code: "locked", detail: "Locked." }, comment);
+      },
     });
     const outcome = await pullAction({
       request: formPost("/ada/demo/pull/7", { viewer: VIEWER, ...fields }),
@@ -892,6 +895,33 @@ describe("the conversation's composer", () => {
         "Your comment was added. Fyrden could not be reached, or its answer read: reload to see whether the pull request was reopened.",
       commented: true,
     });
+  });
+
+  it("gives a refused comment's text back to the viewer who wrote it", async () => {
+    expect(await send({ intent: "comment", body: "Refused text" }, 403)).toEqual({
+      outcome: { error: "Locked.", unsent: { body: "Refused text", viewer: VIEWER } },
+      sent: ["POST /api/repos/ada/demo/issues/7/comments"],
+    });
+  });
+
+  it("keeps the text when the comment's answer is not read, saying to look before sending it again", async () => {
+    const unknown = {
+      error:
+        "Fyrden could not be reached, or its answer read: check whether your comment was added before sending it again.",
+      unsent: { body: "Maybe sent", viewer: VIEWER },
+    };
+    for (const failure of ["thrown", "unreadable"] as const) {
+      expect((await send({ intent: "comment", body: "Maybe sent" }, failure)).outcome).toEqual(
+        unknown,
+      );
+      expect(await send({ intent: "close", body: "Maybe sent" }, failure)).toEqual({
+        outcome: unknown,
+        sent: ["POST /api/repos/ada/demo/issues/7/comments"],
+      });
+    }
+    expect((await send({ intent: "reopen", body: "Maybe sent" }, "thrown")).outcome).toEqual(
+      unknown,
+    );
   });
 
   it("leaves the text alone when marking a draft or ready, and gives it back to a page drawn without a script", async () => {

@@ -50,7 +50,14 @@ import {
   rawField,
   repoApiPath,
 } from "../lib/pulls.js";
-import { type MergeResult, mergePull, pullApiOf, send, submitReview } from "../lib/pulls.server.js";
+import {
+  type ActionResult,
+  type MergeResult,
+  mergePull,
+  pullApiOf,
+  send,
+  submitReview,
+} from "../lib/pulls.server.js";
 import { reactionCall } from "../lib/reactions.js";
 import { isMetaIntent, META_DONE } from "../lib/subject-meta.js";
 import { metaCall } from "../lib/subject-meta.server.js";
@@ -255,7 +262,36 @@ export async function loader({ request, context, params }: Route.LoaderArgs) {
   };
 }
 
-export async function action({ request, context, params }: Route.ActionArgs): Promise<MergeResult> {
+const UNREAD_COMMENT =
+  "Fyrden could not be reached, or its answer read: check whether your comment was added before sending it again.";
+
+async function addComment(
+  { request, context, params }: Route.ActionArgs,
+  form: FormData,
+  fallback: string,
+): Promise<ActionResult> {
+  const body = rawField(form, "body");
+  const unsent = { body, viewer: field(form, "viewer") };
+  const issue = `${repoApiPath(params.owner, params.repo)}/issues/${pullNumber(params.number)}`;
+  try {
+    const sent = await send(
+      context,
+      request,
+      "POST",
+      `${issue}/comments`,
+      { body },
+      "comment",
+      fallback,
+    );
+    return sent.error === undefined ? sent : { ...sent, unsent };
+  } catch (error) {
+    if (error instanceof Response) throw error;
+    return { error: UNREAD_COMMENT, unsent };
+  }
+}
+
+export async function action(args: Route.ActionArgs): Promise<MergeResult> {
+  const { request, context, params } = args;
   assertSameOrigin(request);
   const form = await readForm(request, PULL_FORM_MAX_BYTES);
   const refused = await viewerRefusal(context, request, form);
@@ -286,16 +322,7 @@ export async function action({ request, context, params }: Route.ActionArgs): Pr
     case "comment": {
       const body = rawField(form, "body");
       if (!body.trim()) return { error: "Write a comment first." };
-      const issue = `${repoApiPath(params.owner, params.repo)}/issues/${pullNumber(params.number)}`;
-      return send(
-        context,
-        request,
-        "POST",
-        `${issue}/comments`,
-        { body },
-        "comment",
-        "The comment was not added.",
-      );
+      return addComment(args, form, "The comment was not added.");
     }
     case "edit": {
       const title = field(form, "title");
@@ -323,21 +350,14 @@ export async function action({ request, context, params }: Route.ActionArgs): Pr
     case "close":
     case "reopen": {
       // Text written in the composer goes first, as a comment: a refused one changes no state.
-      const body = rawField(form, "body");
-      const commented = body.trim() !== "";
-      const unsent = { body, viewer: field(form, "viewer") };
+      const commented = rawField(form, "body").trim() !== "";
       if (commented) {
-        const issue = `${repoApiPath(params.owner, params.repo)}/issues/${pullNumber(params.number)}`;
-        const sent = await send(
-          context,
-          request,
-          "POST",
-          `${issue}/comments`,
-          { body },
-          "comment",
+        const sent = await addComment(
+          args,
+          form,
           "The comment was not added, and nothing else was changed.",
         );
-        if (sent.error !== undefined) return { ...sent, unsent };
+        if (sent.error !== undefined) return sent;
       }
       const closing = intent === "close";
       const changing = patch(
@@ -439,7 +459,7 @@ function PullEditor({
         : undefined;
   const baseline = useBaseline(pull.version, editOutcome, editOutcome && result, undefined);
   return (
-    <details open={kept !== undefined}>
+    <details className="disclosure" open={kept !== undefined}>
       <summary>Edit title and description</summary>
       {kept && (
         <div className="panel">

@@ -1,5 +1,6 @@
 @layer components {
   ul.reactions {
+    position: relative;
     list-style: none;
     padding: 0;
     margin: 0.5rem 0 0;
@@ -20,9 +21,6 @@
   .reaction button[aria-pressed="true"] {
     border-color: var(--accent);
     font-weight: 600;
-  }
-  .reaction-picker {
-    position: relative;
   }
   .reaction-picker > summary {
     border-color: var(--border-strong);
@@ -45,7 +43,7 @@
     flex-wrap: wrap;
     gap: var(--space-1);
     width: max-content;
-    max-width: 10.5rem;
+    max-width: min(10.5rem, 100%);
     margin: 0;
     padding: var(--space-1);
     border: 1px solid var(--border);

@@ -509,7 +509,15 @@ export default function IssuePage({ loaderData }: Route.ComponentProps) {
   const commentWritten = useRef(false);
   useEffect(() => {
     const sent = (result?.ok && SENDS_COMMENT.has(result.ok)) || result?.commented;
-    if (sent && !commentWritten.current) commentForm.current?.reset();
+    const form = commentForm.current;
+    if (!sent || commentWritten.current || !form) return;
+    // Only the text sent is cleared: a refused close keeps its reason and duplicate's number.
+    const closeControls = ["state_reason", "duplicate_of"].flatMap((name) => {
+      const control = form.elements.namedItem(name) as HTMLInputElement | HTMLSelectElement | null;
+      return control ? [[control, control.value] as const] : [];
+    });
+    form.reset();
+    for (const [control, value] of closeControls) control.value = value;
   }, [result]);
   const viewerField = <input type="hidden" name="viewer" value={viewer ?? ""} />;
   // An answer is this page's only in its scope (a draft never shows under another viewer or issue).

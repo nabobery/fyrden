@@ -185,6 +185,28 @@ describe("issues in the web UI", () => {
     await see(statusOf(page)).toHaveText("Saved.");
   });
 
+  it("clears only the comment when it is added and the duplicate close is refused", async () => {
+    const editor = page
+      .getByRole("region", { name: "Add a comment" })
+      .getByLabel("Comment (Markdown)");
+    const reason = page.getByLabel("Close as");
+    const duplicateOf = page.getByLabel("Duplicate of (a number, for a duplicate)");
+    await editor.fill("Duplicate of itself, by mistake");
+    await reason.selectOption("duplicate");
+    await duplicateOf.fill("1");
+    await page.getByRole("button", { name: "Close with comment" }).click();
+    await see(
+      page.getByText("Your comment was added. An issue cannot duplicate itself."),
+    ).toBeVisible();
+    await see(
+      page.locator(".timeline", { hasText: "Duplicate of itself, by mistake" }),
+    ).toBeVisible();
+    await see(editor).toHaveValue("");
+    await see(reason).toHaveValue("duplicate");
+    await see(duplicateOf).toHaveValue("1");
+    await see(page.getByRole("button", { name: "Close issue" })).toBeVisible();
+  });
+
   /**
    * Sends a form post to `at` (what `send` does, once) and returns once the
    * browser is holding it; the function returned lets it go to the server.
@@ -292,8 +314,14 @@ describe("issues in the web UI", () => {
     await page.keyboard.press("Enter");
     const counted = reactions.getByRole("button", { name: "Thumbs up 1" });
     await see(counted).toBeFocused();
+    // The picker closed once a reaction was chosen from it: taken back, focus goes to its summary.
+    const picker = reactions.locator(".reaction-picker");
+    await see(picker).not.toHaveAttribute("open");
     await page.keyboard.press("Enter");
     await see(statusOf(page)).toHaveText("Reaction taken back.");
+    await see(picker.locator("summary")).toBeFocused();
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Tab");
     await see(reactions.getByRole("button", { name: "Thumbs up", exact: true })).toBeFocused();
   });
 

@@ -9,7 +9,7 @@
 // does it).
 import { access, mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import type { BrowserContextOptions, Page } from "@playwright/test";
+import type { BrowserContextOptions, Locator, Page } from "@playwright/test";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   type Atlas,
@@ -68,6 +68,10 @@ interface Screen {
 
 const R = `/${OWNER}/${REPO}`;
 const IN_REPO = `${OWNER}/${REPO} · Fyrden`;
+const highlightedDiffs = (page: Page, within: Page | Locator = page) =>
+  within
+    .locator('[data-highlighter]:not([data-drawn="text"])')
+    .filter({ has: page.locator('diffs-container [style*="--diffs-token-light"]') });
 const highlighted = (page: Page) =>
   see(page.locator(".markdown pre > code span").first()).toBeAttached();
 const SCREENS: readonly Screen[] = [
@@ -124,12 +128,19 @@ const SCREENS: readonly Screen[] = [
     path: (a) => `${R}/pull/${a.pulls.open}/files`,
     title: () => `Files · ${OPEN_PULL_TITLE} · ${IN_REPO}`,
     signedIn: true,
-    drawn: (page) =>
-      see(
-        page
-          .locator('[data-highlighter]:not([data-drawn="text"])')
-          .filter({ has: page.locator('diffs-container [style*="--diffs-token-light"]') }),
-      ).toHaveCount(2, { timeout: FILE_VIEW_SETTLED_MS }),
+    drawn: async (page) => {
+      // Each file is drawn as it nears the viewport: brought into view in turn, then the top.
+      const files = page.locator("section.file");
+      await see(files).toHaveCount(2);
+      for (const file of await files.all()) {
+        await file.scrollIntoViewIfNeeded();
+        await see(highlightedDiffs(page, file)).toHaveCount(1, { timeout: FILE_VIEW_SETTLED_MS });
+      }
+      await page.evaluate(() =>
+        (globalThis as unknown as { scrollTo(x: number, y: number): void }).scrollTo(0, 0),
+      );
+      await see(highlightedDiffs(page)).toHaveCount(2);
+    },
   },
   {
     name: "issue",

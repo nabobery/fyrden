@@ -147,6 +147,7 @@ export async function action({
           line: field(form, "line"),
           body,
           head: field(form, "commit_id"),
+          base: field(form, "merge_base_sha"),
           viewer: field(form, "viewer"),
         },
       });
@@ -345,6 +346,7 @@ function FileSection({
           path={file.filename}
           previousPath={file.previous_filename}
           headSha={headSha}
+          mergeBaseSha={mergeBaseSha}
           pick={pick}
           open={formOpen}
           onToggle={setFormOpen}
@@ -392,6 +394,19 @@ function FileSection({
   );
 }
 
+function UnplacedLineComment({ comment }: { comment: RefusedLineComment }) {
+  return (
+    <Message tone="error">
+      <p>{comment.error}</p>
+      <p>
+        {comment.path} is not among the files shown here now: copy your comment to send it again.
+      </p>
+      <label htmlFor="unplaced-line-comment">Your unsent comment</label>
+      <textarea id="unplaced-line-comment" className="short" readOnly defaultValue={comment.body} />
+    </Message>
+  );
+}
+
 export default function PullFiles({ loaderData }: Route.ComponentProps) {
   const answer = useActionData<typeof action>();
   // The viewer as last known: a session that could not be checked keeps it (and its drafts).
@@ -418,6 +433,9 @@ export default function PullFiles({ loaderData }: Route.ComponentProps) {
   const paths = useMemo(() => files.map((f) => f.filename), [files]);
   const viewed = useViewed(viewedScope(owner, repo, pull.number, headSha), paths);
   const canReview = pull.state === "open" && viewer !== null;
+  const refused = answer?.lineComment?.viewer === viewer ? answer.lineComment : undefined;
+  const unplaced =
+    refused !== undefined && !files.some((f) => f.filename === refused.path) ? refused : undefined;
   const byPath = useMemo(() => {
     const map = new Map<string, Thread[]>();
     for (const t of threads) map.set(t.file, [...(map.get(t.file) ?? []), t]);
@@ -475,6 +493,7 @@ export default function PullFiles({ loaderData }: Route.ComponentProps) {
       {answer?.error !== undefined && answer.lineComment === undefined && (
         <Message tone="error">{answer.error}</Message>
       )}
+      {unplaced && <UnplacedLineComment comment={unplaced} />}
       {truncated && (
         <Message tone="warning" announce={false}>
           More than 3,000 files changed: only the first 3,000 are listed.
@@ -532,12 +551,7 @@ export default function PullFiles({ loaderData }: Route.ComponentProps) {
                       headSha={headSha}
                       mergeBaseSha={mergeBaseSha}
                       diffStyle={diffStyle}
-                      refused={
-                        answer?.lineComment?.path === f.filename &&
-                        answer.lineComment.viewer === viewer
-                          ? answer.lineComment
-                          : undefined
-                      }
+                      refused={refused?.path === f.filename ? refused : undefined}
                     />
                   ))}
                 </WindowVirtualizer>

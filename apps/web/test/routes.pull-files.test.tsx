@@ -608,7 +608,14 @@ describe("a line comment's lines", () => {
     renderPage(
       () => (
         <Drafts viewer={VIEWER} page="/ada/demo/pull/7">
-          <LineCommentForm path="a.ts" headSha={HEAD} pick={pick} open onToggle={() => {}} />
+          <LineCommentForm
+            path="a.ts"
+            headSha={HEAD}
+            mergeBaseSha={BASE}
+            pick={pick}
+            open
+            onToggle={() => {}}
+          />
         </Drafts>
       ),
       "/ada/demo/pull/7/files",
@@ -743,6 +750,7 @@ describe("diff comments", () => {
       request: formPost("/ada/demo/pull/7/files", {
         viewer: VIEWER,
         ...line,
+        merge_base_sha: BASE,
         side: "RIGHT",
         line: "99",
       }),
@@ -759,10 +767,14 @@ describe("diff comments", () => {
         line: "99",
         body: "nit",
         head: HEAD,
+        base: BASE,
         viewer: VIEWER,
       },
     });
-    const pageOf = (answer: unknown) =>
+    const pageOf = (
+      answer: unknown,
+      files = [{ ...file("dir/a b.ts"), patch: undefined, hasPatch: true }],
+    ) =>
       renderPage(
         PullFiles,
         "/ada/demo/pull/7/files",
@@ -773,7 +785,7 @@ describe("diff comments", () => {
           viewer: VIEWER,
           viewerKnown: true,
           cursor: null,
-          files: [{ ...file("dir/a b.ts"), patch: undefined, hasPatch: true }],
+          files,
           headSha: HEAD,
           mergeBaseSha: BASE,
           truncated: false,
@@ -803,6 +815,30 @@ describe("diff comments", () => {
     });
     expect(another).not.toContain("nit</textarea>");
     expect(another).not.toContain("Line 99 is not in the diff.");
+    // A push took the file out of the comparison before the answer came back.
+    const elsewhere = [{ ...file("other.ts"), patch: undefined, hasPatch: true }];
+    const gone = pageOf(outcome, elsewhere);
+    expect(gone).toContain("Line 99 is not in the diff.");
+    expect(gone).toContain("dir/a b.ts is not among the files shown here");
+    expect(gone).toMatch(/<textarea[^>]*readOnly=""[^>]*>nit<\/textarea>/);
+    const goneAll = pageOf(outcome, []);
+    expect(goneAll).toContain("Line 99 is not in the diff.");
+    expect(goneAll).toMatch(/<textarea[^>]*readOnly=""[^>]*>nit<\/textarea>/);
+    const goneAnother = pageOf(
+      { ...(outcome as object), lineComment: { ...refused, viewer: "usr_other" } },
+      elsewhere,
+    );
+    expect(goneAnother).not.toContain("nit</textarea>");
+    expect(goneAnother).not.toContain("Line 99 is not in the diff.");
+    // The merge base moved, the head did not: old-side lines are asked for again, new-side kept.
+    const rebased = { ...refused, base: "e".repeat(40) };
+    const left = pageOf({ ...(outcome as object), lineComment: { ...rebased, side: "LEFT" } });
+    expect(left).toContain("The merge base moved to");
+    expect(left).toMatch(/name="line" value=""/);
+    expect(left).toMatch(/<textarea[^>]*name="body"[^>]*>nit<\/textarea>/);
+    const right = pageOf({ ...(outcome as object), lineComment: rebased });
+    expect(right).not.toContain("The merge base moved to");
+    expect(right).toMatch(/name="line" value="99"/);
   });
 
   it("are refused without asking the API when their lines are not lines", async () => {
