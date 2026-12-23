@@ -28,7 +28,9 @@ const MINE = [
   { login: "Acme", id: "org_1", repos_url: "", members_url: "", description: null, role: "admin" },
 ];
 
-type Answers = Partial<Record<"repos" | "members" | "teams" | "mine", () => Response>>;
+type Answers = Partial<
+  Record<"repos" | "members" | "teams" | "mine", (() => Response) | undefined>
+>;
 
 async function load(org: string, answers: Answers, query = "") {
   const { context, calls } = fakeApi((request) => {
@@ -139,15 +141,23 @@ describe("an organization's page data", () => {
 });
 
 describe("an organization's page", () => {
-  const data = {
+  type Shown = {
+    login: string;
+    role: "admin" | "member" | null;
+    repos: ReturnType<typeof repo>[];
+    pages: { next: string | null; first: string | null };
+    members: { list: { id: string; login: string; role: string }[]; more: boolean } | null;
+    teams: { list: { slug: string; name: string }[]; more: boolean } | null;
+  };
+  const data: Shown = {
     login: "acme",
-    role: "admin" as "admin" | "member" | null,
+    role: "admin",
     repos: [repo("api")],
     pages: { next: null, first: null },
     members: { list: MEMBERS.members, more: true },
     teams: { list: TEAMS.teams, more: false },
   };
-  const shown = (overrides: Partial<typeof data> = {}) =>
+  const shown = (overrides: Partial<Shown> = {}) =>
     renderPage(Organization, "/acme", { ...data, ...overrides });
   const hrefs = (html: string) =>
     [...html.slice(html.indexOf("<main")).matchAll(/href="([^"]+)"/g)].map((m) => m[1]);

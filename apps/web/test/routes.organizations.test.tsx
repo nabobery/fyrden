@@ -95,7 +95,7 @@ describe("the organizations page", () => {
   it("links each organization to its own page", () => {
     const routeOf = (path: string) => matchRoutes(routes as never, path)?.at(-1)?.route;
     expect(routeOf("/acme")).toMatchObject({ file: "routes/org.tsx" });
-    expect(hrefs(shown([acme, beta])).filter((href) => !href.includes("/settings/"))).toEqual([
+    expect(hrefs(shown([acme, beta])).filter((href) => !href?.includes("/settings/"))).toEqual([
       "/acme",
       "/beta",
     ]);

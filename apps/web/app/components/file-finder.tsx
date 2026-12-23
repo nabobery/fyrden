@@ -18,37 +18,9 @@ import {
   waitFor,
 } from "../lib/path-pages.js";
 import { FINDER_SHOWN } from "../lib/path-search.js";
+import { useSingleKeyShortcut, useSingleKeyShortcuts } from "../lib/shortcuts.js";
 import { encodePath } from "../lib/types.js";
 import "./file-finder.css";
-
-const SHORTCUT_KEY = "fyrden.finder.shortcut";
-
-function shortcutStored(): boolean {
-  try {
-    return localStorage.getItem(SHORTCUT_KEY) !== "off";
-  } catch {
-    return true;
-  }
-}
-
-function storeShortcut(on: boolean): void {
-  try {
-    if (on) localStorage.removeItem(SHORTCUT_KEY);
-    else localStorage.setItem(SHORTCUT_KEY, "off");
-  } catch {
-    // Stays as it is for this page only.
-  }
-}
-
-/** Whether typing in `target` means typing: the real target, inside a shadow root too. */
-function isEditable(target: EventTarget | undefined): boolean {
-  return (
-    target instanceof Element &&
-    target.closest(
-      'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"]',
-    ) !== null
-  );
-}
 
 /**
  * "Go to file": a link to the ref's folders without scripts, a search over the ref's
@@ -76,7 +48,7 @@ export function FileFinder({
   const [version, changed] = useReducer((n: number) => n + 1, 0);
   const [query, setQuery] = useState("");
   const [chosen, setChosen] = useState<string | null>(null);
-  const [shortcut, setShortcut] = useState(true);
+  const [, setShortcuts] = useSingleKeyShortcuts();
   const stop = useRef<AbortController | null>(null);
   const listedAt = useRef<string | null>(null);
 
@@ -90,8 +62,6 @@ export function FileFinder({
       dialog.current?.close();
     };
   }, [owner, repo, gitRef]);
-
-  useEffect(() => setShortcut(shortcutStored()), []);
 
   function open(): void {
     const box = dialog.current;
@@ -128,19 +98,7 @@ export function FileFinder({
     void next.run();
   }
 
-  useEffect(() => {
-    if (!shortcut) return;
-    const onKey = (event: globalThis.KeyboardEvent) => {
-      if (event.key !== "t" || event.repeat || event.isComposing || event.defaultPrevented) return;
-      if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
-      if (isEditable(event.composedPath()[0])) return;
-      if (document.querySelector("dialog[open]")) return;
-      event.preventDefault();
-      open();
-    };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  });
+  const shortcut = useSingleKeyShortcut("t", open);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: `version` says the list grew
   const { shown, total } = useMemo(
@@ -199,6 +157,7 @@ export function FileFinder({
         onClick={onOpenerClick}
         aria-haspopup="dialog"
         aria-keyshortcuts={shortcut ? "t" : undefined}
+        data-file-finder-opener=""
       >
         Go to file
       </a>
@@ -292,12 +251,9 @@ export function FileFinder({
           <input
             type="checkbox"
             checked={shortcut}
-            onChange={(event) => {
-              setShortcut(event.currentTarget.checked);
-              storeShortcut(event.currentTarget.checked);
-            }}
+            onChange={(event) => setShortcuts(event.currentTarget.checked)}
           />{" "}
-          Use the <kbd>t</kbd> shortcut
+          Use the <kbd>t</kbd> and <kbd>w</kbd> shortcuts
         </label>
       </dialog>
     </>

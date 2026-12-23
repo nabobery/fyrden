@@ -1,0 +1,96 @@
+@layer components {
+  .site-palette {
+    display: inline-flex;
+    flex: none;
+    grid-area: palette;
+    align-items: center;
+    justify-content: center;
+    width: var(--control);
+    height: var(--control);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-md);
+    background: var(--panel);
+    color: var(--fg);
+  }
+  .site-palette:hover {
+    border-color: var(--fg);
+  }
+  dialog.command-palette {
+    width: min(36rem, calc(100vw - 2 * var(--gutter)));
+    max-height: calc(100vh - 2 * var(--space-4));
+    /* Not centred: the input would move as the list grows and shrinks. */
+    margin-top: var(--space-7);
+    padding: 0;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    background: var(--raised);
+    color: var(--fg);
+    box-shadow: var(--shadow-popover);
+  }
+  dialog.command-palette::backdrop {
+    background: color-mix(in srgb, var(--shadow) 50%, transparent);
+  }
+  .command-palette-body {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    padding: var(--space-3);
+  }
+  .command-palette input[role="combobox"] {
+    width: 100%;
+  }
+  .command-palette [role="listbox"] {
+    max-height: min(24rem, 55vh);
+    overflow: auto;
+  }
+  .command-palette [role="option"] {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    min-height: var(--control);
+    padding: var(--space-1) var(--space-2);
+    border-left: 3px solid transparent;
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+  }
+  .command-palette [role="option"]:hover {
+    background: var(--panel);
+  }
+  /* The bar tells it apart where a fill alone can't: forced colours, and a weak display. */
+  .command-palette [role="option"][aria-selected="true"] {
+    border-left-color: var(--accent);
+    background: var(--accent-wash);
+  }
+  .command-palette-label {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .command-palette-group {
+    flex: none;
+    color: var(--muted);
+    font-size: 0.75rem;
+  }
+  .command-palette-foot {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2) var(--space-3);
+    padding-top: var(--space-2);
+    border-top: 1px solid var(--border);
+    color: var(--muted);
+    font-size: 0.8125rem;
+  }
+  .command-palette-foot label {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    min-height: 1.5rem;
+  }
+  @media (forced-colors: active) {
+    .command-palette [role="option"][aria-selected="true"] {
+      border-left-color: Highlight;
+    }
+  }
+}

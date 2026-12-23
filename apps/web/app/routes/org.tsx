@@ -25,7 +25,6 @@ export function meta({ params }: Route.MetaArgs): Route.MetaDescriptors {
 
 const notFound = () => data("Not found", { status: 404 });
 
-/** The viewer's role in `org` and its handle as written there, from their own list; null when not found. */
 async function viewerRole(
   context: Readonly<RouterContextProvider>,
   request: Request,
@@ -47,7 +46,6 @@ async function viewerRole(
   return null;
 }
 
-/** A summary the page can do without: null when it could not be read. */
 async function optional<T>(read: Promise<ApiResult<T>>): Promise<T | null> {
   const res = await read.catch(() => null);
   return res?.status === 200 ? res.body : null;

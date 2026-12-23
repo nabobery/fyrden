@@ -10,6 +10,7 @@ const EXPECTED = [
   "CheckIcon",
   "ChevronDownIcon",
   "ChevronRightIcon",
+  "CommandIcon",
   "CopyIcon",
   "FileIcon",
   "FolderIcon",

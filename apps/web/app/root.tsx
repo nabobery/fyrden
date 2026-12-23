@@ -19,6 +19,7 @@ import "@fontsource-variable/schibsted-grotesk/wght.css";
 import "@fontsource-variable/geist-mono/wght.css";
 import "./app.css";
 import { AccountMenu } from "./components/account-menu.js";
+import { CommandPalette } from "./components/command-palette.js";
 import { Message } from "./components/message.js";
 import { type SessionUser, signedInUser } from "./lib/api.server.js";
 import { api } from "./lib/cloudflare.server.js";
@@ -169,6 +170,7 @@ function SiteHeader() {
                 placeholder="Search (repo:owner/name …)"
               />
             </Form>
+            <CommandPalette />
             <AccountMenu handle={user.handle}>
               <ThemeControl />
             </AccountMenu>

@@ -1,6 +1,7 @@
-import { type ReactNode, useEffect, useId, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { Link } from "react-router";
 import { branchesPage, tagsPage } from "../lib/ref-pages.js";
+import { useSingleKeyShortcut } from "../lib/shortcuts.js";
 import { useMenuDetails } from "../lib/use-menu-details.js";
 import { BranchIcon, ChevronDownIcon, TagIcon } from "./icons.js";
 import "./ref-switcher.css";
@@ -137,13 +138,19 @@ function RefMenu({
   const menu = useMenuDetails();
   const [hydrated, setHydrated] = useState(false);
   const [filter, setFilter] = useState("");
+  const filterBox = useRef<HTMLInputElement>(null);
   useEffect(() => setHydrated(true), []);
+  const shortcut = useSingleKeyShortcut("w", () => {
+    if (!menu.current) return;
+    menu.current.open = true;
+    filterBox.current?.focus();
+  });
   const wanted = filter.trim().toLowerCase();
   const matching = (names: readonly string[]) =>
     wanted === "" ? names : names.filter((name) => name.toLowerCase().includes(wanted));
   return (
     <details ref={menu} className="ref-switcher">
-      <summary className="repo-branch">
+      <summary className="repo-branch" aria-keyshortcuts={shortcut ? "w" : undefined}>
         {named}
         <span className="visually-hidden">: switch branch or tag</span>
         <ChevronDownIcon className="disclosure-chevron ref-switcher-chevron" />
@@ -151,6 +158,7 @@ function RefMenu({
       <div className="ref-switcher-panel">
         {hydrated && (
           <input
+            ref={filterBox}
             type="search"
             className="ref-switcher-filter"
             aria-label="Find a branch or tag"
