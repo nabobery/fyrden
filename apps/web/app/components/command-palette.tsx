@@ -17,7 +17,7 @@ const optionId = (i: number) => `command-palette-option-${i}`;
 
 const onApple = () => /Mac|iPhone|iPad/.test(navigator.platform);
 
-/** Without scripts, a link to search. */
+/** Without scripts, its button opens search. */
 export function CommandPalette() {
   const params = useParams();
   const navigate = useNavigate();
@@ -60,9 +60,6 @@ export function CommandPalette() {
 
   const toggle = useRef(open);
   toggle.current = () => (dialog.current?.open ? close() : open());
-  const fallback = useRef<HTMLAnchorElement>(null);
-  const opener = useRef<HTMLButtonElement>(null);
-  const refocus = useRef(false);
   useEffect(() => {
     const onThis = onApple();
     const onKey = (event: globalThis.KeyboardEvent) => {
@@ -73,16 +70,9 @@ export function CommandPalette() {
       toggle.current();
     };
     document.addEventListener("keydown", onKey);
-    refocus.current = fallback.current !== null && document.activeElement === fallback.current;
     setApple(onThis);
     return () => document.removeEventListener("keydown", onKey);
   }, []);
-
-  useEffect(() => {
-    if (apple === null || !refocus.current) return;
-    refocus.current = false;
-    opener.current?.focus();
-  }, [apple]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: the option to show is `active`'s
   useEffect(() => {
@@ -113,25 +103,22 @@ export function CommandPalette() {
 
   return (
     <>
-      {apple === null ? (
-        <a ref={fallback} className="site-palette" href="/search">
-          <CommandIcon />
-          <span className="visually-hidden">Go to a page</span>
-        </a>
-      ) : (
+      <form method="get" action="/search" className="site-palette-form">
         <button
-          ref={opener}
-          type="button"
+          type="submit"
           className="site-palette"
-          onClick={open}
+          onClick={(event) => {
+            event.preventDefault();
+            open();
+          }}
           aria-haspopup="dialog"
-          aria-keyshortcuts={apple ? "Meta+K" : "Control+K"}
-          title={apple ? "Go to a page (⌘K)" : "Go to a page (Ctrl+K)"}
+          aria-keyshortcuts={apple === null ? undefined : apple ? "Meta+K" : "Control+K"}
+          title={apple === null ? undefined : apple ? "Go to a page (⌘K)" : "Go to a page (Ctrl+K)"}
         >
           <CommandIcon />
           <span className="visually-hidden">Go to a page</span>
         </button>
-      )}
+      </form>
       {place && (
         // biome-ignore lint/a11y/useKeyWithClickEvents: Escape closes it, as every modal dialog
         <dialog

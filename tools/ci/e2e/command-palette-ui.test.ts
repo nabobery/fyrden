@@ -46,7 +46,7 @@ afterAll(async () => {
 });
 
 describe("the command palette", () => {
-  it("is a link to search without scripts", async () => {
+  it("opens search without scripts", async () => {
     const context = await page
       .context()
       .browser()
@@ -55,8 +55,8 @@ describe("the command palette", () => {
     try {
       const plain = await context.newPage();
       await plain.goto(`${stack.origin}/`);
-      await plain.getByRole("link", { name: "Go to a page" }).click();
-      await see(plain).toHaveURL(`${stack.origin}/search`);
+      await plain.getByRole("button", { name: "Go to a page" }).click();
+      await see(plain).toHaveURL(/\/search\??$/);
     } finally {
       await context.close();
     }
@@ -163,7 +163,7 @@ describe("the command palette", () => {
     await see(options().filter({ hasText: "Go to file" })).toHaveCount(1);
   });
 
-  it("keeps focus on its opener when scripts take the page over", async () => {
+  it("is the same button, keeping focus, before and after scripts take the page over", async () => {
     let release = () => {};
     const released = new Promise<void>((resolve) => {
       release = resolve;
@@ -174,10 +174,12 @@ describe("the command palette", () => {
     });
     try {
       await page.goto(`${stack.origin}/`, { waitUntil: "commit" });
-      await page.getByRole("link", { name: "Go to a page" }).focus();
+      await opener().focus();
+      await see(opener()).not.toHaveAttribute("aria-keyshortcuts");
       await see(page.locator("html[data-hydrated]")).toHaveCount(0);
       release();
       await page.locator("html[data-hydrated]").waitFor({ state: "attached" });
+      await see(opener()).toHaveAttribute("aria-keyshortcuts", /^(Meta|Control)\+K$/);
       await see(opener()).toBeFocused();
     } finally {
       release();

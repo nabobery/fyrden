@@ -1,8 +1,12 @@
 @layer components {
+  .site-palette-form {
+    display: flex;
+    flex: none;
+    grid-area: palette;
+  }
   .site-palette {
     display: inline-flex;
     flex: none;
-    grid-area: palette;
     align-items: center;
     justify-content: center;
     width: var(--control);
