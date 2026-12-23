@@ -325,7 +325,7 @@ describe("saving a ruleset", () => {
       ["exclude_shown", JSON.stringify([odd])],
       ["rule", "deletion"],
     ];
-    const kept = await save(EDIT, entries(odd.replace("\n", "\r\n")), () => json(stored));
+    const kept = await save(EDIT, entries(odd.replaceAll("\n", "\r\n")), () => json(stored));
     expect(await kept.calls[1]?.json()).toMatchObject({
       conditions: { ref_name: { include: ["~ALL"], exclude: [odd] } },
     });
@@ -539,7 +539,10 @@ describe("the ruleset editor", () => {
 
   it("says, by the agent reviews choice, that only people count by default and agents' change requests are ignored too", () => {
     const hint = editor().match(/<p id="pr-allow_agent_approvals-hint"[^>]*>(.*?)<\/p>/)?.[1] ?? "";
-    const text = hint.replace(/<[^>]+>/g, "").replaceAll("&#x27;", "'");
+    const text = hint
+      .split(/<[^>]+>/)
+      .join("")
+      .replaceAll("&#x27;", "'");
     expect(text).toContain("Off (the default), only people's reviews count");
     expect(text).toContain(
       "an agent's approval does not count, and neither does an agent's request for changes",
@@ -549,7 +552,7 @@ describe("the ruleset editor", () => {
 
   it("says, by the agents choice, what else holds agents to pull requests", () => {
     const hint = editor().match(/<p id="applies-some-hint"[^>]*>(.*?)<\/p>/)?.[1] ?? "";
-    const text = hint.replace(/<[^>]+>/g, "");
+    const text = hint.split(/<[^>]+>/).join("");
     expect(text).toContain("Choosing only Agents holds agents to this ruleset and no one else.");
     expect(text).toContain("when “Require a pull request” is on and enforcement is Active");
     expect(text).toContain("unless their role bypasses it");
