@@ -175,6 +175,7 @@ export const TOOLSET_AREAS: Readonly<Record<string, Toolset>> = {
   "repos.file_commits.": "code",
   "repos.paths.": "code",
   "repos.readme.": "code",
+  "repos.refs.": "code",
   "repos.tags.": "code",
   "repos.trees.": "code",
   "uploads.": "code",

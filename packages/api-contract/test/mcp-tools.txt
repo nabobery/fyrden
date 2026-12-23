@@ -255,6 +255,8 @@ get_archive  repos.archives.get  code  read  idempotent  -
 create_or_update_file  repos.contents.put  code  !read  !idempotent  destructive
 delete_file  repos.contents.delete  code  !read  idempotent  destructive
 commit_files  repos.file_commits.create  code  !read  !idempotent  destructive
+create_ref  repos.refs.create  code  !read  !idempotent  !destructive
+delete_ref  repos.refs.delete  code  !read  idempotent  destructive
 set_org_membership  orgs.memberships.set  orgs  !read  idempotent  destructive
 remove_org_membership  orgs.memberships.remove  orgs  !read  idempotent  destructive
 add_org_owner  admin.orgs.owners.add  admin  !read  idempotent  destructive

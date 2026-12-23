@@ -4158,7 +4158,6 @@ export class RepoDO extends MigratingDO {
     );
   }
 
-  /** A tree listing with paging and filters (see `treeListing`). */
   browseTreePage(input: TreeListingInput): Promise<Browsed<TreeListing>> {
     return this.#browse("browseTreePage", (b) => treeListing(b, input));
   }

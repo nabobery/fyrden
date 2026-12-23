@@ -918,6 +918,8 @@ network has is not found.
 | Raw file (`/raw/{path}`) | 24 MiB; larger answers `too_large` (clone the repository instead) |
 | Recursive tree listing (`/git/trees/{ref}?recursive=1`) | 10,000 entries; more, more trees than one request may read, or directories nested so that their trees together pass 32 MiB, is `truncated` |
 | `/git/trees/{tree_sha}` | Takes a branch, a tag or a commit SHA; a bare tree SHA is not found |
+| A tree listing's pages (`/git/trees/{ref}` with `per_page` or `cursor`) | Proposed: `per_page` 1 to 10,000 (10,000 without it). A cursor holds the path its page stopped at, 4,096 bytes at most: a page that stops at a longer path is `truncated` with a null `next_cursor` (clone the repository) |
+| A file's line window (`/contents/{path}` with `start_line` or `max_lines`) | Proposed: read from regular files of 4 MiB at most (larger answers 422 `too_large`: read its `download_url`); 64 KiB of the file's stored bytes a window, counted before base64; `max_lines` 1 to 65,536; `start_line` 1 to 10,000,000 |
 | Names that are not valid UTF-8 | Shown with replacement characters; such a file cannot be asked for by path (clone the repository) |
 | A directory page's cursor | Valid for that version of the directory; after the branch moves it answers `cursor_stale` |
 
@@ -1308,17 +1310,17 @@ every credential was listed all 275 tools, 805,281 bytes.
 
 | Credential | Tools | Bytes |
 |---|---|---|
-| Instance administrator's token (no scopes: all its rights) | 286 | 839,007 |
-| User's token (no scopes) | 279 | 829,294 |
-| Agent's own token (no scopes) | 248 | 770,716 |
-| User's token, `metadata:read`, `contents:read`, `pull_requests:read`, `issues:read` | 91 | 336,642 |
-| Delegated token, grant of `metadata:read` and `contents:read` | 77 | 265,564 |
-| User's token, `?toolset=code` | 23 | 72,866 |
+| Instance administrator's token (no scopes: all its rights) | 288 | 844,822 |
+| User's token (no scopes) | 281 | 835,109 |
+| Agent's own token (no scopes) | 250 | 776,531 |
+| User's token, `metadata:read`, `contents:read`, `pull_requests:read`, `issues:read` | 91 | 339,755 |
+| Delegated token, grant of `metadata:read` and `contents:read` | 77 | 268,677 |
+| User's token, `?toolset=code` | 25 | 78,681 |
 | User's token, `?toolset=pulls` | 32 | 166,670 |
 
 | What | Value |
 |---|---|
-| Tools | 286 (see above for what `tools/list` answers) |
+| Tools | 288 (see above for what `tools/list` answers) |
 | Browser requests | Only from the deployment's own hosts (`Origin`, against DNS rebinding): on `workers.dev`, both Fyrden Workers on the request's account subdomain; the hosts in `FYRDEN_OWN_HOSTS`; loopback. Native clients send no `Origin` |
 | Request body | 8 MiB, as REST |
 | CPU per request | **Measured** on Workers Free (2026-10-14, `wrangler tail`): `tools/list` 5 ms on a warm isolate with 63 tools (45 to 160 ms before tool schemas were converted once per isolate); `whoami` 32 ms and `resources/read` 16 ms (measured before that change) |
