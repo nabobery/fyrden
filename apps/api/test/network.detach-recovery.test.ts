@@ -567,6 +567,25 @@ describe("detach recovery cleanup", () => {
   });
 });
 
+describe("detach recovery without its cursor", () => {
+  const encoded = (value: unknown) => new TextEncoder().encode(JSON.stringify(value));
+
+  it("a cursor whose run id is no run id blocks as unreadable and starts again from the start", async () => {
+    const { f, networkId } = await forked();
+    const begun = await startDetach(f, networkId);
+    const saved = (await readDetachCursor(f)) as DetachCursor;
+    await setCursor(f, encoded({ ...saved, runId: "invalid" }));
+    expect(await driveDetach(f.stub)).toBe("failed");
+    expect(await f.stub.detachStatus()).toMatchObject({
+      state: "blocked",
+      blocked: { reason: "unreadable_cursor" },
+    });
+    expect(await f.stub.resumeDetach({ fromStart: true })).toEqual({ ok: true, fromStart: true });
+    expect(await driveDetach(f.stub)).toBe("done");
+    await expectDetached(f, networkId, begun.newNetworkId);
+  });
+});
+
 /** The detach job as left by an object reset mid-slice, `attempts` failed attempts in a row before. */
 const loseLease = (f: TestRepo, attempts: number) =>
   inRepo(f.stub, ({ git }) => {

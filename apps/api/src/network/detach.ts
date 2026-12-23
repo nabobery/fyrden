@@ -488,6 +488,7 @@ function readCursor(bytes: Uint8Array | null | undefined): DetachCursor | undefi
     cursor.phase !== undefined &&
     PHASES.includes(cursor.phase) &&
     typeof cursor.runId === "string" &&
+    isUlid(cursor.runId) &&
     typeof cursor.oldNetworkId === "string" &&
     typeof cursor.newNetworkId === "string" &&
     Number.isInteger(cursor.round) &&
