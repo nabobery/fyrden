@@ -532,7 +532,7 @@ CREATE TABLE detach_intent (
         new_network_id TEXT NOT NULL,
         begun_at INTEGER NOT NULL,
         resolved_at INTEGER
-      ) STRICT;
+      , run_id TEXT, swapped_at INTEGER) STRICT;
 CREATE TABLE digest_credit (
         subject TEXT PRIMARY KEY CHECK (subject IN ('issue', 'pull')),
         epoch_gen INTEGER NOT NULL,

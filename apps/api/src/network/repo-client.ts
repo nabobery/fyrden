@@ -1,4 +1,5 @@
 import type { Metrics } from "@fyrden/adapters-cloudflare/obs";
+import type { DetachHooks, DetachNotifyStep } from "./detach.js";
 
 /*
  * How a repository object reaches its fork network's object: for the
@@ -39,16 +40,25 @@ export async function networkMembersAfter(
 export function detachNotifier(
   env: Env,
   repoId: () => string,
+  hooks: () => DetachHooks = () => ({}),
 ): (oldNetworkId: string, newNetworkId: string) => Promise<void> {
   return async (oldNetworkId, newNetworkId) => {
     const id = repoId();
-    await env.NETWORK.getByName(newNetworkId).registerRoot({ networkId: newNetworkId, repoId: id });
-    await env.NETWORK.getByName(oldNetworkId).completeDetach({
-      networkId: oldNetworkId,
-      repoId: id,
-    });
-    await env.DIRECTORY.prepare("UPDATE repos SET network_id = ?, updated_at = ? WHERE id = ?")
-      .bind(newNetworkId, Date.now(), id)
-      .run();
+    const step = async (name: DetachNotifyStep, call: () => Promise<unknown>) => {
+      await hooks().onNotify?.(name, "before");
+      await call();
+      await hooks().onNotify?.(name, "after");
+    };
+    await step("register_root", () =>
+      env.NETWORK.getByName(newNetworkId).registerRoot({ networkId: newNetworkId, repoId: id }),
+    );
+    await step("complete_detach", () =>
+      env.NETWORK.getByName(oldNetworkId).completeDetach({ networkId: oldNetworkId, repoId: id }),
+    );
+    await step("directory", () =>
+      env.DIRECTORY.prepare("UPDATE repos SET network_id = ?, updated_at = ? WHERE id = ?")
+        .bind(newNetworkId, Date.now(), id)
+        .run(),
+    );
   };
 }

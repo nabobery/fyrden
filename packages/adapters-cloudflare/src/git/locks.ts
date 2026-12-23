@@ -163,6 +163,21 @@ export class RepoLocks {
     this.#wake(handle.name);
   }
 
+  /**
+   * Releases `name` while `holder` holds it, whatever the handle: for a
+   * holder that lost its handle (a cursor it can no longer read).
+   */
+  releaseHolder(name: string, holder: string): void {
+    const written = run(
+      this.context.storage,
+      "DELETE FROM locks WHERE name = ? AND holder = ?",
+      name,
+      holder,
+    );
+    countRowsWritten(this.context, "locks.release", written);
+    if (written > 0) this.#wake(name);
+  }
+
   /** Runs `fn` holding the lock, releasing it however `fn` ends. */
   async withLock<T>(
     name: string,

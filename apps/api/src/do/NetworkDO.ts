@@ -512,10 +512,31 @@ export class NetworkDO extends MigratingDO {
     this.registry.endDetach(input.repoId, "detached");
   }
 
-  /** Records `repoId` as the root of a network created for it (a detached repository's new network). */
-  registerRoot(input: { networkId: string; repoId: string }): void {
-    this.registry.ensure(input.networkId);
-    if (!this.registry.member(input.repoId)) this.registry.addMember(input.repoId, null, "active");
+  /**
+   * Records `repoId` as the root of a network created for it (a detached
+   * repository's new network), only while the directory lists it as
+   * active: its deletion is marked there before it leaves its networks,
+   * so a late call never leaves a member behind.
+   */
+  async registerRoot(input: { networkId: string; repoId: string }): Promise<void> {
+    let failure: { error: unknown } | undefined;
+    // No `removeMember` runs between the read and the insert. A failed read is thrown outside
+    // the gate: thrown inside, it would reset the object.
+    await this.ctx.blockConcurrencyWhile(async () => {
+      try {
+        const row = await this.env.DIRECTORY.withSession("first-primary")
+          .prepare("SELECT state FROM repos WHERE id = ?")
+          .bind(input.repoId)
+          .first<{ state: string }>();
+        if (row?.state !== "active") return;
+        this.registry.ensure(input.networkId);
+        if (!this.registry.member(input.repoId))
+          this.registry.addMember(input.repoId, null, "active");
+      } catch (error) {
+        failure = { error };
+      }
+    });
+    if (failure) throw failure.error;
   }
 
   /**

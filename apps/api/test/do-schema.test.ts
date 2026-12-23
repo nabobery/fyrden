@@ -46,6 +46,7 @@ import repoV58 from "./fixtures/do-schemas/RepoDO/v58.sql?raw";
 import repoV59 from "./fixtures/do-schemas/RepoDO/v59.sql?raw";
 import repoV60 from "./fixtures/do-schemas/RepoDO/v60.sql?raw";
 import repoV61 from "./fixtures/do-schemas/RepoDO/v61.sql?raw";
+import repoV62 from "./fixtures/do-schemas/RepoDO/v62.sql?raw";
 
 // One fixture per released schema version: an object last migrated by any
 // released build must reach the same schema as a fresh one. The latest
@@ -97,6 +98,7 @@ const fixtures: Record<
       59: repoV59,
       60: repoV60,
       61: repoV61,
+      62: repoV62,
     },
   },
 };

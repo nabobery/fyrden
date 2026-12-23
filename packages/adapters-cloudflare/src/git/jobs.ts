@@ -442,6 +442,10 @@ export class JobQueue {
     return written > 0;
   }
 
+  isClaimed(job: Job): boolean {
+    return this.#owns(job);
+  }
+
   get(
     jobId: string,
   ):

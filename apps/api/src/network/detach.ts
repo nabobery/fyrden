@@ -1,5 +1,7 @@
 import {
   DETACH_FREEZE_HOLDER,
+  FinalJobError,
+  isUlid,
   type Job,
   type JobHandler,
   LOCK_REF_COMMIT,
@@ -23,7 +25,11 @@ import { newRunId } from "../git/maintenance/ids.js";
 import { decodeBitSets, encodeBitSets, MarkSession, markName } from "../git/maintenance/mark.js";
 import type { MaintenancePolicy } from "../git/maintenance/policy.js";
 import { reflogRoots } from "../git/maintenance/reflog-roots.js";
-import { type RewriteState, rewriteSlice } from "../git/maintenance/rewrite.js";
+import {
+  RewriteRefusedError,
+  type RewriteState,
+  rewriteSlice,
+} from "../git/maintenance/rewrite.js";
 import {
   type CallCounter,
   decodeJson,
@@ -35,6 +41,7 @@ import {
   putScratch,
   type ScratchRun,
 } from "../git/maintenance/storage.js";
+import { NETWORK_RECLAIM_JOB } from "./reclaim.js";
 
 /*
  * Detach: a repository leaves its fork network by
@@ -66,13 +73,23 @@ import {
  *    releases the network's claims or deletes unshared bytes after the
  *    retention), the commit graph keeps only commits the new packs hold,
  *    and the job's cursor moves to the next step, so a replay after any
- *    failure from here on never swaps again.
+ *    failure from here on never swaps again. The intent records the swap
+ *    too: started again without its cursor, the detach only notifies.
  * 5. Clean up the run's scratch objects and leases, and tell the networks
  *    (the old one: detached; the new one: its root) and the directory,
- *    retried until done; every part of it is safe to repeat.
+ *    retried without a limit at a capped interval; every part of it is safe
+ *    to repeat.
  *
  * Packs pushed while the job runs go to the new network already (the
  * repository's network id changed when the detach began).
+ *
+ * Once the repository accepted the start there is no undo, only forward:
+ * before the swap, a detach that cannot go on is `blocked` (its job failed,
+ * its intent unresolved): the write freeze is released, the cursor is kept
+ * with the reason, and `resumeDetach` continues it. The write freeze lasts
+ * until a deadline fixed when it begins; past it the lock is released, the
+ * round goes on unfrozen after a back-off, and after a few such lapses the
+ * detach blocks as too busy.
  */
 
 export const DETACH_JOB_ID = "detach";
@@ -131,21 +148,41 @@ export interface DetachOperation {
 
 interface DetachIntent {
   readonly operationId: string;
+  readonly oldNetworkId: string;
   readonly newNetworkId: string;
+  readonly begunAt: number;
+  readonly resolvedAt: number | null;
   readonly resolved: boolean;
+  readonly runId: string | null;
+  readonly swappedAt: number | null;
 }
 
 function savedIntent(git: RepoGitStorage): DetachIntent | undefined {
   const row = git.context.storage.sql
-    .exec<{ operation_id: string; new_network_id: string; resolved_at: number | null }>(
-      "SELECT operation_id, new_network_id, resolved_at FROM detach_intent",
+    .exec<{
+      operation_id: string;
+      old_network_id: string;
+      new_network_id: string;
+      begun_at: number;
+      resolved_at: number | null;
+      run_id: string | null;
+      swapped_at: number | null;
+    }>(
+      `SELECT operation_id, old_network_id, new_network_id, begun_at, resolved_at, run_id,
+         swapped_at
+       FROM detach_intent`,
     )
     .toArray()[0];
   return row
     ? {
         operationId: row.operation_id,
+        oldNetworkId: row.old_network_id,
         newNetworkId: row.new_network_id,
+        begunAt: row.begun_at,
+        resolvedAt: row.resolved_at,
         resolved: row.resolved_at !== null,
+        runId: row.run_id,
+        swappedAt: row.swapped_at,
       }
     : undefined;
 }
@@ -257,10 +294,55 @@ export function detachTooLarge(
 }
 /** Rounds before the swap keeps the write freeze across a catch-up. Proposed. */
 const FREEZE_AFTER_ROUNDS = 3;
-/** How long the freeze (the commit lock) is held without renewal. Proposed. */
-const FREEZE_MS = 10 * 60 * 1000;
+/**
+ * How long a write freeze lasts in all, from when it begins: renewed at
+ * each slice up to this deadline, never past it. Proposed.
+ */
+export const DETACH_FREEZE_MS = 2 * 60 * 1000;
+/** How long a round goes on unfrozen after its freeze lapsed, for pushes to land. Proposed. */
+export const DETACH_FREEZE_BACKOFF_MS = 60 * 1000;
+/** Freezes that may lapse before the detach blocks as `too_busy`. Proposed. */
+export const DETACH_FREEZE_LAPSES = 3;
 const SWAP_LOCK_MS = 30_000;
 const BUSY_RETRY_MS = 5_000;
+/** How soon a block that failed on the job's last attempt is tried again. Proposed. */
+const BLOCK_RETRY_MS = 10_000;
+/** Failed attempts in a row from one saved state before its round starts again. Proposed. */
+const RESTART_AFTER_FAILURES = 2;
+/** Rounds started again after failures, per detach, before failures run out its attempts. Proposed. */
+const MAX_FAILED_RESTARTS = 2;
+/** After the swap, how soon a failed notification is tried again: doubling per failure, capped. Proposed. */
+const NOTIFY_RETRY_MS = 10_000;
+const NOTIFY_RETRY_MAX_MS = 15 * 60 * 1000;
+/** Proposed. */
+const RECLAIM_WAIT_MS = 30_000;
+
+/**
+ * Why a detach stopped before its swap, waiting for `resumeDetach`:
+ * - `unreadable_cursor`: this version cannot read the job's cursor (none,
+ *   one another version wrote, or one whose run id is not a ULID).
+ * - `missing_object`: the closure names an object no pack it reads holds.
+ * - `too_large`: a round would rewrite more than garbage collection may
+ *   (objects, source packs, their bytes, or a slice's R2 calls).
+ * - `retries_exhausted`: a step kept failing (an outage, say).
+ * - `too_busy`: its write freeze lapsed `DETACH_FREEZE_LAPSES` times.
+ * - `stopped`: its job ended without saying why (stopped by the
+ *   repository's deletion, or by an older version).
+ */
+export type DetachBlockReason =
+  | "unreadable_cursor"
+  | "missing_object"
+  | "too_large"
+  | "retries_exhausted"
+  | "too_busy"
+  | "stopped";
+
+export interface DetachBlock {
+  readonly reason: DetachBlockReason;
+  readonly at: number;
+  readonly phase: DetachCursor["phase"];
+  readonly error?: string | undefined;
+}
 
 interface Source {
   readonly id: PackId;
@@ -297,13 +379,29 @@ export interface DetachCursor {
   readonly rootsRound?: number | undefined;
   /** Verify: how many held roots it covers, listed in a scratch object (none: not written). */
   readonly held?: number | undefined;
+  /** When the write freeze (`freeze`) ends for good, fixed when it begins. */
+  readonly freezeUntil?: number | undefined;
+  readonly freezeLapses?: number | undefined;
+  /** The lease that keeps `outputs` from being reclaimed, and when it expires. */
+  readonly outputsLease?: string | undefined;
+  readonly outputsLeaseUntil?: number | undefined;
+  /** How many outputs (the first ones) `outputsLease` covers. */
+  readonly outputsLeased?: number | undefined;
+  readonly restarts?: number | undefined;
+  readonly notifyFailures?: number | undefined;
+  /** Set while the detach is blocked (its job failed). */
+  readonly blocked?: DetachBlock | undefined;
 }
+
+export type DetachNotifyStep = "register_root" | "complete_detach" | "directory";
 
 export interface DetachHooks {
   /** At the start of each slice, with its cursor. For tests. */
   readonly onSlice?: (cursor: DetachCursor) => Promise<void> | void;
   /** Right after the swap transaction committed; throwing fails the slice. For tests. */
   readonly afterSwap?: () => Promise<void> | void;
+  /** Before and after each call of the notification; throwing fails it there. For tests. */
+  readonly onNotify?: (step: DetachNotifyStep, when: "before" | "after") => Promise<void> | void;
 }
 
 export interface DetachWiring {
@@ -355,9 +453,10 @@ export function beginDetach(
     );
   if (oldNetworkId === newNetworkId)
     return refuseDetach(git, { ok: false, error: "already in that network" }, operation);
+  const runId = newRunId(git);
   const cursor: DetachCursor = {
     v: 1,
-    runId: newRunId(git),
+    runId,
     phase: "mark",
     oldNetworkId,
     newNetworkId,
@@ -372,27 +471,379 @@ export function beginDetach(
     git.jobs.ensure("detach", DETACH_JOB_ID, { cursor: encodeJson(cursor) });
     git.context.storage.sql.exec(
       `INSERT OR REPLACE INTO detach_intent
-         (id, operation_id, old_network_id, new_network_id, begun_at, resolved_at)
-       VALUES (1, ?, ?, ?, ?, NULL)`,
+         (id, operation_id, old_network_id, new_network_id, begun_at, resolved_at, run_id)
+       VALUES (1, ?, ?, ?, ?, NULL, ?)`,
       operation?.id ?? newUlid(),
       oldNetworkId,
       newNetworkId,
       git.context.now(),
+      runId,
     );
     if (operation) raiseFence(git, operation);
   });
   return { ok: true };
 }
 
+const PHASES: readonly DetachCursor["phase"][] = [
+  "mark",
+  "write",
+  "verify",
+  "prune",
+  "swap",
+  "notify",
+];
+
+function readCursor(bytes: Uint8Array | null | undefined): DetachCursor | undefined {
+  const cursor = decodeJson<Partial<DetachCursor> | null>(bytes ?? null);
+  if (typeof cursor !== "object" || cursor === null) return undefined;
+  const readable =
+    cursor.v === 1 &&
+    cursor.phase !== undefined &&
+    PHASES.includes(cursor.phase) &&
+    typeof cursor.runId === "string" &&
+    isUlid(cursor.runId) &&
+    typeof cursor.oldNetworkId === "string" &&
+    typeof cursor.newNetworkId === "string" &&
+    Number.isInteger(cursor.round) &&
+    Number.isInteger(cursor.version) &&
+    Number.isInteger(cursor.seq) &&
+    Array.isArray(cursor.sources) &&
+    Array.isArray(cursor.outputs);
+  return readable ? (cursor as DetachCursor) : undefined;
+}
+
+class DetachTooLargeError extends Error {
+  override readonly name = "DetachTooLargeError";
+}
+
+/** A round begun with no source packs while its roots name objects: blocks with that round's cursor. */
+class RootsUnheldError extends Error {
+  override readonly name = "RootsUnheldError";
+  constructor(
+    readonly cursor: DetachCursor,
+    readonly missing: MissingObjectError,
+  ) {
+    super(missing.message);
+  }
+}
+
+const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+const blockedError = (reason: DetachBlockReason, error?: string) =>
+  `detach blocked (${reason})${error ? `: ${error}` : ""}`;
+
 export function detachHandler(git: RepoGitStorage, wiring: DetachWiring): JobHandler {
   return {
     runSlice: async (job) => {
-      const cursor = decodeJson<DetachCursor>(job.cursor);
-      if (cursor?.v !== 1) return { done: true };
-      await wiring.hooks?.().onSlice?.(cursor);
-      return new DetachSlice(git, wiring, wiring.blocks?.()).run(job, cursor);
+      const intent = savedIntent(git);
+      if (intent?.resolved) return { done: true };
+      const cursor = readCursor(job.cursor);
+      if (!cursor) {
+        wiring.log.error("a detach cursor this version cannot read; the detach is blocked", {
+          cursorBytes: job.cursor?.length ?? 0,
+        });
+        try {
+          releaseFreezeUnderClaim(git, job);
+        } catch (error) {
+          if (!job.lastAttempt || !git.jobs.isClaimed(job)) throw error;
+          return retryBlockLater(git, wiring, error);
+        }
+        git.context.metrics.count(
+          "git.maintenance",
+          { job: "detach", what: "blocked_unreadable_cursor" },
+          1,
+        );
+        throw new FinalJobError(blockedError("unreadable_cursor"));
+      }
+      if (cursor.blocked) throw new FinalJobError(blockedError(cursor.blocked.reason));
+      backfillRunId(git, intent, cursor);
+      const slice = new DetachSlice(git, wiring, wiring.blocks?.());
+      try {
+        await wiring.hooks?.().onSlice?.(cursor);
+        return await slice.run(job, cursor);
+      } catch (error) {
+        return slice.failed(job, cursor, error);
+      }
+    },
+    // Slices lost with their lease (the object reset) `maxAttempts` times in a row: before the
+    // swap the detach blocks; after it the job is queued afresh, as its notification never fails.
+    exhausted: async (job) => {
+      const intent = savedIntent(git);
+      if (intent?.resolved) return;
+      const cursor = readCursor(git.jobs.get(DETACH_JOB_ID)?.cursor);
+      if (!cursor) {
+        releaseFreezeUnderClaim(git, job);
+        return;
+      }
+      backfillRunId(git, intent, cursor);
+      if (cursor.phase === "notify") {
+        git.jobs.restart("detach", DETACH_JOB_ID, { cursor: encodeJson(cursor) });
+        return;
+      }
+      blockCursor(git, wiring, job, cursor, "retries_exhausted", "slices lost with their lease");
     },
   };
+}
+
+function releaseFreezeUnderClaim(git: RepoGitStorage, job: Job): void {
+  git.context.storage.transactionSync(() => {
+    if (git.jobs.isClaimed(job)) git.locks.releaseHolder(LOCK_REF_COMMIT, DETACH_FREEZE_HOLDER);
+  });
+}
+
+function retryBlockLater(git: RepoGitStorage, wiring: DetachWiring, error: unknown): SliceResult {
+  git.context.metrics.count("git.maintenance", { job: "detach", what: "block_retried" }, 1);
+  wiring.log.warn("blocking the detach failed on its last attempt; trying again", {
+    error: errorText(error),
+  });
+  return {
+    done: false,
+    cursor: git.jobs.get(DETACH_JOB_ID)?.cursor ?? null,
+    runAfterMs: BLOCK_RETRY_MS,
+  };
+}
+
+/**
+ * Saves `cursor` as blocked and releases the detach's commit lock, its
+ * freeze or a lock a swap took since, in one transaction under the job's
+ * claim (a slice that lost its claim releases nothing its successor may
+ * hold). Throws, saving nothing, when the claim is lost or the release
+ * fails.
+ */
+function blockCursor(
+  git: RepoGitStorage,
+  wiring: DetachWiring,
+  job: Job,
+  cursor: DetachCursor,
+  reason: DetachBlockReason,
+  message: string | undefined,
+): void {
+  const blocked: DetachCursor = {
+    ...cursor,
+    freeze: undefined,
+    freezeUntil: undefined,
+    blocked: { reason, at: git.context.now(), phase: cursor.phase, error: message },
+  };
+  const saved = git.context.storage.transactionSync(() => {
+    if (!git.jobs.checkpoint(job, encodeJson(blocked))) return false;
+    git.locks.releaseHolder(LOCK_REF_COMMIT, DETACH_FREEZE_HOLDER);
+    return true;
+  });
+  if (!saved) throw new Error("the detach job was taken over while it blocked");
+  git.context.metrics.count("git.maintenance", { job: "detach", what: `blocked_${reason}` }, 1);
+  wiring.log.warn("detach blocked", {
+    reason,
+    phase: cursor.phase,
+    round: cursor.round,
+    error: message,
+  });
+}
+
+export interface DetachStatus {
+  /** `blocked`: the job stopped before the detach resolved; `resumeDetach` continues it. */
+  readonly state: "detaching" | "blocked" | "detached";
+  readonly operationId: string | null;
+  readonly oldNetworkId: string | null;
+  readonly newNetworkId: string | null;
+  readonly begunAt: number | null;
+  readonly resolvedAt: number | null;
+  readonly swappedAt: number | null;
+  readonly job: {
+    readonly state: string;
+    readonly attempts: number;
+    readonly lastError: string | null;
+  } | null;
+  readonly phase: DetachCursor["phase"] | null;
+  readonly round: number | null;
+  readonly outputs: number | null;
+  readonly freezeUntil: number | null;
+  readonly freezeLapses: number;
+  readonly notifyFailures: number;
+  readonly blocked: {
+    readonly reason: DetachBlockReason;
+    readonly at: number | null;
+    readonly phase: DetachCursor["phase"] | null;
+    readonly error: string | null;
+  } | null;
+  /** The job's cursor as stored, also when this version cannot read it. */
+  readonly cursor: Uint8Array | null;
+}
+
+/** Where the repository's detach stands; undefined when it never began one. */
+export function detachStatus(git: RepoGitStorage): DetachStatus | undefined {
+  const intent = savedIntent(git);
+  const job = git.jobs.get(DETACH_JOB_ID);
+  if (!intent && !job) return undefined;
+  const cursor = readCursor(job?.cursor);
+  const active = job?.state === "queued" || job?.state === "running";
+  const resolved = intent ? intent.resolved : job?.state === "done";
+  const state = resolved ? "detached" : active ? "detaching" : "blocked";
+  const reason: DetachBlockReason =
+    !job || job.state === "done"
+      ? "stopped"
+      : !cursor
+        ? "unreadable_cursor"
+        : (cursor.blocked?.reason ?? "stopped");
+  return {
+    state,
+    operationId: intent?.operationId ?? null,
+    oldNetworkId: intent?.oldNetworkId ?? cursor?.oldNetworkId ?? null,
+    newNetworkId: intent?.newNetworkId ?? cursor?.newNetworkId ?? null,
+    begunAt: intent?.begunAt ?? null,
+    resolvedAt: intent?.resolvedAt ?? null,
+    swappedAt: intent?.swappedAt ?? null,
+    job: job ? { state: job.state, attempts: job.attempts, lastError: job.lastError } : null,
+    phase: cursor?.phase ?? null,
+    round: cursor?.round ?? null,
+    outputs: cursor?.outputs.length ?? null,
+    freezeUntil: cursor?.freezeUntil ?? null,
+    freezeLapses: cursor?.freezeLapses ?? 0,
+    notifyFailures: cursor?.notifyFailures ?? 0,
+    blocked:
+      state === "blocked"
+        ? {
+            reason,
+            at: cursor?.blocked?.at ?? null,
+            phase: cursor?.blocked?.phase ?? cursor?.phase ?? null,
+            error: cursor?.blocked?.error ?? job?.lastError ?? null,
+          }
+        : null,
+    cursor: job?.cursor ?? null,
+  };
+}
+
+export type ResumeDetachResult =
+  | { readonly ok: true; readonly fromStart: boolean }
+  | {
+      readonly ok: false;
+      readonly code: "not_blocked" | "unreadable_cursor";
+      readonly error: string;
+    };
+
+/**
+ * Continues a blocked detach from its saved cursor, what blocked it
+ * cleared: a round blocked as `missing_object` or `too_large` is begun
+ * again, and a `too_busy` one gets its freeze lapses back. A cursor this
+ * version cannot read is kept unless `fromStart`: then the detach starts
+ * again from its intent (its networks and its run), and a missing cursor
+ * does too. Before the swap that begins its rounds again (`fromStart` in
+ * the result); once the intent recorded the swap, it only sends the
+ * notification. A cursor this version reads past the swap is continued.
+ */
+export function resumeDetach(
+  git: RepoGitStorage,
+  options: { readonly fromStart?: boolean } = {},
+): ResumeDetachResult {
+  const status = detachStatus(git);
+  if (status?.state !== "blocked")
+    return { ok: false, code: "not_blocked", error: "the repository has no blocked detach" };
+  const stored = git.jobs.get(DETACH_JOB_ID)?.cursor ?? null;
+  const saved = readCursor(stored);
+  const intent = savedIntent(git);
+  const swapped = intent !== undefined && intent.swappedAt !== null;
+  let cursor: DetachCursor;
+  const fromStart = !saved || (options.fromStart === true && saved.phase !== "notify");
+  if (!fromStart) cursor = resumed(saved);
+  else {
+    if (stored !== null && !saved && !options.fromStart)
+      return {
+        ok: false,
+        code: "unreadable_cursor",
+        error: "the detach cursor is of another version: upgrade, or resume from the start",
+      };
+    const { oldNetworkId, newNetworkId } = status;
+    if (!oldNetworkId || newNetworkId !== git.networkId())
+      return {
+        ok: false,
+        code: "unreadable_cursor",
+        error: "the detach's networks are not known: it cannot start again",
+      };
+    cursor = {
+      v: 1,
+      runId: intent?.runId ?? saved?.runId ?? storedRunId(stored) ?? newRunId(git),
+      phase: swapped ? "notify" : "mark",
+      oldNetworkId,
+      newNetworkId,
+      round: saved?.round ?? 0,
+      version: -1,
+      sources: [],
+      seq: 0,
+      outputs: [],
+    };
+  }
+  git.context.storage.transactionSync(() => {
+    git.jobs.restart("detach", DETACH_JOB_ID, { cursor: encodeJson(cursor) });
+    recordRunId(git, cursor.runId);
+  });
+  git.context.metrics.count("git.maintenance", { job: "detach", what: "resumed" }, 1);
+  return { ok: true, fromStart: fromStart && !swapped };
+}
+
+function backfillRunId(
+  git: RepoGitStorage,
+  intent: DetachIntent | undefined,
+  cursor: DetachCursor,
+): void {
+  if (intent && intent.runId === null) recordRunId(git, cursor.runId);
+}
+
+function recordRunId(git: RepoGitStorage, runId: string): void {
+  git.context.storage.sql.exec("UPDATE detach_intent SET run_id = ? WHERE run_id IS NULL", runId);
+}
+
+function storedRunId(bytes: Uint8Array | null): string | undefined {
+  const runId = decodeJson<{ runId?: unknown } | null>(bytes)?.runId;
+  return typeof runId === "string" && isUlid(runId) ? runId : undefined;
+}
+
+function resumed(cursor: DetachCursor): DetachCursor {
+  const next: DetachCursor = { ...cursor, blocked: undefined, notifyFailures: undefined };
+  switch (cursor.blocked?.reason) {
+    case "missing_object":
+    case "too_large":
+      return { ...next, rootsRound: undefined };
+    case "too_busy":
+      return { ...next, freezeLapses: undefined };
+    default:
+      return next;
+  }
+}
+
+/**
+ * In the transaction taking a restore generation: a detach not yet
+ * resolved (blocked or not) is queued again with its round begun again and
+ * its outputs dropped (their bytes, and its scratch objects, may be gone or
+ * of a later state than the restored cursor); its slices wait for
+ * `network_reclaim`. After the swap, its notification is sent again. A
+ * cursor this version cannot read is left as it is.
+ */
+export function restartDetachAfterRestore(git: RepoGitStorage): void {
+  if (savedIntent(git)?.resolved) return;
+  const job = git.jobs.get(DETACH_JOB_ID);
+  const cursor = job?.state === "done" ? undefined : readCursor(job?.cursor);
+  if (!cursor) return;
+  if (cursor.freeze) git.locks.release(cursor.freeze);
+  if (cursor.phase !== "notify") {
+    git.leases.releaseHolder(DETACH_JOB_ID);
+    schedulePackRetire(git.jobs, git.context.now());
+  }
+  const restored: DetachCursor =
+    cursor.phase === "notify"
+      ? { ...cursor, notifyFailures: undefined }
+      : {
+          ...cursor,
+          blocked: undefined,
+          rootsRound: undefined,
+          outputs: [],
+          freeze: undefined,
+          freezeUntil: undefined,
+          freezeLapses: undefined,
+          outputsLease: undefined,
+          outputsLeaseUntil: undefined,
+          outputsLeased: undefined,
+          restarts: undefined,
+        };
+  git.jobs.restart("detach", DETACH_JOB_ID, { cursor: encodeJson(restored) });
 }
 
 class DetachSlice {
@@ -425,9 +876,31 @@ class DetachSlice {
     };
   }
 
-  async run(job: Job, cursor: DetachCursor): Promise<SliceResult> {
+  async run(job: Job, start: DetachCursor): Promise<SliceResult> {
+    if (this.#reclaiming()) return this.#wait(start, RECLAIM_WAIT_MS);
+    if (start.phase === "notify") return this.#notify(start);
+    const frozen = this.#holdFreeze(job, start);
+    if (!("v" in frozen)) return frozen;
+    const held = this.#holdOutputs(frozen);
+    if ("gone" in held) {
+      this.wiring.log.warn("detach outputs were reclaimed; their round is begun again", {
+        round: held.gone.round,
+        kept: held.gone.outputs.length,
+      });
+      return this.#restartRound(held.gone);
+    }
+    const cursor = held.cursor;
+    const restarts = cursor.restarts ?? 0;
+    // Not progress: the failures go on counting, so a round that keeps failing still blocks.
+    if (job.attempts >= RESTART_AFTER_FAILURES * (restarts + 1) && restarts < MAX_FAILED_RESTARTS) {
+      this.wiring.log.warn("detach round begun again after repeated failures", {
+        phase: cursor.phase,
+        attempts: job.attempts,
+      });
+      return this.#restartRound({ ...cursor, restarts: restarts + 1 });
+    }
     // A round begun without the runs' commits or the reflog as roots could drop one: begun again.
-    if (cursor.phase !== "notify" && cursor.version >= 0 && cursor.rootsRound !== cursor.round)
+    if (cursor.version >= 0 && cursor.rootsRound !== cursor.round)
       return this.#restartRound(cursor);
     switch (cursor.phase) {
       case "mark":
@@ -441,19 +914,165 @@ class DetachSlice {
       case "swap":
         return this.#swap(job, cursor);
       case "notify":
-        // Everything after the swap, each part idempotent (a replay repeats it).
-        this.git.leases.releaseHolder(DETACH_JOB_ID);
-        await deleteRun(this.git, cursor.runId);
-        schedulePackRetire(this.git.jobs, this.git.context.now());
-        await this.wiring.notify(cursor.oldNetworkId, cursor.newNetworkId);
-        resolveDetach(this.git, cursor.newNetworkId);
-        this.wiring.log.info("repository detached", {
-          oldNetworkId: cursor.oldNetworkId,
-          newNetworkId: cursor.newNetworkId,
-          rounds: cursor.round,
-        });
-        return { done: true };
+        return this.#notify(cursor);
     }
+  }
+
+  async failed(job: Job, start: DetachCursor, error: unknown): Promise<SliceResult> {
+    if (error instanceof FinalJobError) throw error;
+    const saved = readCursor(this.git.jobs.get(DETACH_JOB_ID)?.cursor) ?? start;
+    if (saved.phase === "notify") return this.#notifyFailed(saved, error);
+    if (error instanceof RootsUnheldError)
+      return this.#block(job, error.cursor, "missing_object", error.missing);
+    if (error instanceof MissingObjectError) {
+      if (!this.#readable(saved)) return this.#restartRound(saved);
+      return this.#block(job, saved, "missing_object", error);
+    }
+    if (error instanceof DetachTooLargeError) return this.#block(job, saved, "too_large", error);
+    if (error instanceof RewriteRefusedError)
+      return this.#block(job, { ...saved, rewrite: undefined }, "too_large", error);
+    if (job.lastAttempt) return this.#block(job, saved, "retries_exhausted", error);
+    throw error;
+  }
+
+  #block(job: Job, cursor: DetachCursor, reason: DetachBlockReason, error?: unknown): SliceResult {
+    const message = error === undefined ? undefined : errorText(error);
+    try {
+      blockCursor(this.git, this.wiring, job, cursor, reason, message);
+    } catch (failure) {
+      if (!job.lastAttempt || !this.git.jobs.isClaimed(job)) throw failure;
+      return retryBlockLater(this.git, this.wiring, failure);
+    }
+    throw new FinalJobError(blockedError(reason, message));
+  }
+
+  async #notify(cursor: DetachCursor): Promise<SliceResult> {
+    // Every step is idempotent: a slice replayed after a reset repeats it.
+    try {
+      this.git.leases.releaseHolder(DETACH_JOB_ID);
+      await deleteRun(this.git, cursor.runId);
+      schedulePackRetire(this.git.jobs, this.git.context.now());
+      await this.wiring.notify(cursor.oldNetworkId, cursor.newNetworkId);
+    } catch (error) {
+      return this.#notifyFailed(cursor, error);
+    }
+    resolveDetach(this.git, cursor.newNetworkId);
+    this.wiring.log.info("repository detached", {
+      oldNetworkId: cursor.oldNetworkId,
+      newNetworkId: cursor.newNetworkId,
+      rounds: cursor.round,
+    });
+    return { done: true };
+  }
+
+  #notifyFailed(cursor: DetachCursor, error: unknown): SliceResult {
+    const failures = (cursor.notifyFailures ?? 0) + 1;
+    this.git.context.metrics.count("git.maintenance", { job: "detach", what: "notify_failed" }, 1);
+    this.wiring.log.warn("telling the networks of a detach failed; trying again", {
+      failures,
+      error: errorText(error),
+    });
+    return {
+      done: false,
+      cursor: encodeJson({ ...cursor, notifyFailures: failures }),
+      runAfterMs: Math.min(NOTIFY_RETRY_MAX_MS, NOTIFY_RETRY_MS * 2 ** Math.min(failures - 1, 20)),
+    };
+  }
+
+  #holdFreeze(job: Job, cursor: DetachCursor): DetachCursor | SliceResult {
+    if (!cursor.freeze && cursor.freezeUntil === undefined) return cursor;
+    const { git } = this;
+    const now = git.context.now();
+    // A freeze an older version began, without a deadline, gets one from now.
+    if (cursor.freezeUntil === undefined) {
+      const until = now + DETACH_FREEZE_MS;
+      // Saved with the renewal, so a slice that fails after it cannot set a later deadline.
+      return git.context.storage.transactionSync(() => {
+        const freeze = cursor.freeze ? git.locks.renew(cursor.freeze, until - now) : undefined;
+        const held: DetachCursor = { ...cursor, freeze, freezeUntil: until };
+        if (!git.jobs.checkpoint(job, encodeJson(held)))
+          throw new Error("the detach job was taken over while its freeze got a deadline");
+        return held;
+      });
+    }
+    const until = cursor.freezeUntil;
+    if (now < until) {
+      const freeze = cursor.freeze ? git.locks.renew(cursor.freeze, until - now) : undefined;
+      return { ...cursor, freeze, freezeUntil: until };
+    }
+    if (cursor.freeze) git.locks.release(cursor.freeze);
+    const lapses = (cursor.freezeLapses ?? 0) + 1;
+    const lapsed: DetachCursor = {
+      ...cursor,
+      freeze: undefined,
+      freezeUntil: undefined,
+      freezeLapses: lapses,
+    };
+    git.context.metrics.count("git.maintenance", { job: "detach", what: "freeze_lapsed" }, 1);
+    this.wiring.log.warn("detach write freeze reached its deadline; released", {
+      lapses,
+      round: cursor.round,
+    });
+    if (lapses >= DETACH_FREEZE_LAPSES) return this.#block(job, lapsed, "too_busy");
+    return this.#wait(lapsed, DETACH_FREEZE_BACKOFF_MS);
+  }
+
+  #reclaiming(): boolean {
+    const state = this.git.jobs.get(NETWORK_RECLAIM_JOB)?.state;
+    return state === "queued" || state === "running";
+  }
+
+  #holdOutputs(cursor: DetachCursor): { cursor: DetachCursor } | { gone: DetachCursor } {
+    const { git, policy } = this;
+    const kept = cursor.outputs.filter((id) => git.registry.get(id)?.state === "indexing");
+    const writing = cursor.rewrite && git.registry.get(cursor.rewrite.packId)?.state;
+    if (
+      kept.length < cursor.outputs.length ||
+      (writing !== undefined && writing !== "pending" && writing !== "indexing")
+    )
+      return {
+        gone: {
+          ...cursor,
+          outputs: kept,
+          outputsLease: undefined,
+          outputsLeaseUntil: undefined,
+          outputsLeased: undefined,
+        },
+      };
+    if (kept.length === 0) return { cursor };
+    const now = git.context.now();
+    const same = cursor.outputsLease !== undefined && cursor.outputsLeased === kept.length;
+    if (same && (cursor.outputsLeaseUntil ?? 0) - now > policy.outputLeaseMs / 2) return { cursor };
+    let lease = cursor.outputsLease;
+    let until = same && lease ? git.leases.renew(lease, policy.outputLeaseMs) : undefined;
+    if (until === undefined) {
+      if (lease) git.leases.release(lease);
+      const grant = git.leases.grant("maintenance", kept, DETACH_JOB_ID, policy.outputLeaseMs);
+      if (!grant.ok)
+        return {
+          gone: {
+            ...cursor,
+            outputs: kept.filter((id) => id !== grant.packId),
+            outputsLease: undefined,
+            outputsLeaseUntil: undefined,
+            outputsLeased: undefined,
+          },
+        };
+      lease = grant.leaseId;
+      until = grant.expiresAt;
+    }
+    return {
+      cursor: {
+        ...cursor,
+        outputsLease: lease,
+        outputsLeaseUntil: until,
+        outputsLeased: kept.length,
+      },
+    };
+  }
+
+  #wait(cursor: DetachCursor, ms: number): SliceResult {
+    return { done: false, cursor: encodeJson(cursor), runAfterMs: ms };
   }
 
   /**
@@ -525,7 +1144,11 @@ class DetachSlice {
   ): Promise<SliceResult> {
     const { git } = this;
     if (!this.#readable(cursor)) return this.#restartRound(cursor);
-    if (cursor.sources.length === 0) return this.#next({ ...cursor, phase: "verify" });
+    if (cursor.sources.length === 0) {
+      if (roots && roots.length > 0)
+        throw new RootsUnheldError(cursor, new MissingObjectError(roots));
+      return this.#next({ ...cursor, phase: "verify" });
+    }
     const session = await MarkSession.open(
       this.#context(cursor.runId),
       cursor.sources.map((s) => s.id),
@@ -546,7 +1169,7 @@ class DetachSlice {
       // counts a pack it rewrites).
       const rewritten = kept > 0 ? sources.reduce((n, s) => n + (s.old ? s.count : 0), 0) : 0;
       if (rewritten > this.policy.maxRewriteObjects)
-        throw new Error(
+        throw new DetachTooLargeError(
           `detach would rewrite packs of ${rewritten} objects, over the limit of ${this.policy.maxRewriteObjects}`,
         );
       await putScratch(
@@ -643,7 +1266,7 @@ class DetachSlice {
    */
   async #verify(cursor: DetachCursor): Promise<SliceResult> {
     const { git } = this;
-    if (this.#moved(cursor)) return this.#next({ ...cursor, phase: "swap" });
+    if (this.#moved(cursor)) return this.#next({ ...cursor, phase: "swap" }, false);
     const check = cursor.check ?? 0;
     let held = cursor.held ?? 0;
     let roots: Oid[] = [];
@@ -685,7 +1308,7 @@ class DetachSlice {
     this.wiring.log.warn("detach outputs miss part of the closure; marking again");
     if (cursor.freeze) this.git.locks.release(cursor.freeze);
     await deleteRun(this.git, cursor.runId);
-    return this.#next(this.#round(cursor, undefined));
+    return this.#next(this.#round(cursor, undefined, undefined), false);
   }
 
   /**
@@ -695,7 +1318,7 @@ class DetachSlice {
    */
   async #prune(cursor: DetachCursor): Promise<SliceResult> {
     const { git, policy } = this;
-    if (this.#moved(cursor)) return this.#next({ ...cursor, phase: "swap" });
+    if (this.#moved(cursor)) return this.#next({ ...cursor, phase: "swap" }, false);
     const loaded = await LoadedPacks.load(git, this.#newPacks(cursor), this.counter);
     const drop: Uint8Array[] = [];
     let after = cursor.after ? hexBytes(cursor.after) : new Uint8Array(0);
@@ -744,20 +1367,30 @@ class DetachSlice {
 
   async #swap(job: Job, cursor: DetachCursor): Promise<SliceResult> {
     const { git } = this;
-    let lock = cursor.freeze ? git.locks.renew(cursor.freeze, FREEZE_MS) : undefined;
-    lock ??= git.locks.tryAcquire(LOCK_REF_COMMIT, DETACH_FREEZE_HOLDER, SWAP_LOCK_MS);
-    if (!lock) return { done: false, cursor: encodeJson(cursor), runAfterMs: BUSY_RETRY_MS };
+    const frozen = cursor.freeze && git.locks.isHeld(cursor.freeze) ? cursor.freeze : undefined;
+    const lockedAt = git.context.now();
+    // Never past the deadline of a freeze under way, whatever lock the swap takes.
+    const window = cursor.freezeUntil === undefined ? SWAP_LOCK_MS : cursor.freezeUntil - lockedAt;
+    if (!frozen && window <= 0) return this.#wait(cursor, 0);
+    const lock =
+      frozen ??
+      git.locks.tryAcquire(LOCK_REF_COMMIT, DETACH_FREEZE_HOLDER, Math.min(SWAP_LOCK_MS, window));
+    if (!lock) return this.#wait(cursor, BUSY_RETRY_MS);
     let keepLock = false;
     try {
       if (this.#moved(cursor)) {
-        const freeze =
-          cursor.round >= FREEZE_AFTER_ROUNDS ? git.locks.renew(lock, FREEZE_MS) : undefined;
-        keepLock = freeze !== undefined;
         await deleteRun(git, cursor.runId);
-        return this.#next(this.#round(cursor, freeze));
+        let freeze: LockHandle | undefined;
+        let freezeUntil: number | undefined;
+        if (cursor.round >= FREEZE_AFTER_ROUNDS) {
+          const now = git.context.now();
+          freezeUntil = cursor.freezeUntil ?? lockedAt + DETACH_FREEZE_MS;
+          freeze = now < freezeUntil ? git.locks.renew(lock, freezeUntil - now) : undefined;
+        }
+        keepLock = freeze !== undefined;
+        return this.#next(this.#round(cursor, freeze, freezeUntil), false);
       }
-      if (this.#uploadInOldNetwork(cursor))
-        return { done: false, cursor: encodeJson(cursor), runAfterMs: BUSY_RETRY_MS };
+      if (this.#uploadInOldNetwork(cursor)) return this.#wait(cursor, BUSY_RETRY_MS);
       const dropCommits: ArrayBuffer[] = [];
       for (let n = 1; n <= (cursor.drops ?? 0); n++) {
         const bytes = await getScratch(
@@ -779,20 +1412,24 @@ class DetachSlice {
         held: undefined,
       };
       const runRoots = await this.#unverifiedRunRoots(cursor);
-      let committed: "ok" | "lapsed" | "run_root_unverified";
+      let committed: Committed;
       try {
         committed = this.#commit(job, cursor, notify, lock, dropCommits, runRoots.any);
       } finally {
         runRoots.release();
       }
+      // Counted as a failed attempt, so swaps whose reads keep outlasting the lock end up blocked.
       if (committed === "lapsed") {
-        // The lock lapsed while the dropped rows were read: look again.
-        return { done: false, cursor: encodeJson(cursor), runAfterMs: 0 };
+        // At its deadline the freeze lapses in the next slice.
+        if (cursor.freezeUntil !== undefined && git.context.now() >= cursor.freezeUntil)
+          return this.#wait(cursor, 0);
+        throw new Error("the commit lock lapsed before the swap");
       }
+      if (committed === "outputs_gone") return this.#wait(cursor, 0);
       if (committed === "run_root_unverified") {
         // A run recorded since the verify: verified again with its commit, marking again only if
-        // the new packs lack part of what it reaches.
-        const freeze = cursor.freeze ? git.locks.renew(lock, FREEZE_MS) : undefined;
+        // the new packs lack part of what it reaches. The freeze, if any, keeps its deadline.
+        const freeze = frozen;
         keepLock = freeze !== undefined;
         return this.#next({
           ...cursor,
@@ -808,17 +1445,23 @@ class DetachSlice {
       await this.wiring.hooks?.().afterSwap?.();
       return this.#next(notify);
     } finally {
-      if (!keepLock) git.locks.release(lock);
+      // A freeze inherited from the cursor is released only by the slice still holding the job.
+      if (!keepLock && (lock !== frozen || git.jobs.isClaimed(job))) git.locks.release(lock);
     }
   }
 
-  #round(cursor: DetachCursor, freeze: LockHandle | undefined): DetachCursor {
+  #round(
+    cursor: DetachCursor,
+    freeze: LockHandle | undefined,
+    freezeUntil: number | undefined,
+  ): DetachCursor {
     return {
       ...cursor,
       phase: "mark",
       version: -1,
       rewrite: undefined,
       freeze,
+      freezeUntil,
       check: undefined,
       after: undefined,
       drops: undefined,
@@ -840,7 +1483,8 @@ class DetachSlice {
   }
 
   /**
-   * The swap transaction, with the job's next cursor (`notify`): `lapsed`,
+   * The swap transaction, with the job's next cursor (`notify`) and the
+   * intent's swap time: `lapsed`,
    * changing nothing, when the lock lapsed or the refs moved since the
    * mark (an await in between); `run_root_unverified` when a CI run names a
    * commit the round's packs hold and its verify did not cover (a run
@@ -854,16 +1498,16 @@ class DetachSlice {
     lock: LockHandle,
     dropCommits: readonly ArrayBuffer[],
     runRootUnverified: () => boolean,
-  ): "ok" | "lapsed" | "run_root_unverified" {
+  ): Committed {
     const { git } = this;
     const { storage } = git.context;
-    return storage.transactionSync(() => {
+    return storage.transactionSync((): Committed => {
       if (!git.locks.isHeld(lock) || git.refStore.state().version !== cursor.version)
         return "lapsed";
       if (runRootUnverified()) return "run_root_unverified";
-      for (const output of cursor.outputs)
-        if (git.registry.transition(output, ["indexing"], "live") === 0)
-          throw new Error(`detach output ${output} is not finished`);
+      if (cursor.outputs.some((output) => git.registry.get(output)?.state !== "indexing"))
+        return "outputs_gone";
+      for (const output of cursor.outputs) git.registry.transition(output, ["indexing"], "live");
       const now = git.context.now();
       storage.sql
         .exec(
@@ -878,6 +1522,11 @@ class DetachSlice {
       storage.sql.exec("DELETE FROM view_merged");
       for (const oid of dropCommits)
         storage.sql.exec("DELETE FROM commits WHERE oid = ?", oid).toArray();
+      storage.sql.exec(
+        "UPDATE detach_intent SET swapped_at = ? WHERE new_network_id = ? AND resolved_at IS NULL",
+        now,
+        cursor.newNetworkId,
+      );
       if (!git.jobs.checkpoint(job, encodeJson(notify)))
         throw new Error("the detach job was taken over during its swap");
       return "ok";
@@ -929,13 +1578,20 @@ class DetachSlice {
   async #restartRound(cursor: DetachCursor): Promise<SliceResult> {
     if (cursor.rewrite) await discardOutput(this.git, cursor.rewrite.packId);
     await deleteRun(this.git, cursor.runId);
-    return this.#next(this.#round(cursor, cursor.freeze));
+    return this.#next(this.#round(cursor, cursor.freeze, cursor.freezeUntil), false);
   }
 
-  #next(cursor: DetachCursor): SliceResult {
-    return { done: false, cursor: encodeJson(cursor), runAfterMs: 0 };
+  #next(cursor: DetachCursor, progress = true): SliceResult {
+    return {
+      done: false,
+      cursor: encodeJson(cursor),
+      runAfterMs: 0,
+      ...(progress ? { progress: true } : {}),
+    };
   }
 }
+
+type Committed = "ok" | "lapsed" | "run_root_unverified" | "outputs_gone";
 
 const hexBytes = (hex: string) =>
   Uint8Array.from(hex.match(/../g) ?? [], (h) => Number.parseInt(h, 16));
