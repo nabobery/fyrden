@@ -99,14 +99,15 @@ describe("batchOf within the rewrite budget", () => {
     expect(admission(view, view.slice(0, 16), limits)).toBe("full");
   });
 
-  it("sizes outputs not written yet by bytes as by objects, and a written one at its size", () => {
+  it("sizes outputs not written yet by their sources' bytes or none, and a written one at its size", () => {
     // Two runs of 2 + 2 packs of 4 bytes: their outputs (8 bytes each, upper) do not merge
-    // within 10 bytes; taken as their largest source (4 bytes, lower) they do.
+    // within 10 bytes; taken as holding no bytes (lower) they do.
     const packs = [1, 2, 3, 4].map((i) => pack(i, 1, null, 4));
     const limits = { limit: 1, maxPacks: 16, ...budget(500, 10) };
     expect(fitsAfterCompaction(packs, limits, "upper")).toBe(false);
     expect(fitsAfterCompaction(packs, limits, "lower")).toBe(true);
-    const run = { sources: ["p1", "p2"], objects: 2, bytes: 8 };
+    // The first run wrote 11 bytes: past the budget, it pairs with nothing.
+    const run = { sources: ["p1", "p2"], objects: 2, bytes: 11 };
     expect(fitsAfterCompaction(packs, limits, "lower", run)).toBe(false);
   });
 
@@ -229,6 +230,19 @@ describe("admission", () => {
     // Written: 9 (nothing shared) leaves no room; 6 (all shared) does.
     expect(admission(view, current, small, { sources: ["p1", "p2"], objects: 9 })).toBe("full");
     expect(admission(view, current, small, { sources: ["p1", "p2"], objects: 6 })).toBe("admit");
+  });
+
+  it("waits for a run under way whose output may keep the smaller copies of its sources", () => {
+    // Duplicate packs of 1 and 7 GiB merging, then a 10 GiB pack: were the output as large as
+    // its larger source it would not pair with the new pack, but it may hold the 1 GiB copies.
+    const GiB = 1024 ** 3;
+    const bytes = { limit: 1, maxPacks: 16, ...budget(500_000, 16 * GiB) };
+    const current = [pack(1, 1, null, GiB), pack(2, 1, null, 7 * GiB)];
+    const view = [...current, pack(3, 1, null, 10 * GiB)];
+    const run = { sources: ["p1", "p2"] };
+    expect(admission(view, current, bytes, run)).toBe("learn");
+    expect(admission(view, current, bytes, { ...run, objects: 1, bytes: GiB })).toBe("admit");
+    expect(admission(view, current, bytes, { ...run, objects: 1, bytes: 7 * GiB })).toBe("full");
   });
 
   it("does not admit packs the run under way's output sorts before", () => {

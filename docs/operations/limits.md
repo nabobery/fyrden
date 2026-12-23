@@ -135,21 +135,30 @@ only when such merges (the one under way first) bring the view within the
 cap even were no object shared between merged packs (a merged pack is
 taken to hold every object and byte of its sources until it is written,
 then counted at its size). When even packs sharing every object they could
-would not fit, it is refused: opening the pull request, or the write to the
-head branch, answers 422 `view_full`, and a later revision of an open pull
-request's head is not imported (the pull request keeps its last one). In
-between (only shared objects would make room), the merge job is asked for
-and the import waits for the real sizes: 409 `busy` (try again), or the
-revision is imported once the merges are done; it is refused when the
-merges leave nothing more to tell. A pack already merged counts as nothing
-new: a later import naming it again reads it through the merged pack, and
-borrows it again only once the merged pack has left the view (dropped by
-the repository's collection). Each merged pack remembers at most the 256
-packs most recently merged into it (merging it again moves them to the new
-one, so a merge moves at most 256 for each pack it takes); an older one is
-borrowed again when an import names it. A view over its cap all the same
-(the budget lowered since) leaves the merge job failing, tried again in
-case a collection drops packs.
+would not fit (a merged pack not yet written taken to hold the objects of
+its largest source and no bytes, since it keeps one copy of each object,
+which can be smaller than any source's), it is refused: opening the pull
+request, or the write to the head branch, answers 422 `view_full`, and a
+later revision of an open pull request's head is not imported (the pull
+request keeps its last one). In between (only shared objects would make
+room), the merge job is asked for and the import waits for the real sizes:
+409 `busy` (try again), or the revision is imported once the merges are
+done; it is refused when the merges leave nothing more to tell. A pack
+already merged counts as nothing new: a later import naming it again reads
+it through the merged pack, and borrows it again only once the merged pack
+has left the view (dropped by the repository's collection). Each merged
+pack remembers at most the 256 packs most recently merged into it (merging
+it again moves them to the new one, so a merge moves at most 256 for each
+pack it takes); an older one is borrowed again when an import names it. A
+merged pack can be larger than its sources together: a delta it cannot
+keep (one whose chain would pass the depth limit, whose base no source
+holds, or that would close a delta cycle) is written whole, and its whole
+object can take far more bytes than the delta did. How much larger merged
+packs grow is not measured. Such a pack can leave the view's later merges
+over the rewrite budget. A view over its cap all the same (that, or the
+budget lowered since) leaves the merge job failing, tried again in case a
+collection drops packs; until then, an import adding packs to it is
+refused as above, and reads go on through every pack.
 
 A repository gives up its claim on a pack of the network as its retire job
 drops the pack's row. The network is told at the end of that pass, at most

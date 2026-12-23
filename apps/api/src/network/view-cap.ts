@@ -307,8 +307,10 @@ export interface RunUnderWay {
 
 /**
  * What a merged pack is taken to hold before it is written: every object
- * and byte of its sources (`upper`: none shared), or those of its largest
- * source (`lower`: the others' all among them).
+ * and byte of its sources (`upper`: none shared, and no delta written
+ * whole), or the objects of its largest source and no bytes (`lower`: the
+ * others' objects all among them; a duplicate's kept copy can be smaller
+ * than any source's, so no source bounds the bytes from below).
  */
 export type OutputBound = "upper" | "lower";
 
@@ -329,8 +331,7 @@ export function fitsAfterCompaction(
   underWay?: RunUnderWay,
 ): boolean {
   let view = [...packs];
-  const sized = (values: number[]) =>
-    bound === "upper" ? values.reduce((n, v) => n + v, 0) : Math.max(...values);
+  const sum = (values: number[]) => values.reduce((n, v) => n + v, 0);
   const merge = (
     batch: readonly ViewPack[],
     run: number,
@@ -340,13 +341,14 @@ export function fitsAfterCompaction(
     const [first] = batch;
     if (!first) return;
     const merged = new Set(batch.map((p) => p.packId));
+    const objects = batch.map((p) => p.objectCount ?? 0);
     const output: ViewPack = {
       ...first,
       packId: `compacted:${run}`,
       ...begun,
       unitId: null,
-      objectCount: written?.objects ?? sized(batch.map((p) => p.objectCount ?? 0)),
-      bytes: written?.bytes ?? sized(batch.map((p) => p.bytes)),
+      objectCount: written?.objects ?? (bound === "upper" ? sum(objects) : Math.max(...objects)),
+      bytes: written?.bytes ?? (bound === "upper" ? sum(batch.map((p) => p.bytes)) : 0),
     };
     view = [...view.filter((p) => !merged.has(p.packId)), output];
     // An output sorts where its upload began; one not begun yet is newer than every pack of the
@@ -550,7 +552,8 @@ export function viewCompactionHandler(deps: {
         if (sources.length === 0) {
           if (view.length <= limits.limit) return { done: true };
           // Imports refuse packs that would leave the view so; a view over it all the same (the
-          // budget lowered since) fails the job, tried again in case a collection drops packs.
+          // budget lowered since, or an output larger than its sources) fails the job, tried
+          // again in case a collection drops packs.
           throw new ViewOverCap(
             `the view holds ${view.length} borrowed packs, over its cap of ${limits.limit}, ` +
               `and no two of them fit one compaction of ${limits.maxRewriteObjects} objects and ` +
