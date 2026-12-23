@@ -305,6 +305,8 @@ repos.trees.get  GET /repos/{owner}/{repo}/git/trees/{tree_sha}  200  contents:r
 repos.paths.list  GET /repos/{owner}/{repo}/paths  200  contents:read  user,agent
 repos.archives.get  GET /repos/{owner}/{repo}/archives/{format}  200  contents:read  user,agent
 repos.file_commits.create  POST /repos/{owner}/{repo}/file-commits  201  contents:write  user,agent
+repos.refs.create  POST /repos/{owner}/{repo}/git/refs  201  contents:write  user,agent
+repos.refs.delete  DELETE /repos/{owner}/{repo}/git/refs/{ref}  204  contents:write  user,agent
 orgs.memberships.set  PUT /orgs/{org}/memberships/{username}  200  members:write  user
 orgs.memberships.remove  DELETE /orgs/{org}/memberships/{username}  200  members:write  user
 admin.orgs.owners.add  PUT /admin/organizations/{org}/owners/{username}  204  instance:admin  user

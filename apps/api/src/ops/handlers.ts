@@ -296,6 +296,7 @@ import {
   listIssueReactionsOperation,
   listReviewCommentReactionsOperation,
 } from "../repos/reactions.js";
+import { createRefOperation, deleteRefOperation } from "../repos/ref-writes.js";
 import {
   abortAssetUploadOperation,
   completeAssetUploadOperation,
@@ -923,6 +924,8 @@ export const handlers: Handlers = {
   "repos.contents.put": putContentsOperation,
   "repos.contents.delete": deleteContentsOperation,
   "repos.file_commits.create": createFileCommitOperation,
+  "repos.refs.create": createRefOperation,
+  "repos.refs.delete": deleteRefOperation,
 
   "uploads.create": createUploadSession,
   "uploads.get": getUploadSession,

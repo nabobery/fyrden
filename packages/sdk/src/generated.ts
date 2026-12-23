@@ -10899,10 +10899,18 @@ export type ReposContentsRootOutput = {
   size: number;
   /** `none` when the file is too large to include. */
   encoding: "base64" | "none";
-  /** The file's bytes, base64; empty when `encoding` is `none`. */
+  /** The file's bytes, base64; empty when `encoding` is `none`. With `start_line` or `max_lines`: the window's bytes. */
   content: string;
   /** The raw bytes at the same commit (the same token works). */
   download_url: string;
+  /** With a window: its first line, from 1. */
+  start_line?: number;
+  /** With a window: its last line; `start_line - 1` when it holds none. */
+  end_line?: number;
+  /** With a window: the file's lines. */
+  total_lines?: number;
+  /** With a window: it holds fewer lines than asked for, or than are left (64 KiB). */
+  truncated?: boolean;
 } | {
   type: "symlink";
   path: string;
@@ -10936,6 +10944,10 @@ export type ReposContentsGetInput = {
   cursor?: string;
   /** A path from the repository's root, `a/b/c.txt`. */
   path: string;
+  /** A file's first line to read, from 1. */
+  start_line?: number;
+  /** A file's lines to read at most. */
+  max_lines?: number;
 };
 
 /** Output of `repos.contents.get`. */
@@ -10966,10 +10978,18 @@ export type ReposContentsGetOutput = {
   size: number;
   /** `none` when the file is too large to include. */
   encoding: "base64" | "none";
-  /** The file's bytes, base64; empty when `encoding` is `none`. */
+  /** The file's bytes, base64; empty when `encoding` is `none`. With `start_line` or `max_lines`: the window's bytes. */
   content: string;
   /** The raw bytes at the same commit (the same token works). */
   download_url: string;
+  /** With a window: its first line, from 1. */
+  start_line?: number;
+  /** With a window: its last line; `start_line - 1` when it holds none. */
+  end_line?: number;
+  /** With a window: the file's lines. */
+  total_lines?: number;
+  /** With a window: it holds fewer lines than asked for, or than are left (64 KiB). */
+  truncated?: boolean;
 } | {
   type: "symlink";
   path: string;
@@ -11027,10 +11047,18 @@ export type ReposReadmeGetOutput = {
   size: number;
   /** `none` when the file is too large to include. */
   encoding: "base64" | "none";
-  /** The file's bytes, base64; empty when `encoding` is `none`. */
+  /** The file's bytes, base64; empty when `encoding` is `none`. With `start_line` or `max_lines`: the window's bytes. */
   content: string;
   /** The raw bytes at the same commit (the same token works). */
   download_url: string;
+  /** With a window: its first line, from 1. */
+  start_line?: number;
+  /** With a window: its last line; `start_line - 1` when it holds none. */
+  end_line?: number;
+  /** With a window: the file's lines. */
+  total_lines?: number;
+  /** With a window: it holds fewer lines than asked for, or than are left (64 KiB). */
+  truncated?: boolean;
 } | {
   type: "symlink";
   path: string;
@@ -11097,11 +11125,21 @@ export type ReposTreesGetInput = {
   tree_sha: string;
   /** `1` or `true` lists every entry below the root. */
   recursive?: "0" | "1" | "true" | "false";
+  /** A directory to list in place of the root, `a/b`. */
+  prefix?: string;
+  /** `0` or `false` leaves directories out of the entries (they are still listed into). */
+  include_dirs?: "0" | "1" | "true" | "false";
+  /** `1` or `true` gives each blob's `size`. */
+  include_meta?: "0" | "1" | "true" | "false";
+  /** Entries per page at most, 1-10000; 10000 without it. */
+  per_page?: number;
+  /** From a previous page's `next_cursor`; it pins the commit. */
+  cursor?: string;
 };
 
 /** Output of `repos.trees.get`. */
 export type ReposTreesGetOutput = {
-  /** The root tree's SHA. */
+  /** The tree listed: the root tree's SHA, or the `prefix` directory's. */
   sha: string;
   tree: ({
     path: string;
@@ -11110,8 +11148,12 @@ export type ReposTreesGetOutput = {
     type: "blob" | "tree" | "commit";
     /** A full object SHA (40 hex digits). */
     sha: string;
+    /** With `include_meta`: a blob's size in bytes. */
+    size?: number;
   })[];
   truncated: boolean;
+  /** Pass as `cursor` for the next page; null when there is none. */
+  next_cursor: string | null;
 };
 
 /** Input of `repos.paths.list`: List a tree's file paths. */
@@ -11382,6 +11424,41 @@ export type ReposFileCommitsCreateOutput = {
     sha: string | null;
   })[];
 };
+
+/** Input of `repos.refs.create`: Create a reference. */
+export type ReposRefsCreateInput = {
+  /** The owner's handle. */
+  owner: string;
+  /** The repository's name. */
+  repo: string;
+  /** The full name of the new ref: `refs/heads/<branch>` or `refs/tags/<tag>`. */
+  ref: string;
+  /** The commit the ref points to. */
+  sha: string;
+};
+
+/** Output of `repos.refs.create`. */
+export type ReposRefsCreateOutput = {
+  /** The full ref name. */
+  ref: string;
+  object: {
+    type: "commit";
+    sha: string;
+  };
+};
+
+/** Input of `repos.refs.delete`: Delete a reference. */
+export type ReposRefsDeleteInput = {
+  /** The owner's handle. */
+  owner: string;
+  /** The repository's name. */
+  repo: string;
+  /** The ref without its `refs/` prefix: `heads/<branch>` or `tags/<tag>`. */
+  ref: string;
+};
+
+/** Output of `repos.refs.delete`. */
+export type ReposRefsDeleteOutput = null;
 
 /** Input of `orgs.memberships.set`: Add a member or change a member's role. */
 export type OrgsMembershipsSetInput = {
@@ -12472,12 +12549,14 @@ export const OPERATIONS = {
   "repos.contents.get": { method: "GET", path: "/repos/{owner}/{repo}/contents/{path+}", pathParams: ["owner","repo","path"], idempotent: false, items: "entries" },
   "repos.readme.get": { method: "GET", path: "/repos/{owner}/{repo}/readme", pathParams: ["owner","repo"], idempotent: false },
   "repos.codeowners.errors": { method: "GET", path: "/repos/{owner}/{repo}/codeowners/errors", pathParams: ["owner","repo"], idempotent: false },
-  "repos.trees.get": { method: "GET", path: "/repos/{owner}/{repo}/git/trees/{tree_sha+}", pathParams: ["owner","repo","tree_sha"], idempotent: false },
+  "repos.trees.get": { method: "GET", path: "/repos/{owner}/{repo}/git/trees/{tree_sha+}", pathParams: ["owner","repo","tree_sha"], idempotent: false, items: "tree" },
   "repos.paths.list": { method: "GET", path: "/repos/{owner}/{repo}/paths", pathParams: ["owner","repo"], idempotent: false },
   "repos.archives.get": { method: "GET", path: "/repos/{owner}/{repo}/archives/{format}", pathParams: ["owner","repo","format"], idempotent: false },
   "repos.contents.put": { method: "PUT", path: "/repos/{owner}/{repo}/contents/{path+}", pathParams: ["owner","repo","path"], idempotent: true },
   "repos.contents.delete": { method: "DELETE", path: "/repos/{owner}/{repo}/contents/{path+}", pathParams: ["owner","repo","path"], idempotent: true },
   "repos.file_commits.create": { method: "POST", path: "/repos/{owner}/{repo}/file-commits", pathParams: ["owner","repo"], idempotent: true },
+  "repos.refs.create": { method: "POST", path: "/repos/{owner}/{repo}/git/refs", pathParams: ["owner","repo"], idempotent: true },
+  "repos.refs.delete": { method: "DELETE", path: "/repos/{owner}/{repo}/git/refs/{ref+}", pathParams: ["owner","repo","ref"], idempotent: true, noContent: [204] },
   "orgs.memberships.set": { method: "PUT", path: "/orgs/{org}/memberships/{username}", pathParams: ["org","username"], idempotent: true },
   "orgs.memberships.remove": { method: "DELETE", path: "/orgs/{org}/memberships/{username}", pathParams: ["org","username"], idempotent: true },
   "admin.orgs.owners.add": { method: "PUT", path: "/admin/organizations/{org}/owners/{username}", pathParams: ["org","username"], idempotent: true, noContent: [204] },
@@ -13108,13 +13187,13 @@ export interface Operations {
   "repos.blame.get": { input: ReposBlameGetInput; output: ReposBlameGetOutput };
   /** List the repository's root directory. The root directory's entries at a branch, tag or commit, a page at a time. */
   "repos.contents.root": { input: ReposContentsRootInput; output: ReposContentsRootOutput };
-  /** Get repository content. What a path names at a branch, tag or commit: a directory's entries (in git's order, a page at a time), a file and its content (base64, up to 1 MiB; larger files have `encoding: none` and are read through `download_url`), a symlink and its target, or a submodule and its commit. */
+  /** Get repository content. What a path names at a branch, tag or commit: a directory's entries (in git's order, a page at a time), a file and its content (base64, up to 1 MiB; larger files have `encoding: none` and are read through `download_url`), a symlink and its target, or a submodule and its commit. With `start_line` or `max_lines`, a file's lines instead: from `start_line` (1 without it), `max_lines` at most, in `content` (base64 of the file's bytes as stored: they need not be UTF-8), with `start_line`, `end_line`, `total_lines` and `truncated`. Lines end at a line feed, and a last line without one counts. A window holds at most 64 KiB of the file's bytes, counted before base64: it ends at the last whole line that fits (`truncated`), or, when its first line alone is larger, within that line at the start of a UTF-8 character. A `start_line` past the end answers no lines. A window is read from a regular file of at most 4 MiB (422 `too_large` above that, `binary_file` for one with a NUL in its first 8,000 bytes, `not_a_file` for a directory, a symlink or a submodule). */
   "repos.contents.get": { input: ReposContentsGetInput; output: ReposContentsGetOutput };
   /** Get the README. The README file in the root directory at a branch, tag or commit (`README.md` first, then other README files). */
   "repos.readme.get": { input: ReposReadmeGetInput; output: ReposReadmeGetOutput };
   /** List CODEOWNERS errors. The errors of the CODEOWNERS file a pull request onto a branch, tag or commit would read (`.github/`, the root, `docs/`: the first location holding a regular file), in line order. Syntax only: owners that do not exist or cannot write are not listed (a merge needing code owners' review names them when a rule's owners all fail to qualify). Each error's `source` is cut to 1,024 characters; an answer of more than 1 MiB stops early with Fyrden's `truncated: true`. 404 when the ref names no commit or no CODEOWNERS file is there. */
   "repos.codeowners.errors": { input: ReposCodeownersErrorsInput; output: ReposCodeownersErrorsOutput };
-  /** Get a tree. The root tree of a branch, tag or commit (`tree_sha` names one of them: a bare tree SHA is not accepted), with `recursive` every file and directory below it, as `git ls-tree -r -t` lists them. A listing of more than 10,000 entries, or of more trees than one request may read, is `truncated`. */
+  /** Get a tree. The root tree of a branch, tag or commit (`tree_sha` names one of them: a bare tree SHA is not accepted), with `recursive` every file and directory below it, as `git ls-tree -r -t` lists them. `prefix` lists a directory below the root in its place (paths are still from the root; 404 `path_not_found` when nothing is there, 422 `not_a_directory` for a file). A listing holds `per_page` entries at most (10,000 without it); one that holds fewer than every entry, or ends at a tree one request may not read (too many reads, too large, unreadable), is `truncated`. Follow `next_cursor` while it is not null for the rest, sending the same `prefix` (422 `invalid_cursor` for a cursor outside it): it pins the commit, so `tree_sha` is ignored (409 `cursor_stale` once the repository no longer has that commit). A page can be short, even empty, and still have a next one. A truncated answer with a null `next_cursor` cannot go on. */
   "repos.trees.get": { input: ReposTreesGetInput; output: ReposTreesGetOutput };
   /** List a tree's file paths. Every file path of a branch, tag or commit, in git's order and in pages: files, symlinks and submodules, no directories. Follow `next_cursor` until it is null, then read `state`; check each page's `state` first, since `busy` repeats its cursor, to send again only after `retry_after_ms`. A page may be short or even empty and still have a next one. `complete` comes only on the last page; `incomplete` with a reason other than `more_pages` is true as far as it goes but will never be whole (the rest of the tree is not described); `unavailable` is an answer to try again later. Names that are not valid UTF-8 are left out and counted in each page's `unlisted_names`. */
   "repos.paths.list": { input: ReposPathsListInput; output: ReposPathsListOutput };
@@ -13126,6 +13205,10 @@ export interface Operations {
   "repos.contents.delete": { input: ReposContentsDeleteInput; output: ReposContentsDeleteOutput };
   /** Commit changes to several files. Writes and deletes up to 100 files (4 MiB of content together) as one commit on a branch. With `expected_head`, fails with 409 unless the branch is still at that commit; the commit is always made on the head it was built on, so a branch that moves meanwhile also fails with 409. */
   "repos.file_commits.create": { input: ReposFileCommitsCreateInput; output: ReposFileCommitsCreateOutput };
+  /** Create a reference. Creates a branch or a tag pointing at a commit (GitHub's `POST /git/refs`). Only branches (`refs/heads/`) and tags (`refs/tags/`), named as `git check-ref-format` allows. The update goes through the push path: the repository's rulesets apply (409 `ruleset_violation`, checked before the update; a rule refusing only at the commit, such as a required status check, answers 422 `write_refused` with its reason), 409 `rules_changed` when the rulesets or required checks changed while it was checked (send it again), and its audit log and events record it as a push. 422 `ref_exists` when the ref already exists, `ref_conflict` when its name clashes with an existing ref (`a` and `a/b`), `commit_not_found` when the repository has no such commit, `invalid_ref` for any other name. */
+  "repos.refs.create": { input: ReposRefsCreateInput; output: ReposRefsCreateOutput };
+  /** Delete a reference. Deletes a branch or a tag (GitHub's `DELETE /git/refs/{ref}`): `ref` is `heads/<branch>` or `tags/<tag>`. Only branches (`refs/heads/`) and tags (`refs/tags/`), named as `git check-ref-format` allows. The update goes through the push path: the repository's rulesets apply (409 `ruleset_violation`, checked before the update; a rule refusing only at the commit, such as a required status check, answers 422 `write_refused` with its reason), 409 `rules_changed` when the rulesets or required checks changed while it was checked (send it again), and its audit log and events record it as a push. 404 `ref_not_found` when there is no such ref, 422 `default_branch` for the default branch, 409 `ref_moved` when the ref moved while it was deleted. A request sent again with the same `Idempotency-Key` replays the first answer. */
+  "repos.refs.delete": { input: ReposRefsDeleteInput; output: ReposRefsDeleteOutput };
   /** Add a member or change a member's role. Makes a user a member (or an owner, `admin`) of an organization, at once. The last owner cannot be made a member. Owners only. */
   "orgs.memberships.set": { input: OrgsMembershipsSetInput; output: OrgsMembershipsSetOutput };
   /** Remove a member. Removes a user from an organization and its teams; collaborator roles on its repositories stay. Repositories told of the change stop counting the membership at once; every repository stops within 60 seconds for writes and 5 minutes for reads. The last owner cannot be removed. Owners only. */

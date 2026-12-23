@@ -381,6 +381,12 @@ export class RepoBrowse {
     return { ok: true, value: { commit: resolved.value, tree: row.tree } };
   }
 
+  /** The tree of `commit` when it is a verified commit of this repository (no ref is read). */
+  verifiedTree(commit: Oid): Browsed<{ commit: Oid; tree: Oid }> | undefined {
+    const [row] = this.deps.git.commitGraph.readSync([commit], "verified");
+    return row?.state === "verified" ? { ok: true, value: { commit, tree: row.tree } } : undefined;
+  }
+
   isDefaultTip(commit: Oid): boolean {
     const snapshot = this.deps.git.refStore.readRefsSync();
     const head = snapshot.head ? snapshot.refs.get(snapshot.head) : undefined;

@@ -2,6 +2,7 @@ import { isPermission } from "@fyrden/domain";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { compareCommits, getCommit, listCommitFiles, listCompareFiles } from "../ops/browse.js";
+import { getContents, getTree } from "../ops/contents.js";
 import { whoami } from "../ops/meta.js";
 import { listStatuses } from "../ops/statuses.js";
 import { IDEMPOTENCY_KEY, mcpInput, mcpTools } from "../src/mcp.js";
@@ -582,6 +583,21 @@ describe("generated artifacts", () => {
   });
 });
 
+describe("optional reading parameters", () => {
+  it("leave a tree or contents request without them as it was, with no defaults filled in", () => {
+    const repo = { owner: "o", repo: "r" };
+    expect(getTree.input.parse({ ...repo, tree_sha: "main" })).toEqual({
+      ...repo,
+      tree_sha: "main",
+    });
+    expect(getContents.input.parse({ ...repo, path: "a.txt" })).toEqual({
+      ...repo,
+      path: "a.txt",
+      per_page: 1000,
+    });
+  });
+});
+
 describe("MCP tool annotations", () => {
   it("call a tool idempotent only when calling it again changes nothing more", () => {
     const hints = Object.fromEntries(
@@ -591,6 +607,8 @@ describe("MCP tool annotations", () => {
     expect(hints["repos.fork"]).toBe(false);
     expect(hints["repos.contents.put"]).toBe(false);
     expect(hints["repos.rulesets.update"]).toBe(false);
+    expect(hints["repos.refs.create"]).toBe(false);
+    expect(hints["repos.refs.delete"]).toBe(true);
     expect(hints["repos.delete"]).toBe(true);
     expect(hints["repos.get"]).toBe(true);
     for (const op of registry)

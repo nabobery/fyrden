@@ -1,6 +1,6 @@
 import { HANDLE_SHAPE, MAX_HANDLE_LENGTH } from "@fyrden/domain";
 import { z } from "zod";
-import { defineOperation } from "../src/op.js";
+import { defineOperation, NoContent } from "../src/op.js";
 import { CommitObject } from "./browse.js";
 import { REPO_NAME_PATTERN } from "./repos.js";
 
@@ -158,5 +158,70 @@ export const createFileCommit = defineOperation({
     description: "Write and delete several files as one commit on a branch.",
     readOnly: false,
     destructive: true,
+  },
+});
+
+const RefRules =
+  "Only branches (`refs/heads/`) and tags (`refs/tags/`), named as `git check-ref-format` allows. The update goes through the push path: the repository's rulesets apply (409 `ruleset_violation`, checked before the update; a rule refusing only at the commit, such as a required status check, answers 422 `write_refused` with its reason), 409 `rules_changed` when the rulesets or required checks changed while it was checked (send it again), and its audit log and events record it as a push.";
+
+export const createRef = defineOperation({
+  id: "repos.refs.create",
+  method: "POST",
+  path: "/repos/{owner}/{repo}/git/refs",
+  summary: "Create a reference",
+  description: `Creates a branch or a tag pointing at a commit (GitHub's \`POST /git/refs\`). ${RefRules} 422 \`ref_exists\` when the ref already exists, \`ref_conflict\` when its name clashes with an existing ref (\`a\` and \`a/b\`), \`commit_not_found\` when the repository has no such commit, \`invalid_ref\` for any other name.`,
+  input: z.object({
+    owner: Owner,
+    repo: Repo,
+    ref: z
+      .string()
+      .min(1)
+      .max(1024)
+      .describe("The full name of the new ref: `refs/heads/<branch>` or `refs/tags/<tag>`."),
+    sha: Sha.describe("The commit the ref points to."),
+  }),
+  output: z.object({
+    ref: z.string().describe("The full ref name."),
+    object: z.object({ type: z.literal("commit"), sha: z.string() }),
+  }),
+  permission: "contents:write",
+  principals: ["user", "agent"],
+  rateLimit: "write",
+  idempotency: "key",
+  successStatus: 201,
+  mcp: {
+    tool: "create_ref",
+    title: "Create a branch or tag",
+    description: "Create a branch (refs/heads/...) or tag (refs/tags/...) pointing at a commit.",
+    readOnly: false,
+  },
+});
+
+export const deleteRef = defineOperation({
+  id: "repos.refs.delete",
+  method: "DELETE",
+  path: "/repos/{owner}/{repo}/git/refs/{ref+}",
+  summary: "Delete a reference",
+  description: `Deletes a branch or a tag (GitHub's \`DELETE /git/refs/{ref}\`): \`ref\` is \`heads/<branch>\` or \`tags/<tag>\`. ${RefRules} 404 \`ref_not_found\` when there is no such ref, 422 \`default_branch\` for the default branch, 409 \`ref_moved\` when the ref moved while it was deleted. A request sent again with the same \`Idempotency-Key\` replays the first answer.`,
+  input: z.object({
+    owner: Owner,
+    repo: Repo,
+    ref: z
+      .string()
+      .min(1)
+      .max(1019)
+      .describe("The ref without its `refs/` prefix: `heads/<branch>` or `tags/<tag>`."),
+  }),
+  output: NoContent,
+  successStatus: 204,
+  permission: "contents:write",
+  principals: ["user", "agent"],
+  rateLimit: "write",
+  idempotency: "key",
+  mcp: {
+    tool: "delete_ref",
+    title: "Delete a branch or tag",
+    description: "Delete a branch (heads/...) or tag (tags/...); never the default branch.",
+    readOnly: false,
   },
 });

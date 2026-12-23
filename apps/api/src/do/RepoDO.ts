@@ -209,9 +209,11 @@ import {
   type ContentsView,
   contents,
   type DirCursor,
+  type LineWindow,
   rawFile,
   readme,
   type TreeListing,
+  type TreeListingInput,
   treeListing,
 } from "./repo/contents.js";
 import {
@@ -322,6 +324,7 @@ import {
 } from "./repo/reactions.js";
 import { REBASE_POLICY, type RebasePolicy } from "./repo/rebase-replay.js";
 import { RebaseSagas } from "./repo/rebase-saga.js";
+import { type RefWriteInput, type RefWriteResult, writeRef } from "./repo/ref-writes.js";
 import { type IncomingReferences, RepoReferences } from "./repo/references.js";
 import {
   type AssetCaller,
@@ -4006,6 +4009,10 @@ export class RepoDO extends MigratingDO {
   async #writeDeps(): Promise<FileWriteDeps> {
     // The commits it makes are signed with the platform's key, when one is set.
     const signer = await platformSigner(this.env);
+    return { ...this.#unsignedWriteDeps(), ...(signer && { signer }) };
+  }
+
+  #unsignedWriteDeps(): FileWriteDeps {
     return {
       git: this.git,
       push: this.#push(),
@@ -4013,7 +4020,6 @@ export class RepoDO extends MigratingDO {
       memoryBlocks: this.#memoryBlocks(),
       metrics: this.git.context.metrics,
       writerRole: (principalId) => this.acl.roleOf(principalId, "write"),
-      ...(signer && { signer }),
       precheck: (principal, updates, grantId) =>
         this.#authority.precheckUpdates(principal, updates, grantId),
     };
@@ -4031,6 +4037,20 @@ export class RepoDO extends MigratingDO {
       // Its commit needs the restore generation taken (a cold instance has not yet).
       await this.checkEpoch();
       return writeFiles(await this.#writeDeps(), input);
+    });
+  }
+
+  /**
+   * Creates or deletes a branch or tag through the push path (see
+   * `writeRef`): the Worker has checked `contents:write`; the token is
+   * checked again at the commit point.
+   */
+  writeRef(input: RefWriteInput): Promise<Browsed<RefWriteResult>> {
+    const refused = this.#captureRefusal();
+    if (refused) return Promise.resolve(fail(refused.status, refused.code, refused.error));
+    return this.#measured("writeRef", async () => {
+      await this.checkEpoch();
+      return writeRef(this.#unsignedWriteDeps(), input);
     });
   }
 
@@ -4109,6 +4129,7 @@ export class RepoDO extends MigratingDO {
     readonly path: string;
     readonly after?: DirCursor;
     readonly limit: number;
+    readonly window?: LineWindow;
   }): Promise<Browsed<{ commit: string; view: ContentsView }>> {
     return this.#browse("browseContents", (b) => contents(b, input));
   }
@@ -4135,7 +4156,13 @@ export class RepoDO extends MigratingDO {
   }
 
   browseTree(ref: string | undefined, recursive: boolean): Promise<Browsed<TreeListing>> {
-    return this.#browse("browseTree", (b) => treeListing(b, ref, recursive));
+    return this.#browse("browseTree", (b) =>
+      treeListing(b, ref === undefined ? { recursive } : { ref, recursive }),
+    );
+  }
+
+  browseTreePage(input: TreeListingInput): Promise<Browsed<TreeListing>> {
+    return this.#browse("browseTreePage", (b) => treeListing(b, input));
   }
 
   browsePaths(input: PathsInput): Promise<Browsed<PathsPage>> {

@@ -458,6 +458,7 @@ export {
   type StoredBody,
 } from "./receive-pack/body.js";
 export {
+  ATOMIC_TRANSACTION_FAILED,
   type CommandKind,
   casConflict,
   DEFAULT_PUSH_POLICY,
@@ -468,6 +469,7 @@ export {
   type PushPlan,
   type PushPolicy,
   planPush,
+  REFNAME_CONFLICT,
 } from "./receive-pack/commands.js";
 export type { IndexPhase, PushTip, UnpackFailure } from "./receive-pack/cursor.js";
 export {

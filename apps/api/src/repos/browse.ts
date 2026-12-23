@@ -19,7 +19,13 @@ import type {
   Output,
 } from "@fyrden/api-contract";
 import type { Browsed } from "../do/repo/browse.js";
-import type { ContentsView, DirCursor } from "../do/repo/contents.js";
+import {
+  type ContentsView,
+  type DirCursor,
+  MAX_TREE_CURSOR_PATH_BYTES,
+  type TreeListing,
+  type TreePosition,
+} from "../do/repo/contents.js";
 import type { PathCursor } from "../do/repo/path-lists.js";
 import type { DiffFilesCursor, PullFileView } from "../do/repo/pull-files.js";
 import { repoFor } from "../git/chunked/operations.js";
@@ -322,6 +328,12 @@ function contentsOutput(
         encoding: view.content === null ? "none" : "base64",
         content: view.content ?? "",
         download_url: rawUrl(ctx, input.owner, input.repo, view.path, commit),
+        ...(view.window && {
+          start_line: view.window.startLine,
+          end_line: view.window.endLine,
+          total_lines: view.window.totalLines,
+          truncated: view.window.truncated,
+        }),
       };
     default:
       return view;
@@ -330,7 +342,8 @@ function contentsOutput(
 
 async function contentsOf(
   ctx: OpContext,
-  input: Input<typeof getRootContents> & { readonly path?: string },
+  input: Input<typeof getRootContents> &
+    Partial<Pick<Input<typeof getContents>, "path" | "start_line" | "max_lines">>,
 ): Promise<Output<typeof getContents>> {
   const stub = await repoStub(ctx, input.owner, input.repo);
   ctx.metrics.count("do.request", { class: "RepoDO", method: "browseContents" });
@@ -341,8 +354,18 @@ async function contentsOf(
       path: input.path ?? "",
       ...(after !== undefined && { after }),
       limit: input.per_page,
+      ...((input.start_line !== undefined || input.max_lines !== undefined) && {
+        window: {
+          start: input.start_line ?? 1,
+          ...(input.max_lines !== undefined && { max: input.max_lines }),
+        },
+      }),
     }),
   );
+  // An earlier object (while a deploy rolls out) reads the whole file: try again.
+  if (input.start_line !== undefined || input.max_lines !== undefined)
+    if (found.view.type !== "file" || found.view.window === undefined)
+      throw new OperationError(409, "busy", "The repository is busy; try again.");
   return contentsOutput(ctx, input, found);
 }
 
@@ -388,15 +411,80 @@ export async function getCodeOwnersErrorsOperation(
   };
 }
 
+const isFlag = (flag: "1" | "true" | "0" | "false" | undefined) =>
+  flag === undefined ? undefined : flag === "1" || flag === "true";
+
 export async function getTreeOperation(
   ctx: OpContext,
   input: Input<typeof getTree>,
 ): Promise<Output<typeof getTree>> {
   const stub = await repoStub(ctx, input.owner, input.repo);
-  ctx.metrics.count("do.request", { class: "RepoDO", method: "browseTree" });
-  const recursive = input.recursive === "1" || input.recursive === "true";
-  const listing = value(await stub.browseTree(input.tree_sha, recursive));
-  return { sha: listing.sha, tree: listing.entries, truncated: listing.truncated };
+  const cursor = input.cursor === undefined ? undefined : decodeTreeCursor(input.cursor);
+  const recursive = isFlag(input.recursive) ?? false;
+  const includeDirs = isFlag(input.include_dirs);
+  // Paged, through a method an earlier object lacks (it fails, never ignores the paging).
+  const paged =
+    cursor !== undefined ||
+    input.prefix !== undefined ||
+    includeDirs !== undefined ||
+    input.include_meta !== undefined ||
+    input.per_page !== undefined;
+  let listing: TreeListing;
+  if (paged) {
+    ctx.metrics.count("do.request", { class: "RepoDO", method: "browseTreePage" });
+    listing = value(
+      await stub.browseTreePage({
+        ref: input.tree_sha,
+        recursive,
+        ...(input.prefix !== undefined && { prefix: input.prefix }),
+        ...(includeDirs !== undefined && { includeDirs }),
+        ...(isFlag(input.include_meta) && { includeMeta: true }),
+        ...(input.per_page !== undefined && { limit: input.per_page }),
+        ...(cursor && { after: cursor }),
+      }),
+    );
+  } else {
+    ctx.metrics.count("do.request", { class: "RepoDO", method: "browseTree" });
+    listing = value(await stub.browseTree(input.tree_sha, recursive));
+  }
+  // An earlier object (while a deploy rolls out) answers without a position: none to go on from.
+  const next = listing.next ?? null;
+  return {
+    sha: listing.sha,
+    tree: listing.entries,
+    truncated: listing.truncated,
+    next_cursor: next && listing.commit ? encodeTreeCursor(listing.commit, next) : null,
+  };
+}
+
+/** A tree cursor: the commit (20 bytes), the position's kind (1), then its path's bytes. */
+function encodeTreeCursor(commit: string, at: TreePosition): string {
+  const bytes = new Uint8Array(OID_BYTES + 1 + at.path.length);
+  bytes.set(Uint8Array.from(commit.match(/../g) ?? [], (b) => Number.parseInt(b, 16)));
+  bytes[OID_BYTES] = at.kind;
+  bytes.set(at.path, OID_BYTES + 1);
+  return encodeBytesCursor(bytes);
+}
+
+function decodeTreeCursor(cursor: string): TreePosition & { readonly commit: string } {
+  const bytes = decodeBytesCursor(cursor);
+  if (
+    !bytes ||
+    bytes.length <= OID_BYTES + 1 ||
+    bytes.length > OID_BYTES + 1 + MAX_TREE_CURSOR_PATH_BYTES
+  )
+    throw invalidCursor();
+  const kind = bytes[OID_BYTES];
+  const path = bytes.slice(OID_BYTES + 1);
+  if ((kind !== 0 && kind !== 1 && kind !== 2) || path.includes(0)) throw invalidCursor();
+  if (path[0] === 0x2f || path.at(-1) === 0x2f || hasEmptySegment(path)) throw invalidCursor();
+  const commit = Array.from(bytes.subarray(0, OID_BYTES), (b) => b.toString(16).padStart(2, "0"));
+  return { commit: commit.join(""), path, kind };
+}
+
+function hasEmptySegment(path: Uint8Array): boolean {
+  for (let i = 1; i < path.length; i++) if (path[i] === 0x2f && path[i - 1] === 0x2f) return true;
+  return false;
 }
 
 /** The longest path a cursor may name (`DEFAULT_MAX_PATH_BYTES`). */

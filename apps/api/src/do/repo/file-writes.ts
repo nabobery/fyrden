@@ -474,7 +474,8 @@ export async function storeUpload(
   write: {
     readonly ref: string;
     readonly head: Oid | undefined;
-    readonly commit: Oid;
+    /** Null deletes the ref (and `pack` has no bytes). */
+    readonly commit: Oid | null;
     readonly pack: Uint8Array;
   },
 ): Promise<Browsed<StoredUpload>> {
@@ -496,7 +497,7 @@ export async function storeUpload(
       {
         ref: write.ref,
         old: write.head ? oidToHex(write.head) : null,
-        new: oidToHex(write.commit),
+        new: write.commit && oidToHex(write.commit),
       },
     ]);
     metrics.count("r2.class_a", { bucket: BUCKET_NAME, op: "put_head" });
