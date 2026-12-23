@@ -152,6 +152,16 @@ type CloseReason = (typeof CLOSE_REASONS)[number];
 const isCloseReason = (value: string): value is CloseReason =>
   (CLOSE_REASONS as readonly string[]).includes(value);
 
+/** A refused close's choices, for the page to offer again. */
+function closeChoices(form: FormData): Pick<Result, "closeReason" | "duplicateOf"> {
+  const reason = field(form, "state_reason");
+  if (field(form, "intent") !== "close" || !isCloseReason(reason)) return {};
+  return {
+    closeReason: reason,
+    ...(reason === "duplicate" && { duplicateOf: field(form, "duplicate_of") }),
+  };
+}
+
 function draftOf(form: FormData): Written | undefined {
   switch (field(form, "intent")) {
     case "comment":
@@ -188,7 +198,9 @@ export async function action({
     (viewer): IssueScope => ({ viewer, owner: params.owner, repo: params.repo, number }),
     draftOf,
   );
-  if (sender.refused) return sender.refused;
+  // A refusal for this viewer (the session unchecked) keeps the close's choices with its text.
+  if (sender.refused)
+    return sender.refused.scope ? { ...sender.refused, ...closeChoices(form) } : sender.refused;
   const { scope, expected, send, refuse } = sender;
   const api = issueApiPath(params.owner, params.repo, number);
   const repoApi = repoApiPath(params.owner, params.repo);
@@ -284,20 +296,14 @@ export async function action({
           error: "Name the issue or pull request it duplicates.",
           scope,
           draft: { fields: { comment: rawField(form, "body") }, version: sender.version },
-          closeReason: reason,
-          duplicateOf: field(form, "duplicate_of"),
+          ...closeChoices(form),
         };
       const closed = await withComment("close", {
         state: "closed",
         state_reason: reason,
         ...(reason === "duplicate" && { duplicate_of: duplicate }),
       });
-      if (closed.error === undefined) return closed;
-      return {
-        ...closed,
-        closeReason: reason,
-        ...(reason === "duplicate" && { duplicateOf: field(form, "duplicate_of") }),
-      };
+      return closed.error === undefined ? closed : { ...closed, ...closeChoices(form) };
     }
     case "reopen":
       return withComment("reopen", { state: "open" });

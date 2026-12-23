@@ -798,6 +798,30 @@ describe("an issue's composer", () => {
     expect(html).toMatch(/<option value="not_planned" selected="">Not planned<\/option>/);
   });
 
+  it("keeps the close reason chosen when the session cannot be checked", async () => {
+    const { context, calls } = fakeApi((request) =>
+      new URL(request.url).pathname === "/auth/session"
+        ? new Response("down", { status: 503 })
+        : json(issue()),
+    );
+    const outcome = await issueAction({
+      request: formPost("/ada/demo/issues/7", {
+        viewer: VIEWER,
+        intent: "close",
+        state_reason: "not_planned",
+        body: "Out of scope.",
+      }),
+      context,
+      params,
+    } as never);
+    expect(calls.filter((c) => c.method !== "GET")).toEqual([]);
+    expect(outcome).toMatchObject({
+      error: expect.stringMatching(/could not be checked/),
+      closeReason: "not_planned",
+      draft: { fields: { comment: "Out of scope." } },
+    });
+  });
+
   it("says the comment went, and keeps no draft of it, when only the state change is refused", async () => {
     const half = await close(
       { intent: "close", state_reason: "completed", body: "Fixed." },
