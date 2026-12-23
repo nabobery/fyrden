@@ -984,7 +984,18 @@ class DetachSlice {
     const { git } = this;
     const now = git.context.now();
     // A freeze an older version began, without a deadline, gets one from now.
-    const until = cursor.freezeUntil ?? now + DETACH_FREEZE_MS;
+    if (cursor.freezeUntil === undefined) {
+      const until = now + DETACH_FREEZE_MS;
+      // Saved with the renewal, so a slice that fails after it cannot set a later deadline.
+      return git.context.storage.transactionSync(() => {
+        const freeze = cursor.freeze ? git.locks.renew(cursor.freeze, until - now) : undefined;
+        const held: DetachCursor = { ...cursor, freeze, freezeUntil: until };
+        if (!git.jobs.checkpoint(job, encodeJson(held)))
+          throw new Error("the detach job was taken over while its freeze got a deadline");
+        return held;
+      });
+    }
+    const until = cursor.freezeUntil;
     if (now < until) {
       const freeze = cursor.freeze ? git.locks.renew(cursor.freeze, until - now) : undefined;
       return { ...cursor, freeze, freezeUntil: until };

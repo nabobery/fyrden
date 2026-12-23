@@ -15,7 +15,7 @@ import {
 import { driveDetach, liveObjects, moveRef, readDetachCursor } from "./helpers/detach.js";
 import { loadFixture } from "./helpers/fetch-repo.js";
 import { createRepo, type TestRepo } from "./helpers/git-http.js";
-import { setOffset, setPolicy } from "./helpers/maintenance.js";
+import { advance, setOffset, setPolicy } from "./helpers/maintenance.js";
 import { fork, inNetwork, type Owner } from "./helpers/network.js";
 import { principalWithToken } from "./helpers/principals.js";
 import { inRepo } from "./helpers/repo-git.js";
@@ -210,5 +210,66 @@ describe("detach freeze deadline", () => {
     expect(deadline).toBeGreaterThan(0);
     expect(await inRepo(f.stub, ({ git }) => git.context.now())).toBeLessThan(deadline);
     expect(await inRepo(f.stub, (repo: RepoDO) => push(repo, "refs/heads/after-block"))).toBe(true);
+  });
+
+  it("saves the deadline it gives an older version's freeze, so a failed slice's retry never extends it", async () => {
+    const { f, networkId } = await forked();
+    const storage = { failing: false };
+    await inRepo(f.stub, (repo: RepoDO) => {
+      const { git } = repo;
+      const bucket = git.bucket;
+      (git as { bucket: R2Bucket }).bucket = new Proxy(bucket, {
+        get: (target, key) => {
+          const value = Reflect.get(target, key);
+          if (typeof value !== "function") return value;
+          return storage.failing
+            ? () => Promise.reject(new Error("storage unavailable"))
+            : value.bind(target);
+        },
+      });
+      repo.detachHooks = {
+        onSlice: (cursor: DetachCursor) => {
+          if (!cursor.freeze) {
+            if (cursor.phase === "swap" && !push(repo, "refs/heads/busy"))
+              throw new Error("an unfrozen push was refused");
+            return;
+          }
+          if (storage.failing) return;
+          // As a version before freeze deadlines saved it.
+          delete (cursor as { freezeUntil?: number }).freezeUntil;
+          git.context.storage.sql.exec(
+            "UPDATE jobs SET cursor = ? WHERE job_id = 'detach'",
+            new TextEncoder().encode(JSON.stringify(cursor)).buffer,
+          );
+          storage.failing = true;
+        },
+      };
+    });
+    const lockExpiry = () =>
+      inRepo(
+        f.stub,
+        ({ git }) =>
+          git.context.storage.sql
+            .exec<{ expires_at: number }>(
+              "SELECT expires_at FROM locks WHERE name = ?",
+              LOCK_REF_COMMIT,
+            )
+            .one().expires_at,
+      );
+    const attempts = () => inRepo(f.stub, ({ git }) => git.jobs.get("detach")?.attempts ?? 0);
+    const begun = await inNetwork(networkId, (n) => n.detach({ networkId, repoId: f.id }));
+    if (!begun.ok) throw new Error(begun.error);
+    for (let i = 0; i < 200 && !storage.failing; i++) await driveDetach(f.stub, 1);
+    expect(storage.failing).toBe(true);
+    expect(await attempts()).toBe(1);
+    const deadline = (await readDetachCursor(f))?.freezeUntil;
+    expect(deadline).toEqual(expect.any(Number));
+    expect(await lockExpiry()).toBe(deadline);
+
+    await advance(f.stub, DETACH_FREEZE_MS / 4);
+    await driveDetach(f.stub, 1);
+    expect(await attempts()).toBe(2);
+    expect((await readDetachCursor(f))?.freezeUntil).toBe(deadline);
+    expect(await lockExpiry()).toBeLessThanOrEqual(deadline as number);
   });
 });
