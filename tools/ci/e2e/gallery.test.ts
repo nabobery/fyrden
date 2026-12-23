@@ -171,8 +171,6 @@ const SCREENS: readonly Screen[] = [
   },
 ];
 
-const SMALL: readonly Viewport[] = ["phone", "narrow"];
-
 /**
  * What the gallery finds in `apps/web` and does not fail on, each entry to be removed with its
  * fix: the run fails on a finding not listed here and on a listed one it no longer finds.
@@ -182,13 +180,7 @@ const KNOWN: readonly {
   readonly viewports?: readonly Viewport[];
   readonly looks?: readonly Look[];
   readonly finding: string;
-}[] = [
-  {
-    screens: ["blob"],
-    viewports: SMALL,
-    finding: 'axe: scrollable-region-focusable: diffs-container,code[data-code=""]',
-  },
-];
+}[] = [];
 
 const looksOf = (screen: Screen, viewport: Viewport): Look[] => [
   ...SCHEMES,

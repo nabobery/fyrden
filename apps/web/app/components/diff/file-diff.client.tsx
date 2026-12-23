@@ -33,6 +33,7 @@ import {
 import { apiSide, rendererSide } from "./patch.js";
 import { UndrawnDiff } from "./plain-diff.js";
 import { newPoolWorker } from "./pool-worker.client.js";
+import { nameScrollingColumns } from "./scrolling-columns.client.js";
 import { steadyVirtualizer } from "./steady-virtualizer.client.js";
 import { type LinePick, LineThreads, ThreadView } from "./thread.js";
 import { useWindowVirtualizer } from "./window-virtualizer.js";
@@ -62,14 +63,9 @@ const COLUMN_NAMES = [
   ["data-additions", "New lines"],
 ] as const;
 
-function nameScrollingColumns(host: HTMLElement, path: string) {
-  for (const code of host.shadowRoot?.querySelectorAll<HTMLElement>("code[data-code]") ?? []) {
-    const name = COLUMN_NAMES.find(([attribute]) => code.hasAttribute(attribute))?.[1];
-    if (name === undefined) continue;
-    code.tabIndex = 0;
-    code.setAttribute("role", "region");
-    code.setAttribute("aria-label", `${name} of ${path}`);
-  }
+function columnName(code: HTMLElement, path: string): string | undefined {
+  const name = COLUMN_NAMES.find(([attribute]) => code.hasAttribute(attribute))?.[1];
+  return name === undefined ? undefined : `${name} of ${path}`;
 }
 
 export default function FileDiffView({
@@ -156,7 +152,7 @@ export default function FileDiffView({
       onPostRender: (node: HTMLElement) => {
         if (node.shadowRoot?.querySelector("[data-error-wrapper]")) setFailedOn(fileDiff ?? null);
         else if (node.shadowRoot?.querySelector("[data-line]")) setDrawnOn(step);
-        nameScrollingColumns(node, path);
+        nameScrollingColumns(node, (code) => columnName(code, path));
       },
     };
   }, [diffStyle, canAct, onPick, engine, fileDiff, mode, path, step]);
