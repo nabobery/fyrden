@@ -105,7 +105,9 @@ describe("deleting branches and tags", () => {
     const row = rowOf(page, "Tags", "v1");
     await row.locator("summary").click();
     await row.getByRole("button", { name: "Delete tag v1" }).click();
-    await see(statusOf(page.getByRole("main"))).toHaveText("Tag v1 deleted.");
+    const deleted = statusOf(page.getByRole("main"));
+    await see(deleted).toHaveText("Tag v1 deleted.");
+    await see(deleted.locator("..")).toBeFocused();
     await see(rowOf(page, "Tags", "v1")).toHaveCount(0);
     expect(await exists("tags", "v1")).toBe(false);
   });

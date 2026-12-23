@@ -1,7 +1,4 @@
-/**
- * Makes each of the renderer's scrolling code columns a named region the keyboard can reach and
- * scroll (WCAG 2.1.1): the renderer draws them in its shadow root with neither.
- */
+/** The renderer's shadow root draws its scrolling code columns unnamed and out of tab order. */
 export function nameScrollingColumns(
   host: HTMLElement,
   nameOf: (code: HTMLElement) => string | undefined,

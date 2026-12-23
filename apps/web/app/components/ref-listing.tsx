@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import { Form, Link, useNavigation } from "react-router";
 import { commitPage, comparePage, shortSha } from "../lib/commits.js";
 import { branchesPage, tagsPage, treePage } from "../lib/ref-pages.js";
@@ -44,12 +45,20 @@ function DeleteRef({
 }
 
 function Outcome({ kind, outcome }: { kind: RefKind; outcome: RefDeletion | undefined }) {
+  const region = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (outcome) region.current?.focus();
+  }, [outcome]);
   if (!outcome) return null;
   const noun = NOUN[kind] === "branch" ? "Branch" : "Tag";
-  return "deleted" in outcome ? (
-    <Message tone="success">{`${noun} ${outcome.deleted} deleted.`}</Message>
-  ) : (
-    <Message tone="error">{`${noun} ${outcome.name} was not deleted: ${outcome.error}`}</Message>
+  return (
+    <div ref={region} tabIndex={-1}>
+      {"deleted" in outcome ? (
+        <Message tone="success">{`${noun} ${outcome.deleted} deleted.`}</Message>
+      ) : (
+        <Message tone="error">{`${noun} ${outcome.name} was not deleted: ${outcome.error}`}</Message>
+      )}
+    </div>
   );
 }
 
