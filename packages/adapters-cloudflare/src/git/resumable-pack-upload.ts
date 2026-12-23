@@ -91,6 +91,11 @@ export class ResumablePackUpload {
     return new ResumablePackUpload(git, state, tail);
   }
 
+  /** The multipart upload holding its parts; null until the first whole part is written. */
+  get multipartId(): string | null {
+    return this.#multipartId;
+  }
+
   /** Bytes written so far. */
   get bytes(): number {
     return this.#parts.length * this.#partBytes + this.#buffered;

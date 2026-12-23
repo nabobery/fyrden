@@ -262,9 +262,17 @@ export async function rewriteSlice(
   let planning: CompactionPlanning | undefined;
   // An output begun in this slice: no cursor names it until the slice returns.
   let begun: ResumablePackUpload | undefined;
+  // A saved upload with no multipart upload yet: one it opens in this slice is in no cursor either.
+  let resumedUnopened: ResumablePackUpload | undefined;
   const begin = () => {
+    resumedUnopened = undefined;
     begun = ResumablePackUpload.begin(git, spec.kind, { partBytes: policy.partBytes });
     return begun;
+  };
+  const resume = (tail: Uint8Array) => {
+    const resumed = ResumablePackUpload.resume(git, (state as RewriteState).upload, tail);
+    if (resumed.multipartId === null) resumedUnopened = resumed;
+    return resumed;
   };
   try {
     let upload: ResumablePackUpload;
@@ -276,7 +284,7 @@ export async function rewriteSlice(
     if (state === undefined || restart) {
       if (state !== undefined) {
         // Its multipart abort may not have reached R2.
-        await abortUpload(git, state);
+        await abortUpload(git, state.packId, state.upload.multipartId);
         releaseOutputLease(git, state);
         await deleteScratch(git, context.run, outputScratch(state), counter);
         leaseId = null;
@@ -287,7 +295,7 @@ export async function rewriteSlice(
       else planning = await CompactionPlanning.start(sources, planningOptions);
       seq = 0;
     } else if (state.phase === "plan") {
-      upload = ResumablePackUpload.resume(git, state.upload, new Uint8Array(0));
+      upload = resume(new Uint8Array(0));
       seq = state.seq;
       try {
         planning =
@@ -320,7 +328,7 @@ export async function rewriteSlice(
         counter,
       );
       const { tail, checkpoint } = splitCheckpoint(saved);
-      upload = ResumablePackUpload.resume(git, state.upload, tail);
+      upload = resume(tail);
       seq = state.seq;
       try {
         compaction = await Compaction.resume(sources, checkpoint, {
@@ -496,6 +504,9 @@ export async function rewriteSlice(
       const output = begun;
       await output.abort().catch(() => {});
       await discardOutput(git, output.packId).catch(() => {});
+    } else if (resumedUnopened?.multipartId) {
+      // Only the multipart upload goes: the output's row and saved place stay for the retry.
+      await abortUpload(git, resumedUnopened.packId, resumedUnopened.multipartId);
     }
     throw error;
   } finally {
@@ -553,7 +564,7 @@ function outputScratch(state: RewriteState): string[] {
 
 async function giveUpOutput(context: RewriteContext, state: RewriteState): Promise<void> {
   const { git } = context;
-  await abortUpload(git, state);
+  await abortUpload(git, state.packId, state.upload.multipartId);
   releaseOutputLease(git, state);
   await discardOutput(git, state.packId);
   await deleteScratch(git, context.run, outputScratch(state), context.counter);
@@ -585,17 +596,21 @@ function fitsOneSlice(
  * interrupted push does.
  */
 export async function discardRewrite(git: RepoGitStorage, state: RewriteState): Promise<void> {
-  await abortUpload(git, state);
+  await abortUpload(git, state.packId, state.upload.multipartId);
   await discardOutput(git, state.packId);
 }
 
 /** Aborts the multipart upload of an output not finished; a failure is ignored. */
-async function abortUpload(git: RepoGitStorage, state: RewriteState): Promise<void> {
-  const row = git.registry.get(state.packId);
-  if (!row || state.upload.multipartId === null) return;
+async function abortUpload(
+  git: RepoGitStorage,
+  packId: PackId,
+  multipartId: string | null,
+): Promise<void> {
+  const row = git.registry.get(packId);
+  if (!row || multipartId === null) return;
   if (row.state !== "pending" && row.state !== "discarded") return;
   await git.bucket
-    .resumeMultipartUpload(row.r2Key, state.upload.multipartId)
+    .resumeMultipartUpload(row.r2Key, multipartId)
     .abort()
     .catch(() => {});
 }

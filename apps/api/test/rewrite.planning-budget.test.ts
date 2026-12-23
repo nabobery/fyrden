@@ -248,6 +248,110 @@ describe("a rewrite planned across slices", () => {
   });
 });
 
+const PART_BYTES = 5 * 1024 * 1024;
+
+describe("a rewrite whose writer checkpoint fails as planning ends", () => {
+  it("aborts the multipart upload the slice opened, and its retry writes the one-go pack", async () => {
+    const { stub } = await newRepo();
+    const result = await inRepo(stub, async ({ git }) => {
+      // One part's worth of bytes that do not deflate, first, so the first entry copied opens a
+      // multipart upload.
+      const big = new Uint8Array(PART_BYTES + 64 * 1024);
+      for (let at = 0; at < big.length; at += 65536)
+        crypto.getRandomValues(big.subarray(at, Math.min(big.length, at + 65536)));
+      const bigPack = await storePack(
+        git,
+        buildPack([{ kind: "blob", data: big }]),
+        "unit-big",
+        objects,
+      );
+      commitLive(git, [bigPack]);
+      const sources = [bigPack, ...(await storeSources(git))];
+      const expected = hex(await oneGo(git, sources));
+      const runId = newRunId(git);
+      const policy = { sliceObjects: 1, partBytes: PART_BYTES };
+      // A deadline already passed: planning stops after its first read.
+      const first = await rewriteSlice(
+        contextOf(git, runId, policy, 0),
+        { kind: "gc", sources },
+        undefined,
+      );
+      if (first.done || first.state.phase !== "plan" || first.state.upload.multipartId !== null)
+        throw new Error("planning did not span slices");
+      const firstCheckpoint = new RegExp(`rw-${first.state.packId.toLowerCase()}-1$`);
+      const opened: string[] = [];
+      const aborted: string[] = [];
+      const recordAbort = (upload: R2MultipartUpload) =>
+        new Proxy(upload, {
+          get(inner, member) {
+            if (member === "abort")
+              return async () => {
+                aborted.push(inner.uploadId);
+                return inner.abort();
+              };
+            const value = Reflect.get(inner, member);
+            return typeof value === "function" ? value.bind(inner) : value;
+          },
+        });
+      const bucket = git.bucket;
+      (git as { bucket: R2Bucket }).bucket = new Proxy(bucket, {
+        get(target, key) {
+          if (key === "createMultipartUpload")
+            return async (name: string) => {
+              const upload = await target.createMultipartUpload(name);
+              opened.push(upload.uploadId);
+              return recordAbort(upload);
+            };
+          if (key === "resumeMultipartUpload")
+            return (name: string, uploadId: string) =>
+              recordAbort(target.resumeMultipartUpload(name, uploadId));
+          if (key === "put")
+            return (name: string, value: Parameters<R2Bucket["put"]>[1]) =>
+              firstCheckpoint.test(name)
+                ? Promise.reject(new Error("the checkpoint put fails"))
+                : target.put(name, value);
+          const value = Reflect.get(target, key);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
+      const failed = await rewriteSlice(
+        contextOf(git, runId, policy),
+        { kind: "gc", sources },
+        first.state,
+      ).then(
+        () => "finished",
+        (error: Error) => error.message,
+      );
+      (git as { bucket: R2Bucket }).bucket = bucket;
+      let outcome: RewriteOutcome = { done: false, state: first.state };
+      for (let slice = 0; !outcome.done; slice++) {
+        if (slice > 500) throw new Error("the rewrite did not finish");
+        outcome = await rewriteSlice(
+          contextOf(git, runId, { partBytes: PART_BYTES }),
+          { kind: "gc", sources },
+          outcome.state,
+        );
+      }
+      return {
+        failed,
+        opened: opened.length,
+        aborted: aborted.length === 1 && aborted[0] === opened[0],
+        sameOutput: outcome.packId === first.state.packId,
+        same: hex(await packBytes(git, outcome.packId)) === expected,
+        scratch: await scratchNames(git, runId),
+      };
+    });
+    expect(result).toEqual({
+      failed: "the checkpoint put fails",
+      opened: 1,
+      aborted: true,
+      sameOutput: true,
+      same: true,
+      scratch: [],
+    });
+  });
+});
+
 describe("a rewrite over a limit", () => {
   const limits: [string, Partial<MaintenancePolicy>, string][] = [
     ["sources", { maxRewriteSources: SOURCES - 1 }, "sources"],
