@@ -1072,6 +1072,43 @@ self.postMessage = (m, t) => fyrdenPost(m && m.requestType === "diff" ? { type: 
     expect(comments.map((c) => [c.commit_id, c.line])).toEqual([[moved, 4]]);
   });
 
+  it("keeps line comments, refused or unsent, whose files a push takes out of the changes", async () => {
+    await pushBranch("dropped", {
+      "dropped.txt": `${lines(4).join("\n")}\n`,
+      "drafted.txt": `${lines(3).join("\n")}\n`,
+      "stays.txt": "stays\n",
+    });
+    const number = await openPull("dropped", "Dropped");
+    await visit(page, `${stack.origin}/${handle}/${name}/pull/${number}/files`);
+    const fileOf = (path: string) => page.locator("section.file", { hasText: path });
+    await openLineComment(fileOf("drafted.txt"));
+    await fileOf("drafted.txt")
+      .getByLabel(/^Comment \(Markdown/)
+      .fill("Not sent yet.");
+    const dropped = fileOf("dropped.txt");
+    await openLineComment(dropped);
+    await dropped.getByLabel("Line", { exact: true }).fill("99");
+    await dropped.getByLabel(/^Comment \(Markdown/).fill("About a line that goes.");
+    await stack.git(["checkout", "-q", "dropped"], work);
+    await stack.git(["rm", "-q", "dropped.txt", "drafted.txt"], work);
+    await stack.git(["commit", "-q", "-m", "drop"], work);
+    await stack.git(["push", "-q", remote, "dropped"], work);
+    await dropped.getByRole("button", { name: "Add comment" }).click();
+    await see(fileOf("dropped.txt")).toHaveCount(0);
+    await see(fileOf("stays.txt")).toHaveCount(1);
+    await see(page.getByRole("alert").filter({ hasText: "dropped.txt" })).toContainText(
+      "is kept here",
+    );
+    await see(page.getByLabel("Your unsent comment on dropped.txt")).toHaveValue(
+      "About a line that goes.",
+    );
+    await see(page.getByLabel("Your unsent comment on drafted.txt")).toHaveValue("Not sent yet.");
+    await accessible(page, "line comments kept for removed files");
+    await page.getByRole("button", { name: "Discard the comment on drafted.txt" }).click();
+    await see(page.getByLabel("Your unsent comment on drafted.txt")).toHaveCount(0);
+    await see(page.getByLabel("Your unsent comment on dropped.txt")).toHaveCount(1);
+  });
+
   it("names the gutter's button, which picks a line and drags out a range", async () => {
     await pushBranch("gutter", { "gutter.txt": `${lines(8).join("\n")}\n` });
     const number = await openPull("gutter", "Gutter");

@@ -3,8 +3,10 @@
 // shows or sends one account's draft, or its reply's answer, as another's.
 
 import { renderToString } from "react-dom/server";
+import { createRoutesStub } from "react-router";
 import { describe, expect, it } from "vitest";
-import { Drafts, draftsFor, useScopedKey } from "../app/components/drafts.js";
+import { UnplacedLineDrafts } from "../app/components/diff/thread.js";
+import { DraftStore, Drafts, draftsFor, useDraft, useScopedKey } from "../app/components/drafts.js";
 import { useDrafts } from "../app/components/kept-drafts.js";
 
 const PAGE = "/ada/demo/pull/7";
@@ -34,6 +36,49 @@ describe("drafts", () => {
     expect(b.viewer).toBe("usr_b");
     expect(b.store.get("reply:1")).toBe("");
     expect(draftsFor(b, "usr_a").store.get("reply:1")).toBe("");
+  });
+});
+
+function Written({ name, text }: { name: string; text: string }) {
+  const [, write] = useDraft(name);
+  write(text);
+  return null;
+}
+
+describe("line comments kept for files the page no longer shows", () => {
+  const drawn = (paths: string[]) => {
+    const Stub = createRoutesStub([
+      {
+        path: "/",
+        Component: () => (
+          <Drafts viewer="usr_a" page={PAGE}>
+            <Written name="line-comment:gone.ts" text="About a removed line." />
+            <Written name="line-comment:here.ts" text="About a shown line." />
+            <Written name="reply:3" text="A reply." />
+            <UnplacedLineDrafts paths={paths} />
+          </Drafts>
+        ),
+      },
+    ]);
+    return renderToString(<Stub initialEntries={["/"]} />);
+  };
+
+  it("are shown with their text, apart from the files that are shown", () => {
+    const html = drawn(["here.ts"]);
+    expect(html).toContain("<code>gone.ts</code> is kept here");
+    expect(html).toMatch(/<textarea[^>]*readOnly=""[^>]*>About a removed line\.<\/textarea>/);
+    expect(html).not.toContain("About a shown line.");
+    expect(html).not.toContain("A reply.");
+    expect(html).toContain("Discard");
+    expect(drawn(["here.ts", "gone.ts"])).not.toContain("is kept here");
+  });
+
+  it("are found by their prefix in the store", () => {
+    const store = new DraftStore();
+    store.set("s:line-comment:a", "one");
+    store.set("s:reply:1", "two");
+    store.set("s:line-comment:b", "");
+    expect(store.under("s:line-comment:")).toEqual([["s:line-comment:a", "one"]]);
   });
 });
 

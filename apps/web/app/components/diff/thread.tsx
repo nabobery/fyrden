@@ -1,8 +1,9 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useFetcher } from "react-router";
 import { type DiffSide, type Thread, when } from "../../lib/pulls.js";
-import { useDraft, useScopedKey, ViewerField } from "../drafts.js";
+import { useDraft, useDraftsUnder, useScopedKey, ViewerField } from "../drafts.js";
 import { Markdown } from "../markdown.js";
+import { Message } from "../message.js";
 import { Author } from "../pull-timeline.js";
 import "./thread.css";
 
@@ -239,6 +240,54 @@ function fieldsOf(pick: LinePick | null): LineFields {
 
 const isLine = (value: string) => /^[1-9][0-9]*$/.test(value);
 
+const LINE_COMMENT = "line-comment:";
+const lineCommentKey = (path: string) => `${LINE_COMMENT}${path}`;
+
+/**
+ * A line comment written, or sent and refused, on a file the page no longer shows (a push took
+ * it out of the comparison, or it is on another page): its text, and why it was refused if it was.
+ */
+function UnplacedLineDraft({ path, text }: { path: string; text: string }) {
+  const fetcher = useFetcher<Answer>({ key: useScopedKey(lineCommentKey(path)) });
+  const [, setDraft] = useDraft(lineCommentKey(path));
+  const id = useId();
+  const sending = useRef(fetcher.state !== "idle");
+  useEffect(() => {
+    if (fetcher.state !== "idle") sending.current = true;
+    else if (sending.current) {
+      sending.current = false;
+      if (fetcher.data?.ok) setDraft("");
+    }
+  }, [fetcher.state, fetcher.data, setDraft]);
+  const refusal = fetcher.state === "idle" ? fetcher.data?.error : undefined;
+  return (
+    <Message tone={refusal ? "error" : "warning"} announce={refusal !== undefined}>
+      {refusal && <p>{refusal}</p>}
+      <p>
+        {refusal ? "Your comment on " : "Your unsent comment on "}
+        <code>{path}</code> is kept here: that file is not among the files shown now. Copy it to
+        send it again.
+      </p>
+      <label htmlFor={`${id}-text`}>{`Your unsent comment on ${path}`}</label>
+      <textarea id={`${id}-text`} className="short" readOnly value={text} />
+      <p>
+        <button type="button" onClick={() => setDraft("")}>
+          Discard<span className="visually-hidden">{` the comment on ${path}`}</span>
+        </button>
+      </p>
+    </Message>
+  );
+}
+
+/** The line comments kept for files not among `paths`, the files the page shows. */
+export function UnplacedLineDrafts({ paths }: { paths: readonly string[] }) {
+  const kept = useDraftsUnder(LINE_COMMENT);
+  const shown = new Set(paths);
+  return kept
+    .filter(([path]) => !shown.has(path))
+    .map(([path, text]) => <UnplacedLineDraft key={path} path={path} text={text} />);
+}
+
 /** The lines the fields name, as a phrase; null while they don't name any that could be sent. */
 export function pickedLines({ side, start, line }: LineFields): string | null {
   if (!isLine(line) || (start !== "" && !isLine(start)) || Number(start) > Number(line))
@@ -276,13 +325,15 @@ export function LineCommentForm({
   /** Refused when sent without a script: its fields and error, shown again. */
   refused?: RefusedLineComment | undefined;
 }) {
-  const fetcher = useFetcher<Answer>();
+  const fetcher = useFetcher<Answer>({ key: useScopedKey(lineCommentKey(path)) });
+  const [draft, setDraft] = useDraft(lineCommentKey(path));
   const id = useId();
   const bodyField = useRef<HTMLTextAreaElement>(null);
   const [lines, setLines] = useState(() =>
     refused ? { side: refused.side, start: refused.start, line: refused.line } : fieldsOf(pick),
   );
-  const [body, setBody] = useState(refused?.body ?? "");
+  const [body, setBody] = useState(() => draft || (refused?.body ?? ""));
+  useEffect(() => setDraft(body), [body, setDraft]);
   const [shown, setShown] = useState({
     pick,
     head: refused?.head ?? headSha,
@@ -337,10 +388,15 @@ export function LineCommentForm({
   useEffect(() => {
     if (pick && open) bodyField.current?.focus();
   }, [pick, open]);
+  const sending = useRef(false);
   useEffect(() => {
-    if (fetcher.state === "idle" && fetcher.data?.ok) {
-      setBody("");
-      setMoved(null);
+    if (fetcher.state !== "idle") sending.current = true;
+    else if (sending.current) {
+      sending.current = false;
+      if (fetcher.data?.ok) {
+        setBody("");
+        setMoved(null);
+      }
     }
   }, [fetcher.state, fetcher.data]);
   return (

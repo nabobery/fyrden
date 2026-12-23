@@ -22,6 +22,7 @@ import {
   type RefusedLineComment,
   SentReply,
   ThreadView,
+  UnplacedLineDrafts,
 } from "../components/diff/thread.js";
 import { useViewed, type Viewed, ViewedCheckbox, viewedScope } from "../components/diff/viewed.js";
 import { WindowVirtualizer } from "../components/diff/window-virtualizer.js";
@@ -512,30 +513,31 @@ export default function PullFiles({ loaderData }: Route.ComponentProps) {
         </p>
       )}
       <Pager links={threadPages} label="Review comment" />
-      {files.length === 0 ? (
-        <p className="muted">No files changed.</p>
-      ) : (
-        <div>
-          {canReview && (
-            <div className="review-bar">
-              <p>
-                {viewed.files?.size ?? 0} of {countOf(files.length, "file", "files")} viewed
-              </p>
-              <a className="button" href="#submit-review">
-                Submit review
-              </a>
-            </div>
-          )}
-          <div className="files-layout">
-            <nav aria-label="Changed files" className="files-sidebar">
-              <details open className="disclosure">
-                <summary>Files</summary>
-                <FileTree files={files} viewed={viewed} />
-              </details>
-            </nav>
-            <div className="files-changes">
-              {/* Drawn anew for another viewer: one account's unsent comments never go as another's. */}
-              <Drafts key={viewer ?? ""} viewer={viewer} page={page}>
+      {/* Drawn anew for another viewer: one account's unsent comments never go as another's. */}
+      <Drafts key={viewer ?? ""} viewer={viewer} page={page}>
+        <UnplacedLineDrafts paths={paths} />
+        {files.length === 0 ? (
+          <p className="muted">No files changed.</p>
+        ) : (
+          <div>
+            {canReview && (
+              <div className="review-bar">
+                <p>
+                  {viewed.files?.size ?? 0} of {countOf(files.length, "file", "files")} viewed
+                </p>
+                <a className="button" href="#submit-review">
+                  Submit review
+                </a>
+              </div>
+            )}
+            <div className="files-layout">
+              <nav aria-label="Changed files" className="files-sidebar">
+                <details open className="disclosure">
+                  <summary>Files</summary>
+                  <FileTree files={files} viewed={viewed} />
+                </details>
+              </nav>
+              <div className="files-changes">
                 <WindowVirtualizer>
                   {files.map((f, i) => (
                     <FileSection
@@ -555,11 +557,11 @@ export default function PullFiles({ loaderData }: Route.ComponentProps) {
                     />
                   ))}
                 </WindowVirtualizer>
-              </Drafts>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </Drafts>
       <Pager links={pages} label="Changed files" />
       {canReview && (
         // The review is of the head these changes are of, which may be older than the

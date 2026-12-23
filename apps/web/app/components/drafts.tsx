@@ -21,6 +21,11 @@ export class DraftStore {
     return this.#text.get(key) ?? "";
   }
 
+  /** The keys starting `prefix` that hold text, and their text. */
+  under(prefix: string): [string, string][] {
+    return [...this.#text].filter(([key]) => key.startsWith(prefix));
+  }
+
   set(key: string, text: string): void {
     if (text) this.#text.set(key, text);
     else this.#text.delete(key);
@@ -109,4 +114,20 @@ export function useDraft(key: string): [string, (text: string) => void] {
   const text = useSyncExternalStore(store.subscribe, read, read);
   const write = useCallback((next: string) => store.set(scoped, next), [store, scoped]);
   return [text, write];
+}
+
+/**
+ * The drafts kept under keys starting `prefix`, each as its key past the prefix and its text,
+ * in the order they were first written.
+ */
+export function useDraftsUnder(prefix: string): readonly (readonly [string, string])[] {
+  const { scope, store } = useDrafts();
+  const scoped = `${scope}:${prefix}`;
+  const read = useCallback(
+    () =>
+      JSON.stringify(store.under(scoped).map(([key, text]) => [key.slice(scoped.length), text])),
+    [store, scoped],
+  );
+  const listed = useSyncExternalStore(store.subscribe, read, read);
+  return useMemo(() => JSON.parse(listed) as [string, string][], [listed]);
 }
