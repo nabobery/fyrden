@@ -1,7 +1,7 @@
-import { Link } from "react-router";
+import { Form, Link, useNavigation } from "react-router";
 import { commitPage, comparePage, shortSha } from "../lib/commits.js";
 import { branchesPage, tagsPage, treePage } from "../lib/ref-pages.js";
-import type { RefsPage } from "../lib/ref-pages.server.js";
+import type { RefDeletion, RefKind, RefRow, RefsPage } from "../lib/ref-pages.server.js";
 import { FilterTabs } from "./filter-tabs.js";
 import { BranchIcon, LockIcon, TagIcon } from "./icons.js";
 import { Message } from "./message.js";
@@ -11,10 +11,59 @@ import { RepoHeader } from "./repo-header.js";
 import { RuledList, RuledRow } from "./ruled-list.js";
 import "./ref-listing.css";
 
-type Kind = "branches" | "tags";
+const NOUN: Record<RefKind, string> = { branches: "branch", tags: "tag" };
 
-export function RefListing({ kind, page }: { kind: Kind; page: RefsPage }) {
-  const { repo, refs, pages } = page;
+function DeleteRef({
+  kind,
+  ref,
+  viewer,
+  busy,
+}: {
+  kind: RefKind;
+  ref: RefRow;
+  viewer: string;
+  busy: boolean;
+}) {
+  const noun = NOUN[kind];
+  return (
+    <details className="ref-delete">
+      <summary>
+        Delete<span className="visually-hidden">{` ${noun} ${ref.name}`}</span>
+      </summary>
+      <Form method="post" className="ref-delete-form">
+        <input type="hidden" name="viewer" value={viewer} />
+        <input type="hidden" name="name" value={ref.name} />
+        <p className="muted">It can be brought back only by pushing it again.</p>
+        <button type="submit" className="danger" disabled={busy}>
+          {`Delete ${noun} `}
+          <code>{ref.name}</code>
+        </button>
+      </Form>
+    </details>
+  );
+}
+
+function Outcome({ kind, outcome }: { kind: RefKind; outcome: RefDeletion | undefined }) {
+  if (!outcome) return null;
+  const noun = NOUN[kind] === "branch" ? "Branch" : "Tag";
+  return "deleted" in outcome ? (
+    <Message tone="success">{`${noun} ${outcome.deleted} deleted.`}</Message>
+  ) : (
+    <Message tone="error">{`${noun} ${outcome.name} was not deleted: ${outcome.error}`}</Message>
+  );
+}
+
+export function RefListing({
+  kind,
+  page,
+  outcome,
+}: {
+  kind: RefKind;
+  page: RefsPage;
+  outcome?: RefDeletion | undefined;
+}) {
+  const { repo, refs, pages, deleter } = page;
+  const busy = useNavigation().state !== "idle";
   const label = kind === "branches" ? "Branches" : "Tags";
   const refOf = kind === "branches" ? branchRef : tagRef;
   const defaultRef = branchRef(repo.default_branch);
@@ -32,6 +81,7 @@ export function RefListing({ kind, page }: { kind: Kind; page: RefsPage }) {
           { to: tagsPage(repo.owner, repo.name), name: "Tags", current: kind === "tags" },
         ]}
       />
+      <Outcome kind={kind} outcome={outcome} />
       {refs.length === 0 ? (
         <Message tone="info" announce={false}>
           {pages.next
@@ -93,6 +143,9 @@ export function RefListing({ kind, page }: { kind: Kind; page: RefsPage }) {
                         <span className="visually-hidden">{`: ${ref.name}`}</span>
                       </Link>
                     </span>
+                  )}
+                  {deleter !== null && !isDefault && (
+                    <DeleteRef kind={kind} ref={ref} viewer={deleter} busy={busy} />
                   )}
                 </RuledRow>
               );
