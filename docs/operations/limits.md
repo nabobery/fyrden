@@ -156,9 +156,12 @@ holds, or that would close a delta cycle) is written whole, and its whole
 object can take far more bytes than the delta did. How much larger merged
 packs grow is not measured. Such a pack can leave the view's later merges
 over the rewrite budget. A view over its cap all the same (that, or the
-budget lowered since) leaves the merge job failing, tried again in case a
-collection drops packs; until then, an import adding packs to it is
-refused as above, and reads go on through every pack.
+budget lowered since) fails the merge job, which is tried again in case a
+collection drops packs, up to the job's attempt limit (10 by default).
+Once those are spent the job stays failed: a collection does not ask for
+it again, and only an import that adds packs to the view or takes some
+back does. Until then, an import adding packs to it is refused as above,
+and reads go on through every pack.
 
 A repository gives up its claim on a pack of the network as its retire job
 drops the pack's row. The network is told at the end of that pass, at most
@@ -751,9 +754,11 @@ A refused repack, collection or merge of borrowed packs ends its job
 `failed` at once, unless deleting what it wrote fails: that storage error
 ends the attempt instead, the job is tried again, and the retry, which
 cleans up again, is refused for the same limit (one refused for R2 calls
-may start a new output instead, as its recovery below does). The job's
-`last_error` starts with `rewrite_refused:` and names the limit, what the
-rewrite needed and the limit's value. A repack or collection also logs
+may start a new output instead, as its recovery below does). A job
+refused this way has a `last_error` that starts with `rewrite_refused:`
+and names the limit, what the rewrite needed and the limit's value. If
+the deletes keep failing until the job's attempts are spent, it stays
+`failed` with the storage error as its `last_error` instead. A repack or collection also logs
 the warning `maintenance rewrite refused` with the fields `job`, `code`,
 `limit`, `needed` and `allowed`. The source
 packs stay live and readable, and pushes go on merging small packs (see
