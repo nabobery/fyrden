@@ -21,7 +21,6 @@ export class DraftStore {
     return this.#text.get(key) ?? "";
   }
 
-  /** The keys starting `prefix` that hold text, and their text. */
   under(prefix: string): [string, string][] {
     return [...this.#text].filter(([key]) => key.startsWith(prefix));
   }

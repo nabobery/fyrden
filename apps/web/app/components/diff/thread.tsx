@@ -243,22 +243,27 @@ const isLine = (value: string) => /^[1-9][0-9]*$/.test(value);
 const LINE_COMMENT = "line-comment:";
 const lineCommentKey = (path: string) => `${LINE_COMMENT}${path}`;
 
-/**
- * A line comment written, or sent and refused, on a file the page no longer shows (a push took
- * it out of the comparison, or it is on another page): its text, and why it was refused if it was.
- */
-function UnplacedLineDraft({ path, text }: { path: string; text: string }) {
+const lineCommentSentKey = (path: string) => `line-comment-sent:${path}`;
+
+function useLineCommentSend(path: string) {
   const fetcher = useFetcher<Answer>({ key: useScopedKey(lineCommentKey(path)) });
+  const [draft, setDraft] = useDraft(lineCommentKey(path));
+  const [sent, setSent] = useDraft(lineCommentSentKey(path));
+  const submitted = fetcher.state === "submitting" ? fetcher.formData?.get("body") : null;
+  useEffect(() => {
+    if (typeof submitted === "string") setSent(submitted);
+    else if (fetcher.state === "idle" && sent !== "") {
+      if (fetcher.data?.ok && draft === sent) setDraft("");
+      setSent("");
+    }
+  }, [submitted, fetcher.state, fetcher.data, draft, sent, setDraft, setSent]);
+  return fetcher;
+}
+
+function UnplacedLineDraft({ path, text }: { path: string; text: string }) {
+  const fetcher = useLineCommentSend(path);
   const [, setDraft] = useDraft(lineCommentKey(path));
   const id = useId();
-  const sending = useRef(fetcher.state !== "idle");
-  useEffect(() => {
-    if (fetcher.state !== "idle") sending.current = true;
-    else if (sending.current) {
-      sending.current = false;
-      if (fetcher.data?.ok) setDraft("");
-    }
-  }, [fetcher.state, fetcher.data, setDraft]);
   const refusal = fetcher.state === "idle" ? fetcher.data?.error : undefined;
   return (
     <Message tone={refusal ? "error" : "warning"} announce={refusal !== undefined}>
@@ -279,7 +284,6 @@ function UnplacedLineDraft({ path, text }: { path: string; text: string }) {
   );
 }
 
-/** The line comments kept for files not among `paths`, the files the page shows. */
 export function UnplacedLineDrafts({ paths }: { paths: readonly string[] }) {
   const kept = useDraftsUnder(LINE_COMMENT);
   const shown = new Set(paths);
@@ -325,15 +329,20 @@ export function LineCommentForm({
   /** Refused when sent without a script: its fields and error, shown again. */
   refused?: RefusedLineComment | undefined;
 }) {
-  const fetcher = useFetcher<Answer>({ key: useScopedKey(lineCommentKey(path)) });
-  const [draft, setDraft] = useDraft(lineCommentKey(path));
+  const fetcher = useLineCommentSend(path);
+  const [draft, setBody] = useDraft(lineCommentKey(path));
   const id = useId();
   const bodyField = useRef<HTMLTextAreaElement>(null);
   const [lines, setLines] = useState(() =>
     refused ? { side: refused.side, start: refused.start, line: refused.line } : fieldsOf(pick),
   );
-  const [body, setBody] = useState(() => draft || (refused?.body ?? ""));
-  useEffect(() => setDraft(body), [body, setDraft]);
+  const [seed, setSeed] = useState(refused?.body ?? "");
+  const body = draft || seed;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a refused comment is kept once, as the form mounts.
+  useEffect(() => {
+    if (seed !== "" && draft === "") setBody(seed);
+    setSeed("");
+  }, []);
   const [shown, setShown] = useState({
     pick,
     head: refused?.head ?? headSha,
@@ -393,10 +402,7 @@ export function LineCommentForm({
     if (fetcher.state !== "idle") sending.current = true;
     else if (sending.current) {
       sending.current = false;
-      if (fetcher.data?.ok) {
-        setBody("");
-        setMoved(null);
-      }
+      if (fetcher.data?.ok) setMoved(null);
     }
   }, [fetcher.state, fetcher.data]);
   return (
