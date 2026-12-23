@@ -1103,10 +1103,14 @@ self.postMessage = (m, t) => fyrdenPost(m && m.requestType === "diff" ? { type: 
       "About a line that goes.",
     );
     await see(page.getByLabel("Your unsent comment on drafted.txt")).toHaveValue("Not sent yet.");
+    await page.evaluate(() => window.scrollTo(0, 0));
     await accessible(page, "line comments kept for removed files");
     await page.getByRole("button", { name: "Discard the comment on drafted.txt" }).click();
     await see(page.getByLabel("Your unsent comment on drafted.txt")).toHaveCount(0);
     await see(page.getByLabel("Your unsent comment on dropped.txt")).toHaveCount(1);
+    await see(
+      page.getByRole("button", { name: "Discard the comment on dropped.txt" }),
+    ).toBeFocused();
   });
 
   it("names the gutter's button, which picks a line and drags out a range", async () => {
