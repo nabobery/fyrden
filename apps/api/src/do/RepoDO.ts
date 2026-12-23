@@ -6044,10 +6044,11 @@ export class RepoDO extends MigratingDO {
   async resumeDetach(
     options: { readonly fromStart?: boolean } = {},
   ): Promise<ResumeDetachResult | { ok: false; code: "repo_deleted"; error: string }> {
+    const deleted = { ok: false as const, code: "repo_deleted" as const, error: REPO_DELETED };
     await this.#epochFirst();
+    if (this.#closed) return deleted;
     return this.#measured("resumeDetach", () => {
-      if (this.#closed || this.events.isDeleted())
-        return { ok: false as const, code: "repo_deleted" as const, error: REPO_DELETED };
+      if (this.#closed || this.events.isDeleted()) return deleted;
       return this.#network().resumeDetach(options);
     });
   }

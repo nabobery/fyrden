@@ -95,6 +95,8 @@ describe("detach reconciliation", () => {
     expect(await advanceDeletion(env, f.id)).toBe("deleted");
     expect(await networkMember(networkId, f.id)).toBeNull();
     expect(await networkMember(begun.newNetworkId, f.id)).toBeNull();
+    // The erased object refuses all other work, a resume included.
+    expect(await f.stub.resumeDetach()).toMatchObject({ ok: false, code: "repo_deleted" });
   });
 
   it("a detach between its swap and its notification stops at its repository's deletion", async () => {
