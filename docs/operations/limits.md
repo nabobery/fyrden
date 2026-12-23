@@ -918,7 +918,7 @@ network has is not found.
 | Raw file (`/raw/{path}`) | 24 MiB; larger answers `too_large` (clone the repository instead) |
 | Recursive tree listing (`/git/trees/{ref}?recursive=1`) | 10,000 entries; more, more trees than one request may read, or directories nested so that their trees together pass 32 MiB, is `truncated` |
 | `/git/trees/{tree_sha}` | Takes a branch, a tag or a commit SHA; a bare tree SHA is not found |
-| A tree listing's pages (`/git/trees/{ref}` with `per_page` or `cursor`) | Proposed: `per_page` 1 to 10,000 (10,000 without it). A cursor holds the path its page stopped at, 4,096 bytes at most: a page that stops at a longer path is `truncated` with a null `next_cursor` (clone the repository) |
+| A tree listing's pages (`/git/trees/{ref}` with `per_page` or `cursor`) | Proposed: `per_page` 1 to 10,000 (10,000 without it). A page walks 100,000 entries at most, directories it leaves out (`include_dirs=0`) included, then ends `truncated` with a `next_cursor`. A cursor holds the path its page stopped at, 4,096 bytes at most: a page that stops at a longer path is `truncated` with a null `next_cursor` (clone the repository) |
 | A file's line window (`/contents/{path}` with `start_line` or `max_lines`) | Proposed: read from regular files of 4 MiB at most (larger answers 422 `too_large`: read its `download_url`); 64 KiB of the file's stored bytes a window, counted before base64; `max_lines` 1 to 65,536; `start_line` 1 to 10,000,000 |
 | Names that are not valid UTF-8 | Shown with replacement characters; such a file cannot be asked for by path (clone the repository) |
 | A directory page's cursor | Valid for that version of the directory; after the branch moves it answers `cursor_stale` |

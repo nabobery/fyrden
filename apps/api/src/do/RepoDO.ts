@@ -4009,6 +4009,10 @@ export class RepoDO extends MigratingDO {
   async #writeDeps(): Promise<FileWriteDeps> {
     // The commits it makes are signed with the platform's key, when one is set.
     const signer = await platformSigner(this.env);
+    return { ...this.#unsignedWriteDeps(), ...(signer && { signer }) };
+  }
+
+  #unsignedWriteDeps(): FileWriteDeps {
     return {
       git: this.git,
       push: this.#push(),
@@ -4016,7 +4020,6 @@ export class RepoDO extends MigratingDO {
       memoryBlocks: this.#memoryBlocks(),
       metrics: this.git.context.metrics,
       writerRole: (principalId) => this.acl.roleOf(principalId, "write"),
-      ...(signer && { signer }),
       precheck: (principal, updates, grantId) =>
         this.#authority.precheckUpdates(principal, updates, grantId),
     };
@@ -4047,7 +4050,7 @@ export class RepoDO extends MigratingDO {
     if (refused) return Promise.resolve(fail(refused.status, refused.code, refused.error));
     return this.#measured("writeRef", async () => {
       await this.checkEpoch();
-      return writeRef(await this.#writeDeps(), input);
+      return writeRef(this.#unsignedWriteDeps(), input);
     });
   }
 

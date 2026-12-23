@@ -45,6 +45,8 @@ export const CONTENTS_POLICY = {
    * it is inside, while it lists a deeper one); it stops there, `truncated`.
    */
   maxHeldTreeBytes: 32 * 1024 * 1024,
+  /** Entries a tree listing's page walks at most, those it leaves out included. Proposed. */
+  maxWalkedEntries: 100_000,
   /** Largest file a line window is cut from (blame's largest object). Proposed. */
   maxWindowFileBytes: 4 * 1024 * 1024,
   /** Bytes of the file one line window holds at most, counted as stored (before base64). */
@@ -342,7 +344,8 @@ function readmeRank(name: string): number {
  * `prefix`): its entries, or with `recursive` every entry below it in
  * `git ls-tree -r -t` order, from `after` when given. Each directory's
  * subtrees are looked up together. A listing ends once it holds `limit`
- * entries (at most `maxTreeEntries`), once the walk has spent its reads,
+ * entries (at most `maxTreeEntries`), once it has walked `maxWalkedEntries`
+ * entries (directories it leaves out included), once the walk has spent its reads,
  * at a subtree that cannot be read, or at one that would take the tree
  * bodies it holds (the directories it is inside) past `maxHeldTreeBytes`;
  * it is then `truncated`, with `next` where another request can go on
@@ -352,7 +355,11 @@ function readmeRank(name: string): number {
 export function treeListing(
   browse: RepoBrowse,
   input: TreeListingInput,
-  limits: { readonly maxTreeEntries: number; readonly maxHeldTreeBytes: number } = CONTENTS_POLICY,
+  limits: {
+    readonly maxTreeEntries: number;
+    readonly maxHeldTreeBytes: number;
+    readonly maxWalkedEntries: number;
+  } = CONTENTS_POLICY,
 ): Promise<Browsed<TreeListing>> {
   const { recursive } = input;
   const includeDirs = input.includeDirs ?? true;
@@ -404,6 +411,7 @@ export function treeListing(
       const dirs: CursorName[] = base.map((name) => ({ name, tree: true }));
       const rootPrefix = base.length === 0 ? "" : `${base.map((n) => utf8.decode(n)).join("/")}/`;
       let position: DiffCursor | null = null;
+      let walked = 0;
       let stopped: "resumable" | "final" | undefined;
       const stop = (why: "resumable" | "final") => {
         stopped = why;
@@ -450,7 +458,9 @@ export function treeListing(
           const place = placeOf(e);
           if (place === "skip") continue;
           const enterOnly = place === "enter";
-          if (!enterOnly && entries.length >= limit) return stop("resumable");
+          if (!enterOnly && (entries.length >= limit || walked >= limits.maxWalkedEntries))
+            return stop("resumable");
+          if (!enterOnly) walked++;
           const path = prefix + utf8.decode(e.name);
           const type = isTreeMode(e.mode)
             ? "tree"

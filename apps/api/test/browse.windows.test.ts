@@ -2,10 +2,12 @@
 // a tree listed in pages across nested directories in git's order, on a
 // repository written through the file-commits API.
 
+import { createExecutionContext } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { createClockBlockCache } from "@fyrden/adapters-cloudflare";
 import { uniqueId } from "@fyrden/testing";
 import { beforeAll, describe, expect, it } from "vitest";
+import { createApp } from "../src/app.js";
 import { RepoBrowse } from "../src/do/repo/browse.js";
 import { CONTENTS_POLICY, contents, lineWindow } from "../src/do/repo/contents.js";
 import { api, json, user } from "./helpers/api.js";
@@ -205,6 +207,36 @@ describe("line windows", () => {
       }
     });
     expect(small).toMatchObject({ ok: false, status: 422, code: "too_large" });
+  });
+
+  it("asks to try again when an earlier object answers without the window, a file or not", async () => {
+    // An earlier object (while a deploy rolls out) ignores the window it is sent.
+    const earlier = new Proxy(env.REPO, {
+      get(target, prop) {
+        if (prop === "getByName")
+          return (name: string) =>
+            new Proxy(target.getByName(name), {
+              get(inner, key) {
+                const method = Reflect.get(inner, key);
+                if (key !== "browseContents") return method;
+                return ({ window: _, ...input }: { window?: unknown }) => method(input);
+              },
+            });
+        const value = Reflect.get(target, prop);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    for (const at of ["three.txt", "a"]) {
+      const res = await createApp().fetch(
+        new Request(`https://fyrden.test/api${path}/contents/${at}?start_line=2`, {
+          headers: { Authorization: `Bearer ${owner.token}` },
+        }),
+        new Proxy(env, { get: (t, key) => (key === "REPO" ? earlier : Reflect.get(t, key)) }),
+        createExecutionContext(),
+      );
+      expect([at, res.status]).toEqual([at, 409]);
+      expect(((await res.json()) as { code: string }).code).toBe("busy");
+    }
   });
 
   it("cuts windows as the description says", () => {

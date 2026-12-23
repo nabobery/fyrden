@@ -263,7 +263,11 @@ describe("trees", () => {
   });
 
   it("stops before the directories it is inside would hold too many bytes, and at its entry limit", async () => {
-    const listing = (limits: { maxTreeEntries: number; maxHeldTreeBytes: number }) =>
+    const listing = (limits: {
+      maxTreeEntries: number;
+      maxHeldTreeBytes: number;
+      maxWalkedEntries: number;
+    }) =>
       inRepo(target.repo.stub, async ({ git }) => {
         const b = new RepoBrowse({ git, memoryBlocks: createClockBlockCache() });
         try {
@@ -274,13 +278,51 @@ describe("trees", () => {
       });
     const whole = fx.trees.recursive.map((l) => l.path);
     // Room for the root alone: the listing ends at its first subdirectory.
-    const held = await listing({ maxTreeEntries: 10_000, maxHeldTreeBytes: 1 });
+    const held = await listing({
+      maxTreeEntries: 10_000,
+      maxHeldTreeBytes: 1,
+      maxWalkedEntries: 1 << 30,
+    });
     expect(held.ok && held.value.truncated).toBe(true);
     const firstDir = fx.trees.recursive.findIndex((l) => l.type === "tree");
     expect(held.ok && held.value.entries.map((e) => e.path)).toEqual(whole.slice(0, firstDir + 1));
-    const few = await listing({ maxTreeEntries: 3, maxHeldTreeBytes: 1 << 30 });
+    const few = await listing({
+      maxTreeEntries: 3,
+      maxHeldTreeBytes: 1 << 30,
+      maxWalkedEntries: 1 << 30,
+    });
     expect(few.ok && few.value).toMatchObject({ truncated: true });
     expect(few.ok && few.value.entries.map((e) => e.path)).toEqual(whole.slice(0, 3));
+  });
+
+  it("bounds the entries a page walks, directories left out included, and goes on from there", async () => {
+    const files = fx.trees.recursive.filter((l) => l.type !== "tree").map((l) => l.path);
+    const walked = 4;
+    const limits = { maxTreeEntries: 10_000, maxHeldTreeBytes: 1 << 30, maxWalkedEntries: walked };
+    const listed: string[] = [];
+    let after: Parameters<typeof treeListing>[1]["after"];
+    let pageCount = 0;
+    for (; pageCount < 1_000; pageCount++) {
+      const page = await inRepo(target.repo.stub, async ({ git }) => {
+        const b = new RepoBrowse({ git, memoryBlocks: createClockBlockCache() });
+        try {
+          return await treeListing(
+            b,
+            { ref: "main", recursive: true, includeDirs: false, ...(after && { after }) },
+            limits,
+          );
+        } finally {
+          b.close();
+        }
+      });
+      if (!page.ok) throw new Error(page.code);
+      expect(page.value.entries.length).toBeLessThanOrEqual(walked);
+      listed.push(...page.value.entries.map((e) => e.path));
+      if (!page.value.next) break;
+      after = { ...page.value.next, commit: page.value.commit };
+    }
+    expect(listed).toEqual(files);
+    expect(pageCount).toBeGreaterThanOrEqual(Math.ceil(fx.trees.recursive.length / walked) - 1);
   });
 
   it("reserves the trees it holds from the object's memory, answering busy when none is free", async () => {

@@ -364,7 +364,7 @@ async function contentsOf(
   );
   // An earlier object (while a deploy rolls out) reads the whole file: try again.
   if (input.start_line !== undefined || input.max_lines !== undefined)
-    if (found.view.type === "file" && found.view.window === undefined)
+    if (found.view.type !== "file" || found.view.window === undefined)
       throw new OperationError(409, "busy", "The repository is busy; try again.");
   return contentsOutput(ctx, input, found);
 }
