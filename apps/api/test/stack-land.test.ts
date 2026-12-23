@@ -385,6 +385,22 @@ describe("stacks", () => {
 });
 
 describe("stacks found among many pull requests", () => {
+  it("reports a layer whose parent was closed and its branch deleted as a broken link", async () => {
+    await branch("a", base);
+    await commitOn("a", [{ path: "a.txt", content: "a\n" }], "Add a");
+    await branch("b", (await commitAt("a")).sha);
+    await commitOn("b", [{ path: "b.txt", content: "b\n" }], "Add b");
+    const one = await open("a", "main");
+    const two = await open("b", "a");
+    await json(api("PATCH", `${path}/pulls/${one}`, owner.token, { state: "closed" }));
+    expect((await api("DELETE", `${path}/git/refs/heads/a`, owner.token)).status).toBe(204);
+    const got = await stack(two);
+    expect(got.body).toMatchObject({
+      kind: "rejected",
+      diagnostics: [{ kind: "broken_link", pulls: [two, one] }],
+    });
+  });
+
   it("reads only the pull requests linked to the stack, and refuses one past the bound", async () => {
     for (const name of ["x", "y", "z"]) {
       await branch(name, base);

@@ -5,7 +5,6 @@ import {
   atLeast,
   type CommitIdentity,
   computeStackReadiness,
-  MAX_STACK_SIZE,
   nextStackLandAction,
   planStackLand,
   type RepoRole,
@@ -450,7 +449,7 @@ export class StackLands {
             number: first.number,
             step: "retarget",
             headSha: first.headSha,
-            fromBase: (this.deps.pulls.get(first.number) as PullRecord).baseRef,
+            fromBase: first.baseRef,
             boundaries: found.merged.map((p) => p.headSha),
             admitted,
           }
@@ -932,7 +931,8 @@ export class StackLands {
         });
       }
       case "rebase": {
-        const planned = { ...prepare, step: "plan" } satisfies Prepare;
+        const planned = (headSha: string) =>
+          ({ ...prepare, step: "plan", headSha }) satisfies Prepare;
         return this.#rebase(job, row, {
           revision: -1,
           number: prepare.number,
@@ -940,7 +940,8 @@ export class StackLands {
           onto: row.trunk,
           boundaries: prepare.boundaries,
           settle: (outcome) => {
-            if (outcome.kind === "rebased") return { prepare_json: JSON.stringify(planned) };
+            if (outcome.kind === "rebased")
+              return { prepare_json: JSON.stringify(planned(outcome.headSha)) };
             return {
               state: "failed",
               detail_json: JSON.stringify(
@@ -977,7 +978,7 @@ export class StackLands {
           now.some(
             (l, i) =>
               l.number !== prepare.admitted[i]?.number ||
-              (i > 0 && l.expectedHeadSha !== prepare.admitted[i]?.headSha),
+              l.expectedHeadSha !== (i === 0 ? prepare.headSha : prepare.admitted[i]?.headSha),
           )
         )
           return failed({
@@ -1365,7 +1366,8 @@ export class StackLands {
     const { pulls } = this.deps;
     const bound = this.deps.policy().maxPulls;
     // The pull request and those linked to it: open ones above, below and sharing a head branch,
-    // the latest merged one of each head branch below. Never the trunk's other pull requests.
+    // the latest merged and the latest closed or merged one of each head branch below. Never the
+    // trunk's other pull requests.
     const rows = this.deps.git.context.storage.sql
       .exec<{
         number: number;
@@ -1381,12 +1383,9 @@ export class StackLands {
            SELECT ?1
            UNION
            SELECT p.number FROM linked JOIN pull_requests c ON c.number = linked.number
-             JOIN pull_requests p ON p.base_ref = c.head_ref AND p.state = 'open'
+             JOIN pull_requests p ON p.state = 'open' AND (p.base_ref = c.head_ref
+               OR (p.head_ref = c.head_ref AND p.head_repo_id IS NULL))
            WHERE c.state = 'open' AND c.head_repo_id IS NULL
-           UNION
-           SELECT p.number FROM linked JOIN pull_requests c ON c.number = linked.number
-             JOIN pull_requests p ON p.head_ref = c.head_ref AND p.state = 'open'
-           WHERE c.state = 'open' AND c.head_repo_id IS NULL AND p.head_repo_id IS NULL
            UNION
            SELECT p.number FROM linked JOIN pull_requests c ON c.number = linked.number
              JOIN pull_requests p ON p.head_ref = c.base_ref AND p.state = 'open'
@@ -1395,13 +1394,17 @@ export class StackLands {
            SELECT (SELECT max(m.number) FROM pull_requests m
                    WHERE m.head_ref = c.base_ref AND m.state = 'merged' AND m.head_repo_id IS NULL)
            FROM linked JOIN pull_requests c ON c.number = linked.number
+           UNION
+           SELECT (SELECT max(m.number) FROM pull_requests m
+                   WHERE m.head_ref = c.base_ref AND m.state <> 'open' AND m.head_repo_id IS NULL)
+           FROM linked JOIN pull_requests c ON c.number = linked.number
            LIMIT ?2
          )
          SELECT number, state, draft, base_ref, head_ref, head_repo_id, head_sha, head_ref_deleted
          FROM pull_requests WHERE number IN (SELECT number FROM linked)
          ORDER BY number`,
         number,
-        bound + 2,
+        bound + 3,
       )
       .toArray();
     if (rows.length > bound) return { kind: "too_large", size: rows.length };

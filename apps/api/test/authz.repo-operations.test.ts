@@ -578,7 +578,6 @@ const needsContents = (op: OperationDef) => op.id === "pulls.code_owners.get";
 /** An operation answering with commit statuses beside what it declares (a pull request's required checks). */
 const needsStatuses = (op: OperationDef) => op.id === "pulls.required_checks.get";
 
-/** An operation that writes pull requests beside what it declares (a stack land's retargets). */
 const needsPullWrites = (op: OperationDef) => op.id === "stacks.land";
 
 describe("repository operations", () => {

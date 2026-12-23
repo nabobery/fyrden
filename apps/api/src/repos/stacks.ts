@@ -196,7 +196,6 @@ export async function landStackOperation(
   input: Input<typeof landStack>,
 ): Promise<Output<typeof landStack>> {
   const entry = await repoFor(ctx, input.owner, input.repo, "contents:write");
-  // A land reads its pull requests, and retargets them.
   const pulls = input.dry_run ? "pull_requests:read" : "pull_requests:write";
   if (!(await mayRead(ctx, entry, pulls)))
     throw new OperationError(
