@@ -7,6 +7,7 @@ import {
 } from "@fyrden/adapters-cloudflare/git";
 import type { Logger } from "@fyrden/adapters-cloudflare/obs";
 import type { BlockCache, Oid } from "@fyrden/git-core";
+import { withCleanupPending } from "./damage.js";
 import { discardGcRun, type GcCursor, type GcHooks, gcHandler } from "./gc-job.js";
 import type { MaintenancePolicy } from "./policy.js";
 import { discardReachabilityRun, reachabilityHandler } from "./reachability-job.js";
@@ -73,8 +74,10 @@ export function maintenanceHandlers(
 
 /**
  * Ends a job queued before maintenance stopped (`maintenanceStopped`)
- * without running it, giving up the run its cursor names (kept for a retry
- * if that fails).
+ * without running it, giving up the run its cursor names. The cursor is
+ * marked first (`withCleanupPending`): if the cleanup fails and the stop is
+ * cleared before the retry, the handler finishes the cleanup instead of
+ * resuming the run.
  */
 function unlessStopped(
   git: RepoGitStorage,
@@ -85,7 +88,12 @@ function unlessStopped(
     ...handler,
     runSlice: async (job) => {
       if (!maintenanceStopped(git)) return handler.runSlice(job);
-      if (job.cursor) await discard(git, job.cursor);
+      const saved = decodeJson<{ readonly v?: unknown }>(job.cursor);
+      if (saved?.v === 1) {
+        const pending = withCleanupPending(saved);
+        if (!git.jobs.checkpoint(job, pending)) return { done: false, cursor: job.cursor };
+        await discard(git, pending);
+      }
       return { done: true };
     },
   };

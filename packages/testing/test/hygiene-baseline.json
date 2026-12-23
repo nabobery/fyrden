@@ -2414,10 +2414,6 @@
     },
     {
       "path": "apps/api/src/git/maintenance/repack-job.ts",
-      "snippet": "async #abandon(cursor: Cursor, output: PackId | undefined): Promise<SliceResult> {"
-    },
-    {
-      "path": "apps/api/src/git/maintenance/repack-job.ts",
       "snippet": "async #restartAfterFailures("
     },
     {
@@ -2719,10 +2715,6 @@
     {
       "path": "packages/adapters-cloudflare/src/git/jobs.ts",
       "snippet": "async #exhaust(job: Job, handler: JobHandler): Promise<Ran> {"
-    },
-    {
-      "path": "packages/adapters-cloudflare/src/git/jobs.ts",
-      "snippet": "#finishFailed(job: Job, error: string): boolean {"
     },
     {
       "path": "packages/adapters-cloudflare/src/git/jobs.ts",

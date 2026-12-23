@@ -1,4 +1,10 @@
-import type { Job, JobHandler, RepoGitStorage, SliceResult } from "@fyrden/adapters-cloudflare/git";
+import {
+  FinalJobError,
+  type Job,
+  type JobHandler,
+  type RepoGitStorage,
+  type SliceResult,
+} from "@fyrden/adapters-cloudflare/git";
 import type { Logger } from "@fyrden/adapters-cloudflare/obs";
 import {
   type BitSet,
@@ -7,7 +13,15 @@ import {
   oidFromBytes,
   type PackId,
 } from "@fyrden/git-core";
-import { CLEARED, type DamageProbe, damageFound, looksLikeDamage, stopOnDamage } from "./damage.js";
+import {
+  type CleanupPending,
+  type DamageProbe,
+  damageFound,
+  damageStillInView,
+  looksLikeDamage,
+  stopOnDamage,
+  withCleanupPending,
+} from "./damage.js";
 import { type GcSwapPlan, gcSwap } from "./gc-swap.js";
 import { sourceUnits, splitsUnitsWhole } from "./gc-units.js";
 import { newRunId } from "./ids.js";
@@ -88,7 +102,7 @@ interface Output {
   readonly bytes: number;
 }
 
-export interface GcCursor {
+export interface GcCursor extends CleanupPending {
   readonly v: 1;
   readonly runId: string;
   /**
@@ -181,6 +195,7 @@ export function gcHandler(
 class GcSlice {
   readonly counter: CallCounter = { calls: 0 };
   readonly deadline: number;
+  #run: { readonly job: Job; cursor: GcCursor | undefined } | undefined;
 
   constructor(
     readonly git: RepoGitStorage,
@@ -196,12 +211,18 @@ class GcSlice {
   }
 
   async run(job: Job, cursor: GcCursor | undefined, restarts: number): Promise<SliceResult> {
+    this.#run = { job, cursor };
     try {
       if (!cursor) return await this.#snapshot(job, restarts);
       // Swapped already (a reset before the run's end was saved): before anything that reads the
       // run's scratch objects, which the swap's slice deletes.
       if (cursor.swapped || (cursor.phase === "swap" && this.#swapped(cursor)))
         return await this.#swappedAlready(cursor);
+      // Its state was being given up: whatever is left of it is not read.
+      if (cursor.cleanupPending) {
+        await this.#cleanup(cursor);
+        return this.#restarted(cursor);
+      }
       // Snapshotted before CI runs' commits were roots (it may condemn one a run names), or by a
       // release that recorded no network (its mark may hold reflog ids no pack holds).
       if (
@@ -228,31 +249,30 @@ class GcSlice {
         await this.#cleanup(cursor);
         throw refusedRewriteFailure(error, "gc", this.log);
       }
+      const read = this.#run?.cursor;
+      // A failure before the snapshot named its run reads no pack: it is not damage.
+      if (!read) throw error;
+      const unchanged = () => damageStillInView(this.git, error, () => this.#viewUnchanged(read));
       // Packs replaced under the run (a detach, say): what it read is no longer the view.
-      if (cursor && looksLikeDamage(error) && !this.#viewUnchanged(cursor))
-        return this.#restart(cursor);
+      if (looksLikeDamage(error) && !unchanged()) return this.#restart(read);
       // A reachable object missing included: an incomplete mark must never decide what is garbage.
       const probe: DamageProbe = new Set();
       if (!(await damageFound(this.git, error, probe))) throw error;
       const stop = await stopOnDamage(
         this.git,
         this.log,
-        {
-          job: "gc",
-          phase: cursor?.phase ?? "snapshot",
-          packs: cursor?.sources.map((s) => s.id) ?? [],
-          unchanged: () => !cursor || this.#viewUnchanged(cursor),
-        },
+        { job: "gc", phase: read.phase, packs: read.sources.map((s) => s.id), unchanged },
         error,
         probe,
-        async () => {
-          if (cursor) await this.#cleanup(cursor);
+        {
+          job,
+          pending: withCleanupPending(read),
+          cleanup: () => this.#cleanup(read),
+          restart: () => this.#restarted(read),
         },
       );
-      if (stop !== CLEARED) throw stop;
-      // The snapshot's own catch gave up what it wrote; it saved no run to resume.
-      if (!cursor) throw error;
-      return this.#restarted(cursor);
+      if (stop instanceof FinalJobError) throw stop;
+      return stop;
     }
   }
 
@@ -353,10 +373,14 @@ class GcSlice {
         heldRoots: held.size,
         ...(restarts > 0 ? { restarts } : {}),
       };
+      this.#run = { job, cursor };
       await this.hooks.afterSnapshot?.();
       return await this.#mark(cursor, refRoots);
     } catch (error) {
-      // No cursor names this run yet: nothing else would find its scratch objects.
+      // Saved marked first, so a retry finishes a delete that fails; the run is this slice's own,
+      // so its scratch goes even once the claim is lost.
+      const named = this.#run?.cursor;
+      if (named) git.jobs.checkpoint(job, withCleanupPending(named));
       await deleteRunScratch(git, runId, networkId).catch(() => {});
       throw error;
     }
@@ -684,6 +708,8 @@ class GcSlice {
 
   /** Starts the run again at once after a changed plan, keeping its count of failed restarts. */
   async #restart(cursor: GcCursor): Promise<SliceResult> {
+    if (this.#run && !this.git.jobs.checkpoint(this.#run.job, withCleanupPending(cursor)))
+      return { done: false, cursor: null };
     await this.#cleanup(cursor);
     return this.#restarted(cursor);
   }

@@ -3,7 +3,7 @@ import {
   schedulePackRetire,
   scheduleReflogPrune,
 } from "@fyrden/adapters-cloudflare/git";
-import { DAMAGED } from "./damage.js";
+import { DAMAGED, withCleanupPending } from "./damage.js";
 import type { MaintenancePolicy } from "./policy.js";
 import { decodeJson } from "./storage.js";
 
@@ -46,23 +46,79 @@ export function scheduleGc(git: RepoGitStorage, at: number): void {
 /**
  * Whether repack, collection and the reachability check are stopped: one of
  * them failed on damaged storage (`damage.ts`). The failed job's row is the
- * stop; queueing that job again (`JobQueue.restart`, by a repair or an
- * operator) clears it. Rows a release without the stop wrote never match.
+ * stop; queueing that job again (`clearMaintenanceStop`, or a repair)
+ * clears it. Rows a release without the stop wrote never match.
  */
 export function maintenanceStopped(git: RepoGitStorage): boolean {
-  return (
-    git.context.storage.sql
-      .exec(
-        `SELECT 1 FROM jobs WHERE job_id IN (?, ?, ?) AND state = 'failed'
-           AND substr(last_error, 1, ?) = ? LIMIT 1`,
-        REPACK_JOB_ID,
-        GC_JOB_ID,
-        REACHABILITY_JOB_ID,
-        DAMAGED.length,
-        DAMAGED,
-      )
-      .toArray().length > 0
-  );
+  return maintenanceStops(git).length > 0;
+}
+
+export type MaintenanceJobId = typeof REPACK_JOB_ID | typeof GC_JOB_ID | typeof REACHABILITY_JOB_ID;
+
+export interface MaintenanceStop {
+  readonly job: MaintenanceJobId;
+  /** The failed job's claim: another stop of the job, after a clear, has another. */
+  readonly stop: number;
+  readonly error: string;
+  readonly stoppedAt: number;
+}
+
+/** The repository's maintenance stops, the oldest first. */
+export function maintenanceStops(git: RepoGitStorage): MaintenanceStop[] {
+  return git.context.storage.sql
+    .exec<{ job_id: MaintenanceJobId; claim: number; last_error: string; updated_at: number }>(
+      `SELECT job_id, claim, last_error, updated_at FROM jobs
+       WHERE job_id IN (?, ?, ?) AND state = 'failed' AND substr(last_error, 1, ?) = ?
+       ORDER BY updated_at, job_id`,
+      REPACK_JOB_ID,
+      GC_JOB_ID,
+      REACHABILITY_JOB_ID,
+      DAMAGED.length,
+      DAMAGED,
+    )
+    .toArray()
+    .map((row) => ({
+      job: row.job_id,
+      stop: row.claim,
+      error: row.last_error,
+      stoppedAt: row.updated_at,
+    }));
+}
+
+/**
+ * Clears the stop `stop` of `job` only while it is that stop: the job is
+ * queued again from its run marked `cleanupPending` (what is left of the run
+ * is given up first, never read), its count of failed restarts dropped. With
+ * no stop left, the repack and the reachability check are queued too, as a
+ * commit would; a collection waits for what asks for one.
+ */
+export function clearMaintenanceStop(
+  git: RepoGitStorage,
+  job: MaintenanceJobId,
+  stop: number,
+): "cleared" | "not_stopped" | "stop_changed" {
+  const current = maintenanceStops(git).find((s) => s.job === job);
+  if (!current) return "not_stopped";
+  if (current.stop !== stop) return "stop_changed";
+  const cleared = git.jobs.restartFailed(job, job, {
+    claim: stop,
+    errorPrefix: DAMAGED,
+    cursor: cleanupOf,
+  });
+  if (!cleared) return "stop_changed";
+  if (!maintenanceStopped(git)) {
+    for (const other of [REACHABILITY_JOB_ID, REPACK_JOB_ID] as const)
+      if (other !== job)
+        git.jobs.ensure(other, other, { cursor: cleanupOf(git.jobs.get(other)?.cursor ?? null) });
+  }
+  return "cleared";
+}
+
+function cleanupOf(saved: Uint8Array | null): Uint8Array | null {
+  const cursor = decodeJson<{ readonly v?: unknown; readonly restarts?: unknown }>(saved);
+  if (cursor?.v !== 1) return null;
+  const { restarts: _dropped, ...run } = cursor;
+  return withCleanupPending(run);
 }
 
 /**

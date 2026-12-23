@@ -34,18 +34,26 @@ async function sandbox(): Promise<GitSandbox> {
 
 type Lookup = ParsedObjects["byOid"];
 
-/** Stores packs in a memory store with an `.idx` from the engine's parser (thin packs included). */
-async function storePacks(packs: Uint8Array[], objects: Lookup) {
+/**
+ * Stores packs in a memory store with an `.idx` from the engine's parser (thin packs included);
+ * `damage` changes the bytes stored for a pack after its `.idx` is made.
+ */
+async function storePacks(
+  packs: Uint8Array[],
+  objects: Lookup,
+  damage?: (index: number, bytes: Uint8Array, idx: PackIdx) => Uint8Array,
+) {
   const repo = createMemoryRepoStore();
   const sources: CompactionSource[] = [];
-  for (const bytes of packs) {
-    const { pack } = await parseBytes(bytes, {
+  for (const [i, clean] of packs.entries()) {
+    const { pack } = await parseBytes(clean, {
       externalBase: async (oid) => objects.get(hex(oid)),
     });
     const idx = await writeIdx(pack.entries, pack.checksum, {
       createHasher: () => createSha1Hasher({ detectCollisions: false }),
     });
     pack.release();
+    const bytes = damage ? damage(i, new Uint8Array(clean), PackIdx.parse(idx.bytes)) : clean;
     const writer = repo.packStore.beginPack();
     await writer.write(bytes);
     const info = await writer.finish();
@@ -230,6 +238,54 @@ describe("compaction of git-made packs", () => {
         memory: budget(),
       }),
     ).rejects.toMatchObject({ code: "corrupt-source" });
+  });
+
+  describe("names the source pack a damaged entry is in", () => {
+    const bounds = (bytes: Uint8Array, idx: PackIdx) => {
+      const offsets = Array.from({ length: idx.count }, (_, p) => idx.offsetAt(p)).sort(
+        (a, b) => a - b,
+      );
+      return { offsets, end: bytes.length - 20 };
+    };
+
+    it("for a copied entry whose bytes fail their CRC32, in the second of two sources", async () => {
+      const stored = await storePacks([p1, p2], objects, (i, bytes, idx) => {
+        if (i !== 1) return bytes;
+        const { offsets, end } = bounds(bytes, idx);
+        // The last byte of the last entry: its header reads, its CRC32 does not match.
+        const at = end - 1;
+        expect(offsets.at(-1)).toBeLessThan(at - 4);
+        bytes[at] = (bytes[at] as number) ^ 0x01;
+        return bytes;
+      });
+      const error = await compact(stored).catch((e: unknown) => e);
+      expect(error).toMatchObject({
+        code: "corrupt-source",
+        packId: stored.sources[1]?.packId,
+      });
+    });
+
+    it("for an entry whose header cannot be read while planning", async () => {
+      const stored = await storePacks([p1, p2], objects, (i, bytes, idx) => {
+        if (i !== 1) return bytes;
+        const at = bounds(bytes, idx).offsets[1] as number;
+        // Object type 0, which no entry has.
+        bytes[at] = (bytes[at] as number) & 0x0f;
+        return bytes;
+      });
+      const error = await compact(stored).catch((e: unknown) => e);
+      expect(error).toMatchObject({
+        code: "corrupt-source",
+        packId: stored.sources[1]?.packId,
+      });
+    });
+
+    it("for none when a base is missing: it is in no source", async () => {
+      const stored = await storePacks([p2, p3], objects);
+      const error = await compact(stored, { resolve: false }).catch((e: unknown) => e);
+      expect(error).toMatchObject({ code: "missing-base" });
+      expect((error as { packId?: unknown }).packId).toBeUndefined();
+    });
   });
 });
 

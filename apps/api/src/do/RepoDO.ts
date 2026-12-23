@@ -81,8 +81,11 @@ import type { GcHooks } from "../git/maintenance/gc-job.js";
 import { maintenanceHandlers } from "../git/maintenance/handlers.js";
 import { MAINTENANCE_DEFAULTS, type MaintenancePolicy } from "../git/maintenance/policy.js";
 import {
+  clearMaintenanceStop,
   GC_JOB_ID,
   inProgress,
+  type MaintenanceJobId,
+  maintenanceStops,
   scheduleAfterCommit,
   scheduleGc,
 } from "../git/maintenance/schedule.js";
@@ -3415,6 +3418,37 @@ export class RepoDO extends MigratingDO {
           : this.releaseAssets.purgeEarly(caller.actor),
       );
     });
+  }
+
+  /** The stops of the repository's maintenance (`maintenanceStops`), each with the restore generation; null when it is gone. */
+  maintenanceStops() {
+    return this.#measured("maintenanceStops", async () => {
+      await this.#epochFirst();
+      if (this.#refusesReads()) return null;
+      const epoch = this.events.epochGen();
+      return maintenanceStops(this.git).map((s) => ({ ...s, epoch }));
+    });
+  }
+
+  /**
+   * Clears the maintenance stop `stop` of `job` (an admin) listed in restore
+   * generation `epoch`; the clear and its audit entry commit together.
+   */
+  clearMaintenanceStop(job: MaintenanceJobId, stop: number, epoch: number, actor: RefActor) {
+    return this.#pullChange("clearMaintenanceStop", actor, (caller) =>
+      this.#withIdentity(() => {
+        if (caller.role === null || !atLeast(caller.role, "admin"))
+          return { ok: false as const, code: "forbidden" as const };
+        if (epoch !== this.events.epochGen())
+          return { ok: false as const, code: "stop_changed" as const };
+        return this.git.context.storage.transactionSync(() => {
+          const outcome = clearMaintenanceStop(this.git, job, stop);
+          if (outcome !== "cleared") return { ok: false as const, code: outcome };
+          this.events.auditChange("maintenance.clear_stop", caller.actor, { job, stop, epoch });
+          return { ok: true as const };
+        });
+      }),
+    );
   }
 
   /**

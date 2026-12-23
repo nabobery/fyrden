@@ -4,10 +4,12 @@ import { type Oid, oidEquals, oidFromBytes, oidToHex } from "../object/oid.js";
 import { decodeEntryHeader, type EntryHeader, PACK_TRAILER_BYTES } from "../pack/entry-header.js";
 import type { ExternalBaseLookup } from "../pack/parse.js";
 import type { MemoryBudget } from "../ports/memory-budget.js";
+import type { PackId } from "../ports/pack-store.js";
 import type { Zlib } from "../ports/zlib.js";
 import { CompactionPlan, type CompactionSource, DROPPED } from "./compaction-plan.js";
 import { PackWriteError } from "./errors.js";
 import {
+  type CopiedEntry,
   type DeltaBase,
   type FinishedPack,
   GIT_MAX_DELTA_DEPTH,
@@ -343,9 +345,14 @@ export class Compaction {
     try {
       header = decodeEntryHeader(bytes, 0, offset, Number.MAX_SAFE_INTEGER);
     } catch (error) {
-      throw new PackWriteError("corrupt-source", `entry header: ${(error as Error).message}`);
+      throw new PackWriteError(
+        "corrupt-source",
+        `entry header: ${(error as Error).message}`,
+        source.packId,
+      );
     }
-    if (header === undefined) throw new PackWriteError("corrupt-source", "entry is truncated");
+    if (header === undefined)
+      throw new PackWriteError("corrupt-source", "entry is truncated", source.packId);
     return { entry: { oid, bytes, offset, crc32: source.idx.crc32At(position) }, header, s };
   }
 
@@ -353,7 +360,7 @@ export class Compaction {
     const { entry, header, s } = await this.#entry(g);
     const { oid } = entry;
     if (header.kind !== "ofs-delta" && header.kind !== "ref-delta") {
-      await this.#builder.copyEntry(entry);
+      await this.#copyFrom(s, entry);
       return;
     }
     const plan = this.#plan;
@@ -363,7 +370,21 @@ export class Compaction {
     else if (header.kind === "ofs-delta") base = this.#ofsBase(s, header.baseOffset);
     else base = this.#refBase(header.baseOid);
     if (base === undefined) await this.#writeWhole(oid);
-    else await this.#builder.copyEntry(entry, base);
+    else await this.#copyFrom(s, entry, base);
+  }
+
+  async #copyFrom(s: number, entry: CopiedEntry, base?: DeltaBase): Promise<void> {
+    try {
+      await this.#builder.copyEntry(entry, base);
+    } catch (error) {
+      if (error instanceof PackWriteError && error.code === "corrupt-source")
+        throw new PackWriteError(error.code, error.detail, this.#sourceId(s));
+      throw error;
+    }
+  }
+
+  #sourceId(s: number): PackId {
+    return (this.#plan.sources[s] as CompactionSource).packId;
   }
 
   /**
@@ -375,7 +396,11 @@ export class Compaction {
     const plan = this.#plan;
     const g = plan.entryAt(s, baseOffset);
     if (g < 0) {
-      throw new PackWriteError("corrupt-source", `OFS_DELTA base at ${baseOffset} is not an entry`);
+      throw new PackWriteError(
+        "corrupt-source",
+        `OFS_DELTA base at ${baseOffset} is not an entry`,
+        this.#sourceId(s),
+      );
     }
     const kept = plan.keptOfsBase(g);
     if (kept < 0) return undefined;
@@ -394,6 +419,7 @@ export class Compaction {
         throw new PackWriteError(
           "corrupt-source",
           `OFS_DELTA base at ${header.baseOffset} is not an entry`,
+          this.#sourceId(s),
         );
       }
       kept = plan.isExcluded(b) ? -1 : (plan.canonical[b] as number);

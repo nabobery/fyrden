@@ -589,20 +589,35 @@ base included), a repository with more than 500 live packs (far past the
 default cap of 16), or one whose indexes cannot be read for the check,
 takes the ordinary retries instead; a `corrupt-source` entry needs no
 check and stops the job at any pack count. Damage read from packs that
-were replaced during the run (a detach, say) starts the run again. Before
+were replaced during the run (a detach, say) starts the run again. A
+`corrupt-source` entry names the source pack it is in: while that pack is
+still live (or garbage, for a collection) it is damage whatever else
+changed, and only that pack's replacement starts the run again; a missing
+base is in no single pack, so for it every source must still be in the
+view. A run's first slice checks the sources it began to read too (a
+collection's snapshot, a reachability check's new run). Before
 it stops, the job gives up the run's state, then looks again: if the
 run's packs were replaced meanwhile, or a pack a push published holds the
 missing object, the run starts again from nothing at once, its count of
-failed restarts kept and this restart not counted (if giving up the state
-failed, the job retries instead). That second look reads
+failed restarts kept and this restart not counted. That second look reads
 only the indexes of packs that went live after the first, so the two
 together read at most 500 distinct packs; a second look that would need
-more than 500, or cannot read a new pack's index, also starts the run again. Other corruption, such as a corrupt zlib
+more than 500, or cannot read a new pack's index, also starts the run again.
+The stop is checked once more in the transaction that records it, from
+rows alone: a pack that went live since the second look (whose index it
+did not read), or the run's packs replaced, starts the run again instead,
+uncounted. Before giving up a run's state (for damage, or because a source
+was replaced), the job saves the run's cursor marked as being given up: if
+giving up the state fails, the retry (a failed attempt) finishes it before
+anything reads the run's scratch objects, then starts the run again
+uncounted, as after a success; a reset during it does the same. Damage
+confirmed while giving up the state failed still stops the job, its run
+left marked for the clear. Other corruption, such as a corrupt zlib
 stream or an unreadable `.idx`, takes the ordinary retries. The failed
 job's `last_error` begins `storage damaged:` and names the job, the phase,
 up to eight of the packs it read and the error. One error log line
-(`maintenance stopped: storage is damaged`) and a `git.maintenance` point
-(`what`: `damaged`) report it. Repack, collection and the reachability check
+(`maintenance stopped: storage is damaged`, with `stop`, the stop's
+generation) and a `git.maintenance` point (`what`: `damaged`) report it. Repack, collection and the reachability check
 then stop for that repository: commits no longer schedule them, and one
 already queued ends without running. Retiring packs and pruning the reflog
 go on. A collection a pull import asked for is kept until a run of the
@@ -612,9 +627,26 @@ place, so it is queued again once the stop is cleared. A request made while
 a run is under way is kept for a later run. A collection that fails for good
 is queued again only for a request that fell due after its last run began;
 one due before then waits for the next collection, which a later request or
-a non-fast-forward commit queues. The stop lasts until that
-failed job is queued again (`JobQueue.restart`); no API does that in this version. A job queued before
-the stop gives up its saved run. A release from before the stop ignores it,
+a non-fast-forward commit queues. The stop lasts until it is cleared:
+`GET /repos/{owner}/{repo}/maintenance` (`repos.maintenance.get`) lists the
+stops, each with its job, its generation (`stop`) and the repository's
+restore generation (`epoch`), and
+`POST /repos/{owner}/{repo}/maintenance/clear-stop`
+(`repos.maintenance.clear_stop`, a repository administrator, audited as
+`maintenance.clear_stop`, the clear and its audit entry committed together)
+clears the one named. A clear naming another generation (the stop was
+cleared and the job stopped again since) or another restore generation (the
+repository was restored to an earlier point since, which can give a later
+stop the same `stop`) is refused with 409 `stop_changed`, and one for a job
+not stopped on damage with 409 `maintenance_not_stopped`. The cleared job is queued again from
+its stopped run, marked to be given up: its first slice gives up what is
+left of that run without reading it, then starts a new run with no failed
+restarts counted. With no stop left, the repack and the reachability check
+are queued too; a collection waits for what asks for one. Damage that is
+still there stops the job again when a run reads it. A job queued before
+the stop gives up its saved run, marked to be given up first: if that
+cleanup fails and the stop is cleared before the retry, the job finishes the
+cleanup before it starts a run. A release from before the stop ignores it,
 and clears it when it requeues the failed job: a commit requeues a failed
 repack or reachability check, a non-fast-forward commit a failed collection.
 

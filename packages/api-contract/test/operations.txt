@@ -304,6 +304,8 @@ repos.codeowners.errors  GET /repos/{owner}/{repo}/codeowners/errors  200  conte
 repos.trees.get  GET /repos/{owner}/{repo}/git/trees/{tree_sha}  200  contents:read  user,agent
 repos.paths.list  GET /repos/{owner}/{repo}/paths  200  contents:read  user,agent
 repos.archives.get  GET /repos/{owner}/{repo}/archives/{format}  200  contents:read  user,agent
+repos.maintenance.get  GET /repos/{owner}/{repo}/maintenance  200  administration:read  user
+repos.maintenance.clear_stop  POST /repos/{owner}/{repo}/maintenance/clear-stop  200  administration:write  user
 repos.file_commits.create  POST /repos/{owner}/{repo}/file-commits  201  contents:write  user,agent
 repos.refs.create  POST /repos/{owner}/{repo}/git/refs  201  contents:write  user,agent
 repos.refs.delete  DELETE /repos/{owner}/{repo}/git/refs/{ref}  204  contents:write  user,agent

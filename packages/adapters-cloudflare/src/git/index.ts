@@ -4,6 +4,7 @@ export { FetchObjectStore } from "./fetch-objects.js";
 export {
   DEFAULT_JOB_POLICY,
   FinalJobError,
+  type FinalRecheck,
   type Job,
   type JobHandler,
   type JobKind,

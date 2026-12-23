@@ -22,6 +22,7 @@ export * from "../ops/hooks.js";
 export * from "../ops/imports.js";
 export * from "../ops/issues.js";
 export * from "../ops/labels.js";
+export * from "../ops/maintenance.js";
 export * from "../ops/meta.js";
 export * from "../ops/milestones.js";
 export * from "../ops/notifications.js";

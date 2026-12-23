@@ -388,6 +388,11 @@ const CASES: Record<
   "releases.delete": { input: {}, expected: { status: 409, code: "repo_not_ready" } },
   "releases.retained.get": { input: {}, expected: { status: 200 } },
   "releases.retained.purge": { input: {}, expected: { status: 409, code: "repo_not_ready" } },
+  "repos.maintenance.get": { input: {}, expected: { status: 200 } },
+  "repos.maintenance.clear_stop": {
+    input: { job: "repack", stop: 1, epoch: 0 },
+    expected: { status: 409, code: "repo_not_ready" },
+  },
   "releases.assets.get": { input: {}, expected: { status: 404, code: "asset_not_found" } },
   "releases.assets.delete": { input: {}, expected: { status: 409, code: "repo_not_ready" } },
   "releases.assets.uploads.create": {
