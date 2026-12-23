@@ -468,28 +468,26 @@ describe("detach recovery", () => {
   });
 });
 
+const encoded = (value: unknown) => new TextEncoder().encode(JSON.stringify(value));
+
+const scratchKeys = (f: TestRepo, prefix: string) =>
+  inRepo(f.stub, async ({ git }) => (await git.bucket.list({ prefix })).objects.map((o) => o.key));
+
+const freezeHeld = (f: TestRepo) =>
+  inRepo(
+    f.stub,
+    ({ git }) =>
+      git.context.storage.sql
+        .exec(
+          "SELECT 1 AS one FROM locks WHERE name = ? AND holder = ? AND expires_at > ?",
+          LOCK_REF_COMMIT,
+          DETACH_FREEZE_HOLDER,
+          git.context.now(),
+        )
+        .toArray().length > 0,
+  );
+
 describe("detach recovery cleanup", () => {
-  const encoded = (value: unknown) => new TextEncoder().encode(JSON.stringify(value));
-
-  const scratchKeys = (f: TestRepo, prefix: string) =>
-    inRepo(f.stub, async ({ git }) =>
-      (await git.bucket.list({ prefix })).objects.map((o) => o.key),
-    );
-
-  const freezeHeld = (f: TestRepo) =>
-    inRepo(
-      f.stub,
-      ({ git }) =>
-        git.context.storage.sql
-          .exec(
-            "SELECT 1 AS one FROM locks WHERE name = ? AND holder = ? AND expires_at > ?",
-            LOCK_REF_COMMIT,
-            DETACH_FREEZE_HOLDER,
-            git.context.now(),
-          )
-          .toArray().length > 0,
-    );
-
   it("starting again over a cursor of another version deletes the scratch of the run it named", async () => {
     const { f, networkId } = await forked();
     const begun = await startDetach(f, networkId);
@@ -569,27 +567,6 @@ describe("detach recovery cleanup", () => {
 });
 
 describe("detach recovery without its cursor", () => {
-  const encoded = (value: unknown) => new TextEncoder().encode(JSON.stringify(value));
-
-  const scratchKeys = (f: TestRepo, prefix: string) =>
-    inRepo(f.stub, async ({ git }) =>
-      (await git.bucket.list({ prefix })).objects.map((o) => o.key),
-    );
-
-  const freezeHeld = (f: TestRepo) =>
-    inRepo(
-      f.stub,
-      ({ git }) =>
-        git.context.storage.sql
-          .exec(
-            "SELECT 1 AS one FROM locks WHERE name = ? AND holder = ? AND expires_at > ?",
-            LOCK_REF_COMMIT,
-            DETACH_FREEZE_HOLDER,
-            git.context.now(),
-          )
-          .toArray().length > 0,
-    );
-
   const takeFreeze = (f: TestRepo) =>
     inRepo(f.stub, ({ git }) => {
       if (!git.locks.tryAcquire(LOCK_REF_COMMIT, DETACH_FREEZE_HOLDER, 10 * 60_000))
@@ -623,7 +600,7 @@ describe("detach recovery without its cursor", () => {
     let stopped = false;
     await hooks(f, () => ({
       onSlice: (cursor) => {
-        if (!stopped && cursor.phase === "write" && cursor.rewrite) {
+        if (!stopped && cursor.phase === "write" && (cursor.rewrite?.seq ?? 0) > 0) {
           stopped = true;
           throw new Error("stopped at a rewrite checkpoint");
         }
@@ -634,7 +611,8 @@ describe("detach recovery without its cursor", () => {
     expect(stopped).toBe(true);
     const cursor = (await readDetachCursor(f)) as DetachCursor;
     const prefix = scratchPrefix(begun.newNetworkId, cursor.runId);
-    expect(await scratchKeys(f, prefix)).not.toEqual([]);
+    const output = cursor.rewrite?.packId.toLowerCase();
+    expect(await scratchKeys(f, prefix)).toContainEqual(expect.stringContaining(`rw-${output}-`));
     return { f, networkId, begun, prefix };
   }
 
@@ -703,7 +681,6 @@ describe("detach recovery without its cursor", () => {
         fromStart: false,
       });
       phases.length = 0;
-      // Still failing: tried again, never blocked.
       expect(await driveDetach(f.stub, 5)).toBe("unfinished");
       expect(await f.stub.detachStatus()).toMatchObject({ state: "detaching", phase: "notify" });
       failing = false;
@@ -715,6 +692,26 @@ describe("detach recovery without its cursor", () => {
       expect(await scratchKeys(f, prefix)).toEqual([]);
     });
   }
+
+  it("a detach begun before its intent recorded the run id records it from its cursor", async () => {
+    const { f, networkId } = await forked();
+    await startDetach(f, networkId);
+    const intentRunId = () =>
+      inRepo(
+        f.stub,
+        ({ git }) =>
+          git.context.storage.sql
+            .exec<{ run_id: string | null }>("SELECT run_id FROM detach_intent")
+            .one().run_id,
+      );
+    const { runId } = (await readDetachCursor(f)) as DetachCursor;
+    expect(await intentRunId()).toBe(runId);
+    await inRepo(f.stub, ({ git }) => {
+      git.context.storage.sql.exec("UPDATE detach_intent SET run_id = NULL");
+    });
+    await inRepo(f.stub, (repo: RepoDO) => repo.alarm());
+    expect(await intentRunId()).toBe(runId);
+  });
 
   it("a cursor whose run id is no run id blocks as unreadable and starts again from the start", async () => {
     const { f, networkId } = await forked();

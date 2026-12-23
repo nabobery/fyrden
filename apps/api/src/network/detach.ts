@@ -153,9 +153,7 @@ interface DetachIntent {
   readonly begunAt: number;
   readonly resolvedAt: number | null;
   readonly resolved: boolean;
-  /** Null on an intent begun before it was recorded. */
   readonly runId: string | null;
-  /** When its swap committed; null before it, and on an intent swapped before it was recorded. */
   readonly swappedAt: number | null;
 }
 
@@ -537,17 +535,18 @@ const blockedError = (reason: DetachBlockReason, error?: string) =>
 export function detachHandler(git: RepoGitStorage, wiring: DetachWiring): JobHandler {
   return {
     runSlice: async (job) => {
-      if (savedIntent(git)?.resolved) return { done: true };
+      const intent = savedIntent(git);
+      if (intent?.resolved) return { done: true };
       const cursor = readCursor(job.cursor);
       if (!cursor) {
         wiring.log.error("a detach cursor this version cannot read; the detach is blocked", {
           cursorBytes: job.cursor?.length ?? 0,
         });
         try {
-          releaseFreezeHolder(git, job);
+          releaseFreezeUnderClaim(git, job);
         } catch (error) {
-          if (!job.lastAttempt) throw error;
-          return blockRetried(git, wiring, error);
+          if (!job.lastAttempt || !git.jobs.isClaimed(job)) throw error;
+          return retryBlockLater(git, wiring, error);
         }
         git.context.metrics.count(
           "git.maintenance",
@@ -557,6 +556,7 @@ export function detachHandler(git: RepoGitStorage, wiring: DetachWiring): JobHan
         throw new FinalJobError(blockedError("unreadable_cursor"));
       }
       if (cursor.blocked) throw new FinalJobError(blockedError(cursor.blocked.reason));
+      if (intent && intent.runId === null) recordRunId(git, cursor.runId);
       const slice = new DetachSlice(git, wiring, wiring.blocks?.());
       try {
         await wiring.hooks?.().onSlice?.(cursor);
@@ -567,12 +567,11 @@ export function detachHandler(git: RepoGitStorage, wiring: DetachWiring): JobHan
     },
     // Slices lost with their lease (the object reset) `maxAttempts` times in a row: before the
     // swap the detach blocks; after it the job is queued afresh, as its notification never fails.
-    // Runs under the claim that found the attempts spent; a throw is retried with it.
     exhausted: async (job) => {
       if (savedIntent(git)?.resolved) return;
       const cursor = readCursor(git.jobs.get(DETACH_JOB_ID)?.cursor);
       if (!cursor) {
-        releaseFreezeHolder(git, job);
+        releaseFreezeUnderClaim(git, job);
         return;
       }
       if (cursor.phase === "notify") {
@@ -584,23 +583,13 @@ export function detachHandler(git: RepoGitStorage, wiring: DetachWiring): JobHan
   };
 }
 
-/**
- * Releases the commit lock the detach's freeze holds, by its holder (a
- * cursor that cannot be read has lost its handle), while `job`'s claim is
- * the job's.
- */
-function releaseFreezeHolder(git: RepoGitStorage, job: Job): void {
+function releaseFreezeUnderClaim(git: RepoGitStorage, job: Job): void {
   git.context.storage.transactionSync(() => {
     if (git.jobs.isClaimed(job)) git.locks.releaseHolder(LOCK_REF_COMMIT, DETACH_FREEZE_HOLDER);
   });
 }
 
-/**
- * A block that failed on the job's last attempt (its freeze release, say):
- * the job would fail with the freeze held, so it is queued again from its
- * stored cursor, its failed attempts kept, to block again later.
- */
-function blockRetried(git: RepoGitStorage, wiring: DetachWiring, error: unknown): SliceResult {
+function retryBlockLater(git: RepoGitStorage, wiring: DetachWiring, error: unknown): SliceResult {
   git.context.metrics.count("git.maintenance", { job: "detach", what: "block_retried" }, 1);
   wiring.log.warn("blocking the detach failed on its last attempt; trying again", {
     error: errorText(error),
@@ -655,7 +644,6 @@ export interface DetachStatus {
   readonly newNetworkId: string | null;
   readonly begunAt: number | null;
   readonly resolvedAt: number | null;
-  /** When the swap committed, as the intent recorded it. */
   readonly swappedAt: number | null;
   readonly job: {
     readonly state: string;
@@ -782,13 +770,14 @@ export function resumeDetach(
   }
   git.context.storage.transactionSync(() => {
     git.jobs.restart("detach", DETACH_JOB_ID, { cursor: encodeJson(cursor) });
-    git.context.storage.sql.exec(
-      "UPDATE detach_intent SET run_id = ? WHERE run_id IS NULL",
-      cursor.runId,
-    );
+    recordRunId(git, cursor.runId);
   });
   git.context.metrics.count("git.maintenance", { job: "detach", what: "resumed" }, 1);
   return { ok: true, fromStart: fromStart && !swapped };
+}
+
+function recordRunId(git: RepoGitStorage, runId: string): void {
+  git.context.storage.sql.exec("UPDATE detach_intent SET run_id = ? WHERE run_id IS NULL", runId);
 }
 
 function storedRunId(bytes: Uint8Array | null): string | undefined {
@@ -940,8 +929,8 @@ class DetachSlice {
     try {
       blockCursor(this.git, this.wiring, job, cursor, reason, message);
     } catch (failure) {
-      if (!job.lastAttempt) throw failure;
-      return blockRetried(this.git, this.wiring, failure);
+      if (!job.lastAttempt || !this.git.jobs.isClaimed(job)) throw failure;
+      return retryBlockLater(this.git, this.wiring, failure);
     }
     throw new FinalJobError(blockedError(reason, message));
   }
