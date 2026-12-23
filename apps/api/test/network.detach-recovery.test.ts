@@ -564,6 +564,51 @@ describe("detach recovery cleanup", () => {
     });
     expect(await freezeHeld(f)).toBe(false);
   });
+
+  it("a swap whose fresh lock release fails on the last attempt blocks with that lock released", async () => {
+    const { f, networkId } = await forked();
+    let stopped = false;
+    await hooks(f, () => ({
+      onSlice: (cursor) => {
+        if (!stopped && cursor.phase === "swap") {
+          stopped = true;
+          throw new Error("stopped before the swap");
+        }
+      },
+    }));
+    await startDetach(f, networkId);
+    for (let i = 0; i < 100 && !stopped; i++) await inRepo(f.stub, (repo: RepoDO) => repo.alarm());
+    expect(stopped).toBe(true);
+    const atSwap = await readDetachCursor(f);
+    expect(atSwap?.phase).toBe("swap");
+    expect(atSwap?.freeze).toBeUndefined();
+    // Past its round restarts, so the last attempt reaches the swap; the moved ref sends it to
+    // another round, and its lock release fails until the block is saved.
+    await inRepo(f.stub, (repo: RepoDO) => {
+      moveRef(repo, "refs/heads/before-swap", null, main);
+      const sql = repo.git.context.storage.sql;
+      sql.exec(
+        "UPDATE jobs SET attempts = 9, cursor = ? WHERE job_id = 'detach'",
+        encoded({ ...atSwap, restarts: 2 }).buffer,
+      );
+      sql.exec(
+        `CREATE TRIGGER fail_lock_release BEFORE DELETE ON locks
+         WHEN NOT EXISTS (SELECT 1 FROM jobs WHERE job_id = 'detach'
+                          AND instr(CAST(cursor AS TEXT), '"blocked"') > 0)
+         BEGIN SELECT RAISE(ABORT, 'lock release failed'); END`,
+      );
+    });
+    expect(await driveDetach(f.stub)).toBe("failed");
+    expect(await f.stub.detachStatus()).toMatchObject({
+      state: "blocked",
+      blocked: {
+        reason: "retries_exhausted",
+        phase: "swap",
+        error: expect.stringContaining("lock release failed"),
+      },
+    });
+    expect(await freezeHeld(f)).toBe(false);
+  });
 });
 
 describe("detach recovery without its cursor", () => {

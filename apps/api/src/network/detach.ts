@@ -602,10 +602,11 @@ function retryBlockLater(git: RepoGitStorage, wiring: DetachWiring, error: unkno
 }
 
 /**
- * Saves `cursor` as blocked and releases its freeze in one transaction
- * under the job's claim (a slice that lost its claim releases nothing its
- * successor may hold). Throws, saving nothing, when the claim is lost or
- * the release fails.
+ * Saves `cursor` as blocked and releases the detach's commit lock, its
+ * freeze or a lock a swap took since, in one transaction under the job's
+ * claim (a slice that lost its claim releases nothing its successor may
+ * hold). Throws, saving nothing, when the claim is lost or the release
+ * fails.
  */
 function blockCursor(
   git: RepoGitStorage,
@@ -623,7 +624,7 @@ function blockCursor(
   };
   const saved = git.context.storage.transactionSync(() => {
     if (!git.jobs.checkpoint(job, encodeJson(blocked))) return false;
-    if (cursor.freeze) git.locks.release(cursor.freeze);
+    git.locks.releaseHolder(LOCK_REF_COMMIT, DETACH_FREEZE_HOLDER);
     return true;
   });
   if (!saved) throw new Error("the detach job was taken over while it blocked");
