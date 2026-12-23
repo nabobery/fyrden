@@ -1,7 +1,4 @@
-// The command palette in a real browser against both Workers: its header button and Ctrl+K or
-// ⌘K, a combobox over the pages to go to from here, Escape and the backdrop closing it, a search
-// for what was typed, the page's own "Go to file", and the single-key shortcuts' choice. Needs
-// `pnpm --filter @fyrden/web build` first (turbo does it).
+// Needs `pnpm --filter @fyrden/web build` first (turbo does it).
 
 import type { Page } from "@playwright/test";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -11,7 +8,7 @@ let stack: WebStack;
 let page: Page;
 const REPO = "/ada/palette";
 
-const opener = (on: Page = page) => on.getByRole("link", { name: "Go to a page" });
+const opener = (on: Page = page) => on.getByRole("button", { name: "Go to a page" });
 const dialog = (on: Page = page) => on.getByRole("dialog", { name: "Go to a page" });
 const box = () => dialog().getByRole("combobox", { name: "Page or search" });
 const options = () => dialog().getByRole("option");
@@ -48,7 +45,7 @@ describe("the command palette", () => {
     try {
       const plain = await context.newPage();
       await plain.goto(`${stack.origin}/`);
-      await opener(plain).click();
+      await plain.getByRole("link", { name: "Go to a page" }).click();
       await see(plain).toHaveURL(`${stack.origin}/search`);
     } finally {
       await context.close();
@@ -119,6 +116,29 @@ describe("the command palette", () => {
     await see(options()).toHaveCount(1);
     await page.keyboard.press("Enter");
     await see(page).toHaveURL(`${stack.origin}/search?q=zebra+crossing`);
+  });
+
+  it("opens from its button by keyboard, advertising this system's key", async () => {
+    await visit(page, `${stack.origin}/`);
+    const apple = await page.evaluate(() => /Mac|iPhone|iPad/.test(navigator.platform));
+    await see(opener()).toHaveAttribute("aria-keyshortcuts", apple ? "Meta+K" : "Control+K");
+    await opener().focus();
+    await page.keyboard.press("Space");
+    await see(box()).toBeFocused();
+    await page.keyboard.press("Escape");
+    await see(opener()).toBeFocused();
+  });
+
+  it("closes when the page changes under it, and lists the new page's choices next time", async () => {
+    await visit(page, `${stack.origin}${REPO}`);
+    await visit(page, `${stack.origin}${REPO}/issues`);
+    await openByKey();
+    await see(options().filter({ hasText: "Go to file" })).toHaveCount(0);
+    await page.goBack();
+    await see(dialog()).toHaveCount(0);
+    await see(page).toHaveURL(`${stack.origin}${REPO}`);
+    await openByKey();
+    await see(options().filter({ hasText: "Go to file" })).toHaveCount(1);
   });
 
   it("offers the repository's pages on a repository, and its search", async () => {

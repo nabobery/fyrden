@@ -630,6 +630,23 @@ describe("the w shortcut", () => {
     await see(switcher()).not.toHaveAttribute("open", "");
   });
 
+  it("closes the Code menu first, so nothing covers the switcher at 320 px", async () => {
+    const before = page.viewportSize();
+    await page.setViewportSize({ width: 320, height: 800 });
+    try {
+      await visit(page, R());
+      await page.locator(".code-menu summary").click();
+      await page.locator(".code-menu summary").focus();
+      await page.keyboard.press("w");
+      await see(page.locator(".code-menu")).not.toHaveAttribute("open", "");
+      await see(switcher()).toHaveAttribute("open", "");
+      await switcher().getByRole("link", { name: "View all branches" }).click();
+      await see(page).toHaveURL(`${R()}/branches`);
+    } finally {
+      if (before) await page.setViewportSize(before);
+    }
+  });
+
   it("is turned off with t, by the same choice", async () => {
     await visit(page, R());
     await page.getByRole("link", { name: "Go to file" }).click();

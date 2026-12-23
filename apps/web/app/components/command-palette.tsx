@@ -1,5 +1,5 @@
-import { type KeyboardEvent, type MouseEvent, useEffect, useRef, useState } from "react";
-import { useNavigate, useParams } from "react-router";
+import { type KeyboardEvent, useEffect, useRef, useState } from "react";
+import { useLocation, useNavigate, useParams } from "react-router";
 import {
   isPaletteKey,
   type PaletteEntry,
@@ -17,14 +17,14 @@ const optionId = (i: number) => `command-palette-option-${i}`;
 
 const onApple = () => /Mac|iPhone|iPad/.test(navigator.platform);
 
-/**
- * A modal list of the pages to go to from here, filtered as one types, opened by its header
- * button or Ctrl+K (⌘K on Apple's systems). Without scripts the button is a link to search.
- * The list exists only while the dialog is open.
- */
+/** Without scripts, a link to search. */
 export function CommandPalette() {
   const params = useParams();
   const navigate = useNavigate();
+  const { pathname, search } = useLocation();
+  const at = `${pathname}${search}`;
+  const shownAt = useRef(at);
+  const [apple, setApple] = useState<boolean | null>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const [place, setPlace] = useState<PalettePlace | null>(null);
   const [query, setQuery] = useState("");
@@ -47,6 +47,14 @@ export function CommandPalette() {
     dialog.current?.close();
   }
 
+  useEffect(() => setApple(onApple()), []);
+
+  useEffect(() => {
+    if (shownAt.current === at) return;
+    shownAt.current = at;
+    dialog.current?.close();
+  }, [at]);
+
   useEffect(() => {
     const box = dialog.current;
     if (place && box && !box.open) box.showModal();
@@ -55,7 +63,7 @@ export function CommandPalette() {
   const toggle = useRef(open);
   toggle.current = () => (dialog.current?.open ? close() : open());
   useEffect(() => {
-    const apple = onApple();
+    if (apple === null) return;
     const onKey = (event: globalThis.KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing || !isPaletteKey(event, apple)) return;
       const other = document.querySelector("dialog[open]");
@@ -65,7 +73,7 @@ export function CommandPalette() {
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, []);
+  }, [apple]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: the option to show is `active`'s
   useEffect(() => {
@@ -94,35 +102,34 @@ export function CommandPalette() {
     }
   }
 
-  function onOpenerClick(event: MouseEvent<HTMLAnchorElement>): void {
-    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
-      return;
-    event.preventDefault();
-    open();
-  }
-
   return (
     <>
-      <a
-        className="site-palette"
-        href="/search"
-        onClick={onOpenerClick}
-        aria-haspopup="dialog"
-        aria-keyshortcuts="Control+K Meta+K"
-        title="Go to (Ctrl+K or ⌘K)"
-      >
-        <CommandIcon />
-        <span className="visually-hidden">Go to a page</span>
-      </a>
+      {apple === null ? (
+        <a className="site-palette" href="/search">
+          <CommandIcon />
+          <span className="visually-hidden">Go to a page</span>
+        </a>
+      ) : (
+        <button
+          type="button"
+          className="site-palette"
+          onClick={open}
+          aria-haspopup="dialog"
+          aria-keyshortcuts={apple ? "Meta+K" : "Control+K"}
+          title={apple ? "Go to a page (⌘K)" : "Go to a page (Ctrl+K)"}
+        >
+          <CommandIcon />
+          <span className="visually-hidden">Go to a page</span>
+        </button>
+      )}
       {place && (
-        // A press on the backdrop lands on the dialog itself: its content fills it to the edge.
         // biome-ignore lint/a11y/useKeyWithClickEvents: Escape closes it, as every modal dialog
         <dialog
           ref={dialog}
           className="command-palette"
           aria-labelledby="command-palette-title"
           onClose={() => {
-            // The event comes later: by then the palette may have opened again.
+            // `close()` queues this event as a task, so the palette may be open again by now (verified: https://html.spec.whatwg.org/multipage/interactive-elements.html#close-the-dialog).
             if (!dialog.current?.open) setPlace(null);
           }}
           onClick={(event) => {
@@ -161,7 +168,6 @@ export function CommandPalette() {
                 ? ""
                 : `${shown.length} ${shown.length === 1 ? "choice" : "choices"}`}
             </p>
-            {/* Out of the tab order: a press anywhere on it leaves focus in the input. */}
             <div
               id="command-palette-list"
               role="listbox"

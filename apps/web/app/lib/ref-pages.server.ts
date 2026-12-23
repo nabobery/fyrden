@@ -17,7 +17,6 @@ export interface RefsPage {
 
 type Listed = Output<typeof listBranches> | Output<typeof listTags>;
 
-/** A page of the repository's branches or tags, by name; the repository read decides a 404. */
 export async function readRefsPage(
   context: Readonly<RouterContextProvider>,
   request: Request,

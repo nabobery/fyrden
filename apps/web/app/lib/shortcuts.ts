@@ -18,9 +18,7 @@ function store(on: boolean): void {
   try {
     if (on) localStorage.removeItem(SHORTCUTS_KEY);
     else localStorage.setItem(SHORTCUTS_KEY, "off");
-  } catch {
-    // Kept for this page only.
-  }
+  } catch {}
   kept = on;
   for (const listener of listeners) listener();
 }
@@ -44,7 +42,7 @@ export function useSingleKeyShortcuts(): readonly [boolean, (on: boolean) => voi
   return [useSyncExternalStore(subscribe, snapshot, () => true), store];
 }
 
-/** Whether typing in `target` means typing: the real target, inside a shadow root too. */
+/** Whether a key pressed in `target` is typing. */
 export function isEditable(target: EventTarget | null | undefined): boolean {
   return (
     typeof Element !== "undefined" &&
@@ -84,7 +82,6 @@ export function isSingleKeyShortcut(
   return page.querySelector("dialog[open]") === null;
 }
 
-/** Runs `onPress` when `key` is pressed alone (see `isSingleKeyShortcut`) while the shortcuts are on. */
 export function useSingleKeyShortcut(key: string, onPress: () => void): boolean {
   const [on] = useSingleKeyShortcuts();
   const latest = useRef(onPress);

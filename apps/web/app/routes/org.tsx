@@ -9,6 +9,7 @@ import { RuledList, RuledRow } from "../components/ruled-list.js";
 import { ORG_SETTINGS } from "../components/settings-shell.js";
 import { type ApiResult, apiCall, apiCallBounded, bodyOf } from "../lib/api.server.js";
 import { pageLinks, pageQuery } from "../lib/pages.js";
+import { repoHomePage } from "../lib/ref-pages.js";
 import type { ReposPage } from "../lib/types.js";
 import type { Route } from "./+types/org";
 import "./org.css";
@@ -51,11 +52,7 @@ async function optional<T>(read: Promise<ApiResult<T>>): Promise<T | null> {
   return res?.status === 200 ? res.body : null;
 }
 
-/**
- * An organization's overview for its members: its repositories, a page at a time, the first
- * of its members and teams, and its settings for owners. An organization that does not exist
- * and one the viewer is not a member of are the same plain 404.
- */
+/** An organization that does not exist and one the viewer is not a member of are the same plain 404. */
 export async function loader({ request, context, params }: Route.LoaderArgs) {
   const org = params.org;
   if (!isValidHandle(org) || isReservedHandle(org)) throw notFound();
@@ -157,7 +154,7 @@ export default function Organization({ loaderData }: Route.ComponentProps) {
             <RuledList label="Repositories">
               {repos.map((r) => (
                 <RuledRow key={r.id}>
-                  <Link className="ruled-row-title" to={`/${r.owner}/${r.name}`}>
+                  <Link className="ruled-row-title" to={repoHomePage(r.owner, r.name)}>
                     {r.name}
                   </Link>{" "}
                   <VisibilityTag visibility={r.visibility} />

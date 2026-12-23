@@ -879,7 +879,7 @@ describe("the web UI", () => {
       await openAccountMenu();
       await menu.locator("summary").focus();
       await page.keyboard.press("Shift+Tab");
-      await see(page.getByRole("link", { name: "Go to a page" })).toBeFocused();
+      await see(page.getByRole("button", { name: "Go to a page" })).toBeFocused();
       await see(menu).not.toHaveAttribute("open");
       expect(await focusedUncovered(), "Go to a page").toBe(true);
       await page.keyboard.press("Shift+Tab");

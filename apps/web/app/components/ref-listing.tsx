@@ -13,7 +13,6 @@ import "./ref-listing.css";
 
 type Kind = "branches" | "tags";
 
-/** The repository's branches or tags, a page at a time, each linked to its files, commit and a comparison. */
 export function RefListing({ kind, page }: { kind: Kind; page: RefsPage }) {
   const { repo, refs, pages } = page;
   const label = kind === "branches" ? "Branches" : "Tags";
@@ -35,7 +34,11 @@ export function RefListing({ kind, page }: { kind: Kind; page: RefsPage }) {
       />
       {refs.length === 0 ? (
         <Message tone="info" announce={false}>
-          {pages.first ? `No more ${kind}.` : `No ${kind} yet.`}
+          {pages.next
+            ? `No ${kind} on this page.`
+            : pages.first
+              ? `No more ${kind}.`
+              : `No ${kind} yet.`}
         </Message>
       ) : (
         <div className="ref-listing">

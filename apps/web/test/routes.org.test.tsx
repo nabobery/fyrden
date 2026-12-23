@@ -174,6 +174,10 @@ describe("an organization's page", () => {
     expect(html).toContain("Only the first 20 are listed.");
   });
 
+  it("links a repository named _ by its own page", () => {
+    expect(hrefs(shown({ repos: [repo("_")] }))).toContain("/acme/%5F");
+  });
+
   it("links a member to no settings, and leaves out what could not be read", () => {
     const html = shown({ role: "member", members: null, teams: null });
     const links = hrefs(html);

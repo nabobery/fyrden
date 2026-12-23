@@ -53,6 +53,13 @@ describe("the palette's destinations", () => {
     }
   });
 
+  it("go to a repository named _ or ending .data by its own page", () => {
+    expect(paletteEntries({ owner: "ada", repo: "_", fileFinder: false })[0]?.to).toBe("/ada/%5F");
+    expect(paletteEntries({ owner: "ada", repo: "x.data", fileFinder: false })[0]?.to).toBe(
+      "/ada/x%2Edata",
+    );
+  });
+
   it("encode the names they are built from", () => {
     const entries = paletteEntries({ owner: "a b", repo: "c/d", fileFinder: false });
     expect(entries[0]?.to).toBe("/a%20b/c%2Fd");

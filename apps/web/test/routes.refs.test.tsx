@@ -109,7 +109,6 @@ describe("the branches page", () => {
     expect(links).toContain(`/ada/demo/commit/${SHA}`);
     expect(links).toContain("/ada/demo/tree/feature%2Fx");
     expect(links).toContain("/ada/demo/compare/main...feature%2Fx");
-    // A branch named like a commit id is named by its full ref, or the commit is read instead.
     expect(links).toContain(`/ada/demo/tree/refs%2Fheads%2F${OTHER}`);
     expect(links).toContain(`/ada/demo/compare/main...refs%2Fheads%2F${OTHER}`);
     expect(links.filter((l) => l?.startsWith("/ada/demo/compare/main...main"))).toEqual([]);
@@ -126,6 +125,9 @@ describe("the branches page", () => {
 
   it("says so when there are none, or none past the last page, and pages with links", () => {
     expect(shown([])).toContain("No branches yet.");
+    const gap = shown([], { next: "/ada/demo/branches?cursor=n", first: null });
+    expect(gap).toContain("No branches on this page.");
+    expect(hrefs(gap)).toContain("/ada/demo/branches?cursor=n");
     const past = shown([], { next: null, first: "/ada/demo/branches" });
     expect(past).toContain("No more branches.");
     const more = shown([{ name: "a", sha: SHA, protected: false }], {
@@ -161,5 +163,21 @@ describe("the tags page", () => {
     expect(links).toContain("/ada/demo/compare/refs%2Ftags%2Fv1...main");
     expect(html).not.toContain(">Default<");
     expect(html).toContain('aria-current="page" href="/ada/demo/tags"');
+  });
+
+  it("links a branch or tag named _ or ending .data so it is never read as a data request", () => {
+    const html = renderPage(
+      Branches,
+      "/ada/demo/branches",
+      page([
+        { name: "_", sha: SHA, protected: false },
+        { name: "x.data", sha: SHA, protected: false },
+      ]),
+    );
+    const links = hrefs(html);
+    expect(links).toContain("/ada/demo/tree/%5F");
+    expect(links).toContain("/ada/demo/tree/x%2Edata");
+    expect(links).toContain("/ada/demo/compare/main..._");
+    expect(links).toContain("/ada/demo/compare/main...x%2Edata");
   });
 });

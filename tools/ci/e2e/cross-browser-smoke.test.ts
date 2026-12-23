@@ -159,7 +159,7 @@ for (const engine of ["firefox", "webkit"] as const satisfies readonly BrowserNa
     it("opens the command palette by its button and its key, closing on Escape and outside it", async () => {
       await repoHome(page, stack);
       const palette = page.getByRole("dialog", { name: "Go to a page" });
-      await page.getByRole("link", { name: "Go to a page" }).click();
+      await page.getByRole("button", { name: "Go to a page" }).click();
       await see(palette.getByRole("combobox", { name: "Page or search" })).toBeFocused();
       await page.keyboard.press("Escape");
       await see(palette).toHaveCount(0);

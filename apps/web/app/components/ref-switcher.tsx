@@ -142,6 +142,8 @@ function RefMenu({
   useEffect(() => setHydrated(true), []);
   const shortcut = useSingleKeyShortcut("w", () => {
     if (!menu.current) return;
+    for (const other of document.querySelectorAll("details[open]"))
+      if (other !== menu.current) (other as HTMLDetailsElement).open = false;
     menu.current.open = true;
     filterBox.current?.focus();
   });

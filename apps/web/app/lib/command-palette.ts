@@ -1,3 +1,5 @@
+import { repoHomePage } from "./ref-pages.js";
+
 export type PaletteGroup = "Repository" | "Organization" | "Site" | "Search";
 
 export interface PaletteEntry {
@@ -13,7 +15,6 @@ export interface PalettePlace {
   readonly owner?: string | undefined;
   readonly repo?: string | undefined;
   readonly org?: string | undefined;
-  /** Whether the page has a "Go to file" to open. */
   readonly fileFinder: boolean;
 }
 
@@ -52,7 +53,12 @@ export function paletteEntries(place: PalettePlace): PaletteEntry[] {
   if (place.owner && place.repo) {
     const base = `/${segment(place.owner)}/${segment(place.repo)}`;
     for (const [id, label, path] of REPO_PAGES)
-      entries.push({ id: `repo-${id}`, label, group: "Repository", to: `${base}${path}` });
+      entries.push({
+        id: `repo-${id}`,
+        label,
+        group: "Repository",
+        to: path === "" ? repoHomePage(place.owner, place.repo) : `${base}${path}`,
+      });
     if (place.fileFinder)
       entries.push({
         id: "repo-file",
