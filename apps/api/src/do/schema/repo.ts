@@ -2117,4 +2117,18 @@ export const repoSchema: readonly DoMigration[] = [
       ) STRICT, WITHOUT ROWID;
     `,
   },
+  {
+    version: 62,
+    // The detach's run (src/network/detach.ts), written with the intent
+    // before any of its scratch objects: every round of the detach writes
+    // under it, and its cleanup and the repository's erase delete it even
+    // without the job's cursor. When its swap committed (in the swap's
+    // transaction): a start from the start then only sends the
+    // notification. Null on an intent begun before this version.
+    name: "detach_intent_run",
+    sql: `
+      ALTER TABLE detach_intent ADD COLUMN run_id TEXT;
+      ALTER TABLE detach_intent ADD COLUMN swapped_at INTEGER;
+    `,
+  },
 ];
