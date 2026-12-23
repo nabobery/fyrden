@@ -6,7 +6,7 @@
 // file, made for each run: neither `vars` nor this process's environment reaches the
 // auxiliary API Worker (measured, wrangler 4.156.1).
 import type { Page } from "@playwright/test";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   accessibleInEveryTheme,
   see,
@@ -19,13 +19,15 @@ import {
 
 const RECEIVER_URL = process.env.FYRDEN_E2E_WEBHOOK_URL;
 const handle = "ada";
-const name = "guarded";
 
 let stack: WebStack;
 let page: Page;
+/** Each test's own repository, so each passes alone and in any order. */
+let name = "";
+let repoCount = 0;
 
 const settings = () => `${stack.origin}/${handle}/${name}/settings`;
-const repoApi = `/repos/${handle}/${name}`;
+const repoApi = () => `/repos/${handle}/${name}`;
 const nav = (on: Page) => on.getByRole("navigation", { name: "Repository settings" });
 
 interface Ruleset {
@@ -47,6 +49,31 @@ async function userToken(login: string): Promise<string> {
   return token;
 }
 
+/** A ruleset like the one the first test makes through the page. */
+async function seedRuleset(): Promise<Ruleset> {
+  return stack.rest<Ruleset>("POST", `${repoApi()}/rulesets`, {
+    name: "agents-use-prs",
+    enforcement: "active",
+    conditions: { ref_name: { include: ["~DEFAULT_BRANCH"] } },
+    actor_types: ["agent"],
+    bypass_actors: [{ actor_type: "RepositoryRole", actor_id: "admin", bypass_mode: "always" }],
+    rules: [
+      {
+        type: "pull_request",
+        parameters: {
+          required_approving_review_count: 1,
+          dismiss_stale_reviews_on_push: false,
+          require_last_push_approval: false,
+          required_review_thread_resolution: false,
+          require_code_owner_review: false,
+          allowed_merge_methods: ["merge", "squash", "rebase"],
+          allow_agent_approvals: true,
+        },
+      },
+    ],
+  });
+}
+
 async function fits(path: string, widths: readonly number[]): Promise<void> {
   const before = page.viewportSize();
   try {
@@ -65,8 +92,12 @@ async function fits(path: string, widths: readonly number[]): Promise<void> {
 beforeAll(async () => {
   stack = await startWebStack(handle);
   page = stack.page;
-  await stack.rest("POST", "/user/repos", { name });
 }, 180_000);
+
+beforeEach(async () => {
+  name = `guarded-${++repoCount}`;
+  await stack.rest("POST", "/user/repos", { name });
+});
 
 afterAll(async () => {
   const lines = stack?.workerLines() ?? [];
@@ -97,7 +128,7 @@ describe("rulesets", () => {
     await see(statusOf(page)).toHaveText("Created the ruleset agents-use-prs.");
     await see(page).toHaveURL(/\/settings\/rules\/\d+\?created=agents-use-prs$/);
 
-    const { rulesets } = await stack.rest<{ rulesets: Ruleset[] }>("GET", `${repoApi}/rulesets`);
+    const { rulesets } = await stack.rest<{ rulesets: Ruleset[] }>("GET", `${repoApi()}/rulesets`);
     expect(rulesets).toHaveLength(1);
     const made = rulesets[0];
     expect(made?.actor_types).toEqual(["agent"]);
@@ -110,8 +141,7 @@ describe("rulesets", () => {
   });
 
   it("changes one without JavaScript, refuses branch rules on tags, and deletes it", async () => {
-    const { rulesets } = await stack.rest<{ rulesets: Ruleset[] }>("GET", `${repoApi}/rulesets`);
-    const id = rulesets[0]?.id;
+    const { id } = await seedRuleset();
     await stack.withoutScript(async (plain) => {
       await plain.goto(`${settings()}/rules/${id}`);
       await plain.getByLabel(/^Evaluate/).check();
@@ -125,7 +155,7 @@ describe("rulesets", () => {
       );
       await see(plain.getByLabel("Tags", { exact: true })).toBeChecked();
     });
-    const saved = await stack.rest<Ruleset>("GET", `${repoApi}/rulesets/${id}`);
+    const saved = await stack.rest<Ruleset>("GET", `${repoApi()}/rulesets/${id}`);
     expect(saved.enforcement).toBe("evaluate");
 
     await visit(page, `${settings()}/rules`);
@@ -139,7 +169,7 @@ describe("rulesets", () => {
     await page.getByRole("link", { name: "agents-use-prs" }).click();
     await page.getByRole("button", { name: "Delete ruleset" }).click();
     await see(statusOf(page)).toHaveText("Deleted the ruleset agents-use-prs.");
-    const after = await stack.rest<{ rulesets: Ruleset[] }>("GET", `${repoApi}/rulesets`);
+    const after = await stack.rest<{ rulesets: Ruleset[] }>("GET", `${repoApi()}/rulesets`);
     expect(after.rulesets).toEqual([]);
   });
 });
@@ -166,7 +196,7 @@ describe("collaborators", () => {
     });
     const listed = await stack.rest<{ collaborators: { login: string; permission: string }[] }>(
       "GET",
-      `${repoApi}/collaborators`,
+      `${repoApi()}/collaborators`,
     );
     expect(listed.collaborators.map((c) => [c.login, c.permission])).toEqual([["cy", "triage"]]);
 
@@ -178,8 +208,8 @@ describe("collaborators", () => {
 
   it("shows a writer the rulesets and collaborators to read, and no webhooks", async () => {
     const token = await userToken("bo");
-    await stack.rest("PUT", `${repoApi}/collaborators/bo`, { permission: "push" });
-    await stack.rest("POST", `${repoApi}/rulesets`, {
+    await stack.rest("PUT", `${repoApi()}/collaborators/bo`, { permission: "push" });
+    await stack.rest("POST", `${repoApi()}/rulesets`, {
       name: "main",
       enforcement: "active",
       conditions: { ref_name: { include: ["~DEFAULT_BRANCH"] } },
@@ -269,8 +299,8 @@ describe("webhooks", () => {
 
 describe("the pages' layout", () => {
   it("fits 320, 390 and 1440 px with no sideways scroll", async () => {
-    const { rulesets } = await stack.rest<{ rulesets: Ruleset[] }>("GET", `${repoApi}/rulesets`);
-    for (const path of ["/rules", "/rules/new", `/rules/${rulesets[0]?.id}`, "/access", "/hooks"])
+    const { id } = await seedRuleset();
+    for (const path of ["/rules", "/rules/new", `/rules/${id}`, "/access", "/hooks"])
       await fits(path, [320, 390, 1440]);
   });
 });
