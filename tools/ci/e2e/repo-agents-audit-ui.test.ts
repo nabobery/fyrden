@@ -3,7 +3,14 @@ import { createDpopKey, exchangeToken } from "@fyrden/sdk";
 import type { Page } from "@playwright/test";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { mcpClient } from "./forge.js";
-import { accessible as axe, see, startWebStack, visit, type WebStack } from "./web-stack.js";
+import {
+  accessible as axe,
+  see,
+  startWebStack,
+  statusOf,
+  visit,
+  type WebStack,
+} from "./web-stack.js";
 
 let stack: WebStack;
 let page: Page;
@@ -143,6 +150,16 @@ describe("a repository's Agents tab", () => {
     await page.getByLabel("Action").press("Enter");
     await see(page).toHaveURL(/action=issue\.opened/);
     await see(page.getByLabel("Action")).toBeFocused();
+    const announced = statusOf(page.getByRole("region", { name: "Recent activity" }));
+    await see(announced).toHaveText(
+      "No entries match these filters. Filters: action issue.opened, done by the account chosen.",
+    );
+    await page.getByLabel("Action").fill("label.create");
+    await page.getByLabel("Action").press("Enter");
+    await see(page).toHaveURL(/action=label\.create/);
+    await see(announced).toHaveText(
+      "No entries match these filters. Filters: action label.create, done by the account chosen.",
+    );
     await page.getByRole("link", { name: "Clear filters" }).click();
     await see(page).toHaveURL(agentsPage());
     await see(page.getByLabel("Action")).toHaveValue("");

@@ -184,7 +184,37 @@ describe("the repository's agents page", () => {
     expect(html).toContain("No more matching entries.");
     expect(html).not.toContain("No entries match these filters.");
     expect(html).toMatch(
-      /<p class="visually-hidden" role="status">No more matching entries\.<\/p>/,
+      /<p class="visually-hidden" role="status">No more matching entries\. Filters: action label\.create\.<\/p>/,
+    );
+  });
+
+  const announced = async (path: string, page: unknown) => {
+    const { context } = api(() => json(page));
+    const data = await load(path, context);
+    const html = renderPage(RepoAgents, "/ada/demo/agents", { ...data, now: NOW });
+    return html.match(/<p class="visually-hidden" role="status">([^<]*)<\/p>/)?.[1];
+  };
+
+  it("names the filters when two searches in a row both find nothing", async () => {
+    const none = { entries: [], archived_before: null, next_cursor: null };
+    const created = await announced("/ada/demo/agents?action=label.create", none);
+    const deleted = await announced("/ada/demo/agents?action=label.delete", none);
+    expect(created).toBe("No entries match these filters. Filters: action label.create.");
+    expect(deleted).toBe("No entries match these filters. Filters: action label.delete.");
+  });
+
+  it("tells one later page from the next when both hold as many entries", async () => {
+    const pageOf = (newest: number) => ({
+      entries: [entry({ id: newest }), entry({ id: newest - 1 })],
+      archived_before: null,
+      next_cursor: "C9",
+    });
+    const second = await announced("/ada/demo/agents?cursor=C2", pageOf(60));
+    const third = await announced("/ada/demo/agents?cursor=C3", pageOf(58));
+    expect(second).toBe("2 entries shown on a later page: log entries 60 back to 59.");
+    expect(third).toBe("2 entries shown on a later page: log entries 58 back to 57.");
+    expect(await announced("/ada/demo/agents", { ...pageOf(9), entries: [entry()] })).toBe(
+      "1 entry shown: log entry 9.",
     );
   });
 

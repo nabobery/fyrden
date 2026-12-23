@@ -413,20 +413,33 @@ function emptyText(pages: PageLinks, filtered: boolean): string {
   return filtered ? "No entries match these filters." : "Nothing has been recorded yet.";
 }
 
+function filtersText(filters: AuditFilters, actorLabel: string | undefined): string {
+  const applied = [
+    filters.action && `action ${filters.action}`,
+    filters.actorId && `done by ${actorLabel ?? "the account chosen"}`,
+  ].filter(Boolean);
+  return applied.length ? ` Filters: ${applied.join(", ")}.` : "";
+}
+
 function resultText(
-  count: number,
+  entries: readonly AuditEntry[],
   pages: PageLinks,
   filters: AuditFilters,
   actorLabel: string | undefined,
 ): string {
-  const filtered = filters.action !== "" || filters.actorId !== "";
-  if (count === 0) return emptyText(pages, filtered);
-  const what = [
-    filters.action && `of ${filters.action}`,
-    filters.actorId && `by ${actorLabel ?? "the account chosen"}`,
-    pages.first && "on a later page",
-  ].filter(Boolean);
-  return `${count} ${count === 1 ? "entry" : "entries"} shown${what.length ? ` ${what.join(", ")}` : ""}.`;
+  const newest = entries[0];
+  const oldest = entries.at(-1);
+  const shown =
+    newest === undefined || oldest === undefined
+      ? emptyText(pages, filters.action !== "" || filters.actorId !== "")
+      : `${entries.length} ${entries.length === 1 ? "entry" : "entries"} shown${
+          pages.first ? " on a later page" : ""
+        }: ${
+          newest === oldest
+            ? `log entry ${newest.id}`
+            : `log entries ${newest.id} back to ${oldest.id}`
+        }.`;
+  return `${shown}${filtersText(filters, actorLabel)}`;
 }
 
 function AuditLog({
@@ -470,7 +483,7 @@ function AuditLog({
       <p className="visually-hidden" role="status">
         {audit.state === "read"
           ? resultText(
-              audit.entries.length,
+              audit.entries,
               audit.pages,
               filters,
               actorChoices(audit.entries, filters.actorId).find((c) => c.id === filters.actorId)
