@@ -270,7 +270,6 @@ class RepackSlice {
     return { done: false, cursor: null, runAfterMs: 0, progress: true };
   }
 
-  /** Starts the run again from nothing after a changed plan: its count of failed restarts kept. */
   async #abandon(job: Job, cursor: Cursor, output: PackId | undefined): Promise<SliceResult> {
     if (!this.git.jobs.checkpoint(job, withCleanupPending(cursor)))
       return { done: false, cursor: null };
