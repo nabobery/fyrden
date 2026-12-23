@@ -1,5 +1,6 @@
 @layer components {
   .repo-title {
+    position: relative;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -48,6 +49,9 @@
     align-items: center;
     gap: var(--space-2);
     margin-left: auto;
+  }
+  .repo-actions > .connect-agent-sheet {
+    position: static;
   }
   .repo-star {
     margin: 0;
@@ -119,9 +123,6 @@
 }
 @layer components {
   @media (max-width: 47.99rem) {
-    .repo-title {
-      position: relative;
-    }
     .repo-actions,
     .repo-action-menu {
       position: static;

@@ -154,9 +154,12 @@ describe("a repository's Agents tab", () => {
     await see(page.getByRole("main")).not.toContainText("Application Error");
   });
 
-  it("fits every width, the Connect agent sheet open on the repository's home", async () => {
+  it("fits every width, the Connect agent sheet open on a template repository's home", async () => {
     const before = page.viewportSize();
     const long = "agent-with-a-very-long-handle-and-name";
+    const template = "agents-template";
+    await stack.rest("POST", "/user/repos", { name: template });
+    await stack.rest("PATCH", `/repos/${handle}/${template}`, { is_template: true });
     await stack.rest("POST", "/agents", { handle: long });
     const wide = await stack.rest<{ id: string }>("POST", "/grants", {
       agent: long,
@@ -164,7 +167,7 @@ describe("a repository's Agents tab", () => {
       repositories: [`${handle}/${name}`],
     });
     try {
-      for (const width of [320, 390, 480, 1440]) {
+      for (const width of [320, 390, 480, 768, 850, 1440]) {
         await page.setViewportSize({ width, height: 800 });
         await visit(page, agentsPage());
         const widest = () => page.locator("html").evaluate((html) => html.scrollWidth);
@@ -178,14 +181,15 @@ describe("a repository's Agents tab", () => {
         const revoke = page.getByRole("button", { name: `Revoke ${long}'s grant` });
         await revoke.scrollIntoViewIfNeeded();
         await see(revoke).toBeInViewport({ ratio: 1 });
-        await visit(page, `${stack.origin}/${handle}/${name}`);
+        await visit(page, `${stack.origin}/${handle}/${template}`);
+        await see(page.locator(".repo-actions").getByText("Use template")).toBeVisible();
         await page.locator(".repo-actions .connect-agent-sheet > summary").click();
         const panel = page.locator(".repo-actions .connect-agent-sheet-panel");
         await see(panel).toBeVisible();
         await see(panel.locator(".connect-snippet").first()).toHaveText(`${stack.origin}/mcp`);
-        await see(panel.getByText(`${handle}/${name}`, { exact: true }).first()).toBeVisible();
+        await see(panel.getByText(`${handle}/${template}`, { exact: true }).first()).toBeVisible();
         const box = await panel.boundingBox();
-        expect((box?.x ?? -1) >= 0, `sheet's left edge at ${width}px`).toBe(true);
+        expect(box?.x ?? -1, `sheet's left edge at ${width}px`).toBeGreaterThanOrEqual(0);
         expect(
           (box?.x ?? 0) + (box?.width ?? 0),
           `sheet's right edge at ${width}px`,
