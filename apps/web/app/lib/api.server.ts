@@ -180,11 +180,23 @@ export async function apiCallBounded<T>(
   path: string,
   maxBytes = LIST_MAX_BYTES,
 ): Promise<ApiResult<T>> {
+  const read = await apiReadBounded<T>(context, request, path, maxBytes);
+  if (read === "too-large")
+    throw data("The API's answer is larger than this page reads.", { status: 502 });
+  return read;
+}
+
+/** `apiCallBounded`, answering `"too-large"` instead of refusing a longer answer. */
+export async function apiReadBounded<T>(
+  context: Readonly<RouterContextProvider>,
+  request: Request,
+  path: string,
+  maxBytes = LIST_MAX_BYTES,
+): Promise<ApiResult<T> | "too-large"> {
   const res = await apiFetch(context, request, "GET", path);
-  const tooLarge = () => data("The API's answer is larger than this page reads.", { status: 502 });
   if (Number(res.headers.get("Content-Length")) > maxBytes) {
     await res.body?.cancel();
-    throw tooLarge();
+    return "too-large";
   }
   const chunks: Uint8Array[] = [];
   let size = 0;
@@ -195,7 +207,7 @@ export async function apiCallBounded<T>(
     size += next.value.length;
     if (size > maxBytes) {
       await reader?.cancel();
-      throw tooLarge();
+      return "too-large";
     }
     chunks.push(next.value);
   }

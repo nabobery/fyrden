@@ -1,0 +1,65 @@
+@layer routes {
+  .compare-title {
+    margin: 0 0 var(--space-3);
+  }
+  .compare-picker {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: var(--space-2) var(--space-3);
+    margin: 0 0 var(--space-4);
+    padding: var(--space-3) var(--space-4);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    background: var(--raised);
+  }
+  .compare-ref {
+    display: flex;
+    flex: 1 1 12rem;
+    flex-direction: column;
+    min-width: 0;
+  }
+  .compare-ref input {
+    width: 100%;
+    min-width: 0;
+  }
+  .compare-arrow {
+    align-self: center;
+    color: var(--muted);
+  }
+  .compare-picker button {
+    min-height: var(--control);
+  }
+  .compare-help {
+    flex: 1 0 100%;
+    margin: 0;
+    font-size: 0.8125rem;
+  }
+  .compare-status {
+    margin: 0 0 var(--space-4);
+    overflow-wrap: anywhere;
+  }
+  .compare-open {
+    margin: 0 0 var(--space-6);
+  }
+  .compare-open h3 {
+    margin-top: 0;
+  }
+  .compare-open input:not([type="checkbox"]) {
+    width: 100%;
+    max-width: 40rem;
+  }
+  .compare-commits {
+    margin: 0 0 var(--space-6);
+  }
+  .compare-commit-detail {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1) var(--space-3);
+  }
+  .compare-sha {
+    color: var(--muted);
+    font: 400 0.75rem / 1.45 var(--font-mono);
+  }
+}

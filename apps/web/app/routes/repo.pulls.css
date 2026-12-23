@@ -1,0 +1,23 @@
+@layer routes {
+  .pulls-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0 var(--space-3);
+  }
+  .pulls-new {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--control);
+    margin: 0 0 var(--space-3);
+    border-color: var(--accent);
+    background: var(--accent);
+    color: var(--accent-fg);
+    font-weight: 600;
+  }
+  .pulls-new:hover {
+    border-color: var(--fg);
+    background: var(--accent);
+  }
+}

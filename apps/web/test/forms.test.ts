@@ -5,13 +5,13 @@
 import { describe, expect, it } from "vitest";
 import { readForm } from "../app/lib/api.server.js";
 import { action as indexAction } from "../app/routes/_index.js";
+import { action as compareAction } from "../app/routes/repo.compare.js";
 import { action } from "../app/routes/repo.edit.js";
 import { action as issueAction } from "../app/routes/repo.issue.js";
 import { action as issuesAction } from "../app/routes/repo.issues.js";
 import { action as pullConflictsAction } from "../app/routes/repo.pull.conflicts.js";
 import { action as pullFilesAction } from "../app/routes/repo.pull.files.js";
 import { action as pullAction } from "../app/routes/repo.pull.js";
-import { action as pullsAction } from "../app/routes/repo.pulls.js";
 import { action as settingsAction } from "../app/routes/repo.settings.js";
 import { action as agentsAction } from "../app/routes/settings.agents.js";
 import { action as tokensAction } from "../app/routes/settings.tokens.js";
@@ -82,13 +82,13 @@ describe("every form action", () => {
   it("refuses a post from another origin before it reads the form or calls the API", async () => {
     const actions = [
       ["_index", indexAction],
+      ["repo.compare", compareAction],
       ["repo.edit", action],
       ["repo.issue", issueAction],
       ["repo.issues", issuesAction],
       ["repo.pull", pullAction],
       ["repo.pull.conflicts", pullConflictsAction],
       ["repo.pull.files", pullFilesAction],
-      ["repo.pulls", pullsAction],
       ["repo.settings", settingsAction],
       ["settings.agents", agentsAction],
       ["settings.tokens", tokensAction],

@@ -295,7 +295,7 @@ describe("browsing a repository", () => {
       expect(calls).toHaveLength(2);
     });
 
-    it("lists each commit as a row: its subject leading to its files, who, when, its signature and short SHA", async () => {
+    it("lists each commit as a row: its subject leading to the commit, who, when, its signature, its files and short SHA", async () => {
       const sha = "a".repeat(40);
       const url = "/ada/demo/commits/main/a.md";
       const { value } = (await run(
@@ -309,7 +309,10 @@ describe("browsing a repository", () => {
       )?.[1];
       expect(rows).toBeDefined();
       expect(rows).toContain(
-        `<a class="ruled-row-title" aria-label="Commit ${sha}, files at aaaaaaa" href="/ada/demo/tree/${sha}" data-discover="true">Commit ${sha}</a>`,
+        `<a class="ruled-row-title" aria-label="Commit ${sha}, commit aaaaaaa" href="/ada/demo/commit/${sha}" data-discover="true">Commit ${sha}</a>`,
+      );
+      expect(rows).toContain(
+        `<a aria-label="Commit ${sha}, files at aaaaaaa" href="/ada/demo/tree/${sha}" data-discover="true">Files</a>`,
       );
       expect(rows).toContain(">Ada<");
       expect(rows).toContain('<time dateTime="2026-11-06T00:00:00Z">2026-11-06 00:00 UTC</time>');
@@ -332,39 +335,49 @@ describe("browsing a repository", () => {
       )) as { value: unknown };
       return renderPage(Commits, url, value).replaceAll("<!-- -->", "");
     };
+    const linksOf = (html: string, pattern: RegExp) =>
+      [...html.matchAll(pattern)].map(([, attributes, shown]) => ({
+        href: /href="([^"]*)"/.exec(attributes ?? "")?.[1],
+        name: /aria-label="([^"]*)"/.exec(attributes ?? "")?.[1] ?? shown,
+        shown,
+      }));
     const titles = (html: string) =>
-      [...html.matchAll(/<a ([^>]*class="ruled-row-title"[^>]*)>([\s\S]*?)<\/a>/g)].map(
-        ([, attributes, shown]) => ({
-          href: /href="([^"]*)"/.exec(attributes ?? "")?.[1],
-          name: /aria-label="([^"]*)"/.exec(attributes ?? "")?.[1] ?? shown,
-          shown,
-        }),
-      );
+      linksOf(html, /<a ([^>]*class="ruled-row-title"[^>]*)>([\s\S]*?)<\/a>/g);
+    const fileLinks = (html: string) =>
+      linksOf(html, /<a ([^>]*href="\/ada\/demo\/tree\/[^>]*)>([\s\S]*?)<\/a>/g);
 
     it.each([
       ["an empty message", ""],
       ["a message starting with a newline", "\nBody only."],
       ["a first line of spaces", "   \nBody only."],
-    ])("names the files of a commit with %s by its short SHA, shown", async (_, message) => {
+    ])("names a commit with %s and its files by its short SHA, shown", async (_, message) => {
       const sha = "a".repeat(40);
-      expect(titles(await rowsOf([commit(sha, { message })]))).toEqual([
-        { href: `/ada/demo/tree/${sha}`, name: "Files at aaaaaaa", shown: "Files at aaaaaaa" },
+      const html = await rowsOf([commit(sha, { message })]);
+      expect(titles(html)).toEqual([
+        { href: `/ada/demo/commit/${sha}`, name: "Commit aaaaaaa", shown: "Commit aaaaaaa" },
+      ]);
+      expect(fileLinks(html)).toEqual([
+        { href: `/ada/demo/tree/${sha}`, name: "Files at aaaaaaa", shown: "Files" },
       ]);
     });
 
     it("tells commits with one subject apart by their short SHAs, and keeps a long subject whole", async () => {
       const long = `Refactor ${"everything ".repeat(60)}at once`;
-      const shown = titles(
-        await rowsOf([
-          commit("a".repeat(40), { message: "Fix\n\nOne." }),
-          commit("b".repeat(40), { message: "Fix\n\nTwo." }),
-          commit("c".repeat(40), { message: long }),
-        ]),
-      );
-      expect(shown.map((t) => t.name)).toEqual([
+      const html = await rowsOf([
+        commit("a".repeat(40), { message: "Fix\n\nOne." }),
+        commit("b".repeat(40), { message: "Fix\n\nTwo." }),
+        commit("c".repeat(40), { message: long }),
+      ]);
+      const shown = titles(html);
+      expect(fileLinks(html).map((t) => t.name)).toEqual([
         "Fix, files at aaaaaaa",
         "Fix, files at bbbbbbb",
         `${long}, files at ccccccc`,
+      ]);
+      expect(shown.map((t) => t.name)).toEqual([
+        "Fix, commit aaaaaaa",
+        "Fix, commit bbbbbbb",
+        `${long}, commit ccccccc`,
       ]);
       expect(shown.map((t) => t.shown)).toEqual(["Fix", "Fix", long]);
     });
@@ -374,7 +387,7 @@ describe("browsing a repository", () => {
         await rowsOf([commit("a".repeat(40), { message: "  Fix\r\n\r\nBody.\r\n" })]),
       );
       expect(shown).toEqual([
-        { href: `/ada/demo/tree/${"a".repeat(40)}`, name: "Fix, files at aaaaaaa", shown: "Fix" },
+        { href: `/ada/demo/commit/${"a".repeat(40)}`, name: "Fix, commit aaaaaaa", shown: "Fix" },
       ]);
     });
 
