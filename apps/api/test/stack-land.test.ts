@@ -385,6 +385,28 @@ describe("stacks", () => {
 });
 
 describe("stacks found among many pull requests", () => {
+  it("never walks through a closed pull request into other stacks", async () => {
+    await branch("stable", base);
+    await branch("release", base);
+    await commitOn("release", [{ path: "r.txt", content: "r\n" }], "Add r");
+    const old = await open("release", "main");
+    await json(api("PATCH", `${path}/pulls/${old}`, owner.token, { state: "closed" }));
+    await commitOn("main", [{ path: "m.txt", content: "m\n" }], "Add m");
+    await open("main", "stable");
+    for (const name of ["x", "y", "z"]) {
+      await branch(name, (await commitAt("main")).sha);
+      await commitOn(name, [{ path: `${name}.txt`, content: `${name}\n` }], `Add ${name}`);
+      await open(name, "main");
+    }
+    await branch("topic", (await commitAt("release")).sha);
+    await commitOn("topic", [{ path: "t.txt", content: "t\n" }], "Add t");
+    const topic = await open("topic", "release");
+    await inRepo(stub(), (r: RepoDO) => {
+      r.stackLandPolicy = { ...STACK_LAND_POLICY, maxPulls: 3 };
+    });
+    expect((await stack(topic)).body).toMatchObject({ kind: "stack", trunk: "release" });
+  });
+
   it("reports a layer whose parent was closed and its branch deleted as a broken link", async () => {
     await branch("a", base);
     await commitOn("a", [{ path: "a.txt", content: "a\n" }], "Add a");

@@ -1366,7 +1366,8 @@ export class StackLands {
     const { pulls } = this.deps;
     const bound = this.deps.policy().maxPulls;
     // The pull request and those linked to it: open ones above, below and sharing a head branch,
-    // the latest merged and the latest closed or merged one of each head branch below. Never the
+    // and below the open and merged ones the latest merged one of each base branch; the latest
+    // closed or merged one of each open one's base branch, never walked through. Never the
     // trunk's other pull requests.
     const rows = this.deps.git.context.storage.sql
       .exec<{
@@ -1378,6 +1379,7 @@ export class StackLands {
         head_repo_id: string | null;
         head_sha: string;
         head_ref_deleted: number;
+        linked: number;
       }>(
         `WITH RECURSIVE linked(number) AS (
            SELECT ?1
@@ -1389,25 +1391,31 @@ export class StackLands {
            UNION
            SELECT p.number FROM linked JOIN pull_requests c ON c.number = linked.number
              JOIN pull_requests p ON p.head_ref = c.base_ref AND p.state = 'open'
-           WHERE p.head_repo_id IS NULL
+           WHERE c.state = 'open' AND p.head_repo_id IS NULL
            UNION
            SELECT (SELECT max(m.number) FROM pull_requests m
                    WHERE m.head_ref = c.base_ref AND m.state = 'merged' AND m.head_repo_id IS NULL)
            FROM linked JOIN pull_requests c ON c.number = linked.number
-           UNION
+           WHERE c.state IN ('open', 'merged')
+           LIMIT ?2
+         ),
+         gone(number) AS (
            SELECT (SELECT max(m.number) FROM pull_requests m
                    WHERE m.head_ref = c.base_ref AND m.state <> 'open' AND m.head_repo_id IS NULL)
            FROM linked JOIN pull_requests c ON c.number = linked.number
-           LIMIT ?2
+           WHERE c.state = 'open'
          )
-         SELECT number, state, draft, base_ref, head_ref, head_repo_id, head_sha, head_ref_deleted
-         FROM pull_requests WHERE number IN (SELECT number FROM linked)
+         SELECT number, state, draft, base_ref, head_ref, head_repo_id, head_sha, head_ref_deleted,
+           (SELECT count(number) FROM linked) AS linked
+         FROM pull_requests
+         WHERE number IN (SELECT number FROM linked) OR number IN (SELECT number FROM gone)
          ORDER BY number`,
         number,
-        bound + 3,
+        bound + 2,
       )
       .toArray();
-    if (rows.length > bound) return { kind: "too_large", size: rows.length };
+    const linked = rows[0]?.linked ?? 0;
+    if (linked > bound) return { kind: "too_large", size: linked };
     const found: StackPull[] = rows.map((r) => ({
       number: r.number,
       state: r.state,
